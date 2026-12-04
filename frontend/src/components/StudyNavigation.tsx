@@ -1,70 +1,157 @@
 import * as Dialog from '@radix-ui/react-dialog'
-import { BookOpen, ChartNoAxesCombined, Code2, Home, Menu, Network, NotebookPen, PanelLeftClose, ScanSearch, Terminal } from 'lucide-react'
+import {
+  BookOpen,
+  ChartNoAxesCombined,
+  ChevronDown,
+  Home,
+  Menu,
+  NotebookPen,
+  PanelLeftClose,
+  ScanSearch,
+  Terminal,
+} from 'lucide-react'
 import { useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { hostedAuthEnabled } from '../lib/auth'
+import { citadelForWorld, STUDIO_TRACKS } from '../lib/citadels'
 import { useGrimoire } from '../lib/grimoire'
 import ApexCaliberLogo from './ApexCaliberLogo'
+import { CitadelIcon } from './CitadelIcon'
 
-const sections = [
-  {
-    label: 'Workspace',
-    items: [
-      { to: '/app', label: 'Studio', icon: Home },
-      { to: '/app#learning-paths', label: 'Tracks', icon: BookOpen },
-      { to: '/stats', label: 'Telemetry', icon: ChartNoAxesCombined },
-    ],
-  },
-  {
-    label: 'Labs & Defense',
-    items: [
-      { to: '/citadel/dsa', label: 'DSA Labs', icon: Code2 },
-      { to: '/system-design', label: 'System Design', icon: Network },
-      { to: '/resume-grill', label: 'Interview Drills', icon: NotebookPen },
-      { to: '/finder', label: 'Pattern Finder', icon: ScanSearch },
-    ],
-  },
-]
+function resolveActiveTrack(pathname: string, state: unknown): string | null {
+  const citadelMatch = /^\/citadel\/([^/]+)/.exec(pathname)
+  if (citadelMatch) return citadelMatch[1]
+
+  const learningMatch = /^\/learn\/([^/]+)/.exec(pathname)
+  if (learningMatch) return learningMatch[1]
+
+  const worldMatch = /^\/world\/(\d+)/.exec(pathname)
+  if (worldMatch) return citadelForWorld(Number(worldMatch[1])).id
+
+  if (pathname === '/system-design') return 'system_design'
+
+  const stateCitadel = (state as { citadelId?: string } | null)?.citadelId
+  if (/^\/lesson\/([^/]+)/.test(pathname) && stateCitadel) return stateCitadel
+
+  return null
+}
 
 function NavigationContent({ onNavigate }: { onNavigate?: () => void }) {
   const openGuide = useGrimoire()
-  const { hash, pathname } = useLocation()
+  const { pathname, state } = useLocation()
+
+  const worldMatch = /^\/world\/(\d+)/.exec(pathname)
+  const activeWorldId = worldMatch ? Number(worldMatch[1]) : undefined
+  const activeTrackId = resolveActiveTrack(pathname, state)
+  const isLessonRoute = /^\/lesson\/([^/]+)/.test(pathname)
+  const isStudioTreeRoute = pathname === '/app' || Boolean(activeTrackId) || isLessonRoute
+
+  const [manualToggle, setManualToggle] = useState<{ routeKey: string | null; open: boolean } | null>(null)
+  const tracksOpen =
+    manualToggle && manualToggle.routeKey === activeTrackId ? manualToggle.open : Boolean(activeTrackId)
+
+  const studioActive = tracksOpen
+    ? pathname === '/app' || (isLessonRoute && !activeTrackId)
+    : isStudioTreeRoute
+
   return (
     <>
       <Link to="/app" className="studio-brand" onClick={onNavigate} aria-label="ApexCaliber Studio home">
         <ApexCaliberLogo size="sm" />
       </Link>
       <nav aria-label="Primary navigation" className="studio-nav">
-        {sections.map((section) => (
-          <div className="studio-nav-section" key={section.label}>
-            <p>{section.label}</p>
-            {section.items.map(({ to, label, icon: Icon }) => {
-              const active = to.includes('#')
-                ? pathname === '/app' && hash === '#learning-paths'
-                : pathname === to && !(to === '/app' && hash)
-              return (
-                <Link
-                  key={to}
-                  to={to}
-                  aria-current={active ? 'page' : undefined}
-                  onClick={onNavigate}
-                  className={`studio-nav-item${active ? ' is-active' : ''}`}
-                >
-                  <Icon size={18} strokeWidth={1.7} />
-                  <span>{label}</span>
-                </Link>
-              )
-            })}
-          </div>
-        ))}
+        {/* STUDY */}
         <div className="studio-nav-section">
-          <p>Reference &amp; Tools</p>
+          <p>Study</p>
+
+          <div className="studio-nav-row">
+            <Link
+              to="/app"
+              aria-current={pathname === '/app' ? 'page' : undefined}
+              onClick={onNavigate}
+              className={`studio-nav-item flex-1 min-w-0${studioActive ? ' is-active' : ''}`}
+            >
+              <Home size={18} strokeWidth={1.7} />
+              <span>Studio</span>
+            </Link>
+            <button
+              type="button"
+              aria-expanded={tracksOpen}
+              aria-controls="studio-tracks-subnav"
+              aria-label={tracksOpen ? 'Collapse engineering tracks' : 'Expand engineering tracks'}
+              title={tracksOpen ? 'Hide engineering tracks' : 'Show all 8 engineering tracks'}
+              onClick={() => setManualToggle({ routeKey: activeTrackId, open: !tracksOpen })}
+              className="studio-nav-toggle"
+            >
+              <ChevronDown
+                size={15}
+                strokeWidth={1.75}
+                className={`transition-transform duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none${tracksOpen ? ' rotate-180' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+
+          {tracksOpen && (
+            <div id="studio-tracks-subnav" className="studio-nav-sublist" role="group" aria-label="Engineering tracks">
+              {STUDIO_TRACKS.map((track) => {
+                const isTrackActive = activeTrackId === track.id
+                return (
+                  <Link
+                    key={track.id}
+                    to={track.to}
+                    aria-current={isTrackActive ? 'page' : undefined}
+                    onClick={onNavigate}
+                    className={`studio-subnav-item${isTrackActive ? ' is-active' : ''}`}
+                  >
+                    <CitadelIcon id={track.id} size={15} strokeWidth={1.7} />
+                    <span className="truncate">{track.title}</span>
+                  </Link>
+                )
+              })}
+            </div>
+          )}
+
+          <NavLink
+            to="/stats"
+            onClick={onNavigate}
+            className={({ isActive }) => `studio-nav-item${isActive ? ' is-active' : ''}`}
+          >
+            <ChartNoAxesCombined size={18} strokeWidth={1.7} />
+            <span>Telemetry</span>
+          </NavLink>
+        </div>
+
+        {/* INTERVIEW PREP */}
+        <div className="studio-nav-section">
+          <p>Interview Prep</p>
+          <NavLink
+            to="/resume-grill"
+            onClick={onNavigate}
+            className={({ isActive }) => `studio-nav-item${isActive ? ' is-active' : ''}`}
+          >
+            <NotebookPen size={18} strokeWidth={1.7} />
+            <span>Resume Grill</span>
+          </NavLink>
+          <NavLink
+            to="/finder"
+            onClick={onNavigate}
+            className={({ isActive }) => `studio-nav-item${isActive ? ' is-active' : ''}`}
+          >
+            <ScanSearch size={18} strokeWidth={1.7} />
+            <span>Pattern Finder</span>
+          </NavLink>
+        </div>
+
+        {/* TOOLS */}
+        <div className="studio-nav-section">
+          <p>Tools</p>
           <button
             type="button"
             className="studio-nav-item"
             onClick={() => {
               onNavigate?.()
-              openGuide()
+              openGuide(activeWorldId)
             }}
           >
             <BookOpen size={18} strokeWidth={1.7} />

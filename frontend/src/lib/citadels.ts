@@ -86,3 +86,70 @@ export function getCitadel(id?: string): Citadel {
 export function citadelForWorld(worldId: number): Citadel {
   return CITADELS.find((c) => c.worldIds.includes(worldId)) ?? CITADELS[0]
 }
+
+export interface StudioTrackMeta {
+  id: string
+  title: string
+  to: string
+  tag: string
+  blurb: string
+  citadel: Citadel | null
+}
+
+const STUDIO_TRACK_DEFINITIONS: Array<{ id: string; title?: string; to?: string; tag: string; blurb: string }> = [
+  {
+    id: 'dsa',
+    tag: 'Patterns & Traces',
+    blurb: 'Sliding windows, trees, DP grids, and line-by-line Python execution traces.',
+  },
+  {
+    id: 'system_design',
+    title: 'System Design',
+    to: '/system-design',
+    tag: 'SOLID · LLD · HLD',
+    blurb: 'SOLID boundaries, OOP domain labs (LLD), and fault-tolerant distributed scale (HLD).',
+  },
+  {
+    id: 'python_data',
+    tag: 'Memory & Data',
+    blurb: 'Heap references, mutability traps, OOP invariants, and Pandas pipelines.',
+  },
+  {
+    id: 'sql_dbms',
+    tag: 'Indexing & ACID',
+    blurb: 'Query plans, B-Tree vs. hash indexes, relational joins, and isolation levels.',
+  },
+  {
+    id: 'os_concurrency',
+    tag: 'Threads & Locks',
+    blurb: 'Thread pools, mutex locks, GIL contention, deadlocks, and async event loops.',
+  },
+  {
+    id: 'backend_apis',
+    tag: 'HTTP & Auth',
+    blurb: 'FastAPI request lifecycles, JWT refresh rotation, Redis caching, and queues.',
+  },
+  {
+    id: 'computer_networking',
+    tag: 'TCP · DNS · TLS',
+    blurb: 'DNS resolution, TCP 3-way handshakes, TLS encryption, and packet routing.',
+  },
+  {
+    id: 'ai_resume',
+    tag: 'RAG & Defense',
+    blurb: 'Embedding retrieval, vector RAG pipelines, agent state graphs, and defense drills.',
+  },
+]
+
+/** Unified list of all 8 engineering tracks shared across Studio sidebar and /app grid. */
+export const STUDIO_TRACKS: StudioTrackMeta[] = STUDIO_TRACK_DEFINITIONS.map((def) => {
+  const citadel = CITADELS.find((c) => c.id === def.id) ?? null
+  return {
+    id: def.id,
+    title: def.title ?? citadel?.shortName ?? def.id,
+    to: def.to ?? `/citadel/${def.id}`,
+    tag: def.tag,
+    blurb: def.blurb,
+    citadel,
+  }
+})

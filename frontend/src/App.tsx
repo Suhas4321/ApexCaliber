@@ -48,6 +48,11 @@ function BreadcrumbBar() {
     crumbs.push({ label: cit.shortName, to: `/citadel/${cit.id}` })
     crumbs.push({ label: 'Lessons' })
   } else if (lessonMatch) {
+    const stateCitadel = (state as { citadelId?: string } | null)?.citadelId
+    if (stateCitadel) {
+      const cit = getCitadel(stateCitadel)
+      crumbs.push({ label: cit.shortName, to: `/citadel/${cit.id}` })
+    }
     crumbs.push({ label: 'Lesson' })
   } else if (pathname === '/resume-grill') {
     const cit = getCitadel('ai_resume')
@@ -55,13 +60,13 @@ function BreadcrumbBar() {
       label: cit.shortName,
       to: `/citadel/${cit.id}`,
     })
-    crumbs.push({ label: 'Interview practice' })
+    crumbs.push({ label: 'Resume Grill' })
   } else if (pathname === '/finder') {
     crumbs.push({ label: 'Pattern Finder' })
   } else if (pathname === '/playground') {
-    crumbs.push({ label: 'Playground' })
+    crumbs.push({ label: 'Sandbox' })
   } else if (pathname === '/stats') {
-    crumbs.push({ label: 'Progress' })
+    crumbs.push({ label: 'Telemetry' })
   } else if (pathname === '/system-design') {
     crumbs.push({ label: 'System Design' })
   } else {
@@ -127,7 +132,7 @@ function AppShell() {
     else window.scrollTo({ top: 0, behavior: 'instant' })
   }, [pathname, hash])
   useEffect(() => {
-    const names: Record<string, string> = { '/app': 'Studio', '/stats': 'Telemetry', '/finder': 'Pattern Finder', '/system-design': 'System Design', '/resume-grill': 'Interview Drills', '/playground': 'Sandbox', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
+    const names: Record<string, string> = { '/app': 'Studio', '/stats': 'Telemetry', '/finder': 'Pattern Finder', '/system-design': 'System Design', '/resume-grill': 'Resume Grill', '/playground': 'Sandbox', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
     const subject = /^\/(?:citadel|learn)\/([^/]+)/.exec(pathname)
     const title = names[pathname] ?? (subject ? getCitadel(subject[1]).shortName : pathname.startsWith('/lesson/') ? 'Lesson' : pathname.startsWith('/q/') ? 'Coding practice' : 'Learning workspace')
     document.title = `${title} · ApexCaliber`
