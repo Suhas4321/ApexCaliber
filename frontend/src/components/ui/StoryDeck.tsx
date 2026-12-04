@@ -11,6 +11,7 @@ import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { StoryCase } from '../../api/types'
 import { motionPresets } from '../../lib/motion'
+import InlineCodeText from './InlineCodeText'
 
 export interface StoryDeckProps {
   title?: string
@@ -189,7 +190,7 @@ export default function StoryDeck({
                         <span>{story.tag}</span>
                       </span>
                       <h4 className="font-plate text-sm font-semibold leading-snug text-chalk">
-                        {story.title}
+                        <InlineCodeText text={story.title} />
                       </h4>
                     </div>
 
@@ -245,6 +246,9 @@ export default function StoryDeck({
                 <div className="flex items-center gap-1.5">
                   {items.length > 1 && (
                     <>
+                      <span className="hidden md:inline font-mono text-2xs text-faint tabular-nums mr-1">
+                        {String(activeIndex + 1).padStart(2, '0')} / {String(items.length).padStart(2, '0')} · ← / →
+                      </span>
                       <button
                         type="button"
                         aria-label="Previous scenario"
@@ -299,7 +303,7 @@ export default function StoryDeck({
                   )
                 })()}
                 <h4 className="font-plate text-base sm:text-lg font-semibold leading-snug text-chalk">
-                  {activeStory.title}
+                  <InlineCodeText text={activeStory.title} />
                 </h4>
               </header>
 
@@ -309,21 +313,30 @@ export default function StoryDeck({
                   <span className="block font-mono text-2xs font-semibold uppercase tracking-wider text-muted">
                     01 Context
                   </span>
-                  <p className="text-sm leading-relaxed text-chalk">{activeStory.context}</p>
+                  <p className="text-sm leading-relaxed text-chalk">
+                    <InlineCodeText
+                      text={activeStory.context}
+                      codeClassName="rounded bg-panel px-1.5 py-px font-mono text-[0.88em] text-code"
+                    />
+                  </p>
                 </div>
 
                 <div className="rounded-lg border border-amber/25 bg-amber/[0.04] px-4 py-3 space-y-1">
                   <span className="block font-mono text-2xs font-semibold uppercase tracking-wider text-amber">
                     02 The Trap / Failure
                   </span>
-                  <p className="text-sm leading-relaxed text-chalk">{activeStory.trap}</p>
+                  <p className="text-sm leading-relaxed text-chalk">
+                    <InlineCodeText text={activeStory.trap} />
+                  </p>
                 </div>
 
                 <div className="rounded-lg border border-emerald/25 bg-emerald/[0.04] px-4 py-3 space-y-1">
                   <span className="block font-mono text-2xs font-semibold uppercase tracking-wider text-emerald">
                     03 Engineering Resolution
                   </span>
-                  <p className="text-sm leading-relaxed text-chalk">{activeStory.resolution}</p>
+                  <p className="text-sm leading-relaxed text-chalk">
+                    <InlineCodeText text={activeStory.resolution} />
+                  </p>
                 </div>
               </div>
 
@@ -333,7 +346,7 @@ export default function StoryDeck({
                     Interview Rule
                   </span>
                   <p className="text-xs sm:text-sm leading-relaxed text-chalk">
-                    {activeStory.takeaway}
+                    <InlineCodeText text={activeStory.takeaway} />
                   </p>
                 </div>
               )}

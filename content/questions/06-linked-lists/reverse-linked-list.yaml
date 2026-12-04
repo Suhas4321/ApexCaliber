@@ -122,9 +122,8 @@ drills:
       Return a Python list of the values in the linked list, in order from head to tail. An
       empty list (`head` is `None`) gives `[]`.
 
-      Every linked list solution starts with this loop. The condition is `while cur:`, not
-      `while cur.next:`: you want to process the last node too, and stop only once `cur` has
-      stepped past it onto `None`. The reversal uses exactly the same loop shape.
+      Walking pointer nodes safely starts with `while cur:` (not `while cur.next:`), so the
+      final node gets visited cleanly before `cur` steps onto `None`.
     function:
       name: listValues
       params: [{name: head, type: ListNode}]
@@ -191,10 +190,9 @@ drills:
       attached after them. Return the new head. `[1,2,3,4,5]` with `k = 2` becomes
       `[2,1,3,4,5]`.
 
-      After the loop, `prev` is the new head and `cur` is the first node you did **not**
-      reverse. The original `head` is now the last node of the reversed part, and it still
-      points to `None`, so you must hook it back up with `head.next = cur`. Forgetting that
-      reconnection is the classic bug in Reverse Linked List II and Reverse Nodes in k-Group.
+      After the loop, `prev` is the new head and `cur` is the first node left untouched. The
+      original `head` is now the tail of the flipped prefix and still points to `None`, so
+      forgetting `head.next = cur` silently drops the entire trailing segment.
     function:
       name: reverseFirstK
       params: [{name: head, type: ListNode}, {name: k}]
@@ -329,3 +327,37 @@ viz:
     8: "Advance prev pointer forward to current node."
     9: "Advance cur pointer forward to saved next node."
     10: "Return prev, which is the new head of the reversed list."
+
+complexity_story:
+  trigger: "[0, 5000]"
+  title: "Deep Recursion Blows Stack Frames While Extra Arrays Allocate O(N)"
+  summary: >-
+    Even at 5,000 nodes, pushing all nodes onto a Python list uses O(N) heap, and recursive
+    reversal exceeds Python's default 1,000-frame recursion limit with `RecursionError`.
+  rule: "Iterate with three pointers (`prev`, `cur`, `nxt`) in place for `O(N)` time and strict `O(1)` stack space."
+
+stories:
+  - id: rll-recursion-limit-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Recursive Reversal Hits Python's 1,000 Stack-Frame Limit"
+    context: "A request-chain processor reversed linked audit logs recursively and passed all small unit tests."
+    trap: "In production when a chain reached 1,200 events (still under 5,000!), Python raised `RecursionError: maximum recursion depth exceeded`."
+    resolution: "Switch to the three-pointer iterative loop (`prev = None, cur = head`) for constant `O(1)` call stack."
+    takeaway: "Recursive list traversal breaks past ~1,000 nodes in Python—default to `prev / cur / nxt` iteration."
+  - id: rll-overwrite-next-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Rewiring `cur.next = prev` Before Saving `cur.next`"
+    context: "Junior engineer flipped `cur.next = prev` first and then tried `cur = cur.next` to advance."
+    trap: "`cur.next` now pointed backward to `prev` (`None` on step 1), aborting after 1 node or spinning in a 2-node cycle."
+    resolution: "Always save `nxt = cur.next` *before* mutating `cur.next = prev`, then advance `prev, cur = cur, nxt`."
+    takeaway: "Four moves in one strict order: save `nxt`, flip `cur.next`, shift `prev`, shift `cur`."
+  - id: rll-empty-single-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Null-Safe Loop Handles Empty & Single-Node Lists Automatically"
+    context: "Special-casing `if not head or not head.next` adds noisy early exits that obscure core pointer updates."
+    trap: "Returning `prev` without initializing `prev = None` crashes on `head = None`."
+    resolution: "Initialize `prev, cur = None, head` and loop `while cur:`—both 0-node and 1-node inputs return `prev` cleanly."
+    takeaway: "Initialize `prev = None` cleanly so `[]` and `[x]` need zero separate special cases."

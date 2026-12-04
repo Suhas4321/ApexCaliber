@@ -2,6 +2,7 @@ import { HelpCircle, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ComplexityStory } from '../../api/types'
 import { resolveConstraintExplanation } from '../../features/workspace/constraintExplainer'
+import InlineCodeText from './InlineCodeText'
 
 interface ConstraintPillProps {
   constraint: string
@@ -84,7 +85,7 @@ export function ConstraintPill({
         >
           <div className="flex items-start justify-between gap-2">
             <span className="font-mono text-xs font-semibold text-[var(--study-accent)]">
-              {explained.explainerTitle}
+              <InlineCodeText text={explained.explainerTitle} />
             </span>
             <button
               type="button"
@@ -98,10 +99,15 @@ export function ConstraintPill({
               <X size={13} aria-hidden="true" />
             </button>
           </div>
-          <p className="text-sm leading-relaxed text-chalk">{explained.explainerBody}</p>
+          <p className="text-sm leading-relaxed text-chalk">
+            <InlineCodeText text={explained.explainerBody} />
+          </p>
           <div className="rounded-lg border border-line bg-panel-2 px-3 py-2 text-xs leading-relaxed text-muted">
             <strong className="font-mono text-[var(--study-accent)]">Rule of thumb: </strong>
-            {explained.timingRule}
+            <InlineCodeText
+              text={explained.timingRule}
+              codeClassName="rounded bg-panel px-1.5 py-px font-mono text-[0.88em] text-code"
+            />
           </div>
         </div>
       )}

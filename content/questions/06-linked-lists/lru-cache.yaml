@@ -183,9 +183,8 @@ drills:
       `tail → head` via `prev`.
 
       Inserting after the head takes four pointer writes: the new node's `prev` and `next`,
-      the old first node's `prev`, and `head.next`. Forget one and the backward walk gives a
-      different answer from the forward walk, which is exactly the kind of bug that makes an
-      LRU cache evict the wrong key.
+      the old first node's `prev`, and `head.next`. Miss even one update and the backward chain
+      breaks silently relative to the forward chain, corrupting future evictions.
     function:
       name: frontInserts
       params: [{name: keys}]
@@ -573,3 +572,45 @@ viz:
   layout: current
   maps: [self.cache]
   watch: [key, value]
+
+complexity_story:
+  trigger: "2 * 10^5"
+  title: "O(capacity) List Shifts or Scans Time Out at 2 * 10^5 Calls"
+  summary: >-
+    At `2 * 10^5` `get`/`put` calls across capacity 3,000, array re-ordering (`list.remove` +
+    `append`) or scanning timestamps triggers `6 * 10^8` operations and misses `O(1)` latency targets.
+  rule: "Combine `dict[key -> node]` (`O(1)` lookup) with a sentinel doubly linked list (`O(1)` unlink + front-insert)."
+
+stories:
+  - id: lru-pointer-cycle-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Stale Pointer After Missing One Unlink Write Spins CPU at 100%"
+    context: "A custom in-process cache unlinked nodes before re-inserting at the head on `get` hits."
+    trap: "Re-inserting without wiring both `node.prev.next` and `node.next.prev` spliced a dangling pointer—turning cache traversal into a cycle that pegged worker cores at 100%."
+    resolution: "Isolate pointer mutations inside two tiny tested helpers (`_remove(node)` and `_insert_front(node)`) framed by sentinel `head` and `tail`."
+    takeaway: "Never inline 4-pointer doubly linked edits inside `get`/`put`—centralize `_remove` and `_insert_front` between sentinels."
+  - id: lru-overwrite-missing-evict-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Checking `len(cache) == capacity` Before Checking Key Updates"
+    context: "Service updated an existing key inside `put(k, v)` after testing capacity eviction."
+    trap: "Calling `put(existing_key, new_val)` at full capacity wrongly evicted the oldest *unrelated* entry even though total key count did not grow."
+    resolution: "Check `if key in self.cache:` first (remove old node or update in place and move to front); evict `tail.prev` *only* when inserting a new key past capacity."
+    takeaway: "Updating an existing key promotes it without adding capacity—always handle hits before eviction checks."
+  - id: lru-delete-dict-before-unlink-bug
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Sentinel `head`/`tail` Eliminate Null Branching Across Capacity = 1"
+    context: "Capacity `1` caches repeatedly transition between 0 and 1 items on every key miss."
+    trap: "Updating explicit nullable `self.head` and `self.tail` fails subtle single-element transitions easily."
+    resolution: "Pin immutable dummy `head` (`MRU` side) and `tail` (`LRU` side) nodes—every `_remove` and `_insert_front` stays uniform even at capacity 1."
+    takeaway: "Sentinels make 1-element and N-element doubly linked lists run the exact same zero-branch code."
+  - id: lru-redis-approx-map
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Why Redis Uses Approximated LRU Instead of Global Pointer Locks"
+    context: "High-throughput distributed caches like Redis serve hundreds of thousands of reads per second where global list re-links contend across cores and burn RAM on per-key prev/next pointers."
+    trap: "Maintaining a strict global doubly linked list locks hot read paths under heavy traffic."
+    resolution: "Redis trades exact global ordering for random key sampling (`maxmemory-samples`, keeping a tiny 16-entry eviction pool), whereas single-node caches keep exact hash + DLL semantics."
+    takeaway: "Know both worlds: exact hash + doubly linked list gives deterministic `O(1)` eviction; massive caches approximate it via sampling."

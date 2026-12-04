@@ -76,7 +76,7 @@ export default function Step1ProblemView({
                   type="button"
                   aria-expanded={showRealWorldStory}
                   onClick={() => setShowRealWorldStory((v) => !v)}
-                  className="min-h-[36px] shrink-0 rounded-lg border border-line bg-panel-2 px-3 py-1.5 font-mono text-xs text-muted hover:text-chalk hover:border-line-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                  className="min-h-[44px] sm:min-h-[36px] shrink-0 rounded-lg border border-line bg-panel-2 px-3 py-1.5 font-mono text-xs text-muted hover:text-chalk hover:border-line-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
                 >
                   {showRealWorldStory ? 'Hide Real-World Story' : 'View Real-World Story'}
                 </button>
@@ -99,12 +99,12 @@ export default function Step1ProblemView({
             )}
 
             {firstExample && (
-              <div className="rounded-xl border border-line bg-panel-2 px-4 py-3 font-mono text-xs space-y-1.5">
-                <div>
+              <div className="rounded-xl border border-line bg-panel-2 px-4 py-3 font-mono text-xs space-y-1.5 overflow-x-auto">
+                <div className="break-words">
                   <span className="text-faint">Input: </span>
                   <span className="text-chalk">{firstExample.input}</span>
                 </div>
-                <div>
+                <div className="break-words">
                   <span className="text-faint">Output: </span>
                   <span className="font-semibold text-[var(--study-accent)]">
                     {firstExample.output}
@@ -122,7 +122,7 @@ export default function Step1ProblemView({
               <div className="space-y-2 pt-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-xs text-faint">Scale Limits:</span>
-                  {content.statement.constraints.slice(0, 3).map((constraint, idx) => (
+                  {content.statement.constraints.map((constraint, idx) => (
                     <ConstraintPill
                       key={constraint}
                       constraint={constraint}

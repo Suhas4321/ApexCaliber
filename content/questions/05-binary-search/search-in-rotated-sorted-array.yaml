@@ -203,11 +203,10 @@ drills:
       `target`. Return the index of `target` in `nums`, or `-1`.
 
       Pretend the array is un-rotated: the `t`-th smallest element lives at
-      `(t + pivot) % n`. Run an ordinary `lo <= hi` binary search over logical positions
-      `0..n-1`, reading `nums[(mid + pivot) % n]`. The classic mistake is returning the
-      logical `mid` instead of the physical index `(mid + pivot) % n`. This is the
-      alternative two-step approach (find the pivot as in #153, then search), and it shows
-      why a rotated array is still "sorted", just with its starting point moved.
+      `(t + pivot) % n`. Probe logical positions `0..n-1` by mapping each midpoint via
+      `nums[(mid + pivot) % n]`. A common bug is returning the logical `mid` instead of the
+      physical index `(mid + pivot) % n`, demonstrating how shifting the origin by `pivot`
+      restores monotonic order cleanly.
     function:
       name: searchWithPivot
       params: [{name: nums}, {name: pivot}, {name: target}]
@@ -355,3 +354,37 @@ viz:
     9: "Target falls within sorted left half; narrow search interval to [lo..mid-1]."
     12: "Target is outside sorted left half; search the rotated right half [mid+1..hi]."
     14: "Right subarray nums[mid..hi] is monotonically sorted; check if target falls inside."
+
+complexity_story:
+  trigger: "5000"
+  title: "Rotated Search Contract Still Demands O(log n)"
+  summary: >-
+    Although `nums.length <= 5000`, linear lookup fails the required `O(log n)` runtime—and
+    two-pass pivot lookup risks subtle `pivot = 0` bugs when one pass works directly.
+  rule: "Check whether `nums[lo] <= nums[mid]` to identify the sorted half first, then verify if `target` falls inside it."
+
+stories:
+  - id: srsa-strict-lt-wrong
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Checking `nums[lo] < nums[mid]` Misses 2-Element Slices"
+    context: "Shard router searched a rotated ring of sorted node tokens for a target key."
+    trap: "On two elements (`[3, 1]`, `lo = 0, hi = 1`), `mid = 0` made `lo == mid` so `nums[lo] < nums[mid]` was False—forcing the code into the wrong sorted-half branch."
+    resolution: "Always write `if nums[lo] <= nums[mid]` (inclusive `<=`) and check `nums[lo] <= target < nums[mid]`."
+    takeaway: "Use `nums[lo] <= nums[mid]` so two-element subarrays where `mid == lo` classify the left side cleanly."
+  - id: srsa-missing-range-check-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Checking Only `target < nums[mid]` on a Rotated Array"
+    context: "A lookup compared `target < nums[mid]` directly without checking which half was sorted first."
+    trap: "On `[4, 5, 6, 7, 0, 1, 2]` searching for `0`, comparing `0 < 7` marched left into `[4, 5, 6]`, missing `0` on the right."
+    resolution: "Only rule out the sorted half after checking *both* endpoints (`nums[lo] <= target < nums[mid]`); otherwise discard it."
+    takeaway: "You can only test inclusion inside the *sorted* half—always check both boundary values of that half."
+  - id: srsa-one-pass-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Single-Pass Half Elimination vs. Two-Pass Pivot"
+    context: "Two-step solutions first locate the rotation drop, then shift indices by `(mid + pivot) % n`."
+    trap: "Indexing wraparound bugs (`pivot == 0`) sneak in easily under edge inputs `[1]` or `[1, 3]`."
+    resolution: "Identifying the guaranteed sorted half on each probe finds rotated targets directly in one clean `lo <= hi` loop."
+    takeaway: "At every midpoint in a distinct rotated array, at least one half is guaranteed sorted—inspect that half first."

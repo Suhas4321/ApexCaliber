@@ -12,6 +12,7 @@ import type { Progress, QuestionDetail, Quiz } from '../../api/types'
 import type { VisibleStepMeta, WorkspaceStep } from '../../features/workspace/workspaceState'
 import { QUESTION_STORY_SEEDS } from '../../lib/storySeeds'
 import { Markdown } from '../ui'
+import InlineCodeText from '../ui/InlineCodeText'
 import StoryDeck from '../ui/StoryDeck'
 import WorkspaceStepper from './WorkspaceStepper'
 
@@ -154,7 +155,7 @@ export default function UnifiedRightStage({
                         setShowDrillHint(false)
                         onSelectTarget(`drill:${idx}`)
                       }}
-                      className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+                      className={`inline-flex min-h-[44px] sm:min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
                         active
                           ? 'border-[var(--study-accent)]/50 bg-[var(--study-accent)]/12 text-chalk font-semibold'
                           : 'border-line bg-panel-2 text-muted hover:text-chalk'
@@ -177,7 +178,7 @@ export default function UnifiedRightStage({
                     type="button"
                     aria-expanded={showDrillHint}
                     onClick={() => setShowDrillHint((v) => !v)}
-                    className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-line bg-panel-2 px-2 py-0.5 text-xs text-muted hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                    className="inline-flex min-h-[44px] sm:min-h-[32px] items-center gap-1 rounded-md border border-line bg-panel-2 px-2 py-0.5 text-xs text-muted hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
                   >
                     <HelpCircle size={12} aria-hidden="true" />
                     <span>{showDrillHint ? 'Hide Hint' : 'Hint'}</span>
@@ -186,7 +187,7 @@ export default function UnifiedRightStage({
                 <button
                   type="button"
                   onClick={onSkipDrills}
-                  className="min-h-[30px] rounded-md px-2 py-0.5 text-xs font-medium text-muted hover:text-chalk hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                  className="min-h-[44px] sm:min-h-[32px] rounded-md px-2 py-0.5 text-xs font-medium text-muted hover:text-chalk hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
                 >
                   Skip drills →
                 </button>
@@ -196,7 +197,9 @@ export default function UnifiedRightStage({
             <div className="max-w-[72ch] space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-plate text-sm font-semibold text-chalk">{currentDrill.title}</h2>
-                <span className="font-mono text-xs text-amber">{currentDrill.goal}</span>
+                <span className="font-mono text-xs text-amber">
+                  <InlineCodeText text={currentDrill.goal} />
+                </span>
               </div>
               <div className="max-h-24 overflow-y-auto text-xs leading-relaxed text-muted pr-1">
                 <Markdown>{currentDrill.instructions}</Markdown>
@@ -204,7 +207,7 @@ export default function UnifiedRightStage({
               {showDrillHint && currentDrill.hint && (
                 <div className="rounded-lg border border-amber/30 bg-amber/[0.06] px-3 py-1.5 text-xs text-chalk">
                   <strong className="text-amber">Hint: </strong>
-                  {currentDrill.hint}
+                  <InlineCodeText text={currentDrill.hint} />
                 </div>
               )}
             </div>
@@ -216,7 +219,7 @@ export default function UnifiedRightStage({
             <button
               type="button"
               onClick={() => onSelectStep(1)}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-line bg-panel-2 px-3 py-1.5 text-xs font-medium text-muted hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+              className="inline-flex min-h-[44px] sm:min-h-[38px] items-center gap-1.5 rounded-lg border border-line bg-panel-2 px-3 py-1.5 text-xs font-medium text-muted hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
             >
               <ArrowLeft size={13} aria-hidden="true" />
               <span>Problem &amp; Limit</span>
@@ -225,7 +228,7 @@ export default function UnifiedRightStage({
             <button
               type="button"
               onClick={() => onSelectStep(3)}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-action px-4 py-1.5 text-xs font-semibold text-[var(--study-on-accent)] hover:bg-action-hi active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+              className="inline-flex min-h-[44px] sm:min-h-[38px] items-center gap-1.5 rounded-lg bg-action px-4 py-1.5 text-xs font-semibold text-[var(--study-on-accent)] hover:bg-action-hi active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
             >
               <span>Continue to Core Trick</span>
               <ArrowRight size={14} aria-hidden="true" />
@@ -370,7 +373,9 @@ export default function UnifiedRightStage({
                   Optional Pattern Recognition Check
                 </summary>
                 <div className="mt-3 space-y-3">
-                  <p className="text-xs text-muted">{secondaryQuiz.prompt}</p>
+                  <p className="text-xs text-muted">
+                    <InlineCodeText text={secondaryQuiz.prompt} />
+                  </p>
                   <div className="grid gap-2 sm:grid-cols-2">
                     {secondaryQuiz.options.map((opt, idx) => {
                       const picked = extraQuizPicked === idx
@@ -395,7 +400,9 @@ export default function UnifiedRightStage({
                     })}
                   </div>
                   {extraQuizPicked !== null && (
-                    <p className="text-xs text-muted">{secondaryQuiz.explanation}</p>
+                    <p className="text-xs text-muted">
+                      <InlineCodeText text={secondaryQuiz.explanation} />
+                    </p>
                   )}
                 </div>
               </details>

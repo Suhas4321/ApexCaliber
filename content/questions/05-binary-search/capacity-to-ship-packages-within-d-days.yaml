@@ -134,9 +134,8 @@ drills:
 
       `lo = max(weights)`: any smaller ship can never carry the heaviest package, no matter
       how many days you have. `hi = sum(weights)`: a ship that big takes everything on day
-      one, so it's always feasible. This is the Koko step "speed lies in [1, max(piles)]",
-      re-derived for a new problem. Getting the bounds right is what guarantees the answer is
-      inside the window before the search starts.
+      one, so it is always feasible. Bounding `[lo, hi]` first guarantees the optimal capacity
+      sits inside our starting search window.
     function:
       name: capacityBounds
       params: [{name: weights}]
@@ -167,10 +166,9 @@ drills:
       `cap` (you may assume `cap >= max(weights)`).
 
       Start with `used = 1` day and `load = 0`. For each package, if `load + w > cap` it
-      doesn't fit: start a new day (`used += 1`, `load = 0`). Then put it on. Use `>`, not
-      `>=`: a package that fills the ship exactly still goes today. This greedy is optimal
-      because loading a package as early as possible never makes later days harder. It's
-      the feasibility check, the counterpart of Koko's hours-at-speed-k.
+      doesn't fit: start a new day (`used += 1`, `load = 0`). Then add `w` to the ship. Use `>`,
+      not `>=`: a package filling the ship to `cap` still leaves today. Loading greedily as
+      early as possible gives the exact feasibility predicate for any trial capacity.
     function:
       name: daysNeeded
       params: [{name: weights}, {name: cap}]
@@ -204,10 +202,9 @@ drills:
       `cap`, else `False`. `cap` can be anything, including less than the heaviest package.
 
       The trap: the plain day-counting greedy never checks that a package fits on an empty
-      ship. With `weights = [1, 2, 10]` and `cap = 5`, it loads 1 + 2, then puts the 10 on a
-      "new day" and reports 2 days, so a 5 kg ship "carries" a 10 kg parcel. If you start
-      the binary search at `lo = 1` (copying Koko's bound), this bug returns impossible
-      answers. Either guard the check, as here, or start the search at `max(weights)`.
+      ship. With `weights = [1, 2, 10]` and `cap = 5`, it loads `1 + 2`, then puts `10` on a
+      "new day" and reports 2 days—claiming a capacity-5 ship handles a 10 kg parcel. Starting
+      at `lo = 1` would trigger that exact bug, so always guard `w > cap` or begin at `max(weights)`.
     function:
       name: canShip
       params: [{name: weights}, {name: days}, {name: cap}]
@@ -360,3 +357,37 @@ viz:
   # exist so the visualizer doesn't draw a misleading [lo..hi] box over the weights array.
   window: null  # lo/hi are answer values, not indices: no range box
   watch: [lo, hi, mid, cap, used, load, days]
+
+complexity_story:
+  trigger: "5 * 10^4"
+  title: "Testing Every Weight Capacity Exceeds 10^9 Operations"
+  summary: >-
+    With up to `5 * 10^4` parcels of weight up to `500`, linear trials across `sum(weights)` (`~2.5 * 10^7`
+    capacities) reach `10^12` steps, whereas DP over suffixes stays quadratic.
+  rule: "Halve candidate capacity in `[max(weights), sum(weights)]` (~25 greedy `O(N)` scans) for `O(N log S)`."
+
+stories:
+  - id: cspd-lo-one-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Starting `lo = 1` Lets Uncarryable Heavy Parcels Pass"
+    context: "A batch-upload packer searched chunk limits `[1, total_bytes]` to schedule multi-part transfers."
+    trap: "When a single file chunk exceeded `cap`, the greedy packer reset `used += 1` and loaded it anyway—producing impossible chunk budgets smaller than the biggest file."
+    resolution: "Always initialize `lo = max(weights)` so every candidate capacity guarantees individual items fit."
+    takeaway: "Set your monotonic answer lower bound strictly to `max(items)` whenever items cannot be split."
+  - id: cspd-sort-weights-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Sorting Packages Before Greedy Packing"
+    context: "Developer sorted `weights` ascending to bin-pack days more tightly."
+    trap: "Wait-free bin-packing violates FIFO conveyor order (`in the order given`), returning illegally small capacities."
+    resolution: "Preserve input order during every greedy `days_needed(cap)` scan."
+    takeaway: "Conveyor/contiguous constraints forbid sorting inputs—search the capacity space while scanning in-order."
+  - id: cspd-shard-batch-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Minimum Buffer Size for Sequential Log Sharding"
+    context: "Streaming ETL sinks flush ordered event batches into at most `D` object-store parts without splitting individual records."
+    trap: "Picking fixed arbitrary chunk caps wastes memory or blows the part count quota."
+    resolution: "Running `lo = max(record)`, `hi = sum(records)` converges on the tightest buffer size in ~20 fast sequential sweeps."
+    takeaway: "Ordered partition minimization ('split contiguous stream into <= D buckets minimizing peak size') reduces cleanly to answer-space halving."

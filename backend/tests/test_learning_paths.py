@@ -249,6 +249,27 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         "asteroid-collision",
         "car-fleet",
         "largest-rectangle-in-histogram",
+        # W05 Binary Search (10)
+        "binary-search",
+        "search-insert-position",
+        "search-a-2d-matrix",
+        "koko-eating-bananas",
+        "find-minimum-in-rotated-sorted-array",
+        "search-in-rotated-sorted-array",
+        "find-first-and-last-position-of-element-in-sorted-array",
+        "capacity-to-ship-packages-within-d-days",
+        "split-array-largest-sum",
+        "median-of-two-sorted-arrays",
+        # W06 Linked Lists (9)
+        "reverse-linked-list",
+        "merge-two-sorted-lists",
+        "linked-list-cycle",
+        "reorder-list",
+        "remove-nth-node-from-end-of-list",
+        "middle-of-the-linked-list",
+        "copy-list-with-random-pointer",
+        "lru-cache",
+        "reverse-nodes-in-k-group",
     ]
     for slug in core_w01_w02:
         q = client.get(f"/api/questions/{slug}").json()
