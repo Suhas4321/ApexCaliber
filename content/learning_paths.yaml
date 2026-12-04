@@ -1,5 +1,220 @@
 # Phase 1 pilot. Each lesson is reviewed by hand; do not bulk-generate this graph.
 modules:
+  - id: dsa-foundations
+    citadel_id: dsa
+    title: "Drop by Drop: Why DSA, Python Memory, Arrays & Hash Sets"
+    summary: Connect how Python stores variables, lists, strings, and hash buckets to real production latency before solving DSA patterns.
+    position: 1
+    cue_card:
+      elevator_pitch: Algorithmic speed starts with memory layout and Python object rules—variables bind to heap objects, lists pack contiguous pointers, strings allocate on modification, and sets jump directly by hash.
+      pillars:
+        - Assignment binds a name tag to an object in RAM; mutating a shared list changes every alias unless you slice-copy it (`path[:]`).
+        - Indexing `nums[i]` jumps directly in O(1), while `insert(0)`, `pop(0)`, and `nums[l:r]` inside a loop shift or copy N items.
+        - Strings are immutable in Python, so repeated `+=` inside a loop rebuilds strings O(N^2) times compared to `"".join(parts)`.
+        - Hash sets and dicts trade extra RAM for O(1) average lookup, letting single-pass code finish 100,000 items in ~1ms where nested scans time out.
+      tradeoffs:
+        - Hash sets cut lookup time from O(N) to O(1) at the cost of extra memory and immutable/hashable keys.
+      candidate_trap: Calling `x in my_list` or `my_list[l:r]` inside a `for` loop hides an extra O(N) scan or copy inside what looks like a single pass.
+    lessons:
+      - id: dsa-why-production
+        title: "Drop 0: Why Do Engineers Need DSA Beyond Syntax?"
+        summary: An endpoint that feels instant for 10 localhost test rows stalls servers when 100,000 users arrive.
+        position: 1
+        content:
+          situation: You write a clean feature using basic lists and loops. It flies with 10 test orders on your laptop, then freezes at 100% CPU during a Friday evening flash sale with 100,000 items.
+          explanation: Working syntax does not guarantee bounded work. Comparing every item against every other item grows quadratically—doubling input size multiplies work by four. Choosing how data lives in memory (lists for order, sets/dicts for instant lookup, queues for background work, sorted trees for indexes) decides whether a request finishes in 1ms or times out.
+          terms:
+            - {name: Work growth, meaning: "How rapidly total steps rise as input size N scales from 10 to 100,000."}
+            - {name: Lookup budget, meaning: "Roughly 10^8 simple Python-tier operations fit per second before users feel stalls or timeouts."}
+            - {name: Container choice, meaning: "Matching your loop access pattern to lists, hash sets, queues, or sorted indexes."}
+          worked_example: Checking 100,000 ticket codes with nested loops (`for i` inside `for j`) performs roughly 5 billion pair checks (~10 seconds of server stall). Remembering seen codes in a hash set checks each code once (~1 millisecond).
+          second_example_prompt: "Two engineers ship search filters for 200,000 products: one rescans the full catalog list per tag, and one builds a tag-to-product index first. What happens under live traffic?"
+          second_example: Rescanning the list checks 200,000 items on every filter request, saturating CPU cores immediately. The indexed lookup answers directly from matching buckets in sub-millisecond time.
+          misconception: Algorithms are not about memorizing puzzles—they are about preventing avoidable repeated scans and copies in production servers.
+          visual:
+            kind: model
+            title: Same feature on 100,000 concert pass codes
+            tracks:
+              - id: nested-scan
+                title: Nested pair scan — repeated re-reading
+                steps:
+                  - label: 100 codes (dev)
+                    explanation: Two nested loops run ~5,000 checks; localhost feels instant and hides the flaw.
+                    state: {Input size: '100 codes', Pair checks: '~5,000', User wait: '< 1 ms (hides bug)'}
+                  - label: 100,000 codes (prod)
+                    explanation: Nested pairs surge to ~5 billion operations and exhaust the request timeout budget.
+                    state: {Input size: '100,000 codes', Pair checks: '~5 x 10^9', User wait: 'Timeout / Server Stall'}
+              - id: hash-memory
+                title: Single pass with memory — one check per item
+                steps:
+                  - label: 100 codes (dev)
+                    explanation: Each item is checked once and remembered.
+                    state: {Input size: '100 codes', Checks: '100', User wait: '< 1 ms'}
+                  - label: 100,000 codes (prod)
+                    explanation: Work grows proportionally with N, staying comfortably inside a few milliseconds.
+                    state: {Input size: '100,000 codes', Checks: '100,000', User wait: '~1 ms (healthy)'}
+          checks:
+            - prompt: Why does a valid double loop often pass sample tests locally yet fail in production?
+              choices: ["Python runs slower on cloud Linux kernels.", "Small dev inputs hide quadratic O(N^2) step explosion at N = 100,000.", "Local laptops disable CPU caching."]
+              answer: 1
+              explanation: On N = 10, N^2 is only 100 steps; at N = 100,000, it explodes to 10 billion steps.
+            - prompt: You need to reject duplicate API request IDs immediately as 50,000 events arrive per minute. Which structure fits best?
+              choices: ["Scanning a plain Python list from start to end every time.", "Re-sorting all past IDs on every single request.", "A hash set remembering previously seen IDs in O(1) average lookup."]
+              answer: 2
+              explanation: Remembered hash buckets avoid scanning all prior events on every arrival.
+          sources: [https://docs.python.org/3/library/stdtypes.html, https://wiki.python.org/moin/TimeComplexity]
+
+      - id: dsa-python-references
+        title: "Drop 1: Variables Are Name Tags on Heap Objects"
+        summary: Understand object aliasing and slicing (`path[:]`) before loops and recursion surprise you.
+        position: 2
+        prerequisites: [dsa-why-production]
+        content:
+          situation: You save candidate lists with `result.append(path)` in a backtracking loop, mutate `path.pop()`, and suddenly every saved entry inside `result` becomes empty.
+          explanation: In Python, variables do not own private copies of values—they are name tags attached to objects living on the heap. Writing `b = a` attaches two labels to the exact same mutable list object. Rebinding (`b = []`) moves only one label, whereas mutating (`b.append`, `pop`) changes the shared object seen through `a`, `result`, or enclosing scopes.
+          terms:
+            - {name: Heap object, meaning: "The underlying value (list, dict, int, str) stored in memory with an identity."}
+            - {name: Aliasing, meaning: "Two variables or list entries pointing to the same mutable object simultaneously."}
+            - {name: Shallow copy, meaning: "Creating a separate outer container (`path[:]`) so later append/pop edits do not alter saved snapshots."}
+          worked_example: "If `path = [1, 2]` and `result.append(path)`, both `path` and `result[0]` point to one list; calling `path.pop()` turns `result` into `[[1]]`. Appending `path[:]` copies the current snapshot into a fresh list."
+          second_example_prompt: "You create a grid in Python with `grid = [[0] * 3] * 3` and set `grid[0][1] = 9`. Why do all three rows change?"
+          second_example: "Repeating `[0] * 3` inside `* 3` copies references to the same single inner row list three times. Writing `[[0] * 3 for _ in range(3)]` allocates three independent row objects."
+          misconception: "Passing or appending a list does not copy it automatically; use explicit copies (`[:]`, `.copy()`) whenever saving snapshots you will mutate later."
+          checks:
+            - prompt: "You run `path = [4, 5]; out = [path]; path.pop()`. What does `out` evaluate to?"
+              choices: ["[[4]] because `out[0]` and `path` share the same heap list.", "[[4, 5]] because lists copy themselves when placed in another list.", "It raises a SyntaxError."]
+              answer: 0
+              explanation: "The slot `out[0]` points to the exact same list object that `path.pop()` mutated."
+            - prompt: Why does backtracking code write `res.append(path[:])` instead of `res.append(path)`?
+              choices: ["To sort `path` automatically in ascending order.", "To save an independent snapshot before `path.pop()` mutates `path`.", "To make `path` permanently read-only."]
+              answer: 1
+              explanation: "`path[:]` captures a fresh list copy of the current state."
+          sources: [https://docs.python.org/3/reference/datamodel.html]
+
+      - id: dsa-arrays-ram
+        title: "Drop 2: Arrays in RAM vs. Python Lists (Index, Shift & Slice Costs)"
+        summary: Why indexing `nums[50000]` is O(1), while `insert(0, x)` and slicing inside loops slow to O(N^2).
+        position: 3
+        prerequisites: [dsa-python-references]
+        content:
+          situation: "Adding elements to the back of a playlist buffer (`append`) stays fast at 100,000 items, while squeezing items at position 0 (`insert(0, x)`) or slicing sublists in every iteration causes timeouts."
+          explanation: "Contiguous arrays place slots side by side in RAM so jumping straight to index `i` is simple arithmetic (`base + i * stride`, O(1)). Python's `list` stores object pointers contiguously: tail `append()` and `pop()` avoid moving neighbors (amortized O(1)), whereas `insert(0, x)` or `pop(0)` shifts every remaining pointer right or left (`O(N)`). Likewise, slicing `nums[l:r]` allocates and copies a brand-new list of size `r - l` instead of sharing a window view—so passing pointers `(l, r)` directly avoids hidden `O(N^2)` copying."
+          terms:
+            - {name: Contiguous slots, meaning: "Elements laid out sequentially in memory so address calculation reaches any index in one jump."}
+            - {name: Shift penalty, meaning: "Moving N neighbors one slot right/left whenever inserting or deleting at index 0."}
+            - {name: Modulo wrap, meaning: "Computing `(i + k) % len(nums)` so overflowing indices wrap cleanly back to 0 without copying."}
+          worked_example: "Computing a rolling sum by writing `sum(nums[i:i+k])` allocates a k-item copy on every iteration (`O(N * k)`). Tracking two integer indices `(left, right)` adds one element and removes one element in `O(1)` memory and `O(1)` time per step."
+          second_example_prompt: "A ring telemetry buffer stores the latest 8 sensor readings in a fixed array. When index reaches slot 7, where should the next write land?"
+          second_example: Using `(idx + 1) % 8` wraps index `7 -> (7 + 1) % 8 = 0`, reusing slot 0 cleanly in O(1) time without shifting elements or growing the buffer.
+          misconception: Slicing `nums[l:r]` looks tiny in syntax (`5` characters), yet it loops over `r - l` elements in C to build a fresh list copy every time it executes.
+          visual:
+            kind: model
+            title: "Tail operation vs. head insertion in a contiguous list"
+            tracks:
+              - id: tail-append
+                title: "Append to tail — 1 write, zero shifts"
+                steps:
+                  - label: Jump to end
+                    explanation: List tracks length N internally, so tail slot index N is found immediately.
+                    state: {Operation: 'nums.append(9)', Neighbours moved: '0', Cost: 'Amortized O(1)'}
+                  - label: Done
+                    explanation: Existing pointers stay untouched in RAM.
+                    state: {Result: '[4, 7, 1, 9]', Neighbours moved: '0', Cost: 'Fast at 100k+'}
+              - id: head-insert
+                title: "Insert at index 0 — shifts every neighbor right"
+                steps:
+                  - label: Make room at slot 0
+                    explanation: Every existing item from index N-1 down to 0 must slide one slot right first.
+                    state: {Operation: 'nums.insert(0, 9)', Neighbours moved: 'N pointers', Cost: 'O(N) per call'}
+                  - label: Done inside a loop
+                    explanation: Doing this N times turns a single loop into O(N^2) pointer copying.
+                    state: {Result: '[9, 4, 7, 1]', Loop cost: 'N(N+1)/2 shifts', Cost: 'O(N^2) stall'}
+          checks:
+            - prompt: Why does `nums.pop(0)` inside a loop over a 100,000-element Python `list` perform poorly compared to `nums.pop()`?
+              choices: ["`pop()` works only on strings while `pop(0)` works on numbers.", "Python limits `pop()` to lists smaller than 1,000 elements.", "Removing from index 0 shifts every remaining pointer one slot left on each call."]
+              answer: 2
+              explanation: Popping from index 0 forces every trailing item in the contiguous array to shift one slot left (O(N) per call), whereas popping the tail is O(1).
+            - prompt: "You pass slices `nums[l:r]` inside a loop of N steps instead of passing `(l, r)` integer indices. Why is passing indices faster?"
+              choices: ["Slices allocate and copy elements every iteration, whereas indices just pass two integers.", "Slicing converts integers into floats internally.", "Indices skip loop boundary checks in Python."]
+              answer: 0
+              explanation: A slice builds a new shallow-copied list of size r - l; integer bounds require zero allocation.
+          sources: [https://wiki.python.org/moin/TimeComplexity, https://docs.python.org/3/tutorial/datastructures.html]
+
+      - id: dsa-strings-immutability
+        title: "Drop 3: Python Strings & Immutability (`+=` vs. `\"\".join()`)"
+        summary: "Strings cannot change in place—repeated `+` inside loops rebuilds copies while list + join runs linearly."
+        position: 4
+        prerequisites: [dsa-arrays-ram]
+        content:
+          situation: "A log-sanitizing helper loops over 100,000 characters and appends matches using `cleaned += ch`. On small logs it finishes instantly; on large customer exports CPU usage spikes."
+          explanation: "In Python, `str` objects are immutable—there is no buffer slot to overwrite a character in place. When you run `cleaned += ch` inside a loop, Python allocates a brand-new string of length k+1 and copies every earlier character over again (`1 + 2 + ... + N = O(N^2)` character copies). Appending substrings into a `list` and calling `''.join(parts)` once computes the total target size cleanly in O(N). For anagram/character checks, mapping `'a'..'z'` to a fixed 26-slot frequency list (`ord(ch) - ord('a')`) also beats repeatedly re-sorting substrings."
+          terms:
+            - {name: Immutable string, meaning: "Read-only character sequence whose contents cannot change after creation."}
+            - {name: Copy cascade, meaning: "Repeatedly reallocating a growing string (`+=`) inside a loop so total work scales as O(N^2)."}
+            - {name: Frequency table, meaning: "Fixed 26-slot count array or `dict` counting characters in one O(N) pass instead of O(N log N) sorting."}
+          worked_example: "Building `s = ''` with `s += c` over 4 chars allocates `'a'`, `'ab'`, `'abc'`, `'abcd'`. Writing `parts = []`, calling `parts.append(c)`, and returning `''.join(parts)` joins all parts in one final allocation."
+          second_example_prompt: "You need to compare two million-character strings to test whether they are anagrams. Should you sort both strings or count characters?"
+          second_example: Counting each character into a 26-slot frequency list (or `Counter`) visits each letter once in O(N) time and constant alphabet space, avoiding O(N log N) sorting overhead.
+          misconception: String `+=` looks like an O(1) append, yet immutable strings must copy their prefix whenever reassigned or expanded outside narrow CPython optimization paths.
+          checks:
+            - prompt: "Why does `out += ch` inside a 100,000-character loop consume excessive time and temporary RAM?"
+              choices: ["Python converts each character into a new hash table.", "Strings lock the interpreter GIL on every `+` operator.", "Because Python strings are immutable, each `+=` allocates and copies all earlier characters again."]
+              answer: 2
+              explanation: Immutable sequences cannot expand in place safely across arbitrary aliases, so repeated concatenation rebuilds copies.
+            - prompt: "Which approach builds a transformed string in O(N) total work in Python?"
+              choices: ["Concatenating `res = res + ch` on every loop turn.", "Appending characters into a `parts` list and calling `\"\".join(parts)` once at the end.", "Calling `res.sort()` inside the loop."]
+              answer: 1
+              explanation: "`\"\".join(parts)` measures total character length up front and writes every piece once."
+          sources: [https://docs.python.org/3/library/stdtypes.html#text-sequence-type-str, https://wiki.python.org/moin/PythonSpeed/PerformanceTips]
+
+      - id: dsa-hash-and-scale
+        title: "Drop 4: How `set` & `dict` Cheat Linear Scans (And Why `N <= 10^5` Matters)"
+        summary: Trade linear scans for O(1) hash-bucket jumps and build the 10^8 ops/sec constraint reflex.
+        position: 5
+        prerequisites: [dsa-strings-immutability]
+        content:
+          situation: "TicketDhaba must detect duplicated concert pass codes across 100,000 printed tickets before gates open. Checking `if code in seen_list` takes seconds and stalls scanners, whereas `if code in seen_set` finishes in 1 millisecond."
+          explanation: "Checking `code in my_list` inspects elements one by one from index 0 (`O(N)` per check). Inside a loop of N items, that performs N^2 / 2 comparisons—reaching ~5 billion steps when N = 10^5. By contrast, a `set` or `dict` computes `hash(code)` to jump directly to a bucket slot in O(1) average time, reducing 100,000 lookups to ~100,000 total steps (~1ms). Because bucket placement relies on stable hashes, keys in a `set` or `dict` must be immutable/hashable (`int`, `str`, `tuple`)—never mutable lists."
+          terms:
+            - {name: Hash bucket, meaning: "Slot index computed mathematically from a key so membership checks avoid scanning neighbors."}
+            - {name: Hashable key, meaning: "Immutable values (`int`, `str`, `tuple`) whose hash never mutates after insertion."}
+            - {name: 10^8 Ops Reflex, meaning: "At `N <= 10^5`, double loops (`10^10` checks) time out while single-pass hash/pointer loops (`10^5` checks) finish in ~1ms."}
+          worked_example: "For `nums = [2, 1, 3, 1]`, maintain `seen = set()`. On each `x`, check `if x in seen` BEFORE calling `seen.add(x)`. On index 3 (`x = 1`), `1 in seen` returns True immediately in O(1) average time."
+          second_example_prompt: "You want to group strings with matching 26-letter frequency signatures in `defaultdict(list)`. Should the key be `[1, 0, ...]` or `(1, 0, ...)`?"
+          second_example: "Use `tuple(counts)`—passing a `list` raises `TypeError: unhashable type: 'list'`, whereas converting the fixed array to an immutable `tuple` makes hashing valid in Group Anagrams."
+          misconception: "Remember order matters inside a duplicate check—calling `seen.add(x)` before `if x in seen` makes every element falsely detect itself!"
+          visual:
+            kind: model
+            title: "Lookup cost inside a 100,000-item loop: list scan vs. hash set"
+            tracks:
+              - id: list-membership
+                title: "`x in seen_list` — linear scan on every item"
+                steps:
+                  - label: Item #50,000
+                    explanation: "`seen_list` already holds 50,000 values; scanning left-to-right checks them one by one."
+                    state: {Structure: 'seen_list', Checks per item: 'Up to 50,000', Total steps (N=10^5): '~5 x 10^9 (TLE)'}
+                  - label: Budget exceeded
+                    explanation: Quadratic lookups blow past the 2-second runner timeout.
+                    state: {Speed: 'O(N^2)', Outcome: 'Time Limit Exceeded'}
+              - id: set-membership
+                title: "`x in seen_set` — hash function jumps directly"
+                steps:
+                  - label: Item #50,000
+                    explanation: "`hash(x)` indexes straight into a bucket regardless of how many items were inserted before."
+                    state: {Structure: 'seen_set', Checks per item: '~1 bucket probe', Total steps (N=10^5): '~100,000 (~1ms)'}
+                  - label: Check then store
+                    explanation: Checking membership before adding detects duplicates cleanly in a single pass.
+                    state: {Speed: 'O(N) avg', Outcome: 'Fast & production-safe'}
+          checks:
+            - prompt: "A problem states `1 <= len(nums) <= 10^5`. Why does a nested O(N^2) solution risk timing out?"
+              choices: ["10^5 items overflows 64-bit integer addition.", "Python sets cannot store more than 10,000 numbers.", "10^5 squared reaches ~10^10 checks, far past the ~10^8 ops/sec runner budget."]
+              answer: 2
+              explanation: Knowing `N^2 = 10^10 >> 10^8` lets you spot before coding that a single pass or sorting is required.
+            - prompt: "Why can `tuple(counts)` be used as a Python dictionary key while `list(counts)` raises `TypeError: unhashable type: 'list'`?"
+              choices: ["Tuples are immutable so their hash value stays constant across lookups, unlike mutable lists.", "Tuples take up zero bytes in RAM.", "Dictionaries only allow keys of length 2."]
+              answer: 0
+              explanation: Mutable lists could change after insertion and disappear from their hashed bucket, so Python forbids hashing them.
+          sources: [https://docs.python.org/3/glossary.html#term-hashable, https://wiki.python.org/moin/TimeComplexity]
   - id: os-foundations
     citadel_id: os_concurrency
     title: From a running program to a safe shared counter
@@ -1072,3 +1287,4 @@ challenges:
   - {slug: database-normalization, requires: [db-normalization]}
   - {slug: sql-lost-update-optimistic-lock, requires: [db-isolation]}
   - {slug: heap-pages-and-scans, requires: [db-pages]}
+  - {slug: contains-duplicate, requires: [dsa-hash-and-scale]}

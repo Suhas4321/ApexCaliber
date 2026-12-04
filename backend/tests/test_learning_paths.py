@@ -54,7 +54,7 @@ def test_os_foundations_unlock_in_order_and_backup_mastery(client, backup_dir):
 
     summary = client.get("/api/learning-paths/summary").json()
     assert summary["concepts_mastered"] >= 1
-    assert summary["total_concepts"] == 30
+    assert summary["total_concepts"] == 35
     assert "challenges_solved" in summary
     saved = json.loads((backup_dir / "user_data.json").read_text())
     assert any(row["lesson_id"] == "os-process" and row["mastered"] for row in saved["tables"]["lesson_progress"])
@@ -89,7 +89,7 @@ def test_db_path_starts_with_tables_not_joins(client):
 
 
 def test_every_lesson_has_an_authored_transfer_prompt(client):
-    for citadel in ("os_concurrency", "sql_dbms", "computer_networking", "backend_apis", "python_data", "ai_resume"):
+    for citadel in ("dsa", "os_concurrency", "sql_dbms", "computer_networking", "backend_apis", "python_data", "ai_resume"):
         path = client.get(f"/api/learning-paths/{citadel}")
         assert path.status_code == 200
         for module in path.json()["modules"]:
@@ -153,7 +153,8 @@ def test_authoring_graph_rejects_cycles_and_duplicate_challenge_mappings(tmp_pat
     path = tmp_path / "learning_paths.yaml"
 
     cyclic = deepcopy(valid)
-    cyclic["modules"][0]["lessons"][0]["prerequisites"] = ["os-mutex"]
+    os_mod = next(m for m in cyclic["modules"] if m["id"] == "os-foundations")
+    os_mod["lessons"][0]["prerequisites"] = ["os-mutex"]
     path.write_text(yaml.safe_dump(cyclic))
     with pytest.raises(ValueError, match="cycle"):
         read_learning_paths(path)
@@ -163,3 +164,36 @@ def test_authoring_graph_rejects_cycles_and_duplicate_challenge_mappings(tmp_pat
     path.write_text(yaml.safe_dump(duplicate))
     with pytest.raises(ValueError, match="duplicate challenge mapping"):
         read_learning_paths(path)
+
+
+def test_dsa_foundations_ramp_and_experienced_fast_track(client, backup_dir):
+    path = client.get("/api/learning-paths/dsa")
+    assert path.status_code == 200
+    lessons = path.json()["modules"][0]["lessons"]
+    assert [item["id"] for item in lessons] == [
+        "dsa-why-production",
+        "dsa-python-references",
+        "dsa-arrays-ram",
+        "dsa-strings-immutability",
+        "dsa-hash-and-scale",
+    ]
+    assert lessons[0]["ready"] and not lessons[1]["ready"]
+
+    q_before = client.get("/api/questions/contains-duplicate").json()
+    assert len(q_before["required_lessons"]) == 5
+    assert all(not item["mastered"] for item in q_before["required_lessons"])
+    assert client.post("/api/questions/contains-duplicate/run", json={"code": "pass"}).status_code == 409
+
+    skipped = client.post("/api/learning-paths/dsa/fast-track")
+    assert skipped.status_code == 200
+    assert skipped.json() == {"citadel_id": "dsa", "mastered_count": 5, "unlocked": True}
+
+    q_after = client.get("/api/questions/contains-duplicate").json()
+    assert all(item["mastered"] for item in q_after["required_lessons"])
+    saved = json.loads((backup_dir / "user_data.json").read_text())
+    assert any(row["lesson_id"] == "dsa-hash-and-scale" and row["mastered"] for row in saved["tables"]["lesson_progress"])
+
+    sol = "class Solution:\n    def containsDuplicate(self, nums):\n        return len(set(nums)) < len(nums)\n"
+    run_res = client.post("/api/questions/contains-duplicate/run", json={"code": sol})
+    assert run_res.status_code == 200
+    assert run_res.json()["passed"] is True

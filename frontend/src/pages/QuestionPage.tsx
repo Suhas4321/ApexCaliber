@@ -117,6 +117,8 @@ function QuestionWorkspace() {
   const [referenceTrace, setReferenceTrace] = useState<Trace | null>(null)
   const [referenceLoading, setReferenceLoading] = useState(false)
   const [referenceError, setReferenceError] = useState<string | null>(null)
+  const [fastTracking, setFastTracking] = useState(false)
+  const [fastTrackError, setFastTrackError] = useState<string | null>(null)
 
   const [stepIndex, setStepIndex] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -476,6 +478,23 @@ function QuestionWorkspace() {
     )
   }
 
+  const handleSkipFoundations = async () => {
+    if (hostedAuthEnabled || !question) return
+    setFastTracking(true)
+    setFastTrackError(null)
+    try {
+      await api.fastTrackPath(question.citadel_id || 'dsa')
+      const refreshed = await api.question(slug)
+      setQuestion(refreshed)
+      setProgress(refreshed.progress)
+      progressRef.current = refreshed.progress
+    } catch (e) {
+      setFastTrackError(e instanceof Error ? e.message : 'Could not fast-track prerequisites')
+    } finally {
+      setFastTracking(false)
+    }
+  }
+
   const prerequisiteLessons = question.required_lessons
   const missingLessons = progress.solved ? [] : prerequisiteLessons.filter((lesson) => !lesson.mastered)
   if (missingLessons.length > 0) {
@@ -484,13 +503,15 @@ function QuestionWorkspace() {
         <Link to={`/world/${question.world_id}`} className="inline-flex items-center gap-2 text-sm text-muted hover:text-chalk">
           <ArrowLeft size={16} /> Back to {question.world_name}
         </Link>
-        <div className="rounded-3xl border border-line bg-panel p-7 sm:p-9">
-          <div className="text-xs font-semibold uppercase tracking-widest text-cyan">Your route to this question</div>
-          <h1 className="mt-2 font-plate text-3xl font-semibold text-chalk">Start with the first idea</h1>
-          <p className="mt-3 leading-7 text-muted">
-            Before {question.title}, learn these ideas in order. Each short lesson uses a familiar situation and a worked example. We will bring you back here when you finish.
-          </p>
-          <ol className="mt-6 space-y-3">
+        <div className="rounded-3xl border border-line bg-panel p-7 sm:p-9 space-y-5">
+          <div>
+            <div className="text-xs font-semibold uppercase tracking-widest text-cyan">Your route to this question</div>
+            <h1 className="mt-2 font-plate text-3xl font-semibold text-chalk">Start with the first idea</h1>
+            <p className="mt-3 leading-7 text-muted">
+              Before {question.title}, learn these ideas drop by drop. Each short module pairs a production reason with Python memory reality, then drops you straight back here.
+            </p>
+          </div>
+          <ol className="space-y-3">
             {prerequisiteLessons.map((lesson, index) => (
               <li
                 key={lesson.id}
@@ -506,12 +527,25 @@ function QuestionWorkspace() {
               </li>
             ))}
           </ol>
-          <Link
-            to={`/lesson/${missingLessons[0].id}?practice=${encodeURIComponent(slug)}`}
-            className="mt-6 inline-flex rounded-xl bg-cyan px-5 py-3 text-sm font-semibold text-[var(--study-on-accent)]"
-          >
-            {prerequisiteLessons.length === missingLessons.length ? 'Start' : 'Continue'}: {missingLessons[0].title} →
-          </Link>
+          {fastTrackError && <ErrorNote message={fastTrackError} />}
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <Link
+              to={`/lesson/${missingLessons[0].id}?practice=${encodeURIComponent(slug)}`}
+              className="inline-flex min-h-[44px] items-center rounded-xl bg-action px-5 py-3 text-sm font-semibold text-[var(--study-on-accent)] hover:bg-action-hi focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+            >
+              {prerequisiteLessons.length === missingLessons.length ? 'Start' : 'Continue'}: {missingLessons[0].title} →
+            </Link>
+            {question.citadel_id === 'dsa' && !hostedAuthEnabled && (
+              <button
+                type="button"
+                disabled={fastTracking}
+                onClick={handleSkipFoundations}
+                className="inline-flex min-h-[44px] items-center rounded-xl border border-line-strong bg-panel-2 px-4 py-2.5 text-xs font-medium text-muted hover:text-chalk disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+              >
+                {fastTracking ? 'Unlocking…' : 'I already write Python fluently — unlock question'}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     )

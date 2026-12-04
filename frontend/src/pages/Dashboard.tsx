@@ -5,7 +5,7 @@ import {
   Terminal,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { LearningPath, LessonStep } from '../api/learningTypes'
 import type { QuestionSummary, World } from '../api/types'
@@ -208,9 +208,27 @@ function resolveHeroFocus(worlds: World[], paths: Record<string, LearningPath>):
       title: activeLesson.title,
       description: activeLesson.summary,
       actionLabel: 'Continue Lab',
-      url: `/lesson/${activeLesson.id}`,
+      url:
+        pathWithProgress.citadel_id === 'dsa'
+          ? `/lesson/${activeLesson.id}?practice=contains-duplicate`
+          : `/lesson/${activeLesson.id}`,
       citadel: getCitadel(pathWithProgress.citadel_id),
       lesson: activeLesson,
+    }
+  }
+
+  const dsaNext = nextLesson(paths.dsa)
+  const totalSolvedAny = worlds.reduce((sum, w) => sum + w.solved, 0)
+  if (dsaNext && totalSolvedAny === 0 && (!quest || quest.reason === 'next')) {
+    return {
+      kind: 'lesson',
+      eyebrow: 'Guided Ramp · Drop by Drop',
+      title: dsaNext.title,
+      description: dsaNext.summary,
+      actionLabel: 'Start Foundations',
+      url: `/lesson/${dsaNext.id}?practice=contains-duplicate`,
+      citadel: getCitadel('dsa'),
+      lesson: dsaNext,
     }
   }
 
@@ -256,10 +274,13 @@ function resolveHeroFocus(worlds: World[], paths: Record<string, LearningPath>):
 
 export default function Dashboard() {
   const { citadelId } = useParams<{ citadelId?: string }>()
+  const navigate = useNavigate()
   const selected = citadelId ? getCitadel(citadelId) : null
   const [worlds, setWorlds] = useState<World[] | null>(null)
   const [paths, setPaths] = useState<Record<string, LearningPath>>({})
   const [error, setError] = useState<string | null>(null)
+  const [fastTracking, setFastTracking] = useState(false)
+  const [fastTrackError, setFastTrackError] = useState<string | null>(null)
   const { solved: designSolved, total: designTotal } = useSystemDesignProgress()
 
   useEffect(() => {
@@ -329,18 +350,38 @@ export default function Dashboard() {
     )
   }
 
+  const handleFastTrackDsa = async () => {
+    if (hostedAuthEnabled) return
+    setFastTracking(true)
+    setFastTrackError(null)
+    try {
+      await api.fastTrackPath('dsa')
+      const updatedDsa = await api.learningPath('dsa').catch(() => null)
+      if (updatedDsa) {
+        setPaths((prev) => ({ ...prev, dsa: updatedDsa }))
+      }
+      navigate('/q/contains-duplicate')
+    } catch (e) {
+      setFastTrackError(e instanceof Error ? e.message : 'Could not fast-track foundations')
+    } finally {
+      setFastTracking(false)
+    }
+  }
+
   if (selected) {
     const path = paths[selected.id]
     const readyLesson = nextLesson(path)
     const firstTopic = activeWorlds.find((world) => world.questions.length > 0 && world.status !== 'coming_soon')
     const trackMeta = STUDIO_TRACKS.find((track) => track.id === selected.id)
     const primaryUrl = readyLesson
-      ? `/lesson/${readyLesson.id}`
+      ? selected.id === 'dsa'
+        ? `/lesson/${readyLesson.id}?practice=contains-duplicate`
+        : `/lesson/${readyLesson.id}`
       : firstTopic
       ? `/world/${firstTopic.id}`
       : `/learn/${selected.id}`
     const primaryLabel = readyLesson
-      ? `Resume: ${readyLesson.title}`
+      ? `Start Drop: ${readyLesson.title}`
       : firstTopic
       ? 'Open track labs'
       : 'View track syllabus'
@@ -354,16 +395,29 @@ export default function Dashboard() {
         >
           <header className="study-heading study-heading-category">
             <span className="study-eyebrow">{trackMeta?.tag ?? 'Engineering Track'}</span>
-            <h1>{selected.shortName}</h1>
+            <h1>{trackMeta?.title ?? selected.shortName}</h1>
             <p>{trackMeta?.blurb ?? selected.description}</p>
-            <Link
-              className="study-button"
-              to={primaryUrl}
-              state={readyLesson ? { citadelId: selected.id } : undefined}
-            >
-              {primaryLabel}
-              <ArrowRight size={17} />
-            </Link>
+            <div className="flex flex-wrap items-center gap-3">
+              <Link
+                className="study-button"
+                to={primaryUrl}
+                state={readyLesson ? { citadelId: selected.id } : undefined}
+              >
+                {primaryLabel}
+                <ArrowRight size={17} />
+              </Link>
+              {selected.id === 'dsa' && readyLesson && !hostedAuthEnabled && (
+                <button
+                  type="button"
+                  disabled={fastTracking}
+                  onClick={handleFastTrackDsa}
+                  className="study-outline-button disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                >
+                  {fastTracking ? 'Unlocking W01…' : 'I already know Python — skip to W01'}
+                </button>
+              )}
+            </div>
+            {fastTrackError && <div className="mt-3"><ErrorNote message={fastTrackError} /></div>}
           </header>
           <SubjectArtwork subject={selected.id} />
         </div>
@@ -460,7 +514,7 @@ export default function Dashboard() {
       id: citadel.id,
       to: track.to,
       tag: track.tag,
-      title: citadel.shortName,
+      title: track.title || citadel.shortName,
       blurb: track.blurb,
       pct,
       summary: `${unitLabel} · ${totalItems > 0 ? `${solvedItems}/${totalItems} solved` : 'Practice ready'}`,
@@ -545,13 +599,24 @@ export default function Dashboard() {
               </Link>
 
               {!hostedAuthEnabled ? (
-                <Link
-                  to="/playground"
-                  className="study-outline-button active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
-                >
-                  <Terminal size={15} aria-hidden="true" />
-                  <span>Open Sandbox</span>
-                </Link>
+                hero.kind === 'lesson' && hero.citadel.id === 'dsa' ? (
+                  <button
+                    type="button"
+                    disabled={fastTracking}
+                    onClick={handleFastTrackDsa}
+                    className="study-outline-button active:scale-[0.985] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                  >
+                    <span>{fastTracking ? 'Unlocking W01…' : 'I already know Python — skip to W01'}</span>
+                  </button>
+                ) : (
+                  <Link
+                    to="/playground"
+                    className="study-outline-button active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                  >
+                    <Terminal size={15} aria-hidden="true" />
+                    <span>Open Sandbox</span>
+                  </Link>
+                )
               ) : (
                 <Link
                   to="/finder"
@@ -562,6 +627,7 @@ export default function Dashboard() {
                 </Link>
               )}
             </div>
+            {fastTrackError && <ErrorNote message={fastTrackError} />}
 
             <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-line font-mono text-2xs">
               {qStages ? (

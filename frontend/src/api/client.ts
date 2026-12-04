@@ -43,6 +43,11 @@ const json = (body: unknown) => JSON.stringify(body)
 export const api = {
   learningSummary: () => request<LearningSummary>('/api/learning-paths/summary'),
   learningPath: (citadelId: string) => request<LearningPath>(`/api/learning-paths/${citadelId}`),
+  fastTrackPath: (citadelId: string) =>
+    request<{ citadel_id: string; mastered_count: number; unlocked: boolean }>(
+      `/api/learning-paths/${citadelId}/fast-track`,
+      { method: 'POST' },
+    ),
   lesson: (lessonId: string) => request<LessonDetail>(`/api/lessons/${lessonId}`),
   checkLesson: (lessonId: string, checkIndex: number, answer: number) =>
     request<CheckResult>(`/api/lessons/${lessonId}/checks/${checkIndex}`, { method: 'POST', body: json({ answer }) }),

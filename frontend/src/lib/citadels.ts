@@ -99,8 +99,9 @@ export interface StudioTrackMeta {
 const STUDIO_TRACK_DEFINITIONS: Array<{ id: string; title?: string; to?: string; tag: string; blurb: string }> = [
   {
     id: 'dsa',
-    tag: 'Patterns & Traces',
-    blurb: 'Sliding windows, trees, DP grids, and line-by-line Python execution traces.',
+    title: 'Python & DSA',
+    tag: 'Foundations → W01–W12',
+    blurb: 'Drop-by-drop Python references, RAM arrays, and hash sets directly into 115 trace-backed DSA patterns.',
   },
   {
     id: 'system_design',

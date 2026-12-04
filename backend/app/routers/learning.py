@@ -175,3 +175,27 @@ def check_lesson(lesson_id: str, check_index: int, body: CheckAnswer, session: S
     auto_dump(session)
     return {"correct": correct, "explanation": check["explanation"],
             "passed_checks": progress.passed_checks, "mastered": progress.mastered}
+
+
+@router.post("/learning-paths/{citadel_id}/fast-track")
+def fast_track_citadel(citadel_id: str, session: Session = Depends(get_session), user_id: str = Depends(require_student)):
+    """Mark all foundational lessons in a citadel as mastered for experienced learners."""
+    modules = session.scalars(select(LearningModule).where(LearningModule.citadel_id == citadel_id)).all()
+    if not modules:
+        raise HTTPException(404, "No authored learning path for this citadel yet")
+    module_ids = [m.id for m in modules]
+    lessons = session.scalars(select(Lesson).where(Lesson.module_id.in_(module_ids))).all()
+    now = utcnow()
+    for lesson in lessons:
+        progress = session.get(LessonProgress, (user_id, lesson.id)) or LessonProgress(
+            user_id=user_id, lesson_id=lesson.id, passed_checks=[]
+        )
+        checks_count = len((lesson.content or {}).get("checks", []))
+        progress.passed_checks = list(range(checks_count))
+        progress.mastered = True
+        if progress.mastered_at is None:
+            progress.mastered_at = now
+        session.add(progress)
+    session.commit()
+    auto_dump(session)
+    return {"citadel_id": citadel_id, "mastered_count": len(lessons), "unlocked": True}

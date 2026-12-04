@@ -1,24 +1,40 @@
 import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, LockKeyhole } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { LearningPath } from '../api/learningTypes'
 import { ErrorNote, Skeleton } from '../components/ui'
+import { hostedAuthEnabled } from '../lib/auth'
 import { getCitadel } from '../lib/citadels'
 
 export default function LearningPathPage() {
   const { citadelId = '' } = useParams()
+  return <LearningPathView key={citadelId} citadelId={citadelId} />
+}
+
+function LearningPathView({ citadelId }: { citadelId: string }) {
+  const navigate = useNavigate()
   const [path, setPath] = useState<LearningPath | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [skipBusy, setSkipBusy] = useState(false)
+  const [skipError, setSkipError] = useState<string | null>(null)
   const [openModules, setOpenModules] = useState<Record<string, boolean>>({})
+
   useEffect(() => {
     let active = true
-    setPath(null)
-    setError(null)
-    setOpenModules({})
-    api.learningPath(citadelId).then((item) => { if (active) setPath(item) }).catch((e) => { if (active) setError(e.message) })
-    return () => { active = false }
+    api
+      .learningPath(citadelId)
+      .then((item) => {
+        if (active) setPath(item)
+      })
+      .catch((e) => {
+        if (active) setError(e instanceof Error ? e.message : String(e))
+      })
+    return () => {
+      active = false
+    }
   }, [citadelId])
+
   const citadel = getCitadel(citadelId)
 
   if (error) return <div className="shell py-8"><ErrorNote message={error} /></div>
@@ -26,6 +42,20 @@ export default function LearningPathPage() {
   const lessons = path.modules.flatMap((module) => module.lessons)
   const done = lessons.filter((lesson) => lesson.mastered).length
   const nextLesson = lessons.find((lesson) => lesson.ready && !lesson.mastered)
+
+  const handleFastTrackDsa = async () => {
+    if (hostedAuthEnabled) return
+    setSkipBusy(true)
+    setSkipError(null)
+    try {
+      await api.fastTrackPath(citadelId)
+      navigate('/q/contains-duplicate')
+    } catch (e) {
+      setSkipError(e instanceof Error ? e.message : 'Could not fast-track foundations')
+    } finally {
+      setSkipBusy(false)
+    }
+  }
 
   return <div className="study-page study-reading study-syllabus space-y-8">
     <header className="space-y-4">
@@ -35,7 +65,20 @@ export default function LearningPathPage() {
         <h1 className="mt-3 font-plate text-3xl font-semibold text-chalk">{citadel.shortName}: start with the foundations</h1>
         <p className="mt-2 max-w-2xl text-muted">One small idea at a time. See it in a real situation, work through an example, then check your understanding.</p>
         <div className="mt-6 flex items-center gap-4"><div role="progressbar" aria-label={`${citadel.shortName} concept progress`} aria-valuenow={done} aria-valuemin={0} aria-valuemax={lessons.length} className="h-2 flex-1 overflow-hidden rounded-full bg-panel-3"><div className="h-full rounded-full bg-cyan" style={{ width: `${lessons.length ? done / lessons.length * 100 : 0}%` }} /></div><span className="text-sm text-muted">{done} of {lessons.length} concepts</span></div>
-        {nextLesson ? <Link to={`/lesson/${nextLesson.id}`} className="study-button mt-5">Continue: {nextLesson.title} <ArrowRight size={16} /></Link> : lessons.length > 0 && done === lessons.length ? <p className="mt-5 text-sm font-semibold text-success">Route complete. Revisit any lesson or try a practice challenge.</p> : null}
+        <div className="mt-5 flex flex-wrap items-center gap-3">
+          {nextLesson ? <Link to={citadelId === 'dsa' ? `/lesson/${nextLesson.id}?practice=contains-duplicate` : `/lesson/${nextLesson.id}`} className="study-button">Continue: {nextLesson.title} <ArrowRight size={16} /></Link> : lessons.length > 0 && done === lessons.length ? <p className="text-sm font-semibold text-success">Route complete. Revisit any lesson or try a practice challenge.</p> : null}
+          {citadelId === 'dsa' && nextLesson && !hostedAuthEnabled && (
+            <button
+              type="button"
+              disabled={skipBusy}
+              onClick={handleFastTrackDsa}
+              className="study-outline-button disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+            >
+              {skipBusy ? 'Unlocking W01…' : 'Already write Python? Skip straight to W01'}
+            </button>
+          )}
+        </div>
+        {skipError && <div className="mt-3"><ErrorNote message={skipError} /></div>}
       </div>
     </header>
 
