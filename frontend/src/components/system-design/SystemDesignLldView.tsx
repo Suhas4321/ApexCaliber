@@ -71,34 +71,34 @@ export default function SystemDesignLldView({
             />
           )}
 
-          <div className="rounded-xl border border-line bg-panel-2 p-4 sm:p-5 space-y-2">
-            <span className="inline-flex items-center rounded-md bg-[var(--study-accent)]/12 border border-[var(--study-accent)]/30 px-2.5 py-0.5 font-mono text-xs uppercase tracking-wider text-[var(--study-accent)] font-semibold">
+          <section className="border-t border-line pt-6 space-y-2">
+            <span className="block font-mono text-xs font-semibold uppercase tracking-wider text-[var(--study-accent)]">
               Core Domain Rule &amp; Concurrency Guard
             </span>
-            <p className="font-mono text-xs sm:text-sm leading-relaxed text-chalk pt-1">
+            <p className="font-mono text-xs sm:text-sm leading-relaxed text-chalk">
               {lld.invariant}
             </p>
-          </div>
+          </section>
 
-          <section className="space-y-3">
-            <h2 className="font-plate text-base font-semibold text-chalk">
-              Class &amp; Interface Responsibilities (Clean Separation)
+          <section className="border-t border-line pt-6 space-y-3">
+            <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-muted">
+              Class &amp; Interface Responsibilities
             </h2>
-            <div className="overflow-hidden rounded-xl border border-line bg-panel">
+            <div className="overflow-x-auto border-t border-b border-line">
               <table className="w-full border-collapse text-left text-xs sm:text-sm">
                 <thead>
-                  <tr className="border-b border-line bg-panel-2 font-semibold text-muted">
-                    <th className="py-2.5 px-4 w-52">Class / Interface</th>
-                    <th className="py-2.5 px-4">Single Responsibility &amp; Contract</th>
+                  <tr className="border-b border-line font-mono text-xs uppercase tracking-wider text-muted">
+                    <th className="py-2.5 pr-4 w-56 font-semibold">Class / Interface</th>
+                    <th className="py-2.5 pl-4 font-semibold">Single Responsibility &amp; Contract</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
                   {lld.classes.map((c) => (
                     <tr key={c.name}>
-                      <td className="py-2.5 px-4 font-mono text-xs font-semibold text-chalk">
+                      <td className="py-3 pr-4 font-mono text-xs font-semibold text-chalk align-top">
                         {c.name}
                       </td>
-                      <td className="py-2.5 px-4 text-muted leading-relaxed">{c.role}</td>
+                      <td className="py-3 pl-4 text-muted leading-relaxed">{c.role}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -111,9 +111,9 @@ export default function SystemDesignLldView({
       {/* STEP 2: Interactive Domain & Concurrency Simulator */}
       {activeStep === 2 && (
         <div className="space-y-4">
-          <div className="rounded-xl border border-line bg-panel-2 px-4 py-3 text-xs sm:text-sm text-muted leading-relaxed">
+          <p className="text-sm text-muted leading-relaxed">
             Test concurrency conflicts and domain transitions interactively before inspecting the Python classes.
-          </div>
+          </p>
           <LldDomainSimulator problemId={lld.id} problemTitle={lld.title} />
         </div>
       )}

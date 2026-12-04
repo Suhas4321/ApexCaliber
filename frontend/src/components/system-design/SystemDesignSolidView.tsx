@@ -57,23 +57,24 @@ export default function SystemDesignSolidView({
             stories={solid.stories}
           />
 
-          <section className="rounded-2xl border border-line bg-panel p-5 sm:p-6 space-y-4">
-            <h2 className="font-plate text-base font-semibold text-chalk">
+          <section className="border-t border-line pt-6 space-y-3">
+            <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-muted">
               Core Mental Model
             </h2>
-            <p className="text-sm sm:text-base leading-relaxed text-chalk">
-              <strong className="font-semibold">Analogy: </strong>
-              <span className="text-muted">{solid.analogy}</span>
-            </p>
-
-            <div className="rounded-xl border border-line bg-panel-2 p-4 space-y-1.5">
-              <span className="inline-flex items-center rounded-md border border-[var(--study-accent)]/30 bg-[var(--study-accent)]/10 px-2 py-0.5 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--study-accent)]">
-                Production Scenario
-              </span>
-              <p className="text-sm leading-relaxed text-chalk pt-1">
-                {solid.companyScenario}
-              </p>
-            </div>
+            <dl className="divide-y divide-line border-t border-b border-line text-sm">
+              <div className="grid grid-cols-1 gap-1 py-3.5 sm:grid-cols-[150px_1fr] sm:gap-4">
+                <dt className="font-mono text-xs font-semibold uppercase tracking-wider text-muted pt-0.5">
+                  Analogy
+                </dt>
+                <dd className="leading-relaxed text-chalk">{solid.analogy}</dd>
+              </div>
+              <div className="grid grid-cols-1 gap-1 py-3.5 sm:grid-cols-[150px_1fr] sm:gap-4">
+                <dt className="font-mono text-xs font-semibold uppercase tracking-wider text-[var(--study-accent)] pt-0.5">
+                  Production Case
+                </dt>
+                <dd className="leading-relaxed text-chalk">{solid.companyScenario}</dd>
+              </div>
+            </dl>
           </section>
         </div>
       )}
@@ -81,39 +82,39 @@ export default function SystemDesignSolidView({
       {/* STEP 2: Interactive Simulator */}
       {activeStep === 2 && (
         <div className="space-y-4">
-          <div className="rounded-xl border border-line bg-panel-2 px-4 py-3 text-xs sm:text-sm text-muted leading-relaxed">
+          <p className="text-sm text-muted leading-relaxed">
             Experiment with the interactive scenario below to observe what breaks under tight coupling versus clean interface separation.
-          </div>
+          </p>
           <SolidPrincipleSimulator letter={solid.letter} name={solid.name} />
         </div>
       )}
 
       {/* STEP 3: When to Apply (YAGNI) + Messy vs Clean Refactor */}
       {activeStep === 3 && (
-        <div className="space-y-6">
+        <div className="space-y-7">
           <section className="space-y-3">
-            <h2 className="font-plate text-base font-semibold text-chalk">
+            <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-muted">
               When to Apply vs. When NOT to Apply (YAGNI)
             </h2>
-            <div className="overflow-hidden rounded-xl border border-line bg-panel">
+            <div className="overflow-x-auto border-t border-b border-line">
               <table className="w-full border-collapse text-left text-xs sm:text-sm">
                 <thead>
-                  <tr className="border-b border-line bg-panel-2 font-semibold text-muted">
-                    <th className="py-2.5 px-4 w-1/2">When to Apply {solid.letter}</th>
-                    <th className="py-2.5 px-4 w-1/2">When NOT to Apply (YAGNI)</th>
+                  <tr className="border-b border-line font-mono text-xs uppercase tracking-wider text-muted">
+                    <th className="py-2.5 pr-4 w-1/2 font-semibold">When to Apply {solid.letter}</th>
+                    <th className="py-2.5 pl-4 w-1/2 font-semibold">When NOT to Apply (YAGNI)</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-line">
+                <tbody>
                   <tr>
-                    <td className="py-3 px-4 align-top text-chalk">
-                      <ul className="list-disc list-inside space-y-1.5 text-muted">
+                    <td className="py-3.5 pr-4 align-top">
+                      <ul className="list-disc list-inside space-y-1.5 text-chalk leading-relaxed">
                         {solid.whenToUse.map((w, i) => (
                           <li key={i}>{w}</li>
                         ))}
                       </ul>
                     </td>
-                    <td className="py-3 px-4 align-top text-chalk">
-                      <ul className="list-disc list-inside space-y-1.5 text-muted">
+                    <td className="py-3.5 pl-4 align-top border-l border-line">
+                      <ul className="list-disc list-inside space-y-1.5 text-muted leading-relaxed">
                         {solid.whenNotToUse.map((w, i) => (
                           <li key={i}>{w}</li>
                         ))}

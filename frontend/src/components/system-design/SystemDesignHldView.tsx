@@ -96,55 +96,61 @@ export default function SystemDesignHldView({
             />
           )}
 
-          <section className="space-y-3">
-            <h2 className="font-plate text-base font-semibold text-chalk">
+          <section className="border-t border-line pt-6 space-y-3">
+            <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-muted">
               Scale Targets &amp; Latency Budget
             </h2>
-            <div className="overflow-x-auto rounded-xl border border-line bg-panel">
+            <div className="overflow-x-auto border-t border-b border-line">
               <table className="w-full border-collapse text-left text-xs sm:text-sm">
                 <thead>
-                  <tr className="border-b border-line bg-panel-2 font-semibold text-muted">
-                    <th className="py-2.5 px-4">Daily Active Scale</th>
-                    <th className="py-2.5 px-4">Peak Concurrency</th>
-                    <th className="py-2.5 px-4">Latency Target</th>
-                    <th className="py-2.5 px-4">Workload Profile</th>
+                  <tr className="border-b border-line font-mono text-xs uppercase tracking-wider text-muted">
+                    <th className="py-2.5 pr-4 font-semibold">Daily Active Scale</th>
+                    <th className="py-2.5 px-4 font-semibold">Peak Concurrency</th>
+                    <th className="py-2.5 px-4 font-semibold">Latency Target</th>
+                    <th className="py-2.5 pl-4 font-semibold">Workload Profile</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr>
-                    <td className="py-3 px-4 font-mono text-xs text-chalk">{hld.scale.dau}</td>
+                    <td className="py-3 pr-4 font-mono text-xs text-chalk">{hld.scale.dau}</td>
                     <td className="py-3 px-4 font-mono text-xs text-chalk">{hld.scale.peakRps}</td>
                     <td className="py-3 px-4 font-mono text-xs text-chalk">{hld.scale.latency}</td>
-                    <td className="py-3 px-4 font-mono text-xs text-muted">{hld.scale.ratio}</td>
+                    <td className="py-3 pl-4 font-mono text-xs text-muted">{hld.scale.ratio}</td>
                   </tr>
                 </tbody>
               </table>
             </div>
           </section>
 
-          <section className="rounded-2xl border border-amber/30 bg-panel p-5 sm:p-6 space-y-4">
+          <section className="border-t border-line pt-6 space-y-3.5">
             <div className="flex items-center gap-2">
-              <Flame size={16} className="text-amber shrink-0" aria-hidden="true" />
-              <h2 className="font-plate text-base font-semibold text-chalk">
+              <Flame size={15} className="text-amber shrink-0" aria-hidden="true" />
+              <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-amber">
                 Why the Single-Server Version Breaks First
               </h2>
             </div>
 
-            <p className="text-sm leading-relaxed text-chalk">
-              <strong className="font-semibold">Day-Zero Setup: </strong>
-              <span className="text-muted">{hld.naiveFailure.setup}</span>
-            </p>
-
-            <div className="rounded-xl border border-line bg-panel-2 p-4 space-y-2.5 text-sm">
-              <span className="inline-flex items-center rounded-md bg-amber/15 border border-amber/30 px-2.5 py-0.5 font-mono text-xs uppercase tracking-wider text-amber font-semibold">
-                Breaking Point · {hld.naiveFailure.breakingPoint}
-              </span>
-              <ul className="list-disc list-inside space-y-1.5 text-muted leading-relaxed">
-                {hld.naiveFailure.crashes.map((cr, idx) => (
-                  <li key={idx}>{cr}</li>
-                ))}
-              </ul>
-            </div>
+            <dl className="divide-y divide-line border-t border-b border-line text-sm">
+              <div className="grid grid-cols-1 gap-1 py-3 sm:grid-cols-[150px_1fr] sm:gap-4">
+                <dt className="font-mono text-xs font-semibold uppercase tracking-wider text-muted pt-0.5">
+                  Day-Zero Setup
+                </dt>
+                <dd className="leading-relaxed text-chalk">{hld.naiveFailure.setup}</dd>
+              </div>
+              <div className="grid grid-cols-1 gap-1 py-3 sm:grid-cols-[150px_1fr] sm:gap-4">
+                <dt className="font-mono text-xs font-semibold uppercase tracking-wider text-amber pt-0.5">
+                  Breaking Point
+                </dt>
+                <dd className="leading-relaxed space-y-2">
+                  <p className="font-medium text-chalk">{hld.naiveFailure.breakingPoint}</p>
+                  <ul className="list-disc list-inside space-y-1 text-muted">
+                    {hld.naiveFailure.crashes.map((cr, idx) => (
+                      <li key={idx}>{cr}</li>
+                    ))}
+                  </ul>
+                </dd>
+              </div>
+            </dl>
           </section>
         </div>
       )}
@@ -152,8 +158,8 @@ export default function SystemDesignHldView({
       {/* STEP 2: Left-to-Right Progressive Architecture Simulation */}
       {activeStep === 2 && (
         <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-1">
+          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-1">
+            <div className="space-y-1 pb-2">
               <h2 className="font-plate text-base font-semibold text-chalk">
                 Progressive Request Flow (Left to Right)
               </h2>
@@ -163,14 +169,14 @@ export default function SystemDesignHldView({
             </div>
 
             {index >= 0 && index < 10 && (
-              <div className="inline-flex flex-wrap rounded-lg border border-line bg-panel-2 p-1 text-xs font-medium gap-1">
+              <div className="flex items-center gap-5 text-xs font-medium">
                 <button
                   type="button"
                   onClick={() => setSimViewMode('motion')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 min-h-[44px] sm:min-h-[32px] rounded transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+                  className={`flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] border-b-2 -mb-px pb-2 pt-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
                     simViewMode === 'motion'
-                      ? 'bg-panel text-[var(--study-accent)] font-semibold border border-line-strong'
-                      : 'text-muted hover:text-chalk border border-transparent'
+                      ? 'border-[var(--study-accent)] text-chalk font-semibold'
+                      : 'border-transparent text-muted hover:text-chalk'
                   }`}
                 >
                   <Film size={13} aria-hidden="true" />
@@ -179,10 +185,10 @@ export default function SystemDesignHldView({
                 <button
                   type="button"
                   onClick={() => setSimViewMode('hop')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 min-h-[44px] sm:min-h-[32px] rounded transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+                  className={`flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] border-b-2 -mb-px pb-2 pt-1 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
                     simViewMode === 'hop'
-                      ? 'bg-panel text-[var(--study-accent)] font-semibold border border-line-strong'
-                      : 'text-muted hover:text-chalk border border-transparent'
+                      ? 'border-[var(--study-accent)] text-chalk font-semibold'
+                      : 'border-transparent text-muted hover:text-chalk'
                   }`}
                 >
                   <Sliders size={13} aria-hidden="true" />
@@ -227,28 +233,28 @@ export default function SystemDesignHldView({
 
       {/* STEP 3: Failure Defenses + Senior Architecture Thesis */}
       {activeStep === 3 && (
-        <div className="space-y-6">
+        <div className="space-y-7">
           <section className="space-y-3">
-            <h2 className="font-plate text-base font-semibold text-chalk">
+            <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-muted">
               Failure Modes &amp; Production Defenses
             </h2>
-            <div className="overflow-x-auto rounded-xl border border-line bg-panel">
+            <div className="overflow-x-auto border-t border-b border-line">
               <table className="w-full border-collapse text-left text-xs sm:text-sm">
                 <thead>
-                  <tr className="border-b border-line bg-panel-2 font-semibold text-muted">
-                    <th className="py-2.5 px-4 w-44">Failure Scenario</th>
-                    <th className="py-2.5 px-4">What Breaks</th>
-                    <th className="py-2.5 px-4">Production Mitigation</th>
+                  <tr className="border-b border-line font-mono text-xs uppercase tracking-wider text-muted">
+                    <th className="py-2.5 pr-4 w-44 font-semibold">Failure Scenario</th>
+                    <th className="py-2.5 px-4 font-semibold">What Breaks</th>
+                    <th className="py-2.5 pl-4 font-semibold">Production Mitigation</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
                   {hld.chaosScenarios.map((cs) => (
                     <tr key={cs.id}>
-                      <td className="py-2.5 px-4 align-top font-medium text-chalk">{cs.name}</td>
-                      <td className="py-2.5 px-4 align-top text-muted">
+                      <td className="py-3 pr-4 align-top font-medium text-chalk">{cs.name}</td>
+                      <td className="py-3 px-4 align-top text-muted">
                         {cs.brokenWithoutDefense}
                       </td>
-                      <td className="py-2.5 px-4 align-top text-chalk font-mono text-xs">
+                      <td className="py-3 pl-4 align-top text-chalk font-mono text-xs">
                         {cs.defenseMechanism}
                       </td>
                     </tr>
@@ -259,41 +265,49 @@ export default function SystemDesignHldView({
           </section>
 
           <section className="space-y-3">
-            <h2 className="font-plate text-base font-semibold text-chalk">
+            <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-[var(--study-accent)]">
               Senior Interview Architecture Thesis
             </h2>
-            <div className="rounded-xl border border-line bg-panel-2 p-4 sm:p-5 space-y-2.5 text-xs sm:text-sm text-chalk">
-              <p>
-                <strong className="font-semibold">1. Core Hook: </strong>
-                <span className="text-muted">"{hld.seniorPitch.hook}"</span>
-              </p>
-              <p>
-                <strong className="font-semibold">2. Request Flow: </strong>
-                <span className="text-muted">"{hld.seniorPitch.flow}"</span>
-              </p>
-              <p>
-                <strong className="font-semibold">3. Trade-offs: </strong>
-                <span className="text-muted">"{hld.seniorPitch.tradeoffs}"</span>
-              </p>
-              <p>
-                <strong className="font-semibold">4. Resilient Defense: </strong>
-                <span className="text-muted">"{hld.seniorPitch.defense}"</span>
-              </p>
-            </div>
+            <dl className="divide-y divide-line border-t border-b border-line text-sm">
+              <div className="grid grid-cols-1 gap-1 py-3 sm:grid-cols-[150px_1fr] sm:gap-4">
+                <dt className="font-mono text-xs font-semibold uppercase tracking-wider text-muted pt-0.5">
+                  1. Core Hook
+                </dt>
+                <dd className="leading-relaxed text-chalk">{hld.seniorPitch.hook}</dd>
+              </div>
+              <div className="grid grid-cols-1 gap-1 py-3 sm:grid-cols-[150px_1fr] sm:gap-4">
+                <dt className="font-mono text-xs font-semibold uppercase tracking-wider text-muted pt-0.5">
+                  2. Request Flow
+                </dt>
+                <dd className="leading-relaxed text-muted">{hld.seniorPitch.flow}</dd>
+              </div>
+              <div className="grid grid-cols-1 gap-1 py-3 sm:grid-cols-[150px_1fr] sm:gap-4">
+                <dt className="font-mono text-xs font-semibold uppercase tracking-wider text-muted pt-0.5">
+                  3. Trade-Offs
+                </dt>
+                <dd className="leading-relaxed text-muted">{hld.seniorPitch.tradeoffs}</dd>
+              </div>
+              <div className="grid grid-cols-1 gap-1 py-3 sm:grid-cols-[150px_1fr] sm:gap-4">
+                <dt className="font-mono text-xs font-semibold uppercase tracking-wider text-muted pt-0.5">
+                  4. Resilience
+                </dt>
+                <dd className="leading-relaxed text-muted">{hld.seniorPitch.defense}</dd>
+              </div>
+            </dl>
 
             {hld.references && hld.references.length > 0 && (
-              <div className="pt-2 space-y-2">
-                <span className="font-mono text-xs uppercase text-muted font-semibold block">
+              <div className="pt-3 space-y-2">
+                <span className="font-mono text-xs uppercase text-faint font-semibold block">
                   Further Architecture References
                 </span>
-                <div className="divide-y divide-line rounded-xl border border-line bg-panel overflow-hidden text-xs">
+                <div className="divide-y divide-line border-t border-b border-line text-xs">
                   {hld.references.map((ref) => (
                     <a
                       key={ref.title}
                       href={ref.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex items-center justify-between p-3.5 transition-colors hover:bg-panel-2 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--study-accent)]"
+                      className="flex items-center justify-between py-3 px-2 transition-colors hover:bg-panel-2/60 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--study-accent)]"
                     >
                       <div>
                         <span className="font-medium text-chalk block">

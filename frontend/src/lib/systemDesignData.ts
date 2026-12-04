@@ -125,6 +125,50 @@ export const SOLID_PLAYBOOK: SolidPrinciple[] = [
     whenNotToUse: ['Rule of Three (YAGNI): Do NOT build an abstract plugin registry on Day 1 when you only have 1 implementation.'],
     badCode: `def pay(kind, amt):\n    if kind == "stripe": ...\n    elif kind == "razorpay": ...`,
     goodCode: `REGISTRY = {"stripe": StripeStrategy(), "razorpay": RazorpayStrategy()}\ndef pay(kind: str, amt: int):\n    return REGISTRY[kind].charge(amt)`,
+    stories: [
+      {
+        id: 'ocp-flash-sale-branch-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Editing Shared Checkout `if/elif` Broke Existing Gateways During Peak Sale',
+        context:
+          'Hours before a festival sale, a developer inserted a new UPI branch inside an existing 8-branch `process_payment()` function.',
+        trap:
+          'A mistyped indentation inside the new `elif` silently caused Stripe card payments to fall into the fallback error branch.',
+        resolution:
+          'Moving each gateway behind a `PaymentStrategy` registry let the team ship UPI as an isolated file without touching tested Stripe code.',
+        takeaway:
+          'Extend multi-variant routing via Strategy maps (`REGISTRY[kind]`), never by editing stable core switch/elif trees.',
+      },
+      {
+        id: 'ocp-premature-plugin-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Building Dynamic Plugin Discovery for One Single Exporter',
+        context:
+          'Anticipating future formats, an engineer added dynamic importlib scanning and 4 abstract base classes when only CSV export existed.',
+        trap:
+          'Onboarding engineers spent days tracing indirection for one 30-line serializer that never gained a second format.',
+        resolution:
+          'Follow the Rule of Three (YAGNI): keep concrete code simple until >= 3 real variants prove the extension point.',
+        takeaway:
+          'Open/Closed pays off at 3+ real variants; speculative abstractions for 1 case create dead complexity.',
+      },
+      {
+        id: 'ocp-llm-router-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Adding Gemini & Claude Fallback Adapters Zero-Touch',
+        context:
+          'An AI gateway routed requests through a shared `ModelAdapter` registry keyed by provider slug.',
+        trap:
+          'Adding a new model vendor previously required auditing retry, token-counting, and streaming code across 6 modules.',
+        resolution:
+          'Registering one new adapter entry enabled zero-downtime provider rollout with all circuit breakers automatically inherited.',
+        takeaway:
+          'Clear interface boundaries + strategy dispatch let teams add new providers strictly by addition.',
+      },
+    ],
   },
   {
     letter: 'L',
@@ -136,6 +180,50 @@ export const SOLID_PLAYBOOK: SolidPrinciple[] = [
     whenNotToUse: ['Never inherit from a class just to reuse 5 lines of helper code if your subclass disables parent methods (use Composition!).'],
     badCode: `class ReadOnlyStore(Storage):\n    def delete(self, key): raise NotImplementedError()`,
     goodCode: `class ReadableStore(Protocol):\n    def get(self, key: str) -> bytes: ...\nclass WritableStore(ReadableStore, Protocol):\n    def delete(self, key: str) -> None: ...`,
+    stories: [
+      {
+        id: 'lsp-readonly-crash-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'ReadOnlyArchive Subclass Crashed Nightly Bucket Cleanup at 2 AM',
+        context:
+          'An `AuditArchiveStore(CloudStorage)` subclass overrode `.delete()` to raise `NotImplementedError` because compliance buckets are immutable.',
+        trap:
+          'A retention cron iterating `stores: list[CloudStorage]` called `store.delete(expired)` blindly—crashing before processing downstream tenants.',
+        resolution:
+          'Splitting `ReadableStore` from `DeletableStore` `Protocol` ensured retention workers only accept stores guaranteeing `.delete()`.',
+        takeaway:
+          'If a subtype must disable or throw on a parent method, split the base capability interface instead of inheriting.',
+      },
+      {
+        id: 'lsp-silent-noop-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Returning Empty Success (`return None`) When Violation Fails Silently',
+        context:
+          'To avoid raising exceptions, a `DryRunPaymentGateway` returned `{status: "ok"}` on `.refund()` without issuing a charge reversal.',
+        trap:
+          'Callers trusted the parent post-condition ("refund completed") and marked invoices Settled despite zero funds moving.',
+        resolution:
+          'Separate `SimulationGateway` cleanly or enforce post-conditions via typed capability protocols.',
+        takeaway:
+          'Liskov covers behavioral promises too—a silent no-op breaks caller assumptions worse than an explicit type mismatch.',
+      },
+      {
+        id: 'lsp-composition-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Swapping Redis vs. In-Memory Cache Doubles Without Branching',
+        context:
+          'Integration tests and production workers share a uniform `CacheProtocol` (`get`/`set`/`delete`) contract.',
+        trap:
+          'Custom test mocks previously diverged on TTL semantics, forcing `if isinstance(cache, RedisCache)` hacks in handlers.',
+        resolution:
+          'Enforcing identical expiration and return invariants across both implementations removed every `isinstance` guard.',
+        takeaway:
+          'True Liskov substitutability means callers never check concrete subtypes with `isinstance()`.',
+      },
+    ],
   },
   {
     letter: 'I',
@@ -147,6 +235,50 @@ export const SOLID_PLAYBOOK: SolidPrinciple[] = [
     whenNotToUse: ['Do not split cohesive 2-method interfaces (like `get`/`set` on a Cache) into single-method micro-interfaces.'],
     badCode: `class Notifier(ABC):\n    @abstractmethod def send_sms(self): ...\n    @abstractmethod def attach_pdf(self): ...`,
     goodCode: `class TextSender(Protocol):\n    def send_text(self, to: str, msg: str) -> None: ...`,
+    stories: [
+      {
+        id: 'isp-fat-notifier-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Fat `DocumentStore` Interface Broke S3 Deploy With Unused SQL Methods',
+        context:
+          'Every storage adapter implemented a single 12-method `DataRepository` ABC combining vector search, SQL transactions, and blob streaming.',
+        trap:
+          'Adding a required `.begin_txn()` method for Postgres forced S3 and Redis adapters to ship stub `pass` methods that masked a live checkout bug.',
+        resolution:
+          'Narrowing capabilities into small Protocols (`BlobReader`, `TransactionalStore`, `VectorSearchable`) eliminated stub code completely.',
+        takeaway:
+          'When subclasses implement unused methods with `pass` or `NotImplementedError`, split the interface immediately.',
+      },
+      {
+        id: 'isp-micro-split-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Fragmenting Cohesive Cache Methods Into Single-Method Roles',
+        context:
+          'An engineer split `CacheClient` (`get`, `set`, `delete`) into three separate files: `CacheGetter`, `CacheSetter`, and `CacheDeleter`.',
+        trap:
+          'Every service constructor swelled to 6 injected dependencies just to read and write a single session key.',
+        resolution:
+          'Keep tightly paired operations (`get`/`set`/`delete`) together while separating genuinely independent roles (`AdminPurger`, `MetricsReader`).',
+        takeaway:
+          'Segregate interfaces along distinct client needs—do not shred cohesive 3-method tools into single-method confetti.',
+      },
+      {
+        id: 'isp-python-protocol-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Structural `Protocol` Typing Shrinks FastAPI Route Coupling',
+        context:
+          'Billing endpoints originally accepted a giant `AppContainer` object carrying DB pools, Kafka producers, and S3 clients.',
+        trap:
+          'Unit testing a simple promo endpoint required mocking 14 unrelated container attributes.',
+        resolution:
+          'Typing route dependencies with narrow `Protocol` interfaces (`PromoStore`, `AuditLogger`) cut test setup to 3 lines.',
+        takeaway:
+          'Functions should ask only for the minimal `Protocol` slice they actually invoke.',
+      },
+    ],
   },
   {
     letter: 'D',
@@ -158,6 +290,50 @@ export const SOLID_PLAYBOOK: SolidPrinciple[] = [
     whenNotToUse: ['Do NOT inject pure stateless helpers (json.dumps, math.sqrt)—call them directly.'],
     badCode: `class BillingService:\n    def __init__(self): self.stripe = StripeSDK("sk_live_...")`,
     goodCode: `class BillingService:\n    def __init__(self, gateway: PaymentGateway): self.gateway = gateway`,
+    stories: [
+      {
+        id: 'dip-ci-pinecone-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Hardcoded SDK Constructor Charged Staging Cards During CI Run',
+        context:
+          '`RAGRetriever.__init__()` directly instantiated `PineconeClient()` and read environment keys globally inside business classes.',
+        trap:
+          'A developer running tests locally with stale `.env` variables accidentally cleared live sandbox vector indexes.',
+        resolution:
+          'Injecting a `VectorIndex` abstraction through `__init__` made CI bind a deterministic `InMemoryVectorFake` by default.',
+        takeaway:
+          'Never instantiate remote SDKs (`DB`, `Redis`, `Stripe`, `OpenAI`, `Pinecone`) directly inside domain `__init__`.',
+      },
+      {
+        id: 'dip-overinject-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Wrapping `json.dumps` and `math.sqrt` Behind Abstract Factories',
+        context:
+          'Taking "depend on abstractions" dogmatically, a codebase injected `JsonSerializerInterface` and `ClockMath` into every helper.',
+        trap:
+          'Pure deterministic utilities gained zero testability benefit while constructors doubled in boilerplate.',
+        resolution:
+          'Inject side-effecting I/O boundaries (databases, HTTP clients, queues, non-deterministic clocks); call pure utilities directly.',
+        takeaway:
+          'Reserve Dependency Inversion for volatile I/O boundaries and policy swap points—not pure functions.',
+      },
+      {
+        id: 'dip-clock-inject-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Injecting `clock()` Eliminated Flaky Rate-Limit & JWT Expiry Tests',
+        context:
+          'Token-bucket rate limiters and JWT validators originally called `time.time()` directly inside core algorithms.',
+        trap:
+          'CI suites relied on `time.sleep(1.1)` and flaked under slow shared runners.',
+        resolution:
+          'Injecting `now_fn: Callable[[], float] = time.time` let tests simulate 24 hours of token refill and expiry in <1ms.',
+        takeaway:
+          'Treating `clock()` as an injected dependency turns slow flaky time tests into instant deterministic unit checks.',
+      },
+    ],
   },
 ]
 export const LLD_PROBLEMS: LldProblem[] = [
@@ -173,6 +349,50 @@ export const LLD_PROBLEMS: LldProblem[] = [
     ],
     invariant: 'Lock per floor/spot-type bucket (not a single global lock) so Car entry on Floor 1 never blocks Bike entry on Floor 2.',
     codeSnippet: `class PricingStrategy(Protocol):\n    def calculate(self, hours: float, kwh: float = 0) -> float: ...`,
+    stories: [
+      {
+        id: 'prk-global-lock-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Single Global Lock Backed Up Airport Entry Gates Across 5 Floors',
+        context:
+          'A multi-level garage wrapped all spot assignment queries under one shared `threading.Lock()` inside `ParkingLot`.',
+        trap:
+          'When Gate 4 stalled waiting for a payment receipt on Floor 4, motorcycle riders on Floor 1 timed out at the barrier.',
+        resolution:
+          'Partitioning locks per `(floor_id, spot_type)` bucket isolated contention cleanly across floors and vehicle sizes.',
+        takeaway:
+          'Shard concurrency locks to the smallest independent invariant (`floor + vehicle_type`), never global system state.',
+      },
+      {
+        id: 'prk-ev-fallback-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Mixing Spot Assignment With Charger Metering Inside `ParkingSpot`',
+        context:
+          'An early design hard-coded EV kilowatt-hour pricing formulas inside `Spot.release()`.',
+        trap:
+          'Adding weekend surge rates and tiered EV fast-charger tariffs forced invasive changes to core concurrency assignment code.',
+        resolution:
+          'Separating spot allocation from pluggable `PricingStrategy` objects kept availability locking completely decoupled from billing rules.',
+        takeaway:
+          'Keep concurrency-critical allocation logic cleanly separate from extensible pricing policies.',
+      },
+      {
+        id: 'prk-heap-spot-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Nearest-to-Gate Min-Heaps Cut Dispatch Assignment From O(N) to O(log N)',
+        context:
+          'A 10,000-spot stadium lot previously scanned every floor spot sequentially on car arrival.',
+        trap:
+          'Evening event rush caused 400ms linear scan spikes on nearly full lots.',
+        resolution:
+          'Maintaining per-type min-heaps keyed by `(distance_to_gate, spot_id)` assigned the closest open bay in microseconds.',
+        takeaway:
+          'Pair a `min-heap` of free bays per vehicle class with an `O(1)` ticket lookup map for instant park and vacate.',
+      },
+    ],
   },
   {
     id: 'lld-02-splitwise',
@@ -185,6 +405,50 @@ export const LLD_PROBLEMS: LldProblem[] = [
     ],
     invariant: 'Conservation of money: sum of all net user balances in any group must strictly equal 0 after every expense.',
     codeSnippet: `creditors = [(-amt, u) for u, amt in balances.items() if amt > 0]\ndebtors = [(amt, u) for u, amt in balances.items() if amt < 0]`,
+    stories: [
+      {
+        id: 'spl-float-penny-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Floating-Point `100 / 3` Split Broke Zero-Sum Group Conservation',
+        context:
+          'Three friends split a `$100` dinner equally using `float(100 / 3) = 33.33` per share without remainder allocation.',
+        trap:
+          'Balances summed to `$99.99` instead of `$100.00`, causing settlement ledgers to hang with a permanent `$0.01` phantom debt.',
+        resolution:
+          'Storing all amounts as integer `cents` (`10000`) and assigning `total_cents % n` remainder cents deterministically preserved zero-sum invariants.',
+        takeaway:
+          'Never store split currency in floats—use integer minor units (`cents`/`paise`) and explicitly assign division remainders.',
+      },
+      {
+        id: 'spl-pairwise-n2-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Executing Every Raw Peer-to-Peer IOU Instead of Netting First',
+        context:
+          'A group tracker billed A -> B, B -> C, and C -> A as three separate bank transfers at trip end.',
+        trap:
+          'Cyclic IOUs inflated UPI/bank settlement fees and confused users seeing circular notifications.',
+        resolution:
+          'Reducing each user to one net group balance (`net[u]`) and greedily matching max creditor against max debtor cuts transfers to <= `N - 1`.',
+        takeaway:
+          'Always compute net member balances first; greedy creditor/debtor heap pairing minimizes settlement hops.',
+      },
+      {
+        id: 'spl-strategy-split-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Validating Equal, Exact & Percent Splits Behind One Common Interface',
+        context:
+          'Users split itemized bills with percentages, fixed overrides, and shares across trips.',
+        trap:
+          'If/else UI handlers previously persisted unvalidated splits whose totals silently mismatched the bill.',
+        resolution:
+          'Enforcing `SplitStrategy.compute_shares(total_cents, metadata)` atomically guaranteed zero-sum conservation before commit.',
+        takeaway:
+          'Convert every split mode (`Equal`, `Exact`, `Percent`) into exact integer share vectors validated against total before saving.',
+      },
+    ],
   },
   {
     id: 'lld-03-bookmyshow',
@@ -267,6 +531,50 @@ export const LLD_PROBLEMS: LldProblem[] = [
     ],
     invariant: 'An UP-moving elevator services all requested floors >= current_floor in ascending order before flipping state to DOWN.',
     codeSnippet: `if self.direction == "UP" and self.up_heap:\n    return heapq.heappop(self.up_heap)`,
+    stories: [
+      {
+        id: 'elv-nearest-starve-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Greedy Nearest-Floor Scheduling Starved Top-Floor Passengers',
+        context:
+          'An office tower dispatcher always reversed toward whichever external button sat nearest `current_floor`.',
+        trap:
+          'Busy mid-building traffic (Floors 4–8) kept ping-ponging every car in the middle—leaving Floor 20 riders waiting 9+ minutes.',
+        resolution:
+          'Adopting LOOK scheduling forced each car to finish all queued stops in its travel direction before reversing.',
+        takeaway:
+          'Greedy nearest-request scheduling causes directional starvation; use LOOK (`up_min_heap` + `down_max_heap`).',
+      },
+      {
+        id: 'elv-wrong-direction-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Ignoring Request Direction When Matching Moving Cars',
+        context:
+          'A dispatcher assigned an UP-bound elevator at Floor 3 to a passenger at Floor 5 pressing DOWN.',
+        trap:
+          'The car stopped at Floor 5 heading UP to Floor 18 while the rider waited through a full round-trip.',
+        resolution:
+          'Scoring direction alignment (`car.direction == req.direction` and ahead of car) prevents wasted round-trip detours.',
+        takeaway:
+          'Match hall calls only to cars traveling *toward* the floor *and* continuing in the passenger’s requested direction.',
+      },
+      {
+        id: 'elv-state-heap-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Dual Min/Max Heaps + Explicit State Machine Eliminated Lock Bugs',
+        context:
+          'Separate `up_stops` (min-heap) and `down_stops` (max-heap) replaced ad-hoc sorted arrays inside each `ElevatorCar`.',
+        trap:
+          'Inserting new button presses mid-trip previously re-sorted arrays incorrectly across direction flips.',
+        resolution:
+          'Storing directional stops cleanly in dual heaps with a `MovingUp / MovingDown / Idle` State pattern kept dispatch deterministic.',
+        takeaway:
+          'Separate directional `min-heap` / `max-heap` queues make LOOK elevator reversal an `O(1)` empty-heap check.',
+      },
+    ],
   },
   {
     id: 'lld-05-notification-router',
@@ -279,6 +587,50 @@ export const LLD_PROBLEMS: LldProblem[] = [
     ],
     invariant: 'Decorators wrap the same interface they implement, allowing Retry(RateLimit(TwilioSender())) composition.',
     codeSnippet: `class RetrySender:\n    def __init__(self, inner: Sender, retries: int = 3):\n        self.inner, self.retries = inner, retries`,
+    stories: [
+      {
+        id: 'ntf-subclass-explosion-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Cross-Product Inheritance (`RetryRateLimitedTwilioSMS`) Broke Deployments',
+        context:
+          'An alert service used inheritance to combine channels (`SMS`, `Email`, `Push`) with cross-cutting concerns (`Retry`, `RateLimit`, `AuditLog`).',
+        trap:
+          'Adding Slack alerts required writing 6 redundant subclasses (`RetriedSlackSender`, `RateLimitedRetriedSlackSender`, ...).',
+        resolution:
+          'Replacing subclassing with composable `Decorator` wrappers around one minimal `NotificationSender` Protocol reduced classes from 18 to 5.',
+        takeaway:
+          'Prefer Decorator composition (`Retry(RateLimit(SlackSender()))`) over combinatorial inheritance hierarchies.',
+      },
+      {
+        id: 'ntf-sync-vendor-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Retrying Twilio Inline Without Exponential Backoff or Jitter',
+        context:
+          'A decorator retried failed SMS webhooks 3 times in a tight `for` loop with 0ms wait.',
+        trap:
+          'When Twilio rate-limited for 2 seconds, tight retries hammered the vendor API and stalled checkout API worker threads.',
+        resolution:
+          'Offloading async retries to background workers with exponential backoff + random jitter stabilized both checkout and vendor recovery.',
+        takeaway:
+          'Always pair `RetryDecorator` with jittered backoff and idempotency keys—never tight inline loops on external HTTP APIs.',
+      },
+      {
+        id: 'ntf-protocol-swap-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Clean Protocol Swaps Enabled Chaos Testing With Zero SMS Spend',
+        context:
+          'Staging load tests wrapped a local `ChaosFailSender` inside the exact production `Retry(RateLimit(...))` chain.',
+        trap:
+          'Testing retry storms against live SMS providers previously leaked real messages and burned vendor quotas.',
+        resolution:
+          'Because `ChaosFailSender` satisfied `NotificationSender`, every retry and fallback path ran locally in CI at zero cost.',
+        takeaway:
+          'Decorating a tiny structural `Protocol` lets you stack behaviors cleanly and chaos-test pipelines in-memory.',
+      },
+    ],
   },
 ]
 export const HLD_PROBLEMS: HldProblem[] = [
@@ -338,6 +690,50 @@ export const HLD_PROBLEMS: HldProblem[] = [
       { title: 'ByteByteGo — How Does LeetCode Execute Code Safely?', author: 'Alex Xu', url: 'https://blog.bytebytego.com/', takeaway: 'Visualizing queue decoupling and isolated sandbox worker pools.' },
       { title: 'Judge0 Architecture & IOI isolate Sandbox', author: 'Herman Zvonimir Došilović', url: 'https://github.com/judge0/judge0', takeaway: 'Production open-source code execution using Linux namespaces and cgroups.' },
       { title: 'Hussein Nasser — SSE vs WebSockets vs Long Polling', author: 'Hussein Nasser', url: 'https://www.youtube.com/@hnasr', takeaway: 'Why Server-Sent Events (SSE) + Pub/Sub beats polling for one-way job status streams.' },
+    ],
+    stories: [
+      {
+        id: 'exec-sync-subprocess-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Inline `subprocess.run()` Inside FastAPI Crashed Contest Web Tiers With 504s',
+        context:
+          'Early judge APIs ran submitted Python scripts directly inside synchronous HTTP handler pods during a live hiring challenge.',
+        trap:
+          'At 8:00 PM peak burst, 1,000 concurrent runs saturated Uvicorn workers, exhausted RAM (`OOMKilled`), and dropped paying candidates with 504 Timeouts.',
+        resolution:
+          'Decoupling ingestion via Redis Streams (`HTTP 202 Accepted` in 12ms) and bounding worker pools kept the gateway stable under 10x burst spikes.',
+        takeaway:
+          'Never execute untrusted or CPU-heavy user workloads synchronously inside web-tier request handlers.',
+      },
+      {
+        id: 'exec-forkbomb-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Docker Containers Without `pids.max` Let Fork Bombs Freeze Host Kernels',
+        context:
+          'A sandbox launched plain Python Docker containers with memory limits but left cgroup PID limits unconfigured.',
+        trap:
+          'A three-line `while True: os.fork()` submission spawned thousands of processes in 150ms, starving host SSH and kubelet.',
+        resolution:
+          'Enforcing Linux cgroups v2 (`pids.max=32`, `memory.max=256M`), read-only rootfs, and seccomp-bpf syscall filters neutralized fork bombs instantly.',
+        takeaway:
+          'Container isolation requires PID caps (`pids.max`), memory limits, disabled networking, and seccomp filters—not memory flags alone.',
+      },
+      {
+        id: 'exec-graceful-k8s-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Redis `XPENDING` Visibility Leases Recovered Grading Jobs Across Spot Reclaims',
+        context:
+          'Kubernetes spot worker pods running judge sandboxes frequently caught termination notices mid-contest.',
+        trap:
+          'Pods terminating abruptly left user UI spinners frozen forever on `RUNNING` with orphaned queue payloads.',
+        resolution:
+          'Pairing K8s `preStop` `SIGTERM` draining with Redis Streams 10s `XPENDING` visibility reclaims ensured failed jobs re-ran automatically on healthy pods.',
+        takeaway:
+          'Queue visibility leases + graceful Kubernetes shutdown hooks eliminate stranded `RUNNING` states during pod autoscaling.',
+      },
     ],
   },
   {
@@ -482,6 +878,50 @@ export const HLD_PROBLEMS: HldProblem[] = [
     references: [
       { title: 'System Design Primer — Designing Pastebin & Bitly', author: 'Donne Martin', url: 'https://github.com/donnemartin/system-design-primer', takeaway: 'Base62 math, Cache-Aside, and 301 vs 302 trade-offs.' },
     ],
+    stories: [
+      {
+        id: 'url-301-blind-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Returning HTTP 301 Permanently Blinded Campaign Click Analytics',
+        context:
+          'A marketing team launched a 10M-click product drop using standard `HTTP 301 Moved Permanently` redirects.',
+        trap:
+          'Browsers and Edge CDNs cached the destination locally after the first hit—meaning millions of repeat clicks bypassed the tracking gateway entirely.',
+        resolution:
+          'Switching analytics-tracked short links to `HTTP 302 Found` (`Cache-Control: private, no-store`) kept redirects flowing cleanly through Redis counters.',
+        takeaway:
+          'Use `301` only to offload permanent traffic to CDNs; use `302` whenever per-click telemetry or dynamic routing rules apply.',
+      },
+      {
+        id: 'url-sync-sql-update-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Running Synchronous `UPDATE urls SET clicks = clicks + 1` Inside Redirects',
+        context:
+          'Every click executed a PostgreSQL write lock on the viral link row before sending the redirect header.',
+        trap:
+          '50,000 clicks/sec serialized onto ONE database row lock, exhausting connection pools across the whole platform.',
+        resolution:
+          'Returning the cached Redis redirect immediately and emitting non-blocking click telemetry into Kafka -> ClickHouse decoupled reads from analytical writes.',
+        takeaway:
+          'Never place high-contention `UPDATE count + 1` SQL queries in the synchronous hot path of a 100:1 read endpoint.',
+      },
+      {
+        id: 'url-base62-snowflake-win',
+        kind: 'system-map',
+        tag: 'PRODUCTION MAP',
+        title: 'Why Redis Cache + Kafka -> ClickHouse Beats Putting Clicks in MongoDB/Postgres',
+        context:
+          'Shorteners juggle `< 10ms` key-value lookups alongside billions of immutable analytical click events.',
+        trap:
+          'Storing hot redirects strictly in PostgreSQL or writing high-frequency click logs to row-based OLTP tables hits IOPS ceilings quickly.',
+        resolution:
+          'Serving hot redirects from Redis, storing canonical short-URL ownership in PostgreSQL, and batching analytical logs into columnar ClickHouse assigns each DB what it wins at.',
+        takeaway:
+          'Match storage to workload: Redis for `< 2ms` key lookup, Postgres for relational metadata, columnar stores (ClickHouse) for billion-row click scans.',
+      },
+    ],
   },
   {
     id: 'sys-04-collab-doc',
@@ -517,6 +957,50 @@ export const HLD_PROBLEMS: HldProblem[] = [
     },
     references: [
       { title: 'Figma Engineering — How Figma Multiplayer Technology Works', author: 'Evan Wallace', url: 'https://www.figma.com/blog/how-figmas-multiplayer-technology-works/', takeaway: 'Pragmatic CRDTs and WebSocket room architecture.' },
+    ],
+    stories: [
+      {
+        id: 'collab-lww-wipe-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Naive `Last-Write-Wins` Document Saves Silently Deleted Co-Worker Paragraphs',
+        context:
+          'A team notes app autosaved the entire JSON document payload via HTTP `PUT` every 2 seconds.',
+        trap:
+          'When Priya edited Paragraph 1 while Rohan fixed a typo in Paragraph 4, Priya’s save two milliseconds later silently overwrote Rohan’s entire document.',
+        resolution:
+          'Streaming granular character/node CRDT operations over WebSockets preserved concurrent edits across separate paragraphs without overwrites.',
+        takeaway:
+          'Whole-document `Last-Write-Wins` breaks multiplayer editing—you need operation deltas (`OT` or `CRDT`) at element granularity.',
+      },
+      {
+        id: 'collab-pessimistic-lock-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Locking Paragraphs Across the Network Killed Typing Fluidity',
+        context:
+          'An editor tried acquiring distributed Redis section locks whenever a cursor entered a paragraph.',
+        trap:
+          'A user on subway Wi-Fi who disconnected locked that paragraph for collaborators until lease expiry, freezing team standups.',
+        resolution:
+          'Adopting lock-free CRDT fractional positioning lets every offline or online client type at 0ms local latency and merge cleanly on reconnect.',
+        takeaway:
+          'Collaborative editors prioritize local 0ms typing + deterministic conflict convergence (CRDT) over distributed pessimistic locks.',
+      },
+      {
+        id: 'collab-snapshot-compact-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'WAL Op-Log + Periodic S3 Snapshots Cut Room Load Times 15x',
+        context:
+          'Long-lived design boards accumulated over 200,000 tiny movement and keystroke deltas in the database.',
+        trap:
+          'Replaying 200,000 raw ops from scratch stalled cold document opening to 8+ seconds.',
+        resolution:
+          'Checkpointing compacted JSON snapshots to S3 every 100 deltas kept document load times under 180ms (`1 snapshot + tiny WAL tail`).',
+        takeaway:
+          'Always pair append-only delta logs with background snapshot compaction so document reload latency stays bounded.',
+      },
     ],
   },
   {
@@ -554,6 +1038,50 @@ export const HLD_PROBLEMS: HldProblem[] = [
     references: [
       { title: 'ByteByteGo — Notification System Design', author: 'Alex Xu', url: 'https://blog.bytebytego.com/', takeaway: 'Priority queue isolation, deduplication, and retry pipelines.' },
     ],
+    stories: [
+      {
+        id: 'ntfy-shared-fifo-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: '10M Marketing Blast Trapped 2FA Login OTPs Behind a Shared Queue for 45 Min',
+        context:
+          'A single Kafka topic fed SMS workers for both festive discount promos and login 2FA OTP verification.',
+        trap:
+          'At 6:00 PM campaign launch, 10 million promotional messages sat ahead of login OTPs—locking customers completely out of checkout.',
+        resolution:
+          'Isolating physical Kafka topics (`P0_OTP` vs `P1_TXN` vs `P2_PROMO`) with dedicated `P0` worker pools kept OTPs under 800ms regardless of promo floods.',
+        takeaway:
+          'Never mix latency-critical `P0` transactional OTPs with high-volume `P2` marketing blasts on one shared FIFO queue.',
+      },
+      {
+        id: 'ntfy-otp-sql-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Storing Ephemeral 5-Minute OTPs in Disk PostgreSQL Instead of Redis TTL',
+        context:
+          'A startup saved every short-lived OTP in a PostgreSQL `otp_codes` table and ran `DELETE FROM otp_codes WHERE expires_at < NOW()` every minute.',
+        trap:
+          'Constant write-plus-delete churn bloated PostgreSQL dead tuples (`VACUUM` lag) and failed sub-second resend rate limiting.',
+        resolution:
+          'Storing OTPs in Redis (`SET otp:+91... 849201 EX 300`) with an atomic rate-limit counter delivered O(1) memory-speed reads and automatic TTL expiry.',
+        takeaway:
+          'Ephemeral expiring state (OTPs, short-lived checkout holds, rate-limit tokens) belongs in Redis with native `EX` TTL—not relational disk tables.',
+      },
+      {
+        id: 'ntfy-idempotent-sms-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Idempotency Keys + Kafka Lag Autoscaling Stopped Duplicate SMS Charges',
+        context:
+          'Mobile carrier HTTP timeouts previously triggered worker retries under Kafka at-least-once delivery guarantees.',
+        trap:
+          'Retrying transient 502s delivered three identical bank SMS charges per transaction.',
+        resolution:
+          'Checking a Redis `notification_id` dedup key + scaling K8s workers via Kafka consumer-group lag prevented double sends while absorbing traffic spikes.',
+        takeaway:
+          'Pair at-least-once queues with idempotency keys and Dead-Letter Queues (`DLQ`) before billing external SMS/email providers.',
+      },
+    ],
   },
   {
     id: 'sys-06-distributed-cache',
@@ -589,6 +1117,50 @@ export const HLD_PROBLEMS: HldProblem[] = [
     },
     references: [
       { title: 'Arpit Bhayani — Consistent Hashing & Virtual Nodes', author: 'Arpit Bhayani', url: 'https://www.youtube.com/@AsliEngineering', takeaway: 'Mathematical proof of 1/N key movement and virtual node distribution.' },
+    ],
+    stories: [
+      {
+        id: 'dcache-modulo-stampede-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: '`hash(key) % N` Reboot Remapped 90% of Keys and Crushed PostgreSQL',
+        context:
+          'A 10-node cache fleet routed keys via `hash(key) % len(servers)` during normal traffic.',
+        trap:
+          'When Node #4 rebooted (`N: 10 -> 9`), `hash(k) % 9` invalidated 90% of cache keys simultaneously—sending a tsunami of DB queries.',
+        resolution:
+          'Migrating to a Consistent Hashing Ring with 150 virtual nodes (`vnodes`) bounded key movement on node failure cleanly to `1/N` (~10%).',
+        takeaway:
+          'Never shard distributed caches with naive `% N`; use Consistent Hashing with virtual nodes so scaling remaps only `1/N` keys.',
+      },
+      {
+        id: 'dcache-keys-freeze-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Running `KEYS *` on Production Redis Froze Single-Threaded Event Loops',
+        context:
+          'A debugging script ran `redis.keys("session:*")` on a primary cache cluster holding 12 million keys.',
+        trap:
+          'Because Redis executes commands single-threadedly, the `O(N)` `KEYS` scan blocked every `GET`/`SET` for 6 seconds, tripping upstream API circuit breakers.',
+        resolution:
+          'Disabling `KEYS` in `redis.conf` and mandating non-blocking cursor iteration (`SCAN count=100`) prevented accidental event-loop freezes.',
+        takeaway:
+          'Remember Redis single-threaded command execution: ban `O(N)` `KEYS *` / giant `HGETALL` calls in prod and use bounded `SCAN`.',
+      },
+      {
+        id: 'dcache-singleflight-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Single-Flight Coalescing + +/-10% TTL Jitter Eliminated Thundering Herds',
+        context:
+          'Homepage feature-config keys previously all expired cleanly at 60.0s intervals under 15,000 RPS load.',
+        trap:
+          'Synchronized expiration let thousands of misses punch through to Postgres simultaneously.',
+        resolution:
+          'Coalescing in-flight misses per key (`single-flight`) so only 1 caller queries Postgres + adding random `+/-10%` TTL jitter flattened DB CPU spikes completely.',
+        takeaway:
+          'Combine Single-Flight request coalescing and randomized TTL jitter to defend hot keys from coordinated stampedes.',
+      },
     ],
   },
   {
@@ -626,6 +1198,50 @@ export const HLD_PROBLEMS: HldProblem[] = [
     references: [
       { title: 'Discord Engineering — How Discord Stores Trillions of Messages', author: 'Discord Eng', url: 'https://discord.com/blog/how-discord-stores-trillions-of-messages', takeaway: 'Migrating from Cassandra to ScyllaDB with request coalescing.' },
     ],
+    stories: [
+      {
+        id: 'chat-presence-storm-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: '3-Second Presence Heartbeats & Eager Offline Fan-Out Triggered 50M Message Storm',
+        context:
+          'Chat clients polled SQL every 3s for friend statuses and broadcast `Offline` events eagerly to every contact.',
+        trap:
+          'When 100k users locked their phones after a live event, eager fan-out queued 50 million presence updates while SQL updates locked the `users` table.',
+        resolution:
+          'Switching to lazy presence subscription (query only active visible contacts) with 30s Redis heartbeat TTLs cut DB write load by 98%.',
+        takeaway:
+          'Never push global online/offline transitions eagerly—pair ephemeral Redis heartbeat TTLs with lazy viewport queries.',
+      },
+      {
+        id: 'chat-unbounded-part-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Partitioning Wide-Column History Solely by `channel_id` Created Hot Partitions',
+        context:
+          'Messages were stored in Cassandra/ScyllaDB using only `channel_id` as the partition key.',
+        trap:
+          'Active 100k-member announcements channels grew single partitions past multiple gigabytes, starving node compaction and P99 read latency.',
+        resolution:
+          'Bucketing partition keys cleanly by time (`(channel_id, time_bucket)`) with descending clustering key `message_id` capped partition sizes safely.',
+        takeaway:
+          'Always compound high-volume chat partition keys with time buckets (`channel_id, week`) to avoid multi-GB hot partitions.',
+      },
+      {
+        id: 'chat-snowflake-ws-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Gateway Registry in Redis + Snowflake IDs Kept Delivery Under 50ms',
+        context:
+          'Multi-device users routed messages across stateful WebSocket pods behind regional load balancers.',
+        trap:
+          'Client wall-clock timestamps drifted across phones, scrambling conversation order during fast replies.',
+        resolution:
+          'Assigning monotonic server-side Snowflake IDs per channel and mapping `user_id -> gateway_pod` in Redis preserved strict chronological order.',
+        takeaway:
+          'Separate stateful WebSocket termination from stateless message routers backed by time-sortable Snowflake IDs.',
+      },
+    ],
   },
   {
     id: 'sys-08-video-streaming',
@@ -661,6 +1277,50 @@ export const HLD_PROBLEMS: HldProblem[] = [
     },
     references: [
       { title: 'Netflix TechBlog — Open Connect & Adaptive Streaming', author: 'Netflix Eng', url: 'https://netflixtechblog.com/', takeaway: 'DAG video encoding and ISP edge caching.' },
+    ],
+    stories: [
+      {
+        id: 'vid-upload-oom-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Proxying 4 GB Video Uploads Through Web API Pods Triggered Cascading OOMKills',
+        context:
+          'Creators uploaded multi-gigabyte raw MP4 lectures via standard FastAPI multipart form handlers before writing to object storage.',
+        trap:
+          'Ten concurrent 4 GB uploads exhausted pod memory limits simultaneously, triggering Kubernetes `OOMKilled` restarts across web tiers.',
+        resolution:
+          'Issuing time-limited S3 pre-signed multipart upload URLs let clients stream 5 MB resumable chunks directly to Object Storage with zero web RAM.',
+        takeaway:
+          'Never proxy large binary uploads/downloads through app servers—use direct S3 pre-signed URLs + multipart resumable chunks.',
+      },
+      {
+        id: 'vid-monolith-mp4-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Serving Single Monolithic MP4 Files Froze Commuters on Variable Mobile Networks',
+        context:
+          'A learning portal streamed static 1080p `.mp4` blobs via HTTP range requests without multi-bitrate transcoding.',
+        trap:
+          'Users dropping from 5G to 3G mid-commute hit endless buffering loaders instead of smoothly stepping down quality.',
+        resolution:
+          'Chunking videos into 4-second HLS/DASH segments (`360p/720p/1080p`) lets client players adapt resolution dynamically per segment.',
+        takeaway:
+          'Always split media into short HLS/DASH GOP chunks with multi-bitrate manifests so playback adapts smoothly to network drops.',
+      },
+      {
+        id: 'vid-dag-cdn-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Parallel Keyframe DAG Encoding + Edge CDN Offloaded 98% of Origin Traffic',
+        context:
+          'Single-machine sequential FFmpeg transcoding previously took 3 hours to publish a 1-hour 4K course video.',
+        trap:
+          'Creator publishing queues backed up every evening during course launch windows.',
+        resolution:
+          'Splitting video cleanly at GOP keyframes across stateless workers + caching 4s segments at ISP Edge CDNs cut publish latency 12x and origin egress 98%.',
+        takeaway:
+          'Split long videos at keyframe boundaries for parallel DAG transcoding, then serve immutable segments straight from Edge CDNs.',
+      },
     ],
   },
   {
@@ -698,6 +1358,50 @@ export const HLD_PROBLEMS: HldProblem[] = [
     references: [
       { title: 'Uber Engineering — H3: Uber Hexagonal Hierarchical Spatial Index', author: 'Uber Eng', url: 'https://www.uber.com/blog/h3/', takeaway: 'Why hexagonal spatial indexing beats rectangular grids and SQL range scans.' },
     ],
+    stories: [
+      {
+        id: 'geo-btree-gin-bloat-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'SQL Bounding-Box & PostgreSQL GIN Churn Collapsed Under 250k GPS Pings/Sec',
+        context:
+          'A ride app updated driver `lat/lng` and JSON metadata tags (with a PostgreSQL `GIN` index) every 4 seconds in Postgres.',
+        trap:
+          'High-frequency `JSONB` GIN index updates caused massive write amplification and index bloat while 2D `BETWEEN lat/lng` scans took 4+ seconds.',
+        resolution:
+          'Moving live ephememal driver coordinates to in-memory Redis bucketed by **Uber H3 hex cells** left Postgres strictly for static city boundaries and trip ledgers.',
+        takeaway:
+          'Never index 250k/sec mutating GPS coordinates in Postgres B-Tree or GIN indexes—put live locations in memory (Redis + H3) and keep GIN for low-churn JSONB tags.',
+      },
+      {
+        id: 'geo-rect-distortion-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Using Square Geohash Grids With Unequal Diagonal Neighbor Distances',
+        context:
+          'Early spatial buckets divided city maps into rectangular latitude/longitude grids (`Geohash`).',
+        trap:
+          'Rectangular neighbors sit at unequal distances (edge vs corner diagonals `sqrt(2)` farther) and split airport queues across skewed boundaries.',
+        resolution:
+          'Adopting Uber H3 hexagonal tiles ensured all 6 adjacent cells share uniform center-to-center distance for clean k-ring expansion and surge pricing.',
+        takeaway:
+          'Choose **H3 Hexagons** over square grids whenever uniform radial proximity rings (`k-ring`) and balanced regional surge matter.',
+      },
+      {
+        id: 'geo-atomic-driver-lock-win',
+        kind: 'system-map',
+        tag: 'PRODUCTION MAP',
+        title: 'Postgres vs. MongoDB vs. Redis Roles Inside Real-Time Ride Matching',
+        context:
+          'Dispatch systems combine ACID payment receipts, flexible telemetry payloads, and sub-10ms live cab proximity lookups.',
+        trap:
+          'Forcing one database to carry financial settlements, unstructured sensor logs, AND ephemeral 4-second GPS writes fails at scale.',
+        resolution:
+          '**Redis (`H3 + SET NX EX 15`)** wins sub-5ms ephemeral location + exclusive dispatch locking; **Postgres** guarantees relational/billing ACID; **MongoDB/ClickHouse** handles flexible telemetry.',
+        takeaway:
+          'Defend your DB choice cleanly: **Redis** for sub-ms ephemeral GPS/locks, **PostgreSQL** for relational/financial state, and document/columnar stores for high-volume logs.',
+      },
+    ],
   },
   {
     id: 'sys-10-payment-ledger',
@@ -734,6 +1438,50 @@ export const HLD_PROBLEMS: HldProblem[] = [
     references: [
       { title: 'Stripe Blog — Designing Robust and Predictable APIs with Idempotency', author: 'Brandur Leach (Stripe)', url: 'https://stripe.com/blog/idempotency', takeaway: 'Atomic idempotency keys, recovery points, and double-entry ledgers.' },
       { title: 'Martin Kleppmann — Designing Data-Intensive Applications (DDIA)', author: 'Martin Kleppmann', url: 'https://dataintensive.net/', takeaway: 'Transactions, serializability, and exactly-once semantics.' },
+    ],
+    stories: [
+      {
+        id: 'pay-retry-double-charge-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Flaky Mobile Retry Billed Customers Twice Without `Idempotency-Key` Locking',
+        context:
+          'A checkout gateway processed `POST /pay` immediately against Stripe/Razorpay before returning HTTP 200 over unstable mobile 4G.',
+        trap:
+          'When response packets dropped on a subway tunnel, the mobile SDK automatically retried `POST /pay` twice—charging the card ₹10,000 instead of ₹5,000.',
+        resolution:
+          'Requiring a client-generated UUID `Idempotency-Key` locked atomically on the server guaranteed retries safely replayed the original stored receipt.',
+        takeaway:
+          'Every payment mutation endpoint MUST require an atomic `Idempotency-Key` before contacting upstream PSPs.',
+      },
+      {
+        id: 'pay-split-brain-kafka-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Publishing Kafka Events Outside the PostgreSQL Commit Caused Ghost Orders',
+        context:
+          'A service committed the payment row to PostgreSQL and then called `kafka.produce("payment.succeeded")` on the next line.',
+        trap:
+          'Whenever the pod crashed or Kafka blipped right between `COMMIT` and `produce()`, downstream fulfillment never shipped paid orders (`split-brain`).',
+        resolution:
+          'Writing both balanced ledger entries and an `outbox` event inside **one single ACID PostgreSQL transaction**—streamed to Kafka via Debezium CDC—eliminated lost events completely.',
+        takeaway:
+          'Never execute dual writes (`DB COMMIT` + `Kafka publish`) without the **Transactional Outbox** pattern.',
+      },
+      {
+        id: 'pay-double-entry-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Immutable Double-Entry Ledger Eliminated Reconciliation Drift',
+        context:
+          'Early finance tables ran mutable `UPDATE wallets SET balance = balance - amt`, erasing step-by-step history.',
+        trap:
+          'Auditors could not trace which fee, refund, or FX adjustment caused a 12-paisa mismatch on settlement files.',
+        resolution:
+          'Persisting append-only balanced `(debit, credit)` journal entries where `sum == 0` guaranteed 100% deterministic auditability and nightly bank reconciliation.',
+        takeaway:
+          'Never mutate money balances in place (`UPDATE balance = ...`); persist immutable double-entry ledger journals (`sum(debits + credits) == 0`).',
+      },
     ],
   },
 ]

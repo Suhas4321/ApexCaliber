@@ -65,12 +65,12 @@ export default function SystemDesignStepper({
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={!hasPrevTopic}
               onClick={onPrevTopic}
-              className="min-h-[34px] rounded-lg border border-line bg-panel px-2.5 py-1 text-muted hover:text-chalk hover:bg-panel-2 disabled:opacity-35 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+              className="min-h-[44px] sm:min-h-[32px] rounded-md px-2 py-1 text-muted hover:bg-panel-2 hover:text-chalk disabled:opacity-35 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
             >
               ← Prev
             </button>
@@ -78,7 +78,7 @@ export default function SystemDesignStepper({
               type="button"
               disabled={!hasNextTopic}
               onClick={onNextTopic}
-              className="min-h-[34px] rounded-lg border border-line bg-panel px-2.5 py-1 text-muted hover:text-chalk hover:bg-panel-2 disabled:opacity-35 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+              className="min-h-[44px] sm:min-h-[32px] rounded-md px-2 py-1 text-muted hover:bg-panel-2 hover:text-chalk disabled:opacity-35 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
             >
               Next →
             </button>
@@ -96,10 +96,10 @@ export default function SystemDesignStepper({
         {badges}
       </header>
 
-      {/* Unified 4-Step Segmented Stepper */}
+      {/* Linear-Style Flat Underline Step Tabs (Zero Pill-Boxes Inside Box) */}
       <nav
         aria-label="Lesson step progression"
-        className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-xl border border-line bg-panel-2 p-1.5"
+        className="flex items-stretch gap-2 sm:gap-6 overflow-x-auto border-b border-line"
       >
         {steps.map((item) => {
           const isCurrent = activeStep === item.step
@@ -111,10 +111,10 @@ export default function SystemDesignStepper({
               type="button"
               aria-current={isCurrent ? 'step' : undefined}
               onClick={() => onSelectStep(item.step)}
-              className={`inline-flex min-h-[44px] sm:min-h-[38px] items-center justify-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+              className={`inline-flex shrink-0 min-h-[44px] items-center gap-2 border-b-2 -mb-px px-1 py-2.5 text-xs whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
                 isCurrent
-                  ? 'border-[var(--study-accent)]/50 bg-panel text-chalk font-semibold shadow-xs'
-                  : 'border-transparent text-muted hover:bg-panel/60 hover:text-chalk'
+                  ? 'border-[var(--study-accent)] text-chalk font-semibold'
+                  : 'border-transparent text-muted font-medium hover:text-chalk'
               }`}
             >
               <span
@@ -123,7 +123,7 @@ export default function SystemDesignStepper({
                     ? 'bg-[var(--study-accent)] text-[var(--study-on-accent)] font-semibold'
                     : isPassed
                       ? 'bg-[var(--study-accent)]/15 text-[var(--study-accent)]'
-                      : 'border border-line-strong text-faint'
+                      : 'text-faint'
                 }`}
               >
                 {isPassed ? (
@@ -132,14 +132,14 @@ export default function SystemDesignStepper({
                   item.step
                 )}
               </span>
-              <span className="truncate">{item.label}</span>
+              <span>{item.label}</span>
             </button>
           )
         })}
       </nav>
 
-      {/* Active Step Content Card (1 Focused Thought Per Step) */}
-      <section aria-label={currentMeta.label} className="space-y-6">
+      {/* Active Step Content (1 Focused Thought Per Step) */}
+      <section aria-label={currentMeta.label} className="space-y-7 pt-1">
         {children}
       </section>
 
@@ -150,7 +150,7 @@ export default function SystemDesignStepper({
             <button
               type="button"
               onClick={() => onSelectStep(prevMeta.step)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-line bg-panel px-4 py-2 text-xs font-medium text-muted hover:text-chalk hover:border-line-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium text-muted hover:text-chalk hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
             >
               <ArrowLeft size={14} aria-hidden="true" />
               <span>Back: {prevMeta.label}</span>
@@ -173,11 +173,11 @@ export default function SystemDesignStepper({
       )}
 
       {activeStep === 4 && prevMeta && (
-        <footer className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-line">
+        <footer className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-line">
           <button
             type="button"
             onClick={() => onSelectStep(prevMeta.step)}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-line bg-panel px-4 py-2 text-xs font-medium text-muted hover:text-chalk hover:border-line-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium text-muted hover:text-chalk hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
           >
             <ArrowLeft size={14} aria-hidden="true" />
             <span>Back: {prevMeta.label}</span>
@@ -187,7 +187,7 @@ export default function SystemDesignStepper({
             <button
               type="button"
               onClick={onNextTopic}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-line bg-panel px-4 py-2 text-xs font-medium text-chalk hover:bg-panel-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium text-[var(--study-accent)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
             >
               <span>{nextTopicLabel}</span>
               <ArrowRight size={14} aria-hidden="true" />
