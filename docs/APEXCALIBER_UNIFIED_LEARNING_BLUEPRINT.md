@@ -12,11 +12,12 @@
 | **Checkpoint 1** | **Committed** | `feat/checkpoint-1-unified-nav` (`7b7ef1d`) | Streamlined 3-group sidebar (`Study`, `Interview Prep`, `Tools`), Inverted Pyramid `/app` dashboard, synced `ConceptPreview`. *(Track dropdown polish deferred to 3.5.)* |
 | **Checkpoint 2** | **Committed** | `feat/checkpoint-2-dsa-intuition` (`9043b2a`) | 3-beat Stage 01 stepper in `UnifiedRightStage` + header complexity masking in `PersistentVisualAnchor`. *(Preloaded `demo-trace` removal deferred to 4.)* |
 | **Checkpoint 3** | **Committed** | `feat/checkpoint-3-story-deck` (`2211918`) | Exported `StoryCase`, built reusable `<StoryDeck/>`, added 3 `contains-duplicate` seed stories + 3 SOLID `S` stories, plus living blueprint & workspace skills. |
-| **Checkpoint 3.5** | **Completed (Ready to Verify/Commit)** | `feat/checkpoint-3.5-sidebar-polish` | Polished `Studio` split-pill track dropdown row, hairline divider, and nested track tree styling in `StudyNavigation.tsx` & `StudyPages.css`. |
-| **Checkpoint 4** | **Next Up** | `feat/checkpoint-4-dsa-flow` | **2-Tier Runtime Trace** (`sys.settrace` 200-step Variables/Memory snapshot on user `Run`; curated `demo-trace` locked until solved or 2+ fails opt-in), Single-Card Step 1 → Split-Pane Steps 2–4 with persisted step state, spoiler-free raw-mechanic Micro-Drills (with skip), `Popover` `N ≤ 10^5` explainers, and 3-line Diagnosis Card above collapsed traceback in `RunResults`. |
-| **Checkpoint 5** | Pending | `feat/checkpoint-5-sd-stepper` | Shared 4-step `SystemDesignStepper` across `SOLID`, `LLD`, and `HLD` views (`<StoryDeck/>` → Simulator → Tradeoffs/Code → Lab). |
+| **Checkpoint 3.5** | **Committed** | `feat/checkpoint-3.5-sidebar-polish` (`6f09397`, docs `0a6d240`) | Polished `Studio` split-pill track dropdown row, hairline divider, nested track tree styling, and extracted System Design / core topic notes in `docs/references/`. |
+| **Checkpoint 4** | **Committed** | `feat/checkpoint-4-dsa-flow` (`78f84e9`) | **2-Tier Runtime Trace** (`sys.settrace` capped at 200 steps + automatic first-failure tracing -> universal `UserExecutionSnapshot` panel; curated `demo-trace` locked until solved or 2+ fails opt-in), Single-Card Step 1 → Split-Pane Steps 2–4 (`Step1ProblemView`, `WorkspaceStepper`, persisted state), spoiler-free inline Step 2 Micro-Drills (with skip), `ConstraintPill` `N ≤ 10^5` popovers, and 3-line Diagnosis Card above collapsed traceback in `RunResults`. |
+| **Checkpoint 5** | **Next Up** | `feat/checkpoint-5-sd-stepper` | Shared 4-step `SystemDesignStepper` across `SOLID`, `LLD`, and `HLD` views (`<StoryDeck/>` → Progressive ByteByteGo-style Simulator → Tradeoffs/Code → Lab). |
 | **Checkpoint 6** | Pending | `feat/checkpoint-6-foundations` | Unified `Python & DSA` beginner foundations ramp (`learning_paths.yaml`: Python basics, RAM arrays, hash maps, complexity) + 1-click readiness skip. |
 | **Checkpoint 7 (7a–7e)** | Pending | `feat/checkpoint-7-content-*` | Extend strict Pydantic schemas (`stories`, `complexity_story`) and ship a **Vertical Slice** first (**Foundations Drops 0–4 + `W01` 6 core problems + 2 System Design topics**) before scaling across all 136 problems and remaining domains. |
+| **Checkpoint 8 (LLD Track)** | **Planned — Implement Later** | `feat/checkpoint-8-lld-mastery` | Dedicated **LLD & Machine-Coding Track** implementing [LLD_INTERVIEW_MASTERY_BLUEPRINT.md](./LLD_INTERVIEW_MASTERY_BLUEPRINT.md): 24 scenario-driven OOP drills (4 pillars × 3 sessions), S-O-L-I-D messy-to-clean refactors, Core 4 + Tier 2 Design Patterns (*with "When NOT to use it"*), and Tier A/B 90-min Machine-Coding systems (Tic-Tac-Toe, Snake & Ladder, Chess, Uber, Zerodha, Parking Lot, Splitwise, BookMyShow, Swiggy, Rate Limiter / Queue). |
 
 ---
 
@@ -260,8 +261,8 @@ Track every target capability below across future checkpoints (`[x]` = existing 
 - `[~]` **Python Multithreading & GIL (`W28`, `W29`):** GIL contention, thread vs. process pool advisor, and `asyncio` exist; **To-Build:** crystal-clear *"Can Python truly multithread?"* guide (**I/O-bound `threading`/`asyncio` vs. CPU-bound `multiprocessing`**) with real latency traps.
 
 #### 6. LLD & Clean Code (Refactoring Guru Simplified)
-- `[~]` **SOLID Principles (`S`, `O`, `L`, `I`, `D`):** Playbook + simulators + coding labs exist (`S` has `<StoryDeck/>` pilot); **To-Build:** 4-step flow + `<StoryDeck/>` for `O/L/I/D`.
-- `[ ]` **Core Real-World Design Patterns:** Distilled Refactoring Guru patterns (**Strategy, Factory, Decorator, Observer, Adapter**) taught via *Messy Code vs. Clean Refactor* + *"When NOT to over-engineer"* stories.
+- `[~]` **SOLID Principles (`S`, `O`, `L`, `I`, `D`):** Playbook + simulators + coding labs exist (`S` has `<StoryDeck/>` pilot); **To-Build:** 4-step flow + `<StoryDeck/>` for `O/L/I/D` + messy-to-clean refactors.
+- `[ ]` **LLD & Machine-Coding Mastery Track *(Planned — Implement Later)*:** Full 4-stage blueprint locked in [LLD_INTERVIEW_MASTERY_BLUEPRINT.md](./LLD_INTERVIEW_MASTERY_BLUEPRINT.md) — **Stage 1:** 24 scenario-driven OOP coding drills; **Stage 2:** S-O-L-I-D refactors; **Stage 3:** Core 4 (*Strategy, Factory, Singleton, Observer*) + Tier 2 (*State, Decorator, Builder, Command*) with *"When NOT to over-engineer"* rules; **Stage 4:** Tier A games (*Tic-Tac-Toe, Snake & Ladder, Chess*) + Tier B company systems (*Uber, Zerodha, Parking Lot, Splitwise, BookMyShow, Swiggy/Flipkart Food Ordering, Rate Limiter & In-Memory Queue*).
 
 #### 7. DevOps & Deployment Mental Models
 - `[ ]` **Core Infrastructure & Delivery (`Docker`, `Kafka`, `Kubernetes`, `GitHub Actions CI/CD`):** Production mental models, failure stories (e.g., Kafka consumer lag/redelivery, OOMKilled K8s pods, flaky CI migrations), and architecture defense cards.
@@ -336,6 +337,10 @@ We execute **one isolated checkpoint at a time**, running `npx tsc --noEmit`, `n
   - *Step 7c:* Populate DBMS/Indexing (`Postgres vs. MongoDB vs. Redis`, OTP TTL, B-Tree/GIN/Uber H3, SQL Window Functions) & Caching/Locking (BookMyShow/RedBus 7-min Seat Locking).
   - *Step 7d:* Populate JWT Auth, OS Deadlocks & Python GIL (`threading` vs `multiprocessing` vs `asyncio`), and Refactoring Guru Clean Code (`SOLID` `O/L/I/D` + core patterns).
   - *Step 7e:* Add DevOps Mental Models (`Docker`, `Kafka`, `Kubernetes`, `CI/CD`) and Resume Cross-Examination (`"Why X instead of Y?"`).
+
+- **Checkpoint 8 — LLD & Machine-Coding Interview Mastery Track *(Planned — Implement Later)***
+  - *Scope:* [LLD_INTERVIEW_MASTERY_BLUEPRINT.md](./LLD_INTERVIEW_MASTERY_BLUEPRINT.md)
+  - *Stages:* **Stage 1:** Scenario-driven OOPs across all 4 pillars (`24` bite-sized runnable coding scenarios across `3` sessions per pillar); **Stage 2:** Practical `S, O, L, I, D` messy-to-clean refactors with anti-boilerplate `<StoryDeck/>`; **Stage 3:** Core 4 (`Strategy, Factory, Singleton, Observer`) + Tier 2 (`State, Decorator, Builder, Command`) with *"Code Smell -> Why Best Fit -> Production Examples -> When NOT to Use -> Coding Drill"*; **Stage 4:** 90-minute Machine-Coding ladder across Tier A Games (*Tic-Tac-Toe, Snake & Ladder, Chess*) and Tier B Company Systems (*Uber, Zerodha, Parking Lot, Splitwise, BookMyShow, Swiggy/Flipkart Food Ordering, Rate Limiter & In-Memory Queue*).
 
 ---
 
