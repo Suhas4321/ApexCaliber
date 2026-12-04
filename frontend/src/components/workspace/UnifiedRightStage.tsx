@@ -12,7 +12,9 @@ import {
 } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
 import type { Progress, QuestionDetail, Quiz } from '../../api/types'
+import { QUESTION_STORY_SEEDS } from '../../lib/storySeeds'
 import { Markdown } from '../ui'
+import StoryDeck from '../ui/StoryDeck'
 import type { StudioStage } from './PersistentVisualAnchor'
 
 export type IntuitionBeat = 1 | 2 | 3
@@ -138,6 +140,10 @@ export default function UnifiedRightStage({
     (_, idx) => !progress.drills_passed.includes(idx),
   )
   const targetDrillIdx = firstIncompleteDrillIdx >= 0 ? firstIncompleteDrillIdx : 0
+  const productionStories =
+    content.stories && content.stories.length > 0
+      ? content.stories
+      : QUESTION_STORY_SEEDS[question.slug]
 
   const beats: Array<{
     id: IntuitionBeat
@@ -550,6 +556,12 @@ export default function UnifiedRightStage({
                     </div>
                   )}
                 </section>
+
+                <StoryDeck
+                  key={question.slug}
+                  title="Where This Pattern Lives in Production"
+                  stories={productionStories}
+                />
 
                 {drills.length > 0 && (
                   <section className="rounded-xl border border-[#1a1a1a] [html[data-theme='light']_&]:border-line bg-[#0a0a0a] [html[data-theme='light']_&]:bg-panel p-4 flex flex-wrap items-center justify-between gap-3">

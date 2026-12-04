@@ -1,4 +1,5 @@
 import ChatGPTCodeBlock from '../ChatGPTCodeBlock'
+import StoryDeck from '../ui/StoryDeck'
 import SolidPrincipleSimulator from './SolidPrincipleSimulator'
 import SystemDesignAssignment from '../workspace/SystemDesignAssignment'
 import { SYSTEM_DESIGN_ASSIGNMENTS } from '../../lib/systemDesignAssignments'
@@ -46,6 +47,13 @@ export default function SystemDesignSolidView({ index, onNavigate, completedIds,
         </h1>
         <p className="text-sm sm:text-base leading-relaxed text-muted">{solid.tagline}</p>
       </div>
+
+      {/* Production Story Deck Pilot */}
+      <StoryDeck
+        key={solid.letter}
+        title={`Where ${solid.letter} Breaks & Scales in Production`}
+        stories={solid.stories}
+      />
 
       {/* 1. Mental Model & Scenario */}
       <section id="section-concept" className="space-y-4">

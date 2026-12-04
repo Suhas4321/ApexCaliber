@@ -109,6 +109,17 @@ export interface Quiz {
   explanation: string
 }
 
+export interface StoryCase {
+  id: string
+  kind: 'production-bug' | 'wrong-pattern' | 'architecture-win' | 'system-map'
+  tag: string
+  title: string
+  context: string
+  trap: string
+  resolution: string
+  takeaway?: string
+}
+
 export interface QuestionContent {
   slug: string
   lc: number
@@ -146,6 +157,7 @@ export interface QuestionContent {
   twist: { lc: number; title: string; why: string }
   viz: VizConfig
   journey?: JourneyStage[] | null
+  stories?: StoryCase[]
 }
 
 export interface PredictionChoice {

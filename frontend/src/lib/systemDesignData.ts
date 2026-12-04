@@ -1,3 +1,5 @@
+import type { StoryCase } from '../api/types'
+
 export interface SolidPrinciple {
   letter: string
   name: string
@@ -8,6 +10,7 @@ export interface SolidPrinciple {
   whenNotToUse: string[]
   badCode: string
   goodCode: string
+  stories?: StoryCase[]
 }
 
 export interface LldProblem {
@@ -65,6 +68,50 @@ export const SOLID_PLAYBOOK: SolidPrinciple[] = [
     ],
     badCode: `class OrderService:\n    def checkout(self, cart):\n        # Charge Stripe + SQL INSERT + SendGrid SMTP`,
     goodCode: `class CheckoutOrchestrator:\n    def __init__(self, payment: PaymentGateway, repo: OrderRepo, mailer: Mailer):\n        self.payment, self.repo, self.mailer = payment, repo, mailer`,
+    stories: [
+      {
+        id: 'srp-tax-email-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Tax Rounding Patch Silently Broke Order Emails',
+        context:
+          'A fintech OrderService class handled cart validation, Stripe charging, PostgreSQL writes, and SendGrid receipts inside one 900-line checkout() method.',
+        trap:
+          'Finance shipped an urgent GST rounding fix with an early return on zero-tax promo carts—inadvertently bypassing the SendGrid block 60 lines below and colliding with Notifications PRs.',
+        resolution:
+          'Separating TaxCalculator, OrderRepository, and ReceiptMailer gave each team one owner module so tax rules could evolve without touching email delivery.',
+        takeaway:
+          'Split modules along team and actor boundaries—one owner per reason to change.',
+      },
+      {
+        id: 'srp-over-splitting',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Over-Splitting 40 Lines Into 9 Micro-Classes',
+        context:
+          'Taking SRP literally as "one method per class," an engineer broke a cohesive 40-line CSV parser into HeaderReader, TrimHelper, CellValidator, and 6 tiny wrappers.',
+        trap:
+          'Every minor field addition required editing 6 files, tracing 9 indirection hops, and mocking 8 helpers in unit tests with zero isolation benefit.',
+        resolution:
+          'Merging the single-owner parsing steps back into one cohesive CsvInvoiceParser (while keeping external DB/mailer I/O separate) restored clarity without losing modularity.',
+        takeaway:
+          'SRP means one reason to change, never "one function per file."',
+      },
+      {
+        id: 'srp-pure-billing-refactor',
+        kind: 'architecture-win',
+        tag: 'CLEAN REFACTOR',
+        title: 'Testing Usage Math Without Mocking 6 SDKs',
+        context:
+          'An AI SaaS UsageBillingJob queried Snowflake directly, calculated tiered token overages, charged Stripe, and fired Slack alerts inside a single loop.',
+        trap:
+          'Testing edge cases like leap-day prorations required stubbing Snowflake cursors, Stripe HTTP mocks, and Slack clients—causing engineers to skip unit tests.',
+        resolution:
+          'Extracting pure calculate_overage_cents(usage) from the I/O orchestrator let the team run 200 deterministic billing cases in milliseconds with zero mocks.',
+        takeaway:
+          'Separating pure domain calculations from external I/O orchestration is the highest-leverage SRP split.',
+      },
+    ],
   },
   {
     letter: 'O',
