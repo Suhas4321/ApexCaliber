@@ -122,9 +122,8 @@ drills:
       Walk the string with `r` from left to right, adding `s[r]` to a dictionary of counts.
       Return a list where position `r` holds the count of `s[r]` **right after** you added it.
 
-      This is the expand half of every variable window. The moment a count becomes `2` is
-      exactly the moment the window stops being "without repeating characters", so this
-      number is the signal the full solution reacts to.
+      Tracking live counts lets a stream spot the exact step where any character appears a
+      second time, without rescanning everything seen so far.
     function:
       name: countsOnEntry
       params: [{name: s}]
@@ -339,3 +338,37 @@ viz:
     9: "Character c is repeated; shrink window from left until the duplicate exits."
     10: "Decrement count of outgoing character at window left boundary."
     12: "Window contains only unique characters; record maximum window length."
+
+complexity_story:
+  trigger: "5 * 10^4"
+  title: "Log Scanners Break at Quadratic Window Resets"
+  summary: >-
+    With up to 50,000 characters including spaces and symbols, restarting the left edge from
+    l + 1 on every duplicate scales to ~2.5B checks and burns CPU under burst traffic.
+  rule: "Scan once in O(n) with a last-seen or live count map so each index enters at most once."
+
+stories:
+  - id: lswrc-stale-index-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Rewinding Left Pointer on a Stale Hit"
+    context: "A request tracer stored last_seen[ch] to compute the longest unique token streak in logs."
+    trap: "Seeing an old duplicate before left ran left = last_seen[ch] + 1 directly, jumping left backward into invalid duplicates."
+    resolution: "Clamp with left = max(left, last_seen[ch] + 1) so earlier out-of-window indices never pull left backward."
+    takeaway: "Only duplicates inside the active span matter; never let stale history rewind left."
+  - id: lswrc-full-reset-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Wiping the Whole Map on Any Repeat"
+    context: "First pass cleared seen = {} whenever a repeating character hit, restarting from scratch."
+    trap: "On 'dvdf', the second 'd' wiped 'v' too, capping the result at 2 instead of preserving 'vdf' (3)."
+    resolution: "Slide the left edge only past the earlier copy of the colliding character, preserving trailing unique chars."
+    takeaway: "Discarding the whole history drops clean suffix items that did not cause the collision."
+  - id: lswrc-stream-dedup-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Fixed-Alphabet Assumptions Fail Mixed Inputs"
+    context: "Trace payloads carried spaces, digits, and punctuation up to 50k characters long."
+    trap: "A hardcoded 26-slot array crashed with index errors on spaces and symbols."
+    resolution: "Using a hash map for last_seen[ch] handles arbitrary characters while staying linear time."
+    takeaway: "Always check character-set constraints before choosing a 26-slot array over a hash map."

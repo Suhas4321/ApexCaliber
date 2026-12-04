@@ -201,10 +201,9 @@ drills:
       **distinct** values in every window, from left to right.
 
       When an element leaves the window, decrement its count, and if the count reaches `0`,
-      **delete the key**. If you leave a zero-count key behind, `len(count)` still counts a
-      value that is no longer in the window: in `[1, 2, 3, 4]` with `k = 2`, the window
-      `[2, 3]` would report 3 distinct values. In Fruit Into Baskets the same bug makes the
-      shrink loop think there are still three types and drain the window too far.
+      **delete the key**. If you leave a zero-count key behind, `len(count)` keeps counting a
+      value that is no longer inside the window (`[2, 3]` reporting 3 distinct keys instead of 2)
+      and causes shrinking loops to drain valid items too far.
     function:
       name: distinctInWindows
       params: [{name: nums}, {name: k}]
@@ -342,3 +341,35 @@ viz:
   window: [l, r]
   maps: [count]
   watch: [best, left_fruit]
+
+complexity_story:
+  trigger: "10^5"
+  title: "Why 10^5 Trees Disqualify Re-Walking From Every Start Index"
+  summary: "Scanning rightward with a fresh `set` from every start tree performs up to ~5 x 10^9 checks on alternating two-type segments (`O(N^2)`). Tracking active frequencies in a sliding map runs strictly `O(N)` with `<= 3` keys."
+  rule: "When sliding constraints track distinct items (`<= K`), keep item frequencies and delete keys on `0`."
+
+stories:
+  - id: fib-zero-key-bug
+    kind: production-bug
+    tag: 2 AM BUG
+    title: "Forgetting `del count[old]` Kept Phantom Keys Inside `len(count)`"
+    context: "A playlist sprint tracker decremented `count[fruits[l]] -= 1` while shrinking `while len(count) > 2:`, skipping key deletion."
+    trap: "Keys with `count == 0` stayed inside `len(count)`, making the shrink loop keep draining `l` until reaching the right edge and failing `[1, 2, 1, 2, 1, 3, 3]`."
+    resolution: "Calling `del count[left_item]` the moment its frequency dropped to `0` kept `len(count)` exact."
+    takeaway: "Always `del` zero-count keys from sliding frequency maps—or track an explicit `distinct` counter—before checking `len(map)`."
+  - id: fib-global-two-wrong
+    kind: wrong-pattern
+    tag: WRONG PATTERN
+    title: "Summing the Two Globally Most Frequent Types Ignored Contiguity"
+    context: "A developer grouped counts across the full array and summed the top 2 types' frequencies."
+    trap: "Picking `[1, 1, ..., 2, 2]` ignored third items sitting between them (`[1, 3, 2, 1]`): users aren't allowed to jump across intervening entries."
+    resolution: "Maintaining a contiguous `[l..r]` window via sliding counts respected contiguous progression accurately."
+    takeaway: "Watch contiguous phrasing ('moving right without skipping'): global top-k sums violate contiguity."
+  - id: fib-lru-session-map
+    kind: system-map
+    tag: PRODUCTION MAP
+    title: "K-Slot Connection Pooling & Browsing Session Streaks"
+    context: "Distributed workers measure the longest burst of log queries hitting at most `K` database shards so connection pools don't churn."
+    trap: "Re-scanning trace history linearly per shard overflow stalls analytics."
+    resolution: "Counting shard IDs in a bounded `<= K` sliding map computes max reuse streaks in O(N) time and O(K) space."
+    takeaway: "'Longest contiguous subarray with at most K distinct types' is a universal pattern behind wordy story wrappers."

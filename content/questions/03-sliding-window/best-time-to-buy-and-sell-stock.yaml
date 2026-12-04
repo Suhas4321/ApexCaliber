@@ -115,9 +115,8 @@ drills:
     instructions: |
       Return a list where position `i` holds the **lowest price on days `0..i`**.
 
-      This is the only memory the full problem needs. For any sell day, the best buy day is
-      the cheapest one so far, and you can keep that up to date with one comparison per day
-      rather than calling `min()` over a slice (which would be O(N²) again).
+      For any current element, a useful running baseline only needs one comparison per step
+      rather than calling `min()` over a growing slice (`O(N^2)`).
     function:
       name: runningMin
       params: [{name: prices}]
@@ -310,3 +309,35 @@ viz:
     6: "Found a cheaper purchase price at day r; older buy days are now obsolete."
     7: "Shift buy day l forward to r to maximize potential future spreads."
     9: "Calculate profit = prices[r] - prices[l] and update best profit record."
+
+complexity_story:
+  trigger: "10^5"
+  title: "Why N = 10^5 Disqualifies Every Pair Check & Position-Blind Sorting"
+  summary: "Scanning every earlier/later pair executes ~5 billion comparisons (~10s stall), while sorting prices loses chronological buy-before-sell order. Tracking the lowest price so far finishes in 1 pass."
+  rule: "When sequence order forbids sorting and future items compare against the best prior item, track one running extremum."
+
+stories:
+  - id: stock-global-min-wrong
+    kind: wrong-pattern
+    tag: WRONG PATTERN
+    title: "Computing `max(prices) - min(prices)` Sold Before Buying on `[2, 4, 1]`"
+    context: "A portfolio analytics helper grabbed global peak minus global trough across a week's close prices."
+    trap: "When Friday dipped to `1` after Tuesday's `4` peak (`[2, 4, 1]`), `4 - 1 = 3` fabricated an impossible time-traveling trade."
+    resolution: "Keeping a causal left buy pointer `l` (`min_price_so_far`) and scoring strictly on `r > l` reported true max spread `4 - 2 = 2`."
+    takeaway: "Causal sequence checks cannot use global `max - min`—buy must stay strictly left of sell."
+  - id: stock-negative-best-bug
+    kind: production-bug
+    tag: 2 AM BUG
+    title: "Reporting Negative Drawdowns Instead of Skipping Losing Days"
+    context: "An app seeded `best_profit = -inf` on declining bear-market days `[7, 6, 4, 3, 1]`."
+    trap: "Instead of showing `0` ('stay out of the market'), users saw `-1` forced loss recommendations."
+    resolution: "Initializing `best = 0` and restarting `l = r` whenever a cheaper day arrives ensures falling trends return `0` cleanly."
+    takeaway: "Always initialize optional-trade profit trackers at `0` so losing sequences never surface negative gains."
+  - id: stock-zerodha-streaming
+    kind: system-map
+    tag: PRODUCTION MAP
+    title: "Broker Drawdown Monitors & Flink Running-Min Aggregations"
+    context: "Trading apps and streaming event processors update lifetime trough and peak-to-trough spread over 100k+ historical price bars."
+    trap: "Recomputing earlier minima over slices stalls chart rendering cleanly on mobile hardware."
+    resolution: "Holding one rolling left-minimum scalar handles arbitrarily long market series in O(N) time and O(1) RAM."
+    takeaway: "Causal buy/sell spread is just a variable window whose left edge jumps whenever a lower value arrives."

@@ -231,6 +231,24 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         "3sum",
         "container-with-most-water",
         "trapping-rain-water",
+        # W03 Sliding Window (8)
+        "maximum-average-subarray-i",
+        "best-time-to-buy-and-sell-stock",
+        "longest-substring-without-repeating-characters",
+        "longest-repeating-character-replacement",
+        "permutation-in-string",
+        "max-consecutive-ones-iii",
+        "fruit-into-baskets",
+        "minimum-window-substring",
+        # W04 Stack & Monotonic Stack (8)
+        "valid-parentheses",
+        "min-stack",
+        "evaluate-reverse-polish-notation",
+        "daily-temperatures",
+        "next-greater-element-i",
+        "asteroid-collision",
+        "car-fleet",
+        "largest-rectangle-in-histogram",
     ]
     for slug in core_w01_w02:
         q = client.get(f"/api/questions/{slug}").json()
