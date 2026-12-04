@@ -1,7 +1,9 @@
 import {
+  ArrowLeft,
   ArrowRight,
   Check,
   CheckCircle2,
+  FlaskConical,
   Lock,
   PauseCircle,
   Play,
@@ -12,6 +14,8 @@ import { type ReactNode, useMemo, useState } from 'react'
 import type { Progress, QuestionDetail, Quiz } from '../../api/types'
 import { Markdown } from '../ui'
 import type { StudioStage } from './PersistentVisualAnchor'
+
+export type IntuitionBeat = 1 | 2 | 3
 
 interface CheckpointChoice {
   id: string
@@ -65,12 +69,16 @@ interface UnifiedRightStageProps {
   question: QuestionDetail
   progress: Progress
   studioStage: StudioStage
+  intuitionBeat: IntuitionBeat
+  allowFreeBeatNav: boolean
   checkpointUnlocked: boolean
   arenaUnlocked: boolean
   freeAccess: boolean
   pausedStepIndex: number
   totalSteps: number
   onSelectStage: (stage: StudioStage) => void
+  onChangeIntuitionBeat: (beat: IntuitionBeat) => void
+  onJumpToDrill: (drillIndex: number) => void
   onProceedToCheckpoint: () => void
   onFocusCheckpointTrace: () => void
   onReplayToCheckpoint: () => void
@@ -82,12 +90,16 @@ export default function UnifiedRightStage({
   question,
   progress,
   studioStage,
+  intuitionBeat,
+  allowFreeBeatNav,
   checkpointUnlocked,
   arenaUnlocked,
   freeAccess,
   pausedStepIndex,
   totalSteps,
   onSelectStage,
+  onChangeIntuitionBeat,
+  onJumpToDrill,
   onProceedToCheckpoint,
   onFocusCheckpointTrace,
   onReplayToCheckpoint,
@@ -95,16 +107,15 @@ export default function UnifiedRightStage({
   children,
 }: UnifiedRightStageProps) {
   const content = question.content!
-  const [showFormalSpec, setShowFormalSpec] = useState(false)
+  const [showOaStory, setShowOaStory] = useState(false)
+  const [constraintPickedIdx, setConstraintPickedIdx] = useState<number | null>(null)
+  const [bottleneckRevealed, setBottleneckRevealed] = useState(false)
   const [pickedChoiceId, setPickedChoiceId] = useState<string | null>(null)
   const [extraQuizPicked, setExtraQuizPicked] = useState<number | null>(null)
 
   const checkpoint = useMemo(() => buildCheckpointQuestion(question), [question])
-  const secondaryQuiz = content.journey?.[0]?.prediction
-    ? content.constraint_quiz
-    : content.pattern_quiz !== (content.pattern_quiz || content.constraint_quiz)
-      ? content.constraint_quiz
-      : null
+  const secondaryQuiz =
+    content.journey?.[0]?.prediction && content.pattern_quiz ? content.pattern_quiz : null
 
   const selectedChoice = checkpoint?.choices.find((c) => c.id === pickedChoiceId) ?? null
   const isChoiceCorrect = Boolean(selectedChoice?.isCorrect)
@@ -113,6 +124,46 @@ export default function UnifiedRightStage({
   const firstExample = content.statement.examples?.[0]
   const timeComplexity = content.viz?.complexity?.time || content.solution.time.split(' — ')[0]
   const spaceComplexity = content.viz?.complexity?.space || content.solution.space.split(' — ')[0]
+
+  const constraintQuiz = content.constraint_quiz
+  const hasConstraintQuiz = Boolean(constraintQuiz && constraintQuiz.options?.length > 0)
+  const isBottleneckRevealed =
+    allowFreeBeatNav || bottleneckRevealed || constraintPickedIdx !== null
+  const isConstraintCorrect =
+    hasConstraintQuiz && constraintPickedIdx === constraintQuiz.answer
+
+  const drills = content.drills ?? []
+  const drillsDone = progress.drills_passed.length
+  const firstIncompleteDrillIdx = drills.findIndex(
+    (_, idx) => !progress.drills_passed.includes(idx),
+  )
+  const targetDrillIdx = firstIncompleteDrillIdx >= 0 ? firstIncompleteDrillIdx : 0
+
+  const beats: Array<{
+    id: IntuitionBeat
+    label: string
+    unlocked: boolean
+    completed: boolean
+  }> = [
+    {
+      id: 1,
+      label: '1. Problem',
+      unlocked: true,
+      completed: intuitionBeat > 1 || allowFreeBeatNav,
+    },
+    {
+      id: 2,
+      label: '2. Bottleneck',
+      unlocked: true,
+      completed: intuitionBeat > 2 || isBottleneckRevealed,
+    },
+    {
+      id: 3,
+      label: '3. Invariant',
+      unlocked: allowFreeBeatNav || isBottleneckRevealed,
+      completed: allowFreeBeatNav,
+    },
+  ]
 
   const stages: Array<{
     id: StudioStage
@@ -194,131 +245,380 @@ export default function UnifiedRightStage({
         })}
       </nav>
 
-      {/* STAGE 1: Intuition Blueprint */}
+      {/* STAGE 1: 3-Beat Progressive Intuition Gate */}
       {studioStage === 1 && (
-        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-6 sm:px-7">
-          <div className="mx-auto max-w-[68ch] space-y-5">
-            <header className="space-y-2">
-              <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-faint">
-                <span className="uppercase tracking-wider">{question.world_name}</span>
-                {question.patterns.slice(0, 3).map((pattern) => (
-                  <span
-                    key={pattern}
-                    className="rounded border border-[#1a1a1a] [html[data-theme='light']_&]:border-line bg-[#0a0a0a] [html[data-theme='light']_&]:bg-panel px-2 py-0.5 text-muted"
-                  >
-                    {pattern}
-                  </span>
-                ))}
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 sm:px-7">
+          <div className="mx-auto max-w-[68ch] space-y-4">
+            <header className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono text-xs uppercase tracking-wider text-faint">
+                  {question.world_name}
+                </span>
+                <span className="font-mono text-xs text-faint tabular-nums">
+                  Beat {intuitionBeat} / 3
+                </span>
               </div>
-              <h2 className="font-plate text-2xl font-semibold tracking-tight text-chalk">
-                Intuition Blueprint
-              </h2>
-              <p className="text-sm leading-relaxed text-muted">
-                Inspect the execution model on the left while grounding the core invariant below.
-              </p>
+
+              {/* In-place 3-Beat Sub-Stepper */}
+              <nav
+                aria-label="Intuition steps"
+                className="grid grid-cols-3 gap-1.5 rounded-xl border border-[#1a1a1a] [html[data-theme='light']_&]:border-line bg-[#0a0a0a] [html[data-theme='light']_&]:bg-panel-2 p-1"
+              >
+                {beats.map((beat) => {
+                  const isCurrent = intuitionBeat === beat.id
+                  return (
+                    <button
+                      key={beat.id}
+                      type="button"
+                      aria-current={isCurrent ? 'step' : undefined}
+                      disabled={!beat.unlocked}
+                      onClick={() => beat.unlocked && onChangeIntuitionBeat(beat.id)}
+                      className={`inline-flex min-h-[44px] sm:min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 font-mono text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00FF88] ${
+                        isCurrent
+                          ? 'bg-[#141A17] text-[#00FF88] border border-[#00FF88]/35 [html[data-theme=\'light\']_&]:bg-panel [html[data-theme=\'light\']_&]:text-[var(--study-accent)] [html[data-theme=\'light\']_&]:border-[var(--study-accent)]/40 font-semibold'
+                          : beat.unlocked
+                            ? 'border border-transparent text-muted hover:text-chalk hover:bg-white/[0.03]'
+                            : 'border border-transparent text-faint opacity-55 cursor-not-allowed'
+                      }`}
+                    >
+                      {!beat.unlocked ? (
+                        <Lock size={11} aria-hidden="true" />
+                      ) : beat.completed && !isCurrent ? (
+                        <Check size={11} className="text-[#00FF88] [html[data-theme='light']_&]:text-[var(--study-accent)]" aria-hidden="true" />
+                      ) : null}
+                      <span className="truncate">{beat.label}</span>
+                    </button>
+                  )
+                })}
+              </nav>
             </header>
 
-            {/* Engineering Context + Example */}
-            <section className="rounded-xl border border-[#1a1a1a] [html[data-theme='light']_&]:border-line bg-[#0a0a0a] [html[data-theme='light']_&]:bg-panel p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#00FF88] [html[data-theme='light']_&]:text-[var(--study-accent)]">
-                  Engineering Scenario
-                </h3>
-                {content.statement.oa_story && content.statement.clean && (
+            {/* BEAT 1: Problem (Formal Core + 1 Example + Constraints + optional OA Story toggle) */}
+            {intuitionBeat === 1 && (
+              <div className="space-y-4">
+                <section className="rounded-xl border border-[#1a1a1a] [html[data-theme='light']_&]:border-line bg-[#0a0a0a] [html[data-theme='light']_&]:bg-panel p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-plate text-lg font-semibold tracking-tight text-chalk">
+                      {question.title}
+                    </h2>
+                    {content.statement.oa_story && content.statement.clean && (
+                      <button
+                        type="button"
+                        aria-expanded={showOaStory}
+                        onClick={() => setShowOaStory((prev) => !prev)}
+                        className="min-h-[36px] rounded-md border border-[#1a1a1a] [html[data-theme='light']_&]:border-line px-2.5 py-1 font-mono text-xs text-muted hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00FF88]"
+                      >
+                        {showOaStory ? 'Hide OA Story' : 'View OA Story'}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="text-sm leading-relaxed text-chalk">
+                    <Markdown>{content.statement.clean || content.statement.oa_story}</Markdown>
+                  </div>
+
+                  {showOaStory && content.statement.oa_story && content.statement.clean && (
+                    <div className="rounded-lg border border-[#1a1a1a] [html[data-theme='light']_&]:border-line bg-[#080808] [html[data-theme='light']_&]:bg-panel-2 p-4 space-y-2">
+                      <span className="block font-mono text-xs uppercase tracking-wider text-faint">
+                        OA Incident Context
+                      </span>
+                      <div className="text-sm leading-relaxed text-muted">
+                        <Markdown>{content.statement.oa_story}</Markdown>
+                      </div>
+                    </div>
+                  )}
+
+                  {firstExample && (
+                    <div className="rounded-lg border border-[#1a1a1a] [html[data-theme='light']_&]:border-line bg-[#080808] [html[data-theme='light']_&]:bg-panel-2 px-3.5 py-3 font-mono text-xs space-y-1.5">
+                      <div>
+                        <span className="text-faint">Input: </span>
+                        <span className="text-chalk">{firstExample.input}</span>
+                      </div>
+                      <div>
+                        <span className="text-faint">Output: </span>
+                        <span className="text-[#00FF88] [html[data-theme='light']_&]:text-[var(--study-accent)]">
+                          {firstExample.output}
+                        </span>
+                      </div>
+                      {firstExample.explanation && (
+                        <p className="font-sans text-xs text-muted pt-0.5 leading-relaxed">
+                          {firstExample.explanation}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {content.statement.constraints.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <span className="font-mono text-xs text-faint">Constraints:</span>
+                      {content.statement.constraints.slice(0, 3).map((constraint) => (
+                        <code
+                          key={constraint}
+                          className="rounded border border-[#1a1a1a] [html[data-theme='light']_&]:border-line bg-[#080808] [html[data-theme='light']_&]:bg-panel-2 px-2 py-0.5 font-mono text-xs text-muted"
+                        >
+                          {constraint}
+                        </code>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                <footer className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <span className="text-xs text-faint">
+                    Step 1 of 3 · Read the spec before choosing a strategy.
+                  </span>
                   <button
                     type="button"
-                    onClick={() => setShowFormalSpec((prev) => !prev)}
-                    className="min-h-[32px] rounded-md border border-[#1a1a1a] [html[data-theme='light']_&]:border-line px-2.5 py-1 font-mono text-xs text-muted hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00FF88]"
+                    onClick={() => onChangeIntuitionBeat(2)}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#00FF88] px-5 py-2.5 text-sm font-semibold text-[#050806] transition-transform duration-150 hover:bg-[#00e67a] active:scale-[0.985] [html[data-theme='light']_&]:bg-[var(--study-accent)] [html[data-theme='light']_&]:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00FF88]"
                   >
-                    {showFormalSpec ? 'Show Incident Context' : 'Show Formal Core'}
+                    <span>Next: Analyze Bottleneck</span>
+                    <ArrowRight size={16} aria-hidden="true" />
                   </button>
-                )}
+                </footer>
               </div>
+            )}
 
-              <div className="text-sm leading-relaxed text-chalk">
-                <Markdown>
-                  {showFormalSpec || !content.statement.oa_story
-                    ? content.statement.clean
-                    : content.statement.oa_story}
-                </Markdown>
-              </div>
-
-              {firstExample && (
-                <div className="rounded-lg border border-[#1a1a1a] [html[data-theme='light']_&]:border-line bg-[#080808] [html[data-theme='light']_&]:bg-panel-2 px-3.5 py-2.5 font-mono text-xs space-y-1">
-                  <div>
-                    <span className="text-faint">Input: </span>
-                    <span className="text-chalk">{firstExample.input}</span>
+            {/* BEAT 2: Bottleneck (Constraint Quiz or Reveal Gate -> Naive Failure Mode) */}
+            {intuitionBeat === 2 && (
+              <div className="space-y-4">
+                <section className="rounded-xl border border-[#1a1a1a] [html[data-theme='light']_&]:border-line bg-[#0a0a0a] [html[data-theme='light']_&]:bg-panel p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono text-xs font-semibold uppercase tracking-wider text-amber">
+                      Bottleneck Check
+                    </span>
+                    {content.statement.constraints[0] && (
+                      <code className="rounded border border-[#1a1a1a] [html[data-theme='light']_&]:border-line bg-[#080808] [html[data-theme='light']_&]:bg-panel-2 px-2 py-0.5 font-mono text-xs text-muted">
+                        {content.statement.constraints[0]}
+                      </code>
+                    )}
                   </div>
-                  <div>
-                    <span className="text-faint">Output: </span>
-                    <span className="text-[#00FF88] [html[data-theme='light']_&]:text-[var(--study-accent)]">
-                      {firstExample.output}
+
+                  {hasConstraintQuiz ? (
+                    <div className="space-y-3">
+                      <div className="text-sm font-medium leading-relaxed text-chalk">
+                        <Markdown>{constraintQuiz.prompt}</Markdown>
+                      </div>
+
+                      <div
+                        role="radiogroup"
+                        aria-label="Bottleneck complexity check"
+                        className="grid gap-2 sm:grid-cols-2"
+                      >
+                        {constraintQuiz.options.map((opt, idx) => {
+                          const isPicked = constraintPickedIdx === idx
+                          const isCorrect = idx === constraintQuiz.answer
+                          const optionClass = isPicked
+                            ? isCorrect
+                              ? 'border-[#00FF88] bg-[#00FF88]/10 text-chalk [html[data-theme=\'light\']_&]:border-[var(--study-accent)] [html[data-theme=\'light\']_&]:bg-[var(--study-accent)]/10'
+                              : 'border-crimson/70 bg-crimson/10 text-chalk'
+                            : 'border-[#1a1a1a] [html[data-theme=\'light\']_&]:border-line bg-[#080808] [html[data-theme=\'light\']_&]:bg-panel-2 text-muted hover:border-white/25 hover:text-chalk'
+
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              role="radio"
+                              aria-checked={isPicked}
+                              onClick={() => setConstraintPickedIdx(idx)}
+                              className={`flex min-h-[44px] items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-left font-mono text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00FF88] ${optionClass}`}
+                            >
+                              <span>{opt}</span>
+                              {isPicked && isCorrect && (
+                                <CheckCircle2
+                                  size={15}
+                                  className="shrink-0 text-[#00FF88] [html[data-theme='light']_&]:text-[var(--study-accent)]"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              {isPicked && !isCorrect && (
+                                <XCircle size={15} className="shrink-0 text-crimson" aria-hidden="true" />
+                              )}
+                            </button>
+                          )
+                        })}
+                      </div>
+
+                      {constraintPickedIdx !== null && (
+                        <div
+                          role="status"
+                          className={`rounded-lg border p-3.5 text-xs leading-relaxed space-y-1 ${
+                            isConstraintCorrect
+                              ? 'border-[#00FF88]/35 bg-[#00FF88]/[0.06] text-chalk [html[data-theme=\'light\']_&]:border-[var(--study-accent)]/35 [html[data-theme=\'light\']_&]:bg-[var(--study-accent)]/[0.06]'
+                              : 'border-amber/40 bg-amber/[0.06] text-chalk'
+                          }`}
+                        >
+                          <strong
+                            className={`block font-mono text-xs uppercase tracking-wider ${
+                              isConstraintCorrect
+                                ? 'text-[#00FF88] [html[data-theme=\'light\']_&]:text-[var(--study-accent)]'
+                                : 'text-amber'
+                            }`}
+                          >
+                            {isConstraintCorrect ? 'Target Confirmed' : 'Check Constraint Ceiling'}
+                          </strong>
+                          <p className="text-muted leading-relaxed">{constraintQuiz.explanation}</p>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <p className="text-sm leading-relaxed text-chalk">
+                        Why does a straightforward nested scan hit the time limit under these constraints?
+                      </p>
+                      {!isBottleneckRevealed && (
+                        <button
+                          type="button"
+                          onClick={() => setBottleneckRevealed(true)}
+                          className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-amber/40 bg-amber/10 px-4 py-2 text-xs font-semibold text-amber hover:bg-amber/15 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00FF88]"
+                        >
+                          <span>Reveal Naive Bottleneck</span>
+                          <ArrowRight size={14} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {isBottleneckRevealed && (
+                    <div className="rounded-lg border border-amber/30 bg-amber/[0.04] p-4 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono text-xs font-semibold uppercase tracking-wider text-amber">
+                          Why Naive Fails
+                        </span>
+                        <code className="rounded border border-amber/30 bg-amber/10 px-2 py-0.5 font-mono text-xs text-amber">
+                          {content.concept.brute_force_complexity}
+                        </code>
+                      </div>
+                      <div className="text-sm leading-relaxed text-muted">
+                        <Markdown>{content.concept.brute_force}</Markdown>
+                      </div>
+                    </div>
+                  )}
+                </section>
+
+                <footer className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => onChangeIntuitionBeat(1)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#1a1a1a] [html[data-theme='light']_&]:border-line px-4 py-2 text-xs font-medium text-muted hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00FF88]"
+                  >
+                    <ArrowLeft size={14} aria-hidden="true" />
+                    <span>Back</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!isBottleneckRevealed}
+                    onClick={() => onChangeIntuitionBeat(3)}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#00FF88] px-5 py-2.5 text-sm font-semibold text-[#050806] transition-transform duration-150 hover:bg-[#00e67a] active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-45 [html[data-theme='light']_&]:bg-[var(--study-accent)] [html[data-theme='light']_&]:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00FF88]"
+                  >
+                    <span>Next: Unlock Invariant</span>
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </button>
+                </footer>
+              </div>
+            )}
+
+            {/* BEAT 3: Invariant (Key Insight + Patterns + Target Complexity + Warm-up Drills) */}
+            {intuitionBeat === 3 && (
+              <div className="space-y-4">
+                <section className="rounded-xl border border-[#00FF88]/30 bg-[#00FF88]/[0.04] [html[data-theme='light']_&]:border-[var(--study-accent)]/35 [html[data-theme='light']_&]:bg-[var(--study-accent)]/[0.05] p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#00FF88] [html[data-theme='light']_&]:text-[var(--study-accent)]">
+                      Core Invariant
+                    </h2>
+                    <span className="font-mono text-xs text-muted">
+                      Target: {timeComplexity} · {spaceComplexity}
                     </span>
                   </div>
-                </div>
-              )}
-            </section>
 
-            {/* Naive Brute Force Failure Mode */}
-            <section className="rounded-xl border border-[#1a1a1a] [html[data-theme='light']_&]:border-line bg-[#0a0a0a] [html[data-theme='light']_&]:bg-panel p-5 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-amber">
-                  Why Naive Approach Fails
-                </h3>
-                <code className="rounded border border-amber/30 bg-amber/10 px-2 py-0.5 font-mono text-xs text-amber">
-                  {content.concept.brute_force_complexity}
-                </code>
-              </div>
-              <div className="text-sm leading-relaxed text-muted">
-                <Markdown>{content.concept.brute_force}</Markdown>
-              </div>
-              {content.statement.constraints[0] && (
-                <p className="pt-1 font-mono text-xs text-faint">
-                  Constraint ceiling: {content.statement.constraints.slice(0, 2).join(' · ')}
-                </p>
-              )}
-            </section>
+                  <div className="text-sm leading-relaxed text-chalk">
+                    <Markdown>{content.concept.key_insight}</Markdown>
+                  </div>
 
-            {/* Core Invariant */}
-            <section className="rounded-xl border border-[#00FF88]/30 bg-[#00FF88]/[0.04] [html[data-theme='light']_&]:border-[var(--study-accent)]/35 [html[data-theme='light']_&]:bg-[var(--study-accent)]/[0.05] p-5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-mono text-xs font-semibold uppercase tracking-wider text-[#00FF88] [html[data-theme='light']_&]:text-[var(--study-accent)]">
-                  Core Invariant
-                </h3>
-                <span className="font-mono text-xs text-muted">
-                  Target: {timeComplexity} · {spaceComplexity}
-                </span>
-              </div>
-              <div className="text-sm leading-relaxed text-chalk">
-                <Markdown>{content.concept.key_insight}</Markdown>
-              </div>
-            </section>
+                  {question.patterns.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#00FF88]/20 [html[data-theme='light']_&]:border-[var(--study-accent)]/20">
+                      <span className="font-mono text-xs text-faint">Patterns:</span>
+                      {question.patterns.slice(0, 3).map((pattern) => (
+                        <span
+                          key={pattern}
+                          className="rounded border border-[#00FF88]/30 bg-[#00FF88]/10 px-2 py-0.5 font-mono text-xs text-[#00FF88] [html[data-theme='light']_&]:border-[var(--study-accent)]/30 [html[data-theme='light']_&]:bg-[var(--study-accent)]/10 [html[data-theme='light']_&]:text-[var(--study-accent)]"
+                        >
+                          {pattern}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </section>
 
-            {/* Blueprint Navigation CTA */}
-            <footer className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#1a1a1a] [html[data-theme='light']_&]:border-line">
-              {freeAccess ? (
-                <button
-                  type="button"
-                  onClick={() => onSelectStage(3)}
-                  className="min-h-[44px] rounded-lg border border-[#1a1a1a] [html[data-theme='light']_&]:border-line px-4 py-2 text-xs font-medium text-muted hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00FF88]"
-                >
-                  Open Verification Arena
-                </button>
-              ) : (
-                <span className="text-xs text-faint">
-                  Next: validate your mental model on a paused runtime frame.
-                </span>
-              )}
+                {drills.length > 0 && (
+                  <section className="rounded-xl border border-[#1a1a1a] [html[data-theme='light']_&]:border-line bg-[#0a0a0a] [html[data-theme='light']_&]:bg-panel p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 font-mono text-xs font-semibold text-chalk">
+                        <FlaskConical
+                          size={14}
+                          className="shrink-0 text-[#00FF88] [html[data-theme='light']_&]:text-[var(--study-accent)]"
+                          aria-hidden="true"
+                        />
+                        <span className="tabular-nums">
+                          Warm-up Drills: {drillsDone}/{drills.length}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted truncate max-w-[44ch]">
+                        {firstIncompleteDrillIdx >= 0
+                          ? `Next: ${drills[firstIncompleteDrillIdx].title}`
+                          : 'All warm-up drills completed — review anytime.'}
+                      </p>
+                    </div>
 
-              <button
-                type="button"
-                onClick={onProceedToCheckpoint}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#00FF88] px-5 py-2.5 text-sm font-semibold text-[#050806] transition-transform duration-150 hover:bg-[#00e67a] active:scale-[0.98] [html[data-theme='light']_&]:bg-[var(--study-accent)] [html[data-theme='light']_&]:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00FF88]"
-              >
-                <span>Proceed to Mental Checkpoint</span>
-                <ArrowRight size={16} aria-hidden="true" />
-              </button>
-            </footer>
+                    <button
+                      type="button"
+                      onClick={() => onJumpToDrill(targetDrillIdx)}
+                      className="inline-flex min-h-[44px] sm:min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg border border-[#1a1a1a] [html[data-theme='light']_&]:border-line bg-[#0f1311] [html[data-theme='light']_&]:bg-panel-2 px-3.5 py-2 font-mono text-xs font-semibold text-chalk hover:border-[#00FF88]/45 hover:text-[#00FF88] [html[data-theme='light']_&]:hover:border-[var(--study-accent)]/45 [html[data-theme='light']_&]:hover:text-[var(--study-accent)] active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00FF88]"
+                    >
+                      <span>
+                        {firstIncompleteDrillIdx >= 0
+                          ? `Jump to Drill ${targetDrillIdx + 1}`
+                          : 'Open Drills'}
+                      </span>
+                      <ArrowRight size={13} aria-hidden="true" />
+                    </button>
+                  </section>
+                )}
+
+                <footer className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#1a1a1a] [html[data-theme='light']_&]:border-line">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onChangeIntuitionBeat(2)}
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#1a1a1a] [html[data-theme='light']_&]:border-line px-4 py-2 text-xs font-medium text-muted hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00FF88]"
+                    >
+                      <ArrowLeft size={14} aria-hidden="true" />
+                      <span>Back</span>
+                    </button>
+
+                    {freeAccess && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectStage(3)}
+                        className="min-h-[44px] rounded-lg border border-[#1a1a1a] [html[data-theme='light']_&]:border-line px-4 py-2 text-xs font-medium text-muted hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00FF88]"
+                      >
+                        Open Verification Arena
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onProceedToCheckpoint}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#00FF88] px-5 py-2.5 text-sm font-semibold text-[#050806] transition-transform duration-150 hover:bg-[#00e67a] active:scale-[0.985] [html[data-theme='light']_&]:bg-[var(--study-accent)] [html[data-theme='light']_&]:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#00FF88]"
+                  >
+                    <span>Proceed to Mental Checkpoint</span>
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </button>
+                </footer>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -455,11 +755,11 @@ export default function UnifiedRightStage({
               </section>
             ) : null}
 
-            {/* Optional Extra Sanity Check */}
+            {/* Optional Pattern Sanity Check (only when journey[0] handled prediction) */}
             {secondaryQuiz && (
               <details className="rounded-xl border border-[#1a1a1a] [html[data-theme='light']_&]:border-line bg-[#0a0a0a] [html[data-theme='light']_&]:bg-panel px-5 py-3.5 text-sm">
                 <summary className="cursor-pointer font-medium text-chalk select-none">
-                  Optional Constraints Sanity Check
+                  Optional Pattern Recognition Check
                 </summary>
                 <div className="mt-3 space-y-3">
                   <p className="text-xs text-muted">{secondaryQuiz.prompt}</p>

@@ -25,7 +25,7 @@ import PersistentVisualAnchor, {
   type StudioStage,
 } from '../components/workspace/PersistentVisualAnchor'
 import ResizableSplit from '../components/workspace/ResizableSplit'
-import UnifiedRightStage from '../components/workspace/UnifiedRightStage'
+import UnifiedRightStage, { type IntuitionBeat } from '../components/workspace/UnifiedRightStage'
 import '../features/journey/journey.css'
 import { useGrimoire } from '../lib/grimoire'
 import { hostedAuthEnabled } from '../lib/auth'
@@ -77,6 +77,8 @@ function QuestionWorkspace() {
     const st = Number(search.get('stage'))
     return blind || st === 2 || st === 3
   })
+  const [intuitionBeat, setIntuitionBeat] = useState<IntuitionBeat>(1)
+  const [invariantReached, setInvariantReached] = useState(false)
   const [leftView, setLeftView] = useState<LeftAnchorView>('trace')
   const [leftCollapsed, setLeftCollapsed] = useState(false)
   const [mobilePane, setMobilePane] = useState<'problem' | 'editor'>('editor')
@@ -237,6 +239,7 @@ function QuestionWorkspace() {
   )
 
   const handleProceedToCheckpoint = useCallback(() => {
+    setInvariantReached(true)
     setCheckpointUnlocked(true)
     setStudioStage(2)
     setLeftView('trace')
@@ -290,12 +293,30 @@ function QuestionWorkspace() {
     (target: string) => {
       setActiveTarget(target)
       if (target !== 'main') {
+        setInvariantReached(true)
         setArenaUnlocked(true)
         setStudioStage(3)
         if (compactLayout) setMobilePane('editor')
       }
     },
     [compactLayout],
+  )
+
+  const handleChangeIntuitionBeat = useCallback((nextBeat: IntuitionBeat) => {
+    setIntuitionBeat(nextBeat)
+    if (nextBeat === 3) {
+      setInvariantReached(true)
+    }
+  }, [])
+
+  const handleJumpToDrill = useCallback(
+    (drillIndex: number) => {
+      setInvariantReached(true)
+      setLeftView('drills')
+      setLeftCollapsed(false)
+      handleSelectTarget(`drill:${drillIndex}`)
+    },
+    [handleSelectTarget],
   )
 
   if (error) {
@@ -342,6 +363,15 @@ function QuestionWorkspace() {
 
   const content = question.content
   const freeAccess = Boolean(progress.solved || progress.quiz_passed || blind || requestedStage === '2' || requestedStage === '3')
+  const allowFreeBeatNav = Boolean(progress.concept_done || progress.solved || freeAccess || invariantReached)
+  const insightUnlocked = Boolean(
+    progress.concept_done ||
+      progress.solved ||
+      freeAccess ||
+      studioStage > 1 ||
+      invariantReached ||
+      intuitionBeat === 3,
+  )
   const isBoss = question.position === question.world_total - 1
   const steps = playback.steps
   const curStep = steps[stepIndex]
@@ -456,6 +486,7 @@ function QuestionWorkspace() {
                 leftView={leftView}
                 onChangeLeftView={setLeftView}
                 studioStage={studioStage}
+                insightUnlocked={insightUnlocked}
                 steps={steps}
                 lineInfo={trace?.line_info}
                 tracedCode={tracedCode}
@@ -482,12 +513,16 @@ function QuestionWorkspace() {
                 question={question}
                 progress={progress}
                 studioStage={studioStage}
+                intuitionBeat={intuitionBeat}
+                allowFreeBeatNav={allowFreeBeatNav}
                 checkpointUnlocked={checkpointUnlocked}
                 arenaUnlocked={arenaUnlocked}
                 freeAccess={freeAccess}
                 pausedStepIndex={Math.min(stepIndex, Math.max(0, steps.length - 1))}
                 totalSteps={steps.length}
                 onSelectStage={handleSelectStage}
+                onChangeIntuitionBeat={handleChangeIntuitionBeat}
+                onJumpToDrill={handleJumpToDrill}
                 onProceedToCheckpoint={handleProceedToCheckpoint}
                 onFocusCheckpointTrace={focusCheckpointFrame}
                 onReplayToCheckpoint={replayToCheckpoint}

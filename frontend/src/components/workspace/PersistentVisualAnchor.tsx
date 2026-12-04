@@ -5,6 +5,7 @@ import {
   FileText,
   FlaskConical,
   Lightbulb,
+  Lock,
   PauseCircle,
   Play,
 } from 'lucide-react'
@@ -41,6 +42,7 @@ interface PersistentVisualAnchorProps {
   leftView: LeftAnchorView
   onChangeLeftView: (view: LeftAnchorView) => void
   studioStage: StudioStage
+  insightUnlocked?: boolean
   steps: TraceStep[]
   lineInfo?: Trace['line_info']
   tracedCode: string
@@ -62,7 +64,7 @@ interface PersistentVisualAnchorProps {
   onOpenInterviewGuide?: () => void
 }
 
-function buildFallbackSteps(question: QuestionDetail): TraceStep[] {
+function buildFallbackSteps(question: QuestionDetail, insightUnlocked: boolean): TraceStep[] {
   const content = question.content
   if (!content) return []
 
@@ -106,7 +108,9 @@ function buildFallbackSteps(question: QuestionDetail): TraceStep[] {
       title: `${question.title} · Initial Input Frame`,
       description: example
         ? `Input: ${example.input} → Expected: ${example.output}`
-        : content.concept.key_insight,
+        : insightUnlocked
+          ? content.concept.key_insight
+          : 'Inspect initial input state before analyzing the bottleneck.',
     },
   ]
 }
@@ -117,6 +121,7 @@ export default function PersistentVisualAnchor({
   leftView,
   onChangeLeftView,
   studioStage,
+  insightUnlocked = true,
   steps,
   lineInfo,
   tracedCode,
@@ -145,7 +150,7 @@ export default function PersistentVisualAnchor({
   const [coachLoading, setCoachLoading] = useState(false)
   const [coachError, setCoachError] = useState<string | null>(null)
 
-  const fallbackSteps = useMemo(() => buildFallbackSteps(question), [question])
+  const fallbackSteps = useMemo(() => buildFallbackSteps(question, insightUnlocked), [question, insightUnlocked])
   const effectiveSteps = steps.length > 0 ? steps : fallbackSteps
   const safeIndex = Math.max(0, Math.min(stepIndex, Math.max(0, effectiveSteps.length - 1)))
 
@@ -275,6 +280,14 @@ export default function PersistentVisualAnchor({
               {runTraceMeta.totalCount}
             </span>
           </span>
+        ) : !insightUnlocked ? (
+          <span
+            className="inline-flex items-center gap-1.5 rounded-full border border-white/15 [html[data-theme='light']_&]:border-line bg-[#0f1311] [html[data-theme='light']_&]:bg-panel px-2.5 py-1 font-mono text-xs text-muted"
+            title="Optimal pattern and target complexity unlock in Step 3"
+          >
+            <Lock size={11} aria-hidden="true" />
+            <span>Target: Unlock in Step 3</span>
+          </span>
         ) : null}
       </div>
 
@@ -291,12 +304,23 @@ export default function PersistentVisualAnchor({
         <div className="min-h-full flex flex-col">
           <VisualizerHost
             kind={question.visualizer}
-            title={content.viz?.title || `${question.title} · Runtime State`}
+            title={
+              insightUnlocked
+                ? content.viz?.title || `${question.title} · Runtime State`
+                : `${question.title} · Execution Trace`
+            }
+            description={
+              insightUnlocked ? undefined : 'Pattern & target complexity unlock in Step 3'
+            }
             timeComplexity={
-              content.viz?.complexity?.time || content.solution.time.split(' — ')[0]
+              insightUnlocked
+                ? content.viz?.complexity?.time || content.solution.time.split(' — ')[0]
+                : undefined
             }
             spaceComplexity={
-              content.viz?.complexity?.space || content.solution.space.split(' — ')[0]
+              insightUnlocked
+                ? content.viz?.complexity?.space || content.solution.space.split(' — ')[0]
+                : undefined
             }
             step={currentStep}
             prev={safeIndex > 0 ? effectiveSteps[safeIndex - 1] : undefined}
