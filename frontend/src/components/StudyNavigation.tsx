@@ -64,12 +64,12 @@ function NavigationContent({ onNavigate }: { onNavigate?: () => void }) {
         <div className="studio-nav-section">
           <p>Study</p>
 
-          <div className="studio-nav-row">
+          <div className={`studio-nav-row${studioActive ? ' is-active' : ''}`}>
             <Link
               to="/app"
               aria-current={pathname === '/app' ? 'page' : undefined}
               onClick={onNavigate}
-              className={`studio-nav-item flex-1 min-w-0${studioActive ? ' is-active' : ''}`}
+              className="studio-nav-item studio-nav-row-link flex-1 min-w-0"
             >
               <Home size={18} strokeWidth={1.7} />
               <span>Studio</span>
