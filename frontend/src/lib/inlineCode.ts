@@ -1,12 +1,12 @@
 export interface InlineCodeSegment {
-  type: 'text' | 'code' | 'italic'
+  type: 'text' | 'code' | 'bold' | 'italic'
   value: string
 }
 
 /**
- * Split plain prose containing markdown-style `inline code` and tight *italic*
- * delimiters into render-safe segments. Empty spans (`` / **), newline spans,
- * spaced arithmetic like `2 * 10^5`, and unmatched delimiters stay plain text.
+ * Split plain prose containing markdown-style `inline code`, **bold**, and tight *italic*
+ * delimiters into render-safe segments. Empty spans (`` / **), newline spans, spaced
+ * arithmetic like `2 * 10^5`, and unmatched delimiters stay plain text.
  */
 export function splitInlineCode(text: string): InlineCodeSegment[] {
   if (!text || (!text.includes('`') && !text.includes('*'))) {
@@ -39,6 +39,22 @@ export function splitInlineCode(text: string): InlineCodeSegment[] {
         }
       }
       i += 1
+      continue
+    }
+
+    if (ch === '*' && text[i + 1] === '*') {
+      const close = text.indexOf('**', i + 2)
+      if (close !== -1) {
+        const inner = text.slice(i + 2, close)
+        if (inner && !inner.includes('\n') && !/^\s|\s$/.test(inner)) {
+          flushText(i)
+          segments.push({ type: 'bold', value: inner })
+          i = close + 2
+          textStart = i
+          continue
+        }
+      }
+      i += 2
       continue
     }
 

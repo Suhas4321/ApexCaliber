@@ -353,3 +353,37 @@ viz:
   node: node
   dist: dist
   watch: [d, nxt, w]
+
+complexity_story:
+  trigger: "1 <= times.length <= 6000"
+  title: "DFS Without Better-Path Re-Relaxation or Heap Pops Stalls at `6,000` Edges"
+  summary: >-
+    Unweighted BFS fails weighted latencies (`0..100ms`), and DFS re-explores nodes exponentially across
+    dense `6,000`-edge graphs; min-heap Dijkstra settles every vertex greedily in `O(E log V)`.
+  rule: "Run Dijkstra min-heap `(dist, u)` from `k`, discard stale pops `if d > best[u]: continue`, and check `len(best) == n`."
+
+stories:
+  - id: ndt-stale-pop-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Relaxing Outdated Heap Entries Without `if d > dist[u]: continue`"
+    context: "A packet-routing simulator pushed improved `(new_d, v)` entries into `heapq` (lazy deletion) without filtering stale pops."
+    trap: "Popping an older, slower `(old_d, u)` entry later still iterated all outgoing edges from `u`, triggering repeated work across dense `6,000`-edge topologies."
+    resolution: "Record `dist[v] = cand` on push *and* skip stale pops cleanly with `if d > dist.get(u, inf): continue`."
+    takeaway: "In Python Dijkstra, always write `if d > dist[u]: continue` right after `heappop` to skip superseded paths."
+  - id: ndt-bfs-weighted-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Using Unweighted BFS (`dist` Hop Count) on Non-Negative Link Weights"
+    context: "Developer ran plain FIFO BFS tracking hops and recording edge sums on first discovery."
+    trap: "A 1-hop congested link (`100ms`) settled before a faster 2-hop bypass (`2ms + 3ms = 5ms`), reporting wrong latencies."
+    resolution: "Order frontier expansion by cumulative travel cost `(cost, node)` via min-heap Dijkstra (since all `wi >= 0`)."
+    takeaway: "Use BFS for uniform hop cost (`1`), and min-heap Dijkstra whenever edge weights differ (`w >= 0`)."
+  - id: ndt-early-unreachable-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Checking `len(settled) == n` Catches Disconnected Nodes Immediately"
+    context: "Directed edges allow sink components to exist with zero inbound path from source node `k`."
+    trap: "Taking `max(dist.values())` over only reached nodes forgets isolated unreachable servers."
+    resolution: "Check `len(settled) == n`: if fewer than `n` nodes were settled, return `-1`; otherwise return `max(settled.values())`."
+    takeaway: "Verify all `1..n` nodes settled (`len(dist) == n`) before returning the max shortest latency."

@@ -30,7 +30,7 @@ test('preserves unmatched backticks and empty spans as plain text', () => {
   ])
 })
 
-test('parses tight *emphasis* while leaving arithmetic 2 * 10^5 intact', () => {
+test('parses **bold** and tight *emphasis* while leaving arithmetic 2 * 10^5 intact', () => {
   assert.deepEqual(splitInlineCode('Evict *only* when *unrelated* to `2 * 10^5` or 3 * 4.'), [
     { type: 'text', value: 'Evict ' },
     { type: 'italic', value: 'only' },
@@ -39,6 +39,11 @@ test('parses tight *emphasis* while leaving arithmetic 2 * 10^5 intact', () => {
     { type: 'text', value: ' to ' },
     { type: 'code', value: '2 * 10^5' },
     { type: 'text', value: ' or 3 * 4.' },
+  ])
+  assert.deepEqual(splitInlineCode('Distinguish **active path (`visiting = 1`)** cleanly.'), [
+    { type: 'text', value: 'Distinguish ' },
+    { type: 'bold', value: 'active path (`visiting = 1`)' },
+    { type: 'text', value: ' cleanly.' },
   ])
 })
 

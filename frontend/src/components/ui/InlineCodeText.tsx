@@ -5,7 +5,7 @@ interface InlineCodeTextProps {
   codeClassName?: string
 }
 
-/** Render plain strings with inline `code` chips and crisp *emphasis* spans. */
+/** Render plain strings with inline `code` chips, **bold** emphasis, and *italic* spans. */
 export default function InlineCodeText({ text, codeClassName }: InlineCodeTextProps) {
   const segments = splitInlineCode(text)
 
@@ -22,6 +22,10 @@ export default function InlineCodeText({ text, codeClassName }: InlineCodeTextPr
           >
             {segment.value}
           </code>
+        ) : segment.type === 'bold' ? (
+          <strong key={idx} className="font-semibold text-chalk">
+            <InlineCodeText text={segment.value} codeClassName={codeClassName} />
+          </strong>
         ) : segment.type === 'italic' ? (
           <em key={idx} className="italic text-chalk">
             {segment.value}

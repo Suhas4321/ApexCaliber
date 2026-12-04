@@ -346,3 +346,37 @@ viz:
   node: node
   dist: indegree
   watch: [order, nxt]
+
+complexity_story:
+  trigger: "1 <= numCourses <= 2000"
+  title: "Cycle Guard Must Empty-Fail on Partial DAGs (`len < numCourses`)"
+  summary: >-
+    With up to `2,000` nodes and `~4M` possible edges, Kahn's queue outputs valid topological ordering
+    directly in `O(V + E)`—provided partial cyclic prefixes return `[]` instead of truncated schedules.
+  rule: "Orient edges `prereq -> course`, peel `indegree == 0` nodes into `order`, and return `order` iff `len(order) == numCourses`."
+
+stories:
+  - id: cs2-reversed-edge-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Wiring `[course, prereq]` Forward Emits Exact Reverse Schedule"
+    context: "A CI step planner parsed pair `[a, b]` as `adj[a].append(b)` and pushed into Kahn's BFS."
+    trap: "Because `[a, b]` means *`b` must finish before `a`*, forward-wiring emitted `[final_deploy, build, lint]` backwards!"
+    resolution: "Add edge `adj[b].append(a)` and increment `indegree[a] += 1` so prerequisites unlock downstream dependents naturally."
+    takeaway: "Read dependency pairs carefully (`[a, b]` means `b -> a`); edge direction decides in-degree order."
+  - id: cs2-partial-order-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Returning `order` Early Without Checking `len(order) == numCourses`"
+    context: "Graph contained 2 valid root tasks `[0, 1]` and a 2-node cycle `2 <-> 3`."
+    trap: "Returning `order` after queue drainage gave callers `[0, 1]` (incomplete schedule!) instead of `[]` reporting an impossible DAG."
+    resolution: "Enforce `return order if len(order) == numCourses else []` right at exit."
+    takeaway: "Always return `[]` whenever Kahn's finished list length is less than `numCourses` (cycle detected)."
+  - id: cs2-kahn-vs-postorder-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Kahn's Queue Gives Valid Left-to-Right Order Without Post-Order Reversal"
+    context: "DFS topological sort records finished nodes in reverse dependency order, forcing callers to reverse at EOF—and fails silently if cycles aren't flagged separately."
+    trap: "Forgetting `.reverse()` on DFS post-order or skipping 3-color cycle guards breaks output validity."
+    resolution: "Kahn's BFS emits unlocked nodes forward in execution order cleanly while `len(order) == V` simultaneously checks cycles."
+    takeaway: "Reach for Kahn's BFS on scheduling problems: forward output order + automatic cycle verification in one loop."

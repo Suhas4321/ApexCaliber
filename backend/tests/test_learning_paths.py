@@ -291,6 +291,28 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         "task-scheduler",
         "find-median-from-data-stream",
         "merge-k-sorted-lists",
+        # W09 Backtracking (8)
+        "subsets",
+        "subsets-ii",
+        "permutations",
+        "combination-sum",
+        "combination-sum-ii",
+        "word-search",
+        "palindrome-partitioning",
+        "n-queens",
+        # W10 Graphs (12)
+        "flood-fill",
+        "number-of-islands",
+        "max-area-of-island",
+        "clone-graph",
+        "rotting-oranges",
+        "pacific-atlantic-water-flow",
+        "number-of-provinces",
+        "course-schedule",
+        "course-schedule-ii",
+        "word-ladder",
+        "network-delay-time",
+        "cheapest-flights-within-k-stops",
     ]
     for slug in core_w01_w02:
         q = client.get(f"/api/questions/{slug}").json()
