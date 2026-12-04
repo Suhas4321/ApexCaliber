@@ -125,14 +125,14 @@ visualize_test: 0
 drills:
   - title: Fingerprint one word
     skill: setup
-    goal: Turn a word into its 26-slot letter-count array, the canonical key that ignores order.
+    goal: Turn a word into its 26-slot letter-count list that ignores letter ordering.
     instructions: |
       Return a list of 26 integers where position `0` is the number of `'a'`s in `word`,
-      position `1` the number of `'b'`s, and so on up to `'z'`.
+      position `1` is the number of `'b'`s, and so on through `'z'`.
 
-      This is the whole trick of Group Anagrams: two words are anagrams exactly when these
-      arrays are equal. Use `ord(ch) - ord('a')` to turn a letter into its slot. (In the full
-      solution you'll wrap the list in `tuple(...)`, because lists can't be dictionary keys.)
+      Map each lowercase letter cleanly with `ord(ch) - ord('a')`. When letter order doesn't
+      matter, this 26-slot vector becomes a deterministic fingerprint for comparing words directly.
+      *(Note: later when placing counts inside a dictionary key, remember mutable lists need `tuple(...)`!)*
     function:
       name: letterCounts
       params: [{name: word}]
@@ -154,16 +154,15 @@ drills:
               return count
     hint: "Start from `[0] * 26` and increment `count[ord(ch) - ord('a')]` for each character."
 
-  - title: Bucket items by a key
+  - title: Bucket items by a computed key
     skill: core
-    goal: Group items into a dictionary of lists keyed by a computed key, then return the lists.
+    goal: Group strings into a dictionary of lists keyed by a computed signature, then extract groups.
     instructions: |
-      Group `words` by their **sorted letters**: `"".join(sorted(w))` is the key, and every word
-      with the same key goes into the same list. Return the groups as a list of lists (any order).
+      Group `words` by a canonical sorted-letter signature (`"".join(sorted(w))`) so words with
+      identical signatures collect into one list. Return `list(groups.values())` in any order.
 
-      This is the grouping half of Group Anagrams with the simpler sorted-string key. The move to
-      master is "compute key, then `groups[key].append(item)`". A `defaultdict(list)` saves you
-      the "is this key new?" check. Return `list(groups.values())`, never the dict itself.
+      Focus on the grouping idiom: compute a hashable `key`, append `groups[key].append(item)`
+      (using `defaultdict(list)` saves initialization checks), and return only the grouped lists.
     function:
       name: groupBySortedKey
       params: [{name: words}]
@@ -311,3 +310,35 @@ viz:
   arrays: [strs]
   maps: [groups]
   watch: [s, key, count]
+
+complexity_story:
+  trigger: "strs.length <= 10^4"
+  title: "Why Pairwise Group Matching Explodes at N = 10^4, K = 100"
+  summary: "Testing each incoming tag against existing buckets via sorted comparisons performs up to N^2 * K log K steps (~6.6 x 10^10 operations). Hashing each tag independently runs O(N * K) (~10^6 ops)."
+  rule: "Never compare items pairwise when each item can compute a hashable bucket key on its own."
+
+stories:
+  - id: ga-list-key-crash
+    kind: production-bug
+    tag: 2 AM BUG
+    title: "Using Mutable `count` List as Dictionary Key Crashed Ingestion"
+    context: "A search normalization script counted letter frequencies into `count = [0] * 26` and immediately ran `groups[count].append(tag)`."
+    trap: "Python immediately aborted the batch job with `TypeError: unhashable type: 'list'` because mutable lists cannot guarantee stable bucket hashes."
+    resolution: "Freezing the array with `tuple(count)` turned the 26-slot vector into an immutable, hashable dictionary key with zero extra algorithmic passes."
+    takeaway: "Always freeze list keys with `tuple(...)` before inserting into Python dicts or sets."
+  - id: ga-frozenset-wrong
+    kind: wrong-pattern
+    tag: WRONG PATTERN
+    title: "Keying by `frozenset(word)` Merged Distinct Multi-Letter Words"
+    context: "To save loop code, a developer grouped customer tags using `frozenset(word)` instead of letter frequency counts."
+    trap: "`\"aab\"` and `\"abb\"` collapsed into the same `frozenset({'a', 'b'})` cluster, corrupting distinct SKU product synonyms together."
+    resolution: "Switching the canonical signature to a 26-count tuple (or `''.join(sorted(word))`) retained exact character counts cleanly."
+    takeaway: "Sets capture which characters exist, never how many times each character repeats."
+  - id: ga-mapreduce-shuffle
+    kind: system-map
+    tag: PRODUCTION MAP
+    title: "MapReduce Shuffle & SQL GROUP BY Key Bucketing"
+    context: "Search catalogs and distributed Spark/MapReduce pipelines partition billions of documents across canonical normalized keys."
+    trap: "Comparing incoming records sequentially against every accumulated cluster creates quadratic shuffle latency."
+    resolution: "Each record emits a deterministic key `hash_signature(record)` and routes straight into `buckets[key]` in O(K) per document."
+    takeaway: "Compute a canonical key per element so grouping happens automatically inside hash buckets."

@@ -1,3 +1,5 @@
+import type { StoryCase } from './types'
+
 export type LearningSummary = {
   concepts_mastered: number
   total_concepts: number
@@ -52,6 +54,7 @@ export type LessonDetail = LessonStep & {
     visual: LessonVisual | null
     checks: Array<{ prompt: string; choices: string[] }>
     sources: string[]
+    stories?: StoryCase[]
   }
 }
 

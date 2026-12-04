@@ -397,7 +397,7 @@ export default function Dashboard() {
             <span className="study-eyebrow">{trackMeta?.tag ?? 'Engineering Track'}</span>
             <h1>{trackMeta?.title ?? selected.shortName}</h1>
             <p>{trackMeta?.blurb ?? selected.description}</p>
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="study-topic-actions">
               <Link
                 className="study-button"
                 to={primaryUrl}

@@ -1,7 +1,7 @@
 import { ArrowRight, CheckCircle2, Flame, XCircle } from 'lucide-react'
 import { useState } from 'react'
 import type { Progress, QuestionDetail } from '../../api/types'
-import { explainConstraintScale } from '../../features/workspace/constraintExplainer'
+import { resolveConstraintExplanation } from '../../features/workspace/constraintExplainer'
 import type { VisibleStepMeta, WorkspaceStep } from '../../features/workspace/workspaceState'
 import { Markdown } from '../ui'
 import { ConstraintPill } from '../ui/ConstraintPopover'
@@ -41,7 +41,9 @@ export default function Step1ProblemView({
   const isQuizSolved = pickedOption !== null
   const isGateDone = step1Cleared || freeAccess || naiveRevealed || isQuizSolved
 
-  const hasScaleHint = content.statement.constraints.some((c) => explainConstraintScale(c) !== null)
+  const hasScaleHint = content.statement.constraints.some(
+    (c, idx) => resolveConstraintExplanation(c, content.complexity_story, idx) !== null,
+  )
 
   return (
     <div className="flex flex-1 min-h-0 flex-col bg-void">
@@ -120,8 +122,13 @@ export default function Step1ProblemView({
               <div className="space-y-2 pt-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-xs text-faint">Scale Limits:</span>
-                  {content.statement.constraints.slice(0, 3).map((constraint) => (
-                    <ConstraintPill key={constraint} constraint={constraint} />
+                  {content.statement.constraints.slice(0, 3).map((constraint, idx) => (
+                    <ConstraintPill
+                      key={constraint}
+                      constraint={constraint}
+                      complexityStory={content.complexity_story}
+                      constraintIndex={idx}
+                    />
                   ))}
                 </div>
                 {hasScaleHint && (

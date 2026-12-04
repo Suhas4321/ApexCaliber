@@ -1,7 +1,31 @@
+import type { ComplexityStory } from '../../api/types'
+
 export interface ExplainedConstraint {
   explainerTitle: string
   explainerBody: string
   timingRule: string
+}
+
+/** Match an authored problem complexity_story to a constraint string, falling back to deterministic scale rules. */
+export function resolveConstraintExplanation(
+  raw: string,
+  complexityStory?: ComplexityStory | null,
+  index = 0,
+): ExplainedConstraint | null {
+  if (complexityStory) {
+    const trigger = complexityStory.trigger?.trim()
+    const matchesTrigger = trigger
+      ? raw.toLowerCase().includes(trigger.toLowerCase())
+      : index === 0
+    if (matchesTrigger) {
+      return {
+        explainerTitle: complexityStory.title,
+        explainerBody: complexityStory.summary,
+        timingRule: complexityStory.rule,
+      }
+    }
+  }
+  return explainConstraintScale(raw)
 }
 
 /** Deterministic plain-English scale explainer for algorithmic constraints (no fake telemetry). */

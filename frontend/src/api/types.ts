@@ -120,6 +120,13 @@ export interface StoryCase {
   takeaway?: string
 }
 
+export interface ComplexityStory {
+  title: string
+  summary: string
+  rule: string
+  trigger?: string | null
+}
+
 export interface QuestionContent {
   slug: string
   lc: number
@@ -158,6 +165,7 @@ export interface QuestionContent {
   viz: VizConfig
   journey?: JourneyStage[] | null
   stories?: StoryCase[]
+  complexity_story?: ComplexityStory | null
 }
 
 export interface PredictionChoice {

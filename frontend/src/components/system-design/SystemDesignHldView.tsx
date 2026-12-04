@@ -1,6 +1,7 @@
 import { ExternalLink, Film, Flame, Sliders } from 'lucide-react'
 import { useState } from 'react'
 import ArchitectureFlowSimulator from './ArchitectureFlowSimulator'
+import StoryDeck from '../ui/StoryDeck'
 import SystemDesignStepper from './SystemDesignStepper'
 import CodeExecutionMotionGraphic from '../../features/system-design/motion/CodeExecutionMotionGraphic'
 import RateLimiterMotionGraphic from '../../features/system-design/motion/RateLimiterMotionGraphic'
@@ -84,9 +85,17 @@ export default function SystemDesignHldView({
       activeStep={activeStep}
       onSelectStep={onSelectStep}
     >
-      {/* STEP 1: Scale Targets + Why Single-Server Monolith Breaks */}
+      {/* STEP 1: Scale Targets + Production Stories + Why Single-Server Monolith Breaks */}
       {activeStep === 1 && (
         <div className="space-y-6">
+          {hld.stories && hld.stories.length > 0 && (
+            <StoryDeck
+              key={hld.id}
+              title="Real-World Outages & Architecture Choices"
+              stories={hld.stories}
+            />
+          )}
+
           <section className="space-y-3">
             <h2 className="font-plate text-base font-semibold text-chalk">
               Scale Targets &amp; Latency Budget

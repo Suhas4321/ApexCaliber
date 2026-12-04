@@ -15,6 +15,17 @@ const {
   canUnlockReferenceWalkthrough,
 } = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
 
+const explainerSource = readFileSync(
+  new URL('../src/features/workspace/constraintExplainer.ts', import.meta.url),
+  'utf8',
+)
+const { outputText: explainerOutput } = ts.transpileModule(explainerSource, {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+})
+const { resolveConstraintExplanation } = await import(
+  `data:text/javascript;base64,${Buffer.from(explainerOutput).toString('base64')}`
+)
+
 test('zero-drill problems omit step 2 cleanly and number sequentially 1-2-3', () => {
   const noDrills = getVisibleWorkspaceSteps(false)
   assert.deepEqual(
@@ -107,4 +118,22 @@ test('blind review opens step 4 while keeping reference trace locked until attem
     }),
     true,
   )
+})
+
+test('resolveConstraintExplanation prioritizes authored complexity_story trigger and falls back cleanly', () => {
+  const customStory = {
+    trigger: '10^5',
+    title: 'Custom Limit Title',
+    summary: 'Custom production stall summary.',
+    rule: 'Custom linear rule.',
+  }
+  const matched = resolveConstraintExplanation('1 <= nums.length <= 10^5', customStory, 0)
+  assert.deepEqual(matched, {
+    explainerTitle: 'Custom Limit Title',
+    explainerBody: 'Custom production stall summary.',
+    timingRule: 'Custom linear rule.',
+  })
+
+  const nonMatching = resolveConstraintExplanation('-10^9 <= nums[i] <= 10^9', customStory, 1)
+  assert.equal(nonMatching?.explainerTitle, 'Value Magnitude Limit (Not List Length)')
 })

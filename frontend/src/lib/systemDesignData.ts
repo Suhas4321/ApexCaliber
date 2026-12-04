@@ -21,6 +21,7 @@ export interface LldProblem {
   classes: { name: string; role: string }[]
   invariant: string
   codeSnippet: string
+  stories?: StoryCase[]
 }
 
 export interface HldProblem {
@@ -50,6 +51,7 @@ export interface HldProblem {
     defense: string
   }
   references: { title: string; author: string; url: string; takeaway: string }[]
+  stories?: StoryCase[]
 }
 
 export const SOLID_PLAYBOOK: SolidPrinciple[] = [
@@ -194,7 +196,65 @@ export const LLD_PROBLEMS: LldProblem[] = [
       { name: 'BookingState (State)', role: 'Transitions Created -> PaymentPending -> Confirmed / Expired.' },
     ],
     invariant: 'UPDATE show_seats SET status="HELD", version=version+1 WHERE seat_id=:id AND status="AVAILABLE" AND version=:v.',
-    codeSnippet: `def hold_seat(redis_conn, show_id: str, seat_id: str, user_id: str) -> bool:\n    return bool(redis_conn.set(f"lock:{show_id}:{seat_id}", user_id, nx=True, ex=300))`,
+    codeSnippet: `def hold_seat(redis_conn, show_id: str, seat_id: str, user_id: str) -> bool:\n    return bool(redis_conn.set(f"lock:{show_id}:{seat_id}", user_id, nx=True, ex=420))`,
+    stories: [
+      {
+        id: 'bms-double-book-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Two Buyers Charged for Seat B12 on Opening Night',
+        context:
+          'At 7:00 PM Friday premiere traffic, two customers selected Seat B12 at the same millisecond while Checkout ran `SELECT status FROM seats` then `UPDATE seats SET status = "BOOKED"`.',
+        trap:
+          'Without a row lock or optimistic version check, both threads read `AVAILABLE` before either committed—charging both cards and assigning two tickets to one chair.',
+        resolution:
+          'Adding an atomic optimistic check (`WHERE seat_id = :id AND version = :expected`) or Redis `SET NX EX` lock ensured only the first committer won while the second received HTTP 409.',
+        takeaway:
+          'Read-then-write without CAS (`version`) or row locking always fails under concurrent checkout spikes.',
+      },
+      {
+        id: 'bms-stale-hold-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Indefinite DB Holds Without TTL or Using Read Caches as Locks',
+        context:
+          'A team held seats indefinitely in PostgreSQL when clicking "Proceed to Pay" and relied on background crons or Cache-Aside reads to decide availability.',
+        trap:
+          'Users who closed their browser tab mid-UPI prompt locked 30% of prime center seats forever, while stale read caches showed already-taken seats as purchasable.',
+        resolution:
+          'Pairing a strict 5-to-7 minute Redis TTL (`EX 420`) temporary hold with an ACID primary-DB confirmation guarantees automatic release on abandonment.',
+        takeaway:
+          'Temporary reservation locks belong in TTL-expiring stores (`Redis SET NX EX`) plus DB state guards—never read caches.',
+      },
+      {
+        id: 'bms-pessimistic-vs-optimistic',
+        kind: 'system-map',
+        tag: 'PRODUCTION MAP',
+        title: 'Optimistic Version CAS vs. Pessimistic `SELECT ... FOR UPDATE`',
+        context:
+          'Booking engines balance high throughput when browsing seats with zero double-sales during final payment capture.',
+        trap:
+          'Holding pessimistic database locks across external 2-minute payment redirects starves connection pools under high traffic.',
+        resolution:
+          'Seat maps stay lock-free during browsing, short TTL holds serialize checkout entry, and final ACID commit checks owner + unexpired lease atomically.',
+        takeaway:
+          'Use Redis TTL leases for human checkout windows and transactional version/ownership guards for permanent DB writes.',
+      },
+      {
+        id: 'bms-webhook-idempotent-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Idempotent Payment Callback Handled Late Gateways Safely',
+        context:
+          'A slow bank webhook confirmed payment at minute 7:05 just after the checkout lease timer expired and released Seat B12.',
+        trap:
+          'Blindly forcing `status = BOOKED` on webhook arrival risks overwriting another buyer who claimed the newly released seat.',
+        resolution:
+          'Verifying `held_by == user_id AND expires_at >= now()` inside the confirmation transaction cleanly triggers an automatic refund instead of double-booking.',
+        takeaway:
+          'Always re-check hold ownership inside the final booking transaction rather than trusting stale UI state.',
+      },
+    ],
   },
   {
     id: 'lld-04-elevator',
@@ -324,6 +384,64 @@ export const HLD_PROBLEMS: HldProblem[] = [
     },
     references: [
       { title: 'Stripe Engineering — Scaling Rate Limiters with Redis', author: 'Stripe Eng', url: 'https://stripe.com/blog/rate-limiters', takeaway: 'Production Token Bucket and load-shedding strategies.' },
+    ],
+    stories: [
+      {
+        id: 'rl-boundary-spike-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Fixed-Window Boundary Burst Let Bots Double Allowed Quota',
+        context:
+          'An API gateway enforced a 100 req/min limit using simple minute-bucket keys (`rate:user:12:04`).',
+        trap:
+          'Scrapers sent 100 requests at 12:04:59 and another 100 requests at 12:05:01—delivering 200 hits in 2 seconds and knocking over upstream search.',
+        resolution:
+          'Switching to continuous Token Bucket refill tracked smoothed quota accrual across time without arbitrary minute-edge cliffs.',
+        takeaway:
+          'Fixed time windows permit 2x boundary bursts; use Token Bucket or Sliding Window Counter for smooth throttling.',
+      },
+      {
+        id: 'rl-race-get-incr-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Checking `GET count` Then Writing `INCR count` Over Two Calls',
+        context:
+          'A backend service fetched current remaining tokens from Redis, computed refill math in Python, and wrote back the updated value over two separate network calls.',
+        trap:
+          'Fifty parallel requests read `tokens = 1` simultaneously before any write updated Redis, letting burst concurrency breeze straight past the limit.',
+        resolution:
+          'Moving refill + decrement logic into one atomic Redis Lua `EVAL` script guaranteed single-threaded read-modify-write atomicity in 1 round-trip.',
+        takeaway:
+          'Never implement rate-limiter check-and-decrement as two separate Redis calls under concurrency.',
+      },
+      {
+        id: 'rl-fail-open-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Fail-Open Local Fallback Prevented Total Payment Outage',
+        context:
+          'When a regional Redis shard experienced a brief packet-loss spike, gateway health timeouts threatened to block 100% of checkout API calls.',
+        trap:
+          'Strict fail-closed enforcement turned a minor cache blip into a complete revenue blackout across unaffected tenants.',
+        resolution:
+          'Tripping a short fail-open circuit breaker fell back to per-pod in-memory Token Buckets until Redis health probes recovered.',
+        takeaway:
+          'Decide explicitly between fail-open (preserve checkout revenue) and fail-closed (protect fragile downstream DBs).',
+      },
+      {
+        id: 'rl-sliding-log-memory-map',
+        kind: 'system-map',
+        tag: 'PRODUCTION MAP',
+        title: 'Token Bucket vs. Sorted-Set Request Logs at 50M Users',
+        context:
+          'High-scale gateways track limits for tens of millions of API keys across multi-region clusters.',
+        trap:
+          'Storing every individual timestamp in a Redis `ZSET` allocates O(requests) memory per key, exhausting cluster RAM during high-RPS tiers.',
+        resolution:
+          'Token Bucket stores only two scalar numbers per active user (`tokens`, `last_refill_ms`) with a short idle TTL.',
+        takeaway:
+          'Two scalars per key (`Token Bucket`) scale to tens of millions of users where raw timestamp logs run out of RAM.',
+      },
     ],
   },
   {

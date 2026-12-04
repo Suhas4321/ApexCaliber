@@ -1,4 +1,5 @@
 import ChatGPTCodeBlock from '../ChatGPTCodeBlock'
+import StoryDeck from '../ui/StoryDeck'
 import LldDomainSimulator from './LldDomainSimulator'
 import SystemDesignStepper from './SystemDesignStepper'
 import SystemDesignAssignment from '../workspace/SystemDesignAssignment'
@@ -59,9 +60,17 @@ export default function SystemDesignLldView({
       activeStep={activeStep}
       onSelectStep={onSelectStep}
     >
-      {/* STEP 1: Core Domain Invariant + Class & Interface Responsibilities */}
+      {/* STEP 1: Core Domain Invariant + Production Stories + Class Responsibilities */}
       {activeStep === 1 && (
         <div className="space-y-6">
+          {lld.stories && lld.stories.length > 0 && (
+            <StoryDeck
+              key={lld.id}
+              title="Production Incidents & Concurrency Trade-Offs"
+              stories={lld.stories}
+            />
+          )}
+
           <div className="rounded-xl border border-line bg-panel-2 p-4 sm:p-5 space-y-2">
             <span className="inline-flex items-center rounded-md bg-[var(--study-accent)]/12 border border-[var(--study-accent)]/30 px-2.5 py-0.5 font-mono text-xs uppercase tracking-wider text-[var(--study-accent)] font-semibold">
               Core Domain Rule &amp; Concurrency Guard

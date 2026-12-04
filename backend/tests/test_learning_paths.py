@@ -197,3 +197,33 @@ def test_dsa_foundations_ramp_and_experienced_fast_track(client, backup_dir):
     run_res = client.post("/api/questions/contains-duplicate/run", json={"code": sol})
     assert run_res.status_code == 200
     assert run_res.json()["passed"] is True
+
+
+def test_vertical_slice_stories_and_complexity_metadata(client):
+    foundation_ids = [
+        "dsa-why-production",
+        "dsa-python-references",
+        "dsa-arrays-ram",
+        "dsa-strings-immutability",
+        "dsa-hash-and-scale",
+    ]
+    for lesson_id in foundation_ids:
+        lesson = client.get(f"/api/lessons/{lesson_id}").json()
+        assert len(lesson["content"]["stories"]) >= 3, f"{lesson_id} missing stories"
+
+    core_w01 = [
+        "contains-duplicate",
+        "valid-anagram",
+        "two-sum",
+        "majority-element",
+        "group-anagrams",
+        "top-k-frequent-elements",
+    ]
+    for slug in core_w01:
+        q = client.get(f"/api/questions/{slug}").json()
+        content = q["content"]
+        assert len(content["stories"]) >= 3, f"{slug} missing vertical-slice stories"
+        cs = content["complexity_story"]
+        assert cs and cs["title"] and cs["summary"] and cs["rule"]
+        if cs.get("trigger"):
+            assert any(cs["trigger"].lower() in c.lower() for c in content["statement"]["constraints"])

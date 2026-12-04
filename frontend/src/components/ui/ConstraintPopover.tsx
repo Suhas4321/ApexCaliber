@@ -1,18 +1,25 @@
 import { HelpCircle, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
-import { explainConstraintScale } from '../../features/workspace/constraintExplainer'
+import type { ComplexityStory } from '../../api/types'
+import { resolveConstraintExplanation } from '../../features/workspace/constraintExplainer'
 
 interface ConstraintPillProps {
   constraint: string
+  complexityStory?: ComplexityStory | null
+  constraintIndex?: number
 }
 
-export function ConstraintPill({ constraint }: ConstraintPillProps) {
+export function ConstraintPill({
+  constraint,
+  complexityStory,
+  constraintIndex = 0,
+}: ConstraintPillProps) {
   const [open, setOpen] = useState(false)
   const wrapperRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const dialogId = useId()
 
-  const explained = explainConstraintScale(constraint)
+  const explained = resolveConstraintExplanation(constraint, complexityStory, constraintIndex)
 
   useEffect(() => {
     if (!open) return
@@ -54,7 +61,7 @@ export function ConstraintPill({ constraint }: ConstraintPillProps) {
         aria-expanded={open}
         aria-controls={open ? dialogId : undefined}
         onClick={() => setOpen((prev) => !prev)}
-        className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+        className={`inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
           open
             ? 'border-[var(--study-accent)] bg-panel-2 text-chalk'
             : 'border-line-strong bg-panel-2 text-chalk hover:border-[var(--study-accent)]/60'
@@ -86,7 +93,7 @@ export function ConstraintPill({ constraint }: ConstraintPillProps) {
                 setOpen(false)
                 triggerRef.current?.focus()
               }}
-              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--study-accent)]"
+              className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[28px] sm:min-w-[28px] shrink-0 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--study-accent)]"
             >
               <X size={13} aria-hidden="true" />
             </button>

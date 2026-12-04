@@ -4,6 +4,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { CheckResult, LessonDetail } from '../api/learningTypes'
 import { ErrorNote, Skeleton } from '../components/ui'
+import StoryDeck from '../components/ui/StoryDeck'
 import LessonModel from '../components/learning/LessonModel'
 
 export default function LessonPage() {
@@ -11,6 +12,16 @@ export default function LessonPage() {
   const [search] = useSearchParams()
   const requestedPractice = search.get('practice')
   const practiceSlug = requestedPractice && /^[a-z0-9-]+$/.test(requestedPractice) ? requestedPractice : null
+  return (
+    <LessonView
+      key={`${lessonId}:${practiceSlug ?? ''}`}
+      lessonId={lessonId}
+      practiceSlug={practiceSlug}
+    />
+  )
+}
+
+function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug: string | null }) {
   const [lesson, setLesson] = useState<LessonDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [answers, setAnswers] = useState<Record<number, number>>({})
@@ -25,7 +36,6 @@ export default function LessonPage() {
   const [ownExplanation, setOwnExplanation] = useState('')
   useEffect(() => {
     let active = true
-    setLesson(null); setAnswers({}); setResults({}); setError(null); setPhase(0); setUnlockedPhase(0); setNextLesson(null); setPracticeLessons(null); setPracticeTitle(null); setRevealedExample(false); setOwnExplanation('')
     api.lesson(lessonId).then((item) => {
       if (!active) return
       setLesson(item)
@@ -112,6 +122,14 @@ export default function LessonPage() {
       <section className="space-y-4"><div><div className="text-xs font-semibold uppercase tracking-widest text-cyan">I do</div><h2 className="mt-1 font-plate text-2xl font-semibold text-chalk">Watch the idea work</h2></div><div className="rounded-xl border border-line bg-panel p-5"><p className="max-w-[75ch] leading-7 text-chalk/90">{c.worked_example}</p></div></section>
       <section className="space-y-4 rounded-2xl border border-cyan/25 bg-cyan/5 p-5 sm:p-6"><div className="text-xs font-semibold uppercase tracking-widest text-cyan">You try · a different setting</div><h2 className="font-plate text-xl font-semibold text-chalk">{c.second_example_prompt}</h2><label htmlFor="own-explanation" className="block text-sm text-muted">Think it through in your own words. Your note stays on this page and is not graded.</label><textarea id="own-explanation" rows={3} value={ownExplanation} onChange={(event) => setOwnExplanation(event.target.value)} onInput={(event) => { event.currentTarget.style.height = 'auto'; event.currentTarget.style.height = `${event.currentTarget.scrollHeight}px` }} placeholder="What do you think happens, and why?" className="w-full resize-none rounded-xl border border-line bg-panel px-4 py-3 text-sm leading-6 text-chalk outline-none placeholder:text-faint focus-visible:border-cyan focus-visible:ring-2 focus-visible:ring-cyan/30" /><button type="button" aria-expanded={revealedExample} aria-controls="second-example-answer" onClick={() => setRevealedExample((current) => !current)} className="rounded-xl border border-cyan/50 bg-panel px-4 py-2 text-sm font-semibold text-cyan transition-colors hover:bg-panel-2">{revealedExample ? 'Hide example' : 'Compare with an example'}</button><div id="second-example-answer" hidden={!revealedExample} className="rounded-xl border border-line bg-panel p-4"><div className="text-xs font-semibold uppercase tracking-widest text-cyan">One way to explain it</div><p className="mt-2 leading-7 text-chalk/90">{c.second_example}</p></div></section>
       <aside className="rounded-xl border border-amber/25 bg-amber/5 p-4"><div className="text-xs font-semibold uppercase tracking-widest text-amber">Common confusion</div><p className="mt-1 text-sm leading-6 text-chalk/90">{c.misconception}</p></aside>
+      {c.stories && c.stories.length > 0 && (
+        <StoryDeck
+          key={`${lesson.id}-stories`}
+          title="Production Field Notes"
+          subtitle="Expand any case study to see why this rule prevents 2 AM failures"
+          stories={c.stories}
+        />
+      )}
       {c.visual && <LessonModel key={lesson.id} visual={c.visual} />}
       <div className="flex flex-wrap gap-3"><button type="button" onClick={() => goToPhase(0)} className="inline-flex items-center gap-2 rounded-xl border border-line px-4 py-3 text-sm text-chalk"><ArrowLeft size={16} /> Review idea</button><button type="button" onClick={() => advance(2)} className="inline-flex items-center gap-2 rounded-xl bg-cyan px-5 py-3 text-sm font-semibold text-[var(--study-on-accent)]">Check understanding <ArrowRight size={16} /></button></div>
       </div>}

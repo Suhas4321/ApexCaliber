@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { QuestionContent } from '../../api/types'
+import { ConstraintPill } from '../ui/ConstraintPopover'
 
 type MdNode = { type: string; value?: string; children?: MdNode[]; data?: { hName?: string } }
 
@@ -90,9 +91,15 @@ export default function ProblemStatement({ content }: { content: QuestionContent
         ))}
       </div>
 
-      <ul className="mt-4 flex flex-col gap-1 font-mono text-xs text-muted">
-        {st.constraints.map((c) => (
-          <li key={c}>{c}</li>
+      <ul className="mt-4 flex flex-wrap gap-2 list-none p-0">
+        {st.constraints.map((c, idx) => (
+          <li key={c}>
+            <ConstraintPill
+              constraint={c}
+              complexityStory={content.complexity_story}
+              constraintIndex={idx}
+            />
+          </li>
         ))}
       </ul>
     </div>

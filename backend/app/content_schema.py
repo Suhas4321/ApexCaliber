@@ -191,6 +191,24 @@ class VizConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+class StoryCase(Strict):
+    id: str
+    kind: Literal["production-bug", "wrong-pattern", "architecture-win", "system-map"]
+    tag: str
+    title: str
+    context: str
+    trap: str
+    resolution: str
+    takeaway: str | None = None
+
+
+class ComplexityStory(Strict):
+    title: str
+    summary: str
+    rule: str
+    trigger: str | None = None
+
+
 class QuestionContent(Strict):
     slug: str
     lc: int
@@ -216,6 +234,8 @@ class QuestionContent(Strict):
     concept_trace: dict[str, Any] | None = None
     visual_demo: dict[str, Any] | None = None
     journey: list[JourneyStage] | None = None
+    stories: list[StoryCase] = Field(default_factory=list)
+    complexity_story: ComplexityStory | None = None
 
     @model_validator(mode="after")
     def _visualize_test_in_range(self):

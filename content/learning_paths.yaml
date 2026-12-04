@@ -63,6 +63,31 @@ modules:
               answer: 2
               explanation: Remembered hash buckets avoid scanning all prior events on every arrival.
           sources: [https://docs.python.org/3/library/stdtypes.html, https://wiki.python.org/moin/TimeComplexity]
+          stories:
+            - id: drop0-localhost-lie
+              kind: production-bug
+              tag: 2 AM BUG
+              title: "The Localhost 10-Row Mirage Under Live Sale Traffic"
+              context: "An engineer ships a promo-eligibility check using nested Python loops over candidate carts. It passes every CI test in 4ms on 12 seed orders."
+              trap: "At Friday's flash sale with 120,000 active carts, nested scans multiply work quadratically (~7 billion comparisons) and pin API workers at 100% CPU until health checks fail."
+              resolution: "Replacing the inner scan with an O(1) lookup set dropped per-request work back to one linear pass (~2ms) without changing any API schema."
+              takeaway: "Always stress-test your loop shape against N = 10^5—localhost test data hides quadratic explosions."
+            - id: drop0-over-index-everything
+              kind: wrong-pattern
+              tag: WRONG PATTERN
+              title: "Building Trie Caches for a 15-Item Feature Flag List"
+              context: "Worried about Big-O from reading textbooks, a developer built a custom cache + prefix tree around a static 15-item config table."
+              trap: "Synchronizing the extra cache introduced stale feature flags during deploys while saving microseconds that nobody could ever notice on 15 entries."
+              resolution: "Deleting the wrapper cache and scanning the 15-item list directly kept config updates atomic and effortless to debug."
+              takeaway: "Use advanced structures where scale (`N >= 10^4`) demands them; keep tiny fixed inputs simple."
+            - id: drop0-log-search-win
+              kind: architecture-win
+              tag: CLEAN WIN
+              title: "Cutting Coupon Validation From 9 Seconds to 1 Millisecond"
+              context: "A checkout endpoint checked submitted discount codes against a 80,000-row active voucher array on every order request."
+              trap: "Scanning 80,000 unindexed entries sequentially pushed P99 API response times past gateway timeouts whenever marketing launched a push notification."
+              resolution: "Preloading active vouchers into an in-memory hash set reduced each validation to a single hash bucket probe in sub-millisecond time."
+              takeaway: "Container choice determines latency more than micro-syntax tweaks."
 
       - id: dsa-python-references
         title: "Drop 1: Variables Are Name Tags on Heap Objects"
@@ -90,6 +115,31 @@ modules:
               answer: 1
               explanation: "`path[:]` captures a fresh list copy of the current state."
           sources: [https://docs.python.org/3/reference/datamodel.html]
+          stories:
+            - id: drop1-shallow-grid-bug
+              kind: production-bug
+              tag: 2 AM BUG
+              title: "The Shared-Row Seating Grid Bug (`[[False] * 10] * 10`)"
+              context: "A cinema ticketing helper initialized a 10x10 seat matrix using list multiplication (`[[False] * 10] * 10`) before marking booked seats."
+              trap: "Booking `grid[0][4] = True` caused seat #4 in all ten rows to appear occupied because `* 10` duplicated 10 references to the exact same inner row object."
+              resolution: "Switching to a list comprehension (`[[False] * 10 for _ in range(10)]`) allocated 10 distinct row lists so edits stay isolated."
+              takeaway: "Never multiply mutable inner lists with `*`; allocate separate objects inside a comprehension."
+            - id: drop1-backtrack-snapshot-trap
+              kind: wrong-pattern
+              tag: WRONG PATTERN
+              title: "Saving Live List References (`res.append(path)`) in Recursion"
+              context: "While collecting valid route sequences, a developer appended the mutable `path` list directly whenever a base case matched."
+              trap: "Subsequent `path.pop()` backtrack steps mutated the single heap list that every entry in `res` pointed to, leaving `res` full of empty `[]` lists."
+              resolution: "Storing an independent shallow snapshot (`res.append(path[:])`) isolated each captured solution from later backtracking edits."
+              takeaway: "Append `path[:]` or `path.copy()` whenever archiving a list that loops or recursion will still mutate."
+            - id: drop1-defensive-copy-win
+              kind: architecture-win
+              tag: CLEAN WIN
+              title: "Isolating Default Promo Templates Across Request Workers"
+              context: "Long-lived FastAPI workers loaded a starter kit `BASE_ITEMS` list and mutated worker carts starting from `cart = BASE_ITEMS`."
+              trap: "Wait-free worker reuse meant Tenant A's cart additions leaked straight into Tenant B's subsequent session through the shared alias."
+              resolution: "Cloning with `cart = BASE_ITEMS.copy()` per request kept template items readable while guaranteeing clean per-user state."
+              takeaway: "Assignment attaches a name tag to an existing object; copy explicitly when mutation must not bleed across callers."
 
       - id: dsa-arrays-ram
         title: "Drop 2: Arrays in RAM vs. Python Lists (Index, Shift & Slice Costs)"
@@ -139,6 +189,31 @@ modules:
               answer: 0
               explanation: A slice builds a new shallow-copied list of size r - l; integer bounds require zero allocation.
           sources: [https://wiki.python.org/moin/TimeComplexity, https://docs.python.org/3/tutorial/datastructures.html]
+          stories:
+            - id: drop2-pop0-queue-stall
+              kind: production-bug
+              tag: 2 AM BUG
+              title: "The `events.pop(0)` Log Queue That Froze Ingestion"
+              context: "An observability agent buffered 250,000 telemetry events in a Python `list` and drained batches from the front with `events.pop(0)`."
+              trap: "Each `pop(0)` shifted every remaining pointer left in contiguous RAM—turning queue consumption into ~31 billion shifts and stalling health checks."
+              resolution: "Replacing `list` with `collections.deque` (`popleft()`) advanced head pointers in O(1) time with zero element shifting."
+              takeaway: "Use `list` for tail append/pop (`O(1)`), and `collections.deque` whenever removing from index 0."
+            - id: drop2-slice-copy-explosion
+              kind: wrong-pattern
+              tag: WRONG PATTERN
+              title: "Slicing `arr[l:r]` Inside a 100,000-Step Window Loop"
+              context: "To pass subwindows into a helper function, an engineer wrote `window_score(arr[i : i + k])` inside a tight `for` loop."
+              trap: "Every iteration allocated and copied a fresh k-item list chunk on the heap, causing quadratic memory churn and heavy garbage-collection pauses."
+              resolution: "Passing two integers `(arr, i, i + k)` into the helper achieved zero-copy O(1) slice indexing."
+              takeaway: "Remember `nums[l:r]` allocates a new list of size `r - l`; pass index bounds inside loops."
+            - id: drop2-ring-buffer-win
+              kind: system-map
+              tag: PRODUCTION MAP
+              title: "Fixed-Memory Ring Buffers With Modulo Index Wrap (`% cap`)"
+              context: "Audio mixers and rolling dashboard metrics track the newest `cap` samples at high frequency without infinite heap growth."
+              trap: "Inserting at index 0 and deleting the tail shifts items continuously on every sample."
+              resolution: "Writing to `(write_idx + 1) % cap` in a pre-sized array wraps back cleanly to slot 0 in O(1) time and flat memory."
+              takeaway: "Contiguous indexing plus modulo arithmetic (`% n`) eliminates shifting in fixed-size buffers."
 
       - id: dsa-strings-immutability
         title: "Drop 3: Python Strings & Immutability (`+=` vs. `\"\".join()`)"
@@ -166,6 +241,31 @@ modules:
               answer: 1
               explanation: "`\"\".join(parts)` measures total character length up front and writes every piece once."
           sources: [https://docs.python.org/3/library/stdtypes.html#text-sequence-type-str, https://wiki.python.org/moin/PythonSpeed/PerformanceTips]
+          stories:
+            - id: drop3-csv-export-freeze
+              kind: production-bug
+              tag: 2 AM BUG
+              title: "Customer CSV Export Slowed to Minutes by String `+=`"
+              context: "A reporting job built multi-megabyte exports by appending formatted lines onto `out += line` across 100,000 customer records while logging slices."
+              trap: "Because Python strings are immutable and retained references prevented in-place CPython buffers, repeated `+=` reallocated and copied the whole prefix."
+              resolution: "Appending formatted rows into `chunks = []` and emitting `''.join(chunks)` computed exact total bytes in one O(N) pass."
+              takeaway: "Collect string pieces in a list inside loops and finish with `''.join(parts)`."
+            - id: drop3-sort-every-word
+              kind: wrong-pattern
+              tag: WRONG PATTERN
+              title: "Sorting Full Strings Just to Match Character Signatures"
+              context: "A moderation filter tested candidate tokens against banned anagrams by calling `sorted(token) == sorted(target)` inside hot paths."
+              trap: "Sorting every character of long strings adds unnecessary O(K log K) comparison work when only character totals matter."
+              resolution: "Counting characters into a fixed 26-slot frequency list (or `Counter`) checked matches in a single O(K) pass."
+              takeaway: "Count frequencies linearly rather than paying O(K log K) sorting cost whenever order doesn't matter."
+            - id: drop3-ord-frequency-win
+              kind: system-map
+              tag: PRODUCTION MAP
+              title: "Single-Pass ASCII Text Bucketing in Search Indexes"
+              context: "Search tokenizers and fuzzy spelling pipelines inspect millions of lowercase tags per batch to cluster character signatures."
+              trap: "Mutating temporary strings or allocating intermediate sorted substrings fragments memory caches."
+              resolution: "Mapping `ord(ch) - ord('a')` into fixed integer frequency counters keeps hot code inside small L1 cache arrays."
+              takeaway: "Pair `ord(ch) - ord('a')` counting arrays with immutable string pipelines for linear text speed."
 
       - id: dsa-hash-and-scale
         title: "Drop 4: How `set` & `dict` Cheat Linear Scans (And Why `N <= 10^5` Matters)"
@@ -215,6 +315,31 @@ modules:
               answer: 0
               explanation: Mutable lists could change after insertion and disappear from their hashed bucket, so Python forbids hashing them.
           sources: [https://docs.python.org/3/glossary.html#term-hashable, https://wiki.python.org/moin/TimeComplexity]
+          stories:
+            - id: drop4-unhashable-list-crash
+              kind: production-bug
+              tag: 2 AM BUG
+              title: "Crash: `TypeError: unhashable type: 'list'` as Dict Key"
+              context: "A catalog dedup script built 26-letter frequency arrays `sig = [0] * 26` and immediately grouped strings under `buckets[sig].append(word)`."
+              trap: "Python raised `TypeError: unhashable type: 'list'` in staging because mutating a list after hashing would orphan its dictionary slot forever."
+              resolution: "Freezing the finished array via `key = tuple(sig)` produced an immutable hashable key and ran cleanly in O(N * K)."
+              takeaway: "Dictionaries and sets require immutable/hashable keys—freeze `list` counts into `tuple(...)` first."
+            - id: drop4-insert-before-check
+              kind: wrong-pattern
+              tag: WRONG PATTERN
+              title: "Inserting `seen.add(x)` One Line Before Checking Membership"
+              context: "To simplify duplicate detection, a developer added every incoming transaction ID to `seen` first and checked `if tx_id in seen:` right underneath."
+              trap: "Every single transaction immediately matched the entry it had just inserted one line earlier, flagging 100% of legitimate traffic as duplicates."
+              resolution: "Placing `if tx_id in seen: return ...` strictly BEFORE `seen.add(tx_id)` checked only prior history."
+              takeaway: "Check `x in seen` before calling `seen.add(x)` so values never collide with themselves."
+            - id: drop4-stripe-dedup-win
+              kind: system-map
+              tag: PRODUCTION MAP
+              title: "Webhook Idempotency Using the `N <= 10^5` Hash Reflex"
+              context: "Payment webhooks replay burst deliveries when client networks flicker, forcing handlers to deduplicate IDs across 100,000 recent events."
+              trap: "Searching an unindexed array of recent IDs (`tx in recent_list`) degrades to ~5 x 10^9 checks and misses gateway SLAs."
+              resolution: "Checking a hash set (`seen`) caps per-event lookup work at O(1) average (~10^5 total operations, ~1ms) inside the 10^8 ops/sec budget."
+              takeaway: "When input scale reads `N <= 10^5`, rule out O(N^2) scans immediately and ask what state a hash set/map can remember."
   - id: os-foundations
     citadel_id: os_concurrency
     title: From a running program to a safe shared counter

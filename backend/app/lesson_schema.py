@@ -3,6 +3,8 @@
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing import Literal
 
+from app.content_schema import StoryCase
+
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -57,6 +59,7 @@ class LessonBody(Strict):
     visual: LessonVisual | None = None
     checks: list[Check] = Field(min_length=2)
     sources: list[str] = Field(default_factory=list)
+    stories: list[StoryCase] = Field(default_factory=list)
 
 
 class LessonDefinition(Strict):
