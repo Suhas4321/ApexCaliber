@@ -359,3 +359,37 @@ twist:
 
 viz:
   watch: [low, high]
+
+complexity_story:
+  trigger: "10^4"
+  title: "Per-Node Subtree Scans Degrade to O(N^2) on 10^4 Nodes"
+  summary: >-
+    Finding `max(left)` and `min(right)` independently from every node scales to `~10^8` calls
+    on skewed `10^4` chains, whereas passing `(low, high)` bounds checks everything in one `O(N)` sweep.
+  rule: "Pass strict open bounds `(low, high)` top-down checking `low < node.val < high`, or run in-order comparing `prev < node.val`."
+
+stories:
+  - id: vbst-local-child-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "3 AM Config Router Bug: Checking Only Immediate `left` & `right` Children"
+    context: "A cached routing tree validator verified only `node.left.val < node.val < node.right.val` before putting rules live."
+    trap: "A multi-tenant hierarchy placed a value larger than the global root deep inside `root.left.right` (`[5, 1, 4, null, null, 3, 6]` / `[5, 4, 6, null, null, 3, 7]`); local checks passed, crashing production routing."
+    resolution: "Propagate cumulative ancestor bounds `(low, high)` downward: recurse left with `(low, node.val)` and right with `(node.val, high)`."
+    takeaway: "BST order is a *global* ancestor constraint, never just immediate child comparisons—propagate `(low, high)` bounds."
+  - id: vbst-int32-sentinel-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Seeding Bounds with `-2^31` / `2^31 - 1` Rejects Boundary Values"
+    context: "Validator initialized `low = -2147483648` and `high = 2147483647` matching constraint limits `-2^31 <= Node.val <= 2^31 - 1`."
+    trap: "Single-node tree `[2147483647]` failed strict `node.val < high` (`2^31 - 1 < 2^31 - 1` is False!)."
+    resolution: "Initialize boundaries with `-float('inf')` and `float('inf')` (or `None` bounds in 32-bit/64-bit safe languages)."
+    takeaway: "Use `float('-inf')` / `float('inf')` or nullable `Node` boundaries so exact 32-bit `INT_MIN`/`INT_MAX` nodes still validate."
+  - id: vbst-inorder-monotonic-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Iterative In-Order Validates `10^4` Skewed BSTs Without Call-Stack Overflow"
+    context: "Deeply skewed valid BSTs exceed Python's 1,000 recursion frames while using plain recursive bounds."
+    trap: "Recursive `(low, high)` hits `RecursionError` on skewed 5,000-node chains."
+    resolution: "An explicit stack iterative in-order walk checks strictly increasing `prev < node.val` in `O(N)` with zero call-stack depth."
+    takeaway: "A binary tree is a valid BST iff its in-order traversal produces strictly increasing values (`prev < cur.val`)."

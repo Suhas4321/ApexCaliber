@@ -241,9 +241,9 @@ drills:
       than `k` values have arrived yet. Return the recorded list.
 
       Two details people get wrong: reading the answer is a **peek** (`heap[0]`), not a pop, and
-      while the heap is still short the root is just the minimum of everything, not the kth
-      largest. In the real problem this is the `k = nums.length + 1` case: the constructor
-      leaves k − 1 values and the first add fills the heap without evicting anything.
+      while the container has fewer than `k` entries, its root holds only the global minimum so far,
+      not the kth largest yet. That gap occurs whenever seeding begins with `k - 1` initial scores
+      before the very first push fills all `k` slots.
     function:
       name: kthOrNone
       params: [{name: k}, {name: stream}]
@@ -377,3 +377,37 @@ twist:
 viz:
   heaps: [self.heap]
   watch: [val, self.k]
+
+complexity_story:
+  trigger: "10^4 calls"
+  title: "Re-Sorting on Each of 10^4 Stream Adds Costs O(N * K)"
+  summary: >-
+    Sorting or binary-inserting into a flat Python list across `10^4` stream arrivals triggers `O(N)`
+    array shifts per write (`~10^8` moves), whereas a capped size-`k` min-heap settles each write in `O(log k)`.
+  rule: "Keep only the `k` largest elements in a min-heap so `heap[0]` is always the kth largest in `O(1)` read / `O(log k)` write."
+
+stories:
+  - id: kles-max-heap-wrong-end-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Reaching for a Max-Heap to Track 'Kth Largest'"
+    context: "A leaderboard cache maintained a max-heap because the API spec requested 'top k largest scores'."
+    trap: "Once past `k` items, finding the *weakest* inside top-k forced popping `k` items or keeping the entire multi-million history unbounded."
+    resolution: "Invert the instinct: track the **smallest** of the top-`k` champions in a *min*-heap of max capacity `k` so `heap[0]` evicts the loser immediately."
+    takeaway: "Use a **min-heap** of capacity `k` for kth *largest* (root = weakest insider), and a **max-heap** for kth *smallest*."
+  - id: kles-constructor-over-k-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Keeping All Initial `nums` Inside the Heap in `__init__`"
+    context: "Constructor ran `heapq.heapify(nums)` when `len(nums) > k` and postponed trimming."
+    trap: "`heap[0]` returned the overall array minimum rather than the kth largest until `len(nums) - k` arbitrary pops were manually added."
+    resolution: "Heapify `nums` in `O(N)` inside `__init__`, then pop `while len(self.heap) > k:` before returning from setup."
+    takeaway: "Always clamp the size-`k` min-heap down to at most `k` items during construction before serving `add()`."
+  - id: kles-k-minus-one-init-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Handling Empty & `(k - 1)` Constructor Guarantees Safely"
+    context: "Constraints allow `nums.length == k - 1` cleanly (e.g., `nums = []`, `k = 1`)."
+    trap: "Writing `if val > self.heap[0]` crashes on empty `self.heap` with `IndexError`."
+    resolution: "Write `if len(self.heap) < k: heapq.heappush(...)` or push unconditionally first and pop *only* when `len(self.heap) > k`."
+    takeaway: "Push first, then `if len(heap) > k: heappop(heap)` handles both empty startup and `k - 1` seeds without branching."

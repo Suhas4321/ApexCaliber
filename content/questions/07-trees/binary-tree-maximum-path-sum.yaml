@@ -139,11 +139,9 @@ drills:
       Return the largest **root-to-leaf** path sum. A leaf is a node with no children; the path
       must start at the root and end at a leaf.
 
-      This trains the return-value shape the full problem needs: each call returns
-      `node.val + max(best_left, best_right)`, because a path coming down from above can
-      continue into **one** child, never both. Careful with nodes that have only one child: the
-      missing side isn't a leaf, so it must not win the `max`. Returning `-inf` for `None`
-      handles that.
+      Return `node.val + max(best_left, best_right)` downward along a single branch (a path
+      extending down from an ancestor can pick at most *one* child). Note single-child nodes:
+      returning `-inf` for `None` ensures a missing branch never wins over an existing negative child.
     function:
       name: maxRootToLeaf
       params: [{name: root, type: TreeNode}]
@@ -176,11 +174,9 @@ drills:
       Return the best sum of a path that **starts at the root and goes down**, but may stop at
       **any** node (not necessarily a leaf). The root itself must be included.
 
-      This is the `gain` function of the full solution. A child's best downward path is only
-      worth taking if it adds something, so use `max(child_gain, 0)`: zero means "stop here".
-      Compare `[1, -5]` with the previous drill: there the path had to reach the leaf (-4);
-      here it stops at the root (1). Note what is clamped: the **children's** gains, never the
-      node itself, since the node is on the path whether it helps or not.
+      A child's downward path is only worth extending if it contributes positive gain, so use
+      `max(child_gain, 0)`: `0` means "stop here instead of adding negative drag". Clamp only
+      the **children's** gains, never `node.val` itself, so a negative root still gets counted.
     function:
       name: maxDownPath
       params: [{name: root, type: TreeNode}]
@@ -211,13 +207,10 @@ drills:
       Return the best sum of a path whose **highest node is the root**: it may go down into
       the left subtree, the right subtree, both, or neither.
 
-      Its score is `root.val + max(gain(left), 0) + max(gain(right), 0)`, using both sides.
-      This is the number the full solution records at **every** node in a global best. It is
-      never returned to a parent, because a parent can't continue a path that already uses
-      both of this node's children: that would visit this node twice. Mixing up "the value I
-      record" and "the value I return" is the classic bug on this problem. Also note
-      `[-2, -1]` gives `-2` here because the root is forced; in the real problem the global
-      best, starting at `root.val` and updated at every node, finds `-1`.
+      Its score is `root.val + max(gain(left), 0) + max(gain(right), 0)`—allowing a turning path
+      through both sides. Recording this split-sum locally while passing only the single best
+      downward arm upward keeps paths valid (never branching three ways). Note `[-2, -1]` yields
+      `-2` when forced through `root`, whereas tracking the maximum across *all* nodes finds `-1`.
     function:
       name: bestPathThroughRoot
       params: [{name: root, type: TreeNode}]
@@ -362,3 +355,37 @@ twist:
 
 viz:
   watch: [best, left, right]
+
+complexity_story:
+  trigger: "3 * 10^4"
+  title: "All-Pairs Tree Paths Explode to O(N^2) at 3 * 10^4 Nodes"
+  summary: >-
+    Testing every root-to-descendant or node-to-node path reaches `~9 * 10^8` operations on
+    `3 * 10^4`-node trees; bottom-up post-order tracks both the turn-sum and single-branch gain in `O(N)`.
+  rule: "Return only `node.val + max(left_gain, right_gain)` upward while updating `best` with `node.val + left_gain + right_gain`."
+
+stories:
+  - id: btmps-zero-init-negative-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Seeding Global `best = 0` Returns `0` on All-Negative Trees"
+    context: "A billing dependency optimizer tracked the maximum weighted chain with `best = 0`."
+    trap: "When every node carried negative net credit (e.g. `[-3]` or `[-2, -1]`), clamping `best = 0` allowed an illegal zero-node empty path instead of `-1` or `-3`."
+    resolution: "Initialize `best = root.val` (or `float('-inf')`), because every valid path must include at least one node."
+    takeaway: "Zero-clamp *child branches* (`max(gain, 0)`), never the final `best`—trees with negative values can have negative answers."
+  - id: btmps-return-split-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Returning the Two-Child Arch Sum Upward to the Parent"
+    context: "Developer computed `arch = node.val + left + right`, updated `best`, and returned `arch` up to `parent`."
+    trap: "The parent added its own `node.val` onto a fork that already branched left *and* right—forming an invalid T-shaped subgraph instead of a path."
+    resolution: "Update `best` with the *two-child arch* (`node.val + left + right`), but return strictly *one* non-negative arm (`node.val + max(left, right)`)."
+    takeaway: "Record the turning path (`left + node + right`); return the single extendable leg (`node + max(left, right)`)."
+  - id: btmps-single-pass-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Post-Order Gain Unifies Path Selection Across Arbitrary Negative Subtrees"
+    context: "Precomputing subtree sums separately or pruning negative nodes fails whenever a tiny negative bridge links two huge subtrees."
+    trap: "Dropping `[10, -2, 20]` at `-2` misses `10 - 2 + 20 = 28` because `-2` still connects positive rewards."
+    resolution: "Returning un-clamped `node.val + max(left_gain, right_gain)` lets parents weigh whether taking the bridge raises their own total."
+    takeaway: "Only drop negative paths at child boundaries (`max(gain(child), 0)`), letting negative parents bridge positive children cleanly."

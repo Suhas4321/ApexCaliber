@@ -345,3 +345,37 @@ viz:
   arrays: [lists]
   pointers: [i]
   watch: [val]
+
+complexity_story:
+  trigger: "not exceed 10^4"
+  title: "Merging k = 10^4 Lists One-by-One Hits O(k * N) Degradation"
+  summary: >-
+    Scanning all `k <= 10^4` list heads linearly on each popped node degrades into `~10^8` pointer
+    reads, whereas a `k`-entry min-heap finds the smallest head per node in `O(N log k)`.
+  rule: "Seed a min-heap of `(node.val, idx, node)` over initial list heads, then push `node.next` on each pop."
+
+stories:
+  - id: mksl-python-listnode-typeerror-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Python Crash: `TypeError: '<' not supported between 'ListNode' and 'ListNode'`"
+    context: "A stream-segment merger pushed `(node.val, node)` tuples straight into Python's `heapq`."
+    trap: "It passed distinct-value tests cleanly, then crashed in production whenever two shards tied on `.val`—forcing Python to compare two `ListNode` objects without `__lt__`."
+    resolution: "Insert a unique tie-breaker integer (`itertools.count()` or list index `i`) in position 2: `(node.val, i, node)` so tuples never reach node comparison."
+    takeaway: "In Python `heapq`, *always* place a unique int tie-breaker before custom objects (`(val, idx, node)`)."
+  - id: mksl-missing-empty-filter-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Pushing `None` Heads Inside `[[]]` Inputs When Seeding Heap"
+    context: "Merger iterated `for i, head in enumerate(lists): heappush(h, (head.val, i, head))` unconditionally."
+    trap: "Inputs like `lists = []` or `[[]]` containing empty sublists passed `head = None` directly into `head.val`, throwing `AttributeError`."
+    resolution: "Guard both initial seeding (`if head:`) and successor pushing (`if node.next:`)."
+    takeaway: "Input `lists` can contain empty linked lists (`None`)—filter `if head:` before touching `.val`."
+  - id: mksl-sstable-compaction-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "K-Way External Merge in LSM Storage & Distributed Log Readers"
+    context: "RocksDB SSTable compaction and time-series query routers merge `k` sorted disk runs that exceed main memory."
+    trap: "Sequential pairwise merging scans early nodes `O(k)` repeated times across deep fan-outs."
+    resolution: "Maintaining a `k`-entry frontier min-heap (or divide-and-conquer pair merge) reads every node cleanly once (`O(N log k)`)."
+    takeaway: "K-way min-heap frontier merge is the canonical streaming primitive across storage engines and external sorts."

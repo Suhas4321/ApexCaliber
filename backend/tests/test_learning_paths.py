@@ -270,6 +270,27 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         "copy-list-with-random-pointer",
         "lru-cache",
         "reverse-nodes-in-k-group",
+        # W07 Trees (12)
+        "invert-binary-tree",
+        "maximum-depth-of-binary-tree",
+        "diameter-of-binary-tree",
+        "balanced-binary-tree",
+        "same-tree",
+        "subtree-of-another-tree",
+        "lowest-common-ancestor-of-a-binary-search-tree",
+        "binary-tree-level-order-traversal",
+        "binary-tree-right-side-view",
+        "count-good-nodes-in-binary-tree",
+        "validate-binary-search-tree",
+        "binary-tree-maximum-path-sum",
+        # W08 Heaps (7)
+        "kth-largest-element-in-a-stream",
+        "last-stone-weight",
+        "k-closest-points-to-origin",
+        "kth-largest-element-in-an-array",
+        "task-scheduler",
+        "find-median-from-data-stream",
+        "merge-k-sorted-lists",
     ]
     for slug in core_w01_w02:
         q = client.get(f"/api/questions/{slug}").json()

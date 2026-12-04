@@ -192,9 +192,9 @@ drills:
       are all distinct). Build the size-k heap of `(-dist², x, y)` as before, then pop everything
       out and return the points in the right order.
 
-      The trap: the heap list itself is not sorted, and popping a max-heap gives the **farthest**
-      point first. Pop into a list and reverse it. (The real problem accepts any order, so there
-      you can simply read the tuples straight out of the heap list.)
+      The trap: a max-heap array is only partially ordered, and repeated pops yield items from
+      **farthest** down to closest. Pop into an output list and reverse it if strictly sorted
+      closest-first order is required.
     function:
       name: kClosestSorted
       params: [{name: points}, {name: k}]
@@ -308,3 +308,37 @@ twist:
 viz:
   heaps: [heap]
   watch: [x, y, d, k]
+
+complexity_story:
+  trigger: "10^4"
+  title: "Full O(N log N) Sort Allocates Unneeded Order on 10^4 Coordinates"
+  summary: >-
+    Sorting all `10^4` points takes `O(N log N)` work even when `k = 5`, whereas a capped max-heap
+    of size `k` retains only the `k` closest in `O(N log k)` and `O(k)` memory.
+  rule: "Compare squared integer distances `x*x + y*y` (no `sqrt`), negating distances in a bounded max-heap of size `k`."
+
+stories:
+  - id: kcp-tie-tuple-crash-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Using Unsquared Floats `math.sqrt` + Missing `heappushpop` Precision Bugs"
+    context: "A nearby-driver ranker computed Euclidean `math.hypot(x, y)` floats as heap keys."
+    trap: "Unnecessary square roots slowed hot paths and introduced floating-point rounding discrepancy near equidistant grid diagonals."
+    resolution: "Key directly by exact integer `d2 = x * x + y * y` (`sqrt` preserves monotonic order strictly on non-negative distances)."
+    takeaway: "Never call `sqrt()` just to compare distances—integer `x*x + y*y` is faster, exact, and overflow-free in Python."
+  - id: kcp-min-heap-k-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Using a Bounded Min-Heap When Searching for Closest (`Smallest`) `k`"
+    context: "Developer saw 'closest = minimum' and pushed `(d2, x, y)` into a size-`k` min-heap, popping when `len > k`."
+    trap: "`heappop()` evicted `heap[0]`—throwing away the **closest** point found so far while retaining far outliers!"
+    resolution: "Keep a size-`k` **max-heap** (`(-d2, x, y)`) so every eviction expels the *farthest* of the `k` kept points."
+    takeaway: "Bounded size-`k` eviction flips heap direction: pop the *worst* outsider cleanly (`max-heap` for `k` smallest)."
+  - id: kcp-geo-spatial-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Streaming Top-K Nearest Candidates After H3 / Geohash Filter"
+    context: "Ride-hailing dispatchers narrow candidates by spatial cell (`O(10^3–10^4)` drivers) then pick `k` nearest pickups."
+    trap: "Sorting all city drivers wastes CPU and tail memory under heavy traffic surges."
+    resolution: "Using `heapq.heappushpop` on a fixed `k`-slot heap keeps memory strictly `O(k)` with minimal pointer swaps."
+    takeaway: "Use `(-d2, x, y)` with `heappushpop` once `len == k` to save extra sift allocations during streaming top-k selection."

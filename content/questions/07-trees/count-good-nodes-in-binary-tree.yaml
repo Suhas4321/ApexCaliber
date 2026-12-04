@@ -213,10 +213,9 @@ drills:
     instructions: |
       Return the **values of the good nodes** in pre-order.
 
-      Two decisions make or break the full solution. The comparison is `node.val >= max_so_far`,
-      because "no node with a value **greater** than X" lets an equal value pass. And the
-      starting maximum must not be `0`: in a tree like `[-1, -2, -3, -1, -4]` every value is
-      negative and a start of 0 marks nothing as good. Start with `root.val` or `float('-inf')`.
+      Two details govern accuracy here: use `node.val >= max_so_far` so equal ancestor values
+      still qualify, and seed the path maximum with `root.val` or `float('-inf')` (never `0`),
+      because all-negative trees like `[-1, -2, -3]` otherwise mark zero nodes valid.
     function:
       name: goodValues
       params: [{name: root, type: TreeNode}]
@@ -350,3 +349,37 @@ twist:
 
 viz:
   watch: [max_so_far, good, new_max]
+
+complexity_story:
+  trigger: "10^5"
+  title: "Checking Ancestors From Root Down Per Node Is O(N^2) at 10^5"
+  summary: >-
+    Scanning back up ancestors or passing copied path lists into every subtree across `10^5`
+    nodes allocates `O(N^2)` work; passing one scalar `max_so_far` stays `O(N)`.
+  rule: "Push a single immutable integer `new_max = max(max_so_far, node.val)` down DFS paths in `O(N)` time."
+
+stories:
+  - id: cgn-zero-seed-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Initializing `max_so_far = 0` Breaks All-Negative Subtrees"
+    context: "An anomaly counter seeded root path threshold at `0` while node scores ranged down to `-10^4`."
+    trap: "On negative inputs like `[-1, -5, -2]`, `-1 >= 0` failed and reported `0` instead of `1` (`root` itself is always good)."
+    resolution: "Start DFS with `max_so_far = root.val` (or `-float('inf')`) and increment count whenever `node.val >= max_so_far`."
+    takeaway: "Never seed a running maximum at `0` when values can be negative—use `root.val` or `-inf`."
+  - id: cgn-shared-mutated-max-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Keeping Path Maximum in a Shared `self.cur_max` Without Rollback"
+    context: "Developer stored `cur_max` as an instance attribute updated during traversal instead of passing by value."
+    trap: "Returning from a high-value left branch (`9`) left `cur_max = 9` leaking onto sibling right nodes (`[3, 9, 5]`), hiding valid `5` on the right."
+    resolution: "Pass `new_max = max(max_so_far, node.val)` as a local parameter on each call so siblings stay strictly isolated."
+    takeaway: "Pass immutable path state downward via function arguments (or explicit stack tuples) so sibling subtrees never bleed state."
+  - id: cgn-tie-equality-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Inclusive `>=` Counts Equal-Value Ancestor Chains Cleanly"
+    context: "A prefix filter misread 'strictly greater breaks it' and checked `node.val > max_so_far` instead of `>=`."
+    trap: "Trees with equal node values `[5, 5, 5]` counted only `1` instead of `3`."
+    resolution: "Remember 'no node *strictly greater* than X on path' translates cleanly to `node.val >= path_max`."
+    takeaway: "Double-check strict `>` vs non-strict `>=` wording—'none strictly greater above X' means ties stay valid (`>=`)."

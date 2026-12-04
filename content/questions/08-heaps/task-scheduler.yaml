@@ -165,9 +165,8 @@ drills:
       next task is still cooling down. Return the number of intervals used (intervals are
       numbered from 1).
 
-      This is the rule the cooldown queue in the full solution encodes. If you run a task in
-      interval `t`, the next `n` intervals are blocked for it, so it may run again in interval
-      `t + n + 1`. Getting this off by one is the most common bug in the simulation.
+      If you schedule a task in interval `t`, the next `n` intervals are blocked for it, so it may
+      next run in interval `t + n + 1`. Missing this `+ 1` offset is the classic cooldown bug.
     function:
       name: fixedOrderTime
       params: [{name: order}, {name: n}]
@@ -196,10 +195,10 @@ drills:
     skill: edge
     goal: Compute the answer in O(N) with max(len(tasks), (maxCount − 1) · (n + 1) + numMax).
     instructions: |
-      Solve the full problem without a heap. Picture the most frequent task laid out as
-      `maxCount − 1` frames of `n + 1` slots each, followed by a final row. The final row holds
-      every task that ties for the maximum count (`numMax` of them). Everything else fits into
-      the gaps inside the frames.
+      Compute the minimum intervals mathematically without simulating step by step. Picture the
+      most frequent task laid out as `maxCount − 1` frames of `n + 1` slots each, followed by a
+      final row. The final row holds every task tying for the maximum count (`numMax` of them),
+      while smaller-frequency tasks fill frame gaps cleanly.
 
       Two edges decide correctness: ties for the maximum all land in the last row (so add
       `numMax`, not 1), and when there are more tasks than gaps, the frames simply stretch and
@@ -355,3 +354,37 @@ viz:
   heaps: [heap]
   arrays: [cooldown]
   watch: [time, remaining, n]
+
+complexity_story:
+  trigger: "10^4"
+  title: "O(N * max_gap) Naive Queues Drag at Large Cooldowns & 10^4 Tasks"
+  summary: >-
+    With up to `10^4` tasks and `n = 100`, picking max remaining frequency by scanning a cooldown map
+    each slot adds `O(26 * Time)` waste, whereas max-heap + FIFO cooldown or `O(N)` frame math stays fast.
+  rule: "Simulate greedy max-remaining tasks via max-heap + `deque([(rem, ready_at)])` (or jump directly using `O(N)` counting math)."
+
+stories:
+  - id: ts-off-by-one-cooldown-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Scheduling Cooldown `time + n` Instead of `time + n + 1`"
+    context: "A worker scheduler tracked per-tenant retry backoff timestamps (`next_ready = tick + cooldown`)."
+    trap: "With `cooldown = 2` on interval `1`, setting `ready = 1 + 2 = 3` allowed the next task after only *one* idle gap (`[A, _, A]`) instead of *two* (`[A, _, _, A]`)."
+    resolution: "Set `ready_at = time + n + 1` when popping a task (`pop cooldown queue` when `q[0][1] == time`)."
+    takeaway: "Cooldown `n` gaps between runs of the same task means it unlocks at `time + n + 1`."
+  - id: ts-zero-idle-floor-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Returning Frame Formula Without `max(len(tasks), ...)` Floor"
+    context: "Developer implemented `(maxCount - 1) * (n + 1) + numMax` directly to hit `O(N)` speed."
+    trap: "When distinct tasks exceeded gaps (e.g., `['A','A','B','C','D','E'], n = 1` -> frame says `3`), the formula returned less than total tasks!"
+    resolution: "Clamp strictly with `max(len(tasks), (max_count - 1) * (n + 1) + num_max)`."
+    takeaway: "You can never execute fewer CPU intervals than the number of tasks (`len(tasks)`)."
+  - id: ts-cfs-kernel-queue-map
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Priority Scheduling & Anti-Starvation Queues in Worker Pools"
+    context: "API job runners and OS runqueues must execute highest-demand tasks first while enforcing cool-off / fairness limits."
+    trap: "Pure FIFO queues starve heavy bursts behind tiny jobs; greedy tight loops spin 100% CPU during idle ticks."
+    resolution: "Pairing a priority heap with a cooldown queue (jumping time to `q[0][1]` when the heap empties) skips wasted idle ticks cleanly."
+    takeaway: "Fast-forwarding `time` when the ready heap empties prevents long idle loops on huge `n`."

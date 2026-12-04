@@ -124,10 +124,9 @@ drills:
       Return `abs(height(root.left) - height(root.right))` for the **root only**, where height
       counts nodes and an empty subtree has height 0. An empty tree has gap 0.
 
-      This is the check every node performs in the full problem. Doing it only at the root is
-      a common wrong answer (look at the third test: a gap of 0 at the root, yet the tree is
-      not balanced), and doing it at every node with a fresh height() each time is the O(N²)
-      brute force. You'll fix both in the next two drills.
+      Notice why checking only `root` fails (look at test 3: gap 0 at `root`, yet unbalanced
+      deeper down), while calling a fresh `height()` from every node repeats work across
+      subtrees in `O(N^2)` time.
     function:
       name: rootGap
       params: [{name: root, type: TreeNode}]
@@ -160,10 +159,9 @@ drills:
       Return the **number of nodes where the two subtree heights differ by more than 1**,
       in a single pass.
 
-      The trick that makes the real problem O(N): a post-order helper returns each subtree's
-      height, so when a node runs its check, both children's heights are already in hand. No
-      height is ever computed twice. Count the violations with a `nonlocal` counter. A tree is
-      balanced exactly when this count is 0.
+      With a post-order helper returning each subtree's height upward, both children's heights
+      are already known when a parent validates its gap—avoiding duplicate traversals in `O(N)`
+      time. Track violations with `nonlocal`: a tree is balanced iff the count stays `0`.
     function:
       name: countUnbalanced
       params: [{name: root, type: TreeNode}]
@@ -339,3 +337,37 @@ twist:
 
 viz:
   watch: [left, right]
+
+complexity_story:
+  trigger: "[0, 5000]"
+  title: "Top-Down Height Re-scans Degrade to O(N^2) on 5,000-Node Trees"
+  summary: >-
+    Calling `abs(height(left) - height(right))` then recursing top-down re-measures subtrees
+    `~2.5 * 10^7` times on skewed `5,000`-node inputs instead of propagating heights bottom-up once.
+  rule: "Return `(height)` bottom-up and short-circuit with `-1` immediately when any child gap exceeds `1` for strict `O(N)`."
+
+stories:
+  - id: bbt-root-only-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Checking Height Balance Only at `root` Accepts Degenerate Arms"
+    context: "A tree-index monitor tested `abs(height(root.left) - height(root.right)) <= 1` before publishing."
+    trap: "An input with two equal-length skewed legs (`1 -> 2 -> 3` on left, `1 -> 2 -> 3` on right) passed root gap `0` even though inner subtrees had gap `2`."
+    resolution: "Validate `abs(left_h - right_h) <= 1` at *every* subtree bottom-up—not just `root`."
+    takeaway: "Height balance is recursive at every node; zero root difference hides deep internal skewness."
+  - id: bbt-topdown-on2-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Recursing Top-Down with Separate `height()` Calls (`O(N^2)`)"
+    context: "Code ran `isBalanced(left) and isBalanced(right) and abs(h(left) - h(right)) <= 1`."
+    trap: "Measuring child heights from scratch at each level makes a clean 5-line solution scale quadratically on large trees."
+    resolution: "Pass `-1` as an 'unbalanced' sentinel upward from a single post-order DFS so every node visits in `O(N)`."
+    takeaway: "Use bottom-up post-order with sentinel `-1` (early fail propagation) to keep balance verification strictly `O(N)`."
+  - id: bbt-sentinel-early-exit-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Propagating `-1` Avoids Tuple Allocations in Tight Recursive Loops"
+    context: "Returning `(is_balanced, height)` allocates a new tuple object at every recursive frame across 5,000 calls."
+    trap: "Extra tuple wrapping clutters unpacking and doubles short-lived objects in memory-tight loops."
+    resolution: "Returning a single int (`-1` for invalid, `>= 0` for valid height) lets `if left_h == -1: return -1` fail fast in `O(N)`."
+    takeaway: "Encoding validity via a single impossible integer height (`-1`) short-circuits unbalanced subtrees with zero tuple churn."
