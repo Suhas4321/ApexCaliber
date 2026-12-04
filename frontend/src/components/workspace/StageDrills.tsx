@@ -4,7 +4,8 @@ import { api } from '../../api/client'
 import type { Drill, Progress, QuestionDetail, RunResult } from '../../api/types'
 import { useDraft } from '../../lib/useDraft'
 import CodeEditor from '../CodeEditor'
-import RunResults, { formatArgs } from '../RunResults'
+import RunResults from '../RunResults'
+import { formatArgs } from '../../features/workspace/formatters'
 import { Button, ErrorNote, Kbd, Markdown } from '../ui'
 
 const SKILL_LABEL = { setup: 'Setup and loop', core: 'Core move', edge: 'Edge cases' }

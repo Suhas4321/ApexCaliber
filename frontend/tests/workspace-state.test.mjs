@@ -1,0 +1,110 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import ts from 'typescript'
+
+const source = readFileSync(new URL('../src/features/workspace/workspaceState.ts', import.meta.url), 'utf8')
+const { outputText } = ts.transpileModule(source, {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+})
+const {
+  getVisibleWorkspaceSteps,
+  nextWorkspaceStep,
+  prevWorkspaceStep,
+  restoreWorkspaceState,
+  canUnlockReferenceWalkthrough,
+} = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)
+
+test('zero-drill problems omit step 2 cleanly and number sequentially 1-2-3', () => {
+  const noDrills = getVisibleWorkspaceSteps(false)
+  assert.deepEqual(
+    noDrills.map((s) => [s.step, s.displayNum]),
+    [
+      [1, '1'],
+      [3, '2'],
+      [4, '3'],
+    ],
+  )
+  assert.equal(nextWorkspaceStep(1, false), 3)
+  assert.equal(prevWorkspaceStep(3, false), 1)
+  assert.equal(nextWorkspaceStep(1, true), 2)
+})
+
+test('corrupted or out-of-range storage falls back safely to step 1', () => {
+  for (const raw of [null, 'not-json', '[]', '{"step":99}']) {
+    const s = restoreWorkspaceState(raw, {
+      hasDrills: true,
+      freeAccess: false,
+      requestedStage: null,
+      blind: false,
+    })
+    assert.equal(s.step, 1)
+    assert.equal(s.step1Cleared, false)
+  }
+})
+
+test('cannot skip step 1 via stale storage before clearing the gate', () => {
+  const restored = restoreWorkspaceState(
+    JSON.stringify({ step: 4, step1Cleared: false, drillsSkipped: false }),
+    { hasDrills: true, freeAccess: false, requestedStage: null, blind: false },
+  )
+  assert.equal(restored.step, 1)
+  assert.equal(restored.step1Cleared, false)
+})
+
+test('valid cleared session restores step 2/3/4 and clamps step 2 when drills are absent', () => {
+  const withDrills = restoreWorkspaceState(
+    JSON.stringify({ step: 2, step1Cleared: true, drillsSkipped: false }),
+    { hasDrills: true, freeAccess: false, requestedStage: null, blind: false },
+  )
+  assert.equal(withDrills.step, 2)
+
+  const withoutDrills = restoreWorkspaceState(
+    JSON.stringify({ step: 2, step1Cleared: true, drillsSkipped: false }),
+    { hasDrills: false, freeAccess: false, requestedStage: null, blind: false },
+  )
+  assert.equal(withoutDrills.step, 3)
+})
+
+test('blind review opens step 4 while keeping reference trace locked until attempted', () => {
+  const blindState = restoreWorkspaceState(null, {
+    hasDrills: true,
+    freeAccess: true,
+    requestedStage: null,
+    blind: true,
+  })
+  assert.equal(blindState.step, 4)
+
+  assert.equal(
+    canUnlockReferenceWalkthrough({
+      solved: true,
+      blind: true,
+      hasAttemptedInSession: false,
+      serverAttempts: 3,
+      localFailedRuns: 0,
+    }),
+    false,
+  )
+
+  assert.equal(
+    canUnlockReferenceWalkthrough({
+      solved: false,
+      blind: false,
+      hasAttemptedInSession: false,
+      serverAttempts: 1,
+      localFailedRuns: 1,
+    }),
+    false,
+  )
+
+  assert.equal(
+    canUnlockReferenceWalkthrough({
+      solved: false,
+      blind: false,
+      hasAttemptedInSession: true,
+      serverAttempts: 2,
+      localFailedRuns: 2,
+    }),
+    true,
+  )
+})

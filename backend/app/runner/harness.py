@@ -815,6 +815,10 @@ def run(payload):
     if trace_cfg is not None and tests:
         idx = trace_cfg.get("test_index", 0)
         idx = idx if 0 <= idx < len(tests) else 0
+        if trace_cfg.get("auto_first_failure"):
+            first_fail = next((r["index"] for r in result["results"] if not r["passed"]), None)
+            if first_fail is not None and 0 <= first_fail < len(tests):
+                idx = first_fail
         tracer = Tracer(int(trace_cfg.get("max_steps", 1500)), code=payload.get("code", ""))
         trace = {
             "test_index": idx,

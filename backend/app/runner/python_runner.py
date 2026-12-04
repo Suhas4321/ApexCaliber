@@ -67,6 +67,7 @@ def run_python(
     tests: list[dict],
     trace_test_index: int | None = None,
     max_steps: int | None = None,
+    auto_first_failure: bool = False,
 ) -> dict:
     payload = {
         "code": code,
@@ -75,7 +76,11 @@ def run_python(
         "per_test_timeout": PER_TEST_TIMEOUT,
         "trace": None
         if trace_test_index is None
-        else {"test_index": trace_test_index, "max_steps": max_steps or settings.trace_max_steps},
+        else {
+            "test_index": trace_test_index,
+            "max_steps": max_steps or settings.trace_max_steps,
+            "auto_first_failure": auto_first_failure,
+        },
     }
     # Each test gets its own alarm inside the harness; this is the outer safety net.
     wall_timeout = PER_TEST_TIMEOUT * (len(tests) + 3) + 2

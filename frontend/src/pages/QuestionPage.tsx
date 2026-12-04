@@ -22,10 +22,18 @@ import LeetCodeRightPanel from '../components/workspace/LeetCodeRightPanel'
 import PersistentVisualAnchor, {
   type LeftAnchorView,
   type RunTraceMeta,
-  type StudioStage,
+  type TraceTier,
 } from '../components/workspace/PersistentVisualAnchor'
 import ResizableSplit from '../components/workspace/ResizableSplit'
-import UnifiedRightStage, { type IntuitionBeat } from '../components/workspace/UnifiedRightStage'
+import Step1ProblemView from '../components/workspace/Step1ProblemView'
+import UnifiedRightStage from '../components/workspace/UnifiedRightStage'
+import {
+  canUnlockReferenceWalkthrough,
+  getVisibleWorkspaceSteps,
+  restoreWorkspaceState,
+  workspaceStorageKey,
+  type WorkspaceStep,
+} from '../features/workspace/workspaceState'
 import '../features/journey/journey.css'
 import { useGrimoire } from '../lib/grimoire'
 import { hostedAuthEnabled } from '../lib/auth'
@@ -38,6 +46,17 @@ function subscribeCompactLayout(onChange: () => void) {
   return () => query.removeEventListener('change', onChange)
 }
 
+function saveWorkspaceStorage(
+  slug: string,
+  state: { step: WorkspaceStep; step1Cleared: boolean; drillsSkipped: boolean },
+) {
+  try {
+    sessionStorage.setItem(workspaceStorageKey(slug), JSON.stringify(state))
+  } catch {
+    /* storage may be unavailable in restricted contexts */
+  }
+}
+
 export default function QuestionPage() {
   const { slug = '' } = useParams()
   const [search] = useSearchParams()
@@ -45,7 +64,11 @@ export default function QuestionPage() {
 }
 
 function QuestionWorkspace() {
-  const compactLayout = useSyncExternalStore(subscribeCompactLayout, () => window.matchMedia(compactQuery).matches, () => false)
+  const compactLayout = useSyncExternalStore(
+    subscribeCompactLayout,
+    () => window.matchMedia(compactQuery).matches,
+    () => false,
+  )
   const { slug = '' } = useParams()
   const [search] = useSearchParams()
   const navigate = useNavigate()
@@ -58,39 +81,43 @@ function QuestionWorkspace() {
   const [error, setError] = useState<string | null>(null)
   const [victory, setVictory] = useState<{ review: boolean } | null>(null)
   const progressRef = useRef<Progress | null>(null)
+  const [localDrafts, setLocalDrafts] = useState<Record<string, string>>({})
 
   const [studioMode, setStudioMode] = useState<'studio' | 'interview'>(() =>
-    Number(search.get('stage')) === 4 ? 'interview' : 'studio',
+    requestedStage === '4' ? 'interview' : 'studio',
   )
-  const [studioStage, setStudioStage] = useState<StudioStage>(() => {
-    if (blind) return 3
-    const st = Number(search.get('stage'))
-    if (st === 2 || st === 3) return 3
-    if (st === 1) return 2
+  const [workspaceStep, setWorkspaceStep] = useState<WorkspaceStep>(() => {
+    if (blind || requestedStage === '3') return 4
+    if (requestedStage === '2') return 2
     return 1
   })
-  const [checkpointUnlocked, setCheckpointUnlocked] = useState<boolean>(() => {
-    const st = Number(search.get('stage'))
-    return blind || st >= 1
-  })
-  const [arenaUnlocked, setArenaUnlocked] = useState<boolean>(() => {
-    const st = Number(search.get('stage'))
-    return blind || st === 2 || st === 3
-  })
-  const [intuitionBeat, setIntuitionBeat] = useState<IntuitionBeat>(1)
-  const [invariantReached, setInvariantReached] = useState(false)
-  const [leftView, setLeftView] = useState<LeftAnchorView>('trace')
+  const [step1Cleared, setStep1Cleared] = useState<boolean>(
+    () => blind || requestedStage === '2' || requestedStage === '3',
+  )
+  const [drillsSkipped, setDrillsSkipped] = useState(false)
+
+  // Anti-spoiler default: Problem Spec is pinned first; Runtime Trace waits until user Run.
+  const [leftView, setLeftView] = useState<LeftAnchorView>('spec')
+  const [traceTier, setTraceTier] = useState<TraceTier>('user')
   const [leftCollapsed, setLeftCollapsed] = useState(false)
   const [mobilePane, setMobilePane] = useState<'problem' | 'editor'>('editor')
   const [activeTarget, setActiveTarget] = useState<string>('main')
-  const [runTraceMeta, setRunTraceMeta] = useState<RunTraceMeta | null>(null)
 
-  // Execution & Trace state
+  // Execution & 2-Tier Trace state (never preloaded from /demo-trace on mount)
   const [running, setRunning] = useState(false)
   const [runError, setRunError] = useState<string | null>(null)
   const [result, setResult] = useState<RunResult | null>(null)
-  const [trace, setTrace] = useState<Trace | null>(null)
-  const [tracedCode, setTracedCode] = useState<string>('')
+  const [userTrace, setUserTrace] = useState<Trace | null>(null)
+  const [userTracedCode, setUserTracedCode] = useState<string>('')
+  const [runTraceMeta, setRunTraceMeta] = useState<RunTraceMeta | null>(null)
+  const [hasAttemptedInSession, setHasAttemptedInSession] = useState(false)
+  const [localFailedRuns, setLocalFailedRuns] = useState(0)
+
+  // Lazy Tier 2 reference walkthrough state
+  const [referenceTrace, setReferenceTrace] = useState<Trace | null>(null)
+  const [referenceLoading, setReferenceLoading] = useState(false)
+  const [referenceError, setReferenceError] = useState<string | null>(null)
+
   const [stepIndex, setStepIndex] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(1)
@@ -104,28 +131,61 @@ function QuestionWorkspace() {
         setQuestion(q)
         setProgress(q.progress)
         progressRef.current = q.progress
-        setTracedCode(q.content?.solution?.code || q.content?.starter_code || '')
-        if (q.progress.solved || q.progress.quiz_passed || blind) {
-          setCheckpointUnlocked(true)
-          setArenaUnlocked(true)
-        }
-        if (Number(search.get('stage')) === 2 && q.content?.drills?.length) {
-          setLeftView('drills')
-        }
-      })
-      .catch((e) => { if (active) setError(e.message) })
 
-    // Preload demo trace so the Persistent Left Visual Anchor is immediately interactive
-    if (!hostedAuthEnabled) api
-      .demoTrace(slug)
-      .then((res) => {
-        if (active && res.trace?.steps?.length) {
-          setTrace((prev) => prev ?? res.trace)
+        const drills = q.content?.drills ?? []
+        const hasDrills = drills.length > 0
+        const freeAccess = Boolean(
+          q.progress.solved ||
+            q.progress.quiz_passed ||
+            blind ||
+            requestedStage === '2' ||
+            requestedStage === '3',
+        )
+
+        let rawSaved: string | null = null
+        try {
+          rawSaved = sessionStorage.getItem(workspaceStorageKey(slug))
+        } catch {
+          rawSaved = null
+        }
+
+        const restored = restoreWorkspaceState(rawSaved, {
+          hasDrills,
+          freeAccess,
+          requestedStage,
+          blind,
+        })
+
+        setWorkspaceStep(restored.step)
+        setStep1Cleared(restored.step1Cleared)
+        setDrillsSkipped(restored.drillsSkipped)
+
+        if (restored.step === 2 && hasDrills) {
+          const nextDrill = drills.findIndex((_, idx) => !q.progress.drills_passed.includes(idx))
+          setActiveTarget(`drill:${nextDrill >= 0 ? nextDrill : 0}`)
+        } else {
+          setActiveTarget('main')
         }
       })
-      .catch(() => {})
-    return () => { active = false }
-  }, [slug, blind, search])
+      .catch((e) => {
+        if (active) setError(e.message)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [slug, blind, requestedStage])
+
+  const persistState = useCallback(
+    (nextStep: WorkspaceStep, nextCleared: boolean, nextSkipped: boolean) => {
+      saveWorkspaceStorage(slug, {
+        step: nextStep,
+        step1Cleared: nextCleared,
+        drillsSkipped: nextSkipped,
+      })
+    },
+    [slug],
+  )
 
   const onProgress = useCallback(
     (p: Progress) => {
@@ -139,9 +199,12 @@ function QuestionWorkspace() {
     [blind],
   )
 
-  // Compute initial starter/draft code for activeTarget
+  const drills = useMemo(() => question?.content?.drills ?? [], [question?.content?.drills])
+  const hasDrills = drills.length > 0
+
   const initialCode = useMemo(() => {
     if (!question?.content) return ''
+    if (Object.hasOwn(localDrafts, activeTarget)) return localDrafts[activeTarget]
     if (activeTarget.startsWith('drill:')) {
       const idx = Number(activeTarget.split(':')[1])
       const d = question.content.drills[idx]
@@ -149,54 +212,135 @@ function QuestionWorkspace() {
     }
     if (blind) return question.content.starter_code
     return question.drafts.main ?? question.content.starter_code
-  }, [question, activeTarget, blind])
+  }, [question, activeTarget, blind, localDrafts])
 
   const [code, setCode] = useDraft(slug, activeTarget, initialCode)
 
+  const handleChangeCode = useCallback(
+    (nextCode: string) => {
+      setCode(nextCode)
+    },
+    [setCode],
+  )
+
+  const switchTarget = useCallback(
+    (nextTarget: string) => {
+      if (nextTarget === activeTarget) return
+      setLocalDrafts((prev) => ({ ...prev, [activeTarget]: code }))
+      setActiveTarget(nextTarget)
+      setResult(null)
+      setRunError(null)
+    },
+    [activeTarget, code],
+  )
+
   const resetCode = () => {
     if (!question?.content) return
-    if (activeTarget.startsWith('drill:')) {
-      const idx = Number(activeTarget.split(':')[1])
-      setCode(question.content.drills[idx]?.starter_code ?? '')
-    } else {
-      setCode(question.content.starter_code)
-    }
+    const starter = activeTarget.startsWith('drill:')
+      ? question.content.drills[Number(activeTarget.split(':')[1])]?.starter_code ?? ''
+      : question.content.starter_code
+    setLocalDrafts((prev) => ({ ...prev, [activeTarget]: starter }))
+    setCode(starter)
   }
 
-  const runCode = async (customArgs?: unknown) => {
+  const canUnlockReference = canUnlockReferenceWalkthrough({
+    solved: Boolean(progress?.solved),
+    blind,
+    hasAttemptedInSession,
+    serverAttempts: progress?.attempts ?? 0,
+    localFailedRuns,
+  })
+
+  const loadReferenceWalkthrough = useCallback(() => {
+    if (!canUnlockReference || hostedAuthEnabled) return
+    setTraceTier('reference')
+    setPlaying(false)
+    setStepIndex(0)
+
+    if (referenceTrace) return
+
+    setReferenceLoading(true)
+    setReferenceError(null)
+    api
+      .demoTrace(slug)
+      .then((res) => {
+        setReferenceTrace(res.trace ?? null)
+      })
+      .catch((e) => {
+        setReferenceError(e instanceof Error ? e.message : String(e))
+      })
+      .finally(() => {
+        setReferenceLoading(false)
+      })
+  }, [canUnlockReference, referenceTrace, slug])
+
+  const handleSelectTraceTier = useCallback(
+    (tier: TraceTier) => {
+      setPlaying(false)
+      setStepIndex(0)
+      if (tier === 'reference') {
+        loadReferenceWalkthrough()
+      } else {
+        setTraceTier('user')
+      }
+    },
+    [loadReferenceWalkthrough],
+  )
+
+  const runCode = async (customArgs?: unknown, explicitTraceIndex?: number) => {
     if (hostedAuthEnabled) {
       setRunError('Code execution is paused on the hosted site until the isolated runner is ready.')
       return
     }
     if (!question?.content) return
-    setArenaUnlocked(true)
-    setStudioStage(3)
-    setStudioMode('studio')
     setRunning(true)
     setRunError(null)
     setPlaying(false)
+    setHasAttemptedInSession(true)
+
     try {
       const r = await api.run(slug, {
         code,
         target: activeTarget,
         visualize: true,
+        trace_test_index: explicitTraceIndex,
         custom_args: customArgs,
       })
       setResult(r)
       onProgress(r.progress)
+
+      if (activeTarget === 'main' && customArgs === undefined && !r.passed) {
+        setLocalFailedRuns((prev) => prev + 1)
+      }
+
       if (r.trace && r.trace.steps && r.trace.steps.length > 0) {
-        setTrace(r.trace)
-        setTracedCode(code)
-        setStepIndex(0)
+        const crashStep = r.trace.steps.findIndex((s) => s.event === 'exception')
+        const startAtCrash = Boolean(r.trace.error || crashStep >= 0)
+        const initialIdx =
+          crashStep >= 0
+            ? crashStep
+            : startAtCrash
+              ? Math.max(0, r.trace.steps.length - 1)
+              : 0
+
+        setUserTrace(r.trace)
+        setUserTracedCode(code)
+        setTraceTier('user')
+        setStepIndex(initialIdx)
         setRunTraceMeta({
           passed: r.passed,
           passedCount: r.passed_count,
           totalCount: r.total_count,
-          source: 'user',
+          target: activeTarget,
+          testIndex: r.trace.test_index,
         })
         setLeftCollapsed(false)
         setLeftView('trace')
-        setPlaying(true)
+        setPlaying(!startAtCrash && r.trace.steps.length > 1 && r.trace.steps.length <= 60)
+
+        if (compactLayout && explicitTraceIndex !== undefined) {
+          setMobilePane('problem')
+        }
       }
     } catch (e) {
       setRunError((e as Error).message)
@@ -205,8 +349,9 @@ function QuestionWorkspace() {
     }
   }
 
+  const activePlaybackTrace = traceTier === 'reference' ? referenceTrace : userTrace
   const playback = usePlayback({
-    trace,
+    trace: activePlaybackTrace,
     index: stepIndex,
     onIndex: setStepIndex,
     playing,
@@ -215,66 +360,83 @@ function QuestionWorkspace() {
     onSpeed: setSpeed,
   })
 
-  const totalTraceSteps = playback.steps.length
-  const checkpointFrameIdx = useMemo(
-    () => (totalTraceSteps > 2 ? Math.floor(totalTraceSteps * 0.45) : 0),
-    [totalTraceSteps],
+  const handleSelectTarget = useCallback(
+    (target: string) => {
+      switchTarget(target)
+      if (target.startsWith('drill:') && workspaceStep !== 2 && workspaceStep !== 4) {
+        setStep1Cleared(true)
+        setWorkspaceStep(hasDrills ? 2 : 4)
+        persistState(hasDrills ? 2 : 4, true, drillsSkipped)
+      }
+    },
+    [drillsSkipped, hasDrills, persistState, switchTarget, workspaceStep],
   )
 
-  const handleSelectStage = useCallback(
-    (nextStage: StudioStage) => {
-      setStudioStage(nextStage)
-      if (nextStage === 2) {
-        setCheckpointUnlocked(true)
-        setLeftView('trace')
-        setLeftCollapsed(false)
-        setPlaying(false)
-        setStepIndex(checkpointFrameIdx)
+  const handleSelectWorkspaceStep = useCallback(
+    (nextStep: WorkspaceStep) => {
+      const normalizedStep: WorkspaceStep = !hasDrills && nextStep === 2 ? 3 : nextStep
+      setWorkspaceStep(normalizedStep)
+      setPlaying(false)
+      if (normalizedStep >= 2) {
+        setStep1Cleared(true)
       }
+      persistState(normalizedStep, normalizedStep >= 2 || step1Cleared, drillsSkipped)
+
+      if (normalizedStep === 2 && hasDrills) {
+        const nextDrill = drills.findIndex((_, idx) => !progress?.drills_passed.includes(idx))
+        const target = `drill:${nextDrill >= 0 ? nextDrill : 0}`
+        switchTarget(target)
+      } else if (normalizedStep >= 3 && activeTarget.startsWith('drill:')) {
+        switchTarget('main')
+      }
+
       if (compactLayout) {
         setMobilePane('editor')
       }
     },
-    [checkpointFrameIdx, compactLayout],
+    [
+      activeTarget,
+      compactLayout,
+      drills,
+      drillsSkipped,
+      hasDrills,
+      persistState,
+      progress?.drills_passed,
+      step1Cleared,
+      switchTarget,
+    ],
   )
 
-  const handleProceedToCheckpoint = useCallback(() => {
-    setInvariantReached(true)
-    setCheckpointUnlocked(true)
-    setStudioStage(2)
-    setLeftView('trace')
-    setLeftCollapsed(false)
-    setPlaying(false)
-    setStepIndex(checkpointFrameIdx)
+  const handleCompleteStep1 = useCallback(() => {
+    const next: WorkspaceStep = hasDrills ? 2 : 3
+    setStep1Cleared(true)
+    setWorkspaceStep(next)
+    persistState(next, true, drillsSkipped)
+    if (next === 2 && hasDrills) {
+      const firstOpen = drills.findIndex((_, idx) => !progress?.drills_passed.includes(idx))
+      switchTarget(`drill:${firstOpen >= 0 ? firstOpen : 0}`)
+    } else {
+      switchTarget('main')
+    }
     if (compactLayout) {
       setMobilePane('editor')
     }
-  }, [checkpointFrameIdx, compactLayout])
+  }, [compactLayout, drills, drillsSkipped, hasDrills, persistState, progress?.drills_passed, switchTarget])
 
-  const focusCheckpointFrame = useCallback(() => {
-    setLeftView('trace')
-    setLeftCollapsed(false)
-    setPlaying(false)
-    setStepIndex(checkpointFrameIdx)
-    if (compactLayout) {
-      setMobilePane('problem')
-    }
-  }, [checkpointFrameIdx, compactLayout])
+  const handleSkipDrills = useCallback(() => {
+    setDrillsSkipped(true)
+    setStep1Cleared(true)
+    setWorkspaceStep(3)
+    switchTarget('main')
+    persistState(3, true, true)
+  }, [persistState, switchTarget])
 
-  const replayToCheckpoint = useCallback(() => {
-    setLeftView('trace')
-    setLeftCollapsed(false)
-    setStepIndex(0)
-    setPlaying(true)
-    if (compactLayout) {
-      setMobilePane('problem')
-    }
-  }, [compactLayout])
-
-  const handleUnlockArena = useCallback(
+  const handleUnlockCodeStep = useCallback(
     (passedQuiz: boolean) => {
-      setArenaUnlocked(true)
-      setStudioStage(3)
+      setStep1Cleared(true)
+      setWorkspaceStep(4)
+      switchTarget('main')
+      persistState(4, true, drillsSkipped)
       if (compactLayout) {
         setMobilePane('editor')
       }
@@ -286,37 +448,7 @@ function QuestionWorkspace() {
         .then(onProgress)
         .catch(() => {})
     },
-    [compactLayout, onProgress, slug],
-  )
-
-  const handleSelectTarget = useCallback(
-    (target: string) => {
-      setActiveTarget(target)
-      if (target !== 'main') {
-        setInvariantReached(true)
-        setArenaUnlocked(true)
-        setStudioStage(3)
-        if (compactLayout) setMobilePane('editor')
-      }
-    },
-    [compactLayout],
-  )
-
-  const handleChangeIntuitionBeat = useCallback((nextBeat: IntuitionBeat) => {
-    setIntuitionBeat(nextBeat)
-    if (nextBeat === 3) {
-      setInvariantReached(true)
-    }
-  }, [])
-
-  const handleJumpToDrill = useCallback(
-    (drillIndex: number) => {
-      setInvariantReached(true)
-      setLeftView('drills')
-      setLeftCollapsed(false)
-      handleSelectTarget(`drill:${drillIndex}`)
-    },
-    [handleSelectTarget],
+    [compactLayout, drillsSkipped, onProgress, persistState, slug, switchTarget],
   )
 
   if (error) {
@@ -334,18 +466,10 @@ function QuestionWorkspace() {
           <Skeleton className="h-5 w-52 max-w-[35vw] rounded-md" />
           <Skeleton className="ml-auto h-8 w-44 rounded-md" />
         </div>
-        <div className="mx-auto grid h-[calc(100%-3.5rem)] max-w-7xl gap-6 px-4 py-6 md:grid-cols-[15rem_minmax(0,1fr)]">
-          <div className="hidden space-y-4 md:block">
-            <Skeleton className="h-24 rounded-xl" />
-            <Skeleton className="h-10 rounded-lg" />
-            <Skeleton className="h-10 rounded-lg" />
-          </div>
-          <div className="space-y-5">
-            <Skeleton className="h-7 w-40 rounded-md" />
-            <Skeleton className="h-10 w-3/4 max-w-2xl rounded-md" />
-            <Skeleton className="h-36 w-full rounded-xl" />
-            <Skeleton className="h-48 w-full rounded-xl" />
-          </div>
+        <div className="mx-auto max-w-[72ch] space-y-5 px-4 py-8">
+          <Skeleton className="h-10 w-full rounded-xl" />
+          <Skeleton className="h-56 w-full rounded-2xl" />
+          <Skeleton className="h-36 w-full rounded-2xl" />
         </div>
         <span className="sr-only">Loading lesson</span>
       </div>
@@ -355,28 +479,57 @@ function QuestionWorkspace() {
   const prerequisiteLessons = question.required_lessons
   const missingLessons = progress.solved ? [] : prerequisiteLessons.filter((lesson) => !lesson.mastered)
   if (missingLessons.length > 0) {
-    return <div className="shell max-w-3xl py-10 space-y-6">
-      <Link to={`/world/${question.world_id}`} className="inline-flex items-center gap-2 text-sm text-muted hover:text-chalk"><ArrowLeft size={16} /> Back to {question.world_name}</Link>
-      <div className="rounded-3xl border border-line bg-panel p-7 sm:p-9"><div className="text-xs font-semibold uppercase tracking-widest text-cyan">Your route to this question</div><h1 className="mt-2 font-plate text-3xl font-semibold text-chalk">Start with the first idea</h1><p className="mt-3 leading-7 text-muted">Before {question.title}, learn these ideas in order. Each short lesson uses a familiar situation and a worked example. We will bring you back here when you finish.</p><ol className="mt-6 space-y-3">{prerequisiteLessons.map((lesson, index) => <li key={lesson.id} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-panel-2 p-4"><span className="flex items-center gap-3 text-chalk"><span className="font-mono text-xs text-muted">{String(index + 1).padStart(2, '0')}</span>{lesson.title}</span><span className="shrink-0 text-sm text-cyan">{lesson.mastered ? 'Done' : lesson.id === missingLessons[0].id ? 'Up next' : 'Later'}</span></li>)}</ol><Link to={`/lesson/${missingLessons[0].id}?practice=${encodeURIComponent(slug)}`} className="mt-6 inline-flex rounded-xl bg-cyan px-5 py-3 text-sm font-semibold text-[var(--study-on-accent)]">{prerequisiteLessons.length === missingLessons.length ? 'Start' : 'Continue'}: {missingLessons[0].title} →</Link></div>
-    </div>
+    return (
+      <div className="shell max-w-3xl py-10 space-y-6">
+        <Link to={`/world/${question.world_id}`} className="inline-flex items-center gap-2 text-sm text-muted hover:text-chalk">
+          <ArrowLeft size={16} /> Back to {question.world_name}
+        </Link>
+        <div className="rounded-3xl border border-line bg-panel p-7 sm:p-9">
+          <div className="text-xs font-semibold uppercase tracking-widest text-cyan">Your route to this question</div>
+          <h1 className="mt-2 font-plate text-3xl font-semibold text-chalk">Start with the first idea</h1>
+          <p className="mt-3 leading-7 text-muted">
+            Before {question.title}, learn these ideas in order. Each short lesson uses a familiar situation and a worked example. We will bring you back here when you finish.
+          </p>
+          <ol className="mt-6 space-y-3">
+            {prerequisiteLessons.map((lesson, index) => (
+              <li
+                key={lesson.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-line bg-panel-2 p-4"
+              >
+                <span className="flex items-center gap-3 text-chalk">
+                  <span className="font-mono text-xs text-muted">{String(index + 1).padStart(2, '0')}</span>
+                  {lesson.title}
+                </span>
+                <span className="shrink-0 text-sm text-cyan">
+                  {lesson.mastered ? 'Done' : lesson.id === missingLessons[0].id ? 'Up next' : 'Later'}
+                </span>
+              </li>
+            ))}
+          </ol>
+          <Link
+            to={`/lesson/${missingLessons[0].id}?practice=${encodeURIComponent(slug)}`}
+            className="mt-6 inline-flex rounded-xl bg-cyan px-5 py-3 text-sm font-semibold text-[var(--study-on-accent)]"
+          >
+            {prerequisiteLessons.length === missingLessons.length ? 'Start' : 'Continue'}: {missingLessons[0].title} →
+          </Link>
+        </div>
+      </div>
+    )
   }
 
   const content = question.content
-  const freeAccess = Boolean(progress.solved || progress.quiz_passed || blind || requestedStage === '2' || requestedStage === '3')
-  const allowFreeBeatNav = Boolean(progress.concept_done || progress.solved || freeAccess || invariantReached)
-  const insightUnlocked = Boolean(
-    progress.concept_done ||
-      progress.solved ||
-      freeAccess ||
-      studioStage > 1 ||
-      invariantReached ||
-      intuitionBeat === 3,
+  const freeAccess = Boolean(
+    progress.solved || progress.quiz_passed || blind || requestedStage === '2' || requestedStage === '3',
   )
+  const visibleSteps = getVisibleWorkspaceSteps(hasDrills)
+  const insightUnlocked = Boolean(progress.concept_done || progress.solved || workspaceStep >= 3)
   const isBoss = question.position === question.world_total - 1
+  const canRunInHeader = studioMode === 'studio' && (workspaceStep === 2 || workspaceStep === 4)
+
   const steps = playback.steps
   const curStep = steps[stepIndex]
   const prevStep = stepIndex > 0 ? steps[stepIndex - 1] : undefined
-  const traceLine = curStep?.line ?? null
+  const traceLine = leftView === 'trace' && curStep ? curStep.line : null
   const errorLine =
     result?.compile_error?.line ??
     result?.fatal_error?.line ??
@@ -387,52 +540,85 @@ function QuestionWorkspace() {
     <div className="question-workspace flex h-dvh w-full flex-col overflow-hidden bg-void text-chalk">
       <header className="question-header">
         <div className="question-identity">
-          <Link to={`/world/${question.world_id}`} className="question-back" aria-label={`Back to ${question.world_name}`} title={`Back to ${question.world_name}`}><ArrowLeft size={16} /><span>{question.world_name}</span></Link>
+          <Link
+            to={`/world/${question.world_id}`}
+            className="question-back"
+            aria-label={`Back to ${question.world_name}`}
+            title={`Back to ${question.world_name}`}
+          >
+            <ArrowLeft size={16} />
+            <span>{question.world_name}</span>
+          </Link>
           <h1 title={question.title}>{question.title}</h1>
-          <span className="question-difficulty"><DifficultyBadge difficulty={question.difficulty} /></span>
+          <span className="question-difficulty">
+            <DifficultyBadge difficulty={question.difficulty} />
+          </span>
         </div>
+
         <nav className="question-modes" aria-label="Question workspace mode">
-          <button aria-pressed={studioMode === 'studio'} onClick={() => setStudioMode('studio')}>Split Studio</button>
-          <button aria-pressed={studioMode === 'interview'} onClick={() => setStudioMode('interview')}>Interview</button>
+          <button aria-pressed={studioMode === 'studio'} onClick={() => setStudioMode('studio')}>
+            Guided Studio
+          </button>
+          <button aria-pressed={studioMode === 'interview'} onClick={() => setStudioMode('interview')}>
+            Interview
+          </button>
         </nav>
+
         <div className="question-tools">
-          {studioMode === 'studio' && (arenaUnlocked || freeAccess) && (
+          {canRunInHeader && (
             <div className="question-code-tools flex items-center gap-2">
-              <Button className="h-7 px-3 text-xs" onClick={() => runCode()} disabled={running || hostedAuthEnabled}>
-                <Play size={12} />{running ? 'Running…' : 'Run'}
+              <Button
+                className="h-7 px-3 text-xs"
+                onClick={() => runCode()}
+                disabled={running || hostedAuthEnabled}
+              >
+                <Play size={12} />
+                {running ? 'Running…' : 'Run'}
               </Button>
             </div>
           )}
           <details className="question-resource-menu">
-            <summary aria-label="More question tools and resources" title="More tools"><ScrollText size={16} /></summary>
+            <summary aria-label="More question tools and resources" title="More tools">
+              <ScrollText size={16} />
+            </summary>
             <div>
-              {studioMode === 'studio' && (
-                <>
-                  {(arenaUnlocked || freeAccess) && (
-                    <button type="button" onClick={() => runCode()} disabled={running || hostedAuthEnabled}>
-                      <Eye size={15} /> Run &amp; stream trace
-                    </button>
-                  )}
-                  <button type="button" onClick={() => setLeftCollapsed((c) => !c)}>
-                    {leftCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
-                    {leftCollapsed ? 'Show Visual Anchor' : 'Expand Workspace'}
-                  </button>
-                </>
+              {canRunInHeader && (
+                <button type="button" onClick={() => runCode()} disabled={running || hostedAuthEnabled}>
+                  <Eye size={15} /> Run &amp; stream trace
+                </button>
               )}
-              <button type="button" onClick={() => openGrimoire(question.world_id)}>Topic reference sheet</button>
-              {question.prev_slug && <Link to={`/q/${question.prev_slug}`}><ChevronLeft size={13} /> Previous question</Link>}
-              {question.next_slug && <Link to={`/q/${question.next_slug}`}>Next question <ChevronRight size={13} /></Link>}
+              {studioMode === 'studio' && workspaceStep >= 2 && (
+                <button type="button" onClick={() => setLeftCollapsed((c) => !c)}>
+                  {leftCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+                  {leftCollapsed ? 'Show Problem / Trace' : 'Expand Editor'}
+                </button>
+              )}
+              <button type="button" onClick={() => openGrimoire(question.world_id)}>
+                Topic reference sheet
+              </button>
+              {question.prev_slug && (
+                <Link to={`/q/${question.prev_slug}`}>
+                  <ChevronLeft size={13} /> Previous question
+                </Link>
+              )}
+              {question.next_slug && (
+                <Link to={`/q/${question.next_slug}`}>
+                  Next question <ChevronRight size={13} />
+                </Link>
+              )}
             </div>
           </details>
           <ThemeToggle compact />
           <AccountMenu />
         </div>
       </header>
-      {hostedAuthEnabled && studioMode === 'studio' && studioStage === 3 && (
+
+      {hostedAuthEnabled && studioMode === 'studio' && workspaceStep >= 2 && (
         <p className="border-b border-amber/30 bg-amber/10 px-4 py-2 text-xs text-amber" role="status">
           You can read and draft here. Running code is paused on the hosted site until a secure practice worker is ready.
         </p>
       )}
+
       {!content ? (
         <div className="p-8">
           <ErrorNote message="This question's content is not yet available." />
@@ -444,22 +630,37 @@ function QuestionWorkspace() {
             progress={progress}
             onProgress={onProgress}
             onOpenTerminal={() => {
-              setArenaUnlocked(true)
-              setStudioStage(3)
+              setStep1Cleared(true)
+              setWorkspaceStep(4)
+              setActiveTarget('main')
               setStudioMode('studio')
             }}
           />
         </div>
+      ) : workspaceStep === 1 ? (
+        /* STATE 1: Single Centered Card (Zero Split Pane, Zero Solution Trace Spoilers) */
+        <Step1ProblemView
+          question={question}
+          progress={progress}
+          steps={visibleSteps}
+          step1Cleared={step1Cleared}
+          freeAccess={freeAccess}
+          hasDrills={hasDrills}
+          onSelectStep={handleSelectWorkspaceStep}
+          onCompleteStep1={handleCompleteStep1}
+          onJumpToCode={() => handleSelectWorkspaceStep(4)}
+        />
       ) : (
+        /* STATE 2 (Steps 2-4): Adaptive Split-Pane Workspace */
         <div className="flex flex-col flex-1 min-h-0 w-full overflow-hidden">
           <div className="mobile-code-nav">
             <button aria-pressed={mobilePane === 'problem'} onClick={() => setMobilePane('problem')}>
-              Visual Anchor
+              {leftView === 'trace' ? 'Runtime Trace' : 'Problem Spec'}
             </button>
             <button aria-pressed={mobilePane === 'editor'} onClick={() => setMobilePane('editor')}>
-              Stage 0{studioStage}
+              Step {workspaceStep}
             </button>
-            {(arenaUnlocked || freeAccess) && (
+            {(workspaceStep === 2 || workspaceStep === 4) && (
               <button
                 disabled={running || hostedAuthEnabled}
                 onClick={() => {
@@ -471,12 +672,13 @@ function QuestionWorkspace() {
               </button>
             )}
           </div>
+
           <ResizableSplit
             className={`question-code-split ${mobilePane}-view`}
             direction="horizontal"
-            initialPrimaryPct={45}
+            initialPrimaryPct={43}
             minPrimaryPct={25}
-            maxPrimaryPct={68}
+            maxPrimaryPct={65}
             storageKey="pf-lc-split-x"
             primaryCollapsed={leftCollapsed && !compactLayout}
             first={
@@ -485,11 +687,17 @@ function QuestionWorkspace() {
                 progress={progress}
                 leftView={leftView}
                 onChangeLeftView={setLeftView}
-                studioStage={studioStage}
+                traceTier={traceTier}
+                onSelectTraceTier={handleSelectTraceTier}
+                userTrace={userTrace}
+                userTracedCode={userTracedCode}
+                runTraceMeta={runTraceMeta}
+                compileErrorMessage={result?.compile_error?.message ?? null}
+                referenceTrace={referenceTrace}
+                referenceLoading={referenceLoading}
+                referenceError={referenceError}
+                canUnlockReference={canUnlockReference}
                 insightUnlocked={insightUnlocked}
-                steps={steps}
-                lineInfo={trace?.line_info}
-                tracedCode={tracedCode}
                 stepIndex={stepIndex}
                 playing={playing}
                 speed={speed}
@@ -501,41 +709,34 @@ function QuestionWorkspace() {
                 onSeek={setStepIndex}
                 onSpeedChange={setSpeed}
                 activeCode={code}
-                activeTarget={activeTarget}
-                onSelectTarget={handleSelectTarget}
                 onProgress={onProgress}
-                runTraceMeta={runTraceMeta}
                 onOpenInterviewGuide={() => setStudioMode('interview')}
+                onJumpToCodeStep={() => handleSelectWorkspaceStep(hasDrills && activeTarget.startsWith('drill:') ? 2 : 4)}
               />
             }
             second={
               <UnifiedRightStage
                 question={question}
                 progress={progress}
-                studioStage={studioStage}
-                intuitionBeat={intuitionBeat}
-                allowFreeBeatNav={allowFreeBeatNav}
-                checkpointUnlocked={checkpointUnlocked}
-                arenaUnlocked={arenaUnlocked}
+                steps={visibleSteps}
+                workspaceStep={workspaceStep}
+                step1Cleared={step1Cleared}
                 freeAccess={freeAccess}
-                pausedStepIndex={Math.min(stepIndex, Math.max(0, steps.length - 1))}
-                totalSteps={steps.length}
-                onSelectStage={handleSelectStage}
-                onChangeIntuitionBeat={handleChangeIntuitionBeat}
-                onJumpToDrill={handleJumpToDrill}
-                onProceedToCheckpoint={handleProceedToCheckpoint}
-                onFocusCheckpointTrace={focusCheckpointFrame}
-                onReplayToCheckpoint={replayToCheckpoint}
-                onUnlockArena={handleUnlockArena}
+                hasDrills={hasDrills}
+                activeTarget={activeTarget}
+                onSelectTarget={handleSelectTarget}
+                onSelectStep={handleSelectWorkspaceStep}
+                onSkipDrills={handleSkipDrills}
+                onUnlockCodeStep={handleUnlockCodeStep}
               >
                 <LeetCodeRightPanel
                   question={question}
                   activeTarget={activeTarget}
                   onSelectTarget={handleSelectTarget}
                   code={code}
-                  onChangeCode={setCode}
+                  onChangeCode={handleChangeCode}
                   onResetCode={resetCode}
-                  onRun={(customArgs) => runCode(customArgs)}
+                  onRun={(customArgs, traceIdx) => runCode(customArgs, traceIdx)}
                   running={running}
                   result={result}
                   error={runError}
@@ -543,6 +744,8 @@ function QuestionWorkspace() {
                   errorLine={errorLine}
                   step={curStep}
                   prevStep={prevStep}
+                  tracedTestIndex={runTraceMeta?.target === activeTarget ? runTraceMeta.testIndex : null}
+                  hideTargetSelector={workspaceStep === 2}
                 />
               </UnifiedRightStage>
             }

@@ -139,3 +139,28 @@ def test_sandbox_blocks_forbidden_imports_and_builtins():
     assert r3["compile_error"] is not None
     assert r3["compile_error"]["type"] == "SecurityError"
 
+
+def test_trace_cap_and_auto_first_failure():
+    code = (
+        "class Solution:\n"
+        "    def f(self, n):\n"
+        "        total = 0\n"
+        "        for i in range(n):\n"
+        "            total += i\n"
+        "        return total\n"
+    )
+    spec = {"name": "f", "params": [{"name": "n"}]}
+    # Test 0 passes (n=2 -> 1), Test 1 fails (n=30 -> 435 != 0): auto_first_failure traces Test 1, capped at 25 steps
+    r = run_python(
+        code,
+        spec,
+        [{"args": [2], "expected": 1}, {"args": [30], "expected": 0}],
+        trace_test_index=0,
+        max_steps=25,
+        auto_first_failure=True,
+    )
+    assert r["results"][0]["passed"] and not r["results"][1]["passed"]
+    assert r["trace"]["test_index"] == 1
+    assert r["trace"]["truncated"] is True
+    assert len(r["trace"]["steps"]) == 25
+

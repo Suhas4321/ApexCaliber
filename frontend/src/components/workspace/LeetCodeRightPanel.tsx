@@ -12,7 +12,8 @@ import {
 import { useState } from 'react'
 import type { Drill, FunctionSpec, QuestionDetail, RunResult, TestCase, TraceStep } from '../../api/types'
 import CodeEditor from '../CodeEditor'
-import RunResults, { formatArgs } from '../RunResults'
+import RunResults from '../RunResults'
+import { formatArgs } from '../../features/workspace/formatters'
 import { Button, ErrorNote } from '../ui'
 import ResizableSplit from './ResizableSplit'
 
@@ -23,7 +24,7 @@ interface Props {
   code: string
   onChangeCode: (v: string) => void
   onResetCode: () => void
-  onRun: (customArgs?: unknown) => void
+  onRun: (customArgs?: unknown, traceTestIndex?: number) => void
   running: boolean
   result: RunResult | null
   error: string | null
@@ -31,6 +32,8 @@ interface Props {
   errorLine: number | null
   step?: TraceStep
   prevStep?: TraceStep
+  tracedTestIndex?: number | null
+  hideTargetSelector?: boolean
 }
 
 export default function LeetCodeRightPanel({
@@ -48,6 +51,8 @@ export default function LeetCodeRightPanel({
   errorLine,
   step,
   prevStep,
+  tracedTestIndex,
+  hideTargetSelector = false,
 }: Props) {
   const content = question.content!
   const drills = content.drills ?? []
@@ -116,7 +121,7 @@ export default function LeetCodeRightPanel({
             {question.runner_type === 'sql_sqlite' ? 'SQLite' : 'Python 3'}
           </span>
 
-          {drills.length > 0 && (
+          {!hideTargetSelector && drills.length > 0 && (
             <select
               value={activeTarget}
               onChange={(e) => onSelectTarget(e.target.value)}
@@ -259,7 +264,7 @@ export default function LeetCodeRightPanel({
                     value={customJson}
                     onChange={(e) => setCustomJson(e.target.value)}
                     rows={3}
-                    className="w-full resize-none rounded-xl border border-line bg-void p-2.5 font-mono text-xs text-chalk focus:border-cyan focus:outline-none"
+                    className="w-full resize-none rounded-xl border border-line bg-void p-2.5 font-mono text-xs text-chalk focus:border-[var(--study-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
                   />
                   {customErr && <ErrorNote message={customErr} />}
                   <div className="flex justify-end">
@@ -288,7 +293,13 @@ export default function LeetCodeRightPanel({
             <div className="flex flex-col gap-3">
               {error && <ErrorNote message={error} />}
               {result ? (
-                <RunResults result={result} tests={activeTests} spec={activeSpec} />
+                <RunResults
+                  result={result}
+                  tests={activeTests}
+                  spec={activeSpec}
+                  tracedIndex={tracedTestIndex}
+                  onVisualize={(testIdx) => onRun(undefined, testIdx)}
+                />
               ) : (
                 <div className="flex h-28 flex-col items-center justify-center text-center text-xs text-muted">
                   <p>Run your code to see test case results.</p>

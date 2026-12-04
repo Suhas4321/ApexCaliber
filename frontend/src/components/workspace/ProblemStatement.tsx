@@ -33,8 +33,8 @@ function highlightTriggers(keywords: string[]) {
 }
 
 export default function ProblemStatement({ content }: { content: QuestionContent }) {
-  const [mode, setMode] = useState<'clean' | 'story'>('story')
   const st = content.statement
+  const [mode, setMode] = useState<'clean' | 'story'>(st.clean ? 'clean' : 'story')
   const plugins = useMemo(() => [remarkGfm, highlightTriggers(st.trigger_keywords)], [st.trigger_keywords])
 
   return (

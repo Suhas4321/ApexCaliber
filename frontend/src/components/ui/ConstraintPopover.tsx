@@ -1,0 +1,103 @@
+import { HelpCircle, X } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { explainConstraintScale } from '../../features/workspace/constraintExplainer'
+
+interface ConstraintPillProps {
+  constraint: string
+}
+
+export function ConstraintPill({ constraint }: ConstraintPillProps) {
+  const [open, setOpen] = useState(false)
+  const wrapperRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const dialogId = useId()
+
+  const explained = explainConstraintScale(constraint)
+
+  useEffect(() => {
+    if (!open) return
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
+    }
+    const onPointerDown = (e: MouseEvent) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+        setOpen(false)
+      }
+    }
+
+    document.addEventListener('keydown', onKeyDown)
+    document.addEventListener('mousedown', onPointerDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('mousedown', onPointerDown)
+    }
+  }, [open])
+
+  if (!explained) {
+    return (
+      <code className="rounded-lg border border-line bg-panel-2 px-2.5 py-1 font-mono text-xs text-muted">
+        {constraint}
+      </code>
+    )
+  }
+
+  return (
+    <div ref={wrapperRef} className="relative inline-flex">
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? dialogId : undefined}
+        onClick={() => setOpen((prev) => !prev)}
+        className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+          open
+            ? 'border-[var(--study-accent)] bg-panel-2 text-chalk'
+            : 'border-line-strong bg-panel-2 text-chalk hover:border-[var(--study-accent)]/60'
+        }`}
+      >
+        <span>{constraint}</span>
+        <HelpCircle
+          size={13}
+          className="shrink-0 text-[var(--study-accent)]"
+          aria-hidden="true"
+        />
+      </button>
+
+      {open && (
+        <div
+          id={dialogId}
+          role="dialog"
+          aria-label={explained.explainerTitle}
+          className="absolute left-0 top-[calc(100%+8px)] z-40 w-[min(320px,calc(100vw-2.5rem))] rounded-xl border border-line-strong bg-panel p-4 shadow-xl space-y-2.5"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <span className="font-mono text-xs font-semibold text-[var(--study-accent)]">
+              {explained.explainerTitle}
+            </span>
+            <button
+              type="button"
+              aria-label="Close constraint explainer"
+              onClick={() => {
+                setOpen(false)
+                triggerRef.current?.focus()
+              }}
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--study-accent)]"
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+          <p className="text-sm leading-relaxed text-chalk">{explained.explainerBody}</p>
+          <div className="rounded-lg border border-line bg-panel-2 px-3 py-2 text-xs leading-relaxed text-muted">
+            <strong className="font-mono text-[var(--study-accent)]">Rule of thumb: </strong>
+            {explained.timingRule}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

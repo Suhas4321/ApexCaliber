@@ -126,6 +126,8 @@ def run_code(slug: str, body: RunIn, session: Session = Depends(get_session), us
         reference_code=reference,
         trace_test_index=trace_index,
         visualize=body.visualize,
+        max_steps=200,
+        auto_first_failure=(body.trace_test_index is None and body.custom_args is None),
     )
     results = result["results"]
     passed_count = sum(r["passed"] for r in results)
