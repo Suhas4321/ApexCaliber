@@ -119,8 +119,8 @@ drills:
       Return the farthest index reachable with one jump from **any** index in the block
       `lo..hi` (inclusive), i.e. the maximum of `i + nums[i]` over that block.
 
-      In the full solution the block is "every index reachable in exactly k jumps", and
-      this maximum is where the block for k + 1 jumps ends.
+      Think of `lo..hi` as the exact frontier reachable after `k` hops; the maximum reach
+      over this slice defines where the frontier for `k + 1` hops will end.
     function:
       name: farthestFrom
       params: [{name: nums}, {name: lo}, {name: hi}]
@@ -183,7 +183,7 @@ drills:
     goal: Get the loop bound and the level-closing step right, and notice when a level fails to grow.
     instructions: |
       Return the minimum number of jumps to reach the last index, or `-1` if it's
-      unreachable (unlike the real problem, there's no guarantee here).
+      unreachable (unlike the guaranteed-reachable variant, check dead ends explicitly here).
 
       Two edges. Loop only to `n - 2`: you never jump *from* the last index, and including
       it adds a phantom jump on inputs like `[1, 1, 1, 1]` (and `[0]` must return 0). And
@@ -318,3 +318,35 @@ viz:
   pointers: [i, current_end, farthest]
   window: [i, current_end]
   watch: [jumps, current_end, farthest]
+
+complexity_story:
+  trigger: "nums.length <= 10^4"
+  title: "Why BFS Over Ranges Must Replace DP at N = 10,000"
+  summary: "Trying every reachable offset with `O(N^2)` DP performs up to 100,000,000 transitions when jump sizes are large."
+  rule: "Track the current BFS hop frontier (`current_end`) and scan once (`O(N)`) for the next frontier (`farthest`)."
+
+stories:
+  - id: jg2-phantom-last-hop-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Phantom Extra Hop at Index n - 1"
+    context: "A multi-hop relay estimator iterated `for i in range(len(nums))` and counted jumps whenever `i == current_end`."
+    trap: "At the destination `n - 1`, hitting `i == current_end` billed 1 hop on `[0]` and added 1 extra jump whenever a wave ended cleanly at `n - 1`."
+    resolution: "Loop strictly over `range(len(nums) - 1)`: once `n - 1` is inside reach, no jump starts from the finish line."
+    takeaway: "Stop at `n - 2`—you never launch a hop from the target index."
+  - id: jg2-greedy-value-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Stepping to Highest Local Value Instead of Farthest Horizon"
+    context: "A packet router picked the next node advertising the highest step budget `nums[i]` rather than `i + nums[i]`."
+    trap: "Suboptimal 4-hop detours persisted whenever a small step at `i + 1` unlocked a long backbone jump."
+    resolution: "Scan every reachable index in the active wave `[current_end]` to maximize absolute reach `i + nums[i]`."
+    takeaway: "Optimize effective horizon (`i + nums[i]`), never raw step size (`nums[i]`)."
+  - id: jg2-implicit-bfs-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Queue-Free Implicit Level-Order Horizon Sweep"
+    context: "A staged firmware rollout scheduler groups waves `[lo..hi]` using two horizon integers `(current_end, farthest)`."
+    trap: "Allocating an explicit BFS `deque` + `visited` array adds unnecessary `O(N)` memory churn over contiguous index ranges."
+    resolution: "Track `farthest = max(farthest, i + nums[i])` and bump `jumps += 1; current_end = farthest` at each wave end."
+    takeaway: "Contiguous reach windows let two integer pointers perform exact shortest-path BFS in `O(1)` memory."

@@ -158,18 +158,18 @@ export default function PersistentVisualAnchor({
       aria-label="Problem specification and runtime trace"
       className="flex h-full min-h-0 flex-col bg-panel border-r border-line"
     >
-      {/* Left Anchor Header Strip: 2 Clean Tabs (Problem Spec + Runtime Trace) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel-2 px-3 py-2 shrink-0">
-        <div className="flex items-center gap-1" role="tablist" aria-label="Reference and trace views">
+      {/* Left Anchor Header Strip: Flat Underline Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel px-4 shrink-0">
+        <div className="flex items-center gap-5" role="tablist" aria-label="Reference and trace views">
           <button
             type="button"
             role="tab"
             aria-selected={leftView === 'spec'}
             onClick={() => onChangeLeftView('spec')}
-            className={`inline-flex items-center gap-1.5 min-h-[40px] md:min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+            className={`inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[38px] border-b-2 -mb-px px-1 py-2 text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
               leftView === 'spec'
-                ? 'bg-[var(--study-accent)]/12 text-[var(--study-accent)] border border-[var(--study-accent)]/35 font-semibold'
-                : 'text-muted border border-transparent hover:text-chalk hover:bg-panel-3'
+                ? 'border-[var(--study-accent)] text-chalk font-semibold'
+                : 'border-transparent text-muted font-medium hover:text-chalk'
             }`}
           >
             <FileText size={13} aria-hidden="true" />
@@ -181,10 +181,10 @@ export default function PersistentVisualAnchor({
             role="tab"
             aria-selected={leftView === 'trace'}
             onClick={() => onChangeLeftView('trace')}
-            className={`inline-flex items-center gap-1.5 min-h-[40px] md:min-h-[34px] px-3 py-1.5 rounded-lg text-xs font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+            className={`inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[38px] border-b-2 -mb-px px-1 py-2 text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
               leftView === 'trace'
-                ? 'bg-[var(--study-accent)]/12 text-[var(--study-accent)] border border-[var(--study-accent)]/35 font-semibold'
-                : 'text-muted border border-transparent hover:text-chalk hover:bg-panel-3'
+                ? 'border-[var(--study-accent)] text-chalk font-semibold'
+                : 'border-transparent text-muted font-medium hover:text-chalk'
             }`}
           >
             {traceTabLocked ? (
@@ -196,13 +196,11 @@ export default function PersistentVisualAnchor({
           </button>
         </div>
 
-        {/* Status Pill */}
+        {/* Status Indicator (No noisy pill border at rest) */}
         {runTraceMeta && leftView === 'trace' && traceTier === 'user' ? (
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-xs ${
-              runTraceMeta.passed
-                ? 'border-emerald/35 bg-emerald/10 text-emerald'
-                : 'border-amber/40 bg-amber/10 text-amber'
+            className={`inline-flex items-center gap-1.5 font-mono text-xs ${
+              runTraceMeta.passed ? 'text-emerald' : 'text-amber'
             }`}
           >
             {runTraceMeta.passed ? (
@@ -214,7 +212,7 @@ export default function PersistentVisualAnchor({
             </span>
           </span>
         ) : traceTabLocked ? (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel px-2.5 py-0.5 font-mono text-xs text-muted">
+          <span className="inline-flex items-center gap-1.5 font-mono text-xs text-faint">
             <Lock size={11} aria-hidden="true" />
             <span>Run code to unlock</span>
           </span>
@@ -223,44 +221,46 @@ export default function PersistentVisualAnchor({
 
       {/* Tab 1: Problem Spec (Default) + Progressive Hints + Socratic Coach */}
       {leftView === 'spec' && (
-        <div role="tabpanel" className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-6">
+        <div role="tabpanel" className="flex-1 min-h-0 overflow-y-auto px-4 py-5 sm:px-6 space-y-6">
           <ProblemStatement content={content} />
 
           {/* Hints & AI Coach */}
-          <section aria-label="Hints and AI Coach" className="border-t border-line pt-5 space-y-3">
+          <section aria-label="Hints and AI Coach" className="border-t border-line pt-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
-                <Lightbulb size={14} aria-hidden="true" />
-                Progressive Hints ({revealedHints}/{content.hints.length})
+              <span className="inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-wider text-muted">
+                <Lightbulb size={13} aria-hidden="true" />
+                Hints ({revealedHints}/{content.hints.length})
               </span>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-4 text-xs">
                 {revealedHints < content.hints.length && (
-                  <Button
-                    variant="outline"
-                    className="min-h-[36px] px-3 text-xs"
+                  <button
+                    type="button"
                     onClick={revealNextHint}
+                    className="inline-flex min-h-[44px] sm:min-h-[32px] items-center font-medium text-[var(--study-accent)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
                   >
                     Reveal Hint {revealedHints + 1}
-                  </Button>
+                  </button>
                 )}
-                <Button
-                  variant="outline"
-                  className="min-h-[36px] px-3 text-xs"
+                <button
+                  type="button"
                   onClick={askSocraticCoach}
                   disabled={coachLoading}
+                  className="inline-flex min-h-[44px] sm:min-h-[32px] items-center gap-1.5 font-medium text-muted hover:text-chalk disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
                 >
                   <Bot size={13} aria-hidden="true" />
                   <span>{coachLoading ? 'Thinking…' : 'Ask AI Coach'}</span>
-                </Button>
+                </button>
               </div>
             </div>
 
             {content.hints.slice(0, revealedHints).map((hint, idx) => (
               <div
                 key={idx}
-                className="rounded-lg border border-amber/30 bg-amber/[0.06] p-3 text-xs leading-relaxed text-chalk"
+                className="rounded-lg bg-amber/[0.07] px-3.5 py-2.5 text-xs leading-relaxed text-chalk"
               >
-                <strong className="mb-1 block text-amber">Hint {idx + 1}:</strong>
+                <strong className="mb-1 block font-mono uppercase tracking-wider text-amber">
+                  Hint {idx + 1}
+                </strong>
                 <Markdown>{hint}</Markdown>
               </div>
             ))}
@@ -273,27 +273,29 @@ export default function PersistentVisualAnchor({
             )}
             {coachReply?.error && <ErrorNote message={coachReply.error} />}
             {coachReply?.reply && (
-              <div className="rounded-lg border border-[var(--study-accent)]/35 bg-[var(--study-accent)]/[0.06] p-3 text-xs leading-relaxed text-chalk">
-                <strong className="mb-1 block text-[var(--study-accent)]">Socratic AI Coach:</strong>
+              <div className="rounded-lg bg-[var(--study-accent)]/[0.08] px-3.5 py-2.5 text-xs leading-relaxed text-chalk">
+                <strong className="mb-1 block font-mono uppercase tracking-wider text-[var(--study-accent)]">
+                  Socratic AI Coach
+                </strong>
                 <Markdown>{coachReply.reply}</Markdown>
               </div>
             )}
 
             {onOpenInterviewGuide && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-panel-2 p-3.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/80 pt-4 text-xs">
                 <div>
-                  <strong className="block font-medium text-chalk">Interview Rehearsal</strong>
-                  <span className="text-muted">
-                    Review clarifying prompts, spoken script, and complexity proof.
+                  <strong className="font-medium text-chalk">Interview Rehearsal</strong>
+                  <span className="ml-2 text-muted">
+                    Clarifying prompts, spoken script &amp; proof.
                   </span>
                 </div>
-                <Button
-                  variant="outline"
-                  className="min-h-[36px] px-3 text-xs shrink-0"
+                <button
+                  type="button"
                   onClick={onOpenInterviewGuide}
+                  className="inline-flex min-h-[44px] sm:min-h-[32px] items-center font-medium text-[var(--study-accent)] hover:underline shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
                 >
                   Interview Playbook →
-                </Button>
+                </button>
               </div>
             )}
           </section>

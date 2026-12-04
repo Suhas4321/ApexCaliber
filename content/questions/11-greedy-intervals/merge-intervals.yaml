@@ -326,3 +326,35 @@ viz:
   arrays: [intervals, merged]
   pointers: [i]
   watch: [start, end]
+
+complexity_story:
+  trigger: "intervals.length <= 10^4"
+  title: "Why Sorting First Beats Quadratic Pair Merging"
+  summary: "Sorting 10,000 ranges takes ~133,000 comparisons; brute-force repeated scans for overlapping pairs can hit 100,000,000 steps."
+  rule: "Sort by start ascending (`O(N log N)`), then merge linearly against `merged[-1][1]` (`O(N)`)."
+
+stories:
+  - id: mgiv-unsorted-feed-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Trusting Distributed Feeds to Arrive Pre-Sorted by Timestamp"
+    context: "An audit-log range compactor compared each incoming `[start, end]` straight against `merged[-1]` without sorting."
+    trap: "Clock skew placed `[2, 6]` after `[8, 10]`, leaving `[1, 4]` and `[2, 6]` fragmented across shards."
+    resolution: "Sort intervals by `start` ascending (`intervals.sort(key=lambda x: x[0])`) before sweeping linearly."
+    takeaway: "Single-pass tail merging strictly depends on monotonic `start` order—always sort unless API guarantees it."
+  - id: mgiv-overwrite-end-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Overwriting Tail End Without max() Shrinks Wide Ranges"
+    context: "An availability coalescer updated `merged[-1][1] = end` upon reading `[2, 4]` right after `[1, 10]`."
+    trap: "Truncating `[1, 10]` to `[1, 4]` reopened hours `[4, 10]` as false free slots, double-booking rooms."
+    resolution: "Use `merged[-1][1] = max(merged[-1][1], end)` whenever absorbing any overlapping block."
+    takeaway: "Absorbing a contained interval must never shrink your running right boundary (`max` required)."
+  - id: mgiv-sort-sweep-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Sort-Then-Sweep Key-Range Compactor"
+    context: "An LSM-tree tombstone pruner sorts tablet ranges by `min_key` and coalesces active extents linearly."
+    trap: "Repeated pairwise union loops slow down compaction jobs quadratically when overlap clusters grow large."
+    resolution: "Pay `O(N log N)` once to sort by `start`, then merge in one streaming pass against `merged[-1][1]`."
+    takeaway: "Remember boundary semantics: closed merges join touching `start <= merged[-1][1]`; calendar conflict checks use `<`."

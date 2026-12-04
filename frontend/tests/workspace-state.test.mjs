@@ -136,4 +136,14 @@ test('resolveConstraintExplanation prioritizes authored complexity_story trigger
 
   const nonMatching = resolveConstraintExplanation('-10^9 <= nums[i] <= 10^9', customStory, 1)
   assert.equal(nonMatching?.explainerTitle, 'Value Magnitude Limit (Not List Length)')
+
+  const signed32BitCoin = resolveConstraintExplanation('1 <= coins[i] <= 2^31 - 1', undefined, 0)
+  assert.equal(signed32BitCoin?.explainerTitle, 'Value Magnitude Limit (Not List Length)')
+
+  const signed32BitInterval = resolveConstraintExplanation(
+    '-2^31 <= x_start < x_end <= 2^31 - 1',
+    undefined,
+    0,
+  )
+  assert.equal(signed32BitInterval?.explainerTitle, 'Value Magnitude Limit (Not List Length)')
 })

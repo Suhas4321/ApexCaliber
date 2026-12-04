@@ -39,13 +39,15 @@ export function explainConstraintScale(raw: string): ExplainedConstraint | null 
     .replace(/²/g, '^2')
 
   if (
-    /nums\[|grid\[|val|node\.val|prices\[|height\[|weights\[/i.test(normalized) &&
-    /10\^?[6-9]|1000000/.test(normalized)
+    /nums\[|grid\[|coins\[|points\[|g\[|s\[|x_start|x_end|val|node\.val|prices\[|height\[|weights\[/i.test(
+      normalized,
+    ) &&
+    /(?:2\^31|10\^?[6-9]|1000000)/.test(normalized)
   ) {
     return {
       explainerTitle: 'Value Magnitude Limit (Not List Length)',
       explainerBody:
-        'Values can range up to millions or ±1 billion, so indexing into a huge static array by value would waste gigabytes of RAM.',
+        'Values can range up to millions or ±2 billion, so indexing into a huge static array by value would waste gigabytes of RAM.',
       timingRule:
         'Store seen values in a hash set/dict or sort instead of allocating a direct lookup array.',
     }

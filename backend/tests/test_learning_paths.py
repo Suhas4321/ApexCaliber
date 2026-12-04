@@ -313,6 +313,31 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         "word-ladder",
         "network-delay-time",
         "cheapest-flights-within-k-stops",
+        # W11 Greedy & Intervals (9)
+        "assign-cookies",
+        "gas-station",
+        "insert-interval",
+        "jump-game",
+        "jump-game-ii",
+        "maximum-subarray",
+        "merge-intervals",
+        "minimum-number-of-arrows-to-burst-balloons",
+        "non-overlapping-intervals",
+        # W12 Dynamic Programming (14)
+        "best-time-to-buy-and-sell-stock-with-cooldown",
+        "climbing-stairs",
+        "coin-change",
+        "coin-change-ii",
+        "edit-distance",
+        "house-robber",
+        "house-robber-ii",
+        "longest-common-subsequence",
+        "longest-increasing-subsequence",
+        "min-cost-climbing-stairs",
+        "partition-equal-subset-sum",
+        "target-sum",
+        "unique-paths",
+        "word-break",
     ]
     for slug in core_w01_w02:
         q = client.get(f"/api/questions/{slug}").json()

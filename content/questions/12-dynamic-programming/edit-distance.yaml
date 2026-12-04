@@ -202,8 +202,8 @@ drills:
     skill: edge
     goal: Space-optimise to two rows while remembering that each new row starts with dp[i][0] = i.
     instructions: |
-      Return the edit distance using only two rows of length `len(word2) + 1`: `prev` (row
-      `i - 1`) and `cur` (row `i`).
+      Compute the minimum transformation cost using only two rows of length `len(word2) + 1`:
+      `prev` (row `i - 1`) and `cur` (row `i`).
 
       Each cell reads up (`prev[j]`), diagonal (`prev[j - 1]`) and left (`cur[j - 1]`), so two
       rows are enough. The edge case people miss: `cur[0]` is the base column, the cost of
@@ -366,3 +366,35 @@ viz:
   col_labels: word2
   label_offset: 1
   watch: [i, j]
+
+complexity_story:
+  trigger: "500"
+  title: "Why 500-Char Strings Fit Exact O(M * N) Table Alignment"
+  summary: "`500 * 500 = 250,000` grid states compute in milliseconds (~2MB intact matrix, or ~4KB using two 501-element rolling rows)."
+  rule: "Compare trailing chars `word1[i-1]` vs `word2[j-1]` in `O(M * N)` time, taking `min` of replace, insert, and delete."
+
+stories:
+  - id: edist-cur0-rollover-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Forgetting cur[0] = i During Two-Row Space Compression"
+    context: "A fuzzy SKU matcher compressed its Levenshtein DP grid to two 1D slices (`prev`, `cur`) to stay inside L1 cache."
+    trap: "Resetting `cur = [0] * (n + 1)` left column zero at `0` instead of `i`, matching `'shirt'` against `''` with cost `0` instead of `5`."
+    resolution: "Set `cur[0] = i` on every new row `i` (representing `i` deletions to match an empty prefix)."
+    takeaway: "When compressing 2D string DP to rolling rows, ALWAYS re-seed the column-zero base case `cur[0] = i`."
+  - id: edist-zero-index-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Mixing Zero-Based Characters With Base-Case Padding Row 0"
+    context: "A diff tool read `word1[i]` alongside `dp[i - 1][j - 1]` inside a `range(1, m + 1)` loop."
+    trap: "Off-by-one indexing skipped character 0 and triggered `IndexError` on the last grid row."
+    resolution: "Keep grid dimension `(m + 1) x (n + 1)` cleanly padded at `0` and compare `word1[i - 1] == word2[j - 1]`."
+    takeaway: 'Pad DP row/col 0 for empty strings `""` so cell `(i, j)` unambiguously checks `word1[i - 1]` and `word2[j - 1]`.'
+  - id: edist-tworow-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Two-Row Alignment Window Over Three Edit Primitives"
+    context: "A search typo-corrector runs rolling `(prev, cur)` alignment capped to `O(min(M, N))` bytes per query."
+    trap: "Storing full `500 x 500` integer matrices multiplies GC churn across parallel search shards."
+    resolution: "Seed `prev = list(range(n + 1))` and roll `cur[0] = i` for `i = 1..m`, cutting matrix memory from `O(M * N)` to `O(N)`."
+    takeaway: "Notice `O(N)` rolling space requires zero algorithmic compromises—only saving `cur[0] = i` per row."

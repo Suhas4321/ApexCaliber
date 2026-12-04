@@ -127,9 +127,9 @@ drills:
       Return the intervals that lie **entirely before** `newInterval`, i.e. those that end
       strictly before it starts. `intervals` is sorted and non-overlapping.
 
-      This is phase 1 of the full solution. The comparison must be strict: an interval ending at
+      Think of this as Phase 1. The comparison must be strict: an interval ending at
       exactly `newInterval[0]` touches it, so it belongs to the merge phase, not the copy phase.
-      Use a `while` loop with an index, because phase 2 will continue from where it stops.
+      Use a `while` loop with an index, because Phase 2 will continue from where it stops.
     function:
       name: beforeNew
       params: [{name: intervals}, {name: newInterval}]
@@ -161,8 +161,8 @@ drills:
       interval in `intervals` that overlaps or touches it.
 
       Overlap with closed intervals means `iv[1] >= start and iv[0] <= end`. Each absorbed
-      interval can only widen the merged interval: `start = min(...)`, `end = max(...)`. In the
-      full solution these colliding intervals are one contiguous run, so phase 2 is just a loop
+      interval can only widen the merged interval: `start = min(...)`, `end = max(...)`. Because
+      all colliding windows form one contiguous run in sorted input, absorbing them uses a single loop
       while `intervals[i][0] <= end`.
     function:
       name: absorbAll
@@ -197,8 +197,8 @@ drills:
 
       The bug this trains against: placing the new interval only when you meet an interval that
       starts after it. If the list is empty, or the new interval belongs at the very end, that
-      moment never comes and the new interval silently disappears. In the full solution this is
-      why `result.append([start, end])` sits *between* the loops, not inside one.
+      moment never comes and the new interval silently disappears. Appending `[start, end]`
+      *between* the before-loop and the after-loop guarantees it is always emitted once.
     function:
       name: insertDisjoint
       params: [{name: intervals}, {name: newInterval}]
@@ -335,3 +335,35 @@ viz:
   arrays: [intervals, result]
   pointers: [i]
   watch: [start, end, n]
+
+complexity_story:
+  trigger: "intervals.length <= 10^4"
+  title: "Already Sorted Input Saves the O(N log N) Re-Sort"
+  summary: "Because 10,000 existing windows arrive sorted and disjoint, inserting one range only needs a single linear pass instead of appending and re-sorting."
+  rule: "Scan in three contiguous `O(N)` phases: strictly-before, overlap-absorb, and append-tail."
+
+stories:
+  - id: insiv-tail-drop-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Silent Drop on Empty Lists or Trailing Blackout Windows"
+    context: "A maintenance scheduler emitted `newInterval` inside its loop only upon encountering an interval with `s > newEnd`."
+    trap: "When `intervals` was empty or `newInterval` landed past 23:00 at the tail, that later interval never came—dropping the window."
+    resolution: "Run three explicit steps: loop strictly-before, loop overlapping (`min/max`), `res.append(merged)`, then loop strictly-after."
+    takeaway: "Place `result.append([start, end])` strictly *between* Phase 2 and Phase 3 so tail/empty inserts never vanish."
+  - id: insiv-touching-semantic-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Confusing Closed Interval Merges With Half-Open Calendar Slots"
+    context: "A reservation engine checked `<` instead of `<=` on inclusive quota blocks (`[1, 5]` and `[5, 8]`)."
+    trap: "Closed touching windows failed to coalesce at shared endpoint `5`, leaving fragmented quota entries."
+    resolution: "Use `intervals[i][1] < newStart` in Phase 1 and `intervals[i][0] <= newEnd` in Phase 2 for closed `[s, e]` spans."
+    takeaway: "Closed intervals overlap on touching boundaries (`<=`); half-open bookings `[start, end)` only conflict on strict `<`."
+  - id: insiv-three-phase-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Lock-Free Three-Phase Timeline Patch"
+    context: "A CIDR firewall compactor inserts new blocked IP ranges into a pre-sorted disjoint rule list."
+    trap: "Appending the new range and calling `.sort()` wastes `O(N log N)` work on an already-sorted slice."
+    resolution: "Advance one index cursor `i` across the three contiguous phases in strict `O(N)` linear time."
+    takeaway: "Exploit pre-sorted input invariants via three linear phases instead of sorting from scratch."

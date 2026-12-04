@@ -17,7 +17,7 @@ export default function InlineCodeText({ text, codeClassName }: InlineCodeTextPr
             key={idx}
             className={
               codeClassName ??
-              'rounded bg-panel-3 px-1.5 py-px font-mono text-[0.88em] text-code'
+              'rounded bg-panel-2/75 px-1 py-px font-mono text-[0.9em] text-code'
             }
           >
             {segment.value}

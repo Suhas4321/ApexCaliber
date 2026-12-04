@@ -57,10 +57,10 @@ export default function Step1ProblemView({
         onSelectStep={onSelectStep}
       />
 
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-6 sm:px-6 sm:py-8">
-        <div className="mx-auto w-full max-w-[72ch] space-y-5">
-          {/* Primary Reading Surface Card */}
-          <section className="rounded-2xl border border-line bg-panel p-5 sm:p-7 space-y-5">
+      <div className="flex-1 min-h-0 overflow-y-auto bg-panel px-5 py-6 sm:px-8 sm:py-8">
+        <div className="mx-auto w-full max-w-[72ch] space-y-7">
+          {/* Open Reading Column (No Outer Card Boxes) */}
+          <section className="space-y-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1 min-w-0">
                 <span className="block font-mono text-xs uppercase tracking-wider text-faint">
@@ -76,19 +76,19 @@ export default function Step1ProblemView({
                   type="button"
                   aria-expanded={showRealWorldStory}
                   onClick={() => setShowRealWorldStory((v) => !v)}
-                  className="min-h-[44px] sm:min-h-[36px] shrink-0 rounded-lg border border-line bg-panel-2 px-3 py-1.5 font-mono text-xs text-muted hover:text-chalk hover:border-line-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                  className="min-h-[44px] sm:min-h-[36px] shrink-0 px-1 py-1.5 font-mono text-xs text-[var(--study-accent)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
                 >
                   {showRealWorldStory ? 'Hide Real-World Story' : 'View Real-World Story'}
                 </button>
               )}
             </div>
 
-            <div className="text-base leading-relaxed text-chalk">
+            <div className="text-base leading-[1.65] text-chalk">
               <Markdown>{content.statement.clean || content.statement.oa_story}</Markdown>
             </div>
 
             {showRealWorldStory && content.statement.oa_story && content.statement.clean && (
-              <div className="rounded-xl border border-line bg-panel-2 p-4 space-y-2">
+              <div className="border-t border-b border-line py-3.5 space-y-1.5">
                 <span className="block font-mono text-xs uppercase tracking-wider text-faint">
                   Real-World Production Scenario
                 </span>
@@ -99,29 +99,31 @@ export default function Step1ProblemView({
             )}
 
             {firstExample && (
-              <div className="rounded-xl border border-line bg-panel-2 px-4 py-3 font-mono text-xs space-y-1.5 overflow-x-auto">
-                <div className="break-words">
-                  <span className="text-faint">Input: </span>
-                  <span className="text-chalk">{firstExample.input}</span>
+              <dl className="border-t border-b border-line py-3 font-mono text-xs space-y-1.5 overflow-x-auto">
+                <div className="grid grid-cols-[64px_1fr] gap-2 break-words">
+                  <dt className="text-faint">Input</dt>
+                  <dd className="text-chalk">{firstExample.input}</dd>
                 </div>
-                <div className="break-words">
-                  <span className="text-faint">Output: </span>
-                  <span className="font-semibold text-[var(--study-accent)]">
+                <div className="grid grid-cols-[64px_1fr] gap-2 break-words">
+                  <dt className="text-faint">Output</dt>
+                  <dd className="font-semibold text-[var(--study-accent)]">
                     {firstExample.output}
-                  </span>
+                  </dd>
                 </div>
                 {firstExample.explanation && (
                   <p className="font-sans text-xs text-muted pt-1 leading-relaxed">
                     {firstExample.explanation}
                   </p>
                 )}
-              </div>
+              </dl>
             )}
 
             {content.statement.constraints.length > 0 && (
-              <div className="space-y-2 pt-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-xs text-faint">Scale Limits:</span>
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                  <span className="font-mono text-xs uppercase tracking-wider text-faint">
+                    Scale Limits
+                  </span>
                   {content.statement.constraints.map((constraint, idx) => (
                     <ConstraintPill
                       key={constraint}
@@ -133,15 +135,15 @@ export default function Step1ProblemView({
                 </div>
                 {hasScaleHint && (
                   <p className="text-xs text-faint">
-                    Click a highlighted scale pill above to see how that input size behaves in Python.
+                    Click an underlined limit above to see how that input size behaves in Python.
                   </p>
                 )}
               </div>
             )}
           </section>
 
-          {/* Interactive Gate: Why Naive Code Freezes (Zero Solution Spoilers) */}
-          <section className="rounded-2xl border border-line bg-panel p-5 sm:p-6 space-y-4">
+          {/* Interactive Gate: Why Naive Code Freezes */}
+          <section className="border-t border-line pt-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Flame size={15} className="text-amber shrink-0" aria-hidden="true" />
@@ -150,7 +152,7 @@ export default function Step1ProblemView({
                 </span>
               </div>
               {isGateDone && content.concept.brute_force_complexity && (
-                <code className="rounded-md border border-amber/30 bg-amber/10 px-2.5 py-0.5 font-mono text-xs text-amber">
+                <code className="font-mono text-xs font-semibold text-amber">
                   {content.concept.brute_force_complexity.split(' — ')[0]}
                 </code>
               )}
@@ -165,7 +167,7 @@ export default function Step1ProblemView({
                 <div
                   role="radiogroup"
                   aria-label="Speed budget check"
-                  className="grid gap-2 sm:grid-cols-2"
+                  className="divide-y divide-line border-t border-b border-line"
                 >
                   {constraintQuiz.options.map((opt, idx) => {
                     const isPicked = pickedOption === idx
@@ -180,12 +182,12 @@ export default function Step1ProblemView({
                           setPickedOption(idx)
                           setNaiveRevealed(true)
                         }}
-                        className={`flex min-h-[44px] items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-left font-mono text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+                        className={`flex w-full min-h-[44px] items-center justify-between gap-3 px-3 py-2.5 text-left font-mono text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
                           isPicked
                             ? isCorrect
-                              ? 'border-[var(--study-accent)] bg-[var(--study-accent)]/12 text-chalk'
-                              : 'border-crimson/70 bg-crimson/10 text-chalk'
-                            : 'border-line bg-panel-2 text-muted hover:border-line-strong hover:text-chalk'
+                              ? 'bg-[var(--study-accent)]/[0.08] text-chalk font-semibold'
+                              : 'bg-crimson/[0.08] text-chalk font-semibold'
+                            : 'text-muted hover:bg-panel-2/60 hover:text-chalk'
                         }`}
                       >
                         <span>{opt}</span>
@@ -213,7 +215,7 @@ export default function Step1ProblemView({
                   <button
                     type="button"
                     onClick={() => setNaiveRevealed(true)}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-amber/40 bg-amber/10 px-4 py-2 text-xs font-semibold text-amber hover:bg-amber/15 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-amber/12 px-4 py-2 text-xs font-semibold text-amber hover:bg-amber/20 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
                   >
                     <span>See Why Naive Code Stalls</span>
                     <ArrowRight size={14} aria-hidden="true" />
@@ -225,7 +227,7 @@ export default function Step1ProblemView({
             {isGateDone && (
               <div
                 role="status"
-                className="rounded-xl border border-amber/30 bg-panel-2 p-4 space-y-2 text-sm leading-relaxed"
+                className="rounded-lg bg-panel-2 px-4 py-3 space-y-1.5 text-sm leading-relaxed"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <strong className="font-mono text-xs uppercase tracking-wider text-amber">

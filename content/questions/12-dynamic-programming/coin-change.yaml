@@ -131,7 +131,7 @@ drills:
       Return a list `reach` of length `amount + 1` where `reach[a]` is `True` if `a` can be
       made from the coins (each usable any number of times), else `False`.
 
-      This is the skeleton of Coin Change without the counting: `reach[0] = True` (zero coins
+      This gives the boolean reachability skeleton without counting: `reach[0] = True` (zero items
       make 0), then for each amount `a` from 1 up, `a` is reachable if some coin `c <= a` has
       `reach[a - c]` already `True`. Filling in increasing `a` guarantees every look-back cell
       is final before you read it. The `c <= a` guard stops a negative index, which in Python
@@ -168,10 +168,10 @@ drills:
       `len(prev) - 1`, with `-1` meaning "unreachable". Return the fewest coins needed for
       the next amount, `a = len(prev)`, or `-1` if it can't be made.
 
-      This is exactly one step of the table fill. Ask: "if the last coin I drop in is `c`,
+      This exercises one cell update of the bottom-up table: ask "if the last coin I drop in is `c`,
       how many coins did the rest need?" The rest is `prev[a - c]`. Only coins with
-      `c <= a` and a reachable `prev[a - c]` count. In the full solution an infinity
-      sentinel makes the "unreachable" check disappear, because `inf + 1` is still `inf`.
+      `c <= a` and a reachable `prev[a - c]` count. Using an `amount + 1` infinity
+      sentinel removes the special `-1` check during minimization cleanly.
     function:
       name: nextCell
       params: [{name: prev}, {name: coins}]
@@ -345,3 +345,35 @@ twist:
 viz:
   table: dp
   watch: [a, coin, amount]
+
+complexity_story:
+  trigger: "amount <= 10^4"
+  title: "Why coins[i] <= 2^31 - 1 Needs amount <= 10^4 Bounding"
+  summary: "A coin value can be 2,147,483,647, so you NEVER allocate arrays sized by coin value—you build a 10,001-slot `dp` array indexed by target `0..amount`."
+  rule: "Skip any coin exceeding current target `a` (`c <= a`), updating `dp[a] = min(dp[a], dp[a - c] + 1)` in `O(len(coins) * amount)`."
+
+stories:
+  - id: cc1-greedy-trap-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Greedy Largest-Coin Picking Fails on Non-Canonical Coin Sets"
+    context: "A loyalty-point dispenser greedily subtracted the largest coin first, mirroring standard `[25, 10, 5, 1]` cash registers."
+    trap: "On partner tiers `[1, 3, 4]` and target `6`, greedy took `4 + 1 + 1` (`3` coins) instead of `3 + 3` (`2` coins)—burning 50% more stock."
+    resolution: "Fill a bottom-up `dp[0..amount]` table testing all `c <= a` transitions instead of stopping at the largest coin."
+    takeaway: "Greedy change-making ONLY holds for canonical currency sets; arbitrary coin arrays require exact DP."
+  - id: cc1-neg-sentinel-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Seeding DP Table With Return Sentinel -1 Corrupts min()"
+    context: "An engineer initialized `dp = [-1] * (amount + 1)` directly so unreachable entries matched the `-1` return contract."
+    trap: "Unchecked `min(dp[a], dp[a - c] + 1)` evaluated `-1 + 1 = 0`, overwriting real coin counts with phantom zeros."
+    resolution: "Seed table with ceiling `amount + 1` (larger than any possible count) and map `dp[amount] > amount` to `-1` at `return`."
+    takeaway: "Always use an upper-bound infinity sentinel (`amount + 1`) inside minimization DP, translating to `-1` only at the end."
+  - id: cc1-range-guard-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Range-Guarded Coin Sweep Prevents Negative Index Wrap"
+    context: "A settlement fee optimizer computes `for c in coins: for a in range(c, amount + 1): dp[a] = min(dp[a], dp[a - c] + 1)`."
+    trap: "Coins can be up to `2^31 - 1` (`c > amount`), so unguarded `dp[a - c]` in Python silently indexes backwards from the end of the array!"
+    resolution: "Start inner loop strictly at `c` (`range(c, amount + 1)`), eliminating both `if c <= a` branches and negative slicing."
+    takeaway: "Looping `range(c, amount + 1)` prevents negative Python indexing automatically even with 32-bit `2^31` coins."

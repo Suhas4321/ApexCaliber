@@ -48,7 +48,7 @@ export function ConstraintPill({
 
   if (!explained) {
     return (
-      <code className="rounded-lg border border-line bg-panel-2 px-2.5 py-1 font-mono text-xs text-muted">
+      <code className="inline-flex min-h-[32px] items-center font-mono text-xs text-muted">
         {constraint}
       </code>
     )
@@ -62,10 +62,10 @@ export function ConstraintPill({
         aria-expanded={open}
         aria-controls={open ? dialogId : undefined}
         onClick={() => setOpen((prev) => !prev)}
-        className={`inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+        className={`inline-flex min-h-[44px] sm:min-h-[32px] items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
           open
-            ? 'border-[var(--study-accent)] bg-panel-2 text-chalk'
-            : 'border-line-strong bg-panel-2 text-chalk hover:border-[var(--study-accent)]/60'
+            ? 'bg-[var(--study-accent)]/12 text-[var(--study-accent)] font-semibold'
+            : 'text-chalk underline decoration-dotted decoration-[var(--study-accent)] underline-offset-4 hover:bg-panel-2 hover:text-[var(--study-accent)]'
         }`}
       >
         <span>{constraint}</span>
@@ -102,11 +102,11 @@ export function ConstraintPill({
           <p className="text-sm leading-relaxed text-chalk">
             <InlineCodeText text={explained.explainerBody} />
           </p>
-          <div className="rounded-lg border border-line bg-panel-2 px-3 py-2 text-xs leading-relaxed text-muted">
+          <div className="border-t border-line pt-2.5 text-xs leading-relaxed text-muted">
             <strong className="font-mono text-[var(--study-accent)]">Rule of thumb: </strong>
             <InlineCodeText
               text={explained.timingRule}
-              codeClassName="rounded bg-panel px-1.5 py-px font-mono text-[0.88em] text-code"
+              codeClassName="rounded bg-panel-2 px-1.5 py-px font-mono text-[0.88em] text-code"
             />
           </div>
         </div>

@@ -101,10 +101,15 @@ export default function UnifiedRightStage({
   const [pickedChoiceId, setPickedChoiceId] = useState<string | null>(null)
   const [extraQuizPicked, setExtraQuizPicked] = useState<number | null>(null)
   const [showDrillHint, setShowDrillHint] = useState(false)
+  const [beatBySlug, setBeatBySlug] = useState<Record<string, 'trick' | 'check'>>({})
 
   const checkpoint = useMemo(() => buildCheckpointQuestion(question), [question])
   const secondaryQuiz =
     content.journey?.[0]?.prediction && content.pattern_quiz ? content.pattern_quiz : null
+
+  const activeBeat = checkpoint ? (beatBySlug[question.slug] ?? 'trick') : 'trick'
+  const setStep3Beat = (beat: 'trick' | 'check') =>
+    setBeatBySlug((prev) => ({ ...prev, [question.slug]: beat }))
 
   const selectedChoice = checkpoint?.choices.find((c) => c.id === pickedChoiceId) ?? null
   const isChoiceCorrect = Boolean(selectedChoice?.isCorrect)
@@ -141,9 +146,9 @@ export default function UnifiedRightStage({
       {/* STEP 2: Inline Spoiler-Free Building-Block Micro-Drills */}
       {workspaceStep === 2 && currentDrill && (
         <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
-          <div className="shrink-0 border-b border-line bg-panel px-4 py-3 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Building block drills">
+          <div className="shrink-0 border-b border-line bg-panel px-4 pt-2 pb-3 sm:px-6 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line">
+              <div className="flex flex-wrap items-center gap-4" role="group" aria-label="Building block drills">
                 {drills.map((d, idx) => {
                   const passed = progress.drills_passed.includes(idx)
                   const active = idx === activeDrillIdx
@@ -155,10 +160,10 @@ export default function UnifiedRightStage({
                         setShowDrillHint(false)
                         onSelectTarget(`drill:${idx}`)
                       }}
-                      className={`inline-flex min-h-[44px] sm:min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+                      className={`inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 border-b-2 -mb-px px-1 py-1.5 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
                         active
-                          ? 'border-[var(--study-accent)]/50 bg-[var(--study-accent)]/12 text-chalk font-semibold'
-                          : 'border-line bg-panel-2 text-muted hover:text-chalk'
+                          ? 'border-[var(--study-accent)] text-chalk font-semibold'
+                          : 'border-transparent text-muted hover:text-chalk'
                       }`}
                     >
                       {passed ? (
@@ -172,13 +177,13 @@ export default function UnifiedRightStage({
                 })}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-3 pb-1">
                 {currentDrill.hint && (
                   <button
                     type="button"
                     aria-expanded={showDrillHint}
                     onClick={() => setShowDrillHint((v) => !v)}
-                    className="inline-flex min-h-[44px] sm:min-h-[32px] items-center gap-1 rounded-md border border-line bg-panel-2 px-2 py-0.5 text-xs text-muted hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                    className="inline-flex min-h-[44px] sm:min-h-[32px] items-center gap-1 px-1.5 py-0.5 text-xs text-muted hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
                   >
                     <HelpCircle size={12} aria-hidden="true" />
                     <span>{showDrillHint ? 'Hide Hint' : 'Hint'}</span>
@@ -187,7 +192,7 @@ export default function UnifiedRightStage({
                 <button
                   type="button"
                   onClick={onSkipDrills}
-                  className="min-h-[44px] sm:min-h-[32px] rounded-md px-2 py-0.5 text-xs font-medium text-muted hover:text-chalk hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                  className="min-h-[44px] sm:min-h-[32px] px-1.5 py-0.5 text-xs font-medium text-muted hover:text-chalk hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
                 >
                   Skip drills →
                 </button>
@@ -205,7 +210,7 @@ export default function UnifiedRightStage({
                 <Markdown>{currentDrill.instructions}</Markdown>
               </div>
               {showDrillHint && currentDrill.hint && (
-                <div className="rounded-lg border border-amber/30 bg-amber/[0.06] px-3 py-1.5 text-xs text-chalk">
+                <div className="rounded-lg bg-amber/[0.08] px-3 py-2 text-xs text-chalk">
                   <strong className="text-amber">Hint: </strong>
                   <InlineCodeText text={currentDrill.hint} />
                 </div>
@@ -237,197 +242,295 @@ export default function UnifiedRightStage({
         </div>
       )}
 
-      {/* STEP 3: Core Trick + Production Stories + Quick Dry-Run Check */}
+      {/* STEP 3: Split cleanly into 2 Progressive Beats (Trick & Stories -> Quick Dry-Run Check) */}
       {workspaceStep === 3 && (
-        <div className="flex-1 min-h-0 overflow-y-auto px-5 py-5 sm:px-7">
-          <div className="mx-auto max-w-[70ch] space-y-5">
-            <section className="rounded-2xl border border-[var(--study-accent)]/35 bg-panel p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Sparkles size={15} className="text-[var(--study-accent)]" aria-hidden="true" />
-                  <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-[var(--study-accent)]">
-                    The Core Trick
-                  </h2>
-                </div>
-                <span className="font-mono text-xs text-muted">
-                  Target: {timeComplexity} · {spaceComplexity}
-                </span>
-              </div>
-
-              <div className="text-sm sm:text-base leading-relaxed text-chalk">
-                <Markdown>{content.concept.key_insight}</Markdown>
-              </div>
-
-              {question.patterns.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-line">
-                  <span className="font-mono text-xs text-faint">Pattern Tools:</span>
-                  {question.patterns.slice(0, 3).map((pattern) => (
-                    <span
-                      key={pattern}
-                      className="rounded-md border border-[var(--study-accent)]/30 bg-[var(--study-accent)]/10 px-2.5 py-0.5 font-mono text-xs text-[var(--study-accent)]"
-                    >
-                      {pattern}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            <StoryDeck
-              key={question.slug}
-              title="Where This Pattern Lives in Real Systems"
-              stories={productionStories}
-            />
-
+        <div className="flex-1 min-h-0 overflow-y-auto bg-panel px-5 py-6 sm:px-8 sm:py-7">
+          <div className="mx-auto max-w-[68ch] space-y-6">
             {checkpoint && (
-              <section className="rounded-2xl border border-line bg-panel p-5 space-y-4">
-                <div className="space-y-1.5">
-                  <span className="font-mono text-xs uppercase tracking-wider text-faint">
-                    Quick Dry-Run Check
-                  </span>
-                  <div className="text-base font-medium leading-relaxed text-chalk">
-                    <Markdown>{checkpoint.prompt}</Markdown>
-                  </div>
-                </div>
-
-                <div className="space-y-2" role="radiogroup" aria-label="Dry-run prediction">
-                  {checkpoint.choices.map((choice, idx) => {
-                    const isPicked = pickedChoiceId === choice.id
-                    return (
-                      <button
-                        key={choice.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={isPicked}
-                        onClick={() => setPickedChoiceId(choice.id)}
-                        className={`flex w-full min-h-[46px] items-start gap-3 rounded-xl border px-4 py-3 text-left text-sm transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
-                          isPicked
-                            ? choice.isCorrect
-                              ? 'border-[var(--study-accent)] bg-[var(--study-accent)]/10 text-chalk'
-                              : 'border-crimson/70 bg-crimson/10 text-chalk'
-                            : 'border-line bg-panel-2 text-muted hover:border-line-strong hover:text-chalk'
-                        }`}
-                      >
-                        <span
-                          className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded border font-mono text-xs ${
-                            isPicked && choice.isCorrect
-                              ? 'border-[var(--study-accent)] bg-[var(--study-accent)] text-[var(--study-on-accent)] font-bold'
-                              : isPicked && !choice.isCorrect
-                                ? 'border-crimson bg-crimson text-white font-bold'
-                                : 'border-line-strong text-faint'
-                          }`}
-                        >
-                          {String.fromCharCode(65 + idx)}
-                        </span>
-                        <span className="flex-1 leading-relaxed">{choice.label}</span>
-                        {isPicked && choice.isCorrect && (
-                          <CheckCircle2
-                            size={18}
-                            className="mt-0.5 shrink-0 text-[var(--study-accent)]"
-                            aria-hidden="true"
-                          />
-                        )}
-                        {isPicked && !choice.isCorrect && (
-                          <XCircle
-                            size={18}
-                            className="mt-0.5 shrink-0 text-crimson"
-                            aria-hidden="true"
-                          />
-                        )}
-                      </button>
-                    )
-                  })}
-                </div>
-
-                {selectedChoice && (
-                  <div
-                    role="status"
-                    className={`rounded-xl border p-4 text-sm leading-relaxed space-y-2 ${
-                      isChoiceCorrect
-                        ? 'border-[var(--study-accent)]/40 bg-[var(--study-accent)]/[0.06] text-chalk'
-                        : 'border-amber/40 bg-amber/[0.06] text-chalk'
+              <div
+                className="flex flex-wrap items-center justify-between gap-3 border-b border-line"
+                role="tablist"
+                aria-label="Core trick and dry-run phases"
+              >
+                <div className="flex items-center gap-6">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeBeat === 'trick'}
+                    onClick={() => setStep3Beat('trick')}
+                    className={`min-h-[44px] sm:min-h-[36px] border-b-2 -mb-px pb-2.5 pt-1 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+                      activeBeat === 'trick'
+                        ? 'border-[var(--study-accent)] font-semibold text-chalk'
+                        : 'border-transparent font-medium text-muted hover:text-chalk'
                     }`}
                   >
-                    <strong
-                      className={`block font-mono text-xs uppercase tracking-wider ${
-                        isChoiceCorrect ? 'text-[var(--study-accent)]' : 'text-amber'
-                      }`}
-                    >
-                      {isChoiceCorrect ? 'Confirmed' : 'Inspect the Distinction'}
-                    </strong>
-                    {selectedChoice.explanation && <Markdown>{selectedChoice.explanation}</Markdown>}
-                    {checkpoint.revealedExplanation &&
-                      checkpoint.revealedExplanation !== selectedChoice.explanation && (
-                        <div className="text-xs text-muted pt-1">
-                          <Markdown>{checkpoint.revealedExplanation}</Markdown>
-                        </div>
-                      )}
-                  </div>
+                    1. Core Trick &amp; Field Cases
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeBeat === 'check'}
+                    onClick={() => setStep3Beat('check')}
+                    className={`inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 border-b-2 -mb-px pb-2.5 pt-1 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+                      activeBeat === 'check'
+                        ? 'border-[var(--study-accent)] font-semibold text-chalk'
+                        : 'border-transparent font-medium text-muted hover:text-chalk'
+                    }`}
+                  >
+                    <span>2. Quick Dry-Run Check</span>
+                    {(pickedChoiceId !== null || progress.quiz_passed) && (
+                      <CheckCircle2
+                        size={13}
+                        className="text-[var(--study-accent)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                </div>
+
+                {canProceedToCode && activeBeat === 'trick' && (
+                  <button
+                    type="button"
+                    onClick={() => onUnlockCodeStep(isChoiceCorrect)}
+                    className="pb-2 text-xs font-medium text-[var(--study-accent)] hover:underline"
+                  >
+                    Write Full Code →
+                  </button>
                 )}
-              </section>
+              </div>
             )}
 
-            {secondaryQuiz && (
-              <details className="rounded-xl border border-line bg-panel px-5 py-3.5 text-sm">
-                <summary className="cursor-pointer font-medium text-chalk select-none">
-                  Optional Pattern Recognition Check
-                </summary>
-                <div className="mt-3 space-y-3">
-                  <p className="text-xs text-muted">
-                    <InlineCodeText text={secondaryQuiz.prompt} />
-                  </p>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {secondaryQuiz.options.map((opt, idx) => {
-                      const picked = extraQuizPicked === idx
-                      const right = picked && idx === secondaryQuiz.answer
-                      const wrong = picked && idx !== secondaryQuiz.answer
+            {/* Beat 3A: Core Trick + Field Cases (Single Focused View) */}
+            {activeBeat === 'trick' && (
+              <>
+                <section className="space-y-3">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Sparkles size={15} className="text-[var(--study-accent)]" aria-hidden="true" />
+                      <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-[var(--study-accent)]">
+                        The Core Trick
+                      </h2>
+                    </div>
+                    <span className="font-mono text-xs text-muted">
+                      {timeComplexity} · {spaceComplexity}
+                    </span>
+                  </div>
+
+                  <div className="text-sm sm:text-base leading-[1.65] text-chalk">
+                    <Markdown>{content.concept.key_insight}</Markdown>
+                  </div>
+
+                  {question.patterns.length > 0 && (
+                    <div className="flex flex-wrap items-baseline gap-2 pt-0.5 font-mono text-xs text-faint">
+                      <span>Tools:</span>
+                      <span className="text-muted">
+                        {question.patterns.slice(0, 3).join(' · ')}
+                      </span>
+                    </div>
+                  )}
+                </section>
+
+                <div className="border-t border-line pt-6">
+                  <StoryDeck
+                    key={question.slug}
+                    title="Where This Pattern Lives in Real Systems"
+                    stories={productionStories}
+                  />
+                </div>
+
+                <footer className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-line">
+                  <button
+                    type="button"
+                    onClick={() => onSelectStep(hasDrills ? 2 : 1)}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium text-muted hover:text-chalk hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                  >
+                    <ArrowLeft size={14} aria-hidden="true" />
+                    <span>{hasDrills ? 'Back to Building Blocks' : 'Back to Problem'}</span>
+                  </button>
+
+                  {checkpoint ? (
+                    <button
+                      type="button"
+                      onClick={() => setStep3Beat('check')}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-action px-5 py-2.5 text-sm font-semibold text-[var(--study-on-accent)] transition-transform duration-150 hover:bg-action-hi active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                    >
+                      <span>Continue to Dry-Run Check</span>
+                      <ArrowRight size={16} aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!canProceedToCode}
+                      onClick={() => onUnlockCodeStep(isChoiceCorrect)}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-action px-5 py-2.5 text-sm font-semibold text-[var(--study-on-accent)] transition-transform duration-150 hover:bg-action-hi active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                    >
+                      <span>Write Full Code</span>
+                      <ArrowRight size={16} aria-hidden="true" />
+                    </button>
+                  )}
+                </footer>
+              </>
+            )}
+
+            {/* Beat 3B: Quick Dry-Run Check (Single Focused View) */}
+            {activeBeat === 'check' && checkpoint && (
+              <>
+                <section className="space-y-4">
+                  <div className="space-y-1.5">
+                    <span className="font-mono text-xs uppercase tracking-wider text-faint">
+                      Quick Dry-Run Check
+                    </span>
+                    <div className="text-base font-medium leading-relaxed text-chalk">
+                      <Markdown>{checkpoint.prompt}</Markdown>
+                    </div>
+                  </div>
+
+                  <div
+                    className="divide-y divide-line border-t border-b border-line"
+                    role="radiogroup"
+                    aria-label="Dry-run prediction"
+                  >
+                    {checkpoint.choices.map((choice, idx) => {
+                      const isPicked = pickedChoiceId === choice.id
                       return (
                         <button
-                          key={opt}
+                          key={choice.id}
                           type="button"
-                          onClick={() => setExtraQuizPicked(idx)}
-                          className={`min-h-[44px] rounded-lg border px-3 py-2 text-left font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-[var(--study-accent)] ${
-                            right
-                              ? 'border-[var(--study-accent)] bg-[var(--study-accent)]/10 text-chalk'
-                              : wrong
-                                ? 'border-crimson bg-crimson/10 text-chalk'
-                                : 'border-line bg-panel-2 text-muted hover:text-chalk'
+                          role="radio"
+                          aria-checked={isPicked}
+                          onClick={() => setPickedChoiceId(choice.id)}
+                          className={`flex w-full min-h-[46px] items-start gap-3 px-3 py-3 text-left text-sm transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+                            isPicked
+                              ? choice.isCorrect
+                                ? 'bg-[var(--study-accent)]/[0.08] text-chalk font-medium'
+                                : 'bg-crimson/[0.08] text-chalk font-medium'
+                              : 'text-muted hover:bg-panel-2/60 hover:text-chalk'
                           }`}
                         >
-                          {opt}
+                          <span
+                            className={`mt-0.5 shrink-0 font-mono text-xs font-semibold ${
+                              isPicked && choice.isCorrect
+                                ? 'text-[var(--study-accent)]'
+                                : isPicked && !choice.isCorrect
+                                  ? 'text-crimson'
+                                  : 'text-faint'
+                            }`}
+                          >
+                            {String.fromCharCode(65 + idx)}.
+                          </span>
+                          <span className="flex-1 leading-relaxed">
+                            <InlineCodeText text={choice.label} />
+                          </span>
+                          {isPicked && choice.isCorrect && (
+                            <CheckCircle2
+                              size={17}
+                              className="mt-0.5 shrink-0 text-[var(--study-accent)]"
+                              aria-hidden="true"
+                            />
+                          )}
+                          {isPicked && !choice.isCorrect && (
+                            <XCircle
+                              size={17}
+                              className="mt-0.5 shrink-0 text-crimson"
+                              aria-hidden="true"
+                            />
+                          )}
                         </button>
                       )
                     })}
                   </div>
-                  {extraQuizPicked !== null && (
-                    <p className="text-xs text-muted">
-                      <InlineCodeText text={secondaryQuiz.explanation} />
-                    </p>
+
+                  {selectedChoice && (
+                    <div
+                      role="status"
+                      className={`rounded-lg px-4 py-3 text-sm leading-relaxed space-y-1.5 ${
+                        isChoiceCorrect
+                          ? 'bg-[var(--study-accent)]/[0.08] text-chalk'
+                          : 'bg-amber/[0.08] text-chalk'
+                      }`}
+                    >
+                      <strong
+                        className={`block font-mono text-xs uppercase tracking-wider ${
+                          isChoiceCorrect ? 'text-[var(--study-accent)]' : 'text-amber'
+                        }`}
+                      >
+                        {isChoiceCorrect ? 'Confirmed' : 'Inspect the Distinction'}
+                      </strong>
+                      {selectedChoice.explanation && <Markdown>{selectedChoice.explanation}</Markdown>}
+                      {checkpoint.revealedExplanation &&
+                        checkpoint.revealedExplanation !== selectedChoice.explanation && (
+                          <div className="text-xs text-muted pt-1">
+                            <Markdown>{checkpoint.revealedExplanation}</Markdown>
+                          </div>
+                        )}
+                    </div>
                   )}
-                </div>
-              </details>
+                </section>
+
+                {secondaryQuiz && (
+                  <details className="border-t border-line pt-4 text-sm">
+                    <summary className="cursor-pointer py-1 font-medium text-chalk select-none hover:text-[var(--study-accent)]">
+                      Optional Pattern Recognition Check
+                    </summary>
+                    <div className="mt-3 space-y-3">
+                      <p className="text-xs text-muted">
+                        <InlineCodeText text={secondaryQuiz.prompt} />
+                      </p>
+                      <div className="divide-y divide-line border-t border-b border-line">
+                        {secondaryQuiz.options.map((opt, idx) => {
+                          const picked = extraQuizPicked === idx
+                          const right = picked && idx === secondaryQuiz.answer
+                          const wrong = picked && idx !== secondaryQuiz.answer
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() => setExtraQuizPicked(idx)}
+                              className={`flex w-full min-h-[44px] items-center px-3 py-2 text-left font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-[var(--study-accent)] ${
+                                right
+                                  ? 'bg-[var(--study-accent)]/10 text-chalk font-semibold'
+                                  : wrong
+                                    ? 'bg-crimson/10 text-chalk font-semibold'
+                                    : 'text-muted hover:bg-panel-2/60 hover:text-chalk'
+                              }`}
+                            >
+                              {opt}
+                            </button>
+                          )
+                        })}
+                      </div>
+                      {extraQuizPicked !== null && (
+                        <p className="text-xs text-muted">
+                          <InlineCodeText text={secondaryQuiz.explanation} />
+                        </p>
+                      )}
+                    </div>
+                  </details>
+                )}
+
+                <footer className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-line">
+                  <button
+                    type="button"
+                    onClick={() => setStep3Beat('trick')}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium text-muted hover:text-chalk hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                  >
+                    <ArrowLeft size={14} aria-hidden="true" />
+                    <span>Back to Core Trick &amp; Cases</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!canProceedToCode}
+                    onClick={() => onUnlockCodeStep(isChoiceCorrect)}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-action px-5 py-2.5 text-sm font-semibold text-[var(--study-on-accent)] transition-transform duration-150 hover:bg-action-hi active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                  >
+                    <span>Write Full Code</span>
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </button>
+                </footer>
+              </>
             )}
-
-            <footer className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-line">
-              <button
-                type="button"
-                onClick={() => onSelectStep(hasDrills ? 2 : 1)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-line bg-panel px-4 py-2 text-xs font-medium text-muted hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
-              >
-                <ArrowLeft size={14} aria-hidden="true" />
-                <span>{hasDrills ? 'Back to Building Blocks' : 'Back to Problem'}</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={!canProceedToCode}
-                onClick={() => onUnlockCodeStep(isChoiceCorrect)}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-action px-5 py-2.5 text-sm font-semibold text-[var(--study-on-accent)] transition-transform duration-150 hover:bg-action-hi active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
-              >
-                <span>Write Full Code</span>
-                <ArrowRight size={16} aria-hidden="true" />
-              </button>
-            </footer>
           </div>
         </div>
       )}

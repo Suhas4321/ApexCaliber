@@ -108,14 +108,14 @@ visualize_test: 0
 drills:
   - title: The best sum that ends exactly here
     skill: setup
-    goal: Understand the state Kadane tracks by computing it the slow way for one index.
+    goal: Understand the running local-best state by computing it the brute-force way for one index.
     instructions: |
       Return the largest sum of a subarray that **ends exactly at index `i`** (it can start
       anywhere from `0` to `i`). Walk backward from `i` keeping a running total.
 
-      This is the quantity `cur` stands for in Kadane's algorithm. Once you see that the
+      Notice that this quantity is the core local state (`cur`): once you see that the
       overall answer is just the maximum of this value over all `i`, the only remaining
-      question is how to get it in O(1) per index instead of O(i).
+      question is how to derive the next `cur` from the previous `cur` in O(1) instead of O(i).
     function:
       name: maxEndingAt
       params: [{name: nums}, {name: i}]
@@ -304,3 +304,35 @@ viz:
   arrays: [nums]
   pointers: [i]
   watch: [x, cur, best]
+
+complexity_story:
+  trigger: "10^5"
+  title: "Why Prefix Brute Force Crashes at 100,000 Metrics"
+  summary: "Evaluating all `N(N+1)/2` slice pairs takes 5,000,000,000 iterations (~40s in Python) at N = 100,000."
+  rule: "Track best sum ending at `i` (`cur = max(x, cur + x)`) and overall `best = max(best, cur)` in one `O(N)` pass."
+
+stories:
+  - id: maxsub-zero-seed-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Seeding Best Sum to Zero Masks All-Negative Loss Streaks"
+    context: "A trading drawdown monitor initialized `best = 0` and reset `cur = max(0, cur + x)` instead of seeding `nums[0]`."
+    trap: "On an unbroken loss sequence `[-5, -2, -8]`, returning empty sum `0` suppressed every alert for non-empty ranges."
+    resolution: "Seed both `cur = nums[0]` and `best = nums[0]` and update `cur = max(x, cur + x)` across `nums[1:]`."
+    takeaway: "Non-empty subarray problems must initialize state from `nums[0]` (never `0`) so negative peaks survive."
+  - id: maxsub-prefix-quad-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Precomputing Prefix Sums Yet Still Nesting Start/End Loops"
+    context: "A daily telemetry job stored prefix sums `pref` and tested all `(i, j)` windows looking for max `pref[j] - pref[i]`."
+    trap: "Even with `O(1)` range sums, scanning all pairs over 100k points took `O(N^2)` (~5B steps) and blew SLAs."
+    resolution: "Keep only `cur` (max suffix ending at `x`) or track rolling `min_prefix` in a single `O(N)` linear pass."
+    takeaway: "Use `cur = max(x, cur + x)` (`O(1)` RAM) rather than prefix-pair enumeration."
+  - id: maxsub-streaming-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Zero-Allocation Streaming Window Peak Detector"
+    context: "A real-time APM metric aggregator detects highest sustained resource burst across live streams."
+    trap: "Storing window histories bloats telemetry worker RSS under high-cardinality streams."
+    resolution: "Carry only `(cur, best)` scalars per metric series, deciding extend vs. restart in two `max()` calls."
+    takeaway: "Prefix reset when past sum turns harmful reduces contiguous peak search to exact `O(N)` time and `O(1)` space."

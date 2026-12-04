@@ -75,12 +75,6 @@ export default function StoryDeck({
   useEffect(() => {
     if (!activeStory) return
 
-    const handlePointerDown = (event: PointerEvent) => {
-      if (!containerRef.current?.contains(event.target as Node)) {
-        setActiveId(null)
-      }
-    }
-
     const handleKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       const isTyping = Boolean(
@@ -112,10 +106,8 @@ export default function StoryDeck({
       }
     }
 
-    document.addEventListener('pointerdown', handlePointerDown)
     document.addEventListener('keydown', handleKeyDown)
     return () => {
-      document.removeEventListener('pointerdown', handlePointerDown)
       document.removeEventListener('keydown', handleKeyDown)
     }
   }, [activeStory, activeIndex, items])
@@ -180,13 +172,13 @@ export default function StoryDeck({
                       lastOpenedIdRef.current = story.id
                       setActiveId(story.id)
                     }}
-                    className="group flex min-h-[124px] w-full flex-col justify-between gap-3 rounded-xl border border-line bg-panel p-4 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] [html[data-theme='light']_&]:shadow-none transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:-translate-y-0.5 hover:border-line-strong hover:bg-panel-2 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                    className="group flex min-h-[104px] w-full flex-col justify-between gap-2.5 rounded-lg border border-line bg-panel p-3.5 text-left transition-[transform,border-color,background-color] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:-translate-y-0.5 hover:border-line-strong hover:bg-panel-2 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
                   >
-                    <div className="space-y-2.5 min-w-0">
+                    <div className="space-y-2 min-w-0">
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-2xs font-semibold uppercase tracking-wider ${style.pill}`}
+                        className={`inline-flex items-center gap-1.5 font-mono text-2xs font-semibold uppercase tracking-wider ${style.accentText}`}
                       >
-                        <Icon size={11} aria-hidden="true" />
+                        <Icon size={12} aria-hidden="true" />
                         <span>{story.tag}</span>
                       </span>
                       <h4 className="font-plate text-sm font-semibold leading-snug text-chalk">
@@ -195,7 +187,7 @@ export default function StoryDeck({
                     </div>
 
                     <span className="inline-flex items-center gap-1.5 font-mono text-2xs text-muted transition-colors duration-150 group-hover:text-[var(--study-accent)]">
-                      <span>Inspect scenario</span>
+                      <span>Inspect</span>
                       <ArrowRight
                         size={12}
                         className="transition-transform duration-150 group-hover:translate-x-0.5"
@@ -214,11 +206,11 @@ export default function StoryDeck({
               exit={prefersReduced ? undefined : { opacity: 0, y: -4 }}
               transition={transitionSpec}
               aria-label={activeStory.title}
-              className="rounded-xl border border-line-strong bg-panel p-4 sm:p-5 space-y-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] [html[data-theme='light']_&]:shadow-sm"
+              className="space-y-4"
             >
-              {/* Reader Controls: Deck Switcher Pills + Prev/Next + Back to Deck */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3">
-                <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Switch scenario">
+              {/* Flat Linear-style Underline Tab Bar (Zero Pill-Boxes in a Box) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line">
+                <div className="flex flex-wrap items-center gap-4" role="group" aria-label="Switch scenario">
                   {items.map((item, idx) => {
                     const isCurrent = item.id === activeStory.id
                     return (
@@ -230,20 +222,22 @@ export default function StoryDeck({
                           lastOpenedIdRef.current = item.id
                           setActiveId(item.id)
                         }}
-                        className={`inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-2xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+                        className={`inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 border-b-2 -mb-px pb-2 pt-1 font-mono text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
                           isCurrent
-                            ? 'border-[var(--study-accent)]/45 bg-[var(--study-accent)]/12 text-[var(--study-accent)] font-semibold'
-                            : 'border-line bg-panel-2 text-muted hover:border-line-strong hover:text-chalk'
+                            ? 'border-[var(--study-accent)] text-chalk font-semibold'
+                            : 'border-transparent text-muted hover:text-chalk'
                         }`}
                       >
-                        <span className="tabular-nums">{String(idx + 1).padStart(2, '0')}</span>
+                        <span className="tabular-nums text-[var(--study-accent)]">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
                         <span className="hidden sm:inline">{item.tag}</span>
                       </button>
                     )
                   })}
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1 pb-1">
                   {items.length > 1 && (
                     <>
                       <span className="hidden md:inline font-mono text-2xs text-faint tabular-nums mr-1">
@@ -258,7 +252,7 @@ export default function StoryDeck({
                           lastOpenedIdRef.current = nextId
                           setActiveId(nextId)
                         }}
-                        className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] items-center justify-center rounded-lg border border-line bg-panel-2 text-muted hover:border-line-strong hover:text-chalk active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                        className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-[32px] items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-chalk active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
                       >
                         <ArrowLeft size={14} aria-hidden="true" />
                       </button>
@@ -271,7 +265,7 @@ export default function StoryDeck({
                           lastOpenedIdRef.current = nextId
                           setActiveId(nextId)
                         }}
-                        className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] items-center justify-center rounded-lg border border-line bg-panel-2 text-muted hover:border-line-strong hover:text-chalk active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                        className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-[32px] items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-chalk active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
                       >
                         <ArrowRight size={14} aria-hidden="true" />
                       </button>
@@ -280,7 +274,7 @@ export default function StoryDeck({
                   <button
                     type="button"
                     onClick={closeDeck}
-                    className="inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-lg border border-line bg-panel-2 px-3 py-1 font-mono text-2xs font-medium text-muted hover:border-line-strong hover:text-chalk active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+                    className="inline-flex min-h-[44px] sm:min-h-[32px] items-center gap-1 rounded-md px-2.5 py-1 font-mono text-2xs font-medium text-muted hover:bg-panel-2 hover:text-chalk active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
                   >
                     <X size={13} aria-hidden="true" />
                     <span>Back to deck</span>
@@ -289,15 +283,15 @@ export default function StoryDeck({
               </div>
 
               {/* Headline */}
-              <header className="space-y-2">
+              <header className="space-y-1.5 pt-1">
                 {(() => {
                   const style = KIND_STYLES[activeStory.kind]
                   const Icon = style.icon
                   return (
                     <span
-                      className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-2xs font-semibold uppercase tracking-wider ${style.pill}`}
+                      className={`inline-flex items-center gap-1.5 font-mono text-2xs font-semibold uppercase tracking-wider ${style.accentText}`}
                     >
-                      <Icon size={11} aria-hidden="true" />
+                      <Icon size={12} aria-hidden="true" />
                       <span>{activeStory.tag}</span>
                     </span>
                   )
@@ -307,49 +301,46 @@ export default function StoryDeck({
                 </h4>
               </header>
 
-              {/* 3-Beat Scannable Body */}
-              <div className="grid grid-cols-1 gap-3">
-                <div className="rounded-lg border border-line bg-panel-2 px-4 py-3 space-y-1">
-                  <span className="block font-mono text-2xs font-semibold uppercase tracking-wider text-muted">
+              {/* Editorial Definition Ledger (Zero Stacked Inner Boxes) */}
+              <dl className="divide-y divide-line border-t border-b border-line text-sm">
+                <div className="grid grid-cols-1 gap-1 py-3 sm:grid-cols-[124px_1fr] sm:gap-4">
+                  <dt className="font-mono text-2xs font-semibold uppercase tracking-wider text-muted pt-0.5">
                     01 Context
-                  </span>
-                  <p className="text-sm leading-relaxed text-chalk">
-                    <InlineCodeText
-                      text={activeStory.context}
-                      codeClassName="rounded bg-panel px-1.5 py-px font-mono text-[0.88em] text-code"
-                    />
-                  </p>
+                  </dt>
+                  <dd className="leading-relaxed text-chalk">
+                    <InlineCodeText text={activeStory.context} />
+                  </dd>
                 </div>
 
-                <div className="rounded-lg border border-amber/25 bg-amber/[0.04] px-4 py-3 space-y-1">
-                  <span className="block font-mono text-2xs font-semibold uppercase tracking-wider text-amber">
-                    02 The Trap / Failure
-                  </span>
-                  <p className="text-sm leading-relaxed text-chalk">
+                <div className="grid grid-cols-1 gap-1 py-3 sm:grid-cols-[124px_1fr] sm:gap-4">
+                  <dt className="font-mono text-2xs font-semibold uppercase tracking-wider text-amber pt-0.5">
+                    02 Failure
+                  </dt>
+                  <dd className="leading-relaxed text-chalk">
                     <InlineCodeText text={activeStory.trap} />
-                  </p>
+                  </dd>
                 </div>
 
-                <div className="rounded-lg border border-emerald/25 bg-emerald/[0.04] px-4 py-3 space-y-1">
-                  <span className="block font-mono text-2xs font-semibold uppercase tracking-wider text-emerald">
-                    03 Engineering Resolution
-                  </span>
-                  <p className="text-sm leading-relaxed text-chalk">
+                <div className="grid grid-cols-1 gap-1 py-3 sm:grid-cols-[124px_1fr] sm:gap-4">
+                  <dt className="font-mono text-2xs font-semibold uppercase tracking-wider text-emerald pt-0.5">
+                    03 Fix
+                  </dt>
+                  <dd className="leading-relaxed text-chalk">
                     <InlineCodeText text={activeStory.resolution} />
-                  </p>
+                  </dd>
                 </div>
-              </div>
 
-              {activeStory.takeaway && (
-                <div className="rounded-lg border border-[var(--study-accent)]/30 bg-[var(--study-accent)]/[0.06] px-4 py-2.5 flex flex-wrap items-baseline gap-2">
-                  <span className="font-mono text-2xs font-semibold uppercase tracking-wider text-[var(--study-accent)] shrink-0">
-                    Interview Rule
-                  </span>
-                  <p className="text-xs sm:text-sm leading-relaxed text-chalk">
-                    <InlineCodeText text={activeStory.takeaway} />
-                  </p>
-                </div>
-              )}
+                {activeStory.takeaway && (
+                  <div className="grid grid-cols-1 gap-1 py-3 sm:grid-cols-[124px_1fr] sm:gap-4">
+                    <dt className="font-mono text-2xs font-semibold uppercase tracking-wider text-[var(--study-accent)] pt-0.5">
+                      Rule
+                    </dt>
+                    <dd className="font-medium leading-relaxed text-chalk">
+                      <InlineCodeText text={activeStory.takeaway} />
+                    </dd>
+                  </div>
+                )}
+              </dl>
             </motion.article>
           )}
         </AnimatePresence>

@@ -23,7 +23,7 @@ export default function WorkspaceStepper({
   return (
     <nav
       aria-label="Problem solving steps"
-      className="flex items-stretch gap-1.5 overflow-x-auto border-b border-line bg-panel px-3 py-2 shrink-0"
+      className="flex items-stretch gap-1 overflow-x-auto border-b border-line bg-panel px-3 sm:px-5 shrink-0"
     >
       {steps.map((item) => {
         const isCurrent = currentStep === item.step
@@ -40,12 +40,12 @@ export default function WorkspaceStepper({
             disabled={!unlocked}
             aria-current={isCurrent ? 'step' : undefined}
             onClick={() => unlocked && onSelectStep(item.step)}
-            className={`inline-flex flex-1 min-w-[140px] min-h-[44px] md:min-h-[38px] items-center justify-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+            className={`inline-flex flex-1 min-w-[132px] min-h-[44px] items-center justify-center gap-2 border-b-2 -mb-px px-3 py-2.5 text-xs whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
               isCurrent
-                ? 'border-[var(--study-accent)]/50 bg-[var(--study-accent)]/12 text-chalk font-semibold'
+                ? 'border-[var(--study-accent)] text-chalk font-semibold'
                 : unlocked
-                  ? 'border-line bg-panel-2 text-muted hover:text-chalk hover:border-line-strong'
-                  : 'border-line/60 bg-transparent text-faint cursor-not-allowed opacity-55'
+                  ? 'border-transparent text-muted font-medium hover:text-chalk'
+                  : 'border-transparent text-faint font-medium cursor-not-allowed opacity-55'
             }`}
           >
             <span
@@ -54,13 +54,13 @@ export default function WorkspaceStepper({
                   ? 'bg-[var(--study-accent)] text-[var(--study-on-accent)] font-semibold'
                   : completed
                     ? 'bg-[var(--study-accent)]/15 text-[var(--study-accent)]'
-                    : 'border border-line-strong text-faint'
+                    : 'text-faint'
               }`}
             >
               {completed && !isCurrent ? (
-                <Check size={11} strokeWidth={2.75} aria-hidden="true" />
+                <Check size={12} strokeWidth={2.5} aria-hidden="true" />
               ) : !unlocked ? (
-                <Lock size={10} aria-hidden="true" />
+                <Lock size={11} aria-hidden="true" />
               ) : (
                 item.displayNum
               )}

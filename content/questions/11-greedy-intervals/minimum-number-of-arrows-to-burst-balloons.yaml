@@ -327,3 +327,35 @@ viz:
   arrays: [points]
   pointers: [i]
   watch: [arrow_x, arrows, start, end]
+
+complexity_story:
+  trigger: "10^5"
+  title: "Why Coordinate Brute Force Dies at 100k Balloons"
+  summary: "Scanning 10^5 unsorted `[x_start, x_end]` spans spanning `±2^31` fails on both integer range size and nested checks."
+  rule: "Sort balloons by right edge `x_end` ascending (`O(N log N)`), fire one arrow at each active intersection tail."
+
+stories:
+  - id: mnab-zero-sentinel-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Seeding arrow_x = 0 Breaks Negative Signed Coordinates"
+    context: "A geo-fence trigger tracker initialized `arrow_x = 0` assuming intervals started in `[0..∞)`."
+    trap: "Negative spans like `[-2^31, -5]` compared `< 0` cleanly but skipped firing whenever initial bounds sat below zero."
+    resolution: "Sort balloons by `x_end` and seed directly from the first item: `arrows = 1; arrow_x = points[0][1]`."
+    takeaway: "Never use sentinel `0` on `[-2^31, 2^31 - 1]` spans; initialize from the sorted first interval or `-math.inf`."
+  - id: mnab-sort-start-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Sorting by Start Position Without Tracking Intersection Tail"
+    context: "A batch trigger coalescer sorted jobs by `start` and compared against the previous job's raw `end` instead of `min(end)`."
+    trap: "A wide early `[1, 100]` span kept extending `end = 100` across `[2, 5]` and `[10, 12]`, firing one arrow through non-overlapping pins."
+    resolution: "Sort by right edge `x_end` ascending (`O(N log N)`), firing cleanly at each `arrow_x` whenever `start > arrow_x`."
+    takeaway: "Sorting by earliest `x_end` guarantees no balloon ends earlier than your current shot target."
+  - id: mnab-deadline-batch-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Boundary-Inclusive Deadline Batch Coalescer"
+    context: "A telemetry flush daemon batches overlapping SLA windows `[earliest, latest]` by sorting on `latest` deadline."
+    trap: "Splitting windows early leaves redundant downstream flush calls on aligned `start == latest` edges."
+    resolution: "Trigger one shared flush at `arrow_x = latest` so every span with `start <= arrow_x` rides the same batch."
+    takeaway: "Inclusive touch (`start == arrow_x`) still bursts the balloon; only strict `start > arrow_x` starts a fresh shot."
