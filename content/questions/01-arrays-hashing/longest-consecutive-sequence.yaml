@@ -118,9 +118,9 @@ drills:
       Return a list of booleans: for each value in `queries`, `True` if it appears anywhere
       in `nums`, otherwise `False`.
 
-      Build `set(nums)` once, before the loop. The whole Longest Consecutive Sequence
-      solution is a stream of "does x − 1 exist?" and "does y + 1 exist?" questions, and each
-      one must be O(1). Checking `q in nums` on the list would be an O(N) scan every time.
+      Build `set(nums)` once before the loop. Checking `q in nums` on a raw list performs
+      an `O(N)` scan per query (`O(N^2)` total), whereas converting to a `set` first makes every
+      repeated lookup `O(1)` average.
     function:
       name: presentValues
       params: [{name: nums}, {name: queries}]
@@ -149,9 +149,9 @@ drills:
       Return, in increasing order, every **distinct** value `x` in `nums` that starts a
       consecutive run, i.e. `x - 1` does not appear in `nums`.
 
-      This check is what makes the full solution O(N). Only starts are allowed to walk
-      forward, and every run has exactly one start, so no value is walked over twice. Iterate
-      over the set, not the list, so a duplicated start is only reported once.
+      Filtering down to values with no left neighbor (`x - 1` absent) eliminates redundant scans
+      over middle items—every contiguous streak has one unique start. Iterate over `set(nums)`
+      so duplicated start values only emit once.
     function:
       name: sequenceStarts
       params: [{name: nums}]
@@ -307,3 +307,35 @@ viz:
   arrays: [nums]
   maps: [num_set]
   watch: [x, y, best]
+
+complexity_story:
+  trigger: "10^5"
+  title: "Why N = 10^5 Disqualifies Both List Scans & Sorting"
+  summary: "Scanning pairs or checking `x + 1 in nums` on a list explodes past 10^10 checks, and sorting takes O(N log N). Starting forward walks only where x - 1 is missing stays strict O(N)."
+  rule: "Skip middle elements where x - 1 exists so every streak item is walked at most once."
+
+stories:
+  - id: lcs-duplicate-walk-bug
+    kind: production-bug
+    tag: 2 AM BUG
+    title: "Looping Over Raw `nums` Instead of `set(nums)` Replayed Streaks 50,000 Times"
+    context: "A user-streak job built `seen = set(nums)` correctly, yet iterated `for x in nums:` when launching `x - 1 not in seen` walks."
+    trap: "On skewed logs containing `[1, 1, ..., 1, 2, 3, ..., k]`, checking every repeated `1` restarted the full streak walk from 1—degrading to O(N^2) timeouts."
+    resolution: "Looping directly `for x in num_set:` deduplicated start elements automatically and guaranteed each streak walked once in O(N)."
+    takeaway: "Always iterate over the deduplicated `set` rather than the raw input array when launching bounded walks."
+  - id: lcs-inner-scan-wrong
+    kind: wrong-pattern
+    tag: WRONG PATTERN
+    title: "Using `while cur + 1 in nums:` Directly on a Python List"
+    context: "To save memory overhead of allocating a set, an engineer probed `cur + 1 in nums` on the input list."
+    trap: "Each `in` check linearly scanned N items in RAM, turning an apparent O(N) loop into O(N^2)/O(N^3) work."
+    resolution: "Paying O(N) RAM once for `set(nums)` reduced every neighbor check to O(1) average."
+    takeaway: "Never run `val in list` inside loops—trade one pass of RAM into a `set` for O(1) probing."
+  - id: lcs-streak-kafka-map
+    kind: system-map
+    tag: PRODUCTION MAP
+    title: "Unbroken App Streaks & TCP Sequence Gap Detection"
+    context: "Fitness apps compute longest daily login streaks from unsorted device sync logs, and telemetry pipelines detect unbroken packet sequence blocks."
+    trap: "Re-sorting multi-month activity timestamps repeatedly on leaderboard views stalls CPU."
+    resolution: "Dropping day integers into a hash set and expanding forward only where `day - 1` is absent resolves max streaks in one pass."
+    takeaway: "Checking `x - 1 not in seen` turns an unordered set into an O(N) contiguous-range detector."

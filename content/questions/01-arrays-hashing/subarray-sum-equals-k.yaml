@@ -118,9 +118,8 @@ drills:
     instructions: |
       Return a list where position `j` holds `nums[0] + nums[1] + ... + nums[j]`.
 
-      Every subarray sum in the full problem is the difference of two of these numbers, so
-      you have to be able to produce them in one pass with a single running variable, not by
-      calling `sum()` on a slice each time (that would be O(N²)).
+      Maintaining a running total in one variable computes every cumulative sum cleanly in one
+      pass (`O(N)`), avoiding repeated slice summing (`sum(nums[:j+1])`, which degrades to `O(N^2)`).
     function:
       name: prefixSums
       params: [{name: nums}]
@@ -150,10 +149,10 @@ drills:
     instructions: |
       Return how many index pairs `i < j` satisfy `values[j] - values[i] == k`.
 
-      This is the heart of the problem: once `values` are prefix sums, each such pair *is* a
-      subarray summing to `k`. At each `j`, the number of good partners is how many earlier
-      values equal `values[j] - k`, so you need a **count** (not a set, not an index), and
-      you must look up before inserting the current value.
+      Think about how to count matches cleanly in one sweep: at index `j`, any earlier index `i`
+      whose value matches `values[j] - k` forms a qualifying pair. Because values can repeat,
+      track a **frequency count** map rather than a set or single index, and read from the map
+      strictly before recording `values[j]`.
     function:
       name: countPairsWithDiff
       params: [{name: values}, {name: k}]
@@ -183,10 +182,9 @@ drills:
     instructions: |
       Return how many prefixes `nums[0..j]` (for `j = 0 .. n-1`) sum to exactly `k`.
 
-      These are precisely the subarrays that **start at index 0**. In the full solution they
-      are found when the lookup `prefix - k` equals `0`, i.e. it hits the empty prefix
-      before the array. If you forget to seed the map with `{0: 1}`, every one of these is
-      silently missed: `[5]` with `k = 5` would return 0 instead of 1.
+      Those prefixes represent stretches that **begin at index 0**. Whenever cumulative sum
+      equals `k` directly, `prefix - k` evaluates to `0`—meaning it expects an empty-prefix seed
+      in memory (`{0: 1}`). Skipping that empty seed silently drops inputs like `[5]` with `k = 5`.
     function:
       name: seedHits
       params: [{name: nums}, {name: k}]
@@ -308,3 +306,43 @@ viz:
   arrays: [nums]
   maps: [prefix_counts]
   watch: [x, prefix, count, k]
+
+complexity_story:
+  trigger: "2 * 10^4"
+  title: "Why N = 20,000 + Negatives Breaks Both Double Loops & Sliding Windows"
+  summary: "Trying all (i, j) pairs reaches ~2 x 10^8 checks (slow in Python), while shrinking a sliding window fails because negative numbers later shrink totals back to k."
+  rule: "Replace sliding-window heuristics on signed arrays with cumulative prefix sums + a frequency count map."
+
+stories:
+  - id: sse-sliding-window-bug
+    kind: production-bug
+    tag: 2 AM BUG
+    title: "Shrinking Sliding Window Missed Matches Followed by Negative Refunds"
+    context: "A ledger audit script used two sliding window pointers to detect daily transaction runs summing to k."
+    trap: "In `[3, 4, 7, 2, -3, 1, 4, 2]` with `k = 7`, `[7, 2]` overshot 7 and caused the left pointer to shrink early—missing `[7, 2, -3, 1]` after the `-3` refund pulled the sum back to 7."
+    resolution: "Tracking cumulative sums in a `prefix_counts` hash map works cleanly for positives, zeros, and negative inflows alike in O(N)."
+    takeaway: "Use sliding window ONLY when sums behave monotonically (all non-negative); use prefix counts when negatives exist."
+  - id: sse-missing-zero-seed-wrong
+    kind: wrong-pattern
+    tag: WRONG PATTERN
+    title: "Starting `prefix_counts = {}` Empty Instead of `{0: 1}`"
+    context: "A developer initialized `prefix_counts = {}` before accumulating sums and querying `prefix_counts.get(prefix - k, 0)`."
+    trap: "Every valid run starting at index 0 (e.g., `[5]` with `k = 5`) looked up `5 - 5 = 0` in the empty dict and returned `0` matches."
+    resolution: "Seeding `{0: 1}` for the empty prefix before element 0 captures index-0 matches uniformly with zero special-case `if` blocks."
+    takeaway: "Always initialize cumulative-sum count maps with `{0: 1}`."
+  - id: sse-insert-before-lookup-bug
+    kind: production-bug
+    tag: 2 AM BUG
+    title: "Recording Current Prefix Before Querying Double-Counted When `k = 0`"
+    context: "Reordering lines inserted `prefix_counts[prefix] += 1` immediately before adding `prefix_counts.get(prefix - k, 0)`."
+    trap: "When `k = 0`, `prefix - 0 == prefix` matched the element it had just written, falsely counting zero-length empty subarrays."
+    resolution: "Adding matches strictly before saving `prefix` guarantees every matched segment has length >= 1."
+    takeaway: "Look up `prefix - k` strictly before updating `prefix_counts[prefix]`."
+  - id: sse-fintech-ledger-map
+    kind: system-map
+    tag: PRODUCTION MAP
+    title: "UPI Payout Netting & Streaming Telemetry Window Sums"
+    context: "Payment settlement auditors search weeks of signed cash flows (`+deposits`, `-refunds`) for runs netting to an exact payout figure."
+    trap: "Summing sliding intervals quadratically stalls daily reconciliation batch workers."
+    resolution: "Cumulative running totals map range difference `prefix[j] - prefix[i] == k` directly to one O(1) complement lookup."
+    takeaway: "Signed contiguous target sums turn into Two Sum over prefix balances."

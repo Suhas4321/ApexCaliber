@@ -211,15 +211,28 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         lesson = client.get(f"/api/lessons/{lesson_id}").json()
         assert len(lesson["content"]["stories"]) >= 3, f"{lesson_id} missing stories"
 
-    core_w01 = [
+    core_w01_w02 = [
         "contains-duplicate",
         "valid-anagram",
         "two-sum",
         "majority-element",
         "group-anagrams",
         "top-k-frequent-elements",
+        "product-of-array-except-self",
+        "longest-consecutive-sequence",
+        "subarray-sum-equals-k",
+        "next-permutation",
+        "bubble-sort",
+        "valid-palindrome",
+        "move-zeroes",
+        "two-sum-ii-input-array-is-sorted",
+        "rearrange-array-elements-by-sign",
+        "sort-colors",
+        "3sum",
+        "container-with-most-water",
+        "trapping-rain-water",
     ]
-    for slug in core_w01:
+    for slug in core_w01_w02:
         q = client.get(f"/api/questions/{slug}").json()
         content = q["content"]
         assert len(content["stories"]) >= 3, f"{slug} missing vertical-slice stories"
