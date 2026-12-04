@@ -22,6 +22,7 @@ import LessonPage from './pages/LessonPage'
 import { Spinner } from './components/ui'
 import { AuthProvider, hostedAuthEnabled } from './lib/auth'
 import SignInPage from './pages/SignInPage'
+import AuthPage from './pages/AuthPage'
 import AuthCallbackPage from './pages/AuthCallbackPage'
 import LandingPage from './pages/LandingPage'
 import StatsPage from './pages/StatsPage'
@@ -53,6 +54,8 @@ const router = createBrowserRouter([
       { path: 'system-design', element: withSpinner(<SystemDesignPage />) },
       { path: 'stats', element: <StatsPage /> },
       { path: 'sign-in', element: <SignInPage /> },
+      { path: 'sign-up', element: <AuthPage initialMode="signup" /> },
+      { path: 'auth', element: <SignInPage /> },
       { path: 'auth/callback', element: <AuthCallbackPage /> },
       { path: '*', element: <NotFound /> },
     ],

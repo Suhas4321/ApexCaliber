@@ -6,6 +6,7 @@ interface BandsShaderProps {
   scale?: number // Framer default: 3.7
   spacing?: number // Framer default: 1.0
   radius?: number // Framer default: 0.41
+  mask?: string | false
 }
 
 const VERTEX_SHADER = `
@@ -71,6 +72,7 @@ export const BandsShaderBackground: React.FC<BandsShaderProps> = ({
   scale = 3.7,
   spacing = 1.0,
   radius = 0.41,
+  mask,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
 
@@ -248,15 +250,25 @@ export const BandsShaderBackground: React.FC<BandsShaderProps> = ({
   }, [speed, scale, spacing, radius])
 
   const positionClasses = className.trim() || 'top-0 h-[75%]'
+  const maskStyle =
+    mask === false
+      ? undefined
+      : typeof mask === 'string'
+        ? mask
+        : 'linear-gradient(17deg, rgba(0, 0, 0, 0) 44%, #000 100%)'
 
   return (
     <div
       aria-hidden="true"
       className={`pointer-events-none absolute left-0 z-0 w-full overflow-hidden ${positionClasses}`}
-      style={{
-        maskImage: 'linear-gradient(17deg, rgba(0, 0, 0, 0) 44%, #000 100%)',
-        WebkitMaskImage: 'linear-gradient(17deg, rgba(0, 0, 0, 0) 44%, #000 100%)',
-      }}
+      style={
+        maskStyle
+          ? {
+              maskImage: maskStyle,
+              WebkitMaskImage: maskStyle,
+            }
+          : undefined
+      }
     >
       <canvas ref={canvasRef} className="block h-full w-full" />
     </div>

@@ -12,7 +12,7 @@ def utcnow() -> datetime:
 
 
 class LocalAccount(Base):
-    """The single account for an offline/local installation."""
+    """A local student account for an offline/local installation (up to 10 per workstation)."""
 
     __tablename__ = "local_account"
 

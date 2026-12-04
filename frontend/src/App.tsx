@@ -127,7 +127,7 @@ function AppShell() {
     else window.scrollTo({ top: 0, behavior: 'instant' })
   }, [pathname, hash])
   useEffect(() => {
-    const names: Record<string, string> = { '/app': 'Studio', '/stats': 'Telemetry', '/finder': 'Pattern Finder', '/system-design': 'System Design', '/resume-grill': 'Interview Drills', '/playground': 'Sandbox', '/sign-in': 'Sign in' }
+    const names: Record<string, string> = { '/app': 'Studio', '/stats': 'Telemetry', '/finder': 'Pattern Finder', '/system-design': 'System Design', '/resume-grill': 'Interview Drills', '/playground': 'Sandbox', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
     const subject = /^\/(?:citadel|learn)\/([^/]+)/.exec(pathname)
     const title = names[pathname] ?? (subject ? getCitadel(subject[1]).shortName : pathname.startsWith('/lesson/') ? 'Lesson' : pathname.startsWith('/q/') ? 'Coding practice' : 'Learning workspace')
     document.title = `${title} · ApexCaliber`
@@ -139,7 +139,7 @@ function AppShell() {
     return <div className="grid min-h-screen place-items-center bg-void text-muted" role="status">Loading your learning path…</div>
   }
 
-  const isAuthRoute = pathname === '/sign-in' || pathname === '/auth/callback'
+  const isAuthRoute = pathname === '/sign-in' || pathname === '/sign-up' || pathname === '/auth' || pathname === '/auth/callback'
   if (auth.enabled && !auth.session && !isAuthRoute) {
     return <Navigate to={signInPath(`${pathname}${search}${hash}`)} replace />
   }

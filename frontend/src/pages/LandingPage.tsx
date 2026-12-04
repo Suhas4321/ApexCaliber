@@ -1,10 +1,13 @@
-import { ArrowRight, ArrowUpRight, Braces, Check, ChevronRight, Code2, Compass, Menu, Play, X } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Check, ChevronRight, Menu, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import ApexCaliberLogo from '../components/ApexCaliberLogo'
 import AccountMenu from '../components/AccountMenu'
 import { BandsShaderBackground } from '../components/BandsShaderBackground'
 import HeroTracePlayer from '../components/HeroTracePlayer'
+import { MethodScrollStack } from '../components/landing/MethodScrollStack'
+import { TracksMagicBento } from '../components/landing/TracksMagicBento'
+import { WorkspaceStageshow } from '../components/landing/WorkspaceStageshow'
 import { useAuth } from '../lib/auth'
 import { signInPath } from '../lib/authNavigation'
 import './LandingPage.css'
@@ -73,26 +76,11 @@ export default function LandingPage() {
         </div>
       </section>
 
-      <section id="how-it-works" className="landing-section landing-method">
-        <div className="landing-container landing-method-grid">
-          <div className="landing-section-intro"><p className="landing-eyebrow">THE METHOD</p><h2>Learn the logic.<br /><span>Then earn the answer.</span></h2><p>Definitions alone do not prepare you for a coding round. ApexCaliber connects the concept to the decision you make while solving a problem.</p><Link to={destination} className="landing-inline-link">Begin with the foundations <ArrowRight size={17} /></Link></div>
-          <div className="landing-method-list">
-            <div className="landing-method-row"><span>01</span><div><h3>Understand from the ground up</h3><p>Start with a familiar situation, plain language, and the one idea you need next.</p></div><Braces size={20} /></div>
-            <div className="landing-method-row"><span>02</span><div><h3>See it in motion</h3><p>Follow worked examples and visual explanations before reaching for a solution.</p></div><Play size={20} /></div>
-            <div className="landing-method-row"><span>03</span><div><h3>Practice in code</h3><p>Apply the pattern to a fresh question, write code, and keep track of your progress.</p></div><Code2 size={20} /></div>
-          </div>
-        </div>
-      </section>
+      <MethodScrollStack destination={destination} />
 
-      <section id="tracks" className="landing-section landing-tracks landing-container">
-        <div className="landing-tracks-heading"><div><p className="landing-eyebrow">ONE JOURNEY. EIGHT LEARNING AREAS.</p><h2>Build the whole engineering picture.</h2></div><p>Begin with algorithms. Connect them to the language, databases, networks, systems, and design decisions behind real software.</p></div>
-        <div className="landing-tracks-grid">{tracks.map(track => <Link className="landing-track" key={track.index} to={session ? track.path : signInPath(track.path)}><span className="landing-track-index">{track.index}</span><div><h3>{track.title}</h3><p>{track.detail}</p></div><ChevronRight size={18} aria-hidden="true" /></Link>)}</div>
-        <p className="landing-tracks-note">Learning routes are growing. Some areas currently have selected foundation lessons followed by deeper challenges.</p>
-      </section>
+      <TracksMagicBento tracks={tracks} hasSession={Boolean(session)} signInPath={signInPath} />
 
-      <section id="practice" className="landing-section landing-workspace">
-        <div className="landing-container landing-workspace-grid"><div className="landing-workspace-visual achilles-card-shell" aria-hidden="true"><div className="landing-workspace-chrome"><span /><span /><span /><strong>apexcaliber / practice</strong></div><div className="landing-workspace-body"><div className="landing-workspace-sidebar"><span>YOUR ROUTE</span><b className="is-current">01&nbsp;&nbsp; Arrays & hashing</b><b>02&nbsp;&nbsp; Two pointers</b><b>03&nbsp;&nbsp; Sliding window</b><b>04&nbsp;&nbsp; Trees & graphs</b></div><div className="landing-workspace-main"><div className="landing-workspace-title"><span>ACTIVE CHALLENGE</span><strong>Two Sum</strong><small>Find a pair of indices whose values add to the target.</small></div><pre><code>need = target - num{'\n'}<em>if need in seen:</em>{'\n'}    return [seen[need], i]</code></pre><div className="landing-workspace-success"><Check size={14} /> Pattern recognized · Hash map lookup</div></div></div></div><div className="landing-workspace-copy"><p className="landing-eyebrow">INSIDE THE WORKSPACE</p><h2>The lesson leads to the code.</h2><p>Move from a concept route into a practice question. Use the pattern finder when you are stuck, and return to your journey with a clearer idea of what to study next.</p><ul><li><Compass size={17} /> A guided route instead of a random problem list</li><li><Code2 size={17} /> A place to reason, write, and test code</li><li><Check size={17} /> Progress you can come back to</li></ul><Link className="landing-button" to={destination}>Go to the workspace <ArrowRight size={18} /></Link></div></div>
-      </section>
+      <WorkspaceStageshow destination={destination} />
 
       <section className="landing-close landing-container"><p className="landing-eyebrow">YOUR NEXT STEP</p><h2>Start small.<br /><span>Build real confidence.</span></h2><p>One concept, one trace, one solved problem at a time.</p><Link className="landing-button" to={destination}>Start learning <ArrowRight size={18} /></Link></section>
     </main>

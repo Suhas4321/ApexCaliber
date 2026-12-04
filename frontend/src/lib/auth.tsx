@@ -66,7 +66,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!response.ok) throw new Error('Could not check your local account. Start the backend and try again.')
     const status = await response.json() as LocalAuthStatus
     const next: StudentSession | null = status.authenticated && status.username
-      ? { user: { id: 'local', name: status.username } } : null
+      ? { user: { id: `local:${status.username}`, name: status.username } } : null
     setNeedsSetup(status.needs_setup)
     setSession(next)
     syncDesignProgress(next)
