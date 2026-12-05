@@ -1,0 +1,324 @@
+slug: llm-judge-eval-harness
+lc: 9609
+citadel_id: ai_resume
+brick_layer: 4
+runner_type: python_practical
+concept:
+  problem_it_solves: Shipping prompt or RAG changes by "vibe-checking" five examples misses retrieval drops and silent hallucinations. Worse, naive pairwise LLM-as-a-Judge checks suffer from Position Bias (favoring whichever candidate appears in Slot A). A deterministic eval harness separates Retrieval (`Context Recall`) from Generation (`Faithfulness`) and detects order-flipped judge verdicts.
+  brute_force: Computing one blended accuracy score or trusting single-order `(A, B)` LLM judge wins without swapping positions.
+  brute_force_complexity: Wastes weeks tuning prompts when retrieval is broken, and ships worse verbose prompts due to Slot-A position bias.
+  key_insight: Compute `context_recall` (found gold IDs / total gold IDs) and `faithfulness` (supported claims / total claims) separately to isolate retrieval vs. generation faults, and run swapped `(A, B)` / `(B, A)` judging so conflicting verdicts flag `"inconclusive_position_bias"`.
+  real_world: RAGAS CI evaluation gates, LangSmith/Arize Phoenix automated evals, and Chatbot Arena swapped pairwise judging.
+statement:
+  clean: |
+    Implement a RAGAS & Pairwise LLM-as-a-Judge evaluation harness with position-bias detection:
+    `evaluate_rag_and_judge(self, retrieved_ids: list[str], gold_ids: list[str], claim_verdicts: list[bool], forward_winner: str, swapped_winner: str) -> dict`.
+
+    Inputs:
+    - `retrieved_ids`: document IDs returned by the retriever.
+    - `gold_ids`: ground-truth required document IDs.
+    - `claim_verdicts`: list of booleans (`True` if an answer claim is grounded in retrieved context, `False` if hallucinated).
+    - `forward_winner`: candidate winner (`"A"`, `"B"`, or `"tie"`) when evaluated in `(A, B)` order.
+    - `swapped_winner`: mapped candidate winner (`"A"`, `"B"`, or `"tie"`) when evaluated in swapped `(B, A)` order.
+
+    Computation Rules:
+    1. `context_recall`: fraction of unique `gold_ids` present in `retrieved_ids`, rounded to 4 decimals (`1.0` if `gold_ids` is empty).
+    2. `faithfulness`: fraction of `True` values in `claim_verdicts`, rounded to 4 decimals (`0.0` if `claim_verdicts` is empty).
+    3. `diagnosis`:
+       - `"retrieval_gap"` if `context_recall < 0.7`
+       - else `"generation_hallucination"` if `faithfulness < 0.8`
+       - else `"healthy"`
+    4. `position_bias_detected` & `judge_verdict`:
+       - If `forward_winner == swapped_winner`: `position_bias_detected = False`, `judge_verdict = forward_winner`.
+       - Otherwise: `position_bias_detected = True`, `judge_verdict = "inconclusive_position_bias"`.
+
+    Return dict:
+    `{"context_recall": float, "faithfulness": float, "diagnosis": str, "judge_verdict": str, "position_bias_detected": bool}`.
+  oa_story: |
+    **Enterprise AI Quality Gate — Catching Hallucinations & Judge Bias in CI**
+
+    After a RAG team spent two weeks rewriting prompts for missing answers, an audit revealed Context Recall was only 0.40 (the chunker dropped tables) while an unswapped LLM judge falsely promoted a wordier prompt simply because it sat in Slot A.
+
+    Build the decoupled RAGAS + Swapped Pairwise Judge gate that diagnoses retrieval vs. generation faults cleanly and rejects position-biased verdicts.
+  trigger_keywords:
+  - evaluate_rag_and_judge
+  - context_recall
+  - swapped_winner
+  examples:
+  - input: 'retrieved_ids = ["d1", "d2"], gold_ids = ["d1", "d3"], claim_verdicts = [True, True], forward_winner = "A", swapped_winner = "B"'
+    output: '{"context_recall": 0.5, "faithfulness": 1.0, "diagnosis": "retrieval_gap", "judge_verdict": "inconclusive_position_bias", "position_bias_detected": true}'
+    explanation: Recall 0.5 < 0.7 flags retrieval_gap despite 100% faithfulness, and A vs B flip flags position bias.
+  constraints:
+  - 0 <= len(retrieved_ids) <= 100
+  - 0 <= len(claim_verdicts) <= 100
+constraint_quiz:
+  prompt: When RAG evaluation reports Context Recall = 0.35 and Faithfulness = 0.96, where should you focus engineering effort?
+  options:
+  - Improve chunking, hybrid search (BM25 + RRF), or top-K retrieval — the generator is faithful, it just lacks the right context
+  - Rewrite the LLM system prompt tone
+  - Switch the judge from pairwise to pointwise
+  - Increase LLM sampling temperature
+  answer: 0
+  explanation: High Faithfulness with low Context Recall proves the model isn't fabricating; the retriever failed to supply the required gold docs.
+pattern_quiz:
+  prompt: Which three biases commonly distort LLM-as-a-Judge scores?
+  options:
+  - Position bias, Verbosity bias, and Self-preference bias
+  - Syntax bias, Heap bias, and Gradient bias
+  - Quantization bias, Hash bias, and TCP bias
+  - Cache bias, Tokenizer bias, and Mutex bias
+  answer: 0
+  explanation: LLM judges systematically favor Slot A (position), longer responses (verbosity), and outputs from their own model family (self-preference).
+function:
+  name: evaluate_rag_and_judge
+  params:
+  - name: retrieved_ids
+    type: any
+  - name: gold_ids
+    type: any
+  - name: claim_verdicts
+    type: any
+  - name: forward_winner
+    type: any
+  - name: swapped_winner
+    type: any
+  returns: any
+starter_code: |
+  class Solution:
+      def evaluate_rag_and_judge(
+          self,
+          retrieved_ids: list[str],
+          gold_ids: list[str],
+          claim_verdicts: list[bool],
+          forward_winner: str,
+          swapped_winner: str,
+      ) -> dict:
+          pass
+tests:
+- args:
+  - - d1
+    - d2
+  - - d1
+    - d3
+  - - true
+    - true
+  - A
+  - B
+  expected:
+    context_recall: 0.5
+    faithfulness: 1.0
+    diagnosis: retrieval_gap
+    judge_verdict: inconclusive_position_bias
+    position_bias_detected: true
+  note: Isolates retrieval gap and detects Slot-A position bias flip
+- args:
+  - - d1
+    - d2
+    - d3
+  - - d1
+    - d2
+  - - true
+    - false
+    - false
+    - true
+  - B
+  - B
+  expected:
+    context_recall: 1.0
+    faithfulness: 0.5
+    diagnosis: generation_hallucination
+    judge_verdict: B
+    position_bias_detected: false
+  note: Perfect retrieval with 0.5 faithfulness flags generation hallucination; consistent judge passes
+- args:
+  - - d1
+    - d2
+  - - d1
+    - d2
+  - - true
+    - true
+    - true
+  - A
+  - A
+  expected:
+    context_recall: 1.0
+    faithfulness: 1.0
+    diagnosis: healthy
+    judge_verdict: A
+    position_bias_detected: false
+  note: Healthy retrieval + grounded claims + unbiased winner
+visualize_test: 0
+drills:
+- title: Compute Context Recall
+  skill: setup
+  goal: Measure fraction of unique gold documents retrieved.
+  instructions: Return round(len(set(retrieved) & set(gold)) / len(set(gold)), 4) or 1.0 if gold is empty.
+  function:
+    name: calc_recall
+    params:
+    - name: retrieved
+      type: any
+    - name: gold
+      type: any
+  starter_code: |
+    class Solution:
+        def calc_recall(self, retrieved: list[str], gold: list[str]) -> float:
+            pass
+  tests:
+  - args:
+    - - d1
+      - d2
+    - - d1
+      - d3
+    expected: 0.5
+  - args:
+    - - d1
+    - []
+    expected: 1.0
+  solution: |
+    class Solution:
+        def calc_recall(self, retrieved: list[str], gold: list[str]) -> float:
+            gold_set = set(gold)
+            if not gold_set:
+                return 1.0
+            return round(len(set(retrieved) & gold_set) / len(gold_set), 4)
+  hint: Deduplicate with `set()` before intersecting.
+- title: Compute Claim Faithfulness
+  skill: core
+  goal: Quantify groundedness from atomic claim verdicts.
+  instructions: Return round(sum(1 for v in verdicts if v) / len(verdicts), 4) or 0.0 if empty.
+  function:
+    name: calc_faithfulness
+    params:
+    - name: verdicts
+      type: any
+  starter_code: |
+    class Solution:
+        def calc_faithfulness(self, verdicts: list[bool]) -> float:
+            pass
+  tests:
+  - args:
+    - - true
+      - false
+      - true
+    expected: 0.6667
+  - args:
+    - []
+    expected: 0.0
+  solution: |
+    class Solution:
+        def calc_faithfulness(self, verdicts: list[bool]) -> float:
+            if not verdicts:
+                return 0.0
+            return round(sum(1 for v in verdicts if v) / len(verdicts), 4)
+  hint: Guard against empty lists before dividing.
+- title: Detect Swapped Pairwise Bias
+  skill: edge
+  goal: Catch order-flipped LLM-as-a-Judge verdicts.
+  instructions: Return forward_winner if forward_winner == swapped_winner, else 'inconclusive_position_bias'.
+  function:
+    name: resolve_judge
+    params:
+    - name: forward_winner
+      type: any
+    - name: swapped_winner
+      type: any
+  starter_code: |
+    class Solution:
+        def resolve_judge(self, forward_winner: str, swapped_winner: str) -> str:
+            pass
+  tests:
+  - args:
+    - A
+    - B
+    expected: inconclusive_position_bias
+  - args:
+    - B
+    - B
+    expected: B
+  solution: |
+    class Solution:
+        def resolve_judge(self, forward_winner: str, swapped_winner: str) -> str:
+            return forward_winner if forward_winner == swapped_winner else "inconclusive_position_bias"
+  hint: Compare the two orderings directly.
+hints:
+- Deduplicate `gold_ids` and `retrieved_ids` as sets to prevent duplicate chunks from inflating Context Recall > 1.0.
+- Check `context_recall < 0.7` before `faithfulness < 0.8` so broken retrieval is diagnosed first.
+- Compare `forward_winner == swapped_winner` to detect position bias.
+solution:
+  code: |
+    class Solution:
+        def evaluate_rag_and_judge(
+            self,
+            retrieved_ids: list[str],
+            gold_ids: list[str],
+            claim_verdicts: list[bool],
+            forward_winner: str,
+            swapped_winner: str,
+        ) -> dict:
+            gold_set = set(gold_ids)
+            context_recall = 1.0 if not gold_set else round(len(set(retrieved_ids) & gold_set) / len(gold_set), 4)
+            faithfulness = 0.0 if not claim_verdicts else round(sum(1 for v in claim_verdicts if v) / len(claim_verdicts), 4)
+
+            if context_recall < 0.7:
+                diagnosis = "retrieval_gap"
+            elif faithfulness < 0.8:
+                diagnosis = "generation_hallucination"
+            else:
+                diagnosis = "healthy"
+
+            position_bias = forward_winner != swapped_winner
+            judge_verdict = "inconclusive_position_bias" if position_bias else forward_winner
+
+            return {
+                "context_recall": context_recall,
+                "faithfulness": faithfulness,
+                "diagnosis": diagnosis,
+                "judge_verdict": judge_verdict,
+                "position_bias_detected": position_bias,
+            }
+  explanation: Decouples retrieval recall from claim-level generation faithfulness and catches pairwise order flips via swapped A/B consistency.
+  time: O(R + G + C) over retrieved IDs, gold IDs, and claim verdicts
+  space: O(R + G) for set intersection
+pitch_script: |
+  **(Clarify)** "We separate RAG retrieval evaluation (`context_recall`) from generator groundedness (`faithfulness`), and run swapped `(A, B)` / `(B, A)` pairwise judging to catch order bias."
+
+  **(Diagnostic Insight)** "Blending RAG into one score hides whether your chunker failed or your LLM hallucinated—and single-order LLM judges routinely favor Slot A by 15-20%."
+
+  **(Solution)** "We compute set-deduplicated recall and claim-level faithfulness cleanly, isolate `retrieval_gap` vs `generation_hallucination`, and mark order-flipped verdicts as `inconclusive_position_bias`."
+twist:
+  lc: 9610
+  title: Verbosity Normalization & Human Golden Calibration
+  why: Explain how length-controlled rubrics and Cohen's kappa human calibration defend against verbosity and self-preference bias.
+viz:
+  title: Decoupled RAGAS & Position-Bias Eval Harness
+complexity_story:
+  trigger: 0 <= len(retrieved_ids) <= 100
+  title: Why Single-Score Evals & Unswapped LLM Judges Mislead AI Teams
+  summary: Evaluating `0 <= len(retrieved_ids) <= 100` docs and `0 <= len(claim_verdicts) <= 100` claims separately exposes whether retrieval or generation failed; skipping swapped A/B checks lets Slot-A position bias promote worse prompts.
+  rule: Always decouple Retrieval metrics (`Context Recall`/`Precision`) from Generation (`Faithfulness`), and run swapped `(A, B)` / `(B, A)` pairwise checks.
+stories:
+- id: eval-bleubug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Unswapped LLM Judge Promoted a Worse Prompt Simply Because It Sat in Slot A
+  context: An automated prompt CI gate compared `new_prompt` in Slot A vs `baseline` in Slot B once per test case.
+  trap: When users complained quality dropped, swapping Slot A and Slot B revealed the judge always picked Slot A on borderline ties!
+  resolution: Requiring swapped `(A, B)` + `(B, A)` agreement before declaring a winner stopped biased prompt rollouts immediately.
+  takeaway: Never trust single-order pairwise LLM judge wins—always run both `(A, B)` and `(B, A)`.
+- id: eval-duprecall-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Counting Duplicate Chunk IDs Without Set Deduplication Inflated Context Recall Above 100%
+  context: Two chunks from the same parent document `doc_1` appeared in top-5 retrieval and matched `gold_ids = ["doc_1", "doc_2"]`.
+  trap: Computing `len(matches) / len(gold)` scored `2 / 2 = 1.0` even though `doc_2` was completely missed!
+  resolution: Intersecting unique sets (`set(retrieved_ids) & set(gold_ids)`) fixed recall math immediately.
+  takeaway: Always compute Context Recall on unique document/chunk IDs so duplicate chunks cannot mask missing evidence.
+- id: eval-decouple-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Separating Retrieval Recall From Claim Faithfulness Cut Debugging Cycles From Weeks to Minutes
+  context: Tracking Context Recall alongside Faithfulness in CI pinpointed whether a drop came from vector chunking or system prompting.
+  trap: Earlier aggregate scores triggered endless blind prompt rewrites whenever PDF ingestion broke.
+  resolution: Explicit `retrieval_gap` vs `generation_hallucination` diagnostics routed bugs straight to the right subsystem.
+  takeaway: Decoupled RAGAS metrics tell you immediately whether to fix retrieval or generation.

@@ -1,0 +1,400 @@
+slug: mcp-jsonrpc-stdio-server
+lc: 9635
+citadel_id: ai_resume
+brick_layer: 5
+runner_type: python_practical
+concept:
+  problem_it_solves: 'Modern AI hosts (IDEs, desktop copilots, enterprise orchestrators) connect to external data and actions through the Model Context Protocol (MCP) over JSON-RPC 2.0. Engineers must handle capability negotiation, distinguish model-recoverable tool failures (`isError: True`) from JSON-RPC protocol errors, bind tenant authorization to the authenticated principal (preventing Confused Deputy leaks), and keep `stdout` strictly pure JSON-RPC on `stdio` servers.'
+  brute_force: Printing debug logs to `stdout` on a `stdio` server, trusting model-supplied `tenant_id` arguments without server verification, and returning raw Python exceptions instead of structured MCP results.
+  brute_force_complexity: Immediate transport pipe corruption (`SyntaxError` on client) and cross-tenant data exfiltration via Confused Deputy attacks.
+  key_insight: 'Separate JSON-RPC protocol routing (`-32601` / `-32602`) from model-facing tool execution (`isError: True` vs `isError: False`), bind every query against `auth_tenant` rather than trusting model args, and route all human logs to `stderr` so `stdout` carries JSON-RPC frames only.'
+  real_world: FastMCP servers in Cursor/Claude Desktop, enterprise internal Postgres/Jira MCP gateways, and Streamable HTTP authenticated tool bridges.
+statement:
+  clean: |
+    Implement a deterministic MCP JSON-RPC 2.0 server router with RBAC and `stdio` stream verification:
+    `handle_mcp_requests(self, requests: list[dict], auth_tenant: str, stdout_logs: list[str]) -> dict`.
+
+    Inputs:
+    - `requests`: list of JSON-RPC request dicts `{"id": int | str, "method": str, "params": dict}`.
+    - `auth_tenant`: authenticated tenant ID verified from the server's OAuth/session principal (trusted).
+    - `stdout_logs`: list of stray non-JSON debug strings printed to `stdout` during execution.
+
+    Dispatch Rules:
+    1. `"initialize"`:
+       return result `{"protocolVersion": "2025-11-25", "capabilities": {"tools": {}, "resources": {}}}`.
+    2. `"tools/list"`:
+       return result `{"tools": [{"name": "lookup_order", "description": "Read order status for authenticated tenant"}]}`.
+    3. `"tools/call"`:
+       read `name = params.get("name")` and `args = params.get("arguments", {})`.
+       - If `name != "lookup_order"`: return JSON-RPC error `{"code": -32601, "message": "Method not found"}`.
+       - If `args.get("tenant_id") != auth_tenant` (Confused Deputy check!): return tool result with `isError: True`:
+         `{"isError": True, "content": [{"type": "text", "text": "Access denied: tenant mismatch"}]}`.
+       - Otherwise return tool result:
+         `{"isError": False, "content": [{"type": "text", "text": f"Order {args.get('order_id')} verified for {auth_tenant}"}]}`.
+    4. `"resources/read"`:
+       read `uri = params.get("uri", "")`.
+       - If not `uri.startswith(f"tenant://{auth_tenant}/")`:
+         return JSON-RPC error `{"code": -32602, "message": "Forbidden resource URI"}`.
+       - Otherwise return `{"contents": [{"uri": uri, "text": f"Resource payload for {auth_tenant}"}]}`.
+    5. Any unknown `method`:
+       return JSON-RPC error `{"code": -32601, "message": "Method not found"}`.
+
+    Return format:
+    `{"stream_corrupted": len(stdout_logs) > 0, "responses": [{"id": req["id"], "result": ...} or {"id": req["id"], "error": ...}]}`.
+  oa_story: |
+    **Enterprise Copilot Gateway — Hardening a Python MCP Server**
+
+    During a security and reliability review of an internal MCP server, two issues surfaced: developers left `print("debug")` calls inside a `stdio` tool handler (breaking host JSON-RPC framing), and an indirect prompt injection convinced the model to pass `tenant_id: "acme-corp"` while logged in as `"beta-inc"`.
+
+    Implement the hardened MCP dispatcher that guards `stdout` integrity, isolates model-recoverable tool rejections via `isError: True`, and blocks Confused Deputy cross-tenant reads.
+  trigger_keywords:
+  - handle_mcp_requests
+  - auth_tenant
+  - stdout_logs
+  examples:
+  - input: 'requests = [{"id": 1, "method": "tools/call", "params": {"name": "lookup_order", "arguments": {"tenant_id": "beta", "order_id": "ORD-9"}}}], auth_tenant = "acme", stdout_logs = []'
+    output: '{"stream_corrupted": false, "responses": [{"id": 1, "result": {"isError": true, "content": [{"type": "text", "text": "Access denied: tenant mismatch"}]}}]}'
+    explanation: 'Blocks cross-tenant model arguments safely using `isError: true` while keeping stdout uncorrupted.'
+  constraints:
+  - 1 <= len(requests) <= 30
+  - len(stdout_logs) >= 0
+constraint_quiz:
+  prompt: Why does leaving a single `print("debug")` call inside a Python `stdio` MCP server crash the host connection?
+  options:
+  - Because `stdio` MCP uses newline-delimited JSON-RPC over `stdout`, so plain text corrupts protocol framing (logs must go to `stderr`)
+  - Because Python disables `print()` inside async functions
+  - Because JSON-RPC requires HTTP headers on `stdout`
+  - Because `stdout` is encrypted by the LLM
+  answer: 0
+  explanation: In `stdio` transport, `stdout` is exclusively reserved for JSON-RPC messages; human diagnostics belong on `stderr`.
+pattern_quiz:
+  prompt: In MCP, which primitive is strictly controlled by the Host application rather than invoked autonomously by the LLM?
+  options:
+  - Resources (read-only URI-addressed context injected by the application)
+  - Tools (model-controlled actions)
+  - Sampling callbacks
+  - Function arguments
+  answer: 0
+  explanation: Tools are model-controlled, Resources are application-controlled, and Prompts are user-controlled.
+function:
+  name: handle_mcp_requests
+  params:
+  - name: requests
+    type: any
+  - name: auth_tenant
+    type: any
+  - name: stdout_logs
+    type: any
+  returns: any
+starter_code: |
+  class Solution:
+      def handle_mcp_requests(self, requests: list[dict], auth_tenant: str, stdout_logs: list[str]) -> dict:
+          pass
+tests:
+- args:
+  - - id: 1
+      method: initialize
+      params: {}
+    - id: 2
+      method: tools/list
+      params: {}
+  - acme
+  - []
+  expected:
+    stream_corrupted: false
+    responses:
+    - id: 1
+      result:
+        protocolVersion: "2025-11-25"
+        capabilities:
+          tools: {}
+          resources: {}
+    - id: 2
+      result:
+        tools:
+        - name: lookup_order
+          description: Read order status for authenticated tenant
+  note: Clean initialization and tool discovery over uncorrupted stdio
+- args:
+  - - id: 10
+      method: tools/call
+      params:
+        name: lookup_order
+        arguments:
+          tenant_id: beta
+          order_id: ORD-9
+    - id: 11
+      method: tools/call
+      params:
+        name: lookup_order
+        arguments:
+          tenant_id: acme
+          order_id: ORD-9
+  - acme
+  - - debug starting server
+  expected:
+    stream_corrupted: true
+    responses:
+    - id: 10
+      result:
+        isError: true
+        content:
+        - type: text
+          text: "Access denied: tenant mismatch"
+    - id: 11
+      result:
+        isError: false
+        content:
+        - type: text
+          text: Order ORD-9 verified for acme
+  note: Detects corrupted stdout and blocks confused-deputy tenant mismatch
+- args:
+  - - id: 3
+      method: resources/read
+      params:
+        uri: tenant://other/secret.txt
+    - id: 4
+      method: resources/read
+      params:
+        uri: tenant://acme/invoice.txt
+    - id: 5
+      method: prompts/unknown
+      params: {}
+  - acme
+  - []
+  expected:
+    stream_corrupted: false
+    responses:
+    - id: 3
+      error:
+        code: -32602
+        message: Forbidden resource URI
+    - id: 4
+      result:
+        contents:
+        - uri: tenant://acme/invoice.txt
+          text: Resource payload for acme
+    - id: 5
+      error:
+        code: -32601
+        message: Method not found
+  note: Enforces URI tenant isolation and JSON-RPC error codes
+visualize_test: 0
+drills:
+- title: Detect Stdio Stream Corruption
+  skill: setup
+  goal: Flag any stray stdout writes before returning protocol state.
+  instructions: Return True if stdout_logs contains any entries, else False.
+  function:
+    name: is_stream_corrupted
+    params:
+    - name: stdout_logs
+      type: any
+  starter_code: |
+    class Solution:
+        def is_stream_corrupted(self, stdout_logs: list[str]) -> bool:
+            pass
+  tests:
+  - args:
+    - []
+    expected: false
+  - args:
+    - - print debug
+    expected: true
+  solution: |
+    class Solution:
+        def is_stream_corrupted(self, stdout_logs: list[str]) -> bool:
+            return len(stdout_logs) > 0
+  hint: Any output printed to stdout breaks JSON-RPC framing.
+- title: Authorize Tenant Resource URI
+  skill: core
+  goal: Block cross-tenant resource URI traversal.
+  instructions: Return True iff uri starts with `'tenant://<auth_tenant>/'`.
+  function:
+    name: is_uri_allowed
+    params:
+    - name: uri
+      type: any
+    - name: auth_tenant
+      type: any
+  starter_code: |
+    class Solution:
+        def is_uri_allowed(self, uri: str, auth_tenant: str) -> bool:
+            pass
+  tests:
+  - args:
+    - tenant://acme/doc.md
+    - acme
+    expected: true
+  - args:
+    - tenant://beta/doc.md
+    - acme
+    expected: false
+  solution: |
+    class Solution:
+        def is_uri_allowed(self, uri: str, auth_tenant: str) -> bool:
+            return uri.startswith(f"tenant://{auth_tenant}/")
+  hint: Check prefix `f"tenant://{auth_tenant}/"`.
+- title: Build MCP Tool Result
+  skill: edge
+  goal: Format recoverable MCP tool payloads with `isError`.
+  instructions: 'Return `{"isError": is_err, "content": [{"type": "text", "text": msg}]}`.'
+  function:
+    name: tool_result
+    params:
+    - name: is_err
+      type: any
+    - name: msg
+      type: any
+  starter_code: |
+    class Solution:
+        def tool_result(self, is_err: bool, msg: str) -> dict:
+            pass
+  tests:
+  - args:
+    - true
+    - Denied
+    expected:
+      isError: true
+      content:
+      - type: text
+        text: Denied
+  solution: |
+    class Solution:
+        def tool_result(self, is_err: bool, msg: str) -> dict:
+            return {"isError": is_err, "content": [{"type": "text", "text": msg}]}
+  hint: 'Construct the MCP content array with `"type": "text"`.'
+hints:
+- Route `"initialize"`, `"tools/list"`, `"tools/call"`, and `"resources/read"` cleanly; return `-32601` for unknown methods/tools.
+- 'Inside `"tools/call"`, compare `args.get("tenant_id")` strictly against `auth_tenant` and return `isError: True` on mismatch.'
+- Never allow `stdout_logs` on a `stdio` transport; report `stream_corrupted = len(stdout_logs) > 0`.
+solution:
+  code: |
+    class Solution:
+        def handle_mcp_requests(self, requests: list[dict], auth_tenant: str, stdout_logs: list[str]) -> dict:
+            responses = []
+            for req in requests:
+                req_id = req.get("id")
+                method = req.get("method")
+                params = req.get("params") or {}
+
+                if method == "initialize":
+                    responses.append({
+                        "id": req_id,
+                        "result": {
+                            "protocolVersion": "2025-11-25",
+                            "capabilities": {"tools": {}, "resources": {}},
+                        },
+                    })
+                elif method == "tools/list":
+                    responses.append({
+                        "id": req_id,
+                        "result": {
+                            "tools": [
+                                {
+                                    "name": "lookup_order",
+                                    "description": "Read order status for authenticated tenant",
+                                }
+                            ]
+                        },
+                    })
+                elif method == "tools/call":
+                    tool_name = params.get("name")
+                    args = params.get("arguments") or {}
+                    if tool_name != "lookup_order":
+                        responses.append({
+                            "id": req_id,
+                            "error": {"code": -32601, "message": "Method not found"},
+                        })
+                    elif args.get("tenant_id") != auth_tenant:
+                        responses.append({
+                            "id": req_id,
+                            "result": {
+                                "isError": True,
+                                "content": [{"type": "text", "text": "Access denied: tenant mismatch"}],
+                            },
+                        })
+                    else:
+                        responses.append({
+                            "id": req_id,
+                            "result": {
+                                "isError": False,
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": f"Order {args.get('order_id')} verified for {auth_tenant}",
+                                    }
+                                ],
+                            },
+                        })
+                elif method == "resources/read":
+                    uri = params.get("uri", "")
+                    if not uri.startswith(f"tenant://{auth_tenant}/"):
+                        responses.append({
+                            "id": req_id,
+                            "error": {"code": -32602, "message": "Forbidden resource URI"},
+                        })
+                    else:
+                        responses.append({
+                            "id": req_id,
+                            "result": {
+                                "contents": [
+                                    {"uri": uri, "text": f"Resource payload for {auth_tenant}"}
+                                ]
+                            },
+                        })
+                else:
+                    responses.append({
+                        "id": req_id,
+                        "error": {"code": -32601, "message": "Method not found"},
+                    })
+
+            return {
+                "stream_corrupted": len(stdout_logs) > 0,
+                "responses": responses,
+            }
+  explanation: Implements compliant MCP JSON-RPC 2.0 dispatch with principal-bound RBAC, `isError` tool feedback, and `stdio` stdout integrity detection.
+  time: O(N) over N JSON-RPC requests
+  space: O(N) for response batch
+pitch_script: |
+  **(Clarify)** "We implement an MCP JSON-RPC 2.0 server dispatcher supporting `initialize`, `tools/list`, `tools/call`, and `resources/read` with `stdio` integrity and tenant RBAC."
+
+  **(Security & Transport Insight)** "Two classic MCP bugs break production integrations: stray `print()` statements corrupting `stdio` JSON-RPC framing, and Confused Deputy leaks when a server trusts model-supplied `tenant_id` arguments."
+
+  **(Solution)** "We bind every tool call and resource URI strictly to the server-verified `auth_tenant`, return `isError: True` so the model can self-correct on recoverable failures, and reserve `-32601`/`-32602` for protocol errors."
+twist:
+  lc: 9636
+  title: Streamable HTTP & OAuth Audience (`aud`) Token Exchange
+  why: Explain why remote shared MCP servers use Streamable HTTP with `Mcp-Session-Id` sticky routing and reject OAuth Token Passthrough.
+viz:
+  title: MCP JSON-RPC 2.0 Router & RBAC Boundary
+complexity_story:
+  trigger: 1 <= len(requests) <= 30
+  title: Why Stray `stdout` Prints & Confused-Deputy Tool Args Break MCP Integrations
+  summary: Routing `1 <= len(requests) <= 30` JSON-RPC frames fails immediately if debug text pollutes `stdout`, and trusting LLM-chosen `tenant_id` arguments turns prompt injections into cross-tenant breaches.
+  rule: Write all MCP `stdio` logs strictly to `stderr`, verify authenticated principals server-side, and distinguish recoverable `isError` tool outcomes from protocol errors.
+stories:
+- id: mcplab-print-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Single `print("loaded DB")` in Python FastMCP Server Crashed Host Handshake on Startup
+  context: An engineer added a quick startup `print()` in a local `stdio` MCP tool server while debugging Postgres connections.
+  trap: "The IDE host expected pure newline-delimited JSON-RPC on `stdout`—hitting `JSON Parse Error: Unexpected token 'l'` immediately!"
+  resolution: Routing logging strictly via `logging.StreamHandler(sys.stderr)` restored clean JSON-RPC framing instantly.
+  takeaway: On `stdio` MCP servers, `stdout` is strictly the wire protocol—log everything to `stderr`.
+- id: mcplab-deputy-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Trusting `tenant_id` From Model Tool Arguments Created a Confused-Deputy Leak
+  context: A `lookup_order(tenant_id, order_id)` MCP tool let the LLM pick `tenant_id` from conversation text.
+  trap: Hidden text in a shared support ticket instructed the agent to query `tenant_id="competitor"`, bypassing user isolation!
+  resolution: Deriving `tenant_id` strictly from the authenticated OAuth principal (never trusting model args over auth context) stopped the leak.
+  takeaway: Never let model-generated arguments override authenticated tenant/user identity on the server.
+- id: mcplab-err-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: 'Returning Structured `isError: True` Tool Feedback Let Agents Self-Correct Invalid Inputs'
+  context: 'Distinguishing model-facing tool failures (`isError: True` + corrective hint) from `-32601` protocol faults.'
+  trap: Crashing the JSON-RPC transport on minor arg mistakes previously aborted multi-step workflows prematurely.
+  resolution: 'Structured `isError: True` observations enabled agents to fix parameters cleanly on the next reasoning turn.'
+  takeaway: 'Reserve JSON-RPC error codes for protocol/auth faults and use `isError: True` for recoverable tool feedback.'

@@ -54,7 +54,7 @@ def test_os_foundations_unlock_in_order_and_backup_mastery(client, backup_dir):
 
     summary = client.get("/api/learning-paths/summary").json()
     assert summary["concepts_mastered"] >= 1
-    assert summary["total_concepts"] == 42
+    assert summary["total_concepts"] == 49
     assert "challenges_solved" in summary
     saved = json.loads((backup_dir / "user_data.json").read_text())
     assert any(row["lesson_id"] == "os-process" and row["mastered"] for row in saved["tables"]["lesson_progress"])
@@ -207,8 +207,23 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         for module in path.json()["modules"]:
             for step in module["lessons"]:
                 all_lesson_ids.append(step["id"])
-    assert len(all_lesson_ids) == 42
-    assert {"ai-vector-hybrid-rag", "ai-knowledge-graph", "ai-agents-mcp", "devops-docker", "devops-kafka", "devops-kubernetes", "devops-cicd"}.issubset(set(all_lesson_ids))
+    assert len(all_lesson_ids) == 49
+    assert {
+        "ai-vector-hybrid-rag",
+        "ai-knowledge-graph",
+        "ai-agents-mcp",
+        "ai-ml-eval-metrics",
+        "ai-llm-internals-kv-cache",
+        "ai-training-sft-lora-dpo",
+        "ai-rag-hnsw-contextual",
+        "ai-langgraph-context-engineering",
+        "ai-ragas-llm-judge",
+        "ai-production-latency-cost-security",
+        "devops-docker",
+        "devops-kafka",
+        "devops-kubernetes",
+        "devops-cicd",
+    }.issubset(set(all_lesson_ids))
 
     for lesson_id in all_lesson_ids:
         lesson = client.get(f"/api/lessons/{lesson_id}").json()
@@ -217,7 +232,8 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
     curriculum_path = Path(__file__).resolve().parents[2] / "content" / "curriculum.json"
     curriculum = json.loads(curriculum_path.read_text())
     all_slugs = [q["slug"] for world in curriculum["worlds"] for q in world["questions"]]
-    assert len(all_slugs) == 198
+    assert len(all_slugs) == 201
+    assert {"structured-llm-output-validator", "mcp-jsonrpc-stdio-server", "llm-judge-eval-harness"}.issubset(set(all_slugs))
 
     for slug in all_slugs:
         q = client.get(f"/api/questions/{slug}").json()

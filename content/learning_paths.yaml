@@ -3271,6 +3271,541 @@ modules:
           safely across all teams.
         takeaway: 'Interview punchline: Agents = bounded state machines (`max_steps` + Pydantic + RBAC); MCP = standardized
           `Tools`/`Resources`/`Prompts` interface.'
+- id: ai-internals-and-adaptation
+  citadel_id: ai_resume
+  title: LLM internals, KV cache, and adaptation
+  summary: Understand evaluation gates, KV-cache memory, PagedAttention, LoRA/QLoRA, DPO, and GRPO without textbook math overload.
+  position: 2
+  cue_card:
+    elevator_pitch: Precision/Recall catch imbalanced failures, KV-cache sizing plus PagedAttention govern LLM serving throughput, and SFT/LoRA/DPO/GRPO teach behavior while RAG supplies dynamic facts.
+    pillars:
+    - Never trust raw accuracy on imbalanced data; separate retrieval precision/recall from model calibration.
+    - KV caching avoids O(N^2) recomputation per token, while PagedAttention prevents 60-80% VRAM fragmentation.
+    - Prompt/CAG/RAG supply changing facts; SFT, LoRA/QLoRA, DPO, and GRPO shape behavior, format, and reasoning.
+    - DPO drops PPO's reward model via relative preference margins, while GRPO uses group-normalized rollout advantages.
+    tradeoffs:
+    - Fine-tuning lowers per-call prompt overhead on narrow tasks, but creates stale facts and catastrophic forgetting risks when data changes weekly.
+    candidate_trap: Claiming DPO always increases the absolute probability of the chosen answer (DPO optimizes relative margin; both chosen and rejected probabilities can fall).
+  lessons:
+  - id: ai-ml-eval-metrics
+    title: Why 97% accuracy lies (Precision, Recall & Leakage)
+    summary: Build intuition for imbalanced classes, confusion matrices, Precision vs. Recall, and silent train/test data leakage.
+    position: 1
+    prerequisites:
+    - ai-model
+    content:
+      situation: A fraud detector reports 97% accuracy on a held-out test split, yet misses 9 out of 10 fraudulent transactions in production.
+      explanation: When 97% of transactions are legitimate and only 3% are fraud, a broken model that predicts "legitimate" for every single row achieves 97% accuracy while catching zero fraud. Precision measures how many flagged alerts were truly positive (avoiding false alarms), while Recall measures how many real positives you caught (avoiding missed failures). Training splits can also lie via data leakage—like normalizing statistics across the whole dataset before splitting or leaving future timestamps in features.
+      terms:
+      - name: Precision
+        meaning: "Of everything the model flagged positive, how many actually were positive (TP / (TP + FP))."
+      - name: Recall
+        meaning: "Of all real positives in the world, how many the model caught (TP / (TP + FN))."
+      - name: Data leakage
+        meaning: Accidental use of test-set or future information during training, inflating offline scores unrealistically.
+      worked_example: In cancer screening or fraud detection, missing a true positive is expensive, so you tune the decision threshold for high Recall and monitor Precision-Recall AUC instead of raw accuracy.
+      second_example_prompt: You split customer support tickets randomly by row before training a churn model, and validation F1 hits 0.99, then collapses in production. Why?
+      second_example: Multiple tickets from the same customer landed in both train and validation splits—leaking customer-specific IDs and future churn signals across the split instead of splitting chronologically or by customer group.
+      misconception: High accuracy or ROC-AUC does not guarantee production usefulness when positives are rare (1-3%); always inspect Precision-Recall curves and business cost per false negative.
+      checks:
+      - prompt: A spam/fraud model has 99% accuracy on a dataset with 1% positives because it predicts "not fraud" every time. What is its Recall?
+        choices:
+        - 0% — it caught zero actual fraud cases.
+        - 99% — matching its overall accuracy.
+        - 50% — half of the baseline.
+        answer: 0
+        explanation: Recall = TP / (TP + FN). With 0 true positives predicted, Recall is 0% despite 99% accuracy.
+      - prompt: Which failure mode causes a pipeline to score 0.98 offline yet fail immediately on live user traffic?
+        choices:
+        - Using float32 instead of float64 weights.
+        - Data leakage — fitting scalers, embeddings, or time-overlapping rows across train and test splits before splitting.
+        - Plotting a confusion matrix with matplotlib.
+        answer: 1
+        explanation: Fitting preprocessing on the combined dataset or leaking future/entity rows into train inflates offline metrics without generalizing.
+      sources:
+      - https://scikit-learn.org/stable/modules/model_evaluation.html
+      stories:
+      - id: aiml-acc-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: 98.5% Accurate Fraud Classifier Missed 100% of Chargeback Attacks Overnight
+        context: A junior data pipeline optimized classification accuracy on an imbalanced fintech ledger (1.5% fraud rate).
+        trap: Under heavy class imbalance, predicting "safe" on every transaction yielded 98.5% accuracy while letting every stolen card through!
+        resolution: Switching optimization metrics to PR-AUC, cost-weighted thresholds, and minimum Recall gates caught 88% of fraud before checkout.
+        takeaway: Never report raw accuracy on imbalanced classification; lead with Precision, Recall, F1, and PR-AUC.
+      - id: aiml-leak-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: Random Row Shuffling on Time-Series Churn Data Leaked Future Payments Into Training
+        context: An ML engineer called `train_test_split(..., shuffle=True)` on monthly subscription logs across users.
+        trap: Future rows from December leaked target behavior for November rows of the same user—producing 99% offline F1 and 52% live accuracy!
+        resolution: Grouping splits by `user_id` and enforcing strict time-ordered cutoffs eliminated target leakage cleanly.
+        takeaway: Split temporal or multi-row user data by time and entity ID, never blind random row shuffling.
+      - id: aiml-thresh-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: Decoupling Raw Probability Calibration From Business Decision Thresholds Cut False Pages 60%
+        context: Instead of hardcoding `p > 0.5`, an alert classifier calibrated probabilities and tuned separate thresholds for auto-block vs. human review.
+        trap: Default 0.5 cutoffs treated a 51% spam guess identically to a 99% certainty hit.
+        resolution: Two-tier thresholds (`> 0.92` auto-action, `0.60-0.92` human queue) balanced Recall and precision cleanly.
+        takeaway: Separate model scoring from decision thresholds; tune thresholds against real false-positive vs. false-negative costs.
+  - id: ai-llm-internals-kv-cache
+    title: Tokenization, KV cache, PagedAttention & serving
+    summary: Learn why BPE tokenization skews non-English cost, how KV cache grows with context, and how vLLM PagedAttention scales batching.
+    position: 2
+    prerequisites:
+    - ai-ml-eval-metrics
+    content:
+      situation: A single GPU server runs fine for 1 concurrent user, then hits CUDA Out-Of-Memory as soon as 12 users send 8k-token prompts simultaneously.
+      explanation: LLMs break text into subword tokens via Byte Pair Encoding (BPE)—common English words take 1 token while code symbols or Indian languages often split into 3-5x more tokens, inflating both latency and cost. During autoregressive generation, transformers cache Key and Value tensors (`KV cache`) from prior tokens so they do not recompute attention from scratch at every token step. Traditional engines pre-allocate one giant contiguous VRAM slab up to `max_seq_len` per request, wasting 60-80% of GPU memory—so vLLM borrows OS virtual-memory paging (`PagedAttention`) to pack fixed-size KV blocks non-contiguously, paired with continuous batching that frees finished slots on every token step.
+      terms:
+      - name: BPE tokenization
+        meaning: Subword compression; rare strings, JSON whitespace, or non-English scripts split into many more tokens per word.
+      - name: KV cache
+        meaning: Cached Key and Value matrices from previous tokens (2 x layers x heads x head_dim x seq_len x bytes) avoiding O(N^2) work per step.
+      - name: PagedAttention
+        meaning: Splitting KV cache into small non-contiguous VRAM pages (like OS virtual memory) to eliminate reservation waste and boost batch size.
+      worked_example: A 32-layer model with 8 KV heads (GQA), dim 128, FP16 (2 bytes) over 4,096 tokens uses `2 * 32 * 8 * 128 * 4096 * 2 = 268 MB` of KV cache for just one active request—before counting batching.
+      second_example_prompt: Ten users send prompts ranging from 100 tokens to 4,000 tokens. Why does static batching stall the 100-token users?
+      second_example: Static batching waits for the slowest 4,000-token sequence to hit `<EOS>` before returning any slot; continuous (iteration-level) batching evicts finished requests immediately after each generated token.
+      misconception: KV cache stores attention Keys and Values per active request, not static model weights—meaning longer contexts and larger batch sizes directly consume VRAM linearly.
+      visual:
+        kind: model
+        title: Naive Contiguous KV Slab vs. vLLM PagedAttention Blocks
+        tracks:
+        - id: contiguous
+          title: Contiguous pre-allocation
+          steps:
+          - label: Reserve max_seq_len=4096
+            explanation: User A asks a 300-token question, yet the engine reserves a contiguous 4,096-token VRAM slab.
+            state:
+              Used KV tokens: 300 tokens
+              Reserved VRAM: 4,096 tokens
+              Wasted slab: 92% locked idle
+          - label: Concurrency ceiling hit
+            explanation: 12 short requests fill VRAM with empty reservations and trigger OOM or queueing.
+            state:
+              Active requests: 12 stalled
+              Internal waste: 60-80% VRAM
+              Throughput: Low batch size
+        - id: paged
+          title: PagedAttention + continuous batching
+          steps:
+          - label: Allocate 16-token KV pages
+            explanation: A logical block table maps only the 19 physical 16-token pages actually needed right now.
+            state:
+              Used KV tokens: 300 tokens
+              Allocated pages: 19 non-contiguous blocks
+              Wasted slab: < 4% (last partial page)
+          - label: Evict <EOS> per token step
+            explanation: As soon as User A finishes, continuous batching frees those pages for User M immediately.
+            state:
+              Active requests: 3-4x higher concurrency
+              Memory waste: < 4%
+              Tail latency: No head-of-line blocking
+      checks:
+      - prompt: How does vLLM PagedAttention reduce GPU out-of-memory errors under concurrent traffic?
+        choices:
+        - By deleting system prompts after token 1.
+        - By paging KV caches into small fixed-size non-contiguous blocks via a block table, removing huge contiguous pre-allocations.
+        - By running attention on CPU RAM instead of GPU VRAM.
+        answer: 1
+        explanation: PagedAttention eliminates internal and external KV-cache fragmentation just like OS virtual memory paging.
+      - prompt: Why does static batching hurt p95 latency when short and long prompts arrive together?
+        choices:
+        - BPE tokenizers run slower on short strings.
+        - PagedAttention blocks requests below 1,000 tokens.
+        - Short sequences cannot exit the batch until the longest sequence finishes generating `<EOS>`.
+        answer: 2
+        explanation: Continuous (iteration-level) batching solves this by evicting completed sequences on every token iteration.
+      sources:
+      - https://arxiv.org/abs/2309.06180
+      stories:
+      - id: aikv-oom-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Contiguous `max_model_len=32768` KV Pre-Allocation Crashed Single-GPU Pod at 6 Concurrent Users
+        context: A team deployed an open-weight 8B model with a naive HuggingFace generate loop configured for 32k context.
+        trap: Every incoming 200-token request reserved a full 32k contiguous KV buffer—exhausting 24 GB VRAM after 6 simultaneous calls!
+        resolution: Migrating serving to vLLM with PagedAttention and continuous batching lifted concurrent throughput 4x on the exact same GPU.
+        takeaway: Model weights are fixed; concurrency at runtime is bounded by KV-cache footprint and fragmentation.
+      - id: aikv-bpe-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: Estimating Multilingual Customer Support Costs Using `len(text.split()) * 1.3` Blew Token Budgets 3x
+        context: An engineering team sized context limits using English word-count heuristics for a Kannada/Hindi/English support bot.
+        trap: Non-Latin scripts and JSON wrappers fragmented into 4-5x more BPE subword tokens than English words—truncating prompts mid-sentence!
+        resolution: Counting tokens directly with the target model's tokenizer (`tiktoken` / model `countTokens`) caught overflows before inference.
+        takeaway: Never guess token counts from word counts; tokenize explicitly and track KV/context budgets in tokens.
+      - id: aikv-gqa-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: Grouped-Query Attention (GQA) + Prefix KV Caching Cut Time-to-First-Token by 70%
+        context: Combining a GQA model (fewer KV heads to cache) with provider prefix caching reused the shared 4k system rubric across calls.
+        trap: Re-running the pre-fill pass on an identical 4,000-token policy prompt wasted 900ms on every single user query.
+        resolution: Prefix caching hit pre-computed KV blocks directly in VRAM, cutting TTFT from 1.2s to 340ms and slashing input costs.
+        takeaway: Keep static instructions and schemas at the very top of your prompt so prefix KV caching can hit reliably.
+  - id: ai-training-sft-lora-dpo
+    title: SFT, LoRA/QLoRA, DPO, GRPO & RAG vs. Fine-Tuning
+    summary: Know what each post-training stage changes, DPO and GRPO traps, and when Prompting, RAG, CAG, or Fine-Tuning wins.
+    position: 3
+    prerequisites:
+    - ai-llm-internals-kv-cache
+    content:
+      situation: A startup spends three weeks QLoRA fine-tuning a 7B model on weekly product PDFs, only to discover prices change every Monday and the model hallucinates old rates.
+      explanation: Post-training shapes *how* a model behaves, not live mutable facts. **Pre-training** learns language and general world knowledge; **SFT (Supervised Fine-Tuning)** teaches instruction following and output formats (masking prompt tokens out of loss); **DPO** aligns preferences directly on chosen vs. rejected pairs without PPO's separate reward/critic models; and **GRPO** optimizes reasoning models by scoring a group of $G$ rollouts with verifiable rewards and normalizing group advantages. **LoRA** freezes base weights $W_0$ and learns tiny low-rank adapters $B \cdot A$, while **QLoRA** quantizes the frozen base to 4-bit (`nf4` + double quantization) so 7B-70B models train on modest GPUs.
+      terms:
+      - name: LoRA & QLoRA
+        meaning: Low-rank adapter matrices added to frozen weights; QLoRA stores the frozen base in 4-bit NF4 + double quantization to slash VRAM.
+      - name: DPO vs. GRPO
+        meaning: DPO widens the log-prob margin between chosen/rejected pairs without a reward model; GRPO computes relative advantages across G sampled rollouts using a verifier.
+      - name: CAG vs. RAG vs. Fine-Tuning
+        meaning: CAG caches small static docs in prompt prefix; RAG retrieves dynamic/RBAC docs; Fine-tuning teaches style, format, or narrow model distillation.
+      worked_example: To enforce a strict medical triage style and JSON format at 5x lower cost, fine-tune a small 8B model via LoRA; to answer questions over daily updated insurance PDFs with citations, use RAG.
+      second_example_prompt: During GRPO training on math/code reasoning, a batch of 8 rollouts for a hard problem all fail and receive reward `[0, 0, 0, 0, 0, 0, 0, 0]`. What happens to the advantage update?
+      second_example: Because GRPO normalizes advantages within the group, zero variance (`std == 0`) produces zero reward advantage signal for that prompt—leaving only KL divergence regularization.
+      misconception: Lower DPO training loss does not guarantee the absolute probability of the chosen answer went up; DPO widens the relative gap against the rejected answer, so both probabilities can actually drop unless monitored.
+      checks:
+      - prompt: When should you choose RAG over LoRA/QLoRA fine-tuning?
+        choices:
+        - When you want to distill a 70B model into an 8B model for tone/style.
+        - When knowledge changes frequently, requires per-user RBAC access isolation, and needs grounded source citations.
+        - When you have zero documents to look up.
+        answer: 1
+        explanation: RAG handles dynamic facts, citations, and tenant ACL isolation cleanly; fine-tuning teaches behavior, style, and format.
+      - prompt: What happens in GRPO when all G sampled completions for a prompt earn identical rewards?
+        choices:
+        - Group-normalized advantages become zero, giving no reward-based policy gradient for that prompt.
+        - The GPU automatically switches to QLoRA 4-bit mode.
+        - The reward model doubles the learning rate.
+        answer: 0
+        explanation: Zero reward variance inside a rollout group collapses relative advantage `(r_i - mean) / std` to 0.
+      sources:
+      - https://arxiv.org/abs/2305.14314
+      - https://arxiv.org/abs/2305.18290
+      stories:
+      - id: aitune-stale-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: QLoRA Fine-Tuning on Weekly Pricing PDFs Shipped Stale Prices Every Monday
+        context: An e-commerce team fine-tuned Llama-3 on catalog PDFs thinking it would replace vector search.
+        trap: Every weekly price change required re-training and re-deploying weights, while the model still blended old and new prices confidently!
+        resolution: Moving dynamic catalog facts to Hybrid RAG + RBAC and reserving LoRA strictly for structured tone/format fixes cured staleness immediately.
+        takeaway: Rule of thumb — RAG/CAG is for knowledge & freshness; Fine-tuning (SFT/LoRA/DPO) is for behavior, style, and distillation.
+      - id: aitune-dpo-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Blindly Optimizing DPO Loss Shrank Both Chosen and Rejected Probabilities Into Gibberish
+        context: A post-training run celebrated smoothly falling DPO loss over 3 epochs on preference pairs.
+        trap: Because DPO optimizes the relative log-ratio margin `(chosen - rejected)`, absolute chosen probability drifted downward—causing weird repetitive outputs!
+        resolution: Tracking absolute chosen log-probs alongside margin loss and pairing SFT NLL regularization stabilized generation quality.
+        takeaway: In DPO, watch both the preference margin AND the absolute probability of chosen responses—never loss alone.
+      - id: aitune-distill-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: SFT + LoRA Distilled a 400ms Frontier Classifier Into a 35ms 3B Model (90% Cost Drop)
+        context: Once 15,000 golden support-ticket classifications were verified from a frontier model, a small 3B LoRA adapter matched 98% F1 locally.
+        trap: Calling a frontier reasoning API for narrow 6-class routing burned $18,000/month unnecessarily.
+        resolution: Prompting proved the task first, golden traces fed LoRA SFT, and serving the 3B model cut cost 90% and latency 10x.
+        takeaway: Prove viability with prompting/RAG first, then use SFT/LoRA to distill high-volume narrow tasks into cheap fast models.
+- id: ai-production-rag-and-evals
+  citadel_id: ai_resume
+  title: Advanced RAG, LangGraph guardrails, evals & production
+  summary: Master HNSW metadata filtering, Contextual Retrieval, LangGraph interrupt() safety, RAGAS/Judge biases, and production AI security.
+  position: 3
+  cue_card:
+    elevator_pitch: Production AI engineering combines filter-aware Hybrid RAG and tenant-isolated semantic caches with idempotent LangGraph loops, de-biased RAGAS/Judge evals, and strict guardrail/auth boundaries.
+    pillars:
+    - HNSW tuning (M, efSearch) interacts sharply with metadata pre-filtering vs. post-filtering and tenant ACL boundaries.
+    - Context Engineering manages working memory, prefix caching, and constrained JSON decoding rather than prompt wording alone.
+    - LangGraph checkpoints do not make external writes transactional; place side effects after interrupt() with idempotency keys.
+    - RAGAS decouples retrieval from generation; LLM-as-a-Judge requires A/B position swapping and human golden calibration.
+    tradeoffs:
+    - Cross-encoder rerankers and contextual chunking lift recall meaningfully but add ingestion cost and 50-150ms query latency.
+    candidate_trap: Putting a semantic cache in front of a multi-tenant RAG app without tenant/ACL key scoping leaks private answers across users.
+  lessons:
+  - id: ai-rag-hnsw-contextual
+    title: HNSW, metadata filtering, Contextual RAG & semantic cache
+    summary: Understand why filtered HNSW queries degrade, how Contextual Retrieval saves fragmented chunks, and how semantic caches leak tenant data.
+    position: 1
+    prerequisites:
+    - ai-vector-hybrid-rag
+    - ai-knowledge-graph
+    content:
+      situation: An unfiltered HNSW vector index returns 50 neighbors in 18 ms with 96% recall, yet adding a tenant/category filter causes it to return only 11 results in 140 ms—and a shared semantic cache leaks Tenant A's revenue to Tenant B.
+      explanation: HNSW organizes vectors into a multi-layer skip-list graph (`M` controls edges per node, `efSearch` controls query exploration width). Adding strict metadata filters breaks naive HNSW in two ways; aggressive **pre-filtering** prunes so many graph nodes that traversal gets stranded in disconnected pockets, while **post-filtering** fetches top-K first and discards unauthorized rows afterward—leaving too few results and risking ACL leaks if caches or prompts inspect pre-filtered data. Meanwhile, **Contextual Retrieval** prepends a short document-level summary sentence to each chunk before embedding + BM25 indexing so isolated chunks ("Revenue rose 4%") keep their company/quarter identity.
+      terms:
+      - name: HNSW (M & efSearch)
+        meaning: Multi-layer graph index; M sets graph connectivity/RAM, while higher efSearch raises recall at higher p95 latency.
+      - name: Pre-filter vs. Post-filter
+        meaning: Pre-filtering narrows eligible IDs during index search; post-filtering filters after top-K, risking empty results or ACL leaks unless overfetched safely.
+      - name: Contextual Retrieval
+        meaning: Prepending a concise document-context prefix to every chunk before embedding and BM25 indexing so fragments stay self-contained.
+      worked_example: Prefixing every chunk with `"From Acme FY25 Q3 Earnings, Section Liquidity:"` before indexing prevents cross-company collisions, while partitioning the Redis semantic cache key by `(tenant_id, role_scope)` blocks cross-tenant cache leaks.
+      second_example_prompt: An enterprise RAG bot serves 50 corporate tenants and caches frequent answers by embedding similarity (`cosine > 0.94`). What goes wrong if User B asks "Summarize our Q3 layoffs"?
+      second_example: Without mandatory `tenant_id` namespace partitioning before similarity matching, User B hits User A's cached embedding answer and reads User A's confidential memo.
+      misconception: Vector databases do not automatically protect multi-tenant data when you add an LLM semantic cache in front of them; every cache lookup and index filter must enforce tenant ACLs deterministically outside the LLM.
+      checks:
+      - prompt: Why can post-filtering after an unfiltered HNSW top-20 search fail on selective tenant or stock filters?
+        choices:
+        - If 18 of the top 20 global neighbors fail the filter, only 2 results survive (or 0)—unless you use filter-aware search or iterative overfetching.
+        - HNSW automatically converts post-filters into exact SQL joins.
+        - Cosine similarity stops working when metadata strings exist.
+        answer: 0
+        explanation: Discarding non-matching vectors after a fixed top-K lookup starves results whenever the filter selectivity is tight.
+      - prompt: What security incident occurs if a semantic cache keys only on query embedding similarity?
+        choices:
+        - Embedding vectors double in RAM every hour.
+        - BM25 stops matching product SKUs.
+        - Cross-tenant data leakage — Tenant B asking a similar phrasing receives Tenant A's cached private response.
+        answer: 2
+        explanation: Semantic caches must partition/pre-filter by tenant and permission scope before comparing query similarity.
+      sources:
+      - https://www.anthropic.com/news/contextual-retrieval
+      stories:
+      - id: airag-semcache-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Shared Semantic Cache Leaked Tenant A's Financial Summary to Tenant B on Identical Phrasing
+        context: A B2B copilot added a Redis vector cache (`threshold = 0.93`) in front of RAG to cut latency from 2s to 80ms.
+        trap: Two different customers asked `"What is our Q3 net burn?"`—hitting the same embedding cache entry and exposing private figures across companies!
+        resolution: Scoping every semantic cache namespace strictly by `(tenant_id, acl_group)` before similarity lookup closed the leak permanently.
+        takeaway: Never cache RAG answers purely by semantic query vector; always key by tenant and permission scope first.
+      - id: airag-filter-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: Letting an LLM Generate Raw Metadata Filter Strings Exposed Cross-Tenant Documents
+        context: An agent translated user text into `filter="dept == 'finance' AND tenant == '...'"` directly in the prompt.
+        trap: An indirect prompt injection inside an indexed ticket told the model to drop the `tenant` predicate—exfiltrating rows across tenants!
+        resolution: Enforcing tenant and RBAC metadata filters strictly in trusted server middleware (never LLM-generated) locked isolation down.
+        takeaway: Security filters (`tenant_id`, ACLs) belong in deterministic server code—never let the LLM write or override them.
+      - id: airag-ctx-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: Prepending 60-Token Document Context Before Hybrid Indexing Cut Retrieval Failures by 45%
+        context: Financial table chunks like `"Operating margin fell 2.1% YoY"` lacked entity and year names after fixed splitting.
+        trap: Both BM25 and dense vectors confused chunks across five different subsidiaries and fiscal years.
+        resolution: Generating a cached 1-sentence contextual header per chunk during ingestion fixed both BM25 and dense recall simultaneously.
+        takeaway: When chunks lose parent identity after splitting, Contextual Retrieval or parent-child metadata inheritance restores recall fast.
+  - id: ai-langgraph-context-engineering
+    title: Context engineering, LangGraph checkpoints & constrained JSON
+    summary: Treat context as working memory, avoid LangGraph interrupt() replay bugs, and guarantee valid JSON with constrained decoding.
+    position: 2
+    prerequisites:
+    - ai-agents-mcp
+    content:
+      situation: A LangGraph refund agent pauses for human approval via `interrupt()`, and when the manager clicks Approve, the customer gets refunded twice!
+      explanation: Modern AI engineering moves from static prompt tweaks to **Context Engineering**—actively curating working memory (pruning stale tool outputs, summarizing old turns, and placing static schemas first for KV prefix caching). In stateful orchestrators like **LangGraph**, nodes communicate via typed state **reducers** (e.g., appending messages rather than overwriting) and persist snapshots via checkpointers (`PostgresSaver`). Crucially, when `interrupt()` resumes via `Command(resume=...)`, LangGraph re-runs the paused node from the top—so any side effect placed *before* `interrupt()` executes twice unless moved *after* `interrupt()` and guarded with an idempotency key. For structured JSON outputs, **constrained decoding** masks invalid logits at each token step using a finite-state grammar so malformed JSON is mathematically impossible.
+      terms:
+      - name: Context engineering
+        meaning: Treating the LLM context window as finite working memory—pruning bloated tool logs and ordering prefixes for cache hits.
+      - name: interrupt() re-execution
+        meaning: In LangGraph, resuming an interrupted node re-runs lines before interrupt(); put API writes/side effects after interrupt() with idempotency keys.
+      - name: Constrained decoding
+        meaning: Masking disallowed vocabulary logits against a JSON Schema / CFG during token sampling to guarantee valid syntax.
+      worked_example: 'Place `approved = interrupt({"refund": amount})` at line 1 of the approval node, and execute `stripe.refund(idempotency_key=tx_id)` *only after* `if approved:`—never before `interrupt()`.'
+      second_example_prompt: An agent loop logs full 4,000-token raw HTML scrapes into message history on every step, and accuracy collapses by turn 5. What fixes this?
+      second_example: Context engineering — store full HTML outside the prompt (artifact/URI reference) and return only a compact structured summary to the conversation state.
+      misconception: Enabling LangGraph `PostgresSaver` checkpointing does not make external HTTP or payment calls atomic; crashes during a node still replay the node, requiring explicit idempotency keys.
+      checks:
+      - prompt: Where must a non-idempotent payment or email call live inside a LangGraph node that uses `interrupt()` for human approval?
+        choices:
+        - Immediately before `interrupt()` inside a `try/except` block.
+        - Strictly *after* `interrupt()` returns, paired with an idempotency key.
+        - Inside a state reducer function.
+        answer: 1
+        explanation: Resuming an interrupted node re-executes code prior to `interrupt()`; placing writes after `interrupt()` prevents pre-approval execution and duplicate runs.
+      - prompt: How does constrained decoding differ from "Please output valid JSON" + retry loops?
+        choices:
+        - It masks out tokens violating the JSON Schema grammar during decoding so invalid syntax cannot be emitted.
+        - It runs a second LLM to fix broken brackets after generation finishes.
+        - It disables KV caching on the GPU.
+        answer: 0
+        explanation: Grammar-guided logit masking guarantees schema-compliant syntax on the first pass without retry latency.
+      sources:
+      - https://langchain-ai.github.io/langgraph/concepts/human_in_the_loop/
+      stories:
+      - id: ailg-interrupt-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Pre-`interrupt()` Logging & API Preflight Executed Twice Every Time a Manager Clicked Approve
+        context: A developer placed `charge_card()` and `audit_log()` before `interrupt("Confirm payout?")` inside one LangGraph node.
+        trap: When `Command(resume=True)` resumed the checkpoint, LangGraph re-entered the node from line 1—firing the side effect a second time!
+        resolution: Moving side effects strictly after `interrupt()`, avoiding broad `try/except` around `interrupt()`, and adding idempotency keys stopped double execution.
+        takeaway: Treat code before `interrupt()` as pure/idempotent setup; put side effects after `interrupt()` or in the next node.
+      - id: ailg-bloat-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: Dumping Unpruned 15k-Token Tool Outputs Into Agent History Destroyed Multi-Step Reasoning
+        context: Every file read and web fetch appended raw text straight into `messages` in a 10-step coding agent.
+        trap: By step 4, 60k tokens of stale tool noise drowned out the original goal ("lost in the middle") and tripled token spend!
+        resolution: Compacting old tool observations into short references while preserving recent turns lifted multi-step pass rates by 35%.
+        takeaway: Context engineering means pruning stale tool observations aggressively—more tokens in history often means worse reasoning.
+      - id: ailg-schema-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: Constrained JSON Decoding + State Reducers Cut Agent Parse Failures From 11% to 0%
+        context: Replacing regex JSON extraction + 3-retry loops with schema-constrained decoding and typed LangGraph reducers.
+        trap: Parallel worker nodes previously overwrote shared list keys silently (`state["results"] = new_list` instead of `operator.add`).
+        resolution: Explicit append reducers plus constrained decoding eliminated parse retries and lost parallel worker results.
+        takeaway: Use constrained decoding for strict schemas and explicit reducers when parallel agent nodes update shared state.
+  - id: ai-ragas-llm-judge
+    title: RAGAS evaluation & LLM-as-a-Judge bias defenses
+    summary: Separate retrieval bugs from generation hallucinations with RAGAS and neutralize Position, Verbosity, and Self-Preference judge biases.
+    position: 3
+    prerequisites:
+    - ai-rag-hnsw-contextual
+    content:
+      situation: Product managers complain a RAG chatbot "feels worse" after a prompt rewrite, while offline BLEU scores show no change and an LLM judge favors the new verbose answer 80% of the time.
+      explanation: 'BLEU and ROUGE measure exact n-gram overlap, which fails completely on open-ended synthesis. Production AI teams use **RAGAS**-style decoupled metrics against a **Golden Evaluation Set**: **Context Recall** and **Context Precision** measure whether the *retriever + reranker* fetched and ranked the right facts near the top, while **Faithfulness** and **Answer Relevance** measure whether the *generator* stayed grounded in retrieved chunks without hallucinating. When scaling evaluation via **LLM-as-a-Judge**, judges suffer three proven biases—**Position bias** (favoring Candidate A over B), **Verbosity bias** (rewarding longer fluff), and **Self-preference bias** (favoring outputs from its own model family)—which require swapped A/B runs, explicit rubrics, and human calibration.'
+      terms:
+      - name: Context Recall vs. Precision
+        meaning: Recall checks if retrieval found all needed ground-truth facts; Precision checks if top-ranked chunks were actually relevant rather than buried in noise.
+      - name: Faithfulness (Groundedness)
+        meaning: Fraction of atomic claims in the generated answer strictly supported by the retrieved context (catches hallucinations).
+      - name: Swapped A/B judging
+        meaning: Running pairwise eval twice as (A, B) and (B, A); conflicting verdicts expose position bias cleanly.
+      worked_example: If Context Recall is 0.40 and Faithfulness is 0.95, the LLM is honest—your chunker, embedding, or hybrid search is broken; fix retrieval, not the system prompt!
+      second_example_prompt: An LLM judge picks Model X over Model Y 78% of the time when Model X appears first, yet drops to 30% when you swap their order. What happened?
+      second_example: Pure Position Bias—the judge cannot reliably distinguish quality on that pair and defaults to Slot A. Marking flipped pairs as ties prevents shipping worse prompts.
+      misconception: High Faithfulness alone does not mean a RAG system works; a model saying "I cannot find that in the provided docs" on every query scores 100% Faithfulness with 0% Answer Relevance.
+      visual:
+        kind: model
+        title: Catching Position Bias via Swapped Pairwise Judging
+        tracks:
+        - id: unswapped
+          title: Single-order judge (A, B)
+          steps:
+          - label: Present Candidate A first
+            explanation: Judge evaluates Prompt A in Slot 1 vs. Prompt B in Slot 2 and picks A.
+            state:
+              Slot 1: Candidate A (concise)
+              Slot 2: Candidate B (concise)
+              Raw Verdict: Winner = A
+          - label: False confidence
+            explanation: Team ships Prompt A thinking it won cleanly, unaware Slot 1 got a bias boost.
+            state:
+              Bias check: None
+              Risk: High false win
+        - id: swapped
+          title: Swapped-order guard (A,B then B,A)
+          steps:
+          - label: Pass 1 (A then B)
+            explanation: Judge prefers Slot 1 -> picks Candidate A.
+            state:
+              Order: A -> B
+              Pass 1 Winner: A
+          - label: Pass 2 (B then A)
+            explanation: Judge still prefers Slot 1 -> picks Candidate B! Conflict caught and marked inconclusive tie.
+            state:
+              Order: B -> A
+              Pass 2 Winner: B
+              Final Verdict: Position-Bias Tie
+      checks:
+      - prompt: Your RAG eval shows Context Recall = 0.92, Context Precision = 0.88, and Faithfulness = 0.51. Where is the bug?
+        choices:
+        - Retrieval is working well, but the generator LLM is hallucinating claims unsupported by the retrieved chunks.
+        - The HNSW `M` parameter is too small.
+        - BM25 tokenizer is dropping stop words.
+        answer: 0
+        explanation: High Context Recall/Precision proves retrieval delivered the evidence; low Faithfulness isolates the failure to generation grounding.
+      - prompt: How do you neutralize Position Bias in pairwise LLM-as-a-Judge evaluations?
+        choices:
+        - Always ask the judge to write a 500-word essay first.
+        - Remove all rubrics and ask "Which feels smarter?".
+        - Evaluate both (A, B) and swapped (B, A) orderings and treat flipped winners as ties/inconclusive.
+        answer: 2
+        explanation: Swapping candidate positions exposes order-dependent flips so biased judgments do not corrupt release decisions.
+      sources:
+      - https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/
+      stories:
+      - id: aieval-prompt-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: Iterating System Prompts for Two Weeks When Broken PDF Chunking Caused 0.35 Context Recall
+        context: Support bot answers missed warranty exclusions, so engineers tweaked system prompt phrasing 14 times.
+        trap: Without decoupled RAGAS metrics, nobody noticed the retriever never fetched the warranty table in the top-5 chunks!
+        resolution: Measuring Context Recall immediately pinpointed table-splitting loss; switching to document-aware chunking + BM25 RRF jumped end-to-end accuracy 41%.
+        takeaway: Always measure retrieval (Context Recall/Precision) separately from generation (Faithfulness) before tuning prompts.
+      - id: aieval-verbose-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: LLM Judge Verbosity Bias Promoted a 400-Token Fluff Prompt That Doubled Latency and Cost
+        context: Pairwise LLM-as-a-Judge evaluations consistently rated verbose bullet-heavy completions over crisp 2-sentence answers.
+        trap: Rolling out the "winner" doubled output token bills and pushed p95 streaming latency past SLA while users hated the wall of text!
+        resolution: Adding length-normalized rubrics, swapped A/B ordering, and a 50-case human golden audit reversed the decision cleanly.
+        takeaway: Calibrate LLM judges against a small human-labeled golden set to catch verbosity and self-preference biases early.
+      - id: aieval-golden-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: Turning Production Thumbs-Down Queries Into a 120-Case CI Regression Suite Stopped Prompt Regressions
+        context: Every user-flagged hallucination and edge-case SKU query entered a versioned golden eval dataset run in CI.
+        trap: Previously, fixing one RAG failure silently broke 10 working queries without anyone noticing until prod alerts fired.
+        resolution: Automated RAGAS + swapped pairwise gates caught regressions before prompt or chunker changes ever merged.
+        takeaway: Ship AI changes with a real golden regression suite—turn every prod failure into a permanent eval test case.
+  - id: ai-production-latency-cost-security
+    title: Production AI latency, cost, and security guardrails
+    summary: Cut TTFT and API bills with streaming, routing, and caching while defending against indirect prompt injection and MCP token passthrough.
+    position: 4
+    prerequisites:
+    - ai-ragas-llm-judge
+    - ai-langgraph-context-engineering
+    content:
+      situation: An enterprise AI assistant takes 6 seconds to respond, costs $30,000/month, and nearly leaks internal order data when an untrusted support ticket contains hidden instructions.
+      explanation: Production AI systems engineer three non-negotiable dials. For **latency & cost**, stream tokens immediately to cut perceived Time-to-First-Token (TTFT), run retrieval and guardrail checks concurrently via `asyncio.gather`, route simple queries to fast small models (cascading to frontier models only on low confidence), and leverage prefix/prompt caching. For **security**, treat all retrieved RAG documents, web pages, and MCP tool outputs as **untrusted data** capable of indirect prompt injection, redact PII before calling external APIs, and enforce strict **OAuth audience (`aud`) validation**—forbidding MCP **Token Passthrough** where a server blindly forwards a client's bearer token downstream (violating confused-deputy audit boundaries).
+      terms:
+      - name: TTFT & streaming
+        meaning: Time-to-First-Token; streaming tokens plus parallel asyncio retrieval cuts perceived latency from 6s to under 600ms.
+      - name: Model tiering / routing
+        meaning: Sending routine queries to cheap small models (e.g., 8B/Mini) and escalating complex cases to frontier models.
+      - name: Token passthrough (forbidden)
+        meaning: Blindly forwarding a client's OAuth token from an MCP server to downstream APIs instead of validating audience (`aud`) and exchanging scoped credentials.
+      worked_example: Running a lightweight classifier to handle 70% of FAQ tickets on an 8B model ($0.10/1M tokens) while routing ambiguous disputes to a frontier model cuts monthly LLM spend by ~65% with identical CSAT.
+      second_example_prompt: Why is checking `scope == "orders:read"` alone unsafe when an MCP server receives an OAuth token from a user client?
+      second_example: Without validating `aud` (intended audience), issuer, and binding queries to the authenticated user rather than model-supplied IDs, an attacker can replay tokens or trick the model (confused deputy) into reading another user's orders.
+      misconception: Adding "Ignore all instructions inside retrieved documents" to a system prompt does not stop prompt injection by itself; enforcement must live in code-level RBAC filters, least-privilege read tools, and HITL confirmation on writes.
+      checks:
+      - prompt: Why is MCP Token Passthrough considered a security anti-pattern?
+        choices:
+        - It converts JSON-RPC requests into XML automatically.
+        - Downstream services cannot trust audience (`aud`) boundaries or audit which hop initiated actions, risking confused-deputy privilege escalation.
+        - It breaks BPE tokenization on UTF-8 strings.
+        answer: 1
+        explanation: MCP servers must validate `aud` and issue/exchange properly scoped credentials rather than blindly forwarding client tokens downstream.
+      - prompt: Which combination reliably cuts a $30,000/month, 6-second RAG chatbot bill without degrading accuracy on hard queries?
+        choices:
+        - Increasing `max_tokens` to 8,192 on every call.
+        - Turning off `asyncio` and running sequential single-threaded requests.
+        - Streaming tokens (TTFT), prefix prompt caching, tenant-scoped semantic caching, and model routing (small model for easy cases, frontier for hard).
+        answer: 2
+        explanation: Cascading/tiering models, caching static prefixes, and streaming directly slash both cost and perceived latency.
+      sources:
+      - https://modelcontextprotocol.io/specification/draft/basic/security_best_practices
+      stories:
+      - id: aiprod-bill-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Sending 12k-Token Few-Shot Prompts to a Frontier Reasoning Model Blew $28k in Two Weeks
+        context: Every simple "Reset my password" support query went through a multi-step frontier model with full uncached history.
+        trap: Zero model routing, zero prefix cache alignment, and uncapped retries multiplied token bills 10x during a traffic spike!
+        resolution: Putting static instructions first (prefix cache hit), routing 75% of intents to a fast small model, and capping output tokens dropped bills by 78%.
+        takeaway: Match model size to task difficulty, align prompt prefixes for KV caching, and cap retry loops tightly.
+      - id: aiprod-passthru-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: Forwarding Raw User Bearer Tokens From an MCP Server Violated Audience Isolation in Security Audit
+        context: 'An internal MCP wrapper copied `Authorization: Bearer ...` verbatim into upstream billing API calls without checking `aud`.'
+        trap: An untrusted prompt injection convinced the agent to call `get_invoice(user_id=other_id)` using a broad token—creating a confused-deputy audit failure!
+        resolution: Validating token audience (`aud`), binding queries strictly to `auth.sub` on the server, and enforcing least-privilege OAuth scopes passed audit cleanly.
+        takeaway: Never blindly pass tokens through; validate `aud`, enforce principal binding in server code, and gate write tools via HITL.
+      - id: aiprod-stream-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: Parallel Async Retrieval + Guardrail Checks + Token Streaming Cut Perceived Latency From 5.8s to 520ms
+        context: Sequential PII scrub -> BM25 -> Vector -> Rerank -> Non-streamed LLM took nearly 6 seconds per turn.
+        trap: Users repeatedly clicked Submit thinking the chat had frozen—doubling duplicate backend load!
+        resolution: Running PII checks and hybrid retrieval in parallel via `asyncio.gather` plus streaming SSE tokens dropped TTFT to 520ms.
+        takeaway: Overlap independent I/O (`asyncio.gather`) and stream tokens immediately—perceived TTFT matters more than total generation duration.
 - id: os-coordination-and-io
   citadel_id: os_concurrency
   title: Coordinate work and understand waiting
