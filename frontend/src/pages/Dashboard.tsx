@@ -23,6 +23,7 @@ import {
   type StudioTrackMeta,
 } from '../lib/citadels'
 import { currentQuest, questUrl, stagesDone } from '../lib/journey'
+import { computePrepBalance } from '../features/dashboard/prepBalance'
 import { useSystemDesignProgress } from '../lib/systemDesignProgress'
 import './StudyPages.css'
 
@@ -84,7 +85,7 @@ function UniformTrackCard({ track }: { track: TrackCardModel }) {
             </div>
             <ArrowRight
               size={17}
-              className="shrink-0 text-faint transition-[transform,color] duration-150 group-hover:translate-x-0.5 group-hover:text-[#00FF88]"
+              className="shrink-0 text-faint transition-[transform,color] duration-150 group-hover:translate-x-0.5 group-hover:text-[var(--study-accent)]"
               aria-hidden="true"
             />
           </div>
@@ -99,11 +100,11 @@ function UniformTrackCard({ track }: { track: TrackCardModel }) {
           </div>
         </div>
 
-        <div className="space-y-2 pt-3 border-t border-[#1a1a1a] [html[data-theme='light']_&]:border-line">
+        <div className="space-y-2 pt-3 border-t border-line">
           <div className="h-1 w-full overflow-hidden rounded-full bg-surface-3" aria-hidden="true">
             <div
               className={`h-full rounded-full transition-[width] duration-300 ${
-                isComplete ? 'bg-[#00FF88]' : 'bg-[var(--study-accent)]'
+                isComplete ? 'bg-emerald' : 'bg-[var(--study-accent)]'
               }`}
               style={{ width: `${track.pct}%` }}
             />
@@ -111,7 +112,7 @@ function UniformTrackCard({ track }: { track: TrackCardModel }) {
           <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-faint">
             <span>{track.summary}</span>
             {track.due > 0 ? (
-              <span className="rounded border border-[#00FF88]/30 bg-[#00FF88]/10 px-2 py-0.5 text-[#00FF88] [html[data-theme='light']_&]:border-[var(--study-accent)]/30 [html[data-theme='light']_&]:bg-[var(--study-accent)]/10 [html[data-theme='light']_&]:text-[var(--study-accent)] font-semibold tabular-nums">
+              <span className="rounded border border-[var(--study-accent)]/30 bg-[var(--study-accent)]/10 px-2 py-0.5 text-[var(--study-accent)] font-semibold tabular-nums">
                 {track.due} due
               </span>
             ) : (
@@ -524,6 +525,7 @@ export default function Dashboard() {
   }
 
   const uniformTracks: TrackCardModel[] = STUDIO_TRACKS.map(toTrackCard)
+  const prepBalance = computePrepBalance(worlds, paths, designSolved, designTotal)
 
   return (
     <div className="study-page">
@@ -665,6 +667,86 @@ export default function Dashboard() {
             citadel={hero.citadel}
           />
         </div>
+      </section>
+
+      {/* Inverted Pyramid Tier 1.5: Calm 4-Pillar Prep Balance & Cross-Track Nudge */}
+      <section aria-label="Interview prep balance" className="mt-8 space-y-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="study-eyebrow">Interview Prep Balance</span>
+          </div>
+          <span className="text-xs text-muted">
+            Rotate across all 4 pillars so DSA never crowds out Core CS, LLD, or AI/System Design.
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line border-t border-b border-line">
+          {prepBalance.pillars.map((pillar) => {
+            const radius = 6
+            const circumference = 2 * Math.PI * radius
+            const offset = circumference - (pillar.pct / 100) * circumference
+            return (
+              <Link
+                key={pillar.id}
+                to={pillar.nextUrl}
+                state={pillar.nextState}
+                className="group flex flex-col justify-between gap-2 py-3.5 sm:px-4 first:sm:pl-0 last:sm:pr-0 transition-colors hover:bg-panel-2/40 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--study-accent)]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <svg width="16" height="16" viewBox="0 0 16 16" className="shrink-0 -rotate-90" aria-hidden="true">
+                      <circle
+                        cx="8"
+                        cy="8"
+                        r={radius}
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        className="text-surface-3"
+                      />
+                      <circle
+                        cx="8"
+                        cy="8"
+                        r={radius}
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeDasharray={circumference}
+                        strokeDashoffset={offset}
+                        strokeLinecap="round"
+                        className="text-[var(--study-accent)]"
+                      />
+                    </svg>
+                    <span className="truncate text-xs font-semibold text-chalk">{pillar.label}</span>
+                  </div>
+                  <span className="font-mono text-xs text-muted tabular-nums shrink-0">
+                    {pillar.solved}/{pillar.total}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-xs text-muted">
+                  <span className="truncate group-hover:text-chalk transition-colors">Next: {pillar.nextLabel}</span>
+                  <ArrowRight size={13} className="shrink-0 text-faint group-hover:text-[var(--study-accent)] group-hover:translate-x-0.5 transition-transform" aria-hidden="true" />
+                </div>
+              </Link>
+            )
+          })}
+        </div>
+
+        {prepBalance.nudge && (
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-sm">
+            <p className="text-muted">
+              <strong className="font-semibold text-chalk">Balance nudge:</strong> {prepBalance.nudge.reason}
+            </p>
+            <Link
+              to={prepBalance.nudge.targetPillar.nextUrl}
+              state={prepBalance.nudge.targetPillar.nextState}
+              className="inline-flex min-h-[40px] items-center gap-1.5 font-semibold text-[var(--study-accent)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+            >
+              <span>Switch to {prepBalance.nudge.targetPillar.nextLabel}</span>
+              <ArrowRight size={14} aria-hidden="true" />
+            </Link>
+          </div>
+        )}
       </section>
 
       {/* Inverted Pyramid Tier 2: Unified Engineering Tracks Grid */}
