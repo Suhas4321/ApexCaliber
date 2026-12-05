@@ -252,3 +252,42 @@ twist:
 viz:
   title: ThreadPool vs ProcessPool Allocation
   type: concurrency_timeline
+
+complexity_story:
+  trigger: 1 <= cpu_cores <= 64
+  title: Why Defaulting Every Job to `ThreadPoolExecutor` Underutilizes 64-Core Servers
+  summary: Routing `1,000` mixed tasks across `1 <= cpu_cores <= 64` in `O(N)` separates pure-Python CPU tasks onto
+    processes (`<= cpu_cores`) while giving blocking I/O tasks generous thread/async concurrency without wasting
+    RAM.
+  rule: Pick `ProcessPoolExecutor(max_workers=cores)` for CPU-bound Python work, and `ThreadPoolExecutor` / `asyncio`
+    for network/disk I/O waits.
+stories:
+- id: pool-mix-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Spawning `ProcessPoolExecutor` Per Request Created Zombie Processes & Exhausted PIDs
+  context: An API endpoint initialized a brand-new `with ProcessPoolExecutor(max_workers=16)` inside every single
+    HTTP handler!
+  trap: Each request forked 16 Python runtimes (`800 MB`), blowing past Docker memory limits and container PID caps
+    within 10 seconds!
+  resolution: Reusing ONE app-lifespan `ProcessPoolExecutor` sized cleanly to `cpu_cores` for CPU jobs (and threads/`asyncio`
+    for I/O) stabilized memory instantly.
+  takeaway: Never recreate pools inside request handlers—reuse bounded lifespan pools matched to task nature.
+- id: pool-giant-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Configuring `max_workers=200` on `ProcessPoolExecutor` for 8-Core Machines
+  context: Expecting '200 processes = 200x faster', a script passed `200` workers for PDF parsing on an 8-core VM.
+  trap: IPC pickling serialization and kernel scheduler contention made the batch 3x slower than `max_workers=8`.
+  resolution: Capping `ProcessPoolExecutor` strictly at `cpu_cores` maximized throughput while cutting memory usage
+    by 90%.
+  takeaway: Extra processes beyond physical CPU cores hurt CPU workloads; only I/O pools exceed core count.
+- id: pool-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Hybrid Execution Router Cutting Document ETL Time by 70% Inside Docker Limits
+  context: Inspecting workload flags cleanly routes network fetches to I/O workers and heavy parsing to core-sized
+    processes.
+  trap: One-size-fits-all worker settings previously caused either stalled cores on CPU runs or OOMs on I/O spikes.
+  resolution: Targeted pool sizing honored `cpu_cores` cleanly and halved AWS compute bills.
+  takeaway: 'Classify tasks cleanly: CPU -> `ProcessPool` (`~cores`); I/O wait -> `ThreadPool` / `asyncio`.'

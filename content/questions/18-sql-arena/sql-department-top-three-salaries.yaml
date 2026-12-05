@@ -262,3 +262,40 @@ twist:
 
 viz:
   title: "Partition By Dense Rank Visualization"
+
+complexity_story:
+  trigger: between 0 and 10^5 rows
+  title: Why `ROW_NUMBER()` Drops Tied Top Earners While `DENSE_RANK()` Preserves Fair Top-3 Cutoff
+  summary: Grouping `10^5` employees across `100` departments using `DENSE_RANK() OVER (PARTITION BY dept ORDER
+    BY salary DESC)` computes exact top-K distinct values in one `O(N log N)` sort pass.
+  rule: Use `DENSE_RANK()` when 'top 3 salaries' counts distinct salary tiers rather than cutting arbitrarily at
+    3 employees.
+stories:
+- id: top3-rownum-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Using `ROW_NUMBER()` Arbitrarily Excluded One Tied Engineer From Bonus Eligibility
+  context: Compensation SQL used `ROW_NUMBER() OVER (PARTITION BY dept ORDER BY salary DESC) <= 3`.
+  trap: 'Two staff engineers tied at the #2 salary; only whichever happened to sit earlier on disk made the top-3
+    cut, triggering HR escalations!'
+  resolution: Switching to `DENSE_RANK() <= 3` fairly returned all holders of the top 3 distinct compensation tiers.
+  takeaway: Choose `DENSE_RANK` for value tiers, `RANK` for Olympic competition skips, and `ROW_NUMBER` only when
+    arbitrary tie-break 1-per-slot is intended.
+- id: top3-corr-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Correlated `COUNT(DISTINCT e2.salary) < 3` Nested Subquery Scanning O(N^2)
+  context: A legacy SQL snippet counted higher distinct salaries via a correlated subquery per employee row.
+  trap: At `10^5` employees inside large sales departments, quadratic department re-scans froze reporting views.
+  resolution: Replacing the correlated subquery with one `DENSE_RANK()` CTE dropped execution time from 19 seconds
+    to 85ms.
+  takeaway: Window functions solve partitioned top-N problems in one pass instead of quadratic self-joins.
+- id: top3-win-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Single-Scan Leaderboard Query Supported by Partitioned `(dept_id, salary DESC)` Index
+  context: A gaming & SaaS leaderboard lists top-3 scoring players per clan across 100,000 matches.
+  trap: Re-querying top-3 per clan in application loops produced 100+ round trips per dashboard render.
+  resolution: Combining a composite `(dept_id, salary DESC)` index with `DENSE_RANK()` served the whole leaderboard
+    in one fast index scan.
+  takeaway: '`PARTITION BY` windowing plus matching `(partition, order)` indexes eliminates N+1 top-N loops.'

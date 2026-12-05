@@ -262,3 +262,43 @@ twist:
 
 viz:
   title: "Exponential Backoff Timeline"
+
+complexity_story:
+  trigger: max_retries >= 1
+  title: Why Unpreserved Decorator Signatures Break FastAPI & Pytest
+  summary: Wrapping callables without `@functools.wraps` destroys function `__name__`, type hints, and OpenAPI schema
+    generation even when `max_retries >= 1` is small.
+  rule: Always decorate inner wrappers with `@functools.wraps(fn)` and sleep `initial * 2**attempt` strictly between
+    failures (never after final failure).
+stories:
+- id: dec-wraps-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Missing @functools.wraps Broke FastAPI Route Inspection and Metrics Labels
+  context: An engineer wrote `@retry_backoff` without `@wraps(func)` and applied it to five FastAPI dependency providers
+    and Prometheus timers.
+  trap: Every wrapped endpoint reported `__name__ == 'wrapper'` in error logs and collapsed five distinct metrics
+    into one unnamed bucket.
+  resolution: Adding `@functools.wraps(func)` preserved original signatures, docstrings, and APM trace names instantly.
+  takeaway: Always pair custom Python decorators with `@functools.wraps(fn)`.
+- id: dec-extrasleep-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Sleeping After the Final Attempt Exhausts max_retries
+  context: A retry loop computed backoff sleep at the end of every iteration—including right after the last allowed
+    attempt failed.
+  trap: Dead requests wasted an unnecessary `8s` or `16s` timeout sleep only to throw the exception anyway.
+  resolution: Sleep only when `attempt < max_retries` (between retries), never after the final failure.
+  takeaway: Guard backoff sleep behind `if attempt < max_retries:` so dead failures fail fast.
+- id: dec-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Parameterized Retry Decorator Reusable Across HTTP, Redis, and DB Clients
+  context: A microservice standardized transient error recovery with `@retry(max_retries=3, base_delay=0.5)` across
+    external SDK calls.
+  trap: Copy-pasted `for attempt in range(...)` loops across 18 files had inconsistent exception catches and missing
+    metadata.
+  resolution: One clean `@wraps` decorator unified telemetry, retry budgets, and error logging across the entire
+    codebase.
+  takeaway: 'Use factory decorators (`def retry(...): def decorator(fn): @wraps(fn) ...`) cleanly for cross-cutting
+    resilience.'

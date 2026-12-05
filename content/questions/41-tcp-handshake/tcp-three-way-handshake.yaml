@@ -642,3 +642,44 @@ journey:
     \  \"client_state\": client_state,\n            \"server_state\": server_state,\n\
     \            \"packets_transmitted\": packets_transmitted,\n            \"connected\"\
     : True,\n        }\n"
+
+complexity_story:
+  trigger: len(packet_events) <= 5
+  title: Why Skipping Connection Pooling Wastes 1 Full RTT Handshake + SYN-Flood Risk Every Request
+  summary: Simulating `SYN -> SYN-ACK -> ACK` (`O(1)` state machine over `<= 5` packet faults) shows why `DROP_SYN_ACK`
+    or `DROP_ACK` blocks `ESTABLISHED` state—and why HTTP Keep-Alive/connection pools save critical network RTTs.
+  rule: Transition `CLOSED -> SYN_SENT -> SYN_RECEIVED -> ESTABLISHED` only when seq/ack numbers match (`isn + 1`)
+    cleanly without packet loss.
+stories:
+- id: tcp-nopool-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Disabling Connection Pooling Closed 15,000 Ephemeral Ports Into `TIME_WAIT` Exhaustion
+  context: A microservice opened a fresh TCP connection per outbound HTTP call (`requests.post()` without `Session`
+    / pooling).
+  trap: At peak traffic, 3-way TCP handshakes added 60ms RTT overhead per call and filled all ephemeral local ports
+    (`TIME_WAIT`), breaking new connections with `EADDRNOTAVAIL`!
+  resolution: Reusing persistent HTTP Keep-Alive connection pools eliminated repeated `SYN/SYN-ACK/ACK` handshakes
+    and cut latency by 45ms.
+  takeaway: Use HTTP Keep-Alive & DB connection pooling so you don't pay TCP 3-way handshake + `TIME_WAIT` costs
+    per query.
+- id: tcp-synflood-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Allocating Full Connection Buffers in `SYN_RECEIVED` Before Receiving Final `ACK`
+  context: A custom proxy allocated heavy session state the instant an unverified initial `SYN` packet arrived.
+  trap: Spoofed IP `SYN` floods filled kernel backlog memory immediately without ever finishing step 3 (`ACK`)!
+  resolution: Using stateless SYN cookies / bounded `SYN_RECEIVED` queues until step 3 `ACK` completes prevented
+    spoofed exhaustion.
+  takeaway: Never commit heavy application resources on `SYN` alone—a client isn't verified until step 3 `ACK` proves
+    two-way reachability.
+- id: tcp-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Validating Sequence/Ack Invariants & Half-Open Recovery Under Packet Loss
+  context: Tracing `client_isn + 1` and `server_isn + 1` across `DROP_SYN` and `DROP_ACK` scenarios made firewall
+    & LB packet debugging crystal clear.
+  trap: Engineers previously wasted hours blaming 'slow app code' when half-dropped firewall `SYN-ACK` packets caused
+    3-second kernel retransmissions.
+  resolution: Reading TCP handshake traces pinpointed asymmetric firewall drops inside 5 minutes.
+  takeaway: 3-way handshake (`SYN`, `SYN+ACK`, `ACK`) synchronizes both directions' sequence numbers before `ESTABLISHED`.

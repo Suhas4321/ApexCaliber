@@ -282,3 +282,45 @@ twist:
     generation.
 viz:
   title: Resilient Multi-Provider LLM Gateway Architecture
+
+complexity_story:
+  trigger: 0 <= max_retries <= 5
+  title: Why Retrying `400 Bad Request` Wastes Budget While Missing `429`/`503` Primary-to-Backup Failover
+  summary: Retrying up to `max_retries <= 5` (`O(R)`) only works when gateways separate retryable transient errors
+    (`429`, `500`, `503`) from non-retryable client mistakes (`400`, `401`) and fail over cleanly to secondary providers
+    after retry exhaustion.
+  rule: Retry primary strictly on transient `429`/`5xx` up to `max_retries`, abort instantly on `400`/`401` client
+    errors, and switch cleanly to fallback provider when primary stays degraded.
+stories:
+- id: rtr-400-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Router Retried `400 Context Length Exceeded` 5x Across Primary AND Backup Models
+  context: An LLM wrapper caught every `APIError` identically and retried 5 times on OpenAI before failing over
+    to 5 more attempts on Anthropic.
+  trap: A prompt exceeding max context length failed `10` times identically—wasting latency, spiking alert noise,
+    and hitting burst quotas for zero chance of success!
+  resolution: Restricting retries strictly to transient codes (`429`, `500`, `502`, `503`) and failing fast on `400`/`401`
+    cut wasted error traffic by 95%.
+  takeaway: Only retry transient rate-limit/server faults (`429`/`5xx`); never blind-retry deterministic `400`/`401`
+    client failures.
+- id: rtr-single-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Coupling Production Chat SLA to One Single Inference Provider With Zero Fallback
+  context: During a 45-minute regional OpenAI Tier outage, an AI SaaS had only GPT endpoints hard-configured.
+  trap: Every single paying customer saw spinner crashes across the product for nearly an hour despite backup Anthropic/Gemini
+    capacity sitting idle!
+  resolution: Configuring automated primary -> backup provider routing on transient failure kept chat features alive
+    seamlessly through upstream outages.
+  takeaway: Multi-provider fallback routing turns upstream AI vendor outages into invisible minor hops.
+- id: rtr-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Smart Cost & Availability Gateway Routing Normal Load Fast With Automatic Failover
+  context: Combining retry budgets (`max_retries <= 3`), explicit transient classification, and schema-compatible
+    secondary models preserved 99.95% uptime.
+  trap: Manual Slack emergency switches during rate-limit bursts previously took 20 minutes of downtime.
+  resolution: Deterministic fallback routing stabilized customer SLAs while tracking per-provider attempt telemetry.
+  takeaway: Classify HTTP failures (`429`/`5xx` retryable vs `400`/`401` terminal), bound retries, then fail over
+    cleanly.

@@ -54,7 +54,7 @@ def test_os_foundations_unlock_in_order_and_backup_mastery(client, backup_dir):
 
     summary = client.get("/api/learning-paths/summary").json()
     assert summary["concepts_mastered"] >= 1
-    assert summary["total_concepts"] == 35
+    assert summary["total_concepts"] == 38
     assert "challenges_solved" in summary
     saved = json.loads((backup_dir / "user_data.json").read_text())
     assert any(row["lesson_id"] == "os-process" and row["mastered"] for row in saved["tables"]["lesson_progress"])
@@ -200,150 +200,32 @@ def test_dsa_foundations_ramp_and_experienced_fast_track(client, backup_dir):
 
 
 def test_vertical_slice_stories_and_complexity_metadata(client):
-    foundation_ids = [
-        "dsa-why-production",
-        "dsa-python-references",
-        "dsa-arrays-ram",
-        "dsa-strings-immutability",
-        "dsa-hash-and-scale",
-    ]
-    for lesson_id in foundation_ids:
+    all_lesson_ids: list[str] = []
+    for citadel in ("dsa", "os_concurrency", "sql_dbms", "computer_networking", "backend_apis", "python_data", "ai_resume"):
+        path = client.get(f"/api/learning-paths/{citadel}")
+        assert path.status_code == 200
+        for module in path.json()["modules"]:
+            for step in module["lessons"]:
+                all_lesson_ids.append(step["id"])
+    assert len(all_lesson_ids) == 38
+    assert {"ai-vector-hybrid-rag", "ai-knowledge-graph", "ai-agents-mcp"}.issubset(set(all_lesson_ids))
+
+    for lesson_id in all_lesson_ids:
         lesson = client.get(f"/api/lessons/{lesson_id}").json()
         assert len(lesson["content"]["stories"]) >= 3, f"{lesson_id} missing stories"
 
-    core_w01_w02 = [
-        "contains-duplicate",
-        "valid-anagram",
-        "two-sum",
-        "majority-element",
-        "group-anagrams",
-        "top-k-frequent-elements",
-        "product-of-array-except-self",
-        "longest-consecutive-sequence",
-        "subarray-sum-equals-k",
-        "next-permutation",
-        "bubble-sort",
-        "valid-palindrome",
-        "move-zeroes",
-        "two-sum-ii-input-array-is-sorted",
-        "rearrange-array-elements-by-sign",
-        "sort-colors",
-        "3sum",
-        "container-with-most-water",
-        "trapping-rain-water",
-        # W03 Sliding Window (8)
-        "maximum-average-subarray-i",
-        "best-time-to-buy-and-sell-stock",
-        "longest-substring-without-repeating-characters",
-        "longest-repeating-character-replacement",
-        "permutation-in-string",
-        "max-consecutive-ones-iii",
-        "fruit-into-baskets",
-        "minimum-window-substring",
-        # W04 Stack & Monotonic Stack (8)
-        "valid-parentheses",
-        "min-stack",
-        "evaluate-reverse-polish-notation",
-        "daily-temperatures",
-        "next-greater-element-i",
-        "asteroid-collision",
-        "car-fleet",
-        "largest-rectangle-in-histogram",
-        # W05 Binary Search (10)
-        "binary-search",
-        "search-insert-position",
-        "search-a-2d-matrix",
-        "koko-eating-bananas",
-        "find-minimum-in-rotated-sorted-array",
-        "search-in-rotated-sorted-array",
-        "find-first-and-last-position-of-element-in-sorted-array",
-        "capacity-to-ship-packages-within-d-days",
-        "split-array-largest-sum",
-        "median-of-two-sorted-arrays",
-        # W06 Linked Lists (9)
-        "reverse-linked-list",
-        "merge-two-sorted-lists",
-        "linked-list-cycle",
-        "reorder-list",
-        "remove-nth-node-from-end-of-list",
-        "middle-of-the-linked-list",
-        "copy-list-with-random-pointer",
-        "lru-cache",
-        "reverse-nodes-in-k-group",
-        # W07 Trees (12)
-        "invert-binary-tree",
-        "maximum-depth-of-binary-tree",
-        "diameter-of-binary-tree",
-        "balanced-binary-tree",
-        "same-tree",
-        "subtree-of-another-tree",
-        "lowest-common-ancestor-of-a-binary-search-tree",
-        "binary-tree-level-order-traversal",
-        "binary-tree-right-side-view",
-        "count-good-nodes-in-binary-tree",
-        "validate-binary-search-tree",
-        "binary-tree-maximum-path-sum",
-        # W08 Heaps (7)
-        "kth-largest-element-in-a-stream",
-        "last-stone-weight",
-        "k-closest-points-to-origin",
-        "kth-largest-element-in-an-array",
-        "task-scheduler",
-        "find-median-from-data-stream",
-        "merge-k-sorted-lists",
-        # W09 Backtracking (8)
-        "subsets",
-        "subsets-ii",
-        "permutations",
-        "combination-sum",
-        "combination-sum-ii",
-        "word-search",
-        "palindrome-partitioning",
-        "n-queens",
-        # W10 Graphs (12)
-        "flood-fill",
-        "number-of-islands",
-        "max-area-of-island",
-        "clone-graph",
-        "rotting-oranges",
-        "pacific-atlantic-water-flow",
-        "number-of-provinces",
-        "course-schedule",
-        "course-schedule-ii",
-        "word-ladder",
-        "network-delay-time",
-        "cheapest-flights-within-k-stops",
-        # W11 Greedy & Intervals (9)
-        "assign-cookies",
-        "gas-station",
-        "insert-interval",
-        "jump-game",
-        "jump-game-ii",
-        "maximum-subarray",
-        "merge-intervals",
-        "minimum-number-of-arrows-to-burst-balloons",
-        "non-overlapping-intervals",
-        # W12 Dynamic Programming (14)
-        "best-time-to-buy-and-sell-stock-with-cooldown",
-        "climbing-stairs",
-        "coin-change",
-        "coin-change-ii",
-        "edit-distance",
-        "house-robber",
-        "house-robber-ii",
-        "longest-common-subsequence",
-        "longest-increasing-subsequence",
-        "min-cost-climbing-stairs",
-        "partition-equal-subset-sum",
-        "target-sum",
-        "unique-paths",
-        "word-break",
-    ]
-    for slug in core_w01_w02:
+    curriculum_path = Path(__file__).resolve().parents[2] / "content" / "curriculum.json"
+    curriculum = json.loads(curriculum_path.read_text())
+    all_slugs = [q["slug"] for world in curriculum["worlds"] for q in world["questions"]]
+    assert len(all_slugs) == 198
+
+    for slug in all_slugs:
         q = client.get(f"/api/questions/{slug}").json()
         content = q["content"]
         assert len(content["stories"]) >= 3, f"{slug} missing vertical-slice stories"
         cs = content["complexity_story"]
-        assert cs and cs["title"] and cs["summary"] and cs["rule"]
+        assert cs and cs["title"] and cs["summary"] and cs["rule"], f"{slug} missing complexity_story"
         if cs.get("trigger"):
-            assert any(cs["trigger"].lower() in c.lower() for c in content["statement"]["constraints"])
+            assert any(cs["trigger"].lower() in c.lower() for c in content["statement"]["constraints"]), (
+                f"{slug}: trigger {cs['trigger']!r} not in {content['statement']['constraints']}"
+            )

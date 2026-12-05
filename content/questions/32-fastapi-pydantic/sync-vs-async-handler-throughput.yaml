@@ -250,3 +250,44 @@ twist:
 viz:
   title: Event Loop vs Threadpool Concurrency
   type: http_lifecycle
+
+complexity_story:
+  trigger: threadpool_workers <= 64
+  title: Why Putting `requests.get()` or `time.sleep()` Inside `async def` Freezes All Requests on 1 Thread
+  summary: FastAPI runs plain `def` handlers safely inside AnyIO's worker threadpool (`~40–64` workers), whereas
+    marking a blocking function `async def` bypasses the pool and stalls the single event-loop thread completely.
+  rule: Use `async def` ONLY with non-blocking `await` libraries (`httpx.AsyncClient`, `asyncpg`); use plain `def`
+    for synchronous blocking code (`requests`, `psycopg2`).
+stories:
+- id: syncasync-freeze-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: One `requests.post()` Call Inside `async def` Locked Every `/health` Probe for 12 Seconds
+  context: 'An engineer wrote `async def chat(): r = requests.post(...)` thinking `async def` automatically made
+    FastAPI faster.'
+  trap: Every time `requests.post` waited 4 seconds on the external API, the single Uvicorn event-loop thread stalled
+    100%—starving Kubernetes `/healthz` probes until pods rebooted!
+  resolution: Switching to `await httpx_client.post(...)` (or changing handler back to plain `def` so AnyIO dispatches
+    it to the threadpool) restored constant concurrency.
+  takeaway: Blocking I/O inside `async def` freezes the entire event loop! Either `await` true async clients or
+    use plain `def`.
+- id: syncasync-pool-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Leaving All Routes as Sync `def` Under High-Concurrency Webhook Fans With 40 Threads
+  context: For workloads doing 500 parallel slow external LLM calls, sync `def` handlers filled all 40 AnyIO default
+    threadpool slots instantly.
+  trap: Requests 41..500 queued up waiting for threads despite 99% idle network wait!
+  resolution: Rewriting pure network-wait endpoints cleanly as non-blocking `async def` (`await`) scaled to thousands
+    of concurrent connections effortlessly.
+  takeaway: Non-blocking `async def` scales network waits without threadpool caps; sync `def` protects blocking
+    legacy libraries.
+- id: syncasync-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Throughput Modeling Choosing `async def` vs AnyIO Threadpool Accurately Before Deploy
+  context: Auditing handlers in CI flagged any blocking `requests.` / `time.sleep` calls inside `async def` coroutines
+    automatically.
+  trap: Random latency jitter under load had previously eluded devs during sequential localhost tests.
+  resolution: Throughput stayed crisp under 1,000+ concurrent clients with zero health-check stalls.
+  takeaway: Plain `def` uses AnyIO's threadpool (`~40` workers); `async def` runs on 1 loop thread—never block it!

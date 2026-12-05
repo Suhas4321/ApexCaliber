@@ -258,3 +258,40 @@ twist:
 
 viz:
   title: "Window LAG and LEAD Sequence"
+
+complexity_story:
+  trigger: between 0 and 10^5 rows
+  title: Why Self-Joining Without `LAG`/`LEAD` Fails Non-Contiguous Deleted Seat IDs
+  summary: Checking `a.seat_id + 1 = b.seat_id` breaks whenever gaps exist in numbering or requires redundant self-joins
+    across `10^5` rows; `LAG()`/`LEAD()` inspects neighbors cleanly in one `O(N log N)` pass.
+  rule: Use `LAG(free) OVER (ORDER BY seat_id)` and `LEAD(free)` (or `seat_id` adjacency check) inside one window
+    pass instead of costly multiple self-joins.
+stories:
+- id: seat-gap-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Wheelchair Aisle Gaps Made `id + 1` Miss Adjacent Rows in Ticketing
+  context: A theater seat finder used `LAG(free) OVER (ORDER BY seat_id)` assuming every row was physically consecutive
+    without checking `seat_id` gaps.
+  trap: When row 10 jumped to seat 14 across an aisle gap, the query sold seats across opposite ends of the hall
+    as 'two together'!
+  resolution: Checking both `free = 1` AND adjacency (`seat_id - LAG(seat_id) = 1` where gaps exist) prevented split
+    seating complaints.
+  takeaway: Window `LAG`/`LEAD` inspects adjacent rows in sort order—still verify ID continuity if gaps are possible.
+- id: seat-dup-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Joining Table With `ABS(a.seat_id - b.seat_id) = 1` Without `DISTINCT`
+  context: A seat inside a 3-seat block (`4, 5, 6`) matched BOTH `4-5` and `5-6` in the self-join.
+  trap: Duplicate seat ID `5` broke unique seat map rendering on the checkout screen.
+  resolution: Checking left OR right window neighbor per row natively evaluates each `seat_id` once with zero duplicates.
+  takeaway: Inspecting `LAG` and `LEAD` on the same row avoids self-join duplicate explosions naturally.
+- id: seat-win-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Islands-and-Gaps Seat Grouping Extending Easily From 2 to K Consecutive Seats
+  context: Subtracting `ROW_NUMBER()` from `seat_id` groups contiguous streaks of arbitrary length `K` in one window
+    query.
+  trap: A `K`-way self-join wouldn't even be feasible when groups asked for 6 adjacent seats.
+  resolution: Window streak grouping (`seat_id - ROW_NUMBER()`) handled variable group sizes smoothly in one scan.
+  takeaway: Master `LAG`/`LEAD` for pairs and `id - ROW_NUMBER()` for arbitrary contiguous islands.

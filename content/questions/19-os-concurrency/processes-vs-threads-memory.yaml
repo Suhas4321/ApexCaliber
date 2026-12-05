@@ -267,3 +267,44 @@ twist:
 
 viz:
   title: "Thread Race Condition & Mutex Timeline"
+
+complexity_story:
+  trigger: increments_per_worker >= 1
+  title: Why `counter += 1` Loses Increments Across Threads Under OS Preemption
+  summary: Python's `counter += 1` splits into `LOAD -> ADD 1 -> STORE` bytecode instructions (`O(W * I)` work);
+    without a mutex, OS thread context switches interleave stale reads—losing half the writes even at `100` increments.
+  rule: Never rely on Python's GIL as a data lock; protect shared compound operations (`read-modify-write`) with
+    an explicit `threading.Lock()` or atomic Redis `INCR`.
+stories:
+- id: ptm-gil-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: '''Python Has the GIL'' Assumption Lost 35% of Concurrent Rate-Limit Counts'
+  context: An engineer maintained an in-memory request counter `active_conns += 1` inside multi-threaded Flask handlers
+    assuming GIL = thread-safe.
+  trap: Python can switch threads right between bytecode `LOAD_GLOBAL` and `STORE_GLOBAL`, causing concurrent workers
+    to overwrite each other's `+1` writes!
+  resolution: Guarding increments with `with lock:` (and moving cluster counters to atomic Redis `INCR`) eliminated
+    lost counts permanently.
+  takeaway: The GIL serializes bytecode execution per interval, NOT compound `read-modify-write` invariants.
+- id: ptm-fork-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Maintaining Global In-Memory Rate Counters Across Multi-Process Gunicorn Workers
+  context: Even after adding `threading.Lock()`, scaling from 1 to 4 Gunicorn processes gave each client `4x` free
+    rate-limit quota!
+  trap: Each process owned its own private memory heap and mutex, blind to the other 3 workers' traffic.
+  resolution: Moving shared cross-process counters into Redis made limits globally consistent across pods.
+  takeaway: '`threading.Lock` syncs threads inside ONE process; multi-process fleets require external atomic stores
+    (Redis/DB).'
+- id: ptm-win-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Deterministic Mutex-Protected Shared State Tested Against Interleaved Preemption
+  context: Replacing naked shared mutations with explicit critical sections kept worker state invariant under stress
+    tests.
+  trap: Flaky Heisenberg race bugs previously only appeared once a week under peak burst loads.
+  resolution: Strict mutex synchronization + process-isolated design eliminated shared counter drift across CI stress
+    suites.
+  takeaway: 'Understand both axes: Processes isolate memory; Threads share memory and require locks around compound
+    writes.'

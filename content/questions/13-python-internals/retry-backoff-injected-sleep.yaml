@@ -232,3 +232,43 @@ twist:
   why: Once retry policies are established, structure model providers using the Strategy pattern to decouple inference implementations.
 viz:
   title: Exponential Backoff Interval Progression
+
+complexity_story:
+  trigger: max_attempts <= 10
+  title: Why Unbounded Naive Retries Trigger Thundering Herds on Outages
+  summary: Immediate or uncapped retries multiply outage load by `10x` when downstream services wobble, whereas
+    capped `max_attempts <= 10` exponential backoff + deterministic injected sleep keeps tests fast and prod safe.
+  rule: Grow sleep via `initial_delay * (backoff_factor ** attempt)` up to `max_attempts`, injecting `sleep_fn`
+    so unit tests never stall wall-clock time.
+stories:
+- id: retry-storm-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Zero-Delay While Loop Retries DDoS'd Our Own Payment Gateway After Brief Blip
+  context: A worker retried failed HTTP `503` payment charges in a tight loop without backoff when the upstream
+    bank paused for 800ms.
+  trap: 500 queued workers hammered the recovering bank with 20,000 req/s, extending a 1-second blip into a 40-minute
+    total outage.
+  resolution: Adding exponential backoff capped at `max_attempts` let the payment gateway drain its queue and recover
+    automatically.
+  takeaway: Never retry without exponential backoff; fast tight loops turn transient blips into self-inflicted outages.
+- id: retry-slowtest-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Hardcoding time.sleep() Directly Inside Business Logic
+  context: An engineer called `time.sleep(delay)` straight inside the retry wrapper and monkeypatched `time` globally
+    in pytest.
+  trap: Test suites still leaked real multi-second waits under edge cases and broke parallel test execution.
+  resolution: Accepting `sleep_fn=time.sleep` via dependency injection lets CI verify exact retry schedules in 0.1
+    milliseconds.
+  takeaway: Inject `sleep_fn` and clocks rather than hardcoding `time.sleep()` inside testable code.
+- id: retry-di-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Deterministic Backoff Schedules Tested at 1,000x Speed in CI
+  context: An LLM API gateway enforces exponential backoff across transient rate-limits (`429`) while logging every
+    delay for observability.
+  trap: Flaky `sleep`-heavy integration tests slowed PR merges to 12 minutes.
+  resolution: Injecting a fake recorder `sleep_fn` asserted exact `(1.0, 2.0, 4.0)` backoff delays deterministically
+    in <1ms.
+  takeaway: Dependency-injected sleep gives both production resilience and instant deterministic tests.

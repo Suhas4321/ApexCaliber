@@ -369,3 +369,43 @@ twist:
 viz:
   title: Redis In-Memory Cache & PostgreSQL Storage
   type: cache_relational
+
+complexity_story:
+  trigger: len(operations) <= 1000
+  title: Why Writing Cache Before Committing DB Left Stale Prices Active Until TTL Expired
+  summary: Cache-aside serves hits in `O(1)` over `<= 1000` operations, yet updating cache blindly (instead of writing
+    DB first then invalidating `DEL key`) lets concurrent readers re-populate stale values forever.
+  rule: 'Follow Cache-Aside cleanly: Read checks Cache -> miss reads DB + populates Cache; Write mutates DB first,
+    then **deletes** (`invalidate`) stale cache key.'
+stories:
+- id: ca-stale-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Out-of-Order `SET Cache` Overwrote Newer Checkout Price With Stale Read for 6 Hours
+  context: Request A read old price `₹999` on cache miss; meanwhile Admin B updated DB to `₹1,299` and `SET cache
+    = ₹1,299`; then Request A finally ran `SET cache = ₹999`!
+  trap: E-commerce users kept checking out at stale wrong prices for 6 hours until Redis TTL evicted the key!
+  resolution: Updating DB first -> issuing `DEL key` invalidation (plus reasonable Redis TTL) prevented racing `SET`
+    calls from sticking permanently.
+  takeaway: Invalidate (`DEL`) cache after DB commit instead of racing concurrent `SET` writes—and always set a
+    safety TTL.
+- id: ca-notll-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Caching User OTPs & Feature Flags in Redis Without `EX` TTL Expiration
+  context: A developer used `redis.set(f'otp:{phone}', code)` forgetting `ex=300` (`5m` TTL).
+  trap: OTPs never expired cleanly, AND millions of dead keys piled up until Redis evicted active rate limits via
+    `allkeys-lru`!
+  resolution: Always setting explicit Redis TTL (`EX=300` for OTPs, `EX=3600` for caches) kept Redis memory bounded
+    and security tight.
+  takeaway: Never `SET` ephemeral keys (OTPs, sessions, cache) in Redis without an explicit TTL.
+- id: ca-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Cache-Aside + Read-Through Hit Ratio Reaching 96% Under Peak Catalog Load
+  context: Comparing Redis vs Postgres read profiles showed 96% of catalog hits never needed SQL execution once
+    cache-aside + clean `DEL` invalidation landed.
+  trap: Without Redis in front, read replicas previously hit 85% CPU during marketing campaigns.
+  resolution: Postgres replica load dropped by 90% while price updates propagated within milliseconds via `DEL`
+    invalidation.
+  takeaway: Postgres owns durable truth; Redis cache-aside with TTL & post-commit `DEL` serves sub-ms hot reads.

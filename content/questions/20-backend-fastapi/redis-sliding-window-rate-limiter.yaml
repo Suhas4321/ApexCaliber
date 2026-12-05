@@ -597,3 +597,43 @@ journey:
     \           \"allowed\": False,\n                    \"status_code\": 429,\n \
     \                   \"retry_after\": retry_after,\n                })\n\n    \
     \    return results\n"
+
+complexity_story:
+  trigger: max_requests >= 1
+  title: Why Fixed-Minute Counters Let Attackers Burst `2x max_requests` Across Window Boundaries
+  summary: Fixed buckets (`12:00` vs `12:01`) allow `M` hits at `12:00:59` plus `M` hits at `12:01:01` (`2M` in
+    2 seconds!), whereas a Sliding Window Log (`O(N * M)` / Redis `ZSET`) enforces exact `max_requests` in any rolling
+    window.
+  rule: Evict timestamps `<= now - window_seconds` BEFORE comparing count `< max_requests`, and record accepted
+    timestamps only (`>=` strictly).
+stories:
+- id: rl-burst-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Fixed-Bucket OTP Limiter Allowed 200 SMS Attempts in 3 Seconds at Midnight Rollover
+  context: A fixed-window Redis `INCR otp:user:12:00` limiter capped OTP sends at 100 per minute.
+  trap: Credential-stuffing bots fired 100 requests at `:59` and 100 more at `:01`, doubling SMS fraud spend right
+    at minute boundaries!
+  resolution: Switching to a Redis ZSET sliding window (`ZREMRANGEBYSCORE`, `ZCARD`, `ZADD`) enforced 100/min smoothly
+    across *every* sliding 60s span.
+  takeaway: Sliding window rate limiters eliminate fixed-window boundary `2x` burst spikes completely.
+- id: rl-rejected-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Recording Rejected 429 Timestamps Into the Active Rate-Limit Window
+  context: An implementation inserted the user's timestamp into the window *before* checking `len(window) >= max_requests`.
+  trap: A retrying legitimate user got penalized indefinitely—their blocked retries kept extending their ban window
+    forever!
+  resolution: Checking capacity first and appending only accepted requests let legitimate callers recover as soon
+    as old requests aged out.
+  takeaway: Only log *accepted* requests inside sliding-window rate logs unless explicitly implementing penalty
+    cooldowns.
+- id: rl-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Atomic Redis Lua Sliding Log Protecting Login, OTP TTL & Expensive AI Endpoints
+  context: Combining sliding ZSET windows with short Redis TTLs for OTP codes protected GPU inference and SMS budgets
+    cleanly.
+  trap: In-process Python dict counters previously broke when auto-scaling from 2 to 10 containers.
+  resolution: Centralized Redis atomic rate limiting enforced exact global limits across the entire cluster.
+  takeaway: Use Redis ZSET + Lua/pipeline atomicity for cluster-wide sliding-window rate limiting.

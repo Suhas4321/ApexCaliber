@@ -264,3 +264,39 @@ twist:
 
 viz:
   title: "Pandas GroupBy Aggregation"
+
+complexity_story:
+  trigger: between 0 and 20,000 items
+  title: Why `.groupby().apply(python_fn)` Loses 50x Performance vs Built-in `.agg()`
+  summary: 'Running `.groupby(''model'').agg(...)` executes optimized C/Cython kernels over `20,000` logs in milliseconds,
+    whereas `.apply(lambda df: ...)` drops back to pure Python row-by-row overhead.'
+  rule: Prefer named vector `.agg(p50=..., err_rate=...)` and precompute boolean indicator columns before aggregating.
+stories:
+- id: pdgrp-null-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: '`groupby(''model'')` Silently Dropped Every Row Missing a Region Tag'
+  context: A reliability dashboard grouped latency metrics by `['model', 'region']` to inspect regional SLA breaches.
+  trap: By default, `dropna=True` in `groupby` silently deleted every un-tagged fallback request—hiding 100% of
+    outage errors for untagged traffic!
+  resolution: Explicitly sanitizing missing group keys (`fillna('unknown')`) or setting `dropna=False` surfaced
+    outage traffic immediately.
+  takeaway: Watch out for `groupby(..., dropna=True)` silently omitting nulls in incident metrics.
+- id: pdgrp-apply-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Using Custom Python `.apply()` Inside GroupBy Instead of Vectorized `.agg()`
+  context: An analyst calculated pass rate and mean latency per model using `df.groupby('model').apply(custom_loop)`.
+  trap: On 200,000 eval rows, Python function invocation per group stalled batch jobs for 18 seconds.
+  resolution: Adding a numeric `is_error = (status != 'PASS').astype(float)` column and calling `.agg(['count',
+    'mean', ...])` dropped runtime to 40ms.
+  takeaway: Turn group metrics into numeric columns first, then let built-in C-level `.agg()` aggregate them.
+- id: pdgrp-win-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Real-Time Model Leaderboard Built With Named Pandas Aggregations
+  context: An AI eval backend ranks LLM models by pass rate, mean latency, and error budget in one clean `.groupby().agg()`
+    call.
+  trap: Manual `defaultdict(list)` accumulator scripts duplicated mean/percentile formulas across 4 notebooks.
+  resolution: Named `.agg()` produced typed DataFrame outputs ready for direct JSON API serialization.
+  takeaway: Named `.agg()` gives SQL-like clarity with C-speed execution in Python.

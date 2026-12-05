@@ -236,3 +236,42 @@ twist:
 viz:
   title: N+1 Elimination Relational Pipeline
   type: sql_pipeline
+
+complexity_story:
+  trigger: len(Users) <= 1000
+  title: Why `1 + 1,000` ORM Loop Queries Turn 2ms Endpoints Into 1.8-Second Slowpokes
+  summary: Fetching `1000` users (`1` query) and looping `user.orders` in ORM executes `1001` network round trips—whereas
+    a single `LEFT JOIN ... GROUP BY` aggregates all stats in `O(U + O)` across `1` DB call.
+  rule: Push per-parent aggregates (`COUNT`, `COALESCE(SUM(...), 0)`) into one `LEFT JOIN` query instead of looping
+    child queries in application code.
+stories:
+- id: n1-orm-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Dashboard Admin Endpoint Fired 4,001 SQL Queries on 4,000 Paginated Users
+  context: A Django/SQLAlchemy serializer accessed `user.orders` per row inside a list view loop.
+  trap: On localhost (`5` users, 0.2ms RTT) everything felt snappy; in staging (`4,000` users over VPC), 4,001 sequential
+    network round-trips stalled pages for 9 seconds!
+  resolution: Replacing lazy per-row queries with one `LEFT JOIN Orders ... GROUP BY Users.id` dropped query count
+    from `4,001` to `1` and latency to 14ms.
+  takeaway: Always inspect SQL query counts per HTTP request—N+1 ORM lazy loops crumble over real network RTT.
+- id: n1-inner-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Replacing N+1 Loop With `INNER JOIN` Silently Deleted New Users With Zero Orders
+  context: Converting the slow loop into `Users INNER JOIN Orders GROUP BY user_id` sped up responses by 50x.
+  trap: However, newly onboarded customers with `0` orders disappeared from the CRM table, hiding onboarding conversion!
+  resolution: Switching to `LEFT JOIN` with `COUNT(o.id)` (not `COUNT(*)`) and `COALESCE(SUM(o.amount), 0)` retained
+    zero-order users accurately.
+  takeaway: Use `LEFT JOIN` + `COUNT(child.id)` + `COALESCE(SUM, 0)` so parent rows with zero children still appear
+    with 0.
+- id: n1-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Single-Round-Trip Relational Aggregation With Automated Query-Count Budget in CI
+  context: Adding `assert query_count <= 3` to API integration tests caught N+1 ORM regressions automatically on
+    every PR.
+  trap: Developers repeatedly reintroduced lazy relationship reads when adding new UI badge columns.
+  resolution: Relational `LEFT JOIN` + `GROUP BY` served full paginated customer summaries in 1 SQL query regardless
+    of page size.
+  takeaway: One `LEFT JOIN` aggregation beats 1,000 serial round trips every single time.

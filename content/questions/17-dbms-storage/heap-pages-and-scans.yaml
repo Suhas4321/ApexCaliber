@@ -604,3 +604,44 @@ journey:
     \       return {\n            \"total_pages\": total_pages,\n            \"pages_scanned\"\
     : pages_scanned,\n            \"found\": found,\n            \"ctid\": ctid,\n\
     \        }\n"
+
+complexity_story:
+  trigger: between 0 and 10,000 items
+  title: Why Unindexed Heap Scans Read Entire 8 KB Blocks Even for 1 Matching Row
+  summary: Databases read storage in `4–8 KB` pages (`O(N)` heap scan across `ceil(N / page_capacity)` pages when
+    unindexed), so fetching 1 row out of `10,000` still loads every cold page from disk into buffer pool RAM.
+  rule: Index selective `WHERE` columns so the planner jumps straight to the target `(page_id, slot)` instead of
+    evicting buffer-pool pages via full heap scans.
+stories:
+- id: heap-evict-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: One Unindexed Analytics Query Flushed the Hot OLTP Buffer Pool at Peak Traffic
+  context: A customer-support search filtered `WHERE email_note LIKE '%refund%'` across an unindexed 40 GB Postgres
+    table.
+  trap: Reading every 8 KB heap page sequentially evicted hot checkout index pages from shared_buffers, spiking
+    checkout latency across all users!
+  resolution: Adding a trigram GIN index (and routing analytical scans to a read replica) kept the primary OLTP
+    buffer pool warm.
+  takeaway: Sequential heap scans destroy shared buffer caches—index selective paths and isolate heavy scans onto
+    replicas.
+- id: heap-ctid-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Caching Physical Postgres `ctid` Slot Addresses as External Pagination Cursors
+  context: A developer used physical `(page, offset)` `ctid` offsets instead of logical primary keys for fast pagination.
+  trap: Under MVCC, `UPDATE` and `VACUUM` relocate tuples to new pages, returning duplicate, missing, or totally
+    wrong customer rows!
+  resolution: Paging on stable indexed logical keys (`WHERE id > last_seen_id`) stayed rock-solid across updates
+    and vacuums.
+  takeaway: Physical page locations move during updates/vacuums; always identify rows by logical primary keys.
+- id: heap-cover-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Covering Index-Only Scans Cut Disk Page Fetches to Zero on Hot Lookups
+  context: Adding `INCLUDE (status, updated_at)` to a hot B-Tree lookup index let Postgres answer checks straight
+    from index leaves via visibility map.
+  trap: Previously, jumping from index leaf to heap pages across scattered rows forced thousands of random 8 KB
+    IOs.
+  resolution: Index-only scans eliminated heap page hops completely and reduced disk read IOPS by 80%.
+  takeaway: Understanding 8 KB heap pages unlocks buffer-pool protection and covering index-only speedups.

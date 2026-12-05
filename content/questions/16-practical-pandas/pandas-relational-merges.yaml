@@ -287,3 +287,40 @@ twist:
 
 viz:
   title: "Pandas Relational Hash Join"
+
+complexity_story:
+  trigger: between 0 and 10,000 items each
+  title: Why Unindexed Loop Lookups Across 3 Tables Scale as `O(U * R * I)`
+  summary: Joining three `10,000`-row tables (`users`, `test_runs`, `incidents`) with nested Python loops scans
+    up to `10^12` combinations, whereas hash-based `pd.merge` finishes cleanly in `O(U + R + I)`.
+  rule: Chain explicit `inner`/`left` `pd.merge()` calls on explicit keys (`on=...`), deduplicating or projecting
+    columns early so keys stay clean.
+stories:
+- id: pdrel-suf-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Overlapping `created_at` Column Names Produced `_x` and `_y` KeyErrors Downstream
+  context: Merging `users`, `runs`, and `incidents` carried identically named `status` and `id` columns from all
+    three DataFrames.
+  trap: Downstream filter code read `merged['id']`, crashing at runtime because `pd.merge` silently renamed them
+    to `id_x` and `id_y`!
+  resolution: Selecting only needed columns before merge and renaming overlapping columns explicitly eliminated
+    `_x`/`_y` surprises.
+  takeaway: Prune or rename colliding columns before chaining multi-table `pd.merge()` calls.
+- id: pdrel-left-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Using `how='inner'` When Missing Incidents Need Zero-Count Reporting
+  context: An executive report needed ALL enterprise users alongside count of open P1 incidents.
+  trap: Using an `inner` join silently erased 85% of healthy zero-incident customers from total fleet metrics!
+  resolution: Using `how='left'` (followed by `fillna(0)`) kept the full customer denominator accurate.
+  takeaway: Choose `inner` vs `left` consciously—`inner` drops unmatched entities from denominators.
+- id: pdrel-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Three-Way Blast-Radius Analysis Running in 18ms Across 30,000 Total Records
+  context: Incident response correlates affected enterprise accounts across users, runs, and open incidents in one
+    chained pipeline.
+  trap: Manual CSV VLOOKUPs took 25 minutes during live Sev-1 outages.
+  resolution: Hash-joined `pd.merge()` pipelines gave exact affected account rosters in 18 milliseconds.
+  takeaway: Three-table Pandas hash merges replace slow brittle nested lookups cleanly.

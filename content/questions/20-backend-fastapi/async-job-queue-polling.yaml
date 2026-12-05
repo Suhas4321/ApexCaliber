@@ -307,3 +307,41 @@ twist:
 
 viz:
   title: "HTTP 202 Accepted & Background Polling Timeline"
+
+complexity_story:
+  trigger: duration_ticks >= 1
+  title: Why Holding HTTP Open Past 30s Breaks Load Balancers & Triggers Duplicate Jobs
+  summary: Long-running exports or LLM runs taking many ticks time out AWS ALB / NGINX (`30–60s`) and make browsers
+    retry blindly—whereas HTTP `202 Accepted` returns a lightweight `job_id` checked in `O(1)` status ticks.
+  rule: Offload long work behind `POST -> 202 + job_id` and compute deterministic `PENDING -> COMPLETED` polling
+    state transitions cleanly.
+stories:
+- id: job202-timeout-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: 504 Gateway Timeout on PDF Export Caused Safari & Proxy Retries to Launch 4 Duplicate Jobs
+  context: A report endpoint ran a 75-second PDF generation synchronously inside an HTTP POST handler.
+  trap: Cloudflare terminated the idle connection at 60s with `504`; browser/retry logic fired the POST again, wasting
+    worker CPU on 4 duplicate builds!
+  resolution: Returning `202 Accepted` immediately with `{job_id, status_url}` let workers process once while clients
+    polled cleanly.
+  takeaway: Any job taking >3–5s belongs behind async queue dispatch + HTTP `202 Accepted` polling or webhooks.
+- id: job202-spam-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Polling Status Endpoints Inside Tight `while True` Loops Without Sleep/Backoff
+  context: A frontend client polled `/jobs/{id}` immediately every time the previous call returned (`~200` req/s
+    per tab!).
+  trap: 500 active waiting users hammered the status database with 100,000 read queries per second!
+  resolution: Honoring exponential backoff (`Retry-After` guidance) kept status polling calm and cheap.
+  takeaway: Pair HTTP `202 Accepted` polling with explicit interval backoff (`Retry-After`) or Server-Sent Events.
+- id: job202-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Kafka/Redis Worker Pipeline With Idempotent `202 Accepted` Status API
+  context: Moving bulk AI ingestion behind durable queue workers + Redis job status keys isolated web pods from
+    heavy compute spikes.
+  trap: Previously, a spike in bulk uploads tied up all FastAPI worker threads and starved fast login requests.
+  resolution: Decoupled `202` ingestion + Redis status checks kept interactive web P99 under 15ms even under 10x
+    backlog.
+  takeaway: Decouple slow work (`202` + queue + status polling) so fast API pods never stall.

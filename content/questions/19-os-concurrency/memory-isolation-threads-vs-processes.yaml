@@ -245,3 +245,45 @@ twist:
 viz:
   title: Thread vs Process Memory Map
   type: concurrency_timeline
+
+complexity_story:
+  trigger: len(process_mutations) <= 100
+  title: Why Sub-Process Mutations Silently Vanish Without IPC Pipes, While Threads Share Heap Bugs
+  summary: Even across `<= 100` mutations, worker threads modify shared heap memory directly (risking visibility/race
+    bugs), whereas forked child processes receive isolated copy-on-write state that parents never see unless serialized
+    over IPC/queues.
+  rule: Assume zero shared-memory side effects across `multiprocessing` workers (use queues/Redis/DB) and protect
+    shared thread state with locks.
+stories:
+- id: memiso-cow-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Multiprocessing Worker Appended Metrics to Parent Global List—And Dropped 100% of Data
+  context: A data script migrated `for item in items` into `multiprocessing.Process` workers that executed `RESULTS.append(...)`
+    on a module-level list.
+  trap: Unit logic ran without errors in each child process's isolated memory copy, yet parent `RESULTS` stayed
+    completely empty `[]` on exit!
+  resolution: Collecting explicit return values via `ProcessPoolExecutor.map()` / IPC `Queue` aggregated all worker
+    outputs reliably.
+  takeaway: Processes do not share writable heap state—mutating module globals inside a child never modifies the
+    parent.
+- id: memiso-dict-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Mutating a Shared Global Cache Dictionary From Unsynchronized Threads
+  context: Switching back to `threading.Thread` so workers could see one dict fixed visibility, but two threads
+    mutated keys concurrently during dict resize.
+  trap: Partial updates and interleaved reads returned inconsistent config objects to live callers.
+  resolution: Guarding shared cache mutations with a `threading.Lock()` (or moving shared state into Redis) restored
+    consistency.
+  takeaway: Threads share memory effortlessly—which is exactly why unsynchronized mutations break invariants.
+- id: memiso-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Fault-Isolated Child Processes Protecting FastAPI Against Native C-Library Segfaults
+  context: Running unstable PDF/OCR C-bindings in isolated worker processes instead of API server threads kept crashes
+    contained cleanly.
+  trap: A single C segfault inside an API thread previously crashed the entire Uvicorn worker and dropped 200 healthy
+    requests.
+  resolution: Process memory isolation contained native crashes cleanly to one disposable task worker.
+  takeaway: Use process boundaries for security, fault isolation, and true multi-core CPU parallelism.

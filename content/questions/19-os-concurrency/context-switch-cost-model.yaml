@@ -242,3 +242,41 @@ twist:
 viz:
   title: Context Switch Latency Model
   type: concurrency_timeline
+
+complexity_story:
+  trigger: switches <= 1_000_000
+  title: Why Spawning 2,000 OS Threads/Processes Turns CPU Cache Cold via TLB Flush Thrashing
+  summary: At `1,000,000` kernel context switches/sec, process switches flush CPU address-space/TLB caches (`~10x`
+    costlier than threads within one process), eating CPU cores cleanly on housekeeping instead of useful work.
+  rule: Size OS process/thread pools close to core count (or use cooperative `asyncio` / Docker worker limits) to
+    keep context switching overhead small.
+stories:
+- id: ctxsw-guni-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Spinning Up 64 Prefork Workers Inside a 2-vCPU Kubernetes Pod Triggered Latency Collapse
+  context: A team blindly configured `gunicorn --workers 64` inside a 2-vCPU container expecting higher throughput.
+  trap: Every millisecond, 64 processes fought over 2 hardware cores, blowing away CPU L1/L2 cache and flushing
+    TLBs continuously—spiking P99 from 25ms to 2.1s!
+  resolution: Right-sizing to `(2 * cores) + 1 = 5` workers (with async workers) stopped scheduler thrashing and
+    cut P99 back to 22ms.
+  takeaway: Match CPU-bound worker processes to actual pod CPU quota (`vCPUs`), never oversized magic constants.
+- id: ctxsw-stack-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Spawning One Fresh OS Thread Per Incoming HTTP Request Instead of Using a Pool
+  context: Under flash traffic (`5,000` req/s), creating an OS thread per connection allocated multi-MB default
+    stacks (`~8 MB` virtual/resident growth) and hammered kernel scheduling.
+  trap: Memory pressure spiked and kernel scheduler overhead overtook actual business execution.
+  resolution: Using fixed-size thread pools for blocking work or an `asyncio` single-thread loop kept switches in
+    user space.
+  takeaway: Pools and event loops amortize task orchestration in RAM without creating thousands of kernel threads.
+- id: ctxsw-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Separating Thread-Pool I/O vs Process-Pool Compute Using Switch Cost Accounting
+  context: Benchmarking switch penalties + L2/TLB cache miss rates let infra teams tune Celery & Uvicorn concurrency
+    scientifically.
+  trap: Arbitrary worker counts previously oscillated between OOMKills and CPU idle starvation.
+  resolution: Data-driven pool sizing reduced Kubernetes CPU throttling by 58% across microservice fleets.
+  takeaway: Threads share virtual memory (cheaper switches); processes isolate memory (TLB/MMU overhead on switches).

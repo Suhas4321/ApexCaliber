@@ -40,7 +40,7 @@ export default function WorkspaceStepper({
             disabled={!unlocked}
             aria-current={isCurrent ? 'step' : undefined}
             onClick={() => unlocked && onSelectStep(item.step)}
-            className={`inline-flex flex-1 min-w-[132px] min-h-[44px] items-center justify-center gap-2 border-b-2 -mb-px px-3 py-2.5 text-xs whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+            className={`inline-flex shrink-0 flex-1 min-w-max min-h-[44px] items-center justify-center gap-2 border-b-2 -mb-px px-3.5 py-2.5 text-xs whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
               isCurrent
                 ? 'border-[var(--study-accent)] text-chalk font-semibold'
                 : unlocked

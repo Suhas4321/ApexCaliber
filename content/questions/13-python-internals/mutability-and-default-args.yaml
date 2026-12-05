@@ -208,3 +208,44 @@ twist:
 
 viz:
   title: "Stack Pointer vs Heap Object Trace"
+
+complexity_story:
+  trigger: None or an existing Python list
+  title: Why `def fn(store=[])` Leaks Customer Data Across API Calls
+  summary: Python evaluates default function arguments once at `def` definition time—not per call—so every caller
+    omitting `store` silently shares the exact same list object in memory.
+  rule: 'Use `store: list | None = None` and instantiate `store = [] if store is None else store` inside the body,
+    copying inputs cleanly before append.'
+stories:
+- id: mut-leak-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: User A Sees User B's Audit Events Due to Mutable Default Parameter
+  context: A FastAPI helper used `def append_audit(event, buffer=[])` for batching analytics events when callers
+    omitted `buffer`.
+  trap: Because `[]` was created once when Python imported the module, User B's request received User A's prior
+    items pre-loaded in `buffer`.
+  resolution: 'Changing the signature to `buffer=None` and allocating `if buffer is None: buffer = []` isolated
+    every request cleanly.'
+  takeaway: Never use mutable `[]` or `{}` as default parameter values in Python.
+- id: mut-alias-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Mutating Caller Dictionaries In-Place Without Copying
+  context: After fixing the default list, a helper still appended the caller's `record` reference directly and injected
+    internal timestamp keys into it.
+  trap: When the caller reused its input dictionary across retries, mutated internal keys caused duplicate schema
+    validation failures.
+  resolution: Appending `record.copy()` (or a normalized dict copy) leaves the caller's payload immutable and idempotent
+    on retry.
+  takeaway: 'Fix both half-bugs: `None` sentinel defaults AND defensive copies of incoming mutable dicts.'
+- id: mut-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Deterministic Isolated Batch Logger Passing Multi-Tenant Security Audits
+  context: A telemetry sink supports both fresh single-event calls (`store=None`) and explicit batch accumulation
+    into an existing buffer.
+  trap: Shared hidden defaults fail concurrency safety tests whenever multiple tenants share one Python worker process.
+  resolution: Explicit `None`-sentinel initialization guarantees zero cross-request leakage while preserving explicit
+    list append semantics.
+  takeaway: '`store=None` + `dict(record)` copy keeps Python APIs stateless across requests.'

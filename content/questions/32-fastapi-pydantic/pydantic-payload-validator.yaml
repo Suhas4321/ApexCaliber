@@ -621,3 +621,43 @@ journey:
   visualizer_type: system_blueprint
   visualizer_config:
     title: Pydantic Schema Validation Sandbox
+
+complexity_story:
+  trigger: len(schema) <= 50
+  title: Why Unvalidated Dict Ingestion Crashes Inside Deep SQL Layers Instead of Failing at `422` Boundary
+  summary: Checking `<= 50` schema fields (`required`, types, `min`/`max` bounds) in `O(S)` at API ingress converts
+    messy runtime `TypeError`/`KeyError` panics inside business logic into crisp, safe `422` validation arrays.
+  rule: Validate presence, strict runtime type (remember Python `isinstance(True, int) == True`!), and numeric/length
+    bounds before touching DB state.
+stories:
+- id: pyd-bool-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: '`isinstance(True, int) == True` Let Boolean Payloads Corrupt Quantity Columns'
+  context: A custom validator checked `isinstance(payload['qty'], int)` before writing order counts to SQLite/billing.
+  trap: 'Because Python''s `bool` subclasses `int`, a buggy frontend sending `{''qty'': true}` quietly passed validation
+    as integer `1`!'
+  resolution: Checking `isinstance(val, bool)` explicitly BEFORE accepting `int`/`float` closed the sneaky Python
+    inheritance trap cleanly.
+  takeaway: 'Watch Python''s `bool <: int` trap—always reject booleans explicitly when checking `int`/`float` schema
+    fields.'
+- id: pyd-failfast-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Raising on the Very First Validation Error Instead of Collecting All Field Failures
+  context: Returning only `'email invalid'` forced frontend users through 4 separate submit retries just to discover
+    missing `name`, bad `age`, and short `password`.
+  trap: Support tickets complained forms felt broken and slow.
+  resolution: Accumulating every field violation into one structured `errors` list let UI highlight all invalid
+    fields in a single round-trip.
+  takeaway: Collect *all* boundary schema errors together so callers fix payloads in one shot.
+- id: pyd-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Strict Edge Boundary Validation Guarding Both FastAPI Routes & LLM Tool Calls
+  context: Using identical Pydantic schema contracts for HTTP POST inputs and structured LLM tool arguments blocked
+    prompt-injected garbage types cleanly.
+  trap: Hallucinated string numbers like `'50'` or missing keys from LLM tools previously crashed internal helpers.
+  resolution: Strict boundary validation cleanly caught type/bound violations and fed self-repair hints back to
+    agents.
+  takeaway: Validate untrusted inputs—both human HTTP JSON and LLM outputs—strictly at the boundary.

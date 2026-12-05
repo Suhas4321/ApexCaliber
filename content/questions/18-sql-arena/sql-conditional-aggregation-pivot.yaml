@@ -247,3 +247,42 @@ twist:
 
 viz:
   title: "SQL Conditional Aggregation Pivot"
+
+complexity_story:
+  trigger: between 0 and 10^5 rows
+  title: Why Three Subqueries Scan `10^5` Rows 3x Slower Than `SUM(CASE WHEN ...)`
+  summary: Running three separate `WHERE status = ...` subqueries reads `10^5` table rows three times and joins
+    intermediate temps, whereas conditional `CASE WHEN` aggregation computes all counters in one linear `O(N)` pass.
+  rule: Pivot row states into columns using `SUM(CASE WHEN cond THEN 1 ELSE 0 END)` inside one `GROUP BY` scan.
+stories:
+- id: piv-subq-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Correlated Subqueries Inside SELECT Timed Out Admin SLA Reports
+  context: A status report ran three correlated `SELECT COUNT(*) ... WHERE device = d.id AND status = ...` subqueries
+    per device row.
+  trap: As test logs reached `10^5` rows, nested-loop re-scans saturated DB CPU for 45 seconds every time ops opened
+    the page.
+  resolution: Rewriting into a single `GROUP BY device_id` with `SUM(CASE WHEN status = 'PASS' ...)` scanned rows
+    once and returned in 28ms.
+  takeaway: Replace multiple correlated `COUNT` subqueries with a single conditional-aggregation `GROUP BY`.
+- id: piv-null-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Omitting `ELSE 0` With `COUNT(CASE ...)` or Returning NULL for Zero-Error Devices
+  context: Using `SUM(CASE WHEN status = 'TIMEOUT' THEN 1 END)` without `ELSE 0` returned `NULL` instead of `0`
+    for healthy devices.
+  trap: UI percentage calculations (`timeout / total`) became `NULL` and failed strict Pydantic integer parsing
+    in FastAPI!
+  resolution: Adding `ELSE 0` to `SUM(...)` (or using `COUNT(*) FILTER (WHERE ...)` in Postgres) ensured clean `0`
+    integers everywhere.
+  takeaway: Always specify `ELSE 0` inside `SUM(CASE WHEN ...)` so clean rows output `0`, not `NULL`.
+- id: piv-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: One-Pass Funnel Dashboard Across Signup, Verified, and Paid States
+  context: Growth analytics switched 5 chained funnel CTEs into one `SUM(CASE WHEN ...)` pass over `events`.
+  trap: Chained joins across step tables previously inflated query memory and drifted across retries.
+  resolution: Single-pass conditional aggregation delivered real-time hourly conversion dashboards with zero extra
+    indexes.
+  takeaway: Conditional aggregation (`CASE WHEN` + `GROUP BY`) is the cleanest SQL pivot tool in single-scan analytics.

@@ -587,3 +587,43 @@ journey:
     : db_queries,\n            \"cache_hits\": cache_hits,\n            \"cache_misses\"\
     : cache_misses,\n            \"lock_waits\": lock_waits,\n            \"results\"\
     : results,\n            \"final_cache\": cache,\n        }\n"
+
+complexity_story:
+  trigger: len(requests) <= 1000
+  title: Why Hot Key Expiration Sends 1,000 Simultaneous Misses Straight to Postgres (`Thundering Herd`)
+  summary: Across `<= 1000` concurrent requests hitting one expired key (`O(N)`), unguarded cache-aside lets every
+    thread query the DB in parallel—whereas a distributed per-key mutex ensures only 1 request queries DB while
+    peers wait/reuse cache.
+  rule: 'Acquire `SET lock:key owner NX PX 5000` on cache miss: the lock winner recomputes DB -> populates Redis
+    -> releases lock; losers wait briefly and retry cache.'
+stories:
+- id: cs-herd-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Celebrity Post Cache Expiry Sent 14,000 DB Queries Simultaneously & Crashed Primary RDS
+  context: When a viral trending post TTL expired, 14,000 web workers across 40 containers saw Redis `nil` at the
+    exact same millisecond.
+  trap: Every single container ran the heavy aggregation query on RDS at once, saturating DB connections and taking
+    the app offline!
+  resolution: Adding a per-key Redis mutex (`SET lock_key 1 NX EX 5`) serialized the single DB rebuild while 13,999
+    callers served smoothly from the populated key.
+  takeaway: Hot keys need stampede mutexes (`NX EX`) or early probabilistic refresh—naive TTL expiry breaks RDS.
+- id: cs-nolockttl-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Acquiring Redis Mutexes Without Lease Expiration (`NX` Only, No `EX`/`PX`)
+  context: An engineer wrote `SETNX lock:hot_key 1` without setting an expiry TTL.
+  trap: When the lock-holding container got `SIGKILL`'d mid-rebuild, the mutex stayed stuck forever—locking out
+    the homepage key until manual `redis-cli DEL`!
+  resolution: Using atomic `SET key token NX PX 5000` (always bounded by lease TTL + token-checked release) guaranteed
+    auto-recovery after crash.
+  takeaway: Distributed Redis locks MUST always include an atomic `PX`/`EX` timeout lease—never lock forever.
+- id: cs-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Zero-Downtime Hot Key Rebuilds Handling 20x Traffic Spikes With 1 DB Hit
+  context: Simulating concurrent stampede bursts verified exact `1` DB rebuild per expired batch across multi-pod
+    deployments.
+  trap: Ops used to dread flushing cache during major product launches.
+  resolution: Stampede mutexes turned mass cache expiry into an invisible 3ms hiccup for a single leader worker.
+  takeaway: Combine Redis Cache-Aside with per-key lease mutexes to survive viral cache invalidations.

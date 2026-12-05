@@ -632,3 +632,44 @@ journey:
   visualizer_type: system_blueprint
   visualizer_config:
     title: Kernel Memory Simulator Sandbox
+
+complexity_story:
+  trigger: '''FIFO'', ''LRU'''
+  title: Why `FIFO` Hits Belady's Anomaly While `LRU` Respects Temporal Working-Set Locality
+  summary: Comparing `'FIFO'` vs `'LRU'` eviction (`O(N * C)`) explains both page-fault thrashing when working set
+    `> capacity` AND why upgrading container RAM can counterintuitively *hurt* `FIFO` page faults (Belady's anomaly)
+    yet strictly helps `LRU`.
+  rule: Evict the least recently used frame (`LRU`) rather than oldest loaded frame (`FIFO`) so hot repeatedly-touched
+    pages remain resident in RAM.
+stories:
+- id: vm-swap-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Working Set Exceeded Container RAM by 5%, Triggering 100x Swap Thrashing Slowdown
+  context: An in-memory analytics worker used 4.2 GB RAM inside a 4.0 GB VM with OS swap enabled.
+  trap: Every query cycled pages cleanly past RAM capacity, turning microsecond RAM accesses into constant 10ms
+    NVMe/disk page faults—stalling throughput by 99%!
+  resolution: Bounding batch sizes strictly within physical RAM (and tuning DB `shared_buffers` cleanly) stopped
+    swap thrashing immediately.
+  takeaway: Once active working set exceeds physical frames, page faults skyrocket (`thrashing`)—bound buffers below
+    RAM.
+- id: vm-fifo-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Replacing Hot Metadata Pages Simply Because They Loaded First (`FIFO`)
+  context: A naive fixed cache evicted entries by insertion age (`FIFO`) instead of recent access order (`LRU`).
+  trap: Core configuration pages loaded at startup kept getting evicted every few seconds despite constant hits,
+    forcing constant expensive reloads!
+  resolution: Moving to `LRU` (promoting touched pages to most-recent) preserved hot configuration pages cleanly
+    in memory.
+  takeaway: Insertion age (`FIFO`) ignores access frequency/recency; `LRU` protects hot pages automatically.
+- id: vm-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Monotonic Fault Reduction Proven via Stack-Property LRU Buffering
+  context: Benchmarking realistic request traces under `LRU` vs `FIFO` showed predictable monotonic fault drops
+    as buffer pool frames grew.
+  trap: Memory sizing upgrades previously behaved erratically on legacy FIFO buffers.
+  resolution: Stack-property `LRU` gave ops exact hit-rate curves to size Redis & Postgres RAM reliably.
+  takeaway: 'OS page replacement & Redis/Postgres cache eviction share the same math: protect working-set locality
+    with LRU.'

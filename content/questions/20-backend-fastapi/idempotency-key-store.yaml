@@ -297,3 +297,43 @@ twist:
 viz:
   title: Idempotency Key Deduplication Lifecycle
   type: http_lifecycle
+
+complexity_story:
+  trigger: valid HTTP verb
+  title: Why Unprotected `POST /charge` Endpoints Double-Bill Customers on Spotty Mobile Networks
+  summary: GET/PUT/DELETE are naturally idempotent HTTP verbs, while `POST` mutations duplicate side effects on
+    client retries unless backed by an `O(1)` `(method, idempotency_key)` store detecting payload replays & conflicts.
+  rule: Cache response status+body by `idempotency_key` after commit, and return `422`/`409` if the same key is
+    reused with a different request payload.
+stories:
+- id: idem-double-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Spotty Metro 4G Timeout Caused Mobile Retry to Charge One Customer Three Times
+  context: A checkout app retried timed-out `POST /orders` calls on flaky mobile tunnels without sending an `Idempotency-Key`
+    header.
+  trap: The backend actually finished creating the charge just as the client connection dropped—charging ₹4,999
+    three separate times!
+  resolution: Requiring UUID `Idempotency-Key` stored atomically in Redis/Postgres returned the exact original `201`
+    order receipt on retries.
+  takeaway: Every non-idempotent payment or mutation `POST` MUST support an `Idempotency-Key` guard.
+- id: idem-diff-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Returning Old Cached Response Without Checking Whether Request Payload Changed
+  context: A naive key cache skipped comparing a body hash when `Idempotency-Key` matched.
+  trap: A buggy client reusing one static key across `amount=100` then `amount=500` got silently tricked with the
+    old `100` receipt instead of failing loudly!
+  resolution: Storing `(payload_hash, response)` and raising a conflict error whenever `payload_hash` differs caught
+    client key-reuse bugs safely.
+  takeaway: Replaying the exact payload returns the saved response; reusing a key with a *different* payload must
+    return conflict (`422`/`409`).
+- id: idem-win-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Stripe-Grade Atomic Idempotency Keys With 24h Redis TTL & DB Fallback
+  context: Storing in-flight locks + committed response snapshots per `(user_id, idempotency_key)` protected every
+    billing mutation.
+  trap: Double-clicks and flaky proxy retries used to require manual customer support refunds daily.
+  resolution: Support tickets for duplicate charges dropped to zero after rollout.
+  takeaway: Scoped `(tenant, key, payload_hash)` idempotency turns flaky retries into safe operations.

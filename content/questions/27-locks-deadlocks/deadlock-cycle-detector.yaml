@@ -557,3 +557,41 @@ journey:
   visualizer_type: system_blueprint
   visualizer_config:
     title: Wait-For Graph Cycle Detector Sandbox
+
+complexity_story:
+  trigger: len(allocations) <= 500
+  title: Why Circular Wait Across Two Tables Freezes API Pools Without Any Exception
+  summary: In wait-for graphs up to `500` threads/resources, building `thread -> waits_on -> held_by -> thread`
+    edges and detecting cycles via `O(V + E)` 3-color DFS finds silent deadlocks before containers stall.
+  rule: Track both `held_by` and `waiting_for` in directed wait-for graphs and flag back-edges (`visiting == 1`)
+    deterministically.
+stories:
+- id: dl-pair-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Wallet Transfer (`A->B` vs `B->A`) Locked Mutual Rows in Opposite Orders
+  context: Endpoint A locked User 1's wallet then waited on User 2; milliseconds earlier, Endpoint B locked User
+    2 and waited on User 1.
+  trap: Thread workers hung completely idle holding database pool connections until dead-thread alerts paged on-call
+    at 2 AM!
+  resolution: Running cycle detection + enforcing sorted canonical lock ordering broke Coffman's circular-wait condition
+    permanently.
+  takeaway: Deadlocks need all 4 Coffman conditions—breaking circular wait cures them cleanly.
+- id: dl-2state-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Flagging Diamond Shared Dependency DAGs as Deadlocks Using 2-State `visited`
+  context: A developer built a lock analyzer using a single boolean `visited` set over a wait-for graph.
+  trap: When T1 waited on T3 and T2 also waited on T3 (diamond DAG, zero cycle!), re-visiting T3 falsely alerted
+    P1 deadlock every 5 minutes!
+  resolution: Using standard 3-state (`unvisited / visiting / safe`) DFS reported deadlocks ONLY on true back-edges
+    in active stacks.
+  takeaway: Directed cycle detection requires 3-state DFS—2-state sets mistake shared dependencies for cycles.
+- id: dl-win-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Automated Lock-Graph Linter Catching Cycles Across Distributed Jobs in CI
+  context: Modeling service lock dependency graphs in `O(V + E)` exposed conflicting lock orders during schema review.
+  trap: Engineers previously only discovered rare dual-lock hangs under production concurrency storms.
+  resolution: Wait-for graph cycle checks became an automatic CI invariant for transaction refactors.
+  takeaway: 'Model locks and waiters as a directed graph: any cycle guarantees potential deadlock.'

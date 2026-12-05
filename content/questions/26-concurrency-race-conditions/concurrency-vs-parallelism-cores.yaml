@@ -281,3 +281,41 @@ twist:
 viz:
   title: Concurrency vs Parallelism Timeline
   type: concurrency_timeline
+
+complexity_story:
+  trigger: 1 <= cores <= 64
+  title: Why Increasing Concurrency Beyond Physical `cores` Adds Context-Switch Waste Without Parallel Speedup
+  summary: Scheduling `N` CPU tasks across `1 <= cores <= 64` min-heap cores yields `~O(N/C)` speedup up to physical
+    core count, yet piling too many runnable workers adds `context_switch_ms` overhead instead of more hardware.
+  rule: Track core finish-times in a `cores`-sized min-heap to compute true parallel wall-clock time vs single-core
+    concurrent interleaving.
+stories:
+- id: cvp-misnomer-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Assuming `asyncio` Multi-Tasking Sped Up Video Encoding Over Multi-Core CPUs
+  context: An engineer rewrote a CPU image-thumbnail generator as `async def` expecting concurrent requests to run
+    in parallel across 8 cores.
+  trap: All tasks ran concurrently on ONE event-loop core—making zero multi-core parallelism gains and blocking
+    health probes!
+  resolution: Dispatching CPU tasks onto an `8`-worker process pool achieved real `~7.5x` multi-core parallel speedup.
+  takeaway: Concurrency (dealing with many tasks via interleaving) is not Parallelism (executing simultaneously
+    on separate cores).
+- id: cvp-switch-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Ignoring Context-Switch Penalty When Slicing Batch Jobs Into Tiny Sub-Millisecond Chunks
+  context: Splitting 500 small CPU tasks across threads with microsecond work units incurred `context_switch_ms`
+    greater than actual compute.
+  trap: Total wall-clock completion took longer than single-threaded execution due purely to scheduler overhead!
+  resolution: Batching tiny items into coarse chunks amortized context switching cleanly across available cores.
+  takeaway: Parallel workers only pay off when task compute vastly exceeds coordination/switch overhead.
+- id: cvp-heap-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Deterministic Core-Allocation Capacity Planning for GPU/CPU Batch Fleets
+  context: Using min-heap core availability modeling predicted exact P99 batch drain times across `4`, `16`, and
+    `64` vCPU instance types.
+  trap: Guesswork sizing previously wasted thousands on idle oversized instances.
+  resolution: Accurate core + switch modeling picked optimal `16`-core nodes with predictable SLA bounds.
+  takeaway: Model parallel core queues via min-heaps to separate real multi-core gains from switch overhead.
