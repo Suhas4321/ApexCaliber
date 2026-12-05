@@ -54,7 +54,7 @@ def test_os_foundations_unlock_in_order_and_backup_mastery(client, backup_dir):
 
     summary = client.get("/api/learning-paths/summary").json()
     assert summary["concepts_mastered"] >= 1
-    assert summary["total_concepts"] == 49
+    assert summary["total_concepts"] == 57
     assert "challenges_solved" in summary
     saved = json.loads((backup_dir / "user_data.json").read_text())
     assert any(row["lesson_id"] == "os-process" and row["mastered"] for row in saved["tables"]["lesson_progress"])
@@ -207,8 +207,16 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         for module in path.json()["modules"]:
             for step in module["lessons"]:
                 all_lesson_ids.append(step["id"])
-    assert len(all_lesson_ids) == 49
+    assert len(all_lesson_ids) == 57
     assert {
+        "oop-encapsulation",
+        "oop-abstraction",
+        "oop-composition",
+        "oop-polymorphism",
+        "pattern-strategy-factory",
+        "pattern-observer-singleton",
+        "pattern-state-command",
+        "pattern-decorator-builder",
         "ai-vector-hybrid-rag",
         "ai-knowledge-graph",
         "ai-agents-mcp",
@@ -232,8 +240,18 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
     curriculum_path = Path(__file__).resolve().parents[2] / "content" / "curriculum.json"
     curriculum = json.loads(curriculum_path.read_text())
     all_slugs = [q["slug"] for world in curriculum["worlds"] for q in world["questions"]]
-    assert len(all_slugs) == 201
-    assert {"structured-llm-output-validator", "mcp-jsonrpc-stdio-server", "llm-judge-eval-harness"}.issubset(set(all_slugs))
+    assert len(all_slugs) == 207
+    assert {
+        "structured-llm-output-validator",
+        "mcp-jsonrpc-stdio-server",
+        "llm-judge-eval-harness",
+        "bank-ledger-encapsulation-guard",
+        "composition-food-addon-pricing",
+        "polymorphic-splitwise-expense-rules",
+        "state-machine-vending-controller",
+        "command-undo-history-editor",
+        "rate-limiter-strategy-sliding-window",
+    }.issubset(set(all_slugs))
 
     for slug in all_slugs:
         q = client.get(f"/api/questions/{slug}").json()

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { accessToken, currentStudentId, hostedAuthEnabled } from './auth'
 
 export const SYSTEM_DESIGN_STORAGE_KEY = 'pf_sysdesign_completed_v1'
-export const SYSTEM_DESIGN_TOTAL_ASSIGNMENTS = 20
+export const SYSTEM_DESIGN_TOTAL_ASSIGNMENTS = 27
 export const SYSTEM_DESIGN_PROGRESS_EVENT = 'pf_sysdesign_progress_updated'
 
 function storageKey() {

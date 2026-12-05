@@ -1,0 +1,315 @@
+slug: bank-ledger-encapsulation-guard
+lc: 9217
+citadel_id: python_data
+brick_layer: 2
+runner_type: python_practical
+concept:
+  problem_it_solves: 'Exposing raw public fields like `account.balance` or `order.status` lets distant services credit negative values, skip payment checks, or mutate returned item lists via reference aliasing. Encapsulating state transitions and defensive copies inside domain methods guarantees invariants hold under every caller.'
+  brute_force: Storing plain public dicts/attributes and expecting every API endpoint to remember `if amount > 0` and legal status checks.
+  brute_force_complexity: Silent negative balances, double-confirmed expired holds, and stale totals caused by mutated list references.
+  key_insight: Guard every balance mutation (`deposit`, `withdraw`) and status jump (`CREATED -> CONFIRMED -> DELIVERED`) inside domain methods, and return defensive copies (`list(...)` / `tuple(...)`) of internal collections.
+  real_world: Fintech wallet ledgers (Razorpay/PhonePe), BookMyShow seat hold TTL vaults, and Swiggy order state guards.
+statement:
+  clean: |
+    Implement an encapsulated `AccountLedger` processor that guards balances, legal order transitions, and defensive snapshots:
+    `simulate_ledger(self, operations: list[dict]) -> dict`.
+
+    State Invariants:
+    - Initial `balance = 0`, `status = "CREATED"`, and internal `_audit_log = []`.
+    - Operations list contains sequential dicts:
+      - `{"op": "deposit", "amount": int}`: Reject if `amount <= 0` (`"invalid_amount"`). Otherwise credit `balance` and record `"DEPOSIT:<amount>"`.
+      - `{"op": "withdraw", "amount": int}`: Reject if `amount <= 0` (`"invalid_amount"`) or `amount > balance` (`"insufficient_funds"`). Otherwise deduct `balance` and record `"WITHDRAW:<amount>"`.
+      - `{"op": "transition", "next_status": str}`: Allowed transitions only:
+        - `"CREATED" -> "CONFIRMED"`
+        - `"CONFIRMED" -> "DELIVERED"`
+        Any other jump (e.g., `"CREATED" -> "DELIVERED"` or `"DELIVERED" -> "CONFIRMED"`) is rejected as `"illegal_transition"`.
+    - Return `{"balance": balance, "status": status, "audit_log": list(audit_log), "rejected": rejected_errors}`.
+  oa_story: |
+    **PayLedger Wallet — Preventing Negative Balances & Illegal Order Jumps**
+
+    During a flash sale, a coupon retry handler assigned `wallet.balance -= refund` directly without checking bounds, while an offline webhook flipped an unpaid order straight from `CREATED` to `DELIVERED`.
+
+    You must encapsulate balance math and transition rules inside a cohesive domain class so invalid operations are rejected cleanly without corrupting ledger invariants.
+  trigger_keywords:
+  - simulate_ledger
+  - illegal_transition
+  - insufficient_funds
+  examples:
+  - input: 'operations = [{"op": "deposit", "amount": 500}, {"op": "withdraw", "amount": 600}, {"op": "transition", "next_status": "DELIVERED"}]'
+    output: '{"balance": 500, "status": "CREATED", "audit_log": ["DEPOSIT:500"], "rejected": ["insufficient_funds", "illegal_transition"]}'
+    explanation: Overdraft and skipping CONFIRMED are both blocked; balance stays 500 and status remains CREATED.
+  constraints:
+  - 0 <= len(operations) <= 100
+constraint_quiz:
+  prompt: Why should a Python domain entity avoid returning `self._audit_log` directly from a property?
+  options:
+  - Because callers could call `.append()` or `.clear()` on the returned list reference, mutating internal history silently
+  - Because Python properties cannot return lists
+  - Because lists are immutable in Python
+  answer: 0
+  explanation: Returning a defensive copy (`list(self._audit_log)` or `tuple(self._audit_log)`) prevents external alias mutations.
+pattern_quiz:
+  prompt: Which OOP pillar focuses on protecting domain invariants and hiding raw mutable state behind controlled methods?
+  options:
+  - Encapsulation
+  - Multiple Inheritance
+  - Operator Overloading
+  answer: 0
+  explanation: Encapsulation protects invariants by keeping mutable state behind validated domain methods.
+function:
+  name: simulate_ledger
+  params:
+  - name: operations
+    type: any
+  returns: any
+starter_code: |
+  class Solution:
+      def simulate_ledger(self, operations: list[dict]) -> dict:
+          pass
+tests:
+- args:
+  - - op: deposit
+      amount: 500
+    - op: withdraw
+      amount: 600
+    - op: transition
+      next_status: DELIVERED
+  expected:
+    balance: 500
+    status: CREATED
+    audit_log:
+    - DEPOSIT:500
+    rejected:
+    - insufficient_funds
+    - illegal_transition
+  note: Blocks overdraft and illegal direct transition to DELIVERED
+- args:
+  - - op: deposit
+      amount: -50
+    - op: deposit
+      amount: 300
+    - op: withdraw
+      amount: 120
+    - op: transition
+      next_status: CONFIRMED
+    - op: transition
+      next_status: DELIVERED
+  expected:
+    balance: 180
+    status: DELIVERED
+    audit_log:
+    - DEPOSIT:300
+    - WITHDRAW:120
+    rejected:
+    - invalid_amount
+  note: Rejects negative deposit and allows valid linear lifecycle
+- args:
+  - - op: transition
+      next_status: CONFIRMED
+    - op: transition
+      next_status: DELIVERED
+    - op: transition
+      next_status: CREATED
+  expected:
+    balance: 0
+    status: DELIVERED
+    audit_log: []
+    rejected:
+    - illegal_transition
+  note: Prevents backward jump from DELIVERED to CREATED
+visualize_test: 0
+drills:
+- title: Guard Deposit & Withdraw Amounts
+  skill: setup
+  goal: Reject non-positive values and overdrafts safely.
+  instructions: Return `'ok'` if valid withdrawal (`0 < amount <= balance`), `'invalid_amount'` if `amount <= 0`, else `'insufficient_funds'`.
+  function:
+    name: check_withdraw
+    params:
+    - name: balance
+      type: any
+    - name: amount
+      type: any
+  starter_code: |
+    class Solution:
+        def check_withdraw(self, balance: int, amount: int) -> str:
+            pass
+  tests:
+  - args:
+    - 100
+    - 0
+    expected: invalid_amount
+  - args:
+    - 100
+    - 150
+    expected: insufficient_funds
+  - args:
+    - 100
+    - 40
+    expected: ok
+  solution: |
+    class Solution:
+        def check_withdraw(self, balance: int, amount: int) -> str:
+            if amount <= 0:
+                return "invalid_amount"
+            if amount > balance:
+                return "insufficient_funds"
+            return "ok"
+  hint: Check `amount <= 0` first before checking `amount > balance`.
+- title: Validate Order Transition
+  skill: core
+  goal: Enforce legal state-machine transitions.
+  instructions: Allow only `CREATED -> CONFIRMED` and `CONFIRMED -> DELIVERED`.
+  function:
+    name: can_transition
+    params:
+    - name: current
+      type: any
+    - name: nxt
+      type: any
+  starter_code: |
+    class Solution:
+        def can_transition(self, current: str, nxt: str) -> bool:
+            pass
+  tests:
+  - args:
+    - CREATED
+    - DELIVERED
+    expected: false
+  - args:
+    - CREATED
+    - CONFIRMED
+    expected: true
+  solution: |
+    class Solution:
+        def can_transition(self, current: str, nxt: str) -> bool:
+            return (current, nxt) in {("CREATED", "CONFIRMED"), ("CONFIRMED", "DELIVERED")}
+  hint: Store legal `(current, next)` pairs in a set or dict.
+- title: Return Defensive Log Copy
+  skill: edge
+  goal: Ensure mutating the returned list never alters internal state.
+  instructions: Return a shallow copy `list(log)`.
+  function:
+    name: safe_snapshot
+    params:
+    - name: log
+      type: any
+  starter_code: |
+    class Solution:
+        def safe_snapshot(self, log: list[str]) -> list[str]:
+            pass
+  tests:
+  - args:
+    - - A
+      - B
+    expected:
+    - A
+    - B
+  solution: |
+    class Solution:
+        def safe_snapshot(self, log: list[str]) -> list[str]:
+            return list(log)
+  hint: Return `list(log)` instead of returning `log` directly.
+hints:
+- Create an inner `AccountLedger` class with private `_balance`, `_status`, `_audit_log`, and `_rejected` fields.
+- Validate `amount <= 0` and `amount > self._balance` inside `deposit()` and `withdraw()` rather than mutating fields directly.
+- 'Map allowed transitions with `ALLOWED = {"CREATED": "CONFIRMED", "CONFIRMED": "DELIVERED"}`.'
+solution:
+  code: |
+    class AccountLedger:
+        ALLOWED_NEXT = {"CREATED": "CONFIRMED", "CONFIRMED": "DELIVERED"}
+
+        def __init__(self) -> None:
+            self._balance = 0
+            self._status = "CREATED"
+            self._audit_log: list[str] = []
+            self._rejected: list[str] = []
+
+        def deposit(self, amount: int) -> None:
+            if amount <= 0:
+                self._rejected.append("invalid_amount")
+                return
+            self._balance += amount
+            self._audit_log.append(f"DEPOSIT:{amount}")
+
+        def withdraw(self, amount: int) -> None:
+            if amount <= 0:
+                self._rejected.append("invalid_amount")
+                return
+            if amount > self._balance:
+                self._rejected.append("insufficient_funds")
+                return
+            self._balance -= amount
+            self._audit_log.append(f"WITHDRAW:{amount}")
+
+        def transition(self, next_status: str) -> None:
+            if self.ALLOWED_NEXT.get(self._status) != next_status:
+                self._rejected.append("illegal_transition")
+                return
+            self._status = next_status
+
+        def snapshot(self) -> dict:
+            return {
+                "balance": self._balance,
+                "status": self._status,
+                "audit_log": list(self._audit_log),
+                "rejected": list(self._rejected),
+            }
+
+    class Solution:
+        def simulate_ledger(self, operations: list[dict]) -> dict:
+            ledger = AccountLedger()
+            for item in operations:
+                op = item.get("op")
+                if op == "deposit":
+                    ledger.deposit(item.get("amount", 0))
+                elif op == "withdraw":
+                    ledger.withdraw(item.get("amount", 0))
+                elif op == "transition":
+                    ledger.transition(item.get("next_status", ""))
+            return ledger.snapshot()
+  explanation: Encapsulates balance bounds, allowed lifecycle transitions, and defensive snapshot copies inside `AccountLedger`.
+  time: O(N) over N ledger operations
+  space: O(N) for audit and rejection logs
+pitch_script: |
+  **(Clarify)** "We encapsulate balance updates and order lifecycle transitions inside `AccountLedger`, blocking negative/overdraft amounts, illegal status jumps, and returning defensive copies of internal lists."
+
+  **(Core Invariant)** "Real encapsulation isn't writing blind getters/setters—it is enforcing invariants at the domain boundary so no caller can leave `balance < 0` or `status = DELIVERED` unpaid."
+
+  **(Solution)** "Every mutation goes through validated `deposit`, `withdraw`, and `transition` methods, while `snapshot()` returns fresh copies of `_audit_log` and `_rejected`."
+twist:
+  lc: 9218
+  title: Adding Thread-Safe SeatHold TTL Validation
+  why: Explain how injecting a `Clock` boundary lets `SeatHold.confirm()` verify expiration deterministically in unit tests.
+viz:
+  title: Encapsulated AccountLedger & State Transition Guard
+complexity_story:
+  trigger: 0 <= len(operations) <= 100
+  title: Why Anemic Data Bags & Exposed Lists Cause Silent Ledger Bugs
+  summary: Across `0 <= len(operations) <= 100` operations, letting callers mutate `balance` or returned list references bypasses validation and corrupts financial invariants.
+  rule: Keep mutable collections private (`_audit_log`), enforce transition maps on the entity, and return defensive copies on read.
+stories:
+- id: ledg-alias-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Returned List Alias Let UI Helper Append Phantom Fee Into Stored Ledger
+  context: A reporting formatter read `ledger.entries` and temporarily appended a `"TOTAL"` row for rendering.
+  trap: Because `entries` returned `self._entries` directly, the database repository persisted `"TOTAL"` back into production storage!
+  resolution: Returning `list(self._entries)` (or `tuple`) prevented callers from ever altering internal entity state.
+  takeaway: Always return defensive copies of internal mutable lists/dicts from domain getters.
+- id: ledg-anemic-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Duplicating `if status == "CONFIRMED"` Across 5 Controllers Left Refund Flow Broken
+  context: Status strings lived in a plain dict with transition validation scattered across endpoints.
+  trap: One admin endpoint skipped validation and marked cancelled orders delivered!
+  resolution: Centralizing `ALLOWED_NEXT` inside `Order.transition()` guaranteed every caller obeyed one rule.
+  takeaway: Put transition invariants inside the owning domain entity, never scattered across controllers.
+- id: ledg-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Explicit Rejection Reasons + Pure Domain Class Made Fintech Audits Self-Documenting
+  context: Returning structured rejection codes (`insufficient_funds`, `illegal_transition`) cleanly without mutating state.
+  trap: Partial mutations previously debited balances before throwing mid-method exceptions.
+  resolution: Guard-clause validation before any state write preserved clean atomic invariants.
+  takeaway: Validate all preconditions before mutating internal fields (`fail early, keep state clean`).

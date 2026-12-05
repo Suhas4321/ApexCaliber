@@ -1,0 +1,334 @@
+slug: rate-limiter-strategy-sliding-window
+lc: 9227
+citadel_id: python_data
+brick_layer: 4
+runner_type: python_practical
+concept:
+  problem_it_solves: 'Public APIs (Atlassian, Swiggy, Stripe) must enforce strict per-user request quotas (`X` requests per `Y` milliseconds) and support swapping algorithms (`"TOKEN_BUCKET"` for bursty clients vs `"SLIDING_WINDOW"` for strict rolling limits) without rewriting the API gateway.'
+  brute_force: Hardcoding one fixed-window counter (`minute_bucket`) inside gateway middleware—allowing 2x boundary bursts at `:59` and `:00` and locking into one policy.
+  brute_force_complexity: Boundary traffic spikes crash downstream DBs and swapping rate-limit policies breaks middleware code.
+  key_insight: Separate algorithm choice via a `RateLimiterStrategy` contract (`allow(user_id, now_ms) -> bool`) with per-user state isolated inside each strategy (`deque` of timestamps for Sliding Window; `(tokens, last_ms)` for Token Bucket).
+  real_world: Atlassian Code Design Rate Limiter, API Gateway quota middleware, and per-tenant LLM token throttling.
+statement:
+  clean: |
+    Implement a Strategy-Pattern Rate Limiter supporting `"SLIDING_WINDOW"` and `"TOKEN_BUCKET"`:
+    `evaluate_requests(self, strategy: str, capacity: int, window_ms: int, requests: list[dict]) -> list[bool]`.
+
+    Inputs:
+    - `strategy`: `"SLIDING_WINDOW"` or `"TOKEN_BUCKET"`.
+    - `capacity`: max requests / max burst tokens (`capacity >= 1`).
+    - `window_ms`: window duration in milliseconds (`window_ms >= 1`).
+    - `requests`: chronological list of `{"user_id": str, "ts_ms": int}` (`ts_ms` non-decreasing).
+
+    Algorithm Rules (Per `user_id`):
+    1. `"SLIDING_WINDOW"`:
+       - Evict timestamps `t <= ts_ms - window_ms` from the user's `deque`.
+       - Allow (`True`) iff `len(timestamps) < capacity`; if allowed, append `ts_ms`. Else `False`.
+    2. `"TOKEN_BUCKET"`:
+       - Each user starts with `float(capacity)` tokens at their first request timestamp.
+       - Refill rate = `capacity / window_ms` tokens per ms:
+         `tokens = min(float(capacity), tokens + (ts_ms - last_ms) * (capacity / window_ms))`.
+       - Update `last_ms = ts_ms`.
+       - Allow (`True`) iff `tokens >= 1.0 - 1e-9` (then subtract `1.0`); else `False`.
+
+    Return a `list[bool]` of allow/deny verdicts matching `requests` order.
+  oa_story: |
+    **Atlassian API Gateway — Swappable Rate Limiter Without Boundary Bursts**
+
+    A fixed-minute counter allowed malicious scripts to fire 100 requests at `00:59.99` and 100 more at `01:00.01`, overwhelming search workers. Meanwhile, enterprise tiers needed bursty Token Buckets while free tiers needed strict Sliding Windows.
+
+    Build a clean Strategy-based limiter supporting both algorithms behind one `.allow(user_id, ts_ms)` contract.
+  trigger_keywords:
+  - evaluate_requests
+  - SLIDING_WINDOW
+  - TOKEN_BUCKET
+  examples:
+  - input: 'strategy = "SLIDING_WINDOW", capacity = 2, window_ms = 1000, requests = [{"user_id": "u1", "ts_ms": 100}, {"user_id": "u1", "ts_ms": 500}, {"user_id": "u1", "ts_ms": 900}, {"user_id": "u1", "ts_ms": 1100}]'
+    output: '[True, True, False, True]'
+    explanation: At 900ms, 100 and 500 are still inside (900 - 1000, 900], so 3rd request fails; at 1100ms, 100 expires (100 <= 100), so request passes.
+  constraints:
+  - 0 <= len(requests) <= 200
+  - 1 <= capacity <= 100
+constraint_quiz:
+  prompt: What bug affects naive Fixed-Window rate limiters that Sliding Window Log avoids?
+  options:
+  - Double-burst boundary spike — sending `capacity` requests at 00:59 and `capacity` more at 01:00 sends 2x capacity within 2 seconds
+  - Fixed windows cannot count integers
+  - Fixed windows leak O(N^2) memory per user
+  answer: 0
+  explanation: Fixed calendar buckets allow 2x quota across bucket boundaries; Sliding Window enforces `capacity` over every continuous `window_ms` span.
+pattern_quiz:
+  prompt: How does Strategy help when Free users use Sliding Window and Pro users get Token Bucket bursts?
+  options:
+  - Gateway code simply calls `limiter.allow(user_id, now_ms)` while swapping the per-tier Strategy implementation cleanly
+  - Strategy automatically deploys a Redis cluster
+  - Token buckets cannot track per-user keys
+  answer: 0
+  explanation: Isolating rate-limit math behind `.allow(user_id, now_ms)` lets tiers swap algorithms without editing gateway routing.
+function:
+  name: evaluate_requests
+  params:
+  - name: strategy
+    type: any
+  - name: capacity
+    type: any
+  - name: window_ms
+    type: any
+  - name: requests
+    type: any
+  returns: any
+starter_code: |
+  from collections import deque
+
+  class Solution:
+      def evaluate_requests(self, strategy: str, capacity: int, window_ms: int, requests: list[dict]) -> list[bool]:
+          pass
+tests:
+- args:
+  - SLIDING_WINDOW
+  - 2
+  - 1000
+  - - user_id: u1
+      ts_ms: 100
+    - user_id: u1
+      ts_ms: 500
+    - user_id: u1
+      ts_ms: 900
+    - user_id: u1
+      ts_ms: 1100
+  expected:
+  - true
+  - true
+  - false
+  - true
+  note: Evicts expired timestamp at exactly ts_ms - window_ms
+- args:
+  - TOKEN_BUCKET
+  - 2
+  - 1000
+  - - user_id: u1
+      ts_ms: 0
+    - user_id: u1
+      ts_ms: 100
+    - user_id: u1
+      ts_ms: 200
+    - user_id: u1
+      ts_ms: 700
+  expected:
+  - true
+  - true
+  - false
+  - true
+  note: Refills 1 token over 500ms (rate 2/1000ms) allowing request at 700ms
+- args:
+  - SLIDING_WINDOW
+  - 1
+  - 500
+  - - user_id: u1
+      ts_ms: 10
+    - user_id: u2
+      ts_ms: 20
+    - user_id: u1
+      ts_ms: 100
+  expected:
+  - true
+  - true
+  - false
+  note: Isolates quotas cleanly per user_id
+visualize_test: 0
+drills:
+- title: Evict Expired Sliding Timestamps
+  skill: setup
+  goal: Pop timestamps strictly outside the sliding window.
+  instructions: Popleft all timestamps `<= now_ms - window_ms` and return remaining list.
+  function:
+    name: prune_window
+    params:
+    - name: stamps
+      type: any
+    - name: now_ms
+      type: any
+    - name: window_ms
+      type: any
+  starter_code: |
+    from collections import deque
+
+    class Solution:
+        def prune_window(self, stamps: list[int], now_ms: int, window_ms: int) -> list[int]:
+            pass
+  tests:
+  - args:
+    - - 100
+      - 500
+    - 1100
+    - 1000
+    expected:
+    - 500
+  solution: |
+    from collections import deque
+
+    class Solution:
+        def prune_window(self, stamps: list[int], now_ms: int, window_ms: int) -> list[int]:
+            dq = deque(stamps)
+            cutoff = now_ms - window_ms
+            while dq and dq[0] <= cutoff:
+                dq.popleft()
+            return list(dq)
+  hint: Popleft while `dq[0] <= now_ms - window_ms`.
+- title: Refill Token Bucket
+  skill: core
+  goal: Refill tokens proportionally to elapsed time capped at capacity.
+  instructions: Return `min(float(capacity), tokens + (now_ms - last_ms) * (capacity / window_ms))`.
+  function:
+    name: refill_tokens
+    params:
+    - name: tokens
+      type: any
+    - name: last_ms
+      type: any
+    - name: now_ms
+      type: any
+    - name: capacity
+      type: any
+    - name: window_ms
+      type: any
+  starter_code: |
+    class Solution:
+        def refill_tokens(self, tokens: float, last_ms: int, now_ms: int, capacity: int, window_ms: int) -> float:
+            pass
+  tests:
+  - args:
+    - 0.0
+    - 200
+    - 700
+    - 2
+    - 1000
+    expected: 1.0
+  solution: |
+    class Solution:
+        def refill_tokens(self, tokens: float, last_ms: int, now_ms: int, capacity: int, window_ms: int) -> float:
+            rate = capacity / window_ms
+            return min(float(capacity), tokens + (now_ms - last_ms) * rate)
+  hint: Cap refilled tokens at `float(capacity)`.
+- title: Check Token Consumption
+  skill: edge
+  goal: Guard floating-point refill precision safely.
+  instructions: Return `True` if `tokens >= 1.0 - 1e-9` else `False`.
+  function:
+    name: can_consume
+    params:
+    - name: tokens
+      type: any
+  starter_code: |
+    class Solution:
+        def can_consume(self, tokens: float) -> bool:
+            pass
+  tests:
+  - args:
+    - 0.9999999995
+    expected: true
+  - args:
+    - 0.5
+    expected: false
+  solution: |
+    class Solution:
+        def can_consume(self, tokens: float) -> bool:
+            return tokens >= 1.0 - 1e-9
+  hint: Use epsilon `1e-9` so exact `0.9999999999` float division refills cleanly.
+hints:
+- Implement `SlidingWindowLimiter` and `TokenBucketLimiter` sharing `.allow(user_id, ts_ms) -> bool`.
+- Track separate per-user state inside `self._users` dict (`deque` for Sliding Window, `[tokens, last_ms]` for Token Bucket).
+- Use `1e-9` epsilon tolerance when checking `tokens >= 1.0` in Token Bucket to prevent float rounding denials.
+solution:
+  code: |
+    from collections import deque
+
+    class SlidingWindowLimiter:
+        def __init__(self, capacity: int, window_ms: int) -> None:
+            self._capacity = capacity
+            self._window_ms = window_ms
+            self._users: dict[str, deque[int]] = {}
+
+        def allow(self, user_id: str, ts_ms: int) -> bool:
+            dq = self._users.setdefault(user_id, deque())
+            cutoff = ts_ms - self._window_ms
+            while dq and dq[0] <= cutoff:
+                dq.popleft()
+            if len(dq) >= self._capacity:
+                return False
+            dq.append(ts_ms)
+            return True
+
+    class TokenBucketLimiter:
+        def __init__(self, capacity: int, window_ms: int) -> None:
+            self._capacity = float(capacity)
+            self._rate = capacity / window_ms
+            self._users: dict[str, list[float]] = {}
+
+        def allow(self, user_id: str, ts_ms: int) -> bool:
+            state = self._users.get(user_id)
+            if state is None:
+                tokens = self._capacity
+            else:
+                prev_tokens, last_ms = state
+                tokens = min(self._capacity, prev_tokens + (ts_ms - last_ms) * self._rate)
+
+            if tokens >= 1.0 - 1e-9:
+                self._users[user_id] = [max(0.0, tokens - 1.0), float(ts_ms)]
+                return True
+            self._users[user_id] = [tokens, float(ts_ms)]
+            return False
+
+    class Solution:
+        def evaluate_requests(self, strategy: str, capacity: int, window_ms: int, requests: list[dict]) -> list[bool]:
+            limiter = (
+                SlidingWindowLimiter(capacity, window_ms)
+                if strategy == "SLIDING_WINDOW"
+                else TokenBucketLimiter(capacity, window_ms)
+            )
+            return [limiter.allow(req["user_id"], req["ts_ms"]) for req in requests]
+  explanation: Swaps `SlidingWindowLimiter` and `TokenBucketLimiter` cleanly behind one `.allow(user_id, ts_ms)` Strategy interface.
+  time: O(N) amortized over N requests
+  space: O(U * C) bounded by active users and capacity
+pitch_script: |
+  **(Clarify)** "We design a per-user rate limiter supporting both `SlidingWindow` and `TokenBucket` behind one `.allow(user_id, ts_ms)` Strategy contract."
+
+  **(Core Trap)** "Fixed calendar windows suffer 2x boundary bursts at `:59`/`:00`, and Token Bucket float refills need an epsilon guard (`1e-9`) plus `min(capacity, ...)` cap."
+
+  **(Solution)** "Sliding Window evicts expired timestamps via `deque.popleft()` in amortized O(1); Token Bucket refills lazily per request in O(1) memory."
+twist:
+  lc: 9228
+  title: Per-User Thread Safety + Distributed Redis Lua Atomicity
+  why: Explain why a production multi-worker API backs `.allow()` with an atomic Redis Lua script or per-user `threading.Lock()` instead of one global lock.
+viz:
+  title: Swappable RateLimiterStrategy (Sliding Window vs Token Bucket)
+complexity_story:
+  trigger: 0 <= len(requests) <= 200
+  title: Why Global Locks & Boundary Bursts Break Production Rate Limiters
+  summary: Evaluating `0 <= len(requests) <= 200` requests runs in O(1) amortized time per call; naive fixed-window counters allow 2x spikes at boundaries, while a single global lock serializes unrelated tenants.
+  rule: Shard per-user state cleanly, support swappable Strategy limits, and keep refill/eviction math O(1) amortized.
+stories:
+- id: rlim-burst-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Fixed-Minute Quota Let Scraper Double-Burst 200 Calls Across `00:59` and `01:00`
+  context: A gateway incremented `count:user:minute` in Redis with 60s expiry.
+  trap: Bots synchronized 100 calls at `:59.9s` and 100 calls at `:00.1s`—saturating DB pools with 2x quota in 200ms!
+  resolution: Moving to a Sliding Window / Token Bucket Strategy eliminated boundary burst spikes cleanly.
+  takeaway: Avoid naive fixed-window counters on burst-sensitive endpoints; reach for Token Bucket or Sliding Window.
+- id: rlim-glock-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Wrapping All Users Under One Global `threading.Lock()` Stalled Every Tenant During One Noisy User
+  context: An in-memory limiter acquired a single mutex around `self._users` lookup and refill.
+  trap: Heavy traffic from one tenant contended with unrelated healthy tenants on the same mutex!
+  resolution: Partitioning locks by `hash(user_id) % N_SHARDS` (or Redis atomic Lua per key) removed cross-tenant lock contention.
+  takeaway: Shard rate-limiter locks per user/bucket rather than using a single global lock.
+- id: rlim-strat-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Lazy Token Bucket Cut Memory to Two Numbers Per Active User Under High Traffic
+  context: Storing 10,000 raw timestamps per heavy user in Sliding Window Log inflated Redis RAM.
+  trap: High-QPS Pro tenants used megabytes of timestamp sorted sets just to track allowance.
+  resolution: Switching high-QPS Pro tiers to Token Bucket Strategy kept state to `(tokens, last_ts)` per user cleanly.
+  takeaway: Sliding Window Log is exact for strict low-cap endpoints; Token Bucket uses O(1) memory for high-QPS burst tiers.

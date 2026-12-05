@@ -33,13 +33,18 @@ export default function SystemDesignSidebar({
   const pct = totalCount > 0 ? Math.round((solvedCount / totalCount) * 100) : 0
 
   const solidItems = SOLID_PLAYBOOK.map((sp, i) => ({ id: `solid-${sp.letter}`, num: `0${i + 1}`, label: sp.name.split('(')[0].trim(), tag: sp.letter }))
-  const lldItems = LLD_PROBLEMS.map((l, i) => ({ id: l.id, num: `0${i + 1}`, label: l.title.replace(/^\d+\.\s*/, ''), tag: 'LLD' }))
+  const lldItems = LLD_PROBLEMS.map((l, i) => ({
+    id: l.id,
+    num: String(i + 1).padStart(2, '0'),
+    label: l.title.replace(/^\d+\.\s*/, ''),
+    tag: l.tier === 'A' ? 'Game' : 'Sys',
+  }))
   const hldItems = HLD_PROBLEMS.map((h, i) => ({ id: h.id, num: String(i + 1).padStart(2, '0'), label: h.title.replace(/^\d+\.\s*/, ''), tag: h.difficulty }))
 
   const sections = [
-    { key: 'solid' as const, name: '1. OOP & SOLID', icon: ShieldCheck, color: 'text-cyan dark:text-cyan', active: 'border-cyan bg-cyan/10 dark:bg-cyan/20', items: solidItems },
-    { key: 'lld' as const, name: '2. Low-Level Design', icon: Layers, color: 'text-cyan', active: 'border-cyan bg-cyan/10 dark:bg-cyan/20', items: lldItems },
-    { key: 'hld' as const, name: '3. Distributed HLD', icon: Server, color: 'text-amber', active: 'border-amber bg-amber/10 dark:bg-amber-600/20', items: hldItems },
+    { key: 'solid' as const, name: '1. OOP & SOLID', icon: ShieldCheck, color: 'text-cyan dark:text-cyan', active: 'bg-panel-2 text-chalk font-semibold', items: solidItems },
+    { key: 'lld' as const, name: '2. Low-Level Design', icon: Layers, color: 'text-cyan', active: 'bg-panel-2 text-chalk font-semibold', items: lldItems },
+    { key: 'hld' as const, name: '3. Distributed HLD', icon: Server, color: 'text-amber', active: 'bg-panel-2 text-chalk font-semibold', items: hldItems },
   ]
 
   return (
@@ -72,7 +77,7 @@ export default function SystemDesignSidebar({
           </div>
           <h2 className="font-plate text-sm font-bold text-chalk mt-0.5">System Design</h2>
           <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-panel-3">
-            <div className="h-full rounded-full bg-cyan dark:bg-cyan transition-all duration-300" style={{ width: `${pct}%` }} />
+            <div className="h-full rounded-full bg-cyan dark:bg-cyan transition-[width] duration-300" style={{ width: `${pct}%` }} />
           </div>
         </div>
         <button
@@ -117,8 +122,8 @@ export default function SystemDesignSidebar({
                         key={it.id}
                         type="button"
                         onClick={() => onSelect({ kind: sec.key, index: idx })}
-                        className={`flex w-full items-center justify-between gap-1.5 rounded px-2 py-1.5 text-left transition-colors ${
-                          isSelected ? `${sec.active} text-chalk font-semibold border-l-2` : 'text-muted hover:bg-panel-2 hover:text-chalk'
+                        className={`flex w-full items-center justify-between gap-1.5 rounded px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--study-accent)] ${
+                          isSelected ? sec.active : 'text-muted hover:bg-panel-2 hover:text-chalk'
                         }`}
                       >
                         <div className="flex items-center gap-1.5 min-w-0">

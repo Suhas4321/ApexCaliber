@@ -15,12 +15,17 @@ export interface SolidPrinciple {
 
 export interface LldProblem {
   id: string
+  tier?: 'A' | 'B'
+  timeBudget?: string
   title: string
   patterns: string[]
+  analogy?: string
   coreChallenge: string
   classes: { name: string; role: string }[]
   invariant: string
   codeSnippet: string
+  twist?: { prompt: string; solution: string }
+  rubricChecklist?: string[]
   stories?: StoryCase[]
 }
 
@@ -339,8 +344,11 @@ export const SOLID_PLAYBOOK: SolidPrinciple[] = [
 export const LLD_PROBLEMS: LldProblem[] = [
   {
     id: 'lld-01-parking-lot',
+    tier: 'B',
+    timeBudget: '90 min',
     title: '1. Multi-Floor Parking Lot & EV Charging Billing',
     patterns: ['Factory Pattern', 'Strategy Pattern (Pricing)', 'Per-Floor Thread Lock'],
+    analogy: 'Think of each floor + vehicle size as its own express toll lane with a ticket booth—bikes entering Floor 1 never queue behind a payment receipt printing on Floor 4.',
     coreChallenge: 'Assign nearest available spot for Bike/Car/Truck/EV concurrently without double-booking when 2 cars enter at the same millisecond.',
     classes: [
       { name: 'ParkingLot', role: 'Orchestrates floors, entry/exit gates, and active Ticket registry.' },
@@ -349,6 +357,15 @@ export const LLD_PROBLEMS: LldProblem[] = [
     ],
     invariant: 'Lock per floor/spot-type bucket (not a single global lock) so Car entry on Floor 1 never blocks Bike entry on Floor 2.',
     codeSnippet: `class PricingStrategy(Protocol):\n    def calculate(self, hours: float, kwh: float = 0) -> float: ...`,
+    twist: {
+      prompt: '60-Min Twist: Add multi-floor EV charging bays with per-kWh surcharge + idle penalty after full charge without touching Gate entry code.',
+      solution: 'Attach an optional MeteredCharger capability onto ParkingSpot and plug in EvKilowattPricing(PricingStrategy)—zero edits to entry gate allocation.',
+    },
+    rubricChecklist: [
+      'Spot allocation uses min-heap / O(log N) lookup rather than full-lot linear scan.',
+      'Locks are partitioned per (floor, spot_type), never one global mutex.',
+      'Pricing rules swap via Strategy without editing ParkingLot.',
+    ],
     stories: [
       {
         id: 'prk-global-lock-bug',
@@ -396,8 +413,11 @@ export const LLD_PROBLEMS: LldProblem[] = [
   },
   {
     id: 'lld-02-splitwise',
+    tier: 'B',
+    timeBudget: '90 min',
     title: '2. Splitwise Group Expense & Debt Simplifier',
     patterns: ['Strategy Pattern (Equal / Exact / Percent Split)', 'Min-Max Heap Debt Settlement'],
+    analogy: 'Instead of paying three circular restaurant IOUs among friends, sum everyone’s net tab in integer pennies and pair the biggest lender with the biggest borrower.',
     coreChallenge: 'Validate split rules cleanly and minimize total wire transfers among N friends from O(N²) edges down to at most N-1 transactions.',
     classes: [
       { name: 'SplitValidator (Strategy)', role: 'Verifies sum(splits) == total_amount and percentages == 100%.' },
@@ -405,6 +425,15 @@ export const LLD_PROBLEMS: LldProblem[] = [
     ],
     invariant: 'Conservation of money: sum of all net user balances in any group must strictly equal 0 after every expense.',
     codeSnippet: `creditors = [(-amt, u) for u, amt in balances.items() if amt > 0]\ndebtors = [(amt, u) for u, amt in balances.items() if amt < 0]`,
+    twist: {
+      prompt: '60-Min Twist: Support "Split by Shares" ([2, 1, 1]) while guaranteeing zero phantom penny drift on $100 / 3.',
+      solution: 'Implement SharesSplit(SplitStrategy) using integer floor division in cents + deterministic remainder distribution to the first rem participants.',
+    },
+    rubricChecklist: [
+      'All currency stored in integer cents/paise (zero float drift).',
+      'Equal/Exact/Percent splits share one polymorphic SplitStrategy contract.',
+      'Net group balances strictly sum to 0 after every expense.',
+    ],
     stories: [
       {
         id: 'spl-float-penny-bug',
@@ -452,8 +481,11 @@ export const LLD_PROBLEMS: LldProblem[] = [
   },
   {
     id: 'lld-03-bookmyshow',
+    tier: 'B',
+    timeBudget: '90 min',
     title: '3. BookMyShow Movie Seat Locking Engine',
     patterns: ['State Pattern (Available -> Held -> Booked)', 'Optimistic Concurrency / Redis TTL'],
+    analogy: 'Like placing a 7-minute reserved tag on concert chairs during UPI checkout—if the buyer vanishes, the timer automatically releases the chairs without stalling other shoppers.',
     coreChallenge: 'Hold selected seats for 5 minutes during payment checkout without deadlocking or allowing two users to book Seat A12.',
     classes: [
       { name: 'SeatLockManager', role: 'Uses Redis SET NX EX 300 or DB version column to grant 5-min exclusive hold.' },
@@ -461,6 +493,15 @@ export const LLD_PROBLEMS: LldProblem[] = [
     ],
     invariant: 'UPDATE show_seats SET status="HELD", version=version+1 WHERE seat_id=:id AND status="AVAILABLE" AND version=:v.',
     codeSnippet: `def hold_seat(redis_conn, show_id: str, seat_id: str, user_id: str) -> bool:\n    return bool(redis_conn.set(f"lock:{show_id}:{seat_id}", user_id, nx=True, ex=420))`,
+    twist: {
+      prompt: '60-Min Twist: A group selects 4 adjacent seats [A1..A4], and A4 gets grabbed concurrently. Guarantee all-or-nothing atomic group locking with zero deadlocks.',
+      solution: 'Sort seat_ids canonically before acquiring locks (deadlock prevention), and roll back previously held seats in a finally block if any seat in the batch fails.',
+    },
+    rubricChecklist: [
+      'Temporary checkout locks expire automatically via TTL (never permanent DB holds).',
+      'Group seat locks acquire in canonical sorted order to prevent deadlocks.',
+      'Final booking confirmation verifies both owner and unexpired hold atomically.',
+    ],
     stories: [
       {
         id: 'bms-double-book-bug',
@@ -522,8 +563,11 @@ export const LLD_PROBLEMS: LldProblem[] = [
   },
   {
     id: 'lld-04-elevator',
+    tier: 'B',
+    timeBudget: '90 min',
     title: '4. Smart Multi-Elevator Dispatcher (SCAN / LOOK)',
     patterns: ['State Pattern (MovingUp / MovingDown / Idle)', 'Observer Pattern', 'LOOK Scheduling'],
+    analogy: 'Like a train clearing every station along its northbound track before flipping tracks southbound—avoiding endless U-turns around busy middle stations.',
     coreChallenge: 'Avoid starvation and minimize wait time by serving all requests in the current travel direction before reversing.',
     classes: [
       { name: 'ElevatorCar', role: 'Maintains up_stops (min-heap) and down_stops (max-heap).' },
@@ -531,6 +575,15 @@ export const LLD_PROBLEMS: LldProblem[] = [
     ],
     invariant: 'An UP-moving elevator services all requested floors >= current_floor in ascending order before flipping state to DOWN.',
     codeSnippet: `if self.direction == "UP" and self.up_heap:\n    return heapq.heappop(self.up_heap)`,
+    twist: {
+      prompt: '60-Min Twist: Add Express/VIP priority calls and Out-Of-Service maintenance lockdown cleanly.',
+      solution: 'Introduce MaintenanceState (rejecting new assignments while draining existing passengers) and pluggable DispatchStrategy weighting.',
+    },
+    rubricChecklist: [
+      'Dual up_min_heap / down_max_heap avoids directional starvation.',
+      'Hall call matching checks both distance and travel direction alignment.',
+      'State transitions isolate Idle, MovingUp, MovingDown, and Maintenance.',
+    ],
     stories: [
       {
         id: 'elv-nearest-starve-bug',
@@ -578,8 +631,11 @@ export const LLD_PROBLEMS: LldProblem[] = [
   },
   {
     id: 'lld-05-notification-router',
+    tier: 'B',
+    timeBudget: '60 min',
     title: '5. Pluggable Notification & Retry Router (SOLID Showcase)',
     patterns: ['ISP', 'DIP', 'Decorator Pattern (Retry + RateLimit)', 'Factory'],
+    analogy: 'Like slipping a waterproof sleeve and shock-absorber over any phone—Retry and RateLimit wrap any NotificationSender without rewriting SMS or Email code.',
     coreChallenge: 'Send OTPs and alerts across Email, SMS, and Push with composable retry backoff without modifying channel classes.',
     classes: [
       { name: 'NotificationSender (Protocol)', role: 'Focused send(recipient, payload) interface.' },
@@ -587,6 +643,15 @@ export const LLD_PROBLEMS: LldProblem[] = [
     ],
     invariant: 'Decorators wrap the same interface they implement, allowing Retry(RateLimit(TwilioSender())) composition.',
     codeSnippet: `class RetrySender:\n    def __init__(self, inner: Sender, retries: int = 3):\n        self.inner, self.retries = inner, retries`,
+    twist: {
+      prompt: '60-Min Twist: Add WhatsApp channel + per-user quiet-hours suppression without touching Email/SMS or RetryDecorator.',
+      solution: 'Register WhatsAppSender implementing NotificationSender in ChannelFactory and wrap with a QuietHoursDecorator.',
+    },
+    rubricChecklist: [
+      'Zero combinatorial subclasses (RetrySmsSender, etc.).',
+      'Vendor channels depend strictly on minimal NotificationSender Protocol.',
+      'Retries apply jittered backoff rather than tight inline blocking loops.',
+    ],
     stories: [
       {
         id: 'ntf-subclass-explosion-bug',
@@ -629,6 +694,405 @@ export const LLD_PROBLEMS: LldProblem[] = [
           'Because `ChaosFailSender` satisfied `NotificationSender`, every retry and fallback path ran locally in CI at zero cost.',
         takeaway:
           'Decorating a tiny structural `Protocol` lets you stack behaviors cleanly and chaos-test pipelines in-memory.',
+      },
+    ],
+  },
+  {
+    id: 'lld-06-tic-tac-toe',
+    tier: 'A',
+    timeBudget: '45 min',
+    title: '6. Extensible Tic-Tac-Toe (O(1) Win Check & N×N)',
+    patterns: ['Strategy Pattern (WinRule)', 'Command Pattern (Undo)', 'O(1) Tally Counters'],
+    analogy: 'Instead of re-reading the entire chalkboard after every X or O, each player keeps a tally card per row, column, and two diagonals—winning the instant any tally hits N.',
+    coreChallenge: 'Support arbitrary N×N boards and K players cleanly with O(1) per-move win detection and deterministic move validation.',
+    classes: [
+      { name: 'Board', role: 'Owns N×N grid bounds, occupancy check, and row/col/diag tally counters.' },
+      { name: 'WinDetectionStrategy', role: 'Checks O(1) row/col/diag counters (or swappable K-in-a-row rule).' },
+      { name: 'Game', role: 'Drives turn deque, validates bounds, and records MoveCommand history.' },
+    ],
+    invariant: 'Every valid move updates row[r], col[c], diag, and anti_diag in O(1); win occurs immediately when abs(counter) == N.',
+    codeSnippet: `self.rows[r] += sign\nself.cols[c] += sign\nif abs(self.rows[r]) == self.n or abs(self.cols[c]) == self.n:\n    return True`,
+    twist: {
+      prompt: '60-Min Twist: Expand from 3×3 (2 players) to 5×5 with 3 players, custom symbols, and full Undo.',
+      solution: 'Key per-player tally maps inside WinDetectionStrategy and push Move(player, r, c) onto an undo stack—Game loop stays completely unchanged.',
+    },
+    rubricChecklist: [
+      'Win detection runs in O(1) per move rather than scanning O(N²) cells.',
+      'Invalid bounds or already-occupied cells reject safely without advancing the turn.',
+      'Turn order uses a clean deque rotating players dynamically.',
+    ],
+    stories: [
+      {
+        id: 'ttt-on2-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Full-Board O(N²) Scan Timed Out When Scaled to a 1,000×1,000 Connect-N Board',
+        context: 'A game engine re-scanned every row, column, and diagonal from scratch after every single tap.',
+        trap: 'Scanning N² cells per move made replay simulations O(N⁴), stalling backend tournament verifiers!',
+        resolution: 'Tracking per-player row, column, and diagonal counters turned every move check into O(1) arithmetic.',
+        takeaway: 'Maintain incremental row/col/diagonal counters (`O(1)` per move) instead of rescanning the board.',
+      },
+      {
+        id: 'ttt-turnflip-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Advancing Turn Before Validating Occupancy Skipped Player Turns on Misclicks',
+        context: 'A game loop popped the active player first, then checked if cell `(r, c)` was empty.',
+        trap: 'Tapping an occupied square raised an error AND handed the turn straight to the opponent!',
+        resolution: 'Validating coordinates and occupancy before mutating board state or rotating the turn queue kept turns fair.',
+        takeaway: 'Validate all move preconditions atomically before mutating board state or advancing turn queues.',
+      },
+      {
+        id: 'ttt-cmd-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Parametric Board(n) + Turn Deque Handled 3-Player 5×5 Twist in 10 Lines',
+        context: 'Using `deque(players)` and per-player count maps instead of hardcoded `player == "X"` booleans.',
+        trap: 'Boolean `is_x_turn` flags break immediately when interviewers ask for 3 or 4 players.',
+        resolution: 'Queue-based turn rotation + `Player(name, piece)` objects passed the 3-player extension cleanly.',
+        takeaway: 'Model turns with a `deque` of `Player` objects from minute 1—never a hardcoded `is_player_one` boolean.',
+      },
+    ],
+  },
+  {
+    id: 'lld-07-snake-and-ladder',
+    tier: 'A',
+    timeBudget: '45 min',
+    title: '7. Snake & Ladder (Cycle Guard & Multi-Dice)',
+    patterns: ['DiceStrategy', 'Setup Cycle Validation', 'Deque Turn Queue'],
+    analogy: 'Think of snakes and ladders as one-way teleporters on a numbered track—you validate at board setup that two teleporters never trap players in an infinite loop.',
+    coreChallenge: 'Prevent infinite jump cycles during setup, enforce exact-100 finish rules, and swap multi-dice or consecutive-6 rules cleanly.',
+    classes: [
+      { name: 'Board', role: 'Stores size and validated jump map (snakes head>tail, ladders start<end).' },
+      { name: 'DiceStrategy', role: 'Supports SingleDice, MultiDice, or deterministic rigged test dice.' },
+      { name: 'Game', role: 'Rotates Player turn deque until first player lands strictly on size.' },
+    ],
+    invariant: 'No cell may have both a snake and a ladder, and following jumps from any cell must terminate without cycles.',
+    codeSnippet: `nxt = pos + roll\nif nxt <= self.size:\n    pos = self.jumps.get(nxt, nxt)`,
+    twist: {
+      prompt: '60-Min Twist: Roll 2 dice per turn, grant bonus turns on a 6, and forfeit all 3 moves if a player rolls three consecutive 6s.',
+      solution: 'Swap in MultiDiceStrategy and enforce the 3-sixes streak rollback inside TurnManager without editing Board jump resolution.',
+    },
+    rubricChecklist: [
+      'Setup rejects invalid jumps (snake going up, ladder going down, or cycles).',
+      'Rolls overshooting board_size keep player safely at current position.',
+      'Dice injected via Strategy/Protocol for deterministic unit tests (no untestable raw random calls).',
+    ],
+    stories: [
+      {
+        id: 'snk-cycle-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Chained Ladder 14->42 + Snake 42->14 Froze Game Server in Infinite `while` Loop',
+        context: 'A user-created custom board allowed placing a snake head on the exact landing square of a ladder.',
+        trap: 'Resolving chained jumps in `while pos in jumps:` hung the game worker at 100% CPU forever!',
+        resolution: 'Adding cycle detection + enforcing one jump per cell at board initialization prevented infinite loops completely.',
+        takeaway: 'Validate snake/ladder invariants (`head > tail`, `start < end`, zero cycles) at construction time.',
+      },
+      {
+        id: 'snk-rand-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Hardcoding `random.randint(1, 6)` Inside `Game.play()` Made Tests Flaky',
+        context: 'Every automated test rolled random dice and asserted the game eventually finished.',
+        trap: 'Rare runs hit consecutive snake streaks and timed out CI pipelines randomly!',
+        resolution: 'Injecting a `DiceStrategy` interface let unit tests pass scripted sequences while prod runs `RandomDice`.',
+        takeaway: 'Always inject randomness (`Dice`, `Clock`, `IdGenerator`) behind a tiny interface so tests stay 100% deterministic.',
+      },
+      {
+        id: 'snk-deque-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Exact-Finish Guard + Clean Turn Deque Passed Flipkart Twist in 15 Minutes',
+        context: 'Decoupling jump lookup from turn rotation made bonus-roll rules trivial to plug in.',
+        trap: 'Monolithic loops mixed dice rolling, board bounds, and winner announcements in one 90-line function.',
+        resolution: 'Small `Board.resolve(pos)` + `DiceStrategy.roll()` kept the core loop under 20 lines.',
+        takeaway: 'Separate Board geometry/jumps from Turn rotation and Dice rules.',
+      },
+    ],
+  },
+  {
+    id: 'lld-08-chess',
+    tier: 'A',
+    timeBudget: '90 min',
+    title: '8. Chess Engine (Polymorphic Pieces & Move Undo)',
+    patterns: ['Polymorphism (Piece.can_move)', 'Command Pattern (MoveCommand Undo)', 'Factory'],
+    analogy: 'Each chess piece carries its own movement rulebook, while every turn writes a reversible receipt (`MoveCommand`) so undoing restores both board position and captured pieces.',
+    coreChallenge: 'Validate distinct piece moves without giant `if piece == "KNIGHT"` blocks on `Board`, block friendly fire/path collisions, and support clean Undo.',
+    classes: [
+      { name: 'Piece (ABC)', role: 'Subclasses King, Queen, Rook, Bishop, Knight, Pawn each owning can_move(board, src, dst).' },
+      { name: 'Board', role: '8×8 cell matrix, path-clear check for sliding pieces, and apply/undo execution.' },
+      { name: 'MoveCommand', role: 'Records (src, dst, moved_piece, captured_piece) for exact O(1) Undo.' },
+    ],
+    invariant: 'Sliding pieces (Rook/Bishop/Queen) verify unobstructed intermediate squares; destination cannot hold a same-color piece.',
+    codeSnippet: `if not piece or piece.color != self.turn:\n    raise ValueError("Invalid turn")\nif piece.can_move(self.board, src, dst): ...`,
+    twist: {
+      prompt: '60-Min Twist: Support Pawn Promotion + Multi-Move Undo without corrupting captured piece history.',
+      solution: 'Store `replaced_piece` inside `MoveCommand.undo()` so undoing a promoted move restores the original Pawn cleanly.',
+    },
+    rubricChecklist: [
+      'Piece movement rules live on Piece subclasses (no giant type-switch inside Board).',
+      'Sliding pieces verify intermediate squares are empty; Knights jump freely.',
+      'MoveCommand restores captured pieces and turn color cleanly on Undo.',
+    ],
+    stories: [
+      {
+        id: 'chs-if-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Putting All 6 Piece Rules Inside `Board.move()` Created a 450-Line Monolith',
+        context: 'A candidate checked `if piece.type == "ROOK": ... elif piece.type == "BISHOP": ...` inside `Board`.',
+        trap: 'Adding castling and promotion logic broke pawn captures and exceeded readability limits during review!',
+        resolution: 'Moving `can_move(board, src, dst)` onto each `Piece` subclass kept every class clean and testable.',
+        takeaway: 'Delegate piece-specific movement math via polymorphism (`piece.can_move(...)`).',
+      },
+      {
+        id: 'chs-jump-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Rook & Queen Teleported Through Blocking Pawns Due to Missing Path-Clear Loop',
+        context: 'A validator checked only row/column alignment (`r1 == r2 or c1 == c2`) for Rooks.',
+        trap: 'Rooks jumped straight over friendly pieces on row 2 to capture the enemy King on row 8!',
+        resolution: 'Adding a shared `board.is_path_clear(src, dst)` stepper for sliding pieces stopped illegal jumps.',
+        takeaway: 'Factor shared straight/diagonal path-clear traversal onto `Board` for sliding pieces.',
+      },
+      {
+        id: 'chs-cmd-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Lightweight `MoveCommand` Stack Enabled Instant Undo & PGN Replay Without Board Clones',
+        context: 'Recording `(src, dst, moved, captured)` per move instead of deep-copying 64-square boards.',
+        trap: 'Deep-copying 64 objects on every search ply slowed game tree evaluation 12x.',
+        resolution: 'Command-based `execute()` and `undo()` made move rollbacks instantaneous and zero-allocation.',
+        takeaway: 'Use `MoveCommand` deltas for fast, exact Chess undo and replay.',
+      },
+    ],
+  },
+  {
+    id: 'lld-09-uber',
+    tier: 'B',
+    timeBudget: '90 min',
+    title: '9. Uber Ride-Sharing Dispatch & Surge Pricing',
+    patterns: ['Strategy Pattern (Matching & Surge Fare)', 'State Machine (RideLifecycle)', 'Atomic CAS Accept'],
+    analogy: 'Like an air-traffic controller where two nearby drivers tapping "Accept" race against one atomic switch—the first flips `REQUESTED -> ASSIGNED`, and the second gets a clean "already taken" reply.',
+    coreChallenge: 'Match nearby drivers safely, guarantee two drivers never accept the same ride concurrently, and swap vehicle tiers + surge pricing dynamically.',
+    classes: [
+      { name: 'Ride', role: 'Encapsulates RideStatus state machine (REQUESTED -> ASSIGNED -> IN_PROGRESS -> COMPLETED).' },
+      { name: 'DriverMatcher (Strategy)', role: 'NearestDriverStrategy or RatingWeightedStrategy.' },
+      { name: 'FareStrategy (Strategy)', role: 'Base + distance + surge multiplier + minimum fare floor.' },
+    ],
+    invariant: 'Accepting a ride acquires a per-ride lock and verifies `status == REQUESTED` atomically before assigning `driver_id`.',
+    codeSnippet: `with ride.lock:\n    if ride.status != RideStatus.REQUESTED:\n        return False\n    ride.assign(driver_id)\n    return True`,
+    twist: {
+      prompt: '60-Min Twist: Add Auto / Premier / XL tiers, rain-zone surge caps, and automatic fallback re-dispatch if Driver 1 cancels.',
+      solution: 'Compose `VehicleTier` fare coefficients inside `FareStrategy` and reset `REQUESTED` cleanly (excluding declined drivers) inside `RideService`.',
+    },
+    rubricChecklist: [
+      'Per-ride lock (never global service lock) prevents two drivers accepting the same ride.',
+      'Fare calculation and driver matching inject via Strategy.',
+      'Ride state transitions reject starting or completing cancelled/unassigned rides.',
+    ],
+    stories: [
+      {
+        id: 'ubr-double-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Two Drivers Both Confirmed Pickup for the Same Ride Request During Peak Hour',
+        context: 'Driver A and Driver B tapped Accept simultaneously while `accept()` checked `if ride.driver is None` outside a lock.',
+        trap: 'Both drivers drove toward the same rider while Driver B later overwrote Driver A mid-trip!',
+        resolution: 'Adding per-ride CAS / `ride.lock` atomic check-and-set ensured strictly one driver won the ride.',
+        takeaway: 'Protect ride acceptance with a per-ride atomic transition (`REQUESTED -> ASSIGNED`)—never global locks.',
+      },
+      {
+        id: 'ubr-tier-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Creating `RainyAirportPremierDriver` Subclasses When Adding Ride Tiers',
+        context: 'Developers subclassed `Driver` per vehicle tier and surge zone.',
+        trap: 'Drivers eligible for both Sedan and XL Airport rides couldn’t dynamically switch modes without recreating objects!',
+        resolution: 'Composing `Driver` with `Vehicle` metadata and injectable `FareStrategy` handled multi-tier eligibility cleanly.',
+        takeaway: 'Compose vehicle specs and pricing policies instead of subclassing drivers.',
+      },
+      {
+        id: 'ubr-surge-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Pluggable `SurgeFareStrategy` + Driver-Exclude Set Handled Cancellations Smoothly',
+        context: 'Tracking `declined_drivers: set[str]` per ride request so re-dispatch skips drivers who already passed.',
+        trap: 'Re-matching previously pinged the exact same declining driver in a loop!',
+        resolution: 'Filtering candidate pools through `declined_drivers` and isolating surge math in `FareStrategy` kept UX snappy.',
+        takeaway: 'Track declined/timed-out drivers per ride attempt so re-dispatch converges immediately.',
+      },
+    ],
+  },
+  {
+    id: 'lld-10-zerodha',
+    tier: 'B',
+    timeBudget: '90 min',
+    title: '10. Zerodha Stock Order Book & Matching Engine',
+    patterns: ['Dual Heaps (Max-Bid / Min-Ask)', 'FIFO Time Priority', 'Observer (Price Alerts)'],
+    analogy: 'Think of a stock exchange as two sorted queues facing each other: buyers line up highest-price-first, sellers lowest-price-first, and money is locked in escrow *before* the trade matches.',
+    coreChallenge: 'Match Limit/Market orders by Price-Time priority without overspending user cash, while tracking partial fills and weighted-average portfolio P&L.',
+    classes: [
+      { name: 'OrderBook', role: 'Maintains buy max-heap (-price, seq, order) and sell min-heap (price, seq, order).' },
+      { name: 'WalletLedger', role: 'Reserves cash upfront on Buy order creation and settles/refunds price-improvement delta.' },
+      { name: 'PriceObserver', role: 'Notifies watchlist alert subscribers when Last Traded Price crosses thresholds.' },
+    ],
+    invariant: 'Buy matches Ask iff `buy.price >= ask.price`; trade executes at resting order price and reserves funds before entering the book.',
+    codeSnippet: `while buy.remaining > 0 and asks and asks[0][0] <= buy.price:\n    ask_price, seq, ask = asks[0]\n    qty = min(buy.remaining, ask.remaining)`,
+    twist: {
+      prompt: '60-Min Twist: Add Stop-Loss trigger orders and price-improvement cash refunds when Buy @ 105 matches Ask @ 100.',
+      solution: 'Attach a StopLossObserver watching Last Traded Price to promote triggered orders into the book, and refund `(limit_price - exec_price) * qty` back to buyer cash.',
+    },
+    rubricChecklist: [
+      'Price-time priority breaks equal prices strictly by monotonic sequence number.',
+      'Funds/shares lock upfront on order submission (never post-match) to stop negative cash.',
+      'Partial fills update remaining quantities cleanly and notify watchlist observers.',
+    ],
+    stories: [
+      {
+        id: 'zer-margin-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Checking Cash Only at Match Time Let One User Place Ten Concurrent Buy Orders on ₹1,000',
+        context: 'A matching demo checked `user.cash >= order_total` only when an order finally matched against a seller.',
+        trap: 'One user submitted 10 open Limit Buy orders of ₹1,000 each on a ₹1,000 balance—driving account cash to -₹9,000 when all filled!',
+        resolution: 'Moving `cash -= reserved` upfront into `locked_cash` on order submission (and releasing on cancel) preserved solvency invariants.',
+        takeaway: 'Reserve buyer cash (and seller holdings) atomically at order placement—never after matching.',
+      },
+      {
+        id: 'zer-scan-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Sorting All Open Orders With `list.sort()` on Every Tick Bottlenecked Throughput',
+        context: 'An order book stored orders in a flat list and sorted by price + timestamp on every incoming order.',
+        trap: 'At 50,000 resting orders, O(N log N) re-sorts per order tanked exchange throughput!',
+        resolution: 'Using a max-heap for Bids and min-heap for Asks keyed by `(price, sequence_id)` made best-quote lookup O(1) and match O(log N).',
+        takeaway: 'Always model order books with dual price-time priority heaps (`(-bid, seq)` and `(ask, seq)`).',
+      },
+      {
+        id: 'zer-improve-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Resting-Price Execution + Price-Improvement Refund Matched Real Exchange Semantics',
+        context: 'Buyer limits at ₹105 while resting Ask sits at ₹100; execution settles at ₹100 and unlocks ₹5 × qty back to buyer.',
+        trap: 'Charging buyer limit price instead of resting price leaked phantom cash imbalance between buyer and seller ledgers!',
+        resolution: 'Settling at `resting.price` and releasing exact `(limit - exec) * qty` reserve kept cash conservation exact.',
+        takeaway: 'Execute at the resting order price and refund any excess reserved limit cash immediately.',
+      },
+    ],
+  },
+  {
+    id: 'lld-11-swiggy',
+    tier: 'B',
+    timeBudget: '90 min',
+    title: '11. Swiggy / FoodKart Multi-Restaurant Ordering',
+    patterns: ['Immutable Order Snapshot', 'State Machine (OrderLifecycle)', 'Coupon Strategy Chain'],
+    analogy: 'Like locking menu prices onto a printed receipt the instant you tap Checkout—even if the restaurant edits biryani price 10 seconds later, your confirmed order stays immune.',
+    coreChallenge: 'Manage restaurant serviceability by pincode, snapshot prices immutably at checkout, enforce strict order lifecycle states, and apply stacked coupons safely.',
+    classes: [
+      { name: 'RestaurantCatalog', role: 'Tracks serviceable pincodes, dish stock/prices, and user ratings.' },
+      { name: 'Order', role: 'Freezes immutable LineItem price snapshots and guards PLACED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED.' },
+      { name: 'CouponRule (Strategy)', role: 'Composable Flat, PercentWithCap, and Category rules.' },
+    ],
+    invariant: 'Orders freeze item prices at checkout (never live-referencing mutable menu prices) and reject out-of-order lifecycle jumps.',
+    codeSnippet: `payable = max(0, subtotal - flat_discount)\npct_off = min(cap, (payable * pct) // 100)\nreturn max(0, payable - pct_off)`,
+    twist: {
+      prompt: '60-Min Twist: A restaurant raises dish prices or marks an item out-of-stock while sitting in the user’s cart, plus add dine-in/takeaway order types.',
+      solution: 'Validate live stock and compare `cart_item.quoted_price == menu_item.current_price` at checkout (rejecting stale carts cleanly), and compose delivery vs takeaway fulfillment policies.',
+    },
+    rubricChecklist: [
+      'Line items snapshot price at checkout rather than mutating if menu prices change later.',
+      'Order lifecycle rejects skipping stages (e.g. PLACED -> DELIVERED).',
+      'Restaurant discovery filters by serviceable pincode and sorts cleanly by rating/price.',
+    ],
+    stories: [
+      {
+        id: 'swg-stale-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Referencing Live `MenuItem.price` Inside `Order` Changed Past Customer Receipts',
+        context: 'Completed `Order` objects held pointers to `MenuItem` instead of copying unit prices at checkout.',
+        trap: 'When a restaurant raised dosa prices by ₹30 the next morning, historical order receipts retroactively showed the wrong total!',
+        resolution: 'Freezing an immutable `OrderLineItem(name, unit_price, qty)` snapshot on order creation protected historical accuracy.',
+        takeaway: 'Always copy/freeze unit prices into immutable order line items at checkout time.',
+      },
+      {
+        id: 'swg-session-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Mixing Pincode Delivery Routing, Coupon Math, and Rating Sorts Into One `FoodKartManager`',
+        context: 'A 600-line manager handled user login, restaurant filtering, coupons, and order tracking in one file.',
+        trap: 'Adding a new coupon rule broke pincode delivery filtering tests!',
+        resolution: 'Splitting `RestaurantRepo`, `CouponPipeline`, and `OrderService` kept every responsibility under 80 lines.',
+        takeaway: 'Separate catalog lookup, coupon evaluation, and order lifecycle states cleanly—Flipkart graders penalize God classes.',
+      },
+      {
+        id: 'swg-coupon-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Deterministic Integer Coupon Chain + Stale-Cart Price Check Passed 2026 Twists Cleanly',
+        context: 'Validating cart price drift at checkout and applying ordered coupon discounts floored at `0`.',
+        trap: 'Stacking two flat discounts previously produced negative totals (`-₹40` payable)!',
+        resolution: 'Clamping payable amounts at `max(0, ...)` and verifying cart prices before payment guaranteed zero negative invoices.',
+        takeaway: 'Clamp stacked discounts at `0` and verify cart price/stock freshness atomically at checkout.',
+      },
+    ],
+  },
+  {
+    id: 'lld-12-rate-limiter-queue',
+    tier: 'B',
+    timeBudget: '90 min',
+    title: '12. Atlassian Rate Limiter & In-Memory Pub-Sub Queue',
+    patterns: ['Strategy (TokenBucket / SlidingWindow)', 'Partitioned Pub-Sub', 'Dead-Letter Queue (DLQ)'],
+    analogy: 'Think of a nightclub bouncer with a stopwatch (Rate Limiter) paired with numbered kitchen order rails (Queue Partitions) where burnt tickets go to a side tray (DLQ) instead of jamming the whole line.',
+    coreChallenge: 'Enforce per-user request quotas with O(1) amortized eviction and run an in-memory multi-topic queue with consumer offsets and DLQ fallback.',
+    classes: [
+      { name: 'RateLimiter (Strategy)', role: 'Swappable SlidingWindowLimiter vs TokenBucketLimiter sharded per user_id.' },
+      { name: 'TopicPartition', role: 'Append-only log with consumer group offset pointer and bounded retry tracking.' },
+      { name: 'DeadLetterQueue', role: 'Captures poison-pill messages exceeding max_retries so healthy partitions stay fast.' },
+    ],
+    invariant: 'Each user’s quota state is isolated; poison-pill messages exceeding `max_retries` move to DLQ rather than blocking subsequent offsets forever.',
+    codeSnippet: `if attempts > max_retries:\n    dlq.append(msg)\nelse:\n    processed.append(msg)`,
+    twist: {
+      prompt: '60-Min Twist: Dynamically switch user tier (`Free` -> `Pro`) mid-flight and prevent poison-pill messages from stalling queue partitions.',
+      solution: 'Resolve RateLimiterStrategy dynamically by `user_tier` on check, and cap per-message retries before moving failures to a Dead-Letter Queue.',
+    },
+    rubricChecklist: [
+      'Rate limiter handles boundary bursts cleanly (no 2x fixed-window spikes).',
+      'Locks/state shard per user_id or topic partition (zero global bottleneck).',
+      'Poison-pill messages route to DLQ after max_retries without dropping healthy events.',
+    ],
+    stories: [
+      {
+        id: 'rlq-poison-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'One Malformed UTF-8 Payload Infinite-Retried at Partition Offset 42, Freezing All Downstream Events',
+        context: 'An in-memory queue consumer retried failed messages immediately at the head of the queue without a retry limit.',
+        trap: 'One bad payload crashed on every retry forever, stalling 100,000 valid events behind offset 42!',
+        resolution: 'Tracking `retry_count` per message and routing `failures > max_retries` to a Dead-Letter Queue restored full queue flow.',
+        takeaway: 'Every reliable message queue needs bounded retries + a Dead-Letter Queue (DLQ) for poison pills.',
+      },
+      {
+        id: 'rlq-fixed-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Using Fixed-Minute Counters Allowed 2x Burst Spikes Across `:59` and `:00`',
+        context: 'An Atlassian-style API limiter bucketed counts by `timestamp // 60000`.',
+        trap: 'Bursty bots fired full quota at `00:59.9` and full quota again at `01:00.1`, crashing backend search nodes!',
+        resolution: 'Swapping in `SlidingWindowLimiter` / `TokenBucketLimiter` capped rolling burst rates smoothly.',
+        takeaway: 'Use Sliding Window for strict rolling quotas or Token Bucket for controlled bursts—avoid naive fixed buckets.',
+      },
+      {
+        id: 'rlq-shard-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Per-User Sharded Limiters + Partitioned Pub-Sub Hit Sub-Millisecond Dispatch',
+        context: 'Isolating mutexes per user key and topic partition cleanly.',
+        trap: 'A single coarse lock serialized all topics and tenants onto one thread.',
+        resolution: 'Fine-grained key/partition locking + strategy-based tier configs passed concurrency stress tests cleanly.',
+        takeaway: 'Shard locks by user/partition key and inject rate policies via Strategy.',
       },
     ],
   },

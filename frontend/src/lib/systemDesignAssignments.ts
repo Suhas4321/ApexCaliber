@@ -419,6 +419,254 @@ def calculate_shipping(method: str, weight: int) -> int:
     ],
   },
 
+  'lld-06-tic-tac-toe': {
+    id: 'lld-06-tic-tac-toe',
+    workedExampleTitle: 'Scenario 1 (Worked Example): Guarding Valid Moves Before Rotating Turns',
+    workedExampleExplanation:
+      'Always validate board bounds (`0 <= r, c < n`) and empty cell ownership before placing a piece or flipping the active turn.',
+    workedExampleCode: `def can_place(board: list[list[str]], r: int, c: int) -> bool:
+    n = len(board)
+    return 0 <= r < n and 0 <= c < n and board[r][c] == ""`,
+    scenarioTitle: 'Scenario 2 (Your Assignment): O(1) Row/Col/Diagonal Win Detector',
+    scenarioPrompt:
+      'Implement `apply_move_and_check(n, rows, cols, diag, anti_diag, r, c, sign)`: add `sign` (`+1` for X, `-1` for O) to `rows[r]`, `cols[c]`, `diag` (if `r == c`), and `anti_diag` (if `r + c == n - 1`). Return `True` immediately if any updated absolute counter equals `n`, else `False`.',
+    functionName: 'apply_move_and_check',
+    starterCode: `def apply_move_and_check(n: int, rows: list[int], cols: list[int], diag: int, anti_diag: int, r: int, c: int, sign: int) -> bool:
+    # TODO: Update rows[r], cols[c], diag (if r == c), anti_diag (if r + c == n - 1) and check abs(...) == n
+    pass
+`,
+    solutionCode: `def apply_move_and_check(n: int, rows: list[int], cols: list[int], diag: int, anti_diag: int, r: int, c: int, sign: int) -> bool:
+    rows[r] += sign
+    cols[c] += sign
+    if r == c:
+        diag += sign
+    if r + c == n - 1:
+        anti_diag += sign
+    return abs(rows[r]) == n or abs(cols[c]) == n or abs(diag) == n or abs(anti_diag) == n
+`,
+    hint: 'Update `rows[r]`, `cols[c]`, `diag` (when `r == c`), and `anti_diag` (when `r + c == n - 1`), then check `abs(...) == n`.',
+    testCases: [
+      { label: 'Completes anti-diagonal on 3x3', args: [3, [0, 1, 0], [0, 1, 0], 0, 2, 0, 2, 1], expected: true },
+      { label: 'Non-winning center move for O', args: [3, [1, 0, 0], [1, 0, 0], 1, 0, 1, 1, -1], expected: false },
+      { label: 'Completes row 0 on 4x4', args: [4, [3, 0, 0, 0], [0, 0, 0, 0], 0, 0, 0, 3, 1], expected: true },
+    ],
+  },
+
+  'lld-07-snake-and-ladder': {
+    id: 'lld-07-snake-and-ladder',
+    workedExampleTitle: 'Scenario 1 (Worked Example): Validating Jump Setup Without Cycles',
+    workedExampleExplanation:
+      'Before starting a Snake & Ladder game, verify no square holds overlapping jumps and no ladder/snake forms a jump loop.',
+    workedExampleCode: `def has_jump_cycle(jumps: dict[str, int]) -> bool:
+    for start in jumps:
+        cur, seen = int(start), set()
+        while str(cur) in jumps:
+            if cur in seen:
+                return True
+            seen.add(cur)
+            cur = jumps[str(cur)]
+    return False`,
+    scenarioTitle: 'Scenario 2 (Your Assignment): Exact-Finish & Jump Step Resolver',
+    scenarioPrompt:
+      'Implement `step_player(pos, roll, jumps, board_size)`: compute `nxt = pos + roll`. If `nxt > board_size`, return `pos` unchanged (exact finish rule). Otherwise check `str(nxt)` in `jumps` (returning `jumps[str(nxt)]` if present, else `nxt`).',
+    functionName: 'step_player',
+    starterCode: `def step_player(pos: int, roll: int, jumps: dict[str, int], board_size: int) -> int:
+    # TODO: Stay at pos if pos + roll > board_size; else apply jump from jumps[str(nxt)] if present
+    pass
+`,
+    solutionCode: `def step_player(pos: int, roll: int, jumps: dict[str, int], board_size: int) -> int:
+    nxt = pos + roll
+    if nxt > board_size:
+        return pos
+    return jumps.get(str(nxt), nxt)
+`,
+    hint: 'Remember JSON test keys arrive as strings (`str(nxt)`): check `if nxt > board_size: return pos` then `jumps.get(str(nxt), nxt)`.',
+    testCases: [
+      { label: 'Climbs ladder at square 4 -> 25', args: [1, 3, { '4': 25, '97': 12 }, 100], expected: 25 },
+      { label: 'Overshooting 100 stays at 98', args: [98, 5, { '4': 25 }, 100], expected: 98 },
+      { label: 'Hits snake head 97 -> 12', args: [94, 3, { '97': 12 }, 100], expected: 12 },
+    ],
+  },
+
+  'lld-08-chess': {
+    id: 'lld-08-chess',
+    workedExampleTitle: 'Scenario 1 (Worked Example): Knight L-Jump Geometry',
+    workedExampleExplanation:
+      'Instead of hardcoding 8 offsets inside `Board`, `Knight.can_move()` checks `sorted([abs(r2 - r1), abs(c2 - c1)]) == [1, 2]` in O(1).',
+    workedExampleCode: `def is_knight_jump(r1: int, c1: int, r2: int, c2: int) -> bool:
+    return sorted((abs(r2 - r1), abs(c2 - c1))) == [1, 2]`,
+    scenarioTitle: 'Scenario 2 (Your Assignment): Polymorphic Rook / Knight Move Validator',
+    scenarioPrompt:
+      'Implement `validate_piece_move(piece, r1, c1, r2, c2, blocked)`: return `False` if `(r1, c1) == (r2, c2)` or any coordinate is outside `0..7`. If `piece == "KNIGHT"`, ignore `blocked` and check L-jump (`{1, 2}` deltas). If `piece == "ROOK"`, require same row or same column AND zero `[r, c]` pairs in `blocked` strictly between `(r1, c1)` and `(r2, c2)`.',
+    functionName: 'validate_piece_move',
+    starterCode: `def validate_piece_move(piece: str, r1: int, c1: int, r2: int, c2: int, blocked: list[list[int]]) -> bool:
+    # TODO: Validate bounds, Knight L-jump, and Rook orthogonal unobstructed path
+    pass
+`,
+    solutionCode: `def validate_piece_move(piece: str, r1: int, c1: int, r2: int, c2: int, blocked: list[list[int]]) -> bool:
+    if not (0 <= r1 < 8 and 0 <= c1 < 8 and 0 <= r2 < 8 and 0 <= c2 < 8) or (r1 == r2 and c1 == c2):
+        return False
+    dr, dc = abs(r2 - r1), abs(c2 - c1)
+    if piece == "KNIGHT":
+        return sorted((dr, dc)) == [1, 2]
+    if piece == "ROOK":
+        if r1 != r2 and c1 != c2:
+            return False
+        occupied = {(r, c) for r, c in blocked}
+        step_r = 0 if r1 == r2 else (1 if r2 > r1 else -1)
+        step_c = 0 if c1 == c2 else (1 if c2 > c1 else -1)
+        cr, cc = r1 + step_r, c1 + step_c
+        while (cr, cc) != (r2, c2):
+            if (cr, cc) in occupied:
+                return False
+            cr += step_r
+            cc += step_c
+        return True
+    return False
+`,
+    hint: 'Step `(cr, cc)` by `(step_r, step_c)` from start to destination and return `False` if any intermediate square is in `blocked`.',
+    testCases: [
+      { label: 'Knight jumps freely over blockers', args: ['KNIGHT', 0, 1, 2, 2, [[1, 1], [1, 2]]], expected: true },
+      { label: 'Rook blocked by pawn along column', args: ['ROOK', 0, 0, 4, 0, [[2, 0]]], expected: false },
+      { label: 'Rook clear slide across row', args: ['ROOK', 3, 1, 3, 6, [[3, 0]]], expected: true },
+    ],
+  },
+
+  'lld-09-uber': {
+    id: 'lld-09-uber',
+    workedExampleTitle: 'Scenario 1 (Worked Example): Atomic Ride Accept Guard',
+    workedExampleExplanation:
+      'Two drivers racing to accept a ride both enter `accept_ride`; checking `status == "REQUESTED"` atomically ensures strictly one driver succeeds.',
+    workedExampleCode: `def try_accept_ride(ride_state: dict, driver_id: str) -> bool:
+    if ride_state["status"] != "REQUESTED":
+        return False
+    ride_state["status"] = "ASSIGNED"
+    ride_state["driver_id"] = driver_id
+    return True`,
+    scenarioTitle: 'Scenario 2 (Your Assignment): Surge Fare Strategy Calculator',
+    scenarioPrompt:
+      'Implement `calculate_uber_fare(distance_km, per_km_rate, surge_pct, promo_flat, min_fare)`: compute `raw = distance_km * per_km_rate`, apply surge `(raw * surge_pct) // 100` (e.g., `150` means `1.5x`), subtract `promo_flat`, and return `max(min_fare, discounted)`.',
+    functionName: 'calculate_uber_fare',
+    starterCode: `def calculate_uber_fare(distance_km: int, per_km_rate: int, surge_pct: int, promo_flat: int, min_fare: int) -> int:
+    # TODO: Compute surged integer fare minus promo_flat, floored at min_fare
+    pass
+`,
+    solutionCode: `def calculate_uber_fare(distance_km: int, per_km_rate: int, surge_pct: int, promo_flat: int, min_fare: int) -> int:
+    raw = distance_km * per_km_rate
+    surged = (raw * surge_pct) // 100
+    return max(min_fare, surged - promo_flat)
+`,
+    hint: 'Multiply `raw = distance_km * per_km_rate`, scale by `surge_pct // 100`, subtract `promo_flat`, and clamp with `max(min_fare, ...)`.',
+    testCases: [
+      { label: '10km ride at 1.5x rain surge with 30 promo', args: [10, 12, 150, 30, 50], expected: 150 },
+      { label: 'Short ride clamped to minimum fare floor', args: [2, 12, 100, 20, 50], expected: 50 },
+    ],
+  },
+
+  'lld-10-zerodha': {
+    id: 'lld-10-zerodha',
+    workedExampleTitle: 'Scenario 1 (Worked Example): Upfront Buy Cash Escrow Check',
+    workedExampleExplanation:
+      'Verify and lock `price * qty` upfront when placing a Limit Buy order so concurrent open orders never overspend cash.',
+    workedExampleCode: `def lock_order_funds(cash: int, price: int, qty: int) -> int:
+    needed = price * qty
+    if needed > cash:
+        raise ValueError("Insufficient margin")
+    return cash - needed`,
+    scenarioTitle: 'Scenario 2 (Your Assignment): Price-Time Order Book Matcher',
+    scenarioPrompt:
+      'Implement `match_buy_order(buy_price, buy_qty, asks)`: `asks` is a list of `[ask_price, seq, ask_qty]` entries in resting sell orders. Match against lowest `ask_price` (breaking ties by smallest `seq`) while `buy_qty > 0` and `ask_price <= buy_price`. Return `{"filled_qty": int, "total_cost": int, "remaining_qty": int}` executed at each resting `ask_price`.',
+    functionName: 'match_buy_order',
+    starterCode: `def match_buy_order(buy_price: int, buy_qty: int, asks: list[list[int]]) -> dict:
+    # TODO: Match lowest (ask_price, seq) asks where ask_price <= buy_price
+    pass
+`,
+    solutionCode: `def match_buy_order(buy_price: int, buy_qty: int, asks: list[list[int]]) -> dict:
+    ordered = sorted(asks, key=lambda x: (x[0], x[1]))
+    filled = 0
+    cost = 0
+    rem = buy_qty
+    for ask_price, _seq, ask_qty in ordered:
+        if rem == 0 or ask_price > buy_price:
+            break
+        take = min(rem, ask_qty)
+        filled += take
+        cost += take * ask_price
+        rem -= take
+    return {"filled_qty": filled, "total_cost": cost, "remaining_qty": rem}
+`,
+    hint: 'Sort `asks` by `(ask_price, seq)` and greedily fill `min(rem, ask_qty)` while `ask_price <= buy_price`.',
+    testCases: [
+      { label: 'Partial + full match across two price levels', args: [105, 10, [[102, 2, 4], [100, 1, 4], [108, 3, 5]]], expected: { filled_qty: 8, total_cost: 808, remaining_qty: 2 } },
+      { label: 'No ask below limit price', args: [95, 5, [[100, 1, 5]]], expected: { filled_qty: 0, total_cost: 0, remaining_qty: 5 } },
+    ],
+  },
+
+  'lld-11-swiggy': {
+    id: 'lld-11-swiggy',
+    workedExampleTitle: 'Scenario 1 (Worked Example): Detecting Stale Cart Prices Before Checkout',
+    workedExampleExplanation:
+      'Compare the price quoted when the user added an item to cart against current restaurant catalog price so surprise price hikes fail safely.',
+    workedExampleCode: `def has_price_drift(quoted: dict[str, int], current: dict[str, int]) -> bool:
+    return any(quoted[item] != current.get(item) for item in quoted)`,
+    scenarioTitle: 'Scenario 2 (Your Assignment): Stacked Coupon Discount Pipeline',
+    scenarioPrompt:
+      'Implement `apply_coupon_chain(subtotal, flat_off, pct_off, cap_off)`: first apply `flat_off` (`after_flat = max(0, subtotal - flat_off)`), then compute percentage discount `pct_disc = min(cap_off, (after_flat * pct_off) // 100)`, and return `max(0, after_flat - pct_disc)`.',
+    functionName: 'apply_coupon_chain',
+    starterCode: `def apply_coupon_chain(subtotal: int, flat_off: int, pct_off: int, cap_off: int) -> int:
+    # TODO: Apply flat_off first (floored at 0), then capped pct_off
+    pass
+`,
+    solutionCode: `def apply_coupon_chain(subtotal: int, flat_off: int, pct_off: int, cap_off: int) -> int:
+    after_flat = max(0, subtotal - flat_off)
+    pct_disc = min(cap_off, (after_flat * pct_off) // 100)
+    return max(0, after_flat - pct_disc)
+`,
+    hint: 'Floor at `0` after flat discount, cap percentage savings at `cap_off`, and subtract cleanly.',
+    testCases: [
+      { label: '500 order with 100 flat + 20% capped at 60', args: [500, 100, 20, 60], expected: 340 },
+      { label: 'Flat coupon exceeding subtotal floors at 0', args: [80, 150, 20, 50], expected: 0 },
+    ],
+  },
+
+  'lld-12-rate-limiter-queue': {
+    id: 'lld-12-rate-limiter-queue',
+    workedExampleTitle: 'Scenario 1 (Worked Example): Sliding Window Timestamp Eviction',
+    workedExampleExplanation:
+      'Pop timestamps `<= now_ms - window_ms` before checking `len(q) < limit` to avoid 2x fixed-window boundary bursts.',
+    workedExampleCode: `from collections import deque
+def allow_window(dq: deque, now_ms: int, window_ms: int, limit: int) -> bool:
+    while dq and dq[0] <= now_ms - window_ms:
+        dq.popleft()
+    if len(dq) >= limit:
+        return False
+    dq.append(now_ms)
+    return True`,
+    scenarioTitle: 'Scenario 2 (Your Assignment): Partition Worker & Dead-Letter Queue Router',
+    scenarioPrompt:
+      'Implement `dispatch_with_dlq(messages, max_retries)`: each message in `messages` is `{"id": str, "failures": int}`. Messages with `failures <= max_retries` succeed and go to `"processed"`; poison-pill messages with `failures > max_retries` route to `"dlq"`. Return `{"processed": [...ids], "dlq": [...ids]}` preserving input order.',
+    functionName: 'dispatch_with_dlq',
+    starterCode: `def dispatch_with_dlq(messages: list[dict], max_retries: int) -> dict:
+    # TODO: Route messages with failures <= max_retries to processed, else dlq
+    pass
+`,
+    solutionCode: `def dispatch_with_dlq(messages: list[dict], max_retries: int) -> dict:
+    processed = []
+    dlq = []
+    for msg in messages:
+        if msg["failures"] > max_retries:
+            dlq.append(msg["id"])
+        else:
+            processed.append(msg["id"])
+    return {"processed": processed, "dlq": dlq}
+`,
+    hint: 'Check `msg["failures"] > max_retries` to separate `"dlq"` IDs from `"processed"` IDs.',
+    testCases: [
+      { label: 'Routes poison-pill exceeding max_retries=3 to DLQ', args: [[{ id: 'm1', failures: 1 }, { id: 'm2', failures: 4 }, { id: 'm3', failures: 3 }], 3], expected: { processed: ['m1', 'm3'], dlq: ['m2'] } },
+      { label: 'All healthy messages processed', args: [[{ id: 'a', failures: 0 }, { id: 'b', failures: 2 }], 2], expected: { processed: ['a', 'b'], dlq: [] } },
+    ],
+  },
+
   'sys-01-code-execution': {
     id: 'sys-01-code-execution',
     workedExampleTitle: 'Scenario 1 (Worked Example): Submission Deduplication Cache Key',

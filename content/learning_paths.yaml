@@ -2761,6 +2761,570 @@ modules:
         resolution: Clean argument passing + Ruff B006 lint made stateful default bugs impossible to commit.
         takeaway: Parameters receive object references—choose `None` defaults for fresh state and keep side effects
           intentional.
+- id: python-oop-pillars
+  citadel_id: python_data
+  title: OOP pillars as production guardrails
+  summary: Master encapsulation, abstraction, composition over inheritance, and polymorphism through real state bugs rather than textbook definitions.
+  position: 2
+  cue_card:
+    elevator_pitch: OOP pillars protect system invariants—encapsulation blocks illegal state edits, abstraction isolates volatile vendors, composition prevents subclass explosions, and polymorphism deletes giant if/elif chains.
+    pillars:
+    - Encapsulation hides raw fields and returns defensive copies so callers cannot corrupt balances or totals.
+    - Abstraction hides volatile I/O details behind narrow Protocols so tests swap fakes effortlessly.
+    - Composition attaches small capabilities (HAS-A) instead of rigid combinatorial inheritance trees.
+    - Polymorphism dispatches new variants uniformly via shared methods instead of editing seven if/elif ladders.
+    tradeoffs:
+    - Wrapping simple data bags in private getters/setters without real invariant checks adds ceremonial boilerplate with zero safety gain.
+    candidate_trap: Returning `self._items` directly from a property lets external callers mutate internal lists while bypassing tax or total recalculation.
+  lessons:
+  - id: oop-encapsulation
+    title: Encapsulation (Protecting invariants & defensive copies)
+    summary: Stop distant callers from corrupting balances, skipping order states, or mutating internal lists via aliases.
+    position: 1
+    prerequisites:
+    - py-functions
+    content:
+      situation: 'A food-delivery order jumps straight from `CREATED` to `DELIVERED` without payment, and an audit finds `wallet.balance = -500` in the database.'
+      explanation: 'Encapsulation is not about blindly writing `get_x()` and `set_x()` around every variable. It means guarding **domain invariants**—rules that must always remain true—inside controlled methods so callers cannot poke illegal values directly. Even when fields are private (`_items`), returning `self._items` directly leaks a mutable reference alias; returning a defensive copy (`list(self._items)`) protects internal totals and locks state transitions (`CREATED -> CONFIRMED -> PICKED_UP -> DELIVERED`).'
+      terms:
+      - name: Domain invariant
+        meaning: A rule that must stay true at all times (e.g., balance >= 0, total == sum of item prices, legal order status transitions).
+      - name: Defensive copy
+        meaning: Returning a shallow copy or read-only tuple (`tuple(self._items)`) so external callers cannot mutate internal collections behind the object's back.
+      - name: Legal state guard
+        meaning: Enforcing allowed transitions inside domain methods instead of trusting callers to flip `order.status` strings.
+      worked_example: 'A `BankAccount` exposes `deposit(amt)` and `withdraw(amt)` checking `amt > 0` and `amt <= self._balance`, while exposing `@property def balance(self) -> int` read-only—never letting callers assign `account.balance = -500`.'
+      second_example_prompt: 'A `SeatHold` object exposes `seat.status` publicly, and a slow client confirms a booking 9 minutes after a 7-minute hold expired. What fixes this?'
+      second_example: 'Encapsulate `confirm(user_id, now)` inside `SeatHold`: verify `now <= self._expires_at` and `user_id == self._holder` inside the method before flipping status.'
+      misconception: 'Writing boilerplate getters/setters that let callers set `account.set_balance(-500)` is fake encapsulation; real encapsulation enforces rules and rejects invalid transitions.'
+      visual:
+        kind: model
+        title: Public Field Aliasing vs. Encapsulated Invariant Guard
+        tracks:
+        - id: raw-public
+          title: Exposed list & public status
+          steps:
+          - label: Return internal list directly
+            explanation: 'Caller calls `cart.items.append(free_item)` on the returned list reference.'
+            state:
+              Cart items: 2 items (mutated silently)
+              Cached total: Still $10 (stale!)
+              Invariant: Broken
+          - label: Direct status overwrite
+            explanation: 'Buggy handler sets `order.status = "DELIVERED"` skipping payment.'
+            state:
+              Order status: DELIVERED (unpaid!)
+              Audit check: Corrupted ledger
+        - id: encapsulated
+          title: Guarded methods + defensive copy
+          steps:
+          - label: Return tuple(self._items)
+            explanation: 'Caller inspects items safely; mutating the external copy cannot corrupt `cart._total`.'
+            state:
+              Cart items: 1 item intact
+              Cached total: $10 (exact match)
+              Invariant: Protected
+          - label: Transition via confirm_delivery()
+            explanation: 'Domain method checks `self._status == "OUT_FOR_DELIVERY"` and rejects illegal jumps.'
+            state:
+              Order status: Raises ValueError
+              Audit check: Zero illegal jumps
+      checks:
+      - prompt: 'Why is returning `self._items` directly from a `ShoppingCart.items` property risky in Python?'
+        choices:
+        - Python garbage-collects lists returned from properties.
+        - Callers can call `.append()` or `.clear()` on the returned reference, mutating internal items without updating cached totals.
+        - Properties in Python only support integer types.
+        answer: 1
+        explanation: Python passes list references; returning `tuple(self._items)` or `list(self._items)` prevents silent external mutation.
+      - prompt: When is an explicit getter/setter method pointless boilerplate in Python?
+        choices:
+        - When it blindly reads and writes a simple attribute with zero invariants (prefer plain attributes or `@dataclass`).
+        - When it validates negative numbers or TTL expiration.
+        - When it checks state transitions before updating status.
+        answer: 0
+        explanation: Reach for properties or guarded methods only when protecting invariants, defensive copies, or state transitions.
+      sources:
+      - https://refactoring.guru/encapsulate-collection
+      stories:
+      - id: oop-enc-alias-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Returning Internal `cart._items` List Allowed Free Checkout Promotions via Alias Mutation
+        context: A checkout helper read `items = cart.items` and appended a `$0` promotional sticker before rendering the summary page.
+        trap: Because `cart.items` returned the live internal list reference, downstream tax and inventory checks suddenly saw an unpriced item inside the persisted cart!
+        resolution: Returning `tuple(self._items)` from `cart.items` and routing mutations exclusively through `cart.add_item()` sealed the aliasing hole.
+        takeaway: Never return mutable internal lists/dicts directly from domain objects—return defensive copies or immutable tuples.
+      - id: oop-enc-anemic-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: Anemic `Order` Bag With 15 Public Setters Scattered State Validation Across 6 Services
+        context: An `Order` class held only public fields while 6 controllers separately checked `if order.status == "PAID"` before shipping.
+        trap: A new refund service forgot one status check and shipped cancelled orders!
+        resolution: Moving legal transition checks (`order.ship()`, `order.cancel()`) inside `Order` guaranteed illegal transitions fail in one place.
+        takeaway: Put state-transition rules on the entity itself—avoid anemic data bags whose invariants are scattered across callers.
+      - id: oop-enc-ttl-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: Encapsulating Hold Expiry Inside `SeatHold.confirm(user_id, now)` Stopped Double Bookings
+        context: BookMyShow seat holds expire after 420 seconds and belong exclusively to the locking user.
+        trap: Separate timer jobs previously raced with slow HTTP requests checking expiry inconsistently.
+        resolution: Checking `now <= self._expires_at and user_id == self._holder` atomically inside `SeatHold.confirm()` guaranteed zero late confirmations.
+        takeaway: Encapsulate time-sensitive invariants (like TTL expiry and balances) directly inside the owning domain method.
+  - id: oop-abstraction
+    title: Abstraction (Vendor ports & swappable contracts)
+    summary: Hide volatile third-party SDKs, clocks, and storage behind clean Python Protocols so business logic stays clean and testable.
+    position: 2
+    prerequisites:
+    - oop-encapsulation
+    content:
+      situation: Switching SMS/payment providers or writing fast offline pytest suites breaks 18 files because business services import `stripe` and `boto3` directly.
+      explanation: Abstraction works like a wall power outlet—your laptop charger plugs into a standard socket without caring whether electricity came from solar, hydro, or coal. In Python backends, defining a small `Protocol` or abstract base (`PaymentGateway`, `BlobStore`, `RateCounterStore`) hides messy vendor schemas (`cents` vs `paise`, retries, S3 headers) behind one stable domain method like `.charge(order_id, paise)`. Tests then swap in a zero-cost `InMemoryGateway` without brittle HTTP mocks.
+      terms:
+      - name: Protocol (Duck-typed port)
+        meaning: A structural interface in Python (`typing.Protocol`) defining required method signatures without forcing inheritance.
+      - name: Leaky abstraction
+        meaning: When vendor-specific quirks (like Stripe `StripeError` or SQL cursor types) escape through your interface into callers.
+      - name: Port & Adapter
+        meaning: Domain defines the narrow port (`StoragePort.put`); infra implements concrete adapters (`S3Adapter`, `LocalDiskAdapter`).
+      worked_example: 'Define `class AlertDispatcher(Protocol): def send(self, user_id: str, msg: str) -> bool: ...` so `CheckoutService` never imports Twilio and unit tests inject `FakeDispatcher` cleanly.'
+      second_example_prompt: 'Your rate limiter currently uses an in-memory Python dict for unit tests, and production needs Redis `INCR` + `EXPIRE`. How do you avoid rewriting the limiter?'
+      second_example: 'Extract a `CounterStore` Protocol with `increment_and_check(key, limit, window_s) -> bool` and swap `MemoryCounterStore` in tests for `RedisCounterStore` in prod.'
+      misconception: Abstraction does not mean wrapping pure 3-line helpers like `slugify()` or `clamp()` in interfaces; wrap **I/O boundaries, volatile vendors, and clocks** only.
+      checks:
+      - prompt: What is the clearest sign of a leaky abstraction in a storage interface?
+        choices:
+        - The interface defines only `save()` and `load()`.
+        - Unit tests pass an `InMemoryBlobStore` adapter.
+        - Callers must catch `botocore.exceptions.ClientError` or pass S3 bucket ARNs directly into a generic `BlobStore.save()` interface.
+        answer: 2
+        explanation: Vendor-specific exceptions or SDK parameters leaking into callers defeat the purpose of the abstraction boundary.
+      - prompt: Where should you avoid adding an abstract interface (YAGNI)?
+        choices:
+        - Around external payment gateways like Stripe/Razorpay.
+        - Around deterministic pure utility math like `calculate_tax(paise)` with no I/O or vendor volatility.
+        - Around Redis/Postgres seat-lock repositories.
+        answer: 1
+        explanation: Reserve abstractions for I/O boundaries, clocks, and volatile external dependencies—never wrap pure helper math in interfaces.
+      sources:
+      - https://docs.python.org/3/library/typing.html#typing.Protocol
+      stories:
+      - id: oop-abs-stripe-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Direct `stripe.Charge.create()` Calls Across 14 Services Froze Checkout During Gateway Migration
+        context: When adding Razorpay for domestic UPI payments in India, engineers discovered raw Stripe dicts scattered everywhere.
+        trap: Uncaught `stripe.error.CardError` crashed services that expected generic domain failures, and testing required live sandbox tokens!
+        resolution: Wrapping gateways behind a 2-method `PaymentPort` (`charge()`, `refund()`) returning unified `PaymentResult` isolated vendor quirks completely.
+        takeaway: Wrap every external API SDK behind a narrow domain-owned port returning normalized domain results and errors.
+      - id: oop-abs-over-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: Wrapping Pure String Formatters in `IFormatterFactory` Doubled File Count With Zero Value
+        context: A developer applied enterprise Java interface habits to a 100-line Python script, creating `AbstractSlugifier` with 1 implementation.
+        trap: Every tiny signature change meant editing 4 files (`interface`, `impl`, `factory`, `di_container`) for pure stateless math!
+        resolution: Deleting pointless single-implementation interfaces on pure helpers while keeping ports strictly at I/O boundaries restored velocity.
+        takeaway: Abstract I/O, storage, clocks, and swappable policies—never pure deterministic helpers with one implementation.
+      - id: oop-abs-test-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: Injecting a `Clock` and `SeatLockStore` Port Turned 40-Second Flaky Sleep Tests Into 4ms Assertions
+        context: Seat-hold expiry tests previously called `time.sleep(5)` and spun up Docker Redis containers on every PR.
+        trap: CI builds flaked randomly under CPU load whenever a 5-second sleep drifted by 20ms!
+        resolution: Passing a tiny `FakeClock` + `InMemoryLockStore` implementing the same `Protocol` ran full 7-minute expiry suites deterministically in 4 milliseconds.
+        takeaway: Abstract `time` and external stores at the boundary so expiry and concurrency logic run deterministically in milliseconds.
+  - id: oop-composition
+    title: Composition over deep inheritance
+    summary: Stop combinatorial subclass explosions by assembling small behaviors (HAS-A) instead of rigid class trees (IS-A).
+    position: 3
+    prerequisites:
+    - oop-abstraction
+    content:
+      situation: 'A notification module starts with `Notifier`, then mutates into `UrgentEmailNotifier`, `RetrySmsNotifier`, and `EncryptedRetrySlackNotifier`—exploding into 24 classes.'
+      explanation: Inheritance models strict *"IS-A"* taxonomy and locks choices at compile/class-definition time. Whenever two orthogonal dimensions vary (e.g., Channel `Email/SMS/Slack` x Policy `Urgent/Retry/Batch`), subclassing explodes into $M \times N$ combinations and triggers fragile parent-method overrides (the classic Square/Rectangle or Penguin-inherits-`fly()` bug). **Composition** (`HAS-A`) injects small focused collaborators (`Notifier(channel, retry_policy, formatter)`) so adding 1 channel or 1 policy adds 1 tiny class—never multiplying combinations.
+      terms:
+      - name: Subclass explosion
+        meaning: Multiplying classes for every combination of orthogonal features (`A_B`, `A_C`, `X_B`, `X_C`).
+      - name: Composition (HAS-A)
+        meaning: Holding references to small behavior objects (`self.channel`, `self.retry`) instead of inheriting from deep chains.
+      - name: Fragile base class
+        meaning: When editing a parent class method silently breaks assumptions in distant child subclasses.
+      worked_example: 'Model `FoodItem(base, addons=[ExtraCheese(), ComboDrink()])` or `Order(base_price, discounts=[...])` instead of creating `CheeseBurgerWithFriesAndCoke` subclasses.'
+      second_example_prompt: 'A `ParkingSpot` base class has subclasses `CompactSpot`, `EvSpot`, and `HolidaySurgeEvCompactSpot`. How do you refactor this cleanly?'
+      second_example: 'Keep `ParkingSpot(spot_id, floor, size)` simple and compose `pricing_policy` and optional `charger` capability objects inside it.'
+      misconception: Composition does not mean banning inheritance altogether; shallow 1-level inheritance or `@dataclass` shared entities work cleanly when every child genuinely honors the parent contract (Liskov).
+      checks:
+      - prompt: 'A system has 3 delivery channels (Email, SMS, Push) and 3 retry modes (None, Fixed, Exponential). How many classes are needed with Composition vs. Inheritance?'
+        choices:
+        - 'Composition: 18 classes; Inheritance: 3 classes.'
+        - Both always require the exact same number of classes.
+        - 'Composition: 6 small components (3 + 3); Combinatorial Inheritance: 9+ combined classes (3 x 3).'
+        answer: 2
+        explanation: Composition turns multiplicative combinations (M x N) into additive independent modules (M + N).
+      - prompt: What violates Liskov Substitution in a deep inheritance tree?
+        choices:
+        - Calling `super().__init__()` inside a child class.
+        - A child class `ReadOnlyCache(Cache)` overriding `set()` to raise `NotImplementedError`, surprising callers expecting any `Cache` to support writes.
+        - Storing a `list` of collaborators inside `__init__`.
+        answer: 1
+        explanation: Raising `NotImplementedError` on an inherited method breaks callers that rely on the parent contract.
+      sources:
+      - https://refactoring.guru/design-patterns/decorator
+      stories:
+      - id: oop-comp-combo-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Deep `LoggedEncryptedRetryClient` Inheritance Chain Broke When One Parent Changed `send()`
+        context: A service stacked 4 levels of HTTP client subclasses (`BaseClient -> LoggedClient -> RetryClient -> AuthClient`).
+        trap: Updating `RetryClient` to mutate request headers broke `AuthClient`'s HMAC signature calculation silently in production!
+        resolution: Flattening into composable middleware wrappers (`Timeout(Retry(Signed(HttpClient)))`) made execution order explicit and bug-free.
+        takeaway: When two features mix independently (auth, retry, logging, toppings), compose them instead of inheriting deeper.
+      - id: oop-comp-bird-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: '`Penguin` Inheriting `fly()` From `Bird` Crashed Wildlife Telemetry Pipeline'
+        context: An analytics pipeline assumed every `Bird` subclass supported `.fly()` and called it in a scheduled loop.
+        trap: Adding `Penguin` with `raise NotImplementedError` passed static checks and crashed production midnight jobs!
+        resolution: Splitting `Movable` and `Flyable` capabilities cleanly via composition/protocols kept flightless species out of flight routines.
+        takeaway: Never inherit a stub that throws `NotImplementedError`—segregate capabilities via Protocols or composition.
+      - id: oop-comp-uber-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: Composing `Driver(profile, vehicle, matching_policy)` Simplified Uber Dispatch Extensions
+        context: Launching Auto, Sedan, XL, and EV Airport queues used to multiply driver subclasses.
+        trap: New surge or airport-eligibility rules forced risky refactors across rigid class hierarchies.
+        resolution: Composing `Driver` with independent `VehicleSpec` and `FareStrategy` objects kept onboarding new tiers to a 10-line config.
+        takeaway: Favor shallow entities composed with swappable capability/policy objects (`HAS-A` over `IS-A`).
+  - id: oop-polymorphism
+    title: Polymorphism (Deleting brittle if/elif chains)
+    summary: Replace repeated type-switching ladders across files with one uniform interface call.
+    position: 4
+    prerequisites:
+    - oop-composition
+    content:
+      situation: Adding one new UPI payout method or Splitwise `"BY_SHARES"` split forces developers to hunt down 7 `if kind == ... elif ...` chains across billing, receipts, and refunds.
+      explanation: Polymorphism means different objects respond to the exact same method call (`.compute_shares()`, `.quote()`, `.can_move()`) in their own specialized way. The caller (`CheckoutService`, `ExpenseLedger`, `ChessBoard`) loops cleanly over rules or calculators without ever asking `isinstance()` or switching on string tags. Adding a new coupon type or shipping tier becomes **adding one isolated class** without touching battle-tested orchestration code.
+      terms:
+      - name: Polymorphic dispatch
+        meaning: Calling `rule.apply(cart)` uniformly while Python invokes the specific subclass/implementation logic at runtime.
+      - name: Type-switch smell
+        meaning: 'Repeated `if kind == "A": ... elif kind == "B": ...` chains duplicated across services whenever a new variant arrives.'
+      - name: Uniform pipeline
+        meaning: Treating heterogeneous rules (`FlatDiscount`, `PercentWithCap`, `CategoryOffer`) identically behind one shared method.
+      worked_example: 'In Splitwise, `EqualSplit`, `ExactSplit`, and `PercentageSplit` all implement `compute_shares(total_paise, participants) -> dict[str, int]`, so `ExpenseManager` needs zero `if/elif` branches.'
+      second_example_prompt: 'Chess pieces (`King`, `Knight`, `Rook`, `Pawn`) each have different movement math. How does `Board.move_piece()` validate moves cleanly?'
+      second_example: '`Board` simply calls `piece.is_valid_move(board, src, dst)` without knowing whether the piece is a Knight or Rook.'
+      misconception: Polymorphism does not mean building 5 classes for a simple 2-option boolean flag that will never grow; use it where variants multiply or cross multiple files.
+      checks:
+      - prompt: What code smell signals that Polymorphism (or Strategy) is overdue?
+        choices:
+        - A class having two private helper methods.
+        - 'Identical `if kind == "UPI": ... elif kind == "CARD": ...` chains duplicated across checkout, fee calculation, and refund services.'
+        - Using `@dataclass` for a `User` entity.
+        answer: 1
+        explanation: Duplicated type-switching ladders force edits in many files for every new variant and invite missed branches.
+      - prompt: Why should a polymorphic `Splitwise` pipeline avoid `isinstance(rule, PercentSplit)` inside `ExpenseService`?
+        choices:
+        - '`isinstance()` does not work on dataclasses in Python.'
+        - Dict lookups cannot store class instances.
+        - Checking `isinstance()` re-introduces tight coupling to concrete subclasses, breaking Open/Closed extensibility.
+        answer: 2
+        explanation: Rely on the shared `.compute_shares(...)` contract so new split modes plug in without modifying `ExpenseService`.
+      sources:
+      - https://refactoring.guru/replace-conditional-with-polymorphism
+      stories:
+      - id: oop-poly-upi-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Forgotten `elif method == "WALLET"` Branch in Refund Service Silently Dropped Customer Credits
+        context: An engineer added `"WALLET"` to `checkout.py` and `fees.py`, missing a third `if/elif` ladder inside `refunds.py`.
+        trap: 'Refund requests fell silently into the fallback `else: return 0` branch—leaving failed orders unrefunded for 18 hours!'
+        resolution: Consolidating payment behavior onto polymorphic `PaymentMethod` classes forced every method to implement both `.charge()` and `.refund()`.
+        takeaway: Polymorphism turns "forgotten branch in file #5" bugs into explicit, compiler/type-checked contract requirements.
+      - id: oop-poly-bool-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: 'Building an Abstract Factory Hierarchy for a Fixed 2-State `is_sandbox: bool` Toggle'
+        context: A helper switched between staging and production base URLs with a single URL string.
+        trap: Introducing `EnvStrategy`, `ProdEnvStrategy`, `SandboxEnvStrategy`, and `EnvFactory` added 120 lines to choose between 2 URLs!
+        resolution: Replacing the 4 classes with a 2-line config dict kept the boundary crystal clear.
+        takeaway: Reach for polymorphism when behaviors multiply or span operations—not for static 2-value config toggles.
+      - id: oop-poly-chess-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: Uniform `Piece.is_valid_move()` Let Chess Add Castling Without Rewriting `Board`
+        context: Each chess piece owned its own movement rules behind a uniform `is_valid_move(board, src, dst)` contract.
+        trap: Putting all movement math inside `Board.move()` created a 450-line unmaintainable monolith.
+        resolution: Polymorphic piece validators kept every piece rule under 20 lines and made unit testing each piece effortless.
+        takeaway: Put variant-specific rules inside small polymorphic classes so orchestrators stay short, linear, and readable.
+- id: python-design-patterns
+  citadel_id: python_data
+  title: Core & Tier-2 design patterns (with YAGNI rules)
+  summary: Master Strategy, Factory, Singleton, Observer, State, Decorator, Builder, and Command using real-world analogies and when NOT to over-engineer.
+  position: 3
+  cue_card:
+    elevator_pitch: Core 4 patterns (Strategy, Factory, Singleton, Observer) solve ~80% of machine-coding interviews cleanly; Tier 2 (State, Decorator, Builder, Command) handle lifecycles, layered billing, and undo queues—only when change demands them.
+    pillars:
+    - Strategy swaps runtime algorithms (Uber surge, Splitwise); Factory centralizes creation without spreading if/elif.
+    - Singleton coordinates shared pools cleanly only if free of mutable per-request user state.
+    - Observer decouples core events (OrderPlaced, PriceAlert) from side effects—never use for strict ordered pipelines.
+    - State replaces status ladders, Decorator layers add-ons, Command enables Undo/Replay, and Builder rarely beats Python dataclasses.
+    tradeoffs:
+    - Every pattern adds indirection; forcing GoF patterns onto simple CRUD slows reading and loses interview points for over-engineering.
+    candidate_trap: Storing per-user mutable state in a Singleton or writing a 40-line Java-style Builder in Python when `@dataclass` keyword defaults suffice.
+  lessons:
+  - id: pattern-strategy-factory
+    title: Strategy & Factory (Runtime swap vs. clean creation)
+    summary: Swap pricing and matching rules dynamically with Strategy, and isolate variant wiring inside Factory—without over-engineering simple objects.
+    position: 1
+    prerequisites:
+    - oop-polymorphism
+    content:
+      situation: 'A ride-hailing service has 4 pricing modes (`Standard`, `RainSurge`, `Night`, `Airport`) hardcoded in `RideService`, plus 5 endpoints repeating `if kind == "email": EmailSender(...)`.'
+      explanation: '**Strategy** works like choosing how to get to the airport—bus, cab, or metro all satisfy the same `"get to airport"` interface, and you swap the strategy at runtime without rebuilding the traveler (`RideService`). **Factory** works like a logistics dispatch desk—when your company outgrows trucks and adds cargo ships, moving object construction into one `ChannelFactory.create(kind)` keeps setup boilerplate out of every controller. In Python, a dict registry mapping keys to classes or callables often gives you a crisp Factory in 5 lines.'
+      terms:
+      - name: Strategy pattern
+        meaning: Injecting a swappable algorithm (`PricingStrategy`, `MatchingStrategy`) into a service so new rules require zero edits to the caller.
+      - name: Factory pattern
+        meaning: Centralizing variant object construction in one registry/creator so callers depend only on the returned interface.
+      - name: Dict registry factory
+        meaning: 'Idiomatic Python factory (`CREATORS = {"email": EmailSender}`) replacing long `if/elif` constructor chains.'
+      worked_example: 'Uber `RideService(pricing_strategy, matching_strategy)` swaps `SurgePricing` for `FlatPricing` cleanly at runtime; `NotificationFactory` registers `"sms"`, `"email"`, `"push"` in one map.'
+      second_example_prompt: 'You have a simple `@dataclass class User: id: int; name: str` with no variants. Should you create a `UserFactory`?'
+      second_example: 'No! Use `User(id=1, name="Ada")` directly—Factory is only useful when construction picks among variants or hides complex setup.'
+      misconception: Strategy and Factory look structurally similar because both use interfaces, yet Strategy changes **how something runs** at runtime while Factory centralizes **which concrete object gets created**.
+      checks:
+      - prompt: Which problem calls for Strategy rather than Factory?
+        choices:
+        - Creating one of three payment SDK clients from a config string on startup.
+        - Swapping how parking fees or Uber fares are calculated dynamically at runtime (`Hourly`, `WeekendFlat`, `Surge`) without editing `ParkingLot`.
+        - Storing a shared metrics counter across worker threads.
+        answer: 1
+        explanation: Strategy swaps runtime behavior/algorithms behind one interface; Factory centralizes object creation.
+      - prompt: When should you SKIP writing a Factory class in Python?
+        choices:
+        - When constructing a simple value object (`Spot(id, floor)`) with zero variants or complex wiring.
+        - When 6 handlers repeat identical `if/elif` vendor instantiation logic.
+        - When runtime plugin registration is required.
+        answer: 0
+        explanation: Direct constructors or `@dataclass` keep simple objects clean without pointless factory boilerplate.
+      sources:
+      - https://refactoring.guru/design-patterns/strategy
+      - https://refactoring.guru/design-patterns/factory-method
+      stories:
+      - id: pat-sf-uber-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: Swapping `SurgePricingStrategy` Mid-Interview Without Touching `RideService`
+        context: At minute 65 of an Uber LLD interview, the grader asked to add a 1.5x rain-zone multiplier plus promo caps.
+        trap: Candidates who coded fare math directly inside `RideService.complete_ride()` had to rewrite tests and risk breaking base fares.
+        resolution: Implementing one new `RainSurgeStrategy(PricingStrategy)` class took 12 lines and left `RideService` untouched!
+        takeaway: In machine coding, attach Strategy strictly where business rules vary (pricing, matching, split modes, eviction).
+      - id: pat-sf-over-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: Writing `PointFactory` and `MoneyFactory` Lost 18 Minutes in a 90-Min Machine-Coding Round
+        context: A candidate created abstract factory hierarchies for plain immutable value objects (`Point`, `Money`, `Ticket`).
+        trap: Over-engineering static value classes left only 15 minutes for the actual concurrency and driver demo—causing an incomplete fail!
+        resolution: Keep plain entities direct constructors; reserve Factories strictly for variant SDKs or policy selection.
+        takeaway: Never build Factories for simple data models—interviewers penalize patternitis when clock time runs short.
+      - id: pat-sf-reg-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Duplicated `if provider ==` Construction Across API & Worker Caused Divergent Timeout Configs
+        context: Both `api.py` and `worker.py` instantiated `HttpClient` separately inside `if/elif` blocks—and `worker.py` missed `timeout=10`.
+        trap: Hanging external webhook calls froze background Celery workers indefinitely while API requests timed out properly!
+        resolution: Moving instantiation into one `ClientFactory.create(provider)` ensured identical timeouts and TLS settings everywhere.
+        takeaway: Centralize non-trivial variant construction in one Factory so config invariants never drift across callers.
+  - id: pattern-observer-singleton
+    title: Observer & Singleton (Push events & shared-state traps)
+    summary: Fan out decoupled side effects with Observer, and learn why Python Singletons fail tests and leak user state if misused.
+    position: 2
+    prerequisites:
+    - pattern-strategy-factory
+    content:
+      situation: '`execute_trade()` directly calls `send_email()`, `push_alert()`, and `write_analytics()`—while a shared `SessionSingleton` leaks User A''s cart to User B.'
+      explanation: '**Observer** works like a magazine subscription—subscribers register with a publisher (`StockTicker`, `OrderService`) and receive pushed updates automatically instead of polling, while the emitter never imports email or analytics code. **Singleton** ensures one shared instance (like a thread-safe connection pool or config store), just as a country has one official government. However, Singleton carries the **highest interview danger**: never store mutable per-request user data inside a Singleton, and prefer constructor-injected shared instances so pytest can swap fakes cleanly.'
+      terms:
+      - name: Observer pattern
+        meaning: One-to-many event subscription (`subscribe`, `unsubscribe`, `notify`) keeping core domain models decoupled from side effects.
+      - name: Module-level singleton
+        meaning: In Python, importing a pre-built object from a module (`db_pool = Pool()`) acts as a process-wide singleton without `__new__` metaclass gymnastics.
+      - name: Failure isolation
+        meaning: Ensuring one broken observer callback (e.g., slow analytics webhook) does not crash sibling subscribers or roll back the event emitter.
+      worked_example: 'Zerodha `StockTicker` notifies registered `PriceAlertObserver` instances when a stock crosses a limit price, isolating any observer exception so other alerts still fire.'
+      second_example_prompt: 'A payment workflow must strictly run `validate_fraud -> debit_wallet -> write_ledger` in guaranteed order with rollback. Should you use Observer?'
+      second_example: 'No! Observer is for unordered, decoupled side effects; strict transactional pipelines should be explicit sequential calls (or durable queues like Kafka/SQS).'
+      misconception: Observer is not magic async reliability; in-memory callbacks vanish if the process crashes—use an Outbox + Kafka/SQS when delivery must survive restarts.
+      checks:
+      - prompt: Which bug makes Singleton dangerous in web backends?
+        choices:
+        - Saving mutable per-request or per-user attributes (like `self.current_user_id`) on a shared Singleton instance.
+        - Using a `threading.Lock()` during pool initialization.
+        - Reading immutable environment variables once at startup.
+        answer: 0
+        explanation: A Singleton is shared across requests on the worker; storing per-user mutable state leaks data between users!
+      - prompt: When is Observer the WRONG pattern?
+        choices:
+        - Watchlist price alerts and post-order analytics/email fan-out.
+        - Multi-subscriber internal event buses.
+        - Critical sequential financial steps (`validate -> debit -> write_ledger`) where exact execution order and transactional rollback are mandatory.
+        answer: 2
+        explanation: Observer fans out loosely coupled reactions; never hide mandatory ordered transactional steps behind implicit observers.
+      sources:
+      - https://refactoring.guru/design-patterns/observer
+      - https://refactoring.guru/design-patterns/singleton
+      stories:
+      - id: pat-os-leak-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Storing `self.active_tenant` Inside a `DatabaseManager` Singleton Exposed Cross-Account Reports
+        context: An engineer stored `db.current_tenant` on a Singleton repository helper to avoid passing `tenant_id` into every query.
+        trap: Under two concurrent FastAPI requests, Request B overwrote `db.current_tenant` mid-flight—returning Tenant B's billing rows to Tenant A!
+        resolution: Removing mutable request state from the Singleton and passing `tenant_id` explicitly as a method parameter fixed the breach.
+        takeaway: Singletons may hold immutable config or thread-safe pools—never mutable per-request state.
+      - id: pat-os-crash-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: Unisolated Analytics Observer Crashed Order Placement Checkout Flow
+        context: '`OrderService.place()` looped through observers in-process; a Slack webhook observer threw a `TimeoutError`.'
+        trap: Because `notify()` lacked `try/except` isolation, the unhandled Slack exception aborted the entire `place()` call after payment succeeded!
+        resolution: Wrapping each subscriber notification with isolated error handling (and moving critical retries to async queues) kept checkout resilient.
+        takeaway: Always isolate observer failures from the core domain emitter—one failing subscriber must never crash primary workflows.
+      - id: pat-os-zerodha-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: Price-Alert Observer + Unsubscribe Cleaned Up 50k Watchlist Triggers Without Poll Storms
+        context: Replacing per-second database polling with an in-memory `StockTicker` observer pushing threshold crossings cleanly.
+        trap: Thousands of clients polling `/quotes` every second previously saturated DB read replicas.
+        resolution: Threshold-aware observers fired only when price crossed target bounds and automatically unsubscribed one-shot alerts.
+        takeaway: Pair Observer `subscribe`/`unsubscribe` with failure isolation for push notifications and alerts.
+  - id: pattern-state-command
+    title: State & Command (Clean lifecycles & undo queues)
+    summary: Replace scattered status `if/elif` checks with State objects, and turn operations into Command objects for Undo/Redo and replay.
+    position: 3
+    prerequisites:
+    - pattern-observer-singleton
+    content:
+      situation: 'A Vending Machine or Ride lifecycle scatters `if status == "IDLE": ... elif status == "DISPENSING": ...` across 6 methods—while a text editor / Chess game needs full Undo/Redo.'
+      explanation: '**State** works like a smartphone''s lock button—pressing the exact same button unlocks when sleeping, turns off the screen when unlocked, or opens emergency dial when locked. Each state (`IdleState`, `HasCoinState`, `DispensingState`) implements the legal actions and transitions cleanly without giant `if status ==` blocks. **Command** works like a waiter''s paper order slip clipped to a kitchen rail—encapsulating `"what to do"` plus `"how to undo()"` inside an object (`MoveCommand(src, dst, captured_piece)`) so you can push it onto a history stack, undo cleanly, or queue it.'
+      terms:
+      - name: State pattern
+        meaning: Delegating state-dependent behavior and legal transitions to dedicated state classes instead of scattered `if status ==` ladders.
+      - name: Command pattern
+        meaning: Reifying an action as an object with `execute()` and optional `undo()` so operations can be queued, logged, or reversed.
+      - name: Transition guard
+        meaning: Rejecting illegal calls (`dispense()` while `IDLE`) inside the state object itself rather than duplicating checks everywhere.
+      worked_example: 'In Chess or an Editor, `MoveCommand.execute()` moves a piece and saves any captured piece; `MoveCommand.undo()` restores both `src` and `dst` without corrupting board history.'
+      second_example_prompt: 'A `User` model only has `is_active: True | False`. Should you create `ActiveState` and `InactiveState` classes?'
+      second_example: 'No! A simple 2-state boolean needs no State pattern; use State only when entities have 3+ lifecycle phases with differing behavior per action.'
+      misconception: Command is not needed for ordinary synchronous function calls; use Command specifically when you need **Undo/Redo stacks, delayed execution queues, or replayable audit logs**.
+      checks:
+      - prompt: Why does the State pattern beat scattered `if self.status == ...` conditionals in an Elevator or Vending Machine?
+        choices:
+        - State classes run automatically on separate CPU cores.
+        - Python forbids `elif` chains longer than 3 branches.
+        - Each state class cleanly owns its valid actions and next-state transitions, so adding a new state (`MAINTENANCE`) won't break unrelated `if` blocks.
+        answer: 2
+        explanation: Localizing behavior and legal transitions inside state classes prevents missed status checks as workflows grow.
+      - prompt: What makes the Command pattern essential for Undo/Redo in a Chess engine or Text Editor?
+        choices:
+        - Commands automatically compress images in memory.
+        - Each Command instance records both how to apply the action (`execute`) and the exact prior snapshot needed to reverse it (`undo`).
+        - Commands eliminate the need for unit tests.
+        answer: 1
+        explanation: Saving inverse metadata (like deleted text or captured chess piece) inside each Command object makes Undo/Redo trivial and reliable.
+      sources:
+      - https://refactoring.guru/design-patterns/state
+      - https://refactoring.guru/design-patterns/command
+      stories:
+      - id: pat-sc-vending-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Missing `status == "OUT_OF_STOCK"` Check in `select_item()` Dispensed Free Snacks Twice
+        context: Developers added a new `OUT_OF_STOCK` status to a vending controller but updated only `insert_coin()`, forgetting `select_item()`.
+        trap: Users pressed select during a coin refund race and triggered hardware dispensation on empty slots!
+        resolution: Refactoring into explicit State classes forced `OutOfStockState` to implement every action explicitly—rejecting selection cleanly.
+        takeaway: Use State when multiple actions behave differently across 3+ lifecycle phases so new states cannot forget an action.
+      - id: pat-sc-cmd-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: Wrapping Every Simple CRUD Helper in `CreateUserCommand` & `CommandInvoker` Added Dead Boilerplate
+        context: A REST service with zero undo, queueing, or replay requirements wrapped every repository insert in a Command class.
+        trap: Navigating simple `POST /users` logic required jumping through 5 files per endpoint with zero benefit!
+        resolution: Replacing unnecessary Commands with direct service methods while keeping Command strictly for undoable editor ops restored clarity.
+        takeaway: Reach for Command only when you genuinely need Undo/Redo, deferred queues, or transactional replay logs.
+      - id: pat-sc-chess-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: '`MoveCommand` History Stack Supported Multi-Step Chess Undo & Promotion Replay Cleanly'
+        context: Storing `(src, dst, moved_piece, captured_piece, was_first_move)` inside each executed `MoveCommand`.
+        trap: Ad-hoc board snapshots previously forgot castling rights and captured piece restoration on undo!
+        resolution: Encapsulating exact state deltas inside `MoveCommand.undo()` guaranteed bit-perfect backward replay.
+        takeaway: Store exact inverse state inside Command objects to support reliable Undo/Redo and move replay.
+  - id: pattern-decorator-builder
+    title: Decorator & Builder (Layered billing vs. Python dataclasses)
+    summary: Layer dynamic add-ons cleanly with Decorator without subclass bloat, and know when Python dataclasses beat heavy Builders.
+    position: 4
+    prerequisites:
+    - pattern-state-command
+    content:
+      situation: 'A pizza/coffee checkout tries to model `MargheritaWithCheeseAndJalapenos`, while another module writes a 45-line `HttpRequestBuilder` for 3 simple fields.'
+      explanation: '**Decorator** works like layering clothes in winter—you start with a base shirt, add a sweater, then a waterproof jacket; each layer adds warmth (cost + description) dynamically and can be stacked in any order without creating a new human subclass. **Builder** constructs complex multi-step configurations (like assembling a house vs. a castle step-by-step) instead of an unreadable 10-argument constructor. In Python, however, keyword arguments and `@dataclass(frozen=True)` solve 90% of object setups in 5 lines—so use Builder only when multi-step validation or fluent query construction genuinely helps.'
+      terms:
+      - name: Structural Decorator
+        meaning: Wrapping an item or component (`ExtraCheese(BasePizza())`) implementing the same `.cost()` interface so add-ons stack dynamically.
+      - name: Python `@wraps` / `@dataclass`
+        meaning: Python's built-in tools—keyword defaults and `@dataclass` eliminate most Java-style Builder boilerplate.
+      - name: Layer ordering hazard
+        meaning: When wrapping >3 decorators (e.g., percentage discount vs flat coupon), wrap order changes final totals unless made explicit.
+      worked_example: 'Compose `BaseEspresso()` wrapped by `MilkAddon(...)` and `CaramelAddon(...)` summing `.cost()` cleanly—and use `@dataclass class SearchFilter: query: str; limit: int = 20` instead of a heavy Builder.'
+      second_example_prompt: 'You have 12 optional SQL filter flags (`min_price`, `max_price`, `category`, `in_stock`) that must validate conflicting combinations before running. When does Builder help?'
+      second_example: 'A `QueryBuilder` with `.price_between(lo, hi).in_category(c).build()` validates conflicting bounds cleanly before emitting an immutable query object.'
+      misconception: Do not confuse Python `@decorator` function wrappers (like `@retry` or `@login_required`) with the GoF Structural Decorator alone—both share the same wrapping philosophy!
+      checks:
+      - prompt: Why do most Python backends skip the classic GoF Builder pattern for plain data objects?
+        choices:
+        - Python classes cannot have more than 2 parameters in `__init__`.
+        - Builders cannot return immutable objects.
+        - Python supports named keyword arguments, default values, and `@dataclass` natively without needing setter chains.
+        answer: 2
+        explanation: Named arguments and `@dataclass` solve telescoping constructors natively; use Builder in Python only for staged validation or fluent DSLs.
+      - prompt: What subtle bug can happen when stacking Structural Decorators in billing or middleware?
+        choices:
+        - Wrapping order matters (`PercentOff(FlatOff(cart))` yields a different price than `FlatOff(PercentOff(cart))`), creating subtle bugs if undocumented.
+        - Decorators cannot call methods on the wrapped object.
+        - Decorators always increase time complexity to O(N^2).
+        answer: 0
+        explanation: Discount/tax or compression/encryption wrapping order changes results; enforce explicit rule ordering when stacking >2 layers.
+      sources:
+      - https://refactoring.guru/design-patterns/decorator
+      - https://refactoring.guru/design-patterns/builder
+      stories:
+      - id: pat-db-order-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Reversed `TaxDecorator(DiscountDecorator)` vs `DiscountDecorator(TaxDecorator)` Skewed Invoices
+        context: Two checkout endpoints wrapped `Discount` and `GSTTax` decorators around `OrderItem` in opposite orders!
+        trap: One flow applied tax *before* discount and overcharged customers by 18% of the discount amount!
+        resolution: Replacing arbitrary nested wrappers with an explicit ordered pricing pipeline (`subtotal -> discounts -> tax`) guaranteed exact billing parity.
+        takeaway: Whenever stacking >2 Decorators whose math isn't commutative, make the application order explicit and deterministic.
+      - id: pat-db-builder-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: Copy-Pasting a 60-Line Java-Style `UserBuilder` Into Python When `@dataclass` Was 5 Lines
+        context: A candidate spent 10 minutes writing `.set_name().set_email().set_role().build()` methods for a 4-field `User` class.
+        trap: Interviewers docked readability points for writing redundant Java boilerplate in Python!
+        resolution: Using `@dataclass(frozen=True)` with default values and a concise `__post_init__` validator gave identical safety in 6 lines.
+        takeaway: Write idiomatic Python (`@dataclass`, keyword args, Protocols)—never translate Java Builder ceremony blindly.
+      - id: pat-db-swiggy-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: Composable Menu Add-On Wrappers Replaced 48 Hardcoded Combo Subclasses in Food Ordering
+        context: A restaurant menu supported base dishes with arbitrary combinations of extra toppings, dips, and combo drinks.
+        trap: Creating subclasses per combo exploded every time a kitchen added one new cheese or sauce option.
+        resolution: Wrapping base `MenuItem` objects dynamically via `AddonDecorator` kept pricing and receipt descriptions modular and tiny.
+        takeaway: Use Decorator-style composition when users stack dynamic add-ons or middleware capabilities onto a base component.
 - id: ai-foundations
   citadel_id: ai_resume
   title: From examples to useful AI outputs
@@ -4501,3 +5065,30 @@ challenges:
 - slug: agent-state-machine-graph
   requires:
   - ai-agents-mcp
+- slug: structured-llm-output-validator
+  requires:
+  - ai-langgraph-context-engineering
+- slug: mcp-jsonrpc-stdio-server
+  requires:
+  - ai-agents-mcp
+- slug: llm-judge-eval-harness
+  requires:
+  - ai-ragas-llm-judge
+- slug: bank-ledger-encapsulation-guard
+  requires:
+  - oop-encapsulation
+- slug: composition-food-addon-pricing
+  requires:
+  - oop-composition
+- slug: polymorphic-splitwise-expense-rules
+  requires:
+  - oop-polymorphism
+- slug: state-machine-vending-controller
+  requires:
+  - pattern-state-command
+- slug: command-undo-history-editor
+  requires:
+  - pattern-state-command
+- slug: rate-limiter-strategy-sliding-window
+  requires:
+  - pattern-strategy-factory
