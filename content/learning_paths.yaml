@@ -2331,6 +2331,270 @@ modules:
         resolution: Semantic HTTP codes aligned gateways, client SDKs, and on-call alerts seamlessly.
         takeaway: Status codes aren't decorative numbers—gateways, caches, and client retries branch behavior on
           exact codes.
+- id: backend-devops-mental-models
+  citadel_id: backend_apis
+  title: DevOps and deployment mental models
+  summary: Understand Docker, Kafka, Kubernetes, and CI/CD through production failure modes before touching YAML.
+  position: 2
+  cue_card:
+    elevator_pitch: Containers isolate processes via kernel cgroups, Kafka persists partitioned event logs, Kubernetes orchestrates pod health and graceful drains, and CI/CD ships deterministic builds with backward-compatible migrations.
+    pillars:
+    - Docker packages an immutable filesystem on the host Linux kernel with cgroup CPU and memory limits.
+    - Kafka is an append-only partitioned commit log where parallelism scales up to the partition count.
+    - Kubernetes separates readiness (traffic gate) from liveness (process restart) and drains via SIGTERM.
+    - Zero-downtime CI/CD pins dependency lockfiles and uses expand-and-contract database migrations.
+    tradeoffs:
+    - Tighter container limits and health checks protect noisy neighbors but trigger OOMKilled or restart loops if misconfigured.
+    candidate_trap: Putting a database ping inside a Kubernetes livenessProbe turns a brief DB hiccup into a full pod restart storm.
+  lessons:
+  - id: devops-docker
+    title: Docker containers, layers, and cgroup limits
+    summary: Know why containers are isolated Linux processes, how image layers cache, and what triggers OOMKilled (exit 137).
+    position: 1
+    prerequisites:
+    - backend-status
+    content:
+      situation: A FastAPI service runs fine on a 16 GB laptop, then crashes with exit code 137 (OOMKilled) 20 minutes after deploying to a 512 MB container.
+      explanation: A Docker container is not a virtual machine with its own guest OS; it is a normal Linux process isolated by kernel namespaces (PID, network, filesystem) and bounded by cgroups (CPU and memory caps). Container images are stacked read-only filesystem layers—if you copy source code before installing dependencies, every one-line code edit invalidates the pip/npm cache layer and forces a slow full rebuild.
+      terms:
+      - name: Namespace & cgroup
+        meaning: Linux kernel features that isolate what a process can see and cap how much RAM or CPU it can consume.
+      - name: Image layer cache
+        meaning: Cached filesystem diffs per Dockerfile instruction; any changed line invalidates all downstream layers.
+      - name: Exit 137 (OOMKilled)
+        meaning: Kernel SIGKILL (128 + 9) fired immediately when container memory usage hits its cgroup hard limit.
+      worked_example: Copying pyproject.toml and running uv sync before COPY . src/ keeps dependency layers cached across code edits. Setting --workers 2 instead of 8 keeps Python worker RSS safely under a 512 MB cgroup limit.
+      second_example_prompt: A container image balloons to 1.8 GB because gcc and build headers remain after compiling a C extension. How do you shrink it?
+      second_example: Use a multi-stage Dockerfile—compile wheels in a builder stage, then copy only the virtual environment and app code into a slim runtime base image.
+      misconception: Containers do not automatically cap Python worker pools to container RAM; os.cpu_count() often reads the host machine's cores unless configured explicitly.
+      checks:
+      - prompt: Why should a Dockerfile copy requirements.txt and run pip install before COPY . .?
+        choices:
+        - So Python compiles bytecode faster at runtime.
+        - So editing application source code does not invalidate the cached dependency installation layer.
+        - Because Docker forbids COPY . . before RUN commands.
+        answer: 1
+        explanation: Each Dockerfile instruction creates a layer; placing stable dependency manifests before volatile app code preserves the dependency cache.
+      - prompt: What does container exit code 137 mean in production?
+        choices:
+        - The process exited cleanly after receiving SIGTERM.
+        - The Dockerfile is missing an EXPOSE port directive.
+        - The container hit its cgroup memory limit and was killed by the Linux OOM killer (SIGKILL).
+        answer: 2
+        explanation: Exit 137 (128 + 9) indicates SIGKILL, almost always triggered by the kernel OOM killer when a container exceeds its memory limit.
+      sources:
+      - https://docs.docker.com/build/cache/
+      stories:
+      - id: devops-docker-oom-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Gunicorn Auto-Spawning 16 Workers on a 64-Core Host Crashed a 512 MB Container (`Exit 137`)
+        context: A container startup script used `$(nproc)` to size Python API workers inside a shared Kubernetes node.
+        trap: '`nproc` reported the 64-core host machine rather than the 0.5 vCPU cgroup quota—spawning dozens of workers that blew past the 512 MB RAM cap with `OOMKilled`!'
+        resolution: Reading `/sys/fs/cgroup` memory budgets and capping workers explicitly (`--workers 2`) stabilized RSS under 320 MB.
+        takeaway: Containers share the host kernel; always size worker pools to container cgroup limits, not host `nproc`.
+      - id: devops-docker-latest-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: Deploying `:latest` Mutable Tags and Root Containers Broke Rollbacks During an Incident
+        context: A release pipeline pushed `api:latest` on every merge to `main` and ran `uvicorn` as `root`.
+        trap: When a bad build needed an instant rollback, `:latest` had already been overwritten—leaving no immutable digest to revert to!
+        resolution: Tagging every image with the immutable git SHA (or digest) and running as a non-root `appuser` made rollbacks deterministic and safe.
+        takeaway: Never deploy mutable `:latest` tags in production; pin immutable SHA tags and drop root privileges.
+      - id: devops-docker-multistage-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: Multi-Stage Slim Builds Cut Image Size from 1.6 GB to 190 MB and Deploys from 4m to 25s
+        context: Separating the C-extension compiler stage from the minimal runtime stage stripped build tools and cached wheels cleanly.
+        trap: Shipping `gcc`, `git`, and `.git` history in production bloated registry pulls across every autoscaled node.
+        resolution: Multi-stage builds plus ordered `COPY pyproject.toml` caching cut CI build time by 80% and shrunk attack surface.
+        takeaway: Order Dockerfile layers from least-frequently changed to most-frequently changed, and use multi-stage builds.
+  - id: devops-kafka
+    title: Kafka logs, partitions, and consumer lag
+    summary: Understand why Kafka is an append-only log, how partition counts cap parallelism, and why rebalance storms happen.
+    position: 2
+    prerequisites:
+    - devops-docker
+    content:
+      situation: An order-processing service switches from a simple queue to Kafka and adds 12 consumer replicas, yet 8 replicas sit completely idle while lag grows.
+      explanation: Unlike a traditional queue that deletes a message once popped, Kafka stores events in an append-only commit log split into partitions. Within a single consumer group, each partition is assigned to at most one consumer at a time—so a 4-partition topic can only parallelize across 4 consumers. Consumers track their own read position via offsets and guarantee at-least-once delivery, meaning handlers must be idempotent if a consumer crashes before committing its offset.
+      terms:
+      - name: Partition
+        meaning: An ordered, append-only shard of a topic; events with the same partition key always preserve order.
+      - name: Consumer group
+        meaning: A set of worker instances sharing a topic where each partition is owned by exactly one worker.
+      - name: Consumer lag
+        meaning: The offset gap between the latest produced event and the consumer group's committed offset.
+      worked_example: Partitioning an orders topic by `order_id` guarantees `ORDER_CREATED` arrives before `ORDER_PAID` on the same partition. Storing processed `event_id` keys in Postgres or Redis prevents duplicate charges on redelivery.
+      second_example_prompt: A consumer group keeps rebalancing every 5 minutes and re-processing the same batch of emails. What is happening?
+      second_example: Synchronous SMTP calls inside the poll loop exceeded `max.poll.interval.ms`, so the broker assumed the consumer died, reassigned its partitions, and re-delivered uncommitted offsets.
+      misconception: Adding more consumer instances than topic partitions does not increase throughput; extra consumers sit idle as standbys.
+      checks:
+      - prompt: A Kafka topic has 6 partitions and one consumer group runs 10 worker instances. How many workers actively read messages?
+        choices:
+        - All 10 workers share the 6 partitions concurrently.
+        - 6 workers read one partition each; 4 workers sit idle.
+        - Only 1 leader worker reads all 6 partitions.
+        answer: 1
+        explanation: Within one consumer group, a partition can be assigned to only one consumer at a time, leaving 4 instances idle.
+      - prompt: Why must Kafka consumers usually be idempotent?
+        choices:
+        - Kafka randomly duplicates every message in memory.
+        - Partitions automatically replay from offset 0 every hour.
+        - A worker can process an event and crash before committing its offset, causing at-least-once redelivery.
+        answer: 2
+        explanation: Because processing and offset commit are separate steps, a crash between them causes the next consumer to re-read that offset.
+      sources:
+      - https://kafka.apache.org/documentation/#intro_consumers
+      stories:
+      - id: devops-kafka-rebalance-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Slow Webhook Calls Inside the Kafka Poll Loop Triggered a `max.poll.interval.ms` Rebalance Storm
+        context: A notification consumer processed batches of 500 events synchronously over HTTP before calling `poll()` again.
+        trap: When downstream webhooks slowed down, the batch took 6 minutes—exceeding the 5-minute `max.poll.interval.ms` timeout. Kafka kicked the worker out, rebalanced, and re-sent the exact same 500 messages in an endless loop!
+        resolution: Lowering `max.poll.records` to 20, adding per-call timeouts, and routing poison-pill events to a Dead Letter Topic stopped the storm.
+        takeaway: Keep `poll()` loops fast (bounded batch sizes + timeouts) or Kafka will assume your worker is dead and rebalance.
+      - id: devops-kafka-overkill-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: Using Kafka for a 50-Job/Hour Cron Queue Instead of a Simple Database Job Table or SQS
+        context: A small team stood up a 3-broker Kafka cluster just to send daily PDF summary emails.
+        trap: Managing ZooKeeper/KRaft quorums, schema registries, and partition skew cost more ops hours than building the entire app.
+        resolution: Replacing Kafka with a lightweight Postgres `SKIP LOCKED` job table (or SQS) cut infra overhead to zero.
+        takeaway: Reach for Kafka when you need high-throughput ordered logs, replayability, or multiple independent consumer groups—not simple background jobs.
+      - id: devops-kafka-outbox-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: Partition Key Ordering + Idempotent Consumer Keys Eliminated Double-Billing Under Redelivery
+        context: A billing pipeline keyed Kafka messages by `account_id` and checked a unique `event_id` table before applying charges.
+        trap: Earlier unkeyed topics processed `REFUND` before `CHARGE` during consumer restarts.
+        resolution: Keying by entity ID preserved strict per-account order while idempotent writes made broker retries completely safe.
+        takeaway: Combine entity-ID partition keys (for ordering) with consumer idempotency (for at-least-once safety).
+  - id: devops-kubernetes
+    title: Kubernetes pods, probes, and graceful shutdown
+    summary: Separate readiness from liveness probes and drain in-flight HTTP requests cleanly on SIGTERM.
+    position: 3
+    prerequisites:
+    - devops-docker
+    content:
+      situation: During a brief 10-second database failover, Kubernetes restarts every healthy API pod simultaneously—turning a minor blip into a 5-minute outage.
+      explanation: Kubernetes manages ephemeral Pods through two distinct health checks. A `readinessProbe` tells the Service load balancer whether a pod should receive new traffic; a `livenessProbe` tells the kubelet whether the process is deadlocked and must be killed and restarted. During deploys or scale-downs, Kubernetes sends `SIGTERM` to the pod while removing its IP from Service endpoints asynchronously—so apps need a brief `preStop` drain and graceful shutdown handler to avoid dropping live requests.
+      terms:
+      - name: readinessProbe
+        meaning: Traffic gate; failing it removes the pod from load-balancer endpoints without restarting the process.
+      - name: livenessProbe
+        meaning: Process watchdog; failing it kills and restarts the container (triggering CrashLoopBackOff if repeated).
+      - name: SIGTERM + preStop
+        meaning: Graceful shutdown sequence allowing in-flight requests to finish while kube-proxy updates routing tables.
+      worked_example: Point `livenessProbe` at `/health/live` (process alive, no external DB call) and `readinessProbe` at `/health/ready` (DB/Redis reachable). Add a `preStop` 5s sleep so load balancers stop sending new connections before the server closes sockets.
+      second_example_prompt: A pod is throttled to 100ms response times even though node CPU is mostly idle. What resource setting caused this?
+      second_example: A low CPU `limit` (e.g., `100m`) triggers Linux CFS bandwidth throttling inside every 100ms quota period, even when the host has spare cores.
+      misconception: Readiness and liveness probes do not serve the same purpose; checking downstream dependencies in a liveness probe causes cascading restarts.
+      checks:
+      - prompt: Where should a PostgreSQL connectivity check belong in Kubernetes probes?
+        choices:
+        - Inside livenessProbe so pods restart whenever the DB blips.
+        - Inside neither; Kubernetes checks Postgres automatically.
+        - Inside readinessProbe so the pod stops receiving traffic without restarting.
+        answer: 2
+        explanation: Failing readiness removes the pod from load balancing cleanly while keeping the process alive to recover once Postgres returns.
+      - prompt: Why do rolling deploys sometimes return 502 Bad Gateway errors even when the app handles SIGTERM?
+        choices:
+        - Pod IP removal in kube-proxy/ingress happens asynchronously in parallel with SIGTERM, so new requests still arrive briefly after shutdown starts.
+        - Kubernetes sends SIGKILL before SIGTERM by default.
+        - Readiness probes run only once at pod startup.
+        answer: 0
+        explanation: A short `preStop` delay (e.g., 5s) before shutting down the server gives load balancers time to drain endpoints cleanly.
+      sources:
+      - https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+      stories:
+      - id: devops-k8s-liveness-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Putting a Redis Ping Inside `livenessProbe` Caused a Cluster-Wide `CrashLoopBackOff` Storm
+        context: Engineers wired `/healthz` (which pinged Redis and Postgres) to both `readinessProbe` and `livenessProbe`.
+        trap: When Redis had a 15-second failover, every API pod failed `livenessProbe` and got killed—then flooded Postgres with cold-start connection pools on reboot!
+        resolution: Moving dependency checks strictly to `readinessProbe` and keeping `livenessProbe` lightweight stopped cascading restarts permanently.
+        takeaway: '`livenessProbe` checks "is this process deadlocked?"; `readinessProbe` checks "can this pod serve traffic right now?"'
+      - id: devops-k8s-sigterm-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: Running `sh -c "uvicorn app:app"` as PID 1 Swallowed `SIGTERM` and Dropped Live Checkouts
+        context: A Dockerfile used shell form `CMD uvicorn ...` which spawned `/bin/sh` as PID 1.
+        trap: '`sh` did not forward `SIGTERM` to `uvicorn`, so Kubernetes waited 30 seconds and hard-killed active payment requests with `SIGKILL`!'
+        resolution: Using exec-form `CMD ["uvicorn", "app:app"]` plus a `preStop` drain let in-flight requests finish with zero 502s.
+        takeaway: Always use JSON exec-form `CMD` so your app receives `SIGTERM` directly as PID 1.
+      - id: devops-k8s-drain-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: '`preStop` Sleep + Graceful Uvicorn Drain Achieved Zero-502 Rolling Deploys Under Peak Traffic'
+        context: A checkout service paired `readinessProbe` failure with a 5-second `preStop` hook before closing FastAPI lifespan resources.
+        trap: Previously, every deploy during lunch peak triggered 40–60 client-visible 502 errors.
+        resolution: Decoupling endpoint removal from process exit guaranteed every in-flight request completed cleanly.
+        takeaway: Zero-downtime deploys require both load-balancer endpoint drain (`preStop`) and server connection drain (`SIGTERM`).
+  - id: devops-cicd
+    title: GitHub Actions CI/CD, lockfiles, and safe migrations
+    summary: Ship deterministic builds with pinned lockfiles, OIDC short-lived credentials, and expand-and-contract DB migrations.
+    position: 4
+    prerequisites:
+    - devops-kubernetes
+    content:
+      situation: A CI/CD pipeline runs `ALTER TABLE users RENAME COLUMN name TO full_name` right before rolling out new pods—crashing all live pods for 3 minutes.
+      explanation: During a rolling deploy, old and new application versions run side-by-side against the same database. Breaking schema changes (`DROP COLUMN`, `RENAME COLUMN`, or `NOT NULL` without a default) immediately crash old pods that still query the old schema. Reliable CI/CD pipelines also enforce deterministic builds via frozen lockfiles (`npm ci`, `uv sync --frozen`), pin third-party actions, and use short-lived OIDC tokens instead of static cloud keys.
+      terms:
+      - name: Expand-and-contract
+        meaning: "A multi-step migration pattern: add the new column (nullable), dual-write/backfill, switch reads, then drop the old column in a later deploy."
+      - name: Frozen lockfile install
+        meaning: Installing exact dependency hashes from `package-lock.json` or `uv.lock` (`npm ci`) rather than resolving floating ranges.
+      - name: OIDC federation
+        meaning: Short-lived, per-workflow cloud credentials issued dynamically by GitHub Actions without storing static secrets.
+      worked_example: Instead of renaming `name` to `full_name` in one migration, deploy 1 adds `full_name` and writes both columns; deploy 2 reads `full_name`; deploy 3 drops `name` after zero old pods remain.
+      second_example_prompt: Two developers push commits 10 seconds apart to `main`, and the slower older build finishes last and overwrites production. How do you prevent this?
+      second_example: "Configure GitHub Actions `concurrency: { group: deploy-prod, cancel-in-progress: false }` so production deployments serialize in order instead of racing."
+      misconception: Running database migrations inside CI/CD does not make them atomic with container rollouts; the database schema must stay compatible with both N-1 and N app versions.
+      checks:
+      - prompt: Why does renaming a database column in the same deploy as new app code cause downtime?
+        choices:
+        - SQL databases lock all tables for 10 minutes on every rename.
+        - Old N-1 pods still serving traffic during the rolling deploy query the old column name and crash.
+        - GitHub Actions cannot run SQL migrations over HTTPS.
+        answer: 1
+        explanation: During a rolling update, old and new pods share the same database—requiring backward-compatible expand-and-contract steps.
+      - prompt: Why should CI workflows use `npm ci` or `uv sync --frozen` instead of unpinned installs?
+        choices:
+        - To skip running unit tests in CI.
+        - Because unpinned installs do not work on Linux runners.
+        - To guarantee exact, reproducible dependency versions matching the committed lockfile rather than pulling surprise upstream releases.
+        answer: 2
+        explanation: Frozen lockfile installs prevent silent transitive dependency drift between local tests, CI, and production.
+      sources:
+      - https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/configuring-openid-connect-in-cloud-providers
+      stories:
+      - id: devops-cicd-migration-bug
+        kind: production-bug
+        tag: 2 AM BUG
+        title: Dropping a Legacy Column in the Same Deploy as Code Removal Broke Rolling Pods
+        context: A PR removed an unused `legacy_plan` field from the Python ORM model and included `ALTER TABLE DROP COLUMN legacy_plan`.
+        trap: CI ran the migration before Kubernetes finished rolling out the new pods—causing every N-1 pod still handling traffic to throw `UndefinedColumn` 500s!
+        resolution: Adopting strict expand-and-contract rules (code cleanup in Deploy N, `DROP COLUMN` in Deploy N+1) eliminated migration outages.
+        takeaway: Schema changes must always be backward-compatible with the currently running N-1 application version.
+      - id: devops-cicd-floating-wrong
+        kind: wrong-pattern
+        tag: WRONG PATTERN
+        title: Floating `pip install -r requirements.txt` Without Pinning Broke Friday Production Builds
+        context: A Dockerfile ran `pip install fastapi` without a lockfile or upper version bound.
+        trap: An upstream transitive dependency released a breaking change on Friday afternoon, passing syntax checks locally on stale caches while failing prod containers!
+        resolution: Switching to committed lockfiles with hash verification (`uv sync --frozen` / `npm ci`) made every build bit-for-bit reproducible.
+        takeaway: Never let production CI resolve floating dependency versions at build time; install strictly from frozen lockfiles.
+      - id: devops-cicd-oidc-win
+        kind: architecture-win
+        tag: CLEAN WIN
+        title: GitHub Actions OIDC + Concurrency Queues Eliminated Static Cloud Keys and Deploy Races
+        context: Replacing long-lived AWS IAM keys with short-lived OIDC role assumptions and serialized `deploy-prod` concurrency groups.
+        trap: Previously, rapid merges caused older CI runs to overwrite newer production releases, and rotating leaked IAM keys was a manual fire drill.
+        resolution: Ephemeral 15-minute OIDC tokens plus ordered deployment queues secured credentials and prevented out-of-order rollouts.
+        takeaway: Pair OIDC short-lived auth with deployment concurrency guards and frozen lockfiles for boring, reliable CI/CD.
 - id: python-foundations
   citadel_id: python_data
   title: Python values and functions before internals

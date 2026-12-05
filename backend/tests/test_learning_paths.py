@@ -54,7 +54,7 @@ def test_os_foundations_unlock_in_order_and_backup_mastery(client, backup_dir):
 
     summary = client.get("/api/learning-paths/summary").json()
     assert summary["concepts_mastered"] >= 1
-    assert summary["total_concepts"] == 38
+    assert summary["total_concepts"] == 42
     assert "challenges_solved" in summary
     saved = json.loads((backup_dir / "user_data.json").read_text())
     assert any(row["lesson_id"] == "os-process" and row["mastered"] for row in saved["tables"]["lesson_progress"])
@@ -207,8 +207,8 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         for module in path.json()["modules"]:
             for step in module["lessons"]:
                 all_lesson_ids.append(step["id"])
-    assert len(all_lesson_ids) == 38
-    assert {"ai-vector-hybrid-rag", "ai-knowledge-graph", "ai-agents-mcp"}.issubset(set(all_lesson_ids))
+    assert len(all_lesson_ids) == 42
+    assert {"ai-vector-hybrid-rag", "ai-knowledge-graph", "ai-agents-mcp", "devops-docker", "devops-kafka", "devops-kubernetes", "devops-cicd"}.issubset(set(all_lesson_ids))
 
     for lesson_id in all_lesson_ids:
         lesson = client.get(f"/api/lessons/{lesson_id}").json()
