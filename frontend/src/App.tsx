@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChevronRight, PanelLeftOpen, Search } from 'lucide-react'
+import { ChevronRight, Search } from 'lucide-react'
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom'
 import { StudySidebar, StudyNavigationDrawer } from './components/StudyNavigation'
 import AccountMenu from './components/AccountMenu'
@@ -100,11 +100,9 @@ function BreadcrumbBar() {
 }
 
 function TopBar({
-  sidebarHidden,
-  onShowSidebar,
+  showRailBrand,
 }: {
-  sidebarHidden: boolean
-  onShowSidebar: () => void
+  showRailBrand: boolean
 }) {
   const openGrimoire = useGrimoire()
   const auth = useAuth()
@@ -115,18 +113,7 @@ function TopBar({
     <div className="w-full px-4 sm:px-6 flex items-center justify-between gap-4 study-topbar-inner">
       <div className="flex items-center gap-3 shrink-0">
         <StudyNavigationDrawer />
-        {sidebarHidden && (
-          <button
-            type="button"
-            onClick={onShowSidebar}
-            aria-label="Show sidebar"
-            title="Show sidebar"
-            className="hidden min-[1001px]:inline-flex h-9 w-9 items-center justify-center rounded-lg border border-line bg-panel-2 text-muted transition-colors hover:border-[var(--study-accent)]/40 hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
-          >
-            <PanelLeftOpen size={16} />
-          </button>
-        )}
-        <Link to="/app" aria-label="ApexCaliber learning home" className={`study-topbar-brand${sidebarHidden ? ' !inline-flex' : ''}`}><ApexCaliberLogo size="sm" /></Link>
+        <Link to="/app" aria-label="ApexCaliber learning home" className={`study-topbar-brand${showRailBrand ? ' !inline-flex' : ''}`}><ApexCaliberLogo size="sm" /></Link>
       </div>
       <div className="hidden md:flex flex-1 justify-center min-w-0 px-2">
         <button type="button" onClick={openCommandPalette} aria-label="Search topics and questions" className="study-search-button"><Search size={16} /><span>Search topics and questions</span><kbd>⌘ K</kbd></button>
@@ -146,23 +133,36 @@ function TopBar({
 function AppShell() {
   const { pathname, search, hash } = useLocation()
   const auth = useAuth()
-  const [sidebarHidden, setSidebarHidden] = useState<boolean>(() => {
+  // 'pinned' = true keeps full 244px sidebar; false (or lesson route when unpinned) uses 64px hover-expand rail
+  const [sidebarPinned, setSidebarPinned] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('apex-sidebar-hidden') === 'true'
+      const saved = localStorage.getItem('apex-sidebar-pinned')
+      return saved === null ? true : saved === 'true'
     } catch {
-      return false
+      return true
     }
   })
 
-  const toggleSidebarHidden = () => {
-    setSidebarHidden((prev) => {
+  const toggleSidebarPin = () => {
+    setSidebarPinned((prev) => {
       const next = !prev
       try {
-        localStorage.setItem('apex-sidebar-hidden', String(next))
+        localStorage.setItem('apex-sidebar-pinned', String(next))
       } catch { /* ignore storage errors */ }
       return next
     })
   }
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault()
+        toggleSidebarPin()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
   useEffect(() => {
     if (hash) requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' }))
     else window.scrollTo({ top: 0, behavior: 'instant' })
@@ -186,14 +186,17 @@ function AppShell() {
   }
 
   const isFocusRoute = pathname === '/system-design' || pathname === '/resume-grill'
+  const isLessonRoute = pathname.startsWith('/lesson/')
+  // Automatically use the sleek 64px hover-expand rail on Lessons unless explicitly pinned open (or whenever unpinned)
+  const sidebarCollapsed = !sidebarPinned || (isLessonRoute && localStorage.getItem('apex-sidebar-pinned') !== 'true')
 
   return (
-    <div className={isFullscreenIde ? 'h-screen w-screen overflow-hidden bg-void text-chalk' : `min-h-screen bg-void text-chalk${!isAuthRoute ? ' studio-shell' : ''}${isFocusRoute ? ' studio-shell-focus' : ''}${!isFocusRoute && sidebarHidden ? ' studio-shell-collapsed' : ''}`}>
+    <div className={isFullscreenIde ? 'h-screen w-screen overflow-hidden bg-void text-chalk' : `min-h-screen bg-void text-chalk${!isAuthRoute ? ' studio-shell' : ''}${isFocusRoute ? ' studio-shell-focus' : ''}${!isFocusRoute && sidebarCollapsed ? ' studio-shell-collapsed' : ''}`}>
       <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-panel focus:px-4 focus:py-2 focus:text-chalk focus:shadow-xl">Skip to main content</a>
       {!isFullscreenIde && !isAuthRoute && (
         <>
-          <StudySidebar hidden={sidebarHidden} onToggleHidden={toggleSidebarHidden} />
-          <TopBar sidebarHidden={!isFocusRoute && sidebarHidden} onShowSidebar={toggleSidebarHidden} />
+          <StudySidebar collapsed={sidebarCollapsed} pinned={!sidebarCollapsed} onTogglePin={toggleSidebarPin} />
+          <TopBar showRailBrand={!isFocusRoute && sidebarCollapsed} />
         </>
       )}
       <CommandPalette />
