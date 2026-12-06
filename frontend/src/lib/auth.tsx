@@ -4,8 +4,13 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY as string | undefined
 
-export const hostedAuthEnabled = Boolean(url && key)
-export const supabase: SupabaseClient | null = hostedAuthEnabled ? createClient(url!, key!, {
+export const supabaseAuthEnabled = Boolean(url && key)
+const isLocalOrigin =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+export const hostedAuthEnabled =
+  supabaseAuthEnabled && (import.meta.env.VITE_HOSTED_MODE === 'true' || !isLocalOrigin)
+export const supabase: SupabaseClient | null = supabaseAuthEnabled ? createClient(url!, key!, {
   auth: { flowType: 'pkce', detectSessionInUrl: false, persistSession: true, autoRefreshToken: true },
 }) : null
 let activeStudentId: string | null = null
@@ -52,7 +57,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<StudentSession | null>(null)
   const [loading, setLoading] = useState(true)
   const [needsSetup, setNeedsSetup] = useState(false)
-  const [googleEnabled, setGoogleEnabled] = useState<boolean>(hostedAuthEnabled)
+  const [googleEnabled, setGoogleEnabled] = useState<boolean>(supabaseAuthEnabled)
   const [authError, setAuthError] = useState<string | null>(null)
 
   async function refreshSession(): Promise<StudentSession | null> {

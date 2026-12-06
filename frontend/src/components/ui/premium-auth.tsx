@@ -15,7 +15,26 @@ import {
   CheckCircle2,
 } from 'lucide-react'
 import { supabase, useAuth } from '@/lib/auth'
-import { AUTH_RETURN_KEY } from '@/lib/authNavigation'
+import { AUTH_RETURN_KEY, safeReturnPath } from '@/lib/authNavigation'
+
+const OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  google_denied: 'Google sign-in was canceled or denied. Try again or use your local account below.',
+  google_state: 'Google sign-in expired or switched between localhost and 127.0.0.1. Please try again.',
+  google_unconfigured: 'Google sign-in is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to backend/.env.',
+  google_exchange: 'Could not complete Google sign-in. Verify your GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and Authorized Redirect URI.',
+  google_email: 'Google did not provide a verified email address for this account.',
+  max_accounts: 'Maximum limit of 10 local accounts reached on this computer.',
+  link: 'Could not verify the sign-in callback link. Check your Redirect URL settings and try again.',
+}
+
+function initialOAuthError(): FormErrors {
+  if (typeof window === 'undefined') return {}
+  const code = new URLSearchParams(window.location.search).get('error')
+  if (!code) return {}
+  return {
+    general: OAUTH_ERROR_MESSAGES[code] ?? 'Sign-in could not be completed. Please try again.',
+  }
+}
 
 export type AuthMode = 'login' | 'signup' | 'reset'
 type RegistrationStep = 'details' | 'verification' | 'complete'
@@ -166,7 +185,7 @@ export function AuthForm({
       verificationCode: '',
     }
   })
-  const [errors, setErrors] = useState<FormErrors>({})
+  const [errors, setErrors] = useState<FormErrors>(initialOAuthError)
   const [fieldTouched, setFieldTouched] = useState<Record<string, boolean>>({})
 
   const validateField = useCallback((field: keyof FormData, value: string | boolean) => {
@@ -445,7 +464,7 @@ export function AuthForm({
             onClick={async () => {
               setErrors({})
               setSuccessMessage('')
-              const returnNext = new URLSearchParams(window.location.search).get('next') || '/app'
+              const returnNext = safeReturnPath(new URLSearchParams(window.location.search).get('next'))
               if (isHosted && supabase) {
                 setIsLoading(true)
                 try {

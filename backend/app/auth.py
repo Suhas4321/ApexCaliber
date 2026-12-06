@@ -67,10 +67,15 @@ def verify_access_token(token: str) -> str:
 def optional_student(request: Request, session: Session = Depends(get_session), credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> str | None:
     if settings.app_mode == "local":
         token = request.cookies.get(LOCAL_COOKIE)
-        if not token:
-            return None
-        saved = session.get(LocalSession, sha256(token.encode()).hexdigest())
-        return saved.user_id if saved and saved.expires_at > utcnow() else None
+        if token:
+            saved = session.get(LocalSession, sha256(token.encode()).hexdigest())
+            if saved and saved.expires_at > utcnow():
+                return saved.user_id
+        if credentials is not None and settings.supabase_url.strip():
+            if credentials.scheme.lower() != "bearer":
+                raise HTTPException(401, "Bearer token required")
+            return verify_access_token(credentials.credentials)
+        return None
     if credentials is None:
         return None
     if credentials.scheme.lower() != "bearer":

@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     public_origin: str = ""
     google_client_id: str = ""
     google_client_secret: str = ""
+    google_redirect_uri: str = ""
 
     content_dir: Path = PROJECT_DIR / "content"
     backup_dir: Path = BACKEND_DIR / "backups"

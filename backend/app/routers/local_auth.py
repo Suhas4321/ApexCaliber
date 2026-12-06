@@ -6,10 +6,11 @@ Hosted deployments use Supabase Auth instead. No raw password or session token i
 import base64
 import hashlib
 import hmac
+import logging
 import re
 import secrets
 from datetime import timedelta
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 from uuid import uuid4
 
 import httpx
@@ -26,10 +27,12 @@ from app.db import get_session
 from app.models import LocalAccount, LocalSession, utcnow
 
 router = APIRouter(prefix="/api/local-auth", tags=["local-auth"])
+log = logging.getLogger("patternforge.local_auth")
 SESSION_DAYS = 30
 MAX_LOCAL_ACCOUNTS = 10
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{2,31}$")
 GOOGLE_STATE_COOKIE = "apex_google_oauth_state"
+LOOPBACK_HOST_RE = re.compile(r"^(localhost|127\.0\.0\.1)(:\d{1,5})?$", re.IGNORECASE)
 
 
 class Credentials(BaseModel):
@@ -81,6 +84,53 @@ def _safe_next_path(next_path: str | None) -> str:
 
 def _google_configured() -> bool:
     return bool(settings.google_client_id.strip() and settings.google_client_secret.strip())
+
+
+def _request_origin(request: Request) -> tuple[str, str]:
+    forwarded_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip()
+    if forwarded_host and LOOPBACK_HOST_RE.fullmatch(forwarded_host):
+        scheme = "https" if forwarded_proto == "https" else "http"
+        return scheme, forwarded_host
+    return request.url.scheme, request.url.netloc
+
+
+def _resolve_google_callback_url(request: Request) -> str:
+    explicit = settings.google_redirect_uri.strip()
+    if explicit:
+        return explicit
+    scheme, netloc = _request_origin(request)
+    if netloc:
+        return f"{scheme}://{netloc}/api/local-auth/google/callback"
+    return str(request.url_for("google_callback"))
+
+
+def _oauth_error_redirect(error_code: str, next_path: str = "/app") -> RedirectResponse:
+    params = urlencode({"error": error_code, "next": _safe_next_path(next_path)})
+    resp = RedirectResponse(f"/sign-in?{params}", status_code=302)
+    resp.delete_cookie(GOOGLE_STATE_COOKIE, path="/", samesite="lax")
+    return resp
+
+
+def _encode_oauth_state(state_token: str, next_path: str) -> str:
+    encoded_next = base64.urlsafe_b64encode(_safe_next_path(next_path).encode("utf-8")).decode("ascii").rstrip("=")
+    return f"{state_token}.{encoded_next}"
+
+
+def _decode_oauth_state(raw_cookie: str | None) -> tuple[str | None, str]:
+    raw = (raw_cookie or "").strip().strip('"')
+    if "." in raw:
+        expected_state, encoded_next = raw.split(".", 1)
+        padded = encoded_next + ("=" * (-len(encoded_next) % 4))
+        try:
+            decoded_next = base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8")
+        except Exception:
+            decoded_next = "/app"
+        return expected_state or None, _safe_next_path(decoded_next)
+    if ":" in raw:
+        expected_state, legacy_next = raw.split(":", 1)
+        return expected_state or None, _safe_next_path(legacy_next)
+    return None, "/app"
 
 
 @router.get("/session")
@@ -164,8 +214,21 @@ def google_login(request: Request, next: str | None = "/app"):
             "Google OAuth is not configured yet. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in backend/.env.",
         )
     safe_next = _safe_next_path(next)
+    callback_url = _resolve_google_callback_url(request)
+    cb_parsed = urlparse(callback_url)
+    _, req_netloc = _request_origin(request)
+    if (
+        cb_parsed.netloc
+        and req_netloc
+        and LOOPBACK_HOST_RE.fullmatch(cb_parsed.netloc)
+        and LOOPBACK_HOST_RE.fullmatch(req_netloc)
+        and cb_parsed.netloc.lower() != req_netloc.lower()
+    ):
+        # Keep the OAuth state cookie and session cookie on the exact callback host (localhost vs 127.0.0.1).
+        login_query = urlencode({"next": safe_next})
+        return RedirectResponse(f"{cb_parsed.scheme}://{cb_parsed.netloc}/api/local-auth/google/login?{login_query}", status_code=302)
+
     state_token = secrets.token_urlsafe(24)
-    callback_url = str(request.url_for("google_callback"))
     params = urlencode(
         {
             "client_id": settings.google_client_id.strip(),
@@ -179,7 +242,7 @@ def google_login(request: Request, next: str | None = "/app"):
     redirect = RedirectResponse(f"https://accounts.google.com/o/oauth2/v2/auth?{params}", status_code=302)
     redirect.set_cookie(
         GOOGLE_STATE_COOKIE,
-        f"{state_token}:{safe_next}",
+        _encode_oauth_state(state_token, safe_next),
         max_age=600,
         httponly=True,
         samesite="lax",
@@ -196,18 +259,18 @@ def google_callback(
     error: str | None = None,
     session: Session = Depends(get_session),
 ):
-    if error or not code or not state:
-        return RedirectResponse("/sign-in?error=google_denied", status_code=302)
-    cookie_val = request.cookies.get(GOOGLE_STATE_COOKIE, "")
-    if ":" not in cookie_val:
-        return RedirectResponse("/sign-in?error=google_state", status_code=302)
-    expected_state, saved_next = cookie_val.split(":", 1)
-    if not hmac.compare_digest(state, expected_state):
-        return RedirectResponse("/sign-in?error=google_state", status_code=302)
-    if not _google_configured():
-        return RedirectResponse("/sign-in?error=google_unconfigured", status_code=302)
+    expected_state, saved_next = _decode_oauth_state(request.cookies.get(GOOGLE_STATE_COOKIE))
 
-    callback_url = str(request.url_for("google_callback"))
+    if error or not code or not state:
+        return _oauth_error_redirect("google_denied", saved_next)
+    if expected_state is None:
+        return _oauth_error_redirect("google_state", saved_next)
+    if not hmac.compare_digest(state, expected_state):
+        return _oauth_error_redirect("google_state", saved_next)
+    if not _google_configured():
+        return _oauth_error_redirect("google_unconfigured", saved_next)
+
+    callback_url = _resolve_google_callback_url(request)
     try:
         with httpx.Client(timeout=10.0) as client:
             token_res = client.post(
@@ -230,12 +293,13 @@ def google_callback(
             )
             user_res.raise_for_status()
             profile = user_res.json()
-    except Exception:
-        return RedirectResponse("/sign-in?error=google_exchange", status_code=302)
+    except Exception as exc:
+        log.warning("Google OAuth token exchange failed: %s", exc)
+        return _oauth_error_redirect("google_exchange", saved_next)
 
     email = (profile.get("email") or "").strip().lower()
     if not email or not profile.get("email_verified", True):
-        return RedirectResponse("/sign-in?error=google_email", status_code=302)
+        return _oauth_error_redirect("google_email", saved_next)
 
     # Derive a valid LocalAccount username from the Google email local part
     raw_prefix = re.sub(r"[^a-z0-9_.-]", "", email.split("@")[0])
@@ -247,7 +311,7 @@ def google_callback(
     if account is None:
         total_accounts = session.scalar(select(func.count()).select_from(LocalAccount)) or 0
         if total_accounts >= MAX_LOCAL_ACCOUNTS:
-            return RedirectResponse("/sign-in?error=max_accounts", status_code=302)
+            return _oauth_error_redirect("max_accounts", saved_next)
         user_id = LOCAL_USER_ID if total_accounts == 0 else f"local_{uuid4().hex[:16]}"
         account = LocalAccount(
             id=user_id,
