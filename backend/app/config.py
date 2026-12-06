@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     supabase_url: str = ""
     supabase_jwt_audience: str = "authenticated"
     public_origin: str = ""
+    google_client_id: str = ""
+    google_client_secret: str = ""
 
     content_dir: Path = PROJECT_DIR / "content"
     backup_dir: Path = BACKEND_DIR / "backups"

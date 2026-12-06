@@ -205,7 +205,7 @@ export default function SystemDesignSyllabusView({ completedIds, onOpenItem }: P
                 <div className="flex items-center gap-3 min-w-0">
                   <span className="font-mono text-xs text-muted">{String(idx + 1).padStart(2, '0')}</span>
                   <div className="min-w-0">
-                    <span className="font-medium text-chalk block">{h.title}</span>
+                    <span className="font-medium text-chalk block">{h.title.replace(/^\d+\.\s*/, '')}</span>
                     <span className="text-xs text-muted line-clamp-1">{h.scale.peakRps} · {h.companies.join(', ')}</span>
                   </div>
                 </div>

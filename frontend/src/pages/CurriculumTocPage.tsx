@@ -6,6 +6,7 @@ import type { LearningPath } from '../api/learningTypes'
 import type { World } from '../api/types'
 import { CitadelIcon } from '../components/CitadelIcon'
 import { ErrorNote, Skeleton } from '../components/ui'
+import InlineCodeText from '../components/ui/InlineCodeText'
 import { CITADELS } from '../lib/citadels'
 import { HLD_PROBLEMS, LLD_PROBLEMS, SOLID_PLAYBOOK } from '../lib/systemDesignData'
 import { useSystemDesignProgress } from '../lib/systemDesignProgress'
@@ -116,7 +117,7 @@ export default function CurriculumTocPage() {
 
   return (
     <div className="study-page space-y-8">
-      <header className="study-heading flex flex-wrap items-end justify-between gap-4">
+      <header className="study-heading !max-w-none flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-2">
           <span className="study-eyebrow">Master Table of Contents</span>
           <h1>Full Curriculum Index</h1>
@@ -227,13 +228,13 @@ export default function CurriculumTocPage() {
                     <div className="font-mono text-xs font-semibold uppercase tracking-wider text-muted">
                       Concept Lessons ({filteredLessons.length})
                     </div>
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid min-w-0 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                       {filteredLessons.map((lesson) => (
                         <Link
                           key={lesson.id}
                           to={`/lesson/${lesson.id}`}
                           state={{ citadelId: citadel.id }}
-                          className="flex items-center gap-2 rounded-lg border border-line bg-panel-2/50 px-3 py-2 text-xs transition-colors hover:border-[var(--study-accent)]/40 hover:bg-panel-2"
+                          className="flex min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-lg border border-line bg-panel-2/50 px-3 py-2 text-xs transition-colors hover:border-[var(--study-accent)]/40 hover:bg-panel-2"
                         >
                           {lesson.mastered ? (
                             <CheckCircle2 size={14} className="shrink-0 text-emerald" aria-hidden="true" />
@@ -242,7 +243,9 @@ export default function CurriculumTocPage() {
                           ) : (
                             <LockKeyhole size={14} className="shrink-0 text-faint" aria-hidden="true" />
                           )}
-                          <span className="truncate font-medium text-chalk">{lesson.title}</span>
+                          <span className="min-w-0 flex-1 truncate font-medium text-chalk">
+                            <InlineCodeText text={lesson.title} />
+                          </span>
                         </Link>
                       ))}
                     </div>
@@ -324,60 +327,67 @@ export default function CurriculumTocPage() {
         })}
 
         {/* System Design TOC */}
-        {showSystemDesign && (
-          <section className="rounded-xl border border-line bg-panel overflow-hidden" aria-labelledby="toc-sd">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-panel-2 px-5 py-4">
-              <div>
-                <div className="font-mono text-xs text-faint">TRACK VIII</div>
-                <h2 id="toc-sd" className="font-plate text-lg font-semibold text-chalk">
-                  System Design (SOLID · LLD · HLD)
-                </h2>
-              </div>
-              <div className="flex items-center gap-4">
-                <span className="font-mono text-xs font-semibold text-chalk">
-                  {sd.solved}/{sd.total} ({sd.pct}%)
-                </span>
-                <Link to="/system-design" className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--study-accent)] hover:underline">
-                  Open studio <ArrowRight size={13} />
-                </Link>
-              </div>
-            </div>
+        {showSystemDesign && (() => {
+          const visibleSdGroups = sdGroups
+            .map((group) => ({
+              ...group,
+              visible: group.items.filter((item) => {
+                if (filter === 'remaining') return !item.done
+                if (filter === 'completed') return item.done
+                return true
+              }),
+            }))
+            .filter((group) => group.visible.length > 0)
 
-            <div className="divide-y divide-line">
-              {sdGroups.map((group) => {
-                const visible = group.items.filter((item) => {
-                  if (filter === 'remaining') return !item.done
-                  if (filter === 'completed') return item.done
-                  return true
-                })
-                if (visible.length === 0) return null
-                return (
+          if (visibleSdGroups.length === 0) return null
+
+          return (
+            <section className="rounded-xl border border-line bg-panel overflow-hidden" aria-labelledby="toc-sd">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-panel-2 px-5 py-4">
+                <div>
+                  <div className="font-mono text-xs text-faint">TRACK VIII</div>
+                  <h2 id="toc-sd" className="font-plate text-lg font-semibold text-chalk">
+                    System Design (SOLID · LLD · HLD)
+                  </h2>
+                </div>
+                <div className="flex items-center gap-4">
+                  <span className="font-mono text-xs font-semibold text-chalk">
+                    {sd.solved}/{sd.total} ({sd.pct}%)
+                  </span>
+                  <Link to="/system-design" className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--study-accent)] hover:underline">
+                    Open studio <ArrowRight size={13} />
+                  </Link>
+                </div>
+              </div>
+
+              <div className="divide-y divide-line">
+                {visibleSdGroups.map((group) => (
                   <div key={group.name} className="px-5 py-4 space-y-2.5">
                     <div className="font-mono text-xs font-semibold uppercase tracking-wider text-muted">
                       {group.name}
                     </div>
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      {visible.map((item) => (
+                    <div className="grid min-w-0 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {group.visible.map((item) => (
                         <Link
                           key={item.id}
                           to="/system-design"
-                          className="flex items-center gap-2 rounded-lg border border-line bg-panel-2/50 px-3 py-2 text-xs transition-colors hover:border-[var(--study-accent)]/40 hover:bg-panel-2"
+                          className="flex min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-lg border border-line bg-panel-2/50 px-3 py-2 text-xs transition-colors hover:border-[var(--study-accent)]/40 hover:bg-panel-2"
                         >
                           {item.done ? (
                             <CheckCircle2 size={14} className="shrink-0 text-emerald" aria-hidden="true" />
                           ) : (
                             <Circle size={14} className="shrink-0 text-faint" aria-hidden="true" />
                           )}
-                          <span className="truncate font-medium text-chalk">{item.label}</span>
+                          <span className="min-w-0 flex-1 truncate font-medium text-chalk">{item.label}</span>
                         </Link>
                       ))}
                     </div>
                   </div>
-                )
-              })}
-            </div>
-          </section>
-        )}
+                ))}
+              </div>
+            </section>
+          )
+        })()}
       </div>
     </div>
   )

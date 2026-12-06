@@ -13,6 +13,7 @@ import { CitadelIcon } from '../components/CitadelIcon'
 import ConceptPreview from '../components/ConceptPreview'
 import SubjectArtwork from '../components/SubjectArtwork'
 import { ErrorNote, Skeleton } from '../components/ui'
+import InlineCodeText from '../components/ui/InlineCodeText'
 import { hostedAuthEnabled } from '../lib/auth'
 import {
   CITADELS,
@@ -585,7 +586,7 @@ export default function Dashboard() {
             </h2>
 
             <p className="text-base leading-relaxed text-muted max-w-[54ch]">
-              {hero.description}
+              <InlineCodeText text={hero.description} />
             </p>
           </div>
 
@@ -725,7 +726,7 @@ export default function Dashboard() {
                         className="text-[var(--study-accent)]"
                       />
                     </svg>
-                    <span className="truncate text-xs font-semibold text-chalk">{pillar.label}</span>
+                    <span className="text-xs font-semibold text-chalk leading-snug">{pillar.label}</span>
                   </div>
                   <span className="font-mono text-xs text-muted tabular-nums shrink-0">
                     {pillar.solved}/{pillar.total}

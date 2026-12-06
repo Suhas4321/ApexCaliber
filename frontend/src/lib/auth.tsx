@@ -40,17 +40,19 @@ type AuthState = {
   loading: boolean
   enabled: boolean
   needsSetup: boolean
+  googleEnabled: boolean
   authError: string | null
   refreshSession: () => Promise<StudentSession | null>
   signOut: () => Promise<void>
 }
 
-const AuthContext = createContext<AuthState>({ session: null, loading: true, enabled: true, needsSetup: false, authError: null, refreshSession: async () => null, signOut: async () => {} })
+const AuthContext = createContext<AuthState>({ session: null, loading: true, enabled: true, needsSetup: false, googleEnabled: false, authError: null, refreshSession: async () => null, signOut: async () => {} })
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<StudentSession | null>(null)
   const [loading, setLoading] = useState(true)
   const [needsSetup, setNeedsSetup] = useState(false)
+  const [googleEnabled, setGoogleEnabled] = useState<boolean>(hostedAuthEnabled)
   const [authError, setAuthError] = useState<string | null>(null)
 
   async function refreshSession(): Promise<StudentSession | null> {
@@ -62,12 +64,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false)
       return data.session
     }
-    const response = await fetch('/api/local-auth/session')
-    if (!response.ok) throw new Error('Could not check your local account. Start the backend and try again.')
-    const status = await response.json() as LocalAuthStatus
+    const [statusRes, googleRes] = await Promise.all([
+      fetch('/api/local-auth/session'),
+      fetch('/api/local-auth/google/status').catch(() => null),
+    ])
+    if (!statusRes.ok) throw new Error('Could not check your local account. Start the backend and try again.')
+    const status = await statusRes.json() as LocalAuthStatus
+    const googleData = googleRes && googleRes.ok ? (await googleRes.json() as { enabled?: boolean }) : { enabled: false }
     const next: StudentSession | null = status.authenticated && status.username
       ? { user: { id: `local:${status.username}`, name: status.username } } : null
     setNeedsSetup(status.needs_setup)
+    setGoogleEnabled(Boolean(googleData.enabled))
     setSession(next)
     syncDesignProgress(next)
     setAuthError(null)
@@ -104,6 +111,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     loading,
     enabled: true,
     needsSetup,
+    googleEnabled,
     authError,
     refreshSession,
     signOut: async () => {
@@ -111,7 +119,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const { error } = await supabase.auth.signOut()
         if (error) throw error
       } else {
-        const response = await fetch('/api/local-auth/logout', { method: 'POST' })
+        const response = await fetch('/api/local-auth/logout', { method: 'POST', keepalive: true })
         if (!response.ok) throw new Error('Could not log out. Try again.')
       }
       setSession(null)

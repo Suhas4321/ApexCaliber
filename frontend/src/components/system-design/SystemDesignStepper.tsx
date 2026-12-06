@@ -99,7 +99,7 @@ export default function SystemDesignStepper({
       {/* Linear-Style Flat Underline Step Tabs (Zero Pill-Boxes Inside Box) */}
       <nav
         aria-label="Lesson step progression"
-        className="flex items-stretch gap-2 sm:gap-6 overflow-x-auto border-b border-line"
+        className="flex flex-wrap items-stretch gap-x-4 gap-y-1 sm:gap-x-6 border-b border-line"
       >
         {steps.map((item) => {
           const isCurrent = activeStep === item.step

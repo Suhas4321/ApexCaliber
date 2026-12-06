@@ -15,6 +15,7 @@ import {
   CheckCircle2,
 } from 'lucide-react'
 import { supabase, useAuth } from '@/lib/auth'
+import { AUTH_RETURN_KEY } from '@/lib/authNavigation'
 
 export type AuthMode = 'login' | 'signup' | 'reset'
 type RegistrationStep = 'details' | 'verification' | 'complete'
@@ -435,6 +436,68 @@ export function AuthForm({
           {authMode === 'reset' && 'Enter your email or username to recover access.'}
         </p>
       </div>
+
+      {authMode !== 'reset' && (
+        <div className="mb-5 space-y-3">
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={async () => {
+              setErrors({})
+              setSuccessMessage('')
+              const returnNext = new URLSearchParams(window.location.search).get('next') || '/app'
+              if (isHosted && supabase) {
+                setIsLoading(true)
+                try {
+                  try {
+                    localStorage.setItem(AUTH_RETURN_KEY, returnNext)
+                  } catch { /* ignore storage errors */ }
+                  const { error } = await supabase.auth.signInWithOAuth({
+                    provider: 'google',
+                    options: { redirectTo: `${window.location.origin}/auth/callback` },
+                  })
+                  if (error) throw error
+                } catch (err) {
+                  setIsLoading(false)
+                  setErrors({ general: err instanceof Error ? err.message : 'Google sign-in failed. Try again.' })
+                }
+              } else if (auth.googleEnabled) {
+                window.location.assign(`/api/local-auth/google/login?next=${encodeURIComponent(returnNext)}`)
+              } else {
+                setErrors({
+                  general: `Google sign-in isn't enabled on this local server yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to backend/.env (authorized redirect URI: ${window.location.origin}/api/local-auth/google/callback), or use your local account below.`,
+                })
+              }
+            }}
+            className="flex w-full min-h-[44px] items-center justify-center gap-2.5 rounded-xl border border-white/[0.12] bg-white/[0.06] px-4 py-2.5 text-sm font-medium text-[#f4f6f5] transition-colors hover:bg-white/[0.1] active:scale-[0.99] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00FF88]/50"
+          >
+            <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="#EA4335"
+                d="M12 10.2v3.9h5.5c-.24 1.25-.96 2.31-2.04 3.02l3.3 2.56c1.92-1.77 3.04-4.38 3.04-7.48 0-.72-.06-1.41-.19-2.08H12z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 22c2.7 0 4.97-.9 6.63-2.42l-3.3-2.56c-.92.62-2.09.98-3.33.98-2.56 0-4.73-1.73-5.51-4.05H3.08v2.64A10 10 0 0 0 12 22z"
+              />
+              <path
+                fill="#4A90E2"
+                d="M6.49 13.95A6 6 0 0 1 6.18 12c0-.68.12-1.34.31-1.95V7.41H3.08A10 10 0 0 0 2 12c0 1.61.39 3.14 1.08 4.59l3.41-2.64z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M12 5.99c1.47 0 2.79.51 3.83 1.5l2.87-2.87C16.96 2.99 14.7 2 12 2A10 10 0 0 0 3.08 7.41l3.41 2.64C7.27 7.72 9.44 5.99 12 5.99z"
+              />
+            </svg>
+            <span>Continue with Google</span>
+          </button>
+          <div className="flex items-center gap-3 text-[11px] font-mono uppercase tracking-wider text-[#6b7280]">
+            <span className="h-px flex-1 bg-white/[0.08]" />
+            <span>or</span>
+            <span className="h-px flex-1 bg-white/[0.08]" />
+          </div>
+        </div>
+      )}
 
       {/* General Error Banner */}
       {errors.general && (

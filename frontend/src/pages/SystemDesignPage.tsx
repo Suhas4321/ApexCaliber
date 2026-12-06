@@ -133,7 +133,15 @@ export default function SystemDesignPage() {
             )}
 
             {selected && (
-              <details className="system-contents">
+              <details
+                className="system-contents"
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.currentTarget.removeAttribute('open')
+                    e.currentTarget.querySelector('summary')?.focus()
+                  }
+                }}
+              >
                 <summary>
                   <ListTree size={16} />
                   Steps (0{activeStep}/04)

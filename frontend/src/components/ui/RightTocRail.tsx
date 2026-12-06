@@ -39,7 +39,7 @@ export default function RightTocRail({
             {title}
           </div>
           {progressLabel && (
-            <div className="font-mono text-xs text-faint">{progressLabel}</div>
+            <div className="font-mono text-xs text-faint whitespace-nowrap">{progressLabel}</div>
           )}
         </div>
 

@@ -19,6 +19,7 @@ import { api } from '../api/client'
 import type { StatsResponse } from '../api/types'
 import { ErrorNote, Skeleton } from '../components/ui'
 import { useAuth } from '../lib/auth'
+import { getCitadel } from '../lib/citadels'
 import {
   computeRankSummary,
   computeSystemDesignTitle,
@@ -92,7 +93,7 @@ function MonthlyStreakStrip({
             <span className="h-2.5 w-2.5 rounded-sm bg-amber" aria-hidden="true" /> Overclock (5+)
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-[var(--study-accent)]" aria-hidden="true" /> Freeze used
+            <span className="h-2.5 w-2.5 rounded-sm bg-[#315efb] dark:bg-[#91adff]" aria-hidden="true" /> Freeze used
           </span>
         </div>
       </div>
@@ -106,7 +107,7 @@ function MonthlyStreakStrip({
               : day.status === 'active'
                 ? 'border-emerald/45 bg-emerald/12 text-emerald font-semibold'
                 : day.status === 'freeze'
-                  ? 'border-[var(--study-accent)]/45 bg-[var(--study-accent)]/12 text-[var(--study-accent)] font-semibold'
+                  ? 'border-[#315efb]/60 bg-[#315efb]/15 text-[#315efb] dark:text-[#91adff] font-semibold'
                   : 'border-line bg-panel-2/60 text-faint'
           const label =
             day.status === 'overclock'
@@ -348,7 +349,7 @@ export default function StatsPage() {
                 className="rounded-xl border border-line bg-panel p-4 space-y-2.5 transition-colors hover:border-[var(--study-accent)]/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
               >
                 <div className="flex items-center justify-between gap-2 text-xs font-mono text-muted">
-                  <span>{seal.numeral} · {seal.name.split(' ')[0]}</span>
+                  <span>{seal.numeral} · {getCitadel(seal.citadel_id).shortName}</span>
                   <span>{pct}%</span>
                 </div>
                 <div className="font-plate text-sm font-semibold text-chalk">

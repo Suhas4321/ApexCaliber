@@ -29,8 +29,8 @@ export default function TopBarHUD() {
     }
   }, [])
 
-  const totalSolved = serverStats?.total_solved ?? 0
-  const totalQuestions = serverStats?.total_questions ?? 207
+  const totalSolved = (serverStats?.total_solved ?? 0) + sd.solved
+  const totalQuestions = (serverStats?.total_questions ?? 207) + sd.total
   const streak = serverStats?.streak ?? 0
   const tickets = serverStats?.hotfix_tickets_remaining ?? 2
   const rank = computeRankSummary(serverStats?.xp ?? 0, sd.solved)
@@ -39,21 +39,21 @@ export default function TopBarHUD() {
     <Link
       to="/stats"
       aria-label={`Studio telemetry: ${rank.current.name}, ${rank.totalXp} XP, ${totalSolved} of ${totalQuestions} solved, ${streak} day streak`}
-      title={`${rank.current.name} · ${rank.totalXp} XP · ${totalSolved}/${totalQuestions} solved · ${streak}d streak (${tickets} Hotfix Tickets)`}
-      className="hidden lg:inline-flex items-center gap-2.5 rounded-lg border border-line bg-panel-2 px-2.5 py-1.5 text-xs transition-[border-color,background-color,transform] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:border-[var(--study-accent)]/40 hover:bg-panel-3 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+      title={`${rank.current.name} · ${rank.totalXp} XP · ${totalSolved}/${totalQuestions} solved & SD · ${streak}d streak (${tickets} Hotfix Tickets)`}
+      className="hidden sm:inline-flex items-center gap-2 lg:gap-2.5 rounded-lg border border-line bg-panel-2 px-2 lg:px-2.5 py-1.5 text-xs transition-[border-color,background-color,transform] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:border-[var(--study-accent)]/40 hover:bg-panel-3 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
     >
       {/* Solved Counter */}
-      <span className="inline-flex items-center gap-1.5 rounded border border-emerald/30 bg-emerald/10 px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-emerald">
+      <span className="inline-flex items-center gap-1.5 rounded border border-emerald/30 bg-emerald/10 px-1.5 lg:px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-emerald">
         <CheckCircle2 size={12} className="shrink-0" aria-hidden="true" />
         <span>
           <CountUp to={totalSolved} duration={0.6} />/{totalQuestions}
         </span>
       </span>
 
-      <span className="h-3.5 w-px bg-line" aria-hidden="true" />
+      <span className="hidden lg:inline-block h-3.5 w-px bg-line" aria-hidden="true" />
 
       {/* Global Engineering Rank & Hairline XP Meter */}
-      <span className="inline-flex items-center gap-2">
+      <span className="hidden lg:inline-flex items-center gap-2">
         <Trophy size={12} className="shrink-0 text-[var(--study-accent)]" aria-hidden="true" />
         <span className="font-mono text-xs font-semibold text-chalk">
           {rank.current.name}
@@ -72,7 +72,7 @@ export default function TopBarHUD() {
       <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums text-amber">
         <Flame size={13} className="shrink-0" aria-hidden="true" />
         <span>{streak}d</span>
-        <span className="inline-flex items-center gap-0.5 text-muted" title={`${tickets} Hotfix Tickets (streak freezes) available`}>
+        <span className="hidden md:inline-flex items-center gap-0.5 text-muted" title={`${tickets} Hotfix Tickets (streak freezes) available`}>
           <Shield size={11} className="text-[var(--study-accent)]" aria-hidden="true" />
           <span>{tickets}</span>
         </span>
