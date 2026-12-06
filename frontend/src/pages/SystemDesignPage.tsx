@@ -6,6 +6,7 @@ import SystemDesignLldView from '../components/system-design/SystemDesignLldView
 import SystemDesignSidebar, { type SelectedItem } from '../components/system-design/SystemDesignSidebar'
 import SystemDesignSolidView from '../components/system-design/SystemDesignSolidView'
 import SystemDesignSyllabusView from '../components/system-design/SystemDesignSyllabusView'
+import RightTocRail from '../components/ui/RightTocRail'
 import {
   restoreSdStep,
   sdStepStorageKey,
@@ -92,8 +93,9 @@ export default function SystemDesignPage() {
     <div className="system-design-layout">
       {wide && leftOpen && <div className="system-curriculum-desktop">{sidebar}</div>}
       <div className="system-design-content" ref={contentRef} tabIndex={-1}>
-        <div className="system-design-reading w-full mx-auto space-y-6">
-          <div className="system-reading-toolbar">
+        <div className="w-full mx-auto xl:flex xl:items-start xl:justify-center xl:gap-8">
+          <div className="system-design-reading w-full max-w-[920px] space-y-6">
+            <div className="system-reading-toolbar">
             {wide ? (
               <button
                 type="button"
@@ -195,6 +197,21 @@ export default function SystemDesignPage() {
               onNavigate={handleSelect}
               completedIds={completedIds}
               onCompleted={markSystemDesignCompleted}
+            />
+          )}
+          </div>
+
+          {selected && (
+            <RightTocRail
+              title="On this topic"
+              progressLabel={`Step 0${activeStep}/04 · ${solved}/${total} topics done`}
+              items={SYSTEM_DESIGN_STEPS[selected.kind].map((meta) => ({
+                id: `sd-step-${meta.step}`,
+                label: `${meta.step}. ${meta.label}`,
+                active: activeStep === meta.step,
+                done: meta.step < activeStep,
+                onSelect: () => handleStepChange(meta.step),
+              }))}
             />
           )}
         </div>

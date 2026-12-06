@@ -5,6 +5,7 @@ import { api } from '../api/client'
 import type { CheckResult, LessonDetail } from '../api/learningTypes'
 import { ErrorNote, Skeleton } from '../components/ui'
 import InlineCodeText from '../components/ui/InlineCodeText'
+import RightTocRail from '../components/ui/RightTocRail'
 import StoryDeck from '../components/ui/StoryDeck'
 import LessonModel from '../components/learning/LessonModel'
 
@@ -101,7 +102,9 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
   const nextLabel = practiceSlug
     ? nextRequired ? `Next idea: ${nextRequired.title}` : 'Continue to the question'
     : nextLesson ? `Next: ${nextLesson.title}` : 'View interview playbook'
-  return <div className="study-page study-reading study-lesson space-y-8">
+  return <div className="study-page study-reading study-lesson space-y-8 xl:max-w-[1040px]">
+    <div className="xl:flex xl:items-start xl:gap-10">
+      <div className="min-w-0 flex-1 space-y-8">
     <Link to={`/learn/${lesson.citadel_id}`} className="inline-flex items-center gap-2 text-sm text-muted hover:text-chalk"><ArrowLeft size={16} /> All lessons</Link>
     {practiceTitle && practiceLessons && <div className="flex flex-wrap items-center justify-between gap-2 border-y border-line py-3 text-sm"><span className="text-muted">Preparing for <strong className="text-chalk">{practiceTitle}</strong> · Idea {practiceLessons.findIndex((item) => item.id === lesson.id) + 1} of {practiceLessons.length}</span><Link to={`/q/${practiceSlug}`} className="font-medium text-cyan hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]">View question <ArrowRight size={14} className="inline" /></Link></div>}
     {!lesson.ready ? <div className="border-t border-line pt-6 space-y-4">
@@ -142,5 +145,41 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
       <details className="border-t border-line pt-4 text-sm text-muted"><summary className="cursor-pointer font-medium text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]">Further reading</summary><ul className="mt-3 space-y-2">{c.sources.map((source) => <li key={source}><a href={source} target="_blank" rel="noreferrer" className="text-cyan underline">{new URL(source).hostname.replace(/^www\./, '')}</a></li>)}</ul></details>
       {error && <ErrorNote message={error} />}
     </>}
+      </div>
+      {lesson.ready && (
+        <RightTocRail
+          title="Lesson Outline"
+          progressLabel={`Concept ${lesson.position} · ${lesson.mastered ? 'Mastered' : 'In progress'}`}
+          items={[
+            {
+              id: 'phase-0',
+              label: '1. Understand',
+              meta: 'Situation & key terms',
+              active: phase === 0,
+              done: unlockedPhase > 0 || lesson.mastered,
+              onSelect: () => goToPhase(0),
+            },
+            {
+              id: 'phase-1',
+              label: '2. Explore',
+              meta: 'Walkthrough & field notes',
+              active: phase === 1,
+              done: unlockedPhase > 1 || lesson.mastered,
+              disabled: unlockedPhase < 1 && !lesson.mastered,
+              onSelect: () => goToPhase(1),
+            },
+            {
+              id: 'phase-2',
+              label: '3. Check',
+              meta: 'Concept checks',
+              active: phase === 2,
+              done: lesson.mastered,
+              disabled: unlockedPhase < 2 && !lesson.mastered,
+              onSelect: () => goToPhase(2),
+            },
+          ]}
+        />
+      )}
+    </div>
   </div>
 }

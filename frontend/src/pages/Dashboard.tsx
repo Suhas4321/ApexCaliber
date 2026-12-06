@@ -671,13 +671,21 @@ export default function Dashboard() {
 
       {/* Inverted Pyramid Tier 1.5: Calm 4-Pillar Prep Balance & Cross-Track Nudge */}
       <section aria-label="Interview prep balance" className="mt-8 space-y-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="study-eyebrow">Interview Prep Balance</span>
           </div>
-          <span className="text-xs text-muted">
-            Rotate across all 4 pillars so DSA never crowds out Core CS, LLD, or AI/System Design.
-          </span>
+          <div className="flex flex-wrap items-center gap-4 text-xs">
+            <span className="text-muted">
+              Rotate across all 4 pillars so DSA never crowds out Core CS, LLD, or AI/System Design.
+            </span>
+            <Link
+              to="/curriculum"
+              className="font-semibold text-[var(--study-accent)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+            >
+              Table of Contents →
+            </Link>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-line border-t border-b border-line">
@@ -730,6 +738,29 @@ export default function Dashboard() {
               </Link>
             )
           })}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs border-b border-line pb-3">
+          <span className="text-muted">
+            <strong className="font-semibold text-chalk">Daily Mix:</strong> {prepBalance.dailyMix.pacingNote}
+          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              to={prepBalance.dailyMix.coreTarget.nextUrl}
+              state={prepBalance.dailyMix.coreTarget.nextState}
+              className="font-semibold text-[var(--study-accent)] hover:underline"
+            >
+              2–3 Core: {prepBalance.dailyMix.coreTarget.nextLabel}
+            </Link>
+            <span className="text-faint" aria-hidden="true">·</span>
+            <Link
+              to={prepBalance.dailyMix.breadthTarget.nextUrl}
+              state={prepBalance.dailyMix.breadthTarget.nextState}
+              className="font-semibold text-[var(--study-accent)] hover:underline"
+            >
+              1 Breadth: {prepBalance.dailyMix.breadthTarget.nextLabel}
+            </Link>
+          </div>
         </div>
 
         {prepBalance.nudge && (

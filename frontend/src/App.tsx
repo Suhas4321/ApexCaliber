@@ -67,6 +67,8 @@ function BreadcrumbBar() {
     crumbs.push({ label: 'Sandbox' })
   } else if (pathname === '/stats') {
     crumbs.push({ label: 'Telemetry' })
+  } else if (pathname === '/curriculum') {
+    crumbs.push({ label: 'Table of Contents' })
   } else if (pathname === '/system-design') {
     crumbs.push({ label: 'System Design' })
   } else {
@@ -132,7 +134,7 @@ function AppShell() {
     else window.scrollTo({ top: 0, behavior: 'instant' })
   }, [pathname, hash])
   useEffect(() => {
-    const names: Record<string, string> = { '/app': 'Studio', '/stats': 'Telemetry', '/finder': 'Pattern Finder', '/system-design': 'System Design', '/resume-grill': 'Resume Grill', '/playground': 'Sandbox', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
+    const names: Record<string, string> = { '/app': 'Studio', '/curriculum': 'Table of Contents', '/stats': 'Telemetry', '/finder': 'Pattern Finder', '/system-design': 'System Design', '/resume-grill': 'Resume Grill', '/playground': 'Sandbox', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
     const subject = /^\/(?:citadel|learn)\/([^/]+)/.exec(pathname)
     const title = names[pathname] ?? (subject ? getCitadel(subject[1]).shortName : pathname.startsWith('/lesson/') ? 'Lesson' : pathname.startsWith('/q/') ? 'Coding practice' : 'Learning workspace')
     document.title = `${title} · ApexCaliber`

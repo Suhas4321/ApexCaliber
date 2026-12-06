@@ -497,6 +497,12 @@ export interface TimelineEvent {
   created_at: string
 }
 
+export interface MonthlyCalendarDay {
+  date: string
+  count: number
+  status: 'overclock' | 'active' | 'freeze' | 'idle'
+}
+
 export interface CitadelSeal {
   citadel_id: string
   numeral: string
@@ -505,6 +511,13 @@ export interface CitadelSeal {
   unlocked: boolean
   solved: number
   total: number
+  lessons_solved?: number
+  lessons_total?: number
+  pct?: number
+  tier_index?: number
+  current_title?: string | null
+  next_title?: string
+  next_threshold_pct?: number
 }
 
 export interface AchievementBadge {
@@ -520,8 +533,16 @@ export interface StatsResponse {
   xp: number
   level_xp: number
   streak: number
+  longest_streak?: number
+  hotfix_tickets_remaining?: number
+  hotfix_tickets_used?: number
+  hotfix_tickets_capacity?: number
+  overclock_days?: number
+  monthly_calendar?: MonthlyCalendarDay[]
   total_solved: number
   total_questions: number
+  lessons_mastered?: number
+  lessons_total?: number
   readiness_score: number
   peaks: PeakStat[]
   first_try_pass_rate: number | null

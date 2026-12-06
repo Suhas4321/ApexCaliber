@@ -4,6 +4,7 @@ import {
   ChartNoAxesCombined,
   ChevronDown,
   Home,
+  ListChecks,
   Menu,
   NotebookPen,
   PanelLeftClose,
@@ -112,6 +113,14 @@ function NavigationContent({ onNavigate }: { onNavigate?: () => void }) {
             </div>
           )}
 
+          <NavLink
+            to="/curriculum"
+            onClick={onNavigate}
+            className={({ isActive }) => `studio-nav-item${isActive ? ' is-active' : ''}`}
+          >
+            <ListChecks size={18} strokeWidth={1.7} />
+            <span>Table of Contents</span>
+          </NavLink>
           <NavLink
             to="/stats"
             onClick={onNavigate}

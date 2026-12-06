@@ -28,6 +28,7 @@ import LandingPage from './pages/LandingPage'
 import StatsPage from './pages/StatsPage'
 
 // Lazy-load heavier interactive pages
+const CurriculumTocPage = lazy(() => import('./pages/CurriculumTocPage'))
 const QuestionPage = lazy(() => import('./pages/QuestionPage'))
 const Playground = lazy(() => import('./pages/Playground'))
 const ResumeGrill = lazy(() => import('./pages/ResumeGrill'))
@@ -52,6 +53,7 @@ const router = createBrowserRouter([
       { path: 'finder', element: <PatternFinder /> },
       { path: 'resume-grill', element: withSpinner(<ResumeGrill />) },
       { path: 'system-design', element: withSpinner(<SystemDesignPage />) },
+      { path: 'curriculum', element: withSpinner(<CurriculumTocPage />) },
       { path: 'stats', element: <StatsPage /> },
       { path: 'sign-in', element: <SignInPage /> },
       { path: 'sign-up', element: <AuthPage initialMode="signup" /> },

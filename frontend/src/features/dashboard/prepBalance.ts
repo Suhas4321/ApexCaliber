@@ -17,6 +17,11 @@ export interface PillarStatus {
 
 export interface PrepBalanceSummary {
   pillars: PillarStatus[]
+  dailyMix: {
+    coreTarget: PillarStatus
+    breadthTarget: PillarStatus
+    pacingNote: string
+  }
   nudge: {
     leadingLabel: string
     leadingSolved: number
@@ -156,5 +161,20 @@ export function computePrepBalance(
     }
   }
 
-  return { pillars, nudge }
+  const dsaPillar = pillars[0]
+  const breadthCandidates = pillars
+    .slice(1)
+    .filter((p) => p.total > 0 && p.solved < p.total)
+    .sort((a, b) => a.pct - b.pct || a.solved - b.solved)
+  const breadthTarget = breadthCandidates[0] ?? pillars[1]
+
+  return {
+    pillars,
+    dailyMix: {
+      coreTarget: dsaPillar,
+      breadthTarget,
+      pacingNote: 'Busy day: 1 item keeps streak · Standard: 2–3 DSA + 1 Breadth · Overclock (5+): +1 Hotfix Ticket',
+    },
+    nudge,
+  }
 }
