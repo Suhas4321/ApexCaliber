@@ -8,6 +8,7 @@ import {
   Menu,
   NotebookPen,
   PanelLeftClose,
+  PanelLeftOpen,
   ScanSearch,
   Terminal,
 } from 'lucide-react'
@@ -37,7 +38,15 @@ function resolveActiveTrack(pathname: string, state: unknown): string | null {
   return null
 }
 
-function NavigationContent({ onNavigate }: { onNavigate?: () => void }) {
+function NavigationContent({
+  onNavigate,
+  sidebarHidden,
+  onToggleHidden,
+}: {
+  onNavigate?: () => void
+  sidebarHidden?: boolean
+  onToggleHidden?: () => void
+}) {
   const openGuide = useGrimoire()
   const { pathname, state } = useLocation()
 
@@ -57,9 +66,22 @@ function NavigationContent({ onNavigate }: { onNavigate?: () => void }) {
 
   return (
     <>
-      <Link to="/app" className="studio-brand" onClick={onNavigate} aria-label="ApexCaliber Studio home">
-        <ApexCaliberLogo size="sm" />
-      </Link>
+      <div className="studio-brand-row">
+        <Link to="/app" className="studio-brand" onClick={onNavigate} aria-label="ApexCaliber Studio home">
+          <ApexCaliberLogo size="sm" />
+        </Link>
+        {onToggleHidden && (
+          <button
+            type="button"
+            onClick={onToggleHidden}
+            aria-label={sidebarHidden ? 'Pin sidebar open' : 'Hide sidebar (hover left edge to peek)'}
+            title={sidebarHidden ? 'Pin sidebar open' : 'Hide sidebar (hover left edge to peek)'}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-transparent text-muted transition-colors hover:border-line hover:bg-panel-2 hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+          >
+            {sidebarHidden ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
+        )}
+      </div>
       <nav aria-label="Primary navigation" className="studio-nav">
         {/* STUDY */}
         <div className="studio-nav-section">
@@ -185,11 +207,42 @@ function NavigationContent({ onNavigate }: { onNavigate?: () => void }) {
   )
 }
 
-export function StudySidebar() {
+export function StudySidebar({
+  hidden = false,
+  onToggleHidden,
+}: {
+  hidden?: boolean
+  onToggleHidden?: () => void
+}) {
+  const [peeking, setPeeking] = useState(false)
+
   return (
-    <aside className="studio-sidebar no-print">
-      <NavigationContent />
-    </aside>
+    <>
+      {hidden && !peeking && (
+        <div
+          aria-hidden="true"
+          onMouseEnter={() => setPeeking(true)}
+          className="hidden min-[1001px]:flex fixed inset-y-0 left-0 z-40 w-4 items-center justify-start group cursor-e-resize"
+          title="Hover to peek sidebar"
+        >
+          <span className="h-14 w-1 rounded-r-full bg-line-strong opacity-60 transition-opacity group-hover:opacity-100 group-hover:bg-[var(--study-accent)]" />
+        </div>
+      )}
+      <aside
+        onMouseLeave={() => {
+          if (hidden) setPeeking(false)
+        }}
+        className={`studio-sidebar no-print${
+          hidden
+            ? peeking
+              ? ' is-hidden-peeking shadow-2xl'
+              : ' is-hidden'
+            : ''
+        }`}
+      >
+        <NavigationContent sidebarHidden={hidden} onToggleHidden={onToggleHidden} />
+      </aside>
+    </>
   )
 }
 
