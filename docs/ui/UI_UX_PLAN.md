@@ -332,9 +332,10 @@ Content (curriculum sprints, Python-for-DSA ramp) starts after UI-4, one topic a
 | 5 | **System Design merged** into the normal track/lesson layout (UI-5) |
 | 6 | The landing skill the owner meant is **Impeccable** (already the main design skill); no extra skill to evaluate |
 | 7 | **Left sidebar kept, redesigned** (8 Dec 2026): there is too much to reach from a top bar. Plain-word groups, all tracks visible, Resume under Private. Spec in § 2.1 |
-| 8 | **Visual direction: Route Map** (8 Dec 2026), chosen over Summit Survey and Margin Notes on `/design`. Tracks are lines, modules/lessons are stations; near-white/near-black grounds, one signal orange (`#b93d0a` light / `#ff7a3d` dark); Schibsted Grotesk headings, Inter text, JetBrains Mono code. Tokens: `frontend/src/design/tokens.css` |
+| 8 | **Visual direction: Route Map** (8 Dec 2026), chosen over Summit Survey and Margin Notes on `/design`. Tracks are lines, modules/lessons are stations; near-white / obsidian grounds, one brand green (`#0b7a4b` light / `#3ddc97` dark; neon `#00F59B` stays in the logo only; owner 8 Dec 2026: match the landing page); Schibsted Grotesk headings, Inter text, JetBrains Mono code. Tokens: `frontend/src/design/tokens.css` |
 | 9 | **Logo: keep the current mark**, recoloured to the theme (8 Dec 2026) |
 | 10 | **Lesson page: none of the three previews approved** (8 Dec 2026). Redesign is open; see UI-1 notes |
+| 11 | **App shell: inset layout** (8 Dec 2026): sidebar on the page ground with only the logo at its top; content in a raised panel whose header holds the sidebar toggle (also ⌘/Ctrl+B and the sidebar's edge rail), breadcrumb, search, streak, rank and theme. Sidebar scrolls with no visible scrollbar; account at its bottom. Toggle is instant (keyboard actions never animate) |
 
 Working rule from the owner: **install each skill when the phase that needs it starts, and do not write UI code without the skill that phase lists in § 9.**
 

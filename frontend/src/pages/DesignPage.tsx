@@ -1,17 +1,17 @@
 /**
  * /design: internal design-system specimen (UI-1, docs/ui/UI_UX_PLAN.md § 4 and § 10).
  *
- * Direction: Route Map (owner's pick, 8 Dec 2026). Tracks are lines, lessons are stations.
- * Step 2 adds the redesigned left sidebar (owner asked to keep one) and keeps the existing logo.
- * Theme lives in the URL (?mode=dark) so every view is shareable. Nothing here touches other pages.
- * Sample text is demonstration copy for the preview, not curriculum content.
+ * Direction: Route Map in the brand green (owner, 8 Dec 2026). Tracks are lines, lessons are stations.
+ * Shell follows the inset dashboard pattern (sidebar on the page ground, content in a raised panel with
+ * its own header). Sidebar toggles from the header button, ⌘/Ctrl+B, or the sidebar's edge rail.
+ * Theme lives in the URL (?mode=dark). Sample text is demonstration copy, not curriculum content.
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
-  ArrowRight, BarChart3, BookOpen, Check, Code2, Flame, Home, Loader2, Lock, Menu, Moon,
-  PanelLeftClose, PanelLeftOpen, ScanSearch, Search, Sun, Terminal, X,
+  ArrowRight, BarChart3, BookOpen, Check, ChevronRight, Code2, Flame, Home, Loader2, Lock, Menu, Moon,
+  PanelLeft, ScanSearch, Search, Sun, Terminal, X,
 } from 'lucide-react'
 import '@fontsource-variable/schibsted-grotesk'
 import '../design/tokens.css'
@@ -31,7 +31,7 @@ const TRACKS: { id: string; name: string; done: number; total: number }[] = [
   { id: 'system-design', name: 'System Design', done: 0, total: 27 },
 ]
 
-// DSA modules (UI_UX_PLAN § 8.3 puts Python for DSA first). The open track shows every module as a station.
+// DSA modules (UI_UX_PLAN § 8.3 puts Python for DSA first). Every module is a station on the DSA line.
 const DSA_MODULES = [
   'Python for DSA', 'Arrays & Hashing', 'Two Pointers', 'Sliding Window', 'Stack', 'Binary Search',
   'Linked Lists', 'Trees', 'Heaps', 'Backtracking', 'Graphs', 'Greedy & Intervals', 'Dynamic Programming',
@@ -47,6 +47,8 @@ const LESSONS: { n: number; title: string; summary: string; mins: number; state:
   { n: 6, title: 'Tuples, unpacking, enumerate and zip', summary: 'Loop over pairs without index bugs.', mins: 12, state: 'locked', first: 'Dicts and sets' },
 ]
 
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+
 export default function DesignPage() {
   const [params, setParams] = useSearchParams()
   const mode: Mode = params.get('mode') === 'dark' ? 'dark' : 'light'
@@ -56,80 +58,128 @@ export default function DesignPage() {
 
   useEffect(() => { document.title = 'Design system · Route Map' }, [])
 
+  // ⌘B / Ctrl+B toggles the sidebar, as in most modern app shells. Instant: keyboard actions never animate.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === 'b' && (e.metaKey || e.ctrlKey) && !e.altKey) { e.preventDefault(); setRail((r) => !r) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   return (
-    <div ref={rootRef} data-ds data-mode={mode} className="min-h-screen lg:flex">
-      {/* Desktop: persistent sidebar, collapsible to an icon rail. */}
-      <aside
-        className="hidden lg:flex sticky top-0 h-screen shrink-0 flex-col border-r overflow-y-auto overflow-x-hidden"
-        style={{ width: rail ? 68 : 276, borderColor: 'var(--ds-line)', background: 'var(--ds-surface)', transition: 'width var(--ds-dur-open) var(--ds-ease-out)' }}
-      >
-        <Sidebar rail={rail} onRail={() => setRail(!rail)} mode={mode} onMode={toggleMode} />
+    <div ref={rootRef} data-ds data-mode={mode} className="min-h-screen lg:flex" style={{ background: 'var(--ds-bg)' }}>
+      {/* Desktop: sidebar on the page ground; collapses to an icon rail. */}
+      <aside className="hidden lg:block relative sticky top-0 h-screen shrink-0" style={{ width: rail ? 64 : 268 }}>
+        <div className="ds-scroll-quiet h-full overflow-y-auto overflow-x-hidden">
+          <Sidebar rail={rail} />
+        </div>
+        {/* Edge rail: click the sidebar's edge to collapse/expand (shadcn SidebarRail pattern). */}
+        <button
+          onClick={() => setRail(!rail)}
+          aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'}
+          title={`${rail ? 'Expand' : 'Collapse'} sidebar (${isMac ? '⌘' : 'Ctrl+'}B)`}
+          tabIndex={-1}
+          className="ds-edge-rail absolute inset-y-0 -right-2 w-4 cursor-ew-resize"
+        />
       </aside>
 
-      <div className="flex-1 min-w-0">
-        {/* Mobile and tablet: slim bar + drawer (Radix Dialog, per AGENTS.md invariant 4). */}
-        <MobileBar container={rootRef} mode={mode} onMode={toggleMode} />
-        <main className="mx-auto max-w-[1040px] px-4 sm:px-8 pb-24">
-          <header className="pt-10 pb-6 max-w-[68ch]">
-            <h1 className="ds-display text-[34px] sm:text-[42px] leading-[1.08] font-[650]">Route Map</h1>
-            <p className="mt-3 text-[17px] leading-relaxed" style={{ color: 'var(--ds-text-2)' }}>
-              A metro line diagram: tracks are lines, modules and lessons are stations. Near-white ground, black ink, one signal orange.
-              Try the sidebar's collapse button and the theme switch.
-            </p>
-          </header>
-
-          <Section title="Track page">
+      <div className="flex-1 min-w-0 lg:py-2 lg:pr-2">
+        {/* Inset content panel: owns the header, so the top of every page has context and actions. */}
+        <div className="min-h-screen lg:min-h-[calc(100vh-16px)] lg:rounded-[var(--ds-radius-l)] lg:border" style={{ background: 'var(--ds-surface)', borderColor: 'var(--ds-line)' }}>
+          <Header container={rootRef} mode={mode} onMode={toggleMode} rail={rail} onRail={() => setRail(!rail)} />
+          <main className="px-4 sm:px-8 pb-24">
             <TrackPage />
-          </Section>
 
-          <Section title="Home: all tracks at a glance">
-            <TrackGrid />
-          </Section>
-
-          <Section title="Controls">
-            <Controls />
-          </Section>
-
-          <Section title="Contrast check (computed live from this theme)">
-            <ContrastReport mode={mode} />
-          </Section>
-        </main>
+            <div className="mx-auto max-w-[980px]">
+              <Section title="Home: all tracks at a glance"><TrackGrid /></Section>
+              <Section title="Controls"><Controls /></Section>
+              <Section title="Contrast check (computed live from this theme)"><ContrastReport mode={mode} /></Section>
+            </div>
+          </main>
+        </div>
       </div>
     </div>
   )
 }
 
+/* ─────────────────────────────── header ─────────────────────────────── */
+
+function Header({ container, mode, onMode, rail, onRail }: {
+  container: React.RefObject<HTMLDivElement | null>; mode: Mode; onMode: () => void; rail: boolean; onRail: () => void
+}) {
+  const [drawer, setDrawer] = useState(false)
+  const iconBtn = 'ds-btn ds-btn--ghost ds-btn--s !px-2'
+  return (
+    <header className="sticky top-0 z-10 h-14 px-3 sm:px-4 flex items-center gap-2 border-b lg:rounded-t-[var(--ds-radius-l)]"
+      style={{ borderColor: 'var(--ds-line)', background: 'color-mix(in srgb, var(--ds-surface) 92%, transparent)', backdropFilter: 'saturate(1.4) blur(8px)' }}>
+      {/* Desktop: toggle the sidebar. Mobile: open the drawer (Radix Dialog, AGENTS.md invariant 4). */}
+      <button className={`${iconBtn} hidden lg:inline-flex`} onClick={onRail} aria-expanded={!rail} aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'}
+        title={`Toggle sidebar (${isMac ? '⌘' : 'Ctrl+'}B)`} style={{ color: 'var(--ds-text-2)' }}>
+        <PanelLeft size={18} aria-hidden />
+      </button>
+      <Dialog.Root open={drawer} onOpenChange={setDrawer}>
+        <Dialog.Trigger className={`${iconBtn} lg:hidden`} aria-label="Open navigation" style={{ color: 'var(--ds-text)' }}>
+          <Menu size={20} aria-hidden />
+        </Dialog.Trigger>
+        <Dialog.Portal container={container.current}>
+          <Dialog.Overlay className="fixed inset-0 z-40" style={{ background: 'rgb(0 0 0 / 0.45)' }} />
+          <Dialog.Content aria-describedby={undefined} className="ds-scroll-quiet fixed inset-y-0 left-0 z-50 w-[288px] max-w-[85vw] overflow-y-auto"
+            style={{ background: 'var(--ds-bg)', boxShadow: 'var(--ds-shadow-overlay)' }}>
+            <Dialog.Title className="sr-only">Navigation</Dialog.Title>
+            <Dialog.Close className={`${iconBtn} absolute right-3 top-3`} aria-label="Close navigation" style={{ color: 'var(--ds-text-2)' }}>
+              <X size={18} aria-hidden />
+            </Dialog.Close>
+            <Sidebar rail={false} onNavigate={() => setDrawer(false)} />
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      <span className="hidden lg:block h-5 w-px mx-1" style={{ background: 'var(--ds-line)' }} aria-hidden />
+      <nav aria-label="Breadcrumb" className="min-w-0">
+        <ol className="flex items-center gap-1 text-[14px] min-w-0">
+          <li className="hidden sm:flex items-center gap-1"><a href="#top" className="no-underline" style={{ color: 'var(--ds-text-2)' }}>Tracks</a><ChevronRight size={14} style={{ color: 'var(--ds-text-3)' }} aria-hidden /></li>
+          <li className="flex items-center gap-1"><a href="#top" className="no-underline flex items-center gap-1.5" style={{ color: 'var(--ds-text-2)' }}><span className="ds-line-bullet !size-2.5" style={{ background: 'var(--ds-track-dsa)' }} aria-hidden />DSA</a><ChevronRight size={14} style={{ color: 'var(--ds-text-3)' }} aria-hidden /></li>
+          <li className="truncate font-[600]" aria-current="page">Python for DSA</li>
+        </ol>
+      </nav>
+
+      <div className="ml-auto flex items-center gap-1.5">
+        <button className="ds-btn ds-btn--secondary ds-btn--s hidden md:inline-flex w-[240px] justify-start whitespace-nowrap" style={{ color: 'var(--ds-text-3)', borderColor: 'var(--ds-line)', background: 'var(--ds-bg)' }}>
+          <Search size={15} aria-hidden /> Search…
+          <kbd className="ml-auto text-[12px] font-[inherit] px-1.5 rounded border" style={{ borderColor: 'var(--ds-line)' }}>{isMac ? '⌘' : 'Ctrl '}K</kbd>
+        </button>
+        <button className={`${iconBtn} md:hidden`} aria-label="Search" style={{ color: 'var(--ds-text-2)' }}><Search size={18} aria-hidden /></button>
+        <span className="ds-badge hidden sm:inline-flex" title="5-day streak"><Flame size={14} style={{ color: 'var(--ds-warning)' }} aria-hidden /> <span className="ds-num">5</span></span>
+        <span className="ds-badge hidden sm:inline-flex" title="Rank: Junior II, 140 points to Junior III" style={{ color: 'var(--ds-accent-text)', background: 'var(--ds-accent-soft)', borderColor: 'transparent' }}>Junior II</span>
+        <button className={iconBtn} onClick={onMode} style={{ color: 'var(--ds-text-2)' }} aria-label={mode === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}>
+          {mode === 'dark' ? <Sun size={17} aria-hidden /> : <Moon size={17} aria-hidden />}
+        </button>
+      </div>
+    </header>
+  )
+}
+
 /* ─────────────────────────────── sidebar ─────────────────────────────── */
 
-function Sidebar({ rail, onRail, mode, onMode, onNavigate }: { rail: boolean; onRail?: () => void; mode: Mode; onMode: () => void; onNavigate?: () => void }) {
+function Sidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: () => void }) {
   const item = (icon: ReactNode, label: string, opts: { current?: boolean; after?: ReactNode } = {}) => (
-    <a href="#top" onClick={onNavigate} className={`ds-nav-item ${rail ? 'justify-center' : ''}`} aria-current={opts.current ? 'page' : undefined}
+    <a href="#top" onClick={onNavigate} className={`ds-nav-item ${rail ? 'justify-center !px-0' : ''}`} aria-current={opts.current ? 'page' : undefined}
       title={rail ? label : undefined} aria-label={rail ? label : undefined}>
       <span className="grid place-items-center size-5 shrink-0" aria-hidden>{icon}</span>
       {!rail && <span className="truncate">{label}</span>}
       {!rail && opts.after}
     </a>
   )
-  const group = (label: string) => rail ? <hr className="my-3 mx-2" style={{ borderColor: 'var(--ds-line)' }} /> : <p className="ds-nav-group">{label}</p>
+  const group = (label: string) => rail ? <hr className="my-3 mx-3" style={{ borderColor: 'var(--ds-line)' }} /> : <p className="ds-nav-group">{label}</p>
 
   return (
-    <div className="flex flex-col min-h-full p-3">
-      <div className={`flex items-center ${rail ? 'flex-col gap-2' : 'h-11 justify-between pl-1'}`}>
-        <a href="#top" aria-label="ApexCaliber home" className="no-underline"><ApexCaliberLogo size="sm" showText={!rail} /></a>
-        {onRail && (
-          <button className="ds-btn ds-btn--ghost ds-btn--s !px-2" onClick={onRail} aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!rail}
-            style={{ color: 'var(--ds-text-2)' }}>
-            {rail ? <PanelLeftOpen size={18} aria-hidden /> : <PanelLeftClose size={18} aria-hidden />}
-          </button>
-        )}
-      </div>
+    <div className="flex flex-col min-h-full px-3 pb-3">
+      <a href="#top" aria-label="ApexCaliber home" onClick={onNavigate} className={`flex items-center h-14 no-underline ${rail ? 'justify-center' : 'pl-1'}`}>
+        <ApexCaliberLogo size="sm" showText={!rail} />
+      </a>
 
-      <button className={`ds-btn ds-btn--secondary ds-btn--s mt-3 ${rail ? '!px-0' : 'justify-start'}`} aria-label="Search" style={{ color: 'var(--ds-text-2)' }}>
-        <Search size={15} aria-hidden />
-        {!rail && <>Search <kbd className="ml-auto text-[12px] font-[inherit]" style={{ color: 'var(--ds-text-3)' }}>⌘K</kbd></>}
-      </button>
-
-      <nav aria-label="Main" className="mt-3 grid gap-0.5">
+      <nav aria-label="Main" className="grid gap-0.5">
         {item(<Home size={18} />, 'Home')}
         {item(<Code2 size={18} />, 'Practice')}
         {item(<BarChart3 size={18} />, 'Progress')}
@@ -158,29 +208,16 @@ function Sidebar({ rail, onRail, mode, onMode, onNavigate }: { rail: boolean; on
         {item(<Lock size={16} />, 'Resume Grill', { after: <span className="ml-auto text-[12px]" style={{ color: 'var(--ds-text-3)' }}>Only you</span> })}
       </nav>
 
-      <div className={`mt-auto pt-4 border-t grid gap-2 ${rail ? 'justify-items-center' : ''}`} style={{ borderColor: 'var(--ds-line)' }}>
-        {rail ? (
-          <span className="ds-badge !px-1.5" title="Junior II · 5-day streak"><Flame size={14} aria-hidden /> 5</span>
-        ) : (
-          <div className="flex items-center justify-between gap-2 px-1 text-[14px]">
-            <span><span className="font-[650]">Junior II</span> <span style={{ color: 'var(--ds-text-3)' }}>· 140 pts to Junior III</span></span>
-            <span className="flex items-center gap-1 ds-num" style={{ color: 'var(--ds-text-2)' }} title="Streak"><Flame size={14} aria-hidden /> 5</span>
-          </div>
-        )}
-        <div className={`flex items-center ${rail ? 'flex-col gap-2' : 'gap-2'}`}>
-          <span className="grid place-items-center size-8 rounded-full text-[13px] font-[700] shrink-0" style={{ background: 'var(--ds-accent-soft)', color: 'var(--ds-accent-text)' }} aria-hidden>S</span>
-          {!rail && <span className="text-[14px] truncate">Suhas</span>}
-          <button className={`ds-btn ds-btn--ghost ds-btn--s !px-2 ${rail ? '' : 'ml-auto'}`} onClick={onMode} style={{ color: 'var(--ds-text-2)' }}
-            aria-label={mode === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}>
-            {mode === 'dark' ? <Sun size={17} aria-hidden /> : <Moon size={17} aria-hidden />}
-          </button>
-        </div>
-      </div>
+      {/* Account sits at the bottom, as in most app shells; theme and status live in the header. */}
+      <a href="#top" onClick={onNavigate} className={`ds-nav-item mt-auto !min-h-[48px] ${rail ? 'justify-center !px-0' : ''}`} aria-label={rail ? 'Account: Suhas' : undefined}>
+        <span className="grid place-items-center size-8 rounded-full text-[13px] font-[700] shrink-0" style={{ background: 'var(--ds-accent-soft)', color: 'var(--ds-accent-text)' }} aria-hidden>S</span>
+        {!rail && <span className="grid leading-tight min-w-0"><span className="font-[600] truncate" style={{ color: 'var(--ds-text)' }}>Suhas</span><span className="text-[12.5px] truncate">Junior II · 5-day streak</span></span>}
+      </a>
     </div>
   )
 }
 
-/** The open track's modules as stations on its line: every module visible, how far you've travelled in colour. */
+/** The open track's modules as stations on its line: every module visible. */
 function ModuleStations() {
   const currentIdx = 0
   return (
@@ -190,9 +227,9 @@ function ModuleStations() {
         <li key={m} className="relative">
           <span aria-hidden className="absolute -left-5 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full" style={{
             width: i === currentIdx ? 13 : 9, height: i === currentIdx ? 13 : 9,
-            background: 'var(--ds-surface)', border: `${i === currentIdx ? 3 : 2}px solid ${i === currentIdx ? 'var(--ds-track-dsa)' : 'var(--ds-line-strong)'}`,
+            background: 'var(--ds-bg)', border: `${i === currentIdx ? 3 : 2}px solid ${i === currentIdx ? 'var(--ds-track-dsa)' : 'var(--ds-line-strong)'}`,
           }} />
-          <a href="#top" className="block py-[5px] text-[13.5px] leading-snug no-underline rounded-[var(--ds-radius-s)] px-1.5 hover:bg-[var(--ds-sunken)]"
+          <a href="#top" className="ds-station-link block py-[5px] text-[13.5px] leading-snug no-underline rounded-[var(--ds-radius-s)] px-1.5"
             aria-current={i === currentIdx ? 'location' : undefined}
             style={{ color: i === currentIdx ? 'var(--ds-text)' : 'var(--ds-text-2)', fontWeight: i === currentIdx ? 650 : 450 }}>
             {m}
@@ -203,36 +240,9 @@ function ModuleStations() {
   )
 }
 
-function MobileBar({ container, mode, onMode }: { container: React.RefObject<HTMLDivElement | null>; mode: Mode; onMode: () => void }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="lg:hidden sticky top-0 z-10 h-14 px-4 flex items-center gap-2 border-b" style={{ borderColor: 'var(--ds-line)', background: 'var(--ds-surface)' }}>
-      <Dialog.Root open={open} onOpenChange={setOpen}>
-        <Dialog.Trigger className="ds-btn ds-btn--ghost ds-btn--s !px-2" aria-label="Open navigation" style={{ color: 'var(--ds-text)' }}>
-          <Menu size={20} aria-hidden />
-        </Dialog.Trigger>
-        {/* Portal into the themed root so the drawer keeps the design tokens. */}
-        <Dialog.Portal container={container.current}>
-          <Dialog.Overlay className="fixed inset-0 z-40" style={{ background: 'rgb(0 0 0 / 0.4)' }} />
-          <Dialog.Content aria-describedby={undefined} className="fixed inset-y-0 left-0 z-50 w-[300px] max-w-[85vw] overflow-y-auto"
-            style={{ background: 'var(--ds-surface)', boxShadow: 'var(--ds-shadow-overlay)' }}>
-            <Dialog.Title className="sr-only">Navigation</Dialog.Title>
-            <Dialog.Close className="ds-btn ds-btn--ghost ds-btn--s !px-2 absolute right-3 top-3" aria-label="Close navigation" style={{ color: 'var(--ds-text-2)' }}>
-              <X size={18} aria-hidden />
-            </Dialog.Close>
-            <Sidebar rail={false} mode={mode} onMode={onMode} onNavigate={() => setOpen(false)} />
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
-      <ApexCaliberLogo size="sm" />
-      <button className="ds-btn ds-btn--ghost ds-btn--s !px-2 ml-auto" aria-label="Search" style={{ color: 'var(--ds-text-2)' }}><Search size={18} aria-hidden /></button>
-    </div>
-  )
-}
-
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="mt-12 first-of-type:mt-4">
+    <section className="mt-14">
       <h2 className="ds-display text-[22px] font-[650] mb-5">{title}</h2>
       {children}
     </section>
@@ -244,26 +254,55 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 function TrackPage() {
   const done = LESSONS.filter((l) => l.state === 'done').length
   return (
-    <div className="ds-panel overflow-hidden">
-      <div className="p-5 sm:p-7 grid gap-6 md:grid-cols-[1fr_auto] md:items-end border-b" style={{ borderColor: 'var(--ds-line)' }}>
+    <div className="mx-auto max-w-[980px]">
+      {/* Page head: where you are, what's next, how far you've come. */}
+      <div className="pt-8 sm:pt-10 grid gap-6 md:grid-cols-[1fr_auto] md:items-end">
         <div className="max-w-[60ch]">
-          <p className="text-[14px] flex items-center gap-2" style={{ color: 'var(--ds-text-2)' }}>
-            <span className="ds-line-bullet" style={{ background: 'var(--ds-track-dsa)' }} aria-hidden /> DSA track · Module 1 of 13
-          </p>
-          <h3 className="ds-display mt-2 text-[28px] leading-tight font-[650]">Python for DSA</h3>
-          <p className="mt-2 text-[16px] leading-relaxed" style={{ color: 'var(--ds-text-2)' }}>
+          <h1 className="ds-display text-[32px] sm:text-[38px] leading-[1.1] font-[650]">Python for DSA</h1>
+          <p className="mt-2.5 text-[16.5px] leading-relaxed" style={{ color: 'var(--ds-text-2)' }}>
             Enough Python to read a problem signature and write a working solution, explained from zero.
           </p>
         </div>
-        <div className="grid gap-3 md:justify-items-end">
-          <span className="ds-num text-[15px]" style={{ color: 'var(--ds-text-2)' }}>{done} of 12 lessons done</span>
-          <button className="ds-btn ds-btn--primary">Continue: Strings, split and join <ArrowRight size={16} aria-hidden /></button>
+        <div className="grid gap-2.5 md:justify-items-end">
+          <span className="ds-num text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>Module 1 of 13 · {done} of 12 lessons done</span>
+          <button className="ds-btn ds-btn--primary ds-btn--l">Continue: Strings, split and join <ArrowRight size={17} aria-hidden /></button>
         </div>
       </div>
-      <ol className="p-2 sm:p-3">
+
+      <LineDiagram />
+
+      <h2 className="ds-display text-[20px] font-[650] mt-10 mb-3">Lessons in this module</h2>
+      <ol className="ds-panel p-2 sm:p-3">
         {LESSONS.map((l, i) => <LessonRow key={l.n} lesson={l} first={i === 0} last={i === LESSONS.length - 1} />)}
       </ol>
     </div>
+  )
+}
+
+/** Signature: the whole DSA track as one line diagram, every module a station, you-are-here marked. */
+function LineDiagram() {
+  const current = 0
+  return (
+    <figure className="mt-8 rounded-[var(--ds-radius-l)] border px-4 sm:px-6 pt-5 pb-4" style={{ borderColor: 'var(--ds-line)', background: 'var(--ds-bg)' }}>
+      <figcaption className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-[14px]">
+        <span className="font-[600] whitespace-nowrap">The DSA line</span>
+        <span className="ds-num" style={{ color: 'var(--ds-text-3)' }}>13 modules · 116 practice problems</span>
+      </figcaption>
+      <div className="ds-scroll-quiet overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
+        <ol className="relative grid min-w-[880px] pt-6 pb-1" style={{ gridTemplateColumns: `repeat(${DSA_MODULES.length}, minmax(0, 1fr))` }} aria-label="DSA modules">
+          <span aria-hidden className="absolute left-[3.85%] right-[3.85%] top-[33px] h-[5px] rounded-full" style={{ background: 'var(--ds-line)' }} />
+          {DSA_MODULES.map((m, i) => (
+            <li key={m} className="relative grid justify-items-center gap-2 text-center" aria-current={i === current ? 'location' : undefined}>
+              <span aria-hidden className="rounded-full" style={{
+                width: i === current ? 21 : 15, height: i === current ? 21 : 15, marginTop: i === current ? 0 : 3,
+                background: 'var(--ds-surface)', border: `${i === current ? 4 : 3}px solid ${i === current ? 'var(--ds-track-dsa)' : 'var(--ds-line-strong)'}`,
+              }} />
+              <span className="text-[12.5px] leading-tight px-0.5" style={{ color: i === current ? 'var(--ds-text)' : 'var(--ds-text-2)', fontWeight: i === current ? 650 : 450 }}>{m}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </figure>
   )
 }
 
@@ -274,7 +313,7 @@ function LessonRow({ lesson: l, first, last }: { lesson: (typeof LESSONS)[number
   const line = l.state === 'done' ? on : current ? `linear-gradient(${on} 50%, ${off} 50%)` : off
   return (
     <li className="grid grid-cols-[40px_1fr] sm:grid-cols-[40px_1fr_auto] gap-x-3 items-stretch rounded-[var(--ds-radius-s)] px-2"
-      style={current ? { background: 'var(--ds-accent-soft)' } : undefined} aria-current={current ? 'step' : undefined}>
+      style={current ? { background: 'color-mix(in srgb, var(--ds-track-dsa) 9%, var(--ds-surface))' } : undefined} aria-current={current ? 'step' : undefined}>
       <span className="relative flex justify-center" aria-hidden>
         <span className="absolute w-[4px]" style={{ top: first ? '50%' : 0, bottom: last ? '50%' : 0, background: line }} />
         <span className="relative self-center rounded-full" style={{
