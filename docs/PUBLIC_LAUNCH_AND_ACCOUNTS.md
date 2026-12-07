@@ -48,6 +48,8 @@ Make a small server-side learning-state API for system-design completion, journe
 
 ### 4. Restore safe practice
 
+> **Curriculum v3 (7 Dec 2026):** SQL practice moves to **PGlite running in the learner's browser** (Web Worker), so hosted mode can offer the SQL arena without a server runner ([curriculum/04_DBMS_AND_SQL.md](./curriculum/04_DBMS_AND_SQL.md)). Its hidden test datasets ship to the client and are **not** tamper-proof; never treat a client-side pass as verified credit. Python/DSA execution in hosted mode still needs the isolated worker described below.
+
 Run submitted code in a separate worker with no application/database secrets, no outbound network by default, a read-only base image, an ephemeral working directory, a non-root user, CPU/memory/time/output/process limits, and concurrency/rate limits. Queue jobs; the API stores an owner-scoped job and returns its result. Review the isolation design against the [OWASP Docker guidance](https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html). A container on the same host is only one layer; use a dedicated worker and host-level isolation suitable for untrusted code. Re-enable the playground only after adversarial tests and abuse limits pass.
 
 ### 5. Release professionally

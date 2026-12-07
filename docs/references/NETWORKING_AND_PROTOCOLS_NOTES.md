@@ -1,5 +1,8 @@
 # Networking & Protocols Study Notes
 
+> **Curriculum v3 note (7 Dec 2026):** these are background study notes, not rendered lesson content. The owning plan is [03_NETWORKS.md](../curriculum/03_NETWORKS.md). Concept homes follow the Concept Ownership Matrix in [MASTER_PLAN § 2](../curriculum/MASTER_PLAN.md#2-concept-ownership-matrix). Version-sensitive claims here (GIL, HTTP/3, MCP, OWASP, etc.) must be re-checked against the sprint fact-check lists before they go into a lesson.
+
+
 > **Purpose:** Dedicated topic reference for ApexCaliber's Networking & Protocols track, linking DNS, IP/TCP/HTTP, Proxies, L4/L7 Load Balancing, CDNs, and Real-Time Transport to System Design scaling steps.
 > **Primary Video Grounding:** AlgoMaster (`https://youtu.be/s9Qh9fWeOAk` — Group 1: Networking Foundations), Piyush Garg (`https://youtu.be/lFeYU31TnQ8` — Ch. 1–5), Shivansh Vasu (`https://youtu.be/AA24OlKrRfo` — `02:31:16–03:28:43`), ByteByteGo Playlist (`https://youtube.com/playlist?list=PLCRMIe5FDPsd0gVs500xeOewfySTsmEjf` — HTTP/HTTPS, DNS, API Gateway).
 

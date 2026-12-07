@@ -1,5 +1,8 @@
 # System Design, LLD, OOP & SOLID Master Plan (`SYSTEM_DESIGN_PLAN.md`)
 
+> **Status (7 Dec 2026):** the § 1 audit fixes are historical (shipped in Oct–Nov 2026). The System Design pyramid and case study remain reference material for a future, **unscheduled** System Design sprint ([docs/curriculum/MASTER_PLAN.md D7](./docs/curriculum/MASTER_PLAN.md)). Scale trade-offs for load balancers, CDNs, sharding and replicas cross-link with Networking M5 and DBMS M6 per the Concept Ownership Matrix.
+
+
 > **Document Role:** Living Blueprint for the Study & Articulation Studio + Bottom-to-Top System Design Track  
 > **Repository Root:** `/home/suhas/Desktop/DSA`
 

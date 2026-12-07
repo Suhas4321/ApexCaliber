@@ -1,5 +1,8 @@
 # Backend APIs, Auth, Reliability & DevOps Study Notes
 
+> **Curriculum v3 note (7 Dec 2026):** these are background study notes, not rendered lesson content. The owning plan is [05_FASTAPI_AND_INFRA.md](../curriculum/05_FASTAPI_AND_INFRA.md) (Backend + the new Infrastructure & Messaging track); RAG/AI parts → [01_GENAI.md](../curriculum/01_GENAI.md). Concept homes follow the Concept Ownership Matrix in [MASTER_PLAN § 2](../curriculum/MASTER_PLAN.md#2-concept-ownership-matrix). Version-sensitive claims here (GIL, HTTP/3, MCP, OWASP, etc.) must be re-checked against the sprint fact-check lists before they go into a lesson.
+
+
 > **Purpose:** Dedicated topic reference for ApexCaliber's Backend Engineering, Security/Auth, Distributed Reliability, AI/RAG Architecture, and DevOps/Resume Defense modules.
 > **Primary Video Grounding:** AlgoMaster (`https://youtu.be/s9Qh9fWeOAk` — Groups 2 & 6), Piyush Garg (`https://youtu.be/lFeYU31TnQ8` — Ch. 6 Async Queues), Shivansh Vasu (`https://youtu.be/AA24OlKrRfo` — `02:31:16` HTTP/REST/RPC, `05:28:31` Queues/PubSub, `06:08:48` API Gateway & Rate Limiting), ByteByteGo Playlist (`https://youtube.com/playlist?list=PLCRMIe5FDPsd0gVs500xeOewfySTsmEjf` — Rate Limiter, Payment Consistency, Docker, Kafka, API Gateway, AI/RAG).
 

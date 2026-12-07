@@ -1,0 +1,156 @@
+# Sprint 5 — FastAPI, HTTP Lifecycle & Auth + Infrastructure & Messaging split
+
+> **Status:** blueprint drafted (7 Dec 2026). **STOP: needs owner approval**, especially decision **D6** (Infra as its own track).
+> **Tracks:**
+> - `backend` · Citadel ID (kept) `backend_apis` → display **"Backend & APIs (FastAPI)"**
+> - `infra` · **new** citadel `infra_messaging` → display **"Infrastructure & Messaging"** (Docker, Kubernetes, Kafka, CI/CD). Decoupled from FastAPI and System Design.
+> **Ownership reminders:** HTTP versions → Networking. SQL injection → DBMS M2. Event-loop mechanism → OS M5 (this track owns only the `def` vs `async def` pitfall). Redis caching → DBMS M6 (this track links for rate-limit storage).
+
+---
+
+## 1. Backend track: module & lesson plan
+
+| Module | Lesson ID | Concept | Tier | Prereqs |
+| :--- | :--- | :--- | :---: | :--- |
+| **M1 HTTP Anatomy** | `backend-m1-http-anatomy` | Request/response anatomy; methods; safe vs idempotent | B | `net-m4-type-a-url` |
+| | `backend-m1-status-codes` | Status code classes and the ones that matter (200/201/204/301/304/400/401/403/404/409/422/429/500/502/503/504) | B | `backend-m1-http-anatomy` |
+| | `backend-m1-headers` | Headers that matter (content negotiation, caching, auth, correlation IDs) | C | `backend-m1-http-anatomy` |
+| | `backend-m1-cookies-vs-storage` | Cookies (`HttpOnly`, `Secure`, `SameSite`) vs `localStorage` | B | `backend-m1-headers` |
+| | `backend-m1-idempotency-keys` | Idempotency keys for unsafe retries | B | `backend-m1-status-codes` |
+| **M2 REST Contracts** | `backend-m2-resource-design` | Resources, verbs, status semantics | B | `backend-m1-status-codes` |
+| | `backend-m2-pagination-filtering` | Pagination (offset vs cursor), filtering, sorting | B | `backend-m2-resource-design`, `dbms-m5-pagination` |
+| | `backend-m2-versioning` | API versioning strategies | C | `backend-m2-resource-design` |
+| | `backend-m2-errors` | Error contracts (Problem Details) | B | `backend-m2-resource-design` |
+| **M3 Browser Security** | `backend-m3-cors-preflight` | Same-origin policy, CORS, preflight | **A** (**CorsPreflightSimulator**) | `backend-m1-headers` |
+| | `backend-m3-csrf` | CSRF (why cookies make it possible; tokens and SameSite) | B | `backend-m1-cookies-vs-storage` |
+| | `backend-m3-xss` | XSS (stored/reflected/DOM), output encoding, CSP | B | `backend-m1-cookies-vs-storage` |
+| | `backend-m3-owasp` | OWASP Top 10 overview (→ `See also` SQLi in DBMS M2) | C | `backend-m3-xss` |
+| **M4 Authentication & Authorization** | `backend-m4-sessions-vs-jwt` | Server sessions vs JWTs (revocation, size, storage) | B | `backend-m1-cookies-vs-storage` |
+| | `backend-m4-oauth2` | OAuth 2.0 authorization code + PKCE (who talks to whom) | B | `backend-m4-sessions-vs-jwt`, `net-m5-tls13` |
+| | `backend-m4-rbac` | Authorization: RBAC (and when ABAC) | C | `backend-m4-sessions-vs-jwt` |
+| | `backend-m4-refresh-rotation` | Access + refresh tokens; rotation and reuse detection | **A** (**TokenRotationSimulator**) | `backend-m4-sessions-vs-jwt` |
+| **M5 FastAPI Internals** | `backend-m5-asgi-servers` | ASGI; Uvicorn workers; Gunicorn as process manager | B | `os-m5-threading-multiprocessing-asyncio` |
+| | `backend-m5-pydantic` | Pydantic validation & 422s | B | `backend-m1-status-codes` |
+| | `backend-m5-dependency-injection` | `Depends`: request-scoped dependencies, `yield` cleanup | B | `backend-m5-asgi-servers` |
+| | `backend-m5-middleware` | Middleware order; request/response hooks | C | `backend-m5-asgi-servers` |
+| | `backend-m5-def-vs-async-def` | `def` vs `async def` (threadpool vs event loop; blocking calls starve the loop) | **A** (**EventLoopStarvationSimulator**) | `backend-m5-asgi-servers`, `os-m5-threading-multiprocessing-asyncio` |
+| | `backend-m5-sqlalchemy-alembic` | SQLAlchemy sessions per request; Alembic migrations | B | `backend-m5-dependency-injection`, `dbms-m6-acid-wal` |
+| | `backend-m5-testing` | `pytest` + `TestClient`; dependency overrides | B | `backend-m5-dependency-injection` |
+| | `backend-m5-observability` | Structured logging, request IDs, metrics, traces | C | `backend-m5-middleware` |
+| **M6 Async Work & Rate Limiting** | `backend-m6-background-jobs` | `BackgroundTasks` vs a queue + worker; 202 + polling | B | `backend-m5-def-vs-async-def` |
+| | `backend-m6-rate-limit-algorithms` | Token bucket vs fixed window vs sliding window (log & counter) | **A** (**RateLimiterSimulator**) | `backend-m1-status-codes` |
+| | `backend-m6-rate-limit-redis` | Implementing a limiter on Redis (atomicity, TTL) → `See also` DBMS M6 | B | `backend-m6-rate-limit-algorithms`, `dbms-m6-cache-aside-stampede` |
+
+**Proposed Tier A (4):** `backend-m3-cors-preflight`, `backend-m4-refresh-rotation`, `backend-m5-def-vs-async-def`, `backend-m6-rate-limit-algorithms`.
+
+### Simulator intent
+- **CorsPreflightSimulator:** pick origin, method, headers, and credentials; it shows whether the browser sends a preflight, what the server must answer, and whether JS can read the response. *Predict:* "`fetch` with `Content-Type: application/json`: preflight or not?" → preflight.
+- **TokenRotationSimulator:** a timeline with a client, an attacker copy of the refresh token, and the auth server. *Predict:* "The attacker uses the old refresh token after the client rotated. What should the server do?" → detect reuse and revoke the whole token family.
+- **EventLoopStarvationSimulator:** one event-loop lane plus threadpool lanes; handlers of type `async def` + `time.sleep`, `async def` + `await asyncio.sleep`, and `def` + `time.sleep`. *Predict:* "Which variant blocks every other request?" (The existing `FastApiAsyncDefMotionGraphic.tsx` is a reference.)
+- **RateLimiterSimulator:** a request stream with bursts; side-by-side token bucket and sliding window counters. *Predict:* "Burst of 10 at t=0 with capacity 5 and refill 1/s: how many pass?" (The existing `RateLimiterMotionGraphic.tsx` is a reference.)
+
+---
+
+## 2. Infrastructure & Messaging track (new, `infra`)
+
+| Module | Lesson ID | Concept | Tier | Prereqs |
+| :--- | :--- | :--- | :---: | :--- |
+| **M1 Containers** | `infra-m1-containers` | Image vs container; layers & cache; a container = namespaces + cgroups | B | `os-m6-namespaces-cgroups` |
+| | `infra-m1-dockerfile` | Dockerfile practices (multi-stage, non-root, `.dockerignore`) | C | `infra-m1-containers` |
+| | `infra-m1-compose` | Docker Compose for local stacks | C | `infra-m1-containers` |
+| **M2 Orchestration** | `infra-m2-kubernetes-basics` | Pods, Deployments, Services | B | `infra-m1-containers`, `net-m5-load-balancers` |
+| | `infra-m2-probes-shutdown` | Liveness / readiness / startup probes; rolling updates; `SIGTERM` → grace period → `SIGKILL` | **A** (**RollingUpdateFlow**) | `infra-m2-kubernetes-basics`, `os-m1-signals` |
+| | `infra-m2-resources-oom` | Requests/limits; `OOMKilled`; CPU throttling | B | `infra-m2-kubernetes-basics`, `os-m4-page-faults` |
+| **M3 Messaging** | `infra-m3-queues-vs-logs` | Queues vs logs (RabbitMQ/SQS vs Kafka) | B | `backend-m6-background-jobs` |
+| | `infra-m3-kafka` | Topics, partitions, consumer groups, offsets, lag | **A** (**KafkaPartitionSimulator**) | `infra-m3-queues-vs-logs` |
+| | `infra-m3-delivery-semantics` | At-most/at-least/exactly-once; idempotent consumers; outbox pattern | B | `infra-m3-kafka`, `backend-m1-idempotency-keys` |
+| **M4 Delivery** | `infra-m4-ci-cd` | CI/CD with GitHub Actions; lockfiles; caching | B | `infra-m1-containers` |
+| | `infra-m4-safe-migrations` | Expand/contract DB migrations; zero-downtime deploys | B | `infra-m4-ci-cd`, `backend-m5-sqlalchemy-alembic` |
+
+**Proposed Tier A (2 of max 4):** `infra-m2-probes-shutdown`, `infra-m3-kafka`.
+**Track order:** `infra` may require `backend` (and earlier tracks); `backend` must not require `infra`.
+
+---
+
+## 3. Migration Table (real data, 7 Dec 2026)
+
+Progress check: **no `backend_apis` question has progress/submissions/drafts** locally, and **no progress** on `backend-*` or `devops-*` lessons.
+
+**Policy D12 (proposed, applies to every non-DSA, non-SQL track):** archive *puzzles* that re-implement a concept the lesson or simulator now teaches. **Keep** realistic *build labs* that sit after their concept lesson, such as the Redis rate limiter after the algorithms lesson, as the directive implies.
+
+### 3.1 Questions (12)
+
+| old_id | world | title | action | reason |
+| :--- | :--- | :--- | :--- | :--- |
+| `http-status-code-diagnostics` | W20 | HTTP 4xx & 5xx Status Code Diagnostics | archive | Puzzle; taught by `backend-m1-status-codes` |
+| `idempotency-key-store` | W20 | HTTP Idempotency Key Store | keep (lab after `backend-m1-idempotency-keys`) | Realistic build |
+| `cors-preflight-evaluator` | W20 | CORS Preflight OPTIONS Decision Engine | archive | Replaced by CorsPreflightSimulator |
+| `jwt-auth-role-guard` | W31 | Stateless JWT Auth & Role-Based Access Guard | keep (lab after `backend-m4-rbac`) | Realistic build |
+| `hmac-signed-jwt-engine` | W31 | HMAC-SHA256 Stateless Token Engine | archive | Hand-rolling token crypto is an anti-pattern to train; use a vetted library |
+| `refresh-token-rotation-reuse` | W31 | Refresh Token Rotation with Replay Detection | keep (lab after `backend-m4-refresh-rotation`) | Realistic build; the simulator teaches, the lab practices |
+| `pydantic-payload-validator` | W32 | Pydantic Schema Validation & HTTP 422 | keep (lab after `backend-m5-pydantic`) | |
+| `dependency-injection-resolver` | W32 | FastAPI Dependency Injection Resolver | archive | Re-implements framework internals; puzzle |
+| `sync-vs-async-handler-throughput` | W32 | Sync vs Async Def Event Loop Starvation | archive | Replaced by EventLoopStarvationSimulator |
+| `async-job-queue-polling` | W33 | Asynchronous Job Dispatch & 202 Polling Pattern | archive | Duplicate of `http-202-polling-backoff` |
+| `http-202-polling-backoff` | W33 | HTTP 202 Polling with Exponential Backoff | keep (lab after `backend-m6-background-jobs`) | |
+| `redis-sliding-window-rate-limiter` | W34 | Redis Sliding Window Log Rate Limiter | keep (lab after `backend-m6-rate-limit-redis`) | The directive's "algorithms before Redis implementation" |
+
+### 3.2 Worlds
+
+| old_id | title | action | reason |
+| :--- | :--- | :--- | :--- |
+| W20 `backend-fastapi` | HTTP & Status Codes | keep → "HTTP Labs" | 1 lab remains |
+| W31 `auth-security` | Auth & Security | keep → "Auth Labs" | 2 labs |
+| W32 `fastapi-pydantic` | FastAPI & Pydantic | keep → "FastAPI Labs" | 1 lab |
+| W33 `async-jobs-polling` | Async Jobs & Polling | keep | 1 lab |
+| W34 `redis-rate-limiter-boss` | Redis & Rate Limiting Boss | keep → "Rate Limiting Lab" ("Boss" wording dropped) | 1 lab |
+
+Consider consolidating W20/W32/W33 into one "FastAPI Labs" world in the UI pass. Slugs stay stable either way.
+
+### 3.3 Concept lessons (6)
+
+| old_id | title | action | reason |
+| :--- | :--- | :--- | :--- |
+| `backend-http` | What is an HTTP request? | migrate → `backend-m1-http-anatomy` | Prereq `net-client-server` → resolved via the Networking alias |
+| `backend-status` | What does a response status tell the client? | migrate → `backend-m1-status-codes` | |
+| `devops-docker` | Docker containers, layers, and cgroup limits | migrate → `infra-m1-containers` (**track change → `infra_messaging`**) | D6 |
+| `devops-kafka` | Kafka logs, partitions, and consumer lag | migrate → `infra-m3-kafka` | Upgraded to Tier A |
+| `devops-kubernetes` | Kubernetes pods, probes, and graceful shutdown | migrate → `infra-m2-probes-shutdown` | Upgraded to Tier A |
+| `devops-cicd` | GitHub Actions CI/CD, lockfiles, and safe migrations | migrate → `infra-m4-ci-cd` | "Safe migrations" half → `infra-m4-safe-migrations` |
+
+Modules `backend-web-basics` and `backend-devops-mental-models` are archived after migration. `curriculum.json` gains a citadel entry `infra_messaging` (lessons-only; no worlds).
+
+---
+
+## 4. Definition of Done
+
+Sprint 0 gates, plus: 4 backend Tier A + 2 infra Tier A lessons with predicts · Infra appears as its own track with derived counters · archived questions redirect to the owning lesson · kept labs show a "Learn first" link to their concept lesson (challenge→lesson mapping) · `as_of` on OWASP, OAuth BCP, Kafka (KRaft), and Kubernetes claims · browser checks for all simulators.
+
+---
+
+## 5. Sources & fact-check list
+
+| Claim | Source | Notes / as of Dec 2026 |
+| :--- | :--- | :--- |
+| Safe and idempotent methods | RFC 9110 § 9.2 | |
+| Problem Details for HTTP APIs | RFC 9457 (obsoletes 7807) | |
+| Cookie attributes, `SameSite` | RFC 6265 + the `rfc6265bis` draft; MDN | Check whether 6265bis has been published as an RFC before saying "standard" |
+| CORS & preflight rules ("simple requests") | WHATWG Fetch standard; MDN CORS | |
+| OAuth 2.0; PKCE for all clients; implicit grant deprecated; refresh token rotation/sender-constraining | RFC 6749; RFC 7636; RFC 9700 (OAuth 2.0 Security BCP, Jan 2025) | |
+| JWT structure and pitfalls (`alg: none`, key confusion) | RFC 7519, RFC 8725 (JWT BCP) | |
+| OWASP Top 10 (web) | owasp.org/Top10 | **Verify the current edition (2021 vs the 2025 release) before naming categories** |
+| FastAPI runs `def` endpoints in a threadpool; blocking inside `async def` blocks the loop | FastAPI docs "Concurrency and async / await"; Starlette / AnyIO docs | AnyIO's default thread limiter is 40 tokens; verify before quoting the number |
+| Uvicorn workers; Gunicorn + Uvicorn worker class; `fastapi run` | Uvicorn / FastAPI deployment docs | Recommendations have shifted; verify current guidance |
+| Token bucket vs sliding window | Standard algorithms; IETF `draft-ietf-httpapi-ratelimit-headers` for headers | The header draft's status must be verified; don't call it a standard |
+| Kubernetes termination: `SIGTERM`, `terminationGracePeriodSeconds` default 30 s, then `SIGKILL`; probe types | kubernetes.io "Pod Lifecycle", "Configure Liveness, Readiness and Startup Probes" | |
+| Kafka consumer groups, partitions, offsets; ZooKeeper removed (KRaft only) in Kafka 4.0 | kafka.apache.org docs | **As of Dec 2026**, verify the 4.x release notes |
+| Transactional outbox | Chris Richardson, microservices.io | Pattern reference |
+| Containers = namespaces + cgroups; cgroup v2 | `namespaces(7)`, `cgroups(7)`; Docker docs | |
+
+---
+
+## 6. Open questions
+
+1. **D6:** create the `infra_messaging` citadel (recommended), or keep Infra as a module inside `backend_apis`?
+2. Approve **policy D12** (archive puzzles, keep build labs) for Backend, and apply it retroactively to GenAI (01) and DBMS (04)?
+3. Approve the Tier A picks (4 backend, 2 infra)?

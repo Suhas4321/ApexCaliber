@@ -1,5 +1,10 @@
 # ApexCaliber — World 21 Engineering & Pedagogical Specification
 
+> **Legacy per-world RFC (Nov 2026) — status under Curriculum v3 (7 Dec 2026):** W21 is **kept** as a labs world. Owning blueprint: [01_GENAI.md](../curriculum/01_GENAI.md).
+> The motion graphic `VectorRagMotionGraphic.tsx` described here may be reused as a **visual reference** for the v3 RetrievalPipelineSimulator.
+> **Do not reuse the "Real-World Incident" below as lesson content.** It names a company/product without a cited public postmortem. v3 requires such scenarios to be rewritten as a labelled *Illustrative Scenario* (PEDAGOGY_GUIDE § 1, § 8 rule 5).
+
+
 <text color="secondary" size="xs" weight="medium">RFC W21-001 · DENSE VECTOR EMBEDDINGS, COSINE SIMILARITY & SEMANTIC RAG RETRIEVAL · V1.0</text>
 
 <badge color="success">Phase 6: GenAI & Intelligent Systems</badge>

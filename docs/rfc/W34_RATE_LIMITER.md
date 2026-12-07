@@ -1,5 +1,10 @@
 # ApexCaliber — World 34 Engineering & Pedagogical Specification
 
+> **Legacy per-world RFC (Nov 2026) — status under Curriculum v3 (7 Dec 2026):** W34 is **kept** as the Rate Limiting Lab. Owning blueprint: [05_FASTAPI_AND_INFRA.md](../curriculum/05_FASTAPI_AND_INFRA.md).
+> The motion graphic `RateLimiterMotionGraphic.tsx (system-design/motion)` described here may be reused as a **visual reference** for the v3 RateLimiterSimulator.
+> **Do not reuse the "Real-World Incident" below as lesson content.** It names a company/product without a cited public postmortem. v3 requires such scenarios to be rewritten as a labelled *Illustrative Scenario* (PEDAGOGY_GUIDE § 1, § 8 rule 5).
+
+
 <text color="secondary" size="xs" weight="medium">RFC W34-001 · REDIS SLIDING WINDOW RATE LIMITER & TOKEN BUCKETS · V1.0</text>
 
 <badge color="success">Phase 2: Networking Ingress Pipeline</badge>

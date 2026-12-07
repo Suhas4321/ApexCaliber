@@ -1,5 +1,8 @@
 # ApexCaliber — LLD & Machine-Coding Interview Mastery Blueprint
 
+> **Curriculum v3 note (7 Dec 2026):** LLD/System Design and the Python OOP track are **unscheduled** in the v3 sprint plan ([MASTER_PLAN D7](./curriculum/MASTER_PLAN.md)). This blueprint stays the reference for that work. When it is scheduled, its lessons must adopt the v3 schema (Tier A/B/C, illustrative-scenario labels, flashcards with weak / 15 s / 45 s answers), and System Design content should move from `frontend/src/lib/systemDesign*.ts` into `content/system_design/`.
+
+
 > **Document Purpose:** Detailed specification for ApexCaliber's **LLD & Clean-Architecture Interview Track** (OOP Scenarios → SOLID Refactoring → Core & Tier-2 Design Patterns → 90-Minute Games & Company Machine-Coding Systems).
 > **Status:** **Planned — Implement Later** (linked from [APEXCALIBER_UNIFIED_LEARNING_BLUEPRINT.md](./APEXCALIBER_UNIFIED_LEARNING_BLUEPRINT.md) so zero details are lost before implementation).
 > **Pedagogical Contract:** Obeys every ApexCaliber rule ([AGENTS.md](../AGENTS.md), [apex-digestible-ux](../.agents/skills/apex-digestible-ux/SKILL.md), [apex-story-and-curriculum](../.agents/skills/apex-story-and-curriculum/SKILL.md)) — *Why Before What*, plain English, `<StoryDeck/>` 4-card production stories, runnable Python coding drills, and honest *"When NOT to over-engineer"* guardrails.

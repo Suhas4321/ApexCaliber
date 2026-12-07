@@ -1,5 +1,8 @@
 # ApexCaliber — Universal Simulation Engine Specification
 
+> **Curriculum v3 note (7 Dec 2026):** the companion `APEXCALIBER_FULL_TRANSFORMATION_PLAN.md` referenced below was deleted as superseded; see [curriculum/MASTER_PLAN.md](./curriculum/MASTER_PLAN.md). Simulators in v3 follow [curriculum/PEDAGOGY_GUIDE.md § 5](./curriculum/PEDAGOGY_GUIDE.md) (deterministic, user-paced, Predict-Before-Reveal, reduced motion). The `apex.trace.v1` event envelope here remains a useful option for simulator state but is not required.
+
+
 <text color="secondary" size="xs" weight="medium">RFC ENG-001 · UNIVERSAL EVENT PROTOCOL & SIMULATION ARCHITECTURE · V1.0</text>
 
 <badge color="success">Core Architecture Standard</badge>

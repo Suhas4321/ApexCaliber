@@ -1,5 +1,8 @@
 # Writing a question lesson
 
+> **Scope (7 Dec 2026):** this guide covers **runnable question YAML** (DSA problems and the remaining labs). **Concept lessons** follow [curriculum/PEDAGOGY_GUIDE.md](./curriculum/PEDAGOGY_GUIDE.md) (Tier A/B/C schema, validator). SQL problems move to the PGlite arena format in Sprint 4 ([04_DBMS_AND_SQL.md § 1](./curriculum/04_DBMS_AND_SQL.md)). DSA solutions gain the optional Solution Ladder fields in Sprint 6 ([06_DSA_UPGRADE.md § 2](./curriculum/06_DSA_UPGRADE.md)).
+
+
 Each question is one YAML file: `content/questions/<NN-world-slug>/<slug>.yaml`, where the folder and
 slug come from `content/curriculum.json`. The reference example is
 [`01-arrays-hashing/two-sum.yaml`](../content/questions/01-arrays-hashing/two-sum.yaml): copy its

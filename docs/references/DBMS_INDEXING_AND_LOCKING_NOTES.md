@@ -1,5 +1,8 @@
 # DBMS, Indexing, Sharding & Locking Study Notes
 
+> **Curriculum v3 note (7 Dec 2026):** these are background study notes, not rendered lesson content. The owning plan is [04_DBMS_AND_SQL.md](../curriculum/04_DBMS_AND_SQL.md). Concept homes follow the Concept Ownership Matrix in [MASTER_PLAN § 2](../curriculum/MASTER_PLAN.md#2-concept-ownership-matrix). Version-sensitive claims here (GIL, HTTP/3, MCP, OWASP, etc.) must be re-checked against the sprint fact-check lists before they go into a lesson.
+
+
 > **Purpose:** Dedicated topic reference for ApexCaliber's Data Storage & Database Engineering curriculum (Schema Modeling, SQL vs. NoSQL, B-Tree & Specialized Indexes, Replication, Sharding, Caching, and Transaction Locking).
 > **Primary Video Grounding:** AlgoMaster (`https://youtu.be/s9Qh9fWeOAk` — Groups 3 & 4), Piyush Garg (`https://youtu.be/lFeYU31TnQ8` — Phase 4 DB Scaling), Shivansh Vasu (`https://youtu.be/AA24OlKrRfo` — `01:05:40` Schema Modeling, `04:01:00–05:20:05` SQL vs. NoSQL/Sharding/Replication), ByteByteGo Playlist (`https://youtube.com/playlist?list=PLCRMIe5FDPsd0gVs500xeOewfySTsmEjf` — Sharding, Caching, Vector DBs, Payment Consistency).
 

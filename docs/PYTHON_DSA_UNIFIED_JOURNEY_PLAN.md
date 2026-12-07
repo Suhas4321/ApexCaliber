@@ -1,5 +1,8 @@
 # Python + DSA Unified Journey & Workspace UI Plan
 
+> **Curriculum v3 note (7 Dec 2026):** still the reference for the `/q/:slug` DSA workspace flow and Python↔DSA coupling. The post-solve **Solution Ladder** is specified in [curriculum/06_DSA_UPGRADE.md](./curriculum/06_DSA_UPGRADE.md). Concept-lesson format, tiers and the "Drop N:" title-prefix removal follow [curriculum/PEDAGOGY_GUIDE.md](./curriculum/PEDAGOGY_GUIDE.md). Workspace UI details here will be revisited in the separate UI pass.
+
+
 > **Scope:** Deep curriculum, pedagogy, and UI/UX specification exclusively for ApexCaliber's **Unified Python + DSA Track** (`Foundations` + Worlds `W01`–`W16`, 136 problems) and the **`/q/:slug` Workspace**.
 > **Companion Document:** [APEXCALIBER_UNIFIED_LEARNING_BLUEPRINT.md](./APEXCALIBER_UNIFIED_LEARNING_BLUEPRINT.md) (covers all 8 citadels + global checkpoints).
 > **Status:** Reviewed & approved with 4 architectural refinements (ready for Checkpoint 3.5+).

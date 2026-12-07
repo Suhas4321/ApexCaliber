@@ -1,5 +1,10 @@
 # ApexCaliber — Unified Learning Architecture, Curriculum & UX Blueprint
 
+> **Scope change, 7 Dec 2026:** curriculum planning has moved to **[`docs/curriculum/`](./curriculum/MASTER_PLAN.md)** (Directive v3). From now on:
+> - **Curriculum, lesson schema, migrations, and syllabus decisions** live in `docs/curriculum/MASTER_PLAN.md`, `PEDAGOGY_GUIDE.md`, and the sprint blueprints. They supersede §§ 4, 6, and the curriculum parts of § 8 below where they conflict. In particular, v3 replaces the "3–4 `<StoryDeck/>` stories per topic" rule for concept lessons with **one labelled Illustrative Scenario (Tier A only)**.
+> - **This document stays the product/UX checkpoint log** (Checkpoints 1–9 and any later UI checkpoints). Keep updating its tracker for UI and product work.
+> - **Checkpoint 8** is recorded below as "Completed (Ready to Commit)" with no commit hash. Verify it in git (`git log --oneline feat/checkpoint-8-lld-mastery`) and record the hash.
+
 > **Document Purpose:** Canonical living architectural, pedagogical, and product-design contract for ApexCaliber. Intended for founder sign-off, external AI peer review, and continuous milestone tracking.
 > **Permanent Maintenance Rule:** **This document MUST be updated at the end of every completed checkpoint** (recording the commit hash, branch, and verification status) **and whenever new curriculum or UX requirements are added.**
 
@@ -352,7 +357,7 @@ We execute **one isolated checkpoint at a time**, running `npx tsc --noEmit`, `n
   - *Stages:* **Stage 1:** Scenario-driven OOPs across all 4 pillars (`24` bite-sized runnable coding scenarios across `3` sessions per pillar); **Stage 2:** Practical `S, O, L, I, D` messy-to-clean refactors with anti-boilerplate `<StoryDeck/>`; **Stage 3:** Core 4 (`Strategy, Factory, Singleton, Observer`) + Tier 2 (`State, Decorator, Builder, Command`) with *"Code Smell -> Why Best Fit -> Production Examples -> When NOT to Use -> Coding Drill"*; **Stage 4:** 90-minute Machine-Coding ladder across Tier A Games (*Tic-Tac-Toe, Snake & Ladder, Chess*) and Tier B Company Systems (*Uber, Zerodha, Parking Lot, Splitwise, BookMyShow, Swiggy/Flipkart Food Ordering, Rate Limiter & In-Memory Queue*).
 
 - **Checkpoint 9 — AI Engineer Mastery Track *(Planned — Implement Later)***
-  - *Scope:* [AI_ENGINEER_MASTERY_BLUEPRINT.md](../AI_ENGINEER_MASTERY_BLUEPRINT.md)
+  - *Scope:* [curriculum/01_GENAI.md](./curriculum/01_GENAI.md) (the former `AI_ENGINEER_MASTERY_BLUEPRINT.md` was folded into it and deleted on 7 Dec 2026)
   - *Modules:* 7 progressive modules (**1:** Core ML & LLM Foundations; **2:** Pre-training/SFT/DPO/LoRA/QLoRA; **3:** Production RAG, Hybrid BM25+RRF, Vector DBs & GraphRAG; **4:** Bounded AI Agents; **5:** MCP Protocol (`Tools`/`Resources`/`Prompts`, `stdio` vs Streamable HTTP); **6:** RAGAS & LLM-as-a-Judge Evals; **7:** Latency, Cost, Security & Async Python) + **6 hands-on Python labs** + `<StoryDeck/>` seeds.
 
 ---

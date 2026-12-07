@@ -1,5 +1,10 @@
 # ApexCaliber — World 25 Engineering & Pedagogical Specification
 
+> **Legacy per-world RFC (Nov 2026) — status under Curriculum v3 (7 Dec 2026):** W25 is **kept** as the Transactions Arena (PGlite). Owning blueprint: [04_DBMS_AND_SQL.md](../curriculum/04_DBMS_AND_SQL.md).
+> The motion graphic `AcidTransactionsMotionGraphic.tsx` described here may be reused as a **visual reference** for the v3 TwoSessionTimeline.
+> **Do not reuse the "Real-World Incident" below as lesson content.** It names a company/product without a cited public postmortem. v3 requires such scenarios to be rewritten as a labelled *Illustrative Scenario* (PEDAGOGY_GUIDE § 1, § 8 rule 5).
+
+
 <text color="secondary" size="xs" weight="medium">RFC W25-001 · SQL ACID TRANSACTIONS, ISOLATION ANOMALIES & MVCC · V1.0</text>
 
 <badge color="success">Phase 3: Storage, ACID & Caching</badge>

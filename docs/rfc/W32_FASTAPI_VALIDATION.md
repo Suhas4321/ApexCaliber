@@ -1,5 +1,10 @@
 # ApexCaliber — World 32 Engineering & Pedagogical Specification
 
+> **Legacy per-world RFC (Nov 2026) — status under Curriculum v3 (7 Dec 2026):** W32 is **kept** as FastAPI Labs. Owning blueprint: [05_FASTAPI_AND_INFRA.md](../curriculum/05_FASTAPI_AND_INFRA.md).
+> The motion graphic `FastApiAsyncDefMotionGraphic.tsx` described here may be reused as a **visual reference** for the v3 EventLoopStarvationSimulator.
+> **Do not reuse the "Real-World Incident" below as lesson content.** It names a company/product without a cited public postmortem. v3 requires such scenarios to be rewritten as a labelled *Illustrative Scenario* (PEDAGOGY_GUIDE § 1, § 8 rule 5).
+
+
 <text color="secondary" size="xs" weight="medium">RFC W32-001 · PYDANTIC SCHEMA VALIDATION, CPYTHON TYPE ANOMALIES & HTTP 422 SPECIFICATION · V1.0</text>
 
 <badge color="success">Phase 5: Production Workflows, Python Internals & Auth</badge>

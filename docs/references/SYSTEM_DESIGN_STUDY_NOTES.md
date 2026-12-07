@@ -1,5 +1,8 @@
 # System Design Study Notes & ByteByteGo Diagram Playbook
 
+> **Curriculum v3 note (7 Dec 2026):** these are background study notes, not rendered lesson content. The owning plan is System Design (unscheduled in v3; see [MASTER_PLAN D7](../curriculum/MASTER_PLAN.md)). Concept homes follow the Concept Ownership Matrix in [MASTER_PLAN § 2](../curriculum/MASTER_PLAN.md#2-concept-ownership-matrix). Version-sensitive claims here (GIL, HTTP/3, MCP, OWASP, etc.) must be re-checked against the sprint fact-check lists before they go into a lesson.
+
+
 > **Purpose:** Curated study synthesis for upcoming ApexCaliber System Design upgrades (**Checkpoint 5: Interactive Progressive Stepper** and **Checkpoint 7: Production Architecture & Trade-Off Stories**).
 > **Design Standard:** Follow [DESIGN.md](../../DESIGN.md) and [01-design-invariants.md](../../.agents/rules/01-design-invariants.md) — progressive left-to-right flows, Cobalt Studio semantic colors (Cobalt, Emerald, Amber, Crimson; zero violet), zero `Math.random()` fake telemetry, and plain-English "why it broke before we added it" storytelling.
 

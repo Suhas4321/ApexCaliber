@@ -1,0 +1,245 @@
+# ApexCaliber Curriculum Overhaul — Master Plan
+
+> **What this is:** the single status page for the curriculum and pedagogy overhaul (Directive v3, saved in [`DIRECTIVE_V3.md`](./DIRECTIVE_V3.md)). Every sprint should be startable from a fresh session by reading this file, [`PEDAGOGY_GUIDE.md`](./PEDAGOGY_GUIDE.md), and the sprint's own blueprint.
+> **Last updated:** 7 Dec 2026. **Code changed so far:** none. These are planning documents only.
+> **Rule:** lesson content lives in typed content files under `content/<track>/…`. These `.md` files describe intent, decisions, and status. They never hold lesson text that the app renders.
+
+---
+
+## 1. Sprint checklist
+
+Status values: `not started` · `blueprint drafted` (waiting for approval) · `approved` · `dry-run reviewed` · `in progress` · `verified` · `done`.
+
+| Sprint | Blueprint | Scope | Status | Branch (planned) | Gate waiting on |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| 0 · Platform foundation & vertical slice | [00_FOUNDATION.md](./00_FOUNDATION.md) | Renderer, schema, `MermaidDiagram`, `DbmlSchema`, `FlowDiagram`, flashcard deck, `validate-curriculum.ts`, archive helper, **Race Conditions** Tier A slice | blueprint drafted | `curriculum/sprint-0-foundation` | Owner approval of schema, ID scheme, and Tier rules (§ 6 questions) |
+| 1 · GenAI Systems | [01_GENAI.md](./01_GENAI.md) | M0–M5; archive W37/W38; strip `Drop N:` prefixes | blueprint drafted | `curriculum/sprint-1-genai` | Approval + Sprint 0 done |
+| 2A · OS & Linux M1–M3 | [02_OS_AND_LINUX.md](./02_OS_AND_LINUX.md) | Kernel, processes/scheduling, sync/deadlock/IPC; Round-Robin + Deadlock simulators; archive OS puzzles | blueprint drafted | `curriculum/sprint-2a-os` | Approval |
+| 2B · OS & Linux M4–M6 | [02_OS_AND_LINUX.md](./02_OS_AND_LINUX.md) | Memory/I/O/epoll, Python concurrency bridge, practical Linux; LRU page-fault simulator | blueprint drafted | `curriculum/sprint-2b-os` | Sprint 2A done |
+| 3 · Computer Networking | [03_NETWORKS.md](./03_NETWORKS.md) | M1–M6; replaces DNS/TCP state-machine puzzles | blueprint drafted | `curriculum/sprint-3-networks` | Approval |
+| 4 · DBMS & SQL Arena (PGlite) | [04_DBMS_AND_SQL.md](./04_DBMS_AND_SQL.md) | M1–M6; PGlite SQL runner in a Web Worker; W17 moves to M5 | blueprint drafted | `curriculum/sprint-4-dbms` | Approval |
+| 5 · FastAPI, HTTP & Auth + Infra split | [05_FASTAPI_AND_INFRA.md](./05_FASTAPI_AND_INFRA.md) | Backend rebuild; Docker/K8s/Kafka/CI move to Infrastructure & Messaging | blueprint drafted | `curriculum/sprint-5-backend` | Approval |
+| 6 · DSA Arena upgrade | [06_DSA_UPGRADE.md](./06_DSA_UPGRADE.md) | Solution Ladder Drawer; 10-problem pilot, then a human review stop | blueprint drafted | `curriculum/sprint-6-dsa` | Approval |
+
+> **Sequencing update (8 Dec 2026):** the owner decided to fix the UI foundation first. UI phases UI-0 → UI-4 in [`docs/ui/UI_UX_PLAN.md`](../ui/UI_UX_PLAN.md) run **before** content sprints; curriculum Sprint 0's renderer components are built inside UI-4. Product truth (audience, vocabulary, journey, ranks) is in [`/PRODUCT.md`](../../PRODUCT.md). After UI-4, content goes **one topic at a time** with deep research per topic. The first topic is the **Python-for-DSA ramp** (06_DSA_UPGRADE § 0).
+
+Every sprint follows the approval loop in DIRECTIVE § 5: **blueprint → STOP → migration `--dry-run` → STOP → apply + build module by module (one commit per module) → verify (Definition of Done) → update this file → STOP.**
+
+---
+
+## 2. Concept Ownership Matrix
+
+Each concept has **one home lesson**. Every other track links to it with `See also` and never re-teaches it. The validator should fail if two lessons declare `owns:` for the same concept key.
+
+| Concept key | Home (owner) | Other tracks may only… |
+| :--- | :--- | :--- |
+| `http-versions` (HTTP/1.1 vs 2 vs 3/QUIC, head-of-line blocking) | **Networking M4** | FastAPI covers REST semantics, status codes, headers, and idempotency only, plus `See also` |
+| `sse-websockets-long-polling` | **Networking M4** | GenAI M1 streaming (Tier C) → `See also` |
+| `redis-caching-patterns` (cache-aside, write-through, eviction, stampede) | **DBMS M6** | FastAPI rate-limit storage → `See also` |
+| `load-balancer-reverse-proxy-cdn` (mechanics) | **Networking M5** | System Design owns scale trade-offs; both cross-link |
+| `sharding-read-replicas` (fundamentals) | **DBMS M6** | System Design owns distributed trade-offs; both cross-link |
+| `sql-injection` | **DBMS M2** | FastAPI OWASP section → `See also` |
+| `event-loop-mechanism` (asyncio, `epoll` readiness) | **OS M5** (mechanism) and **OS M4** (`select`/`poll`/`epoll`) | FastAPI owns the practical pitfall (`def` vs `async def`) |
+| `cli-os-tools` (`ps/top/htop/kill/lsof/grep/journalctl/df/du/free/cron`) | **OS M6** | — |
+| `cli-net-tools` (`curl/dig/ss/ssh/tcpdump/ping/traceroute`) | **Networking M2/M4** | OS M3 Sockets is a Tier C one-liner that links forward |
+| `containers-orchestration-messaging-ci` (Docker, Kubernetes, Kafka, CI/CD) | **Infrastructure & Messaging** (new track, see § 5 D6) | FastAPI and System Design link only |
+| `namespaces-cgroups` | **OS M6** (1 card) | Infra Docker lesson builds on it (`prereq`, earlier sprint) |
+| `vector-stores-pgvector` | **GenAI M3** (concept) | DBMS → `See also` |
+| `rate-limit-algorithms` (token bucket, sliding window) | **FastAPI** | Python OOP drill `rate-limiter-strategy-sliding-window` → `See also` |
+| `idempotency-keys` | **FastAPI** | System Design payments → `See also` |
+| `tls-handshake` | **Networking M5** | FastAPI auth → `See also` |
+| `gil-free-threading` | **OS M5** | Python track → `See also` |
+
+---
+
+## 3. Turn 1 findings (repository reality, 7 Dec 2026)
+
+These answer DIRECTIVE § 9 and come from reading the code, `content/`, and a **read-only copy** of the local SQLite database (`backend/patternforge.db` + WAL).
+
+### 3.1 How things are modeled today
+
+| Concept | Content source | Backend (FastAPI / SQLAlchemy) | Frontend |
+| :--- | :--- | :--- | :--- |
+| **Citadel** | `content/curriculum.json → citadels[]` (id, numeral, name, tagline, `tiers` = world-ID layout, `edges` = world→world map arrows) | **No table.** `citadel_id` is a plain string on `worlds`, `questions`, `learning_modules` | `frontend/src/lib/citadels.ts` imports `lib/curriculum.json` (a symlink to `content/curriculum.json`). Accents come from `PEAK_ACCENTS_*` and the `--accent-*` CSS variables |
+| **World** | `curriculum.json → worlds[]` (int `id`, `slug`, `citadel_id`, `status`, `questions[]`) | `worlds` table (`id` int PK, `slug`, `citadel_id`, `status` = `live`/`coming_soon`) | Routes `/world/:id` and `/citadel/:id`. `WorldPage.tsx`, `CitadelSwitcher.tsx`, and the map read `tiers`/`edges` |
+| **Problem (challenge)** | Index entry in `curriculum.json`, plus deep content in `content/questions/<NN-world>/<slug>.yaml` (`QuestionContent`, `backend/app/content_schema.py`) | `questions` table (`slug` PK, `world_id` FK, `citadel_id`, `runner_type`, `visualizer`, `content` JSON) | `/q/:slug` → `QuestionPage.tsx` |
+| **Concept lesson** | `content/learning_paths.yaml → modules[].lessons[]` (`LessonBody`: situation, explanation, terms, worked example, second example (+ prompt), misconception, optional `visual`, ≥ 2 checks, sources, `stories[]`) | `learning_modules`, `lessons` (`content` JSON), `lesson_prerequisites` (lesson→lesson), `challenge_prerequisites` (question→lesson) | `/learn/:citadel` (`LearningPathPage.tsx`), `/lesson/:id` (`LessonPage.tsx`) |
+| **User progress** | — | `student_progress`, `student_pitch_notes`, `student_drafts`, `student_submissions` (keyed `user_id` + `question_slug` FK), `student_lesson_progress` (`user_id` + `lesson_id` FK; `passed_checks`, `mastered`), `student_system_design_completion` (`user_id` + `assignment_id` string, **no FK**). Legacy pre-account tables `progress`, `pitch_notes`, `drafts`, `submissions` are still present | Some workspace state and UI preferences live only in `localStorage` |
+| **System Design topics** | **In code, not content:** `frontend/src/lib/systemDesignData.ts` (124 KB) and `systemDesignAssignments.ts` (58 KB) | Only completion rows | `/system-design` |
+
+**RLS:** none exists. The repo has no Supabase migrations or policies. `docs/PUBLIC_LAUNCH_AND_ACCOUNTS.md` states that ownership is enforced in the API from the verified JWT, and recommends RLS with a restricted role as defense in depth. Hosted mode has **not been deployed**, so there is no live Supabase schema to compare against. "Verify RLS parity" (DIRECTIVE § 3.4) therefore starts by **writing** the policies. See [00_FOUNDATION.md § 7](./00_FOUNDATION.md).
+
+### 3.2 Current inventory (real counts)
+
+`content/curriculum.json` and the local DB agree: **7 citadels · 42 worlds · 207 questions · 16 modules · 57 lessons · 33 challenge→lesson mappings**. System Design has 27 topics (in TypeScript). There are no ghost rows: every DB world and question is still in `curriculum.json`.
+
+| Citadel id (keep) | Display name today | Worlds (id · slug · questions) | Qs | Lesson modules (lessons) |
+| :--- | :--- | :--- | :---: | :--- |
+| `dsa` | DSA Apex Mastery | W01 arrays-hashing 11 · W02 two-pointers 8 · W03 sliding-window 8 · W04 stack 8 · W05 binary-search 10 · W06 linked-lists 9 · W07 trees 12 · W08 heaps 7 · W09 backtracking 8 · W10 graphs 12 · W11 greedy-intervals 9 · W12 dynamic-programming 14 | 116 | `dsa-foundations` (5) |
+| `python_data` | Practical Python, OOP & Pandas | W13 python-internals 6 · W14 oop-patterns 12 · W15 file-processing 5 · W16 practical-pandas 6 | 29 | `python-foundations` (2), `python-oop-pillars` (4), `python-design-patterns` (4) |
+| `sql_dbms` | Database Systems & In-Memory Caching | W17 dbms-storage 1 · W18 sql-arena 3 · W22 indexing 3 · W23 normalization-views 3 · W24 analytical-sql 5 · W25 transactions-acid 3 · W39 redis-caching 2 | 20 | `db-foundations` (4), `db-queries-and-storage` (2), `db-data-correctness-and-storage` (3) |
+| `os_concurrency` | OS, Concurrency, GIL & Async | W19 os-concurrency 3 · W26 concurrency-race-conditions 3 · W27 locks-deadlocks 3 · W28 gil-thread-pools 2 · W29 asyncio-event-loop 1 · W30 production-concurrency-boss 1 · W42 virtual-memory-paging 1 | 14 | `os-foundations` (4), `os-systems` (3), `os-coordination-and-io` (3) |
+| `backend_apis` | FastAPI, HTTP Lifecycle & Auth | W20 backend-fastapi 3 · W31 auth-security 3 · W32 fastapi-pydantic 3 · W33 async-jobs-polling 2 · W34 redis-rate-limiter-boss 1 | 12 | `backend-web-basics` (2), `backend-devops-mental-models` (4) |
+| `ai_resume` | GenAI Systems & Resume Defense | W21 ai-resume-defense 2 · W35 vector-dbs-rag 3 · W36 agents-langgraph 5 · W37 gepa-prompt-optimization 3 · W38 resume-defense-boss 1 | 14 | `ai-foundations` (5), `ai-internals-and-adaptation` (3), `ai-production-rag-and-evals` (4) |
+| `computer_networking` | Computer Networking & Protocols | W40 dns-resolution 1 · W41 tcp-handshake 1 | 2 | `network-foundations` (5) |
+
+Per-item Migration Tables live in each sprint blueprint.
+
+**Learner data that archiving could touch** (local DB, 7 Dec 2026):
+- `student_progress`: 3 rows, **all DSA** (`contains-duplicate`, `two-sum`, `valid-anagram`). Submissions: 50, drafts: 7, pitch notes: 2, **all DSA**. The legacy tables likewise hold no non-DSA rows.
+- `student_lesson_progress`: 14 rows across 4 users, on `os-process`, `db-table`, `ai-model`, and the five `dsa-*` foundation lessons.
+- **Conclusion:** no non-DSA *question* has learner data locally, so archiving those questions loses nothing. The lessons `os-process`, `db-table`, and `ai-model` **do** have progress rows, so they must be **migrated with an `old_id → new_id` map**, never dropped. The hosted database (not deployed) is out of scope until it exists.
+
+### 3.3 Installed packages relevant to this plan (`frontend/package.json`)
+
+- **Present:** `react-markdown` ^10.1, `remark-gfm` ^4.0, `@monaco-editor/react` ^4.7 / `monaco-editor` ^0.57, `motion` ^14.2, `gsap` ^3.15, `@radix-ui/react-dialog`, `react-router-dom` ^7.18, `@supabase/supabase-js`, plus an `overrides.dompurify` pin (3.4.17).
+- **Absent:** `mermaid`, `@xyflow/react`, `@dbml/core`, `@electric-sql/pglite`, and any SQL, diagram, or schema-validation library (no `zod`).
+- **Backend:** `pydantic` v2, `pyyaml`, `pandas`. The server SQL runner (`backend/app/runner/sql_runner.py`) uses an in-memory `sqlite3`, which is separate from the app DB but **server-side**, and it is disabled in hosted mode.
+- **Agent rules and skills:** the repo uses **`.agents/`** (plural), not `.agent/`. There are 5 rules in `.agents/rules/` (01 design invariants … 05 frontend QA gate) and 5 skills in `.agents/skills/` (`anti-slop-ui-director`, `apex-checkpoint-executor`, `apex-digestible-ux`, `apex-story-and-curriculum`, vendored `stageshow`). There is no `workflows/` folder. Proposed new rules and skills are listed in [PEDAGOGY_GUIDE.md § 9](./PEDAGOGY_GUIDE.md); none have been created.
+
+### 3.4 Seed and migration scripts: are they idempotent?
+
+| Mechanism | What it does | Idempotent? |
+| :--- | :--- | :--- |
+| `backend/app/services/content_loader.py → sync_content` (runs on **every startup**) | Upserts worlds and questions from `curriculum.json` plus per-question YAML. YAML is found by `NN-world/slug.yaml` with a glob fallback; several files sit in a folder that doesn't match their world, e.g. `18-sql-arena/sql-second-highest-salary.yaml` belongs to W24 | **Upserts: yes. Removals: no.** A world or question deleted from `curriculum.json` stays in the DB as a ghost row with status `live`. There is no archive concept |
+| `backend/app/services/learning_paths.py → sync_learning_paths` | Validates the DAG (unknown refs, cycles, duplicates), upserts modules and lessons, then **deletes and rebuilds** `lesson_prerequisites` and `challenge_prerequisites` | **Edges: yes.** **Lessons and modules: removals leave ghosts.** Progress rows are never touched |
+| `backend/app/services/backup_manager.py` | JSON dump and restore of user tables. Auto-restores on start when `progress` is empty | Not a seed. `REVIEW.md` M1/M2 report lossy restore paths; this is unverified since the 6 Nov review |
+| `scripts/inject_*.py`, `scripts/data_batch4*.py` | One-off generators that wrote YAML during earlier phases | Historical. **Not** part of the seed path |
+| `scripts/validate_content.py` | Runs every reference solution and drill against its tests | Validator, not a seed |
+
+So the "two runs give identical state" rule (DIRECTIVE § 3.5) already holds for upserts. It fails for anything that is removed. Sprint 0 adds an explicit `archived` state and a removal pass (see 00_FOUNDATION § 6).
+
+### 3.5 What breaks if old worlds are archived (removed from `curriculum.json`)
+
+| Layer | Breakage |
+| :--- | :--- |
+| **FKs** | `questions.world_id → worlds.id`. `student_progress / student_pitch_notes / student_drafts / student_submissions .question_slug → questions.slug`. `challenge_prerequisites.(question_slug, lesson_id)`. `lessons.module_id`, `lesson_prerequisites.*`, `student_lesson_progress.lesson_id → lessons.id`. Deleting a parent row with progress either fails (if FK enforcement is on) or orphans the rows. `db.py` doesn't visibly set `PRAGMA foreign_keys=ON`; **verify** |
+| **Ghost rows** | `/api/worlds` (`routers/worlds.py`) lists **every** DB world with no `status` filter. A world removed from JSON keeps appearing |
+| **Map layout** | `citadels[].tiers` and `.edges` hold world IDs (e.g. `ai_resume` tiers `[[21],[35,36],[37],[38]]`, edges `35→37, 36→37, 37→38`). Removing W37/W38 without editing these leaves dangling nodes and arrows in `CitadelSwitcher` and the map |
+| **Challenge mappings** | `learning_paths.yaml → challenges[]` references slugs (e.g. `llm-judge-eval-harness` in W37). `sync_learning_paths` raises `ValueError` for an unknown slug **only if the DB row is gone**. Ghost rows hide the error |
+| **Routes** | `/world/:id`, `/q/:slug`, `/lesson/:id`, `/learn/:citadel`, `/citadel/:id`. Old links and bookmarks 404 unless redirected. Route table: verify in `frontend/src/main.tsx` |
+| **Hardcoded counters** (must become derived) | `TopBarHUD.tsx:33` fallback `207`. `lib/userStats.ts:34,51` fallback `193`. `StatsPage.tsx:244` fallback `57` lessons. `StudyNavigation.tsx:37` "42 worlds, 57 lessons, and 27 System Design topics". `lib/citadels.ts:104` "115 trace-backed DSA patterns". `curriculum.json` DSA tagline "12 Worlds · 115 Core Patterns" (actual: 116). `README.md` counts |
+| **Backups** | `backup_manager` restore re-inserts rows keyed by slug and lesson ID. Restoring an old backup after archiving needs the alias map, or rows will fail on FKs |
+| **Search** | `CommandPalette.tsx` indexes questions and topics from the local data. Archived items must be filtered out |
+| **Tests** | `backend/tests/test_learning_paths.py` and `test_api.py` assert specific IDs and counts. Update them in the same commit as the migration |
+
+### 3.6 Recommended integration path: PGlite and DBML (decided in principle, built in Sprints 0 and 4)
+
+**PGlite (Sprint 4 SQL runner)**
+1. Add `@electric-sql/pglite` (pin the exact version at install time; 0.4.x was current when this was written). Create `frontend/src/features/sql-arena/pglite.worker.ts` using the `worker({ init })` helper from `@electric-sql/pglite/worker`. The UI talks to it through `PGliteWorker`, so Postgres never runs on the UI thread.
+2. Use an **in-memory** instance per exercise (no `idb://` persistence). Each problem gets a fresh database: run the schema and the visible dataset → run the learner's SQL → reset → run the hidden dataset(s). Use the plain dedicated-worker pattern; multi-tab leader election isn't needed for throwaway databases.
+3. Vite config: `optimizeDeps.exclude: ['@electric-sql/pglite']` and `worker.format: 'es'`, as in PGlite's bundler notes. Load lazily with `import()` only on SQL routes so the WASM (about 3–4 MB gzipped) stays out of the main bundle.
+4. Grade in the worker: compare result sets as multisets after normalizing column order and types (order-insensitive unless the problem declares `ordered: true`). Add a statement timeout and a row cap, and reject multi-statement DDL outside the sandbox schema.
+5. Hidden datasets ship to the client, so they are **best-effort anti-hardcoding, not security** (DIRECTIVE § 1.5). Server-side grading is a later upgrade.
+
+**`@dbml/core` → React Flow**
+1. Add `@dbml/core` and `@xyflow/react` (12.x). Parse **at build/validate time** with `Parser.parse(dbml, 'dbmlv2')` (verify the parser name for the installed major version, since @dbml/core is now on 6.x). Then emit a small normalized JSON (`tables[]`, `columns[]`, `refs[]`) next to the content file. This keeps the parser (a large ANTLR bundle) out of the browser and lets `validate-curriculum.ts` reject invalid DBML.
+2. Render with custom `TableNode` and `RelationEdge` components that are defined **at module scope**. The container gets an explicit height, and the app imports `@xyflow/react/dist/style.css`. Use deterministic layout from stored positions, or a small layered layout computed at build time, so there's no runtime layout dependency.
+3. FK edges show cardinality as **labels and markers**, never color alone.
+
+---
+
+## 4. Track order (used by the cross-track `prereqs` rule)
+
+`foundation (0) → genai (1) → os (2) → networking (3) → dbms (4) → backend (5) → infra (5) → dsa (6)`. The tracks `python` and `system_design` are unscheduled (see § 5 D7).
+
+A lesson's `prereqs` may point only to its own track or to a track **earlier** in this list. Existing cross-track edges that already satisfy this: `db-isolation → os-race`, `db-pages → os-files`, `backend-http → net-client-server`.
+
+> **Watch-out:** this is the *authoring* order, not necessarily the best *learner* order. GenAI comes first, so no GenAI lesson can require an OS, networking, or DB concept; those can only be `See also`. If that hurts teaching, change the order in this table before Sprint 1, and the validator will read it from here (`TRACK_ORDER` constant).
+
+---
+
+## 5. Decisions & deviations (owner should confirm)
+
+| # | Topic | Directive says | Repository reality | Proposed resolution |
+| :--- | :--- | :--- | :--- | :--- |
+| D1 | Theme | "Extract existing obsidian / carbon-glass / emerald / amber tokens" | **Runtime `frontend/src/index.css` (7 Dec) is obsidian `#070908` / `#0F1311` with emerald `#00F59B` and amber `#F59E0B`. But `DESIGN.md`, `AGENTS.md`, `.clinerules`, and `.agents/rules/01` still describe *Cobalt Studio* (`#101522` / `#315EFB`).** | Diagrams use the **runtime tokens** (map in PEDAGOGY_GUIDE § 6). The design docs are flagged for the later UI pass and not rewritten here |
+| D2 | Rules folder | `.agent/rules|workflows|skills` | `.agents/` exists; no `workflows/` | Follow `.agents/`. New proposals go there once approved |
+| D3 | IDs | `old_id → new_id` map preferred | Lesson IDs are FK targets for progress; 3 non-DSA lessons have progress | New ID scheme `<track>-m<N>-<slug>` + `content/aliases.yaml` (old → new). The seed rewrites progress FKs through the alias map in a transaction, and old URLs redirect |
+| D4 | Citadel IDs | — | Used in routes (`/citadel/ai_resume`), the DB, and accents | **Keep IDs** and change display names only (e.g. `ai_resume` → "GenAI Systems") to avoid route and FK churn |
+| D5 | Tier caps | Tier A ≤ 4 per track | OS has 5 Tier-A-worthy items (race, producer-consumer, deadlock, round robin, page faults) | Tier B may optionally carry a simulator (Tier B's list is a minimum, not a maximum). Round Robin becomes **Tier B + simulator** |
+| D6 | Infra home | "dedicated Infrastructure & Messaging module/track" | 4 DevOps lessons live in `backend_apis → backend-devops-mental-models` | New track/citadel `infra_messaging` so its counters and progress are separate. The 4 lessons migrate (no progress rows exist on them) |
+| D7 | Unscheduled tracks | Roadmap has no Python or System Design sprint | `python_data` has 29 questions and 10 lessons. System Design has 27 topics **in TypeScript** (breaks "single source of truth") | Out of scope for v3. Python keeps the existing flow; GIL/free-threading moves to OS M5 (ownership). Recommend a later **Sprint 7: System Design content extraction** to `content/system_design/` |
+| D8 | Named incidents | Never fabricate named-company incidents | Many `stories[]` (StoryDeck) and `docs/rfc/W*.md` use named companies (e.g. "Swiggy … cutover failure") with no citation | Every migrated scenario defaults to `label: illustrative` with names removed unless a public postmortem is cited. The validator enforces this |
+| D9 | Validator language | `scripts/validate-curriculum.ts` | Existing validator is Python (`scripts/validate_content.py`) | Keep both: TS for curriculum (Mermaid, DBML, tiers, prereqs, flashcards); Python for runnable question solutions. CI runs both |
+| D10 | Schema source | "typed content files" | Pydantic schemas in the backend | One **Zod** schema (`content/schema/`) → JSON Schema export → the backend validates the seed against that JSON Schema. No hand-mirrored Pydantic copy, so they can't drift |
+| D11 | Turn 1 read-only / branch | "Confirm working tree is clean, create a branch" | This session can't run git on your machine | **Not done.** Before Sprint 0: `git status`, then `git switch -c curriculum/sprint-0-foundation` |
+| D12 | Coding questions outside DSA/SQL | Mission: "without … grinding artificial coding puzzles outside DSA/SQL"; OS: "no coding puzzles in this track"; Sprint 5: "rate-limit algorithms before the Redis implementation" | 91 non-DSA questions exist, most are Python labs | **Archive puzzles** that re-implement what a lesson/simulator now teaches. **Keep realistic build labs** as optional practice *after* their concept lesson. OS has no labs at all (directive); the three Python-runtime OS questions move to `python_data` if approved |
+
+---
+
+## 6. Open questions for approval (before Sprint 0)
+
+1. Approve the **content schema** and **ID scheme** in PEDAGOGY_GUIDE § 2–3 (YAML files validated by Zod; IDs `<track>-m<N>-<slug>`)?
+2. Approve **D1** (diagram tokens from runtime `index.css`, design-doc cleanup deferred to the UI pass)?
+3. Approve **D5** (Tier B may include an optional simulator)?
+4. Approve **D6** (new `infra_messaging` citadel) or keep Infra as a module under `backend_apis`?
+5. Confirm the **track order** in § 4 (GenAI before OS/Networking/DBMS means GenAI can't require them)?
+6. Tier A candidates per track (listed in each blueprint), up to 4 each?
+7. Approve **D12** (archive puzzles, keep build labs) for the non-DSA/SQL tracks?
+
+### Later product feature: goal → daily plan
+
+Optional goal (target role, interview style, deadline, hours per day; **no company picker**) produces a week-by-week route over the prerequisite graph plus a daily plan balanced across tracks. Spec in [UI_UX_PLAN § 3.8](../ui/UI_UX_PLAN.md). Built after the GenAI, OS and DSA content sprints so it has enough lessons to plan over.
+
+### Projected counts after all sprints (if every proposal is approved)
+
+| Track | Questions now → after | Concept lessons now → after (planned) |
+| :--- | :--- | :--- |
+| DSA | 116 → 116 | 5 → 5 (Sprint 6 adds Solution Ladders, not lessons) |
+| GenAI (`ai_resume`) | 14 → 11 | 12 → 27 |
+| OS & Linux (`os_concurrency`) | 14 → 0 (3 move to Python, 11 archived) | 10 → 46 |
+| Networking | 2 → 0 | 5 → 35 |
+| DBMS & SQL (`sql_dbms`) | 20 → 15 kept (13 SQL problems on PGlite + 2 caching labs); the arena grows to 22 M2/M3 problems plus the M5/M6 problems once new ones are authored | 9 → 35 |
+| Backend (`backend_apis`) | 12 → 6 labs | 6 → 28 (the 4 DevOps lessons move to Infra) |
+| Infra (`infra_messaging`, new) | 0 → 0 | 0 → 11 (4 migrated) |
+| Python (`python_data`, unscheduled) | 29 → 32 (+3 from OS) | 10 → 10 |
+
+These are planning targets from the blueprints' lesson tables. Real counters are always derived from active rows.
+
+---
+
+## 7. History (condensed from deleted phase docs)
+
+- **Oct 2026:** PatternForge DSA. 12 worlds, then 6 citadels (milestones 1–14, phases A–F).
+- **Nov 2026:** concept-lesson graph. Phase 1: 8 lessons (OS/DB pilot). Phase 2: 22 lessons (+Networks, Backend, Python, AI). Phase 3: 28 lessons (semaphore, files, async, normalization, isolation, pages).
+- **Nov–Dec 2026:** Unified Learning Blueprint checkpoints 1–9: StoryDeck on all 198→207 questions, `dsa-foundations`, LLD track (57 lessons, 27 System Design topics), AI track. Checkpoint 8 is recorded as "Completed (Ready to Commit)" with no commit hash; **verify in git**.
+- **7 Dec 2026:** Directive v3 adopted; this folder created. Product/UI checkpoint history stays in [`../APEXCALIBER_UNIFIED_LEARNING_BLUEPRINT.md`](../APEXCALIBER_UNIFIED_LEARNING_BLUEPRINT.md).
+
+## 8. Document map
+
+| Need | Read |
+| :--- | :--- |
+| What to do next, status, ownership | this file |
+| How a lesson is shaped, validated, themed | [PEDAGOGY_GUIDE.md](./PEDAGOGY_GUIDE.md) |
+| A sprint's scope, tiers, migration, sources | `00_…06_*.md` in this folder |
+| Original brief | [DIRECTIVE_V3.md](./DIRECTIVE_V3.md) |
+| Topic study notes (reference, not rendered) | `docs/references/*_NOTES.md` |
+| Per-world motion-graphic RFCs (legacy, being re-scoped) | `docs/rfc/W*.md` |
+| Product truth (audience, vocabulary, journey, ranks) | [`/PRODUCT.md`](../../PRODUCT.md) |
+| UI/UX plan, audit, skills-per-job, UI phases | [`docs/ui/UI_UX_PLAN.md`](../ui/UI_UX_PLAN.md) |
+| UI/visual contract (to be rewritten in UI-1/UI-2) | `DESIGN.md`, `UX-CONTRACT.md`, `.agents/rules/` |
+| Question YAML format (DSA and runnable problems) | `docs/CONTENT_GUIDE.md` |
+
+### Deleted on 7 Dec 2026 (superseded by this folder)
+
+Removed with `scripts/delete_stale_docs.sh` (`git rm`, so they're recoverable from history). Their useful facts are kept in § 3 (inventory), § 7 (history), or the sprint blueprints.
+
+| File | Why it was stale |
+| :--- | :--- |
+| `PLAN.md` | Oct 2026 "cosmic void" transformation plan; 193-lesson baseline; superseded twice (Unified Blueprint, then v3) |
+| `MASTER_PLAN.md` (repo root) | shadcn/Aceternity component shortlist and the 3-step question plan, already shipped; name clashed with this file |
+| `BUILD_TRACKER.md` | Milestones 1–14 and phases A–F (115/154 lessons); condensed into § 7 |
+| `DESIGN_AND_CURRICULUM_PLAN.md`, `docs/CITADEL_MASTER_SPEC.md` | 6-citadel expansion spec (stone/ivory/carbon UI), completed long ago |
+| `docs/SPEC.md` | Original single-user 115-question DSA spec |
+| `APEXCALIBER_FULL_TRANSFORMATION_PLAN.md`, `docs/RFC_MASTER_PEDAGOGICAL_SPEC_ALL_CITADELS.md`, `docs/GPT6_PLAN_REVIEW.md` | Previous all-citadel pedagogy architecture and its review; replaced by PEDAGOGY_GUIDE and the sprint blueprints |
+| `APEXCALIBER_ALL_CITADELS_RESEARCH_PROMPT.md`, `APEXCALIBER_MASTER_RESEARCH_AND_CURRICULUM_PROMPT.md` | One-off prompts written for other AI tools (198-question inventory) |
+| `docs/RFC_W17_HTTP_LIFECYCLE_SPEC.md` | "World 17 = HTTP" spec; W17 is actually Disk Storage, and HTTP is now planned in 03/05 |
+| `docs/BEGINNER_SYLLABUS_REBUILD_REVIEW.md`, `docs/BEGINNER_FIRST_PRODUCT_AND_CURRICULUM_PLAN.md` | Syllabus proposals now formalized in v3 |
+| `docs/PHASE1_…`, `docs/PHASE2_…`, `docs/PHASE3_…` | Status reports for 8 / 22 / 28 lessons; condensed into § 7 |
+| `AI_ENGINEER_MASTERY_BLUEPRINT.md` | Folded into [01_GENAI.md](./01_GENAI.md) § 6 |
+| `docs/rfc/W37_PROMPT_OPTIMIZER.md`, `docs/rfc/W38_RESUME_GRILL.md` | Worlds archived in Sprint 1. The `/resume-grill` page has its own data (`resumeDefenseData.ts`) |
+
+### Left for the UI pass (not touched)
+
+`DESIGN.md`, `UX-CONTRACT.md`, `.clinerules`, `.agents/rules/01–05`, `docs/APEXCALIBER_DESIGN_SYSTEM.md`, `docs/APEXCALIBER_UI_UX_AUDIT.md`, `docs/APEXCALIBER_FRONTEND_CHANGELOG.md`, `docs/DARK_UI_DESIGN_REVIEW.md`, `docs/INTERIOR_REDESIGN_PROPOSAL.md`, `docs/FRONTEND_DESIGN_AUDIT_AND_PLAN.md` (self-declared superseded by the UI/UX audit), `docs/ANTIGRAVITY_MOTION_LEARNING_REDESIGN.md`, `docs/QUESTION_UX_REDESIGN.md`, `docs/VISUALIZER_DESIGN.md`, `docs/design-concepts/README.md`, and `frontend/DESIGN_REFERENCES.md` (describes the obsolete stone/ivory/carbon palette). These describe several visual eras (Cobalt in docs, obsidian/emerald in runtime CSS). Reconcile or delete them when the UI direction is decided. `REVIEW.md` (6 Nov security review) is kept because its runner/CSRF/backup findings may still be open.

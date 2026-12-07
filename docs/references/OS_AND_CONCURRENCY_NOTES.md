@@ -1,5 +1,8 @@
 # OS & Concurrency Study Notes (Including Python Runtime Model)
 
+> **Curriculum v3 note (7 Dec 2026):** these are background study notes, not rendered lesson content. The owning plan is [02_OS_AND_LINUX.md](../curriculum/02_OS_AND_LINUX.md). Concept homes follow the Concept Ownership Matrix in [MASTER_PLAN § 2](../curriculum/MASTER_PLAN.md#2-concept-ownership-matrix). Version-sensitive claims here (GIL, HTTP/3, MCP, OWASP, etc.) must be re-checked against the sprint fact-check lists before they go into a lesson.
+
+
 > **Purpose:** Dedicated topic reference for ApexCaliber's Operating Systems, Concurrency, and Python Execution curriculum — connecting low-level OS execution directly to why single-server backends hit CPU, RAM, lock, and I/O bottlenecks in System Design.
 > **System Design Bridge:** Connects directly to Piyush Garg's Single-Server SPOF / Worker Pool model (`https://youtu.be/lFeYU31TnQ8`) and ByteByteGo async producer/consumer decoupling (`https://youtube.com/playlist?list=PLCRMIe5FDPsd0gVs500xeOewfySTsmEjf`).
 
