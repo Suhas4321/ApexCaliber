@@ -99,11 +99,7 @@ function BreadcrumbBar() {
   )
 }
 
-function TopBar({
-  showRailBrand,
-}: {
-  showRailBrand: boolean
-}) {
+function TopBar() {
   const openGrimoire = useGrimoire()
   const auth = useAuth()
   const { pathname } = useLocation()
@@ -113,7 +109,7 @@ function TopBar({
     <div className="w-full px-4 sm:px-6 flex items-center justify-between gap-4 study-topbar-inner">
       <div className="flex items-center gap-3 shrink-0">
         <StudyNavigationDrawer />
-        <Link to="/app" aria-label="ApexCaliber learning home" className={`study-topbar-brand${showRailBrand ? ' !inline-flex' : ''}`}><ApexCaliberLogo size="sm" /></Link>
+        <Link to="/app" aria-label="ApexCaliber learning home" className="study-topbar-brand"><ApexCaliberLogo size="sm" /></Link>
       </div>
       <div className="hidden md:flex flex-1 justify-center min-w-0 px-2">
         <button type="button" onClick={openCommandPalette} aria-label="Search topics and questions" className="study-search-button"><Search size={16} /><span>Search topics and questions</span><kbd>⌘ K</kbd></button>
@@ -196,7 +192,7 @@ function AppShell() {
       {!isFullscreenIde && !isAuthRoute && (
         <>
           <StudySidebar collapsed={sidebarCollapsed} pinned={!sidebarCollapsed} onTogglePin={toggleSidebarPin} />
-          <TopBar showRailBrand={!isFocusRoute && sidebarCollapsed} />
+          <TopBar />
         </>
       )}
       <CommandPalette />
