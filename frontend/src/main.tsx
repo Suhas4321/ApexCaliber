@@ -33,6 +33,8 @@ const QuestionPage = lazy(() => import('./pages/QuestionPage'))
 const Playground = lazy(() => import('./pages/Playground'))
 const ResumeGrill = lazy(() => import('./pages/ResumeGrill'))
 const SystemDesignPage = lazy(() => import('./pages/SystemDesignPage'))
+// Internal design-system specimen (UI-1). Lazy so its preview fonts stay out of the main bundle.
+const DesignPage = lazy(() => import('./pages/DesignPage'))
 
 const withSpinner = (el: ReactNode) => (
   <Suspense fallback={<div className="p-8"><Spinner label="Loading workspace" /></div>}>{el}</Suspense>
@@ -40,6 +42,7 @@ const withSpinner = (el: ReactNode) => (
 
 const router = createBrowserRouter([
   { path: '/', element: <LandingPage /> },
+  { path: '/design', element: withSpinner(<DesignPage />) },
   {
     element: <App />,
     children: [
