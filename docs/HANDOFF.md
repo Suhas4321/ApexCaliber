@@ -52,10 +52,10 @@ Rejected: video-shotcraft, UI UX Pro Max, Leonxlnx taste-skill (overlaps Impecca
 ## 5. Decisions already made (do not re-ask)
 
 - **Vocabulary:** Track → Module → Lesson → Practice. No citadel/world/drop/sandbox/telemetry in the UI.
-- **Navigation:** top bar replaces the left sidebar; a track outline appears only inside tracks/lessons. All "where am I" state goes in the URL.
+- **Navigation:** ~~top bar replaces the left sidebar~~ → **a redesigned left sidebar stays** (owner, 8 Dec 2026; UI_UX_PLAN § 2.1, § 11 #7). All "where am I" state goes in the URL.
 - **Theme:** light by default + a matched dark theme, designed as a pair; retire the neon-on-black look.
 - **Ranks:** Intern → Junior → Engineer → Senior → Staff → Principal (tiers I–III) → Apex, earned only by verified learning, with a breadth rule across tracks. This is pride/motivation like a game rank, kept honest. No leaderboard until there are real users.
-- **Logo:** refresh in UI-1.
+- **Logo:** ~~refresh in UI-1~~ → **keep the current mark**, recoloured to the theme (§ 11 #9). **Visual direction: Route Map** (§ 11 #8).
 - **System Design:** merge into the normal track/lesson layout.
 - **Resume Grill:** private, owner-only (not part of the GenAI track; "GenAI & Resume" becomes "GenAI").
 - **Order:** UI first (UI-1 design system → UI-2 navigation & bugs → UI-3 home/track → UI-4 lesson/practice incl. curriculum Sprint 0 renderer → UI-5 System Design & progress → UI-6 landing), then content **one topic at a time**, starting with the **Python-for-DSA ramp** (outline in UI_UX_PLAN § 8.3).

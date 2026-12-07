@@ -85,7 +85,7 @@ What is already good (keep): real trace visualizations, the lesson outline rail,
 
 ### 2.1 Navigation model
 
-- **Top bar** (all signed-in pages): logo → Home · **Tracks** (menu listing all tracks) · Practice · Progress · search (⌘K) · rank chip · theme · account. No permanent left sidebar for the main app.
+- **Left sidebar** (all signed-in pages; owner decision 8 Dec 2026, § 11 #7): logo · search (⌘K) · Home · Practice · Progress · **Tracks** (all 9, each a coloured line bullet with progress; the open track expands to show its modules as stations) · Tools (Pattern finder, Cheat sheets, Sandbox) · Private (Resume Grill, owner only) · rank + streak · account · theme. Collapses to an icon rail; below 1024 px it becomes a slim top bar + Radix drawer. Prototype: `/design`.
 - **Inside a track/lesson**: a left **outline** of the track's modules and lessons (collapsible; a drawer on mobile). This is the only left rail, and it shows content, not app navigation.
 - **Question workspace**: keeps its full-screen layout but gains a slim top bar (Home · track breadcrumb · Back to lesson).
 - **System Design** becomes a normal track using the same track/lesson/outline components (its 4 steps become lesson sections). No separate shell.
@@ -201,7 +201,7 @@ Each blueprint lists **purpose → content order → states**. Visual details co
 Library choices go through `pick-ui-library` (Radix primitives already installed; keep native `<select>` where it's already used).
 
 ### 4.5 Logo & brand
-- Refresh the mark in UI-1 together with color and type (the current mark is a generic peak glyph). Brief: a summit/apex mark that works at 16 px favicon size, in one color, in light and dark, and doesn't depend on glow.
+- **Keep the current mark** (owner, 8 Dec 2026: the drafted replacement was worse). UI-1 only recolours it through `--logo-bg / --logo-ink / --logo-trail` so it follows the theme instead of fixed neon.
 
 ### 4.6 Hand-drawn teaching diagrams
 - Beginner explanations use Mermaid with `look: handDrawn` (built into Mermaid 11; fixed `handDrawnSeed` so renders are stable). Precise/reference diagrams use the classic look. Dark-mode text colors need explicit theme overrides (known rough edge). This plugs into `MermaidDiagram` from curriculum Sprint 0.
@@ -325,12 +325,16 @@ Content (curriculum sprints, Python-for-DSA ramp) starts after UI-4, one topic a
 
 | # | Decision |
 | :--- | :--- |
-| 1 | **Vocabulary** Track → Module → Lesson → Practice, and a **top bar** replacing the left sidebar (track outline only inside tracks/lessons) |
+| 1 | **Vocabulary** Track → Module → Lesson → Practice. ~~Top bar replacing the left sidebar~~ (superseded by #7) |
 | 2 | **Light theme by default + a matching dark theme**; the neon-on-black look is retired |
 | 3 | **Ranks**: Intern → Junior → Engineer → Senior → Staff → Principal (tiers I–III) → Apex |
-| 4 | **Logo refreshed** in UI-1 alongside color and type |
+| 4 | ~~Logo refreshed in UI-1~~ (superseded by #9) |
 | 5 | **System Design merged** into the normal track/lesson layout (UI-5) |
 | 6 | The landing skill the owner meant is **Impeccable** (already the main design skill); no extra skill to evaluate |
+| 7 | **Left sidebar kept, redesigned** (8 Dec 2026): there is too much to reach from a top bar. Plain-word groups, all tracks visible, Resume under Private. Spec in § 2.1 |
+| 8 | **Visual direction: Route Map** (8 Dec 2026), chosen over Summit Survey and Margin Notes on `/design`. Tracks are lines, modules/lessons are stations; near-white/near-black grounds, one signal orange (`#b93d0a` light / `#ff7a3d` dark); Schibsted Grotesk headings, Inter text, JetBrains Mono code. Tokens: `frontend/src/design/tokens.css` |
+| 9 | **Logo: keep the current mark**, recoloured to the theme (8 Dec 2026) |
+| 10 | **Lesson page: none of the three previews approved** (8 Dec 2026). Redesign is open; see UI-1 notes |
 
 Working rule from the owner: **install each skill when the phase that needs it starts, and do not write UI code without the skill that phase lists in § 9.**
 

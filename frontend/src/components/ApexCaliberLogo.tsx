@@ -22,11 +22,12 @@ const ApexCaliberLogo: FC<ApexCaliberLogoProps> = ({
 
   return (
     <span className={`inline-flex items-center ${dimensions.gap} ${className}`}>
-      <span className={`grid ${dimensions.mark} shrink-0 place-items-center rounded-lg border border-[#00F59B] bg-[#00F59B]`}>
+      {/* Colours are themable (--logo-*) so the UI-1 palette can recolour the mark; fallbacks keep today's look. */}
+      <span className={`grid ${dimensions.mark} shrink-0 place-items-center rounded-lg border border-[var(--logo-bg,#00F59B)] bg-[var(--logo-bg,#00F59B)]`}>
         <svg viewBox="0 0 40 40" fill="none" className="h-[78%] w-[78%]" aria-hidden="true">
-          <path d="M4 30 12 23l4 3L25 8l11 22" stroke="#08090A" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M11 33c4-7 8-3 12-9 2-3 3-6 2-10" stroke="#065F46" strokeWidth="1.6" strokeLinecap="round" strokeDasharray="2.4 3.2" />
-          <circle cx="25" cy="8" r="2.3" fill="#08090A" />
+          <path d="M4 30 12 23l4 3L25 8l11 22" stroke="var(--logo-ink, #08090A)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M11 33c4-7 8-3 12-9 2-3 3-6 2-10" stroke="var(--logo-trail, #065F46)" strokeWidth="1.6" strokeLinecap="round" strokeDasharray="2.4 3.2" />
+          <circle cx="25" cy="8" r="2.3" fill="var(--logo-ink, #08090A)" />
         </svg>
       </span>
       {showText && variant !== 'icon-only' && (
