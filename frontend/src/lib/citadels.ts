@@ -145,8 +145,8 @@ const STUDIO_TRACK_DEFINITIONS: Array<{ id: string; title?: string; to?: string;
   },
   {
     id: 'ai_resume',
-    tag: 'RAG & Defense',
-    blurb: 'Embedding retrieval, vector RAG pipelines, agent state graphs, and defense drills.',
+    tag: 'RAG & Agents',
+    blurb: 'Embedding retrieval, vector RAG pipelines, and agent state graphs.',
   },
 ]
 

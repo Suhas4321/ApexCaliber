@@ -7,7 +7,7 @@ import {
   Globe,
   Network,
   Server,
-  Sparkles,
+  BrainCircuit,
   Terminal,
   type LucideProps,
 } from 'lucide-react'
@@ -18,7 +18,7 @@ const CITADEL_ICON_COMPONENTS = {
   sql_dbms: Database,
   os_concurrency: Cpu,
   backend_apis: Server,
-  ai_resume: Sparkles,
+  ai_resume: BrainCircuit,
   computer_networking: Globe,
   system_design: Network,
   // Ids used by the /design specimen.
@@ -28,7 +28,7 @@ const CITADEL_ICON_COMPONENTS = {
   networking: Globe,
   backend: Server,
   infra: Container,
-  genai: Sparkles,
+  genai: BrainCircuit,
   'system-design': Network,
 } as const
 

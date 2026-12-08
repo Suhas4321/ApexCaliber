@@ -22,7 +22,10 @@ import { isLessonPath, trackFromPath } from '../lib/routes'
 import ApexCaliberLogo from './ApexCaliberLogo'
 import { CitadelIcon } from './CitadelIcon'
 
-const WORLD_NAMES = new Map((curriculum as { worlds: { id: number; name: string }[] }).worlds.map((w) => [w.id, w.name]))
+const WORLDS = (curriculum as { worlds: { id: number; name: string; status?: string }[] }).worlds
+const WORLD_NAMES = new Map(WORLDS.map((w) => [w.id, w.name]))
+// Archived modules (the private Resume Defense module) never appear under a public track.
+const ARCHIVED = new Set(WORLDS.filter((w) => w.status === 'archived').map((w) => w.id))
 const EASE_OUT = [0.23, 1, 0.32, 1] as const
 
 function useActive() {
@@ -100,7 +103,7 @@ export function AppSidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: (
           {group('Tracks')}
           {STUDIO_TRACKS.map((t) => {
             const here = activeTrack === t.id
-            const modules = t.citadel?.worldIds ?? []
+            const modules = (t.citadel?.worldIds ?? []).filter((id) => !ARCHIVED.has(id))
             const open = openTrack === t.id && !rail && modules.length > 0
             return (
               <div key={t.id}>
