@@ -21,14 +21,20 @@ const RAIL_KEY = 'apex-sidebar-rail'
 /**
  * App shell (UI-2 step 4; decision #11, inset layout). The sidebar sits on the page ground; pages render
  * in a raised panel whose header holds the toggle, breadcrumb and account. Lessons and System Design get
- * the room: the sidebar folds to its icon rail there and returns to the saved choice elsewhere.
+ * the room: System Design folds the sidebar to its icon rail, lessons hide it until you reach the left edge.
  */
 function AppShell() {
   const { pathname, search, hash } = useLocation()
   const auth = useAuth()
   const [mode] = useTheme()
   const rootRef = useRef<HTMLDivElement>(null)
-  const roomy = isLessonPath(pathname) || isSystemDesignPath(pathname)
+  const lesson = isLessonPath(pathname)
+  const roomy = lesson || isSystemDesignPath(pathname)
+  // Lessons hide the sidebar completely; it slides over the page when you touch the left edge,
+  // press the header toggle or Ctrl+B, and goes away when you leave it or press Escape.
+  const [peek, setPeek] = useState(false)
+  const [peekPath, setPeekPath] = useState(pathname)
+  if (peekPath !== pathname) { setPeekPath(pathname); setPeek(false) }
   const saved = () => { try { return localStorage.getItem(RAIL_KEY) === 'true' } catch { return false } }
   const [rail, setRail] = useState(() => roomy || saved())
   // Clicks fold the sidebar smoothly; the keyboard shortcut and page changes are instant.
@@ -52,11 +58,12 @@ function AppShell() {
   // ⌘B / Ctrl+B toggles the sidebar. Instant: keyboard actions never animate.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === 'b' && (e.metaKey || e.ctrlKey) && !e.altKey) { e.preventDefault(); toggleRail(false) }
+      if (e.key.toLowerCase() === 'b' && (e.metaKey || e.ctrlKey) && !e.altKey) { e.preventDefault(); if (lesson) setPeek((p) => !p); else toggleRail(false) }
+      if (e.key === 'Escape' && lesson) setPeek(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [toggleRail])
+  }, [toggleRail, lesson])
 
   useEffect(() => {
     const names: Record<string, string> = { '/home': 'Home', '/curriculum': 'Table of contents', '/progress': 'Progress', '/practice': 'Practice', '/finder': 'Pattern finder', '/tracks/system-design': 'System Design', '/private/resume': 'Resume Grill', '/playground': 'Playground', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
@@ -106,6 +113,17 @@ function AppShell() {
     <MotionConfig reducedMotion="user">
       <div ref={rootRef} data-ds data-mode={mode} className="app-shell min-h-screen lg:flex">
         {skip}
+        {lesson ? (peek ? (
+          <aside className="ds-aside-peek no-print hidden lg:block fixed inset-y-0 left-0 z-50 w-[268px]" aria-label="Sidebar"
+            onMouseLeave={() => setPeek(false)}
+            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setPeek(false) }}>
+            <div className="ds-scroll-quiet h-full overflow-y-auto overflow-x-hidden">
+              <AppSidebar rail={false} />
+            </div>
+          </aside>
+        ) : (
+          <div className="no-print hidden lg:block fixed inset-y-0 left-0 z-40 w-3" aria-hidden onMouseEnter={() => setPeek(true)} />
+        )) : (
         <aside className="ds-aside no-print hidden lg:block sticky top-0 h-screen shrink-0" data-animate={animate} style={{ width: rail ? 64 : 268 }}>
           <div className="ds-scroll-quiet h-full overflow-y-auto overflow-x-hidden">
             <AppSidebar rail={rail} />
@@ -114,11 +132,12 @@ function AppShell() {
           <button onClick={() => toggleRail(true)} aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'} title={`${rail ? 'Expand' : 'Collapse'} sidebar (${isMac ? '⌘' : 'Ctrl+'}B)`}
             tabIndex={-1} className="ds-edge-rail absolute inset-y-0 -right-2 w-4 cursor-ew-resize" />
         </aside>
+        )}
 
-        <div className="flex-1 min-w-0 lg:py-2 lg:pr-2">
+        <div className={`flex-1 min-w-0 lg:py-2 lg:pr-2 ${lesson ? 'lg:pl-2' : ''}`}>
           {/* Inset panel: owns the header, so every page has its context and actions at the top. */}
           <div className="min-h-screen lg:min-h-[calc(100vh-16px)] lg:rounded-[var(--ds-radius-l)] lg:border" style={{ background: 'var(--ds-surface)', borderColor: 'var(--ds-line)' }}>
-            <AppHeader container={rootRef} rail={rail} onRail={() => toggleRail(true)} />
+            <AppHeader container={rootRef} rail={lesson ? !peek : rail} onRail={() => (lesson ? setPeek((p) => !p) : toggleRail(true))} />
             <CommandPalette />
             <main id="main-content" tabIndex={-1} className="min-w-0">{page}</main>
           </div>

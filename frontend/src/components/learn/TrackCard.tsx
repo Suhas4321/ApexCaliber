@@ -5,27 +5,9 @@
  * Art loads lazily per card (one SVG per track, recoloured through --ds-ill-* tokens).
  * Styles live in design/tokens.css (.ds-track-card).
  */
-import { useEffect, useState } from 'react'
 import { ArrowRight, Check } from 'lucide-react'
 import { Link } from 'react-router-dom'
-
-const ART = import.meta.glob<string>('../../assets/illustrations/tracks/*.svg', { query: '?raw', import: 'default' })
-
-function useTrackArt(id: string): string | null {
-  const [svg, setSvg] = useState<string | null>(null)
-  useEffect(() => {
-    const load = ART[`../../assets/illustrations/tracks/${id}.svg`]
-    if (!load) return
-    let alive = true
-    load().then((raw) => {
-      if (alive) setSvg(raw)
-    }, () => {})
-    return () => {
-      alive = false
-    }
-  }, [id])
-  return svg
-}
+import { useTrackArt } from './useTrackArt'
 
 export interface TrackNextAction {
   verb: 'Start' | 'Continue' | 'Practice'

@@ -1,13 +1,12 @@
 import * as Accordion from '@radix-ui/react-accordion'
-import { ArrowRight, ChevronDown, FileText } from 'lucide-react'
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { ArrowRight, Check, ChevronDown, FileText, Lock } from 'lucide-react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { LearningPath } from '../api/learningTypes'
 import type { QuestionSummary, World } from '../api/types'
 import { displayTitle } from '../components/learn/format'
-import LessonRow, { type LessonRowData } from '../components/learn/LessonRow'
-import TrackRail from '../components/learn/TrackRail'
+import { useTrackArt } from '../components/learn/useTrackArt'
 import { ErrorNote, Skeleton } from '../components/ui'
 import { hostedAuthEnabled } from '../lib/auth'
 import { safeReturnPath } from '../lib/authNavigation'
@@ -15,7 +14,6 @@ import { CITADELS, STUDIO_TRACKS, type Citadel } from '../lib/citadels'
 import { useGrimoire } from '../lib/grimoire'
 import { questUrl } from '../lib/journey'
 import { useTrackProgress, type TrackProgress } from '../lib/useTrackProgress'
-import DifficultyTag from '../components/learn/DifficultyTag'
 
 type LessonModule = LearningPath['modules'][number]
 
@@ -29,7 +27,19 @@ type Topic =
 
 const two = (n: number) => String(n).padStart(2, '0')
 const topicName = (name: string) => name.replace(/ — .*/, '')
-const shell = 'mx-auto max-w-[1320px] px-[var(--shell-px)]'
+const shell = 'mx-auto max-w-7xl px-[var(--shell-px)]'
+
+/** Order and stage of each track, as on Home; drives the small label above the track heading. */
+const TRACK_META: Record<string, { n: number; stage: string }> = {
+  dsa: { n: 1, stage: 'Foundations' },
+  python_data: { n: 2, stage: 'Foundations' },
+  sql_dbms: { n: 3, stage: 'Systems' },
+  os_concurrency: { n: 4, stage: 'Systems' },
+  backend_apis: { n: 5, stage: 'Backend' },
+  computer_networking: { n: 6, stage: 'Systems' },
+  system_design: { n: 7, stage: 'Architecture' },
+  ai_resume: { n: 8, stage: 'GenAI' },
+}
 
 export default function TrackPage() {
   const { citadelId = '' } = useParams()
@@ -43,7 +53,7 @@ export default function TrackPage() {
 
   const topics: Topic[] = [
     ...(paths[citadel.id]?.modules ?? []).filter((m) => m.lessons.length > 0).map((m): Topic => ({
-      kind: 'lessons', key: m.id, title: displayTitle(m.title), sub: `Lessons · ${m.summary}`,
+      kind: 'lessons', key: m.id, title: displayTitle(m.title), sub: m.summary,
       done: m.lessons.filter((l) => l.mastered).length, total: m.lessons.length, module: m,
     })),
     ...citadel.worldIds.flatMap((id): Topic[] => {
@@ -71,29 +81,16 @@ function nextStep(citadelId: string, track: TrackProgress, topics: Topic[]) {
   return { label: `${pick.q.progress.status === 'new' ? 'Start' : 'Continue'}: ${pick.q.title}`, to: questUrl(pick.q), topic: pick.key }
 }
 
-/** Where "Resume" goes inside one topic: the next lesson, or review due, in progress, then first unsolved. */
-function topicNext(t: Topic, citadelId: string) {
-  if (t.kind === 'lessons') {
-    const l = t.module.lessons.find((x) => x.ready && !x.mastered)
-    if (!l) return null
-    return { label: `${t.done ? 'Continue' : 'Start'}: ${displayTitle(l.title)}`, to: `/tracks/${citadelId}/${l.id}${citadelId === 'dsa' ? '?practice=contains-duplicate' : ''}` }
-  }
-  const qs = t.world.questions
-  const q = qs.find((x) => x.progress.status === 'review_due') ?? qs.find((x) => x.progress.status === 'in_progress') ?? qs.find((x) => !x.progress.solved)
-  return q ? { label: `${q.progress.status === 'new' ? 'Start' : 'Resume'}: ${q.title}`, to: questUrl(q) } : null
-}
-
 function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: TrackProgress; topics: Topic[] }) {
   const [params] = useSearchParams()
   const navType = useNavigationType()
   const { key: locationKey } = useLocation()
   const navigate = useNavigate()
+  const art = useTrackArt(citadel.id)
   const asked = params.get('module')
   const next = nextStep(citadel.id, track, topics)
   const valid = (k: string | null | undefined): k is string => !!k && topics.some((t) => t.key === k)
   const [open, setOpen] = useState<string[]>(() => [valid(asked) ? asked : valid(next?.topic) ? next.topic : topics[0].key])
-  // The panel follows the topic you last opened or focused (not hover: it would flicker and skips touch and keyboard).
-  const [focusKey, setFocusKey] = useState(open[0])
   const [seen, setSeen] = useState(asked)
   const [skipping, setSkipping] = useState(false)
   const [skipError, setSkipError] = useState<string | null>(null)
@@ -102,7 +99,6 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
   if (asked !== seen) {
     setSeen(asked)
     if (valid(asked) && !open.includes(asked)) setOpen([...open, asked])
-    if (valid(asked)) setFocusKey(asked)
   }
 
   useEffect(() => {
@@ -131,174 +127,206 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
     }
   }
 
+  const studio = STUDIO_TRACKS.find((t) => t.id === citadel.id)
+  const title = studio?.title ?? citadel.shortName
+  const split = title.lastIndexOf(' ')
+  const meta = TRACK_META[citadel.id]
   const total = track.lessonsTotal + track.practiceTotal
-  const focused = topics.find((t) => t.key === focusKey) ?? topics[0]
-  const onOpenChange = (value: string[]) => {
-    const added = value.find((k) => !open.includes(k))
-    if (added) setFocusKey(added)
-    setOpen(value)
-  }
-  const title = STUDIO_TRACKS.find((t) => t.id === citadel.id)?.title ?? citadel.shortName
+  const done = track.lessonsDone + track.practiceSolved
+  const share = total ? done / total : 0
 
   return (
-    // Two columns once the content area (not the window) is 1000px wide: a collapsed sidebar counts.
-    <div className={`${shell} pb-16 @container`}>
-      <div className="grid gap-x-10 @min-[1000px]:grid-cols-[minmax(0,68fr)_minmax(0,32fr)]">
-      <div className="min-w-0">
-      <div className="pt-8 sm:pt-10 grid gap-5 md:grid-cols-[1fr_auto] md:items-end">
-        <div>
-          <h1 className="ds-display text-[32px] sm:text-[38px] leading-[1.1] font-[650]">{title}</h1>
-          <p className="ds-num mt-2 text-[15px]" style={{ color: 'var(--ds-text-2)' }}>
-            {track.practiceTotal > 0 && `${track.practiceSolved} of ${track.practiceTotal} solved`}
-            {track.practiceTotal > 0 && track.lessonsTotal > 0 && ' · '}
-            {track.lessonsTotal > 0 && `${track.lessonsDone} of ${track.lessonsTotal} lessons`}
+    <div className={`${shell} pb-20`}>
+      {/* ── Intro: label, heading, what the track covers, counts and the next step; the track's art on the right ── */}
+      <header className="pt-8 sm:pt-14 grid gap-6 md:gap-12 md:grid-cols-[minmax(0,1.3fr)_minmax(0,0.7fr)] md:items-center">
+        <div className="min-w-0">
+          {meta && (
+            <p className="ds-home-eyebrow flex items-center gap-3">
+              <span className="h-px w-8 shrink-0" style={{ background: 'var(--ds-accent)' }} aria-hidden />
+              Track {two(meta.n)} · {meta.stage}
+            </p>
+          )}
+          <h1 className="ds-display mt-6 text-[38px] sm:text-[48px] xl:text-[56px] leading-[1.03] font-[650] tracking-[-0.035em] [text-wrap:balance]">
+            {split > 0 ? <>{title.slice(0, split + 1)}<span style={{ color: 'var(--ds-display-accent)' }}>{title.slice(split + 1)}</span></> : title}
+          </h1>
+          {studio?.blurb && (
+            <p className="mt-5 max-w-[52ch] text-[16px] sm:text-[18px] leading-[1.6]" style={{ color: 'var(--ds-text-2)' }}>{studio.blurb}</p>
+          )}
+          <p className="ds-num mt-5 flex flex-wrap gap-x-6 gap-y-1 text-[14px]" style={{ color: 'var(--ds-text-2)' }}>
+            <span><b className="font-[600]" style={{ color: 'var(--ds-text)' }}>{topics.length}</b> topics</span>
+            {track.lessonsTotal > 0 && <span><b className="font-[600]" style={{ color: 'var(--ds-text)' }}>{track.lessonsTotal}</b> lessons</span>}
+            {track.practiceTotal > 0 && <span><b className="font-[600]" style={{ color: 'var(--ds-text)' }}>{track.practiceTotal}</b> practice problems</span>}
           </p>
-        </div>
-        <div className="grid gap-2 justify-items-start md:justify-items-end">
-          {next && <Link to={next.to} className="ds-btn ds-btn--primary ds-btn--l">{next.label} <ArrowRight size={17} aria-hidden /></Link>}
+          <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3">
+            {next && <Link to={next.to} className="ds-btn ds-btn--primary ds-btn--l max-w-full"><span className="truncate">{next.label}</span> <ArrowRight size={17} aria-hidden className="shrink-0" /></Link>}
+            <span className="ds-num flex items-center gap-2.5 text-[13px]" style={{ color: 'var(--ds-text-2)' }}>
+              <span className="ds-roadmap-bar w-[140px]" role="progressbar" aria-label="Progress through the track" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done}>
+                <span style={{ '--fill': share } as CSSProperties} />
+              </span>
+              {done} of {total} done
+            </span>
+          </div>
           {citadel.id === 'dsa' && track.next && !hostedAuthEnabled && (
-            <button type="button" className="ds-btn ds-btn--ghost ds-btn--s" disabled={skipping} aria-busy={skipping} onClick={skipToPractice}>
+            <button type="button" className="ds-btn ds-btn--ghost ds-btn--s mt-3 -ml-2" disabled={skipping} aria-busy={skipping} onClick={skipToPractice}>
               {skipping ? 'Unlocking practice…' : 'I already know Python, skip to practice'}
             </button>
           )}
+          {skipError && <div className="mt-3"><ErrorNote message={skipError} /></div>}
         </div>
-      </div>
-      {skipError && <div className="mt-3"><ErrorNote message={skipError} /></div>}
-      <TrackRail fill={total ? (track.lessonsDone + track.practiceSolved) / total : 0} />
+        <div
+          className="order-first md:order-none mx-auto w-full max-w-[240px] md:max-w-[380px] aspect-square [&>svg]:block [&>svg]:w-full [&>svg]:h-full"
+          aria-hidden
+          dangerouslySetInnerHTML={art ? { __html: art } : undefined}
+        />
+      </header>
 
-      <Accordion.Root type="multiple" value={open} onValueChange={onOpenChange} className="ds-topics mt-8">
-        {topics.map((t, i) => <TopicItem key={t.key} topic={t} n={i + 1} citadelId={citadel.id} onFocusTopic={setFocusKey} />)}
-      </Accordion.Root>
-      </div>
-      <aside className="hidden @min-[1000px]:block pt-8 sm:pt-10" aria-label="Topic details">
-        <FocusPanel key={focused.key} topic={focused} citadelId={citadel.id} />
-      </aside>
-      </div>
+      {/* ── Roadmap: one line down the left with a node per topic; each topic opens its rows in place ── */}
+      <section className="mt-16 sm:mt-20" aria-labelledby="roadmap-heading">
+        <h2 id="roadmap-heading" className="ds-display text-[24px] sm:text-[26px] font-[650] tracking-[-0.015em]">Roadmap</h2>
+        <p className="mt-1 text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>{topics.length} topics, in order. Each one builds on the last.</p>
+        <Accordion.Root type="multiple" value={open} onValueChange={setOpen} className="ds-roadmap mt-7">
+          {topics.map((t, i) => <TopicItem key={t.key} topic={t} n={i + 1} citadelId={citadel.id} current={t.key === next?.topic} />)}
+        </Accordion.Root>
+      </section>
     </div>
   )
 }
 
-const TIERS = ['Easy', 'Medium', 'Hard'] as const
-
-/** Sticky details for the focused topic: what it is about, solved by difficulty, and where to go next. */
-function FocusPanel({ topic: t, citadelId }: { topic: Topic; citadelId: string }) {
+function TopicItem({ topic: t, n, citadelId, current }: { topic: Topic; n: number; citadelId: string; current: boolean }) {
   const openGuide = useGrimoire()
-  const go = topicNext(t, citadelId)
+  const complete = t.total > 0 && t.done >= t.total
+  const state = complete ? 'done' : current ? 'current' : 'todo'
+  const unit = t.kind === 'lessons' ? 'lessons' : 'problems'
   return (
-    <div className="ds-focus-panel">
-      <p className="text-[13px] font-[600]" style={{ color: 'var(--ds-text-3)' }}>{t.kind === 'lessons' ? 'Lesson module' : 'Practice topic'}</p>
-      <h2 className="ds-display mt-1 text-[21px] leading-[1.25] font-[650]">{t.title}</h2>
-      {t.kind === 'practice' ? <>
-        {t.world.tagline && <p className="mt-2 text-[15px] leading-relaxed" style={{ color: 'var(--ds-text-2)' }}>{t.world.tagline}</p>}
-        {t.world.core_idea && <p className="mt-4 text-[14.5px] leading-relaxed">{t.world.core_idea}</p>}
-        <dl className="mt-5 grid gap-3">
-          {TIERS.map((d) => {
-            const qs = t.world.questions.filter((q) => q.difficulty === d)
-            if (!qs.length) return null
-            const solved = qs.filter((q) => q.progress.solved).length
-            return (
-              <div key={d} className="grid grid-cols-[64px_1fr_auto] items-center gap-3 text-[13.5px]">
-                <dt style={{ color: 'var(--ds-text-2)' }}>{d}</dt>
-                <span className="ds-topic-bar" aria-hidden><span style={{ '--fill': solved / qs.length } as CSSProperties} /></span>
-                <dd className="ds-num" style={{ color: 'var(--ds-text-2)' }}>{solved} / {qs.length}<span className="sr-only"> solved</span></dd>
-              </div>
-            )
-          })}
-        </dl>
-      </> : <>
-        <p className="mt-2 text-[15px] leading-relaxed" style={{ color: 'var(--ds-text-2)' }}>{t.module.summary}</p>
-        <p className="ds-num mt-4 text-[14px]" style={{ color: 'var(--ds-text-2)' }}>{t.done} of {t.total} lessons done</p>
-      </>}
-      <div className="mt-6 grid gap-2">
-        {go && <Link to={go.to} title={go.label} className="ds-btn ds-btn--primary justify-between min-w-0"><span className="min-w-0 truncate">{go.label}</span><ArrowRight size={16} aria-hidden className="shrink-0" /></Link>}
-        {t.kind === 'practice' && <button type="button" className="ds-btn ds-btn--secondary" onClick={() => openGuide(t.world.id)}><FileText size={15} aria-hidden /> Open topic guide</button>}
+    <Accordion.Item value={t.key} id={`topic-${t.key}`} className="ds-roadmap-topic" data-node={state}>
+      <span className="ds-roadmap-node" aria-hidden>{complete ? <Check size={15} strokeWidth={3} /> : two(n)}</span>
+      <div className="ds-roadmap-body">
+        <Accordion.Header className="ds-roadmap-head">
+          {/* The trigger's ::after covers the whole head, so the count and chevron toggle too. */}
+          <Accordion.Trigger className="ds-roadmap-trigger">
+            <span className="ds-roadmap-kicker">{t.kind === 'lessons' ? 'Lessons' : 'Practice'} · {two(n)}</span>
+            <span className="ds-roadmap-title">{t.title}</span>
+            {t.sub && <span className="ds-roadmap-desc">{t.sub}</span>}
+            <span className="sr-only">, {t.done} of {t.total} {unit} done{complete ? ', complete' : current ? ', you are here' : ''}</span>
+          </Accordion.Trigger>
+          <span className="ds-roadmap-meta" aria-hidden>
+            <span className="ds-num">{t.done} / {t.total} {unit}</span>
+            <span className="ds-roadmap-bar w-[72px]"><span style={{ '--fill': t.total ? t.done / t.total : 0 } as CSSProperties} /></span>
+            <ChevronDown size={18} className="ds-roadmap-chev" />
+          </span>
+        </Accordion.Header>
+        <Accordion.Content className="ds-accordion-content ds-roadmap-content">
+          {t.kind === 'practice' && (
+            <button type="button" className="ds-btn ds-btn--ghost ds-btn--s mb-2 -ml-2" onClick={() => openGuide(t.world.id)}>
+              <FileText size={15} aria-hidden /> Topic guide
+            </button>
+          )}
+          {t.kind === 'lessons' ? <LessonList citadelId={citadelId} module={t.module} /> : <QuestionList world={t.world} />}
+        </Accordion.Content>
       </div>
-    </div>
-  )
-}
-
-function TopicItem({ topic: t, n, citadelId, onFocusTopic }: { topic: Topic; n: number; citadelId: string; onFocusTopic: (key: string) => void }) {
-  const openGuide = useGrimoire()
-  const unit = t.kind === 'lessons' ? 'lessons done' : 'solved'
-  const go = topicNext(t, citadelId)
-  return (
-    <Accordion.Item value={t.key} id={`topic-${t.key}`} className="ds-topic">
-      <Accordion.Header className="ds-topic-head">
-        <span className="ds-topic-n" aria-hidden>{two(n)}</span>
-        {/* The trigger's ::after covers the whole row, so the count and chevron toggle too. */}
-        <Accordion.Trigger className="ds-topic-trigger" onFocus={() => onFocusTopic(t.key)}>
-          <span className="ds-topic-title">{t.title}</span>
-          <span className="ds-topic-sub">{t.sub}</span>
-          <span className="sr-only">, {t.done} of {t.total} {unit}</span>
-        </Accordion.Trigger>
-        <span className="ds-topic-count ds-num" aria-hidden>{t.done} / {t.total}</span>
-        <ChevronDown size={17} className="ds-topic-chev" aria-hidden />
-      </Accordion.Header>
-      <Accordion.Content className="ds-accordion-content">
-        {/* Narrow layouts have no panel: its two actions sit at the top of the open topic. */}
-        <div className="ds-topic-actions @min-[1000px]:hidden">
-          {go && <Link to={go.to} className="ds-btn ds-btn--secondary ds-btn--s">{go.label} <ArrowRight size={15} aria-hidden /></Link>}
-          {t.kind === 'practice' && <button type="button" className="ds-btn ds-btn--ghost ds-btn--s" onClick={() => openGuide(t.world.id)}><FileText size={15} aria-hidden /> Topic guide</button>}
-        </div>
-        {t.kind === 'lessons' ? <LessonList citadelId={citadelId} module={t.module} /> : <QuestionList world={t.world} />}
-      </Accordion.Content>
     </Accordion.Item>
+  )
+}
+
+type RowState = 'done' | 'current' | 'todo' | 'locked'
+interface Row {
+  key: string
+  title: string
+  to: string
+  state: RowState
+  /** Status words on the right ("In progress", "Up next", "Done"); omitted rows say nothing. */
+  status?: string
+  /** One line under the title, only on the current row. */
+  summary?: string
+  difficulty?: string
+  /** Locked lessons: what to learn first (said to screen readers and in the tooltip). */
+  lockedBy?: string
+}
+
+const TONE: Record<string, string> = { Easy: 'var(--ds-success)', Medium: 'var(--ds-warning)', Hard: 'var(--ds-danger)' }
+
+function Rows({ rows, label }: { rows: Row[]; label: string }) {
+  return (
+    <ol className="ds-roadmap-rows" aria-label={label}>
+      {rows.map((r, i) => (
+        <li key={r.key} data-state={r.state} aria-current={r.state === 'current' ? 'step' : undefined} style={{ '--i': i } as CSSProperties}>
+          <span className="ds-roadmap-row-n" aria-hidden>
+            {r.state === 'done' ? <Check size={15} strokeWidth={2.5} /> : r.state === 'locked' ? <Lock size={13} /> : two(i + 1)}
+          </span>
+          <span className="min-w-0">
+            <Link to={r.to} className="ds-roadmap-row-title" title={r.lockedBy ? `Learn first: ${r.lockedBy}` : undefined}>
+              {r.title}
+              {r.lockedBy && <span className="sr-only">, locked: learn {r.lockedBy} first</span>}
+            </Link>
+            {r.summary && <span className="ds-roadmap-row-sum">{r.summary}</span>}
+          </span>
+          {r.difficulty ? <span className="ds-roadmap-row-diff" style={{ color: TONE[r.difficulty] }}>{r.difficulty}</span> : <span />}
+          <span className="ds-roadmap-row-status" data-tone={r.state}>{r.status}</span>
+        </li>
+      ))}
+    </ol>
   )
 }
 
 function LessonList({ citadelId, module }: { citadelId: string; module: LessonModule }) {
   const next = module.lessons.find((l) => l.ready && !l.mastered)
   const lessonTo = (id: string) => `/tracks/${citadelId}/${id}`
-  const rows: LessonRowData[] = module.lessons.map((l) => {
+  const rows: Row[] = module.lessons.map((l) => {
     const first = l.prerequisite_details.find((p) => !p.mastered)
+    const state: RowState = l.mastered ? 'done' : l.id === next?.id ? 'current' : l.ready ? 'todo' : 'locked'
     return {
       key: l.id,
       title: displayTitle(l.title),
-      summary: l.summary,
-      state: l.mastered ? 'done' : l.id === next?.id ? 'current' : l.ready ? 'next' : 'locked',
-      note: 'Up next',
       to: lessonTo(l.id),
-      first: first && { title: displayTitle(first.title), to: lessonTo(first.id) },
+      state,
+      status: state === 'done' ? 'Done' : state === 'current' ? 'Up next' : state === 'locked' ? 'Locked' : '',
+      summary: state === 'current' ? l.summary : undefined,
+      lockedBy: state === 'locked' && first ? displayTitle(first.title) : undefined,
     }
   })
   return <>
-    <Rows rows={rows} />
+    <Rows rows={rows} label={`${displayTitle(module.title)} lessons`} />
     {module.practice_challenges.length > 0 && <>
-      <p className="ds-topic-caption">Practice with these ideas</p>
-      <Rows rows={module.practice_challenges.map((c) => ({ key: c.slug, title: c.title, summary: '', state: 'next', to: `/practice/${c.slug}` }))} />
+      <p className="ds-roadmap-caption">Practice with these ideas</p>
+      <Rows label="Practice with these ideas" rows={module.practice_challenges.map((c) => ({ key: c.slug, title: c.title, to: `/practice/${c.slug}`, state: 'todo' as const }))} />
     </>}
   </>
 }
 
 function QuestionList({ world }: { world: World }) {
-  if (!world.questions.length) return <p className="ds-topic-caption">Questions for this topic are being prepared. The topic guide is ready.</p>
+  if (!world.questions.length) return <p className="ds-roadmap-caption">Questions for this topic are being prepared. The topic guide is ready.</p>
   const next = world.questions.find((q) => q.progress.status === 'review_due' || q.progress.status === 'in_progress')
-  return <Rows rows={world.questions.map((q) => questionRow(q, q.slug === next?.slug))} />
+  return <Rows label={`${topicName(world.name)} problems`} rows={world.questions.map((q) => questionRow(q, q.slug === next?.slug))} />
 }
 
-function questionRow(q: QuestionSummary, isNext: boolean): LessonRowData {
+function questionRow(q: QuestionSummary, isNext: boolean): Row {
   const s = q.progress.status
+  const state: RowState = s === 'solved' ? 'done' : isNext || s === 'review_due' || s === 'in_progress' ? 'current' : 'todo'
   return {
     key: q.slug,
     title: q.title,
-    summary: q.patterns.slice(0, 2).join(' · '),
-    state: s === 'solved' ? 'done' : isNext || s === 'review_due' || s === 'in_progress' ? 'current' : 'next',
-    note: s === 'review_due' ? 'Review due' : 'In progress',
     to: questUrl(q),
-    tag: <DifficultyTag difficulty={q.difficulty} />,
+    state,
+    status: s === 'solved' ? 'Solved' : s === 'review_due' ? 'Review due' : state === 'current' ? 'In progress' : 'Not started',
+    difficulty: q.difficulty,
   }
-}
-
-function Rows({ rows }: { rows: LessonRowData[] }): ReactNode {
-  return <ol className="ds-index ds-index--dense ds-index--nested">{rows.map((r, i) => <LessonRow key={r.key} n={i + 1} lesson={r} />)}</ol>
 }
 
 function TrackSkeleton() {
   return (
     <div className={`${shell} pb-16`} role="status" aria-label="Loading track">
-      <div className="pt-8 sm:pt-10 grid gap-3"><Skeleton className="h-10 w-72 max-w-full rounded-md" /><Skeleton className="h-4 w-56 rounded" /></div>
-      <Skeleton className="mt-9 h-px" />
-      <div className="mt-8 grid gap-2">{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-14 rounded-[var(--ds-radius-s)]" />)}</div>
+      <div className="pt-8 sm:pt-14 grid gap-10 md:grid-cols-[minmax(0,1.3fr)_minmax(0,0.7fr)] md:items-center">
+        <div className="grid gap-4">
+          <Skeleton className="h-4 w-48 rounded" />
+          <Skeleton className="h-12 w-[420px] max-w-full rounded-md" />
+          <Skeleton className="h-4 w-[460px] max-w-full rounded" />
+          <Skeleton className="h-4 w-[360px] max-w-full rounded" />
+          <Skeleton className="mt-3 h-12 w-[300px] max-w-full rounded-[12px]" />
+        </div>
+        <Skeleton className="hidden md:block aspect-square w-full max-w-[380px] mx-auto rounded-[20px]" />
+      </div>
+      <Skeleton className="mt-20 h-7 w-40 rounded" />
+      <div className="mt-8 grid gap-3">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-20 rounded-[var(--ds-radius-s)]" />)}</div>
     </div>
   )
 }
