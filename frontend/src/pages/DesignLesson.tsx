@@ -234,12 +234,16 @@ export default function LessonPage() {
 function Contents({ active, articleRef }: { active: string; articleRef: React.RefObject<HTMLElement | null> }) {
   const listRef = useRef<HTMLOListElement>(null)
   const markerRef = useRef<HTMLSpanElement>(null)
+  const placed = useRef(false)
   const { scrollYProgress } = useScroll({ target: articleRef, offset: ['start start', 'end end'] })
   useLayoutEffect(() => {
     const link = listRef.current?.querySelector<HTMLElement>('[aria-current="true"]')
     if (link && markerRef.current) {
-      markerRef.current.style.height = `${link.offsetHeight}px`
-      markerRef.current.style.transform = `translateY(${link.offsetTop}px)`
+      // 1px base sized with scaleY, so moving between one- and two-line entries animates too.
+      const m = markerRef.current
+      if (!placed.current) m.style.transition = 'none'
+      m.style.transform = `translateY(${link.offsetTop}px) scaleY(${link.offsetHeight})`
+      if (!placed.current) { void m.offsetWidth; m.style.transition = ''; placed.current = true }
     }
   }, [active])
   return (
@@ -247,7 +251,7 @@ function Contents({ active, articleRef }: { active: string; articleRef: React.Re
       <span aria-hidden className="absolute left-0 top-0 bottom-0 w-[2px] rounded-full" style={{ background: 'var(--ds-line)' }} />
       <motion.span aria-hidden className="absolute left-0 top-0 bottom-0 w-[2px] rounded-full origin-top"
         style={{ scaleY: scrollYProgress, background: 'color-mix(in srgb, var(--ds-accent) 35%, var(--ds-line))' }} />
-      <span ref={markerRef} aria-hidden className="ds-toc-marker absolute left-0 top-0 w-[2px] rounded-full" style={{ background: 'var(--ds-accent)' }} />
+      <span ref={markerRef} aria-hidden className="ds-toc-marker absolute left-0 top-0 w-[2px] h-px origin-top" style={{ background: 'var(--ds-accent)' }} />
       {SECTIONS.map(([id, label]) => (
         <li key={id}><a href={`#${id}`} className="ds-toc-link" aria-current={active === id ? 'true' : undefined}>{label}</a></li>
       ))}
@@ -583,7 +587,7 @@ export function FlashcardDeck() {
             <Dialog.Portal forceMount container={container}>
               <Dialog.Overlay asChild forceMount>
                 <motion.div className="fixed inset-0 z-40" style={{ background: 'rgb(0 0 0 / 0.45)' }}
-                  initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} />
+                  initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }} />
               </Dialog.Overlay>
               <div className="fixed inset-0 z-50 grid place-items-center p-4 pointer-events-none">
                 <Dialog.Content asChild forceMount aria-describedby={undefined}
@@ -608,7 +612,7 @@ const MORPH = { duration: 0.35, ease: [0.32, 0.72, 0, 1] as const }
 function BigCard({ card }: { card: Card }) {
   const [long, setLong] = useState(false)
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { duration: 0.2, delay: 0.12 } }} exit={{ opacity: 0, transition: { duration: 0.1 } }}>
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { duration: 0.2, delay: 0.12, ease: [0.23, 1, 0.32, 1] } }} exit={{ opacity: 0, transition: { duration: 0.1, ease: [0.23, 1, 0.32, 1] } }}>
       <div className="flex items-start gap-3 px-5 sm:px-6 py-4 border-b" style={{ borderColor: 'var(--ds-line)', background: 'var(--ds-sunken)' }}>
         <Dialog.Title className="font-[650] text-[18px] leading-snug">“{card.q}”</Dialog.Title>
         <Dialog.Close className="ds-btn ds-btn--ghost ds-btn--s !px-2 ml-auto -mr-2 -mt-1" aria-label="Close card" style={{ color: 'var(--ds-text-2)' }}><X size={18} aria-hidden /></Dialog.Close>

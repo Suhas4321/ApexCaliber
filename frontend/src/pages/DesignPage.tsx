@@ -268,7 +268,7 @@ function AccountMenu() {
               <span>To {RANK.next}</span><span className="ds-num">{RANK.points} / {RANK.needed}</span>
             </div>
             <span className="ds-progress block" role="progressbar" aria-valuenow={RANK.points} aria-valuemin={0} aria-valuemax={RANK.needed} aria-label={`Points to ${RANK.next}`}>
-              <span style={{ width: `${pct}%` }} />
+              <span style={{ transform: `scaleX(${pct / 100})` }} />
             </span>
           </div>
           <div className="border-t pt-1.5 grid" style={{ borderColor: 'var(--ds-line)' }}>
@@ -416,7 +416,7 @@ function ContinueRow() {
                   <span className="font-[650] text-[17px] leading-snug">{l.title}</span>
                   <span className="mt-2.5 flex items-center gap-3">
                     <span className="ds-progress flex-1" role="progressbar" aria-valuenow={l.step} aria-valuemin={0} aria-valuemax={l.steps} aria-label={`${l.title}: step ${l.step} of ${l.steps}`}>
-                      <span style={{ width: `${(l.step / l.steps) * 100}%` }} />
+                      <span style={{ transform: `scaleX(${l.step / l.steps})` }} />
                     </span>
                     <span className="ds-num text-[13px] whitespace-nowrap" style={{ color: 'var(--ds-text-3)' }}>{l.left} min left</span>
                   </span>
@@ -644,7 +644,7 @@ function ProfilePage() {
           <span>{RANK.name} → {RANK.next}</span><span className="ds-num">{RANK.points} / {RANK.needed} points</span>
         </div>
         <span className="ds-progress block mt-2" role="progressbar" aria-valuenow={RANK.points} aria-valuemin={0} aria-valuemax={RANK.needed} aria-label={`Points to ${RANK.next}`}>
-          <span style={{ width: `${pct}%` }} />
+          <span style={{ transform: `scaleX(${pct / 100})` }} />
         </span>
         <p className="mt-3 text-[14px]" style={{ color: 'var(--ds-text-2)' }}>Points come from finished lessons and solved practice, never from time spent.</p>
       </section>

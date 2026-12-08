@@ -183,7 +183,7 @@ function CardsDemo() {
           <span className="flex items-center gap-2.5 font-[650] text-[17px]"><span className="ds-line-bullet" style={{ background: 'var(--ds-track-databases)' }} aria-hidden />Databases &amp; SQL</span>
           <span className="text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>Model data, write queries, and know why one is slow.</span>
           <span className="flex items-center gap-3">
-            <span className="ds-progress flex-1" role="progressbar" aria-valuenow={4} aria-valuemin={0} aria-valuemax={9} aria-label="Databases lessons done"><span style={{ width: '44%' }} /></span>
+            <span className="ds-progress flex-1" role="progressbar" aria-valuenow={4} aria-valuemin={0} aria-valuemax={9} aria-label="Databases lessons done"><span style={{ transform: 'scaleX(0.44)' }} /></span>
             <span className="ds-num text-[13.5px]" style={{ color: 'var(--ds-text-2)' }}>4/9</span>
           </span>
           <span className="text-[14px]" style={{ color: 'var(--ds-text-2)' }}>Next: <span style={{ color: 'var(--ds-text)' }}>Indexes and slow queries</span></span>
@@ -258,11 +258,16 @@ function SlidingTabs({ items, variant, label, children }: { items: string[]; var
   const [value, setValue] = useState(items[0])
   const listRef = useRef<HTMLDivElement>(null)
   const barRef = useRef<HTMLSpanElement>(null)
+  const placed = useRef(false)
   useLayoutEffect(() => {
     const active = listRef.current?.querySelector<HTMLElement>('[data-state="active"]')
     if (active && barRef.current) {
-      barRef.current.style.width = `${active.offsetWidth}px`
-      barRef.current.style.transform = `translateX(${active.offsetLeft}px)`
+      // Fixed 100px base, sized with scaleX: only transform animates (no width transition).
+      // The first placement is instant; only later tab changes slide.
+      const bar = barRef.current
+      if (!placed.current) bar.style.transition = 'none'
+      bar.style.transform = `translateX(${active.offsetLeft}px) scaleX(${active.offsetWidth / 100})`
+      if (!placed.current) { void bar.offsetWidth; bar.style.transition = ''; placed.current = true }
     }
   }, [value])
   const seg = variant === 'segmented'
@@ -369,7 +374,7 @@ function ProgressDemo() {
   return (
     <Panel>
       <Row label="Bar">
-        <span className="ds-progress w-full max-w-[320px]" role="progressbar" aria-valuenow={v} aria-valuemin={0} aria-valuemax={9} aria-label="Lessons done"><span style={{ width: `${(v / 9) * 100}%` }} /></span>
+        <span className="ds-progress w-full max-w-[320px]" role="progressbar" aria-valuenow={v} aria-valuemin={0} aria-valuemax={9} aria-label="Lessons done"><span style={{ transform: `scaleX(${v / 9})` }} /></span>
         <span className="ds-num text-[14px]" style={{ color: 'var(--ds-text-2)' }}>{v}/9</span>
         <button className="ds-btn ds-btn--secondary ds-btn--s" onClick={() => setV((x) => (x >= 9 ? 0 : x + 1))}>Finish a lesson</button>
       </Row>
