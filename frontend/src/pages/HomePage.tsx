@@ -29,7 +29,7 @@ export default function HomePage() {
 
   if (error && !tracks) {
     return (
-      <div className="mx-auto max-w-[1200px] px-[var(--shell-px)] py-10">
+      <div className="mx-auto max-w-7xl px-[var(--shell-px)] py-10">
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-4 border px-4 py-3 rounded-[var(--ds-radius-m)] text-[14px]"
@@ -69,27 +69,25 @@ export default function HomePage() {
   const primaryFocus = started
     ? (focusQueue[0] ?? startHereItem(tracks, paths, worlds, sd.completedIds))
     : startHereItem(tracks, paths, worlds, sd.completedIds)
-  const secondaryFocus = started ? focusQueue.slice(1, 3) : []
 
   const trackCells = buildTrackCells(tracks, worlds, paths, sd.completedIds, sd.solved, sd.total)
   const cellById = new Map(trackCells.map((c) => [c.id, c]))
 
   return (
     <div className="pb-14">
-      {/* ── Section 1: intro (tagline, what ApexCaliber is for, illustration) ── */}
+      {/* ── Section 1: intro (greeting, short heading, one continue line) with the illustration on the right ── */}
       <HomeIntro
         name={name}
         started={started}
         reviewsDue={stats?.reviews_due_today ?? 0}
         statsError={Boolean(statsError)}
         onRetryStats={retryStats}
-      />
+      >
+        {primaryFocus && <ContinuePanel item={primaryFocus} started={started} />}
+      </HomeIntro>
 
-      {/* ── Section 2: glass continue panel (next step, step bar, other items in progress) ── */}
-      {primaryFocus && <ContinuePanel item={primaryFocus} others={secondaryFocus} started={started} />}
-
-      {/* ── Section 3: track cards, one grid (2 / 1 columns) ── */}
-      <section className="mx-auto max-w-[1200px] px-[var(--shell-px)] pt-8" aria-labelledby="tracks-heading">
+      {/* ── Section 2: track cards, one grid (4 / 2 / 1 columns) ── */}
+      <section className="mx-auto max-w-7xl px-[var(--shell-px)] pt-16" aria-labelledby="tracks-heading">
         <div className="flex flex-wrap items-baseline justify-between gap-3">
           <div>
             <h2 id="tracks-heading" className="ds-display text-[22px] font-[650]" style={{ color: 'var(--ds-text)' }}>
@@ -115,7 +113,7 @@ export default function HomePage() {
           })}
         </ul>
       </section>
-      <p className="mx-auto max-w-[1200px] px-[var(--shell-px)] mt-12 text-[12px]" style={{ color: 'var(--ds-text-3)' }}>
+      <p className="mx-auto max-w-7xl px-[var(--shell-px)] mt-12 text-[12px]" style={{ color: 'var(--ds-text-3)' }}>
         Illustrations by{' '}
         <a href="https://storyset.com" target="_blank" rel="noreferrer" className="underline underline-offset-2" style={{ color: 'var(--ds-text-2)' }}>Storyset</a>
       </p>
@@ -423,22 +421,18 @@ function buildTrackCells(
 /** Shape-matched loading skeleton (no animate-pulse; uses Route Map .ds-skeleton). */
 function HomeSkeleton() {
   return (
-    <div className="mx-auto max-w-[1200px] px-[var(--shell-px)] pb-14" role="status" aria-label="Loading your study home">
-      <div className="pt-8 pb-6 border-b" style={{ borderColor: 'var(--ds-line)' }}>
-        <div className="flex justify-between gap-4 pb-5 border-b" style={{ borderColor: 'var(--ds-line)' }}>
-          <div className="ds-skeleton h-4 w-40" />
-          <div className="ds-skeleton h-4 w-64" />
+    <div className="mx-auto max-w-7xl px-[var(--shell-px)] pb-14" role="status" aria-label="Loading your study home">
+      <div className="pt-8 sm:pt-14 pb-4 grid gap-10 md:grid-cols-[minmax(0,1.3fr)_minmax(0,0.7fr)] md:items-center">
+        <div className="grid gap-4">
+          <div className="ds-skeleton h-4 w-44" />
+          <div className="ds-skeleton h-10 w-[520px] max-w-full" />
+          <div className="ds-skeleton h-10 w-[380px] max-w-full" />
+          <div className="ds-skeleton mt-1 h-4 w-[460px] max-w-full" />
+          <div className="ds-skeleton mt-4 h-12 w-[360px] max-w-full rounded-full" />
         </div>
-        <div className="pt-6 grid gap-3">
-          <div className="ds-skeleton h-9 w-[460px] max-w-full" />
-          <div className="ds-skeleton h-4 w-[620px] max-w-full" />
-          <div className="ds-skeleton h-4 w-[520px] max-w-full" />
-        </div>
+        <div className="ds-skeleton hidden md:block h-[300px] w-full rounded-[20px]" />
       </div>
-      <div className="py-6 border-b" style={{ borderColor: 'var(--ds-line)' }}>
-        <div className="ds-skeleton h-20 w-full" />
-      </div>
-      <div className="pt-8 grid gap-6">
+      <div className="pt-16 grid gap-6">
         <div className="ds-skeleton h-6 w-48" />
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 lg:gap-[18px]">
           {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
