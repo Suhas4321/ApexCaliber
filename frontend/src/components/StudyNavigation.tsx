@@ -1,418 +1,173 @@
+/**
+ * App sidebar (UI-2 step 4; UI_UX_PLAN § 2.1, decisions #7, #11 and #21). Logo, main pages, every track
+ * with its own icon (one accent colour, identity from the icon), tools, and the owner-only area.
+ *
+ * - A track opens like a dropdown to show its modules (click; hover only highlights). One open at a time.
+ * - Folding to the icon rail keeps every icon in place and fades the labels, so nothing jumps. On the
+ *   rail, hover or keyboard focus shows each item's name in a tooltip.
+ * - Below 1024px the sidebar lives in a Radix drawer (AGENTS.md invariant 4).
+ */
 import * as Dialog from '@radix-ui/react-dialog'
-import { isLessonPath, trackFromPath } from '../lib/routes'
-import {
-  BookOpen,
-  ChartNoAxesCombined,
-  ChevronDown,
-  Home,
-  Info,
-  ListChecks,
-  Menu,
-  NotebookPen,
-  Pin,
-  PinOff,
-  ScanSearch,
-  Terminal,
-} from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { Link, NavLink, useLocation } from 'react-router-dom'
+import * as Tooltip from '@radix-ui/react-tooltip'
+import { AnimatePresence, motion } from 'motion/react'
+import { BarChart3, BookOpen, ChevronRight, Code2, Home, ListChecks, Lock, Menu, ScanSearch, Terminal, X } from 'lucide-react'
+import { useState, type ReactElement, type ReactNode } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { hostedAuthEnabled } from '../lib/auth'
 import { citadelForWorld, STUDIO_TRACKS } from '../lib/citadels'
+import curriculum from '../lib/curriculum.json'
 import { useGrimoire } from '../lib/grimoire'
+import { isLessonPath, trackFromPath } from '../lib/routes'
 import ApexCaliberLogo from './ApexCaliberLogo'
 import { CitadelIcon } from './CitadelIcon'
 
-interface HoveredInfo {
-  title: string
-  description: string
-  shortcut?: string
-}
+const WORLD_NAMES = new Map((curriculum as { worlds: { id: number; name: string }[] }).worlds.map((w) => [w.id, w.name]))
+const EASE_OUT = [0.23, 1, 0.32, 1] as const
 
-const NAV_INFO: Record<string, HoveredInfo> = {
-  studio: {
-    title: 'Home',
-    description: 'Daily Balanced Mix, active lab, and all 8 engineering tracks.',
-  },
-  curriculum: {
-    title: 'Table of Contents',
-    description: 'Master index across 42 worlds, 57 lessons, and 27 System Design topics.',
-  },
-  stats: {
-    title: 'Progress & rank',
-    description: 'Apex Caliber rank ladder, 35-day streak calendar, and streak freezes.',
-  },
-  resume: {
-    title: 'Resume Grill',
-    description: 'Defend stack choices ("Why X over Y?") and 2 AM incident war stories.',
-  },
-  finder: {
-    title: 'Pattern Finder',
-    description: 'Map problem clues and N <= 10^5 constraints to the right DSA pattern.',
-  },
-  cheatsheets: {
-    title: 'Cheat Sheets',
-    description: 'Quick-reference templates, complexity bounds, and edge-case checklists.',
-  },
-  sandbox: {
-    title: 'Code playground',
-    description: 'Freeform Python scratchpad with live step-by-step execution trace.',
-  },
-}
-
-function resolveActiveTrack(pathname: string, state: unknown): string | null {
-  const track = trackFromPath(pathname)
-  if (track) return track
-
-  const worldMatch = /^\/world\/(\d+)/.exec(pathname)
-  if (worldMatch) return citadelForWorld(Number(worldMatch[1])).id
-
-  const stateCitadel = (state as { citadelId?: string } | null)?.citadelId
-  if (isLessonPath(pathname) && stateCitadel) return stateCitadel
-
-  return null
-}
-
-function NavigationContent({
-  onNavigate,
-  isExpanded = true,
-  isPinned = true,
-  onTogglePin,
-}: {
-  onNavigate?: () => void
-  isExpanded?: boolean
-  isPinned?: boolean
-  onTogglePin?: () => void
-}) {
-  const openGuide = useGrimoire()
+function useActive() {
   const { pathname, state } = useLocation()
+  const world = /^\/world\/(\d+)/.exec(pathname)
+  const worldId = world ? Number(world[1]) : undefined
+  const track =
+    trackFromPath(pathname) ??
+    (worldId !== undefined ? citadelForWorld(worldId).id : null) ??
+    // Old /lesson/:id links carry the track in router state until they canonicalise.
+    (isLessonPath(pathname) ? ((state as { citadelId?: string } | null)?.citadelId ?? null) : null)
+  return { pathname, track, worldId }
+}
 
-  const worldMatch = /^\/world\/(\d+)/.exec(pathname)
-  const activeWorldId = worldMatch ? Number(worldMatch[1]) : undefined
-  const activeTrackId = resolveActiveTrack(pathname, state)
-  const isLessonRoute = isLessonPath(pathname)
-  const isStudioTreeRoute = pathname === '/home' || Boolean(activeTrackId) || isLessonRoute
+/** On the rail the label is hidden, so the name shows in a tooltip beside the icon. */
+function RailTip({ rail, label, children }: { rail: boolean; label: string; children: ReactElement }) {
+  return (
+    <Tooltip.Root open={rail ? undefined : false}>
+      <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
+      {/* No portal: it must stay inside [data-ds] for the theme tokens; Radix positions it as fixed. */}
+      <Tooltip.Content side="right" sideOffset={10} className="ds-tip">{label}</Tooltip.Content>
+    </Tooltip.Root>
+  )
+}
 
-  const [manualToggle, setManualToggle] = useState<{ routeKey: string | null; open: boolean } | null>(null)
-  const [hoveredInfo, setHoveredInfo] = useState<HoveredInfo | null>(null)
+export function AppSidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: () => void }) {
+  const openGuide = useGrimoire()
+  const { pathname, track: activeTrack, worldId } = useActive()
+  // Which track's dropdown is open: follows the page you are on until you open or close one yourself.
+  const [picked, setPicked] = useState<{ on: string | null; open: string | null } | null>(null)
+  const openTrack = picked && picked.on === activeTrack ? picked.open : activeTrack
 
-  const tracksOpen =
-    isExpanded &&
-    (manualToggle && manualToggle.routeKey === activeTrackId ? manualToggle.open : Boolean(activeTrackId))
-
-  const studioActive = tracksOpen
-    ? pathname === '/home' || (isLessonRoute && !activeTrackId)
-    : isStudioTreeRoute
-
-  const bindInfo = (key: string) => ({
-    onMouseEnter: () => setHoveredInfo(NAV_INFO[key]),
-    onFocus: () => setHoveredInfo(NAV_INFO[key]),
-    onMouseLeave: () => setHoveredInfo(null),
-  })
+  const label = (text: string, after?: ReactNode) => (
+    <span className="ds-nav-label flex flex-1 min-w-0 items-center gap-2">
+      <span className="truncate">{text}</span>
+      {after}
+    </span>
+  )
+  const icon = (node: ReactNode) => <span className="grid place-items-center size-5 shrink-0" aria-hidden>{node}</span>
+  const item = (node: ReactNode, text: string, to: string, opts: { current?: boolean; after?: ReactNode } = {}) => (
+    <RailTip rail={rail} label={text}>
+      <Link to={to} onClick={onNavigate} className="ds-nav-item" aria-current={opts.current ? 'page' : undefined} aria-label={rail ? text : undefined}>
+        {icon(node)}{label(text, opts.after)}
+      </Link>
+    </RailTip>
+  )
+  const group = (text: string) => <p className="ds-nav-group ds-nav-label" aria-hidden={rail}>{text}</p>
 
   return (
-    <>
-      <div className={`studio-brand-row${!isExpanded ? ' is-rail' : ''}`}>
-        <Link to="/home" className="studio-brand" onClick={onNavigate} aria-label="ApexCaliber home">
-          <ApexCaliberLogo size="sm" showText={isExpanded} />
+    <Tooltip.Provider delayDuration={300} skipDelayDuration={300}>
+      <div className="flex flex-col min-h-full px-3 pb-6" data-rail={rail}>
+        <Link to="/home" aria-label="ApexCaliber home" onClick={onNavigate} className="flex items-center h-14 shrink-0 pl-1 no-underline">
+          <ApexCaliberLogo size="sm" />
         </Link>
-        {onTogglePin && isExpanded && (
-          <button
-            type="button"
-            onClick={onTogglePin}
-            aria-pressed={isPinned}
-            aria-label={isPinned ? 'Unpin sidebar (auto-collapse to icon rail, Cmd/Ctrl+B)' : 'Pin sidebar open (Cmd/Ctrl+B)'}
-            title={isPinned ? 'Unpin to hover rail (Cmd/Ctrl+B)' : 'Pin sidebar open (Cmd/Ctrl+B)'}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-transparent text-muted transition-colors hover:border-line hover:bg-panel-2 hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
-          >
-            {isPinned ? <PinOff size={15} /> : <Pin size={15} />}
-          </button>
-        )}
-      </div>
 
-      <nav aria-label="Primary navigation" className="studio-nav">
-        {/* STUDY */}
-        <div className="studio-nav-section">
-          {isExpanded ? <p>Study</p> : <span className="studio-rail-divider" aria-hidden="true" />}
+        <nav aria-label="Main" className="grid gap-0.5">
+          {item(<Home size={18} />, 'Home', '/home', { current: pathname === '/home' })}
+          {item(<Code2 size={18} />, 'Practice', '/tracks/dsa', { current: pathname === '/tracks/dsa' })}
+          {item(<BarChart3 size={18} />, 'Progress', '/progress', { current: pathname === '/progress' })}
 
-          <div className={`studio-nav-row${studioActive ? ' is-active' : ''}`}>
-            <Link
-              to="/home"
-              aria-label="Home"
-              aria-current={pathname === '/home' ? 'page' : undefined}
-              onClick={onNavigate}
-              {...bindInfo('studio')}
-              className="studio-nav-item studio-nav-row-link flex-1 min-w-0 group"
-            >
-              <Home size={18} strokeWidth={1.7} className="shrink-0" />
-              <span className="studio-nav-label group-hover:translate-x-0.5 transition-transform duration-150 motion-reduce:transition-none">
-                Studio
-              </span>
-            </Link>
-            {isExpanded && (
-              <button
-                type="button"
-                aria-expanded={tracksOpen}
-                aria-controls="studio-tracks-subnav"
-                aria-label={tracksOpen ? 'Collapse engineering tracks' : 'Expand engineering tracks'}
-                title={tracksOpen ? 'Hide engineering tracks' : 'Show all 8 engineering tracks'}
-                onClick={() => setManualToggle({ routeKey: activeTrackId, open: !tracksOpen })}
-                className="studio-nav-toggle"
-              >
-                <ChevronDown
-                  size={15}
-                  strokeWidth={1.75}
-                  className={`transition-transform duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] motion-reduce:transition-none${tracksOpen ? ' rotate-180' : ''}`}
-                  aria-hidden="true"
-                />
-              </button>
-            )}
-          </div>
-
-          {tracksOpen && (
-            <div id="studio-tracks-subnav" className="studio-nav-sublist" role="group" aria-label="Engineering tracks">
-              {STUDIO_TRACKS.map((track) => {
-                const isTrackActive = activeTrackId === track.id
-                return (
-                  <Link
-                    key={track.id}
-                    to={track.to}
-                    aria-current={isTrackActive ? 'page' : undefined}
-                    onClick={onNavigate}
-                    onMouseEnter={() =>
-                      setHoveredInfo({
-                        title: track.title,
-                        description: track.blurb,
-                      })
-                    }
-                    onFocus={() =>
-                      setHoveredInfo({
-                        title: track.title,
-                        description: track.blurb,
-                      })
-                    }
-                    onMouseLeave={() => setHoveredInfo(null)}
-                    className={`studio-subnav-item${isTrackActive ? ' is-active' : ''}`}
-                  >
-                    <CitadelIcon id={track.id} size={15} strokeWidth={1.7} />
-                    <span className="truncate">{track.title}</span>
-                  </Link>
-                )
-              })}
-            </div>
-          )}
-
-          <NavLink
-            to="/curriculum"
-            aria-label="Table of Contents"
-            onClick={onNavigate}
-            {...bindInfo('curriculum')}
-            className={({ isActive }) => `studio-nav-item group${isActive ? ' is-active' : ''}`}
-          >
-            <ListChecks size={18} strokeWidth={1.7} className="shrink-0" />
-            <span className="studio-nav-label group-hover:translate-x-0.5 transition-transform duration-150 motion-reduce:transition-none">
-              Table of Contents
-            </span>
-          </NavLink>
-
-          <NavLink
-            to="/progress"
-            aria-label="Progress"
-            onClick={onNavigate}
-            {...bindInfo('stats')}
-            className={({ isActive }) => `studio-nav-item group${isActive ? ' is-active' : ''}`}
-          >
-            <ChartNoAxesCombined size={18} strokeWidth={1.7} className="shrink-0" />
-            <span className="studio-nav-label group-hover:translate-x-0.5 transition-transform duration-150 motion-reduce:transition-none">
-              Telemetry
-            </span>
-          </NavLink>
-        </div>
-
-        {/* INTERVIEW PREP */}
-        <div className="studio-nav-section">
-          {isExpanded ? <p>Interview Prep</p> : <span className="studio-rail-divider" aria-hidden="true" />}
-
-          <NavLink
-            to="/private/resume"
-            aria-label="Resume Grill"
-            onClick={onNavigate}
-            {...bindInfo('resume')}
-            className={({ isActive }) => `studio-nav-item group${isActive ? ' is-active' : ''}`}
-          >
-            <NotebookPen size={18} strokeWidth={1.7} className="shrink-0" />
-            <span className="studio-nav-label group-hover:translate-x-0.5 transition-transform duration-150 motion-reduce:transition-none">
-              Resume Grill
-            </span>
-          </NavLink>
-
-          <NavLink
-            to="/finder"
-            aria-label="Pattern Finder"
-            onClick={onNavigate}
-            {...bindInfo('finder')}
-            className={({ isActive }) => `studio-nav-item group${isActive ? ' is-active' : ''}`}
-          >
-            <ScanSearch size={18} strokeWidth={1.7} className="shrink-0" />
-            <span className="studio-nav-label group-hover:translate-x-0.5 transition-transform duration-150 motion-reduce:transition-none">
-              Pattern Finder
-            </span>
-          </NavLink>
-        </div>
-
-        {/* TOOLS */}
-        <div className="studio-nav-section">
-          {isExpanded ? <p>Tools</p> : <span className="studio-rail-divider" aria-hidden="true" />}
-
-          <button
-            type="button"
-            aria-label="Cheat Sheets"
-            onClick={() => {
-              onNavigate?.()
-              openGuide(activeWorldId)
-            }}
-            {...bindInfo('cheatsheets')}
-            className="studio-nav-item group"
-          >
-            <BookOpen size={18} strokeWidth={1.7} className="shrink-0" />
-            <span className="studio-nav-label group-hover:translate-x-0.5 transition-transform duration-150 motion-reduce:transition-none">
-              Cheat Sheets
-            </span>
-          </button>
-
-          {!hostedAuthEnabled && (
-            <NavLink
-              to="/playground"
-              aria-label="Code playground"
-              onClick={onNavigate}
-              {...bindInfo('sandbox')}
-              className={({ isActive }) => `studio-nav-item group${isActive ? ' is-active' : ''}`}
-            >
-              <Terminal size={18} strokeWidth={1.7} className="shrink-0" />
-              <span className="studio-nav-label group-hover:translate-x-0.5 transition-transform duration-150 motion-reduce:transition-none">
-                Sandbox
-              </span>
-            </NavLink>
-          )}
-        </div>
-      </nav>
-
-      {/* Contextual Hover Info Card (only when expanded, zero layout clutter) */}
-      {isExpanded && (
-        <div className="mt-auto pt-4 space-y-3">
-          {hoveredInfo && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="rounded-lg border border-line bg-panel-2 p-3 text-xs space-y-1 transition-opacity duration-150"
-            >
-              <div className="flex items-center gap-1.5 font-semibold text-chalk">
-                <Info size={13} className="shrink-0 text-[var(--study-accent)]" aria-hidden="true" />
-                <span className="truncate">{hoveredInfo.title}</span>
+          {group('Tracks')}
+          {STUDIO_TRACKS.map((t) => {
+            const here = activeTrack === t.id
+            const modules = t.citadel?.worldIds ?? []
+            const open = openTrack === t.id && !rail && modules.length > 0
+            return (
+              <div key={t.id}>
+                <div className="relative">
+                  <RailTip rail={rail} label={t.title}>
+                    <Link to={t.to} onClick={() => { setPicked({ on: activeTrack, open: t.id }); onNavigate?.() }}
+                      className={`ds-nav-item ${modules.length ? 'pr-9' : ''}`} aria-current={here ? 'page' : undefined} aria-label={rail ? t.title : undefined}>
+                      {icon(<CitadelIcon id={t.id} size={18} style={{ color: here ? 'var(--ds-accent)' : undefined }} />)}
+                      {label(t.title)}
+                    </Link>
+                  </RailTip>
+                  {modules.length > 0 && !rail && (
+                    <button type="button" className="ds-nav-chevron" aria-expanded={open} aria-controls={`modules-${t.id}`}
+                      aria-label={`${open ? 'Hide' : 'Show'} ${t.title} modules`}
+                      onClick={() => setPicked({ on: activeTrack, open: open ? null : t.id })}>
+                      <ChevronRight size={15} aria-hidden style={{ transform: open ? 'rotate(90deg)' : undefined }} />
+                    </button>
+                  )}
+                </div>
+                <AnimatePresence initial={false}>
+                  {open && (
+                    <motion.ul id={`modules-${t.id}`} aria-label={`${t.title} modules`} className="overflow-hidden"
+                      initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
+                      transition={{ height: { duration: 0.22, ease: EASE_OUT }, opacity: { duration: 0.16, ease: EASE_OUT } }}>
+                      {modules.map((id) => (
+                        <li key={id}>
+                          <Link to={`/world/${id}`} onClick={onNavigate} aria-current={id === worldId ? 'page' : undefined} className="ds-nav-sub">
+                            <span className="truncate">{WORLD_NAMES.get(id) ?? `Module ${id}`}</span>
+                          </Link>
+                        </li>
+                      ))}
+                    </motion.ul>
+                  )}
+                </AnimatePresence>
               </div>
-              <p className="text-muted leading-relaxed">{hoveredInfo.description}</p>
-            </div>
-          )}
+            )
+          })}
 
-          <Link className="studio-public-link" to="/" onClick={onNavigate}>
-            About ApexCaliber <span aria-hidden="true">↗</span>
-          </Link>
-        </div>
-      )}
-    </>
+          {group('Tools')}
+          {item(<ScanSearch size={18} />, 'Pattern finder', '/finder', { current: pathname === '/finder' })}
+          <RailTip rail={rail} label="Cheat sheets">
+            <button type="button" onClick={() => { onNavigate?.(); openGuide(worldId) }} className="ds-nav-item w-full text-left" aria-label={rail ? 'Cheat sheets' : undefined}>
+              {icon(<BookOpen size={18} />)}{label('Cheat sheets')}
+            </button>
+          </RailTip>
+          {!hostedAuthEnabled && item(<Terminal size={18} />, 'Code playground', '/playground')}
+          {item(<ListChecks size={18} />, 'Table of contents', '/curriculum', { current: pathname === '/curriculum' })}
+
+          {group('Private')}
+          {item(<Lock size={16} />, 'Resume Grill', '/private/resume', {
+            current: pathname === '/private/resume',
+            after: <span className="ml-auto text-[12px] shrink-0" style={{ color: 'var(--ds-text-3)' }}>Only you</span>,
+          })}
+        </nav>
+
+        <Link to="/" onClick={onNavigate} tabIndex={rail ? -1 : undefined} aria-hidden={rail || undefined}
+          className="ds-nav-label ds-row-link mt-auto pt-6 px-2 text-[13px] whitespace-nowrap no-underline" style={{ color: 'var(--ds-text-3)' }}>
+          About ApexCaliber <span aria-hidden>↗</span>
+        </Link>
+      </div>
+    </Tooltip.Provider>
   )
 }
 
-export function StudySidebar({
-  collapsed = false,
-  pinned = true,
-  onTogglePin,
-}: {
-  collapsed?: boolean
-  pinned?: boolean
-  onTogglePin?: () => void
-}) {
-  const [hovered, setHovered] = useState(false)
-  const [focusedWithin, setFocusedWithin] = useState(false)
-  const enterTimer = useRef<number | null>(null)
-  const leaveTimer = useRef<number | null>(null)
-
-  const clearTimers = () => {
-    if (enterTimer.current !== null) {
-      window.clearTimeout(enterTimer.current)
-      enterTimer.current = null
-    }
-    if (leaveTimer.current !== null) {
-      window.clearTimeout(leaveTimer.current)
-      leaveTimer.current = null
-    }
-  }
-
-  useEffect(() => () => clearTimers(), [])
-
-  const isExpanded = !collapsed || hovered || focusedWithin
-
-  const handleMouseEnter = () => {
-    if (!collapsed) return
-    if (leaveTimer.current !== null) {
-      window.clearTimeout(leaveTimer.current)
-      leaveTimer.current = null
-    }
-    if (!hovered) {
-      enterTimer.current = window.setTimeout(() => setHovered(true), 90)
-    }
-  }
-
-  const handleMouseLeave = () => {
-    if (!collapsed) return
-    if (enterTimer.current !== null) {
-      window.clearTimeout(enterTimer.current)
-      enterTimer.current = null
-    }
-    leaveTimer.current = window.setTimeout(() => setHovered(false), 110)
-  }
-
-  return (
-    <aside
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
-      onFocus={() => setFocusedWithin(true)}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) {
-          setFocusedWithin(false)
-        }
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' && collapsed) {
-          setHovered(false)
-          setFocusedWithin(false)
-        }
-      }}
-      aria-expanded={isExpanded}
-      className={`studio-sidebar no-print${
-        !isExpanded ? ' is-rail' : collapsed ? ' is-rail-expanded shadow-2xl' : ''
-      }`}
-    >
-      <NavigationContent
-        isExpanded={isExpanded}
-        isPinned={pinned}
-        onTogglePin={onTogglePin}
-      />
-    </aside>
-  )
-}
-
-export function StudyNavigationDrawer() {
+/** Below 1024px the sidebar lives in a Radix drawer (focus trap, Escape, focus return). */
+export function NavigationDrawer({ container }: { container: React.RefObject<HTMLDivElement | null> }) {
   const [open, setOpen] = useState(false)
+  const iconBtn = 'ds-btn ds-btn--ghost ds-btn--s !px-2'
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger className="studio-menu-button" aria-label="Open navigation">
-        <Menu size={20} />
+      <Dialog.Trigger className={`${iconBtn} lg:hidden`} aria-label="Open navigation" style={{ color: 'var(--ds-text)' }}>
+        <Menu size={20} aria-hidden />
       </Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Overlay className="studio-drawer-overlay" />
-        <Dialog.Content className="studio-drawer" aria-describedby={undefined}>
+      <Dialog.Portal container={container.current}>
+        <Dialog.Overlay className="fixed inset-0 z-40" style={{ background: 'rgb(0 0 0 / 0.45)' }} />
+        <Dialog.Content aria-describedby={undefined} className="ds-scroll-quiet fixed inset-y-0 left-0 z-50 w-[288px] max-w-[85vw] overflow-y-auto"
+          style={{ background: 'var(--ds-bg)', boxShadow: 'var(--ds-shadow-overlay)' }}>
           <Dialog.Title className="sr-only">Navigation</Dialog.Title>
-          <NavigationContent onNavigate={() => setOpen(false)} isExpanded />
+          <Dialog.Close className={`${iconBtn} absolute right-3 top-3`} aria-label="Close navigation" style={{ color: 'var(--ds-text-2)' }}>
+            <X size={18} aria-hidden />
+          </Dialog.Close>
+          <AppSidebar rail={false} onNavigate={() => setOpen(false)} />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

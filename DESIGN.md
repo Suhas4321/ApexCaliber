@@ -60,7 +60,7 @@ A focused study desk that moves from a first idea to a working engineering solut
 
 ## Colors
 
-Route Map, light: neutral green-grey ground `#F1F3F2`, white panels, sunken wells `#EAEEEC`, ink `#111613`, supporting text `#49524D`, secondary text `#5B6560`, deep emerald actions `#0B7A4B` (white on it 5.4:1). Dark: obsidian `#070908`, panels `#0F1311`, text `#EEF2EF`, supporting `#A8B2AC`, green actions. The neon `#00F59B` is the logo and landing-page colour only: it fails contrast as text on light grounds. Each track has its own hue (route lines, bullets, cover tints), never a button fill; hues avoid violet. Semantic success, warning and error keep their meanings. Code and simulators sit on a dark stage in both themes. All text passes WCAG AA; control borders reach 3:1. Design tokens live in `frontend/src/design/tokens.css`; `frontend/src/index.css` mirrors them for the live app.
+Route Map, light: neutral green-grey ground `#F1F3F2`, white panels, sunken wells `#EAEEEC`, ink `#111613`, supporting text `#49524D`, secondary text `#5B6560`, deep emerald actions `#0B7A4B` (white on it 5.4:1). Dark: obsidian `#070908`, panels `#0F1311`, text `#EEF2EF`, supporting `#A8B2AC`, green actions. The neon `#00F59B` is the logo and landing-page colour only: it fails contrast as text on light grounds. One accent for the whole app (decision #21, 8 Dec 2026): tracks are told apart by their own icon (code, terminal, database, chip, globe, server, network, sparkles), never by a colour of their own; active and done states use the accent, everything else stays neutral grey. Semantic success, warning and error keep their meanings. Code and simulators sit on a dark stage in both themes. All text passes WCAG AA; control borders reach 3:1. Design tokens live in `frontend/src/design/tokens.css`; `frontend/src/index.css` mirrors them for the live app.
 
 ## Typography
 
@@ -68,9 +68,9 @@ Inter handles prose and controls. Schibsted Grotesk gives app headings and numbe
 
 ## Layout
 
-The learning shell is an inset dashboard: a 268px sidebar on the page ground (logo, Home, Practice, Progress, the nine tracks, tools, private) that folds to a 64px icon rail via the header toggle, ⌘/Ctrl+B or its edge rail; content sits in a raised panel with a sticky 56px header (breadcrumb, search, streak, theme, account avatar). The account lives top right: hover or keyboard focus shows a short card, click opens the profile. Below 1024px the sidebar is a Radix drawer. Questions and the code playground keep their full-screen workspace structure.
+The learning shell is an inset dashboard: a 268px sidebar on the page ground (logo, Home, Practice, Progress, the tracks with their icons, tools, private) that folds to a 64px icon rail via the header toggle, ⌘/Ctrl+B or its edge rail. Clicks fold it smoothly (220ms), the shortcut is instant; icons never move, labels fade, and the rail names each icon in a tooltip. A track opens like a dropdown to list its modules; the current one carries a thin green bar; content sits in a raised panel with a sticky 56px header (breadcrumb, search, streak, theme, account avatar). The account lives top right: hover or keyboard focus shows a short card, click opens the profile (Progress until a profile page exists). Below 1024px the sidebar is a Radix drawer. Questions and the code playground keep their full-screen workspace structure.
 
-Home: greeting, a Continue learning row (lessons in progress with custom SVG covers, one motif per topic on a tint of the track hue; no stock photos), a learning overview with a radar of all nine tracks beside the last seven days, then all tracks as one board of route lines with the next lesson on each. Lessons: the track's lesson list on the left (the app sidebar folds to its rail), a reading column, and "On this page" with scroll-spy on the right; Focus mode hides everything but the text. Sections follow the pedagogy order on one scrolling page. Progress uses actual data only. The reference specimen is `/design` (`?view=home|track|lesson|profile`, `?mode=dark`).
+Home: greeting, a Continue learning row (lessons in progress with custom SVG covers, one motif per topic on a soft tint of the accent; no stock photos), a learning overview with a radar of all nine tracks beside the last seven days, then all tracks as one board, each with its icon and the next lesson. Lessons: the track's lesson list on the left (the app sidebar folds to its rail), a reading column, and "On this page" with scroll-spy on the right; Focus mode hides everything but the text. Sections follow the pedagogy order on one scrolling page. Progress uses actual data only. The reference specimen is `/design` (`?view=home|track|lesson|profile`, `?mode=dark`).
 
 ## Elevation & Depth
 
@@ -90,7 +90,7 @@ Native select menus are intentional in the editor, revision sheet, playground, a
 
 ### Buttons and actions
 
-Product actions use the action green; the public primary action keeps the landing page's own style. Log out stays in the account menu, including coding workspaces. Category colors never replace the shared action color.
+Product actions use the action green; the public primary action keeps the landing page's own style. Log out stays in the account menu, including coding workspaces. There are no per-track colours; the shared action colour is the only accent.
 
 ### Navigation and data display
 

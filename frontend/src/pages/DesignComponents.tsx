@@ -4,6 +4,7 @@
  * tabs and accordion; Sonner for toasts (pick-ui-library). Motion uses the tokens in tokens.css;
  * the dedicated motion pass decides anything beyond these defaults.
  */
+import { CitadelIcon } from '../components/CitadelIcon'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as Popover from '@radix-ui/react-popover'
@@ -147,11 +148,11 @@ function LinksDemo() {
 
 type RowState = 'default' | 'current' | 'done' | 'locked'
 function LessonRow({ state, title, summary }: { state: RowState; title: string; summary: string }) {
-  const c = 'var(--ds-track-dsa)'
+  const c = 'var(--ds-accent)'
   return (
     <a href="#top" className="ds-row-link flex items-start gap-3 px-3 py-3 rounded-[var(--ds-radius-m)] no-underline"
       aria-current={state === 'current' ? 'step' : undefined}
-      style={{ color: 'var(--ds-text)', ...(state === 'current' ? { background: 'color-mix(in srgb, var(--ds-track-dsa) 9%, var(--ds-surface))' } : {}) }}>
+      style={{ color: 'var(--ds-text)', ...(state === 'current' ? { background: 'color-mix(in srgb, var(--ds-accent) 9%, var(--ds-surface))' } : {}) }}>
       <span className="mt-0.5 grid place-items-center size-5 shrink-0 rounded-full" aria-hidden style={{
         border: `2.5px solid ${state === 'done' ? 'var(--ds-success)' : state === 'current' ? c : 'var(--ds-line-strong)'}`,
         background: state === 'done' ? 'var(--ds-success)' : 'transparent',
@@ -180,7 +181,7 @@ function CardsDemo() {
       <div className="grid gap-4 content-start">
         {/* Track card */}
         <a href="#top" className="ds-card-link ds-panel p-5 no-underline grid gap-3" style={{ color: 'var(--ds-text)' }}>
-          <span className="flex items-center gap-2.5 font-[650] text-[17px]"><span className="ds-line-bullet" style={{ background: 'var(--ds-track-databases)' }} aria-hidden />Databases &amp; SQL</span>
+          <span className="flex items-center gap-2.5 font-[650] text-[17px]"><CitadelIcon id='databases' size={16} />Databases &amp; SQL</span>
           <span className="text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>Model data, write queries, and know why one is slow.</span>
           <span className="flex items-center gap-3">
             <span className="ds-progress flex-1" role="progressbar" aria-valuenow={4} aria-valuemin={0} aria-valuemax={9} aria-label="Databases lessons done"><span style={{ transform: 'scaleX(0.44)' }} /></span>
@@ -342,7 +343,7 @@ function SteppersDemo() {
             <li key={m} className="relative py-1.5 text-[14.5px]" aria-current={i === 1 ? 'location' : undefined} style={{ color: i === 1 ? 'var(--ds-text)' : 'var(--ds-text-2)', fontWeight: i === 1 ? 650 : 450 }}>
               <span aria-hidden className="absolute -left-6 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full" style={{
                 width: i === 1 ? 14 : 10, height: i === 1 ? 14 : 10,
-                background: i === 0 ? 'var(--ds-track-dsa)' : 'var(--ds-surface)', border: `${i === 1 ? 3 : 2}px solid ${i <= 1 ? 'var(--ds-track-dsa)' : 'var(--ds-line-strong)'}`,
+                background: i === 0 ? 'var(--ds-accent)' : 'var(--ds-surface)', border: `${i === 1 ? 3 : 2}px solid ${i <= 1 ? 'var(--ds-accent)' : 'var(--ds-line-strong)'}`,
               }} />
               {m}
             </li>

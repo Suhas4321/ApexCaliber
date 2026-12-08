@@ -1,171 +1,68 @@
-import { useEffect, useState } from 'react'
-import { ChevronRight, Search } from 'lucide-react'
-import { Link, Navigate, Outlet, ScrollRestoration, useLocation } from 'react-router-dom'
-import { StudySidebar, StudyNavigationDrawer } from './components/StudyNavigation'
-import AccountMenu from './components/AccountMenu'
-import CommandPalette, { openCommandPalette } from './components/CommandPalette'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Navigate, Outlet, ScrollRestoration, useLocation } from 'react-router-dom'
+import { MotionConfig } from 'motion/react'
+import { AppSidebar } from './components/StudyNavigation'
+import AppHeader from './components/AppHeader'
+import CommandPalette from './components/CommandPalette'
 import ErrorBoundary from './components/ErrorBoundary'
-import MoreMenu from './components/MoreMenu'
-import ApexCaliberLogo from './components/ApexCaliberLogo'
-import TopBarHUD from './components/TopBarHUD'
-import { ThemeToggle } from './components/effects'
-import { citadelForWorld, getCitadel } from './lib/citadels'
-import { GrimoireProvider, useGrimoire } from './lib/grimoire'
+import { useTheme } from './components/effects'
+import { getCitadel } from './lib/citadels'
+import { GrimoireProvider } from './lib/grimoire'
 import { useAuth } from './lib/auth'
 import { signInPath } from './lib/authNavigation'
 import { isLessonPath, isSystemDesignPath, trackFromPath } from './lib/routes'
+import './design/tokens.css'
 import './pages/StudyPages.css'
 
-/** Row 2 breadcrumb bar shown only on non-dashboard pages. */
-function BreadcrumbBar() {
-  const { pathname, state } = useLocation()
-  if (pathname === '/home') return null
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+const RAIL_KEY = 'apex-sidebar-rail'
 
-  const crumbs: { label: string; to?: string }[] = [{ label: 'Home', to: '/home' }]
-
-  const worldMatch = /^\/world\/(\d+)/.exec(pathname)
-  const questionMatch = /^\/practice\/([^/]+)/.exec(pathname)
-  const track = trackFromPath(pathname)
-  const isLesson = isLessonPath(pathname)
-
-  if (isSystemDesignPath(pathname)) {
-    crumbs.push({ label: 'System Design' })
-  } else if (track && pathname.endsWith('/lessons')) {
-    crumbs.push({ label: getCitadel(track).shortName, to: `/tracks/${track}` })
-    crumbs.push({ label: 'Lessons' })
-  } else if (track && !isLesson) {
-    crumbs.push({ label: getCitadel(track).shortName })
-  } else if (worldMatch) {
-    const worldId = Number(worldMatch[1])
-    const cit = citadelForWorld(worldId)
-    crumbs.push({
-      label: cit.shortName,
-      to: `/tracks/${cit.id}`,
-    })
-    const stateWorldName = (state as { world?: { name?: string } } | null)?.world?.name
-    const worldName = stateWorldName ? stateWorldName.replace(/ — .*/, '') : 'Practice topic'
-    crumbs.push({ label: worldName })
-  } else if (questionMatch) {
-    crumbs.push({ label: 'Practice question' })
-  } else if (isLesson) {
-    // B-7: the track comes from the URL; router state is only a fallback for old /lesson/:id links.
-    const stateCitadel = track ?? (state as { citadelId?: string } | null)?.citadelId
-    if (stateCitadel) {
-      const cit = getCitadel(stateCitadel)
-      crumbs.push({ label: cit.shortName, to: `/tracks/${cit.id}` })
-    }
-    crumbs.push({ label: 'Lesson' })
-  } else if (pathname === '/private/resume') {
-    const cit = getCitadel('ai_resume')
-    crumbs.push({
-      label: cit.shortName,
-      to: `/tracks/${cit.id}`,
-    })
-    crumbs.push({ label: 'Resume Grill' })
-  } else if (pathname === '/finder') {
-    crumbs.push({ label: 'Pattern Finder' })
-  } else if (pathname === '/playground') {
-    crumbs.push({ label: 'Playground' })
-  } else if (pathname === '/progress') {
-    crumbs.push({ label: 'Progress' })
-  } else if (pathname === '/curriculum') {
-    crumbs.push({ label: 'Table of Contents' })
-  } else {
-    const seg = pathname.replace(/^\//, '')
-    crumbs.push({ label: seg.charAt(0).toUpperCase() + seg.slice(1) })
-  }
-
-  return (
-    <nav aria-label="Breadcrumb" className="w-full border-b border-line bg-panel-2/70 text-xs text-muted backdrop-blur-md">
-      <div className="w-full px-4 sm:px-6 flex h-9 items-center gap-1.5 overflow-x-auto">
-        {crumbs.map((c, i) => {
-          const isLast = i === crumbs.length - 1
-          return (
-            <div key={i} className="flex items-center gap-1.5 shrink-0">
-              {i > 0 && <ChevronRight size={12} className="text-faint" />}
-              {c.to && !isLast ? (
-                <Link to={c.to} className="transition-colors hover:text-chalk">
-                  {c.label}
-                </Link>
-              ) : (
-                <span aria-current={isLast ? 'page' : undefined} className={isLast ? 'font-medium text-chalk' : ''}>{c.label}</span>
-              )}
-            </div>
-          )
-        })}
-      </div>
-    </nav>
-  )
-}
-
-function TopBar() {
-  const openGrimoire = useGrimoire()
-  const auth = useAuth()
-  const { pathname } = useLocation()
-  const worldMatch = /^\/world\/(\d+)/.exec(pathname)
-
-  return <header className="study-topbar no-print">
-    <div className="w-full px-4 sm:px-6 flex items-center justify-between gap-4 study-topbar-inner">
-      <div className="flex items-center gap-3 shrink-0">
-        <StudyNavigationDrawer />
-        <Link to="/home" aria-label="ApexCaliber learning home" className="study-topbar-brand"><ApexCaliberLogo size="sm" /></Link>
-      </div>
-      <div className="hidden md:flex flex-1 justify-center min-w-0 px-2">
-        <button type="button" onClick={openCommandPalette} aria-label="Search topics and questions" className="study-search-button"><Search size={16} /><span>Search topics and questions</span><kbd>⌘ K</kbd></button>
-      </div>
-      <div className="study-topbar-tools shrink-0">
-        <TopBarHUD />
-        <button type="button" onClick={openCommandPalette} aria-label="Search topics and questions" className="md:hidden study-search-button study-search-button-mobile"><Search size={16} /></button>
-        <ThemeToggle compact />
-        <MoreMenu onOpenGrimoire={() => openGrimoire(worldMatch ? Number(worldMatch[1]) : undefined)} />
-        {auth.session ? <AccountMenu /> : <Link to={`/sign-in?next=${encodeURIComponent(pathname)}`} className="study-signin">Sign in</Link>}
-      </div>
-    </div>
-    <BreadcrumbBar />
-  </header>
-}
-
+/**
+ * App shell (UI-2 step 4; decision #11, inset layout). The sidebar sits on the page ground; pages render
+ * in a raised panel whose header holds the toggle, breadcrumb and account. Lessons and System Design get
+ * the room: the sidebar folds to its icon rail there and returns to the saved choice elsewhere.
+ */
 function AppShell() {
   const { pathname, search, hash } = useLocation()
   const auth = useAuth()
-  // 'pinned' = true keeps full 244px sidebar; false (or lesson route when unpinned) uses 64px hover-expand rail
-  const [sidebarPinned, setSidebarPinned] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('apex-sidebar-pinned')
-      return saved === null ? true : saved === 'true'
-    } catch {
-      return true
-    }
-  })
-
-  const toggleSidebarPin = () => {
-    setSidebarPinned((prev) => {
-      const next = !prev
-      try {
-        localStorage.setItem('apex-sidebar-pinned', String(next))
-      } catch { /* ignore storage errors */ }
-      return next
-    })
+  const [mode] = useTheme()
+  const rootRef = useRef<HTMLDivElement>(null)
+  const roomy = isLessonPath(pathname) || isSystemDesignPath(pathname)
+  const saved = () => { try { return localStorage.getItem(RAIL_KEY) === 'true' } catch { return false } }
+  const [rail, setRail] = useState(() => roomy || saved())
+  // Clicks fold the sidebar smoothly; the keyboard shortcut and page changes are instant.
+  const [animate, setAnimate] = useState(false)
+  // Adjusted during render when the route kind changes (React's alternative to an effect).
+  const [wasRoomy, setWasRoomy] = useState(roomy)
+  if (wasRoomy !== roomy) {
+    setWasRoomy(roomy)
+    setRail(roomy || saved())
+    setAnimate(false)
   }
+  const toggleRail = useCallback((smooth: boolean) => {
+    setAnimate(smooth)
+    setRail((r) => {
+      // Only the ordinary pages remember the choice; lessons always start on the rail.
+      if (!roomy) { try { localStorage.setItem(RAIL_KEY, String(!r)) } catch { /* storage blocked */ } }
+      return !r
+    })
+  }, [roomy])
+
+  // ⌘B / Ctrl+B toggles the sidebar. Instant: keyboard actions never animate.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === 'b' && (e.metaKey || e.ctrlKey) && !e.altKey) { e.preventDefault(); toggleRail(false) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [toggleRail])
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
-        e.preventDefault()
-        toggleSidebarPin()
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
-  useEffect(() => {
-    const names: Record<string, string> = { '/home': 'Home', '/curriculum': 'Table of Contents', '/progress': 'Progress', '/finder': 'Pattern Finder', '/tracks/system-design': 'System Design', '/private/resume': 'Resume Grill', '/playground': 'Playground', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
+    const names: Record<string, string> = { '/home': 'Home', '/curriculum': 'Table of contents', '/progress': 'Progress', '/finder': 'Pattern finder', '/tracks/system-design': 'System Design', '/private/resume': 'Resume Grill', '/playground': 'Playground', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
     const track = trackFromPath(pathname)
     const title = names[pathname] ?? (isLessonPath(pathname) ? 'Lesson' : track ? getCitadel(track).shortName : pathname.startsWith('/practice/') ? 'Coding practice' : 'Learning workspace')
     document.title = `${title} · ApexCaliber`
   }, [pathname])
-  // Hide the website header on full-screen IDE routes (/q/:slug and /playground)
-  const isFullscreenIde = pathname.startsWith('/practice/') || pathname === '/playground'
 
   if (auth.enabled && auth.loading) {
     return <div className="grid min-h-screen place-items-center bg-void text-muted" role="status">Loading your learning path…</div>
@@ -176,29 +73,46 @@ function AppShell() {
     return <Navigate to={signInPath(`${pathname}${search}${hash}`)} replace />
   }
 
-  const isFocusRoute = isSystemDesignPath(pathname) || pathname === '/private/resume'
-  const isLessonRoute = isLessonPath(pathname)
-  // Automatically use the sleek 64px hover-expand rail on Lessons unless explicitly pinned open (or whenever unpinned)
-  const sidebarCollapsed = !sidebarPinned || (isLessonRoute && localStorage.getItem('apex-sidebar-pinned') !== 'true')
+  const page = (
+    <ErrorBoundary key={pathname} fallbackTitle="Workspace encountered an unexpected error">
+      <Outlet />
+      {/* B-2: new pages open at the top (or at #hash); Back/Forward return to where you were. */}
+      <ScrollRestoration />
+    </ErrorBoundary>
+  )
+  const skip = <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-panel focus:px-4 focus:py-2 focus:text-chalk focus:shadow-xl">Skip to main content</a>
+
+  // Full-screen IDE routes and auth pages keep their own layout.
+  if (pathname.startsWith('/practice/') || pathname === '/playground') {
+    return <div className="h-screen w-screen overflow-hidden bg-void text-chalk">{skip}<CommandPalette /><main id="main-content" tabIndex={-1} className="h-full w-full overflow-hidden">{page}</main></div>
+  }
+  if (isAuthRoute) {
+    return <div className="min-h-screen bg-void text-chalk">{skip}<main id="main-content" tabIndex={-1}>{page}</main></div>
+  }
 
   return (
-    <div className={isFullscreenIde ? 'h-screen w-screen overflow-hidden bg-void text-chalk' : `min-h-screen bg-void text-chalk${!isAuthRoute ? ' studio-shell' : ''}${isFocusRoute ? ' studio-shell-focus' : ''}${!isFocusRoute && sidebarCollapsed ? ' studio-shell-collapsed' : ''}`}>
-      <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-panel focus:px-4 focus:py-2 focus:text-chalk focus:shadow-xl">Skip to main content</a>
-      {!isFullscreenIde && !isAuthRoute && (
-        <>
-          <StudySidebar collapsed={sidebarCollapsed} pinned={!sidebarCollapsed} onTogglePin={toggleSidebarPin} />
-          <TopBar />
-        </>
-      )}
-      <CommandPalette />
-      <main id="main-content" tabIndex={-1} className={isFullscreenIde ? 'h-full w-full overflow-hidden' : ''}>
-        <ErrorBoundary key={pathname} fallbackTitle="Workspace encountered an unexpected error">
-          <Outlet />
-          {/* B-2: new pages open at the top (or at #hash); Back/Forward return to where you were. */}
-          <ScrollRestoration />
-        </ErrorBoundary>
-      </main>
-    </div>
+    <MotionConfig reducedMotion="user">
+      <div ref={rootRef} data-ds data-mode={mode} className="app-shell min-h-screen lg:flex">
+        {skip}
+        <aside className="ds-aside no-print hidden lg:block sticky top-0 h-screen shrink-0" data-animate={animate} style={{ width: rail ? 64 : 268 }}>
+          <div className="ds-scroll-quiet h-full overflow-y-auto overflow-x-hidden">
+            <AppSidebar rail={rail} />
+          </div>
+          {/* Edge rail: click the sidebar's edge to collapse or expand (shadcn SidebarRail pattern). */}
+          <button onClick={() => toggleRail(true)} aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'} title={`${rail ? 'Expand' : 'Collapse'} sidebar (${isMac ? '⌘' : 'Ctrl+'}B)`}
+            tabIndex={-1} className="ds-edge-rail absolute inset-y-0 -right-2 w-4 cursor-ew-resize" />
+        </aside>
+
+        <div className="flex-1 min-w-0 lg:py-2 lg:pr-2">
+          {/* Inset panel: owns the header, so every page has its context and actions at the top. */}
+          <div className="min-h-screen lg:min-h-[calc(100vh-16px)] lg:rounded-[var(--ds-radius-l)] lg:border" style={{ background: 'var(--ds-surface)', borderColor: 'var(--ds-line)' }}>
+            <AppHeader container={rootRef} rail={rail} onRail={() => toggleRail(true)} />
+            <CommandPalette />
+            <main id="main-content" tabIndex={-1} className="min-w-0">{page}</main>
+          </div>
+        </div>
+      </div>
+    </MotionConfig>
   )
 }
 

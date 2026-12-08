@@ -1,6 +1,7 @@
 import {
   Code2,
   Compass,
+  Container,
   Cpu,
   Database,
   Globe,
@@ -20,6 +21,15 @@ const CITADEL_ICON_COMPONENTS = {
   ai_resume: Sparkles,
   computer_networking: Globe,
   system_design: Network,
+  // Ids used by the /design specimen.
+  python: Terminal,
+  databases: Database,
+  os: Cpu,
+  networking: Globe,
+  backend: Server,
+  infra: Container,
+  genai: Sparkles,
+  'system-design': Network,
 } as const
 
 interface CitadelIconProps extends Omit<LucideProps, 'ref'> {

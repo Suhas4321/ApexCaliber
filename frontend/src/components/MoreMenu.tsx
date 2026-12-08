@@ -1,12 +1,13 @@
-import { BarChart3, BookMarked, Compass, FlaskConical, HardDriveDownload, MoreHorizontal, Shapes, ShieldCheck } from 'lucide-react'
+import { HardDriveDownload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { useLocation } from 'react-router-dom'
 import { api } from '../api/client'
 import { hostedAuthEnabled } from '../lib/auth'
 
 type Status = Awaited<ReturnType<typeof api.backupStatus>>
 
-export default function MoreMenu({ onOpenGrimoire }: { onOpenGrimoire: () => void }) {
+/** Local mode only: back up or restore progress and code drafts on this computer. */
+export default function MoreMenu() {
   const [open, setOpen] = useState(false)
   const [status, setStatus] = useState<Status | null>(null)
   const [message, setMessage] = useState<string | null>(null)
@@ -70,23 +71,15 @@ export default function MoreMenu({ onOpenGrimoire }: { onOpenGrimoire: () => voi
     }
   }
 
-  const navItem = 'flex min-h-10 items-center gap-3 rounded-lg px-3 py-2 text-sm text-muted transition-colors hover:bg-panel-2 hover:text-chalk'
+  if (hostedAuthEnabled) return null
 
   return <div ref={rootRef} className="relative">
-    <button ref={triggerRef} type="button" onClick={() => setOpen((value) => !value)} aria-label="More learning tools" aria-expanded={open} aria-controls="more-tools-panel" className="flex size-9 items-center justify-center rounded-lg border border-line bg-panel text-muted transition-colors hover:border-line-strong hover:text-chalk">
-      <MoreHorizontal size={18} aria-hidden="true" />
+    <button ref={triggerRef} type="button" onClick={() => setOpen((value) => !value)} aria-label="Local data backup" title="Local data backup" aria-expanded={open} aria-controls="local-data-panel" className="ds-btn ds-btn--ghost ds-btn--s !px-2" style={{ color: 'var(--ds-text-2)' }}>
+      <HardDriveDownload size={17} aria-hidden="true" />
     </button>
-    {open && <div id="more-tools-panel" className="absolute right-0 top-full z-[100] mt-2 w-[min(290px,calc(100vw-24px))] rounded-xl border border-line-strong bg-panel p-2 text-chalk shadow-xl">
-      <p className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-faint">Learning tools</p>
-      <Link to="/tracks/dsa" onClick={() => setOpen(false)} className={`${navItem} min-[951px]:hidden`} aria-current={pathname === '/tracks/dsa' || pathname.startsWith('/world/') ? 'page' : undefined}><Shapes size={17} aria-hidden="true" />Practice</Link>
-      <Link to="/private/resume" onClick={() => setOpen(false)} className={navItem} aria-current={pathname === '/private/resume' ? 'page' : undefined}><ShieldCheck size={17} aria-hidden="true" />Interview practice</Link>
-      <button type="button" onClick={() => { setOpen(false); onOpenGrimoire() }} className={`${navItem} w-full text-left`}><BookMarked size={17} aria-hidden="true" />Revision sheets</button>
-      <Link to="/finder" onClick={() => setOpen(false)} className={navItem} aria-current={pathname === '/finder' ? 'page' : undefined}><Compass size={17} aria-hidden="true" />Pattern Finder</Link>
-      {!hostedAuthEnabled && <Link to="/playground" onClick={() => setOpen(false)} className={navItem} aria-current={pathname === '/playground' ? 'page' : undefined}><FlaskConical size={17} aria-hidden="true" />Playground</Link>}
-      <Link to="/progress" onClick={() => setOpen(false)} className={`${navItem} min-[951px]:hidden`} aria-current={pathname === '/progress' ? 'page' : undefined}><BarChart3 size={17} aria-hidden="true" />Progress</Link>
-      {!hostedAuthEnabled && <details className="more-data-details mt-2 border-t border-line pt-2">
-        <summary className={`${navItem} cursor-pointer list-none`}><HardDriveDownload size={17} aria-hidden="true" />Local data</summary>
-        <div className="px-3 pb-2 pt-1">
+    {open && <div id="local-data-panel" className="absolute right-0 top-full z-[100] mt-2 w-[min(290px,calc(100vw-24px))] rounded-xl border border-line-strong bg-panel p-2 text-chalk shadow-xl">
+      <p className="px-3 pb-1 pt-2 text-sm font-semibold text-chalk">Local data</p>
+      <div className="px-3 pb-2 pt-1">
           {confirmRestore ? <>
             <p className="text-sm leading-5 text-chalk">Restore your saved backup?</p>
             <p className="mt-1 text-xs leading-5 text-muted">This replaces your current progress and code drafts with the saved copy.</p>
@@ -103,7 +96,6 @@ export default function MoreMenu({ onOpenGrimoire }: { onOpenGrimoire: () => voi
           </>}
           {message && <p role="status" className="mt-3 text-xs leading-5 text-muted">{message}</p>}
         </div>
-      </details>}
     </div>}
   </div>
 }

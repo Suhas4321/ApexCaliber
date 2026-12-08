@@ -6,6 +6,7 @@
  * template: Scenario → Requirements → First cut → Better design → Predict → Deep dive → Trade-offs
  * → Interview card → Practice. Sample content; the scenario is labelled illustrative.
  */
+import { CitadelIcon } from '../components/CitadelIcon'
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -82,7 +83,7 @@ export default function LessonPage() {
         <div className="flex flex-wrap items-center gap-2 text-[13.5px]" style={{ color: 'var(--ds-text-2)' }}>
           {!focus && <OutlineDrawer />}
           <span className="flex items-center gap-1.5 min-w-0">
-            <span className="ds-line-bullet !size-2.5" style={{ background: 'var(--ds-track-system-design)' }} aria-hidden />
+            <CitadelIcon id='system-design' size={14} />
             <span className="truncate">System Design · Foundations · Lesson 2 of 27</span>
           </span>
           <span className="ml-auto flex items-center gap-1.5">
@@ -303,7 +304,7 @@ function LessonOutline({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div>
       <Link to={to('home')} onClick={onNavigate} className="flex items-center gap-2 font-[650] text-[15px] no-underline" style={{ color: 'var(--ds-text)' }}>
-        <span className="ds-line-bullet" style={{ background: 'var(--ds-track-system-design)' }} aria-hidden /> System Design
+        <CitadelIcon id='system-design' size={16} /> System Design
         <span className="ml-auto text-[13px] font-[500]" style={{ color: 'var(--ds-text-3)' }}><CountUp value={done.size} />/{ORDER.length}</span>
       </Link>
       {OUTLINE.map((g, gi) => (
@@ -330,7 +331,7 @@ function LessonOutline({ onNavigate }: { onNavigate?: () => void }) {
                     className="ds-station-link relative flex items-start gap-2.5 px-2 py-[6px] rounded-[var(--ds-radius-s)] no-underline text-[13.5px] leading-snug"
                     style={isCurrent ? { background: 'var(--ds-sunken)', color: 'var(--ds-text)', fontWeight: 650 } : { color: 'var(--ds-text-2)' }}>
                     <span className="relative mt-[1px] grid place-items-center size-4 shrink-0 rounded-full" aria-hidden style={{
-                      border: `2px solid ${isDone ? 'var(--ds-success)' : isCurrent ? 'var(--ds-track-system-design)' : 'var(--ds-line-strong)'}`,
+                      border: `2px solid ${isDone ? 'var(--ds-success)' : isCurrent ? 'var(--ds-accent)' : 'var(--ds-line-strong)'}`,
                       background: 'var(--ds-surface)',
                       // The new current station lights up after the line has reached it.
                       transition: 'border-color 200ms var(--ds-ease-out) 550ms',

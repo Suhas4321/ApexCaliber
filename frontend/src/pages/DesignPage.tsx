@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import '@fontsource-variable/schibsted-grotesk'
 import '../design/tokens.css'
+import { CitadelIcon } from '../components/CitadelIcon'
 import ApexCaliberLogo from '../components/ApexCaliberLogo'
 import { Nav, useNav, type View } from '../design/nav'
 
@@ -194,12 +195,12 @@ function Header({ container, mode, onMode, rail, onRail }: {
           {view === 'components' && <li className="font-[600]" aria-current="page">Components</li>}
           {view === 'track' && <>
             <li className="hidden sm:flex items-center gap-1"><Link to={to('home')} className="ds-tap no-underline" style={{ color: 'var(--ds-text-2)' }}>Tracks</Link>{sep}</li>
-            <li className="flex items-center gap-1"><Link to={to('track')} className="ds-tap no-underline flex items-center gap-1.5" style={{ color: 'var(--ds-text-2)' }}><span className="ds-line-bullet !size-2.5" style={{ background: 'var(--ds-track-dsa)' }} aria-hidden />DSA</Link>{sep}</li>
+            <li className="flex items-center gap-1"><Link to={to('track')} className="ds-tap no-underline flex items-center gap-1.5" style={{ color: 'var(--ds-text-2)' }}><CitadelIcon id='dsa' size={14} />DSA</Link>{sep}</li>
             <li className="truncate font-[600]" aria-current="page">Python for DSA</li>
           </>}
           {view === 'lesson' && <>
             <li className="hidden sm:flex items-center gap-1"><Link to={to('home')} className="ds-tap no-underline" style={{ color: 'var(--ds-text-2)' }}>Tracks</Link>{sep}</li>
-            <li className="hidden sm:flex items-center gap-1"><Link to={to('lesson')} className="ds-tap no-underline flex items-center gap-1.5" style={{ color: 'var(--ds-text-2)' }}><span className="ds-line-bullet !size-2.5" style={{ background: 'var(--ds-track-system-design)' }} aria-hidden />System Design</Link>{sep}</li>
+            <li className="hidden sm:flex items-center gap-1"><Link to={to('lesson')} className="ds-tap no-underline flex items-center gap-1.5" style={{ color: 'var(--ds-text-2)' }}><CitadelIcon id='system-design' size={14} />System Design</Link>{sep}</li>
             <li className="truncate font-[600]" aria-current="page">Caching and where it lives</li>
           </>}
         </ol>
@@ -313,7 +314,7 @@ function Sidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: () => void 
           return (
             <div key={t.id}>
               {item(
-                <span className="ds-line-bullet" style={{ background: `var(--ds-track-${t.id})`, ...(open && rail ? { outline: '2px solid var(--ds-text)', outlineOffset: 2 } : {}) }} />,
+                <CitadelIcon id={t.id} size={18} style={{ color: open ? 'var(--ds-accent)' : undefined }} />,
                 t.name,
                 { current: open, href: t.id === 'dsa' ? to('track') : t.id === 'system-design' ? to('lesson') : undefined, after: <span className="ml-auto ds-num text-[13px]" style={{ color: 'var(--ds-text-3)' }}>{t.done}/{t.total}</span> },
               )}
@@ -337,26 +338,14 @@ function Sidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: () => void 
   )
 }
 
-/** The open track's modules as stations on its line: every module visible. */
+/** The open track's modules, indented under it; the current one carries the green bar (as in the app). */
 function ModuleStations() {
-  const currentIdx = 0
   return (
-    <ol className="relative ml-[18px] my-1 pl-5" aria-label="DSA modules">
-      <span aria-hidden className="absolute left-0 top-2 bottom-2 w-[3px] -translate-x-1/2 rounded-full" style={{ background: 'var(--ds-line-strong)' }} />
+    <ul aria-label="DSA modules">
       {DSA_MODULES.map((m, i) => (
-        <li key={m} className="relative">
-          <span aria-hidden className="absolute -left-5 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full" style={{
-            width: i === currentIdx ? 13 : 9, height: i === currentIdx ? 13 : 9,
-            background: 'var(--ds-bg)', border: `${i === currentIdx ? 3 : 2}px solid ${i === currentIdx ? 'var(--ds-track-dsa)' : 'var(--ds-line-strong)'}`,
-          }} />
-          <a href="#top" className="ds-station-link block py-[5px] text-[13.5px] leading-snug no-underline rounded-[var(--ds-radius-s)] px-1.5"
-            aria-current={i === currentIdx ? 'location' : undefined}
-            style={{ color: i === currentIdx ? 'var(--ds-text)' : 'var(--ds-text-2)', fontWeight: i === currentIdx ? 650 : 450 }}>
-            {m}
-          </a>
-        </li>
+        <li key={m}><a href="#top" className="ds-nav-sub" aria-current={i === 0 ? 'page' : undefined}><span className="truncate">{m}</span></a></li>
       ))}
-    </ol>
+    </ul>
   )
 }
 
@@ -407,10 +396,10 @@ function ContinueRow() {
             <li key={l.title} className={first ? 'md:col-span-2 lg:col-span-1' : ''}>
               <Link to={first ? to('track') : '#top'} className="ds-card-link group grid content-start h-full rounded-[var(--ds-radius-l)] border p-2 no-underline"
                 style={{ borderColor: 'var(--ds-line)', color: 'var(--ds-text)', background: 'var(--ds-surface)' }}>
-                <Thumb kind={l.thumb} track={l.track} />
+                <Thumb kind={l.thumb} />
                 <div className="px-2 pt-3.5 pb-2 grid gap-1">
                   <span className="flex items-center gap-1.5 text-[13px]" style={{ color: 'var(--ds-text-2)' }}>
-                    <span className="ds-line-bullet !size-2.5" style={{ background: `var(--ds-track-${track.id})` }} aria-hidden />
+                    <CitadelIcon id={track.id} size={14} />
                     {track.name} · {l.where}
                   </span>
                   <span className="font-[650] text-[17px] leading-snug">{l.title}</span>
@@ -434,11 +423,11 @@ function ContinueRow() {
 }
 
 /**
- * Lesson covers: one bold, simple motif per topic on a soft tint of the track colour.
+ * Lesson covers: one bold, simple motif per topic on a soft tint of the accent (decision #21: one colour).
  * Same height on every card, few shapes, almost no text: recognisable at a glance in both themes.
  */
-function Thumb({ kind, track }: { kind: 'split' | 'btree' | 'threads'; track: string }) {
-  const c = `var(--ds-track-${track})`
+function Thumb({ kind }: { kind: 'split' | 'btree' | 'threads' }) {
+  const c = 'var(--ds-accent)'
   const soft = `color-mix(in srgb, ${c} 22%, var(--ds-surface))`
   const paper = 'var(--ds-surface)'
   return (
@@ -549,7 +538,7 @@ function SkillShape() {
         {[0.25, 0.5, 0.75, 1].map((f) => <polygon key={f} points={ring(f)} fill="none" stroke="var(--ds-line)" strokeWidth="1" />)}
         {TRACKS.map((_, i) => { const [x, y] = pt(i, R); return <line key={i} x1={cx} y1={cy} x2={x} y2={y} stroke="var(--ds-line)" strokeWidth="1" /> })}
         <polygon points={shape.map((p) => p.join(',')).join(' ')} fill="url(#skill-fill)" stroke="var(--ds-accent)" strokeWidth="2" strokeLinejoin="round" />
-        {shape.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="4" fill={`var(--ds-track-${TRACKS[i].id})`} stroke="var(--ds-surface)" strokeWidth="2" />)}
+        {shape.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="4" fill={'var(--ds-accent)'} stroke="var(--ds-surface)" strokeWidth="2" />)}
         {TRACKS.map((t, i) => {
           const [x, y] = pt(i, R + 20)
           const anchor = Math.abs(x - cx) < 8 ? 'middle' : x > cx ? 'start' : 'end'
@@ -597,13 +586,13 @@ function TrackBoard() {
       <ul className="ds-panel p-1.5 sm:p-2 grid">
         {TRACKS.map((t, i) => {
           const pct = t.done / t.total
-          const color = `var(--ds-track-${t.id})`
+          const color = 'var(--ds-accent)'
           return (
             <li key={t.id} className={i ? 'border-t' : ''} style={{ borderColor: 'var(--ds-line)' }}>
               <Link to={t.id === 'dsa' ? to('track') : t.id === 'system-design' ? to('lesson') : '#top'} className="ds-row-link grid gap-x-5 gap-y-2.5 items-center px-3 py-3.5 rounded-[var(--ds-radius-m)] no-underline
                 grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[200px_minmax(0,1fr)_64px_minmax(0,220px)_16px]" style={{ color: 'var(--ds-text)' }}>
                 <span className="flex items-center gap-2.5 font-[600] text-[15.5px] min-w-0">
-                  <span className="ds-line-bullet" style={{ background: color }} aria-hidden />
+                  <CitadelIcon id={t.id} size={16} />
                   <span className="truncate">{t.name}</span>
                 </span>
                 <span className="ds-num text-[14px] md:order-3 text-right" style={{ color: 'var(--ds-text-2)' }}>{t.done}/{t.total}</span>
@@ -709,7 +698,7 @@ function LineDiagram() {
             <li key={m} className="relative grid justify-items-center gap-2 text-center" aria-current={i === current ? 'location' : undefined}>
               <span aria-hidden className="rounded-full" style={{
                 width: i === current ? 21 : 15, height: i === current ? 21 : 15, marginTop: i === current ? 0 : 3,
-                background: 'var(--ds-surface)', border: `${i === current ? 4 : 3}px solid ${i === current ? 'var(--ds-track-dsa)' : 'var(--ds-line-strong)'}`,
+                background: 'var(--ds-surface)', border: `${i === current ? 4 : 3}px solid ${i === current ? 'var(--ds-accent)' : 'var(--ds-line-strong)'}`,
               }} />
               <span className="text-[12.5px] leading-tight px-0.5" style={{ color: i === current ? 'var(--ds-text)' : 'var(--ds-text-2)', fontWeight: i === current ? 650 : 450 }}>{m}</span>
             </li>
@@ -722,12 +711,12 @@ function LineDiagram() {
 
 function LessonRow({ lesson: l, first, last }: { lesson: (typeof LESSONS)[number]; first: boolean; last: boolean }) {
   const current = l.state === 'current'
-  const on = 'var(--ds-track-dsa)', off = 'var(--ds-line-strong)'
+  const on = 'var(--ds-accent)', off = 'var(--ds-line-strong)'
   // Done rows are travelled end to end; the current row is travelled only up to its station.
   const line = l.state === 'done' ? on : current ? `linear-gradient(${on} 50%, ${off} 50%)` : off
   return (
     <li className="grid grid-cols-[40px_1fr] sm:grid-cols-[40px_1fr_auto] gap-x-3 items-stretch rounded-[var(--ds-radius-s)] px-2"
-      style={current ? { background: 'color-mix(in srgb, var(--ds-track-dsa) 9%, var(--ds-surface))' } : undefined} aria-current={current ? 'step' : undefined}>
+      style={current ? { background: 'color-mix(in srgb, var(--ds-accent) 9%, var(--ds-surface))' } : undefined} aria-current={current ? 'step' : undefined}>
       <span className="relative flex justify-center" aria-hidden>
         <span className="absolute w-[4px]" style={{ top: first ? '50%' : 0, bottom: last ? '50%' : 0, background: line }} />
         <span className="relative self-center rounded-full" style={{

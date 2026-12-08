@@ -1,6 +1,6 @@
 /**
  * Shared Software Engineering Rank Ladder, XP calculation, and Per-Citadel Titles.
- * Single source of truth consumed by TopBarHUD, StatsPage, and Dashboard.
+ * Single source of truth consumed by AppHeader, StatsPage, and Dashboard.
  */
 
 export interface EngineeringRank {
