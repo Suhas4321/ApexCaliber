@@ -128,7 +128,7 @@ export default function LeftRailStepper({
 
   return (
     <aside
-      aria-label="Telemetry progression rail"
+      aria-label="Practice steps"
       className="flex flex-col rounded-2xl border border-line bg-panel/90 p-3.5 shadow-2xl backdrop-blur-md text-xs w-full"
     >
       {/* Telemetry Header */}
@@ -137,7 +137,7 @@ export default function LeftRailStepper({
           <div className="flex items-center gap-1.5 mb-1.5">
             <span className="flex items-center gap-1 font-mono text-2xs uppercase tracking-wider text-muted font-semibold">
               <Radio size={11} className="text-cyan animate-pulse" />
-              <span>Telemetry Rail</span>
+              <span>Steps</span>
             </span>
             {brickLayer && (
               <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs font-mono font-medium border border-line bg-panel-2 text-muted">

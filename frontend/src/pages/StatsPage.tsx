@@ -84,13 +84,13 @@ function MonthlyStreakStrip({
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-        <span>Last 35 days · 1 item keeps streak · 5+ items earns an Overclock Hotfix Ticket</span>
+        <span>Last 35 days · 1 item keeps streak · 5+ items earns a streak freeze</span>
         <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-sm bg-emerald" aria-hidden="true" /> Active
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-amber" aria-hidden="true" /> Overclock (5+)
+            <span className="h-2.5 w-2.5 rounded-sm bg-amber" aria-hidden="true" /> 5+ items
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-sm bg-[#315efb] dark:bg-[#91adff]" aria-hidden="true" /> Freeze used
@@ -333,7 +333,7 @@ export default function StatsPage() {
       <section className="study-section" aria-labelledby="titles-title">
         <div className="study-section-header">
           <div>
-            <span className="study-eyebrow">Citadel Mastery & Titles</span>
+            <span className="study-eyebrow">Track mastery and titles</span>
             <h2 id="titles-title">Track Titles & Achievements</h2>
           </div>
           <span className="study-section-note">Titles unlock at 25%, 60%, and 100% per track</span>

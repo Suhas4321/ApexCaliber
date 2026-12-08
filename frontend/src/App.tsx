@@ -21,7 +21,7 @@ function BreadcrumbBar() {
   const { pathname, state } = useLocation()
   if (pathname === '/home') return null
 
-  const crumbs: { label: string; to?: string }[] = [{ label: 'Studio', to: '/home' }]
+  const crumbs: { label: string; to?: string }[] = [{ label: 'Home', to: '/home' }]
 
   const worldMatch = /^\/world\/(\d+)/.exec(pathname)
   const questionMatch = /^\/practice\/([^/]+)/.exec(pathname)
@@ -65,9 +65,9 @@ function BreadcrumbBar() {
   } else if (pathname === '/finder') {
     crumbs.push({ label: 'Pattern Finder' })
   } else if (pathname === '/playground') {
-    crumbs.push({ label: 'Sandbox' })
+    crumbs.push({ label: 'Playground' })
   } else if (pathname === '/progress') {
-    crumbs.push({ label: 'Telemetry' })
+    crumbs.push({ label: 'Progress' })
   } else if (pathname === '/curriculum') {
     crumbs.push({ label: 'Table of Contents' })
   } else {
@@ -159,7 +159,7 @@ function AppShell() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
   useEffect(() => {
-    const names: Record<string, string> = { '/home': 'Studio', '/curriculum': 'Table of Contents', '/progress': 'Telemetry', '/finder': 'Pattern Finder', '/tracks/system-design': 'System Design', '/private/resume': 'Resume Grill', '/playground': 'Sandbox', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
+    const names: Record<string, string> = { '/home': 'Home', '/curriculum': 'Table of Contents', '/progress': 'Progress', '/finder': 'Pattern Finder', '/tracks/system-design': 'System Design', '/private/resume': 'Resume Grill', '/playground': 'Playground', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
     const track = trackFromPath(pathname)
     const title = names[pathname] ?? (isLessonPath(pathname) ? 'Lesson' : track ? getCitadel(track).shortName : pathname.startsWith('/practice/') ? 'Coding practice' : 'Learning workspace')
     document.title = `${title} · ApexCaliber`

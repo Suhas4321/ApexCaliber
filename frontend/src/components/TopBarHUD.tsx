@@ -29,17 +29,19 @@ export default function TopBarHUD() {
     }
   }, [])
 
-  const totalSolved = (serverStats?.total_solved ?? 0) + sd.solved
-  const totalQuestions = (serverStats?.total_questions ?? 207) + sd.total
-  const streak = serverStats?.streak ?? 0
-  const tickets = serverStats?.hotfix_tickets_remaining ?? 2
-  const rank = computeRankSummary(serverStats?.xp ?? 0, sd.solved)
+  // B-9: no invented totals; the bar appears once the server has answered.
+  if (!serverStats) return null
+  const totalSolved = serverStats.total_solved + sd.solved
+  const totalQuestions = serverStats.total_questions + sd.total
+  const streak = serverStats.streak
+  const tickets = serverStats.hotfix_tickets_remaining ?? 0
+  const rank = computeRankSummary(serverStats.xp, sd.solved)
 
   return (
     <Link
       to="/progress"
-      aria-label={`Studio telemetry: ${rank.current.name}, ${rank.totalXp} XP, ${totalSolved} of ${totalQuestions} solved, ${streak} day streak`}
-      title={`${rank.current.name} · ${rank.totalXp} XP · ${totalSolved}/${totalQuestions} solved & SD · ${streak}d streak (${tickets} Hotfix Tickets)`}
+      aria-label={`Your progress: ${rank.current.name}, ${rank.totalXp} XP, ${totalSolved} of ${totalQuestions} practice solved, ${streak} day streak`}
+      title={`${rank.current.name} · ${rank.totalXp} XP · ${totalSolved}/${totalQuestions} practice solved · ${streak}d streak (${tickets} streak freezes)`}
       className="hidden sm:inline-flex items-center gap-2 lg:gap-2.5 rounded-lg border border-line bg-panel-2 px-2 lg:px-2.5 py-1.5 text-xs transition-[border-color,background-color,transform] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:border-[var(--study-accent)]/40 hover:bg-panel-3 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
     >
       {/* Solved Counter */}
@@ -72,7 +74,7 @@ export default function TopBarHUD() {
       <span className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold tabular-nums text-amber">
         <Flame size={13} className="shrink-0" aria-hidden="true" />
         <span>{streak}d</span>
-        <span className="hidden md:inline-flex items-center gap-0.5 text-muted" title={`${tickets} Hotfix Tickets (streak freezes) available`}>
+        <span className="hidden md:inline-flex items-center gap-0.5 text-muted" title={`${tickets} streak freezes available`}>
           <Shield size={11} className="text-[var(--study-accent)]" aria-hidden="true" />
           <span>{tickets}</span>
         </span>

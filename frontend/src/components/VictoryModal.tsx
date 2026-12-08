@@ -63,7 +63,7 @@ export default function VictoryModal({ open, title, boss, review, confidence, ne
     return () => window.removeEventListener('keydown', onKey)
   }, [open, onClose])
 
-  const heading = review ? 'Pattern re-forged' : boss ? 'World Boss defeated' : 'Pattern Forged!'
+  const heading = review ? 'Pattern re-forged' : boss ? 'Module challenge solved' : 'Pattern Forged!'
   return createPortal(
     <AnimatePresence>
       {open && (

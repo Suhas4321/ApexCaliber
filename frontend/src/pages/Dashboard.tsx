@@ -46,12 +46,16 @@ function trackMetrics(citadel: Citadel, path: LearningPath | undefined, worlds: 
   const lessonsDone =
     path?.modules.flatMap((module) => module.lessons).filter((lesson) => lesson.mastered).length ?? 0
 
-  const totalItems = totalQuestions > 0 ? totalQuestions : lessonsTotal
-  const solvedItems = totalQuestions > 0 ? solvedQuestions : lessonsDone
-  const pct = totalItems > 0 ? Math.min(100, Math.round((solvedItems / totalItems) * 100)) : 0
-  const unitLabel = lessonsTotal > 0 ? `${lessonsTotal} lessons` : `${topics.length} topics`
+  // B-9 / § 7: one model everywhere. Lessons and practice are counted separately, never mixed.
+  const totalItems = lessonsTotal + totalQuestions
+  const pct = totalItems > 0 ? Math.min(100, Math.round(((lessonsDone + solvedQuestions) / totalItems) * 100)) : 0
+  const parts = [
+    lessonsTotal > 0 && `${lessonsDone}/${lessonsTotal} lessons`,
+    totalQuestions > 0 && `${solvedQuestions}/${totalQuestions} practice`,
+  ].filter(Boolean)
+  const unitLabel = parts.length ? parts.join(' · ') : 'Practice coming soon'
 
-  return { unitLabel, totalItems, solvedItems, dueQuestions, pct }
+  return { unitLabel, totalItems, dueQuestions, pct }
 }
 
 interface TrackCardModel {
@@ -225,7 +229,7 @@ function resolveHeroFocus(worlds: World[], paths: Record<string, LearningPath>):
   if (dsaNext && totalSolvedAny === 0 && (!quest || quest.reason === 'next')) {
     return {
       kind: 'lesson',
-      eyebrow: 'Guided Ramp · Drop by Drop',
+      eyebrow: 'Guided start · one lesson at a time',
       title: dsaNext.title,
       description: dsaNext.summary,
       actionLabel: 'Start Foundations',
@@ -266,7 +270,7 @@ function resolveHeroFocus(worlds: World[], paths: Record<string, LearningPath>):
 
   return {
     kind: 'fallback',
-    eyebrow: 'Engineering Studio',
+    eyebrow: 'Engineering tracks',
     title: 'Launch your next trace',
     description: 'Pick an engineering track below to step through memory, concurrency, queries, and system topology.',
     actionLabel: 'Open DSA Track',
@@ -385,7 +389,7 @@ export default function Dashboard() {
       ? `/world/${firstTopic.id}`
       : `/tracks/${selected.id}/lessons`
     const primaryLabel = readyLesson
-      ? `Start Drop: ${readyLesson.title}`
+      ? `Start lesson: ${readyLesson.title}`
       : firstTopic
       ? 'Open track labs'
       : 'View track syllabus'
@@ -459,7 +463,7 @@ export default function Dashboard() {
           <div className="study-section-header">
             <div>
               <span className="study-eyebrow">Hands-On Practice</span>
-              <h2 id="topics-title">Track Sandboxes</h2>
+              <h2 id="topics-title">Practice topics</h2>
             </div>
             <span className="study-section-note">Isolated runner traces &amp; verification suites</span>
           </div>
@@ -481,7 +485,7 @@ export default function Dashboard() {
               ))}
             </div>
           ) : (
-            <p className="study-empty">Sandboxes for this track are in progress. Start with the reference modules above.</p>
+            <p className="study-empty">Practice for this track is in progress. Start with the reference modules above.</p>
           )}
         </section>
       </div>
@@ -513,7 +517,7 @@ export default function Dashboard() {
     }
 
     const citadel = track.citadel ?? getCitadel(track.id)
-    const { unitLabel, totalItems, solvedItems, dueQuestions, pct } = trackMetrics(citadel, paths[citadel.id], worlds)
+    const { unitLabel, totalItems, dueQuestions, pct } = trackMetrics(citadel, paths[citadel.id], worlds)
     return {
       id: citadel.id,
       to: track.to,
@@ -521,7 +525,7 @@ export default function Dashboard() {
       title: track.title || citadel.shortName,
       blurb: track.blurb,
       pct,
-      summary: `${unitLabel} · ${totalItems > 0 ? `${solvedItems}/${totalItems} solved` : 'Practice ready'}`,
+      summary: unitLabel,
       due: dueQuestions,
       showPct: totalItems > 0,
     }
@@ -535,9 +539,9 @@ export default function Dashboard() {
       {/* Inverted Pyramid Tier 0: Compact Studio Header + Real Telemetry */}
       <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1.5">
-          <span className="study-eyebrow">Engineering Studio</span>
+          <span className="study-eyebrow">Engineering tracks</span>
           <h1 className="font-plate text-[28px] sm:text-[32px] font-semibold tracking-tight text-chalk leading-tight">
-            Resume &amp; Engineering Tracks
+            Engineering tracks
           </h1>
         </div>
 
@@ -547,7 +551,7 @@ export default function Dashboard() {
             className="inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-2 rounded-lg border border-line bg-panel px-3 py-1.5 text-muted transition-colors hover:border-line-strong hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
           >
             <span className="text-chalk font-semibold tabular-nums">{totalSolved}/{totalQuestions}</span>
-            <span>solved</span>
+            <span>practice solved</span>
           </Link>
           {totalDue > 0 && (
             <Link
@@ -619,7 +623,7 @@ export default function Dashboard() {
                     className="study-outline-button active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
                   >
                     <Terminal size={15} aria-hidden="true" />
-                    <span>Open Sandbox</span>
+                    <span>Open playground</span>
                   </Link>
                 )
               ) : (

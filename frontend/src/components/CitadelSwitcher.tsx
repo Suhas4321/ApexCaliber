@@ -34,7 +34,7 @@ export default function CitadelSwitcher() {
       <button
         onClick={() => setOpen((prev) => !prev)}
         aria-expanded={open}
-        aria-label="Switch Citadel Realm"
+        aria-label="Switch track"
         className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-panel-2 px-2.5 text-xs font-medium text-chalk transition-colors hover:border-action hover:bg-panel shadow-sm active:scale-[0.985]"
       >
         <span className="text-sm flex items-center">{isSystemDesign ? <Landmark size={14} className="text-cyan" aria-hidden="true" /> : <CitadelIcon id={activeCitadel.id} size={14} className="text-cyan" />}</span>

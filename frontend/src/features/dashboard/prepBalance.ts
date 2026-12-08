@@ -173,7 +173,7 @@ export function computePrepBalance(
     dailyMix: {
       coreTarget: dsaPillar,
       breadthTarget,
-      pacingNote: 'Busy day: 1 item keeps streak · Standard: 2–3 DSA + 1 Breadth · Overclock (5+): +1 Hotfix Ticket',
+      pacingNote: 'Busy day: 1 item keeps streak · Standard: 2–3 DSA + 1 Breadth · 5+ items: earns a streak freeze',
     },
     nudge,
   }

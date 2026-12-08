@@ -30,7 +30,7 @@ interface HoveredInfo {
 
 const NAV_INFO: Record<string, HoveredInfo> = {
   studio: {
-    title: 'Studio Home',
+    title: 'Home',
     description: 'Daily Balanced Mix, active lab, and all 8 engineering tracks.',
   },
   curriculum: {
@@ -38,8 +38,8 @@ const NAV_INFO: Record<string, HoveredInfo> = {
     description: 'Master index across 42 worlds, 57 lessons, and 27 System Design topics.',
   },
   stats: {
-    title: 'Telemetry & Ranks',
-    description: 'Apex Caliber rank ladder, 35-day streak calendar, and Hotfix Tickets.',
+    title: 'Progress & rank',
+    description: 'Apex Caliber rank ladder, 35-day streak calendar, and streak freezes.',
   },
   resume: {
     title: 'Resume Grill',
@@ -54,7 +54,7 @@ const NAV_INFO: Record<string, HoveredInfo> = {
     description: 'Quick-reference templates, complexity bounds, and edge-case checklists.',
   },
   sandbox: {
-    title: 'Code Sandbox',
+    title: 'Code playground',
     description: 'Freeform Python scratchpad with live step-by-step execution trace.',
   },
 }
@@ -112,7 +112,7 @@ function NavigationContent({
   return (
     <>
       <div className={`studio-brand-row${!isExpanded ? ' is-rail' : ''}`}>
-        <Link to="/home" className="studio-brand" onClick={onNavigate} aria-label="ApexCaliber Studio home">
+        <Link to="/home" className="studio-brand" onClick={onNavigate} aria-label="ApexCaliber home">
           <ApexCaliberLogo size="sm" showText={isExpanded} />
         </Link>
         {onTogglePin && isExpanded && (
@@ -137,7 +137,7 @@ function NavigationContent({
           <div className={`studio-nav-row${studioActive ? ' is-active' : ''}`}>
             <Link
               to="/home"
-              aria-label="Studio"
+              aria-label="Home"
               aria-current={pathname === '/home' ? 'page' : undefined}
               onClick={onNavigate}
               {...bindInfo('studio')}
@@ -216,7 +216,7 @@ function NavigationContent({
 
           <NavLink
             to="/progress"
-            aria-label="Telemetry"
+            aria-label="Progress"
             onClick={onNavigate}
             {...bindInfo('stats')}
             className={({ isActive }) => `studio-nav-item group${isActive ? ' is-active' : ''}`}
@@ -282,7 +282,7 @@ function NavigationContent({
           {!hostedAuthEnabled && (
             <NavLink
               to="/playground"
-              aria-label="Sandbox"
+              aria-label="Code playground"
               onClick={onNavigate}
               {...bindInfo('sandbox')}
               className={({ isActive }) => `studio-nav-item group${isActive ? ' is-active' : ''}`}

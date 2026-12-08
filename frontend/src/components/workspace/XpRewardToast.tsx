@@ -80,7 +80,7 @@ export default function XpRewardToast({ reward, onDismiss }: Props) {
             Citadel {reward.numeral} Conquered
           </div>
           <h2 className="text-2xl font-bold text-chalk mb-2">
-            Seal of {reward.citadelName || 'the Citadel'} Unlocked!
+            Seal of {reward.citadelName || 'this track'} Unlocked!
           </h2>
           <p className="text-sm text-muted mb-6 leading-relaxed">
             Every route and proving ground in this mountain has been forged. You have claimed the Citadel Seal and etched your name on the summit register.

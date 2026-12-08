@@ -101,7 +101,7 @@ const STUDIO_TRACK_DEFINITIONS: Array<{ id: string; title?: string; to?: string;
     id: 'dsa',
     title: 'Python & DSA',
     tag: 'Foundations → W01–W12',
-    blurb: 'Drop-by-drop Python references, RAM arrays, and hash sets directly into 115 trace-backed DSA patterns.',
+    blurb: 'Python basics, arrays and hash sets first, then trace-backed DSA patterns.',
   },
   {
     id: 'system_design',

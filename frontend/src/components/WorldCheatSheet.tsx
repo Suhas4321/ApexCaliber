@@ -77,7 +77,7 @@ export default function WorldCheatSheet({ worldId, onWorldChange, onClose }: Pro
           />
           <motion.aside
             role="dialog"
-            aria-label="World cheat-sheet"
+            aria-label="Module cheat sheet"
             className="print-sheet absolute top-0 right-0 flex h-full w-full max-w-3xl flex-col border-l border-line bg-panel"
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
@@ -91,7 +91,7 @@ export default function WorldCheatSheet({ worldId, onWorldChange, onClose }: Pro
                 value={worldId ?? 1}
                 onChange={(e) => onWorldChange(Number(e.target.value))}
                 className="ml-2 max-w-[16rem] truncate rounded-lg border border-chalk/[0.12] bg-chalk/[0.04] px-2 py-1 text-sm text-chalk"
-                aria-label="World"
+                aria-label="Module"
               >
                 {worlds.length > 0
                   ? worlds.map((w) => (
@@ -121,7 +121,7 @@ export default function WorldCheatSheet({ worldId, onWorldChange, onClose }: Pro
               {sheet && (
                 <article className="flex flex-col gap-8">
                   <section>
-                    <p className="text-xs text-faint">World {sheet.world_id}, 10-minute revision sheet</p>
+                    <p className="text-xs text-faint">Module {sheet.world_id}, 10-minute revision sheet</p>
                     <h3 className="font-plate text-2xl font-semibold">{sheet.name}</h3>
                     <p className="mt-1 text-muted italic">{sheet.tagline}</p>
                     <p className="mt-3 max-w-[70ch] text-chalk">{sheet.core_idea}</p>
