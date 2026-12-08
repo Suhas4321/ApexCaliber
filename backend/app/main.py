@@ -12,7 +12,7 @@ from app.auth import LOCAL_USER_ID, require_student, validate_hosted_settings
 from app.config import PROJECT_DIR, settings
 from app.db import Base, SessionLocal, engine
 from app.models import Draft, LessonProgress, PitchNote, Progress, Submission
-from app.routers import backup, learning, local_auth, playground, questions, stats, student, worlds
+from app.routers import backup, learning, local_auth, playground, private, questions, stats, student, worlds
 from app.services import backup_manager
 from app.services.content_loader import sync_content
 from app.services.learning_paths import sync_learning_paths
@@ -81,6 +81,7 @@ if settings.app_mode == "local":
     app.include_router(local_auth.router)
     app.include_router(backup.router)
 app.include_router(playground.router)
+app.include_router(private.router)
 
 
 @app.get("/api/health")

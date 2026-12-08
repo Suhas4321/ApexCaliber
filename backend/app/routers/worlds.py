@@ -8,6 +8,7 @@ from app.db import get_session
 from app.auth import optional_student
 from app.config import settings
 from app.models import Draft, PitchNote, Progress, Question, Submission, World, utcnow
+from app.routers.private import is_owner
 from app.schemas import (
     CheatSheetOut,
     CheatSheetPattern,
@@ -30,7 +31,9 @@ def list_worlds(citadel_id: str | None = None, session: Session = Depends(get_se
     stmt = select(World).options(selectinload(World.questions)).order_by(World.id)
     if citadel_id:
         stmt = stmt.where(World.citadel_id == citadel_id)
-    worlds = session.scalars(stmt).all()
+    # Archived worlds (the private Resume Defense module, W38) are shown to the owner only.
+    owner = is_owner(session, user_id)
+    worlds = [w for w in session.scalars(stmt).all() if owner or w.status != "archived"]
     progress = {p.question_slug: p for p in session.scalars(select(Progress).where(Progress.user_id == (user_id or "")))}
 
     out = []

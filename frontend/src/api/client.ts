@@ -1,4 +1,5 @@
 import type { ActivityEvent, CheatSheet, CoachReply, CoachStatus, Pitch, Progress, QuestionDetail, ReviewQueue, RunResult, StatsResponse, Trace, World } from './types'
+import type { ResumeDefenseData } from '../lib/resumeDefenseData'
 import type { CheckResult, LearningPath, LearningSummary, LessonDetail } from './learningTypes'
 import { accessToken } from '../lib/auth'
 
@@ -80,6 +81,8 @@ export const api = {
     request<CoachReply>(`/api/questions/${slug}/ask-coach`, { method: 'POST', body: json(body) }),
   backupRestore: () => request<{ restored: Record<string, number> }>('/api/backup/restore', { method: 'POST' }),
   stats: () => request<StatsResponse>('/api/stats'),
+  privateStatus: () => request<{ resume: boolean }>('/api/private/status'),
+  resumeData: () => request<ResumeDefenseData>('/api/private/resume'),
   playgroundRun: (body: {
     code: string
     function_name: string

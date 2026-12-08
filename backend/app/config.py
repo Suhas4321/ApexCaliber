@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     google_client_id: str = ""
     google_client_secret: str = ""
     google_redirect_uri: str = ""
+    # Owner-only tools (Resume Grill): local usernames or hosted account ids, comma-separated. Empty = nobody.
+    private_tools_owner: str = ""
 
     content_dir: Path = PROJECT_DIR / "content"
     backup_dir: Path = BACKEND_DIR / "backups"

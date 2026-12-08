@@ -11,8 +11,9 @@ import * as Dialog from '@radix-ui/react-dialog'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { AnimatePresence, motion } from 'motion/react'
 import { BarChart3, BookOpen, ChevronRight, Code2, Home, ListChecks, Lock, Menu, ScanSearch, Terminal, X } from 'lucide-react'
-import { useState, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
+import { api } from '../api/client'
 import { hostedAuthEnabled } from '../lib/auth'
 import { citadelForWorld, STUDIO_TRACKS } from '../lib/citadels'
 import curriculum from '../lib/curriculum.json'
@@ -36,6 +37,19 @@ function useActive() {
   return { pathname, track, worldId }
 }
 
+// Asked once per page load: the server decides who sees owner-only tools (UI_UX_PLAN § 8.1).
+let privateAccess: Promise<boolean> | null = null
+function usePrivateAccess() {
+  const [allowed, setAllowed] = useState(false)
+  useEffect(() => {
+    let live = true
+    privateAccess ??= api.privateStatus().then((s) => s.resume, () => { privateAccess = null; return false })
+    privateAccess.then((ok) => { if (live) setAllowed(ok) })
+    return () => { live = false }
+  }, [])
+  return allowed
+}
+
 /** On the rail the label is hidden, so the name shows in a tooltip beside the icon. */
 function RailTip({ rail, label, children }: { rail: boolean; label: string; children: ReactElement }) {
   return (
@@ -50,6 +64,7 @@ function RailTip({ rail, label, children }: { rail: boolean; label: string; chil
 export function AppSidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: () => void }) {
   const openGuide = useGrimoire()
   const { pathname, track: activeTrack, worldId } = useActive()
+  const owner = usePrivateAccess()
   // Which track's dropdown is open: follows the page you are on until you open or close one yourself.
   const [picked, setPicked] = useState<{ on: string | null; open: string | null } | null>(null)
   const openTrack = picked && picked.on === activeTrack ? picked.open : activeTrack
@@ -134,8 +149,8 @@ export function AppSidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: (
           {!hostedAuthEnabled && item(<Terminal size={18} />, 'Code playground', '/playground')}
           {item(<ListChecks size={18} />, 'Table of contents', '/curriculum', { current: pathname === '/curriculum' })}
 
-          {group('Private')}
-          {item(<Lock size={16} />, 'Resume Grill', '/private/resume', {
+          {owner && group('Private')}
+          {owner && item(<Lock size={16} />, 'Resume Grill', '/private/resume', {
             current: pathname === '/private/resume',
             after: <span className="ml-auto text-[12px] shrink-0" style={{ color: 'var(--ds-text-3)' }}>Only you</span>,
           })}

@@ -253,7 +253,9 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         "rate-limiter-strategy-sliding-window",
     }.issubset(set(all_slugs))
 
-    for slug in all_slugs:
+    # Archived worlds (the private Resume Defense module) answer 404 to everyone but the owner.
+    public_slugs = [q["slug"] for world in curriculum["worlds"] if world.get("status") != "archived" for q in world["questions"]]
+    for slug in public_slugs:
         q = client.get(f"/api/questions/{slug}").json()
         content = q["content"]
         assert len(content["stories"]) >= 3, f"{slug} missing vertical-slice stories"

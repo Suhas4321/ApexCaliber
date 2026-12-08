@@ -1,37 +1,63 @@
 # ApexCaliber interaction contract
 
-Visual intent and tokens: [DESIGN.md](DESIGN.md). English product for engineering students and graduates. No billing or user management is introduced by this redesign.
+How the app behaves, rewritten for UI-2 (8 Dec 2026). Visual intent and tokens: [DESIGN.md](DESIGN.md). Plan and decisions: [docs/ui/UI_UX_PLAN.md](docs/ui/UI_UX_PLAN.md). Vocabulary (Track → Module → Lesson → Practice): [PRODUCT.md](PRODUCT.md).
 
-## Canonical UI ownership
+## Addresses (everything that answers "where am I" is in the URL)
+
+| Address | Page |
+| --- | --- |
+| `/` | Landing |
+| `/sign-in`, `/sign-up`, `/auth/callback` | Auth (signed-out redirects keep `?next=`) |
+| `/home` | Home |
+| `/tracks/:track` | Track overview (modules and practice topics) |
+| `/tracks/:track/lessons` | The track's lesson list |
+| `/tracks/:track/:lesson?step=understand\|see\|check` | Lesson |
+| `/tracks/system-design/:topic?step=1–4` | System Design topic |
+| `/practice/:slug` | Practice question (full-screen workspace) |
+| `/world/:id` | Practice module (until UI-3 folds it into the track page) |
+| `/progress` | Progress and rank |
+| `/finder`, `/playground`, `/curriculum` | Pattern finder, code playground (local mode), table of contents |
+| `/private/resume` | Resume Grill, owner only |
+
+Old addresses forward with their query and hash kept: `/app` → `/home`, `/citadel/:id` → `/tracks/:id`, `/learn/:id` → `/tracks/:id/lessons`, `/lesson/:id` → `/tracks/:track/:id`, `/q/:slug` → `/practice/:slug`, `/stats` → `/progress`, `/system-design` → `/tracks/system-design`, `/resume-grill` → `/private/resume`. Route helpers live in `frontend/src/lib/routes.ts`.
+
+**State rules.** A lesson step and a System Design topic or step survive refresh, Back and a shared link. Step changes do not move the page (`preventScrollReset`). The practice step is remembered per question in `localStorage`, so a new tab opens where you were. Search text is not kept in the URL.
+
+**Scroll.** The document scrolls; React Router's `ScrollRestoration` opens new pages at the top (or at `#hash`) and returns Back and Forward to where you were. Sticky bars sit under the header using `--app-header` (56px); anchors leave room for them.
+
+## Shell
+
+- **Layout (decision #11):** sidebar on the page ground; every page renders in a raised inset panel whose 56px sticky header holds the sidebar toggle, breadcrumb, search, streak, local backup (local mode), theme and account.
+- **Sidebar (decisions #7, #21):** Home, Practice, Progress; every track with its own icon; Tools; Private (shown only to the owner). One accent colour: the current track's icon and current module turn green, everything else is neutral. No per-track colours.
+- **Track dropdown:** clicking a track opens its modules underneath (height and opacity, 220ms ease-out); the chevron opens or closes it without navigating. Hover only highlights. The track you are on opens by itself.
+- **Icon rail:** the header button, ⌘/Ctrl+B or a click on the sidebar's edge folds it to 64px. Clicks slide (220ms); the shortcut is instant. Icons never move; labels fade. On the rail, hover or keyboard focus shows each item's name in a tooltip (Radix; the first eases in, the next ones swap instantly). Lessons and System Design open on the rail; other pages remember your choice.
+- **Below 1024px:** the sidebar is a Radix Dialog drawer from the menu button.
+- **Account (decision #12):** the avatar top right. Mouse hover after a short delay, or keyboard focus, shows a card with name, rank, XP to the next rank, Progress and Log out. Click opens Progress (no profile page yet). Touch goes straight to the page.
+- **Full-screen tools:** practice questions and the playground keep their own layout and account menu (UI-4 adds a slim bar).
+
+## Component ownership
 
 | Capability | Owner | Contract |
 | --- | --- | --- |
-| Navigation | `App.tsx`, `StudyNavigation.tsx`, React Router | Real links; document scroll resets on route changes; subject anchor scrolls to catalog; deep links survive sign-in. |
-| Dialog | Installed Radix Dialog | Focus trap, accessible title, Escape, focus return; shared drawer styles. |
-| Search | `CommandPalette.tsx` | Local topic/question index, immediate filtering and clearing; arrow/Enter shortcuts ignore IME composition; transient query, no URL persistence. |
-| Select/Listbox | Native select | OS owns popup geometry and keyboard behavior; keep visible labels and theme-aware triggers. |
-| Form | Existing sign-in, lesson and interview components | Preserve API/validation behavior, inline errors, disabled/busy states; textarea auto-growth. |
-| Scrollbar | `index.css` | One visible baseline with theme tokens and forced-colors fallback; document scrolling for reading. |
-| Feedback | Existing inline ErrorNote/status regions | Critical failures stay near their action; success includes text, not only color. |
-| Progress | Existing API + systemDesignProgress | No fabricated completion. Demonstrations never mutate progress. |
-| Content lists | Existing bounded curriculum data | Render all finite authored modules/topics; search results capped at 40. |
+| Shell | `App.tsx`, `components/AppHeader.tsx`, `components/StudyNavigation.tsx` | As above; real links with `aria-current`. |
+| Dialogs and drawers | `@radix-ui/react-dialog` | Focus trap, accessible title, Escape, focus return. Mobile nav, System Design curriculum below 1024px, command palette, flashcard view. |
+| Tooltips | `@radix-ui/react-tooltip` | Rail labels; never the only way to learn a name (rail items also carry `aria-label`). |
+| Search | `components/CommandPalette.tsx` | ⌘K or the header button. Opens and closes instantly (keyboard-initiated). Local index, arrow/Enter keys ignore IME composition. |
+| Select | Native `<select>` | The OS owns the popup and keyboard behaviour ([premium-ui.json](premium-ui.json)). |
+| Forms | Existing sign-in, lesson and interview components | Inline errors, disabled and busy states. |
+| Progress numbers | `/api/stats`, learning paths, `systemDesignProgress` | Real data only. Nothing renders until the server answers; no fallback totals. Lessons and practice are counted separately. |
+| Local backup | `components/MoreMenu.tsx` (header, local mode) | Back up, or restore after an explicit confirm. |
 
 ## Learning flow
 
-Home → subject → syllabus/topic → lesson/question. Keep the real next lesson/question as the primary home action. Subject cards expose all seven subjects plus system design. Locked lessons explain their prerequisite and link to it. Lesson steps retain Understand → Explore → Check; step changes focus the new stage. Incorrect answers explain and permit retry. Complete checks unlock the existing next step through the existing API.
+Home → track → module → lesson or practice. The real next lesson stays the main Home action. Locked lessons name their prerequisite and link to it. Lessons keep Understand → See → Check; a step change focuses the new step. Wrong answers explain and allow retry. "Try again" suggestions only list lessons you have attempted.
 
-## Shell variants and responsive behavior
+## Privacy and honesty
 
-- Normal learning routes: sidebar at desktop, modal navigation below 1000px.
-- Multi-pane tools: full-width system design/interview workspace with navigation drawer; no duplicate global rail crowding the reading area.
-- Questions/playground: preserve dedicated full-screen layout and account menu.
-- System design: collapsible desktop curriculum, modal curriculum below 1024px, document-owned reading scroll, contents disclosure for section jumps.
-- Account actions including Log out remain in the account menu.
-
-## Data and safety boundaries
-
-All authored content, answer checks, progress persistence, login and code-running contracts are preserved. Local backups stay under More → Local data with their existing confirmation. No hosting or cloud configuration is part of this change. Test accounts/progress belong in an isolated local database, never in the user's database.
+- **Owner-only tools:** `PRIVATE_TOOLS_OWNER` (backend env; local usernames or hosted account ids, comma-separated) decides who sees Resume Grill. Its data lives on the server (`backend/private/`) and is served by `/api/private/resume` to the owner only; everyone else gets 404 and no sidebar item. The archived W38 module is hidden from public lists, practice and counts.
+- **Local mode:** the Google button shows only when Google sign-in is configured.
+- **Honesty:** no invented counts, metrics, latency readouts or testimonials. Demonstrations never change progress.
 
 ## Accessibility and motion
 
-Native button/link semantics; named icon actions; visible focus; labels and status text. Honor reduced motion. The home example is manually stepped and replayable, with an announced equation and explanation. Opaque reading surfaces; no decorative autoplay. Light is the default for new visits; saved theme preferences win.
+Native button and link semantics; every icon-only control is named; visible focus; status text, not colour alone. Motion follows UI_UX_PLAN § 5: keyboard and frequent actions never animate; hover effects are gated to fine pointers; `prefers-reduced-motion` keeps fades and drops movement. Animated diagrams never autoplay and carry a speed control (decision #19). Reading surfaces are opaque with no decorative autoplay. Light is the default theme; a saved choice wins.

@@ -1,8 +1,8 @@
 # ApexCaliber — UI/UX Plan & Design Direction
 
-> **Status:** UI-1 signed off by the owner (8 Dec 2026). The design system lives on `/design` (branch `ui/ui-1-design-system`); next is UI-2. Implementation goes **one phase at a time** with owner sign-off after each (§ 10).
+> **Status:** UI-1 signed off (8 Dec 2026). UI-2 built on branch `ui/ui-2-navigation` (bugs, addresses, honest counters, new shell, Resume Grill owner-only, `UX-CONTRACT.md` rewritten); waiting for owner sign-off. Implementation goes **one phase at a time** with owner sign-off after each (§ 10).
 > **Read with:** [`/PRODUCT.md`](../../PRODUCT.md) (who it's for, journey, vocabulary) · [`docs/curriculum/MASTER_PLAN.md`](../curriculum/MASTER_PLAN.md) (curriculum sprints) · [`docs/curriculum/PEDAGOGY_GUIDE.md`](../curriculum/PEDAGOGY_GUIDE.md) (lesson schema, diagrams).
-> **Supersedes for UI decisions:** `DESIGN.md` (will be rewritten in UI-1), `UX-CONTRACT.md` (rewritten in UI-2), `.agents/rules/01–05` palette sections, and the UI docs listed in MASTER_PLAN § 8 "Left for the UI pass".
+> **Supersedes for UI decisions:** `DESIGN.md` (will be rewritten in UI-1), `UX-CONTRACT.md` (rewritten in UI-2, 8 Dec 2026), `.agents/rules/01–05` palette sections, and the UI docs listed in MASTER_PLAN § 8 "Left for the UI pass".
 
 ---
 

@@ -6,6 +6,7 @@ from app.db import get_session
 from app.auth import optional_student, require_student
 from app.config import settings
 from app.models import Draft, PitchNote, Progress, Question, Submission, World, utcnow
+from app.routers.private import is_owner
 from app.runner.dispatcher import dispatch_run
 from app.runner.python_runner import run_python
 from app.schemas import (
@@ -46,13 +47,15 @@ def _content(question: Question) -> dict:
 @router.get("/{slug}", response_model=QuestionDetail)
 def get_question(slug: str, session: Session = Depends(get_session), user_id: str | None = Depends(optional_student)):
     question = _question(session, slug)
+    world = session.get(World, question.world_id)
+    if world.status == "archived" and not is_owner(session, user_id):
+        raise HTTPException(404, f"No question {slug}")
     now = utcnow()
     ordered = session.scalars(select(Question.slug).order_by(Question.world_id, Question.position)).all()
     idx = ordered.index(slug)
     pitch = session.get(PitchNote, (user_id, slug)) if user_id else None
     drafts = {d.target: d.code for d in session.scalars(select(Draft).where(Draft.user_id == (user_id or ""), Draft.question_slug == slug))}
     summary = question_summary(question, session.get(Progress, (user_id, slug)) if user_id else None, now)
-    world = session.get(World, question.world_id)
     return QuestionDetail(
         **summary.model_dump(),
         world_name=world.name,

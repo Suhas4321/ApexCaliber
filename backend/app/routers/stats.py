@@ -231,8 +231,10 @@ def get_stats(session: Session = Depends(get_session), user_id: str | None = Dep
     today_str = today_date.strftime("%Y-%m-%d")
 
     # 1. Fetch all questions, worlds, modules, lessons & progress
-    questions = session.execute(select(Question)).scalars().all()
-    worlds = session.execute(select(World).order_by(World.id)).scalars().all()
+    # Archived worlds (the private Resume Defense module) never count towards public totals.
+    worlds = session.execute(select(World).where(World.status != "archived").order_by(World.id)).scalars().all()
+    live_world_ids = {w.id for w in worlds}
+    questions = [q for q in session.execute(select(Question)).scalars().all() if q.world_id in live_world_ids]
     modules = session.execute(select(LearningModule)).scalars().all()
     lessons = session.execute(select(Lesson)).scalars().all()
     progress_rows = session.execute(select(Progress).where(Progress.user_id == (user_id or ""))).scalars().all()

@@ -62,8 +62,16 @@ export function getCitadelAccent(citadelId: string, isLight = false): string {
   return isLight ? (PEAK_ACCENTS_LIGHT[citadelId] ?? '#047857') : (PEAK_ACCENTS_DARK[citadelId] ?? '#00FF88')
 }
 
+// Archived worlds (the private Resume Defense module) stay out of public track lists (UI_UX_PLAN § 8.1).
+const ARCHIVED = new Set(
+  (((curriculumData as unknown) as { worlds?: { id: number; status?: string }[] }).worlds || [])
+    .filter((w) => w.status === 'archived')
+    .map((w) => w.id),
+)
+
 export const CITADELS: Citadel[] = (((curriculumData as unknown) as { citadels?: RawCitadel[] }).citadels || []).map((raw) => {
-  const worldIds = raw.tiers.flat()
+  const tiers = raw.tiers.map((tier) => tier.filter((id) => !ARCHIVED.has(id))).filter((tier) => tier.length > 0)
+  const worldIds = tiers.flat()
   return {
     id: raw.id,
     name: raw.name,
@@ -73,8 +81,8 @@ export const CITADELS: Citadel[] = (((curriculumData as unknown) as { citadels?:
     tagline: raw.tagline,
     description: raw.description,
     worldIds,
-    tiers: raw.tiers,
-    edges: (raw.edges || []).map(([f, t]) => [f, t] as [number, number]),
+    tiers,
+    edges: (raw.edges || []).filter(([f, t]) => !ARCHIVED.has(f) && !ARCHIVED.has(t)).map(([f, t]) => [f, t] as [number, number]),
     themeColor: `var(--study-accent, ${PEAK_ACCENTS_DARK[raw.id] ?? '#00FF88'})`,
   }
 })

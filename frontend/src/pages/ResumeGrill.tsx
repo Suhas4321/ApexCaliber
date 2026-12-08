@@ -11,15 +11,11 @@ import {
   Terminal,
   UserRound,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChatComposer } from '../components/vendor/chat/chat-composer'
 import { ChatMessage } from '../components/vendor/chat/chat-message'
-import {
-  DEFENSE_SCENARIOS,
-  STACK_PLAYBOOKS,
-  type DefenseScenario,
-  type StackPlaybook,
-} from '../lib/resumeDefenseData'
+import { api } from '../api/client'
+import { defenseIcon, type DefenseScenario, type ResumeDefenseData, type StackPlaybook } from '../lib/resumeDefenseData'
 
 type DefenseStatus = 'not_started' | 'attempted' | 'defended'
 type DefenseRating = 'struggled' | 'okay' | 'defended'
@@ -203,7 +199,26 @@ function PlaybookDetail({
   )
 }
 
+/** Owner only (UI_UX_PLAN § 8.1): the stories come from the server; anyone else sees "not found". */
 export default function ResumeGrill() {
+  const [data, setData] = useState<ResumeDefenseData | null>(null)
+  const [failed, setFailed] = useState<'missing' | 'offline' | null>(null)
+  useEffect(() => {
+    api.resumeData().then(setData).catch((e: { status?: number }) => setFailed(e.status === 404 ? 'missing' : 'offline'))
+  }, [])
+  if (failed) {
+    return (
+      <div className="study-page" role="status">
+        <h1 className="text-2xl font-semibold text-chalk">{failed === 'missing' ? 'Page not found' : 'Could not load this page'}</h1>
+        <p className="mt-2 text-muted">{failed === 'missing' ? 'There is nothing at this address.' : 'The server did not answer. Try again in a moment.'}</p>
+      </div>
+    )
+  }
+  if (!data) return <div className="study-page text-muted" role="status">Loading…</div>
+  return <ResumeGrillView playbooks={data.stack_playbooks} scenarios={data.defense_scenarios} />
+}
+
+function ResumeGrillView({ playbooks: STACK_PLAYBOOKS, scenarios: DEFENSE_SCENARIOS }: { playbooks: StackPlaybook[]; scenarios: DefenseScenario[] }) {
   const [activeTab, setActiveTab] = useState<GrillTab>('playbooks')
   const [screen, setScreen] = useState<'rounds' | 'interview' | 'playbook'>('rounds')
   const [activeId, setActiveId] = useState<string>(DEFENSE_SCENARIOS[0].id)
@@ -343,7 +358,7 @@ export default function ResumeGrill() {
           <section aria-label="Stack tradeoff playbooks" className="w-full">
             <div className="divide-y divide-line border-t border-b border-line">
               {STACK_PLAYBOOKS.map((p) => {
-                const PIcon = p.icon
+                const PIcon = defenseIcon(p.icon)
                 return (
                   <button
                     key={p.id}
@@ -380,7 +395,7 @@ export default function ResumeGrill() {
               {DEFENSE_SCENARIOS.map((s, idx) => {
                 const status = statusMap[s.id] || 'not_started'
                 const rating = ratingMap[s.id]
-                const SIcon = s.icon
+                const SIcon = defenseIcon(s.icon)
 
                 return (
                   <button

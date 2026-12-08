@@ -37,7 +37,7 @@ ApexCaliber (`/home/suhas/Desktop/DSA`) is an interactive engineering learning s
    - Code and architecture previews show genuine product traces and controls rather than synthetic mockups or decorative captions below visuals.
 4. **Native Controls & Dialog Ownership:**
    - Keep `<select>` elements native across editors and tools ([premium-ui.json](./premium-ui.json)).
-   - Modals and drawers (<1000px app nav, <1024px system design curriculum, command palette) must use Radix Dialog with focus trapping and Escape handling.
+   - Modals and drawers (<1024px app nav and system design curriculum, command palette) must use Radix Dialog with focus trapping and Escape handling.
 5. **Modular Frontend Rules (`.agents/rules/`):**
    - Always honor `.agents/rules/01-design-invariants.md`.
    - Load `02-geometry-and-type.md`, `03-motion-and-visualizers.md`, `04-interactive-states.md`, and `05-frontend-qa-gate.md` whenever editing or reviewing frontend styles, visualizers, interactive flows, or responsive layouts.
