@@ -695,7 +695,6 @@ function QuestionWorkspace() {
                 onJumpLast={playback.jumpLast}
                 onSeek={setStepIndex}
                 onSpeedChange={setSpeed}
-                activeCode={code}
                 onProgress={onProgress}
                 onOpenInterviewGuide={() => setStudioMode('interview')}
                 onJumpToCodeStep={() => handleSelectWorkspaceStep(hasDrills && activeTarget.startsWith('drill:') ? 2 : 4)}

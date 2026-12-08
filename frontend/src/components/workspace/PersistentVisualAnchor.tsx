@@ -1,5 +1,4 @@
 import {
-  Bot,
   CheckCircle2,
   Code2,
   Eye,
@@ -10,7 +9,7 @@ import {
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { api } from '../../api/client'
-import type { CoachReply, Progress, QuestionDetail, Trace } from '../../api/types'
+import type { Progress, QuestionDetail, Trace } from '../../api/types'
 import { precomputeTraceNarration } from '../../lib/narrator'
 import { Button, ErrorNote, Markdown } from '../ui'
 import VisualizerHost from '../visualizers/VisualizerHost'
@@ -54,7 +53,6 @@ interface PersistentVisualAnchorProps {
   onJumpLast: () => void
   onSeek: (idx: number) => void
   onSpeedChange: (speed: number) => void
-  activeCode: string
   onProgress: (p: Progress) => void
   onOpenInterviewGuide?: () => void
   onJumpToCodeStep?: () => void
@@ -86,16 +84,12 @@ export default function PersistentVisualAnchor({
   onJumpLast,
   onSeek,
   onSpeedChange,
-  activeCode,
   onProgress,
   onOpenInterviewGuide,
   onJumpToCodeStep,
 }: PersistentVisualAnchorProps) {
   const content = question.content!
   const [revealedHints, setRevealedHints] = useState(progress.hints_used)
-  const [coachReply, setCoachReply] = useState<CoachReply | null>(null)
-  const [coachLoading, setCoachLoading] = useState(false)
-  const [coachError, setCoachError] = useState<string | null>(null)
 
   const hasUserTrace = Boolean(userTrace && userTrace.steps.length > 0)
   const refSteps = useMemo(() => referenceTrace?.steps ?? [], [referenceTrace])
@@ -132,22 +126,6 @@ export default function PersistentVisualAnchor({
       onProgress(updated)
     } catch {
       /* ignore local increment network failure */
-    }
-  }
-
-  const askSocraticCoach = async () => {
-    setCoachLoading(true)
-    setCoachError(null)
-    try {
-      const res = await api.askCoach(question.slug, {
-        mode: 'hint',
-        code: activeCode || content.starter_code,
-      })
-      setCoachReply(res)
-    } catch (e) {
-      setCoachError(e instanceof Error ? e.message : String(e))
-    } finally {
-      setCoachLoading(false)
     }
   }
 
@@ -219,13 +197,13 @@ export default function PersistentVisualAnchor({
         ) : null}
       </div>
 
-      {/* Tab 1: Problem Spec (Default) + Progressive Hints + Socratic Coach */}
+      {/* Tab 1: Problem Spec (Default) + Progressive Hints */}
       {leftView === 'spec' && (
         <div role="tabpanel" className="flex-1 min-h-0 overflow-y-auto px-4 py-5 sm:px-6 space-y-6">
           <ProblemStatement content={content} />
 
-          {/* Hints & AI Coach */}
-          <section aria-label="Hints and AI Coach" className="border-t border-line pt-5 space-y-4">
+          {/* Hints */}
+          <section aria-label="Hints" className="border-t border-line pt-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-wider text-muted">
                 <Lightbulb size={13} aria-hidden="true" />
@@ -241,15 +219,6 @@ export default function PersistentVisualAnchor({
                     Reveal Hint {revealedHints + 1}
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={askSocraticCoach}
-                  disabled={coachLoading}
-                  className="inline-flex min-h-[44px] sm:min-h-[32px] items-center gap-1.5 font-medium text-muted hover:text-chalk disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
-                >
-                  <Bot size={13} aria-hidden="true" />
-                  <span>{coachLoading ? 'Thinking…' : 'Ask AI Coach'}</span>
-                </button>
               </div>
             </div>
 
@@ -264,22 +233,6 @@ export default function PersistentVisualAnchor({
                 <Markdown>{hint}</Markdown>
               </div>
             ))}
-
-            {coachError && <ErrorNote message={coachError} />}
-            {coachReply && !coachReply.enabled && (
-              <p className="text-xs text-muted">
-                AI Coach is offline in this environment. Reveal the progressive hints above to guide your solution.
-              </p>
-            )}
-            {coachReply?.error && <ErrorNote message={coachReply.error} />}
-            {coachReply?.reply && (
-              <div className="rounded-lg bg-[var(--study-accent)]/[0.08] px-3.5 py-2.5 text-xs leading-relaxed text-chalk">
-                <strong className="mb-1 block font-mono uppercase tracking-wider text-[var(--study-accent)]">
-                  Socratic AI Coach
-                </strong>
-                <Markdown>{coachReply.reply}</Markdown>
-              </div>
-            )}
 
             {onOpenInterviewGuide && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/80 pt-4 text-xs">
