@@ -1,15 +1,15 @@
 ---
 trigger: always_on
-description: Core Cobalt Studio visual, palette, semantic ownership, and copy honesty invariants for ApexCaliber.
+description: Core Route Map visual, palette, semantic ownership, and copy honesty invariants for ApexCaliber.
 ---
 
 # 01 — Core Design Invariants
 
-## Brand & Surface System (Cobalt Studio)
-- **Light Theme (Default):** `--surface-0: #f3f5f9`, `--surface-1: #ffffff`, `--surface-2: #edf2fc`, `--surface-3: #e3e9f4`, `--text-1: #162033`, `--study-accent: #315efb`.
-- **Dark Theme & `[data-zone='night']` / `.stage`:** `--surface-0: #101522`, `--surface-1: #182132`, `--surface-2: #212d42`, `--surface-3: #2b3951`, `--text-1: #f0f4fc`, `--study-accent: #91adff`.
+## Brand & Surface System (Route Map, approved 8 Dec 2026)
+- **Light Theme:** `--surface-0: #f1f3f2`, `--surface-1: #ffffff`, `--surface-2: #eaeeec`, `--surface-3: #e1e6e3`, `--text-1: #111613`, `--study-accent: #0b7a4b`. Source tokens: `frontend/src/design/tokens.css`.
+- **Dark Theme & `[data-zone='night']` / `.stage`:** `--surface-0: #070908`, `--surface-1: #0F1311`, `--surface-2: #151A17`, `--surface-3: #1B231F`, `--text-1: #EEF2EF`, brand green actions. Neon `#00F59B` is for the logo and landing page.
 - **Never hardcode competing dark fills** (`#0d1117`, `#161b22`, `#000000`) for code panels or cards; consume semantic tokens (`bg-void`, `bg-panel`, `bg-panel-2`, `text-chalk`, `text-muted`, `border-line`).
-- **Anti-Violet Rule:** Never introduce `#8b5cf6`, violet gradients, `text-orchid`, or purple (`OKLCH` hue `270–330deg`) into UI chrome, progress rings, timeline bars, or telemetry canvases. Use Cobalt (`--study-accent`), Emerald (`--color-emerald`), Amber (`--color-amber`), or Crimson (`--color-crimson`).
+- **Anti-Violet Rule:** Never introduce `#8b5cf6`, violet gradients, `text-orchid`, or purple (`OKLCH` hue `270–330deg`) into UI chrome, progress rings, timeline bars, or telemetry canvases. Use the action green (`--study-accent`), Emerald (`--color-emerald`), Amber (`--color-amber`), or Crimson (`--color-crimson`).
 - **Zero Orphaned Brand Classes:** Never write undefined Tailwind tokens (`bg-brand`, `text-brand`, `border-brand`, `text-brand-light`). Use `bg-action`, `text-cyan`, `border-cyan`, or `var(--study-accent)`.
 
 ## Copy, Honesty & Restraint

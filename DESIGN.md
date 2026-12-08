@@ -3,20 +3,24 @@ version: alpha
 name: ApexCaliber
 description: A first-principles engineering learning journey with a clear marketing entrance and a focused study workspace.
 colors:
-  canvas-dark: "#101522"
-  canvas-light: "#F3F5F9"
-  panel-dark: "#182132"
-  text-dark: "#F0F4FC"
-  text-light: "#162033"
-  landing-canvas: "#F3F5F9"
-  landing-terminal: "#101522"
-  landing-accent: "#315EFB"
-  landing-success: "#99d7ae"
+  canvas-light: "#F1F3F2"
+  panel-light: "#FFFFFF"
+  sunken-light: "#EAEEEC"
+  text-light: "#111613"
+  action-light: "#0B7A4B"
+  canvas-dark: "#070908"
+  panel-dark: "#0F1311"
+  sunken-dark: "#151A17"
+  text-dark: "#EEF2EF"
+  action-dark: "#3DDC97"
+  brand-neon: "#00F59B"
 typography:
   sans:
     fontFamily: "Inter, ui-sans-serif, system-ui, sans-serif"
   display:
-    fontFamily: "Sora, Inter, sans-serif"
+    fontFamily: "Schibsted Grotesk, Inter, sans-serif"
+  lesson-heading:
+    fontFamily: "Source Serif 4, Georgia, serif"
   mono:
     fontFamily: "JetBrains Mono, ui-monospace, monospace"
 rounded:
@@ -41,7 +45,7 @@ components:
 
 ### Creative North Star
 
-A focused study desk that moves from a first idea to a working engineering solution. Direction A, Cobalt Studio, uses cool platinum and white around restrained cobalt actions and navy teaching stages. The learning workspace starts with one next step and uses quiet reading surfaces, consistent controls, and plain navigation.
+A focused study desk that moves from a first idea to a working engineering solution. The **Route Map** direction (approved 8 Dec 2026) treats each track as a transit line and each lesson as a station, in the brand's black and green. The learning workspace starts with one next step and uses quiet reading surfaces, consistent controls, and plain navigation.
 
 ### Product context and register
 
@@ -56,17 +60,17 @@ A focused study desk that moves from a first idea to a working engineering solut
 
 ## Colors
 
-The approved Direction A uses cool platinum `#F3F5F9`, white panels, ink `#162033`, supporting text `#526078`, secondary text `#687487`, and cobalt actions `#315EFB`. Dark mode uses navy `#101522`, panels `#182132`, text `#F0F4FC`, and blue actions `#91ADFF`. Semantic success, warning and error keep their meanings. Category colors appear in cover illustrations and small cues. White on cobalt is approximately 5.1:1; muted text must remain at least 4.5:1 on its reading surface. 60:30:10 is a visual heuristic, not a measured quota. New visits default to light; saved dark/system preferences remain respected.
+Route Map, light: neutral green-grey ground `#F1F3F2`, white panels, sunken wells `#EAEEEC`, ink `#111613`, supporting text `#49524D`, secondary text `#5B6560`, deep emerald actions `#0B7A4B` (white on it 5.4:1). Dark: obsidian `#070908`, panels `#0F1311`, text `#EEF2EF`, supporting `#A8B2AC`, green actions. The neon `#00F59B` is the logo and landing-page colour only: it fails contrast as text on light grounds. Each track has its own hue (route lines, bullets, cover tints), never a button fill; hues avoid violet. Semantic success, warning and error keep their meanings. Code and simulators sit on a dark stage in both themes. All text passes WCAG AA; control borders reach 3:1. Design tokens live in `frontend/src/design/tokens.css`; `frontend/src/index.css` mirrors them for the live app.
 
 ## Typography
 
-Inter handles prose and controls; Sora gives headings a clear technical identity; JetBrains Mono is reserved for code and compact data labels. Fonts are self-hosted. Lesson prose is 16–17px with 1.8–1.9 line height and a maximum measure of 75ch. Headings scale between 30 and 48px on the learning home and 26–36px in lessons.
+Inter handles prose and controls. Schibsted Grotesk gives app headings and numbers a clear identity. Lesson headings use Source Serif 4 for a calmer reading feel (owner's pick, 8 Dec 2026). JetBrains Mono is reserved for code and compact data labels. Fonts are self-hosted. Lesson prose is 17px with 1.7 line height and a maximum measure of about 70ch. The landing page keeps Sora.
 
 ## Layout
 
-The learning shell has a 232px fixed desktop sidebar, a 76px search/account header, and a document-scrolling content area up to 1320px. Below 1000px, navigation becomes a Radix modal drawer. Full-width tool pages (system design and interview practice) use the same navigation in a drawer to preserve reading and working space. Questions and the code playground keep their full-screen workspace structure.
+The learning shell is an inset dashboard: a 268px sidebar on the page ground (logo, Home, Practice, Progress, the nine tracks, tools, private) that folds to a 64px icon rail via the header toggle, ⌘/Ctrl+B or its edge rail; content sits in a raised panel with a sticky 56px header (breadcrumb, search, streak, theme, account avatar). The account lives top right: hover or keyboard focus shows a short card, click opens the profile. Below 1024px the sidebar is a Radix drawer. Questions and the code playground keep their full-screen workspace structure.
 
-Learning home pairs the real next step with a separately labeled, user-paced two-pointer example. Subject covers use original code-native technical diagrams. Subject pages combine an illustrated introduction with wide module/topic rows. Syllabi keep prerequisites visible. Lessons preserve Understand → Explore → Check with a sticky step bar and focus movement to each new stage. Progress uses actual data only. System design uses document scrolling, a collapsible curriculum, and an on-page contents menu.
+Home: greeting, a Continue learning row (lessons in progress with custom SVG covers, one motif per topic on a tint of the track hue; no stock photos), a learning overview with a radar of all nine tracks beside the last seven days, then all tracks as one board of route lines with the next lesson on each. Lessons: the track's lesson list on the left (the app sidebar folds to its rail), a reading column, and "On this page" with scroll-spy on the right; Focus mode hides everything but the text. Sections follow the pedagogy order on one scrolling page. Progress uses actual data only. The reference specimen is `/design` (`?view=home|track|lesson|profile`, `?mode=dark`).
 
 ## Elevation & Depth
 
@@ -86,7 +90,7 @@ Native select menus are intentional in the editor, revision sheet, playground, a
 
 ### Buttons and actions
 
-Product actions use cobalt; the public primary action uses ink. Sign-in uses the navy and blue palette. Log out stays in the account menu, including coding workspaces. Category colors never replace the shared action color.
+Product actions use the action green; the public primary action keeps the landing page's own style. Log out stays in the account menu, including coding workspaces. Category colors never replace the shared action color.
 
 ### Navigation and data display
 
@@ -98,11 +102,11 @@ Hosted mode uses an email-link sign-in form. Local mode uses a one-account usern
 
 ### Iconography
 
-Lucide provides restrained interface symbols, paired with text for actions. The existing summit mark remains the ApexCaliber logo, recolored to cobalt.
+Lucide provides restrained interface symbols, paired with text for actions. The existing summit mark remains the ApexCaliber logo, on its neon green tile.
 
 ### Motion
 
-Use short hover feedback and state changes only. Respect reduced motion. The homepage learning example changes only on user input.
+Use short hover feedback and state changes only. Respect reduced motion. Keyboard and frequent actions (sidebar toggle) never animate. A dedicated motion pass follows layout approval (UI_UX_PLAN § 11 #16). The homepage learning example changes only on user input.
 
 The public homepage reserves room for a future code-driven learning demo. Defer its final motion graphic until the interior learning and editor layout is chosen; the demo must show the real product experience rather than a fictional interface.
 
@@ -123,15 +127,17 @@ Say what learners will actually do: understand, trace, write, and check. The hom
 
 - [ExpertCode](https://expertcode.framer.website/) informed the editorial hierarchy and dark product example.
 - [Aceternity Startup](https://ui.aceternity.com/template-preview/startup-landing-page-template) informed the hero grid and action alignment.
+- [systemcraft.in HLD pages](https://systemcraft.in/hld/) informed the three-column lesson layout and Focus mode; content and palette are ours.
 - [Codecademy dashboard](https://www.codecademy.com/learn) and [Exercism tracks](https://exercism.org/tracks/python) informed the quiet, legible learning home and topic lists. These are design references, not copied layouts or assets.
 - The static homepage example remains the placeholder for a future motion graphic. Its final animation will follow the approved lesson and editor UI.
 
 ## Canonical runtime mapping and approved migration
 
-The user approved Direction A on 11 November 2026. This replaces the previous cream/forest direction deliberately; it is not a feature-specific override.
+The owner approved the Route Map direction in brand green on 8 December 2026, replacing Direction A (Cobalt Studio, 11 November 2026). It is not a feature-specific override.
 
 | Role | Runtime owner | Consumers |
 | --- | --- | --- |
+| Design tokens and primitives | `frontend/src/design/tokens.css` | `/design` specimen; source for the live mirror |
 | Palette, type, focus, scrollbar | `frontend/src/index.css` | Tailwind aliases and all product components |
 | Layout, reading rhythm, cards, navigation | `frontend/src/pages/StudyPages.css` | App shell and learning pages |
 | Shared actions and statuses | `frontend/src/components/ui.tsx` | Product controls |

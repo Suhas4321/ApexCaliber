@@ -8,7 +8,7 @@ globs: frontend/src/{pages,components}/**/*.tsx
 
 ## 5-State Control Completeness
 Every clickable button, link-card, tab, input, and range slider must explicitly handle all five states:
-1. **Default:** Crisp `1px` border parity (`border-line` / `border-line-strong`) or primary Cobalt fill (`bg-action` / hero `#162033`).
+1. **Default:** Crisp `1px` border parity (`border-line` / `border-line-strong`) or primary action-green fill (`bg-action`).
 2. **Hover (`@media (hover: hover)`):** Clear tonal step without sibling layout push; no blurry ambient drop-shadows around controls at rest.
 3. **Active / Pressed:** Primary and secondary action buttons provide subtle tactile compression (`active:scale-[0.985]` or `active:translate-y-px` over `90ms`), reverting smoothly on release.
 4. **Focus-Visible (Zero Transition Delay):**
