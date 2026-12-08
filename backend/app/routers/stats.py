@@ -74,8 +74,8 @@ CITADEL_CONFIG = [
     },
     {
         "id": "ai_resume",
-        "name": "GenAI & Systems Defense",
-        "short_name": "AI",
+        "name": "GenAI Systems",
+        "short_name": "GenAI",
         "numeral": "VI",
         "accent": "#315efb",
         "icon": "sparkles",
