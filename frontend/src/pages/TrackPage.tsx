@@ -29,7 +29,7 @@ type Topic =
 const two = (n: number) => String(n).padStart(2, '0')
 const topicName = (name: string) => name.replace(/ — .*/, '')
 const TONE: Record<string, string> = { Easy: 'success', Medium: 'warning', Hard: 'danger' }
-const shell = 'mx-auto max-w-[980px] px-[var(--shell-px)]'
+const shell = 'mx-auto max-w-[1320px] px-[var(--shell-px)]'
 
 export default function TrackPage() {
   const { citadelId = '' } = useParams()
@@ -71,6 +71,18 @@ function nextStep(citadelId: string, track: TrackProgress, topics: Topic[]) {
   return { label: `${pick.q.progress.status === 'new' ? 'Start' : 'Continue'}: ${pick.q.title}`, to: questUrl(pick.q), topic: pick.key }
 }
 
+/** Where "Resume" goes inside one topic: the next lesson, or review due, in progress, then first unsolved. */
+function topicNext(t: Topic, citadelId: string) {
+  if (t.kind === 'lessons') {
+    const l = t.module.lessons.find((x) => x.ready && !x.mastered)
+    if (!l) return null
+    return { label: `${t.done ? 'Continue' : 'Start'}: ${displayTitle(l.title)}`, to: `/tracks/${citadelId}/${l.id}${citadelId === 'dsa' ? '?practice=contains-duplicate' : ''}` }
+  }
+  const qs = t.world.questions
+  const q = qs.find((x) => x.progress.status === 'review_due') ?? qs.find((x) => x.progress.status === 'in_progress') ?? qs.find((x) => !x.progress.solved)
+  return q ? { label: `${q.progress.status === 'new' ? 'Start' : 'Resume'}: ${q.title}`, to: questUrl(q) } : null
+}
+
 function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: TrackProgress; topics: Topic[] }) {
   const [params] = useSearchParams()
   const navType = useNavigationType()
@@ -80,6 +92,8 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
   const next = nextStep(citadel.id, track, topics)
   const valid = (k: string | null | undefined): k is string => !!k && topics.some((t) => t.key === k)
   const [open, setOpen] = useState<string[]>(() => [valid(asked) ? asked : valid(next?.topic) ? next.topic : topics[0].key])
+  // The panel follows the topic you last opened or focused (not hover: it would flicker and skips touch and keyboard).
+  const [focusKey, setFocusKey] = useState(open[0])
   const [seen, setSeen] = useState(asked)
   const [skipping, setSkipping] = useState(false)
   const [skipError, setSkipError] = useState<string | null>(null)
@@ -88,6 +102,7 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
   if (asked !== seen) {
     setSeen(asked)
     if (valid(asked) && !open.includes(asked)) setOpen([...open, asked])
+    if (valid(asked)) setFocusKey(asked)
   }
 
   useEffect(() => {
@@ -95,10 +110,10 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
     // (key 'default'), and a shared ?module= link should still land on its topic.
     if (!valid(asked) || (navType === 'POP' && locationKey !== 'default')) return
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    // Wait out the open animation (--ds-dur-accordion, 220ms): until then the page may be too short to reach the topic.
+    // Wait out the 320ms open animation: until then the page may be too short to reach the topic.
     const timer = window.setTimeout(() => {
       document.getElementById(`topic-${asked}`)?.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' })
-    }, reduce ? 0 : 240)
+    }, reduce ? 0 : 340)
     return () => window.clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the asked topic changes, not on every render
   }, [asked])
@@ -117,10 +132,19 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
   }
 
   const total = track.lessonsTotal + track.practiceTotal
+  const focused = topics.find((t) => t.key === focusKey) ?? topics[0]
+  const onOpenChange = (value: string[]) => {
+    const added = value.find((k) => !open.includes(k))
+    if (added) setFocusKey(added)
+    setOpen(value)
+  }
   const title = STUDIO_TRACKS.find((t) => t.id === citadel.id)?.title ?? citadel.shortName
 
   return (
-    <div className={`${shell} pb-16`}>
+    // Two columns once the content area (not the window) is 1000px wide: a collapsed sidebar counts.
+    <div className={`${shell} pb-16 @container`}>
+      <div className="grid gap-x-10 @min-[1000px]:grid-cols-[minmax(0,68fr)_minmax(0,32fr)]">
+      <div className="min-w-0">
       <div className="pt-8 sm:pt-10 grid gap-5 md:grid-cols-[1fr_auto] md:items-end">
         <div>
           <h1 className="ds-display text-[32px] sm:text-[38px] leading-[1.1] font-[650]">{title}</h1>
@@ -142,36 +166,80 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
       {skipError && <div className="mt-3"><ErrorNote message={skipError} /></div>}
       <TrackRail fill={total ? (track.lessonsDone + track.practiceSolved) / total : 0} />
 
-      <Accordion.Root type="multiple" value={open} onValueChange={setOpen} className="ds-topics mt-8">
-        {topics.map((t, i) => <TopicItem key={t.key} topic={t} n={i + 1} citadelId={citadel.id} />)}
+      <Accordion.Root type="multiple" value={open} onValueChange={onOpenChange} className="ds-topics mt-8">
+        {topics.map((t, i) => <TopicItem key={t.key} topic={t} n={i + 1} citadelId={citadel.id} onFocusTopic={setFocusKey} />)}
       </Accordion.Root>
+      </div>
+      <aside className="hidden @min-[1000px]:block pt-8 sm:pt-10" aria-label="Topic details">
+        <FocusPanel key={focused.key} topic={focused} citadelId={citadel.id} />
+      </aside>
+      </div>
     </div>
   )
 }
 
-function TopicItem({ topic: t, n, citadelId }: { topic: Topic; n: number; citadelId: string }) {
+const TIERS = ['Easy', 'Medium', 'Hard'] as const
+
+/** Sticky details for the focused topic: what it is about, solved by difficulty, and where to go next. */
+function FocusPanel({ topic: t, citadelId }: { topic: Topic; citadelId: string }) {
+  const openGuide = useGrimoire()
+  const go = topicNext(t, citadelId)
+  return (
+    <div className="ds-focus-panel">
+      <p className="text-[13px] font-[600]" style={{ color: 'var(--ds-text-3)' }}>{t.kind === 'lessons' ? 'Lesson module' : 'Practice topic'}</p>
+      <h2 className="ds-display mt-1 text-[21px] leading-[1.25] font-[650]">{t.title}</h2>
+      {t.kind === 'practice' ? <>
+        {t.world.tagline && <p className="mt-2 text-[15px] leading-relaxed" style={{ color: 'var(--ds-text-2)' }}>{t.world.tagline}</p>}
+        {t.world.core_idea && <p className="mt-4 text-[14.5px] leading-relaxed">{t.world.core_idea}</p>}
+        <dl className="mt-5 grid gap-3">
+          {TIERS.map((d) => {
+            const qs = t.world.questions.filter((q) => q.difficulty === d)
+            if (!qs.length) return null
+            const solved = qs.filter((q) => q.progress.solved).length
+            return (
+              <div key={d} className="grid grid-cols-[64px_1fr_auto] items-center gap-3 text-[13.5px]">
+                <dt style={{ color: 'var(--ds-text-2)' }}>{d}</dt>
+                <span className="ds-topic-bar" aria-hidden><span style={{ '--fill': solved / qs.length } as CSSProperties} /></span>
+                <dd className="ds-num" style={{ color: 'var(--ds-text-2)' }}>{solved} / {qs.length}<span className="sr-only"> solved</span></dd>
+              </div>
+            )
+          })}
+        </dl>
+      </> : <>
+        <p className="mt-2 text-[15px] leading-relaxed" style={{ color: 'var(--ds-text-2)' }}>{t.module.summary}</p>
+        <p className="ds-num mt-4 text-[14px]" style={{ color: 'var(--ds-text-2)' }}>{t.done} of {t.total} lessons done</p>
+      </>}
+      <div className="mt-6 grid gap-2">
+        {go && <Link to={go.to} title={go.label} className="ds-btn ds-btn--primary justify-between min-w-0"><span className="min-w-0 truncate">{go.label}</span><ArrowRight size={16} aria-hidden className="shrink-0" /></Link>}
+        {t.kind === 'practice' && <button type="button" className="ds-btn ds-btn--secondary" onClick={() => openGuide(t.world.id)}><FileText size={15} aria-hidden /> Open topic guide</button>}
+      </div>
+    </div>
+  )
+}
+
+function TopicItem({ topic: t, n, citadelId, onFocusTopic }: { topic: Topic; n: number; citadelId: string; onFocusTopic: (key: string) => void }) {
   const openGuide = useGrimoire()
   const unit = t.kind === 'lessons' ? 'lessons done' : 'solved'
+  const go = topicNext(t, citadelId)
   return (
     <Accordion.Item value={t.key} id={`topic-${t.key}`} className="ds-topic">
       <Accordion.Header className="ds-topic-head">
         <span className="ds-topic-n" aria-hidden>{two(n)}</span>
-        {/* The trigger's ::after covers the whole row, so the count, bar and chevron toggle too. */}
-        <Accordion.Trigger className="ds-topic-trigger">
+        {/* The trigger's ::after covers the whole row, so the count and chevron toggle too. */}
+        <Accordion.Trigger className="ds-topic-trigger" onFocus={() => onFocusTopic(t.key)}>
           <span className="ds-topic-title">{t.title}</span>
           <span className="ds-topic-sub">{t.sub}</span>
           <span className="sr-only">, {t.done} of {t.total} {unit}</span>
         </Accordion.Trigger>
-        {t.kind === 'practice'
-          ? <button type="button" className="ds-topic-guide" aria-label={`Topic guide: ${t.title}`} onClick={() => openGuide(t.world.id)}>
-              <FileText size={15} aria-hidden /><span>Topic guide</span>
-            </button>
-          : <span aria-hidden />}
         <span className="ds-topic-count ds-num" aria-hidden>{t.done} / {t.total}</span>
-        <span className="ds-topic-bar" aria-hidden><span style={{ '--fill': t.total ? t.done / t.total : 0 } as CSSProperties} /></span>
         <ChevronDown size={17} className="ds-topic-chev" aria-hidden />
       </Accordion.Header>
       <Accordion.Content className="ds-accordion-content">
+        {/* Narrow layouts have no panel: its two actions sit at the top of the open topic. */}
+        <div className="ds-topic-actions @min-[1000px]:hidden">
+          {go && <Link to={go.to} className="ds-btn ds-btn--secondary ds-btn--s">{go.label} <ArrowRight size={15} aria-hidden /></Link>}
+          {t.kind === 'practice' && <button type="button" className="ds-btn ds-btn--ghost ds-btn--s" onClick={() => openGuide(t.world.id)}><FileText size={15} aria-hidden /> Topic guide</button>}
+        </div>
         {t.kind === 'lessons' ? <LessonList citadelId={citadelId} module={t.module} /> : <QuestionList world={t.world} />}
       </Accordion.Content>
     </Accordion.Item>

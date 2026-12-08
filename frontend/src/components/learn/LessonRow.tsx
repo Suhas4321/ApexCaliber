@@ -1,5 +1,5 @@
 import { Check, Lock } from 'lucide-react'
-import type { ReactNode } from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 export type LessonState = 'done' | 'current' | 'next' | 'locked'
@@ -34,7 +34,8 @@ const STATE_LABEL: Record<LessonState, string> = { done: 'Done', current: 'In pr
 export default function LessonRow({ lesson: l, n }: { lesson: LessonRowData; n: number }) {
   const label = STATE_LABEL[l.state]
   return (
-    <li data-state={l.state} aria-current={l.state === 'current' ? 'step' : undefined}>
+    // --i lets a list stagger its rows in CSS (track page topics).
+    <li data-state={l.state} aria-current={l.state === 'current' ? 'step' : undefined} style={{ '--i': n - 1 } as CSSProperties}>
       <span className="ds-index-n" aria-hidden>
         {l.state === 'done' ? <Check size={16} strokeWidth={2.25} /> : l.state === 'locked' ? <Lock size={14} /> : String(n).padStart(2, '0')}
       </span>
