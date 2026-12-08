@@ -412,7 +412,7 @@ function Predict() {
   )
 }
 
-function InterviewCard() {
+export function InterviewCard() {
   const [long, setLong] = useState(false)
   return (
     <div className="rounded-[var(--ds-radius-l)] border overflow-hidden" style={{ borderColor: 'var(--ds-line)' }}>

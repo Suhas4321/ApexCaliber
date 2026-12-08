@@ -13,7 +13,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import * as Dialog from '@radix-ui/react-dialog'
 import {
   ArrowRight, BarChart3, BookOpen, Check, ChevronRight, Code2, Flame, Home, Loader2, Lock, LogOut, Menu, Moon,
-  PanelLeft, ScanSearch, Search, Settings, Sun, Terminal, User, X,
+  PanelLeft, ScanSearch, Search, Settings, Shapes, Sun, Terminal, User, X,
 } from 'lucide-react'
 import '@fontsource-variable/schibsted-grotesk'
 import '../design/tokens.css'
@@ -21,6 +21,7 @@ import ApexCaliberLogo from '../components/ApexCaliberLogo'
 import { Nav, useNav, type View } from '../design/nav'
 
 const LessonPage = lazy(() => import('./DesignLesson'))
+const ComponentsPage = lazy(() => import('./DesignComponents'))
 
 type Mode = 'light' | 'dark'
 
@@ -78,7 +79,7 @@ export default function DesignPage() {
   const [params, setParams] = useSearchParams()
   const mode: Mode = params.get('mode') === 'dark' ? 'dark' : 'light'
   const v = params.get('view')
-  const view: View = v === 'track' || v === 'lesson' || v === 'profile' ? v : 'home'
+  const view: View = v === 'track' || v === 'lesson' || v === 'profile' || v === 'components' ? v : 'home'
   const to = (next: View) => { const p = new URLSearchParams(params); p.set('view', next); return `?${p}` }
   const toggleMode = () => setParams((p) => { p.set('mode', mode === 'dark' ? 'light' : 'dark'); return p }, { replace: true })
   const [rail, setRail] = useState(view === 'lesson')
@@ -132,6 +133,7 @@ export default function DesignPage() {
               {view === 'track' && <TrackPage />}
               {view === 'lesson' && <Suspense fallback={null}><LessonPage /></Suspense>}
               {view === 'profile' && <ProfilePage />}
+              {view === 'components' && <Suspense fallback={null}><ComponentsPage /></Suspense>}
 
               {view === 'home' && (
                 <div className="mx-auto max-w-[1320px] mt-20 pt-2 border-t" style={{ borderColor: 'var(--ds-line)' }}>
@@ -186,6 +188,7 @@ function Header({ container, mode, onMode, rail, onRail }: {
         <ol className="flex items-center gap-1 text-[14px] min-w-0">
           {view === 'home' && <li className="font-[600]" aria-current="page">Home</li>}
           {view === 'profile' && <li className="font-[600]" aria-current="page">Profile</li>}
+          {view === 'components' && <li className="font-[600]" aria-current="page">Components</li>}
           {view === 'track' && <>
             <li className="hidden sm:flex items-center gap-1"><Link to={to('home')} className="no-underline" style={{ color: 'var(--ds-text-2)' }}>Tracks</Link>{sep}</li>
             <li className="flex items-center gap-1"><Link to={to('track')} className="no-underline flex items-center gap-1.5" style={{ color: 'var(--ds-text-2)' }}><span className="ds-line-bullet !size-2.5" style={{ background: 'var(--ds-track-dsa)' }} aria-hidden />DSA</Link>{sep}</li>
@@ -320,6 +323,9 @@ function Sidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: () => void 
         {item(<ScanSearch size={18} />, 'Pattern finder')}
         {item(<BookOpen size={18} />, 'Cheat sheets')}
         {item(<Terminal size={18} />, 'Sandbox')}
+
+        {group('Design system')}
+        {item(<Shapes size={18} />, 'Components', { current: view === 'components', href: to('components') })}
 
         {group('Private')}
         {item(<Lock size={16} />, 'Resume Grill', { after: <span className="ml-auto text-[12px]" style={{ color: 'var(--ds-text-3)' }}>Only you</span> })}
