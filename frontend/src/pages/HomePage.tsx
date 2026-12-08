@@ -8,6 +8,7 @@ import type { LearningPath, LessonStep } from '../api/learningTypes'
 import type { QuestionSummary, World } from '../api/types'
 import { CitadelIcon } from '../components/CitadelIcon'
 import { displayTitle } from '../components/learn/format'
+import ContinuePanel, { type FocusItem } from '../components/learn/ContinuePanel'
 import HomeIntro from '../components/learn/HomeIntro'
 import { useAuth } from '../lib/auth'
 import { citadelForWorld, STUDIO_TRACKS } from '../lib/citadels'
@@ -16,22 +17,6 @@ import { HLD_PROBLEMS, LLD_PROBLEMS, SOLID_PLAYBOOK } from '../lib/systemDesignD
 import { useSystemDesignProgress } from '../lib/systemDesignProgress'
 import { useServerStatsState } from '../lib/useServerStats'
 import { useTrackProgress, type TrackProgress } from '../lib/useTrackProgress'
-
-interface FocusItem {
-  key: string
-  to: string
-  trackId: string
-  iconId: string
-  trackName: string
-  where: string
-  title: string
-  step: number
-  steps: number
-  progressText: string
-  stepCue?: string
-  summary?: string
-  ctaLabel: string
-}
 
 interface TrackNextAction {
   verb: 'Start' | 'Continue' | 'Practice'
@@ -125,111 +110,8 @@ export default function HomePage() {
         onRetryStats={retryStats}
       />
 
-      {/* ── Section 2: Horizontal Resume / Start-Here Strip ── */}
-      {primaryFocus && (
-        <section
-          aria-labelledby="focus-heading"
-          className="border-b"
-          style={{
-            borderColor: 'var(--ds-line)',
-            background: 'color-mix(in srgb, var(--ds-accent) 4%, var(--ds-surface))',
-          }}
-        >
-          <div className="mx-auto max-w-[1200px] px-[var(--shell-px)] py-6">
-            <div className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
-              <div className="flex items-start gap-4 min-w-0 flex-1">
-                <span
-                  className="grid place-items-center size-11 rounded-[var(--ds-radius-m)] shrink-0 mt-0.5"
-                  style={{ background: 'var(--ds-accent-soft)', color: 'var(--ds-accent-text)' }}
-                  aria-hidden
-                >
-                  <CitadelIcon id={primaryFocus.iconId} size={20} />
-                </span>
-
-                <div className="min-w-0 flex-1">
-                  <p id="focus-heading" className="text-[13px] font-[550]" style={{ color: 'var(--ds-text-2)' }}>
-                    {started ? 'Continue where you left off' : 'Start here'} · {primaryFocus.trackName} · {primaryFocus.where}
-                  </p>
-                  <h2 className="ds-display mt-0.5 text-[21px] sm:text-[23px] font-[650] leading-snug" style={{ color: 'var(--ds-text)' }}>
-                    {primaryFocus.title}
-                  </h2>
-                  {primaryFocus.summary && (
-                    <p className="mt-1 text-[14px] leading-[1.5] max-w-[62ch]" style={{ color: 'var(--ds-text-2)' }}>
-                      {primaryFocus.summary}
-                    </p>
-                  )}
-                  <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                    <span
-                      className="ds-progress w-[180px] sm:w-[220px]"
-                      style={{ background: 'color-mix(in srgb, var(--ds-text) 14%, transparent)' }}
-                      role="progressbar"
-                      aria-valuenow={primaryFocus.step}
-                      aria-valuemin={0}
-                      aria-valuemax={primaryFocus.steps}
-                      aria-label={`${primaryFocus.title}: ${primaryFocus.progressText}`}
-                    >
-                      <span style={{ transform: `scaleX(${primaryFocus.steps ? primaryFocus.step / primaryFocus.steps : 0})` }} />
-                    </span>
-                    <span className="font-mono ds-num text-[12px] font-[500]" style={{ color: 'var(--ds-text-2)' }}>
-                      {primaryFocus.progressText}
-                    </span>
-                    {primaryFocus.stepCue && (
-                      <span className="text-[13px]" style={{ color: 'var(--ds-text-2)' }}>
-                        {primaryFocus.stepCue}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 shrink-0 md:pl-4">
-                <Link to={primaryFocus.to} className="ds-btn ds-btn--primary min-h-[44px] px-5 no-underline">
-                  {primaryFocus.ctaLabel} <ArrowRight size={16} aria-hidden />
-                </Link>
-                {!started && (
-                  <Link
-                    to="/tracks/dsa"
-                    className="inline-flex items-center min-h-[44px] text-[13.5px] font-[550] no-underline hover:underline"
-                    style={{ color: 'var(--ds-text-2)' }}
-                  >
-                    Already know Python? Skip to practice →
-                  </Link>
-                )}
-              </div>
-            </div>
-
-            {secondaryFocus.length > 0 && (
-              <div
-                className="mt-5 pt-3 border-t grid gap-1 sm:grid-cols-2 sm:gap-4"
-                style={{ borderColor: 'var(--ds-line)' }}
-              >
-                {secondaryFocus.map((item) => (
-                  <Link
-                    key={item.key}
-                    to={item.to}
-                    className="ds-row-link flex items-center justify-between gap-3 px-2 py-2 -mx-2 rounded-[var(--ds-radius-s)] no-underline min-h-[44px] sm:min-h-[36px]"
-                    style={{ color: 'var(--ds-text)' }}
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0 text-[13.5px]">
-                      <span style={{ color: 'var(--ds-accent-text)' }} className="shrink-0">
-                        <CitadelIcon id={item.iconId} size={15} />
-                      </span>
-                      <span className="font-[600] shrink-0" style={{ color: 'var(--ds-text-2)' }}>
-                        {item.trackName}
-                      </span>
-                      <span className="truncate">{item.title}</span>
-                    </span>
-                    <span className="flex items-center gap-2 shrink-0 text-[12px] font-mono ds-num" style={{ color: 'var(--ds-text-3)' }}>
-                      <span>{item.progressText}</span>
-                      <ArrowRight size={13} style={{ color: 'var(--ds-accent-text)' }} aria-hidden />
-                    </span>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-      )}
+      {/* ── Section 2: glass continue panel (next step, step bar, other items in progress) ── */}
+      {primaryFocus && <ContinuePanel item={primaryFocus} others={secondaryFocus} started={started} />}
 
       {/* ── Section 3: Curriculum Centerpiece (Grouped 2-Col Architectural Hairline Grid) ── */}
       <section className="mx-auto max-w-[1200px] px-[var(--shell-px)] pt-8" aria-labelledby="tracks-heading">
@@ -453,6 +335,16 @@ function practiceStepCue(q: QuestionSummary): { done: number; cue: string } {
   return { done, cue: 'Next: Interview pitch' }
 }
 
+function practiceStages(q: QuestionSummary): FocusItem['stages'] {
+  const s = stagesDone(q.progress)
+  return [
+    { label: 'Problem', done: s.concept },
+    { label: 'Blocks', done: s.drills },
+    { label: 'Code', done: s.arena },
+    { label: 'Interview', done: s.pitch },
+  ]
+}
+
 function nextQuestionInTrack(track: TrackProgress, worlds: World[]): QuestionSummary | null {
   const qs = track.citadel.worldIds.flatMap((id) => worlds.find((w) => w.id === id)?.questions ?? [])
   return (
@@ -574,6 +466,8 @@ function practiceFocusItem(q: QuestionSummary, worlds: World[], ctaLabel: string
     step: done,
     steps: 4,
     progressText: `${done}/4 steps`,
+    stages: practiceStages(q),
+    labelStages: true,
     stepCue: cue,
     ctaLabel,
   }
@@ -596,6 +490,7 @@ function lessonFocusItem(t: TrackProgress, paths: Record<string, LearningPath>, 
     step: doneCount,
     steps: module.lessons.length,
     progressText: `${doneCount}/${module.lessons.length} lessons`,
+    stages: module.lessons.map((l) => ({ label: displayTitle(l.title), done: l.mastered })),
     summary: t.next.summary,
     ctaLabel,
   }
