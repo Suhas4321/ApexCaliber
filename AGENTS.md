@@ -26,7 +26,7 @@ ApexCaliber (`/home/suhas/Desktop/DSA`) is an interactive engineering learning s
 ## Non-Negotiable Product Invariants
 
 1. **Route Map Palette (`#070908` / `#0F1311` Dark · `#F1F3F2` / `#FFFFFF` Light):**
-   - Preserve obsidian dark surfaces (`--surface-0: #070908`, `--surface-1: #0F1311`, `--surface-2: #151A17`) and neutral green-grey light surfaces (`#f1f3f2` / `#ffffff` / `#eaeeec`). Action green is `#0b7a4b` in light; dark uses the landing-page neon `#00F59B` (hover `#00CF7C`) since decision #26. Glass panels are for Home only; study screens stay opaque.
+   - Preserve obsidian dark surfaces (`--surface-0: #070908`, `--surface-1: #0F1311`, `--surface-2: #151A17`) and neutral green-grey light surfaces (`#f1f3f2` / `#ffffff` / `#eaeeec`). Action green is `#0b7a4b` in light; dark uses the landing-page neon `#00F59B` (hover `#00CF7C`) since decision #26. Glass panels are for Home only; study screens stay opaque. One exception (owner-approved 9 Dec 2026): the practice Step 3 story cards (`StoryHand`) and their story dialog frame may use glass; the story text itself sits on an opaque surface, with a solid fallback under reduced transparency.
    - Text and actions must pass WCAG AA (4.5:1 text, 3:1 control borders) in both themes.
    - **Zero violet/lavender** (`#8b5cf6`, `text-orchid`, hue `270–330deg`) in application UI chrome or visualizers.
 2. **Dark Night Zones (`.stage` & `[data-zone='night']`):**
