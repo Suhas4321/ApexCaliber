@@ -1,5 +1,4 @@
-import * as Accordion from '@radix-ui/react-accordion'
-import { ArrowRight, ChevronDown } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import { useState } from 'react'
 import type { Progress, QuestionDetail } from '../../api/types'
 import { resolveConstraintExplanation } from '../../features/workspace/constraintExplainer'
@@ -7,6 +6,7 @@ import type { VisibleStepMeta, WorkspaceStep } from '../../features/workspace/wo
 import ChoiceGroup from '../learn/ChoiceGroup'
 import { Markdown } from '../ui'
 import { ConstraintPill } from '../ui/ConstraintPopover'
+import StoryRibbon from './StoryRibbon'
 import WorkspaceStepper from './WorkspaceStepper'
 
 interface Step1ProblemViewProps {
@@ -51,6 +51,13 @@ export default function Step1ProblemView({
     (c, idx) => resolveConstraintExplanation(c, content.complexity_story, idx) !== null,
   )
 
+  const heading = (
+    <>
+      <p className={label} style={{ color: 'var(--ds-text-3)' }}>Step 1 · Read the problem and size the limit</p>
+      <h2 className="mt-1 text-[26px] sm:text-[30px] font-[650] leading-tight" style={{ fontFamily: 'var(--ds-font-display)' }}>{question.title}</h2>
+    </>
+  )
+
   return (
     <div className="flex flex-1 min-h-0 flex-col">
       <WorkspaceStepper
@@ -65,28 +72,10 @@ export default function Step1ProblemView({
 
       <div className="flex-1 min-h-0 overflow-y-auto px-5 py-7 sm:px-8 sm:py-10">
         <div className="mx-auto w-full max-w-[70ch]">
-          <p className={label} style={{ color: 'var(--ds-text-3)' }}>Step 1 · Read the problem and size the limit</p>
-          <h2 className="mt-1 text-[26px] sm:text-[30px] font-[650] leading-tight" style={{ fontFamily: 'var(--ds-font-display)' }}>{question.title}</h2>
-
-          {/* The story comes first and is visible without a click until step 1 is done (UI_UX_PLAN § 3.5, § 6.4). */}
-          {story && (
-            <Accordion.Root type="single" collapsible defaultValue={step1Cleared || freeAccess ? undefined : 'story'}
-              className="mt-6 rounded-[var(--ds-radius-m)] border" style={{ borderColor: 'var(--ds-line)' }}>
-              <Accordion.Item value="story">
-                <Accordion.Header>
-                  <Accordion.Trigger className="flex w-full items-center gap-2 px-4 min-h-11 text-left text-[14.5px] font-[600]">
-                    Story <span className="ds-badge">Illustrative scenario</span>
-                    <ChevronDown size={16} aria-hidden className="ds-accordion-chevron ml-auto" style={{ color: 'var(--ds-text-3)' }} />
-                  </Accordion.Trigger>
-                </Accordion.Header>
-                <Accordion.Content className="ds-accordion-content">
-                  <div className="ds-prose px-4 pb-4 text-[15.5px]" style={{ color: 'var(--ds-text-2)' }}>
-                    <Markdown>{story}</Markdown>
-                  </div>
-                </Accordion.Content>
-              </Accordion.Item>
-            </Accordion.Root>
-          )}
+          {/* The story is a ribbon + drop-down (owner-approved 9 Dec 2026): visible, optional, read in place. */}
+          {story ? (
+            <StoryRibbon slug={question.slug} story={story}>{heading}</StoryRibbon>
+          ) : heading}
 
           <div className="ds-prose mt-6 text-[16.5px]">
             <Markdown>{statement.clean || statement.oa_story}</Markdown>

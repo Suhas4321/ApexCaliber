@@ -10,9 +10,9 @@ import { type ReactNode, useMemo, useState } from 'react'
 import type { Progress, QuestionDetail, Quiz } from '../../api/types'
 import type { VisibleStepMeta, WorkspaceStep } from '../../features/workspace/workspaceState'
 import { QUESTION_STORY_SEEDS } from '../../lib/storySeeds'
-import FieldNotes from '../learn/FieldNotes'
 import { Markdown } from '../ui'
 import InlineCodeText from '../ui/InlineCodeText'
+import StoryHand from './StoryHand'
 import WorkspaceStepper from './WorkspaceStepper'
 
 interface CheckpointChoice {
@@ -332,8 +332,10 @@ export default function UnifiedRightStage({
                     <h2 id="field-notes-heading" className="ds-display text-[18px] font-[650]" style={{ color: 'var(--ds-text)' }}>
                       Where this pattern lives in real systems
                     </h2>
-                    <span className="ds-badge mt-2 mb-4">Illustrative scenario</span>
-                    <FieldNotes key={question.slug} stories={productionStories} />
+                    <p className="mt-1.5 text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>
+                      {productionStories.length === 1 ? 'A short story' : `${productionStories.length} short stories`}. Pick a card to read it. <span className="ds-badge ml-1">Illustrative</span>
+                    </p>
+                    <StoryHand key={question.slug} slug={question.slug} stories={productionStories} />
                   </section>
                 )}
 
