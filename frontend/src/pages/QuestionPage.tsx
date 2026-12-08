@@ -38,6 +38,7 @@ import '../features/journey/journey.css'
 import { useGrimoire } from '../lib/grimoire'
 import { hostedAuthEnabled } from '../lib/auth'
 import { useDraft } from '../lib/useDraft'
+import { topicPath } from '../lib/citadels'
 
 const compactQuery = '(max-width: 760px)'
 function subscribeCompactLayout(onChange: () => void) {
@@ -501,7 +502,7 @@ function QuestionWorkspace() {
   if (missingLessons.length > 0) {
     return (
       <div className="shell max-w-3xl py-10 space-y-6">
-        <Link to={`/world/${question.world_id}`} className="inline-flex items-center gap-2 text-sm text-muted hover:text-chalk">
+        <Link to={topicPath(question.world_id)} className="inline-flex items-center gap-2 text-sm text-muted hover:text-chalk">
           <ArrowLeft size={16} /> Back to {question.world_name}
         </Link>
         <div className="rounded-3xl border border-line bg-panel p-7 sm:p-9 space-y-5">
@@ -576,7 +577,7 @@ function QuestionWorkspace() {
       <header className="question-header">
         <div className="question-identity">
           <Link
-            to={`/world/${question.world_id}`}
+            to={topicPath(question.world_id)}
             className="question-back"
             aria-label={`Back to ${question.world_name}`}
             title={`Back to ${question.world_name}`}
@@ -796,7 +797,7 @@ function QuestionWorkspace() {
         confidence={progress.confidence}
         nextReviewAt={progress.next_review_at}
         onNext={question.next_slug ? () => navigate(`/practice/${question.next_slug}`) : undefined}
-        onWorld={() => navigate(`/world/${question.world_id}`)}
+        onWorld={() => navigate(topicPath(question.world_id))}
         onClose={() => setVictory(null)}
       />
     </div>

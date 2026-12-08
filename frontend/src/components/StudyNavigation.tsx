@@ -15,7 +15,7 @@ import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { api } from '../api/client'
 import { hostedAuthEnabled } from '../lib/auth'
-import { citadelForWorld, STUDIO_TRACKS } from '../lib/citadels'
+import { STUDIO_TRACKS, topicPath } from '../lib/citadels'
 import curriculum from '../lib/curriculum.json'
 import { useGrimoire } from '../lib/grimoire'
 import { isLessonPath, trackFromPath } from '../lib/routes'
@@ -26,12 +26,12 @@ const WORLD_NAMES = new Map((curriculum as { worlds: { id: number; name: string 
 const EASE_OUT = [0.23, 1, 0.32, 1] as const
 
 function useActive() {
-  const { pathname, state } = useLocation()
-  const world = /^\/world\/(\d+)/.exec(pathname)
-  const worldId = world ? Number(world[1]) : undefined
+  const { pathname, search, state } = useLocation()
+  // A practice topic is open when the track page's ?module= is a topic number.
+  const topic = /^\/tracks\/[^/]+$/.test(pathname) ? Number(new URLSearchParams(search).get('module')) : NaN
+  const worldId = Number.isInteger(topic) && topic > 0 ? topic : undefined
   const track =
     trackFromPath(pathname) ??
-    (worldId !== undefined ? citadelForWorld(worldId).id : null) ??
     // Old /lesson/:id links carry the track in router state until they canonicalise.
     (isLessonPath(pathname) ? ((state as { citadelId?: string } | null)?.citadelId ?? null) : null)
   return { pathname, track, worldId }
@@ -128,7 +128,7 @@ export function AppSidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: (
                       transition={{ height: { duration: 0.22, ease: EASE_OUT }, opacity: { duration: 0.16, ease: EASE_OUT } }}>
                       {modules.map((id) => (
                         <li key={id}>
-                          <Link to={`/world/${id}`} onClick={onNavigate} aria-current={id === worldId ? 'page' : undefined} className="ds-nav-sub">
+                          <Link to={topicPath(id)} onClick={onNavigate} aria-current={id === worldId ? 'page' : undefined} className="ds-nav-sub">
                             <span className="truncate min-w-0">{WORLD_NAMES.get(id) ?? `Module ${id}`}</span>
                           </Link>
                         </li>

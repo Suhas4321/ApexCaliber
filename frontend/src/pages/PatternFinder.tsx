@@ -7,6 +7,7 @@ import type { QuestionSummary, World } from '../api/types'
 import { Button, DifficultyBadge, LeetCodeLink } from '../components/ui'
 import { isResult, QUESTIONS, RESULTS, resolvePatternPath, type PatternResult } from '../lib/patternFinder'
 import { questUrl } from '../lib/journey'
+import { topicPath } from '../lib/citadels'
 
 /**
  * "Which pattern is this?" Walk the decision tree from the input shape to a pattern. The path is
@@ -190,7 +191,7 @@ function ResultCard({ result: r, worlds, onRestart, onBack }: { result: PatternR
             })}
           </ul>
           <div className="mt-5 flex flex-wrap gap-2">
-            <Button onClick={() => navigate(`/world/${r.worldId}`)}>Explore {world?.name.replace(/ — .*/, '') ?? 'this topic'}</Button>
+            <Button onClick={() => navigate(topicPath(r.worldId))}>Explore {world?.name.replace(/ — .*/, '') ?? 'this topic'}</Button>
             <Button variant="outline" onClick={onBack}>
               <ArrowLeft size={14} /> Back
             </Button>

@@ -95,6 +95,9 @@ export function citadelForWorld(worldId: number): Citadel {
   return CITADELS.find((c) => c.worldIds.includes(worldId)) ?? CITADELS[0]
 }
 
+/** A practice topic lives on its track page, picked by ?module= (UI-3). */
+export const topicPath = (worldId: number) => `/tracks/${citadelForWorld(worldId).id}?module=${worldId}`
+
 export interface StudioTrackMeta {
   id: string
   title: string

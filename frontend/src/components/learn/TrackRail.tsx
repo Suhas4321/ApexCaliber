@@ -14,17 +14,16 @@ const two = (n: number) => String(n).padStart(2, '0')
  * Where you are in a track: a 1px rail for overall progress, then every module in one scrollable strip.
  * Replaces the 13-dot line: labels stay full size and the strip scrolls instead of squeezing.
  */
-export default function TrackRail({ modules, current, lessonsDone, lessonsTotal }: {
+export default function TrackRail({ modules, current, fill, note }: {
   modules: RailModule[]
-  /** Index of the module you are on. */
+  /** Index of the module you are viewing. */
   current: number
-  /** Lessons done / total in the current module. */
-  lessonsDone: number
-  lessonsTotal: number
+  /** Share of the whole track done, 0 to 1. */
+  fill: number
+  /** Progress inside the module you are viewing. */
+  note: string
 }) {
   const strip = useRef<HTMLElement>(null)
-  // Earlier modules count as travelled; the current one counts by its lessons.
-  const fill = modules.length ? (current + (lessonsTotal ? lessonsDone / lessonsTotal : 0)) / modules.length : 0
 
   useEffect(() => {
     const nav = strip.current
@@ -39,16 +38,18 @@ export default function TrackRail({ modules, current, lessonsDone, lessonsTotal 
         <span className="ds-num font-[600]" style={{ color: 'var(--ds-text)' }}>
           Module {two(current + 1)} <span style={{ color: 'var(--ds-text-3)' }}>/ {two(modules.length)}</span>
         </span>
-        <span className="ds-num" style={{ color: 'var(--ds-text-2)' }}>{lessonsDone} of {lessonsTotal} lessons done in this module</span>
+        <span className="ds-num" style={{ color: 'var(--ds-text-2)' }}>{note}</span>
       </div>
       <div className="ds-rail mt-3" role="progressbar" aria-label="Progress through the track"
         aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fill * 100)}>
         <span style={{ '--fill': fill } as CSSProperties} />
       </div>
-      <nav ref={strip} aria-label="Modules" className="ds-strip ds-scroll-quiet mt-4">
+      <nav ref={strip} aria-label="Modules" className="ds-strip ds-scroll-quiet mt-4"
+        // A pill reached by Tab can sit half outside the scrolling strip; bring it fully in.
+        onFocus={(e) => e.target.scrollIntoView({ block: 'nearest', inline: 'nearest' })}>
         {modules.map((m, i) => (
-          <Link key={`${m.title}-${i}`} to={m.to} aria-current={i === current ? 'page' : undefined}>
-            <b>{two(i + 1)}</b>{m.title}
+          <Link key={`${m.title}-${i}`} to={m.to} preventScrollReset title={m.title} aria-current={i === current ? 'page' : undefined}>
+            <b>{two(i + 1)}</b><span>{m.title}</span>
             {m.done && <Check size={14} style={{ color: 'var(--ds-accent-text)' }} aria-label="done" />}
           </Link>
         ))}

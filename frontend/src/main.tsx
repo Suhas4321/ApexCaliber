@@ -14,14 +14,13 @@ import { lazy, StrictMode, Suspense, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, Navigate, RouterProvider, useLocation, useParams, type Params } from 'react-router-dom'
 import App from './App'
-import Dashboard from './pages/Dashboard'
+import TrackPage from './pages/TrackPage'
 import HomePage from './pages/HomePage'
-import WorldPage from './pages/WorldPage'
 import PatternFinder from './pages/PatternFinder'
 import NotFound from './pages/NotFound'
-import LearningPathPage from './pages/LearningPathPage'
 import LessonPage from './pages/LessonPage'
 import { Spinner } from './components/ui'
+import { topicPath } from './lib/citadels'
 import { AuthProvider, hostedAuthEnabled } from './lib/auth'
 import SignInPage from './pages/SignInPage'
 import AuthPage from './pages/AuthPage'
@@ -58,13 +57,13 @@ const router = createBrowserRouter([
       { path: 'home', element: <HomePage /> },
       { path: 'tracks/system-design', element: withSpinner(<SystemDesignPage />) },
       { path: 'tracks/system-design/:topic', element: withSpinner(<SystemDesignPage />) },
-      { path: 'tracks/:citadelId', element: <Dashboard /> },
-      { path: 'tracks/:citadelId/lessons', element: <LearningPathPage /> },
+      { path: 'tracks/:citadelId', element: <TrackPage /> },
+      { path: 'tracks/:citadelId/lessons', element: <Moved to={(p) => `/tracks/${p.citadelId}`} /> },
       { path: 'tracks/:citadelId/:lessonId', element: <LessonPage /> },
       { path: 'practice/:slug', element: withSpinner(<QuestionPage />) },
       { path: 'progress', element: <StatsPage /> },
       { path: 'private/resume', element: withSpinner(<ResumeGrill />) },
-      { path: 'world/:id', element: <WorldPage /> },
+      { path: 'world/:id', element: <Moved to={(p) => topicPath(Number(p.id))} /> },
       { path: 'playground', element: hostedAuthEnabled ? <div className="shell py-16 text-chalk">The coding playground will return when its isolated runner is ready.</div> : withSpinner(<Playground />) },
       { path: 'finder', element: <PatternFinder /> },
       { path: 'curriculum', element: withSpinner(<CurriculumTocPage />) },
@@ -72,7 +71,7 @@ const router = createBrowserRouter([
       { path: 'lesson/:lessonId', element: <LessonPage /> },
       { path: 'app', element: <Moved to={() => '/home'} /> },
       { path: 'citadel/:citadelId', element: <Moved to={(p) => `/tracks/${p.citadelId}`} /> },
-      { path: 'learn/:citadelId', element: <Moved to={(p) => `/tracks/${p.citadelId}/lessons`} /> },
+      { path: 'learn/:citadelId', element: <Moved to={(p) => `/tracks/${p.citadelId}`} /> },
       { path: 'q/:slug', element: <Moved to={(p) => `/practice/${p.slug}`} /> },
       { path: 'stats', element: <Moved to={() => '/progress'} /> },
       { path: 'system-design', element: <Moved to={() => '/tracks/system-design'} /> },

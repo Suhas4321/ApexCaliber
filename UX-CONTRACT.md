@@ -9,17 +9,15 @@ How the app behaves, rewritten for UI-2 (8 Dec 2026). Visual intent and tokens: 
 | `/` | Landing |
 | `/sign-in`, `/sign-up`, `/auth/callback` | Auth (signed-out redirects keep `?next=`) |
 | `/home` | Home |
-| `/tracks/:track` | Track overview (modules and practice topics) |
-| `/tracks/:track/lessons` | The track's lesson list |
+| `/tracks/:track?module=` | Track page: lesson modules first, then practice topics, one open at a time. `module` is a lesson module id or a practice topic number; without it the page opens where you left off |
 | `/tracks/:track/:lesson?step=understand\|see\|check` | Lesson |
 | `/tracks/system-design/:topic?step=1–4` | System Design topic |
 | `/practice/:slug` | Practice question (full-screen workspace) |
-| `/world/:id` | Practice module (until UI-3 folds it into the track page) |
 | `/progress` | Progress and rank |
 | `/finder`, `/playground`, `/curriculum` | Pattern finder, code playground (local mode), table of contents |
 | `/private/resume` | Resume Grill, owner only |
 
-Old addresses forward with their query and hash kept: `/app` → `/home`, `/citadel/:id` → `/tracks/:id`, `/learn/:id` → `/tracks/:id/lessons`, `/lesson/:id` → `/tracks/:track/:id`, `/q/:slug` → `/practice/:slug`, `/stats` → `/progress`, `/system-design` → `/tracks/system-design`, `/resume-grill` → `/private/resume`. Route helpers live in `frontend/src/lib/routes.ts`.
+Old addresses forward with their query and hash kept: `/app` → `/home`, `/citadel/:id` → `/tracks/:id`, `/learn/:id` and `/tracks/:id/lessons` → `/tracks/:id`, `/world/:id` → `/tracks/:track?module=:id`, `/lesson/:id` → `/tracks/:track/:id`, `/q/:slug` → `/practice/:slug`, `/stats` → `/progress`, `/system-design` → `/tracks/system-design`, `/resume-grill` → `/private/resume`. Route helpers live in `frontend/src/lib/routes.ts`; `topicPath()` in `frontend/src/lib/citadels.ts` builds a practice topic's address.
 
 **State rules.** A lesson step and a System Design topic or step survive refresh, Back and a shared link. Step changes do not move the page (`preventScrollReset`). The practice step is remembered per question in `localStorage`, so a new tab opens where you were. Search text is not kept in the URL.
 

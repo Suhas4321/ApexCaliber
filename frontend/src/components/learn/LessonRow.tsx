@@ -1,4 +1,5 @@
 import { Check, Lock } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 export type LessonState = 'done' | 'current' | 'next' | 'locked'
@@ -14,6 +15,10 @@ export interface LessonRowData {
   practice?: number
   /** Lessons stay readable as a preview even when locked. */
   to: string
+  /** Label for the current row; defaults to "In progress". */
+  note?: string
+  /** Extra metadata on the right, such as a difficulty badge. */
+  tag?: ReactNode
   /** For locked lessons: what to learn first. */
   first?: { title: string; to: string }
 }
@@ -36,10 +41,10 @@ export default function LessonRow({ lesson: l, n }: { lesson: LessonRowData; n: 
       <div className="min-w-0">
         <div className="flex flex-wrap items-baseline gap-x-2.5">
           <Link to={l.to} className="ds-index-title">{l.title}</Link>
-          {l.state === 'current' && <span className="text-[13px] font-[600]" style={{ color: 'var(--ds-accent-text)' }}>In progress</span>}
+          {l.state === 'current' && <span className="text-[13px] font-[600]" style={{ color: 'var(--ds-accent-text)' }}>{l.note ?? 'In progress'}</span>}
           {label && l.state !== 'current' && <span className="sr-only">{label}</span>}
         </div>
-        <p className="text-[14.5px] mt-1 leading-relaxed" style={{ color: 'var(--ds-text-2)' }}>{l.summary}</p>
+        {l.summary && <p className="text-[14.5px] mt-1 leading-relaxed" style={{ color: 'var(--ds-text-2)' }}>{l.summary}</p>}
         {l.state === 'locked' && l.first && (
           // Above the row's stretched link so it stays clickable on its own.
           <p className="relative z-[1] text-[14px] mt-1.5" style={{ color: 'var(--ds-text-2)' }}>
@@ -47,8 +52,9 @@ export default function LessonRow({ lesson: l, n }: { lesson: LessonRowData; n: 
           </p>
         )}
       </div>
-      {(l.mins !== undefined || l.practice) && (
+      {(l.mins !== undefined || l.practice || l.tag) && (
         <span className="ds-index-meta">
+          {l.tag}
           {l.practice ? <span className="ds-badge">{l.practice} practice</span> : null}
           {l.mins !== undefined && <span className="ds-num">{l.mins} min</span>}
         </span>

@@ -11,6 +11,7 @@ import { CITADELS } from '../lib/citadels'
 import { HLD_PROBLEMS, LLD_PROBLEMS, SOLID_PLAYBOOK } from '../lib/systemDesignData'
 import { useSystemDesignProgress } from '../lib/systemDesignProgress'
 import './StudyPages.css'
+import { topicPath } from '../lib/citadels'
 
 type TocFilter = 'all' | 'remaining' | 'completed' | 'dsa' | 'system_design' | 'core_ai'
 
@@ -286,10 +287,10 @@ export default function CurriculumTocPage() {
                             {world.solved}/{world.questions.length} solved
                           </span>
                           <Link
-                            to={`/world/${world.id}`}
+                            to={topicPath(world.id)}
                             className="text-[var(--study-accent)] hover:underline"
                           >
-                            Open world →
+                            Open topic →
                           </Link>
                         </div>
                       </div>

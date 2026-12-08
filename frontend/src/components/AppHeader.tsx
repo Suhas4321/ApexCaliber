@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import type { StatsResponse } from '../api/types'
 import { useAuth } from '../lib/auth'
-import { citadelForWorld, getCitadel } from '../lib/citadels'
+import { getCitadel } from '../lib/citadels'
 import { computeRankSummary } from '../lib/progression'
 import { isLessonPath, isSystemDesignPath, trackFromPath } from '../lib/routes'
 import { useSystemDesignProgress } from '../lib/systemDesignProgress'
@@ -26,18 +26,12 @@ type Crumb = { label: string; to?: string }
 function crumbsFor(pathname: string, state: unknown): Crumb[] {
   const crumbs: Crumb[] = [{ label: 'Home', to: '/home' }]
   if (pathname === '/home') return [{ label: 'Home' }]
-  const world = /^\/world\/(\d+)/.exec(pathname)
   const track = trackFromPath(pathname)
   const isLesson = isLessonPath(pathname)
 
   if (isSystemDesignPath(pathname)) crumbs.push({ label: 'System Design' })
-  else if (track && pathname.endsWith('/lessons')) crumbs.push({ label: getCitadel(track).shortName, to: `/tracks/${track}` }, { label: 'Lessons' })
   else if (track && !isLesson) crumbs.push({ label: getCitadel(track).shortName })
-  else if (world) {
-    const cit = citadelForWorld(Number(world[1]))
-    const name = (state as { world?: { name?: string } } | null)?.world?.name
-    crumbs.push({ label: cit.shortName, to: `/tracks/${cit.id}` }, { label: name ? name.replace(/ — .*/, '') : 'Practice topic' })
-  } else if (isLesson) {
+  else if (isLesson) {
     // B-7: the track comes from the URL; router state is only a fallback for old /lesson/:id links.
     const id = track ?? (state as { citadelId?: string } | null)?.citadelId
     if (id) crumbs.push({ label: getCitadel(id).shortName, to: `/tracks/${id}` })

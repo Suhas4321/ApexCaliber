@@ -8,6 +8,7 @@ import { useGrimoire } from '../lib/grimoire'
 import { currentQuest, questUrl } from '../lib/journey'
 import { DifficultyBadge, Kbd } from './ui'
 import { hostedAuthEnabled } from '../lib/auth'
+import { topicPath } from '../lib/citadels'
 
 interface Item {
   id: string
@@ -122,7 +123,7 @@ export default function CommandPalette() {
       detail: `${w.solved}/${w.total} solved`,
       icon: <Mountain size={16} />,
       haystack: `world ${w.id} ${w.name} ${w.triggers.join(' ')}`.toLowerCase(),
-      run: close(() => navigate(`/world/${w.id}`)),
+      run: close(() => navigate(topicPath(w.id))),
     }))
     const questionItems: Item[] = (worlds ?? []).flatMap((w) =>
       w.questions.map((q) => ({
