@@ -9,7 +9,7 @@ import type { QuestionSummary, World } from '../api/types'
 import { displayTitle } from '../components/learn/format'
 import ContinuePanel, { type FocusItem } from '../components/learn/ContinuePanel'
 import HomeIntro from '../components/learn/HomeIntro'
-import TrackFolderCard, { type TrackCellData, type TrackNextAction } from '../components/learn/TrackFolderCard'
+import TrackCard, { type TrackCellData, type TrackNextAction } from '../components/learn/TrackCard'
 import { useAuth } from '../lib/auth'
 import { citadelForWorld, STUDIO_TRACKS } from '../lib/citadels'
 import { currentQuest, questUrl, stagesDone } from '../lib/journey'
@@ -97,7 +97,7 @@ export default function HomePage() {
       {/* ── Section 2: glass continue panel (next step, step bar, other items in progress) ── */}
       {primaryFocus && <ContinuePanel item={primaryFocus} others={secondaryFocus} started={started} />}
 
-      {/* ── Section 3: track folder cards, one grid (4 / 2 / 1 columns) ── */}
+      {/* ── Section 3: track cards, one grid (2 / 1 columns) ── */}
       <section className="mx-auto max-w-[1200px] px-[var(--shell-px)] pt-8" aria-labelledby="tracks-heading">
         <div className="flex flex-wrap items-baseline justify-between gap-3">
           <div>
@@ -117,10 +117,10 @@ export default function HomePage() {
           </Link>
         </div>
 
-        <ul className="mt-6 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-x-[18px] gap-y-7">
+        <ul className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-5 lg:gap-6">
           {TRACK_ORDER.map(({ id, stage }) => {
             const cell = cellById.get(id)
-            return cell ? <TrackFolderCard key={id} track={cell} stage={stage} /> : null
+            return cell ? <TrackCard key={id} track={cell} stage={stage} /> : null
           })}
         </ul>
       </section>
@@ -449,9 +449,9 @@ function HomeSkeleton() {
       </div>
       <div className="pt-8 grid gap-6">
         <div className="ds-skeleton h-6 w-48" />
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-x-[18px] gap-y-7">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 lg:gap-6">
           {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
-            <div key={i} className="ds-skeleton h-[260px] w-full rounded-[16px]" />
+            <div key={i} className="ds-skeleton h-[420px] w-full rounded-[18px]" />
           ))}
         </div>
       </div>
