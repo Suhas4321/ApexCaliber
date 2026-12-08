@@ -15,6 +15,7 @@ import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, Navigate, RouterProvider, useLocation, useParams, type Params } from 'react-router-dom'
 import App from './App'
 import Dashboard from './pages/Dashboard'
+import HomePage from './pages/HomePage'
 import WorldPage from './pages/WorldPage'
 import PatternFinder from './pages/PatternFinder'
 import NotFound from './pages/NotFound'
@@ -54,7 +55,7 @@ const router = createBrowserRouter([
   {
     element: <App />,
     children: [
-      { path: 'home', element: <Dashboard /> },
+      { path: 'home', element: <HomePage /> },
       { path: 'tracks/system-design', element: withSpinner(<SystemDesignPage />) },
       { path: 'tracks/system-design/:topic', element: withSpinner(<SystemDesignPage />) },
       { path: 'tracks/:citadelId', element: <Dashboard /> },

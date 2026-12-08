@@ -255,7 +255,7 @@ function AccountMenu() {
       onFocus={(e) => { if ((e.target as HTMLElement).matches(':focus-visible')) later(true, 0) }}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) later(false, 0) }}
       onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false) }}>
-      <Link to={to('profile')} onClick={() => setOpen(false)} className="grid place-items-center size-9 rounded-full no-underline" aria-label="Your profile, Suhas">
+      <Link to={to('profile')} onClick={() => setOpen(false)} className="grid place-items-center size-9 rounded-full no-underline" aria-label="Your profile, Sam">
         <Avatar size={30} />
       </Link>
 
@@ -265,7 +265,7 @@ function AccountMenu() {
           <div className="flex items-center gap-3 px-2 pt-2 pb-3">
             <Avatar size={40} />
             <span className="grid leading-tight min-w-0">
-              <span className="font-[650] text-[15px] truncate">Suhas</span>
+              <span className="font-[650] text-[15px] truncate">Sam</span>
               <span className="text-[13px] truncate" style={{ color: 'var(--ds-text-2)' }}>{RANK.name} · 5-day streak</span>
             </span>
           </div>
@@ -370,7 +370,7 @@ function HomePage() {
   return (
     <div className="mx-auto max-w-[1320px]">
       <div className="pt-8 sm:pt-10">
-        <h1 className="ds-display text-[30px] sm:text-[34px] leading-[1.1] font-[650]">Welcome back, Suhas</h1>
+        <h1 className="ds-display text-[30px] sm:text-[34px] leading-[1.1] font-[650]">Welcome back, Sam</h1>
         <p className="mt-2 text-[16px]" style={{ color: 'var(--ds-text-2)' }}>
           5 days in a row. Three lessons are waiting where you left them.
         </p>
@@ -393,7 +393,7 @@ function HomePage() {
           rank={{ name: RANK.name, note: `${RANK.needed - RANK.points} points to ${RANK.next}` }}
           tracks={TRACKS.map((t) => ({ id: t.id, label: t.short, name: t.name, done: t.done, total: t.total }))}
         />
-        <LastSevenDays days={WEEK} footer={<><Flame size={16} style={{ color: 'var(--ds-warning)' }} aria-hidden /> 5-day streak. Study today to make it 6.</>} />
+        <LastSevenDays days={WEEK} summary={<><span className="ds-num font-[600]" style={{ color: 'var(--ds-text)' }}>{fmtMins(WEEK.reduce((n, [, m]) => n + m, 0))}</span> studied</>} label={(m) => `${m} min`} footer={<><Flame size={16} style={{ color: 'var(--ds-warning)' }} aria-hidden /> 5-day streak. Study today to make it 6.</>} />
       </div>
 
       <TrackBoard tracks={TRACKS.map((t) => ({
@@ -413,7 +413,7 @@ function ProfilePage() {
       <div className="flex items-center gap-4">
         <Avatar size={64} />
         <div>
-          <h1 className="ds-display text-[30px] leading-[1.1] font-[650]">Suhas</h1>
+          <h1 className="ds-display text-[30px] leading-[1.1] font-[650]">Sam</h1>
           <p className="mt-1 text-[15px]" style={{ color: 'var(--ds-text-2)' }}>{RANK.name} · learning since September 2026</p>
         </div>
       </div>

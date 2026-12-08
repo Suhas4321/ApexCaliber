@@ -5,13 +5,13 @@
 import { BarChart3, ChevronRight, Flame, Moon, PanelLeft, Search, Sun, UserRound } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { api } from '../api/client'
 import type { StatsResponse } from '../api/types'
 import { useAuth } from '../lib/auth'
 import { citadelForWorld, getCitadel } from '../lib/citadels'
 import { computeRankSummary } from '../lib/progression'
 import { isLessonPath, isSystemDesignPath, trackFromPath } from '../lib/routes'
 import { useSystemDesignProgress } from '../lib/systemDesignProgress'
+import { useServerStats } from '../lib/useServerStats'
 import { useTheme } from './effects'
 import { openCommandPalette } from './CommandPalette'
 import MoreMenu from './MoreMenu'
@@ -48,18 +48,6 @@ function crumbsFor(pathname: string, state: unknown): Crumb[] {
     crumbs.push({ label: names[pathname] ?? seg.charAt(0).toUpperCase() + seg.slice(1) })
   }
   return crumbs
-}
-
-function useServerStats() {
-  const [stats, setStats] = useState<StatsResponse | null>(null)
-  useEffect(() => {
-    let active = true
-    const load = () => { api.stats().then((s) => { if (active) setStats(s) }).catch(() => {}) }
-    load()
-    window.addEventListener('focus', load)
-    return () => { active = false; window.removeEventListener('focus', load) }
-  }, [])
-  return stats
 }
 
 export default function AppHeader({ container, rail, onRail }: {

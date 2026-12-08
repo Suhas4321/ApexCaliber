@@ -1,17 +1,20 @@
+import { CitadelIcon } from '../CitadelIcon'
+
 export type CoverKind = 'split' | 'btree' | 'threads'
 
 /**
  * Lesson covers: one bold, simple motif per topic on a soft tint of the accent (decision #21: one colour).
  * Same height on every card, few shapes, almost no text: recognisable at a glance in both themes.
  */
-export default function Cover({ kind }: { kind: CoverKind }) {
+export default function Cover({ kind, trackId }: { kind?: CoverKind; trackId?: string }) {
   const c = 'var(--ds-accent)'
   const soft = `color-mix(in srgb, ${c} 22%, var(--ds-surface))`
   const paper = 'var(--ds-surface)'
   return (
     <div className="h-[168px] rounded-[var(--ds-radius-m)] grid place-items-center overflow-hidden" aria-hidden
       style={{ background: `color-mix(in srgb, ${c} 11%, var(--ds-surface))` }}>
-      <svg viewBox="0 0 240 120" className="h-[120px] w-auto">
+      {!kind && trackId && <span style={{ color: c }}><CitadelIcon id={trackId} size={56} /></span>}
+      {kind && <svg viewBox="0 0 240 120" className="h-[120px] w-auto">
         {kind === 'split' && (
           <g>
             {/* One string, cut into three pieces. */}
@@ -50,7 +53,7 @@ export default function Cover({ kind }: { kind: CoverKind }) {
             ))}
           </g>
         )}
-      </svg>
+      </svg>}
     </div>
   )
 }

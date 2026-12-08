@@ -15,7 +15,7 @@ export interface ContinueItem {
   steps: number
   /** Right-hand note beside the bar, e.g. "8 min left". Omitted when there is no honest number. */
   note?: string
-  cover: CoverKind
+  cover?: CoverKind
 }
 
 /** Lessons in progress, each with a cover so the topic is recognisable at a glance. The first one carries the action. */
@@ -30,7 +30,7 @@ export default function ContinueRow({ items, title = 'Continue learning' }: { it
             <li key={l.key} className={first ? 'md:col-span-2 lg:col-span-1' : ''}>
               <Link to={l.to} className="ds-card-link group grid content-start h-full rounded-[var(--ds-radius-l)] border p-2 no-underline"
                 style={{ borderColor: 'var(--ds-line)', color: 'var(--ds-text)', background: 'var(--ds-surface)' }}>
-                <Cover kind={l.cover} />
+                <Cover kind={l.cover} trackId={l.trackId} />
                 <div className="px-2 pt-3.5 pb-2 grid gap-1">
                   <span className="flex items-center gap-1.5 text-[13px]" style={{ color: 'var(--ds-text-2)' }}>
                     <CitadelIcon id={l.trackId} size={14} />
@@ -38,7 +38,7 @@ export default function ContinueRow({ items, title = 'Continue learning' }: { it
                   </span>
                   <span className="font-[650] text-[17px] leading-snug">{l.title}</span>
                   <span className="mt-2.5 flex items-center gap-3">
-                    <span className="ds-progress flex-1" role="progressbar" aria-valuenow={l.step} aria-valuemin={0} aria-valuemax={l.steps} aria-label={`${l.title}: step ${l.step} of ${l.steps}`}>
+                    <span className="ds-progress flex-1" role="progressbar" aria-valuenow={l.step} aria-valuemin={0} aria-valuemax={l.steps} aria-label={`${l.title}: ${l.step} of ${l.steps} done`}>
                       <span style={{ transform: `scaleX(${l.steps ? l.step / l.steps : 0})` }} />
                     </span>
                     {l.note && <span className="ds-num text-[13px] whitespace-nowrap" style={{ color: 'var(--ds-text-3)' }}>{l.note}</span>}
