@@ -18,17 +18,8 @@ import { useSystemDesignProgress } from '../lib/systemDesignProgress'
 import { useServerStatsState } from '../lib/useServerStats'
 import { useTrackProgress, type TrackProgress } from '../lib/useTrackProgress'
 
-/** Grid order, foundations first; the folder tab names each track's stage. */
-const TRACK_ORDER: Array<{ id: string; stage: string }> = [
-  { id: 'dsa', stage: 'Foundations' },
-  { id: 'python_data', stage: 'Foundations' },
-  { id: 'sql_dbms', stage: 'Systems' },
-  { id: 'os_concurrency', stage: 'Systems' },
-  { id: 'backend_apis', stage: 'Backend' },
-  { id: 'computer_networking', stage: 'Systems' },
-  { id: 'system_design', stage: 'Architecture' },
-  { id: 'ai_resume', stage: 'GenAI' },
-]
+/** Grid order: foundations first, then systems, backend, architecture and GenAI. */
+const TRACK_ORDER = ['dsa', 'python_data', 'sql_dbms', 'os_concurrency', 'backend_apis', 'computer_networking', 'system_design', 'ai_resume']
 
 export default function HomePage() {
   const { session } = useAuth()
@@ -117,10 +108,10 @@ export default function HomePage() {
           </Link>
         </div>
 
-        <ul className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-5 lg:gap-6">
-          {TRACK_ORDER.map(({ id, stage }) => {
+        <ul className="mt-6 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 lg:gap-[18px]">
+          {TRACK_ORDER.map((id) => {
             const cell = cellById.get(id)
-            return cell ? <TrackCard key={id} track={cell} stage={stage} /> : null
+            return cell ? <TrackCard key={id} track={cell} /> : null
           })}
         </ul>
       </section>
@@ -449,9 +440,9 @@ function HomeSkeleton() {
       </div>
       <div className="pt-8 grid gap-6">
         <div className="ds-skeleton h-6 w-48" />
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 lg:gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 lg:gap-[18px]">
           {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
-            <div key={i} className="ds-skeleton h-[420px] w-full rounded-[18px]" />
+            <div key={i} className="ds-skeleton h-[148px] sm:h-[372px] w-full rounded-[16px]" />
           ))}
         </div>
       </div>
