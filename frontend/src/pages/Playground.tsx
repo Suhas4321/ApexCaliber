@@ -316,7 +316,7 @@ export default function Playground() {
       <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-line bg-panel px-3 select-none">
         <div className="flex items-center gap-2.5">
           <Link
-            to="/app"
+            to="/home"
             className="flex items-center gap-1 rounded-lg border border-line bg-panel-2 px-2.5 py-1 text-xs font-medium text-muted hover:text-chalk"
           >
             <ArrowLeft size={13} />

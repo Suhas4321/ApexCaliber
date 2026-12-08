@@ -65,7 +65,7 @@ function citadelMetrics(
         const nextQ = cidWorlds.flatMap((w) => w.questions).find((q) => q.progress.status !== 'solved')
         if (nextQ) {
           nextLabel = nextQ.title
-          nextUrl = `/q/${nextQ.slug}`
+          nextUrl = `/practice/${nextQ.slug}`
         }
       }
     }
@@ -106,7 +106,7 @@ export function computePrepBalance(
       total: dsa.total,
       pct: makePct(dsa.solved, dsa.total),
       nextLabel: dsa.nextLabel || 'Open DSA Track',
-      nextUrl: dsa.nextUrl || '/citadel/dsa',
+      nextUrl: dsa.nextUrl || '/tracks/dsa',
       nextState: dsa.nextState,
     },
     {
@@ -116,7 +116,7 @@ export function computePrepBalance(
       total: coreCs.total,
       pct: makePct(coreCs.solved, coreCs.total),
       nextLabel: coreCs.nextLabel || 'Open Core CS',
-      nextUrl: coreCs.nextUrl || '/citadel/os_concurrency',
+      nextUrl: coreCs.nextUrl || '/tracks/os_concurrency',
       nextState: coreCs.nextState,
     },
     {
@@ -126,7 +126,7 @@ export function computePrepBalance(
       total: oopTotal,
       pct: makePct(oopSolved, oopTotal),
       nextLabel: oop.nextLabel || 'System Design & LLD',
-      nextUrl: oop.nextUrl || '/system-design',
+      nextUrl: oop.nextUrl || '/tracks/system-design',
       nextState: oop.nextState,
     },
     {
@@ -136,7 +136,7 @@ export function computePrepBalance(
       total: aiTotal,
       pct: makePct(aiSolved, aiTotal),
       nextLabel: ai.nextLabel || 'Open AI & HLD',
-      nextUrl: ai.nextUrl || '/citadel/ai_resume',
+      nextUrl: ai.nextUrl || '/tracks/ai_resume',
       nextState: ai.nextState,
     },
   ]

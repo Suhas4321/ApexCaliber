@@ -43,8 +43,8 @@ export default function AccountMenu({ className = '' }: { className?: string }) 
     </button>
     {open && <div id="account-menu-panel" className="account-menu-panel">
       <div className="account-menu-identity"><span>Signed in as</span><strong title={name}>{name}</strong></div>
-      <Link to="/app" onClick={() => setOpen(false)}><House size={16} /> Learning home</Link>
-      <Link to="/stats" onClick={() => setOpen(false)}><BarChart3 size={16} /> Progress</Link>
+      <Link to="/home" onClick={() => setOpen(false)}><House size={16} /> Learning home</Link>
+      <Link to="/progress" onClick={() => setOpen(false)}><BarChart3 size={16} /> Progress</Link>
       <div className="account-menu-divider" />
       <SignOutButton className="account-menu-signout" />
     </div>}

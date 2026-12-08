@@ -42,7 +42,7 @@ test('computePrepBalance triggers cross-track nudge when DSA leads another pilla
   assert.ok(res.nudge !== null)
   assert.equal(res.nudge.leadingLabel, 'Python & DSA')
   assert.equal(res.nudge.targetPillar.id, 'core_cs')
-  assert.equal(res.nudge.targetPillar.nextUrl, '/q/w17-q0')
+  assert.equal(res.nudge.targetPillar.nextUrl, '/practice/w17-q0')
 })
 
 test('computePrepBalance stays calm (no nudge) when pillars are balanced within < 3 items', () => {

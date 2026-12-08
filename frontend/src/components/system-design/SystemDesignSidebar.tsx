@@ -54,7 +54,7 @@ export default function SystemDesignSidebar({
     >
       <div className="p-4 border-b border-line bg-panel-2 space-y-2.5">
         <div className="flex items-center justify-between">
-          <Link to="/app" className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-chalk transition-colors">
+          <Link to="/home" className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-chalk transition-colors">
             <ArrowLeft size={13} />
             <span>Learning home</span>
           </Link>

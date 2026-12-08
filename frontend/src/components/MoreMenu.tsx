@@ -78,12 +78,12 @@ export default function MoreMenu({ onOpenGrimoire }: { onOpenGrimoire: () => voi
     </button>
     {open && <div id="more-tools-panel" className="absolute right-0 top-full z-[100] mt-2 w-[min(290px,calc(100vw-24px))] rounded-xl border border-line-strong bg-panel p-2 text-chalk shadow-xl">
       <p className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-faint">Learning tools</p>
-      <Link to="/citadel/dsa" onClick={() => setOpen(false)} className={`${navItem} min-[951px]:hidden`} aria-current={pathname === '/citadel/dsa' || pathname.startsWith('/world/') ? 'page' : undefined}><Shapes size={17} aria-hidden="true" />Practice</Link>
-      <Link to="/resume-grill" onClick={() => setOpen(false)} className={navItem} aria-current={pathname === '/resume-grill' ? 'page' : undefined}><ShieldCheck size={17} aria-hidden="true" />Interview practice</Link>
+      <Link to="/tracks/dsa" onClick={() => setOpen(false)} className={`${navItem} min-[951px]:hidden`} aria-current={pathname === '/tracks/dsa' || pathname.startsWith('/world/') ? 'page' : undefined}><Shapes size={17} aria-hidden="true" />Practice</Link>
+      <Link to="/private/resume" onClick={() => setOpen(false)} className={navItem} aria-current={pathname === '/private/resume' ? 'page' : undefined}><ShieldCheck size={17} aria-hidden="true" />Interview practice</Link>
       <button type="button" onClick={() => { setOpen(false); onOpenGrimoire() }} className={`${navItem} w-full text-left`}><BookMarked size={17} aria-hidden="true" />Revision sheets</button>
       <Link to="/finder" onClick={() => setOpen(false)} className={navItem} aria-current={pathname === '/finder' ? 'page' : undefined}><Compass size={17} aria-hidden="true" />Pattern Finder</Link>
       {!hostedAuthEnabled && <Link to="/playground" onClick={() => setOpen(false)} className={navItem} aria-current={pathname === '/playground' ? 'page' : undefined}><FlaskConical size={17} aria-hidden="true" />Playground</Link>}
-      <Link to="/stats" onClick={() => setOpen(false)} className={`${navItem} min-[951px]:hidden`} aria-current={pathname === '/stats' ? 'page' : undefined}><BarChart3 size={17} aria-hidden="true" />Progress</Link>
+      <Link to="/progress" onClick={() => setOpen(false)} className={`${navItem} min-[951px]:hidden`} aria-current={pathname === '/progress' ? 'page' : undefined}><BarChart3 size={17} aria-hidden="true" />Progress</Link>
       {!hostedAuthEnabled && <details className="more-data-details mt-2 border-t border-line pt-2">
         <summary className={`${navItem} cursor-pointer list-none`}><HardDriveDownload size={17} aria-hidden="true" />Local data</summary>
         <div className="px-3 pb-2 pt-1">

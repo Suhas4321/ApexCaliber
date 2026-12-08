@@ -213,7 +213,7 @@ export default function CurriculumTocPage() {
                     {citDone}/{citTotal} ({citPct}%)
                   </span>
                   <Link
-                    to={`/citadel/${citadel.id}`}
+                    to={`/tracks/${citadel.id}`}
                     className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--study-accent)] hover:underline"
                   >
                     Open track <ArrowRight size={13} />
@@ -301,7 +301,7 @@ export default function CurriculumTocPage() {
                             return (
                               <Link
                                 key={q.slug}
-                                to={`/q/${q.slug}`}
+                                to={`/practice/${q.slug}`}
                                 className="flex items-center justify-between gap-2 rounded-md border border-line bg-panel-2/40 px-2.5 py-1.5 text-xs hover:border-[var(--study-accent)]/40 hover:bg-panel-2"
                               >
                                 <span className="flex items-center gap-2 min-w-0">
@@ -354,7 +354,7 @@ export default function CurriculumTocPage() {
                   <span className="font-mono text-xs font-semibold text-chalk">
                     {sd.solved}/{sd.total} ({sd.pct}%)
                   </span>
-                  <Link to="/system-design" className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--study-accent)] hover:underline">
+                  <Link to="/tracks/system-design" className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--study-accent)] hover:underline">
                     Open studio <ArrowRight size={13} />
                   </Link>
                 </div>
@@ -370,7 +370,7 @@ export default function CurriculumTocPage() {
                       {group.visible.map((item) => (
                         <Link
                           key={item.id}
-                          to="/system-design"
+                          to="/tracks/system-design"
                           className="flex min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-lg border border-line bg-panel-2/50 px-3 py-2 text-xs transition-colors hover:border-[var(--study-accent)]/40 hover:bg-panel-2"
                         >
                           {item.done ? (

@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowRight, CheckCircle2, LockKeyhole } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { CheckResult, LessonDetail } from '../api/learningTypes'
 import { ErrorNote, Skeleton } from '../components/ui'
@@ -28,6 +28,8 @@ const STEPS = ['understand', 'see', 'check'] as const
 
 function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug: string | null }) {
   const [search, setSearch] = useSearchParams()
+  const { pathname } = useLocation()
+  const navigate = useNavigate()
   const phase = Math.max(0, STEPS.indexOf(search.get('step') as (typeof STEPS)[number])) as 0 | 1 | 2
   const [lesson, setLesson] = useState<LessonDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -45,6 +47,11 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
     let active = true
     api.lesson(lessonId).then((item) => {
       if (!active) return
+      // Old /lesson/:id links: swap in the canonical /tracks/:track/:lesson address, keeping ?query.
+      if (pathname.startsWith('/lesson/')) {
+        navigate(`/tracks/${item.citadel_id}/${item.id}${window.location.search}`, { replace: true })
+        return
+      }
       setLesson(item)
       if (practiceSlug) {
         api.question(practiceSlug).then((question) => {
@@ -63,7 +70,7 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
       }).catch(() => {})
     }).catch((e) => { if (active) setError(e.message) })
     return () => { active = false }
-  }, [lessonId, practiceSlug])
+  }, [lessonId, practiceSlug, pathname, navigate])
 
   function advance(next: 1 | 2) {
     setUnlockedPhase(next)
@@ -106,24 +113,24 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
   const practiceQuery = practiceSlug ? `?practice=${encodeURIComponent(practiceSlug)}` : ''
   const nextRequired = practiceLessons?.find((item) => !item.mastered)
   const nextUrl = practiceSlug && practiceLessons
-    ? nextRequired ? `/lesson/${nextRequired.id}${practiceQuery}` : `/q/${practiceSlug}`
-    : practiceSlug ? `/q/${practiceSlug}`
-    : nextLesson ? `/lesson/${nextLesson.id}` : `/learn/${lesson.citadel_id}`
+    ? nextRequired ? `/lesson/${nextRequired.id}${practiceQuery}` : `/practice/${practiceSlug}`
+    : practiceSlug ? `/practice/${practiceSlug}`
+    : nextLesson ? `/tracks/${lesson.citadel_id}/${nextLesson.id}` : `/tracks/${lesson.citadel_id}/lessons`
   const nextLabel = practiceSlug
     ? nextRequired ? `Next idea: ${nextRequired.title}` : 'Continue to the question'
     : nextLesson ? `Next: ${nextLesson.title}` : 'View interview playbook'
   return <div className="study-page study-reading study-lesson space-y-8 xl:max-w-[1040px]">
     <div className="xl:flex xl:items-start xl:gap-10">
       <div className="min-w-0 flex-1 space-y-8">
-    <Link to={`/learn/${lesson.citadel_id}`} className="inline-flex items-center gap-2 text-sm text-muted hover:text-chalk"><ArrowLeft size={16} /> All lessons</Link>
-    {practiceTitle && practiceLessons && <div className="flex flex-wrap items-center justify-between gap-2 border-y border-line py-3 text-sm"><span className="text-muted">Preparing for <strong className="text-chalk">{practiceTitle}</strong> · Idea {practiceLessons.findIndex((item) => item.id === lesson.id) + 1} of {practiceLessons.length}</span><Link to={`/q/${practiceSlug}`} className="font-medium text-cyan hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]">View question <ArrowRight size={14} className="inline" /></Link></div>}
+    <Link to={`/tracks/${lesson.citadel_id}/lessons`} className="inline-flex items-center gap-2 text-sm text-muted hover:text-chalk"><ArrowLeft size={16} /> All lessons</Link>
+    {practiceTitle && practiceLessons && <div className="flex flex-wrap items-center justify-between gap-2 border-y border-line py-3 text-sm"><span className="text-muted">Preparing for <strong className="text-chalk">{practiceTitle}</strong> · Idea {practiceLessons.findIndex((item) => item.id === lesson.id) + 1} of {practiceLessons.length}</span><Link to={`/practice/${practiceSlug}`} className="font-medium text-cyan hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]">View question <ArrowRight size={14} className="inline" /></Link></div>}
     {!lesson.ready ? <div className="border-t border-line pt-6 space-y-4">
       <LockKeyhole className="text-cyan" />
       <h1 className="font-plate text-2xl text-chalk">Start with the first missing idea</h1>
       <p className="max-w-[70ch] text-base text-muted">This lesson builds on the ideas below. Follow them in order, then return here.</p>
       <ol className="divide-y divide-line border-y border-line">{lesson.prerequisite_details.map((parent, index) => <li key={parent.id} className="flex items-center gap-3 px-2 py-3.5"><span className="font-mono text-xs text-muted">{index + 1}</span><span className="flex-1 text-chalk">{parent.title}</span><span className="text-xs text-muted">{parent.mastered ? 'Done' : 'To learn'}</span></li>)}</ol>
       {firstMissingPrerequisite && <Link to={`/lesson/${firstMissingPrerequisite.id}${practiceQuery}`} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-cyan px-5 py-2.5 text-sm font-semibold text-[var(--study-on-accent)] active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]">Start with {firstMissingPrerequisite.title} <ArrowRight size={15} /></Link>}
-      <Link to={`/learn/${lesson.citadel_id}`} className="block text-sm text-muted underline">Open the full concept route</Link>
+      <Link to={`/tracks/${lesson.citadel_id}/lessons`} className="block text-sm text-muted underline">Open the full concept route</Link>
     </div> : <>
       <header className="border-b border-line pb-6"><div className="text-xs font-semibold uppercase tracking-widest text-cyan">Concept {lesson.position} · {lesson.mastered ? 'Checks complete' : 'Learning'}</div><h1 className="mt-3 font-plate text-3xl font-semibold text-chalk">{lesson.title}</h1><p className="mt-2 max-w-[70ch] text-base leading-7 text-muted"><InlineCodeText text={lesson.summary} /></p>{lesson.mastered && <Link to={nextUrl} className="mt-4 inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold text-cyan hover:text-chalk">{nextLabel} <ArrowRight size={16} /></Link>}</header>
       <nav aria-label="Lesson steps" className="lesson-stepper grid grid-cols-3 border-b border-line">{(['Understand', 'Explore', 'Check'] as const).map((label, index) => <button key={label} type="button" disabled={index > unlockedPhase} aria-current={phase === index ? 'step' : undefined} onClick={() => goToPhase(index as 0 | 1 | 2)} className={`-mb-px min-h-[44px] border-b-2 px-2 py-3 text-left text-xs font-semibold transition-colors sm:px-4 sm:text-sm focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--study-accent)] ${phase === index ? 'border-cyan text-chalk' : 'border-transparent text-muted hover:text-chalk disabled:cursor-not-allowed disabled:opacity-45'}`}><span className="mr-2 font-mono text-cyan">{index + 1}</span>{label}</button>)}</nav>

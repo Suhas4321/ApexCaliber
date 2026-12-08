@@ -12,7 +12,7 @@ import './index.css'
 
 import { lazy, StrictMode, Suspense, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createBrowserRouter, RouterProvider } from 'react-router-dom'
+import { createBrowserRouter, Navigate, RouterProvider, useLocation, useParams, type Params } from 'react-router-dom'
 import App from './App'
 import Dashboard from './pages/Dashboard'
 import WorldPage from './pages/WorldPage'
@@ -37,6 +37,13 @@ const SystemDesignPage = lazy(() => import('./pages/SystemDesignPage'))
 // Internal design-system specimen (UI-1). Lazy so its preview fonts stay out of the main bundle.
 const DesignPage = lazy(() => import('./pages/DesignPage'))
 
+/** Old addresses forward to the new ones (UI_UX_PLAN § 2.2), keeping ?query and #hash. */
+function Moved({ to }: { to: (p: Params) => string }) {
+  const params = useParams()
+  const { search, hash } = useLocation()
+  return <Navigate to={`${to(params)}${search}${hash}`} replace />
+}
+
 const withSpinner = (el: ReactNode) => (
   <Suspense fallback={<div className="p-8"><Spinner label="Loading workspace" /></div>}>{el}</Suspense>
 )
@@ -47,18 +54,28 @@ const router = createBrowserRouter([
   {
     element: <App />,
     children: [
-      { path: 'app', element: <Dashboard /> },
-      { path: 'citadel/:citadelId', element: <Dashboard /> },
+      { path: 'home', element: <Dashboard /> },
+      { path: 'tracks/system-design', element: withSpinner(<SystemDesignPage />) },
+      { path: 'tracks/system-design/:topic', element: withSpinner(<SystemDesignPage />) },
+      { path: 'tracks/:citadelId', element: <Dashboard /> },
+      { path: 'tracks/:citadelId/lessons', element: <LearningPathPage /> },
+      { path: 'tracks/:citadelId/:lessonId', element: <LessonPage /> },
+      { path: 'practice/:slug', element: withSpinner(<QuestionPage />) },
+      { path: 'progress', element: <StatsPage /> },
+      { path: 'private/resume', element: withSpinner(<ResumeGrill />) },
       { path: 'world/:id', element: <WorldPage /> },
-      { path: 'learn/:citadelId', element: <LearningPathPage /> },
-      { path: 'lesson/:lessonId', element: <LessonPage /> },
-      { path: 'q/:slug', element: withSpinner(<QuestionPage />) },
       { path: 'playground', element: hostedAuthEnabled ? <div className="shell py-16 text-chalk">The coding playground will return when its isolated runner is ready.</div> : withSpinner(<Playground />) },
       { path: 'finder', element: <PatternFinder /> },
-      { path: 'resume-grill', element: withSpinner(<ResumeGrill />) },
-      { path: 'system-design', element: withSpinner(<SystemDesignPage />) },
       { path: 'curriculum', element: withSpinner(<CurriculumTocPage />) },
-      { path: 'stats', element: <StatsPage /> },
+      // Old addresses. /lesson/:id still renders; the page swaps in /tracks/:track/:lesson once it knows the track.
+      { path: 'lesson/:lessonId', element: <LessonPage /> },
+      { path: 'app', element: <Moved to={() => '/home'} /> },
+      { path: 'citadel/:citadelId', element: <Moved to={(p) => `/tracks/${p.citadelId}`} /> },
+      { path: 'learn/:citadelId', element: <Moved to={(p) => `/tracks/${p.citadelId}/lessons`} /> },
+      { path: 'q/:slug', element: <Moved to={(p) => `/practice/${p.slug}`} /> },
+      { path: 'stats', element: <Moved to={() => '/progress'} /> },
+      { path: 'system-design', element: <Moved to={() => '/tracks/system-design'} /> },
+      { path: 'resume-grill', element: <Moved to={() => '/private/resume'} /> },
       { path: 'sign-in', element: <SignInPage /> },
       { path: 'sign-up', element: <AuthPage initialMode="signup" /> },
       { path: 'auth', element: <SignInPage /> },

@@ -36,7 +36,7 @@ export default function SystemDesignSyllabusView({ completedIds, onOpenItem }: P
         </p>
         <div className="pt-2">
           <Link
-            to="/learn/python_data"
+            to="/tracks/python_data/lessons"
             className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--study-accent)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
           >
             <span>New to OOP Pillars or Design Patterns? Start with the 8 short OOP &amp; Pattern lessons</span>

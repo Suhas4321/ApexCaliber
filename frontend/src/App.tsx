@@ -13,64 +13,63 @@ import { citadelForWorld, getCitadel } from './lib/citadels'
 import { GrimoireProvider, useGrimoire } from './lib/grimoire'
 import { useAuth } from './lib/auth'
 import { signInPath } from './lib/authNavigation'
+import { isLessonPath, isSystemDesignPath, trackFromPath } from './lib/routes'
 import './pages/StudyPages.css'
 
 /** Row 2 breadcrumb bar shown only on non-dashboard pages. */
 function BreadcrumbBar() {
   const { pathname, state } = useLocation()
-  if (pathname === '/app') return null
+  if (pathname === '/home') return null
 
-  const crumbs: { label: string; to?: string }[] = [{ label: 'Studio', to: '/app' }]
+  const crumbs: { label: string; to?: string }[] = [{ label: 'Studio', to: '/home' }]
 
-  const citadelMatch = /^\/citadel\/([^/]+)/.exec(pathname)
   const worldMatch = /^\/world\/(\d+)/.exec(pathname)
-  const questionMatch = /^\/q\/([^/]+)/.exec(pathname)
-  const learningMatch = /^\/learn\/([^/]+)/.exec(pathname)
-  const lessonMatch = /^\/lesson\/([^/]+)/.exec(pathname)
+  const questionMatch = /^\/practice\/([^/]+)/.exec(pathname)
+  const track = trackFromPath(pathname)
+  const isLesson = isLessonPath(pathname)
 
-  if (citadelMatch) {
-    const cit = getCitadel(citadelMatch[1])
-    crumbs.push({ label: cit.shortName })
+  if (isSystemDesignPath(pathname)) {
+    crumbs.push({ label: 'System Design' })
+  } else if (track && pathname.endsWith('/lessons')) {
+    crumbs.push({ label: getCitadel(track).shortName, to: `/tracks/${track}` })
+    crumbs.push({ label: 'Lessons' })
+  } else if (track && !isLesson) {
+    crumbs.push({ label: getCitadel(track).shortName })
   } else if (worldMatch) {
     const worldId = Number(worldMatch[1])
     const cit = citadelForWorld(worldId)
     crumbs.push({
       label: cit.shortName,
-      to: `/citadel/${cit.id}`,
+      to: `/tracks/${cit.id}`,
     })
     const stateWorldName = (state as { world?: { name?: string } } | null)?.world?.name
     const worldName = stateWorldName ? stateWorldName.replace(/ — .*/, '') : 'Practice topic'
     crumbs.push({ label: worldName })
   } else if (questionMatch) {
     crumbs.push({ label: 'Practice question' })
-  } else if (learningMatch) {
-    const cit = getCitadel(learningMatch[1])
-    crumbs.push({ label: cit.shortName, to: `/citadel/${cit.id}` })
-    crumbs.push({ label: 'Lessons' })
-  } else if (lessonMatch) {
-    const stateCitadel = (state as { citadelId?: string } | null)?.citadelId
+  } else if (isLesson) {
+    // B-7: the track comes from the URL; router state is only a fallback for old /lesson/:id links.
+    const stateCitadel = track ?? (state as { citadelId?: string } | null)?.citadelId
     if (stateCitadel) {
       const cit = getCitadel(stateCitadel)
-      crumbs.push({ label: cit.shortName, to: `/citadel/${cit.id}` })
+      crumbs.push({ label: cit.shortName, to: `/tracks/${cit.id}` })
     }
     crumbs.push({ label: 'Lesson' })
-  } else if (pathname === '/resume-grill') {
+  } else if (pathname === '/private/resume') {
     const cit = getCitadel('ai_resume')
     crumbs.push({
       label: cit.shortName,
-      to: `/citadel/${cit.id}`,
+      to: `/tracks/${cit.id}`,
     })
     crumbs.push({ label: 'Resume Grill' })
   } else if (pathname === '/finder') {
     crumbs.push({ label: 'Pattern Finder' })
   } else if (pathname === '/playground') {
     crumbs.push({ label: 'Sandbox' })
-  } else if (pathname === '/stats') {
+  } else if (pathname === '/progress') {
     crumbs.push({ label: 'Telemetry' })
   } else if (pathname === '/curriculum') {
     crumbs.push({ label: 'Table of Contents' })
-  } else if (pathname === '/system-design') {
-    crumbs.push({ label: 'System Design' })
   } else {
     const seg = pathname.replace(/^\//, '')
     crumbs.push({ label: seg.charAt(0).toUpperCase() + seg.slice(1) })
@@ -109,7 +108,7 @@ function TopBar() {
     <div className="w-full px-4 sm:px-6 flex items-center justify-between gap-4 study-topbar-inner">
       <div className="flex items-center gap-3 shrink-0">
         <StudyNavigationDrawer />
-        <Link to="/app" aria-label="ApexCaliber learning home" className="study-topbar-brand"><ApexCaliberLogo size="sm" /></Link>
+        <Link to="/home" aria-label="ApexCaliber learning home" className="study-topbar-brand"><ApexCaliberLogo size="sm" /></Link>
       </div>
       <div className="hidden md:flex flex-1 justify-center min-w-0 px-2">
         <button type="button" onClick={openCommandPalette} aria-label="Search topics and questions" className="study-search-button"><Search size={16} /><span>Search topics and questions</span><kbd>⌘ K</kbd></button>
@@ -160,13 +159,13 @@ function AppShell() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
   useEffect(() => {
-    const names: Record<string, string> = { '/app': 'Studio', '/curriculum': 'Table of Contents', '/stats': 'Telemetry', '/finder': 'Pattern Finder', '/system-design': 'System Design', '/resume-grill': 'Resume Grill', '/playground': 'Sandbox', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
-    const subject = /^\/(?:citadel|learn)\/([^/]+)/.exec(pathname)
-    const title = names[pathname] ?? (subject ? getCitadel(subject[1]).shortName : pathname.startsWith('/lesson/') ? 'Lesson' : pathname.startsWith('/q/') ? 'Coding practice' : 'Learning workspace')
+    const names: Record<string, string> = { '/home': 'Studio', '/curriculum': 'Table of Contents', '/progress': 'Telemetry', '/finder': 'Pattern Finder', '/tracks/system-design': 'System Design', '/private/resume': 'Resume Grill', '/playground': 'Sandbox', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
+    const track = trackFromPath(pathname)
+    const title = names[pathname] ?? (isLessonPath(pathname) ? 'Lesson' : track ? getCitadel(track).shortName : pathname.startsWith('/practice/') ? 'Coding practice' : 'Learning workspace')
     document.title = `${title} · ApexCaliber`
   }, [pathname])
   // Hide the website header on full-screen IDE routes (/q/:slug and /playground)
-  const isFullscreenIde = pathname.startsWith('/q/') || pathname === '/playground'
+  const isFullscreenIde = pathname.startsWith('/practice/') || pathname === '/playground'
 
   if (auth.enabled && auth.loading) {
     return <div className="grid min-h-screen place-items-center bg-void text-muted" role="status">Loading your learning path…</div>
@@ -177,8 +176,8 @@ function AppShell() {
     return <Navigate to={signInPath(`${pathname}${search}${hash}`)} replace />
   }
 
-  const isFocusRoute = pathname === '/system-design' || pathname === '/resume-grill'
-  const isLessonRoute = pathname.startsWith('/lesson/')
+  const isFocusRoute = isSystemDesignPath(pathname) || pathname === '/private/resume'
+  const isLessonRoute = isLessonPath(pathname)
   // Automatically use the sleek 64px hover-expand rail on Lessons unless explicitly pinned open (or whenever unpinned)
   const sidebarCollapsed = !sidebarPinned || (isLessonRoute && localStorage.getItem('apex-sidebar-pinned') !== 'true')
 

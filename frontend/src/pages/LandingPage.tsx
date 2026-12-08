@@ -15,20 +15,20 @@ import './LandingPage.css'
 const signInUrl = '/sign-in?next=%2Fapp'
 
 const tracks = [
-  { index: '01', title: 'Data structures & algorithms', detail: 'Patterns, problems, and code practice', path: '/app' },
-  { index: '02', title: 'Python & data', detail: 'Language fundamentals to data tools', path: '/learn/python_data' },
-  { index: '03', title: 'SQL & databases', detail: 'Tables, queries, and storage', path: '/learn/sql_dbms' },
-  { index: '04', title: 'Operating systems', detail: 'Processes, threads, and coordination', path: '/learn/os_concurrency' },
-  { index: '05', title: 'Backend & APIs', detail: 'Requests, responses, and services', path: '/learn/backend_apis' },
-  { index: '06', title: 'Computer networks', detail: 'From DNS to the packets underneath', path: '/learn/computer_networking' },
-  { index: '07', title: 'AI & retrieval', detail: 'Models, embeddings, and applications', path: '/learn/ai_resume' },
-  { index: '08', title: 'System design', detail: 'Build a service, then make it scale', path: '/system-design' },
+  { index: '01', title: 'Data structures & algorithms', detail: 'Patterns, problems, and code practice', path: '/home' },
+  { index: '02', title: 'Python & data', detail: 'Language fundamentals to data tools', path: '/tracks/python_data/lessons' },
+  { index: '03', title: 'SQL & databases', detail: 'Tables, queries, and storage', path: '/tracks/sql_dbms/lessons' },
+  { index: '04', title: 'Operating systems', detail: 'Processes, threads, and coordination', path: '/tracks/os_concurrency/lessons' },
+  { index: '05', title: 'Backend & APIs', detail: 'Requests, responses, and services', path: '/tracks/backend_apis/lessons' },
+  { index: '06', title: 'Computer networks', detail: 'From DNS to the packets underneath', path: '/tracks/computer_networking/lessons' },
+  { index: '07', title: 'AI & retrieval', detail: 'Models, embeddings, and applications', path: '/tracks/ai_resume/lessons' },
+  { index: '08', title: 'System design', detail: 'Build a service, then make it scale', path: '/tracks/system-design' },
 ]
 
 export default function LandingPage() {
   const { session } = useAuth()
   const [menuOpen, setMenuOpen] = useState(false)
-  const destination = session ? '/app' : signInUrl
+  const destination = session ? '/home' : signInUrl
 
   useEffect(() => {
     document.title = 'ApexCaliber — Learn engineering by building the answer'

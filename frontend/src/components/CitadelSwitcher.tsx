@@ -13,7 +13,7 @@ export default function CitadelSwitcher() {
   const navigate = useNavigate()
   const { solved: sysSolved, total: sysTotal } = useSystemDesignProgress()
 
-  const isSystemDesign = pathname === '/system-design'
+  const isSystemDesign = pathname === '/tracks/system-design'
   const match = /^\/citadel\/([^/]+)/.exec(pathname)
   const currentCitadelId = match ? match[1] : 'dsa'
   const activeCitadel = getCitadel(currentCitadelId)
@@ -73,7 +73,7 @@ export default function CitadelSwitcher() {
                     key={citadel.id}
                     onClick={() => {
                       setOpen(false)
-                      navigate(citadel.id === 'dsa' ? '/app' : `/citadel/${citadel.id}`)
+                      navigate(citadel.id === 'dsa' ? '/home' : `/tracks/${citadel.id}`)
                     }}
                     className={`flex items-start gap-3 rounded-lg p-2.5 text-left transition-colors ${
                       isActive
@@ -109,7 +109,7 @@ export default function CitadelSwitcher() {
                 type="button"
                 onClick={() => {
                   setOpen(false)
-                  navigate('/system-design')
+                  navigate('/tracks/system-design')
                 }}
                 className={`flex items-start gap-3 rounded-lg p-2.5 text-left transition-colors ${
                   isSystemDesign
@@ -146,7 +146,7 @@ export default function CitadelSwitcher() {
 
             <div className="mt-2 pt-2 border-t border-line flex flex-col gap-1">
               <Link
-                to="/resume-grill"
+                to="/private/resume"
                 onClick={() => setOpen(false)}
                 className="flex items-center justify-between gap-2 rounded-lg p-2.5 text-xs font-medium text-chalk border border-transparent hover:bg-sky-500/[0.08] hover:border-sky-500/30 transition-colors"
               >

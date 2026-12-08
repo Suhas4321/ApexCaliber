@@ -1,3 +1,4 @@
+import { safeReturnPath } from '../lib/authNavigation'
 import {
   ArrowRight,
   Clock,
@@ -269,7 +270,7 @@ function resolveHeroFocus(worlds: World[], paths: Record<string, LearningPath>):
     title: 'Launch your next trace',
     description: 'Pick an engineering track below to step through memory, concurrency, queries, and system topology.',
     actionLabel: 'Open DSA Track',
-    url: '/citadel/dsa',
+    url: '/tracks/dsa',
     citadel: getCitadel('dsa'),
   }
 }
@@ -362,7 +363,8 @@ export default function Dashboard() {
       if (updatedDsa) {
         setPaths((prev) => ({ ...prev, dsa: updatedDsa }))
       }
-      navigate('/q/contains-duplicate')
+      // B-6: go back to where the learner was headed (?next=), else W01's first question.
+      navigate(safeReturnPath(new URLSearchParams(window.location.search).get('next') ?? '/practice/contains-duplicate'))
     } catch (e) {
       setFastTrackError(e instanceof Error ? e.message : 'Could not fast-track foundations')
     } finally {
@@ -381,7 +383,7 @@ export default function Dashboard() {
         : `/lesson/${readyLesson.id}`
       : firstTopic
       ? `/world/${firstTopic.id}`
-      : `/learn/${selected.id}`
+      : `/tracks/${selected.id}/lessons`
     const primaryLabel = readyLesson
       ? `Start Drop: ${readyLesson.title}`
       : firstTopic
@@ -390,7 +392,7 @@ export default function Dashboard() {
 
     return (
       <div className="study-page">
-        <Link to="/app" className="study-back">← All engineering tracks</Link>
+        <Link to="/home" className="study-back">← All engineering tracks</Link>
         <div
           className="study-category-hero"
           style={{ '--category-accent': selected.themeColor } as React.CSSProperties}
@@ -431,13 +433,13 @@ export default function Dashboard() {
                 <span className="study-eyebrow">Reference Modules</span>
                 <h2 id="foundation-title">Foundations &amp; Walkthroughs</h2>
               </div>
-              <Link to={`/learn/${selected.id}`} className="study-text-link">
+              <Link to={`/tracks/${selected.id}/lessons`} className="study-text-link">
                 Open full curriculum <ArrowRight size={16} />
               </Link>
             </div>
             <div className="study-module-list">
               {path.modules.map((module) => (
-                <Link to={`/learn/${selected.id}`} className="study-module-row" key={module.id}>
+                <Link to={`/tracks/${selected.id}/lessons`} className="study-module-row" key={module.id}>
                   <span className="study-module-number">{String(module.position).padStart(2, '0')}</span>
                   <span className="study-module-copy">
                     <strong>{module.title}</strong>
@@ -541,7 +543,7 @@ export default function Dashboard() {
 
         <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
           <Link
-            to="/stats"
+            to="/progress"
             className="inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-2 rounded-lg border border-line bg-panel px-3 py-1.5 text-muted transition-colors hover:border-line-strong hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
           >
             <span className="text-chalk font-semibold tabular-nums">{totalSolved}/{totalQuestions}</span>
@@ -549,7 +551,7 @@ export default function Dashboard() {
           </Link>
           {totalDue > 0 && (
             <Link
-              to={heroQuestion && heroQuestion.progress.status === 'review_due' ? questUrl(heroQuestion) : '/stats'}
+              to={heroQuestion && heroQuestion.progress.status === 'review_due' ? questUrl(heroQuestion) : '/progress'}
               className="inline-flex min-h-[44px] sm:min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--study-accent)]/30 bg-[var(--study-accent)]/10 px-3 py-1.5 font-semibold text-[var(--study-accent)] tabular-nums transition-colors hover:bg-[var(--study-accent)]/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
             >
               <Clock size={13} aria-hidden="true" />
@@ -799,7 +801,7 @@ export default function Dashboard() {
       </section>
 
       <div className="study-bottom-link">
-        <Link to="/stats" className="study-text-link">
+        <Link to="/progress" className="study-text-link">
           Inspect full activity &amp; telemetry <ArrowRight size={16} aria-hidden="true" />
         </Link>
       </div>

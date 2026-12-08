@@ -189,7 +189,7 @@ export default function WorldCheatSheet({ worldId, onWorldChange, onClose }: Pro
                           <div key={s.slug} className="break-inside-avoid rounded-xl border border-line bg-ink/60 p-4">
                             <div className="flex flex-wrap items-center gap-3">
                               {worlds.find((world) => world.id === worldId)?.citadel_id === 'dsa' && <LeetCodeLink lc={s.lc} url={`https://leetcode.com/problems/${s.slug}/`} />}
-                              <Link to={`/q/${s.slug}?stage=4`} onClick={onClose} className="font-semibold hover:text-cyan">
+                              <Link to={`/practice/${s.slug}?stage=4`} onClick={onClose} className="font-semibold hover:text-cyan">
                                 {s.title}
                               </Link>
                               <ConfidenceStars value={s.confidence} />

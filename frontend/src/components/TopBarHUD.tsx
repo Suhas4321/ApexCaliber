@@ -37,7 +37,7 @@ export default function TopBarHUD() {
 
   return (
     <Link
-      to="/stats"
+      to="/progress"
       aria-label={`Studio telemetry: ${rank.current.name}, ${rank.totalXp} XP, ${totalSolved} of ${totalQuestions} solved, ${streak} day streak`}
       title={`${rank.current.name} · ${rank.totalXp} XP · ${totalSolved}/${totalQuestions} solved & SD · ${streak}d streak (${tickets} Hotfix Tickets)`}
       className="hidden sm:inline-flex items-center gap-2 lg:gap-2.5 rounded-lg border border-line bg-panel-2 px-2 lg:px-2.5 py-1.5 text-xs transition-[border-color,background-color,transform] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] hover:border-[var(--study-accent)]/40 hover:bg-panel-3 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"

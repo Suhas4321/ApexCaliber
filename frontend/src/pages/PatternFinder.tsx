@@ -175,7 +175,7 @@ function ResultCard({ result: r, worlds, onRestart, onBack }: { result: PatternR
               const q = bySlug.get(slug)
               return (
                 <li key={slug}>
-                  <Link to={q ? questUrl(q) : `/q/${slug}`} className="group flex items-center gap-3 rounded-xl border border-line px-3 py-2 hover:border-cyan/40">
+                  <Link to={q ? questUrl(q) : `/practice/${slug}`} className="group flex items-center gap-3 rounded-xl border border-line px-3 py-2 hover:border-cyan/40">
                     <span
                       className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${q?.progress.solved ? 'bg-emerald/15 text-emerald' : 'bg-chalk/[0.06] text-faint'}`}
                     >

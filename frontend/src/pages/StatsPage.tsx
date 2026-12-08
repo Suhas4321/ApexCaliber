@@ -345,7 +345,7 @@ export default function StatsPage() {
             return (
               <Link
                 key={seal.citadel_id}
-                to={`/citadel/${seal.citadel_id}`}
+                to={`/tracks/${seal.citadel_id}`}
                 className="rounded-xl border border-line bg-panel p-4 space-y-2.5 transition-colors hover:border-[var(--study-accent)]/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
               >
                 <div className="flex items-center justify-between gap-2 text-xs font-mono text-muted">
@@ -371,7 +371,7 @@ export default function StatsPage() {
           })}
 
           <Link
-            to="/system-design"
+            to="/tracks/system-design"
             className="rounded-xl border border-line bg-panel p-4 space-y-2.5 transition-colors hover:border-[var(--study-accent)]/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
           >
             <div className="flex items-center justify-between gap-2 text-xs font-mono text-muted">
@@ -422,13 +422,13 @@ export default function StatsPage() {
             <span className="study-eyebrow">By subject</span>
             <h2 id="path-progress-title">Learning paths</h2>
           </div>
-          <Link className="study-text-link" to="/app#learning-paths">
+          <Link className="study-text-link" to="/home#learning-paths">
             Explore paths <ArrowRight size={16} />
           </Link>
         </div>
         <div className="study-progress-list">
           {stats.peaks.map((peak) => (
-            <Link key={peak.id} to={`/citadel/${peak.id}`} className="study-progress-row">
+            <Link key={peak.id} to={`/tracks/${peak.id}`} className="study-progress-row">
               <span className="study-progress-name">{peak.short_name}</span>
               <span className="study-progress-bar" aria-hidden="true">
                 <span style={{ width: `${Math.max(0, Math.min(100, peak.mastery))}%` }} />
@@ -464,7 +464,7 @@ export default function StatsPage() {
                         {item.world_title} · {item.rust === 'rusted' ? 'Needs a refresh' : 'Getting rusty'}
                       </small>
                     </div>
-                    <Link to={`/q/${item.slug}`}>
+                    <Link to={`/practice/${item.slug}`}>
                       Review <ArrowRight size={14} />
                     </Link>
                   </li>
@@ -486,7 +486,7 @@ export default function StatsPage() {
                         {item.world_title} · {item.attempts} attempts
                       </small>
                     </div>
-                    <Link to={`/q/${item.slug}`}>
+                    <Link to={`/practice/${item.slug}`}>
                       Practice <ArrowRight size={14} />
                     </Link>
                   </li>
@@ -568,7 +568,7 @@ export default function StatsPage() {
                 {stats.recent_timeline.map((event) => (
                   <li key={event.id}>
                     <div>
-                      <Link to={`/q/${event.question_slug}`}>
+                      <Link to={`/practice/${event.question_slug}`}>
                         <strong>{event.question_title}</strong>
                       </Link>
                       <small>

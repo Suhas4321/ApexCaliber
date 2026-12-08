@@ -51,7 +51,7 @@ export function currentQuest(worlds: World[]): { question: QuestionSummary; reas
   return next ? { question: next, reason: 'next' } : null
 }
 
-export const questUrl = (q: QuestionSummary) => `/q/${q.slug}${q.progress.status === 'review_due' ? '?mode=review' : ''}`
+export const questUrl = (q: QuestionSummary) => `/practice/${q.slug}${q.progress.status === 'review_due' ? '?mode=review' : ''}`
 
 /** Which of the 4 stages a question has completed. */
 export function stagesDone(p: Progress, drillCount = 3) {

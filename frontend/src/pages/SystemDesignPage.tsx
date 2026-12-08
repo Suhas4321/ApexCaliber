@@ -1,6 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { ChevronDown, ListTree, PanelLeftOpen } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import SystemDesignHldView from '../components/system-design/SystemDesignHldView'
 import SystemDesignLldView from '../components/system-design/SystemDesignLldView'
 import SystemDesignSidebar, { type SelectedItem } from '../components/system-design/SystemDesignSidebar'
@@ -14,14 +15,26 @@ import {
   type SystemDesignStep,
 } from '../features/system-design/stepperState'
 import { markSystemDesignCompleted, useSystemDesignProgress } from '../lib/systemDesignProgress'
+import { HLD_PROBLEMS, LLD_PROBLEMS, SOLID_PLAYBOOK } from '../lib/systemDesignData'
 
-function selectedItemKey(item: SelectedItem): string | null {
+/** B-1/B-5: a topic's stable slug, used in the URL and as the step-memory key (never its list position). */
+function topicSlug(item: SelectedItem): string | null {
   if (!item) return null
-  return `${item.kind}:${item.index}`
+  if (item.kind === 'solid') return `solid-${SOLID_PLAYBOOK[item.index].letter.toLowerCase()}`
+  return (item.kind === 'lld' ? LLD_PROBLEMS : HLD_PROBLEMS)[item.index].id
 }
 
-function readStoredStep(item: SelectedItem): SystemDesignStep {
-  const key = selectedItemKey(item)
+function topicFromSlug(slug: string | undefined): SelectedItem {
+  if (!slug) return null
+  const solid = SOLID_PLAYBOOK.findIndex((p) => `solid-${p.letter.toLowerCase()}` === slug)
+  if (solid >= 0) return { kind: 'solid', index: solid }
+  const lld = LLD_PROBLEMS.findIndex((p) => p.id === slug)
+  if (lld >= 0) return { kind: 'lld', index: lld }
+  const hld = HLD_PROBLEMS.findIndex((p) => p.id === slug)
+  return hld >= 0 ? { kind: 'hld', index: hld } : null
+}
+
+function readStoredStep(key: string | null): SystemDesignStep {
   if (!key) return 1
   try {
     return restoreSdStep(sessionStorage.getItem(sdStepStorageKey(key)))
@@ -31,8 +44,12 @@ function readStoredStep(item: SelectedItem): SystemDesignStep {
 }
 
 export default function SystemDesignPage() {
-  const [selected, setSelected] = useState<SelectedItem>(null)
-  const [activeStep, setActiveStep] = useState<SystemDesignStep>(1)
+  const { topic } = useParams()
+  const [search, setSearch] = useSearchParams()
+  const navigate = useNavigate()
+  const selected = topicFromSlug(topic)
+  const urlStep = Number(search.get('step'))
+  const activeStep = (urlStep >= 1 && urlStep <= 4 ? urlStep : 1) as SystemDesignStep
   const { solved, total, completedIds } = useSystemDesignProgress()
   const [wide, setWide] = useState(() => window.matchMedia('(min-width: 1024px)').matches)
   const [leftOpen, setLeftOpen] = useState(true)
@@ -55,19 +72,20 @@ export default function SystemDesignPage() {
     if (!hasSelected.current) return
     contentRef.current?.focus({ preventScroll: true })
     window.scrollTo({ top: 0, behavior: 'instant' })
-  }, [selected])
+  }, [topic])
 
   const handleSelect = (next: SelectedItem) => {
     hasSelected.current = true
     focusAfterDrawerSelection.current = drawerOpen
-    setSelected(next)
-    setActiveStep(readStoredStep(next))
+    const slug = topicSlug(next)
+    const step = readStoredStep(slug)
+    navigate(slug ? `/tracks/system-design/${slug}${step > 1 ? `?step=${step}` : ''}` : '/tracks/system-design')
     setDrawerOpen(false)
   }
 
   const handleStepChange = (step: SystemDesignStep) => {
-    setActiveStep(step)
-    const key = selectedItemKey(selected)
+    setSearch(step > 1 ? { step: String(step) } : {}, { preventScrollReset: true })
+    const key = topicSlug(selected)
     if (key) {
       try {
         sessionStorage.setItem(sdStepStorageKey(key), JSON.stringify({ step }))

@@ -106,7 +106,7 @@ const STUDIO_TRACK_DEFINITIONS: Array<{ id: string; title?: string; to?: string;
   {
     id: 'system_design',
     title: 'System Design',
-    to: '/system-design',
+    to: '/tracks/system-design',
     tag: 'SOLID · LLD · HLD',
     blurb: 'SOLID boundaries, OOP domain labs (LLD), and fault-tolerant distributed scale (HLD).',
   },
@@ -148,7 +148,7 @@ export const STUDIO_TRACKS: StudioTrackMeta[] = STUDIO_TRACK_DEFINITIONS.map((de
   return {
     id: def.id,
     title: def.title ?? citadel?.shortName ?? def.id,
-    to: def.to ?? `/citadel/${def.id}`,
+    to: def.to ?? `/tracks/${def.id}`,
     tag: def.tag,
     blurb: def.blurb,
     citadel,

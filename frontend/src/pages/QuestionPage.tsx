@@ -632,12 +632,12 @@ function QuestionWorkspace() {
                 Topic reference sheet
               </button>
               {question.prev_slug && (
-                <Link to={`/q/${question.prev_slug}`}>
+                <Link to={`/practice/${question.prev_slug}`}>
                   <ChevronLeft size={13} /> Previous question
                 </Link>
               )}
               {question.next_slug && (
-                <Link to={`/q/${question.next_slug}`}>
+                <Link to={`/practice/${question.next_slug}`}>
                   Next question <ChevronRight size={13} />
                 </Link>
               )}
@@ -795,7 +795,7 @@ function QuestionWorkspace() {
         review={victory?.review ?? false}
         confidence={progress.confidence}
         nextReviewAt={progress.next_review_at}
-        onNext={question.next_slug ? () => navigate(`/q/${question.next_slug}`) : undefined}
+        onNext={question.next_slug ? () => navigate(`/practice/${question.next_slug}`) : undefined}
         onWorld={() => navigate(`/world/${question.world_id}`)}
         onClose={() => setVictory(null)}
       />

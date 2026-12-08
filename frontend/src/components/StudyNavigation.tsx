@@ -1,4 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog'
+import { isLessonPath, trackFromPath } from '../lib/routes'
 import {
   BookOpen,
   ChartNoAxesCombined,
@@ -59,19 +60,14 @@ const NAV_INFO: Record<string, HoveredInfo> = {
 }
 
 function resolveActiveTrack(pathname: string, state: unknown): string | null {
-  const citadelMatch = /^\/citadel\/([^/]+)/.exec(pathname)
-  if (citadelMatch) return citadelMatch[1]
-
-  const learningMatch = /^\/learn\/([^/]+)/.exec(pathname)
-  if (learningMatch) return learningMatch[1]
+  const track = trackFromPath(pathname)
+  if (track) return track
 
   const worldMatch = /^\/world\/(\d+)/.exec(pathname)
   if (worldMatch) return citadelForWorld(Number(worldMatch[1])).id
 
-  if (pathname === '/system-design') return 'system_design'
-
   const stateCitadel = (state as { citadelId?: string } | null)?.citadelId
-  if (/^\/lesson\/([^/]+)/.test(pathname) && stateCitadel) return stateCitadel
+  if (isLessonPath(pathname) && stateCitadel) return stateCitadel
 
   return null
 }
@@ -93,8 +89,8 @@ function NavigationContent({
   const worldMatch = /^\/world\/(\d+)/.exec(pathname)
   const activeWorldId = worldMatch ? Number(worldMatch[1]) : undefined
   const activeTrackId = resolveActiveTrack(pathname, state)
-  const isLessonRoute = /^\/lesson\/([^/]+)/.test(pathname)
-  const isStudioTreeRoute = pathname === '/app' || Boolean(activeTrackId) || isLessonRoute
+  const isLessonRoute = isLessonPath(pathname)
+  const isStudioTreeRoute = pathname === '/home' || Boolean(activeTrackId) || isLessonRoute
 
   const [manualToggle, setManualToggle] = useState<{ routeKey: string | null; open: boolean } | null>(null)
   const [hoveredInfo, setHoveredInfo] = useState<HoveredInfo | null>(null)
@@ -104,7 +100,7 @@ function NavigationContent({
     (manualToggle && manualToggle.routeKey === activeTrackId ? manualToggle.open : Boolean(activeTrackId))
 
   const studioActive = tracksOpen
-    ? pathname === '/app' || (isLessonRoute && !activeTrackId)
+    ? pathname === '/home' || (isLessonRoute && !activeTrackId)
     : isStudioTreeRoute
 
   const bindInfo = (key: string) => ({
@@ -116,7 +112,7 @@ function NavigationContent({
   return (
     <>
       <div className={`studio-brand-row${!isExpanded ? ' is-rail' : ''}`}>
-        <Link to="/app" className="studio-brand" onClick={onNavigate} aria-label="ApexCaliber Studio home">
+        <Link to="/home" className="studio-brand" onClick={onNavigate} aria-label="ApexCaliber Studio home">
           <ApexCaliberLogo size="sm" showText={isExpanded} />
         </Link>
         {onTogglePin && isExpanded && (
@@ -140,9 +136,9 @@ function NavigationContent({
 
           <div className={`studio-nav-row${studioActive ? ' is-active' : ''}`}>
             <Link
-              to="/app"
+              to="/home"
               aria-label="Studio"
-              aria-current={pathname === '/app' ? 'page' : undefined}
+              aria-current={pathname === '/home' ? 'page' : undefined}
               onClick={onNavigate}
               {...bindInfo('studio')}
               className="studio-nav-item studio-nav-row-link flex-1 min-w-0 group"
@@ -219,7 +215,7 @@ function NavigationContent({
           </NavLink>
 
           <NavLink
-            to="/stats"
+            to="/progress"
             aria-label="Telemetry"
             onClick={onNavigate}
             {...bindInfo('stats')}
@@ -237,7 +233,7 @@ function NavigationContent({
           {isExpanded ? <p>Interview Prep</p> : <span className="studio-rail-divider" aria-hidden="true" />}
 
           <NavLink
-            to="/resume-grill"
+            to="/private/resume"
             aria-label="Resume Grill"
             onClick={onNavigate}
             {...bindInfo('resume')}
