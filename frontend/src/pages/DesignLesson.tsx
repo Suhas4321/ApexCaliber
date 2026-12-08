@@ -10,10 +10,11 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { Link } from 'react-router-dom'
 import * as Dialog from '@radix-ui/react-dialog'
 import { AnimatePresence, motion, useScroll } from 'motion/react'
-import { ArrowLeft, ArrowRight, Check, Clock, ListTree, Maximize2, Minimize2, PenLine, Play, RotateCcw, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Clock, Database, ListTree, Maximize2, MemoryStick, Minimize2, Monitor, PenLine, Play, RotateCcw, Server, X } from 'lucide-react'
 import '@fontsource-variable/source-serif-4'
 import { useNav } from '../design/nav'
 import { CountUp, DrawCheck, StatefulButton } from '../design/motion'
+import { SystemDiagram } from '../design/SystemDiagram'
 
 const OUTLINE: { group: string; lessons: string[] }[] = [
   { group: 'Foundations', lessons: ['How to approach a design question', 'Caching and where it lives', 'Load balancing', 'SQL or NoSQL', 'Queues and async work', 'Replication and consistency'] },
@@ -126,7 +127,7 @@ export default function LessonPage() {
 
           <Section id="first-cut" n={3} title="First cut">
             <Prose><p>Start with the simplest thing: the app asks the database on every request. It is correct, and it is the design that falls over in the scenario.</p></Prose>
-            <FlowDiagram cache={false} />
+            <FirstCutDiagram />
             <Note tone="warn">Left broken on purpose: every page view becomes three queries, so database load grows exactly with traffic.</Note>
           </Section>
 
@@ -135,7 +136,7 @@ export default function LessonPage() {
               <p>Put an in-memory store such as Redis next to the app. On each read the app checks the cache first. On a hit it never touches the database. On a miss it reads the database, then stores the answer with a time-to-live (TTL) so the entry expires on its own.</p>
               <p>This pattern is called <strong>cache-aside</strong>: the app, not the cache, decides what goes in.</p>
             </Prose>
-            <FlowDiagram cache />
+            <CacheAsideDiagram />
             <Code lines={[
               'def get_product(product_id):',
               '    key = f"product:{product_id}"',
@@ -416,44 +417,62 @@ function Rung({ grade, text }: { grade: 'Bad' | 'Good' | 'Great'; text: string }
 }
 
 /** Architecture sketch. Boxes and arrows from tokens, so it follows the theme. */
-function FlowDiagram({ cache }: { cache: boolean }) {
-  const box = (x: number, y: number, w: number, label: string, sub: string, accent = false) => (
-    <g>
-      <rect x={x} y={y} width={w} height="58" rx="10" fill="var(--ds-surface)" stroke={accent ? 'var(--ds-accent)' : 'var(--ds-line-strong)'} strokeWidth={accent ? 2 : 1.5} />
-      <text x={x + w / 2} y={y + 26} textAnchor="middle" fontSize="15" fontWeight="650" fill="var(--ds-text)">{label}</text>
-      <text x={x + w / 2} y={y + 44} textAnchor="middle" fontSize="12" fill="var(--ds-text-2)">{sub}</text>
-    </g>
-  )
-  const label = (x: number, y: number, t: string, color = 'var(--ds-text-2)') => <text x={x} y={y} textAnchor="middle" fontSize="12.5" fill={color}>{t}</text>
-  const alt = cache
-    ? 'The app checks the cache first. On a hit it returns. On a miss it reads the database and writes the answer to the cache with a 60-second TTL.'
-    : 'The client calls the app, and the app queries the database on every request.'
+/* The two request paths for this lesson, drawn on the shared SystemDiagram. */
+const CLIENT = { id: 'client', label: 'Client', sub: 'browser', icon: Monitor }
+const APP = { id: 'app', label: 'App server', sub: 'product API', icon: Server }
+const DB = { id: 'db', label: 'Database', sub: 'Postgres', icon: Database }
+
+function FirstCutDiagram() {
   return (
-    <figure className="mt-6 rounded-[var(--ds-radius-l)] border p-4 sm:p-6" style={{ borderColor: 'var(--ds-line)', background: 'var(--ds-bg)' }}>
-      <svg viewBox={`0 0 640 ${cache ? 230 : 110}`} className="w-full h-auto" role="img" aria-label={alt}>
-        <defs>
-          <marker id={`arr-${cache}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-            <path d="M0 0 L10 5 L0 10 z" fill="var(--ds-text-2)" />
-          </marker>
-        </defs>
-        {box(10, 30, 120, 'Client', 'browser')}
-        {box(250, 30, 140, 'App server', cache ? 'cache-aside logic' : 'no cache')}
-        {box(510, 30, 120, 'Database', cache ? 'only on a miss' : 'every request')}
-        <line x1="132" y1="59" x2="246" y2="59" stroke="var(--ds-text-2)" strokeWidth="1.5" markerEnd={`url(#arr-${cache})`} />
-        {label(189, 50, 'GET /product/42')}
-        <line x1="392" y1="59" x2="506" y2="59" stroke={cache ? 'var(--ds-text-2)' : 'var(--ds-danger)'} strokeWidth={cache ? 1.5 : 2} strokeDasharray={cache ? '5 4' : undefined} markerEnd={`url(#arr-${cache})`} />
-        {label(449, 50, cache ? '2. on a miss' : '3 queries', cache ? 'var(--ds-text-2)' : 'var(--ds-danger)')}
-        {cache && <>
-          {box(250, 160, 140, 'Cache', 'Redis, in memory', true)}
-          <line x1="300" y1="90" x2="300" y2="156" stroke="var(--ds-text-2)" strokeWidth="1.5" markerEnd={`url(#arr-${cache})`} />
-          <line x1="340" y1="156" x2="340" y2="90" stroke="var(--ds-accent)" strokeWidth="2" markerEnd={`url(#arr-${cache})`} />
-          {label(262, 128, '1. get')}
-          <text x="350" y="128" fontSize="12.5" fill="var(--ds-accent-text)" fontWeight="600">hit: done</text>
-          <path d="M570 90 C570 190, 470 190, 392 190" fill="none" stroke="var(--ds-text-2)" strokeWidth="1.5" strokeDasharray="5 4" markerEnd={`url(#arr-${cache})`} />
-          {label(520, 205, '3. set, TTL 60 s')}
-        </>}
-      </svg>
-    </figure>
+    <SystemDiagram title="Request path: no cache" height={140}
+      nodes={[{ ...CLIENT, x: 98, y: 70 }, { ...APP, x: 320, y: 70 }, { ...DB, x: 542, y: 70 }]}
+      edges={[
+        { id: 'req', from: 'client', to: 'app', d: 'M178 56 H240', lx: 209, ly: 56 },
+        { id: 'q', from: 'app', to: 'db', d: 'M400 56 H462', lx: 431, ly: 56, danger: true },
+        { id: 'qback', from: 'db', to: 'app', d: 'M462 84 H400', lx: 431, ly: 84 },
+        { id: 'resp', from: 'app', to: 'client', d: 'M240 84 H178', lx: 209, ly: 84 },
+      ]}
+      scenarios={[{ name: 'Every request', steps: [
+        { edge: 'req', text: 'The browser asks the app for product 42.' },
+        { edge: 'q', text: 'The app runs 3 queries on the database: product, price, stock.', danger: true },
+        { edge: 'qback', text: 'The database answers all three.' },
+        { edge: 'resp', text: 'The app renders the page and sends it back.' },
+      ] }]}
+      footnote="Every page view repeats steps 2 and 3, so database load grows exactly with traffic." />
+  )
+}
+
+function CacheAsideDiagram() {
+  return (
+    <SystemDiagram title="Request path: cache-aside" height={290}
+      nodes={[{ ...CLIENT, x: 98, y: 80 }, { ...APP, x: 320, y: 80 }, { ...DB, x: 542, y: 80 },
+        { id: 'cache', label: 'Cache', sub: 'Redis', icon: MemoryStick, x: 320, y: 220, tone: 'accent' }]}
+      edges={[
+        { id: 'req', from: 'client', to: 'app', d: 'M178 66 H240', lx: 209, ly: 66 },
+        { id: 'get', from: 'app', to: 'cache', d: 'M306 109 V191', lx: 306, ly: 150 },
+        { id: 'reply', from: 'cache', to: 'app', d: 'M334 191 V109', lx: 334, ly: 150 },
+        { id: 'db', from: 'app', to: 'db', d: 'M400 66 H462', lx: 431, ly: 66 },
+        { id: 'dbback', from: 'db', to: 'app', d: 'M462 94 H400', lx: 431, ly: 94 },
+        { id: 'set', from: 'app', to: 'cache', d: 'M392 109 C392 150 430 220 400 220', lx: 407, ly: 180 },
+        { id: 'resp', from: 'app', to: 'client', d: 'M240 94 H178', lx: 209, ly: 94 },
+      ]}
+      scenarios={[
+        { name: 'Cache hit', steps: [
+          { edge: 'req', text: 'The browser asks the app for product 42.' },
+          { edge: 'get', text: 'The app asks the cache for product:42.' },
+          { edge: 'reply', text: 'Hit: the cache has it and sends it straight back.' },
+          { edge: 'resp', text: 'The app sends the page. The database was never touched.' },
+        ] },
+        { name: 'Cache miss', steps: [
+          { edge: 'req', text: 'The browser asks the app for product 42.' },
+          { edge: 'get', text: 'The app asks the cache for product:42.' },
+          { edge: 'reply', text: 'Miss: nothing stored yet, or the entry expired.' },
+          { edge: 'db', text: 'The app reads the database.' },
+          { edge: 'dbback', text: 'The database answers.' },
+          { edge: 'set', text: 'The app stores the answer in the cache with a 60-second TTL.' },
+          { edge: 'resp', text: 'The app sends the page. The next reader gets a hit.' },
+        ] },
+      ]} />
   )
 }
 
