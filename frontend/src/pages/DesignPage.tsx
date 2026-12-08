@@ -13,7 +13,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import * as Dialog from '@radix-ui/react-dialog'
 import { MotionConfig } from 'motion/react'
 import {
-  ArrowRight, BarChart3, BookOpen, Check, ChevronRight, Code2, Flame, Home, Loader2, Lock, LogOut, Menu, Moon,
+  ArrowRight, Award, BarChart3, BookOpen, Check, ChevronRight, Code2, Flame, Home, Loader2, Lock, LogOut, Menu, Moon,
   PanelLeft, ScanSearch, Search, Settings, Shapes, Sun, Terminal, User, X,
 } from 'lucide-react'
 import '@fontsource-variable/schibsted-grotesk'
@@ -193,13 +193,13 @@ function Header({ container, mode, onMode, rail, onRail }: {
           {view === 'profile' && <li className="font-[600]" aria-current="page">Profile</li>}
           {view === 'components' && <li className="font-[600]" aria-current="page">Components</li>}
           {view === 'track' && <>
-            <li className="hidden sm:flex items-center gap-1"><Link to={to('home')} className="no-underline" style={{ color: 'var(--ds-text-2)' }}>Tracks</Link>{sep}</li>
-            <li className="flex items-center gap-1"><Link to={to('track')} className="no-underline flex items-center gap-1.5" style={{ color: 'var(--ds-text-2)' }}><span className="ds-line-bullet !size-2.5" style={{ background: 'var(--ds-track-dsa)' }} aria-hidden />DSA</Link>{sep}</li>
+            <li className="hidden sm:flex items-center gap-1"><Link to={to('home')} className="ds-tap no-underline" style={{ color: 'var(--ds-text-2)' }}>Tracks</Link>{sep}</li>
+            <li className="flex items-center gap-1"><Link to={to('track')} className="ds-tap no-underline flex items-center gap-1.5" style={{ color: 'var(--ds-text-2)' }}><span className="ds-line-bullet !size-2.5" style={{ background: 'var(--ds-track-dsa)' }} aria-hidden />DSA</Link>{sep}</li>
             <li className="truncate font-[600]" aria-current="page">Python for DSA</li>
           </>}
           {view === 'lesson' && <>
-            <li className="hidden sm:flex items-center gap-1"><Link to={to('home')} className="no-underline" style={{ color: 'var(--ds-text-2)' }}>Tracks</Link>{sep}</li>
-            <li className="hidden sm:flex items-center gap-1"><Link to={to('lesson')} className="no-underline flex items-center gap-1.5" style={{ color: 'var(--ds-text-2)' }}><span className="ds-line-bullet !size-2.5" style={{ background: 'var(--ds-track-system-design)' }} aria-hidden />System Design</Link>{sep}</li>
+            <li className="hidden sm:flex items-center gap-1"><Link to={to('home')} className="ds-tap no-underline" style={{ color: 'var(--ds-text-2)' }}>Tracks</Link>{sep}</li>
+            <li className="hidden sm:flex items-center gap-1"><Link to={to('lesson')} className="ds-tap no-underline flex items-center gap-1.5" style={{ color: 'var(--ds-text-2)' }}><span className="ds-line-bullet !size-2.5" style={{ background: 'var(--ds-track-system-design)' }} aria-hidden />System Design</Link>{sep}</li>
             <li className="truncate font-[600]" aria-current="page">Caching and where it lives</li>
           </>}
         </ol>
@@ -514,9 +514,11 @@ function Overview() {
               </div>
             ))}
           </dl>
-          <div className="mt-4 rounded-[var(--ds-radius-m)] px-3 py-2.5 text-[14px]" style={{ background: 'var(--ds-accent-soft)', color: 'var(--ds-accent-text)' }}>
-            <span className="font-[650]">{RANK.name}</span> · {RANK.needed - RANK.points} points to {RANK.next}
-          </div>
+          {/* Rank sits in the same row rhythm as the stats above, not in a box of its own. */}
+          <p className="flex items-center gap-2 py-2 border-t text-[14.5px]" style={{ borderColor: 'var(--ds-line)' }}>
+            <Award size={15} style={{ color: 'var(--ds-accent-text)' }} aria-hidden />
+            <span><span className="font-[650]" style={{ color: 'var(--ds-accent-text)' }}>{RANK.name}</span><span style={{ color: 'var(--ds-text-2)' }}> · {RANK.needed - RANK.points} points to {RANK.next}</span></span>
+          </p>
         </div>
         <SkillShape />
       </div>

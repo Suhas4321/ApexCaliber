@@ -93,7 +93,7 @@ export default function LessonPage() {
         </div>
 
         <header className="mt-6">
-          <h1 className="text-[34px] sm:text-[44px] leading-[1.08] font-[650]">Caching and where it lives</h1>
+          <h1 className="text-[34px] sm:text-[44px] leading-[1.08] font-[650] [text-wrap:balance]">Caching and where it lives</h1>
           <p className="mt-3 text-[18px] leading-relaxed max-w-[60ch]" style={{ color: 'var(--ds-text-2)' }}>
             Keep the data people read most somewhere faster than the database, and decide how long it may be out of date.
           </p>
@@ -101,7 +101,7 @@ export default function LessonPage() {
             <li className="flex items-center gap-1.5"><Clock size={15} aria-hidden /> 25 min</li>
             <li>Level: <span style={{ color: 'var(--ds-text)' }}>Beginner</span></li>
             <li>Topics: <span style={{ color: 'var(--ds-text)' }}>cache-aside, TTL, invalidation</span></li>
-            <li className="flex items-center gap-1.5">Learn first: <Check size={14} style={{ color: 'var(--ds-success)' }} aria-label="done" /> <a href="#top" style={{ color: 'var(--ds-accent-text)' }}>How to approach a design question</a></li>
+            <li className="flex items-center gap-1.5">Learn first: <Check size={14} style={{ color: 'var(--ds-success)' }} aria-label="done" /> <a href="#top" className="ds-tap" style={{ color: 'var(--ds-accent-text)' }}>How to approach a design question</a></li>
           </ul>
           <div className="mt-6 flex flex-wrap gap-2.5">
             <button className="ds-btn ds-btn--primary"><Play size={16} aria-hidden /> Practice this design</button>
