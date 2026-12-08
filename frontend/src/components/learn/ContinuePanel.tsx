@@ -3,9 +3,11 @@
  * a step bar built from real progress, one primary action, and up to two other items in progress.
  * The step bar shows named stages when there are a few (practice), plain segments for a module's lessons,
  * and a single bar when there are too many to draw (System Design topics).
+ * New learners (nothing started) get the Storyset amico illustration beside the panel from 1280px up.
  */
 import { ArrowRight, Check } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import amicoArt from '../../assets/illustrations/developer-activity-amico.svg?raw'
 import { CitadelIcon } from '../CitadelIcon'
 
 export interface FocusStage {
@@ -39,44 +41,55 @@ export default function ContinuePanel({ item, others, started }: { item: FocusIt
   return (
     <section aria-labelledby="focus-heading" className="mx-auto max-w-[1200px] px-[var(--shell-px)]">
       <div className="ds-glass rounded-[20px] p-4 sm:p-6">
-        <p className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-[13px]" style={{ color: 'var(--ds-text-3)' }}>
-          <span id="focus-heading">{started ? 'Pick up where you stopped' : 'Start here'}</span>
-          {item.stepCue && <span style={{ color: 'var(--ds-text-2)' }}>{item.stepCue}</span>}
-        </p>
-
-        <div className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] sm:grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-4">
-          <span
-            className="grid place-items-center size-11 rounded-[12px] border"
-            style={{ background: 'var(--ds-accent-soft)', color: 'var(--ds-accent-text)', borderColor: 'color-mix(in srgb, var(--ds-accent) 30%, transparent)' }}
-            aria-hidden
-          >
-            <CitadelIcon id={item.iconId} size={20} />
-          </span>
+        <div className={started ? undefined : 'xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(0,240px)] xl:items-center xl:gap-8'}>
           <div className="min-w-0">
-            <p className="text-[13px] truncate" style={{ color: 'var(--ds-text-2)' }}>
-              {item.trackName} · {item.where}
+            <p className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-[13px]" style={{ color: 'var(--ds-text-3)' }}>
+              <span id="focus-heading">{started ? 'Pick up where you stopped' : 'Start here'}</span>
+              {item.stepCue && <span style={{ color: 'var(--ds-text-2)' }}>{item.stepCue}</span>}
             </p>
-            <h2 className="ds-display mt-0.5 text-[21px] sm:text-[24px] leading-[1.15] font-[650]" style={{ color: 'var(--ds-text)' }}>
-              {item.title}
-            </h2>
-            {item.summary && (
-              <p className="mt-1 text-[14px] leading-[1.5] line-clamp-1 max-w-[70ch]" style={{ color: 'var(--ds-text-2)' }}>
-                {item.summary}
-              </p>
+
+            <div className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] sm:grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-4">
+              <span
+                className="grid place-items-center size-11 rounded-[12px] border"
+                style={{ background: 'var(--ds-accent-soft)', color: 'var(--ds-accent-text)', borderColor: 'color-mix(in srgb, var(--ds-accent) 30%, transparent)' }}
+                aria-hidden
+              >
+                <CitadelIcon id={item.iconId} size={20} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-[13px] truncate" style={{ color: 'var(--ds-text-2)' }}>
+                  {item.trackName} · {item.where}
+                </p>
+                <h2 className="ds-display mt-0.5 text-[21px] sm:text-[24px] leading-[1.15] font-[650]" style={{ color: 'var(--ds-text)' }}>
+                  {item.title}
+                </h2>
+                {item.summary && (
+                  <p className="mt-1 text-[14px] leading-[1.5] line-clamp-1 max-w-[70ch]" style={{ color: 'var(--ds-text-2)' }}>
+                    {item.summary}
+                  </p>
+                )}
+              </div>
+              <Link to={item.to} className="ds-btn ds-btn--primary col-span-2 sm:col-span-1 min-h-[46px] px-5 rounded-[12px] no-underline">
+                {item.ctaLabel} <ArrowRight size={17} aria-hidden />
+              </Link>
+            </div>
+
+            <StepBar item={item} />
+
+            {!started && (
+              <Link to="/tracks/dsa" className="mt-3 inline-flex items-center min-h-[44px] text-[13.5px] font-[550] no-underline hover:underline" style={{ color: 'var(--ds-text-2)' }}>
+                Already know Python? Skip to practice →
+              </Link>
             )}
           </div>
-          <Link to={item.to} className="ds-btn ds-btn--primary col-span-2 sm:col-span-1 min-h-[46px] px-5 rounded-[12px] no-underline">
-            {item.ctaLabel} <ArrowRight size={17} aria-hidden />
-          </Link>
+          {!started && (
+            <div
+              className="hidden xl:block [&>svg]:block [&>svg]:w-full [&>svg]:h-auto"
+              aria-hidden
+              dangerouslySetInnerHTML={{ __html: amicoArt }}
+            />
+          )}
         </div>
-
-        <StepBar item={item} />
-
-        {!started && (
-          <Link to="/tracks/dsa" className="mt-3 inline-flex items-center min-h-[44px] text-[13.5px] font-[550] no-underline hover:underline" style={{ color: 'var(--ds-text-2)' }}>
-            Already know Python? Skip to practice →
-          </Link>
-        )}
 
         {others.length > 0 && (
           <div className="mt-5 pt-3 border-t grid gap-1 sm:grid-cols-2 sm:gap-6" style={{ borderColor: 'var(--ds-line)' }}>
