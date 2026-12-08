@@ -85,7 +85,17 @@ function AppShell() {
   const skip = <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-panel focus:px-4 focus:py-2 focus:text-chalk focus:shadow-xl">Skip to main content</a>
 
   // Full-screen IDE routes and auth pages keep their own layout.
-  if (pathname.startsWith('/practice/') || pathname === '/playground') {
+  if (pathname.startsWith('/practice/')) {
+    // The practice workspace is full screen but on the design system (UI-4b), so overlays portal into [data-ds].
+    return (
+      <MotionConfig reducedMotion="user">
+        <div ref={rootRef} data-ds data-mode={mode} className="h-dvh w-screen overflow-hidden" style={{ background: 'var(--ds-surface)', color: 'var(--ds-text)' }}>
+          {skip}<CommandPalette /><main id="main-content" tabIndex={-1} className="h-full w-full overflow-hidden">{page}</main>
+        </div>
+      </MotionConfig>
+    )
+  }
+  if (pathname === '/playground') {
     return <div className="h-screen w-screen overflow-hidden bg-void text-chalk">{skip}<CommandPalette /><main id="main-content" tabIndex={-1} className="h-full w-full overflow-hidden">{page}</main></div>
   }
   if (isAuthRoute) {

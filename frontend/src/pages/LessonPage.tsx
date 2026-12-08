@@ -167,8 +167,8 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
   const practiceQuery = practiceSlug ? `?practice=${encodeURIComponent(practiceSlug)}` : ''
   const nextRequired = practiceLessons?.find((item) => !item.mastered)
   const nextUrl = practiceSlug && practiceLessons
-    ? nextRequired ? `/lesson/${nextRequired.id}${practiceQuery}` : `/practice/${practiceSlug}`
-    : practiceSlug ? `/practice/${practiceSlug}`
+    ? nextRequired ? `/lesson/${nextRequired.id}${practiceQuery}` : `/practice/${practiceSlug}?from=${lesson.id}`
+    : practiceSlug ? `/practice/${practiceSlug}?from=${lesson.id}`
     : next ? `/tracks/${track}/${next.id}` : moduleTo
   const nextLabel = practiceSlug
     ? nextRequired ? `Next idea: ${displayTitle(nextRequired.title)}` : 'Continue to the question'
@@ -204,7 +204,7 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
         {practiceTitle && practiceLessons && (
           <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-y py-3 text-[14px]" style={{ borderColor: 'var(--ds-line)', color: 'var(--ds-text-2)' }}>
             <span>Preparing for <strong style={{ color: 'var(--ds-text)' }}>{practiceTitle}</strong> · Idea {practiceLessons.findIndex((item) => item.id === lesson.id) + 1} of {practiceLessons.length}</span>
-            <Link to={`/practice/${practiceSlug}`} className="font-[600]" style={{ color: 'var(--ds-accent-text)' }}>View question <ArrowRight size={14} className="inline" aria-hidden /></Link>
+            <Link to={`/practice/${practiceSlug}?from=${lesson.id}`} className="font-[600]" style={{ color: 'var(--ds-accent-text)' }}>View question <ArrowRight size={14} className="inline" aria-hidden /></Link>
           </div>
         )}
 

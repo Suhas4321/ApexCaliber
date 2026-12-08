@@ -15,6 +15,7 @@ import { CITADELS, STUDIO_TRACKS, type Citadel } from '../lib/citadels'
 import { useGrimoire } from '../lib/grimoire'
 import { questUrl } from '../lib/journey'
 import { useTrackProgress, type TrackProgress } from '../lib/useTrackProgress'
+import DifficultyTag from '../components/learn/DifficultyTag'
 
 type LessonModule = LearningPath['modules'][number]
 
@@ -28,7 +29,6 @@ type Topic =
 
 const two = (n: number) => String(n).padStart(2, '0')
 const topicName = (name: string) => name.replace(/ — .*/, '')
-const TONE: Record<string, string> = { Easy: 'success', Medium: 'warning', Hard: 'danger' }
 const shell = 'mx-auto max-w-[1320px] px-[var(--shell-px)]'
 
 export default function TrackPage() {
@@ -278,7 +278,6 @@ function QuestionList({ world }: { world: World }) {
 
 function questionRow(q: QuestionSummary, isNext: boolean): LessonRowData {
   const s = q.progress.status
-  const tone = TONE[q.difficulty]
   return {
     key: q.slug,
     title: q.title,
@@ -286,7 +285,7 @@ function questionRow(q: QuestionSummary, isNext: boolean): LessonRowData {
     state: s === 'solved' ? 'done' : isNext || s === 'review_due' || s === 'in_progress' ? 'current' : 'next',
     note: s === 'review_due' ? 'Review due' : 'In progress',
     to: questUrl(q),
-    tag: <span className="ds-badge" style={tone ? { color: `var(--ds-${tone})`, background: `var(--ds-${tone}-soft)`, borderColor: 'transparent' } : undefined}>{q.difficulty}</span>,
+    tag: <DifficultyTag difficulty={q.difficulty} />,
   }
 }
 

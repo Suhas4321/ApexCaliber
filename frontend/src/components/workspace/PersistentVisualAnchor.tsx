@@ -173,7 +173,7 @@ export default function PersistentVisualAnchor({
             }`}
           >
             <FileText size={13} aria-hidden="true" />
-            <span>Problem Spec</span>
+            <span>Problem</span>
           </button>
 
           <button
@@ -192,7 +192,7 @@ export default function PersistentVisualAnchor({
             ) : (
               <Eye size={13} aria-hidden="true" />
             )}
-            <span>Runtime Trace</span>
+            <span>Trace</span>
           </button>
         </div>
 

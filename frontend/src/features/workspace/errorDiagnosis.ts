@@ -117,7 +117,7 @@ export function diagnoseRunOutcome(
         headline: 'Index out of bounds during execution',
         whatBroke: 'Your code tried to read an array slot past its first or last valid index.',
         whereAndData: `Crashed on ${lineLabel} during ${caseLabel} (${inputSummary}).`,
-        nextCheck: 'Check i + 1 or loop range bounds, and guard empty [] inputs; inspect Runtime Trace on the left.',
+        nextCheck: 'Check i + 1 or loop range bounds, and guard empty [] inputs; open the Trace tab on the left.',
         targetLine: err.line ?? null,
       }
     }
@@ -154,7 +154,7 @@ export function diagnoseRunOutcome(
         whereAndData: `Raised on ${lineLabel} during ${caseLabel} (${err.message}).`,
         nextCheck: err.message.includes('unhashable')
           ? 'Convert the key to a tuple(...) or string before putting it in a set/dict.'
-          : 'Inspect Runtime Trace on the left to see which variable held an unexpected value or None.',
+          : 'Open the Trace tab on the left to see which variable held an unexpected value or None.',
         targetLine: err.line ?? null,
       }
     }
@@ -186,7 +186,7 @@ export function diagnoseRunOutcome(
       headline: `${err.type} while running ${caseLabel}`,
       whatBroke: err.message,
       whereAndData: `Stopped on ${lineLabel} with ${inputSummary}.`,
-      nextCheck: 'Scrub Runtime Trace on the left up to the exception step to inspect exact variable values.',
+      nextCheck: 'Scrub the Trace tab on the left up to the exception step to inspect exact variable values.',
       targetLine: err.line ?? null,
     }
   }
@@ -222,7 +222,7 @@ export function diagnoseRunOutcome(
     headline: 'Output mismatch on test case',
     whatBroke: 'Code ran without crashing, but produced a different result from what this case requires.',
     whereAndData: `On ${caseLabel} (${inputSummary}), expected ${expectedText} but returned ${actualText}.`,
-    nextCheck: 'Open Runtime Trace on the left to watch how your variables changed step by step on this input.',
+    nextCheck: 'Open the Trace tab on the left to watch how your variables changed step by step on this input.',
     targetLine: null,
   }
 }

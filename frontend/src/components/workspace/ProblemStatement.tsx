@@ -43,8 +43,8 @@ export default function ProblemStatement({ content }: { content: QuestionContent
       <div className="flex items-center gap-5 border-b border-line text-xs" role="tablist">
         {(
           [
-            ['story', 'OA story'],
-            ['clean', 'LeetCode core'],
+            ['story', 'Story'],
+            ['clean', 'Plain'],
           ] as const
         ).map(([m, label]) => (
           <button

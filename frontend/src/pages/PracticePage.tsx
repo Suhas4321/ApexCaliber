@@ -7,10 +7,10 @@ import { ErrorNote, Skeleton } from '../components/ui'
 import { CITADELS, topicPath } from '../lib/citadels'
 import { questUrl } from '../lib/journey'
 import { useTrackProgress } from '../lib/useTrackProgress'
+import DifficultyTag from '../components/learn/DifficultyTag'
 
 const DIFFICULTIES = ['Easy', 'Medium', 'Hard'] as const
 const STATUSES: [Status, string][] = [['new', 'Not started'], ['in_progress', 'In progress'], ['review_due', 'Review due'], ['solved', 'Solved']]
-const TONE: Record<string, string> = { Easy: 'success', Medium: 'warning', Hard: 'danger' }
 const topicName = (name: string) => name.replace(/ — .*/, '')
 
 // Our own questions carry internal numbers from 9000 up; only lower numbers are real LeetCode problems.
@@ -18,7 +18,6 @@ const leetcode = (q: QuestionSummary) => (q.lc > 0 && q.lc < 9000 ? String(q.lc)
 
 function row(q: QuestionSummary): LessonRowData {
   const s = q.progress.status
-  const tone = TONE[q.difficulty]
   return {
     key: q.slug,
     title: q.title,
@@ -26,7 +25,7 @@ function row(q: QuestionSummary): LessonRowData {
     state: s === 'solved' ? 'done' : s === 'review_due' || s === 'in_progress' ? 'current' : 'next',
     note: s === 'review_due' ? 'Review due' : 'In progress',
     to: questUrl(q),
-    tag: <span className="ds-badge" style={tone ? { color: `var(--ds-${tone})`, background: `var(--ds-${tone}-soft)`, borderColor: 'transparent' } : undefined}>{q.difficulty}</span>,
+    tag: <DifficultyTag difficulty={q.difficulty} />,
   }
 }
 

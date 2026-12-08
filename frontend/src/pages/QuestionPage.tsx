@@ -1,20 +1,25 @@
+import * as Popover from '@radix-ui/react-popover'
 import {
   ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  Check,
   ChevronLeft,
   ChevronRight,
-  Eye,
+  Lock,
+  MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
   Play,
-  ScrollText,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { Progress, QuestionDetail, RunResult, Trace } from '../api/types'
-import { ThemeToggle } from '../components/effects'
-import AccountMenu from '../components/AccountMenu'
-import { Button, DifficultyBadge, ErrorNote, Skeleton } from '../components/ui'
+import { AccountCard, ThemeButton } from '../components/AppHeader'
+import DifficultyTag from '../components/learn/DifficultyTag'
+import { displayTitle } from '../components/learn/format'
+import { ErrorNote, Skeleton } from '../components/ui'
 import VictoryModal from '../components/VictoryModal'
 import { usePlayback } from '../components/visualizers/stage/usePlayback'
 import InterviewAnswerPlaybook from '../components/workspace/InterviewAnswerPlaybook'
@@ -38,7 +43,8 @@ import '../features/journey/journey.css'
 import { useGrimoire } from '../lib/grimoire'
 import { hostedAuthEnabled } from '../lib/auth'
 import { useDraft } from '../lib/useDraft'
-import { topicPath } from '../lib/citadels'
+import { getCitadel, STUDIO_TRACKS, topicPath } from '../lib/citadels'
+import { useServerStats } from '../lib/useServerStats'
 
 const compactQuery = '(max-width: 760px)'
 function subscribeCompactLayout(onChange: () => void) {
@@ -76,6 +82,9 @@ function QuestionWorkspace() {
   const navigate = useNavigate()
   const openGrimoire = useGrimoire()
   const blind = search.get('mode') === 'review'
+  // Set by the lesson page so the top bar can offer the way back.
+  const from = search.get('from')
+  const fromLesson = from && /^[a-z0-9-]+$/.test(from) ? from : null
   const requestedStage = search.get('stage')
 
   const [question, setQuestion] = useState<QuestionDetail | null>(null)
@@ -464,8 +473,8 @@ function QuestionWorkspace() {
   }
   if (!question || !progress) {
     return (
-      <div className="h-dvh w-full overflow-hidden bg-void text-chalk" role="status" aria-label="Loading lesson">
-        <div className="flex h-14 items-center gap-4 border-b border-line px-5">
+      <div className="h-dvh w-full overflow-hidden" role="status" aria-label="Loading question">
+        <div className="flex h-14 items-center gap-4 border-b px-5" style={{ borderColor: 'var(--ds-line)' }}>
           <Skeleton className="h-7 w-28 rounded-md" />
           <Skeleton className="h-5 w-52 max-w-[35vw] rounded-md" />
           <Skeleton className="ml-auto h-8 w-44 rounded-md" />
@@ -475,7 +484,7 @@ function QuestionWorkspace() {
           <Skeleton className="h-56 w-full rounded-2xl" />
           <Skeleton className="h-36 w-full rounded-2xl" />
         </div>
-        <span className="sr-only">Loading lesson</span>
+        <span className="sr-only">Loading question</span>
       </div>
     )
   }
@@ -500,54 +509,40 @@ function QuestionWorkspace() {
   const prerequisiteLessons = question.required_lessons
   const missingLessons = progress.solved ? [] : prerequisiteLessons.filter((lesson) => !lesson.mastered)
   if (missingLessons.length > 0) {
+    const first = missingLessons[0]
     return (
-      <div className="shell max-w-3xl py-10 space-y-6">
-        <Link to={topicPath(question.world_id)} className="inline-flex items-center gap-2 text-sm text-muted hover:text-chalk">
-          <ArrowLeft size={16} /> Back to {question.world_name}
-        </Link>
-        <div className="rounded-3xl border border-line bg-panel p-7 sm:p-9 space-y-5">
-          <div>
-            <div className="text-xs font-semibold uppercase tracking-widest text-cyan">Your route to this question</div>
-            <h1 className="mt-2 font-plate text-3xl font-semibold text-chalk">Start with the first idea</h1>
-            <p className="mt-3 leading-7 text-muted">
-              Before {question.title}, learn these ideas drop by drop. Each short module pairs a production reason with Python memory reality, then drops you straight back here.
+      <div className="flex h-dvh w-full flex-col overflow-hidden">
+        <TopBar question={question} fromLesson={fromLesson} />
+        <div className="flex-1 overflow-y-auto">
+          {/* Locked: say why and link to what comes first (UI_UX_PLAN § 6.2), as the lesson page does. */}
+          <section className="mx-auto max-w-[720px] px-[var(--shell-px)] py-10 sm:py-14" aria-labelledby="first-h">
+            <h2 id="first-h" className="flex items-center gap-2 text-[26px] font-[650] leading-tight" style={{ fontFamily: 'var(--ds-font-display)' }}>
+              <Lock size={19} aria-hidden style={{ color: 'var(--ds-text-3)' }} /> Learn these first
+            </h2>
+            <p className="mt-3 max-w-[60ch] text-[16px] leading-relaxed" style={{ color: 'var(--ds-text-2)' }}>
+              {question.title} builds on the ideas below. Each is a short lesson; finish them in order and you come straight back here.
             </p>
-          </div>
-          <ol className="space-y-3">
-            {prerequisiteLessons.map((lesson, index) => (
-              <li
-                key={lesson.id}
-                className="flex items-center justify-between gap-3 rounded-xl border border-line bg-panel-2 p-4"
-              >
-                <span className="flex items-center gap-3 text-chalk">
-                  <span className="font-mono text-xs text-muted">{String(index + 1).padStart(2, '0')}</span>
-                  {lesson.title}
-                </span>
-                <span className="shrink-0 text-sm text-cyan">
-                  {lesson.mastered ? 'Done' : lesson.id === missingLessons[0].id ? 'Up next' : 'Later'}
-                </span>
-              </li>
-            ))}
-          </ol>
-          {fastTrackError && <ErrorNote message={fastTrackError} />}
-          <div className="flex flex-wrap items-center gap-3 pt-1">
-            <Link
-              to={`/lesson/${missingLessons[0].id}?practice=${encodeURIComponent(slug)}`}
-              className="inline-flex min-h-[44px] items-center rounded-xl bg-action px-5 py-3 text-sm font-semibold text-[var(--study-on-accent)] hover:bg-action-hi focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
-            >
-              {prerequisiteLessons.length === missingLessons.length ? 'Start' : 'Continue'}: {missingLessons[0].title} →
-            </Link>
-            {question.citadel_id === 'dsa' && !hostedAuthEnabled && (
-              <button
-                type="button"
-                disabled={fastTracking}
-                onClick={handleSkipFoundations}
-                className="inline-flex min-h-[44px] items-center rounded-xl border border-line-strong bg-panel-2 px-4 py-2.5 text-xs font-medium text-muted hover:text-chalk disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
-              >
-                {fastTracking ? 'Unlocking…' : 'I already write Python fluently — unlock question'}
-              </button>
-            )}
-          </div>
+            <ol className="ds-index ds-index--dense mt-6">
+              {prerequisiteLessons.map((lesson, index) => (
+                <li key={lesson.id} data-state={lesson.mastered ? 'done' : 'next'}>
+                  <span className="ds-index-n" aria-hidden>{lesson.mastered ? <Check size={16} strokeWidth={2.25} /> : String(index + 1).padStart(2, '0')}</span>
+                  <Link to={`/lesson/${lesson.id}?practice=${encodeURIComponent(slug)}`} className="ds-index-title">{displayTitle(lesson.title)}</Link>
+                  <span className="ds-index-meta">{lesson.mastered ? 'Done' : lesson.id === first.id ? 'Up next' : 'Later'}</span>
+                </li>
+              ))}
+            </ol>
+            {fastTrackError && <div className="mt-4"><ErrorNote message={fastTrackError} /></div>}
+            <div className="mt-7 flex flex-wrap items-center gap-3">
+              <Link to={`/lesson/${first.id}?practice=${encodeURIComponent(slug)}`} className="ds-btn ds-btn--primary no-underline">
+                {prerequisiteLessons.length === missingLessons.length ? 'Start' : 'Continue'}: {displayTitle(first.title)} <ArrowRight size={16} aria-hidden />
+              </Link>
+              {question.citadel_id === 'dsa' && !hostedAuthEnabled && (
+                <button type="button" disabled={fastTracking} onClick={handleSkipFoundations} className="ds-btn ds-btn--secondary">
+                  {fastTracking ? 'Unlocking…' : 'I already write Python well: unlock this question'}
+                </button>
+              )}
+            </div>
+          </section>
         </div>
       </div>
     )
@@ -573,84 +568,37 @@ function QuestionWorkspace() {
     null
 
   return (
-    <div className="question-workspace flex h-dvh w-full flex-col overflow-hidden bg-void text-chalk">
-      <header className="question-header">
-        <div className="question-identity">
-          <Link
-            to={topicPath(question.world_id)}
-            className="question-back"
-            aria-label={`Back to ${question.world_name}`}
-            title={`Back to ${question.world_name}`}
-          >
-            <ArrowLeft size={16} />
-            <span>{question.world_name}</span>
-          </Link>
-          <h1 title={question.title}>{question.title}</h1>
-          <span className="question-difficulty">
-            <DifficultyBadge difficulty={question.difficulty} />
-          </span>
+    <div className="question-workspace flex h-dvh w-full flex-col overflow-hidden">
+      <TopBar question={question} fromLesson={fromLesson}>
+        <div role="group" aria-label="Workspace mode" className="ds-seg">
+          <button type="button" aria-pressed={studioMode === 'studio'} onClick={() => setStudioMode('studio')}>Guided</button>
+          <button type="button" aria-pressed={studioMode === 'interview'} onClick={() => setStudioMode('interview')}>Interview</button>
         </div>
-
-        <nav className="question-modes" aria-label="Question workspace mode">
-          <button aria-pressed={studioMode === 'studio'} onClick={() => setStudioMode('studio')}>
-            Guided Studio
+        {canRunInHeader && (
+          <button type="button" className="ds-btn ds-btn--primary ds-btn--s hidden md:inline-flex" onClick={() => runCode()} disabled={running || hostedAuthEnabled}>
+            <Play size={13} aria-hidden /> {running ? 'Running…' : 'Run'}
           </button>
-          <button aria-pressed={studioMode === 'interview'} onClick={() => setStudioMode('interview')}>
-            Interview
-          </button>
-        </nav>
-
-        <div className="question-tools">
-          {canRunInHeader && (
-            <div className="question-code-tools flex items-center gap-2">
-              <Button
-                className="h-7 px-3 text-xs"
-                onClick={() => runCode()}
-                disabled={running || hostedAuthEnabled}
-              >
-                <Play size={12} />
-                {running ? 'Running…' : 'Run'}
-              </Button>
-            </div>
-          )}
-          <details className="question-resource-menu">
-            <summary aria-label="More question tools and resources" title="More tools">
-              <ScrollText size={16} />
-            </summary>
-            <div>
-              {canRunInHeader && (
-                <button type="button" onClick={() => runCode()} disabled={running || hostedAuthEnabled}>
-                  <Eye size={15} /> Run &amp; stream trace
-                </button>
-              )}
-              {studioMode === 'studio' && workspaceStep >= 2 && (
-                <button type="button" onClick={() => setLeftCollapsed((c) => !c)}>
-                  {leftCollapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
-                  {leftCollapsed ? 'Show Problem / Trace' : 'Expand Editor'}
-                </button>
-              )}
-              <button type="button" onClick={() => openGrimoire(question.world_id)}>
-                Topic reference sheet
+        )}
+        <ToolsMenu>
+          {(close) => <>
+            {studioMode === 'studio' && workspaceStep >= 2 && !compactLayout && (
+              <button type="button" className={menuItem} onClick={() => { setLeftCollapsed((c) => !c); close() }}>
+                {leftCollapsed ? <PanelLeftOpen size={16} aria-hidden /> : <PanelLeftClose size={16} aria-hidden />}
+                {leftCollapsed ? 'Show problem panel' : 'Hide problem panel'}
               </button>
-              {question.prev_slug && (
-                <Link to={`/practice/${question.prev_slug}`}>
-                  <ChevronLeft size={13} /> Previous question
-                </Link>
-              )}
-              {question.next_slug && (
-                <Link to={`/practice/${question.next_slug}`}>
-                  Next question <ChevronRight size={13} />
-                </Link>
-              )}
-            </div>
-          </details>
-          <ThemeToggle compact />
-          <AccountMenu />
-        </div>
-      </header>
+            )}
+            <button type="button" className={menuItem} onClick={() => { openGrimoire(question.world_id); close() }}>
+              <BookOpen size={16} aria-hidden /> Topic reference sheet
+            </button>
+            {(question.prev_slug || question.next_slug) && <span className="my-1 block h-px" style={{ background: 'var(--ds-line)' }} aria-hidden />}
+            {question.prev_slug && <Link to={`/practice/${question.prev_slug}`} className={menuItem} onClick={close}><ChevronLeft size={16} aria-hidden /> Previous question</Link>}
+            {question.next_slug && <Link to={`/practice/${question.next_slug}`} className={menuItem} onClick={close}><ChevronRight size={16} aria-hidden /> Next question</Link>}
+          </>}
+        </ToolsMenu>
+      </TopBar>
 
       {hostedAuthEnabled && studioMode === 'studio' && workspaceStep >= 2 && (
-        <p className="border-b border-amber/30 bg-amber/10 px-4 py-2 text-xs text-amber" role="status">
+        <p className="border-b px-4 py-2 text-[13px]" role="status" style={{ borderColor: 'var(--ds-line)', background: 'var(--ds-warning-soft)', color: 'var(--ds-warning)' }}>
           You can read and draft here. Running code is paused on the hosted site until a secure practice worker is ready.
         </p>
       )}
@@ -691,7 +639,7 @@ function QuestionWorkspace() {
         <div className="flex flex-col flex-1 min-h-0 w-full overflow-hidden">
           <div className="mobile-code-nav">
             <button aria-pressed={mobilePane === 'problem'} onClick={() => setMobilePane('problem')}>
-              {leftView === 'trace' ? 'Runtime Trace' : 'Problem Spec'}
+              {leftView === 'trace' ? 'Trace' : 'Problem'}
             </button>
             <button aria-pressed={mobilePane === 'editor'} onClick={() => setMobilePane('editor')}>
               Step {workspaceStep}
@@ -801,5 +749,65 @@ function QuestionWorkspace() {
         onClose={() => setVictory(null)}
       />
     </div>
+  )
+}
+
+const menuItem = 'ds-row-link flex w-full items-center gap-2.5 px-2.5 h-9 rounded-[var(--ds-radius-s)] no-underline text-[14px] text-left'
+
+/** Slim top bar (UI-4b): where you are, the page's own controls, then theme and account like the app header. */
+function TopBar({ question, fromLesson, children }: { question: QuestionDetail; fromLesson: string | null; children?: ReactNode }) {
+  const stats = useServerStats()
+  const track = question.citadel_id || 'dsa'
+  const trackName = STUDIO_TRACKS.find((t) => t.id === track)?.title ?? getCitadel(track).shortName
+  const crumb = 'no-underline whitespace-nowrap'
+  return (
+    <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3 sm:px-4" style={{ borderColor: 'var(--ds-line)', background: 'var(--ds-surface)' }}>
+      <nav aria-label="Breadcrumb" className="min-w-0 shrink">
+        <ol className="flex items-center gap-1 text-[14px]">
+          <li className="hidden md:flex items-center gap-1">
+            <Link to={`/tracks/${track}`} className={crumb} style={{ color: 'var(--ds-text-2)' }}>{trackName}</Link>
+            <ChevronRight size={14} aria-hidden style={{ color: 'var(--ds-text-3)' }} />
+          </li>
+          <li className="flex items-center gap-1 min-w-0">
+            <Link to={topicPath(question.world_id)} className={`${crumb} flex items-center gap-1 min-w-0`} style={{ color: 'var(--ds-text-2)' }} aria-label={`Back to ${question.world_name}`}>
+              <ArrowLeft size={16} aria-hidden className="md:hidden shrink-0" />
+              <span className="hidden sm:block truncate max-w-[200px]">{question.world_name}</span>
+            </Link>
+            <ChevronRight size={14} aria-hidden className="hidden sm:block shrink-0" style={{ color: 'var(--ds-text-3)' }} />
+          </li>
+        </ol>
+      </nav>
+      <h1 className="min-w-0 truncate text-[14.5px] font-[650]" title={question.title}>{question.title}</h1>
+      <span className="hidden sm:inline-flex shrink-0"><DifficultyTag difficulty={question.difficulty} /></span>
+      {fromLesson && (
+        <Link to={`/lesson/${fromLesson}`} className="ds-btn ds-btn--ghost ds-btn--s hidden lg:inline-flex no-underline shrink-0" style={{ color: 'var(--ds-text-2)' }}>
+          <ArrowLeft size={14} aria-hidden /> Back to lesson
+        </Link>
+      )}
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        {children}
+        <span className="hidden sm:contents"><ThemeButton /></span>
+        <AccountCard stats={stats} />
+      </div>
+    </header>
+  )
+}
+
+/** More tools behind one button. Radix Popover brings focus handling, Esc and outside click. */
+function ToolsMenu({ children }: { children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger className="ds-btn ds-btn--ghost ds-btn--s !px-2" aria-label="More tools" style={{ color: 'var(--ds-text-2)' }}>
+        <MoreHorizontal size={18} aria-hidden />
+      </Popover.Trigger>
+      <Popover.Portal container={document.querySelector<HTMLElement>('[data-ds]')}>
+        <Popover.Content align="end" sideOffset={6} className="ds-floating w-[240px] p-1.5 grid"
+          // Radix focuses before positioning, which scrolled the page sideways; focus the first item without scrolling.
+          onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).querySelector<HTMLElement>('a, button')?.focus({ preventScroll: true }) }}>
+          {children(() => setOpen(false))}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   )
 }

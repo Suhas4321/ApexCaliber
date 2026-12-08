@@ -99,7 +99,7 @@ export default function AppHeader({ container, rail, onRail }: {
 }
 
 /** Instant theme switch (frequent action, so no animation). The command palette asks through 'pf-toggle-theme'. */
-function ThemeButton() {
+export function ThemeButton() {
   const [resolved, setTheme] = useTheme()
   const next = resolved === 'dark' ? 'light' : 'dark'
   useEffect(() => {
@@ -119,7 +119,7 @@ function ThemeButton() {
  * Account, top right (decision #12). Mouse hover (after a short intent delay) or keyboard focus shows
  * a short card; click opens Progress (there is no profile page yet). Touch goes straight to the page.
  */
-function AccountCard({ stats }: { stats: StatsResponse | null }) {
+export function AccountCard({ stats }: { stats: StatsResponse | null }) {
   const { session } = useAuth()
   const sd = useSystemDesignProgress()
   const [open, setOpen] = useState(false)
