@@ -1,4 +1,5 @@
 import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, LockKeyhole } from 'lucide-react'
+import { displayTitle } from '../components/learn/format'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api/client'
@@ -91,8 +92,8 @@ function LearningPathView({ citadelId }: { citadelId: string }) {
         {module.lessons.map((lesson) => <li key={lesson.id}>
           {lesson.ready ? <Link to={`/tracks/${citadelId}/${lesson.id}`} className="group flex items-center gap-4 rounded-lg border border-line bg-panel p-4 transition-colors hover:border-line-strong hover:bg-panel-2">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan/10 text-cyan">{lesson.mastered ? <CheckCircle2 size={20} /> : String(lesson.position).padStart(2, '0')}</span>
-            <span className="min-w-0 flex-1"><span className="block font-semibold text-chalk">{lesson.title}</span><span className="block text-sm text-muted">{lesson.summary}</span></span><ArrowRight size={18} className="text-faint group-hover:text-cyan" />
-          </Link> : <div className="flex items-center gap-4 rounded-lg border border-line bg-panel-2 p-4"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-panel-3 text-muted"><LockKeyhole size={17} /></span><span><span className="block font-semibold text-chalk">{lesson.title}</span><span className="block text-sm text-muted">First learn {lesson.prerequisite_details.filter((parent) => !parent.mastered).map((parent, index) => <span key={parent.id}>{index > 0 ? ', ' : ''}<Link to={`/lesson/${parent.id}`} className="text-cyan underline hover:text-chalk">{parent.title}</Link></span>)}</span></span></div>}
+            <span className="min-w-0 flex-1"><span className="block font-semibold text-chalk">{displayTitle(lesson.title)}</span><span className="block text-sm text-muted">{lesson.summary}</span></span><ArrowRight size={18} className="text-faint group-hover:text-cyan" />
+          </Link> : <div className="flex items-center gap-4 rounded-lg border border-line bg-panel-2 p-4"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-panel-3 text-muted"><LockKeyhole size={17} /></span><span><span className="block font-semibold text-chalk">{displayTitle(lesson.title)}</span><span className="block text-sm text-muted">First learn {lesson.prerequisite_details.filter((parent) => !parent.mastered).map((parent, index) => <span key={parent.id}>{index > 0 ? ', ' : ''}<Link to={`/lesson/${parent.id}`} className="text-cyan underline hover:text-chalk">{parent.title}</Link></span>)}</span></span></div>}
         </li>)}
       </ol>
       {module.completed && module.practice_challenges.length > 0 && <section className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-5">
