@@ -32,10 +32,18 @@ export default function WorkspaceStepper({
   const navRef = useRef<HTMLElement>(null)
 
   // On a narrow screen the row scrolls; keep the current step in view without moving the page.
+  // Re-run when the row is resized (split dragged, window or phone rotated), not only on a step change.
   useLayoutEffect(() => {
     const nav = navRef.current
-    const cur = nav?.querySelector<HTMLElement>('[aria-current="step"]')
-    if (nav && cur && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = cur.offsetLeft - (nav.clientWidth - cur.offsetWidth) / 2
+    if (!nav) return
+    const center = () => {
+      const cur = nav.querySelector<HTMLElement>('[aria-current="step"]')
+      if (cur && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = cur.offsetLeft - (nav.clientWidth - cur.offsetWidth) / 2
+    }
+    center()
+    const ro = new ResizeObserver(center)
+    ro.observe(nav)
+    return () => ro.disconnect()
   }, [currentStep])
 
   return (
@@ -62,7 +70,10 @@ export default function WorkspaceStepper({
               <span className="ds-step__n" aria-hidden>
                 {completed && !isCurrent ? <Check size={12} strokeWidth={2.75} /> : !unlocked ? <Lock size={10} strokeWidth={2.5} /> : item.displayNum}
               </span>
-              {item.label}
+              <span className="ds-step__long">{item.label}</span>
+              <span className="ds-step__short" aria-hidden>
+                {item.short}
+              </span>
               {completed && !isCurrent && <span className="sr-only"> (done)</span>}
               {!unlocked && <span className="sr-only">. Locked. {UNLOCK_HINT}.</span>}
             </button>

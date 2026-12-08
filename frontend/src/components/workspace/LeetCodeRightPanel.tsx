@@ -190,7 +190,7 @@ export default function LeetCodeRightPanel({
               consoleTab === 'testcase' && !consoleCollapsed ? 'bg-panel-3 text-chalk font-semibold' : 'text-muted hover:text-chalk'
             }`}
           >
-            <Terminal size={13} className="text-emerald" />
+            <Terminal size={13} aria-hidden />
             <span>Testcase</span>
           </button>
 
@@ -248,7 +248,7 @@ export default function LeetCodeRightPanel({
                   type="button"
                   onClick={() => setSelectedCase('custom')}
                   className={`rounded-lg border px-2.5 py-1 font-mono text-xs ${
-                    selectedCase === 'custom' ? 'border-amber/50 bg-amber/15 font-semibold text-amber' : 'border-line bg-panel-2 text-muted hover:text-chalk'
+                    selectedCase === 'custom' ? 'border-cyan/50 bg-cyan/15 font-semibold text-cyan' : 'border-line bg-panel-2 text-muted hover:text-chalk'
                   }`}
                 >
                   + Custom Input
@@ -283,7 +283,7 @@ export default function LeetCodeRightPanel({
                     </div>
                     <div className="rounded-xl border border-line bg-void/80 p-2.5">
                       <div className="text-2xs uppercase tracking-wider text-muted mb-0.5">Expected Output</div>
-                      <div className="font-semibold text-emerald">{JSON.stringify(activeTests[selectedCase].expected)}</div>
+                      <div className="font-semibold text-chalk">{JSON.stringify(activeTests[selectedCase].expected)}</div>
                     </div>
                   </div>
                 )

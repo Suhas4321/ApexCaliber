@@ -67,7 +67,10 @@ export default function ProblemStatement({ content }: { content: QuestionContent
       <div>
         <div className="prose-forge">
           {mode === 'story' ? (
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{st.oa_story}</ReactMarkdown>
+            <>
+              <span className="ds-badge not-prose mb-3">Illustrative scenario</span>
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{st.oa_story}</ReactMarkdown>
+            </>
           ) : (
             <ReactMarkdown remarkPlugins={plugins}>{st.clean}</ReactMarkdown>
           )}

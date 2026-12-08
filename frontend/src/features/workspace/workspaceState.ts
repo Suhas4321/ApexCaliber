@@ -4,6 +4,8 @@ export interface VisibleStepMeta {
   step: WorkspaceStep
   displayNum: string
   label: string
+  /** Shown instead of `label` when the step row is too narrow for the full names. */
+  short: string
 }
 
 export interface PersistedWorkspaceState {
@@ -31,16 +33,16 @@ export interface ReferenceUnlockContext {
 export function getVisibleWorkspaceSteps(hasDrills: boolean): VisibleStepMeta[] {
   if (hasDrills) {
     return [
-      { step: 1, displayNum: '1', label: 'Problem & Limit' },
-      { step: 2, displayNum: '2', label: 'Building Blocks' },
-      { step: 3, displayNum: '3', label: 'Core Trick & Dry-Run' },
-      { step: 4, displayNum: '4', label: 'Write Full Code' },
+      { step: 1, displayNum: '1', label: 'Problem & Limit', short: 'Problem' },
+      { step: 2, displayNum: '2', label: 'Building Blocks', short: 'Blocks' },
+      { step: 3, displayNum: '3', label: 'Core Trick & Dry-Run', short: 'Trick' },
+      { step: 4, displayNum: '4', label: 'Write Full Code', short: 'Code' },
     ]
   }
   return [
-    { step: 1, displayNum: '1', label: 'Problem & Limit' },
-    { step: 3, displayNum: '2', label: 'Core Trick & Dry-Run' },
-    { step: 4, displayNum: '3', label: 'Write Full Code' },
+    { step: 1, displayNum: '1', label: 'Problem & Limit', short: 'Problem' },
+    { step: 3, displayNum: '2', label: 'Core Trick & Dry-Run', short: 'Trick' },
+    { step: 4, displayNum: '3', label: 'Write Full Code', short: 'Code' },
   ]
 }
 

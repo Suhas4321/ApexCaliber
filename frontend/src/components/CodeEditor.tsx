@@ -103,7 +103,7 @@ export default function CodeEditor({
                 : 'text-muted hover:text-chalk'
             }`}
           >
-            <Code2 size={13} className="text-cyan" />
+            <Code2 size={13} aria-hidden />
             <span>Code</span>
           </button>
 
@@ -116,10 +116,10 @@ export default function CodeEditor({
                 : 'text-muted hover:text-chalk'
             }`}
           >
-            <Variable size={13} className="text-amber" />
+            <Variable size={13} aria-hidden />
             <span>Variables</span>
             {Object.keys(locals).length > 0 && (
-              <span className="ml-1 rounded bg-amber/20 px-1.5 py-0.5 text-2xs text-amber font-bold">
+              <span className="ml-1 rounded bg-panel-3 border border-line px-1.5 py-0.5 text-2xs text-chalk font-bold">
                 {Object.keys(locals).length}
               </span>
             )}
@@ -134,7 +134,7 @@ export default function CodeEditor({
                 : 'text-muted hover:text-chalk'
             }`}
           >
-            <Cpu size={13} className="text-emerald" />
+            <Cpu size={13} aria-hidden />
             <span>Memory</span>
             {step && Object.keys(step.heap).length > 0 && (
               <span className="ml-1 rounded bg-panel-3 border border-line px-1.5 py-0.5 text-2xs text-chalk font-bold">
