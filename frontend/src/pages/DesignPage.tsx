@@ -458,7 +458,7 @@ function TrackPage() {
         <button className="ds-btn ds-btn--primary ds-btn--l justify-self-start md:justify-self-end">Continue: Strings, split and join <ArrowRight size={17} aria-hidden /></button>
       </div>
 
-      <TrackRail modules={DSA_MODULES.map((title) => ({ title, to: '#top' }))} current={0} fill={done / 12 / DSA_MODULES.length} note={`${done} of 12 lessons done in this module`} />
+      <TrackRail fill={done / 12 / DSA_MODULES.length} />
 
       <h2 className="ds-display text-[20px] font-[650] mt-12 mb-4">Lessons in this module</h2>
       <ol className="ds-index">

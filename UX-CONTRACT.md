@@ -9,7 +9,7 @@ How the app behaves, rewritten for UI-2 (8 Dec 2026). Visual intent and tokens: 
 | `/` | Landing |
 | `/sign-in`, `/sign-up`, `/auth/callback` | Auth (signed-out redirects keep `?next=`) |
 | `/home` | Home |
-| `/tracks/:track?module=` | Track page: lesson modules first, then practice topics, one open at a time. `module` is a lesson module id or a practice topic number; without it the page opens where you left off |
+| `/tracks/:track?module=` | Track page: one list of topics (lesson modules first, then practice topics), each opening in place; several can be open. `module` (a lesson module id or a topic number) opens that topic and scrolls to it; without it the topic holding your next step opens |
 | `/tracks/:track/:lesson?step=understand\|see\|check` | Lesson |
 | `/tracks/system-design/:topic?step=1–4` | System Design topic |
 | `/practice?track=&difficulty=&status=&q=` | All practice questions, grouped by track and topic; filters live in the URL |

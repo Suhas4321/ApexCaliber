@@ -1,109 +1,113 @@
-import { ArrowRight, FileText } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import * as Accordion from '@radix-ui/react-accordion'
+import { ArrowRight, ChevronDown, FileText } from 'lucide-react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { LearningPath } from '../api/learningTypes'
-import type { World } from '../api/types'
+import type { QuestionSummary, World } from '../api/types'
 import { displayTitle } from '../components/learn/format'
 import LessonRow, { type LessonRowData } from '../components/learn/LessonRow'
 import TrackRail from '../components/learn/TrackRail'
 import { ErrorNote, Skeleton } from '../components/ui'
 import { hostedAuthEnabled } from '../lib/auth'
 import { safeReturnPath } from '../lib/authNavigation'
-import { CITADELS } from '../lib/citadels'
+import { CITADELS, STUDIO_TRACKS, type Citadel } from '../lib/citadels'
 import { useGrimoire } from '../lib/grimoire'
 import { questUrl } from '../lib/journey'
-import { useTrackProgress } from '../lib/useTrackProgress'
+import { useTrackProgress, type TrackProgress } from '../lib/useTrackProgress'
 
 type LessonModule = LearningPath['modules'][number]
 
 /**
- * A track's modules come in two kinds: lesson modules from the learning path, then the practice
- * topics (the same list the sidebar shows). One `?module=` URL param picks which one is open:
- * a lesson module's id, or a practice topic's number.
+ * A track's topics: lesson modules from the learning path first, then the practice topics (the same
+ * list the sidebar shows). `key` is what `?module=` names: a lesson module id or a topic number.
  */
-type Station =
-  | { kind: 'lessons'; key: string; title: string; summary: string; done: boolean; module: LessonModule }
-  | { kind: 'practice'; key: string; title: string; summary: string; done: boolean; world: World }
+type Topic =
+  | { kind: 'lessons'; key: string; title: string; sub: string; done: number; total: number; module: LessonModule }
+  | { kind: 'practice'; key: string; title: string; sub: string; done: number; total: number; world: World }
 
+const two = (n: number) => String(n).padStart(2, '0')
 const topicName = (name: string) => name.replace(/ — .*/, '')
-
-const DIFFICULTY_TONE: Record<string, string> = { Easy: 'success', Medium: 'warning', Hard: 'danger' }
+const TONE: Record<string, string> = { Easy: 'success', Medium: 'warning', Hard: 'danger' }
+const shell = 'mx-auto max-w-[980px] px-[var(--shell-px)]'
 
 export default function TrackPage() {
   const { citadelId = '' } = useParams()
-  const [params] = useSearchParams()
   const { tracks, worlds, paths, error } = useTrackProgress()
   const citadel = CITADELS.find((c) => c.id === citadelId)
 
-  if (!citadel) return <div className="mx-auto max-w-[980px] px-[var(--shell-px)] py-10"><ErrorNote message="This track could not be found." /></div>
-  if (error) return <div className="mx-auto max-w-[980px] px-[var(--shell-px)] py-10"><ErrorNote message={error} /></div>
+  if (!citadel) return <div className={`${shell} py-10`}><ErrorNote message="This track could not be found." /></div>
+  if (error) return <div className={`${shell} py-10`}><ErrorNote message={error} /></div>
   const track = tracks?.find((t) => t.id === citadel.id)
   if (!track || !worlds || !paths) return <TrackSkeleton />
 
-  const stations: Station[] = [
-    ...(paths[citadel.id]?.modules ?? []).filter((m) => m.lessons.length > 0).map((m): Station => ({
-      kind: 'lessons', key: m.id, title: m.title, summary: m.summary, done: m.lessons.every((l) => l.mastered), module: m,
+  const topics: Topic[] = [
+    ...(paths[citadel.id]?.modules ?? []).filter((m) => m.lessons.length > 0).map((m): Topic => ({
+      kind: 'lessons', key: m.id, title: displayTitle(m.title), sub: `Lessons · ${m.summary}`,
+      done: m.lessons.filter((l) => l.mastered).length, total: m.lessons.length, module: m,
     })),
-    ...citadel.worldIds.flatMap((id): Station[] => {
+    ...citadel.worldIds.flatMap((id): Topic[] => {
       const w = worlds.find((x) => x.id === id)
-      return w ? [{ kind: 'practice', key: String(w.id), title: topicName(w.name), summary: w.tagline || w.core_idea, done: w.total > 0 && w.solved === w.total, world: w }] : []
+      return w ? [{ kind: 'practice', key: String(w.id), title: topicName(w.name), sub: w.tagline || w.core_idea, done: w.solved, total: w.questions.length, world: w }] : []
     }),
   ]
-  if (!stations.length) return <div className="mx-auto max-w-[980px] px-[var(--shell-px)] py-10"><p style={{ color: 'var(--ds-text-2)' }}>Lessons and practice for {citadel.shortName} are being prepared.</p></div>
+  if (!topics.length) return <div className={`${shell} py-10`}><p style={{ color: 'var(--ds-text-2)' }}>Lessons and practice for {citadel.shortName} are being prepared.</p></div>
 
-  // Default: the module holding your next lesson, else the first topic with something left, else the first.
-  const asked = stations.findIndex((s) => s.key === params.get('module'))
-  const current = asked >= 0 ? asked : Math.max(0, stations.findIndex((s) =>
-    s.kind === 'lessons' ? s.module.lessons.some((l) => l.id === track.next?.id) : !s.done))
-  const station = stations[current]
-  const total = track.lessonsTotal + track.practiceTotal
-  const rail = (
-    <TrackRail
-      modules={stations.map((x) => ({ title: x.title, done: x.done, to: `?module=${x.key}` }))}
-      current={current}
-      fill={total ? (track.lessonsDone + track.practiceSolved) / total : 0}
-      note={station.kind === 'lessons'
-        ? `${station.module.lessons.filter((l) => l.mastered).length} of ${station.module.lessons.length} lessons done in this module`
-        : `${station.world.solved} of ${station.world.total} solved in this topic`}
-    />
-  )
-
-  return (
-    <div className="mx-auto max-w-[980px] px-[var(--shell-px)] pb-16">
-      {station.kind === 'lessons'
-        ? <LessonModuleView key={station.key} citadelId={citadel.id} module={station.module} rail={rail} />
-        : <TopicView key={station.key} world={station.world} rail={rail} />}
-    </div>
-  )
+  // Keyed by track so the open topics start fresh when you switch tracks.
+  return <TrackIndex key={citadel.id} citadel={citadel} track={track} topics={topics} />
 }
 
-function Head({ title, summary, children }: { title: string; summary: string; children?: ReactNode }) {
-  return (
-    <div className="pt-8 sm:pt-10 grid gap-6 md:grid-cols-[1fr_auto] md:items-end">
-      <div className="max-w-[60ch]">
-        <h1 className="ds-display text-[32px] sm:text-[38px] leading-[1.1] font-[650]">{title}</h1>
-        {summary && <p className="mt-2.5 text-[16.5px] leading-relaxed" style={{ color: 'var(--ds-text-2)' }}>{summary}</p>}
-      </div>
-      {children && <div className="flex flex-wrap gap-2.5 md:justify-end">{children}</div>}
-    </div>
-  )
+/** The one next thing: an unfinished lesson first (lessons open the track), then the next problem. */
+function nextStep(citadelId: string, track: TrackProgress, topics: Topic[]) {
+  if (track.next) {
+    const lesson = track.next
+    const started = track.lessonsDone > 0
+    const to = `/tracks/${citadelId}/${lesson.id}${citadelId === 'dsa' ? '?practice=contains-duplicate' : ''}`
+    return { label: `${started ? 'Continue' : 'Start'}: ${displayTitle(lesson.title)}`, to, topic: topics.find((t) => t.kind === 'lessons' && t.module.lessons.some((l) => l.id === lesson.id))?.key }
+  }
+  const qs = topics.flatMap((t) => (t.kind === 'practice' ? t.world.questions.map((q) => ({ q, key: t.key })) : []))
+  const pick = qs.find(({ q }) => q.progress.status === 'review_due') ?? qs.find(({ q }) => q.progress.status === 'in_progress') ?? qs.find(({ q }) => !q.progress.solved)
+  if (!pick) return null
+  return { label: `${pick.q.progress.status === 'new' ? 'Start' : 'Continue'}: ${pick.q.title}`, to: questUrl(pick.q), topic: pick.key }
 }
 
-function LessonModuleView({ citadelId, module, rail }: { citadelId: string; module: LessonModule; rail: ReactNode }) {
+function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: TrackProgress; topics: Topic[] }) {
+  const [params] = useSearchParams()
+  const navType = useNavigationType()
+  const { key: locationKey } = useLocation()
   const navigate = useNavigate()
+  const asked = params.get('module')
+  const next = nextStep(citadel.id, track, topics)
+  const valid = (k: string | null | undefined): k is string => !!k && topics.some((t) => t.key === k)
+  const [open, setOpen] = useState<string[]>(() => [valid(asked) ? asked : valid(next?.topic) ? next.topic : topics[0].key])
+  const [seen, setSeen] = useState(asked)
   const [skipping, setSkipping] = useState(false)
   const [skipError, setSkipError] = useState<string | null>(null)
-  const next = module.lessons.find((l) => l.ready && !l.mastered)
-  const lessonTo = (id: string) => `/tracks/${citadelId}/${id}`
-  // The DSA foundations hand you to the first practice problem when they finish.
-  const nextTo = next && (citadelId === 'dsa' ? `${lessonTo(next.id)}?practice=contains-duplicate` : lessonTo(next.id))
+
+  // A sidebar click while you are here changes ?module=: open that topic too (render-time state sync).
+  if (asked !== seen) {
+    setSeen(asked)
+    if (valid(asked) && !open.includes(asked)) setOpen([...open, asked])
+  }
+
+  useEffect(() => {
+    // Back/Forward restore their own scroll (AsyncScrollRestoration). The first page load is also a POP
+    // (key 'default'), and a shared ?module= link should still land on its topic.
+    if (!valid(asked) || (navType === 'POP' && locationKey !== 'default')) return
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    // Wait out the open animation (--ds-dur-accordion, 220ms): until then the page may be too short to reach the topic.
+    const timer = window.setTimeout(() => {
+      document.getElementById(`topic-${asked}`)?.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' })
+    }, reduce ? 0 : 240)
+    return () => window.clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the asked topic changes, not on every render
+  }, [asked])
 
   const skipToPractice = async () => {
     setSkipping(true)
     setSkipError(null)
     try {
-      await api.fastTrackPath(citadelId)
+      await api.fastTrackPath(citadel.id)
       // B-6: go back to where the learner was headed (?next=), else W01's first question.
       navigate(safeReturnPath(new URLSearchParams(window.location.search).get('next') ?? '/practice/contains-duplicate'))
     } catch (e) {
@@ -112,6 +116,71 @@ function LessonModuleView({ citadelId, module, rail }: { citadelId: string; modu
     }
   }
 
+  const total = track.lessonsTotal + track.practiceTotal
+  const title = STUDIO_TRACKS.find((t) => t.id === citadel.id)?.title ?? citadel.shortName
+
+  return (
+    <div className={`${shell} pb-16`}>
+      <div className="pt-8 sm:pt-10 grid gap-5 md:grid-cols-[1fr_auto] md:items-end">
+        <div>
+          <h1 className="ds-display text-[32px] sm:text-[38px] leading-[1.1] font-[650]">{title}</h1>
+          <p className="ds-num mt-2 text-[15px]" style={{ color: 'var(--ds-text-2)' }}>
+            {track.practiceTotal > 0 && `${track.practiceSolved} of ${track.practiceTotal} solved`}
+            {track.practiceTotal > 0 && track.lessonsTotal > 0 && ' · '}
+            {track.lessonsTotal > 0 && `${track.lessonsDone} of ${track.lessonsTotal} lessons`}
+          </p>
+        </div>
+        <div className="grid gap-2 justify-items-start md:justify-items-end">
+          {next && <Link to={next.to} className="ds-btn ds-btn--primary ds-btn--l">{next.label} <ArrowRight size={17} aria-hidden /></Link>}
+          {citadel.id === 'dsa' && track.next && !hostedAuthEnabled && (
+            <button type="button" className="ds-btn ds-btn--ghost ds-btn--s" disabled={skipping} aria-busy={skipping} onClick={skipToPractice}>
+              {skipping ? 'Unlocking practice…' : 'I already know Python, skip to practice'}
+            </button>
+          )}
+        </div>
+      </div>
+      {skipError && <div className="mt-3"><ErrorNote message={skipError} /></div>}
+      <TrackRail fill={total ? (track.lessonsDone + track.practiceSolved) / total : 0} />
+
+      <Accordion.Root type="multiple" value={open} onValueChange={setOpen} className="ds-topics mt-8">
+        {topics.map((t, i) => <TopicItem key={t.key} topic={t} n={i + 1} citadelId={citadel.id} />)}
+      </Accordion.Root>
+    </div>
+  )
+}
+
+function TopicItem({ topic: t, n, citadelId }: { topic: Topic; n: number; citadelId: string }) {
+  const openGuide = useGrimoire()
+  const unit = t.kind === 'lessons' ? 'lessons done' : 'solved'
+  return (
+    <Accordion.Item value={t.key} id={`topic-${t.key}`} className="ds-topic">
+      <Accordion.Header className="ds-topic-head">
+        <span className="ds-topic-n" aria-hidden>{two(n)}</span>
+        {/* The trigger's ::after covers the whole row, so the count, bar and chevron toggle too. */}
+        <Accordion.Trigger className="ds-topic-trigger">
+          <span className="ds-topic-title">{t.title}</span>
+          <span className="ds-topic-sub">{t.sub}</span>
+          <span className="sr-only">, {t.done} of {t.total} {unit}</span>
+        </Accordion.Trigger>
+        {t.kind === 'practice'
+          ? <button type="button" className="ds-topic-guide" aria-label={`Topic guide: ${t.title}`} onClick={() => openGuide(t.world.id)}>
+              <FileText size={15} aria-hidden /><span>Topic guide</span>
+            </button>
+          : <span aria-hidden />}
+        <span className="ds-topic-count ds-num" aria-hidden>{t.done} / {t.total}</span>
+        <span className="ds-topic-bar" aria-hidden><span style={{ '--fill': t.total ? t.done / t.total : 0 } as CSSProperties} /></span>
+        <ChevronDown size={17} className="ds-topic-chev" aria-hidden />
+      </Accordion.Header>
+      <Accordion.Content className="ds-accordion-content">
+        {t.kind === 'lessons' ? <LessonList citadelId={citadelId} module={t.module} /> : <QuestionList world={t.world} />}
+      </Accordion.Content>
+    </Accordion.Item>
+  )
+}
+
+function LessonList({ citadelId, module }: { citadelId: string; module: LessonModule }) {
+  const next = module.lessons.find((l) => l.ready && !l.mastered)
+  const lessonTo = (id: string) => `/tracks/${citadelId}/${id}`
   const rows: LessonRowData[] = module.lessons.map((l) => {
     const first = l.prerequisite_details.find((p) => !p.mastered)
     return {
@@ -124,70 +193,45 @@ function LessonModuleView({ citadelId, module, rail }: { citadelId: string; modu
       first: first && { title: displayTitle(first.title), to: lessonTo(first.id) },
     }
   })
-
   return <>
-    <Head title={displayTitle(module.title)} summary={module.summary}>
-      {next && nextTo && <Link to={nextTo} className="ds-btn ds-btn--primary ds-btn--l">{module.lessons.some((l) => l.mastered) ? 'Continue' : 'Start'}: {displayTitle(next.title)} <ArrowRight size={17} aria-hidden /></Link>}
-      {citadelId === 'dsa' && next && !hostedAuthEnabled && (
-        <button type="button" className="ds-btn ds-btn--secondary ds-btn--l" disabled={skipping} aria-busy={skipping} onClick={skipToPractice}>
-          {skipping ? 'Unlocking practice…' : 'I already know Python, skip to practice'}
-        </button>
-      )}
-    </Head>
-    {skipError && <div className="mt-3"><ErrorNote message={skipError} /></div>}
-    {rail}
-
-    <h2 className="ds-display text-[20px] font-[650] mt-12 mb-4">Lessons in this module</h2>
-    <ol className="ds-index">{rows.map((r, i) => <LessonRow key={r.key} n={i + 1} lesson={r} />)}</ol>
-
+    <Rows rows={rows} />
     {module.practice_challenges.length > 0 && <>
-      <h2 className="ds-display text-[20px] font-[650] mt-12 mb-1.5">Practice with these ideas</h2>
-      <p className="mb-4 text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>
-        {module.completed ? 'You have the ideas. Try them on a new problem.' : 'Best after the lessons above, but open whenever you like.'}
-      </p>
-      <ol className="ds-index">
-        {module.practice_challenges.map((c, i) => <LessonRow key={c.slug} n={i + 1} lesson={{ key: c.slug, title: c.title, summary: '', state: 'next', to: `/practice/${c.slug}` }} />)}
-      </ol>
+      <p className="ds-topic-caption">Practice with these ideas</p>
+      <Rows rows={module.practice_challenges.map((c) => ({ key: c.slug, title: c.title, summary: '', state: 'next', to: `/practice/${c.slug}` }))} />
     </>}
   </>
 }
 
-function TopicView({ world, rail }: { world: World; rail: ReactNode }) {
-  const openGuide = useGrimoire()
-  const next = world.questions.find((q) => q.progress.status === 'review_due' || q.progress.status === 'in_progress') ?? world.questions.find((q) => !q.progress.solved)
-  const rows: LessonRowData[] = world.questions.map((q) => {
-    const tone = DIFFICULTY_TONE[q.difficulty]
-    return {
-      key: q.slug,
-      title: q.title,
-      summary: q.patterns.slice(0, 2).join(' · '),
-      state: q.progress.solved && q.progress.status !== 'review_due' ? 'done' : q.slug === next?.slug ? 'current' : 'next',
-      note: q.progress.status === 'review_due' ? 'Review due' : q.progress.status === 'in_progress' ? 'In progress' : 'Up next',
-      to: questUrl(q),
-      tag: <span className="ds-badge" style={tone ? { color: `var(--ds-${tone})`, background: `var(--ds-${tone}-soft)`, borderColor: 'transparent' } : undefined}>{q.difficulty}</span>,
-    }
-  })
+function QuestionList({ world }: { world: World }) {
+  if (!world.questions.length) return <p className="ds-topic-caption">Questions for this topic are being prepared. The topic guide is ready.</p>
+  const next = world.questions.find((q) => q.progress.status === 'review_due' || q.progress.status === 'in_progress')
+  return <Rows rows={world.questions.map((q) => questionRow(q, q.slug === next?.slug))} />
+}
 
-  return <>
-    <Head title={topicName(world.name)} summary={world.tagline || world.core_idea}>
-      {next && <Link to={questUrl(next)} className="ds-btn ds-btn--primary ds-btn--l">{next.progress.status === 'new' ? 'Start practice' : 'Continue practice'} <ArrowRight size={17} aria-hidden /></Link>}
-      <button type="button" className="ds-btn ds-btn--secondary ds-btn--l" onClick={() => openGuide(world.id)}><FileText size={16} aria-hidden /> Topic guide</button>
-    </Head>
-    {rail}
+function questionRow(q: QuestionSummary, isNext: boolean): LessonRowData {
+  const s = q.progress.status
+  const tone = TONE[q.difficulty]
+  return {
+    key: q.slug,
+    title: q.title,
+    summary: q.patterns.slice(0, 2).join(' · '),
+    state: s === 'solved' ? 'done' : isNext || s === 'review_due' || s === 'in_progress' ? 'current' : 'next',
+    note: s === 'review_due' ? 'Review due' : 'In progress',
+    to: questUrl(q),
+    tag: <span className="ds-badge" style={tone ? { color: `var(--ds-${tone})`, background: `var(--ds-${tone}-soft)`, borderColor: 'transparent' } : undefined}>{q.difficulty}</span>,
+  }
+}
 
-    <h2 className="ds-display text-[20px] font-[650] mt-12 mb-4">Practice in this topic</h2>
-    {rows.length
-      ? <ol className="ds-index">{rows.map((r, i) => <LessonRow key={r.key} n={i + 1} lesson={r} />)}</ol>
-      : <p style={{ color: 'var(--ds-text-2)' }}>Questions for this topic are being prepared. The topic guide is ready.</p>}
-  </>
+function Rows({ rows }: { rows: LessonRowData[] }): ReactNode {
+  return <ol className="ds-index ds-index--dense ds-index--nested">{rows.map((r, i) => <LessonRow key={r.key} n={i + 1} lesson={r} />)}</ol>
 }
 
 function TrackSkeleton() {
   return (
-    <div className="mx-auto max-w-[980px] px-[var(--shell-px)] pb-16" role="status" aria-label="Loading track">
-      <div className="pt-8 sm:pt-10 grid gap-3"><Skeleton className="h-10 w-80 max-w-full rounded-md" /><Skeleton className="h-4 w-[28rem] max-w-full rounded" /></div>
-      <Skeleton className="mt-9 h-24 rounded-[var(--ds-radius-m)]" />
-      <div className="mt-12 grid gap-3">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-16 rounded-[var(--ds-radius-s)]" />)}</div>
+    <div className={`${shell} pb-16`} role="status" aria-label="Loading track">
+      <div className="pt-8 sm:pt-10 grid gap-3"><Skeleton className="h-10 w-72 max-w-full rounded-md" /><Skeleton className="h-4 w-56 rounded" /></div>
+      <Skeleton className="mt-9 h-px" />
+      <div className="mt-8 grid gap-2">{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-14 rounded-[var(--ds-radius-s)]" />)}</div>
     </div>
   )
 }
