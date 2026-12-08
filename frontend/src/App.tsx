@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ChevronRight, Search } from 'lucide-react'
-import { Link, Navigate, Outlet, useLocation } from 'react-router-dom'
+import { Link, Navigate, Outlet, ScrollRestoration, useLocation } from 'react-router-dom'
 import { StudySidebar, StudyNavigationDrawer } from './components/StudyNavigation'
 import AccountMenu from './components/AccountMenu'
 import CommandPalette, { openCommandPalette } from './components/CommandPalette'
@@ -160,10 +160,6 @@ function AppShell() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
   useEffect(() => {
-    if (hash) requestAnimationFrame(() => document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' }))
-    else window.scrollTo({ top: 0, behavior: 'instant' })
-  }, [pathname, hash])
-  useEffect(() => {
     const names: Record<string, string> = { '/app': 'Studio', '/curriculum': 'Table of Contents', '/stats': 'Telemetry', '/finder': 'Pattern Finder', '/system-design': 'System Design', '/resume-grill': 'Resume Grill', '/playground': 'Sandbox', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
     const subject = /^\/(?:citadel|learn)\/([^/]+)/.exec(pathname)
     const title = names[pathname] ?? (subject ? getCitadel(subject[1]).shortName : pathname.startsWith('/lesson/') ? 'Lesson' : pathname.startsWith('/q/') ? 'Coding practice' : 'Learning workspace')
@@ -199,6 +195,8 @@ function AppShell() {
       <main id="main-content" tabIndex={-1} className={isFullscreenIde ? 'h-full w-full overflow-hidden' : ''}>
         <ErrorBoundary key={pathname} fallbackTitle="Workspace encountered an unexpected error">
           <Outlet />
+          {/* B-2: new pages open at the top (or at #hash); Back/Forward return to where you were. */}
+          <ScrollRestoration />
         </ErrorBoundary>
       </main>
     </div>

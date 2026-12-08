@@ -456,7 +456,8 @@ export function AuthForm({
         </p>
       </div>
 
-      {authMode !== 'reset' && (
+      {/* B-8: offer Google only where it is actually configured. */}
+      {authMode !== 'reset' && (isHosted || auth.googleEnabled) && (
         <div className="mb-5 space-y-3">
           <button
             type="button"
@@ -480,12 +481,8 @@ export function AuthForm({
                   setIsLoading(false)
                   setErrors({ general: err instanceof Error ? err.message : 'Google sign-in failed. Try again.' })
                 }
-              } else if (auth.googleEnabled) {
-                window.location.assign(`/api/local-auth/google/login?next=${encodeURIComponent(returnNext)}`)
               } else {
-                setErrors({
-                  general: `Google sign-in isn't enabled on this local server yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to backend/.env (authorized redirect URI: ${window.location.origin}/api/local-auth/google/callback), or use your local account below.`,
-                })
+                window.location.assign(`/api/local-auth/google/login?next=${encodeURIComponent(returnNext)}`)
               }
             }}
             className="flex w-full min-h-[44px] items-center justify-center gap-2.5 rounded-xl border border-white/[0.12] bg-white/[0.06] px-4 py-2.5 text-sm font-medium text-[#f4f6f5] transition-colors hover:bg-white/[0.1] active:scale-[0.99] disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00FF88]/50"

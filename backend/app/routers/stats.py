@@ -456,7 +456,8 @@ def get_stats(session: Session = Depends(get_session), user_id: str | None = Dep
             "attempts": c["attempts"],
             "solved": c["solved"],
         }
-        for c in attempted_candidates[:5]
+        # B-10: "Worth another try" needs at least one real attempt.
+        for c in [c for c in attempted_candidates if c["attempts"] > 0][:5]
     ]
 
     # 6. Activity for past 20 weeks (140 days) & this week (7 days) + Streak

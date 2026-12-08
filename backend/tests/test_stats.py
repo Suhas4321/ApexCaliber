@@ -132,6 +132,17 @@ def test_stats_rust_camps_detection(client: TestClient):
     assert q2.slug in weak_slugs
 
 
+def test_weakest_lessons_skip_zero_attempts(client: TestClient):
+    # B-10: a question only studied (no attempt) must not be suggested as "worth another try".
+    with SessionLocal() as db:
+        q = db.query(Question).all()[2]
+        db.merge(Progress(user_id="local", question_slug=q.slug, attempts=0, studied_solution=True))
+        db.commit()
+    data = client.get("/api/stats").json()
+    assert q.slug not in [w["slug"] for w in data["weakest_lessons"]]
+    assert all(w["attempts"] > 0 for w in data["weakest_lessons"])
+
+
 def test_streak_hotfix_tickets_and_overclock():
     from app.routers.stats import calculate_streak_details
 

@@ -51,7 +51,8 @@ function saveWorkspaceStorage(
   state: { step: WorkspaceStep; step1Cleared: boolean; drillsSkipped: boolean },
 ) {
   try {
-    sessionStorage.setItem(workspaceStorageKey(slug), JSON.stringify(state))
+    // B-4: localStorage so a new tab (or a reopened browser) resumes the same step.
+    localStorage.setItem(workspaceStorageKey(slug), JSON.stringify(state))
   } catch {
     /* storage may be unavailable in restricted contexts */
   }
@@ -146,7 +147,7 @@ function QuestionWorkspace() {
 
         let rawSaved: string | null = null
         try {
-          rawSaved = sessionStorage.getItem(workspaceStorageKey(slug))
+          rawSaved = localStorage.getItem(workspaceStorageKey(slug))
         } catch {
           rawSaved = null
         }
