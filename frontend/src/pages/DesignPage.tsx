@@ -11,6 +11,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import * as Dialog from '@radix-ui/react-dialog'
+import { MotionConfig } from 'motion/react'
 import {
   ArrowRight, BarChart3, BookOpen, Check, ChevronRight, Code2, Flame, Home, Loader2, Lock, LogOut, Menu, Moon,
   PanelLeft, ScanSearch, Search, Settings, Shapes, Sun, Terminal, User, X,
@@ -107,6 +108,7 @@ export default function DesignPage() {
   }, [])
 
   return (
+    <MotionConfig reducedMotion="user">
     <Nav.Provider value={{ view, to, focus, setFocus }}>
       <div ref={rootRef} data-ds data-mode={mode} className="min-h-screen lg:flex" style={{ background: 'var(--ds-bg)' }}>
         {/* Desktop: sidebar on the page ground; collapses to an icon rail. */}
@@ -146,6 +148,7 @@ export default function DesignPage() {
         </div>
       </div>
     </Nav.Provider>
+    </MotionConfig>
   )
 }
 

@@ -6,12 +6,14 @@
  * template: Scenario → Requirements → First cut → Better design → Predict → Deep dive → Trade-offs
  * → Interview card → Practice. Sample content; the scenario is labelled illustrative.
  */
-import { useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import * as Dialog from '@radix-ui/react-dialog'
-import { ArrowLeft, ArrowRight, Check, Clock, ListTree, Maximize2, Minimize2, PenLine, Play, X } from 'lucide-react'
+import { AnimatePresence, motion, useScroll } from 'motion/react'
+import { ArrowLeft, ArrowRight, Check, Clock, ListTree, Maximize2, Minimize2, PenLine, Play, RotateCcw, X } from 'lucide-react'
 import '@fontsource-variable/source-serif-4'
 import { useNav } from '../design/nav'
+import { CountUp, DrawCheck, StatefulButton } from '../design/motion'
 
 const OUTLINE: { group: string; lessons: string[] }[] = [
   { group: 'Foundations', lessons: ['How to approach a design question', 'Caching and where it lives', 'Load balancing', 'SQL or NoSQL', 'Queues and async work', 'Replication and consistency'] },
@@ -20,8 +22,14 @@ const OUTLINE: { group: string; lessons: string[] }[] = [
 ]
 // Lesson numbers run across groups: where each group starts.
 const STARTS = OUTLINE.map((_, gi) => OUTLINE.slice(0, gi).reduce((a, g) => a + g.lessons.length, 0))
-const DONE = new Set(['How to approach a design question'])
-const CURRENT = 'Caching and where it lives'
+const ORDER = OUTLINE.flatMap((g) => g.lessons)
+const FIRST_DONE = ['How to approach a design question']
+
+/** Lesson progress for this page: which stations are done, which is current, which was just finished. */
+type Progress = { done: Set<string>; current: string; justDone: string | null; finish: () => void; reset: () => void }
+const ProgressCtx = createContext<Progress | null>(null)
+const useProgress = () => useContext(ProgressCtx)!
+const wait = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
 
 const SECTIONS = [
   ['scenario', 'Scenario'], ['requirements', 'Requirements'], ['first-cut', 'First cut'], ['add-cache', 'Add a cache'],
@@ -31,6 +39,15 @@ const SECTIONS = [
 export default function LessonPage() {
   const { focus, setFocus } = useNav()
   const [active, setActive] = useState<string>(SECTIONS[0][0])
+  const [done, setDone] = useState(() => new Set(FIRST_DONE))
+  const [justDone, setJustDone] = useState<string | null>(null)
+  const current = ORDER.find((l) => !done.has(l)) ?? ORDER[ORDER.length - 1]
+  const progress: Progress = {
+    done, current, justDone,
+    finish: () => { setJustDone(current); setDone(new Set([...done, current])) },
+    reset: () => { setJustDone(null); setDone(new Set(FIRST_DONE)) },
+  }
+  const articleRef = useRef<HTMLElement>(null)
 
   // Scroll-spy: the section nearest the top of the reading area is "current" in On this page.
   useEffect(() => {
@@ -51,6 +68,7 @@ export default function LessonPage() {
   }, [focus, setFocus])
 
   return (
+    <ProgressCtx.Provider value={progress}>
     <div className={`ds-lesson mx-auto pt-6 sm:pt-8 grid gap-10 ${focus ? 'max-w-[760px]' : 'max-w-[1480px] lg:grid-cols-[256px_minmax(0,1fr)] xl:grid-cols-[256px_minmax(0,1fr)_232px] xl:gap-14'}`}>
       {!focus && (
         <aside className="hidden lg:block sticky top-[76px] self-start max-h-[calc(100vh-96px)] overflow-y-auto ds-scroll-quiet pb-6" aria-label="System Design lessons">
@@ -58,7 +76,7 @@ export default function LessonPage() {
         </aside>
       )}
 
-      <article className="min-w-0">
+      <article ref={articleRef} className="min-w-0">
         {/* Toolbar: where you are, and the reading controls. */}
         <div className="flex flex-wrap items-center gap-2 text-[13.5px]" style={{ color: 'var(--ds-text-2)' }}>
           {!focus && <OutlineDrawer />}
@@ -165,7 +183,7 @@ export default function LessonPage() {
           </Section>
 
           <Section id="interview" n={8} title="Interview card">
-            <InterviewCard />
+            <FlashcardDeck />
           </Section>
 
           <Section id="practice" n={9} title="Practice">
@@ -183,7 +201,9 @@ export default function LessonPage() {
           </Section>
         </div>
 
-        <nav className="mt-16 pt-6 border-t grid gap-3 sm:grid-cols-2" style={{ borderColor: 'var(--ds-line)' }} aria-label="Lesson navigation">
+        <FinishLesson />
+
+        <nav className="mt-10 pt-6 border-t grid gap-3 sm:grid-cols-2" style={{ borderColor: 'var(--ds-line)' }} aria-label="Lesson navigation">
           <a href="#top" className="ds-card-link rounded-[var(--ds-radius-m)] border p-4 no-underline" style={{ borderColor: 'var(--ds-line)', color: 'var(--ds-text)' }}>
             <span className="flex items-center gap-1.5 text-[13px]" style={{ color: 'var(--ds-text-2)' }}><ArrowLeft size={14} aria-hidden /> Previous</span>
             <span className="font-[600]">How to approach a design question</span>
@@ -198,12 +218,73 @@ export default function LessonPage() {
       {!focus && (
         <aside className="hidden xl:block sticky top-[76px] self-start" aria-label="On this page">
           <p className="text-[13px] font-[600] mb-3" style={{ color: 'var(--ds-text-3)' }}>On this page</p>
-          <ol className="grid">
-            {SECTIONS.map(([id, label]) => (
-              <li key={id}><a href={`#${id}`} className="ds-toc-link" aria-current={active === id ? 'true' : undefined}>{label}</a></li>
-            ))}
-          </ol>
+          <Contents active={active} articleRef={articleRef} />
         </aside>
+      )}
+    </div>
+    </ProgressCtx.Provider>
+  )
+}
+
+/**
+ * On this page. One marker slides to the section you are reading (200 ms), and a faint line fills
+ * with your scroll through the lesson. Both follow your own scrolling; nothing plays by itself.
+ */
+function Contents({ active, articleRef }: { active: string; articleRef: React.RefObject<HTMLElement | null> }) {
+  const listRef = useRef<HTMLOListElement>(null)
+  const markerRef = useRef<HTMLSpanElement>(null)
+  const { scrollYProgress } = useScroll({ target: articleRef, offset: ['start start', 'end end'] })
+  useLayoutEffect(() => {
+    const link = listRef.current?.querySelector<HTMLElement>('[aria-current="true"]')
+    if (link && markerRef.current) {
+      markerRef.current.style.height = `${link.offsetHeight}px`
+      markerRef.current.style.transform = `translateY(${link.offsetTop}px)`
+    }
+  }, [active])
+  return (
+    <ol ref={listRef} className="relative grid">
+      <span aria-hidden className="absolute left-0 top-0 bottom-0 w-[2px] rounded-full" style={{ background: 'var(--ds-line)' }} />
+      <motion.span aria-hidden className="absolute left-0 top-0 bottom-0 w-[2px] rounded-full origin-top"
+        style={{ scaleY: scrollYProgress, background: 'color-mix(in srgb, var(--ds-accent) 35%, var(--ds-line))' }} />
+      <span ref={markerRef} aria-hidden className="ds-toc-marker absolute left-0 top-0 w-[2px] rounded-full" style={{ background: 'var(--ds-accent)' }} />
+      {SECTIONS.map(([id, label]) => (
+        <li key={id}><a href={`#${id}`} className="ds-toc-link" aria-current={active === id ? 'true' : undefined}>{label}</a></li>
+      ))}
+    </ol>
+  )
+}
+
+/**
+ * End of lesson. Marking it done saves, shows a ✓, then the route moves on: the finished station
+ * fills, the line grows to the next station, and the count ticks up (the "dot to dot" moment).
+ */
+function FinishLesson() {
+  const { current, justDone, finish, reset } = useProgress()
+  return (
+    <div className="mt-14 rounded-[var(--ds-radius-l)] border p-5 sm:p-6 flex flex-wrap items-center gap-4" style={{ borderColor: 'var(--ds-line)', background: 'var(--ds-bg)' }}>
+      {justDone ? (
+        <div className="ds-reveal flex flex-wrap items-center gap-3 w-full">
+          <span className="grid place-items-center size-9 rounded-full" style={{ background: 'var(--ds-success-soft)' }}><DrawCheck size={18} color="var(--ds-success)" /></span>
+          <span className="grid">
+            <span className="font-[650]">Lesson done</span>
+            <span className="text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>Next station: {current}</span>
+          </span>
+          <span className="ml-auto flex gap-2">
+            <button className="ds-btn ds-btn--ghost ds-btn--s" onClick={reset}><RotateCcw size={14} aria-hidden /> Replay</button>
+            <a href="#top" className="ds-btn ds-btn--primary ds-btn--s no-underline">Next lesson <ArrowRight size={15} aria-hidden /></a>
+          </span>
+        </div>
+      ) : (
+        <>
+          <span className="grid">
+            <span className="font-[650]">Finished reading?</span>
+            <span className="text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>Mark it done and your route moves to the next station.</span>
+          </span>
+          <span className="ml-auto">
+            <StatefulButton label="Mark lesson done" busyLabel="Saving" doneLabel="Done"
+              run={async () => { await wait(600); window.setTimeout(finish, 450) }} />
+          </span>
+        </>
       )}
     </div>
   )
@@ -213,11 +294,12 @@ export default function LessonPage() {
 
 function LessonOutline({ onNavigate }: { onNavigate?: () => void }) {
   const { to } = useNav()
+  const { done, current, justDone } = useProgress()
   return (
     <div>
       <Link to={to('home')} onClick={onNavigate} className="flex items-center gap-2 font-[650] text-[15px] no-underline" style={{ color: 'var(--ds-text)' }}>
         <span className="ds-line-bullet" style={{ background: 'var(--ds-track-system-design)' }} aria-hidden /> System Design
-        <span className="ml-auto ds-num text-[13px] font-[500]" style={{ color: 'var(--ds-text-3)' }}>1/27</span>
+        <span className="ml-auto text-[13px] font-[500]" style={{ color: 'var(--ds-text-3)' }}><CountUp value={done.size} />/{ORDER.length}</span>
       </Link>
       {OUTLINE.map((g, gi) => (
         <div key={g.group} className="mt-5">
@@ -225,18 +307,39 @@ function LessonOutline({ onNavigate }: { onNavigate?: () => void }) {
           <ol className="grid gap-px">
             {g.lessons.map((l, li) => {
               const n = STARTS[gi] + li + 1
-              const done = DONE.has(l), current = l === CURRENT
+              const isDone = done.has(l), isCurrent = l === current, fresh = l === justDone
+              const last = li === g.lessons.length - 1
               return (
-                <li key={l}>
-                  <a href="#top" onClick={onNavigate} aria-current={current ? 'page' : undefined}
-                    className="ds-station-link flex items-start gap-2.5 px-2 py-[6px] rounded-[var(--ds-radius-s)] no-underline text-[13.5px] leading-snug"
-                    style={current ? { background: 'var(--ds-sunken)', color: 'var(--ds-text)', fontWeight: 650 } : { color: 'var(--ds-text-2)' }}>
-                    <span className="mt-[1px] grid place-items-center size-4 shrink-0 rounded-full" aria-hidden style={{
-                      border: `2px solid ${done ? 'var(--ds-success)' : current ? 'var(--ds-track-system-design)' : 'var(--ds-line-strong)'}`,
-                      background: done ? 'var(--ds-success)' : 'transparent',
-                    }}>{done && <Check size={10} strokeWidth={3.5} color="var(--ds-surface)" />}</span>
+                <li key={l} className="relative">
+                  {/* Route line to the next station: travelled once this lesson is done. */}
+                  {!last && (
+                    <span aria-hidden className="absolute left-[15px] top-[24px] -bottom-[8px] w-[2px] rounded-full" style={{ background: 'var(--ds-line)' }}>
+                      {isDone && (
+                        <motion.span className="absolute inset-0 rounded-full origin-top" style={{ background: 'var(--ds-success)' }}
+                          initial={fresh ? { scaleY: 0 } : false} animate={{ scaleY: 1 }}
+                          transition={{ duration: 0.5, ease: [0.23, 1, 0.32, 1], delay: 0.15 }} />
+                      )}
+                    </span>
+                  )}
+                  <a href="#top" onClick={onNavigate} aria-current={isCurrent ? 'page' : undefined}
+                    className="ds-station-link relative flex items-start gap-2.5 px-2 py-[6px] rounded-[var(--ds-radius-s)] no-underline text-[13.5px] leading-snug"
+                    style={isCurrent ? { background: 'var(--ds-sunken)', color: 'var(--ds-text)', fontWeight: 650 } : { color: 'var(--ds-text-2)' }}>
+                    <span className="relative mt-[1px] grid place-items-center size-4 shrink-0 rounded-full" aria-hidden style={{
+                      border: `2px solid ${isDone ? 'var(--ds-success)' : isCurrent ? 'var(--ds-track-system-design)' : 'var(--ds-line-strong)'}`,
+                      background: 'var(--ds-surface)',
+                      // The new current station lights up after the line has reached it.
+                      transition: 'border-color 200ms var(--ds-ease-out) 550ms',
+                    }}>
+                      {isDone && (
+                        <motion.span key={fresh ? 'fresh' : 'done'} className="absolute -inset-[2px] grid place-items-center rounded-full" style={{ background: 'var(--ds-success)' }}
+                          initial={fresh ? { scale: 0.6, opacity: 0 } : false} animate={{ scale: 1, opacity: 1 }}
+                          transition={{ type: 'spring', duration: 0.4, bounce: 0.2 }}>
+                          <Check size={10} strokeWidth={3.5} color="var(--ds-surface)" />
+                        </motion.span>
+                      )}
+                    </span>
                     <span className="ds-num w-4 shrink-0 text-right" style={{ color: 'var(--ds-text-3)', fontWeight: 450 }}>{n}</span>
-                    <span>{l}{done && <span className="sr-only"> (done)</span>}</span>
+                    <span>{l}{isDone && <span className="sr-only"> (done)</span>}</span>
                   </a>
                 </li>
               )
@@ -395,44 +498,118 @@ function Predict() {
           return (
             <button key={c} role="radio" aria-checked={picked === i} disabled={picked !== null} onClick={() => setPicked(i)} className="ds-choice" data-result={result}>
               <span className="ds-choice__dot" aria-hidden /> <span className="ds-num">{c}</span>
-              {result === 'correct' && <Check size={16} className="ml-auto" style={{ color: 'var(--ds-success)' }} aria-label="correct" />}
+              {result === 'correct' && <span className="ml-auto"><DrawCheck size={16} color="var(--ds-success)" label="correct" /></span>}
             </button>
           )
         })}
       </div>
       <div aria-live="polite">
         {picked !== null && (
-          <div className="mt-4 ds-prose max-w-[64ch]">
+          <div className="mt-4 ds-prose ds-reveal max-w-[64ch]">
             <p><strong>{picked === answer ? 'Right.' : 'Not quite.'}</strong> The entry expires 60 seconds after it was written, at 10:00:30. Until then every reader gets the old price; the first read after that misses, loads the new price and caches it again.</p>
           </div>
         )}
-        {picked !== null && <button className="ds-btn ds-btn--ghost ds-btn--s mt-3" onClick={() => setPicked(null)}>Try again</button>}
+        {picked !== null && <button className="ds-btn ds-btn--ghost ds-btn--s mt-3 ds-reveal" style={{ animationDelay: '60ms' }} onClick={() => setPicked(null)}>Try again</button>}
       </div>
     </div>
   )
 }
 
-export function InterviewCard() {
+type Card = { id: string; q: string; weak: string; short: string; long: string }
+const CARDS: Card[] = [
+  {
+    id: 'forever', q: 'Why not cache everything forever?',
+    weak: '“Because memory is expensive.” True, but it misses the real problem: correctness.',
+    short: 'A cache is a copy. Without expiry or invalidation the copy drifts from the database, so users see wrong data. A TTL bounds how wrong it can be.',
+    long: 'Two reasons. Correctness: a copy without expiry can stay stale indefinitely, so I delete keys on write and keep a TTL as a safety net for lost deletes. Cost: memory is finite, so the cache evicts with a policy like LRU, and caching cold data just pushes out hot data. I size the TTL from how stale each field may be: a few seconds for stock counts, while checkout always reads the database.',
+  },
+  {
+    id: 'aside', q: 'What is cache-aside, in one breath?',
+    weak: '“The cache sits beside the database.” That names it without saying who does what.',
+    short: 'The app owns the cache. On a read it checks the cache, and on a miss it reads the database and fills the cache. On a write it updates the database and deletes the key.',
+    long: 'The application talks to both stores; the cache never talks to the database. Reads: try the cache, on a miss load from the database and set the key with a TTL. Writes: update the database first, then delete the key, so the next read refills it. It is simple and only caches what is actually read, but the first read after every write is a miss, and a delete that fails leaves stale data until the TTL runs out.',
+  },
+  {
+    id: 'through', q: 'When would you pick write-through over cache-aside?',
+    weak: '“When writes matter more.” Too vague to act on.',
+    short: 'When data is read soon after it is written and a miss right after a write is too slow. Write-through updates the cache on every write, so reads stay warm.',
+    long: 'Write-through writes to the cache and the database together, so a fresh write is already cached. That suits read-after-write paths like a profile you just edited. The costs: every write is slower because it touches two stores, and you cache data nobody may read. I still keep a TTL. For write-heavy data that is rarely read, cache-aside is the better default.',
+  },
+]
+
+/**
+ * Interview flashcards. A card lifts slightly on hover; clicking grows it into a large view
+ * (shared layout, 350 ms drawer curve) and closing shrinks it back into its slot.
+ */
+export function FlashcardDeck() {
+  const [openId, setOpenId] = useState<string | null>(null)
+  const container = typeof document !== 'undefined' ? document.querySelector<HTMLElement>('[data-ds]') : null
+  const card = CARDS.find((c) => c.id === openId)
+  const triggers = useRef<Record<string, HTMLButtonElement | null>>({})
+  const lastId = useRef<string | null>(null)
+  return (
+    <div className="grid gap-3 sm:grid-cols-3">
+      {CARDS.map((c, i) => (
+        <motion.button key={c.id} ref={(el) => { triggers.current[c.id] = el }} onClick={() => { lastId.current = c.id; setOpenId(c.id) }}
+          aria-haspopup="dialog" layoutId={openId === c.id ? undefined : `card-${c.id}`} transition={MORPH}
+          className="ds-lift text-left rounded-[var(--ds-radius-l)] border p-4 grid content-between gap-6 min-h-[148px]"
+          style={{ borderColor: 'var(--ds-line)', background: 'var(--ds-surface)', borderRadius: 12, opacity: openId === c.id ? 0 : 1 }}>
+          <span className="text-[12.5px] font-[600]" style={{ color: 'var(--ds-text-3)' }}>Card {i + 1} of {CARDS.length}</span>
+          <span className="font-[650] text-[16px] leading-snug" style={{ color: 'var(--ds-text)' }}>{c.q}</span>
+        </motion.button>
+      ))}
+      <Dialog.Root open={!!card} onOpenChange={(o) => { if (!o) setOpenId(null) }}>
+        <AnimatePresence>
+          {card && (
+            <Dialog.Portal forceMount container={container}>
+              <Dialog.Overlay asChild forceMount>
+                <motion.div className="fixed inset-0 z-40" style={{ background: 'rgb(0 0 0 / 0.45)' }}
+                  initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} />
+              </Dialog.Overlay>
+              <div className="fixed inset-0 z-50 grid place-items-center p-4 pointer-events-none">
+                <Dialog.Content asChild forceMount aria-describedby={undefined}
+                  onCloseAutoFocus={(e) => { e.preventDefault(); if (lastId.current) triggers.current[lastId.current]?.focus() }}>
+                  <motion.div layoutId={`card-${card.id}`} transition={MORPH}
+                    className="pointer-events-auto w-full max-w-[640px] max-h-[85vh] overflow-y-auto border"
+                    style={{ borderColor: 'var(--ds-line)', background: 'var(--ds-surface)', borderRadius: 16, boxShadow: 'var(--ds-shadow-overlay)' }}>
+                    <BigCard card={card} />
+                  </motion.div>
+                </Dialog.Content>
+              </div>
+            </Dialog.Portal>
+          )}
+        </AnimatePresence>
+      </Dialog.Root>
+    </div>
+  )
+}
+
+const MORPH = { duration: 0.35, ease: [0.32, 0.72, 0, 1] as const }
+
+function BigCard({ card }: { card: Card }) {
   const [long, setLong] = useState(false)
   return (
-    <div className="rounded-[var(--ds-radius-l)] border overflow-hidden" style={{ borderColor: 'var(--ds-line)' }}>
-      <p className="px-5 sm:px-6 py-4 font-[650] text-[17px] border-b" style={{ borderColor: 'var(--ds-line)', background: 'var(--ds-sunken)' }}>“Why not cache everything forever?”</p>
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { duration: 0.2, delay: 0.12 } }} exit={{ opacity: 0, transition: { duration: 0.1 } }}>
+      <div className="flex items-start gap-3 px-5 sm:px-6 py-4 border-b" style={{ borderColor: 'var(--ds-line)', background: 'var(--ds-sunken)' }}>
+        <Dialog.Title className="font-[650] text-[18px] leading-snug">“{card.q}”</Dialog.Title>
+        <Dialog.Close className="ds-btn ds-btn--ghost ds-btn--s !px-2 ml-auto -mr-2 -mt-1" aria-label="Close card" style={{ color: 'var(--ds-text-2)' }}><X size={18} aria-hidden /></Dialog.Close>
+      </div>
       <dl className="px-5 sm:px-6 py-5 grid gap-5">
         <div>
           <dt className="text-[13px] font-[600]" style={{ color: 'var(--ds-danger)' }}>Weak answer</dt>
-          <dd className="mt-1 text-[15.5px]" style={{ color: 'var(--ds-text-2)' }}>“Because memory is expensive.” True, but it misses the real problem: correctness.</dd>
+          <dd className="mt-1 text-[15.5px]" style={{ color: 'var(--ds-text-2)' }}>{card.weak}</dd>
         </div>
         <div>
           <dt className="text-[13px] font-[600]" style={{ color: 'var(--ds-accent-text)' }}>15-second answer</dt>
-          <dd className="mt-1 text-[15.5px] leading-relaxed">A cache is a copy. Without expiry or invalidation the copy drifts from the database, so users see wrong data. A TTL bounds how wrong it can be.</dd>
+          <dd className="mt-1 text-[15.5px] leading-relaxed">{card.short}</dd>
         </div>
         <div>
           <dt className="text-[13px] font-[600]" style={{ color: 'var(--ds-accent-text)' }}>45-second answer</dt>
           {long
-            ? <dd className="mt-1 text-[15.5px] leading-relaxed">Two reasons. Correctness: a copy without expiry can stay stale indefinitely, so I delete keys on write and keep a TTL as a safety net for lost deletes. Cost: memory is finite, so the cache evicts with a policy like LRU, and caching cold data just pushes out hot data. I size the TTL from how stale each field may be: a few seconds for stock counts, while checkout always reads the database.</dd>
+            ? <dd className="ds-reveal mt-1 text-[15.5px] leading-relaxed">{card.long}</dd>
             : <dd className="mt-2"><button className="ds-btn ds-btn--secondary ds-btn--s" onClick={() => setLong(true)}>Say yours first, then reveal</button></dd>}
         </div>
       </dl>
-    </div>
+    </motion.div>
   )
 }

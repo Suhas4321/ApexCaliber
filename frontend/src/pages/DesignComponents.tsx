@@ -12,10 +12,11 @@ import * as Tabs from '@radix-ui/react-tabs'
 import * as Accordion from '@radix-ui/react-accordion'
 import { Toaster, toast } from 'sonner'
 import {
-  AlertTriangle, ArrowRight, Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Info, Lightbulb, Loader2,
-  Lock, PanelLeftOpen, RefreshCw, Search, SearchX, Settings2, Sparkles, Trash2, X,
+  AlertTriangle, ArrowRight, BookOpen, Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Info, Lightbulb,
+  Lock, PanelLeftOpen, RefreshCw, RotateCcw, Search, Settings2, Split, Trash2, X,
 } from 'lucide-react'
-import { InterviewCard } from './DesignLesson'
+import { FlashcardDeck } from './DesignLesson'
+import { BoxTick, DrawCheck, StatefulButton } from '../design/motion'
 
 const container = () => (typeof document !== 'undefined' ? document.querySelector<HTMLElement>('[data-ds]') : null)
 
@@ -48,7 +49,7 @@ export default function ComponentsPage() {
         <Group id="disclosure" title="Disclosure"><DisclosureDemo /></Group>
         <Group id="overlays" title="Overlays"><OverlaysDemo /></Group>
         <Group id="story" title="Story cards"><StoryCarousel /></Group>
-        <Group id="flashcard" title="Flashcard"><div className="max-w-[720px]"><InterviewCard /></div></Group>
+        <Group id="flashcard" title="Flashcard"><FlashcardDeck /></Group>
         <Group id="callouts" title="Callouts"><CalloutsDemo /></Group>
         <Group id="states" title="Empty, loading, error"><StatesDemo /></Group>
       </div>
@@ -82,7 +83,6 @@ const Panel = ({ children, className = '' }: { children: ReactNode; className?: 
 /* ─────────────────────────────── buttons, links ─────────────────────────────── */
 
 function ButtonsDemo() {
-  const [busy, setBusy] = useState(false)
   return (
     <Panel>
       <Row label="Variants">
@@ -113,11 +113,9 @@ function ButtonsDemo() {
       </Row>
       <Row label="States">
         <button className="ds-btn ds-btn--primary" disabled>Disabled</button>
-        <button className="ds-btn ds-btn--primary min-w-[132px]" aria-busy={busy} disabled={busy}
-          onClick={() => { setBusy(true); window.setTimeout(() => setBusy(false), 1500) }}>
-          {busy ? <><Loader2 size={16} className="animate-spin motion-reduce:animate-none" aria-hidden /> Saving</> : 'Save (try me)'}
-        </button>
-        <span className="text-[13.5px]" style={{ color: 'var(--ds-text-3)' }}>Loading keeps the button's size. Press scales to 0.98.</span>
+        <StatefulButton label="Save notes (try me)" busyLabel="Saving" doneLabel="Saved"
+          run={() => new Promise((r) => window.setTimeout(r, 1200))} />
+        <span className="text-[13.5px]" style={{ color: 'var(--ds-text-3)' }}>Saving, then a drawn ✓, then back. The width never changes. Press scales to 0.98.</span>
       </Row>
     </Panel>
   )
@@ -237,7 +235,7 @@ function ChoicesDemo() {
           ))}
         </div>
         <p className="text-[13px] mt-3 mb-1" style={{ color: 'var(--ds-text-3)' }}>After checking: correct, incorrect, disabled</p>
-        <button role="radio" aria-checked="false" disabled className="ds-choice" data-result="correct"><span className="ds-choice__dot" aria-hidden />O(n): one pass<Check size={16} className="ml-auto" style={{ color: 'var(--ds-success)' }} aria-label="correct" /></button>
+        <button role="radio" aria-checked="false" disabled className="ds-choice" data-result="correct"><span className="ds-choice__dot" aria-hidden />O(n): one pass<span className="ml-auto"><DrawCheck size={16} color="var(--ds-success)" label="correct" /></span></button>
         <button role="radio" aria-checked="true" disabled className="ds-choice" data-result="incorrect"><span className="ds-choice__dot" aria-hidden />O(n²): every pair<X size={16} className="ml-auto" style={{ color: 'var(--ds-danger)' }} aria-label="incorrect" /></button>
         <button role="radio" aria-checked="false" disabled className="ds-choice"><span className="ds-choice__dot" aria-hidden />O(n log n): sort first</button>
       </div>
@@ -245,7 +243,7 @@ function ChoicesDemo() {
         <p className="text-[13px] mb-1" style={{ color: 'var(--ds-text-3)' }}>Checkbox cards: pick all that apply</p>
         {['Reads far outnumber writes', 'Data changes every second', 'A little staleness is fine'].map((c, i) => (
           <button key={c} role="checkbox" aria-checked={checks[i]} onClick={() => setChecks(checks.map((v, j) => (j === i ? !v : v)))} className="ds-choice">
-            <span className="ds-choice__box" aria-hidden>{checks[i] && <Check size={13} strokeWidth={3.5} />}</span>{c}
+            <span className="ds-choice__box" aria-hidden><BoxTick /></span>{c}
           </button>
         ))}
       </div>
@@ -457,8 +455,8 @@ function CommandPalette() {
     <Dialog.Root open={open} onOpenChange={(o) => (o ? setOpen(true) : close())}>
       <Dialog.Trigger className="ds-btn ds-btn--secondary"><Search size={16} aria-hidden /> Command palette</Dialog.Trigger>
       <Dialog.Portal container={container()}>
-        <Dialog.Overlay className="ds-overlay fixed inset-0 z-40" style={{ background: 'rgb(0 0 0 / 0.45)' }} />
-        <Dialog.Content aria-describedby={undefined} className="ds-dialog fixed left-1/2 top-[22%] z-50 w-[min(560px,92vw)] -translate-x-1/2 rounded-[var(--ds-radius-l)] border overflow-hidden"
+        <Dialog.Overlay className="fixed inset-0 z-40" style={{ background: 'rgb(0 0 0 / 0.45)' }} />
+        <Dialog.Content aria-describedby={undefined} className="fixed left-1/2 top-[22%] z-50 w-[min(560px,92vw)] -translate-x-1/2 rounded-[var(--ds-radius-l)] border overflow-hidden"
           style={{ background: 'var(--ds-surface)', borderColor: 'var(--ds-line)', boxShadow: 'var(--ds-shadow-overlay)' }}>
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>
           <div className="flex items-center gap-2.5 px-4 border-b" style={{ borderColor: 'var(--ds-line)' }}>
@@ -583,9 +581,9 @@ function StoryCarousel() {
 /* ─────────────────────────────── callouts ─────────────────────────────── */
 
 function CalloutsDemo() {
-  const items: [typeof Sparkles, string, string, string][] = [
-    [Sparkles, 'In simple terms', 'A cache is a sticky note next to your desk so you stop walking to the filing cabinet.', 'accent'],
-    [AlertTriangle, 'Where this analogy breaks', 'A sticky note never updates itself. A real cache needs a rule for when the copy is too old.', 'warning'],
+  const items: [typeof BookOpen, string, string, string][] = [
+    [BookOpen, 'In simple terms', 'A cache is a sticky note next to your desk so you stop walking to the filing cabinet.', 'accent'],
+    [Split, 'Where this analogy breaks', 'A sticky note never updates itself. A real cache needs a rule for when the copy is too old.', 'warning'],
     [AlertTriangle, 'Warning', 'Never cache a checkout price: a stale copy here costs real money.', 'danger'],
     [Lightbulb, 'Tip', 'Say the TTL out loud in interviews and explain why you picked it.', 'success'],
   ]
@@ -604,8 +602,11 @@ function CalloutsDemo() {
 /* ─────────────────────────────── empty, loading, error ─────────────────────────────── */
 
 function StatesDemo() {
+  const [run, setRun] = useState(0)
   return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+    <div className="grid gap-3">
+    <div><button className="ds-btn ds-btn--ghost ds-btn--s" onClick={() => setRun(run + 1)}><RotateCcw size={14} aria-hidden /> Replay drawings</button></div>
+    <div key={run} className="grid grid-cols-1 gap-4 md:grid-cols-3">
       <div className="ds-panel p-5 grid gap-3 content-start" aria-busy="true" aria-label="Loading lessons">
         <p className="text-[13px]" style={{ color: 'var(--ds-text-3)' }}>Loading: shaped like the rows it replaces</p>
         {[0, 1, 2].map((k) => (
@@ -616,17 +617,53 @@ function StatesDemo() {
         ))}
       </div>
       <div className="ds-panel p-6 grid justify-items-center text-center gap-2 content-center">
-        <SearchX size={28} style={{ color: 'var(--ds-text-3)' }} aria-hidden />
+        <EmptyArt />
         <p className="font-[650]">No practice matches “heaps”</p>
         <p className="text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>Heaps open after Trees. Try “tree” or clear the filter.</p>
         <button className="ds-btn ds-btn--secondary ds-btn--s mt-1">Clear filter</button>
       </div>
       <div className="ds-panel p-6 grid justify-items-center text-center gap-2 content-center" role="alert">
-        <AlertTriangle size={28} style={{ color: 'var(--ds-danger)' }} aria-hidden />
+        <OfflineArt />
         <p className="font-[650]">Couldn’t load your progress</p>
         <p className="text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>The server didn’t answer. Your work is saved on this device.</p>
         <button className="ds-btn ds-btn--primary ds-btn--s mt-1"><RefreshCw size={14} aria-hidden /> Try again</button>
       </div>
     </div>
+    </div>
+  )
+}
+
+/**
+ * Empty and error art: drawn in once when the state appears (60 ms apart, 600 ms each), then still.
+ * Thin strokes in text colours so it reads as part of the page, not clip art.
+ */
+const n = (i: number) => ({ '--i': i }) as React.CSSProperties
+
+function EmptyArt() {
+  return (
+    <svg className="ds-illustration mb-1" width="120" height="84" viewBox="0 0 120 84" fill="none" aria-hidden
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      {/* A short list with nothing in it, and a lens looking at it. */}
+      <rect x="10" y="10" width="70" height="60" rx="8" stroke="var(--ds-line-strong)" pathLength={1} style={n(0)} />
+      <path d="M22 28h30M22 40h22M22 52h26" stroke="var(--ds-line-strong)" pathLength={1} style={n(1)} />
+      <circle cx="84" cy="48" r="16" stroke="var(--ds-text-3)" fill="var(--ds-surface)" pathLength={1} style={n(2)} />
+      <path d="M96 60l12 12" stroke="var(--ds-text-3)" strokeWidth="3" pathLength={1} style={n(3)} />
+      <path d="M78 48h12" stroke="var(--ds-accent)" pathLength={1} style={n(4)} />
+    </svg>
+  )
+}
+
+function OfflineArt() {
+  return (
+    <svg className="ds-illustration mb-1" width="120" height="84" viewBox="0 0 120 84" fill="none" aria-hidden
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      {/* A plug pulled out of its socket: the connection, not the user, is the problem. */}
+      <path d="M6 42h26" stroke="var(--ds-text-3)" pathLength={1} style={n(0)} />
+      <rect x="32" y="32" width="16" height="20" rx="4" stroke="var(--ds-text-3)" pathLength={1} style={n(1)} />
+      <path d="M48 37h7M48 47h7" stroke="var(--ds-text-3)" pathLength={1} style={n(2)} />
+      <path d="M114 42H90" stroke="var(--ds-text-3)" pathLength={1} style={n(3)} />
+      <rect x="74" y="30" width="16" height="24" rx="4" stroke="var(--ds-text-3)" pathLength={1} style={n(4)} />
+      <path d="M62 26l3 7M60 58l4-7M68 42h-3" stroke="var(--ds-danger)" pathLength={1} style={n(5)} />
+    </svg>
   )
 }
