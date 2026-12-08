@@ -92,14 +92,12 @@ monaco.editor.defineTheme('forge', {
 
 loader.config({ monaco })
 
-/** Resolves current Monaco theme name based on theme preference or resolved dataset attribute */
-export function getMonacoTheme(theme?: string): 'forge-dark' | 'forge-light' {
-  if (theme === 'light' || theme === 'paper' || theme === 'studio-contrast') return 'forge-light'
-  if (theme === 'dark' || theme === 'carbon-dark') return 'forge-dark'
-  if (typeof document !== 'undefined') {
-    const docTheme = document.documentElement.dataset.theme
-    if (docTheme === 'light' || docTheme === 'paper' || docTheme === 'studio-contrast') return 'forge-light'
-  }
+/**
+ * Monaco's theme is global to every editor on the page. Code panes are night zones in both app themes
+ * (AGENTS.md invariant 2), so editors always use the dark theme; the argument is kept for existing callers.
+ */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function getMonacoTheme(_theme?: string): 'forge-dark' | 'forge-light' {
   return 'forge-dark'
 }
 

@@ -89,7 +89,8 @@ export default function CodeEditor({
   }, [step, traceLine, locals])
 
   return (
-    <div className="relative flex flex-col h-full w-full overflow-hidden bg-void">
+    // Code is a night zone in both themes (AGENTS.md invariant 2): the tabs and the editor stay dark in light mode.
+    <div data-zone="night" className="relative flex flex-col h-full w-full overflow-hidden bg-void">
       {/* Top Tabs Row: [Code] [Variables] [Memory] */}
       <div className="flex items-center justify-between border-b border-line bg-panel-2/95 px-3 py-1.5 text-xs font-mono select-none">
         <div className="flex items-center gap-1">

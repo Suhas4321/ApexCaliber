@@ -4,16 +4,15 @@ import {
   CheckCircle2,
   FlaskConical,
   HelpCircle,
-  Sparkles,
   XCircle,
 } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
 import type { Progress, QuestionDetail, Quiz } from '../../api/types'
 import type { VisibleStepMeta, WorkspaceStep } from '../../features/workspace/workspaceState'
 import { QUESTION_STORY_SEEDS } from '../../lib/storySeeds'
+import FieldNotes from '../learn/FieldNotes'
 import { Markdown } from '../ui'
 import InlineCodeText from '../ui/InlineCodeText'
-import StoryDeck from '../ui/StoryDeck'
 import WorkspaceStepper from './WorkspaceStepper'
 
 interface CheckpointChoice {
@@ -306,13 +305,10 @@ export default function UnifiedRightStage({
               <>
                 <section className="space-y-3">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <Sparkles size={15} className="text-[var(--study-accent)]" aria-hidden="true" />
-                      <h2 className="font-mono text-xs font-semibold uppercase tracking-wider text-[var(--study-accent)]">
-                        The Core Trick
-                      </h2>
-                    </div>
-                    <span className="font-mono text-xs text-muted">
+                    <h2 className="ds-display text-[18px] font-[650]" style={{ color: 'var(--ds-text)' }}>
+                      The core trick
+                    </h2>
+                    <span className="ds-num text-[13px]" style={{ color: 'var(--ds-text-2)' }}>
                       {timeComplexity} · {spaceComplexity}
                     </span>
                   </div>
@@ -331,13 +327,15 @@ export default function UnifiedRightStage({
                   )}
                 </section>
 
-                <div className="border-t border-line pt-6">
-                  <StoryDeck
-                    key={question.slug}
-                    title="Where This Pattern Lives in Real Systems"
-                    stories={productionStories}
-                  />
-                </div>
+                {productionStories && productionStories.length > 0 && (
+                  <section className="border-t border-line pt-6" aria-labelledby="field-notes-heading">
+                    <h2 id="field-notes-heading" className="ds-display text-[18px] font-[650]" style={{ color: 'var(--ds-text)' }}>
+                      Where this pattern lives in real systems
+                    </h2>
+                    <span className="ds-badge mt-2 mb-4">Illustrative scenario</span>
+                    <FieldNotes key={question.slug} stories={productionStories} />
+                  </section>
+                )}
 
                 <footer className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-line">
                   <button
