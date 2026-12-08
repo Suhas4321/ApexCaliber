@@ -13,10 +13,12 @@ import {
   Trophy,
   Zap,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import type { StatsResponse } from '../api/types'
+import LastSevenDays from '../components/learn/LastSevenDays'
+import Overview from '../components/learn/Overview'
 import { ErrorNote, Skeleton } from '../components/ui'
 import { useAuth } from '../lib/auth'
 import { getCitadel } from '../lib/citadels'
@@ -26,7 +28,18 @@ import {
   ENGINEERING_RANKS,
 } from '../lib/progression'
 import { useSystemDesignProgress } from '../lib/systemDesignProgress'
+import { useTrackProgress } from '../lib/useTrackProgress'
 import './StudyPages.css'
+
+const RADAR_LABELS: Record<string, string> = {
+  dsa: 'DSA',
+  python_data: 'Python',
+  sql_dbms: 'DBMS',
+  os_concurrency: 'OS',
+  backend_apis: 'Backend',
+  ai_resume: 'GenAI',
+  computer_networking: 'Networking',
+}
 
 function BadgeGlyph({ icon, unlocked }: { icon: string; unlocked: boolean }) {
   const cls = unlocked ? 'text-[var(--study-accent)] shrink-0' : 'text-faint shrink-0'
@@ -93,7 +106,7 @@ function MonthlyStreakStrip({
             <span className="h-2.5 w-2.5 rounded-sm bg-amber" aria-hidden="true" /> 5+ items
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-sm bg-[#315efb] dark:bg-[#91adff]" aria-hidden="true" /> Freeze used
+            <span className="h-2.5 w-2.5 rounded-sm bg-sky" aria-hidden="true" /> Freeze used
           </span>
         </div>
       </div>
@@ -107,7 +120,7 @@ function MonthlyStreakStrip({
               : day.status === 'active'
                 ? 'border-emerald/45 bg-emerald/12 text-emerald font-semibold'
                 : day.status === 'freeze'
-                  ? 'border-[#315efb]/60 bg-[#315efb]/15 text-[#315efb] dark:text-[#91adff] font-semibold'
+                  ? 'border-sky/60 bg-sky/15 text-sky font-semibold'
                   : 'border-line bg-panel-2/60 text-faint'
           const label =
             day.status === 'overclock'
@@ -136,6 +149,7 @@ function MonthlyStreakStrip({
 export default function StatsPage() {
   const auth = useAuth()
   const sd = useSystemDesignProgress()
+  const { tracks } = useTrackProgress()
   const [stats, setStats] = useState<StatsResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -170,7 +184,7 @@ export default function StatsPage() {
       <div className="study-page">
         <h1>Your progress</h1>
         <p>Sign in to see your saved learning and practice.</p>
-        <Link className="study-button" to="/sign-in?next=%2Fstats">
+        <Link className="study-button" to="/sign-in?next=%2Fprogress">
           Sign in <ArrowRight size={16} />
         </Link>
       </div>
@@ -204,6 +218,47 @@ export default function StatsPage() {
   const ticketsRemaining = stats.hotfix_tickets_remaining ?? 2
   const ticketsCap = stats.hotfix_tickets_capacity ?? 3
   const longestStreak = stats.longest_streak ?? stats.streak
+
+  const lessonsDone = tracks ? tracks.reduce((n, t) => n + t.lessonsDone, 0) : (stats.lessons_mastered ?? 0)
+  const lessonsTotal = tracks ? tracks.reduce((n, t) => n + t.lessonsTotal, 0) : (stats.lessons_total ?? 57)
+  const practiceSolved = tracks ? tracks.reduce((n, t) => n + t.practiceSolved, 0) : stats.total_solved
+  const practiceTotal = tracks ? tracks.reduce((n, t) => n + t.practiceTotal, 0) : stats.total_questions
+  const allDone = lessonsDone + practiceSolved + sd.solved
+  const allTotal = lessonsTotal + practiceTotal + sd.total
+
+  const radarTracks = [
+    ...(tracks
+      ? tracks.map((t) => ({
+          id: t.id,
+          label: RADAR_LABELS[t.id] ?? t.citadel.shortName,
+          name: t.citadel.shortName,
+          done: t.lessonsDone + t.practiceSolved,
+          total: t.lessonsTotal + t.practiceTotal,
+        }))
+      : stats.peaks.map((p) => ({
+          id: p.id,
+          label: RADAR_LABELS[p.id] ?? p.short_name,
+          name: p.short_name,
+          done: p.solved,
+          total: p.total,
+        }))),
+    { id: 'system-design', label: 'Sys Design', name: 'System Design', done: sd.solved, total: sd.total },
+  ]
+
+  const week = stats.activity_this_week ?? []
+  const weekTotal = week.reduce((n, d) => n + d.count, 0)
+  const itemLabel = (n: number) => `${n} ${n === 1 ? 'item' : 'items'}`
+  const weekFooter: ReactNode =
+    stats.streak <= 0 ? (
+      <>
+        <Flame size={16} style={{ color: 'var(--ds-warning)' }} aria-hidden /> No streak yet. One lesson or problem today starts one.
+      </>
+    ) : (
+      <>
+        <Flame size={16} style={{ color: 'var(--ds-warning)' }} aria-hidden /> {stats.streak}-day streak.
+        {(week.at(-1)?.count ?? 0) === 0 ? ' Study today to keep it going.' : ''}
+      </>
+    )
 
   return (
     <div className="study-page study-progress-page">
@@ -258,6 +313,37 @@ export default function StatsPage() {
             Best {longestStreak}d · {ticketsRemaining}/{ticketsCap} Hotfix Tickets
           </p>
         </div>
+      </div>
+
+      {/* Track Balance Radar & 7-Day Activity */}
+      <div className="mt-8 grid gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)]" aria-label="Track balance and weekly cadence">
+        <Overview
+          pct={allTotal ? Math.round((allDone / allTotal) * 100) : 0}
+          stats={[
+            ['Lessons done', `${lessonsDone} of ${lessonsTotal}`],
+            ['Practice solved', `${practiceSolved} of ${practiceTotal}`],
+            ['System Design topics', `${sd.solved} of ${sd.total}`],
+            ['Due for review today', String(stats.reviews_due_today)],
+          ]}
+          rank={{
+            name: rank.current.name,
+            note: rank.next ? `${rank.xpToNext} XP to ${rank.next.name}` : 'Top rank',
+          }}
+          tracks={radarTracks}
+        />
+        <LastSevenDays
+          days={week.map((d) => [d.day, d.count])}
+          summary={
+            <>
+              <span className="ds-num font-[600]" style={{ color: 'var(--ds-text)' }}>
+                {itemLabel(weekTotal)}
+              </span>{' '}
+              completed
+            </>
+          }
+          label={itemLabel}
+          footer={weekFooter}
+        />
       </div>
 
       {/* Global Rank Ladder */}
@@ -422,8 +508,8 @@ export default function StatsPage() {
             <span className="study-eyebrow">By subject</span>
             <h2 id="path-progress-title">Learning paths</h2>
           </div>
-          <Link className="study-text-link" to="/home#learning-paths">
-            Explore paths <ArrowRight size={16} />
+          <Link className="study-text-link" to="/home#tracks-heading">
+            Explore tracks <ArrowRight size={16} />
           </Link>
         </div>
         <div className="study-progress-list">
@@ -527,7 +613,7 @@ export default function StatsPage() {
           More progress details <span>Accuracy, per-world breakdown, and recent runs</span>
         </summary>
         <div className="study-more-content">
-          <div className="study-insight-grid">
+          <div className="study-insight-grid !grid-cols-2 sm:!grid-cols-4">
             <div>
               <span>First-try pass rate</span>
               <strong>{stats.first_try_pass_rate === null ? '—' : `${stats.first_try_pass_rate}%`}</strong>

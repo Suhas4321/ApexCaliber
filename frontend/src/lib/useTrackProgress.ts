@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../api/client'
 import type { LearningPath, LessonStep } from '../api/learningTypes'
 import type { World } from '../api/types'
@@ -62,6 +62,13 @@ function summarize(citadel: Citadel, { worlds, paths }: Snapshot): TrackProgress
 export function useTrackProgress() {
   const [data, setData] = useState<Snapshot | null>(last)
   const [error, setError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
+
+  const retry = useCallback(() => {
+    last = null
+    setError(null)
+    setAttempt((n) => n + 1)
+  }, [])
 
   useEffect(() => {
     let live = true
@@ -70,8 +77,8 @@ export function useTrackProgress() {
       (cause) => { if (live) setError(cause instanceof Error ? cause.message : 'Could not load progress') },
     )
     return () => { live = false }
-  }, [])
+  }, [attempt])
 
   const tracks = useMemo(() => (data ? CITADELS.map((c) => summarize(c, data)) : null), [data])
-  return { tracks, worlds: data?.worlds ?? null, paths: data?.paths ?? null, error, loading: !data && !error }
+  return { tracks, worlds: data?.worlds ?? null, paths: data?.paths ?? null, error, loading: !data && !error, retry }
 }
