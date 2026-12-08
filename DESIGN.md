@@ -11,8 +11,8 @@ colors:
   canvas-dark: "#070908"
   panel-dark: "#0F1311"
   sunken-dark: "#151A17"
-  text-dark: "#EEF2EF"
-  action-dark: "#3DDC97"
+  text-dark: "#F4F6F5"
+  action-dark: "#00F59B"
   brand-neon: "#00F59B"
 typography:
   sans:
@@ -60,7 +60,7 @@ A focused study desk that moves from a first idea to a working engineering solut
 
 ## Colors
 
-Route Map, light: neutral green-grey ground `#F1F3F2`, white panels, sunken wells `#EAEEEC`, ink `#111613`, supporting text `#49524D`, secondary text `#5B6560`, deep emerald actions `#0B7A4B` (white on it 5.4:1). Dark: obsidian `#070908`, panels `#0F1311`, text `#EEF2EF`, supporting `#A8B2AC`, green actions. The neon `#00F59B` is the logo and landing-page colour only: it fails contrast as text on light grounds. One accent for the whole app (decision #21, 8 Dec 2026): tracks are told apart by their own icon (code, terminal, database, chip, globe, server, network, sparkles), never by a colour of their own; active and done states use the accent, everything else stays neutral grey. Semantic success, warning and error keep their meanings. Code and simulators sit on a dark stage in both themes. All text passes WCAG AA; control borders reach 3:1. Design tokens live in `frontend/src/design/tokens.css`; `frontend/src/index.css` mirrors them for the live app.
+Route Map, light: neutral green-grey ground `#F1F3F2`, white panels, sunken wells `#EAEEEC`, ink `#111613`, supporting text `#49524D`, secondary text `#5B6560`, deep emerald actions `#0B7A4B` (white on it 5.4:1). Dark: obsidian `#070908`, panels `#0F1311`, text `#F4F6F5`, supporting `#A8B2AC`, neon `#00F59B` actions (hover `#00CF7C`, dark text on it 13:1), the same palette as the landing page (decision #26). Light keeps deep emerald `#0B7A4B`, because neon fails contrast on light grounds. Colour follows 60-30-10: background, distinct panels, and green only on the primary action, current progress, links and the hovered or active item. Home (intro, continue panel, track cards) may use glass panels (`.ds-glass`, solid under reduced transparency) and a static glow behind the page top; lessons and practice stay opaque. One accent for the whole app (decision #21, 8 Dec 2026): tracks are told apart by their own icon (code, terminal, database, chip, globe, server, network, sparkles), never by a colour of their own; active and done states use the accent, everything else stays neutral grey. Semantic success, warning and error keep their meanings. Code and simulators sit on a dark stage in both themes. All text passes WCAG AA; control borders reach 3:1. Design tokens live in `frontend/src/design/tokens.css`; `frontend/src/index.css` mirrors them for the live app.
 
 ## Typography
 
