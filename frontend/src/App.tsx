@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, Outlet, ScrollRestoration, useLocation } from 'react-router-dom'
 import { MotionConfig } from 'motion/react'
 import { AppSidebar } from './components/StudyNavigation'
+import AsyncScrollRestoration from './components/AsyncScrollRestoration'
 import AppHeader from './components/AppHeader'
 import CommandPalette from './components/CommandPalette'
 import ErrorBoundary from './components/ErrorBoundary'
@@ -78,6 +79,7 @@ function AppShell() {
       <Outlet />
       {/* B-2: new pages open at the top (or at #hash); Back/Forward return to where you were. */}
       <ScrollRestoration />
+      <AsyncScrollRestoration />
     </ErrorBoundary>
   )
   const skip = <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-panel focus:px-4 focus:py-2 focus:text-chalk focus:shadow-xl">Skip to main content</a>

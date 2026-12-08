@@ -92,7 +92,7 @@ export function AppSidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: (
           <ApexCaliberLogo size="sm" />
         </Link>
 
-        <nav aria-label="Main" className="grid gap-0.5">
+        <nav aria-label="Main" className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
           {item(<Home size={18} />, 'Home', '/home', { current: pathname === '/home' })}
           {item(<Code2 size={18} />, 'Practice', '/tracks/dsa', { current: pathname === '/tracks/dsa' })}
           {item(<BarChart3 size={18} />, 'Progress', '/progress', { current: pathname === '/progress' })}
@@ -128,7 +128,7 @@ export function AppSidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: (
                       {modules.map((id) => (
                         <li key={id}>
                           <Link to={`/world/${id}`} onClick={onNavigate} aria-current={id === worldId ? 'page' : undefined} className="ds-nav-sub">
-                            <span className="truncate">{WORLD_NAMES.get(id) ?? `Module ${id}`}</span>
+                            <span className="truncate min-w-0">{WORLD_NAMES.get(id) ?? `Module ${id}`}</span>
                           </Link>
                         </li>
                       ))}
