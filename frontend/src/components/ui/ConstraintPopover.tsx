@@ -48,7 +48,7 @@ export function ConstraintPill({
 
   if (!explained) {
     return (
-      <code className="inline-flex min-h-[32px] items-center font-mono text-xs text-muted">
+      <code className="inline-flex min-h-[32px] items-center font-mono text-xs" style={{ color: 'var(--ds-text-2)' }}>
         {constraint}
       </code>
     )
@@ -62,16 +62,16 @@ export function ConstraintPill({
         aria-expanded={open}
         aria-controls={open ? dialogId : undefined}
         onClick={() => setOpen((prev) => !prev)}
-        className={`inline-flex min-h-[44px] sm:min-h-[32px] items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+        className={`inline-flex min-h-[44px] sm:min-h-[32px] items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ds-accent)] ${
           open
-            ? 'bg-[var(--study-accent)]/12 text-[var(--study-accent)] font-semibold'
-            : 'text-chalk underline decoration-dotted decoration-[var(--study-accent)] underline-offset-4 hover:bg-panel-2 hover:text-[var(--study-accent)]'
+            ? 'bg-[var(--ds-accent-soft)] text-[var(--ds-accent-text)] font-semibold'
+            : 'text-[var(--ds-text)] underline decoration-dotted decoration-[var(--ds-accent)] underline-offset-4 hover:bg-[var(--ds-sunken)] hover:text-[var(--ds-accent-text)]'
         }`}
       >
         <span>{constraint}</span>
         <HelpCircle
           size={13}
-          className="shrink-0 text-[var(--study-accent)]"
+          className="shrink-0 text-[var(--ds-accent-text)]"
           aria-hidden="true"
         />
       </button>

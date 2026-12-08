@@ -1,8 +1,10 @@
-import { ArrowRight, CheckCircle2, Flame, XCircle } from 'lucide-react'
+import * as Accordion from '@radix-ui/react-accordion'
+import { ArrowRight, ChevronDown } from 'lucide-react'
 import { useState } from 'react'
 import type { Progress, QuestionDetail } from '../../api/types'
 import { resolveConstraintExplanation } from '../../features/workspace/constraintExplainer'
 import type { VisibleStepMeta, WorkspaceStep } from '../../features/workspace/workspaceState'
+import ChoiceGroup from '../learn/ChoiceGroup'
 import { Markdown } from '../ui'
 import { ConstraintPill } from '../ui/ConstraintPopover'
 import WorkspaceStepper from './WorkspaceStepper'
@@ -19,6 +21,8 @@ interface Step1ProblemViewProps {
   onJumpToCode: () => void
 }
 
+const label = 'text-[13px] font-[600]'
+
 export default function Step1ProblemView({
   question,
   progress,
@@ -31,22 +35,24 @@ export default function Step1ProblemView({
   onJumpToCode,
 }: Step1ProblemViewProps) {
   const content = question.content!
-  const [showRealWorldStory, setShowRealWorldStory] = useState(false)
-  const [pickedOption, setPickedOption] = useState<number | null>(null)
+  const [picked, setPicked] = useState<number | undefined>()
+  const [checked, setChecked] = useState<number | null>(null)
   const [naiveRevealed, setNaiveRevealed] = useState(step1Cleared || freeAccess)
 
-  const firstExample = content.statement.examples?.[0]
-  const constraintQuiz = content.constraint_quiz
-  const hasQuiz = Boolean(constraintQuiz && constraintQuiz.options?.length > 0)
-  const isQuizSolved = pickedOption !== null
-  const isGateDone = step1Cleared || freeAccess || naiveRevealed || isQuizSolved
+  const statement = content.statement
+  const story = statement.oa_story && statement.clean ? statement.oa_story : null
+  const firstExample = statement.examples?.[0]
+  const quiz = content.constraint_quiz
+  const hasQuiz = Boolean(quiz && quiz.options?.length > 0)
+  const isGateDone = step1Cleared || freeAccess || naiveRevealed || checked !== null
+  const right = hasQuiz && checked === quiz.answer
 
-  const hasScaleHint = content.statement.constraints.some(
+  const hasScaleHint = statement.constraints.some(
     (c, idx) => resolveConstraintExplanation(c, content.complexity_story, idx) !== null,
   )
 
   return (
-    <div className="flex flex-1 min-h-0 flex-col bg-void">
+    <div className="flex flex-1 min-h-0 flex-col">
       <WorkspaceStepper
         steps={steps}
         currentStep={1}
@@ -57,225 +63,129 @@ export default function Step1ProblemView({
         onSelectStep={onSelectStep}
       />
 
-      <div className="flex-1 min-h-0 overflow-y-auto bg-panel px-5 py-6 sm:px-8 sm:py-8">
-        <div className="mx-auto w-full max-w-[72ch] space-y-7">
-          {/* Open Reading Column (No Outer Card Boxes) */}
-          <section className="space-y-5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="space-y-1 min-w-0">
-                <span className="block font-mono text-xs uppercase tracking-wider text-faint">
-                  Step 1 · Read &amp; Size the Limit
-                </span>
-                <h2 className="font-plate text-xl sm:text-2xl font-semibold tracking-tight text-chalk">
-                  {question.title}
-                </h2>
-              </div>
+      <div className="flex-1 min-h-0 overflow-y-auto px-5 py-7 sm:px-8 sm:py-10">
+        <div className="mx-auto w-full max-w-[70ch]">
+          <p className={label} style={{ color: 'var(--ds-text-3)' }}>Step 1 · Read the problem and size the limit</p>
+          <h2 className="mt-1 text-[26px] sm:text-[30px] font-[650] leading-tight" style={{ fontFamily: 'var(--ds-font-display)' }}>{question.title}</h2>
 
-              {content.statement.oa_story && content.statement.clean && (
-                <button
-                  type="button"
-                  aria-expanded={showRealWorldStory}
-                  onClick={() => setShowRealWorldStory((v) => !v)}
-                  className="min-h-[44px] sm:min-h-[36px] shrink-0 px-1 py-1.5 font-mono text-xs text-[var(--study-accent)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
-                >
-                  {showRealWorldStory ? 'Hide Real-World Story' : 'View Real-World Story'}
-                </button>
+          {/* The story comes first and is visible without a click until step 1 is done (UI_UX_PLAN § 3.5, § 6.4). */}
+          {story && (
+            <Accordion.Root type="single" collapsible defaultValue={step1Cleared || freeAccess ? undefined : 'story'}
+              className="mt-6 rounded-[var(--ds-radius-m)] border" style={{ borderColor: 'var(--ds-line)' }}>
+              <Accordion.Item value="story">
+                <Accordion.Header>
+                  <Accordion.Trigger className="flex w-full items-center gap-2 px-4 min-h-11 text-left text-[14.5px] font-[600]">
+                    Story <span className="ds-badge">Illustrative scenario</span>
+                    <ChevronDown size={16} aria-hidden className="ds-accordion-chevron ml-auto" style={{ color: 'var(--ds-text-3)' }} />
+                  </Accordion.Trigger>
+                </Accordion.Header>
+                <Accordion.Content className="ds-accordion-content">
+                  <div className="ds-prose px-4 pb-4 text-[15.5px]" style={{ color: 'var(--ds-text-2)' }}>
+                    <Markdown>{story}</Markdown>
+                  </div>
+                </Accordion.Content>
+              </Accordion.Item>
+            </Accordion.Root>
+          )}
+
+          <div className="ds-prose mt-6 text-[16.5px]">
+            <Markdown>{statement.clean || statement.oa_story}</Markdown>
+          </div>
+
+          {firstExample && (
+            <dl className="mt-5 grid gap-1.5 border-y py-3 font-mono text-[13px] overflow-x-auto" style={{ borderColor: 'var(--ds-line)' }}>
+              <div className="grid grid-cols-[64px_1fr] gap-2 break-words">
+                <dt style={{ color: 'var(--ds-text-3)' }}>Input</dt>
+                <dd>{firstExample.input}</dd>
+              </div>
+              <div className="grid grid-cols-[64px_1fr] gap-2 break-words">
+                <dt style={{ color: 'var(--ds-text-3)' }}>Output</dt>
+                <dd className="font-[600]" style={{ color: 'var(--ds-accent-text)' }}>{firstExample.output}</dd>
+              </div>
+              {firstExample.explanation && (
+                <p className="pt-1 font-sans text-[13.5px] leading-relaxed" style={{ color: 'var(--ds-text-2)' }}>{firstExample.explanation}</p>
+              )}
+            </dl>
+          )}
+
+          {statement.constraints.length > 0 && (
+            <div className="mt-5">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+                <span className={label} style={{ color: 'var(--ds-text-3)' }}>Limits</span>
+                {statement.constraints.map((constraint, idx) => (
+                  <ConstraintPill key={constraint} constraint={constraint} complexityStory={content.complexity_story} constraintIndex={idx} />
+                ))}
+              </div>
+              {hasScaleHint && (
+                <p className="mt-1.5 text-[13px]" style={{ color: 'var(--ds-text-3)' }}>Select an underlined limit to see how that input size behaves in Python.</p>
               )}
             </div>
+          )}
 
-            <div className="text-base leading-[1.65] text-chalk">
-              <Markdown>{content.statement.clean || content.statement.oa_story}</Markdown>
-            </div>
-
-            {showRealWorldStory && content.statement.oa_story && content.statement.clean && (
-              <div className="border-t border-b border-line py-3.5 space-y-1.5">
-                <span className="block font-mono text-xs uppercase tracking-wider text-faint">
-                  Real-World Production Scenario
-                </span>
-                <div className="text-sm leading-relaxed text-muted">
-                  <Markdown>{content.statement.oa_story}</Markdown>
-                </div>
-              </div>
-            )}
-
-            {firstExample && (
-              <dl className="border-t border-b border-line py-3 font-mono text-xs space-y-1.5 overflow-x-auto">
-                <div className="grid grid-cols-[64px_1fr] gap-2 break-words">
-                  <dt className="text-faint">Input</dt>
-                  <dd className="text-chalk">{firstExample.input}</dd>
-                </div>
-                <div className="grid grid-cols-[64px_1fr] gap-2 break-words">
-                  <dt className="text-faint">Output</dt>
-                  <dd className="font-semibold text-[var(--study-accent)]">
-                    {firstExample.output}
-                  </dd>
-                </div>
-                {firstExample.explanation && (
-                  <p className="font-sans text-xs text-muted pt-1 leading-relaxed">
-                    {firstExample.explanation}
-                  </p>
-                )}
-              </dl>
-            )}
-
-            {content.statement.constraints.length > 0 && (
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-                  <span className="font-mono text-xs uppercase tracking-wider text-faint">
-                    Scale Limits
-                  </span>
-                  {content.statement.constraints.map((constraint, idx) => (
-                    <ConstraintPill
-                      key={constraint}
-                      constraint={constraint}
-                      complexityStory={content.complexity_story}
-                      constraintIndex={idx}
-                    />
-                  ))}
-                </div>
-                {hasScaleHint && (
-                  <p className="text-xs text-faint">
-                    Click an underlined limit above to see how that input size behaves in Python.
-                  </p>
-                )}
-              </div>
-            )}
-          </section>
-
-          {/* Interactive Gate: Why Naive Code Freezes */}
-          <section className="border-t border-line pt-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Flame size={15} className="text-amber shrink-0" aria-hidden="true" />
-                <span className="font-mono text-xs font-semibold uppercase tracking-wider text-amber">
-                  Why Naive Code Freezes
-                </span>
-              </div>
+          {/* The gate: size the target speed before any code (opens steps 2–4). */}
+          <section className="mt-9 border-t pt-7" style={{ borderColor: 'var(--ds-line)' }} aria-labelledby="speed-h">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 id="speed-h" className="text-[19px] font-[650]" style={{ fontFamily: 'var(--ds-font-display)' }}>Why the simple version is too slow</h3>
               {isGateDone && content.concept.brute_force_complexity && (
-                <code className="font-mono text-xs font-semibold text-amber">
-                  {content.concept.brute_force_complexity.split(' — ')[0]}
-                </code>
+                <code className="font-mono text-[13px] font-[600]" style={{ color: 'var(--ds-warning)' }}>{content.concept.brute_force_complexity.split(' — ')[0]}</code>
               )}
             </div>
 
             {hasQuiz ? (
-              <div className="space-y-3">
-                <div className="text-sm font-medium leading-relaxed text-chalk">
-                  <Markdown>{constraintQuiz.prompt}</Markdown>
+              <>
+                <div id="speed-q" className="ds-prose mt-3 text-[16px] font-[550]"><Markdown>{quiz.prompt}</Markdown></div>
+                <ChoiceGroup labelledBy="speed-q" choices={quiz.options} picked={picked} disabled={right}
+                  result={checked !== null && checked === picked ? (right ? 'correct' : 'incorrect') : undefined}
+                  onPick={(i) => { setPicked(i); if (i !== checked) setChecked(null) }} />
+                <div className="mt-3 flex items-center gap-3">
+                  <button type="button" className="ds-btn ds-btn--primary ds-btn--s" disabled={picked === undefined || right || picked === checked}
+                    onClick={() => { if (picked !== undefined) { setChecked(picked); setNaiveRevealed(true) } }}>
+                    {right ? 'Understood' : 'Check answer'}
+                  </button>
                 </div>
-
-                <div
-                  role="radiogroup"
-                  aria-label="Speed budget check"
-                  className="divide-y divide-line border-t border-b border-line"
-                >
-                  {constraintQuiz.options.map((opt, idx) => {
-                    const isPicked = pickedOption === idx
-                    const isCorrect = idx === constraintQuiz.answer
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        role="radio"
-                        aria-checked={isPicked}
-                        onClick={() => {
-                          setPickedOption(idx)
-                          setNaiveRevealed(true)
-                        }}
-                        className={`flex w-full min-h-[44px] items-center justify-between gap-3 px-3 py-2.5 text-left font-mono text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
-                          isPicked
-                            ? isCorrect
-                              ? 'bg-[var(--study-accent)]/[0.08] text-chalk font-semibold'
-                              : 'bg-crimson/[0.08] text-chalk font-semibold'
-                            : 'text-muted hover:bg-panel-2/60 hover:text-chalk'
-                        }`}
-                      >
-                        <span>{opt}</span>
-                        {isPicked && isCorrect && (
-                          <CheckCircle2
-                            size={15}
-                            className="shrink-0 text-[var(--study-accent)]"
-                            aria-hidden="true"
-                          />
-                        )}
-                        {isPicked && !isCorrect && (
-                          <XCircle size={15} className="shrink-0 text-crimson" aria-hidden="true" />
-                        )}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
+                {checked !== null && (
+                  <p role="status" className="ds-reveal mt-3 text-[15.5px] leading-relaxed" style={{ color: right ? 'var(--ds-text)' : 'var(--ds-text-2)' }}>
+                    <strong style={{ color: right ? 'var(--ds-success)' : 'var(--ds-warning)' }}>{right ? 'Yes. ' : 'Not quite. '}</strong>
+                    {right ? quiz.explanation : 'Look at the largest limit above and try another speed.'}
+                  </p>
+                )}
+              </>
             ) : (
-              <div className="space-y-3">
-                <p className="text-sm leading-relaxed text-chalk">
-                  Before touching code, check why writing the first straightforward brute-force approach gets too slow on real scale.
+              <>
+                <p className="mt-3 text-[15.5px] leading-relaxed" style={{ color: 'var(--ds-text-2)' }}>
+                  Before touching code, see why the first straightforward approach gets too slow at these limits.
                 </p>
                 {!isGateDone && (
-                  <button
-                    type="button"
-                    onClick={() => setNaiveRevealed(true)}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-amber/12 px-4 py-2 text-xs font-semibold text-amber hover:bg-amber/20 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
-                  >
-                    <span>See Why Naive Code Stalls</span>
-                    <ArrowRight size={14} aria-hidden="true" />
+                  <button type="button" className="ds-btn ds-btn--secondary ds-btn--s mt-3" onClick={() => setNaiveRevealed(true)}>
+                    Show why it stalls <ArrowRight size={14} aria-hidden />
                   </button>
                 )}
-              </div>
+              </>
             )}
 
             {isGateDone && (
-              <div
-                role="status"
-                className="rounded-lg bg-panel-2 px-4 py-3 space-y-1.5 text-sm leading-relaxed"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <strong className="font-mono text-xs uppercase tracking-wider text-amber">
-                    {hasQuiz && pickedOption === constraintQuiz.answer
-                      ? 'Speed Target Confirmed · Why Brute Force Stalls'
-                      : 'Why Brute Force Stalls'}
-                  </strong>
-                </div>
-                <div className="text-muted">
-                  <Markdown>{content.concept.brute_force}</Markdown>
-                </div>
+              <div className="ds-reveal mt-5 rounded-[var(--ds-radius-m)] border-l-2 px-4 py-3" style={{ background: 'var(--ds-sunken)', borderColor: 'var(--ds-warning)' }}>
+                <p className={label} style={{ color: 'var(--ds-text-2)' }}>Why brute force stalls</p>
+                <div className="ds-prose mt-1 text-[15px]" style={{ color: 'var(--ds-text-2)' }}><Markdown>{content.concept.brute_force}</Markdown></div>
                 {content.concept.brute_force_complexity && (
-                  <p className="font-mono text-xs text-faint">
-                    {content.concept.brute_force_complexity}
-                  </p>
+                  <p className="mt-1 font-mono text-[12.5px]" style={{ color: 'var(--ds-text-3)' }}>{content.concept.brute_force_complexity}</p>
                 )}
               </div>
             )}
           </section>
 
-          {/* Footer Progression Controls */}
-          <footer className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <footer className="mt-8 flex flex-wrap items-center justify-between gap-3">
             {freeAccess ? (
-              <button
-                type="button"
-                onClick={onJumpToCode}
-                className="min-h-[44px] rounded-lg border border-line bg-panel px-4 py-2 text-xs font-medium text-muted hover:text-chalk hover:border-line-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
-              >
-                Jump to Full Code Editor
+              <button type="button" className="ds-btn ds-btn--ghost ds-btn--s" onClick={onJumpToCode} style={{ color: 'var(--ds-text-2)' }}>
+                Jump to the code editor
               </button>
             ) : (
-              <span className="text-xs text-muted">
-                {isGateDone
-                  ? 'Ready — next we practice the small building moves before writing full code.'
-                  : 'Complete the speed check above to open the workspace.'}
+              <span className="text-[13.5px]" style={{ color: 'var(--ds-text-2)' }}>
+                {isGateDone ? 'Next: the small building moves, then the full code.' : 'Answer the speed question above to open the next steps.'}
               </span>
             )}
-
-            <button
-              type="button"
-              disabled={!isGateDone}
-              onClick={onCompleteStep1}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-action px-5 py-2.5 text-sm font-semibold text-[var(--study-on-accent)] transition-transform duration-150 hover:bg-action-hi active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
-            >
-              <span>
-                {hasDrills ? 'Continue to Building Blocks' : 'Continue to Core Trick'}
-              </span>
-              <ArrowRight size={16} aria-hidden="true" />
+            <button type="button" className="ds-btn ds-btn--primary" disabled={!isGateDone} onClick={onCompleteStep1}>
+              {hasDrills ? 'Continue to building blocks' : 'Continue to the core trick'} <ArrowRight size={16} aria-hidden />
             </button>
           </footer>
         </div>

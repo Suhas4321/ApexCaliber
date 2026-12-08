@@ -13,8 +13,8 @@ interface WorkspaceStepperProps {
   onSelectStep: (step: WorkspaceStep) => void
 }
 
-// Steps 2–4 all open on the same gate: answering the complexity question (or showing the naive code) in step 1.
-const UNLOCK_HINT = 'Unlocks after you answer the complexity question in step 1'
+// Steps 2–4 all open on the same gate: the speed check in step 1 (a question, or "Show why it stalls").
+const UNLOCK_HINT = 'Unlocks after the speed check in step 1'
 
 /**
  * The guided steps as one row of tabs (UI-4b). Locked steps keep their names and say what unlocks them

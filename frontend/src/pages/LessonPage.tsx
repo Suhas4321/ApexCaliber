@@ -2,11 +2,12 @@ import * as Accordion from '@radix-ui/react-accordion'
 import * as Dialog from '@radix-ui/react-dialog'
 import '@fontsource-variable/source-serif-4'
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ListTree, Lock, Maximize2, Minimize2, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { CheckResult, LearningPath, LessonDetail } from '../api/learningTypes'
 import { CitadelIcon } from '../components/CitadelIcon'
+import ChoiceGroup from '../components/learn/ChoiceGroup'
 import FieldNotes from '../components/learn/FieldNotes'
 import { displayTitle } from '../components/learn/format'
 import LessonModel from '../components/learning/LessonModel'
@@ -390,37 +391,6 @@ function Section({ id, n, title, children }: { id: string; n: number; title: str
 
 function Prose({ text }: { text: string }) {
   return <div className="ds-prose max-w-[70ch]">{text.split(/\n{2,}/).map((p, i) => <p key={i}><InlineCodeText text={p} /></p>)}</div>
-}
-
-/** Radio cards (ds-choice) with one tab stop and arrow keys, as a native radio group behaves. */
-function ChoiceGroup({ labelledBy, choices, picked, disabled, result, onPick }: {
-  labelledBy: string; choices: string[]; picked?: number; disabled: boolean; result?: 'correct' | 'incorrect'; onPick: (i: number) => void
-}) {
-  const refs = useRef<(HTMLButtonElement | null)[]>([])
-  const onKey = (e: KeyboardEvent, i: number) => {
-    const d = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0
-    if (!d) return
-    e.preventDefault()
-    const to = (i + d + choices.length) % choices.length
-    onPick(to)
-    refs.current[to]?.focus()
-  }
-  return (
-    <div role="radiogroup" aria-labelledby={labelledBy} className="mt-4 grid max-w-[640px] gap-2">
-      {choices.map((choice, i) => {
-        const on = picked === i
-        return (
-          <button key={i} ref={(el) => { refs.current[i] = el }} type="button" role="radio" aria-checked={on} disabled={disabled}
-            tabIndex={on || (picked === undefined && i === 0) ? 0 : -1} className="ds-choice text-left" data-result={on ? result : undefined}
-            onClick={() => onPick(i)} onKeyDown={(e) => onKey(e, i)}>
-            <span className="ds-choice__dot" aria-hidden /><span className="min-w-0"><InlineCodeText text={choice} /></span>
-            {on && result === 'correct' && <span className="ml-auto"><DrawCheck size={16} color="var(--ds-success)" label="correct" /></span>}
-            {on && result === 'incorrect' && <X size={16} className="ml-auto shrink-0" style={{ color: 'var(--ds-danger)' }} aria-label="incorrect" />}
-          </button>
-        )
-      })}
-    </div>
-  )
 }
 
 /** On this page: one 2px marker slides to the section you are reading (decision #16). */
