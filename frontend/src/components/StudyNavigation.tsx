@@ -94,7 +94,7 @@ export function AppSidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: (
 
         <nav aria-label="Main" className="grid grid-cols-[minmax(0,1fr)] gap-0.5">
           {item(<Home size={18} />, 'Home', '/home', { current: pathname === '/home' })}
-          {item(<Code2 size={18} />, 'Practice', '/tracks/dsa', { current: pathname === '/tracks/dsa' })}
+          {item(<Code2 size={18} />, 'Practice', '/practice', { current: pathname === '/practice' })}
           {item(<BarChart3 size={18} />, 'Progress', '/progress', { current: pathname === '/progress' })}
 
           {group('Tracks')}

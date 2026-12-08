@@ -59,7 +59,7 @@ function AppShell() {
   }, [toggleRail])
 
   useEffect(() => {
-    const names: Record<string, string> = { '/home': 'Home', '/curriculum': 'Table of contents', '/progress': 'Progress', '/finder': 'Pattern finder', '/tracks/system-design': 'System Design', '/private/resume': 'Resume Grill', '/playground': 'Playground', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
+    const names: Record<string, string> = { '/home': 'Home', '/curriculum': 'Table of contents', '/progress': 'Progress', '/practice': 'Practice', '/finder': 'Pattern finder', '/tracks/system-design': 'System Design', '/private/resume': 'Resume Grill', '/playground': 'Playground', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
     const track = trackFromPath(pathname)
     const title = names[pathname] ?? (isLessonPath(pathname) ? 'Lesson' : track ? getCitadel(track).shortName : pathname.startsWith('/practice/') ? 'Coding practice' : 'Learning workspace')
     document.title = `${title} · ApexCaliber`

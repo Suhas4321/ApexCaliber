@@ -15,6 +15,7 @@ import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, Navigate, RouterProvider, useLocation, useParams, type Params } from 'react-router-dom'
 import App from './App'
 import TrackPage from './pages/TrackPage'
+import PracticePage from './pages/PracticePage'
 import HomePage from './pages/HomePage'
 import PatternFinder from './pages/PatternFinder'
 import NotFound from './pages/NotFound'
@@ -60,6 +61,7 @@ const router = createBrowserRouter([
       { path: 'tracks/:citadelId', element: <TrackPage /> },
       { path: 'tracks/:citadelId/lessons', element: <Moved to={(p) => `/tracks/${p.citadelId}`} /> },
       { path: 'tracks/:citadelId/:lessonId', element: <LessonPage /> },
+      { path: 'practice', element: <PracticePage /> },
       { path: 'practice/:slug', element: withSpinner(<QuestionPage />) },
       { path: 'progress', element: <StatsPage /> },
       { path: 'private/resume', element: withSpinner(<ResumeGrill />) },
