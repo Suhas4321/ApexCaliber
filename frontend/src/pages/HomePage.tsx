@@ -2,14 +2,14 @@
  * /home: intro (tagline + illustration) -> continue strip -> 8-track grid.
  * Every count, lesson state, and next-step link comes strictly from live API & syllabus data.
  */
-import { ArrowRight, Check, RefreshCw } from 'lucide-react'
+import { ArrowRight, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { LearningPath, LessonStep } from '../api/learningTypes'
 import type { QuestionSummary, World } from '../api/types'
-import { CitadelIcon } from '../components/CitadelIcon'
 import { displayTitle } from '../components/learn/format'
 import ContinuePanel, { type FocusItem } from '../components/learn/ContinuePanel'
 import HomeIntro from '../components/learn/HomeIntro'
+import TrackFolderCard, { type TrackCellData, type TrackNextAction } from '../components/learn/TrackFolderCard'
 import { useAuth } from '../lib/auth'
 import { citadelForWorld, STUDIO_TRACKS } from '../lib/citadels'
 import { currentQuest, questUrl, stagesDone } from '../lib/journey'
@@ -18,32 +18,16 @@ import { useSystemDesignProgress } from '../lib/systemDesignProgress'
 import { useServerStatsState } from '../lib/useServerStats'
 import { useTrackProgress, type TrackProgress } from '../lib/useTrackProgress'
 
-interface TrackNextAction {
-  verb: 'Start' | 'Continue' | 'Practice'
-  label: string
-  to: string
-  note?: string
-}
-
-interface TrackCellData {
-  id: string
-  iconId: string
-  name: string
-  tag: string
-  blurb: string
-  to: string
-  lessonsDone: number
-  lessonsTotal: number
-  practiceDone: number
-  practiceTotal: number
-  unitLabel: 'practice' | 'topics'
-  nextAction: TrackNextAction | null
-}
-
-const STAGE_GROUPS: Array<{ id: string; label: string; trackIds: string[] }> = [
-  { id: 'foundations', label: 'Foundations', trackIds: ['dsa', 'python_data'] },
-  { id: 'systems', label: 'Systems & Backend', trackIds: ['sql_dbms', 'os_concurrency', 'backend_apis', 'computer_networking'] },
-  { id: 'architecture', label: 'Architecture & GenAI', trackIds: ['system_design', 'ai_resume'] },
+/** Grid order, foundations first; the folder tab names each track's stage. */
+const TRACK_ORDER: Array<{ id: string; stage: string }> = [
+  { id: 'dsa', stage: 'Foundations' },
+  { id: 'python_data', stage: 'Foundations' },
+  { id: 'sql_dbms', stage: 'Systems' },
+  { id: 'os_concurrency', stage: 'Systems' },
+  { id: 'backend_apis', stage: 'Backend' },
+  { id: 'computer_networking', stage: 'Systems' },
+  { id: 'system_design', stage: 'Architecture' },
+  { id: 'ai_resume', stage: 'GenAI' },
 ]
 
 export default function HomePage() {
@@ -113,7 +97,7 @@ export default function HomePage() {
       {/* ── Section 2: glass continue panel (next step, step bar, other items in progress) ── */}
       {primaryFocus && <ContinuePanel item={primaryFocus} others={secondaryFocus} started={started} />}
 
-      {/* ── Section 3: Curriculum Centerpiece (Grouped 2-Col Architectural Hairline Grid) ── */}
+      {/* ── Section 3: track folder cards, one grid (4 / 2 / 1 columns) ── */}
       <section className="mx-auto max-w-[1200px] px-[var(--shell-px)] pt-8" aria-labelledby="tracks-heading">
         <div className="flex flex-wrap items-baseline justify-between gap-3">
           <div>
@@ -133,162 +117,12 @@ export default function HomePage() {
           </Link>
         </div>
 
-        <div className="mt-6 grid gap-8">
-          {STAGE_GROUPS.map((group) => {
-            const cells = group.trackIds.map((id) => cellById.get(id)).filter((c): c is TrackCellData => Boolean(c))
-            if (!cells.length) return null
-            return (
-              <div key={group.id}>
-                <h3 className="text-[14px] font-[600] pb-2.5" style={{ color: 'var(--ds-text-2)' }}>
-                  {group.label}
-                </h3>
-                <ul
-                  className="grid grid-cols-1 md:grid-cols-2 gap-px border-y"
-                  style={{ background: 'var(--ds-line)', borderColor: 'var(--ds-line)' }}
-                >
-                  {cells.map((track) => {
-                    const totalItems = track.lessonsTotal + track.practiceTotal
-                    const doneItems = track.lessonsDone + track.practiceDone
-                    const pct = totalItems > 0 ? doneItems / totalItems : 0
-                    const allComplete = totalItems > 0 && doneItems >= totalItems
-                    const hasProgress = doneItems > 0
-
-                    return (
-                      <li
-                        key={track.id}
-                        className="group relative flex flex-col justify-between gap-4 p-5 sm:p-6 transition-colors duration-150"
-                        style={{ background: 'var(--ds-surface)' }}
-                      >
-                        {/* Subtle hover fill without nested borders */}
-                        <div
-                          aria-hidden
-                          className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-150 group-hover:opacity-100"
-                          style={{ background: 'var(--ds-sunken)' }}
-                        />
-
-                        <div className="relative z-[1] flex items-start justify-between gap-4">
-                          <div className="flex items-start gap-3.5 min-w-0">
-                            <span
-                              className="grid place-items-center size-10 rounded-[var(--ds-radius-s)] shrink-0 mt-0.5"
-                              style={{
-                                background: hasProgress ? 'var(--ds-accent-soft)' : 'var(--ds-sunken)',
-                                color: hasProgress ? 'var(--ds-accent-text)' : 'var(--ds-text-2)',
-                              }}
-                              aria-hidden
-                            >
-                              <CitadelIcon id={track.iconId} size={19} />
-                            </span>
-                            <div className="min-w-0">
-                              <Link
-                                to={track.to}
-                                className="ds-display text-[17px] font-[650] leading-snug no-underline text-left block after:content-[''] after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-offset-[-2px]"
-                                style={{ color: 'var(--ds-text)' }}
-                              >
-                                {track.name}
-                              </Link>
-                              <p className="mt-0.5 text-[12px] font-mono" style={{ color: 'var(--ds-text-3)' }}>
-                                {track.tag}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="font-mono ds-num text-[12px] leading-[1.45] text-right shrink-0">
-                            {track.lessonsTotal > 0 && (
-                              <div
-                                style={{
-                                  color:
-                                    track.lessonsDone >= track.lessonsTotal
-                                      ? 'var(--ds-accent-text)'
-                                      : 'var(--ds-text-2)',
-                                }}
-                              >
-                                {track.lessonsDone}/{track.lessonsTotal} lessons
-                              </div>
-                            )}
-                            {track.practiceTotal > 0 && (
-                              <div style={{ color: 'var(--ds-text-2)' }}>
-                                {track.practiceDone}/{track.practiceTotal} {track.unitLabel}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="relative z-[1] flex-1 flex flex-col justify-end gap-3.5">
-                          <p className="text-[14px] leading-[1.55] max-w-[54ch]" style={{ color: 'var(--ds-text-2)' }}>
-                            {track.blurb}
-                          </p>
-                          <div
-                            className="h-[2px] w-full rounded-full overflow-hidden"
-                            style={{ background: 'var(--ds-line)' }}
-                            role="progressbar"
-                            aria-valuenow={doneItems}
-                            aria-valuemin={0}
-                            aria-valuemax={totalItems}
-                            aria-label={`${track.name}: ${doneItems} of ${totalItems} completed`}
-                          >
-                            <span
-                              className="block h-full origin-left rounded-full"
-                              style={{
-                                width: '100%',
-                                background: 'var(--ds-accent)',
-                                transform: `scaleX(${Math.min(1, pct)})`,
-                              }}
-                            />
-                          </div>
-                        </div>
-
-                        <div
-                          className="relative z-[2] pt-3 border-t flex items-center justify-between gap-3 text-[13.5px]"
-                          style={{ borderColor: 'var(--ds-line)' }}
-                        >
-                          {allComplete ? (
-                            <span
-                              className="inline-flex items-center gap-1.5 font-[600]"
-                              style={{ color: 'var(--ds-accent-text)' }}
-                            >
-                              <Check size={15} aria-hidden /> All done
-                            </span>
-                          ) : track.nextAction ? (
-                            <Link
-                              to={track.nextAction.to}
-                              className="inline-flex items-center justify-between gap-2 w-full min-w-0 min-h-[44px] sm:min-h-[28px] font-[550] no-underline hover:underline"
-                              style={{ color: 'var(--ds-text)' }}
-                            >
-                              <span className="truncate min-w-0">
-                                <span style={{ color: 'var(--ds-text-2)' }}>{track.nextAction.verb}: </span>
-                                {track.nextAction.label}
-                                {track.nextAction.note ? (
-                                  <span className="ml-2 text-[12px] font-normal" style={{ color: 'var(--ds-text-3)' }}>
-                                    ({track.nextAction.note})
-                                  </span>
-                                ) : null}
-                              </span>
-                              <ArrowRight
-                                size={14}
-                                className="shrink-0 transition-transform duration-150 group-hover:translate-x-[2px]"
-                                style={{ color: 'var(--ds-accent-text)' }}
-                                aria-hidden
-                              />
-                            </Link>
-                          ) : (
-                            <Link
-                              to={track.to}
-                              className="inline-flex items-center justify-between gap-2 w-full min-h-[44px] sm:min-h-[28px] font-[550] no-underline hover:underline"
-                              style={{ color: 'var(--ds-accent-text)' }}
-                            >
-                              <span>Explore track</span>
-                              <ArrowRight size={14} aria-hidden />
-                            </Link>
-                          )}
-                        </div>
-                      </li>
-                    )
-                  })}
-                </ul>
-              </div>
-            )
+        <ul className="mt-6 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-x-[18px] gap-y-7">
+          {TRACK_ORDER.map(({ id, stage }) => {
+            const cell = cellById.get(id)
+            return cell ? <TrackFolderCard key={id} track={cell} stage={stage} /> : null
           })}
-        </div>
+        </ul>
       </section>
       <p className="mx-auto max-w-[1200px] px-[var(--shell-px)] mt-12 text-[12px]" style={{ color: 'var(--ds-text-3)' }}>
         Illustrations by{' '}
@@ -615,9 +449,9 @@ function HomeSkeleton() {
       </div>
       <div className="pt-8 grid gap-6">
         <div className="ds-skeleton h-6 w-48" />
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="ds-skeleton h-40 w-full" />
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-x-[18px] gap-y-7">
+          {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+            <div key={i} className="ds-skeleton h-[260px] w-full rounded-[16px]" />
           ))}
         </div>
       </div>
