@@ -13,12 +13,12 @@ How the app behaves, rewritten for UI-2 (8 Dec 2026). Visual intent and tokens: 
 | `/tracks/:track/:lesson?step=understand\|see\|check` | Lesson |
 | `/tracks/system-design/:topic?step=1–4` | System Design topic |
 | `/practice?track=&difficulty=&status=&q=` | All practice questions, grouped by track and topic; filters live in the URL |
-| `/practice/:slug` | Practice question (full-screen workspace) |
+| `/practice/:slug?step=problem\|blocks\|trick\|code\|interview` | Practice question (full-screen workspace). `?step=` follows the workspace with replace; a step still locked by step 1 opens step 1 instead. `?mode=review` is the re-solve from memory; `?from=<lesson>` adds "Back to lesson" |
 | `/progress` | Progress and rank |
 | `/finder`, `/playground`, `/curriculum` | Pattern finder, code playground (local mode), table of contents |
 | `/private/resume` | Resume Grill, owner only |
 
-Old addresses forward with their query and hash kept: `/app` → `/home`, `/citadel/:id` → `/tracks/:id`, `/learn/:id` and `/tracks/:id/lessons` → `/tracks/:id`, `/world/:id` → `/tracks/:track?module=:id`, `/lesson/:id` → `/tracks/:track/:id`, `/q/:slug` → `/practice/:slug`, `/stats` → `/progress`, `/system-design` → `/tracks/system-design`, `/resume-grill` → `/private/resume`. Route helpers live in `frontend/src/lib/routes.ts`; `topicPath()` in `frontend/src/lib/citadels.ts` builds a practice topic's address.
+Old addresses forward with their query and hash kept: `/app` → `/home`, `/citadel/:id` → `/tracks/:id`, `/learn/:id` and `/tracks/:id/lessons` → `/tracks/:id`, `/world/:id` → `/tracks/:track?module=:id`, `/lesson/:id` → `/tracks/:track/:id`, `/q/:slug` → `/practice/:slug`, `/practice/:slug?stage=2|3|4` → `?step=blocks|code|interview`, `/stats` → `/progress`, `/system-design` → `/tracks/system-design`, `/resume-grill` → `/private/resume`. Route helpers live in `frontend/src/lib/routes.ts`; `topicPath()` in `frontend/src/lib/citadels.ts` builds a practice topic's address.
 
 **State rules.** A lesson step and a System Design topic or step survive refresh, Back and a shared link. Step changes do not move the page (`preventScrollReset`). The practice step is remembered per question in `localStorage`, so a new tab opens where you were. Search text is not kept in the URL.
 

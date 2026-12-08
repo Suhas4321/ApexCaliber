@@ -36,6 +36,9 @@ import {
   canUnlockReferenceWalkthrough,
   getVisibleWorkspaceSteps,
   restoreWorkspaceState,
+  slugFromLegacyStage,
+  STEP_SLUG,
+  stepFromSlug,
   workspaceStorageKey,
   type WorkspaceStep,
 } from '../features/workspace/workspaceState'
@@ -68,7 +71,8 @@ function saveWorkspaceStorage(
 export default function QuestionPage() {
   const { slug = '' } = useParams()
   const [search] = useSearchParams()
-  return <QuestionWorkspace key={`${slug}:${search.toString()}`} />
+  // Remount per question and per review mode only: ?step= changes as you move, and must not reset the workspace.
+  return <QuestionWorkspace key={`${slug}:${search.get('mode') ?? ''}`} />
 }
 
 function QuestionWorkspace() {
@@ -78,14 +82,15 @@ function QuestionWorkspace() {
     () => false,
   )
   const { slug = '' } = useParams()
-  const [search] = useSearchParams()
+  const [search, setSearch] = useSearchParams()
   const navigate = useNavigate()
   const openGrimoire = useGrimoire()
   const blind = search.get('mode') === 'review'
+  // ?step= is read once on arrival (old ?stage= links map onto it); afterwards the URL follows the workspace.
+  const [arrival] = useState(() => search.get('step') ?? slugFromLegacyStage(search.get('stage')))
   // Set by the lesson page so the top bar can offer the way back.
   const from = search.get('from')
   const fromLesson = from && /^[a-z0-9-]+$/.test(from) ? from : null
-  const requestedStage = search.get('stage')
 
   const [question, setQuestion] = useState<QuestionDetail | null>(null)
   const [progress, setProgress] = useState<Progress | null>(null)
@@ -94,17 +99,9 @@ function QuestionWorkspace() {
   const progressRef = useRef<Progress | null>(null)
   const [localDrafts, setLocalDrafts] = useState<Record<string, string>>({})
 
-  const [studioMode, setStudioMode] = useState<'studio' | 'interview'>(() =>
-    requestedStage === '4' ? 'interview' : 'studio',
-  )
-  const [workspaceStep, setWorkspaceStep] = useState<WorkspaceStep>(() => {
-    if (blind || requestedStage === '3') return 4
-    if (requestedStage === '2') return 2
-    return 1
-  })
-  const [step1Cleared, setStep1Cleared] = useState<boolean>(
-    () => blind || requestedStage === '2' || requestedStage === '3',
-  )
+  const [studioMode, setStudioMode] = useState<'studio' | 'interview'>(() => (arrival === 'interview' ? 'interview' : 'studio'))
+  const [workspaceStep, setWorkspaceStep] = useState<WorkspaceStep>(() => (blind ? 4 : 1))
+  const [step1Cleared, setStep1Cleared] = useState<boolean>(() => blind)
   const [drillsSkipped, setDrillsSkipped] = useState(false)
 
   // Anti-spoiler default: Problem Spec is pinned first; Runtime Trace waits until user Run.
@@ -147,13 +144,7 @@ function QuestionWorkspace() {
 
         const drills = q.content?.drills ?? []
         const hasDrills = drills.length > 0
-        const freeAccess = Boolean(
-          q.progress.solved ||
-            q.progress.quiz_passed ||
-            blind ||
-            requestedStage === '2' ||
-            requestedStage === '3',
-        )
+        const freeAccess = Boolean(q.progress.solved || q.progress.quiz_passed || blind)
 
         let rawSaved: string | null = null
         try {
@@ -165,7 +156,7 @@ function QuestionWorkspace() {
         const restored = restoreWorkspaceState(rawSaved, {
           hasDrills,
           freeAccess,
-          requestedStage,
+          requestedStep: stepFromSlug(arrival),
           blind,
         })
 
@@ -187,7 +178,21 @@ function QuestionWorkspace() {
     return () => {
       active = false
     }
-  }, [slug, blind, requestedStage])
+  }, [slug, blind, arrival])
+
+  // B-4: the address names where you are, so a step can be shared or reopened. Replace, so steps add no history.
+  const loaded = question !== null
+  useEffect(() => {
+    if (!loaded) return
+    const want = studioMode === 'interview' ? 'interview' : STEP_SLUG[workspaceStep]
+    if (search.get('step') === want && !search.has('stage')) return
+    setSearch((prev) => {
+      const p = new URLSearchParams(prev)
+      p.set('step', want)
+      p.delete('stage')
+      return p
+    }, { replace: true, preventScrollReset: true })
+  }, [loaded, studioMode, workspaceStep, search, setSearch])
 
   const persistState = useCallback(
     (nextStep: WorkspaceStep, nextCleared: boolean, nextSkipped: boolean) => {
@@ -549,9 +554,7 @@ function QuestionWorkspace() {
   }
 
   const content = question.content
-  const freeAccess = Boolean(
-    progress.solved || progress.quiz_passed || blind || requestedStage === '2' || requestedStage === '3',
-  )
+  const freeAccess = Boolean(progress.solved || progress.quiz_passed || blind)
   const visibleSteps = getVisibleWorkspaceSteps(hasDrills)
   const insightUnlocked = Boolean(progress.concept_done || progress.solved || workspaceStep >= 3)
   const isBoss = question.position === question.world_total - 1

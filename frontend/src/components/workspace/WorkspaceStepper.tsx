@@ -1,4 +1,6 @@
+import * as Tooltip from '@radix-ui/react-tooltip'
 import { Check, Lock } from 'lucide-react'
+import { useLayoutEffect, useRef } from 'react'
 import type { VisibleStepMeta, WorkspaceStep } from '../../features/workspace/workspaceState'
 
 interface WorkspaceStepperProps {
@@ -11,6 +13,13 @@ interface WorkspaceStepperProps {
   onSelectStep: (step: WorkspaceStep) => void
 }
 
+// Steps 2–4 all open on the same gate: answering the complexity question (or showing the naive code) in step 1.
+const UNLOCK_HINT = 'Unlocks after you answer the complexity question in step 1'
+
+/**
+ * The guided steps as one row of tabs (UI-4b). Locked steps keep their names and say what unlocks them
+ * (UI_UX_PLAN § 6.3): they stay focusable, with the hint in a tooltip and in the accessible description.
+ */
 export default function WorkspaceStepper({
   steps,
   currentStep,
@@ -20,55 +29,57 @@ export default function WorkspaceStepper({
   totalDrillsCount,
   onSelectStep,
 }: WorkspaceStepperProps) {
-  return (
-    <nav
-      aria-label="Problem solving steps"
-      className="flex items-stretch gap-1 overflow-x-auto border-b border-line bg-panel px-3 sm:px-5 shrink-0"
-    >
-      {steps.map((item) => {
-        const isCurrent = currentStep === item.step
-        const unlocked = item.step === 1 || step1Cleared || freeAccess
-        const completed =
-          item.step < currentStep ||
-          (item.step === 1 && step1Cleared && currentStep > 1) ||
-          (item.step === 2 && totalDrillsCount > 0 && drillsDoneCount >= totalDrillsCount && currentStep > 2)
+  const navRef = useRef<HTMLElement>(null)
 
-        return (
-          <button
-            key={item.step}
-            type="button"
-            disabled={!unlocked}
-            aria-current={isCurrent ? 'step' : undefined}
-            onClick={() => unlocked && onSelectStep(item.step)}
-            className={`inline-flex shrink-0 flex-1 min-w-max min-h-[44px] items-center justify-center gap-2 border-b-2 -mb-px px-3.5 py-2.5 text-xs whitespace-nowrap transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
-              isCurrent
-                ? 'border-[var(--study-accent)] text-chalk font-semibold'
-                : unlocked
-                  ? 'border-transparent text-muted font-medium hover:text-chalk'
-                  : 'border-transparent text-faint font-medium cursor-not-allowed opacity-55'
-            }`}
-          >
-            <span
-              className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-xs ${
-                isCurrent
-                  ? 'bg-[var(--study-accent)] text-[var(--study-on-accent)] font-semibold'
-                  : completed
-                    ? 'bg-[var(--study-accent)]/15 text-[var(--study-accent)]'
-                    : 'text-faint'
-              }`}
+  // On a narrow screen the row scrolls; keep the current step in view without moving the page.
+  useLayoutEffect(() => {
+    const nav = navRef.current
+    const cur = nav?.querySelector<HTMLElement>('[aria-current="step"]')
+    if (nav && cur && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = cur.offsetLeft - (nav.clientWidth - cur.offsetWidth) / 2
+  }, [currentStep])
+
+  return (
+    <Tooltip.Provider delayDuration={200}>
+      <nav ref={navRef} aria-label="Problem solving steps" className="ds-steps shrink-0">
+        {steps.map((item) => {
+          const isCurrent = currentStep === item.step
+          const unlocked = item.step === 1 || step1Cleared || freeAccess
+          const completed =
+            item.step < currentStep ||
+            (item.step === 1 && step1Cleared && currentStep > 1) ||
+            (item.step === 2 && totalDrillsCount > 0 && drillsDoneCount >= totalDrillsCount && currentStep > 2)
+
+          const button = (
+            <button
+              key={item.step}
+              type="button"
+              className="ds-step"
+              aria-current={isCurrent ? 'step' : undefined}
+              aria-disabled={!unlocked || undefined}
+              data-done={(completed && !isCurrent) || undefined}
+              onClick={() => unlocked && onSelectStep(item.step)}
             >
-              {completed && !isCurrent ? (
-                <Check size={12} strokeWidth={2.5} aria-hidden="true" />
-              ) : !unlocked ? (
-                <Lock size={11} aria-hidden="true" />
-              ) : (
-                item.displayNum
-              )}
-            </span>
-            <span>{item.label}</span>
-          </button>
-        )
-      })}
-    </nav>
+              <span className="ds-step__n" aria-hidden>
+                {completed && !isCurrent ? <Check size={12} strokeWidth={2.75} /> : !unlocked ? <Lock size={10} strokeWidth={2.5} /> : item.displayNum}
+              </span>
+              {item.label}
+              {completed && !isCurrent && <span className="sr-only"> (done)</span>}
+              {!unlocked && <span className="sr-only">. Locked. {UNLOCK_HINT}.</span>}
+            </button>
+          )
+          if (unlocked) return button
+          return (
+            <Tooltip.Root key={item.step}>
+              <Tooltip.Trigger asChild>{button}</Tooltip.Trigger>
+              <Tooltip.Portal container={document.querySelector<HTMLElement>('[data-ds]')}>
+                <Tooltip.Content side="bottom" sideOffset={4} className="ds-floating ds-tooltip" aria-hidden>
+                  {UNLOCK_HINT}
+                </Tooltip.Content>
+              </Tooltip.Portal>
+            </Tooltip.Root>
+          )
+        })}
+      </nav>
+    </Tooltip.Provider>
   )
 }

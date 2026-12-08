@@ -492,7 +492,7 @@ function TrailNode({
         </div>
       )}
       {solved && !active && (
-        <Link to={`/practice/${q.slug}?stage=4`} className="mt-1.5 inline-block text-xs text-emerald hover:underline">
+        <Link to={`/practice/${q.slug}?step=interview`} className="mt-1.5 inline-block text-xs text-emerald hover:underline">
           Review pitch →
         </Link>
       )}

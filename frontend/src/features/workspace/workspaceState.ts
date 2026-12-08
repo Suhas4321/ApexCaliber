@@ -15,7 +15,8 @@ export interface PersistedWorkspaceState {
 export interface RestoreWorkspaceContext {
   hasDrills: boolean
   freeAccess: boolean
-  requestedStage: string | null
+  /** Step named in ?step=. Honoured only once step 1 is cleared, so a URL can never skip the gate. */
+  requestedStep: WorkspaceStep | null
   blind: boolean
 }
 
@@ -73,23 +74,20 @@ export function restoreWorkspaceState(
     return { step: 4, step1Cleared: true, drillsSkipped: false }
   }
 
-  if (ctx.requestedStage === '2') {
-    return {
-      step: ctx.hasDrills ? 2 : 3,
-      step1Cleared: true,
-      drillsSkipped: false,
-    }
-  }
-  if (ctx.requestedStage === '3') {
-    return { step: 4, step1Cleared: true, drillsSkipped: ctx.hasDrills }
-  }
-
   const fallback: PersistedWorkspaceState = {
     step: 1,
     step1Cleared: ctx.freeAccess,
     drillsSkipped: false,
   }
 
+  const restored = fromStorage(raw, ctx, fallback)
+  if (ctx.requestedStep && (ctx.requestedStep === 1 || restored.step1Cleared)) {
+    return { ...restored, step: clampStep(ctx.requestedStep, ctx.hasDrills) }
+  }
+  return restored
+}
+
+function fromStorage(raw: string | null, ctx: RestoreWorkspaceContext, fallback: PersistedWorkspaceState): PersistedWorkspaceState {
   if (!raw) return fallback
 
   try {
@@ -108,6 +106,19 @@ export function restoreWorkspaceState(
   } catch {
     return fallback
   }
+}
+
+/** URL names for the steps (B-4): ?step=problem|blocks|trick|code. Interview is ?step=interview, handled by the page. */
+export const STEP_SLUG: Record<WorkspaceStep, string> = { 1: 'problem', 2: 'blocks', 3: 'trick', 4: 'code' }
+
+export function stepFromSlug(slug: string | null): WorkspaceStep | null {
+  const hit = Object.entries(STEP_SLUG).find(([, name]) => name === slug)
+  return hit ? (Number(hit[0]) as WorkspaceStep) : null
+}
+
+/** Old ?stage= links: 2 opened the building blocks, 3 the code, 4 the interview view. */
+export function slugFromLegacyStage(stage: string | null): string | null {
+  return ({ '1': 'problem', '2': 'blocks', '3': 'code', '4': 'interview' } as Record<string, string>)[stage ?? ''] ?? null
 }
 
 export function workspaceStorageKey(slug: string): string {
