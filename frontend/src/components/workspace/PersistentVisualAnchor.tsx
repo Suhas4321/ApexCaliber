@@ -25,6 +25,8 @@ export interface RunTraceMeta {
   totalCount: number
   target: string
   testIndex: number
+  /** The traced test failed: what it should return and what your code returned (or the error). */
+  failing?: { expected: string; actual: string }
 }
 
 interface PersistentVisualAnchorProps {
@@ -306,6 +308,16 @@ export default function PersistentVisualAnchor({
                 </button>
               </div>
             </div>
+          )}
+
+          {traceTier === 'user' && runTraceMeta?.failing && (
+            <p className="shrink-0 border-b border-line bg-panel px-3 py-2 font-mono text-xs leading-relaxed">
+              <span className="font-sans text-muted">Test {runTraceMeta.testIndex + 1} · expected </span>
+              <span className="text-chalk">{runTraceMeta.failing.expected}</span>
+              <span className="font-sans text-muted"> · yours </span>
+              <span className="text-amber">{runTraceMeta.failing.actual}</span>
+              <span className="block font-sans text-muted">Step through to find the first line where your values stop matching the idea.</span>
+            </p>
           )}
 
           {/* Tier Content Area */}

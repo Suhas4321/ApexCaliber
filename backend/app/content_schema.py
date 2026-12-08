@@ -191,6 +191,28 @@ class VizConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+class SpeedCheck(Strict):
+    """Step 1 "is the simple way fast enough?" data: the brute force's step count at the biggest input."""
+
+    steps: float = Field(gt=0)
+    note: str | None = None  # shown with the answer, e.g. "time is fine, but the follow-up asks for O(1) space"
+
+
+class ScaleTest(Strict):
+    """One big generated input (correct *and* fast enough?) plus the sizes for the growth estimate.
+
+    `make` is Python source defining `make(n, rng) -> list of args` (the function's positional
+    arguments). It must produce valid input for any n; `rng` is a seeded `random.Random`.
+    """
+
+    make: str
+    n: int = Field(gt=0)  # size of the big test, usually the problem's upper limit
+    count_n: int = Field(default=50, gt=0)  # step counting runs at count_n, 2x, 4x, 8x
+    n_name: str | None = None  # what N measures when it isn't the list length, e.g. "the amount"
+    limit: float = Field(default=1.0, gt=0)  # seconds; the real limit is max(limit, 10x our time)
+    seed: int = 7
+
+
 class StoryCase(Strict):
     id: str
     kind: Literal["production-bug", "wrong-pattern", "architecture-win", "system-map"]
@@ -200,6 +222,10 @@ class StoryCase(Strict):
     trap: str
     resolution: str
     takeaway: str | None = None
+    # A public write-up this story refers to (postmortem, engineering blog). Stories stay
+    # "Illustrative" unless they carry one.
+    source_label: str | None = None
+    source_url: str | None = None
 
 
 class ComplexityStory(Strict):
@@ -215,6 +241,8 @@ class QuestionContent(Strict):
     concept: Concept
     statement: Statement
     constraint_quiz: Quiz
+    speed_check: SpeedCheck | None = None
+    scale: ScaleTest | None = None
     pattern_quiz: Quiz
     function: FunctionSpec
     starter_code: str

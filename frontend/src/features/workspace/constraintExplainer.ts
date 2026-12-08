@@ -59,7 +59,7 @@ export function explainConstraintScale(raw: string): ExplainedConstraint | null 
       explainerBody:
         'Ten million+ items exceed the budget for O(N log N) sorting or heavy extra copies within a strict time limit.',
       timingRule:
-        'Target strict O(N) linear time or O(log N) math/binary search (~10^8 simple ops/sec budget).',
+        'Target strict O(N) linear time or O(log N) math/binary search (Python does ~10^7 simple steps per second).',
     }
   }
 
@@ -77,7 +77,7 @@ export function explainConstraintScale(raw: string): ExplainedConstraint | null 
     return {
       explainerTitle: isTen4 ? 'Why 10^4 Input Scale Matters' : 'Why 10^5 Input Scale Matters',
       explainerBody: isTen4
-        ? 'With N up to 10,000, two nested loops do up to 10^8 pair checks — right on the cliff edge of timing out on Python runners.'
+        ? 'With N up to 10,000, two nested loops do up to 10^8 pair checks: about 10 seconds in Python, so they time out.'
         : 'With N up to 100,000 items, nested O(N^2) loops test ~5 x 10^9 pairs (~10+ seconds freeze and Time Limit Exceeded).',
       timingRule: isTen4
         ? 'Single-pass O(N) or O(N log N) finishes cleanly in a few milliseconds.'

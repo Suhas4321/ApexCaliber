@@ -299,6 +299,9 @@ export default function LeetCodeRightPanel({
                   spec={activeSpec}
                   tracedIndex={tracedTestIndex}
                   onVisualize={(testIdx) => onRun(undefined, testIdx)}
+                  nextHref={activeTarget === 'main' && question.next_slug ? `/practice/${question.next_slug}` : undefined}
+                  oursTime={activeTarget === 'main' ? question.content?.solution.time : undefined}
+                  nName={question.content?.scale?.n_name}
                 />
               ) : (
                 <div className="flex h-28 flex-col items-center justify-center text-center text-xs text-muted">

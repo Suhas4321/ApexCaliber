@@ -1,6 +1,7 @@
-import { AlertTriangle, CheckCircle2, Eye, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowRight, CheckCircle2, Eye, Gauge, XCircle } from 'lucide-react'
 import { useState } from 'react'
-import type { FunctionSpec, RunResult, TestCase } from '../api/types'
+import { Link } from 'react-router-dom'
+import type { FunctionSpec, RunResult, ScaleResult, TestCase } from '../api/types'
 import { diagnoseRunOutcome } from '../features/workspace/errorDiagnosis'
 import { formatArgs } from '../features/workspace/formatters'
 
@@ -10,9 +11,15 @@ interface Props {
   spec: FunctionSpec
   tracedIndex?: number | null
   onVisualize?: (index: number) => void
+  /** Shown after a full pass of the main problem. */
+  nextHref?: string
+  /** Our solution's time cost (e.g. "O(N) — one pass"), shown next to your estimate. */
+  oursTime?: string
+  /** What N measures when it isn't the list length ("the amount"). */
+  nName?: string | null
 }
 
-export default function RunResults({ result, tests, spec, tracedIndex, onVisualize }: Props) {
+export default function RunResults({ result, tests, spec, tracedIndex, onVisualize, nextHref, oursTime, nName }: Props) {
   const firstFail = result.results.find((r) => !r.passed)?.index ?? 0
   const [open, setOpen] = useState<number>(firstFail)
   const [prevResult, setPrevResult] = useState<RunResult>(result)
@@ -79,6 +86,14 @@ export default function RunResults({ result, tests, spec, tracedIndex, onVisuali
             ? `All ${result.total_count} tests passed`
             : `${result.passed_count} of ${result.total_count} tests passed`}
       </div>
+
+      {result.passed && result.scale && <BigTest scale={result.scale} oursTime={oursTime} nName={nName} />}
+
+      {result.passed && !result.custom && nextHref && (
+        <Link to={nextHref} className="inline-flex min-h-[32px] items-center gap-1.5 self-start text-xs font-semibold text-[var(--study-accent)] hover:underline">
+          Next question <ArrowRight size={13} aria-hidden />
+        </Link>
+      )}
 
       {diagnosis && !result.passed && (
         <div
@@ -179,6 +194,46 @@ export default function RunResults({ result, tests, spec, tracedIndex, onVisuali
         </div>
       )}
     </div>
+  )
+}
+
+const fmtMs = (ms: number | null) => (ms === null ? '' : ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.max(1, Math.round(ms))} ms`)
+const fmtInt = (n: number) => n.toLocaleString('en-US')
+
+/** The big generated input and the estimated growth of the user's code (D3). */
+function BigTest({ scale, oursTime, nName }: { scale: ScaleResult; oursTime?: string; nName?: string | null }) {
+  const est = scale.estimate
+  const verdict = scale.error
+    ? { tone: 'text-crimson', text: scale.error }
+    : scale.too_slow
+      ? { tone: 'text-amber', text: `Correct, but too slow. We stopped it after ${fmtMs(scale.limit_ms)}; our solution took ${fmtMs(scale.reference_ms)}. LeetCode would say Time Limit Exceeded.` }
+      : { tone: 'text-emerald', text: `Correct and fast enough: ${fmtMs(scale.runtime_ms)} (ours: ${fmtMs(scale.reference_ms)}).` }
+  const usable = est ? est.steps.filter((s): s is number => s !== null) : []
+  const growth = usable.length >= 2 ? usable[usable.length - 1] / usable[usable.length - 2] : null
+  return (
+    <section aria-label="Big test" className="border-y border-line py-2.5 text-xs leading-relaxed space-y-1.5">
+      <p className="flex items-center gap-1.5 font-semibold text-chalk">
+        <Gauge size={13} aria-hidden /> Big test <span className="font-mono font-normal text-muted">N = {fmtInt(scale.n)}{nName ? ` (${nName})` : ''}</span>
+      </p>
+      <p className={verdict.tone}>{verdict.text}</p>
+      {est && (
+        <div className="space-y-1 text-chalk">
+          <p>
+            <span className="text-muted">Your code, estimated: </span>
+            <span className="font-mono font-semibold">{est.label.startsWith('too many') ? 'too many steps to count' : `O(${est.label})`}</span>
+            {oursTime && <><span className="text-muted"> · ours: </span><span className="font-mono">{oursTime.split(/\s[—-]\s/)[0]}</span></>}
+          </p>
+          <p className="text-muted">
+            {growth !== null
+              ? <>We ran it on {fmtInt(est.sizes[0])}, {fmtInt(est.sizes[1])}{est.sizes[2] ? `, ${fmtInt(est.sizes[2])}` : ''}… items and counted the lines it ran. Each time N doubled, the count went up about ×{growth >= 10 ? Math.round(growth) : growth.toFixed(1)}.</>
+              : <>Even at {fmtInt(est.sizes[0] ?? 0)} items it ran over a million lines, so it grows very fast.</>}
+          </p>
+          {est.maybe && est.notes[0] && (
+            <p className="text-amber">Could be O({est.maybe}): line {est.notes[0].line}, {est.notes[0].text}.</p>
+          )}
+        </div>
+      )}
+    </section>
   )
 }
 

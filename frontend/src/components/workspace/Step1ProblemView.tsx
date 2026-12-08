@@ -1,7 +1,9 @@
 import { ArrowRight } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import type { Progress, QuestionDetail } from '../../api/types'
 import { resolveConstraintExplanation } from '../../features/workspace/constraintExplainer'
+import { judgeSpeed } from '../../features/workspace/speed'
 import type { VisibleStepMeta, WorkspaceStep } from '../../features/workspace/workspaceState'
 import ChoiceGroup from '../learn/ChoiceGroup'
 import { Markdown } from '../ui'
@@ -35,6 +37,8 @@ export default function Step1ProblemView({
   onJumpToCode,
 }: Step1ProblemViewProps) {
   const content = question.content!
+  // Optional brush-up lessons for this problem (soft links; the lesson page never locks the question).
+  const pyLessons = (question.python_lessons ?? []).filter((l) => l.id !== 'dsa-why-production').slice(0, 3)
   const [picked, setPicked] = useState<number | undefined>()
   const [checked, setChecked] = useState<number | null>(null)
   const [naiveRevealed, setNaiveRevealed] = useState(step1Cleared || freeAccess)
@@ -44,7 +48,9 @@ export default function Step1ProblemView({
   const firstExample = statement.examples?.[0]
   const quiz = content.constraint_quiz
   const hasQuiz = Boolean(quiz && quiz.options?.length > 0)
-  const isGateDone = step1Cleared || freeAccess || naiveRevealed || checked !== null
+  const speed = content.speed_check ? judgeSpeed(content.speed_check.steps) : null
+  const [speedPick, setSpeedPick] = useState<number | undefined>()
+  const isGateDone = step1Cleared || freeAccess || naiveRevealed || checked !== null || speedPick !== undefined
   const right = hasQuiz && checked === quiz.answer
 
   const hasScaleHint = statement.constraints.some(
@@ -111,7 +117,49 @@ export default function Step1ProblemView({
             </div>
           )}
 
-          {/* The gate: size the target speed before any code (opens steps 2–4). */}
+          {pyLessons.length > 0 && (
+            <p className="mt-4 flex flex-wrap items-baseline gap-x-2 gap-y-1 text-[14px]" style={{ color: 'var(--ds-text-3)' }}>
+              <span className={label}>Python you'll use</span>
+              {pyLessons.map((l, i) => (
+                <span key={l.id}>
+                  <Link to={`/lesson/${l.id}?practice=${encodeURIComponent(question.slug)}`} style={{ color: 'var(--ds-accent-text)' }}>{l.title}</Link>
+                  {i < pyLessons.length - 1 && <span aria-hidden> ·</span>}
+                </span>
+              ))}
+            </p>
+          )}
+
+          {/* The gate (opens steps 2–4). Step 1 asks only what a beginner can answer from the limits:
+              is the simple way fast enough? The exact time/space target is asked in step 3, after the trick. */}
+          {speed ? (
+            <section className="mt-9 border-t pt-7" style={{ borderColor: 'var(--ds-line)' }} aria-labelledby="speed-h">
+              <h3 id="speed-h" className="text-[19px] font-[650]" style={{ fontFamily: 'var(--ds-font-display)' }}>Is the simple way fast enough?</h3>
+              <p className={`${label} mt-4`} style={{ color: 'var(--ds-text-3)' }}>The simple way</p>
+              <div className="ds-prose mt-1 text-[15.5px]" style={{ color: 'var(--ds-text-2)' }}><Markdown>{content.concept.brute_force}</Markdown></div>
+              <p id="speed-q" className="mt-4 text-[16px] leading-relaxed">
+                At the biggest input that is about <strong className="ds-num">{speed.stepsText}</strong> steps. Python does about 10 million
+                simple steps a second, and the judge stops you after a second or two. <strong>Fast enough?</strong>
+              </p>
+              <ChoiceGroup labelledBy="speed-q" choices={['Yes, it fits in time', 'No, it is too slow', 'Not sure yet']} picked={speedPick}
+                disabled={speedPick !== undefined}
+                result={speedPick === undefined || speedPick === 2 ? undefined : (speedPick === 1) === speed.tooSlow ? 'correct' : 'incorrect'}
+                onPick={setSpeedPick} />
+              {speedPick !== undefined && (
+                <div role="status" className="ds-reveal mt-4 max-w-[640px] text-[15.5px] leading-relaxed">
+                  <p>
+                    {speedPick !== 2 && (speedPick === 1) !== speed.tooSlow && <span style={{ color: 'var(--ds-text-2)' }}>Not quite. </span>}
+                    <strong style={{ color: speed.tooSlow ? 'var(--ds-warning)' : 'var(--ds-success)' }}>{speed.tooSlow ? 'Too slow.' : 'It fits in time.'}</strong>{' '}
+                    {speed.stepsText} steps ÷ 10 million a second ≈ <strong>{speed.durationText}</strong> in Python.
+                    {speed.tooSlow && ' We need an idea that does far fewer steps.'}
+                  </p>
+                  {content.speed_check?.note && <p className="mt-2" style={{ color: 'var(--ds-text-2)' }}>{content.speed_check.note}</p>}
+                  {content.concept.brute_force_complexity && (
+                    <p className="mt-2 font-mono text-[12.5px]" style={{ color: 'var(--ds-text-3)' }}>Simple way: {content.concept.brute_force_complexity.split(' — ')[0]}</p>
+                  )}
+                </div>
+              )}
+            </section>
+          ) : (
           <section className="mt-9 border-t pt-7" style={{ borderColor: 'var(--ds-line)' }} aria-labelledby="speed-h">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h3 id="speed-h" className="text-[19px] font-[650]" style={{ fontFamily: 'var(--ds-font-display)' }}>Why the simple version is too slow</h3>
@@ -162,6 +210,7 @@ export default function Step1ProblemView({
               </div>
             )}
           </section>
+          )}
 
           <footer className="mt-8 flex flex-wrap items-center justify-between gap-3">
             {freeAccess ? (
@@ -170,7 +219,7 @@ export default function Step1ProblemView({
               </button>
             ) : (
               <span className="text-[13.5px]" style={{ color: 'var(--ds-text-2)' }}>
-                {isGateDone ? 'Next: the small building moves, then the full code.' : 'Answer the speed question above to open the next steps.'}
+                {isGateDone ? 'Next: the small building moves, then the full code.' : 'Answer the question above to open the next steps.'}
               </span>
             )}
             <button type="button" className="ds-btn ds-btn--primary" disabled={!isGateDone} onClick={onCompleteStep1}>

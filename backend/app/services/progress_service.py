@@ -8,7 +8,13 @@ from app.schemas import ProgressOut, QuestionSummary
 from app.services.spaced_repetition import rust_level
 
 
+# Our own questions carry internal numbers from 9000 up; they have no LeetCode page.
+INTERNAL_LC_START = 9000
+
+
 def leetcode_url(question: Question) -> str:
+    if not question.lc or question.lc >= INTERNAL_LC_START:
+        return ""
     return f"https://leetcode.com/problems/{question.slug}/"
 
 

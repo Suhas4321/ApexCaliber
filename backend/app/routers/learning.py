@@ -138,12 +138,26 @@ def lesson_detail(lesson_id: str, session: Session = Depends(get_session), user_
     content = dict(lesson.content)
     content["checks"] = [{"prompt": item["prompt"], "choices": item["choices"]} for item in content["checks"]]
     module = session.get(LearningModule, lesson.module_id)
+    practice_slugs = content.pop("practice", None) or []
+    practice_rows = {q.slug: q for q in session.scalars(select(Question).where(Question.slug.in_(practice_slugs)))} if practice_slugs else {}
+    practice_questions = [{"slug": s, "title": practice_rows[s].title, "difficulty": practice_rows[s].difficulty}
+                          for s in practice_slugs if s in practice_rows]
     return {"id": lesson.id, "module_id": lesson.module_id, "citadel_id": module.citadel_id, "title": lesson.title,
             "summary": lesson.summary, "position": lesson.position, "content": content,
             "prerequisites": list(parents),
             "prerequisite_details": [{"id": parent, "title": prerequisite_titles[parent], "mastered": parent in mastered} for parent in prerequisite_chain],
             "ready": all(parent in mastered for parent in parents),
-            "passed_checks": progress.passed_checks if progress else [], "mastered": bool(progress and progress.mastered)}
+            "passed_checks": progress.passed_checks if progress else [], "mastered": bool(progress and progress.mastered),
+            "practice_questions": practice_questions}
+
+
+def practice_lessons(session: Session, slug: str) -> list[dict]:
+    """Lessons that list this question under `practice` (the reverse of the soft lesson -> practice link)."""
+    out = []
+    for lesson in session.scalars(select(Lesson).order_by(Lesson.module_id, Lesson.position)):
+        if slug in ((lesson.content or {}).get("practice") or []):
+            out.append({"id": lesson.id, "title": lesson.title})
+    return out
 
 
 @router.post("/lessons/{lesson_id}/checks/{check_index}")

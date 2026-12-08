@@ -118,6 +118,9 @@ export interface StoryCase {
   trap: string
   resolution: string
   takeaway?: string
+  /** A public write-up the story refers to (postmortem, engineering blog). */
+  source_label?: string
+  source_url?: string
 }
 
 export interface ComplexityStory {
@@ -152,6 +155,9 @@ export interface QuestionContent {
     constraints: string[]
   }
   constraint_quiz: Quiz
+  /** Step 1: how many steps the simple way takes at the biggest input (Python does ~10^7 per second). */
+  speed_check?: { steps: number; note?: string | null }
+  scale?: { n: number; count_n: number; n_name?: string | null } | null
   pattern_quiz: Quiz
   function: FunctionSpec
   starter_code: string
@@ -262,6 +268,8 @@ export interface QuestionDetail extends QuestionSummary {
   prev_slug: string | null
   next_slug: string | null
   required_lessons: Array<{ id: string; title: string; mastered: boolean }>
+  /** Python lessons that list this question as practice. Optional reading, never a lock. */
+  python_lessons?: Array<{ id: string; title: string }>
 }
 
 export interface RunError {
@@ -355,6 +363,27 @@ export interface RunResult {
   trace: Trace | null
   progress: Progress
   custom: boolean
+  /** The big generated test and the estimated growth (only when every normal test passed). */
+  scale?: ScaleResult | null
+}
+
+export interface ScaleResult {
+  n: number
+  passed: boolean
+  too_slow: boolean
+  runtime_ms: number | null
+  limit_ms: number | null
+  reference_ms: number | null
+  error: string | null
+  estimate: {
+    label: string
+    exponent: number | null
+    maybe: string | null
+    sizes: number[]
+    steps: Array<number | null>
+    notes: Array<{ line: number; text: string }>
+    sort: boolean
+  } | null
 }
 
 export interface ReviewItem {

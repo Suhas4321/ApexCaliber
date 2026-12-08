@@ -28,7 +28,8 @@ from app.runner.dispatcher import dispatch_run  # noqa: E402
 from app.services.content_loader import content_path, load_curriculum, read_question_content  # noqa: E402
 
 
-def check_solution(runner_type: str, content_dict: dict, label: str, code: str, function: dict, tests: list[dict], reference_code: str = "") -> list[str]:
+def check_solution(runner_type: str, content_dict: dict, label: str, code: str, function: dict, tests: list[dict], reference_code: str = "",
+                   expect_errors_only: bool = False) -> list[str]:
     result = dispatch_run(
         runner_type=runner_type,
         code=code,
@@ -44,6 +45,10 @@ def check_solution(runner_type: str, content_dict: dict, label: str, code: str, 
         return [f"{label}: fatal error {result['fatal_error']}"]
     problems = []
     for r in result["results"]:
+        if expect_errors_only:
+            if r.get("error"):
+                problems.append(f"{label}: test {r['index']} raised {r['error']}")
+            continue
         if not r["passed"]:
             detail = r.get("error") or {"expected": r.get("expected"), "actual": r.get("actual")}
             problems.append(f"{label}: test {r['index']} failed: {detail}")
@@ -90,6 +95,22 @@ def validate(content: QuestionContent) -> tuple[list[str], list[str]]:
             )
             if d_starter.get("compile_error"):
                 errors.append(f"drill {i} starter_code does not compile: {d_starter['compile_error']}")
+
+    if content.scale is not None:
+        # The big-input maker must build valid arguments: run it at the step-count size.
+        import random
+        gen: dict = {"random": random, "math": __import__("math"), "string": __import__("string")}
+        try:
+            exec(content.scale.make, gen)
+            sample = gen["make"](content.scale.count_n, random.Random(1))
+            if not isinstance(sample, list) or len(sample) != len(fn.get("params", [])):
+                errors.append("scale.make must return a list with one item per parameter")
+            else:
+                errors += check_solution(runner_type, content_dict, "solution on a scale sample", content.solution.code, fn,
+                                         [{"args": sample, "expected": None}], reference_code=content.solution.code,
+                                         expect_errors_only=True)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"scale.make failed: {type(exc).__name__}: {exc}")
 
     clean = content.statement.clean.lower()
     for kw in content.statement.trigger_keywords:

@@ -85,6 +85,11 @@ def sync_learning_paths(session: Session, content_dir: Path) -> None:
             for parent in item.prerequisites:
                 session.add(LessonPrerequisite(lesson_id=item.id, prerequisite_id=parent))
     known_questions = set(session.scalars(select(Question.slug)))
+    for definition in data.modules:
+        for item in definition.lessons:
+            for slug in item.content.practice:
+                if slug not in known_questions:
+                    raise ValueError(f"unknown practice slug in lesson {item.id}: {slug}")
     for item in data.challenges:
         if item.slug not in known_questions:
             raise ValueError(f"unknown challenge slug in learning paths: {item.slug}")

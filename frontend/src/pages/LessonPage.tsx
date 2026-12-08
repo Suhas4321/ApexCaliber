@@ -10,6 +10,7 @@ import { CitadelIcon } from '../components/CitadelIcon'
 import ChoiceGroup from '../components/learn/ChoiceGroup'
 import FieldNotes from '../components/learn/FieldNotes'
 import { displayTitle } from '../components/learn/format'
+import GrowthCounter from '../components/learning/GrowthCounter'
 import LessonModel from '../components/learning/LessonModel'
 import { ErrorNote, Skeleton } from '../components/ui'
 import InlineCodeText from '../components/ui/InlineCodeText'
@@ -288,7 +289,7 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
             </Section>
           )}
 
-          {c.visual && <Section id="see-it" n={sections.findIndex(([id]) => id === 'see-it') + 1} title="See it"><LessonModel key={lesson.id} visual={c.visual} /></Section>}
+          {c.visual && <Section id="see-it" n={sections.findIndex(([id]) => id === 'see-it') + 1} title="See it">{c.visual.kind === 'growth' ? <GrowthCounter title={c.visual.title} /> : <LessonModel key={lesson.id} visual={c.visual} />}</Section>}
 
           {c.stories && c.stories.length > 0 && (
             <Section id="field-notes" n={sections.findIndex(([id]) => id === 'field-notes') + 1} title="Field notes">
@@ -343,6 +344,21 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
                 {c.checks.length ? <>Pass the {c.checks.length === 1 ? 'check' : `${c.checks.length} checks`} above to complete this lesson ({passed} of {c.checks.length} so far).</> : 'Read it through, then move on.'}
                 {practiceSlug && <> <Link to={nextUrl} style={{ color: 'var(--ds-accent-text)' }}>{nextLabel}</Link></>}
               </p>
+            )}
+            {lesson.practice_questions && lesson.practice_questions.length > 0 && (
+              <div className="mt-8">
+                <h3 id="used-in-h" className="text-[16px] font-[650]">Where you'll use this</h3>
+                <ul aria-labelledby="used-in-h" className="mt-2 grid">
+                  {lesson.practice_questions.map((q) => (
+                    <li key={q.slug} className="border-b" style={{ borderColor: 'var(--ds-line)' }}>
+                      <Link to={`/practice/${q.slug}`} className="flex items-center gap-3 py-2.5 text-[15px] no-underline" style={{ color: 'var(--ds-text)' }}>
+                        <span className="font-[550]" style={{ color: 'var(--ds-accent-text)' }}>{q.title}</span>
+                        <span className="ml-auto text-[13px]" style={{ color: 'var(--ds-text-3)' }}>{q.difficulty}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
           </Section>
 

@@ -351,6 +351,15 @@ function QuestionWorkspace() {
           totalCount: r.total_count,
           target: activeTarget,
           testIndex: r.trace.test_index,
+          failing: (() => {
+            const t = r.results.find((x) => x.index === r.trace!.test_index)
+            if (!t || t.passed) return undefined
+            const clip = (v: string) => (v.length > 80 ? `${v.slice(0, 77)}…` : v)
+            return {
+              expected: clip(JSON.stringify(t.expected)),
+              actual: clip(t.error ? `${t.error.type}` : JSON.stringify(t.actual)),
+            }
+          })(),
         })
         setLeftCollapsed(false)
         setLeftView('trace')

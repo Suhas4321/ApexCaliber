@@ -56,6 +56,8 @@ export type LessonDetail = LessonStep & {
     sources: string[]
     stories?: StoryCase[]
   }
+  /** Practice questions that use this lesson (soft link, never locked). */
+  practice_questions?: Array<{ slug: string; title: string; difficulty: string }>
 }
 
 export type CheckResult = {
@@ -66,7 +68,7 @@ export type CheckResult = {
 }
 
 export type LessonVisual = {
-  kind: 'race' | 'join' | 'model'
+  kind: 'race' | 'join' | 'model' | 'growth'
   title: string
   tracks: Array<{
     id: string

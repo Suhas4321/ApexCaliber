@@ -54,7 +54,7 @@ def test_os_foundations_unlock_in_order_and_backup_mastery(client, backup_dir):
 
     summary = client.get("/api/learning-paths/summary").json()
     assert summary["concepts_mastered"] >= 1
-    assert summary["total_concepts"] == 57
+    assert summary["total_concepts"] == 66
     assert "challenges_solved" in summary
     saved = json.loads((backup_dir / "user_data.json").read_text())
     assert any(row["lesson_id"] == "os-process" and row["mastered"] for row in saved["tables"]["lesson_progress"])
@@ -172,10 +172,19 @@ def test_dsa_foundations_ramp_and_experienced_fast_track(client, backup_dir):
     lessons = path.json()["modules"][0]["lessons"]
     assert [item["id"] for item in lessons] == [
         "dsa-why-production",
-        "dsa-python-references",
+        "dsa-big-o",
+        "py-dsa-signature",
         "dsa-arrays-ram",
         "dsa-strings-immutability",
         "dsa-hash-and-scale",
+        "py-dsa-loops",
+        "py-dsa-comprehensions",
+        "py-dsa-sorting",
+        "py-dsa-collections",
+        "dsa-python-references",
+        "py-dsa-numbers",
+        "py-dsa-recursion",
+        "py-dsa-classes",
     ]
     assert lessons[0]["ready"] and not lessons[1]["ready"]
 
@@ -186,7 +195,7 @@ def test_dsa_foundations_ramp_and_experienced_fast_track(client, backup_dir):
 
     skipped = client.post("/api/learning-paths/dsa/fast-track")
     assert skipped.status_code == 200
-    assert skipped.json() == {"citadel_id": "dsa", "mastered_count": 5, "unlocked": True}
+    assert skipped.json() == {"citadel_id": "dsa", "mastered_count": 14, "unlocked": True}
 
     q_after = client.get("/api/questions/contains-duplicate").json()
     assert all(item["mastered"] for item in q_after["required_lessons"])
@@ -207,7 +216,7 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         for module in path.json()["modules"]:
             for step in module["lessons"]:
                 all_lesson_ids.append(step["id"])
-    assert len(all_lesson_ids) == 57
+    assert len(all_lesson_ids) == 66
     assert {
         "oop-encapsulation",
         "oop-abstraction",
@@ -233,7 +242,11 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         "devops-cicd",
     }.issubset(set(all_lesson_ids))
 
+    # Big-O and the short Python brush-up lessons (06_DSA_UPGRADE D1/D2) have no field stories yet.
+    brush_up = {"dsa-big-o"} | {i for i in all_lesson_ids if i.startswith("py-dsa-")}
     for lesson_id in all_lesson_ids:
+        if lesson_id in brush_up:
+            continue
         lesson = client.get(f"/api/lessons/{lesson_id}").json()
         assert len(lesson["content"]["stories"]) >= 3, f"{lesson_id} missing stories"
 
@@ -265,3 +278,13 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
             assert any(cs["trigger"].lower() in c.lower() for c in content["statement"]["constraints"]), (
                 f"{slug}: trigger {cs['trigger']!r} not in {content['statement']['constraints']}"
             )
+
+
+def test_python_lessons_link_to_practice_without_locking(client):
+    lesson = client.get("/api/lessons/py-dsa-loops").json()
+    assert {q["slug"] for q in lesson["practice_questions"]} >= {"two-sum", "move-zeroes"}
+    assert "practice" not in lesson["content"]
+    question = client.get("/api/questions/move-zeroes").json()
+    assert "py-dsa-loops" in {item["id"] for item in question["python_lessons"]}
+    # A soft link: listing a question under a lesson never adds it to the lesson gate.
+    assert "py-dsa-loops" not in {item["id"] for item in question["required_lessons"]}

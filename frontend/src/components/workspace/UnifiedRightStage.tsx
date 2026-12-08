@@ -99,6 +99,9 @@ export default function UnifiedRightStage({
 
   const [pickedChoiceId, setPickedChoiceId] = useState<string | null>(null)
   const [extraQuizPicked, setExtraQuizPicked] = useState<number | null>(null)
+  const [costPicked, setCostPicked] = useState<number | null>(null)
+  // Questions with a step 1 speed check ask the exact time/space target here, after the trick (06_DSA_UPGRADE § 5.4).
+  const costQuiz = content.speed_check && content.pattern_quiz && content.constraint_quiz?.options?.length ? content.constraint_quiz : null
   const [showDrillHint, setShowDrillHint] = useState(false)
   const [beatBySlug, setBeatBySlug] = useState<Record<string, 'trick' | 'check'>>({})
 
@@ -467,6 +470,35 @@ export default function UnifiedRightStage({
                     </div>
                   )}
                 </section>
+
+                {costQuiz && (
+                  <section className="space-y-3 border-t border-line pt-5" aria-labelledby="cost-h">
+                    <h3 id="cost-h" className="ds-display text-[17px] font-[650]" style={{ color: 'var(--ds-text)' }}>What does the trick cost?</h3>
+                    <div className="text-sm leading-relaxed text-chalk"><Markdown>{costQuiz.prompt}</Markdown></div>
+                    <div className="divide-y divide-line border-t border-b border-line" role="radiogroup" aria-labelledby="cost-h">
+                      {costQuiz.options.map((opt, idx) => {
+                        const picked = costPicked === idx
+                        const good = picked && idx === costQuiz.answer
+                        return (
+                          <button key={opt} type="button" role="radio" aria-checked={picked} onClick={() => setCostPicked(idx)}
+                            className={`flex w-full min-h-[44px] items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+                              good ? 'bg-[var(--study-accent)]/[0.08] font-medium text-chalk' : picked ? 'bg-crimson/[0.08] font-medium text-chalk' : 'text-muted hover:bg-panel-2/60 hover:text-chalk'
+                            }`}>
+                            <span className="flex-1"><InlineCodeText text={opt} /></span>
+                            {good && <CheckCircle2 size={16} className="shrink-0 text-[var(--study-accent)]" aria-hidden="true" />}
+                            {picked && !good && <XCircle size={16} className="shrink-0 text-crimson" aria-hidden="true" />}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    {costPicked !== null && (
+                      <p role="status" className="text-sm leading-relaxed text-chalk">
+                        <strong className={costPicked === costQuiz.answer ? 'text-[var(--study-accent)]' : 'text-amber'}>{costPicked === costQuiz.answer ? 'Yes. ' : 'Not quite. '}</strong>
+                        {costPicked === costQuiz.answer ? <InlineCodeText text={costQuiz.explanation} /> : 'Think about how many times the trick touches each item, and what it keeps on the side.'}
+                      </p>
+                    )}
+                  </section>
+                )}
 
                 {secondaryQuiz && (
                   <details className="border-t border-line pt-4 text-sm">

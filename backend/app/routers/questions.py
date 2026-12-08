@@ -26,7 +26,7 @@ from app.services import ai_coach
 from app.services.backup_manager import auto_dump
 from app.services.progress_service import get_or_create_progress, progress_out, question_summary
 from app.services.spaced_repetition import next_review_interval
-from app.routers.learning import required_lessons
+from app.routers.learning import practice_lessons, required_lessons
 
 router = APIRouter(prefix="/api/questions", tags=["questions"])
 
@@ -66,6 +66,7 @@ def get_question(slug: str, session: Session = Depends(get_session), user_id: st
         prev_slug=ordered[idx - 1] if idx > 0 else None,
         next_slug=ordered[idx + 1] if idx + 1 < len(ordered) else None,
         required_lessons=required_lessons(session, slug, user_id),
+        python_lessons=practice_lessons(session, slug),
     )
 
 
@@ -131,6 +132,8 @@ def run_code(slug: str, body: RunIn, session: Session = Depends(get_session), us
         visualize=body.visualize,
         max_steps=200,
         auto_first_failure=(body.trace_test_index is None and body.custom_args is None),
+        scale=({**content["scale"], "reference": reference}
+               if content.get("scale") and body.target == "main" and body.custom_args is None else None),
     )
     results = result["results"]
     passed_count = sum(r["passed"] for r in results)
@@ -164,6 +167,7 @@ def run_code(slug: str, body: RunIn, session: Session = Depends(get_session), us
         compile_error=result["compile_error"], fatal_error=result.get("fatal_error"),
         results=results, trace=result["trace"], progress=progress_out(progress),
         custom=body.custom_args is not None,
+        scale=result.get("scale"),
     )
 
 

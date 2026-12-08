@@ -24,6 +24,7 @@ def dispatch_run(
     visualize: bool = True,
     max_steps: int | None = None,
     auto_first_failure: bool = False,
+    scale: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     if runner_type == "sql_sqlite":
         schema_sql = content.get("schema_sql", "")
@@ -53,4 +54,5 @@ def dispatch_run(
         trace_test_index=trace_test_index if visualize else None,
         max_steps=max_steps,
         auto_first_failure=auto_first_failure,
+        scale=scale,
     )

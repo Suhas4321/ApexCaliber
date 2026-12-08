@@ -78,6 +78,7 @@ class QuestionDetail(QuestionSummary):
     prev_slug: str | None
     next_slug: str | None
     required_lessons: list[dict[str, Any]] = Field(default_factory=list)
+    python_lessons: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class ProgressPatch(BaseModel):
@@ -117,6 +118,7 @@ class RunOut(BaseModel):
     trace: dict[str, Any] | None
     progress: ProgressOut
     custom: bool = False
+    scale: dict[str, Any] | None = None
 
 
 class ReviewItem(BaseModel):

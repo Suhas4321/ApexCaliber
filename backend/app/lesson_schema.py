@@ -43,9 +43,16 @@ class VisualTrack(Strict):
 
 
 class LessonVisual(Strict):
-    kind: Literal["race", "join", "model"]
+    # "growth" is the interactive "double the input" counter (Big-O lesson); it needs no tracks.
+    kind: Literal["race", "join", "model", "growth"]
     title: str
-    tracks: list[VisualTrack] = Field(min_length=2)
+    tracks: list[VisualTrack] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def tracks_for_step_models(self):
+        if self.kind != "growth" and len(self.tracks) < 2:
+            raise ValueError("step-through visuals need at least two tracks")
+        return self
 
 
 class LessonBody(Strict):
@@ -60,6 +67,8 @@ class LessonBody(Strict):
     checks: list[Check] = Field(min_length=2)
     sources: list[str] = Field(default_factory=list)
     stories: list[StoryCase] = Field(default_factory=list)
+    # Practice questions that use this lesson. A soft link: it never locks a question (see challenges[].requires).
+    practice: list[str] = Field(default_factory=list)
 
 
 class LessonDefinition(Strict):

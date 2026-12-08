@@ -36,7 +36,9 @@ export function LeetCodeLogo({ size = 16 }: { size?: number }) {
 }
 
 /** Logo + #number linking straight to the problem on leetcode.com. */
+/** Our own questions use numbers from 9000 up and have no LeetCode page, so they get no link. */
 export function LeetCodeLink({ lc, url, showLabel = false }: { lc: number; url: string; showLabel?: boolean }) {
+  if (!url || !(lc > 0 && lc < 9000)) return null
   return (
     <a
       href={url}

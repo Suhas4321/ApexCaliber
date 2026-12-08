@@ -128,6 +128,14 @@ export default function StoryHand({ slug, stories }: { slug: string; stories: St
                     <InlineCodeText text={s.takeaway} />
                   </p>
                 )}
+                {s.source_url && (
+                  <p className="mt-3 text-[13.5px]" style={{ color: 'var(--ds-text-3)' }}>
+                    Real-world reference:{' '}
+                    <a href={s.source_url} target="_blank" rel="noreferrer" className="underline underline-offset-2" style={{ color: 'var(--ds-accent-text)' }}>
+                      {s.source_label || 'public write-up'}
+                    </a>
+                  </p>
+                )}
                 {n > 1 && (
                   <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
                     <span className="text-[13.5px]" style={{ color: 'var(--ds-text-3)' }}>{readCount} of {n} read<span className="hidden sm:inline"> · ← → to move</span></span>

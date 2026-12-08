@@ -164,3 +164,66 @@ def test_trace_cap_and_auto_first_failure():
     assert r["trace"]["truncated"] is True
     assert len(r["trace"]["steps"]) == 25
 
+
+
+SCALE_TWO_SUM = {
+    "make": (
+        "def make(n, rng):\n"
+        "    nums = [2 * x for x in rng.sample(range(-10**6, 10**6), n - 1)]\n"
+        "    odd = 2 * rng.randrange(-10**6, 10**6) + 1\n"
+        "    target = odd + nums[-1]\n"
+        "    nums.append(odd)\n"
+        "    return [nums, target]\n"
+    ),
+    "n": 3000, "count_n": 40, "limit": 0.3,
+    "reference": (
+        "class Solution:\n"
+        "    def twoSum(self, nums, target):\n"
+        "        seen = {}\n"
+        "        for i, x in enumerate(nums):\n"
+        "            if target - x in seen:\n"
+        "                return [seen[target - x], i]\n"
+        "            seen[x] = i\n"
+    ),
+}
+
+
+def test_big_test_and_estimate_linear():
+    r = run_python(SCALE_TWO_SUM["reference"], TWO_SUM, [{"args": [[2, 7], 9], "expected": [0, 1]}], scale=SCALE_TWO_SUM)
+    s = r["scale"]
+    assert s["passed"] and not s["too_slow"]
+    assert s["estimate"]["label"] == "N" and s["estimate"]["maybe"] is None
+
+
+def test_big_test_quadratic_is_estimated_and_flagged():
+    code = (
+        "class Solution:\n"
+        "    def twoSum(self, nums, target):\n"
+        "        for i in range(len(nums)):\n"
+        "            for j in range(i + 1, len(nums)):\n"
+        "                if nums[i] + nums[j] == target:\n"
+        "                    return [i, j]\n"
+    )
+    r = run_python(code, TWO_SUM, [{"args": [[2, 7], 9], "expected": [0, 1]}], scale=SCALE_TWO_SUM)
+    s = r["scale"]
+    assert s["estimate"]["label"] == "N²"
+    assert s["too_slow"] or s["passed"]  # machine speed decides; the estimate does not depend on it
+
+
+def test_hidden_scan_is_a_could_be_note():
+    code = (
+        "class Solution:\n"
+        "    def twoSum(self, nums, target):\n"
+        "        for i, x in enumerate(nums):\n"
+        "            if target - x in nums[i + 1:]:\n"
+        "                return [i, nums.index(target - x, i + 1)]\n"
+    )
+    r = run_python(code, TWO_SUM, [{"args": [[2, 7], 9], "expected": [0, 1]}], scale=SCALE_TWO_SUM)
+    est = r["scale"]["estimate"]
+    assert est["notes"] and (est["maybe"] == "N²" or est["label"] == "N²")
+
+
+def test_no_scale_when_a_normal_test_fails():
+    code = "class Solution:\n    def twoSum(self, nums, target):\n        return [0, 0]\n"
+    r = run_python(code, TWO_SUM, [{"args": [[2, 7], 9], "expected": [0, 1]}], scale=SCALE_TWO_SUM)
+    assert "scale" not in r
