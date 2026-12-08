@@ -6,7 +6,7 @@
  * Coordinates are a fixed 640 px canvas so lanes meet nodes exactly; narrow screens scroll the
  * canvas inside its own container (PEDAGOGY_GUIDE § 7).
  */
-import { useEffect, useState, type ComponentType } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from 'react'
 import { motion, useReducedMotion } from 'motion/react'
 import { Check, ChevronLeft, ChevronRight, Gauge, Play, RotateCcw } from 'lucide-react'
 
@@ -15,7 +15,9 @@ export type DiagramEdge = { id: string; from: string; to: string; d: string; lx:
 export type DiagramStep = { edge: string; text: string; danger?: boolean }
 export type Scenario = { name: string; steps: DiagramStep[] }
 
-type Props = { title: string; height: number; nodes: DiagramNode[]; edges: DiagramEdge[]; scenarios: Scenario[]; footnote?: string }
+/** A stacked layout for narrow screens: same nodes and edges, new positions. */
+export type CompactLayout = { width: number; height: number; nodes: Record<string, [number, number]>; edges: Record<string, { d: string; lx: number; ly: number }> }
+type Props = { title: string; height: number; nodes: DiagramNode[]; edges: DiagramEdge[]; scenarios: Scenario[]; footnote?: string; compact?: CompactLayout }
 
 const W = 640
 const STEP_MS = 900
@@ -52,8 +54,23 @@ function SpeedControl({ speed, onChange }: { speed: number; onChange: (v: number
   )
 }
 
-export function SystemDiagram({ title, height, nodes, edges, scenarios, footnote }: Props) {
+export function SystemDiagram({ title, height: wideH, nodes: wideNodes, edges: wideEdges, scenarios, footnote, compact }: Props) {
   const reduce = useReducedMotion()
+  // Below the wide canvas width, switch to the stacked layout so every node stays on screen.
+  const boxRef = useRef<HTMLDivElement>(null)
+  const [narrow, setNarrow] = useState(false)
+  useLayoutEffect(() => {
+    const el = boxRef.current
+    if (!el || !compact) return
+    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < W))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [compact])
+  const stacked = narrow && compact
+  const width = stacked ? compact.width : W
+  const height = stacked ? compact.height : wideH
+  const nodes = stacked ? wideNodes.map((nd) => ({ ...nd, x: compact.nodes[nd.id][0], y: compact.nodes[nd.id][1] })) : wideNodes
+  const edges = stacked ? wideEdges.map((e) => ({ ...e, ...compact.edges[e.id] })) : wideEdges
   const [si, setSi] = useState(0)
   const [step, setStep] = useState(0) // 0 = nothing sent yet; k = steps 1..k shown
   const [playing, setPlaying] = useState(false)
@@ -91,9 +108,9 @@ export function SystemDiagram({ title, height, nodes, edges, scenarios, footnote
         </span>
       </figcaption>
 
-      <div className="ds-scroll-quiet overflow-x-auto">
-        <div className="ds-stage-grid relative mx-auto" style={{ width: W, height }}>
-          <svg width={W} height={height} className="absolute inset-0" aria-hidden>
+      <div ref={boxRef} className="ds-scroll-quiet overflow-x-auto">
+        <div className="ds-stage-grid relative mx-auto" style={{ width, height }}>
+          <svg width={width} height={height} className="absolute inset-0" aria-hidden>
             <defs>
               {(['idle', 'live', 'danger'] as const).map((k) => (
                 <marker key={k} id={`sd-arrow-${k}`} viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -132,7 +149,7 @@ export function SystemDiagram({ title, height, nodes, edges, scenarios, footnote
             const Icon = nd.icon
             const lit = nd.id === target ? 'target' : nd.id === source ? 'source' : undefined
             return (
-              <div key={nd.id} className="ds-stage-node" data-lit={lit} data-tone={nd.tone} style={{ left: nd.x, top: nd.y }}>
+              <div key={nd.id} className="ds-stage-node" data-compact={stacked || undefined} data-lit={lit} data-tone={nd.tone} style={{ left: nd.x, top: nd.y }}>
                 <span className="ds-stage-node__icon"><Icon size={17} /></span>
                 <span className="grid min-w-0">
                   <span className="text-[14px] font-[650] leading-tight" style={{ color: 'var(--ds-stage-text)' }}>{nd.label}</span>

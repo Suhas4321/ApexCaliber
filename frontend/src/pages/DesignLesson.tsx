@@ -390,7 +390,7 @@ function Section({ id, n, title, children }: { id: string; n: number; title: str
 }
 
 function Prose({ children }: { children: ReactNode }) {
-  return <div className="ds-prose max-w-[68ch]">{children}</div>
+  return <div className="ds-prose max-w-[62ch]">{children}</div>
 }
 
 function Facts({ title, items }: { title: string; items: string[] }) {
@@ -442,7 +442,13 @@ function FirstCutDiagram() {
         { edge: 'qback', text: 'The database answers all three.' },
         { edge: 'resp', text: 'The app renders the page and sends it back.' },
       ] }]}
-      footnote="Every page view repeats steps 2 and 3, so database load grows exactly with traffic." />
+      footnote="Every page view repeats steps 2 and 3, so database load grows exactly with traffic."
+      compact={{ width: 300, height: 320,
+        nodes: { client: [150, 50], app: [150, 160], db: [150, 270] },
+        edges: {
+          req: { d: 'M138 79 V131', lx: 138, ly: 105 }, resp: { d: 'M162 131 V79', lx: 162, ly: 105 },
+          q: { d: 'M138 189 V241', lx: 138, ly: 215 }, qback: { d: 'M162 241 V189', lx: 162, ly: 215 },
+        } }} />
   )
 }
 
@@ -476,7 +482,15 @@ function CacheAsideDiagram() {
           { edge: 'set', text: 'The app stores the answer in the cache with a 60-second TTL.' },
           { edge: 'resp', text: 'The app sends the page. The next reader gets a hit.' },
         ] },
-      ]} />
+      ]}
+      compact={{ width: 320, height: 340,
+        nodes: { client: [160, 45], app: [160, 160], cache: [80, 300], db: [240, 300] },
+        edges: {
+          req: { d: 'M148 74 V131', lx: 148, ly: 102 }, resp: { d: 'M172 131 V74', lx: 172, ly: 102 },
+          get: { d: 'M98 189 L70 271', lx: 84, ly: 230 }, reply: { d: 'M106 271 L134 189', lx: 120, ly: 230 },
+          db: { d: 'M186 189 L214 271', lx: 200, ly: 230 }, dbback: { d: 'M248 271 L222 189', lx: 235, ly: 230 },
+          set: { d: 'M90 168 C30 168 30 250 40 271', lx: 39, ly: 212 },
+        } }} />
   )
 }
 
