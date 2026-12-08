@@ -1,55 +1,62 @@
-import { ArrowLeft, ArrowRight, CheckCircle2, LockKeyhole } from 'lucide-react'
-import { displayTitle } from '../components/learn/format'
-import { useEffect, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import * as Accordion from '@radix-ui/react-accordion'
+import * as Dialog from '@radix-ui/react-dialog'
+import '@fontsource-variable/source-serif-4'
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ListTree, Lock, Maximize2, Minimize2, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
-import type { CheckResult, LessonDetail } from '../api/learningTypes'
+import type { CheckResult, LearningPath, LessonDetail } from '../api/learningTypes'
+import { CitadelIcon } from '../components/CitadelIcon'
+import FieldNotes from '../components/learn/FieldNotes'
+import { displayTitle } from '../components/learn/format'
+import LessonModel from '../components/learning/LessonModel'
 import { ErrorNote, Skeleton } from '../components/ui'
 import InlineCodeText from '../components/ui/InlineCodeText'
-import RightTocRail from '../components/ui/RightTocRail'
-import StoryDeck from '../components/ui/StoryDeck'
-import LessonModel from '../components/learning/LessonModel'
+import { DrawCheck } from '../design/motion'
+import { getCitadel, STUDIO_TRACKS } from '../lib/citadels'
 
 export default function LessonPage() {
   const { lessonId = '' } = useParams()
   const [search] = useSearchParams()
   const requestedPractice = search.get('practice')
   const practiceSlug = requestedPractice && /^[a-z0-9-]+$/.test(requestedPractice) ? requestedPractice : null
-  return (
-    <LessonView
-      key={`${lessonId}:${practiceSlug ?? ''}`}
-      lessonId={lessonId}
-      practiceSlug={practiceSlug}
-    />
-  )
+  return <LessonView key={`${lessonId}:${practiceSlug ?? ''}`} lessonId={lessonId} practiceSlug={practiceSlug} />
 }
 
-// B-3: the step lives in ?step= so refresh, Back and shared links keep it.
-const STEPS = ['understand', 'see', 'check'] as const
+// B-3: ?step= deep-links into the page. One scrolling page now, so each step names the section it opens at.
+const STEP_SECTION = { understand: 'scenario', see: 'example', check: 'check' } as const
+type Step = keyof typeof STEP_SECTION
+const SECTION_STEP = Object.fromEntries(Object.entries(STEP_SECTION).map(([s, id]) => [id, s])) as Record<string, Step>
+
+const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+// Scroll by the heading itself: html scroll-padding and the section's scroll-margin would stack into a big gap.
+const scrollToSection = (id: string) => {
+  const h = document.getElementById(`${id}-h`)
+  if (h) window.scrollTo({ top: h.getBoundingClientRect().top + window.scrollY - 80, behavior: reduceMotion() ? 'auto' : 'smooth' })
+}
 
 function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug: string | null }) {
   const [search, setSearch] = useSearchParams()
-  const { pathname } = useLocation()
+  const { pathname, key: locationKey } = useLocation()
+  const navType = useNavigationType()
   const navigate = useNavigate()
-  const phase = Math.max(0, STEPS.indexOf(search.get('step') as (typeof STEPS)[number])) as 0 | 1 | 2
   const [lesson, setLesson] = useState<LessonDetail | null>(null)
+  const [path, setPath] = useState<LearningPath | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [answers, setAnswers] = useState<Record<number, number>>({})
   const [results, setResults] = useState<Record<number, CheckResult>>({})
   const [busy, setBusy] = useState<number | null>(null)
-  const [unlocked, setUnlockedPhase] = useState<0 | 1 | 2>(phase)
-  // A finished lesson keeps every step open for review.
-  const unlockedPhase = (lesson?.mastered ? 2 : Math.max(unlocked, phase)) as 0 | 1 | 2
-  const [nextLesson, setNextLesson] = useState<{ id: string; title: string } | null>(null)
+  const [justMastered, setJustMastered] = useState(false)
   const [practiceLessons, setPracticeLessons] = useState<Array<{ id: string; title: string; mastered: boolean }> | null>(null)
   const [practiceTitle, setPracticeTitle] = useState<string | null>(null)
-  const [revealedExample, setRevealedExample] = useState(false)
-  const focusStep = useRef(false)
-  const [ownExplanation, setOwnExplanation] = useState('')
+  const [ownNote, setOwnNote] = useState('')
+  const [focus, setFocus] = useState(false)
+  const [active, setActive] = useState('scenario')
+
   useEffect(() => {
-    let active = true
+    let live = true
     api.lesson(lessonId).then((item) => {
-      if (!active) return
+      if (!live) return
       // Old /lesson/:id links: swap in the canonical /tracks/:track/:lesson address, keeping ?query.
       if (pathname.startsWith('/lesson/')) {
         navigate(`/tracks/${item.citadel_id}/${item.id}${window.location.search}`, { replace: true })
@@ -58,154 +65,453 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
       setLesson(item)
       if (practiceSlug) {
         api.question(practiceSlug).then((question) => {
-          if (active && question.required_lessons.some((required) => required.id === item.id)) {
+          if (live && question.required_lessons.some((required) => required.id === item.id)) {
             setPracticeLessons(question.required_lessons)
             setPracticeTitle(question.title)
           }
         }).catch(() => {})
       }
-      api.learningPath(item.citadel_id).then((path) => {
-        if (!active) return
-        const ordered = path.modules.flatMap((module) => module.lessons)
-        const index = ordered.findIndex((candidate) => candidate.id === item.id)
-        const next = index >= 0 ? ordered[index + 1] : null
-        if (next) setNextLesson({ id: next.id, title: next.title })
-      }).catch(() => {})
-    }).catch((e) => { if (active) setError(e.message) })
-    return () => { active = false }
+      api.learningPath(item.citadel_id).then((p) => { if (live) setPath(p) }).catch(() => {})
+    }).catch((e) => { if (live) setError(e.message) })
+    return () => { live = false }
   }, [lessonId, practiceSlug, pathname, navigate])
 
-  function advance(next: 1 | 2) {
-    setUnlockedPhase(next)
-    goToPhase(next)
-  }
+  const c = lesson?.content
+  const sections: [string, string][] = c ? [
+    ['scenario', 'Scenario'],
+    ['idea', 'The idea'],
+    ['example', 'Worked example'],
+    ...(c.second_example_prompt ? [['your-turn', 'Your turn'] as [string, string]] : []),
+    ...(c.misconception ? [['mix-up', 'Common mix-up'] as [string, string]] : []),
+    ...(c.visual ? [['see-it', 'See it'] as [string, string]] : []),
+    ...(c.stories?.length ? [['field-notes', 'Field notes'] as [string, string]] : []),
+    ...(c.checks.length ? [['check', 'Check'] as [string, string]] : []),
+    ['next', "What's next"],
+  ] : []
+  const sectionKey = sections.map(([id]) => id).join()
 
-  function goToPhase(next: 0 | 1 | 2) {
-    setSearch((prev) => {
-      const params = new URLSearchParams(prev)
-      if (next === 0) params.delete('step')
-      else params.set('step', STEPS[next])
-      return params
-    }, { preventScrollReset: true })
-    focusStep.current = true
-  }
-
-  // The router applies ?step after this render, so focus the new step once it is on screen.
-  // Only user-chosen step changes move focus; Back, Forward and refresh leave it alone.
+  // ?step= on arrival (a fresh load counts): glide to that section. Back/Forward keep their restored scroll.
   useEffect(() => {
-    if (!focusStep.current) return
-    focusStep.current = false
-    const target = document.getElementById('lesson-stage-content')
-    target?.focus({ preventScroll: true })
-    target?.scrollIntoView({
-      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-      block: 'start',
-    })
-  }, [phase])
+    if (!lesson?.ready) return
+    const step = search.get('step') as Step | null
+    if (!step || !(step in STEP_SECTION) || (navType === 'POP' && locationKey !== 'default')) return
+    const frame = requestAnimationFrame(() => scrollToSection(STEP_SECTION[step]))
+    return () => cancelAnimationFrame(frame)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per loaded lesson, not on every ?step change
+  }, [lesson?.id, lesson?.ready])
+
+  // Scroll-spy: the section nearest the top of the reading area is "current" in On this page.
+  useEffect(() => {
+    const els = sections.map(([id]) => document.getElementById(id)).filter(Boolean) as HTMLElement[]
+    if (!els.length) return
+    // Entries only report changes, so keep the full visible set and take the first in page order.
+    const visible = new Set<string>()
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((e) => { if (e.isIntersecting) visible.add(e.target.id); else visible.delete(e.target.id) })
+      const first = els.find((el) => visible.has(el.id))
+      if (first) setActive(first.id)
+    }, { rootMargin: '-80px 0px -65% 0px' })
+    els.forEach((el) => io.observe(el))
+    return () => io.disconnect()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the section list only changes with the lesson
+  }, [sectionKey, focus])
+
+  useEffect(() => {
+    if (!focus) return
+    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') setFocus(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [focus])
+
+  /** Outline click: scroll there and keep ?step= in step with it, without adding history. */
+  const jump = (id: string) => {
+    scrollToSection(id)
+    setSearch((prev) => {
+      const p = new URLSearchParams(prev)
+      if (SECTION_STEP[id]) p.set('step', SECTION_STEP[id]); else p.delete('step')
+      return p
+    }, { replace: true, preventScrollReset: true })
+  }
 
   async function submit(index: number) {
-    if (answers[index] === undefined) return
+    if (answers[index] === undefined || !lesson) return
     setBusy(index)
     try {
       const result = await api.checkLesson(lessonId, index, answers[index])
       setResults((current) => ({ ...current, [index]: result }))
+      if (result.mastered && !lesson.mastered) setJustMastered(true)
       setLesson((current) => current && ({ ...current, passed_checks: result.passed_checks, mastered: result.mastered }))
       if (result.mastered) setPracticeLessons((current) => current?.map((item) => item.id === lessonId ? { ...item, mastered: true } : item) ?? null)
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not check answer') }
     finally { setBusy(null) }
   }
 
-  if (error && !lesson) return <div className="shell py-8"><ErrorNote message={error} /></div>
-  if (!lesson) return <div className="shell py-8"><Skeleton className="h-64 rounded-2xl" /></div>
-  const c = lesson.content
-  const firstMissingPrerequisite = lesson.prerequisite_details.find((parent) => !parent.mastered)
+  const wrap = 'mx-auto max-w-[1480px] px-[var(--shell-px)] pt-6 sm:pt-8 pb-16'
+  if (error && !lesson) return <div className={wrap}><ErrorNote message={error} /></div>
+  if (!lesson || !c) return (
+    <div className={`${wrap} max-w-[760px]`} role="status" aria-label="Loading lesson">
+      <Skeleton className="h-4 w-56 rounded" /><Skeleton className="mt-6 h-11 w-3/4 rounded-md" /><Skeleton className="mt-3 h-4 w-full rounded" />
+      <div className="mt-12 grid gap-3">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-4 rounded" />)}</div>
+    </div>
+  )
+
+  const track = lesson.citadel_id
+  const trackName = STUDIO_TRACKS.find((t) => t.id === track)?.title ?? getCitadel(track).shortName
+  const ordered = path?.modules.flatMap((m) => m.lessons) ?? []
+  const at = ordered.findIndex((l) => l.id === lesson.id)
+  const prev = at > 0 ? ordered[at - 1] : null
+  const next = at >= 0 ? ordered[at + 1] ?? null : null
+  const module = path?.modules.find((m) => m.lessons.some((l) => l.id === lesson.id))
+  const moduleTo = `/tracks/${track}?module=${lesson.module_id}`
+
   const practiceQuery = practiceSlug ? `?practice=${encodeURIComponent(practiceSlug)}` : ''
   const nextRequired = practiceLessons?.find((item) => !item.mastered)
   const nextUrl = practiceSlug && practiceLessons
     ? nextRequired ? `/lesson/${nextRequired.id}${practiceQuery}` : `/practice/${practiceSlug}`
     : practiceSlug ? `/practice/${practiceSlug}`
-    : nextLesson ? `/tracks/${lesson.citadel_id}/${nextLesson.id}` : `/tracks/${lesson.citadel_id}?module=${lesson.module_id}`
+    : next ? `/tracks/${track}/${next.id}` : moduleTo
   const nextLabel = practiceSlug
     ? nextRequired ? `Next idea: ${displayTitle(nextRequired.title)}` : 'Continue to the question'
-    : nextLesson ? `Next: ${displayTitle(nextLesson.title)}` : 'Back to the module'
-  return <div className="study-page study-reading study-lesson space-y-8 xl:max-w-[1040px]">
-    <div className="xl:flex xl:items-start xl:gap-10">
-      <div className="min-w-0 flex-1 space-y-8">
-    <Link to={`/tracks/${lesson.citadel_id}?module=${lesson.module_id}`} className="inline-flex items-center gap-2 text-sm text-muted hover:text-chalk"><ArrowLeft size={16} /> All lessons</Link>
-    {practiceTitle && practiceLessons && <div className="flex flex-wrap items-center justify-between gap-2 border-y border-line py-3 text-sm"><span className="text-muted">Preparing for <strong className="text-chalk">{practiceTitle}</strong> · Idea {practiceLessons.findIndex((item) => item.id === lesson.id) + 1} of {practiceLessons.length}</span><Link to={`/practice/${practiceSlug}`} className="font-medium text-cyan hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]">View question <ArrowRight size={14} className="inline" /></Link></div>}
-    {!lesson.ready ? <div className="border-t border-line pt-6 space-y-4">
-      <LockKeyhole className="text-cyan" />
-      <h1 className="font-plate text-2xl text-chalk">Start with the first missing idea</h1>
-      <p className="max-w-[70ch] text-base text-muted">This lesson builds on the ideas below. Follow them in order, then return here.</p>
-      <ol className="divide-y divide-line border-y border-line">{lesson.prerequisite_details.map((parent, index) => <li key={parent.id} className="flex items-center gap-3 px-2 py-3.5"><span className="font-mono text-xs text-muted">{index + 1}</span><span className="flex-1 text-chalk">{parent.title}</span><span className="text-xs text-muted">{parent.mastered ? 'Done' : 'To learn'}</span></li>)}</ol>
-      {firstMissingPrerequisite && <Link to={`/lesson/${firstMissingPrerequisite.id}${practiceQuery}`} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-cyan px-5 py-2.5 text-sm font-semibold text-[var(--study-on-accent)] active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]">Start with {firstMissingPrerequisite.title} <ArrowRight size={15} /></Link>}
-      <Link to={`/tracks/${lesson.citadel_id}?module=${lesson.module_id}`} className="block text-sm text-muted underline">See every lesson in this module</Link>
-    </div> : <>
-      <header className="border-b border-line pb-6"><div className="text-xs font-semibold uppercase tracking-widest text-cyan">Lesson {lesson.position} · {lesson.mastered ? 'Checks complete' : 'Learning'}</div><h1 className="mt-3 font-plate text-3xl font-semibold text-chalk">{displayTitle(lesson.title)}</h1><p className="mt-2 max-w-[70ch] text-base leading-7 text-muted"><InlineCodeText text={lesson.summary} /></p>{lesson.mastered && <Link to={nextUrl} className="mt-4 inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold text-cyan hover:text-chalk"><InlineCodeText text={nextLabel} /> <ArrowRight size={16} /></Link>}</header>
-      <nav aria-label="Lesson steps" className="lesson-stepper grid grid-cols-3 border-b border-line">{(['Understand', 'Explore', 'Check'] as const).map((label, index) => <button key={label} type="button" disabled={index > unlockedPhase} aria-current={phase === index ? 'step' : undefined} onClick={() => goToPhase(index as 0 | 1 | 2)} className={`-mb-px min-h-[44px] border-b-2 px-2 py-3 text-left text-xs font-semibold transition-colors sm:px-4 sm:text-sm focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--study-accent)] ${phase === index ? 'border-cyan text-chalk' : 'border-transparent text-muted hover:text-chalk disabled:cursor-not-allowed disabled:opacity-45'}`}><span className="mr-2 font-mono text-cyan">{index + 1}</span>{label}</button>)}</nav>
-      {phase === 0 && <div id="lesson-stage-content" tabIndex={-1} className="scroll-mt-[calc(var(--app-header)+80px)] space-y-8">
-      <section className="border-b border-line pb-6"><div className="text-xs font-semibold uppercase tracking-widest text-cyan">Imagine this</div><p className="mt-2 max-w-[70ch] text-lg leading-relaxed text-chalk"><InlineCodeText text={c.situation} /></p></section>
-      <section className="space-y-4"><h2 className="font-plate text-2xl font-semibold text-chalk">Build the idea</h2><p className="max-w-[72ch] text-base leading-7 text-chalk/90"><InlineCodeText text={c.explanation} /></p><dl className="grid divide-y divide-line border-y border-line sm:grid-cols-3 sm:divide-x sm:divide-y-0">{c.terms.map((term) => <div key={term.name} className="py-4 sm:px-4 first:sm:pl-0 last:sm:pr-0"><dt className="font-semibold text-chalk"><InlineCodeText text={term.name} /></dt><dd className="mt-1 text-sm leading-6 text-muted"><InlineCodeText text={term.meaning} /></dd></div>)}</dl></section>
-      <button type="button" onClick={() => advance(1)} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-cyan px-5 py-2.5 text-sm font-semibold text-[var(--study-on-accent)] transition-[transform,background-color] duration-150 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]">See examples <ArrowRight size={16} /></button>
-      </div>}
-      {phase === 1 && <div id="lesson-stage-content" tabIndex={-1} className="scroll-mt-[calc(var(--app-header)+80px)] space-y-8">
-      <section className="space-y-3"><div><div className="text-xs font-semibold uppercase tracking-widest text-cyan">I do</div><h2 className="mt-1 font-plate text-2xl font-semibold text-chalk">Watch the idea work</h2></div><p className="max-w-[72ch] text-base leading-7 text-chalk/90"><InlineCodeText text={c.worked_example} /></p></section>
-      <section className="space-y-4 border-t border-line pt-6"><div className="text-xs font-semibold uppercase tracking-widest text-cyan">You try · a different setting</div><h2 className="font-plate text-xl font-semibold text-chalk"><InlineCodeText text={c.second_example_prompt} /></h2><label htmlFor="own-explanation" className="block text-sm text-muted">Think it through in your own words. Your note stays on this page and is not graded.</label><textarea id="own-explanation" rows={3} value={ownExplanation} onChange={(event) => setOwnExplanation(event.target.value)} onInput={(event) => { event.currentTarget.style.height = 'auto'; event.currentTarget.style.height = `${event.currentTarget.scrollHeight}px` }} placeholder="What do you think happens, and why?" className="w-full resize-none rounded-lg border border-line bg-panel px-4 py-3 text-sm leading-6 text-chalk placeholder:text-faint focus-visible:border-cyan focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]" /><button type="button" aria-expanded={revealedExample} aria-controls="second-example-answer" onClick={() => setRevealedExample((current) => !current)} className="min-h-[44px] rounded-lg border border-line-strong bg-panel px-4 py-2 text-sm font-semibold text-cyan transition-colors hover:bg-panel-2 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]">{revealedExample ? 'Hide example' : 'Compare with an example'}</button><div id="second-example-answer" hidden={!revealedExample} className="border-t border-line pt-4"><div className="text-xs font-semibold uppercase tracking-widest text-cyan">One way to explain it</div><p className="mt-2 max-w-[72ch] text-base leading-7 text-chalk/90"><InlineCodeText text={c.second_example} /></p></div></section>
-      <aside className="border-y border-line py-4"><div className="text-xs font-semibold uppercase tracking-widest text-amber">Common confusion</div><p className="mt-1 max-w-[72ch] text-sm leading-6 text-chalk/90"><InlineCodeText text={c.misconception} /></p></aside>
-      {c.stories && c.stories.length > 0 && (
-        <StoryDeck
-          key={`${lesson.id}-stories`}
-          title="Production Field Notes"
-          subtitle="Expand any case study to see why this rule prevents 2 AM failures"
-          stories={c.stories}
-        />
+    : next ? `Next: ${displayTitle(next.title)}` : 'Back to the module'
+  const passed = lesson.passed_checks.length
+
+  const list = path && <LessonList path={path} track={track} trackName={trackName} currentId={lesson.id} mastered={lesson.mastered} fresh={justMastered} />
+
+  return (
+    <div className={`ds-lesson ${wrap} grid gap-10 ${focus ? '!max-w-[760px]' : 'lg:grid-cols-[256px_minmax(0,1fr)] xl:grid-cols-[256px_minmax(0,1fr)_232px] xl:gap-14'}`}>
+      {!focus && (
+        <aside className="hidden lg:block sticky top-[76px] self-start max-h-[calc(100dvh-96px)] overflow-y-auto ds-scroll-quiet pb-6" aria-label={`${trackName} lessons`}>
+          {list}
+        </aside>
       )}
-      {c.visual && <LessonModel key={lesson.id} visual={c.visual} />}
-      <div className="flex flex-wrap gap-3"><button type="button" onClick={() => goToPhase(0)} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-line-strong px-4 py-2.5 text-sm text-chalk transition-colors hover:bg-panel-2 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"><ArrowLeft size={16} /> Review idea</button><button type="button" onClick={() => advance(2)} className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-cyan px-5 py-2.5 text-sm font-semibold text-[var(--study-on-accent)] transition-[transform,background-color] duration-150 active:scale-[0.985] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]">Check understanding <ArrowRight size={16} /></button></div>
-      </div>}
-      {phase === 2 && <div id="lesson-stage-content" tabIndex={-1} className="scroll-mt-[calc(var(--app-header)+80px)] space-y-8">
-      <section className="space-y-6"><div><div className="text-xs font-semibold uppercase tracking-widest text-cyan">Check your understanding</div><h2 className="mt-1 font-plate text-2xl font-semibold text-chalk">Try two situations</h2><p className="text-sm text-muted">You can retry. The explanation appears after each choice.</p></div>{c.checks.map((check, index) => <article key={index} className="border-t border-line pt-6 space-y-4"><h3 className="text-base font-semibold text-chalk">{index + 1}. <InlineCodeText text={check.prompt} /></h3><div className="divide-y divide-line border-y border-line">{check.choices.map((choice, choiceIndex) => <label key={choiceIndex} className={`flex min-h-[44px] cursor-pointer items-start gap-3 px-3 py-3 text-sm transition-colors ${answers[index] === choiceIndex ? 'bg-cyan/10 text-chalk' : 'text-muted hover:bg-panel-2/60 hover:text-chalk'}`}><input type="radio" name={`check-${index}`} checked={answers[index] === choiceIndex} onChange={() => setAnswers((current) => ({ ...current, [index]: choiceIndex }))} className="mt-0.5 accent-cyan focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]" /><span><InlineCodeText text={choice} /></span></label>)}</div><button type="button" disabled={answers[index] === undefined || busy !== null || lesson.passed_checks.includes(index)} onClick={() => submit(index)} className="min-h-[44px] rounded-lg bg-cyan px-4 py-2 text-sm font-semibold text-[var(--study-on-accent)] transition-[transform,background-color] duration-150 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]">{lesson.passed_checks.includes(index) ? 'Understood' : busy === index ? 'Checking…' : 'Check answer'}</button>{results[index] && <p role="status" className={`border-t border-line pt-3 text-sm ${results[index].correct ? 'text-success' : 'text-amber'}`}>{results[index].correct ? 'Yes. ' : 'Try again. '}<InlineCodeText text={results[index].explanation} /></p>}</article>)}</section>
-      {lesson.mastered && <div className="border-y border-emerald/40 py-5"><div className="flex items-center gap-2 font-semibold text-success"><CheckCircle2 size={18} /> Checks complete</div><p className="mt-1 text-sm text-muted">You can now build on this idea. Try it again later to make sure it sticks.</p><Link to={nextUrl} className="mt-3 inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold text-cyan hover:text-chalk"><InlineCodeText text={nextLabel} /> <ArrowRight size={16} /></Link></div>}
-      <button type="button" onClick={() => goToPhase(1)} className="inline-flex min-h-[44px] items-center gap-2 text-sm text-muted hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"><ArrowLeft size={16} /> Revisit examples</button>
-      </div>}
-      <details className="border-t border-line pt-4 text-sm text-muted"><summary className="cursor-pointer font-medium text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]">Further reading</summary><ul className="mt-3 space-y-2">{c.sources.map((source) => <li key={source}><a href={source} target="_blank" rel="noreferrer" className="text-cyan underline">{new URL(source).hostname.replace(/^www\./, '')}</a></li>)}</ul></details>
-      {error && <ErrorNote message={error} />}
-    </>}
-      </div>
-      {lesson.ready && (
-        <RightTocRail
-          title="Lesson Outline"
-          progressLabel={`Lesson ${lesson.position} · ${lesson.mastered ? 'Mastered' : 'In progress'}`}
-          items={[
-            {
-              id: 'phase-0',
-              label: '1. Understand',
-              meta: 'Situation & key terms',
-              active: phase === 0,
-              done: unlockedPhase > 0 || lesson.mastered,
-              onSelect: () => goToPhase(0),
-            },
-            {
-              id: 'phase-1',
-              label: '2. Explore',
-              meta: 'Walkthrough & field notes',
-              active: phase === 1,
-              done: unlockedPhase > 1 || lesson.mastered,
-              disabled: unlockedPhase < 1 && !lesson.mastered,
-              onSelect: () => goToPhase(1),
-            },
-            {
-              id: 'phase-2',
-              label: '3. Check',
-              meta: 'Understanding checks',
-              active: phase === 2,
-              done: lesson.mastered,
-              disabled: unlockedPhase < 2 && !lesson.mastered,
-              onSelect: () => goToPhase(2),
-            },
-          ]}
-        />
+
+      <article className="min-w-0">
+        {/* Toolbar: where you are, and the reading controls. */}
+        <div className="flex items-center gap-2 text-[13.5px]" style={{ color: 'var(--ds-text-2)' }}>
+          {!focus && path && <LessonDrawer title={`${trackName} lessons`}>{(close) => <LessonList path={path} track={track} trackName={trackName} currentId={lesson.id} mastered={lesson.mastered} fresh={justMastered} onNavigate={close} />}</LessonDrawer>}
+          <span className="flex flex-1 items-center gap-1.5 min-w-0">
+            <CitadelIcon id={track} size={14} />
+            <span className="truncate">{trackName}{module && ` · ${displayTitle(module.title)}`}{at >= 0 && ` · Lesson ${at + 1} of ${ordered.length}`}</span>
+          </span>
+          {lesson.ready && (
+            <button type="button" className="ds-btn ds-btn--secondary ds-btn--s hidden lg:inline-flex shrink-0" onClick={() => setFocus(!focus)} aria-pressed={focus}
+              title={focus ? 'Exit focus (Esc)' : 'Focus: hide everything but the lesson'}>
+              {focus ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />} {focus ? 'Exit focus' : 'Focus'}
+            </button>
+          )}
+        </div>
+
+        {practiceTitle && practiceLessons && (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-y py-3 text-[14px]" style={{ borderColor: 'var(--ds-line)', color: 'var(--ds-text-2)' }}>
+            <span>Preparing for <strong style={{ color: 'var(--ds-text)' }}>{practiceTitle}</strong> · Idea {practiceLessons.findIndex((item) => item.id === lesson.id) + 1} of {practiceLessons.length}</span>
+            <Link to={`/practice/${practiceSlug}`} className="font-[600]" style={{ color: 'var(--ds-accent-text)' }}>View question <ArrowRight size={14} className="inline" aria-hidden /></Link>
+          </div>
+        )}
+
+        <header className="mt-6">
+          <h1 className="text-[34px] sm:text-[44px] leading-[1.08] [text-wrap:balance]">{displayTitle(lesson.title)}</h1>
+          <p className="mt-3 max-w-[62ch] text-[18px] leading-relaxed" style={{ color: 'var(--ds-text-2)' }}><InlineCodeText text={lesson.summary} /></p>
+          {lesson.ready && lesson.prerequisite_details.length > 0 && (
+            <p className="mt-4 text-[14px]" style={{ color: 'var(--ds-text-2)' }}>
+              Builds on: {lesson.prerequisite_details.map((p, i) => <span key={p.id}>{i > 0 && ', '}<Link to={`/tracks/${track}/${p.id}`} style={{ color: 'var(--ds-accent-text)' }}>{displayTitle(p.title)}</Link></span>)}
+            </p>
+          )}
+        </header>
+
+        {!lesson.ready ? (
+          // Locked: say why and link to what comes first (UI_UX_PLAN § 6.2). Title and summary stay visible above.
+          <section className="mt-10 border-t pt-8" style={{ borderColor: 'var(--ds-line)' }} aria-labelledby="first-h">
+            <h2 id="first-h" className="flex items-center gap-2 text-[24px]"><Lock size={18} aria-hidden style={{ color: 'var(--ds-text-3)' }} /> Learn these first</h2>
+            <p className="mt-2 text-[16px]" style={{ color: 'var(--ds-text-2)' }}>This lesson builds on the ideas below. Follow them in order, then come back.</p>
+            <ol className="ds-index ds-index--dense mt-5">
+              {lesson.prerequisite_details.map((p, i) => (
+                <li key={p.id} data-state={p.mastered ? 'done' : 'next'}>
+                  <span className="ds-index-n" aria-hidden>{p.mastered ? <Check size={16} strokeWidth={2.25} /> : String(i + 1).padStart(2, '0')}</span>
+                  <Link to={`/lesson/${p.id}${practiceQuery}`} className="ds-index-title">{displayTitle(p.title)}</Link>
+                  <span className="ds-index-meta">{p.mastered ? 'Done' : 'To learn'}</span>
+                </li>
+              ))}
+            </ol>
+          </section>
+        ) : <>
+          <Section id="scenario" n={1} title="Scenario">
+            <span className="ds-badge mb-4">Illustrative scenario</span>
+            <Prose text={c.situation} />
+          </Section>
+
+          <Section id="idea" n={2} title="The idea">
+            <Prose text={c.explanation} />
+            {c.terms.length > 0 && (
+              <dl className="mt-6 grid max-w-[70ch] border-t" style={{ borderColor: 'var(--ds-line)' }}>
+                {c.terms.map((t) => (
+                  <div key={t.name} className="grid gap-1 border-b py-3 sm:grid-cols-[180px_1fr] sm:gap-4" style={{ borderColor: 'var(--ds-line)' }}>
+                    <dt className="font-[650]"><InlineCodeText text={t.name} /></dt>
+                    <dd className="text-[15.5px] leading-relaxed" style={{ color: 'var(--ds-text-2)' }}><InlineCodeText text={t.meaning} /></dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </Section>
+
+          <Section id="example" n={3} title="Worked example"><Prose text={c.worked_example} /></Section>
+
+          {sections.map(([id]) => id).includes('your-turn') && (
+            <Section id="your-turn" n={4} title="Your turn">
+              <p className="max-w-[70ch] text-[17px] leading-[1.7] font-[600]"><InlineCodeText text={c.second_example_prompt} /></p>
+              <label htmlFor="own-note" className="mt-4 block text-[14px]" style={{ color: 'var(--ds-text-2)' }}>Think it through in your own words first. Your note stays on this page and is not graded.</label>
+              {/* Grows with the text instead of showing a resize handle (DESIGN.md). */}
+              <textarea id="own-note" rows={3} value={ownNote} onChange={(e) => setOwnNote(e.target.value)}
+                onInput={(e) => { e.currentTarget.style.height = 'auto'; e.currentTarget.style.height = `${e.currentTarget.scrollHeight}px` }}
+                placeholder="What do you think happens, and why?" className="ds-input mt-2 !h-auto max-w-[70ch] resize-none py-3 leading-relaxed" />
+              {/* Revealing is the teaching here (§ 6.1): predict first, then compare. */}
+              <Accordion.Root type="single" collapsible className="mt-3 max-w-[70ch]">
+                <Accordion.Item value="answer">
+                  <Accordion.Header>
+                    <Accordion.Trigger className="ds-btn ds-btn--secondary ds-btn--s group">
+                      <span className="group-data-[state=open]:hidden">Show one answer</span><span className="hidden group-data-[state=open]:inline">Hide the answer</span>
+                      <ChevronDown size={15} aria-hidden className="ds-accordion-chevron" />
+                    </Accordion.Trigger>
+                  </Accordion.Header>
+                  <Accordion.Content className="ds-accordion-content">
+                    <div className="mt-4 border-l-2 pl-4" style={{ borderColor: 'var(--ds-accent)' }}><Prose text={c.second_example} /></div>
+                  </Accordion.Content>
+                </Accordion.Item>
+              </Accordion.Root>
+            </Section>
+          )}
+
+          {c.misconception && (
+            <Section id="mix-up" n={sections.findIndex(([id]) => id === 'mix-up') + 1} title="Common mix-up">
+              <p className="max-w-[70ch] border-l-2 pl-4 text-[17px] leading-[1.7]" style={{ borderColor: 'var(--ds-warning)' }}><InlineCodeText text={c.misconception} /></p>
+            </Section>
+          )}
+
+          {c.visual && <Section id="see-it" n={sections.findIndex(([id]) => id === 'see-it') + 1} title="See it"><LessonModel key={lesson.id} visual={c.visual} /></Section>}
+
+          {c.stories && c.stories.length > 0 && (
+            <Section id="field-notes" n={sections.findIndex(([id]) => id === 'field-notes') + 1} title="Field notes">
+              <span className="ds-badge mb-4">Illustrative scenario</span>
+              <FieldNotes stories={c.stories} />
+            </Section>
+          )}
+
+          {c.checks.length > 0 && (
+            <Section id="check" n={sections.findIndex(([id]) => id === 'check') + 1} title="Check">
+              <p className="text-[15px]" style={{ color: 'var(--ds-text-2)' }}>Pick an answer, then check it. You can retry; the explanation appears after each try.</p>
+              {c.checks.map((check, index) => {
+                const done = lesson.passed_checks.includes(index)
+                const r = results[index]
+                return (
+                  <div key={index} className="mt-7">
+                    <h3 id={`check-${index}`} className="text-[19px] leading-snug">{index + 1}. <InlineCodeText text={check.prompt} /></h3>
+                    <ChoiceGroup labelledBy={`check-${index}`} choices={check.choices} picked={answers[index]} disabled={done || busy === index}
+                      result={r && answers[index] !== undefined ? (r.correct ? 'correct' : 'incorrect') : undefined}
+                      onPick={(choice) => { setAnswers((a) => ({ ...a, [index]: choice })); setResults((r) => { const rest = { ...r }; delete rest[index]; return rest }) }} />
+                    <div className="mt-3 flex flex-wrap items-center gap-3">
+                      <button type="button" className="ds-btn ds-btn--primary ds-btn--s" disabled={answers[index] === undefined || busy !== null || done} onClick={() => submit(index)}>
+                        {done ? 'Understood' : busy === index ? 'Checking…' : 'Check answer'}
+                      </button>
+                      {done && !r && <span className="flex items-center gap-1.5 text-[14px]" style={{ color: 'var(--ds-success)' }}><Check size={15} aria-hidden /> Passed</span>}
+                    </div>
+                    {r && (
+                      <p role="status" className="ds-reveal mt-3 max-w-[70ch] text-[15.5px] leading-relaxed" style={{ color: r.correct ? 'var(--ds-text)' : 'var(--ds-text-2)' }}>
+                        <strong style={{ color: r.correct ? 'var(--ds-success)' : 'var(--ds-warning)' }}>{r.correct ? 'Yes. ' : 'Not quite. '}</strong><InlineCodeText text={r.explanation} />
+                      </p>
+                    )}
+                  </div>
+                )
+              })}
+            </Section>
+          )}
+
+          <Section id="next" n={sections.length} title="What's next">
+            {lesson.mastered ? (
+              <div className={`flex flex-wrap items-center gap-3 ${justMastered ? 'ds-reveal' : ''}`}>
+                <span className="grid place-items-center size-9 rounded-full" style={{ background: 'var(--ds-success-soft)' }}>
+                  {justMastered ? <DrawCheck size={18} color="var(--ds-success)" /> : <Check size={18} aria-hidden style={{ color: 'var(--ds-success)' }} />}
+                </span>
+                <span className="grid">
+                  <span className="font-[650]">Lesson complete</span>
+                  <span className="text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>You can build on this idea now. Come back later to make sure it sticks.</span>
+                </span>
+                <Link to={nextUrl} className="ds-btn ds-btn--primary sm:ml-auto"><InlineCodeText text={nextLabel} /> <ArrowRight size={16} aria-hidden /></Link>
+              </div>
+            ) : (
+              <p className="text-[16px]" style={{ color: 'var(--ds-text-2)' }}>
+                {c.checks.length ? <>Pass the {c.checks.length === 1 ? 'check' : `${c.checks.length} checks`} above to complete this lesson ({passed} of {c.checks.length} so far).</> : 'Read it through, then move on.'}
+                {practiceSlug && <> <Link to={nextUrl} style={{ color: 'var(--ds-accent-text)' }}>{nextLabel}</Link></>}
+              </p>
+            )}
+          </Section>
+
+          {c.sources.length > 0 && (
+            <details className="mt-10 border-t pt-4 text-[14px]" style={{ borderColor: 'var(--ds-line)', color: 'var(--ds-text-2)' }}>
+              <summary className="cursor-pointer font-[600]" style={{ color: 'var(--ds-text)' }}>Further reading</summary>
+              <ul className="mt-3 grid gap-2">{c.sources.map((s) => <li key={s}><a href={s} target="_blank" rel="noreferrer" style={{ color: 'var(--ds-accent-text)' }}>{new URL(s).hostname.replace(/^www\./, '')}</a></li>)}</ul>
+            </details>
+          )}
+          {error && <div className="mt-4"><ErrorNote message={error} /></div>}
+        </>}
+
+        {(prev || next) && (
+          <nav className="mt-10 pt-6 border-t grid gap-3 sm:grid-cols-2" style={{ borderColor: 'var(--ds-line)' }} aria-label="Lesson navigation">
+            {prev ? <Link to={`/tracks/${track}/${prev.id}`} className="ds-card-link rounded-[var(--ds-radius-m)] border p-4 no-underline" style={{ borderColor: 'var(--ds-line)', color: 'var(--ds-text)' }}>
+              <span className="flex items-center gap-1.5 text-[13px]" style={{ color: 'var(--ds-text-2)' }}><ArrowLeft size={14} aria-hidden /> Previous</span>
+              <span className="font-[600]">{displayTitle(prev.title)}</span>
+            </Link> : <span />}
+            {next && <Link to={`/tracks/${track}/${next.id}`} className="ds-card-link rounded-[var(--ds-radius-m)] border p-4 no-underline sm:text-right" style={{ borderColor: 'var(--ds-line)', color: 'var(--ds-text)' }}>
+              <span className="flex items-center gap-1.5 text-[13px] sm:justify-end" style={{ color: 'var(--ds-text-2)' }}>Next <ArrowRight size={14} aria-hidden /></span>
+              <span className="font-[600]">{displayTitle(next.title)}{!next.ready && <span className="sr-only"> (locked)</span>}</span>
+            </Link>}
+          </nav>
+        )}
+      </article>
+
+      {!focus && lesson.ready && (
+        <aside className="hidden xl:block sticky top-[76px] self-start" aria-label="On this page">
+          <p className="text-[13px] font-[600] mb-3" style={{ color: 'var(--ds-text-3)' }}>On this page</p>
+          <Contents sections={sections} active={active} onJump={jump} checks={c.checks.length ? `${passed} / ${c.checks.length}` : undefined} />
+        </aside>
       )}
     </div>
-  </div>
+  )
+}
+
+function Section({ id, n, title, children }: { id: string; n: number; title: string; children: ReactNode }) {
+  return (
+    <section id={id} className="pt-12" aria-labelledby={`${id}-h`}>
+      <h2 id={`${id}-h`} className="text-[25px] sm:text-[28px] leading-tight mb-5">
+        <span className="ds-num mr-2" style={{ color: 'var(--ds-text-3)' }}>{n}.</span>{title}
+      </h2>
+      {children}
+    </section>
+  )
+}
+
+function Prose({ text }: { text: string }) {
+  return <div className="ds-prose max-w-[70ch]">{text.split(/\n{2,}/).map((p, i) => <p key={i}><InlineCodeText text={p} /></p>)}</div>
+}
+
+/** Radio cards (ds-choice) with one tab stop and arrow keys, as a native radio group behaves. */
+function ChoiceGroup({ labelledBy, choices, picked, disabled, result, onPick }: {
+  labelledBy: string; choices: string[]; picked?: number; disabled: boolean; result?: 'correct' | 'incorrect'; onPick: (i: number) => void
+}) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([])
+  const onKey = (e: KeyboardEvent, i: number) => {
+    const d = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0
+    if (!d) return
+    e.preventDefault()
+    const to = (i + d + choices.length) % choices.length
+    onPick(to)
+    refs.current[to]?.focus()
+  }
+  return (
+    <div role="radiogroup" aria-labelledby={labelledBy} className="mt-4 grid max-w-[640px] gap-2">
+      {choices.map((choice, i) => {
+        const on = picked === i
+        return (
+          <button key={i} ref={(el) => { refs.current[i] = el }} type="button" role="radio" aria-checked={on} disabled={disabled}
+            tabIndex={on || (picked === undefined && i === 0) ? 0 : -1} className="ds-choice text-left" data-result={on ? result : undefined}
+            onClick={() => onPick(i)} onKeyDown={(e) => onKey(e, i)}>
+            <span className="ds-choice__dot" aria-hidden /><span className="min-w-0"><InlineCodeText text={choice} /></span>
+            {on && result === 'correct' && <span className="ml-auto"><DrawCheck size={16} color="var(--ds-success)" label="correct" /></span>}
+            {on && result === 'incorrect' && <X size={16} className="ml-auto shrink-0" style={{ color: 'var(--ds-danger)' }} aria-label="incorrect" />}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** On this page: one 2px marker slides to the section you are reading (decision #16). */
+function Contents({ sections, active, onJump, checks }: { sections: [string, string][]; active: string; onJump: (id: string) => void; checks?: string }) {
+  const listRef = useRef<HTMLOListElement>(null)
+  const markerRef = useRef<HTMLSpanElement>(null)
+  const placed = useRef(false)
+  useLayoutEffect(() => {
+    const link = listRef.current?.querySelector<HTMLElement>('[aria-current="true"]')
+    const m = markerRef.current
+    if (!link || !m) return
+    // A 1px base sized with scaleY, so moving between one- and two-line entries animates too. No slide on first placement.
+    if (!placed.current) m.style.transition = 'none'
+    m.style.transform = `translateY(${link.offsetTop}px) scaleY(${link.offsetHeight})`
+    if (!placed.current) { void m.offsetWidth; m.style.transition = ''; placed.current = true }
+  }, [active])
+  return (
+    <ol ref={listRef} className="relative grid">
+      <span aria-hidden className="absolute left-0 top-0 bottom-0 w-[2px] rounded-full" style={{ background: 'var(--ds-line)' }} />
+      <span ref={markerRef} aria-hidden className="ds-toc-marker absolute left-0 top-0 w-[2px] h-px origin-top" style={{ background: 'var(--ds-accent)' }} />
+      {sections.map(([id, label]) => (
+        <li key={id}>
+          <a href={`#${id}`} className="ds-toc-link" aria-current={active === id ? 'true' : undefined} onClick={(e) => { e.preventDefault(); onJump(id) }}>
+            {label}{id === 'check' && checks && <span className="ds-num ml-1.5" style={{ color: 'var(--ds-text-3)', fontWeight: 450 }}>{checks}</span>}
+          </a>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/** The track's lessons by module. Locked lessons keep their titles (§ 6.2). */
+function LessonList({ path, track, trackName, currentId, mastered, fresh, onNavigate }: {
+  path: LearningPath; track: string; trackName: string; currentId: string; mastered: boolean; fresh: boolean; onNavigate?: () => void
+}) {
+  // This lesson's own result is newer than the path we loaded with it.
+  const isDone = (id: string, m: boolean) => (id === currentId ? mastered : m)
+  const all = path.modules.flatMap((m) => m.lessons)
+  const numberOf = new Map(all.map((l, i) => [l.id, i + 1]))
+  return (
+    <div>
+      <Link to={`/tracks/${track}`} onClick={onNavigate} className="flex items-center gap-2 font-[650] text-[15px] no-underline" style={{ color: 'var(--ds-text)' }}>
+        <CitadelIcon id={track} size={16} /> {trackName}
+        <span className="ds-num ml-auto text-[13px] font-[500]" style={{ color: 'var(--ds-text-3)' }}>{all.filter((l) => isDone(l.id, l.mastered)).length}/{all.length}</span>
+      </Link>
+      {path.modules.filter((m) => m.lessons.length).map((m) => (
+        <div key={m.id} className="mt-5">
+          <p className="text-[12.5px] font-[600] mb-1.5" style={{ color: 'var(--ds-text-3)' }}>{displayTitle(m.title)}</p>
+          <ol className="grid gap-px">
+            {m.lessons.map((l) => {
+              const done = isDone(l.id, l.mastered), here = l.id === currentId
+              return (
+                <li key={l.id}>
+                  <Link to={`/tracks/${track}/${l.id}`} onClick={onNavigate} aria-current={here ? 'page' : undefined}
+                    className="ds-station-link relative flex items-start gap-2.5 px-2 py-[6px] rounded-[var(--ds-radius-s)] no-underline text-[13.5px] leading-snug"
+                    style={here ? { background: 'var(--ds-sunken)', color: 'var(--ds-text)', fontWeight: 650 } : { color: 'var(--ds-text-2)' }}>
+                    <span aria-hidden className={`relative mt-[1px] grid place-items-center size-4 shrink-0 rounded-full ${done && here && fresh ? 'ds-reveal' : ''}`} style={{
+                      border: `2px solid ${done ? 'var(--ds-success)' : here ? 'var(--ds-accent)' : 'var(--ds-line-strong)'}`,
+                      background: done ? 'var(--ds-success)' : 'var(--ds-surface)',
+                    }}>
+                      {done ? <Check size={10} strokeWidth={3.5} color="var(--ds-surface)" /> : !l.ready && <Lock size={8} strokeWidth={3} style={{ color: 'var(--ds-text-3)' }} />}
+                    </span>
+                    <span className="ds-num w-4 shrink-0 text-right" style={{ color: 'var(--ds-text-3)', fontWeight: 450 }}>{numberOf.get(l.id)}</span>
+                    <span>{displayTitle(l.title)}{done ? <span className="sr-only"> (done)</span> : !l.ready && <span className="sr-only"> (locked)</span>}</span>
+                  </Link>
+                </li>
+              )
+            })}
+          </ol>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** Below 1024px the lesson list lives in a Radix Dialog drawer (AGENTS.md invariant 4). */
+function LessonDrawer({ title, children }: { title: string; children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const container = document.querySelector<HTMLElement>('[data-ds]')
+  return (
+    <Dialog.Root open={open} onOpenChange={setOpen}>
+      <Dialog.Trigger className="ds-btn ds-btn--secondary ds-btn--s shrink-0 lg:hidden"><ListTree size={14} aria-hidden /> Lessons</Dialog.Trigger>
+      <Dialog.Portal container={container}>
+        <Dialog.Overlay className="fixed inset-0 z-40" style={{ background: 'rgb(0 0 0 / 0.45)' }} />
+        <Dialog.Content aria-describedby={undefined} className="ds-scroll-quiet fixed inset-y-0 left-0 z-50 w-[300px] max-w-[85vw] overflow-y-auto p-4 pt-14"
+          style={{ background: 'var(--ds-surface)', boxShadow: 'var(--ds-shadow-overlay)' }}>
+          <Dialog.Title className="sr-only">{title}</Dialog.Title>
+          <Dialog.Close className="ds-btn ds-btn--ghost ds-btn--s !px-2 absolute right-3 top-3" aria-label="Close lessons" style={{ color: 'var(--ds-text-2)' }}><X size={18} aria-hidden /></Dialog.Close>
+          {children(() => setOpen(false))}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
 }
