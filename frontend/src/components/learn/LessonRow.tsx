@@ -1,4 +1,4 @@
-import { Lock } from 'lucide-react'
+import { Check, Lock } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
 export type LessonState = 'done' | 'current' | 'next' | 'locked'
@@ -10,47 +10,49 @@ export interface LessonRowData {
   state: LessonState
   /** Minutes, only when the content gives an honest estimate. */
   mins?: number
-  /** Where the title links (lessons stay readable as a preview even when locked). */
-  to?: string
+  /** Practice problems attached to this lesson, when the data has them. */
+  practice?: number
+  /** Lessons stay readable as a preview even when locked. */
+  to: string
   /** For locked lessons: what to learn first. */
   first?: { title: string; to: string }
 }
 
+const STATE_LABEL: Record<LessonState, string> = { done: 'Done', current: 'In progress', next: '', locked: 'Locked' }
+
 /**
- * One station on a track line. Done rows are travelled end to end; the current row only up to its station.
- * Locked rows keep their title and summary visible and say what to learn first (UI_UX_PLAN § 6).
+ * One row of the lesson index: tabular number, title and summary, honest metadata on the right.
+ * Done shows a check in the number column; the current lesson gets a tint and an accent edge;
+ * locked rows keep title and summary visible and say what to learn first (UI_UX_PLAN § 6).
+ * Use inside <ol className="ds-index">.
  */
-export default function LessonRow({ lesson: l, first, last }: { lesson: LessonRowData; first: boolean; last: boolean }) {
-  const current = l.state === 'current'
-  const on = 'var(--ds-accent)', off = 'var(--ds-line-strong)'
-  const line = l.state === 'done' ? on : current ? `linear-gradient(${on} 50%, ${off} 50%)` : off
+export default function LessonRow({ lesson: l, n }: { lesson: LessonRowData; n: number }) {
+  const label = STATE_LABEL[l.state]
   return (
-    <li className="grid grid-cols-[40px_1fr] sm:grid-cols-[40px_1fr_auto] gap-x-3 items-stretch rounded-[var(--ds-radius-s)] px-2"
-      style={current ? { background: 'color-mix(in srgb, var(--ds-accent) 9%, var(--ds-surface))' } : undefined} aria-current={current ? 'step' : undefined}>
-      <span className="relative flex justify-center" aria-hidden>
-        <span className="absolute w-[4px]" style={{ top: first ? '50%' : 0, bottom: last ? '50%' : 0, background: line }} />
-        <span className="relative self-center rounded-full" style={{
-          width: current ? 20 : 14, height: current ? 20 : 14,
-          background: l.state === 'done' ? on : 'var(--ds-surface)',
-          border: `3px solid ${l.state === 'done' || current ? on : off}`,
-        }} />
+    <li data-state={l.state} aria-current={l.state === 'current' ? 'step' : undefined}>
+      <span className="ds-index-n" aria-hidden>
+        {l.state === 'done' ? <Check size={16} strokeWidth={2.25} /> : l.state === 'locked' ? <Lock size={14} /> : String(n).padStart(2, '0')}
       </span>
-      <div className="py-3.5 min-w-0">
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          {l.to
-            ? <Link to={l.to} className="font-[600] text-[16px] no-underline hover:underline" style={{ color: 'var(--ds-text)' }}>{l.title}</Link>
-            : <span className="font-[600] text-[16px]">{l.title}</span>}
-          {current && <span className="text-[13px] font-[600]" style={{ color: 'var(--ds-accent-text)' }}>In progress</span>}
-          {l.state === 'done' && <span className="sr-only">Done</span>}
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-baseline gap-x-2.5">
+          <Link to={l.to} className="ds-index-title">{l.title}</Link>
+          {l.state === 'current' && <span className="text-[13px] font-[600]" style={{ color: 'var(--ds-accent-text)' }}>In progress</span>}
+          {label && l.state !== 'current' && <span className="sr-only">{label}</span>}
         </div>
-        <p className="text-[14.5px] mt-0.5" style={{ color: 'var(--ds-text-2)' }}>{l.summary}</p>
+        <p className="text-[14.5px] mt-1 leading-relaxed" style={{ color: 'var(--ds-text-2)' }}>{l.summary}</p>
         {l.state === 'locked' && l.first && (
-          <p className="text-[14px] mt-1.5 flex items-center gap-1.5" style={{ color: 'var(--ds-text-2)' }}>
-            <Lock size={14} aria-hidden /> Learn first: <Link to={l.first.to} style={{ color: 'var(--ds-accent-text)' }}>{l.first.title}</Link> · you can still read the preview
+          // Above the row's stretched link so it stays clickable on its own.
+          <p className="relative z-[1] text-[14px] mt-1.5" style={{ color: 'var(--ds-text-2)' }}>
+            Learn first: <Link to={l.first.to} style={{ color: 'var(--ds-accent-text)' }}>{l.first.title}</Link>
           </p>
         )}
       </div>
-      {l.mins !== undefined && <span className="hidden sm:flex items-center ds-num text-[14px]" style={{ color: 'var(--ds-text-3)' }}>{l.mins} min</span>}
+      {(l.mins !== undefined || l.practice) && (
+        <span className="ds-index-meta">
+          {l.practice ? <span className="ds-badge">{l.practice} practice</span> : null}
+          {l.mins !== undefined && <span className="ds-num">{l.mins} min</span>}
+        </span>
+      )}
     </li>
   )
 }

@@ -25,7 +25,7 @@ import ContinueRow from '../components/learn/ContinueRow'
 import Overview from '../components/learn/Overview'
 import LastSevenDays from '../components/learn/LastSevenDays'
 import TrackBoard from '../components/learn/TrackBoard'
-import ModuleLine from '../components/learn/ModuleLine'
+import TrackRail from '../components/learn/TrackRail'
 import LessonRow, { type LessonState } from '../components/learn/LessonRow'
 import { fmtMins } from '../components/learn/format'
 
@@ -57,12 +57,12 @@ const DSA_MODULES = [
   'Linked Lists', 'Trees', 'Heaps', 'Backtracking', 'Graphs', 'Greedy & Intervals', 'Dynamic Programming',
 ]
 
-const LESSONS: { n: number; title: string; summary: string; mins: number; state: LessonState; first?: string }[] = [
+const LESSONS: { n: number; title: string; summary: string; mins: number; state: LessonState; first?: string; practice?: number }[] = [
   { n: 1, title: 'Running Python, variables and types', summary: 'Run a file, name values, debug with print.', mins: 12, state: 'done' },
   { n: 2, title: 'Conditions, loops and functions', summary: 'if, for, range, and returning a value.', mins: 15, state: 'done' },
-  { n: 3, title: 'Lists and what each operation costs', summary: 'Indexing, slicing, append versus insert.', mins: 18, state: 'done' },
-  { n: 4, title: 'Strings, split and join', summary: 'Why strings never change, and building them fast.', mins: 14, state: 'current' },
-  { n: 5, title: 'Dicts and sets: why in is fast', summary: 'Hashing in plain words, counting, lookups.', mins: 20, state: 'next' },
+  { n: 3, title: 'Lists and what each operation costs', summary: 'Indexing, slicing, append versus insert.', mins: 18, state: 'done', practice: 2 },
+  { n: 4, title: 'Strings, split and join', summary: 'Why strings never change, and building them fast.', mins: 14, state: 'current', practice: 1 },
+  { n: 5, title: 'Dicts and sets: why in is fast', summary: 'Hashing in plain words, counting, lookups.', mins: 20, state: 'next', practice: 3 },
   { n: 6, title: 'Tuples, unpacking, enumerate and zip', summary: 'Loop over pairs without index bugs.', mins: 12, state: 'locked', first: 'Dicts and sets' },
 ]
 
@@ -447,7 +447,7 @@ function TrackPage() {
   const done = LESSONS.filter((l) => l.state === 'done').length
   return (
     <div className="mx-auto max-w-[980px]">
-      {/* Page head: where you are, what's next, how far you've come. */}
+      {/* Page head: where you are, what's next. Progress sits on the rail below, not in a box. */}
       <div className="pt-8 sm:pt-10 grid gap-6 md:grid-cols-[1fr_auto] md:items-end">
         <div className="max-w-[60ch]">
           <h1 className="ds-display text-[32px] sm:text-[38px] leading-[1.1] font-[650]">Python for DSA</h1>
@@ -455,17 +455,14 @@ function TrackPage() {
             Enough Python to read a problem signature and write a working solution, explained from zero.
           </p>
         </div>
-        <div className="grid gap-2.5 md:justify-items-end">
-          <span className="ds-num text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>Module 1 of 13 · {done} of 12 lessons done</span>
-          <button className="ds-btn ds-btn--primary ds-btn--l">Continue: Strings, split and join <ArrowRight size={17} aria-hidden /></button>
-        </div>
+        <button className="ds-btn ds-btn--primary ds-btn--l justify-self-start md:justify-self-end">Continue: Strings, split and join <ArrowRight size={17} aria-hidden /></button>
       </div>
 
-      <ModuleLine title="The DSA line" meta="13 modules · 116 practice problems" modules={DSA_MODULES} current={0} />
+      <TrackRail modules={DSA_MODULES.map((title) => ({ title, to: '#top' }))} current={0} lessonsDone={done} lessonsTotal={12} />
 
-      <h2 className="ds-display text-[20px] font-[650] mt-10 mb-3">Lessons in this module</h2>
-      <ol className="ds-panel p-2 sm:p-3">
-        {LESSONS.map((l, i) => <LessonRow key={l.n} lesson={{ key: String(l.n), title: l.title, summary: l.summary, state: l.state, mins: l.mins, first: l.first ? { title: l.first, to: '#top' } : undefined }} first={i === 0} last={i === LESSONS.length - 1} />)}
+      <h2 className="ds-display text-[20px] font-[650] mt-12 mb-4">Lessons in this module</h2>
+      <ol className="ds-index">
+        {LESSONS.map((l) => <LessonRow key={l.n} n={l.n} lesson={{ key: String(l.n), title: l.title, summary: l.summary, state: l.state, mins: l.mins, practice: l.practice, to: '#top', first: l.first ? { title: l.first, to: '#top' } : undefined }} />)}
       </ol>
     </div>
   )
