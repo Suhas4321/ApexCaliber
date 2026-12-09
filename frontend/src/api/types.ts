@@ -389,6 +389,8 @@ export interface ScaleResult {
     label: string
     exponent: number | null
     maybe: string | null
+    /** A hidden scan, confirmed by a too-slow big test, raised the label above the line-count growth. */
+    raised?: boolean
     sizes: number[]
     steps: Array<number | null>
     notes: Array<{ line: number; text: string }>

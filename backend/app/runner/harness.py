@@ -902,10 +902,13 @@ def hidden_costs(code, design=False):
 
     visit(tree, False)
     if design:
+        before = len(found)
         for fn in ast.walk(tree):
             if isinstance(fn, ast.FunctionDef) and fn.name != "__init__":
                 for stmt in fn.body:
                     visit(stmt, True)
+        for note_ in found[before:]:  # these run once per call, not inside a loop of yours
+            note_["text"] = note_["text"].replace("inside a loop", "on every call")
     return {"linear_in_loop": found, "sort": sort, "log_in_loop": log_in_loop}
 
 
@@ -1015,6 +1018,7 @@ def run_scale(ns, spec, code, scale):
     if len([c for c in counts if c is not None]) >= 2 or capped:
         hidden = hidden_costs(code, design=spec.get("kind", "function") == "design")
         label, exponent, maybe = classify(counts, capped, hidden)
+        raised = False  # True when a hidden scan, confirmed by a too-slow big test, raised the label
         if maybe:
             fast = out["passed"] and out["runtime_ms"] is not None and \
                 out["runtime_ms"] <= max(5 * (out["reference_ms"] or 0), 100)
@@ -1028,8 +1032,8 @@ def run_scale(ns, spec, code, scale):
                 maybe = None
             elif out["too_slow"] and predicted_s is not None and predicted_s < limit_s / 2:
                 # The lines alone should have fit, but it was too slow: the hidden scan is real.
-                label, maybe = maybe, None
-        out["estimate"] = {"label": label, "exponent": exponent, "maybe": maybe,
+                label, maybe, raised = maybe, None, True
+        out["estimate"] = {"label": label, "exponent": exponent, "maybe": maybe, "raised": raised,
                            "sizes": [base_n * 2 ** k for k in range(len(counts))], "steps": counts,
                            "notes": hidden["linear_in_loop"],
                            "sort": hidden["sort"]}

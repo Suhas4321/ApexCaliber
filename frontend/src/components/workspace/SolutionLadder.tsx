@@ -2,6 +2,7 @@ import { Lock } from 'lucide-react'
 import { useState } from 'react'
 import type { LadderRung, QuestionContent } from '../../api/types'
 import InlineCodeText from '../ui/InlineCodeText'
+import { oursBigO } from '../../lib/complexity'
 
 interface Props {
   content: QuestionContent
@@ -12,7 +13,17 @@ interface Props {
   yourEstimate?: string | null
 }
 
-const bigO = (s: string) => s.split(/\s[—-]\s/)[0]
+/** Content writes powers as `2^N` or `N^(T/M + 1)`; show them as superscripts, like the estimate does. */
+function Complexity({ text }: { text: string }) {
+  const parts = text.split(/\^(\([^)]*\)|[A-Za-z0-9]+)/)
+  return (
+    <>
+      {parts.map((part, i) =>
+        i % 2 === 1 ? <sup key={i}>{part.replace(/^\((.*)\)$/, '$1')}</sup> : part,
+      )}
+    </>
+  )
+}
 
 function rungCode(rung: LadderRung, content: QuestionContent): string {
   if (rung.same_as === 'solution') return content.solution.code
@@ -56,7 +67,7 @@ export default function SolutionLadder({ content, solved, canOpenEarly, yourEsti
           <span className="text-muted">Your solution (estimated): </span>
           <span className="font-mono font-semibold text-chalk">{yourEstimate.startsWith('too many') ? 'too many steps to count' : `O(${yourEstimate})`}</span>
           <span className="text-muted"> · ours: </span>
-          <span className="font-mono font-semibold text-chalk">{bigO(content.solution.time)}</span>
+          <span className="font-mono font-semibold text-chalk"><Complexity text={oursBigO(content.solution.time, content.function.kind === 'design')} /></span>
         </p>
       )}
       <ol className="space-y-6">
@@ -68,7 +79,9 @@ export default function SolutionLadder({ content, solved, canOpenEarly, yourEsti
                 {rung.name}
                 {rung.same_as === 'solution' && <span className="ml-2 text-xs font-normal text-[var(--study-accent)]">our main solution</span>}
               </h3>
-              <p className="mt-0.5 font-mono text-xs text-muted">time {rung.time} · space {rung.space}</p>
+              <p className="mt-0.5 font-mono text-xs text-muted">
+                time <Complexity text={rung.time} /> · space <Complexity text={rung.space} />
+              </p>
               <p className="mt-1.5 text-sm leading-relaxed text-chalk"><InlineCodeText text={rung.idea} /></p>
               <details className="mt-2">
                 <summary className="cursor-pointer text-xs font-medium text-[var(--study-accent)] select-none">Show code</summary>

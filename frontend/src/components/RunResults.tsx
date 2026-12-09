@@ -1,4 +1,5 @@
 import { AlertTriangle, ArrowRight, CheckCircle2, Eye, Gauge, XCircle } from 'lucide-react'
+import { oursBigO } from '../lib/complexity'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { FunctionSpec, RunResult, ScaleResult, TestCase } from '../api/types'
@@ -88,7 +89,9 @@ export default function RunResults({ result, tests, spec, tracedIndex, onVisuali
             : `${result.passed_count} of ${result.total_count} tests passed`}
       </div>
 
-      {result.passed && result.scale && <BigTest scale={result.scale} oursTime={oursTime} nName={nName} />}
+      {result.passed && result.scale && (
+        <BigTest scale={result.scale} ours={oursTime ? oursBigO(oursTime, spec.kind === 'design') : undefined} nName={nName} />
+      )}
 
       {!result.passed && !result.custom && onOpenHints && (
         <button type="button" onClick={onOpenHints} className="inline-flex min-h-[32px] items-center self-start text-xs font-semibold text-[var(--study-accent)] hover:underline">
@@ -208,7 +211,7 @@ const fmtMs = (ms: number | null) => (ms === null ? '' : ms >= 1000 ? `${(ms / 1
 const fmtInt = (n: number) => n.toLocaleString('en-US')
 
 /** The big generated input and the estimated growth of the user's code (D3). */
-function BigTest({ scale, oursTime, nName }: { scale: ScaleResult; oursTime?: string; nName?: string | null }) {
+function BigTest({ scale, ours, nName }: { scale: ScaleResult; ours?: string; nName?: string | null }) {
   const est = scale.estimate
   const verdict = scale.error
     ? { tone: 'text-crimson', text: scale.error }
@@ -228,12 +231,15 @@ function BigTest({ scale, oursTime, nName }: { scale: ScaleResult; oursTime?: st
           <p>
             <span className="text-muted">Your code, estimated: </span>
             <span className="font-mono font-semibold">{est.label.startsWith('too many') ? 'too many steps to count' : `O(${est.label})`}</span>
-            {oursTime && <><span className="text-muted"> · ours: </span><span className="font-mono">{oursTime.split(/\s[—-]\s/)[0]}</span></>}
+            {ours && <><span className="text-muted"> · ours: </span><span className="font-mono">{ours}</span></>}
           </p>
           <p className="text-muted">
             {growth !== null
               ? <>We ran it on {fmtInt(est.sizes[0])}, {fmtInt(est.sizes[1])}{est.sizes[2] ? `, ${fmtInt(est.sizes[2])}` : ''}… items and counted the lines it ran. Each time N doubled, the count went up about ×{growth >= 10 ? Math.round(growth) : growth.toFixed(1)}.</>
               : <>Even at {fmtInt(est.sizes[0] ?? 0)} items it ran over a million lines, so it grows very fast.</>}
+            {est.raised && est.notes[0] && (
+              <> The line count can’t see work inside built-in calls: line {est.notes[0].line}, {est.notes[0].text}. The slow big test confirms it.</>
+            )}
           </p>
           {est.maybe && est.notes[0] && (
             <p className="text-amber">Could be O({est.maybe}): line {est.notes[0].line}, {est.notes[0].text}.</p>
