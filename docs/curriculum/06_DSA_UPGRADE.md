@@ -299,6 +299,7 @@ Run world by world. Script checks first, then a human read. Each world is one co
 - [x] D6 Warm-up world (world 43, own numbers 9801–9820, no LeetCode link): 20 beginner classics, first in the DSA track
 - [x] Rollout, world 1 (Arrays & Hashing): big test on 10 of 11 (next-permutation skipped: N ≤ 100 and an N! brute force), ladder on all 11. The "could be slower" warning now needs evidence from the big test
 - [x] Rollout, world 2 (Two Pointers): big test and ladder on all 8 (sort-colors N ≤ 300 and valid-palindrome have linear brute forces, so their big test only confirms the estimate)
-- [ ] Rollout, worlds 3–12: not started
+- [x] Rollout, world 3 (Sliding Window): big test and ladder on all 8
+- [ ] Rollout, worlds 4–12: not started
 - [ ] D6 § 8.2 gaps: not started
 - [ ] D5 Java/C++: deferred by the owner
