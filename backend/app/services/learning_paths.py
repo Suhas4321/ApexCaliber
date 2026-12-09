@@ -7,14 +7,24 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.lesson_schema import LearningPaths
+from app.services.curriculum import lesson_content, read_curriculum
 from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonPrerequisite, Question
 
 
 def read_learning_paths(path: Path) -> LearningPaths:
+    """The legacy graph, checked together with the v3 lessons in content/<track>/ (one shared DAG)."""
     data = LearningPaths.model_validate(yaml.safe_load(path.read_text()))
+    v3 = read_curriculum(path.parent)
+    v3_graph = {lesson.id: lesson.prereqs for item in v3 for lesson in item.lessons}
     lessons = {lesson.id for module in data.modules for lesson in module.lessons}
+    clash = lessons & set(v3_graph)
+    if clash:
+        raise ValueError(f"lesson ids in both learning_paths.yaml and content/<track>/: {sorted(clash)}")
+    if {m.id for m in data.modules} & {item.module.id for item in v3}:
+        raise ValueError("module id in both learning_paths.yaml and content/<track>/")
     if len(lessons) != sum(len(module.lessons) for module in data.modules):
         raise ValueError("duplicate lesson id in learning paths")
+    lessons |= set(v3_graph)
     module_ids = [module.id for module in data.modules]
     if len(module_ids) != len(set(module_ids)):
         raise ValueError("duplicate module id in learning paths")
@@ -27,6 +37,13 @@ def read_learning_paths(path: Path) -> LearningPaths:
             if missing:
                 raise ValueError(f"{lesson.id}: unknown prerequisites {sorted(missing)}")
             graph[lesson.id] = lesson.prerequisites
+    for lesson_id, parents in v3_graph.items():
+        if len(parents) != len(set(parents)):
+            raise ValueError(f"{lesson_id}: duplicate lesson prerequisite")
+        missing = set(parents) - lessons
+        if missing:
+            raise ValueError(f"{lesson_id}: unknown prerequisites {sorted(missing)}")
+        graph[lesson_id] = parents
     seen: set[str] = set()
     visiting: set[str] = set()
 
@@ -76,6 +93,23 @@ def sync_learning_paths(session: Session, content_dir: Path) -> None:
             lesson.position = item.position
             lesson.content = item.content.model_dump()
             session.add(lesson)
+    v3 = read_curriculum(content_dir)
+    for item in v3:
+        module = session.get(LearningModule, item.module.id) or LearningModule(id=item.module.id)
+        module.citadel_id = item.citadel_id
+        module.title = item.module.title
+        module.summary = item.module.summary
+        module.position = item.module.position
+        module.cue_card = item.module.cue_card.model_dump()
+        session.add(module)
+        for v3_lesson in item.lessons:
+            lesson = session.get(Lesson, v3_lesson.id) or Lesson(id=v3_lesson.id)
+            lesson.module_id = module.id
+            lesson.title = v3_lesson.title
+            lesson.summary = v3_lesson.summary
+            lesson.position = v3_lesson.position
+            lesson.content = lesson_content(v3_lesson)
+            session.add(lesson)
     session.flush()
     # The manifest owns graph edges. Progress rows are never removed or rewritten.
     session.execute(delete(LessonPrerequisite))
@@ -84,6 +118,10 @@ def sync_learning_paths(session: Session, content_dir: Path) -> None:
         for item in definition.lessons:
             for parent in item.prerequisites:
                 session.add(LessonPrerequisite(lesson_id=item.id, prerequisite_id=parent))
+    for item in v3:
+        for v3_lesson in item.lessons:
+            for parent in v3_lesson.prereqs:
+                session.add(LessonPrerequisite(lesson_id=v3_lesson.id, prerequisite_id=parent))
     known_questions = set(session.scalars(select(Question.slug)))
     for definition in data.modules:
         for item in definition.lessons:

@@ -15,7 +15,8 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8010',
+        // API_TARGET lets a second dev server talk to its own backend (e.g. one on a throwaway database).
+        target: process.env.API_TARGET ?? 'http://127.0.0.1:8010',
         xfwd: true,
       },
     },

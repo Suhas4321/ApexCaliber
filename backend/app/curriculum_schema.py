@@ -1,0 +1,450 @@
+"""Curriculum v3 lesson schema (docs/curriculum/PEDAGOGY_GUIDE.md § 3, 01_GENAI.md § 2).
+
+One file per lesson under content/<track>/<module-folder>/<slug>.lesson.yaml. The models below are the
+schema and the validator: every rule that can be checked by a machine is checked here, so a lesson that
+breaks the teaching contract never reaches the database.
+
+Tier A and B lessons follow the fixed 10-step arc:
+  1 question · 2 idea · 3 analogy (+ where it breaks) · 4 example · 5 visual with a predict question ·
+  6 real life (+ illustrative story) · 7 engineer_note · 8 checks · 9 deck (interview ladder) · 10 resources
+plus an optional, collapsed `deeper` section. Tier C lessons are short reference cards.
+"""
+
+import math
+import re
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+# ── Limits from the learner-psychology rules (01_GENAI § 2). Change them there first. ──
+MAX_SENTENCES_PER_PARAGRAPH = 3
+MAX_CORE_MINUTES = 8
+READING_WPM = 200
+EARLY_WIN_WORDS = 400          # steps 1–4 must fit in about 2 minutes, so the first guess comes early
+WORDS_PER_PICTURE = 300
+MAX_RESOURCES = 2
+MAX_ENGINEER_NOTE_SENTENCES = 2
+S15_MAX_WORDS = 45
+S45_MAX_WORDS = 130
+
+RASTER = re.compile(r"\.(png|jpe?g|gif|webp|avif)\b", re.I)
+# A sentence ends at . ! or ? followed by a space and a capital, a quote, a digit or a backtick.
+SENTENCE_END = re.compile(r"(?<=[.!?])[\"”’)]?\s+(?=[A-Z0-9\"“‘(`*])")
+
+
+def words(text: str) -> int:
+    return len(re.findall(r"\S+", text or ""))
+
+
+def sentences(text: str) -> int:
+    text = (text or "").strip()
+    return len(SENTENCE_END.split(text)) if text else 0
+
+
+def paragraphs(text: str) -> list[str]:
+    return [p for p in re.split(r"\n\s*\n", (text or "").strip()) if p.strip()]
+
+
+def check_paragraphs(text: str, where: str) -> None:
+    for i, para in enumerate(paragraphs(text), 1):
+        # Bulleted lists count as one block; the 3-sentence rule is about prose.
+        if para.lstrip().startswith(("- ", "* ", "1. ")):
+            continue
+        n = sentences(para)
+        if n > MAX_SENTENCES_PER_PARAGRAPH:
+            raise ValueError(f"{where}: paragraph {i} has {n} sentences (max {MAX_SENTENCES_PER_PARAGRAPH})")
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+Level = Literal["beginner", "builder", "advanced"]
+Prose = Annotated[str, Field(min_length=1)]
+
+
+class Source(Strict):
+    title: str
+    url: str = Field(pattern=r"^https://")
+
+
+class Resource(Strict):
+    """A go-deeper link (step 10): shown as "Watch next" / "Read next" with its length."""
+    title: str
+    url: str = Field(pattern=r"^https://")
+    kind: Literal["video", "article", "tool", "paper", "docs", "course"]
+    level: Level
+    minutes: int = Field(ge=1, le=600)
+
+
+class Followup(Strict):
+    """What the interviewer asks next, hidden behind a "What they ask next" reveal."""
+    question: str
+    answer: str
+
+    @field_validator("answer")
+    @classmethod
+    def short(cls, v: str) -> str:
+        if words(v) > 70:
+            raise ValueError("followup answer is longer than 70 words")
+        return v
+
+
+class Card(Strict):
+    """One rung of the interview ladder: weak textbook answer → 15 s → 45 s → the follow-up."""
+    level: Literal["core", "why", "tradeoff", "scale"]
+    question: str
+    weak: str
+    s15: str
+    s45: str
+    followup: Followup
+
+    @model_validator(mode="after")
+    def limits(self):
+        if words(self.s15) > S15_MAX_WORDS:
+            raise ValueError(f"s15 has {words(self.s15)} words (max {S15_MAX_WORDS}): {self.question}")
+        if words(self.s45) > S45_MAX_WORDS:
+            raise ValueError(f"s45 has {words(self.s45)} words (max {S45_MAX_WORDS}): {self.question}")
+        if self.weak.strip().lower() == self.s15.strip().lower():
+            raise ValueError("weak answer repeats the 15-second answer")
+        return self
+
+
+class Check(Strict):
+    prompt: str
+    choices: list[str] = Field(min_length=2, max_length=4)
+    answer: int
+    # Kind feedback: say why the tempting wrong option was tempting, then why the right one is right.
+    explanation: str
+
+    @model_validator(mode="after")
+    def valid_answer(self):
+        if not 0 <= self.answer < len(self.choices):
+            raise ValueError("check answer is outside the choices")
+        return self
+
+
+class Predict(Strict):
+    """Guess first, then see (step 5)."""
+    prompt: str
+    choices: list[str] = Field(min_length=2, max_length=4)
+    answer: int
+    reveal: str
+
+    @model_validator(mode="after")
+    def valid_answer(self):
+        if not 0 <= self.answer < len(self.choices):
+            raise ValueError("predict answer is outside the choices")
+        return self
+
+
+# ── Figures: coded, data-driven pictures (no raster, no hand-drawn SVG). ──
+
+class FlowNode(Strict):
+    id: str = Field(pattern=r"^[a-z0-9-]+$")
+    label: str = Field(max_length=22)
+    sub: str | None = Field(default=None, max_length=28)
+    accent: bool = False
+
+
+class FlowEdge(Strict):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    source: str = Field(alias="from")
+    target: str = Field(alias="to")
+    label: str | None = Field(default=None, max_length=18)
+
+
+class FlowFigure(Strict):
+    """Boxes in reading order, joined by lines that show what moves where.
+    motion: dashes = data keeps flowing; dot = one item travels step by step; draw = lines draw in once."""
+    kind: Literal["flow"]
+    alt: str
+    caption: str | None = None
+    motion: Literal["dashes", "dot", "draw"] = "draw"
+    nodes: list[FlowNode] = Field(min_length=2, max_length=6)
+    edges: list[FlowEdge] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def edges_known(self):
+        ids = [n.id for n in self.nodes]
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate flow node id")
+        for e in self.edges:
+            if e.source not in ids or e.target not in ids:
+                raise ValueError(f"flow edge {e.source}->{e.target} names an unknown node")
+        return self
+
+
+class VectorPoint(Strict):
+    label: str = Field(max_length=16)
+    x: float = Field(ge=-1, le=1)
+    y: float = Field(ge=-1, le=1)
+    group: str | None = None
+
+
+class VectorFigure(Strict):
+    """A 2-D map of meaning: near points mean similar things."""
+    kind: Literal["vectors"]
+    alt: str
+    caption: str | None = None
+    points: list[VectorPoint] = Field(min_length=3, max_length=14)
+    query: str | None = None  # label of the point to draw nearest-neighbour lines from
+
+
+class Token(Strict):
+    text: str
+    id: int | None = None
+
+
+class TokenFigure(Strict):
+    """Text cut into tokens, each with its ID."""
+    kind: Literal["tokens"]
+    alt: str
+    caption: str | None = None
+    rows: list[list[Token]] = Field(min_length=1, max_length=4)
+    row_labels: list[str] = Field(default_factory=list)
+
+
+class Bar(Strict):
+    label: str = Field(max_length=18)
+    value: float = Field(ge=0)
+
+
+class BarsFigure(Strict):
+    """A short ranked list with bars: next-token chances, costs, sizes."""
+    kind: Literal["bars"]
+    alt: str
+    caption: str | None = None
+    unit: Literal["percent", "plain"] = "percent"
+    bars: list[Bar] = Field(min_length=2, max_length=8)
+
+
+Figure = Annotated[FlowFigure | VectorFigure | TokenFigure | BarsFigure, Field(discriminator="kind")]
+
+
+class Simulator(Strict):
+    component: Literal["SamplingSimulator"]
+    alt: str
+    config: dict = Field(default_factory=dict)
+
+
+class TextBlock(Strict):
+    text: Prose
+    figure: Figure | None = None  # the picture beside this text (right on wide screens, below on phones)
+
+
+class Analogy(Strict):
+    text: Prose
+    breaks: Prose  # REQUIRED: where this analogy breaks, so it never teaches something false
+    figure: Figure | None = None
+
+
+class Visual(Strict):
+    intro: str | None = None
+    figure: Figure | None = None
+    simulator: Simulator | None = None
+    predict: list[Predict] = Field(min_length=1, max_length=3)
+
+    @model_validator(mode="after")
+    def one_visual(self):
+        if (self.figure is None) == (self.simulator is None):
+            raise ValueError("visual needs exactly one of figure or simulator")
+        return self
+
+
+class Story(Strict):
+    label: Literal["illustrative", "cited"]
+    text: Prose
+    source: Source | None = None
+
+    @model_validator(mode="after")
+    def cited_has_source(self):
+        if self.label == "cited" and self.source is None:
+            raise ValueError("a cited story needs a source")
+        return self
+
+
+class RealLife(Strict):
+    use: Prose
+    story: Story
+    figure: Figure | None = None
+
+
+class Deeper(Strict):
+    """Optional depth, collapsed by default. No check may depend on it."""
+    summary: str = Field(max_length=140)  # what's inside, shown on the closed toggle
+    minutes: int = Field(ge=1, le=30)
+    text: Prose
+
+
+class Table(Strict):
+    columns: list[str] = Field(min_length=2, max_length=4)
+    rows: list[list[str]] = Field(min_length=1, max_length=8)
+
+    @model_validator(mode="after")
+    def widths(self):
+        if any(len(r) != len(self.columns) for r in self.rows):
+            raise ValueError("table row width differs from its columns")
+        return self
+
+
+class Reference(Strict):
+    """Tier C card: up to 6 bullets or a small table."""
+    intro: str | None = None
+    bullets: list[str] = Field(default_factory=list, max_length=6)
+    table: Table | None = None
+    figure: Figure | None = None
+
+    @model_validator(mode="after")
+    def one_body(self):
+        if bool(self.bullets) == bool(self.table):
+            raise ValueError("reference needs bullets or a table, not both")
+        return self
+
+
+class LessonV3(Strict):
+    id: str = Field(pattern=r"^[a-z0-9]+-m\d+-[a-z0-9-]+$")
+    track: str
+    module: str
+    title: str = Field(max_length=90)
+    summary: str = Field(max_length=220)
+    tier: Literal["A", "B", "C"]
+    level: Level
+    fast_track: bool = False
+    position: int = Field(ge=1)
+    minutes: int = Field(ge=1, le=MAX_CORE_MINUTES)
+    prereqs: list[str] = Field(default_factory=list)
+    see_also: list[str] = Field(default_factory=list)
+    legacy_ids: list[str] = Field(default_factory=list)
+    as_of: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}$")
+    sources: list[Source] = Field(min_length=1)
+
+    # Tier A / B: the 10-step arc.
+    question: str | None = None
+    idea: TextBlock | None = None
+    analogy: Analogy | None = None
+    example: TextBlock | None = None
+    visual: Visual | None = None
+    real_life: RealLife | None = None
+    engineer_note: str | None = None
+    # Tier C.
+    reference: Reference | None = None
+    # All tiers.
+    checks: list[Check] = Field(min_length=1, max_length=2)
+    deck: list[Card] = Field(min_length=1, max_length=6)
+    resources: list[Resource] = Field(min_length=1, max_length=MAX_RESOURCES)
+    deeper: Deeper | None = None
+
+    def core_text(self) -> list[tuple[str, str]]:
+        """(where, prose) for everything a learner reads in the core, in order."""
+        out: list[tuple[str, str]] = []
+        if self.question:
+            out.append(("question", self.question))
+        if self.idea:
+            out.append(("idea", self.idea.text))
+        if self.analogy:
+            out += [("analogy", self.analogy.text), ("analogy.breaks", self.analogy.breaks)]
+        if self.example:
+            out.append(("example", self.example.text))
+        if self.visual and self.visual.intro:
+            out.append(("visual.intro", self.visual.intro))
+        if self.real_life:
+            out += [("real_life.use", self.real_life.use), ("real_life.story", self.real_life.story.text)]
+        if self.engineer_note:
+            out.append(("engineer_note", self.engineer_note))
+        if self.reference:
+            out += [("reference.intro", self.reference.intro or "")] + [("reference.bullet", b) for b in self.reference.bullets]
+        return out
+
+    def pictures(self) -> int:
+        blocks = [self.idea, self.analogy, self.example, self.real_life, self.reference]
+        n = sum(1 for b in blocks if b is not None and b.figure is not None)
+        return n + (1 if self.visual else 0)
+
+    @model_validator(mode="after")
+    def teaching_contract(self):
+        if not self.id.startswith(f"{self.module}-"):
+            raise ValueError(f"{self.id}: id must start with its module id {self.module}")
+        arc = {"question": self.question, "idea": self.idea, "analogy": self.analogy, "example": self.example,
+               "visual": self.visual, "real_life": self.real_life, "engineer_note": self.engineer_note}
+        if self.tier in ("A", "B"):
+            missing = [k for k, v in arc.items() if v is None]
+            if missing:
+                raise ValueError(f"{self.id}: tier {self.tier} needs every arc step; missing {missing}")
+            if self.reference is not None:
+                raise ValueError(f"{self.id}: reference is for tier C only")
+        else:
+            if self.reference is None:
+                raise ValueError(f"{self.id}: tier C needs a reference card")
+            extra = [k for k in ("question", "idea", "analogy", "example", "visual", "real_life") if arc[k] is not None]
+            if extra:
+                raise ValueError(f"{self.id}: tier C keeps its short shape; remove {extra}")
+
+        if self.tier == "A":
+            if self.visual.simulator is None:
+                raise ValueError(f"{self.id}: tier A needs an interactive simulator")
+            if not 4 <= len(self.deck) <= 6:
+                raise ValueError(f"{self.id}: tier A needs 4–6 interview cards")
+            if not {"core", "why", "tradeoff"} <= {c.level for c in self.deck}:
+                raise ValueError(f"{self.id}: tier A deck needs core, why and tradeoff cards")
+        elif self.tier == "B" and len(self.deck) > 3:
+            raise ValueError(f"{self.id}: tier B keeps at most 3 interview cards")
+        elif self.tier == "C" and len(self.deck) > 2:
+            raise ValueError(f"{self.id}: tier C keeps at most 2 interview cards")
+
+        if self.engineer_note and sentences(self.engineer_note) > MAX_ENGINEER_NOTE_SENTENCES:
+            raise ValueError(f"{self.id}: engineer_note has more than {MAX_ENGINEER_NOTE_SENTENCES} sentences")
+
+        for where, text in self.core_text():
+            check_paragraphs(text, f"{self.id} {where}")
+        if self.deeper:
+            check_paragraphs(self.deeper.text, f"{self.id} deeper")
+
+        core_words = sum(words(t) for _, t in self.core_text())
+        if math.ceil(core_words / READING_WPM) > MAX_CORE_MINUTES:
+            raise ValueError(f"{self.id}: core is {core_words} words, over {MAX_CORE_MINUTES} minutes; split the lesson")
+        if self.tier in ("A", "B"):
+            before_first_guess = sum(words(t) for w, t in self.core_text() if w.split(".")[0] in ("question", "idea", "analogy", "example"))
+            if before_first_guess > EARLY_WIN_WORDS:
+                raise ValueError(f"{self.id}: {before_first_guess} words before the first guess (max {EARLY_WIN_WORDS})")
+            need = math.ceil(core_words / WORDS_PER_PICTURE)
+            if self.pictures() < need:
+                raise ValueError(f"{self.id}: {self.pictures()} pictures for {core_words} words; need {need} (one per {WORDS_PER_PICTURE})")
+
+        for value in _strings(self.model_dump()):
+            if RASTER.search(value):
+                raise ValueError(f"{self.id}: raster image reference {value!r}; use a coded figure")
+        return self
+
+
+def _strings(node):
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for v in node.values():
+            yield from _strings(v)
+    elif isinstance(node, list):
+        for v in node:
+            yield from _strings(v)
+
+
+class CueCard(Strict):
+    elevator_pitch: str
+    pillars: list[str] = Field(min_length=3, max_length=4)
+    tradeoffs: list[str] = Field(min_length=1)
+    candidate_trap: str
+
+
+class TrackModule(Strict):
+    id: str = Field(pattern=r"^[a-z0-9]+-m\d+$")
+    folder: str
+    title: str
+    summary: str
+    position: int
+    cue_card: CueCard
+
+
+class TrackFile(Strict):
+    track: str
+    citadel_id: str
+    modules: list[TrackModule] = Field(min_length=1)

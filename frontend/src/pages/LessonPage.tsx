@@ -5,8 +5,10 @@ import { ArrowLeft, ArrowRight, Check, ChevronDown, ListTree, Lock, Maximize2, M
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
-import type { CheckResult, LearningPath, LessonDetail } from '../api/learningTypes'
+import { isV3, type CheckResult, type LearningPath, type LessonDetail } from '../api/learningTypes'
 import { CitadelIcon } from '../components/CitadelIcon'
+import LessonV3Body from '../components/curriculum/LessonV3Body'
+import { v3Sections } from '../components/curriculum/sections'
 import ChoiceGroup from '../components/learn/ChoiceGroup'
 import FieldNotes from '../components/learn/FieldNotes'
 import { displayTitle } from '../components/learn/format'
@@ -79,8 +81,12 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
     return () => { live = false }
   }, [lessonId, practiceSlug, pathname, navigate])
 
-  const c = lesson?.content
-  const sections: [string, string][] = c ? [
+  // Two lesson formats: curriculum v3 (content/<track>/…) and the original learning_paths.yaml body.
+  const raw = lesson?.content
+  const v3 = raw && isV3(raw) ? raw : null
+  const c = raw && !isV3(raw) ? raw : null
+  const checkList = (v3 ?? c)?.checks ?? []
+  const sections: [string, string][] = v3 ? [...v3Sections(v3), ['next', "What's next"]] : c ? [
     ['scenario', 'Scenario'],
     ['idea', 'The idea'],
     ['example', 'Worked example'],
@@ -152,7 +158,7 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
 
   const wrap = 'mx-auto px-[var(--shell-px)] pt-6 sm:pt-8 pb-16'
   if (error && !lesson) return <div className={wrap}><ErrorNote message={error} /></div>
-  if (!lesson || !c) return (
+  if (!lesson || (!c && !v3)) return (
     <div className={`${wrap} max-w-[760px]`} role="status" aria-label="Loading lesson">
       <Skeleton className="h-4 w-56 rounded" /><Skeleton className="mt-6 h-11 w-3/4 rounded-md" /><Skeleton className="mt-3 h-4 w-full rounded" />
       <div className="mt-12 grid gap-3">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-4 rounded" />)}</div>
@@ -178,6 +184,35 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
     ? nextRequired ? `Next idea: ${displayTitle(nextRequired.title)}` : 'Continue to the question'
     : next ? `Next: ${displayTitle(next.title)}` : 'Back to the module'
   const passed = lesson.passed_checks.length
+
+  const checksNode = (
+    <>
+    <p className="text-[15px]" style={{ color: 'var(--ds-text-2)' }}>Pick an answer, then check it. You can retry; the explanation appears after each try.</p>
+    {checkList.map((check, index) => {
+      const done = lesson.passed_checks.includes(index)
+      const r = results[index]
+      return (
+        <div key={index} className="mt-7">
+          <h3 id={`check-${index}`} className="text-[19px] leading-snug">{index + 1}. <InlineCodeText text={check.prompt} /></h3>
+          <ChoiceGroup labelledBy={`check-${index}`} choices={check.choices} picked={answers[index]} disabled={done || busy === index}
+            result={r && answers[index] !== undefined ? (r.correct ? 'correct' : 'incorrect') : undefined}
+            onPick={(choice) => { setAnswers((a) => ({ ...a, [index]: choice })); setResults((r) => { const rest = { ...r }; delete rest[index]; return rest }) }} />
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <button type="button" className="ds-btn ds-btn--primary ds-btn--s" disabled={answers[index] === undefined || busy !== null || done} onClick={() => submit(index)}>
+              {done ? 'Understood' : busy === index ? 'Checking…' : 'Check answer'}
+            </button>
+            {done && !r && <span className="flex items-center gap-1.5 text-[14px]" style={{ color: 'var(--ds-success)' }}><Check size={15} aria-hidden /> Passed</span>}
+          </div>
+          {r && (
+            <p role="status" className="ds-reveal mt-3 max-w-[70ch] text-[15.5px] leading-relaxed" style={{ color: r.correct ? 'var(--ds-text)' : 'var(--ds-text-2)' }}>
+              <strong style={{ color: r.correct ? 'var(--ds-success)' : 'var(--ds-warning)' }}>{r.correct ? 'Yes. ' : 'Not quite. '}</strong><InlineCodeText text={r.explanation} />
+            </p>
+          )}
+        </div>
+      )
+    })}
+    </>
+  )
 
   const list = path && <LessonList path={path} track={track} trackName={trackName} currentId={lesson.id} mastered={lesson.mastered} fresh={justMastered} />
 
@@ -239,6 +274,7 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
             </ol>
           </section>
         ) : <>
+          {v3 ? <LessonV3Body c={v3} checks={checksNode} /> : c && <>
           <Section id="scenario" n={1} title="Scenario">
             <span className="ds-badge mb-4">Illustrative scenario</span>
             <Prose text={c.situation} />
@@ -301,35 +337,12 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
           )}
 
           {c.checks.length > 0 && (
-            <Section id="check" n={sections.findIndex(([id]) => id === 'check') + 1} title="Check">
-              <p className="text-[15px]" style={{ color: 'var(--ds-text-2)' }}>Pick an answer, then check it. You can retry; the explanation appears after each try.</p>
-              {c.checks.map((check, index) => {
-                const done = lesson.passed_checks.includes(index)
-                const r = results[index]
-                return (
-                  <div key={index} className="mt-7">
-                    <h3 id={`check-${index}`} className="text-[19px] leading-snug">{index + 1}. <InlineCodeText text={check.prompt} /></h3>
-                    <ChoiceGroup labelledBy={`check-${index}`} choices={check.choices} picked={answers[index]} disabled={done || busy === index}
-                      result={r && answers[index] !== undefined ? (r.correct ? 'correct' : 'incorrect') : undefined}
-                      onPick={(choice) => { setAnswers((a) => ({ ...a, [index]: choice })); setResults((r) => { const rest = { ...r }; delete rest[index]; return rest }) }} />
-                    <div className="mt-3 flex flex-wrap items-center gap-3">
-                      <button type="button" className="ds-btn ds-btn--primary ds-btn--s" disabled={answers[index] === undefined || busy !== null || done} onClick={() => submit(index)}>
-                        {done ? 'Understood' : busy === index ? 'Checking…' : 'Check answer'}
-                      </button>
-                      {done && !r && <span className="flex items-center gap-1.5 text-[14px]" style={{ color: 'var(--ds-success)' }}><Check size={15} aria-hidden /> Passed</span>}
-                    </div>
-                    {r && (
-                      <p role="status" className="ds-reveal mt-3 max-w-[70ch] text-[15.5px] leading-relaxed" style={{ color: r.correct ? 'var(--ds-text)' : 'var(--ds-text-2)' }}>
-                        <strong style={{ color: r.correct ? 'var(--ds-success)' : 'var(--ds-warning)' }}>{r.correct ? 'Yes. ' : 'Not quite. '}</strong><InlineCodeText text={r.explanation} />
-                      </p>
-                    )}
-                  </div>
-                )
-              })}
-            </Section>
+            <Section id="check" n={sections.findIndex(([id]) => id === 'check') + 1} title="Check">{checksNode}</Section>
           )}
 
-          <Section id="next" n={sections.length} title="What's next">
+          </>}
+
+          <Section id="next" n={v3 ? undefined : sections.length} title="What's next">
             {lesson.mastered ? (
               <div className={`flex flex-wrap items-center gap-3 ${justMastered ? 'ds-reveal' : ''}`}>
                 <span className="grid place-items-center size-9 rounded-full" style={{ background: 'var(--ds-success-soft)' }}>
@@ -343,7 +356,7 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
               </div>
             ) : (
               <p className="text-[16px]" style={{ color: 'var(--ds-text-2)' }}>
-                {c.checks.length ? <>Pass the {c.checks.length === 1 ? 'check' : `${c.checks.length} checks`} above to complete this lesson ({passed} of {c.checks.length} so far).</> : 'Read it through, then move on.'}
+                {checkList.length ? <>Pass the {checkList.length === 1 ? 'check' : `${checkList.length} checks`} above to complete this lesson ({passed} of {checkList.length} so far).</> : 'Read it through, then move on.'}
                 {practiceSlug && <> <Link to={nextUrl} style={{ color: 'var(--ds-accent-text)' }}>{nextLabel}</Link></>}
               </p>
             )}
@@ -364,7 +377,13 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
             )}
           </Section>
 
-          {c.sources.length > 0 && (
+          {v3 && (
+            <details className="mt-10 border-t pt-4 text-[14px]" style={{ borderColor: 'var(--ds-line)', color: 'var(--ds-text-2)' }}>
+              <summary className="cursor-pointer font-[600]" style={{ color: 'var(--ds-text)' }}>Sources checked for this lesson</summary>
+              <ul className="mt-3 grid gap-2">{v3.sources.map((s) => <li key={s.url}><a href={s.url} target="_blank" rel="noreferrer" style={{ color: 'var(--ds-accent-text)' }}>{s.title}</a></li>)}</ul>
+            </details>
+          )}
+          {c && c.sources.length > 0 && (
             <details className="mt-10 border-t pt-4 text-[14px]" style={{ borderColor: 'var(--ds-line)', color: 'var(--ds-text-2)' }}>
               <summary className="cursor-pointer font-[600]" style={{ color: 'var(--ds-text)' }}>Further reading</summary>
               <ul className="mt-3 grid gap-2">{c.sources.map((s) => <li key={s}><a href={s} target="_blank" rel="noreferrer" style={{ color: 'var(--ds-accent-text)' }}>{new URL(s).hostname.replace(/^www\./, '')}</a></li>)}</ul>
@@ -390,18 +409,18 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
       {!focus && lesson.ready && (
         <aside className="hidden xl:block sticky top-[76px] self-start" aria-label="On this page">
           <p className="text-[13px] font-[600] mb-3" style={{ color: 'var(--ds-text-3)' }}>On this page</p>
-          <Contents sections={sections} active={active} onJump={jump} checks={c.checks.length ? `${passed} / ${c.checks.length}` : undefined} />
+          <Contents sections={sections} active={active} onJump={jump} checks={checkList.length ? `${passed} / ${checkList.length}` : undefined} />
         </aside>
       )}
     </div>
   )
 }
 
-function Section({ id, n, title, children }: { id: string; n: number; title: string; children: ReactNode }) {
+function Section({ id, n, title, children }: { id: string; n?: number; title: string; children: ReactNode }) {
   return (
     <section id={id} className="pt-12" aria-labelledby={`${id}-h`}>
       <h2 id={`${id}-h`} className="text-[25px] sm:text-[28px] leading-tight mb-5">
-        <span className="ds-num mr-2" style={{ color: 'var(--ds-text-3)' }}>{n}.</span>{title}
+        {n !== undefined && <span className="ds-num mr-2" style={{ color: 'var(--ds-text-3)' }}>{n}.</span>}{title}
       </h2>
       {children}
     </section>

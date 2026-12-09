@@ -54,7 +54,9 @@ def test_os_foundations_unlock_in_order_and_backup_mastery(client, backup_dir):
 
     summary = client.get("/api/learning-paths/summary").json()
     assert summary["concepts_mastered"] >= 1
-    assert summary["total_concepts"] == 66
+    # Derived from the files: legacy lessons plus curriculum v3 lessons (content/<track>/).
+    v3_lessons = len(list((Path(__file__).resolve().parents[2] / "content").glob("*/*/*.lesson.yaml")))
+    assert summary["total_concepts"] == len(LESSON_CHECKS) + v3_lessons
     assert "challenges_solved" in summary
     saved = json.loads((backup_dir / "user_data.json").read_text())
     assert any(row["lesson_id"] == "os-process" and row["mastered"] for row in saved["tables"]["lesson_progress"])
@@ -95,6 +97,9 @@ def test_every_lesson_has_an_authored_transfer_prompt(client):
         for module in path.json()["modules"]:
             for step in module["lessons"]:
                 content = client.get(f"/api/lessons/{step['id']}").json()["content"]
+                assert all("answer" not in check for check in content["checks"])
+                if content.get("format") == "v3":  # v3 transfer lives in checks and the predict step (test_curriculum_v3)
+                    continue
                 assert content["second_example_prompt"].strip()
                 assert content["second_example"].strip()
                 assert all("answer" not in check for check in content["checks"])
@@ -216,7 +221,7 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         for module in path.json()["modules"]:
             for step in module["lessons"]:
                 all_lesson_ids.append(step["id"])
-    assert len(all_lesson_ids) == 66
+    assert len([i for i in all_lesson_ids if i in LESSON_CHECKS]) == 66
     assert {
         "oop-encapsulation",
         "oop-abstraction",
@@ -245,7 +250,8 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
     # Big-O and the short Python brush-up lessons (06_DSA_UPGRADE D1/D2) have no field stories yet.
     brush_up = {"dsa-big-o"} | {i for i in all_lesson_ids if i.startswith("py-dsa-")}
     for lesson_id in all_lesson_ids:
-        if lesson_id in brush_up:
+        # v3 lessons carry one labelled scenario in real_life.story instead (PEDAGOGY_GUIDE § 3).
+        if lesson_id in brush_up or lesson_id not in LESSON_CHECKS:
             continue
         lesson = client.get(f"/api/lessons/{lesson_id}").json()
         assert len(lesson["content"]["stories"]) >= 3, f"{lesson_id} missing stories"

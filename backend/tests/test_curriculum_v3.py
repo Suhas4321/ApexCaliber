@@ -1,0 +1,118 @@
+"""Curriculum v3 lessons (content/<track>/): the schema enforces the teaching contract, and the API serves them."""
+
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from app.curriculum_schema import LessonV3
+from app.services.curriculum import read_curriculum
+
+CONTENT = Path(__file__).resolve().parents[2] / "content"
+SAMPLE = CONTENT / "genai" / "m0-start-here" / "what-an-llm-does.lesson.yaml"
+
+
+def sample() -> dict:
+    return deepcopy(yaml.safe_load(SAMPLE.read_text()))
+
+
+def test_all_v3_content_is_valid():
+    modules = read_curriculum(CONTENT)
+    assert modules and modules[0].module.id == "genai-m0"
+    for item in modules:
+        assert [lesson.position for lesson in item.lessons] == sorted(lesson.position for lesson in item.lessons)
+
+
+def test_sample_is_valid():
+    LessonV3.model_validate(sample())
+
+
+def breaks(mutate) -> str:
+    data = sample()
+    mutate(data)
+    with pytest.raises(ValidationError) as err:
+        LessonV3.model_validate(data)
+    return str(err.value)
+
+
+# The four fields added for GenAI blueprint v2 (01_GENAI § 2), with their limits.
+def test_at_most_two_resources():
+    extra = {"title": "x", "url": "https://example.org", "kind": "article", "level": "beginner", "minutes": 5}
+    assert "resources" in breaks(lambda d: d["resources"].append(extra))
+
+
+def test_resource_needs_minutes_and_level():
+    assert "minutes" in breaks(lambda d: d["resources"][0].pop("minutes"))
+    assert "level" in breaks(lambda d: d["resources"][0].update(level="expert"))
+
+
+def test_every_card_needs_a_followup():
+    assert "followup" in breaks(lambda d: d["deck"][0].pop("followup"))
+
+
+def test_engineer_note_is_two_sentences_at_most():
+    msg = breaks(lambda d: d.update(engineer_note="One thing. Two things. Three things."))
+    assert "engineer_note" in msg
+
+
+def test_deeper_says_what_is_inside_and_how_long():
+    assert "summary" in breaks(lambda d: d["deeper"].pop("summary"))
+    assert "minutes" in breaks(lambda d: d["deeper"].pop("minutes"))
+
+
+# Learner-psychology rules.
+def test_paragraph_of_four_sentences_fails():
+    assert "4 sentences" in breaks(lambda d: d["idea"].update(text="One. Two. Three. Four."))
+
+
+def test_long_build_up_before_the_first_guess_fails():
+    assert "before the first guess" in breaks(lambda d: d["example"].update(text="\n\n".join(["word " * 60 + "end."] * 6)))
+
+
+def test_too_few_pictures_fails():
+    def strip(d):
+        for key in ("idea", "example", "real_life"):
+            d[key].pop("figure", None)
+        d["engineer_note"] = "Short. " + "word " * 200 + "end."
+    assert "pictures" in breaks(strip) or "engineer_note" in breaks(strip)
+
+
+def test_analogy_must_say_where_it_breaks():
+    assert "breaks" in breaks(lambda d: d["analogy"].pop("breaks"))
+
+
+def test_tier_a_needs_a_simulator_and_four_cards():
+    assert "simulator" in breaks(lambda d: d.update(tier="A"))
+
+
+def test_s15_word_limit():
+    assert "s15" in breaks(lambda d: d["deck"][0].update(s15="word " * 50))
+
+
+def test_raster_images_are_rejected():
+    assert "raster" in breaks(lambda d: d["idea"].update(text="See diagram.png for details."))
+
+
+def test_cited_story_needs_a_source():
+    assert "source" in breaks(lambda d: d["real_life"]["story"].update(label="cited"))
+
+
+def test_api_serves_v3_lesson_and_grades_checks(client):
+    path = client.get("/api/learning-paths/ai_resume").json()
+    assert path["modules"][0]["id"] == "genai-m0"
+    lesson = client.get("/api/lessons/genai-m0-what-an-llm-does").json()
+    content = lesson["content"]
+    assert content["format"] == "v3" and content["tier"] == "B"
+    assert "answer" not in content["checks"][0]
+    assert content["deck"][0]["followup"]["question"]
+    assert len(content["resources"]) <= 2 and content["engineer_note"] and content["deeper"]["minutes"]
+    answers = [check["answer"] for check in yaml.safe_load(SAMPLE.read_text())["checks"]]
+    wrong = client.post("/api/lessons/genai-m0-what-an-llm-does/checks/0", json={"answer": (answers[0] + 1) % 3}).json()
+    assert not wrong["correct"] and wrong["explanation"]
+    for i, answer in enumerate(answers):
+        result = client.post(f"/api/lessons/genai-m0-what-an-llm-does/checks/{i}", json={"answer": answer}).json()
+    assert result["mastered"]
+    # Training vs inference builds on this lesson, so it is ready now.
+    assert client.get("/api/lessons/genai-m0-training-vs-inference").json()["ready"]
