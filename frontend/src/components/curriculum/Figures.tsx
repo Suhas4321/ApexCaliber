@@ -3,7 +3,7 @@
  * hand-drawn SVG). Each figure carries alt text that says what it shows, plus a visible caption.
  */
 import { useId } from 'react'
-import type { BarsFigure, LessonFigure, TokenFigure, VectorFigure } from '../../api/learningTypes'
+import type { BarsFigure, CodeFigure, LessonFigure, TokenFigure, VectorFigure } from '../../api/learningTypes'
 import InlineCodeText from '../ui/InlineCodeText'
 import FlowDiagram from './FlowDiagram'
 
@@ -14,8 +14,29 @@ export function Figure({ fig, compact }: { fig: LessonFigure; compact?: boolean 
       {fig.kind === 'vectors' && <VectorPlot fig={fig} />}
       {fig.kind === 'tokens' && <TokenStrip fig={fig} />}
       {fig.kind === 'bars' && <Bars fig={fig} />}
+      {fig.kind === 'code' && <CodeBlock fig={fig} />}
       {fig.caption && <figcaption className="cv-figure__cap"><InlineCodeText text={fig.caption} /></figcaption>}
     </figure>
+  )
+}
+
+const LANG = { python: 'Python', json: 'JSON', http: 'HTTP', text: 'Text' } as const
+
+/** Real code as real text, so it can be read aloud, selected and copied. Whole-line comments are dimmed. */
+function CodeBlock({ fig }: { fig: CodeFigure }) {
+  const lines = fig.code.replace(/\n+$/, '').split('\n')
+  return (
+    <div className="cv-stage cv-code" data-zone="night">
+      <span className="cv-code__lang" aria-hidden>{LANG[fig.lang]}</span>
+      {/* Focusable so keyboard users can scroll a long line on a phone. */}
+      <pre tabIndex={0} aria-label={`${LANG[fig.lang]} code: ${fig.alt}`}>
+        <code>
+          {lines.map((l, i) => (
+            <span key={i} className={/^\s*(#|\/\/)/.test(l) ? 'cv-code__comment' : undefined}>{l + '\n'}</span>
+          ))}
+        </code>
+      </pre>
+    </div>
   )
 }
 

@@ -74,7 +74,8 @@ export type FlowFigure = {
 export type VectorFigure = { kind: 'vectors'; alt: string; caption?: string; points: Array<{ label: string; x: number; y: number; group?: string }>; query?: string }
 export type TokenFigure = { kind: 'tokens'; alt: string; caption?: string; rows: Array<Array<{ text: string; id?: number }>>; row_labels?: string[] }
 export type BarsFigure = { kind: 'bars'; alt: string; caption?: string; unit: 'percent' | 'plain'; bars: Array<{ label: string; value: number }> }
-export type LessonFigure = FlowFigure | VectorFigure | TokenFigure | BarsFigure
+export type CodeFigure = { kind: 'code'; alt: string; caption?: string; lang: 'python' | 'json' | 'http' | 'text'; code: string }
+export type LessonFigure = FlowFigure | VectorFigure | TokenFigure | BarsFigure | CodeFigure
 export type Predict = { prompt: string; choices: string[]; answer: number; reveal: string }
 export type InterviewCard = {
   level: 'core' | 'why' | 'tradeoff' | 'scale'; question: string; weak: string; s15: string; s45: string

@@ -103,6 +103,22 @@ def test_attention_simulator_config_is_checked():
         Simulator.model_validate(lost)
 
 
+def test_code_figure_stays_a_short_snippet():
+    from pydantic import TypeAdapter
+
+    from app.curriculum_schema import Figure
+
+    fig = TypeAdapter(Figure)
+    ok = {"kind": "code", "alt": "a retry loop", "lang": "python", "code": "for i in range(3):\n    call()\n"}
+    fig.validate_python(ok)
+    with pytest.raises(ValidationError, match="max 16"):
+        fig.validate_python({**ok, "code": "x = 1\n" * 17})
+    with pytest.raises(ValidationError, match="over 64"):
+        fig.validate_python({**ok, "code": "x = '" + "a" * 70 + "'"})
+    with pytest.raises(ValidationError, match="tabs"):
+        fig.validate_python({**ok, "code": "if x:\n\tcall()"})
+
+
 def test_s15_word_limit():
     assert "s15" in breaks(lambda d: d["deck"][0].update(s15="word " * 50))
 

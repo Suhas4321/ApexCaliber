@@ -23,6 +23,8 @@ READING_WPM = 200
 EARLY_WIN_WORDS = 400          # steps 1–4 must fit in about 2 minutes, so the first guess comes early
 WORDS_PER_PICTURE = 300
 MAX_RESOURCES = 2
+MAX_CODE_LINES = 16  # a snippet, not a file
+MAX_CODE_COLS = 64  # fits the reading column without sideways scrolling on desktop
 MAX_ENGINEER_NOTE_SENTENCES = 2
 S15_MAX_WORDS = 45
 S45_MAX_WORDS = 130
@@ -220,7 +222,28 @@ class BarsFigure(Strict):
     bars: list[Bar] = Field(min_length=2, max_length=8)
 
 
-Figure = Annotated[FlowFigure | VectorFigure | TokenFigure | BarsFigure, Field(discriminator="kind")]
+class CodeFigure(Strict):
+    """A short snippet of real code, shown as text on the dark stage (readers can copy it)."""
+    kind: Literal["code"]
+    alt: str  # read out as the snippet's label
+    caption: str | None = None
+    lang: Literal["python", "json", "http", "text"]
+    code: str
+
+    @model_validator(mode="after")
+    def _short(self):
+        lines = self.code.rstrip("\n").split("\n")
+        if len(lines) > MAX_CODE_LINES:
+            raise ValueError(f"code figure has {len(lines)} lines (max {MAX_CODE_LINES}); show only the lines that teach")
+        long = [l for l in lines if len(l) > MAX_CODE_COLS]
+        if long:
+            raise ValueError(f"code line over {MAX_CODE_COLS} characters: {long[0]!r}")
+        if "\t" in self.code:
+            raise ValueError("code figure uses tabs; indent with spaces")
+        return self
+
+
+Figure = Annotated[FlowFigure | VectorFigure | TokenFigure | BarsFigure | CodeFigure, Field(discriminator="kind")]
 
 
 class AttnToken(Strict):

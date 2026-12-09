@@ -152,7 +152,7 @@ The output is **simulated**: no real shell, no sandbox.
 
 ## 5. Diagrams and visuals
 
-**Allowed:** Mermaid (sequence, flowchart, state, class), DBML (schemas only), the in-house `FlowDiagram` (below), other coded figures (vector plot, token strip, bars), React Flow for draggable canvases, and coded simulators.
+**Allowed:** Mermaid (sequence, flowchart, state, class), DBML (schemas only), the in-house `FlowDiagram` (below), other coded figures (vector plot, token strip, bars, and short code snippets of at most 16 lines × 64 characters, shown as real selectable text), React Flow for draggable canvases, and coded simulators.
 **Forbidden for technical diagrams:** raster images (`.png/.jpg/.webp/.gif`), AI-generated images, and hand-drawn SVG. The validator fails on any raster reference inside `content/<track>/`.
 
 **Mermaid (`MermaidDiagram`)**

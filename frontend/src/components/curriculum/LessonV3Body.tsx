@@ -120,6 +120,8 @@ export function Rich({ text }: { text: string }) {
 /** Text with its picture: right on wide screens, below on phones. */
 function Split({ figure, children }: { figure?: LessonFigure; children: ReactNode }) {
   if (!figure) return <div className="cv-text">{children}</div>
+  // Code needs the full reading width, so it sits under the text rather than beside it.
+  if (figure.kind === 'code') return <div className="cv-text">{children}<Figure fig={figure} /></div>
   return (
     <div className="cv-split">
       <div className="cv-text">{children}</div>
