@@ -1,0 +1,171 @@
+id: genai-m8-lora-qlora
+track: genai
+module: genai-m8
+title: 'Fine-tuning in practice: LoRA and QLoRA'
+summary: Instead of updating billions of weights, freeze the model and train two small matrices per layer. QLoRA also stores the frozen model in 4 bits, so big models fit on one GPU.
+tier: B
+level: builder
+fast_track: true
+position: 1
+minutes: 7
+prereqs: [genai-m3-sft, genai-m5-prompt-rag-finetune]
+sources:
+- title: 'Hu et al., "LoRA: Low-Rank Adaptation of Large Language Models" (2021)'
+  url: https://arxiv.org/abs/2106.09685
+- title: 'Dettmers et al., "QLoRA: Efficient Finetuning of Quantized LLMs" (2023)'
+  url: https://arxiv.org/abs/2305.14314
+- title: Hugging Face, "PEFT" (2023)
+  url: https://huggingface.co/blog/peft
+- title: Hugging Face PEFT docs, "LoRA"
+  url: https://huggingface.co/docs/peft/main/en/conceptual_guides/lora
+
+question: Full fine-tuning updates every weight in the model. Do you really need to change all of them to teach it one new format?
+
+idea:
+  text: |-
+    **LoRA** (low-rank adaptation) freezes the original weights and adds two small matrices beside each chosen weight matrix. Only those small matrices are trained, and their product is a low-rank update added to the frozen weight.
+
+    **QLoRA** goes further: it stores the frozen model in 4-bit precision and trains LoRA adapters on top. The base model takes about a quarter of the memory it would in 16 bits.
+  figure:
+    kind: flow
+    alt: "LoRA: the input goes through the frozen weight matrix W and, in parallel, through two small trained matrices A and B; the two outputs are added."
+    caption: The same input goes through both paths; the outputs are added.
+    motion: dashes
+    nodes:
+    - {id: x, label: Input x}
+    - {id: w, label: Frozen path, sub: 'W·x, not trained'}
+    - {id: ab, label: Low-rank path, sub: 'B·A·x, trained'}
+    - {id: sum, label: Add both, sub: W·x + B·A·x, accent: true}
+    edges:
+    - {from: x, to: w}
+    - {from: w, to: ab, label: same x}
+    - {from: ab, to: sum}
+
+analogy:
+  text: |-
+    Instead of reprinting a textbook to fix a few chapters, you add sticky notes. The book stays the same; the notes change what a reader takes away, and you can swap note sets for different classes.
+  breaks: |-
+    Sticky notes sit on top of the page. LoRA's update is added into every forward pass through those layers, and it can be merged into the weights, so the "notes" become part of the book.
+
+example:
+  text: |-
+    A 4,096 × 4,096 weight matrix holds about 16.8 million numbers. A rank-8 LoRA update for it is two matrices, 4,096 × 8 and 8 × 4,096, about 65,500 numbers: under 0.4% of the original.
+
+    The LoRA paper reports, against full fine-tuning of GPT-3 175B with Adam, 10,000 times fewer trainable parameters and 3 times less GPU memory. Because the update can be merged into the weights, it adds no extra latency at inference.
+  figure:
+    kind: bars
+    alt: "Numbers to train for one 4096 by 4096 matrix: about 16.8 million for full fine-tuning, about 65.5 thousand for a rank-8 LoRA update."
+    caption: Trainable numbers for one 4,096 × 4,096 matrix (thousands).
+    unit: plain
+    bars:
+    - {label: Full fine-tune, value: 16777}
+    - {label: LoRA rank 8, value: 65.5}
+
+visual:
+  intro: What QLoRA keeps where, from the paper's three tricks.
+  figure:
+    kind: flow
+    alt: "QLoRA: the base model is stored frozen in 4-bit NormalFloat, with its scaling constants quantized again; gradients flow through it into 16-bit LoRA adapters; paged optimizers absorb memory spikes."
+    caption: A frozen 4-bit base, trained 16-bit adapters.
+    motion: draw
+    nodes:
+    - {id: base, label: Frozen base, sub: 4-bit NF4}
+    - {id: dq, label: Double quant, sub: constants shrunk}
+    - {id: lora, label: LoRA adapters, sub: 'trained, 16-bit'}
+    - {id: page, label: Paged optimizer, sub: absorbs spikes, accent: true}
+    edges:
+    - {from: base, to: dq}
+    - {from: dq, to: lora, label: gradients}
+    - {from: lora, to: page}
+  predict:
+  - prompt: The QLoRA paper fine-tuned a model of what size on a single 48 GB GPU?
+    choices:
+    - 7 billion parameters
+    - 65 billion parameters
+    - 175 billion parameters
+    answer: 1
+    reveal: 65 billion, while matching full 16-bit fine-tuning on its tasks. Its Guanaco models reached 99.3% of ChatGPT's level on the Vicuna benchmark after 24 hours of training on one GPU.
+  - prompt: You serve one base model to five customers, each with their own LoRA adapter. What do you store per customer?
+    choices:
+    - A full copy of the model, tens of gigabytes each
+    - Nothing; LoRA changes the base model for everyone
+    - Just the small adapter, often a few megabytes
+    answer: 2
+    reveal: Just the adapter. The base stays shared and frozen; Hugging Face's PEFT post shows an adapter of 19 MB. You load or switch adapters per request.
+
+real_life:
+  use: |-
+    Teams fine-tune open-weight models with LoRA or QLoRA for a fixed output format, a house style or a narrow task, often on one GPU. They keep the base frozen, version the adapters, and merge an adapter into the weights when they serve only that one.
+  story:
+    label: illustrative
+    text: |-
+      A team wanted a model that always produced their ticket-summary format. Full fine-tuning needed hardware they did not have.
+
+      A QLoRA run on one GPU produced a small adapter. Format errors dropped, and they could keep the old adapter to roll back.
+
+engineer_note: Try prompting and few-shot examples first; fine-tune when you need consistent behaviour that prompts cannot hold. Evaluate the tuned model on the same eval set, including tasks it used to do well.
+
+checks:
+- prompt: In LoRA, what is trained?
+  choices:
+  - Every weight in the model, at a lower learning rate
+  - Small low-rank matrices added to chosen layers, while the original weights stay frozen
+  - Only the final output layer
+  answer: 1
+  explanation: Full fine-tuning trains everything, and training only the last layer is a different, weaker method. LoRA freezes the base and trains the added matrices.
+- prompt: What does QLoRA add on top of LoRA?
+  choices:
+  - It stores the frozen base model in 4-bit precision to save memory
+  - It trains more parameters than LoRA
+  - It removes the need for any training data
+  answer: 0
+  explanation: QLoRA trains the same kind of adapters; the saving comes from a 4-bit frozen base, plus double quantization and paged optimizers.
+
+deck:
+- level: core
+  question: Explain LoRA. Why is it so popular?
+  weak: It is a faster way to train models.
+  s15: LoRA freezes the base model and trains two small low-rank matrices per chosen layer, whose product is added to the frozen weight. Far fewer trainable parameters, far less memory, small adapter files, and no extra inference latency once merged.
+  s45: |-
+    A weight update for a big matrix can often be approximated by a low-rank one. LoRA writes it as B times A, with rank r much smaller than the matrix, freezes the original weights, and trains only A and B, usually in the attention layers. The paper reports 10,000 times fewer trainable parameters and 3 times less memory than full fine-tuning of GPT-3 175B. Adapters are small, so one base can serve many tasks, and merging an adapter into the weights adds no latency.
+  followup:
+    question: What do rank r and alpha control?
+    answer: Rank r sets the size of the update, so how much it can change; a lower r means fewer parameters. Alpha scales the update, typically by alpha / r, so it controls how strongly the adapter shifts the output.
+- level: tradeoff
+  question: LoRA, QLoRA or full fine-tuning?
+  weak: Full fine-tuning is always better.
+  s15: LoRA for most task and style tuning. QLoRA when GPU memory is the limit. Full fine-tuning when you need large changes in knowledge or behaviour and have the compute, accepting more risk of forgetting.
+  s45: |-
+    LoRA usually gets close to full fine-tuning for narrow tasks at a fraction of the memory, with small adapters that are easy to version and swap. QLoRA stores the frozen base in 4 bits, so a much bigger model fits on one GPU, at some cost in speed and a little precision. Full fine-tuning changes every weight, which can fit larger shifts but needs far more memory and risks forgetting old skills. I start with prompting, then LoRA, and compare on the same evals.
+  followup:
+    question: What is catastrophic forgetting?
+    answer: When fine-tuning on a narrow task degrades skills the model had before. Keeping the base frozen, as in LoRA, limits it; checking general evals after tuning catches it.
+- level: why
+  question: Why does QLoRA's 4-bit base not ruin the fine-tune?
+  weak: Because 4 bits is enough for anything.
+  s15: Only the frozen base is stored in 4 bits, using a format suited to how weights are spread. Weights are converted up for each computation, and the trainable adapters stay in 16-bit, so learning happens at full precision.
+  s45: |-
+    QLoRA uses 4-bit NormalFloat, a data type designed for normally distributed weights, and also quantizes the scaling constants to save more memory. During training, weights are converted back to 16-bit for each computation, gradients pass through the frozen base into the LoRA adapters, and the adapters are trained in 16-bit. The paper reports matching full 16-bit fine-tuning on its tasks while fitting a 65B model on one 48 GB GPU.
+  followup:
+    question: Where does QLoRA cost you?
+    answer: Converting weights back up on every pass slows training compared with plain LoRA on a 16-bit base, and you need a library that supports the 4-bit format.
+
+resources:
+- title: Hugging Face, "PEFT"
+  url: https://huggingface.co/blog/peft
+  kind: article
+  level: builder
+  minutes: 15
+- title: 'QLoRA paper (Dettmers et al., 2023)'
+  url: https://arxiv.org/abs/2305.14314
+  kind: paper
+  level: advanced
+  minutes: 40
+
+deeper:
+  summary: Why a low-rank update is enough.
+  minutes: 2
+  text: |-
+    The LoRA authors' hypothesis is that the change a fine-tune needs has low "intrinsic rank": it lives in far fewer directions than the matrix has rows. So a rank of 8 or 16 can capture most of it.
+
+    If a task needs a larger change, raise the rank or target more layers, and watch the eval scores and memory together.
