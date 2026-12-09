@@ -308,6 +308,7 @@ Run world by world. Script checks first, then a human read. Each world is one co
 - [x] Rollout, world 9 (Backtracking): ladder on all 8, no big test. The inputs are tiny (n ≤ 16) and the work grows exponentially; the estimate only speaks in powers of N, so it would mislabel even our own solutions
 - [x] Rollout, world 10 (Graphs): ladder on all 12, big test on 8 (clone-graph, flood-fill, rotting-oranges and network-delay skipped: tiny inputs, or a brute force that is already a standard algorithm). Grid makers keep islands small so recursive DFS stays under the recursion limit
 - [x] Rollout, world 11 (Greedy & Intervals): ladder on all 9, big test on 8 (gas-station skipped: an input with a unique answer that is also slow for the brute force is hard to build honestly)
-- [ ] Rollout, world 12: not started
+- [x] Rollout, world 12 (Dynamic Programming): ladder on all 14, big test on all 14. The exponential brute forces fail as too slow or, for long inputs, with Python's recursion limit
+- [x] Rollout complete: ladder on all 116 original DSA problems, big test on 95. The full validator now takes over 10 minutes; run it in the background
 - [ ] D6 § 8.2 gaps: not started
 - [ ] D5 Java/C++: deferred by the owner
