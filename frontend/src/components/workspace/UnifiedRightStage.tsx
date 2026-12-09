@@ -10,6 +10,7 @@ import { type ReactNode, useMemo, useState } from 'react'
 import type { Progress, QuestionDetail, Quiz } from '../../api/types'
 import type { VisibleStepMeta, WorkspaceStep } from '../../features/workspace/workspaceState'
 import { QUESTION_STORY_SEEDS } from '../../lib/storySeeds'
+import { haptic } from '../../lib/haptics'
 import { Markdown } from '../ui'
 import InlineCodeText from '../ui/InlineCodeText'
 import StoryHand from './StoryHand'
@@ -402,7 +403,7 @@ export default function UnifiedRightStage({
                           type="button"
                           role="radio"
                           aria-checked={isPicked}
-                          onClick={() => setPickedChoiceId(choice.id)}
+                          onClick={() => { setPickedChoiceId(choice.id); haptic(choice.isCorrect ? 'success' : 'error') }}
                           className={`flex w-full min-h-[46px] items-start gap-3 px-3 py-3 text-left text-sm transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
                             isPicked
                               ? choice.isCorrect
@@ -480,7 +481,7 @@ export default function UnifiedRightStage({
                         const picked = costPicked === idx
                         const good = picked && idx === costQuiz.answer
                         return (
-                          <button key={opt} type="button" role="radio" aria-checked={picked} onClick={() => setCostPicked(idx)}
+                          <button key={opt} type="button" role="radio" aria-checked={picked} onClick={() => { setCostPicked(idx); haptic(idx === costQuiz.answer ? 'success' : 'error') }}
                             className={`flex w-full min-h-[44px] items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
                               good ? 'bg-[var(--study-accent)]/[0.08] font-medium text-chalk' : picked ? 'bg-crimson/[0.08] font-medium text-chalk' : 'text-muted hover:bg-panel-2/60 hover:text-chalk'
                             }`}>
@@ -518,7 +519,7 @@ export default function UnifiedRightStage({
                             <button
                               key={opt}
                               type="button"
-                              onClick={() => setExtraQuizPicked(idx)}
+                              onClick={() => { setExtraQuizPicked(idx); haptic(idx === secondaryQuiz.answer ? 'success' : 'error') }}
                               className={`flex w-full min-h-[44px] items-center px-3 py-2 text-left font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-[var(--study-accent)] ${
                                 right
                                   ? 'bg-[var(--study-accent)]/10 text-chalk font-semibold'

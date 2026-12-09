@@ -16,6 +16,7 @@ import { ErrorNote, Skeleton } from '../components/ui'
 import InlineCodeText from '../components/ui/InlineCodeText'
 import { DrawCheck } from '../design/motion'
 import { getCitadel, STUDIO_TRACKS } from '../lib/citadels'
+import { haptic } from '../lib/haptics'
 
 export default function LessonPage() {
   const { lessonId = '' } = useParams()
@@ -141,6 +142,7 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
     try {
       const result = await api.checkLesson(lessonId, index, answers[index])
       setResults((current) => ({ ...current, [index]: result }))
+      haptic(result.correct ? 'success' : 'error')
       if (result.mastered && !lesson.mastered) setJustMastered(true)
       setLesson((current) => current && ({ ...current, passed_checks: result.passed_checks, mastered: result.mastered }))
       if (result.mastered) setPracticeLessons((current) => current?.map((item) => item.id === lessonId ? { ...item, mastered: true } : item) ?? null)

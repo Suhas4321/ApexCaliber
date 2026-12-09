@@ -6,6 +6,7 @@ import { resolveConstraintExplanation } from '../../features/workspace/constrain
 import { judgeSpeed } from '../../features/workspace/speed'
 import type { VisibleStepMeta, WorkspaceStep } from '../../features/workspace/workspaceState'
 import ChoiceGroup from '../learn/ChoiceGroup'
+import { haptic } from '../../lib/haptics'
 import { Markdown } from '../ui'
 import { ConstraintPill } from '../ui/ConstraintPopover'
 import StoryRibbon from './StoryRibbon'
@@ -176,7 +177,7 @@ export default function Step1ProblemView({
                   onPick={(i) => { setPicked(i); if (i !== checked) setChecked(null) }} />
                 <div className="mt-3 flex items-center gap-3">
                   <button type="button" className="ds-btn ds-btn--primary ds-btn--s" disabled={picked === undefined || right || picked === checked}
-                    onClick={() => { if (picked !== undefined) { setChecked(picked); setNaiveRevealed(true) } }}>
+                    onClick={() => { if (picked !== undefined) { setChecked(picked); setNaiveRevealed(true); haptic(picked === quiz.answer ? 'success' : 'error') } }}>
                     {right ? 'Understood' : 'Check answer'}
                   </button>
                 </div>

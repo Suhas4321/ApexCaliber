@@ -46,6 +46,7 @@ import '../features/journey/journey.css'
 import { useGrimoire } from '../lib/grimoire'
 import { hostedAuthEnabled } from '../lib/auth'
 import { useDraft } from '../lib/useDraft'
+import { haptic } from '../lib/haptics'
 import { getCitadel, STUDIO_TRACKS, topicPath } from '../lib/citadels'
 import { useServerStats } from '../lib/useServerStats'
 
@@ -311,6 +312,7 @@ function QuestionWorkspace() {
       return
     }
     if (!question?.content) return
+    haptic('tap')
     setRunning(true)
     setRunError(null)
     setPlaying(false)
@@ -326,6 +328,7 @@ function QuestionWorkspace() {
       })
       setResult(r)
       onProgress(r.progress)
+      haptic(r.passed ? 'success' : 'error')
 
       if (activeTarget === 'main' && customArgs === undefined && !r.passed) {
         setLocalFailedRuns((prev) => prev + 1)
@@ -370,6 +373,7 @@ function QuestionWorkspace() {
         }
       }
     } catch (e) {
+      haptic('error')
       setRunError((e as Error).message)
     } finally {
       setRunning(false)
