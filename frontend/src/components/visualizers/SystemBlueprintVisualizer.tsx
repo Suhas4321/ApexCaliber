@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Activity, ArrowRight, Box, Dna, Network, Sparkles } from 'lucide-react'
+import { Activity, ArrowRight, Box, Network, Sparkles } from 'lucide-react'
 import type { TraceFrame, TraceStep } from '../../api/types'
 import { formatValue, visibleLocals } from '../../lib/trace'
 import type { VisualizerProps } from './types'
@@ -20,14 +20,6 @@ const RAG_STEPS: BlueprintNode[] = [
   { name: 'LLM Generation', role: 'Injects top-K reranked evidence chunks into system prompt for grounded output.', color: '#10B981' },
 ]
 
-const GEPA_STEPS: BlueprintNode[] = [
-  { name: 'Population Init', role: 'Seeds candidate prompt variants from baseline instruction.', color: '#F59E0B' },
-  { name: 'Benchmark Fitness', role: 'Scores candidates on accuracy vs. token budget across test fixtures.', color: '#22D3EE' },
-  { name: 'Elitism Selection', role: 'Preserves top-performing instructions untouched across generations.', color: '#34D399' },
-  { name: 'Instruction Crossover', role: 'Recombines winning reasoning instructions and targeted few-shot examples.', color: '#38BDF8' },
-  { name: 'Semantic Mutation', role: 'Refines constraints for deterministic formatting and concise token usage.', color: '#10B981' },
-]
-
 const FACTORY_STEPS: BlueprintNode[] = [
   { name: 'ProviderFactory', role: 'Central dispatch interface reading runtime configuration.', color: '#22D3EE' },
   { name: 'StrategyAdapter', role: 'Normalizes request schema across concrete client implementations.', color: '#10B981' },
@@ -45,7 +37,7 @@ function hasRuntimeTrace(step?: TraceStep, steps?: TraceStep[]): boolean {
 
 export default function SystemBlueprintVisualizer({ step, prev, steps, index, config }: VisualizerProps) {
   const runtimeAvailable = hasRuntimeTrace(step, steps)
-  const [selectedMode, setSelectedMode] = useState<'trace' | 'rag' | 'gepa' | 'factory' | null>(null)
+  const [selectedMode, setSelectedMode] = useState<'trace' | 'rag' | 'factory' | null>(null)
   const [activeStep, setActiveStep] = useState(0)
 
   const pipelineMode =
@@ -58,7 +50,7 @@ export default function SystemBlueprintVisualizer({ step, prev, steps, index, co
     : null
 
   const presetList =
-    pipelineMode === 'rag' ? RAG_STEPS : pipelineMode === 'gepa' ? GEPA_STEPS : FACTORY_STEPS
+    pipelineMode === 'rag' ? RAG_STEPS : FACTORY_STEPS
 
   const frames: TraceFrame[] = step?.frames ?? []
   const locals = visibleLocals(step)
@@ -107,17 +99,6 @@ export default function SystemBlueprintVisualizer({ step, prev, steps, index, co
             }`}
           >
             <Sparkles size={13} aria-hidden="true" /> RAG Flow
-          </button>
-          <button
-            type="button"
-            onClick={() => { setSelectedMode('gepa'); setActiveStep(0) }}
-            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-medium transition-colors ${
-              pipelineMode === 'gepa'
-                ? 'bg-amber/15 text-amber border border-amber/30 font-semibold'
-                : 'text-muted hover:text-chalk border border-transparent'
-            }`}
-          >
-            <Dna size={13} aria-hidden="true" /> Genetic Opt
           </button>
           <button
             type="button"

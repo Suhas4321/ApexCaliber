@@ -40,7 +40,7 @@ const PEAK_LEARNING_OBJECTIVES: Record<string, string[]> = {
   ai_resume: [
     'Defend every bullet on your resume against ruthless technical interrogation and architectural probes.',
     'RAG architectures: recursive overlap chunking, vector embeddings, and cross-encoder reranking.',
-    'LangGraph state machines, guardrails, fallback providers, and GEPA prompt optimization.',
+    'LangGraph state machines, guardrails, fallback providers, and eval harnesses with LLM judges.',
   ],
 }
 
