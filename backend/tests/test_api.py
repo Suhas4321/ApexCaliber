@@ -21,7 +21,7 @@ def test_worlds_index_has_all_115(client):
     assert sum(w["total"] for w in worlds) >= 192
 
     dsa_worlds = client.get("/api/worlds?citadel_id=dsa").json()
-    assert len(dsa_worlds) == 14
+    assert len(dsa_worlds) == 15
     assert sum(w["total"] for w in dsa_worlds) >= 115
 
     two_sum = next(q for q in worlds[0]["questions"] if q["slug"] == "two-sum")
