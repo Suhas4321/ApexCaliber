@@ -311,5 +311,6 @@ Run world by world. Script checks first, then a human read. Each world is one co
 - [x] Rollout, world 12 (Dynamic Programming): ladder on all 14, big test on all 14. The exponential brute forces fail as too slow or, for long inputs, with Python's recursion limit
 - [x] Rollout complete: ladder on all 116 original DSA problems, big test on 95. The full validator now takes over 10 minutes; run it in the background
 - [x] D6 § 8.2 gaps, batch 1 (Sorting, in world 1 after bubble-sort): insertion-sort (own 9011), selection-sort (own 9012), merge-sorted-array (LC 88), sort-an-array (LC 912), count-inversions (own 9013). Full content: drills, ladder, three Illustrative stories; big test on sort-an-array and count-inversions only (N ≤ 1000 elsewhere)
-- [ ] D6 § 8.2 gaps, later batches: Tries, Bit manipulation, Math & matrix, Tree basics, Strings, Arrays, Linked lists, Stack & queue, Advanced graphs, 2-D DP
+- [x] D6 § 8.2 gaps, batch 2 (Tries, new world 44 after Trees on the map): implement-trie-prefix-tree (LC 208), design-add-and-search-words-data-structure (LC 211), word-search-ii (LC 212). Full content and big tests on all three
+- [ ] D6 § 8.2 gaps, later batches: Bit manipulation, Math & matrix, Tree basics, Strings, Arrays, Linked lists, Stack & queue, Advanced graphs, 2-D DP
 - [ ] D5 Java/C++: deferred by the owner
