@@ -152,7 +152,7 @@ The output is **simulated**: no real shell, no sandbox.
 
 ## 5. Diagrams and visuals
 
-**Allowed:** Mermaid (sequence, flowchart, state, class), DBML (schemas only), React Flow (`FlowDiagram`, animated packet flows, schema canvas), and coded simulators.
+**Allowed:** Mermaid (sequence, flowchart, state, class), DBML (schemas only), the in-house `FlowDiagram` (below), other coded figures (vector plot, token strip, bars), React Flow for draggable canvases, and coded simulators.
 **Forbidden for technical diagrams:** raster images (`.png/.jpg/.webp/.gif`), AI-generated images, and hand-drawn SVG. The validator fails on any raster reference inside `content/<track>/`.
 
 **Mermaid (`MermaidDiagram`)**
@@ -164,11 +164,12 @@ The output is **simulated**: no real shell, no sandbox.
 
 **DBML (`DbmlSchema`)**: parsed at validate/build time with `@dbml/core` into normalized JSON, then rendered with React Flow custom nodes. No Graphviz. Cardinality is shown with labels and markers.
 
-**React Flow (`FlowDiagram`)**
-- Explicit container height; import `@xyflow/react/dist/style.css`; `nodeTypes`/`edgeTypes` defined at module scope.
-- Moving packets use a custom SVG edge with `<animateMotion>` along the edge path, not dashed-line animation.
-- `prefers-reduced-motion: reduce` → no `animateMotion`. Show a numbered static sequence plus a Step button instead.
+**`FlowDiagram` (in-house, amended 9 Dec 2026 after the owner approved the GenAI visual direction, 01_GENAI § 6b)**
+- Data-driven SVG computed from the lesson file (`kind: flow`, 2–6 nodes, labelled edges); no layout library, so not "hand-drawn". Row when wide, column on phones.
+- One `motion` per figure: `dashes` (lines flow: a pipeline or loop), `dot` (one dot walks the edges in order: one request), `draw` (lines draw in once on first view, with Replay).
+- Loops pause off screen and have a Pause button. `prefers-reduced-motion: reduce` → nothing moves; edges show numbered badges, and a screen-reader list states every edge in words.
 - Never rely on color alone: every state has an icon and a text label.
+- React Flow stays an option for draggable canvases (schemas, packet sandboxes) if a later sprint needs one.
 
 **Simulators**: deterministic, seeded, and user-paced (Step / Play / Reset). They pause when off-screen, honor reduced motion, are fully keyboard operable, and announce their state through an `aria-live` region.
 
