@@ -47,7 +47,9 @@ function VectorPlot({ fig }: { fig: VectorFigure }) {
         {fig.points.map((p) => {
           const s = at(p)
           const on = p === q || near.has(p.label)
-          const right = s.x < W - 105
+          // Labels go outward from the centre, flipping only if they would leave the picture.
+          const w = p.label.length * 6.6
+          const right = p.x < 0 ? s.x - 8 - w < 4 : s.x + 8 + w <= W - 4
           return (
             <g key={p.label} className="cv-pt" data-on={on || undefined} data-q={p === q || undefined}>
               <circle cx={s.x} cy={s.y} r={p === q ? 5.5 : 4} />

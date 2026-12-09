@@ -24,7 +24,8 @@ const CHAR = 6.9 // approx. px per character of a 12px label
 
 type Pt = { x: number; y: number }
 type Box = { x: number; y: number }
-type EdgeGeo = { d: string; label: Pt; badge: Pt; text?: string; from: string; to: string }
+type Anchor = 'start' | 'middle' | 'end'
+type EdgeGeo = { d: string; label: Pt; anchor: Anchor; badge: Pt; text?: string; from: string; to: string }
 
 function layout(fig: FlowFigure, row: boolean) {
   const index = new Map(fig.nodes.map((n, i) => [n.id, i]))
@@ -55,7 +56,8 @@ function layout(fig: FlowFigure, row: boolean) {
       p3 = row ? { x: b.x, y: b.y + NH / 2 } : { x: b.x + NW / 2, y: b.y }
       const mid = { x: (p0.x + p3.x) / 2, y: (p0.y + p3.y) / 2 }
       const label = row ? { x: mid.x, y: mid.y - 13 } : { x: mid.x + 14, y: mid.y }
-      return { d: `M${p0.x} ${p0.y}L${p3.x} ${p3.y}`, label, badge: mid, text: e.label, from: e.from, to: e.to }
+      const anchor: Anchor = row ? 'middle' : 'start'
+      return { d: `M${p0.x} ${p0.y}L${p3.x} ${p3.y}`, label, anchor, badge: mid, text: e.label, from: e.from, to: e.to }
     }
     const below = j <= i // a loop back runs under the row / right of the column; a skip runs over / left
     const k = LOOP * 1.35
@@ -70,9 +72,19 @@ function layout(fig: FlowFigure, row: boolean) {
     }
     const mid = { x: (p0.x + 3 * p1.x + 3 * p2.x + p3.x) / 8, y: (p0.y + 3 * p1.y + 3 * p2.y + p3.y) / 8 }
     const label = row ? { x: mid.x, y: mid.y + (below ? 16 : -12) } : { x: mid.x + (below ? 12 : -12), y: mid.y - 14 }
-    return { d: `M${p0.x} ${p0.y}C${p1.x} ${p1.y} ${p2.x} ${p2.y} ${p3.x} ${p3.y}`, label, badge: mid, text: e.label, from: e.from, to: e.to }
+    const anchor: Anchor = row ? 'middle' : below ? 'start' : 'end'
+    return { d: `M${p0.x} ${p0.y}C${p1.x} ${p1.y} ${p2.x} ${p2.y} ${p3.x} ${p3.y}`, label, anchor, badge: mid, text: e.label, from: e.from, to: e.to }
   })
-  return { boxes, edges, width, height, rowLabelAnchor: row ? 'middle' : 'start' } as const
+  // Grow the picture so no edge label is clipped at the sides.
+  let minX = 0, maxX = width
+  for (const e of edges) {
+    if (!e.text) continue
+    const w = e.text.length * CHAR
+    const x0 = e.anchor === 'start' ? e.label.x : e.anchor === 'end' ? e.label.x - w : e.label.x - w / 2
+    minX = Math.min(minX, x0 - PAD / 2)
+    maxX = Math.max(maxX, x0 + w + PAD / 2)
+  }
+  return { boxes, edges, x: minX, width: maxX - minX, height } as const
 }
 
 export default function FlowDiagram({ fig }: { fig: FlowFigure }) {
@@ -124,7 +136,7 @@ export default function FlowDiagram({ fig }: { fig: FlowFigure }) {
   return (
     <div className="cv-flow" data-zone="night">
       <div ref={wrap} className="cv-flow__canvas">
-        <svg viewBox={`0 0 ${geo.width} ${geo.height}`} width={geo.width} height={geo.height} role="img" aria-labelledby={title}
+        <svg viewBox={`${geo.x} 0 ${geo.width} ${geo.height}`} width={geo.width} height={geo.height} role="img" aria-labelledby={title}
           data-motion={fig.motion} data-reduce={reduce || undefined} data-running={running || undefined} data-drawn={drawn || undefined}>
           <title id={title}>{fig.alt}</title>
           <defs>
@@ -151,7 +163,7 @@ export default function FlowDiagram({ fig }: { fig: FlowFigure }) {
             )
           })}
           {geo.edges.map((e, i) => e.text && (
-            <text key={`l${i}`} x={e.label.x} y={e.label.y} className="cv-flow__elabel" textAnchor={geo.rowLabelAnchor}>{e.text}</text>
+            <text key={`l${i}`} x={e.label.x} y={e.label.y} className="cv-flow__elabel" textAnchor={e.anchor}>{e.text}</text>
           ))}
           {reduce && geo.edges.map((e, i) => (
             <g key={`n${i}`} className="cv-flow__badge">

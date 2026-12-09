@@ -1,5 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react'
-import { useReducedMotion } from 'motion/react'
+import { useEffect, useState, useSyncExternalStore, type RefObject } from 'react'
 
 /** [on screen now, has been on screen]. Loops pause when off screen (03-motion-and-visualizers). */
 export function useInView(ref: RefObject<Element | null>, margin = '0px') {
@@ -18,9 +17,16 @@ export function useInView(ref: RefObject<Element | null>, margin = '0px') {
   return [inView, seen] as const
 }
 
-/** Reduced motion, following the OS setting live. null (unknown) counts as reduced until known. */
+const REDUCE = '(prefers-reduced-motion: reduce)'
+const watchReduce = (onChange: () => void) => {
+  const m = window.matchMedia(REDUCE)
+  m.addEventListener('change', onChange)
+  return () => m.removeEventListener('change', onChange)
+}
+
+/** Reduced motion, read from the OS setting and followed live. Without a window it counts as reduced. */
 export function useReduce() {
-  return useReducedMotion() !== false
+  return useSyncExternalStore(watchReduce, () => window.matchMedia(REDUCE).matches, () => true)
 }
 
 /** Width of an element, for switching a figure between its wide and stacked layouts. */

@@ -42,8 +42,8 @@ export default function LessonV3Body({ c, checks }: { c: LessonV3Content; checks
           <Split figure={c.reference.figure}>
             {c.reference.intro && <Rich text={c.reference.intro} />}
             {c.reference.bullets.length > 0 && <ul className="cv-bullets">{c.reference.bullets.map((b) => <li key={b}><InlineCodeText text={b} /></li>)}</ul>}
-            {c.reference.table && <RefTable table={c.reference.table} />}
           </Split>
+          {c.reference.table && <RefTable table={c.reference.table} />}
           {c.engineer_note && <MustKnow text={c.engineer_note} />}
         </Step>
       ) : <>
@@ -141,7 +141,7 @@ function RefTable({ table }: { table: { columns: string[]; rows: string[][] } })
     <div className="cv-table-wrap">
       <table className="cv-table">
         <thead><tr>{table.columns.map((h) => <th key={h} scope="col">{h}</th>)}</tr></thead>
-        <tbody>{table.rows.map((r, i) => <tr key={i}>{r.map((cell, j) => j === 0 ? <th key={j} scope="row"><InlineCodeText text={cell} /></th> : <td key={j}><InlineCodeText text={cell} /></td>)}</tr>)}</tbody>
+        <tbody>{table.rows.map((r, i) => <tr key={i}>{r.map((cell, j) => j === 0 ? <th key={j} scope="row"><InlineCodeText text={cell} /></th> : <td key={j} data-label={table.columns[j]}><InlineCodeText text={cell} /></td>)}</tr>)}</tbody>
       </table>
     </div>
   )
