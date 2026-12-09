@@ -293,6 +293,9 @@ Run world by world. Script checks first, then a human read. Each world is one co
 - [x] D1 Big-O: `speed_check` on all 116 DSA questions, Step 1 "Is the simple way fast enough?", the new "Big-O without the maths" lesson with the Double-N counter, rewritten cheat sheet
 - [x] D2 Python for DSA: 8 new lessons + 5 renamed (14 in "Start here"), soft `practice` links ("Where you'll use this" on lessons, "Python you'll use" on Step 1). No new locks.
 - [x] D3 (part): big generated test with "Correct, but too slow", estimated complexity (line counts at N/2N/4N/8N + `ast` hidden-scan check, labelled Estimated), `scale` on the 10 pilot problems, "Next question" after a pass, expected-vs-yours line above a failing trace
-- [ ] D3 rest: "Show next hint" after a fail, drill `why` field
-- [ ] D4 ladder: content drafted for the 10 pilot problems, not yet wired (schema, Solutions tab, validator)
-- [ ] D6 Warm-up world: not started
+- [x] D3 rest: "Stuck? Open a hint" after a failed run (opens the hints on the Problem tab)
+- [ ] D3: drill `why` field (skipped: needs authored text for every drill)
+- [x] D4 ladder pilot: `ladder` schema (per-language `code`, Python only; `same_as` reuses the brute force or our solution), 2–3 rungs for the 10 pilot problems, validator runs every rung, Solutions tab (opens after a pass, or after 2 tries with a warning) with "Your solution (estimated) vs ours"
+- [x] D6 Warm-up world (world 43, own numbers 9801–9820, no LeetCode link): 20 beginner classics, first in the DSA track
+- [ ] D6 § 8.2 gaps: not started
+- [ ] D5 Java/C++: deferred by the owner

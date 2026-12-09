@@ -213,6 +213,28 @@ class ScaleTest(Strict):
     seed: int = 7
 
 
+class LadderRung(Strict):
+    """One step of the solution ladder (simple -> best). Code is per language; Python first.
+
+    A rung either reuses existing code (`same_as`) or carries its own (`code`), never both.
+    """
+
+    name: str
+    idea: str  # one or two plain sentences
+    time: str
+    space: str
+    same_as: Literal["brute_force", "solution"] | None = None
+    code: dict[str, str] = Field(default_factory=dict)  # language -> source, e.g. {"python": "..."}
+
+    @model_validator(mode="after")
+    def _one_source(self):
+        if bool(self.same_as) == bool(self.code):
+            raise ValueError("a ladder rung needs exactly one of same_as or code")
+        if self.code and "python" not in self.code:
+            raise ValueError("ladder code needs a python version")
+        return self
+
+
 class StoryCase(Strict):
     id: str
     kind: Literal["production-bug", "wrong-pattern", "architecture-win", "system-map"]
@@ -243,6 +265,7 @@ class QuestionContent(Strict):
     constraint_quiz: Quiz
     speed_check: SpeedCheck | None = None
     scale: ScaleTest | None = None
+    ladder: list[LadderRung] = Field(default_factory=list, max_length=4)
     pattern_quiz: Quiz
     function: FunctionSpec
     starter_code: str

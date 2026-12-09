@@ -17,9 +17,10 @@ interface Props {
   oursTime?: string
   /** What N measures when it isn't the list length ("the amount"). */
   nName?: string | null
+  onOpenHints?: () => void
 }
 
-export default function RunResults({ result, tests, spec, tracedIndex, onVisualize, nextHref, oursTime, nName }: Props) {
+export default function RunResults({ result, tests, spec, tracedIndex, onVisualize, nextHref, oursTime, nName, onOpenHints }: Props) {
   const firstFail = result.results.find((r) => !r.passed)?.index ?? 0
   const [open, setOpen] = useState<number>(firstFail)
   const [prevResult, setPrevResult] = useState<RunResult>(result)
@@ -88,6 +89,12 @@ export default function RunResults({ result, tests, spec, tracedIndex, onVisuali
       </div>
 
       {result.passed && result.scale && <BigTest scale={result.scale} oursTime={oursTime} nName={nName} />}
+
+      {!result.passed && !result.custom && onOpenHints && (
+        <button type="button" onClick={onOpenHints} className="inline-flex min-h-[32px] items-center self-start text-xs font-semibold text-[var(--study-accent)] hover:underline">
+          Stuck? Open a hint
+        </button>
+      )}
 
       {result.passed && !result.custom && nextHref && (
         <Link to={nextHref} className="inline-flex min-h-[32px] items-center gap-1.5 self-start text-xs font-semibold text-[var(--study-accent)] hover:underline">

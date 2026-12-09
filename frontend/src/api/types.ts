@@ -130,6 +130,15 @@ export interface ComplexityStory {
   trigger?: string | null
 }
 
+export interface LadderRung {
+  name: string
+  idea: string
+  time: string
+  space: string
+  same_as?: 'brute_force' | 'solution' | null
+  code?: Record<string, string>
+}
+
 export interface QuestionContent {
   slug: string
   lc: number
@@ -158,6 +167,7 @@ export interface QuestionContent {
   /** Step 1: how many steps the simple way takes at the biggest input (Python does ~10^7 per second). */
   speed_check?: { steps: number; note?: string | null }
   scale?: { n: number; count_n: number; n_name?: string | null } | null
+  ladder?: LadderRung[]
   pattern_quiz: Quiz
   function: FunctionSpec
   starter_code: string

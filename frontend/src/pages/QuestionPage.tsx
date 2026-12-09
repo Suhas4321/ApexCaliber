@@ -707,6 +707,7 @@ function QuestionWorkspace() {
                 onProgress={onProgress}
                 onOpenInterviewGuide={() => setStudioMode('interview')}
                 onJumpToCodeStep={() => handleSelectWorkspaceStep(hasDrills && activeTarget.startsWith('drill:') ? 2 : 4)}
+                yourEstimate={result && result.target === 'main' && !result.custom ? result.scale?.estimate?.label ?? null : null}
               />
             }
             second={
@@ -741,6 +742,11 @@ function QuestionWorkspace() {
                   prevStep={prevStep}
                   tracedTestIndex={runTraceMeta?.target === activeTarget ? runTraceMeta.testIndex : null}
                   hideTargetSelector={workspaceStep === 2}
+                  onOpenHints={() => {
+                    setLeftView('spec')
+                    setLeftCollapsed(false)
+                    if (compactLayout) setMobilePane('problem')
+                  }}
                 />
               </UnifiedRightStage>
             }

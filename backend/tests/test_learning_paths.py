@@ -253,7 +253,7 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
     curriculum_path = Path(__file__).resolve().parents[2] / "content" / "curriculum.json"
     curriculum = json.loads(curriculum_path.read_text())
     all_slugs = [q["slug"] for world in curriculum["worlds"] for q in world["questions"]]
-    assert len(all_slugs) == 207
+    assert len(all_slugs) == 227
     assert {
         "structured-llm-output-validator",
         "mcp-jsonrpc-stdio-server",
@@ -271,7 +271,9 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
     for slug in public_slugs:
         q = client.get(f"/api/questions/{slug}").json()
         content = q["content"]
-        assert len(content["stories"]) >= 3, f"{slug} missing vertical-slice stories"
+        # The Warm-up world (43) is short beginner drills: no field stories, by design.
+        if q["world_id"] != 43:
+            assert len(content["stories"]) >= 3, f"{slug} missing vertical-slice stories"
         cs = content["complexity_story"]
         assert cs and cs["title"] and cs["summary"] and cs["rule"], f"{slug} missing complexity_story"
         if cs.get("trigger"):

@@ -3,6 +3,7 @@ import {
   Code2,
   Eye,
   FileText,
+  Layers,
   Lightbulb,
   Lock,
   Sparkles,
@@ -14,9 +15,10 @@ import { precomputeTraceNarration } from '../../lib/narrator'
 import { Button, ErrorNote, Markdown } from '../ui'
 import VisualizerHost from '../visualizers/VisualizerHost'
 import ProblemStatement from './ProblemStatement'
+import SolutionLadder from './SolutionLadder'
 import UserExecutionSnapshot from './UserExecutionSnapshot'
 
-export type LeftAnchorView = 'spec' | 'trace'
+export type LeftAnchorView = 'spec' | 'trace' | 'solutions'
 export type TraceTier = 'user' | 'reference'
 
 export interface RunTraceMeta {
@@ -58,6 +60,8 @@ interface PersistentVisualAnchorProps {
   onProgress: (p: Progress) => void
   onOpenInterviewGuide?: () => void
   onJumpToCodeStep?: () => void
+  /** Estimated growth of your last passing main run (D3), shown as "yours vs ours". */
+  yourEstimate?: string | null
 }
 
 export default function PersistentVisualAnchor({
@@ -89,6 +93,7 @@ export default function PersistentVisualAnchor({
   onProgress,
   onOpenInterviewGuide,
   onJumpToCodeStep,
+  yourEstimate,
 }: PersistentVisualAnchorProps) {
   const content = question.content!
   const [revealedHints, setRevealedHints] = useState(progress.hints_used)
@@ -174,6 +179,23 @@ export default function PersistentVisualAnchor({
             )}
             <span>Trace</span>
           </button>
+
+          {(content.ladder?.length ?? 0) > 0 && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={leftView === 'solutions'}
+              onClick={() => onChangeLeftView('solutions')}
+              className={`inline-flex items-center gap-1.5 min-h-[44px] md:min-h-[38px] border-b-2 -mb-px px-1 py-2 text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+                leftView === 'solutions'
+                  ? 'border-[var(--study-accent)] text-chalk font-semibold'
+                  : 'border-transparent text-muted font-medium hover:text-chalk'
+              }`}
+            >
+              {progress.solved ? <Layers size={13} aria-hidden="true" /> : <Lock size={11} aria-hidden="true" />}
+              <span>Solutions</span>
+            </button>
+          )}
         </div>
 
         {/* Status Indicator (No noisy pill border at rest) */}
@@ -191,13 +213,19 @@ export default function PersistentVisualAnchor({
               {runTraceMeta.passedCount}/{runTraceMeta.totalCount}
             </span>
           </span>
-        ) : traceTabLocked ? (
+        ) : traceTabLocked && leftView !== 'solutions' ? (
           <span className="inline-flex items-center gap-1.5 font-mono text-xs text-faint">
             <Lock size={11} aria-hidden="true" />
             <span>Run code to unlock</span>
           </span>
         ) : null}
       </div>
+
+      {leftView === 'solutions' && (
+        <div role="tabpanel" className="flex-1 min-h-0 overflow-y-auto">
+          <SolutionLadder content={content} solved={progress.solved} canOpenEarly={canUnlockReference} yourEstimate={yourEstimate} />
+        </div>
+      )}
 
       {/* Tab 1: Problem Spec (Default) + Progressive Hints */}
       {leftView === 'spec' && (

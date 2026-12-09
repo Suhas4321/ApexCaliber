@@ -34,6 +34,8 @@ interface Props {
   prevStep?: TraceStep
   tracedTestIndex?: number | null
   hideTargetSelector?: boolean
+  /** After a failed run: show the hints (they live on the Problem tab). */
+  onOpenHints?: () => void
 }
 
 export default function LeetCodeRightPanel({
@@ -53,6 +55,7 @@ export default function LeetCodeRightPanel({
   prevStep,
   tracedTestIndex,
   hideTargetSelector = false,
+  onOpenHints,
 }: Props) {
   const content = question.content!
   const drills = content.drills ?? []
@@ -302,6 +305,7 @@ export default function LeetCodeRightPanel({
                   nextHref={activeTarget === 'main' && question.next_slug ? `/practice/${question.next_slug}` : undefined}
                   oursTime={activeTarget === 'main' ? question.content?.solution.time : undefined}
                   nName={question.content?.scale?.n_name}
+                  onOpenHints={activeTarget === 'main' ? onOpenHints : undefined}
                 />
               ) : (
                 <div className="flex h-28 flex-col items-center justify-center text-center text-xs text-muted">

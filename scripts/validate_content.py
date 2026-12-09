@@ -96,6 +96,13 @@ def validate(content: QuestionContent) -> tuple[list[str], list[str]]:
             if d_starter.get("compile_error"):
                 errors.append(f"drill {i} starter_code does not compile: {d_starter['compile_error']}")
 
+    for i, rung in enumerate(content.ladder):
+        if rung.code:
+            errors += check_solution(runner_type, content_dict, f"ladder {i} ({rung.name})", rung.code["python"], fn, tests,
+                                     reference_code=content.solution.code)
+        elif rung.same_as == "brute_force" and not content.solution.brute_force_code:
+            errors.append(f"ladder {i} reuses brute_force_code, but there is none")
+
     if content.scale is not None:
         # The big-input maker must build valid arguments: run it at the step-count size.
         import random
