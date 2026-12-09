@@ -821,8 +821,10 @@ def _fixed_slice(node):
                                                             and isinstance(lo, ast.UnaryOp)) or (const(lo) and const(hi))
 
 
-def hidden_costs(code):
-    """Finds work a line counter cannot see: C-level loops inside Python loops, sorting, heaps."""
+def hidden_costs(code, design=False):
+    """Finds work a line counter cannot see: C-level loops inside Python loops, sorting, heaps.
+
+    In a design class every method runs once per call, so its body counts as inside a loop."""
     try:
         tree = ast.parse(code)
     except SyntaxError:
@@ -897,6 +899,11 @@ def hidden_costs(code):
             visit(child, inner)
 
     visit(tree, False)
+    if design:
+        for fn in ast.walk(tree):
+            if isinstance(fn, ast.FunctionDef) and fn.name != "__init__":
+                for stmt in fn.body:
+                    visit(stmt, True)
     return {"linear_in_loop": found, "sort": sort, "log_in_loop": log_in_loop}
 
 
@@ -1004,7 +1011,7 @@ def run_scale(ns, spec, code, scale):
         signal.setitimer(signal.ITIMER_REAL, 0)
         sys.settrace(None)
     if len([c for c in counts if c is not None]) >= 2 or capped:
-        hidden = hidden_costs(code)
+        hidden = hidden_costs(code, design=spec.get("kind", "function") == "design")
         label, exponent, maybe = classify(counts, capped, hidden)
         if maybe:
             fast = out["passed"] and out["runtime_ms"] is not None and \

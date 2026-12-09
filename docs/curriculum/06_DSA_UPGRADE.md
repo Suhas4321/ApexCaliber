@@ -300,6 +300,7 @@ Run world by world. Script checks first, then a human read. Each world is one co
 - [x] Rollout, world 1 (Arrays & Hashing): big test on 10 of 11 (next-permutation skipped: N ≤ 100 and an N! brute force), ladder on all 11. The "could be slower" warning now needs evidence from the big test
 - [x] Rollout, world 2 (Two Pointers): big test and ladder on all 8 (sort-colors N ≤ 300 and valid-palindrome have linear brute forces, so their big test only confirms the estimate)
 - [x] Rollout, world 3 (Sliding Window): big test and ladder on all 8
-- [ ] Rollout, worlds 4–12: not started
+- [x] Rollout, world 4 (Stack): big test and ladder on all 8 (min-stack is the first design-class big test; methods of a design class now count as repeated work in the estimate)
+- [ ] Rollout, worlds 5–12: not started
 - [ ] D6 § 8.2 gaps: not started
 - [ ] D5 Java/C++: deferred by the owner

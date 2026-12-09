@@ -232,3 +232,10 @@ def test_no_scale_when_a_normal_test_fails():
     code = "class Solution:\n    def twoSum(self, nums, target):\n        return [0, 0]\n"
     r = run_python(code, TWO_SUM, [{"args": [[2, 7], 9], "expected": [0, 1]}], scale=SCALE_TWO_SUM)
     assert "scale" not in r
+
+
+def test_design_methods_count_as_repeated():
+    from app.runner.harness import hidden_costs
+    code = "class MinStack:\n    def __init__(self):\n        self.s = []\n    def getMin(self):\n        return min(self.s)\n"
+    assert hidden_costs(code)["linear_in_loop"] == []
+    assert hidden_costs(code, design=True)["linear_in_loop"][0]["line"] == 5

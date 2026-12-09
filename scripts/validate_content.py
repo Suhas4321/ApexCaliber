@@ -110,8 +110,15 @@ def validate(content: QuestionContent) -> tuple[list[str], list[str]]:
         try:
             exec(content.scale.make, gen)
             sample = gen["make"](content.scale.count_n, random.Random(1))
-            if not isinstance(sample, list) or len(sample) != len(fn.get("params", [])):
-                errors.append("scale.make must return a list with one item per parameter")
+            if fn.get("kind") == "design":
+                shape_ok = isinstance(sample, dict) and set(sample) == {"ops", "args"} and \
+                    len(sample["ops"]) == len(sample["args"]) and sample["ops"][:1] == [fn["name"]]
+                shape_error = 'scale.make must return {"ops": [...], "args": [...]} starting with the constructor'
+            else:
+                shape_ok = isinstance(sample, list) and len(sample) == len(fn.get("params", []))
+                shape_error = "scale.make must return a list with one item per parameter"
+            if not shape_ok:
+                errors.append(shape_error)
             else:
                 errors += check_solution(runner_type, content_dict, "solution on a scale sample", content.solution.code, fn,
                                          [{"args": sample, "expected": None}], reference_code=content.solution.code,
