@@ -116,3 +116,15 @@ def test_api_serves_v3_lesson_and_grades_checks(client):
     assert result["mastered"]
     # Training vs inference builds on this lesson, so it is ready now.
     assert client.get("/api/lessons/genai-m0-training-vs-inference").json()["ready"]
+
+
+def test_answers_are_spread_across_positions():
+    """A learner must not be able to pass by always picking the same option."""
+    from collections import Counter
+    positions = Counter()
+    for item in read_curriculum(CONTENT):
+        for lesson in item.lessons:
+            positions.update(check.answer for check in lesson.checks)
+            if lesson.visual:
+                positions.update(p.answer for p in lesson.visual.predict)
+    assert max(positions.values()) <= 0.5 * sum(positions.values())
