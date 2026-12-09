@@ -1,5 +1,4 @@
 import { ArrowRight, CheckCircle2, ChevronRight, Layers, Server, ShieldCheck } from 'lucide-react'
-import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { HLD_PROBLEMS, LLD_PROBLEMS, SOLID_PLAYBOOK } from '../../lib/systemDesignData'
 import type { SelectedItem } from './SystemDesignSidebar'
@@ -10,8 +9,6 @@ interface Props {
 }
 
 export default function SystemDesignSyllabusView({ completedIds, onOpenItem }: Props) {
-  const [lldTierFilter, setLldTierFilter] = useState<'all' | 'A' | 'B'>('all')
-
   const lldRows = LLD_PROBLEMS.map((l, idx) => ({
     id: l.id,
     index: idx,
@@ -19,8 +16,12 @@ export default function SystemDesignSyllabusView({ completedIds, onOpenItem }: P
     timeBudget: l.timeBudget ?? '90 min',
     num: String(idx + 1).padStart(2, '0'),
     title: l.title.replace(/^\d+\.\s*/, ''),
-    subtitle: `${l.tier === 'A' ? 'Tier A Game' : 'Tier B System'} · ${l.timeBudget ?? '90 min'} · ${l.patterns.join(' · ')}`,
-  })).filter((item) => lldTierFilter === 'all' || item.tier === lldTierFilter)
+    subtitle: `${l.timeBudget ?? '90 min'} · ${l.patterns.join(' · ')}`,
+  }))
+  const lldGroups = [
+    { key: 'A', name: 'Games', blurb: 'Small, familiar rules: a good warm-up for modelling objects.', rows: lldRows.filter((r) => r.tier === 'A') },
+    { key: 'B', name: 'Real-world systems', blurb: 'Apps you use every day, built for one server.', rows: lldRows.filter((r) => r.tier === 'B') },
+  ]
 
   return (
     <div className="space-y-8 pb-16">
@@ -116,7 +117,7 @@ export default function SystemDesignSyllabusView({ completedIds, onOpenItem }: P
         </div>
       </section>
 
-      {/* Module 2: Low-Level Design (With Calm Tier Tabs to Prevent Overload) */}
+      {/* Module 2: Low-Level Design, in two groups: games first, then real-world systems */}
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-2">
           <div className="flex items-center gap-2">
@@ -124,32 +125,16 @@ export default function SystemDesignSyllabusView({ completedIds, onOpenItem }: P
             <h2 className="font-plate text-lg font-bold text-chalk">Module 2: Low-Level Machine Coding (LLD)</h2>
           </div>
 
-          <div role="tablist" aria-label="Filter LLD tier" className="flex items-center gap-4 text-xs">
-            {([
-              { key: 'all', label: `All (${LLD_PROBLEMS.length})` },
-              { key: 'A', label: 'Tier A · Games (3)' },
-              { key: 'B', label: 'Tier B · Company Systems (9)' },
-            ] as const).map((tab) => (
-              <button
-                key={tab.key}
-                type="button"
-                role="tab"
-                aria-selected={lldTierFilter === tab.key}
-                onClick={() => setLldTierFilter(tab.key)}
-                className={`min-h-[36px] border-b-2 -mb-[9px] pb-1.5 font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
-                  lldTierFilter === tab.key
-                    ? 'border-[var(--study-accent)] text-chalk'
-                    : 'border-transparent text-muted hover:text-chalk'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
         </div>
 
+        {lldGroups.map((group) => (
+        <div key={group.key} className="space-y-1">
+          <div className="flex items-baseline justify-between gap-3 px-2 pt-2">
+            <h3 className="text-sm font-semibold text-chalk">{group.name} <span className="font-normal text-muted">({group.rows.length})</span></h3>
+            <p className="text-xs text-muted">{group.blurb}</p>
+          </div>
         <div className="divide-y divide-line border-b border-line">
-          {lldRows.map((item) => {
+          {group.rows.map((item) => {
             const done = completedIds.includes(item.id)
             return (
               <button
@@ -180,6 +165,8 @@ export default function SystemDesignSyllabusView({ completedIds, onOpenItem }: P
             )
           })}
         </div>
+        </div>
+        ))}
       </section>
 
       {/* Module 3: Distributed Systems (HLD) */}

@@ -36,7 +36,7 @@ export default function SystemDesignLldView({
       ? onNavigate({ kind: 'lld', index: index + 1 })
       : onNavigate({ kind: 'hld', index: 0 })
 
-  const tierLabel = lld.tier === 'A' ? 'Tier A · Classic Game' : 'Tier B · Company System'
+  const tierLabel = lld.tier === 'A' ? 'Game' : 'Real-world system'
 
   return (
     <SystemDesignStepper

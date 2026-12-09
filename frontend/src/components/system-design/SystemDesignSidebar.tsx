@@ -1,5 +1,5 @@
 import { ArrowLeft, CheckCircle2, ChevronDown, ChevronRight, Layers, LayoutGrid, PanelLeftClose, Server, ShieldCheck } from 'lucide-react'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { HLD_PROBLEMS, LLD_PROBLEMS, SOLID_PLAYBOOK } from '../../lib/systemDesignData'
 
@@ -32,14 +32,15 @@ export default function SystemDesignSidebar({
   const toggle = (k: string) => setOpenSections((p) => ({ ...p, [k]: !p[k] }))
   const pct = totalCount > 0 ? Math.round((solvedCount / totalCount) * 100) : 0
 
-  const solidItems = SOLID_PLAYBOOK.map((sp, i) => ({ id: `solid-${sp.letter}`, num: `0${i + 1}`, label: sp.name.split('(')[0].trim(), tag: undefined as string | undefined }))
+  const solidItems = SOLID_PLAYBOOK.map((sp, i) => ({ id: `solid-${sp.letter}`, num: `0${i + 1}`, label: sp.name.split('(')[0].trim(), tag: undefined as string | undefined, group: undefined as string | undefined }))
   const lldItems = LLD_PROBLEMS.map((l, i) => ({
     id: l.id,
     num: String(i + 1).padStart(2, '0'),
     label: l.title.replace(/^\d+\.\s*/, ''),
     tag: undefined as string | undefined,
+    group: (l.tier === 'A' ? 'Games' : 'Real-world systems') as string | undefined,
   }))
-  const hldItems = HLD_PROBLEMS.map((h, i) => ({ id: h.id, num: String(i + 1).padStart(2, '0'), label: h.title.replace(/^\d+\.\s*/, ''), tag: h.difficulty as string | undefined }))
+  const hldItems = HLD_PROBLEMS.map((h, i) => ({ id: h.id, num: String(i + 1).padStart(2, '0'), label: h.title.replace(/^\d+\.\s*/, ''), tag: h.difficulty as string | undefined, group: undefined as string | undefined }))
 
   const sections = [
     { key: 'solid' as const, name: '1. OOP & SOLID', icon: ShieldCheck, color: 'text-cyan dark:text-cyan', active: 'bg-panel-2 text-chalk font-semibold', items: solidItems },
@@ -115,9 +116,11 @@ export default function SystemDesignSidebar({
                   {sec.items.map((it, idx) => {
                     const isSelected = selected?.kind === sec.key && selected.index === idx
                     const done = completedIds.includes(it.id)
+                    const groupStart = it.group && it.group !== sec.items[idx - 1]?.group
                     return (
+                      <Fragment key={it.id}>
+                      {groupStart && <p className="px-2 pt-1.5 pb-0.5 text-2xs font-semibold text-faint">{it.group}</p>}
                       <button
-                        key={it.id}
                         type="button"
                         onClick={() => onSelect({ kind: sec.key, index: idx })}
                         title={it.label}
@@ -131,6 +134,7 @@ export default function SystemDesignSidebar({
                         </div>
                         {done ? <CheckCircle2 size={12} className="mt-0.5 text-emerald shrink-0" aria-label="Done" /> : it.tag && <span className="font-mono text-2xs text-faint shrink-0">{it.tag}</span>}
                       </button>
+                      </Fragment>
                     )
                   })}
                 </div>
