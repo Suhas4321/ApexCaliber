@@ -863,7 +863,9 @@ def hidden_costs(code, design=False):
                 sort = True
             if in_loop and name in LOG_CALLS:
                 log_in_loop = True
-            if in_loop and isinstance(node.func, ast.Attribute) and name in LINEAR_METHODS:
+            if in_loop and name in ("sorted", "sort"):
+                note(node, "sorting inside a loop sorts everything again each time")
+            elif in_loop and isinstance(node.func, ast.Attribute) and name in LINEAR_METHODS:
                 note(node, f"`.{name}()` inside a loop walks the whole list each time")
             elif in_loop and isinstance(node.func, ast.Attribute) and name == "pop" and node.args and \
                     isinstance(node.args[0], ast.Constant) and node.args[0].value == 0:
