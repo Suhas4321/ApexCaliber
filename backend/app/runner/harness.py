@@ -103,7 +103,7 @@ def build_list(values):
     return dummy.next
 
 
-def list_to_json(head, limit=10_000):
+def list_to_json(head, limit=1_000_000):
     out = []
     seen = set()
     while head is not None:
@@ -139,7 +139,7 @@ def random_list_to_json(head, original_ids):
     index = {}
     cur = head
     while cur is not None:
-        if id(cur) in index or len(nodes) > 10_000:
+        if id(cur) in index or len(nodes) > 1_000_000:
             raise ValueError("returned list contains a cycle")
         if id(cur) in original_ids:
             raise ValueError("returned list reuses original nodes; it must be a deep copy")

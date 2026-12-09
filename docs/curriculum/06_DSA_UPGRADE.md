@@ -302,6 +302,7 @@ Run world by world. Script checks first, then a human read. Each world is one co
 - [x] Rollout, world 3 (Sliding Window): big test and ladder on all 8
 - [x] Rollout, world 4 (Stack): big test and ladder on all 8 (min-stack is the first design-class big test; methods of a design class now count as repeated work in the estimate)
 - [x] Rollout, world 5 (Binary Search): big test and ladder on all 10 (inputs are small, so most linear brute forces pass; the estimate tells O(log N) from O(N))
-- [ ] Rollout, worlds 6–12: not started
+- [x] Rollout, world 6 (Linked Lists): ladder on all 9, big test on 6 (merge, middle and remove-nth skipped: at most 100 nodes and linear brute forces). The runner's linked-list output cap went from 10,000 to 1,000,000 nodes (real cycles are still caught by the visited set)
+- [ ] Rollout, worlds 7–12: not started
 - [ ] D6 § 8.2 gaps: not started
 - [ ] D5 Java/C++: deferred by the owner
