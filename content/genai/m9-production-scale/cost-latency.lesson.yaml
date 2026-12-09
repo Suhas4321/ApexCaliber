@@ -1,0 +1,177 @@
+id: genai-m9-cost-latency
+track: genai
+module: genai-m9
+title: 'Cost and latency levers'
+summary: Cache what repeats, batch what can wait, route easy requests to small models, and stream so users see words sooner.
+tier: B
+level: builder
+fast_track: true
+position: 1
+minutes: 7
+as_of: 2026-12
+prereqs: [genai-m4-llm-apis, genai-m4-model-selection]
+sources:
+- title: Anthropic docs, "Prompt caching"
+  url: https://platform.claude.com/docs/en/build-with-claude/prompt-caching
+- title: OpenAI docs, "Prompt caching"
+  url: https://developers.openai.com/api/docs/guides/prompt-caching
+- title: OpenAI docs, "Batch API"
+  url: https://developers.openai.com/api/docs/guides/batch
+- title: GPTCache (semantic cache for LLMs)
+  url: https://github.com/zilliztech/GPTCache
+- title: Chip Huyen, "Building LLM applications for production" (2023)
+  url: https://huyenchip.com/2023/04/11/llm-engineering.html
+
+question: Your LLM feature works, and usage just grew tenfold. The bill and the wait times grew with it. What do you change first?
+
+idea:
+  text: |-
+    Most of the cost is input and output tokens; most of the wait is generating output one token at a time. So the levers are: send fewer fresh tokens, generate fewer tokens, use a cheaper model where it is good enough, and wait less visibly.
+
+    **Prompt caching** reuses a long shared prefix. **Semantic caching** reuses whole answers to similar questions. **Batching** trades speed for price, **routing** sends easy requests to a small model, and **streaming** shows the answer as it is written.
+  figure:
+    kind: flow
+    alt: "A request passes four checks in order: is there a cached answer, can it wait for a batch, is a small model enough, and finally the answer is streamed back."
+    caption: Ask each question in order before paying full price.
+    motion: dot
+    nodes:
+    - {id: req, label: Request}
+    - {id: cache, label: 'Cached answer?', sub: 'yes: return it'}
+    - {id: batch, label: 'Can it wait?', sub: 'yes: batch API'}
+    - {id: route, label: 'Easy request?', sub: 'yes: small model'}
+    - {id: stream, label: Stream the reply, accent: true}
+    edges:
+    - {from: req, to: cache}
+    - {from: cache, to: batch, label: 'no'}
+    - {from: batch, to: route, label: 'no'}
+    - {from: route, to: stream}
+
+analogy:
+  text: |-
+    A busy restaurant pre-cooks the popular dishes, cooks several orders of the same dish at once, gives simple orders to the junior cook, and brings out starters while the main course is still cooking.
+  breaks: |-
+    A kitchen's pre-cooked dish is the same every time. A semantic cache may serve a stored answer to a question that only looks similar, which can be wrong.
+
+example:
+  text: |-
+    A support bot sends a 6,000-token system prompt and help guide with every question. With Anthropic's prompt caching, a cached read of that prefix costs 0.1 times the normal input price; writing it to the cache costs 1.25 times, and the cache lasts five minutes, refreshed each time it is used.
+
+    So a busy bot pays the full prefix price about once every few minutes instead of on every call. OpenAI caches long prefixes automatically. Its Batch API costs 50% less for jobs that can wait up to 24 hours.
+  figure:
+    kind: bars
+    alt: "Price of input tokens relative to normal, for Anthropic prompt caching: normal input 1, cache write 1.25, cache read 0.1."
+    caption: Input price relative to normal, Anthropic prompt caching (5-minute cache).
+    unit: plain
+    bars:
+    - {label: Normal input, value: 1}
+    - {label: Cache write, value: 1.25}
+    - {label: Cache read, value: 0.1}
+
+visual:
+  intro: Where the time goes in one call, and which lever acts on which part.
+  figure:
+    kind: flow
+    alt: "One call: the prompt is read in one parallel pass, which prompt caching shortens; then output tokens are generated one at a time, which shorter answers and smaller models shorten; streaming shows tokens as they arrive."
+    caption: Reading the prompt is parallel; writing the answer is one token at a time.
+    motion: draw
+    nodes:
+    - {id: read, label: Read prompt, sub: 'parallel, cacheable'}
+    - {id: first, label: First token, sub: stream it now}
+    - {id: gen, label: Each next token, sub: one at a time}
+    - {id: done, label: Last token, sub: shorter = sooner, accent: true}
+    edges:
+    - {from: read, to: first}
+    - {from: first, to: gen}
+    - {from: gen, to: done, label: repeat}
+  predict:
+  - prompt: Users say answers feel slow, but the total time is fine. Which change helps most?
+    choices:
+    - Switch to a bigger model
+    - Stream tokens to the screen as they are generated
+    - Add a semantic cache
+    answer: 1
+    reveal: Streaming. The first words appear in a fraction of the total time, so the wait feels much shorter, while the total stays the same.
+  - prompt: Which request is a good fit for a semantic cache?
+    choices:
+    - '"What are your opening hours?" asked many ways'
+    - '"Summarise this document I just uploaded"'
+    - '"What is my account balance?"'
+    answer: 0
+    reveal: The same question in many wordings, with one right answer for everyone. Uploaded files and personal data differ per request, so a cached answer would be wrong or leak someone else's data.
+
+real_life:
+  use: |-
+    Teams put stable content, such as instructions, tool definitions and long documents, first in the prompt so it can be cached. They send nightly evals and bulk labelling through a batch API, route simple requests to a small model, cap output length, and stream every chat reply.
+  story:
+    label: illustrative
+    text: |-
+      A team added a semantic cache to its support bot and saw costs drop. Then a user asking about one country's refund rules got the cached answer for another country.
+
+      They kept the cache only for general questions and added the country to the cache key.
+
+engineer_note: Measure first. Log input tokens, output tokens, cache hits and time to first token per request, then pull the lever that targets the biggest number.
+
+checks:
+- prompt: What does prompt caching reuse?
+  choices:
+  - The model's final answer to an identical question
+  - The processed form of a long prompt prefix shared by many requests
+  - Nothing; it only compresses the prompt
+  answer: 1
+  explanation: Reusing whole answers is semantic or exact response caching. Prompt caching reuses work on a shared prefix, so the request still gets a fresh answer.
+- prompt: Why does a long answer take longer than a long prompt of the same size?
+  choices:
+  - Output tokens are generated one at a time, while the prompt is read in parallel
+  - Output tokens are bigger than input tokens
+  - The provider slows down long answers on purpose
+  answer: 0
+  explanation: Token size and throttling are not the reason. Each output token needs a pass through the model after the one before it.
+
+deck:
+- level: core
+  question: How would you cut the cost of an LLM feature at scale?
+  weak: Use a cheaper model.
+  s15: Measure tokens per request first. Then cache shared prompt prefixes, cache answers to repeated generic questions, batch work that can wait, route easy requests to a small model, and cap output length.
+  s45: |-
+    I log input and output tokens, cache hits and latency per request type, then target the biggest cost. Stable instructions and documents go first so prompt caching can reuse them; that makes cached input much cheaper. Repeated generic questions can hit a semantic cache with a strict similarity threshold. Offline jobs go through a batch API at about half price. A small model or cascade handles easy requests, with the big model as fallback. Every change is checked against the eval set so quality does not drop.
+  followup:
+    question: What is the risk of a semantic cache?
+    answer: False hits. A similar-looking question may need a different answer, for example a different country or user. Keep it to generic questions, include key fields in the cache key, and never cache personal data.
+- level: tradeoff
+  question: How do you reduce latency in a chat product?
+  weak: Get faster servers.
+  s15: Stream the reply so users see the first words quickly. Then shorten outputs, cache the prompt prefix to speed up reading it, use a smaller model where quality allows, and run independent calls in parallel.
+  s45: |-
+    Users feel time to first token most, so I stream. Total time grows with output length, because tokens are generated one at a time, so I ask for shorter answers and structured output. Prompt caching reduces the work of reading a long shared prefix. A smaller or routed model is faster per token. Independent tool or retrieval calls run in parallel. I track time to first token and total time separately, as percentiles, not averages.
+  followup:
+    question: Why percentiles?
+    answer: A few very slow requests hide inside a good average. p95 and p99 show what the slowest users wait.
+- level: why
+  question: Why can the Batch API be cheaper?
+  weak: It uses a worse model.
+  s15: Same model, but the provider can run the work whenever it has spare capacity within a window, up to 24 hours for OpenAI. That flexibility is what you trade for the 50% discount.
+  s45: |-
+    Real-time requests need capacity on demand. Batch jobs can be scheduled into quiet periods and packed together efficiently, so the provider charges less, 50% less for OpenAI's Batch API, in exchange for results within 24 hours. It suits evals, bulk classification, embeddings backfills and data labelling, not anything a user is waiting for.
+  followup:
+    question: What do you need to handle with batch jobs?
+    answer: Partial failures. Some requests in a batch can fail, so match results to inputs by ID and retry the failed ones.
+
+resources:
+- title: Anthropic docs, "Prompt caching"
+  url: https://platform.claude.com/docs/en/build-with-claude/prompt-caching
+  kind: docs
+  level: builder
+  minutes: 15
+- title: Chip Huyen, "Building LLM applications for production"
+  url: https://huyenchip.com/2023/04/11/llm-engineering.html
+  kind: article
+  level: builder
+  minutes: 30
+
+deeper:
+  summary: Why prompt order matters for caching.
+  minutes: 2
+  text: |-
+    A prompt cache matches a prefix: everything from the start up to a point. If you put the user's question or a timestamp before the long instructions, the prefix changes on every call and nothing is reused.
+
+    So order prompts from most stable to least stable: tool definitions, system instructions, reference documents, conversation history, then the new question.

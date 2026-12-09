@@ -1,0 +1,70 @@
+id: genai-m9-speculative-decoding
+track: genai
+module: genai-m9
+title: 'Speculative decoding: a small model drafts, the big one checks'
+summary: A small model guesses the next few tokens, and the big model checks them all in one pass. Same output, often two to three times faster.
+tier: C
+level: advanced
+position: 3
+minutes: 4
+prereqs: [genai-m2-kv-cache, genai-m9-cost-latency]
+sources:
+- title: 'Leviathan et al., "Fast Inference from Transformers via Speculative Decoding" (2022)'
+  url: https://arxiv.org/abs/2211.17192
+- title: Google Research, "Looking back at speculative decoding" (2024)
+  url: https://research.google/blog/looking-back-at-speculative-decoding/
+
+reference:
+  intro: |-
+    A big model writes one token per pass, and each pass is slow mainly because the whole model must be read from memory. **Speculative decoding** lets a small draft model guess several tokens, then the big model checks all the guesses in one pass and keeps the ones it agrees with.
+
+    The method keeps the big model's output distribution unchanged and needs no retraining. The original paper reported 2–3 times faster generation on T5-XXL, and Google says it uses the technique in products including AI Overviews in Search.
+  bullets:
+  - 'Easy stretches of text, like common phrases or code boilerplate, are where the draft is usually right.'
+  - 'Each accepted guess saves one slow pass of the big model; a rejected guess costs little extra.'
+  - 'The speed-up depends on how often the draft agrees with the big model.'
+  - 'The draft model must share the big model''s tokenizer.'
+  figure:
+    kind: flow
+    alt: "Speculative decoding: a small draft model guesses four tokens, the big model checks all four in one pass, the agreed tokens are kept, and the first wrong one is replaced by the big model's own token."
+    caption: Draft cheaply, check in one pass, keep what agrees.
+    motion: dot
+    nodes:
+    - {id: draft, label: Draft model, sub: guesses 4 tokens}
+    - {id: check, label: Big model, sub: checks all at once}
+    - {id: keep, label: Keep agreed, sub: e.g. first 3}
+    - {id: fix, label: Fix the next, sub: big model's token, accent: true}
+    edges:
+    - {from: draft, to: check}
+    - {from: check, to: keep}
+    - {from: keep, to: fix}
+    - {from: fix, to: draft, label: repeat}
+
+engineer_note: You usually turn this on in the serving engine rather than build it. Measure the acceptance rate on your own traffic; it decides the gain.
+
+checks:
+- prompt: Does speculative decoding change what the big model would output?
+  choices:
+  - Yes, it trades some quality for speed
+  - No, the big model checks every token, so the output distribution stays the same
+  - Only when the temperature is zero
+  answer: 1
+  explanation: Unlike quantization or a smaller model, nothing is lost. The draft only proposes; the big model decides.
+
+deck:
+- level: why
+  question: How can checking several tokens be faster than generating them?
+  weak: The small model is smart.
+  s15: Generation is limited by reading the model's weights from memory for each pass. One pass can score many positions in parallel, so checking four drafted tokens costs about the same as generating one.
+  s45: |-
+    Each step of normal decoding moves all the weights through the GPU to produce one token, and the GPU's maths units sit mostly idle. A forward pass over several positions at once costs about the same as over one. So if a cheap draft model proposes four tokens and the big model verifies them in one pass, every accepted token saves a full pass. The acceptance rule keeps the big model's distribution exact, which is why the output is unchanged.
+  followup:
+    question: When does it not help?
+    answer: When the draft often disagrees, as on hard or unusual text, or when the server is already busy with big batches and has no spare compute.
+
+resources:
+- title: Google Research, "Looking back at speculative decoding"
+  url: https://research.google/blog/looking-back-at-speculative-decoding/
+  kind: article
+  level: builder
+  minutes: 10
