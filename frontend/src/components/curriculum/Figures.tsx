@@ -20,7 +20,7 @@ export function Figure({ fig, compact }: { fig: LessonFigure; compact?: boolean 
   )
 }
 
-const LANG = { python: 'Python', json: 'JSON', http: 'HTTP', text: 'Text' } as const
+const LANG = { python: 'Python', json: 'JSON', http: 'HTTP', sql: 'SQL', text: 'Text' } as const
 
 /** Real code as real text, so it can be read aloud, selected and copied. Whole-line comments are dimmed. */
 function CodeBlock({ fig }: { fig: CodeFigure }) {
@@ -32,7 +32,7 @@ function CodeBlock({ fig }: { fig: CodeFigure }) {
       <pre tabIndex={0} aria-label={`${LANG[fig.lang]} code: ${fig.alt}`}>
         <code>
           {lines.map((l, i) => (
-            <span key={i} className={/^\s*(#|\/\/)/.test(l) ? 'cv-code__comment' : undefined}>{l + '\n'}</span>
+            <span key={i} className={/^\s*(#|\/\/|--)/.test(l) ? 'cv-code__comment' : undefined}>{l + '\n'}</span>
           ))}
         </code>
       </pre>

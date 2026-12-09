@@ -1,0 +1,154 @@
+id: genai-m5-parsing-chunking
+track: genai
+module: genai-m5
+title: Parsing documents and chunking, with overlap
+summary: Before anything can be searched, files become clean text and the text becomes chunks with labels. Many RAG failures start right here.
+tier: B
+level: builder
+position: 2
+minutes: 7
+prereqs: [genai-m5-prompt-rag-finetune]
+sources:
+- title: Anthropic, "Introducing Contextual Retrieval" (19 Sep 2024)
+  url: https://www.anthropic.com/engineering/contextual-retrieval
+
+question: The answer is on page 12 of a PDF in your index, yet the bot says it cannot find it. Where did it go wrong?
+
+idea:
+  text: |-
+    Retrieval never sees your files. It sees what your pipeline made of them: files are **parsed** into plain text, the text is **chunked** into pieces small enough to embed, and each chunk gets **metadata** such as source, page, section and date.
+
+    Each step can lose the answer. A table can come out as a jumble, a header can repeat on every chunk, or a sentence can be cut in half.
+  figure:
+    kind: flow
+    alt: "Raw files are parsed into text, split into chunks, labelled with metadata, and then indexed for search."
+    caption: The ingestion pipeline. Search only ever sees the last box.
+    motion: dashes
+    nodes:
+    - {id: raw, label: PDFs and pages}
+    - {id: parse, label: Parse to text}
+    - {id: split, label: Split into chunks}
+    - {id: meta, label: Add metadata, sub: "source, page, date"}
+    - {id: index, label: Index, accent: true}
+    edges:
+    - {from: raw, to: parse}
+    - {from: parse, to: split}
+    - {from: split, to: meta}
+    - {from: meta, to: index}
+
+analogy:
+  text: |-
+    Chunking is cutting a book into index cards. Cut at headings and paragraph breaks, let each card repeat the last line of the one before so no idea is split in two, and write the book and page on every card.
+  breaks: |-
+    A card cannot see the rest of the book. A chunk that says "revenue grew by 3%" may never say which company or quarter it means, and search has no way to know.
+
+example:
+  text: |-
+    A common start is fixed-size chunks with a little **overlap**. With 500-token chunks and a 50-token overlap, each new chunk starts 450 tokens after the last one.
+
+    A 10,000-token document becomes 23 chunks, and the overlap adds about 10% more tokens to embed and store. Better splitters also prefer to cut at headings and paragraph breaks.
+  figure:
+    kind: code
+    alt: "Python: a chunk function that steps through a token list in steps of size minus overlap, taking a slice of size tokens each time, and stops once the last slice reaches the end."
+    caption: Fixed-size chunks with overlap. 10,000 tokens give 23 chunks.
+    lang: python
+    code: |-
+      def chunk(tokens, size=500, overlap=50):
+          step = size - overlap
+          out = []
+          for start in range(0, len(tokens), step):
+              out.append(tokens[start:start + size])
+              if start + size >= len(tokens):
+                  break
+          return out
+
+visual:
+  intro: "Anthropic tested a fix for chunks that lost their context: before indexing, a model writes 50 to 100 tokens of context for each chunk from the whole document. Here is how often the right chunk was missing from the top 20 retrieved, averaged across their test sets."
+  figure:
+    kind: bars
+    alt: "Share of questions where the right chunk was not in the top 20: 5.7% with plain chunks, 3.7% with added context, 2.9% with added context plus BM25, and 1.9% with re-ranking as well."
+    caption: Top-20 retrieval failures, from Anthropic's Contextual Retrieval write-up (2024).
+    unit: percent
+    bars:
+    - {label: Plain chunks, value: 5.7}
+    - {label: + context, value: 3.7}
+    - {label: + context + BM25, value: 2.9}
+    - {label: + re-ranking, value: 1.9}
+  predict:
+  - prompt: 'A chunk reads: "Revenue grew by 3% over the previous quarter." What is wrong with it on its own?'
+    choices:
+    - It is too long to embed
+    - It never says which company or quarter
+    - It has no keywords at all
+    answer: 1
+    reveal: It never says which company or quarter, so a question about one company's results may not find it. That is the problem the added context fixes.
+  - prompt: Roughly how much did the full combination cut the failures?
+    choices:
+    - About a third
+    - About two thirds
+    - About 95%
+    answer: 1
+    reveal: About two thirds, from 5.7% to 1.9%, a 67% drop. Context alone gave 35%, and adding BM25 brought it to 49%.
+
+real_life:
+  use: |-
+    Parsing is where scanned PDFs, two-column layouts, tables and repeated headers go wrong, so read the parsed text before tuning anything else. Keep source, page, section and date on every chunk; filters and citations need them later.
+  story:
+    label: illustrative
+    text: |-
+      A team's PDF parser read a two-column layout straight across both columns, so every chunk interleaved two unrelated paragraphs. Answers were confident nonsense.
+
+      They switched to a layout-aware parser and now spot-check 20 random chunks from each new source before indexing it.
+
+engineer_note: Read 20 random chunks before tuning embeddings or prompts. Keep source, page and date with every chunk.
+
+checks:
+- prompt: Why overlap chunks a little?
+  choices:
+  - To make the index smaller
+  - So an idea that straddles a cut is whole in at least one chunk
+  - To speed up embedding
+  answer: 1
+  explanation: Overlap makes the index slightly bigger and slower to build, not smaller or faster. It is there so a sentence or idea near a boundary survives intact somewhere.
+- prompt: Each chunk is a whole chapter. What suffers most?
+  choices:
+  - Precision, because one vector blurs many topics and fills the prompt with text
+  - Nothing, because bigger chunks are always better
+  - The parser, which cannot read chapters
+  answer: 0
+  explanation: One embedding for a chapter averages many topics, so it matches many questions weakly, and the passages that are retrieved crowd the context window.
+
+deck:
+- level: core
+  question: How do you chunk documents for RAG?
+  weak: I split every 1,000 characters.
+  s15: Parse to clean text first, then split along structure such as headings and paragraphs into chunks of a few hundred tokens with a small overlap. Attach source, page and date, and tune the size on real questions.
+  s45: |-
+    I start with parsing quality, because a bad parse ruins everything after it: tables, columns and repeated headers need care, so I read samples. Then I split along the document's own structure, headings first, then paragraphs, into chunks of a few hundred tokens with a small overlap so ideas at the edges survive. Every chunk keeps metadata: source, page, section, date, permissions. If chunks lose context, I prepend a short summary of where they sit. Finally I tune chunk size against a set of real questions with known answers, measuring retrieval recall rather than guessing.
+  followup:
+    question: How do you handle tables?
+    answer: Keep each table, or each row group, in one chunk with its header row repeated, or turn rows into short sentences. Then check that questions about table values actually retrieve those chunks.
+- level: tradeoff
+  question: Small chunks or large chunks?
+  weak: Large, so the model gets more context.
+  s15: Small chunks match questions precisely but can lose context; large chunks keep context but blur topics and spend tokens. Start with a few hundred tokens, add context, and tune on real questions.
+  s45: |-
+    Small chunks give sharp embeddings, so a question about one detail finds exactly that passage, but a chunk may lack the context needed to understand it. Large chunks keep context but average many ideas into one vector, so they match weakly, and each retrieved chunk spends more of the context window. Common fixes get some of both: retrieve small chunks and pass their surrounding section to the model, or prepend a short context to each chunk before indexing. The right size depends on the documents, so I measure retrieval recall on real questions.
+  followup:
+    question: What is the parent-document pattern?
+    answer: Index small chunks for precise matching, but when one is retrieved, send the larger section it came from to the model. Matching stays sharp and the model still sees the context.
+
+resources:
+- title: Anthropic, "Introducing Contextual Retrieval"
+  url: https://www.anthropic.com/engineering/contextual-retrieval
+  kind: article
+  level: builder
+  minutes: 20
+
+deeper:
+  summary: How contextual chunking works, and what it costs.
+  minutes: 2
+  text: |-
+    For each chunk, a model is given the whole document and the chunk, and asked for a short note placing the chunk in context. That note is prepended before the chunk is embedded and before it goes into the BM25 keyword index.
+
+    It costs one model call per chunk at indexing time, not per question. Anthropic used prompt caching so the document is not paid for in full on every call.

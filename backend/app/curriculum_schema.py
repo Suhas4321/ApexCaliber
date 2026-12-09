@@ -227,7 +227,7 @@ class CodeFigure(Strict):
     kind: Literal["code"]
     alt: str  # read out as the snippet's label
     caption: str | None = None
-    lang: Literal["python", "json", "http", "text"]
+    lang: Literal["python", "json", "http", "sql", "text"]
     code: str
 
     @model_validator(mode="after")
@@ -274,8 +274,51 @@ class AttentionConfig(Strict):
         return self
 
 
+class RChunk(Strict):
+    id: str = Field(pattern=r"^[A-Za-z0-9]{1,4}$")
+    text: str = Field(max_length=64)
+    tag: str = Field(max_length=16)
+    bm25: int | None = Field(default=None, ge=1)  # rank in the keyword list, or None if not returned
+    dense: int | None = Field(default=None, ge=1)  # rank in the meaning list, or None
+    rerank: float = Field(ge=0, le=1)  # the re-ranker's score
+    gold: bool = False
+
+
+class RFilter(Strict):
+    label: str = Field(max_length=28)
+    tag: str = Field(max_length=16)
+
+
+class RScenario(Strict):
+    label: str = Field(max_length=24)
+    query: str = Field(max_length=90)
+    chunks: list[RChunk] = Field(min_length=4, max_length=8)
+    filter: RFilter | None = None
+
+    @model_validator(mode="after")
+    def _shape(self):
+        ids = [c.id for c in self.chunks]
+        if len(ids) != len(set(ids)):
+            raise ValueError(f"RetrievalPipelineSimulator '{self.label}': duplicate chunk id")
+        if sum(c.gold for c in self.chunks) != 1:
+            raise ValueError(f"RetrievalPipelineSimulator '{self.label}': mark exactly one gold chunk")
+        for key in ("bm25", "dense"):
+            ranks = sorted(getattr(c, key) for c in self.chunks if getattr(c, key) is not None)
+            if ranks != list(range(1, len(ranks) + 1)):
+                raise ValueError(f"RetrievalPipelineSimulator '{self.label}': {key} ranks must run 1, 2, 3 ... with no gaps or repeats")
+        if self.filter and self.filter.tag not in {c.tag for c in self.chunks}:
+            raise ValueError(f"RetrievalPipelineSimulator '{self.label}': filter tag '{self.filter.tag}' matches no chunk")
+        return self
+
+
+class RetrievalConfig(Strict):
+    k: int = Field(default=60, ge=1)
+    top_k: int = Field(ge=1, le=5)
+    scenarios: list[RScenario] = Field(min_length=1, max_length=3)
+
+
 class Simulator(Strict):
-    component: Literal["SamplingSimulator", "AttentionSimulator"]
+    component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -283,6 +326,8 @@ class Simulator(Strict):
     def _config(self):
         if self.component == "AttentionSimulator":
             AttentionConfig.model_validate(self.config)
+        elif self.component == "RetrievalPipelineSimulator":
+            RetrievalConfig.model_validate(self.config)
         return self
 
 

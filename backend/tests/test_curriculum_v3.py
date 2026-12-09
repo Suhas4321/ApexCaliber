@@ -103,6 +103,26 @@ def test_attention_simulator_config_is_checked():
         Simulator.model_validate(lost)
 
 
+def test_retrieval_simulator_config_is_checked():
+    from app.curriculum_schema import Simulator
+
+    lesson = yaml.safe_load((CONTENT / "genai" / "m5-giving-models-knowledge" / "hybrid-retrieval.lesson.yaml").read_text())
+    good = lesson["visual"]["simulator"]
+    Simulator.model_validate(good)
+    gap = deepcopy(good)
+    gap["config"]["scenarios"][0]["chunks"][0]["bm25"] = 9
+    with pytest.raises(ValidationError, match="no gaps"):
+        Simulator.model_validate(gap)
+    two = deepcopy(good)
+    two["config"]["scenarios"][0]["chunks"][1]["gold"] = True
+    with pytest.raises(ValidationError, match="exactly one gold"):
+        Simulator.model_validate(two)
+    tag = deepcopy(good)
+    tag["config"]["scenarios"][0]["filter"]["tag"] = "X300"
+    with pytest.raises(ValidationError, match="matches no chunk"):
+        Simulator.model_validate(tag)
+
+
 def test_code_figure_stays_a_short_snippet():
     from pydantic import TypeAdapter
 

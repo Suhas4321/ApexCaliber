@@ -74,7 +74,7 @@ export type FlowFigure = {
 export type VectorFigure = { kind: 'vectors'; alt: string; caption?: string; points: Array<{ label: string; x: number; y: number; group?: string }>; query?: string }
 export type TokenFigure = { kind: 'tokens'; alt: string; caption?: string; rows: Array<Array<{ text: string; id?: number }>>; row_labels?: string[] }
 export type BarsFigure = { kind: 'bars'; alt: string; caption?: string; unit: 'percent' | 'plain'; bars: Array<{ label: string; value: number }> }
-export type CodeFigure = { kind: 'code'; alt: string; caption?: string; lang: 'python' | 'json' | 'http' | 'text'; code: string }
+export type CodeFigure = { kind: 'code'; alt: string; caption?: string; lang: 'python' | 'json' | 'http' | 'sql' | 'text'; code: string }
 export type LessonFigure = FlowFigure | VectorFigure | TokenFigure | BarsFigure | CodeFigure
 export type Predict = { prompt: string; choices: string[]; answer: number; reveal: string }
 export type InterviewCard = {
@@ -95,7 +95,7 @@ export type LessonV3Content = {
   idea?: TextBlock
   analogy?: TextBlock & { breaks: string }
   example?: TextBlock
-  visual?: { intro?: string; figure?: LessonFigure; simulator?: { component: 'SamplingSimulator' | 'AttentionSimulator'; alt: string; config: Record<string, unknown> }; predict: Predict[] }
+  visual?: { intro?: string; figure?: LessonFigure; simulator?: { component: 'SamplingSimulator' | 'AttentionSimulator' | 'RetrievalPipelineSimulator'; alt: string; config: Record<string, unknown> }; predict: Predict[] }
   real_life?: { use: string; story: { label: 'illustrative' | 'cited'; text: string; source?: { title: string; url: string } }; figure?: LessonFigure }
   engineer_note?: string
   reference?: { intro?: string; bullets: string[]; table?: { columns: string[]; rows: string[][] }; figure?: LessonFigure }
