@@ -297,5 +297,7 @@ Run world by world. Script checks first, then a human read. Each world is one co
 - [ ] D3: drill `why` field (skipped: needs authored text for every drill)
 - [x] D4 ladder pilot: `ladder` schema (per-language `code`, Python only; `same_as` reuses the brute force or our solution), 2–3 rungs for the 10 pilot problems, validator runs every rung, Solutions tab (opens after a pass, or after 2 tries with a warning) with "Your solution (estimated) vs ours"
 - [x] D6 Warm-up world (world 43, own numbers 9801–9820, no LeetCode link): 20 beginner classics, first in the DSA track
+- [x] Rollout, world 1 (Arrays & Hashing): big test on 10 of 11 (next-permutation skipped: N ≤ 100 and an N! brute force), ladder on all 11. The "could be slower" warning now needs evidence from the big test
+- [ ] Rollout, worlds 2–12: not started
 - [ ] D6 § 8.2 gaps: not started
 - [ ] D5 Java/C++: deferred by the owner

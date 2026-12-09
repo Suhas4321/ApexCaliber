@@ -219,8 +219,13 @@ def test_hidden_scan_is_a_could_be_note():
         "                return [i, nums.index(target - x, i + 1)]\n"
     )
     r = run_python(code, TWO_SUM, [{"args": [[2, 7], 9], "expected": [0, 1]}], scale=SCALE_TWO_SUM)
-    est = r["scale"]["estimate"]
-    assert est["notes"] and (est["maybe"] == "N²" or est["label"] == "N²")
+    s = r["scale"]
+    est = s["estimate"]
+    assert est["notes"]  # the hidden scans are always listed
+    if s["passed"] and s["runtime_ms"] <= max(5 * s["reference_ms"], 100):
+        assert est["maybe"] is None  # as fast as ours: the "could be" warning is dropped
+    else:
+        assert est["maybe"] == "N²" or est["label"] == "N²"
 
 
 def test_no_scale_when_a_normal_test_fails():

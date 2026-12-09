@@ -900,7 +900,7 @@ def hidden_costs(code):
     return {"linear_in_loop": found, "sort": sort, "log_in_loop": log_in_loop}
 
 
-POWER_LABELS = [(0, "1"), (1, "N"), (2, "N²"), (3, "N³")]
+PY_LINES_PER_SECOND = 1.5e7  # measured: simple traced-off lines CPython runs per second
 
 
 def classify(counts, capped, hidden):
@@ -1006,9 +1006,20 @@ def run_scale(ns, spec, code, scale):
     if len([c for c in counts if c is not None]) >= 2 or capped:
         hidden = hidden_costs(code)
         label, exponent, maybe = classify(counts, capped, hidden)
-        if maybe and out["too_slow"]:
-            # The big test confirms the hidden scan is real work.
-            label, maybe = maybe, None
+        if maybe:
+            fast = out["passed"] and out["runtime_ms"] is not None and \
+                out["runtime_ms"] <= max(5 * (out["reference_ms"] or 0), 100)
+            usable = [c for c in counts if c is not None]
+            predicted_s = None
+            if exponent is not None and usable:
+                last_n = base_n * 2 ** (len(usable) - 1)
+                predicted_s = usable[-1] * (scale["n"] / last_n) ** exponent / PY_LINES_PER_SECOND
+            if fast:
+                # As fast as ours on the big input: whatever that call scans stays small.
+                maybe = None
+            elif out["too_slow"] and predicted_s is not None and predicted_s < limit_s / 2:
+                # The lines alone should have fit, but it was too slow: the hidden scan is real.
+                label, maybe = maybe, None
         out["estimate"] = {"label": label, "exponent": exponent, "maybe": maybe,
                            "sizes": [base_n * 2 ** k for k in range(len(counts))], "steps": counts,
                            "notes": hidden["linear_in_loop"],
