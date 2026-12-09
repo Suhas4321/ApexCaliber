@@ -32,14 +32,14 @@ export default function SystemDesignSidebar({
   const toggle = (k: string) => setOpenSections((p) => ({ ...p, [k]: !p[k] }))
   const pct = totalCount > 0 ? Math.round((solvedCount / totalCount) * 100) : 0
 
-  const solidItems = SOLID_PLAYBOOK.map((sp, i) => ({ id: `solid-${sp.letter}`, num: `0${i + 1}`, label: sp.name.split('(')[0].trim(), tag: sp.letter }))
+  const solidItems = SOLID_PLAYBOOK.map((sp, i) => ({ id: `solid-${sp.letter}`, num: `0${i + 1}`, label: sp.name.split('(')[0].trim(), tag: undefined as string | undefined }))
   const lldItems = LLD_PROBLEMS.map((l, i) => ({
     id: l.id,
     num: String(i + 1).padStart(2, '0'),
     label: l.title.replace(/^\d+\.\s*/, ''),
-    tag: l.tier === 'A' ? 'Game' : 'Sys',
+    tag: undefined as string | undefined,
   }))
-  const hldItems = HLD_PROBLEMS.map((h, i) => ({ id: h.id, num: String(i + 1).padStart(2, '0'), label: h.title.replace(/^\d+\.\s*/, ''), tag: h.difficulty }))
+  const hldItems = HLD_PROBLEMS.map((h, i) => ({ id: h.id, num: String(i + 1).padStart(2, '0'), label: h.title.replace(/^\d+\.\s*/, ''), tag: h.difficulty as string | undefined }))
 
   const sections = [
     { key: 'solid' as const, name: '1. OOP & SOLID', icon: ShieldCheck, color: 'text-cyan dark:text-cyan', active: 'bg-panel-2 text-chalk font-semibold', items: solidItems },
@@ -71,14 +71,12 @@ export default function SystemDesignSidebar({
           )}
         </div>
         <div>
-          <div className="flex items-center justify-between text-2xs">
-            <span className="font-plate font-bold text-cyan uppercase tracking-wider">Learning path</span>
-            <span className="font-mono text-muted">{solvedCount}/{totalCount} Done ({pct}%)</span>
-          </div>
+          <span className="font-plate text-2xs font-bold text-cyan uppercase tracking-wider">Learning path</span>
           <h2 className="font-plate text-sm font-bold text-chalk mt-0.5">System Design</h2>
           <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-panel-3">
             <div className="h-full rounded-full bg-cyan dark:bg-cyan transition-[width] duration-300" style={{ width: `${pct}%` }} />
           </div>
+          <p className="mt-1 font-mono text-2xs text-muted">{solvedCount} of {totalCount} lessons done</p>
         </div>
         <button
           type="button"
@@ -122,15 +120,16 @@ export default function SystemDesignSidebar({
                         key={it.id}
                         type="button"
                         onClick={() => onSelect({ kind: sec.key, index: idx })}
-                        className={`flex w-full items-center justify-between gap-1.5 rounded px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--study-accent)] ${
+                        title={it.label}
+                        className={`flex w-full items-start justify-between gap-1.5 rounded px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--study-accent)] ${
                           isSelected ? sec.active : 'text-muted hover:bg-panel-2 hover:text-chalk'
                         }`}
                       >
-                        <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="flex items-baseline gap-1.5 min-w-0">
                           <span className="font-mono text-2xs text-faint">{it.num}</span>
-                          <span className="truncate">{it.label}</span>
+                          <span className="line-clamp-2 leading-snug">{it.label}</span>
                         </div>
-                        {done ? <CheckCircle2 size={12} className="text-emerald shrink-0" /> : <span className="font-mono text-2xs text-faint shrink-0">{it.tag}</span>}
+                        {done ? <CheckCircle2 size={12} className="mt-0.5 text-emerald shrink-0" aria-label="Done" /> : it.tag && <span className="font-mono text-2xs text-faint shrink-0">{it.tag}</span>}
                       </button>
                     )
                   })}

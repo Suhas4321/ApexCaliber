@@ -187,9 +187,11 @@ export default function SystemDesignPage() {
               </details>
             )}
 
-            <span className="system-reading-progress">
-              {solved} of {total} lessons complete
-            </span>
+            {!(wide && leftOpen) && (
+              <span className="system-reading-progress">
+                {solved} of {total} lessons done
+              </span>
+            )}
           </div>
 
           {selected === null && (
@@ -230,7 +232,7 @@ export default function SystemDesignPage() {
           {selected && (
             <RightTocRail
               title="On this topic"
-              progressLabel={`Step 0${activeStep}/04 · ${solved}/${total} topics done`}
+              progressLabel={`Step 0${activeStep}/04`}
               items={SYSTEM_DESIGN_STEPS[selected.kind].map((meta) => ({
                 id: `sd-step-${meta.step}`,
                 label: `${meta.step}. ${meta.label}`,
