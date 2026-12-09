@@ -317,8 +317,43 @@ class RetrievalConfig(Strict):
     scenarios: list[RScenario] = Field(min_length=1, max_length=3)
 
 
+class AEvent(Strict):
+    kind: Literal["call", "invalid", "final"]
+    tool: str | None = Field(default=None, max_length=24)
+    args: str | None = Field(default=None, max_length=48)
+    result: str | None = Field(default=None, max_length=80)
+    risky: bool = False
+    if_denied: str | None = Field(default=None, max_length=90)
+    text: str | None = Field(default=None, max_length=90)
+
+    @model_validator(mode="after")
+    def _fields(self):
+        if self.kind == "call" and not (self.tool and self.args is not None and self.result):
+            raise ValueError("AgentLoopFlow: a call needs tool, args and result")
+        if self.kind != "call" and not self.text:
+            raise ValueError(f"AgentLoopFlow: a {self.kind} event needs text")
+        return self
+
+
+class AScenario(Strict):
+    label: str = Field(max_length=24)
+    task: str = Field(max_length=90)
+    events: list[AEvent] = Field(min_length=1, max_length=8)
+
+
+class ADefaults(Strict):
+    max_steps: int = Field(ge=1, le=10)
+    max_repairs: int = Field(ge=0, le=3)
+    approval: bool = True
+
+
+class AgentConfig(Strict):
+    defaults: ADefaults
+    scenarios: list[AScenario] = Field(min_length=1, max_length=3)
+
+
 class Simulator(Strict):
-    component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator"]
+    component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -328,6 +363,8 @@ class Simulator(Strict):
             AttentionConfig.model_validate(self.config)
         elif self.component == "RetrievalPipelineSimulator":
             RetrievalConfig.model_validate(self.config)
+        elif self.component == "AgentLoopFlow":
+            AgentConfig.model_validate(self.config)
         return self
 
 

@@ -180,3 +180,19 @@ def test_answers_are_spread_across_positions():
             if lesson.visual:
                 positions.update(p.answer for p in lesson.visual.predict)
     assert max(positions.values()) <= 0.5 * sum(positions.values())
+
+
+def test_agent_loop_config_is_checked():
+    from app.curriculum_schema import AgentConfig
+
+    ok = {"defaults": {"max_steps": 6, "max_repairs": 1}, "scenarios": [{"label": "t", "task": "t", "events": [
+        {"kind": "call", "tool": "get", "args": "x", "result": "ok"}, {"kind": "final", "text": "done"}]}]}
+    AgentConfig.model_validate(ok)
+    bad_call = {**ok, "scenarios": [{"label": "t", "task": "t", "events": [{"kind": "call", "tool": "get"}]}]}
+    with pytest.raises(ValidationError, match="needs tool, args and result"):
+        AgentConfig.model_validate(bad_call)
+    no_text = {**ok, "scenarios": [{"label": "t", "task": "t", "events": [{"kind": "final"}]}]}
+    with pytest.raises(ValidationError, match="needs text"):
+        AgentConfig.model_validate(no_text)
+    with pytest.raises(ValidationError):
+        AgentConfig.model_validate({**ok, "defaults": {"max_steps": 0, "max_repairs": 1}})

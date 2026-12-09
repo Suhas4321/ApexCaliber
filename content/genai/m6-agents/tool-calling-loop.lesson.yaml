@@ -1,0 +1,207 @@
+id: genai-m6-tool-calling-loop
+track: genai
+module: genai-m6
+title: 'Tool calling: the agent loop as a bounded state machine'
+summary: The model asks for a tool, your code runs it and sends the result back, and the loop repeats. Step limits, repair budgets and human approval keep it safe.
+tier: A
+level: builder
+fast_track: true
+position: 2
+minutes: 8
+prereqs: [genai-m6-workflows-vs-agents]
+as_of: 2026-12
+sources:
+- title: Claude docs, "Tool use with Claude"
+  url: https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview
+- title: Claude docs, "Handle tool calls"
+  url: https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
+- title: Anthropic, "Building effective agents" (19 Dec 2024)
+  url: https://www.anthropic.com/engineering/building-effective-agents
+
+question: The model never runs your code. So how does an agent "use" a tool, and what stops it looping forever?
+
+idea:
+  text: |-
+    You send the model a list of tools, each with a name, a description and a JSON schema for its inputs. When it wants one, the reply stops with `stop_reason: "tool_use"` and a block naming the tool and its inputs.
+
+    **Your code** runs the tool and sends back a `tool_result` with the matching `tool_use_id`. The model reads it and either calls another tool or answers. That loop is the whole agent, so your code decides when it must stop.
+  figure:
+    kind: flow
+    alt: "The task goes to the model; when it asks for a tool, your code runs it and returns the result to the model; when it answers, the loop ends."
+    caption: The model asks; your code runs the tool; the result goes back.
+    motion: dot
+    nodes:
+    - {id: task, label: Task}
+    - {id: model, label: Model decides, sub: one step each turn}
+    - {id: tool, label: Your code runs it}
+    - {id: done, label: Final answer, accent: true}
+    edges:
+    - {from: task, to: model}
+    - {from: model, to: tool, label: tool_use}
+    - {from: tool, to: model, label: tool_result}
+    - {from: model, to: done, label: answer}
+
+analogy:
+  text: |-
+    The model is an assistant with a phone and a budget of calls. It cannot leave the room; it tells you who to ring and what to ask, you make the call and read back the answer.
+  breaks: |-
+    A person stops when the budget runs out. A model will keep asking for calls, so the budget has to live in your code, not in the prompt.
+
+example:
+  text: |-
+    Here is the loop in Python. Every model turn costs one step, and the loop ends on a final answer or when the steps run out.
+
+    Each tool result goes back in a user message. If a tool fails, set `is_error: true` with the error text, so the model can try another way instead of guessing.
+  figure:
+    kind: code
+    alt: "A Python loop that runs at most MAX_STEPS model turns: call the model with the tools, append its reply, return it if it did not ask for a tool, otherwise run each requested tool and append the results; after the loop, raise a step-limit error."
+    caption: A bounded tool loop with the Anthropic SDK.
+    lang: python
+    code: |-
+      for step in range(MAX_STEPS):
+          reply = client.messages.create(
+              model=MODEL, max_tokens=1024,
+              tools=TOOLS, messages=messages)
+          messages.append({"role": "assistant",
+                           "content": reply.content})
+          if reply.stop_reason != "tool_use":
+              return reply  # a final answer
+          results = [run_tool(b) for b in reply.content
+                     if b.type == "tool_use"]
+          messages.append({"role": "user", "content": results})
+
+      raise StepLimit(f"no answer after {MAX_STEPS} steps")
+
+visual:
+  intro: Three tasks for a shop's support agent. Set the guards, then step through the loop one state at a time. The tools and replies are made up for teaching; the loop logic is real.
+  simulator:
+    component: AgentLoopFlow
+    alt: "An agent loop with states Model decides, Repair, Human approval, Run tool, Done, Step limit and Failed. Controls set the step limit, how many broken replies may be repaired, and whether a person must approve risky tools. Next step adds one entry to the trace and highlights the current state."
+    config:
+      defaults: {max_steps: 6, max_repairs: 1, approval: true}
+      scenarios:
+      - label: Order status
+        task: Where is order 1182, and when will it arrive?
+        events:
+        - {kind: call, tool: get_order, args: 'id="1182"', result: '{"status": "shipped", "tracking": "JD01"}'}
+        - {kind: call, tool: track_parcel, args: 'tracking="JD01"', result: '{"eta": "12 Dec"}'}
+        - {kind: final, text: Order 1182 has shipped and should arrive on 12 Dec.}
+      - label: Refund
+        task: Refund order 1182. It arrived broken.
+        events:
+        - {kind: call, tool: get_order, args: 'id="1182"', result: '{"status": "delivered", "total": 49.0}'}
+        - {kind: invalid, text: '{"tool": "issue_refund", "amount": 49.0'}
+        - {kind: call, tool: issue_refund, args: 'order="1182", amount=49.0', result: '{"refund_id": "R77", "status": "ok"}', risky: true, if_denied: "I can't refund without approval, so I've passed this to a person."}
+        - {kind: final, text: Refunded 49.00 for order 1182 (refund R77).}
+      - label: Stuck search
+        task: Find the 2019 version of the returns policy.
+        events:
+        - {kind: call, tool: search_docs, args: 'q="returns policy 2019"', result: '[] (no results)'}
+  predict:
+  - prompt: In "Stuck search", the search never finds anything. With the step limit at 6, how does the run end?
+    choices:
+    - The model finds the policy on a later try
+    - It loops until someone closes the app
+    - It stops after 6 model turns with no answer
+    answer: 2
+    reveal: It stops after 6 turns. The model keeps asking for the same search, and only the step limit in your code ends the run. Without it, this would burn tokens forever.
+  - prompt: In "Refund", set Repairs allowed to 0. What happens?
+    choices:
+    - The run fails at the broken reply, before any refund
+    - The broken JSON is sent to the payment system
+    - The refund goes through anyway
+    answer: 0
+    reveal: It fails at the broken reply. With no repair budget, the first unparseable output ends the run, so nothing half-formed reaches the refund tool. With 1 repair, the error goes back to the model and it tries again.
+  - prompt: In "Refund", set the person to Deny. Does issue_refund run?
+    choices:
+    - Yes, the model already decided
+    - No, and the model is told it was denied
+    - Yes, but only for half the amount
+    answer: 1
+    reveal: No. The approval gate sits between the model's request and your code, so a denied call never runs. The model is told, and answers without it.
+
+real_life:
+  use: |-
+    Production agents wrap this loop with the same guards: a step or token budget, validation of every tool input, a few retries for broken output, and a person approving anything that moves money or deletes data. Claude's docs warn that after an error the model may call the tool again, so limit retries.
+  story:
+    label: illustrative
+    text: |-
+      A research agent had no step limit. One night a search tool started returning empty results, and the agent kept rephrasing the query for hours.
+
+      The bill arrived before anyone noticed. The fix was three lines: a step limit, a retry cap per tool and an alert when either is hit.
+
+engineer_note: Put every limit in code, never only in the prompt. Log each step with its tool, inputs, result and token count, so a bad run can be replayed.
+
+checks:
+- prompt: The model replies with stop_reason "tool_use". What does your code do next?
+  choices:
+  - Show the reply to the user
+  - Run the requested tool and send a tool_result with the matching tool_use_id
+  - Wait for the model to run the tool itself
+  answer: 1
+  explanation: Client tools run in your application. The model only describes the call; your code runs it and returns the result in the next user message.
+- prompt: A tool times out. What is the best thing to send back?
+  choices:
+  - A tool_result with is_error set to true and the error text
+  - Nothing; drop the call and continue
+  - A made-up result so the run can finish
+  answer: 0
+  explanation: Skipping the result breaks the pairing the API expects, and a made-up result teaches the model something false. An honest error lets it retry or change course.
+
+deck:
+- level: core
+  question: Walk me through how tool calling works.
+  weak: The model calls the API for you.
+  s15: I send tool definitions with JSON schemas. The model replies with a tool_use block; my code runs the tool and returns a tool_result with the same ID. It loops until the model answers or a limit stops it.
+  s45: |-
+    Each tool has a name, a description and an input schema. The model reads them and, when it needs one, stops with stop_reason "tool_use" and a block holding the tool name, inputs and an ID. My code validates the inputs, runs the tool and sends a tool_result with that tool_use_id in the next user message, using is_error for failures. The model then calls another tool or answers. So the agent is just this loop, and my code owns the stopping rules, permissions and logging.
+  followup:
+    question: Where do tools that the provider runs fit in?
+    answer: Server tools such as web search run on the provider's side, so their results come back inside the same reply and you do not send tool_results for them. Your own tools always run in your code.
+- level: why
+  question: Why model the agent loop as a state machine?
+  weak: It looks nicer in diagrams.
+  s15: Naming the states, such as deciding, running a tool, awaiting approval, done, limit hit or failed, makes every exit explicit. Each guard becomes a tested transition instead of a hope in the prompt.
+  s45: |-
+    An unbounded while-loop has one exit: the model saying it is done. A state machine lists every state and transition: decide, validate, repair, await approval, run the tool, and the terminal states done, step limit and failed. Each guard is then a transition you can unit-test, such as "a third broken reply moves to failed". It also makes pausing and resuming natural, because the current state can be saved, which is what human approval and crash recovery need.
+  followup:
+    question: What goes in the saved state?
+    answer: The message history, the step and repair counters, pending tool calls and their IDs, and any approval waiting on a person, enough to resume the run exactly where it stopped.
+- level: tradeoff
+  question: How do you choose the step limit?
+  weak: Set it high so the agent never gets cut off.
+  s15: Look at how many steps successful runs actually take on your evals, then set the limit a little above that. Too low cuts good runs short; too high lets stuck runs burn money.
+  s45: |-
+    I measure the step counts of successful runs on a realistic eval set and set the limit somewhat above the high end, with a token or cost budget as a second guard. When a run hits the limit, I return a clear partial result or hand off to a person rather than failing silently, and I alert on the rate of limit hits. A rising rate usually means a tool broke or the task changed, not that the limit is too low.
+  followup:
+    question: Step limit or token budget?
+    answer: Both. A step limit stops loops of cheap calls; a token or cost budget stops a few huge ones, such as a tool that returns a whole database.
+- level: core
+  question: Which tool calls need human approval?
+  weak: None; that defeats the point of an agent.
+  s15: Anything hard to undo or with outside effects, such as payments, deletes, sending messages or changing permissions. Reads can usually run freely; writes that matter wait for a person.
+  s45: |-
+    I sort tools by risk. Reads, like fetching an order, run without asking. Writes that are cheap to undo may run with logging. Anything that moves money, deletes data, contacts customers or changes access pauses the loop until a person approves, with the exact tool and inputs shown. The approval check lives in code between the model's request and the tool, so the model cannot talk its way past it. MCP's spec says the same: there should always be a human able to deny tool invocations.
+  followup:
+    question: What if approvals slow the agent down too much?
+    answer: Narrow them with limits, such as auto-approve refunds under a set amount, and keep the rest manual. Review the logs of auto-approved actions regularly.
+
+resources:
+- title: Claude docs, "Handle tool calls"
+  url: https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
+  kind: docs
+  level: builder
+  minutes: 15
+- title: Anthropic, "Building effective agents"
+  url: https://www.anthropic.com/engineering/building-effective-agents
+  kind: article
+  level: builder
+  minutes: 20
+
+deeper:
+  summary: Validating tool inputs and repairing bad output.
+  minutes: 3
+  text: |-
+    Treat every tool input as untrusted. Validate it against the schema and your own rules, such as an amount no larger than the order total, before running anything.
+
+    When output will not parse, send the parse error back and ask again, with a small cap. Count repairs per run, and stop with a clear error once the cap is hit.

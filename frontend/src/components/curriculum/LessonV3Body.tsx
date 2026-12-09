@@ -21,6 +21,7 @@ import InlineCodeText from '../ui/InlineCodeText'
 import { Figure } from './Figures'
 import AttentionSimulator, { type AttentionConfig } from './AttentionSimulator'
 import RetrievalPipelineSimulator, { type RetrievalConfig } from './RetrievalPipelineSimulator'
+import AgentLoopFlow, { type AgentConfig } from './AgentLoopFlow'
 import SamplingSimulator, { type SamplingConfig } from './SamplingSimulator'
 import { v3Sections } from './sections'
 import './curriculum.css'
@@ -166,6 +167,7 @@ function SeeIt({ c }: { c: LessonV3Content }) {
           {v.simulator?.component === 'SamplingSimulator' && <SamplingSimulator config={v.simulator.config as SamplingConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'AttentionSimulator' && <AttentionSimulator config={v.simulator.config as unknown as AttentionConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'RetrievalPipelineSimulator' && <RetrievalPipelineSimulator config={v.simulator.config as unknown as RetrievalConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'AgentLoopFlow' && <AgentLoopFlow config={v.simulator.config as unknown as AgentConfig} alt={v.simulator.alt} />}
           {rest.map((p, i) => <PredictCard key={i} p={p} index={i + 1} />)}
         </div>
       )}
