@@ -1,3 +1,13 @@
+> **⚠️ Superseded (9 Dec 2026).** The current GenAI / AI Engineer plan is [`docs/curriculum/01_GENAI.md`](./docs/curriculum/01_GENAI.md) (blueprint v2, owner decisions in its § 11). Build from that file, not this one. This file stays only as history; its interview-round notes are folded into v2 § 1.
+>
+> **Decisions in v2, in brief:**
+> - 54 lessons in 12 modules, beginner → advanced, plus a ★ fast track of 20.
+> - A fixed 10-step teaching arc, plus learner-psychology rules.
+> - Python + FastAPI integration lessons.
+> - Self-attention gets its own interactive (5 Tier A lessons).
+> - The latest OWASP edition.
+> - Pilot = M0 + M1 (9 lessons), then an owner review.
+
 # ApexCaliber — AI Engineer Mastery Blueprint (Entry to Mid-Level)
 
 > **Purpose:** Complete curriculum, interview question bank, real-world `<StoryDeck/>` scenarios, and hands-on coding labs for ApexCaliber's **AI Engineer Track** (*Planned — Implement Later*, Checkpoint 9 in [APEXCALIBER_UNIFIED_LEARNING_BLUEPRINT.md](./docs/APEXCALIBER_UNIFIED_LEARNING_BLUEPRINT.md)).

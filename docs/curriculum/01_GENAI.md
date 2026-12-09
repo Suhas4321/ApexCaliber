@@ -1,6 +1,6 @@
 # Sprint 1 — GenAI Systems
 
-> **Status:** blueprint **v2** drafted 9 Dec 2026, replacing v1 (7 Dec). **STOP: needs owner approval** (lesson list, order, teaching arc, Tier A picks, open questions in § 9). After that comes a migration `--dry-run` review.
+> **Status:** blueprint **v2**, owner decisions recorded 9 Dec 2026 (§ 11). **Next:** finish the visual-style research (§ 6b), then build the **pilot: M0 + M1 (9 lessons)** and stop for the owner to review the teaching style on real pages. The migration `--dry-run` comes before any lesson is removed.
 > **Track:** `genai` · **Citadel ID (kept):** `ai_resume`, display name **"GenAI"**. Resume Grill stays a private owner tool.
 > **Why v2:** the owner asked for three things:
 > - **Beginner to advanced order.** The fundamentals people expect, from tokens to speculative decoding, taught in order.
@@ -115,13 +115,28 @@ The owner's rule: the hard part isn't covering the topic, it's breaking it down 
 
 `sources` stays as it is, for fact-checking.
 
+**Learner psychology rules (owner, 9 Dec 2026).** Every lesson is checked against these before it ships. Each one targets a common reason people lose interest or give up:
+
+- **One screen, one idea.** Paragraphs are at most 3 sentences. If the Core takes more than about 8 minutes to read, split the lesson. Walls of text are where people quit.
+- **Guess before you're told.** Every visual opens with a predict question. Guessing first makes the answer stick, and it turns reading into a small game.
+- **An early win.** The first check comes within the first 2 minutes, so the learner feels progress before they feel effort.
+- **Visible progress.** Show "step 3 of 8" inside the lesson, so the end is always in sight.
+- **A picture about every 300 words.** On wide screens the picture sits to the right of the text; on phones it stacks under it. Words plus a picture beat words alone.
+- **Few choices.** At most 2 go-deeper links, shown only at the end as "Watch next" / "Read next", each with its length in minutes. A long link list makes people leave mid-lesson, or pick nothing.
+- **Optional means optional.** "Go deeper" is collapsed, says what's inside and how long it takes, and no check ever depends on it.
+- **Short asides.** The "AI engineer must know" note is at most 2 sentences, in its own box.
+- **Curiosity.** The interviewer's follow-up stays hidden behind a "What they ask next" reveal.
+- **Kind feedback.** A wrong answer is never shamed. The explanation says why the wrong option was tempting, then why the right one is right.
+
+**New lesson fields, decided:** add all four (`resources`, `deck.followup`, `engineer_note`, `deeper`), with the limits above: at most 2 resources, a note of 2 sentences or fewer, and `deeper` collapsed.
+
 **Levels shown on every lesson:**
 - **Beginner:** understand it.
 - **Builder:** job-ready.
 - **Advanced:** stand out.
 
 The levels also define three routes, which become presets for the later goal planner:
-- **Crash route (19 lessons, about a week):** marked ★ in § 3.
+- **Crash route / fast track (20 lessons, about a week):** marked ★ in § 3. For learners who don't want all 54.
 - **Builder route:** every Beginner and Builder lesson.
 - **Full route:** everything.
 
@@ -159,7 +174,7 @@ Columns:
 
 | ID | Lesson | Lvl | Tier | Why it matters | Analogy seed | Visual | Deeper |
 | :--- | :--- | :---: | :---: | :--- | :--- | :--- | :--- |
-| `genai-m2-self-attention` | Self-attention: each word looks at the others to decide what it means | J | **A** (see Q1) | The interview's "explain attention" question | At a party, you listen harder to the people talking about your topic ("bank" next to "river") | **AttentionSimulator** (or Tier B with R10) | R8, R10, R12 |
+| `genai-m2-self-attention` | Self-attention: each word looks at the others to decide what it means | J | **A** (see Q1) | The interview's "explain attention" question | At a party, you listen harder to the people talking about your topic ("bank" next to "river") | **AttentionSimulator** | R8, R10, R12 |
 | `genai-m2-positional-encoding` | Positional encoding: how word order gets in | J | C | Why "dog bites man" ≠ "man bites dog" for a model | — | — | R13 |
 | `genai-m2-transformer-block` | The transformer block: attention, then a feed-forward layer, stacked | J | B | Answers "walk me through the transformer"; where facts live | An assembly line where each station refines the meaning | Mermaid stack | R7, R9, R11, R39 (A), R15 (A) |
 | `genai-m2-kv-cache` | KV cache: why the second token comes faster than the first | A | B | Latency and memory in serving | Keeping your notes instead of rereading the whole book for every new word | Mermaid sequence | R34 |
@@ -181,6 +196,8 @@ Columns:
 | `genai-m4-prompt-engineering` ★ | Prompting systematically: instructions, examples, testing prompts like code | J | B | The cheapest lever; asked in every loop | Briefing a smart new colleague who has zero context | — | R20 |
 | `genai-m4-structured-outputs` ★ | Structured outputs: JSON, schemas and bounded repair | J | B | Turning text into data your code can trust | A form with boxes instead of a blank page | Mermaid | R28 |
 | `genai-m4-model-selection` | Picking and routing models: big vs small, open vs closed, cascades | J | C | Cost and latency trade-offs | — | Table | R34 |
+| `genai-m4-ai-service-fastapi` ★ | Putting an LLM behind a FastAPI service: SDK vs raw HTTP, Pydantic in and out, keys in env, timeouts, retries, a streaming endpoint | J | B | Common interview topic: "how did you integrate the model into your backend?" | A restaurant kitchen (your API) ordering from a supplier (the model provider) | Mermaid sequence | R35, find a FastAPI streaming source |
+| `genai-m4-async-calls` | Async LLM calls and bounded concurrency (semaphores, rate limits, batching requests) | J | C | Slow model calls block a sync server; interview "how do you handle 100 parallel requests?" | — | Mermaid | find during authoring |
 
 ### M5 · Giving models knowledge (RAG)
 
@@ -248,10 +265,10 @@ Columns:
 | `genai-m11-portfolio` | Portfolio projects that show the job (RAG + evals; an agent with guardrails) | J | C | Only 6% of postings are entry-level, so proof of work matters | R27 |
 | `genai-m11-interview-map` | The AI engineer interview: rounds, and a map of every interview ladder in this track | J | C | Pulls the decks together for revision | — |
 
-**Totals:** 52 lessons.
-- **By tier:** Tier A 5 (or 4, see Q1), Tier B 27, Tier C 20.
-- **By level:** Beginner 11, Builder 30, Advanced 11.
-- **Crash route:** 19 lessons (★).
+**Totals:** 54 lessons.
+- **By tier:** Tier A 5, Tier B 28, Tier C 21.
+- **By level:** Beginner 11, Builder 32, Advanced 11.
+- **Crash route (fast track):** 20 lessons (★).
 
 ---
 
@@ -286,10 +303,10 @@ Columns:
 - **SamplingSimulator:**
   - Setup: 8 candidate next tokens with fixed scores, sliders for temperature and top-p, and a seeded draw.
   - Predict: "At temperature 0, is the answer always the same?" In this toy, yes. Real APIs may still vary, and that caveat goes in "where this breaks".
-- **AttentionSimulator** (if Q1 approves a 5th Tier A):
+- **AttentionSimulator** (5th Tier A, decided in § 11):
   - Setup: one sentence with an ambiguous word ("bank"). Hover a word to see how strongly it attends to every other word. A toggle switches between "river bank" and "bank loan".
   - Predict: "Which word does 'bank' look at most?"
-  - Otherwise: Tier B, with a link to R10 (Transformer Explainer).
+  - Links R10 (Transformer Explainer) for learners who want the full picture.
 - **RetrievalPipelineSimulator:**
   - Setup: BM25 and dense lists over about 8 chunks, an RRF merge (`1/(k+rank)` shown for each chunk), a filter and a re-ranker.
   - Debug mode: a chunk goes missing, and the learner finds the stage that lost it.
@@ -302,6 +319,26 @@ Columns:
   - Predict: "Without mitigations, does the email send?"
 
 ---
+
+## 6b. Visual style (research pending, do next)
+
+The owner wants the visuals to keep learners interested:
+
+- **Right-side picture.** Each lesson has a picture or illustration to the right of the text, as on the Home page cards.
+- **Animated flow lines.** Data-flow diagrams where a line visibly "flows" from box to box, like the AI diagrams on LinkedIn.
+
+Research to do before the pilot:
+
+1. **Open-source Claude Code skills on GitHub** for diagrams, illustrations and animated SVG. Adopt one only if it beats what the repo already has; skip it if it's overkill.
+2. **Mermaid vs custom SVG vs React Flow.**
+   - Check whether the installed Mermaid version can animate edges.
+   - Otherwise, animate lines with SVG `stroke-dashoffset` ("marching ants"), or move a dot along the line with `<animateMotion>`. The repo already uses the latter in the System Design HLD motion graphics.
+3. **Illustration source** for the right-side pictures: the Storyset art already used on Home, or another open set. Licences must be checked.
+
+**Rules for all visuals:**
+- Every animation stops under `prefers-reduced-motion`.
+- Diagrams use the runtime palette, with one green accent and no violet.
+- Every picture has alt text that says what it shows.
 
 ## 7. Go-deeper resources (links checked 9 Dec 2026)
 
@@ -445,10 +482,12 @@ Every existing story gets reviewed:
 
 ---
 
-## 11. Open questions for the owner
+## 11. Owner decisions (9 Dec 2026)
 
-1. **Self-attention:** make it a 5th Tier A lesson with its own interactive (the track cap is 4), or keep it Tier B and link the Transformer Explainer (R10)?
-2. **Size:** 52 lessons is larger than v1's 27 and the reference's 36. Keep all of them? (Most of the added ones are short Tier C cards.) Or trim M8–M10 to a single "Advanced topics" module?
-3. **Pilot:** build M0 + M1 first (9 lessons, including the SamplingSimulator), review the teaching arc on real pages, then continue?
-4. **OWASP edition:** teach the 2025 LLM Top 10 or the 2026 revision?
-5. **Schema:** approve the new fields `resources`, `deck.followup`, `engineer_note` and `deeper` (§ 2)?
+1. **Self-attention:** Tier A with its own AttentionSimulator. The owner left this choice to me. It's the fundamental interviews ask about most, and the hardest one to picture. The GenAI track therefore has **5 Tier A lessons**, a recorded exception to the cap of 4.
+2. **Size:** keep all lessons (now 54, after adding 2 for FastAPI). The ★ fast track (20 lessons) serves learners who don't want all of them.
+3. **Pilot first:** build M0 + M1 (9 lessons, including the SamplingSimulator), then stop for an owner review of the teaching style before the rest.
+4. **OWASP:** teach the latest edition available at authoring time. Check genai.owasp.org then, and record the edition with `as_of`.
+5. **New fields:** approved as recommended, with the limits in § 2 (learner psychology rules).
+6. **Added by the owner: Python + FastAPI integration.** Interviews ask how the model is wired into a backend (SDK or raw HTTP, async, streaming, retries). This adds `genai-m4-ai-service-fastapi` (★) and `genai-m4-async-calls`.
+7. **Single plan:** this file is the one plan. The root `AI_ENGINEER_MASTERY_BLUEPRINT.md` (6 Dec) is superseded; its interview-round notes are folded into § 1.
