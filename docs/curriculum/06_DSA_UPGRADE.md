@@ -313,5 +313,6 @@ Run world by world. Script checks first, then a human read. Each world is one co
 - [x] D6 § 8.2 gaps, batch 1 (Sorting, in world 1 after bubble-sort): insertion-sort (own 9011), selection-sort (own 9012), merge-sorted-array (LC 88), sort-an-array (LC 912), count-inversions (own 9013). Full content: drills, ladder, three Illustrative stories; big test on sort-an-array and count-inversions only (N ≤ 1000 elsewhere)
 - [x] D6 § 8.2 gaps, batch 2 (Tries, new world 44 after Trees on the map): implement-trie-prefix-tree (LC 208), design-add-and-search-words-data-structure (LC 211), word-search-ii (LC 212). Full content and big tests on all three
 - [x] D6 § 8.2 gaps, batch 3 (Bit manipulation, new world 45 after Arrays & Hashing on the map): single-number (LC 136), number-of-1-bits (LC 191), counting-bits (LC 338), missing-number (LC 268), reverse-bits (LC 190), sum-of-two-integers (LC 371). Big test on single-number only (the rest are fixed 32-bit or small N)
-- [ ] D6 § 8.2 gaps, later batches: Math & matrix, Tree basics, Strings, Arrays, Linked lists, Stack & queue, Advanced graphs, 2-D DP
+- [x] D6 § 8.2 gaps, batch 4 (Math & matrix, new world 46 after Two Pointers on the map): rotate-image (LC 48), spiral-matrix (LC 54), set-matrix-zeroes (LC 73), pascals-triangle (LC 118), powx-n (LC 50), plus-one (LC 66), happy-number (LC 202). Big test on powx-n only (the rest have tiny limits)
+- [ ] D6 § 8.2 gaps, later batches: Tree basics, Strings, Arrays, Linked lists, Stack & queue, Advanced graphs, 2-D DP
 - [ ] D5 Java/C++: deferred by the owner
