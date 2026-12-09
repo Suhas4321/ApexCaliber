@@ -81,7 +81,7 @@ function TokenStrip({ fig }: { fig: TokenFigure }) {
               </span>
             ))}
           </span>
-          <span className="cv-tokens__count">{row.length} tokens</span>
+          <span className="cv-tokens__count">{row.length} {row.length === 1 ? 'token' : 'tokens'}</span>
         </div>
       ))}
     </div>

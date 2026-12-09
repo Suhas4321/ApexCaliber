@@ -142,8 +142,9 @@ class Predict(Strict):
 
 class FlowNode(Strict):
     id: str = Field(pattern=r"^[a-z0-9-]+$")
-    label: str = Field(max_length=22)
-    sub: str | None = Field(default=None, max_length=28)
+    # A node box is 128 px wide: about 6.6 px per label character and 6 px per sub-label character, so 19 sub-label characters fit.
+    label: str = Field(max_length=18)
+    sub: str | None = Field(default=None, max_length=19)
     accent: bool = False
 
 
