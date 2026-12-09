@@ -318,5 +318,6 @@ Run world by world. Script checks first, then a human read. Each world is one co
 - [x] D6 § 8.2 gaps, batch 6 (Strings): longest-common-prefix (LC 14), string-to-integer-atoi (LC 8), encode-and-decode-strings (own 9014; LC 271 is premium) in world 1; longest-palindromic-substring (LC 5), reverse-words-in-a-string (LC 151), find-the-index-of-the-first-occurrence-in-a-string (LC 28, KMP) in world 2. One drill each from here on. Big test on LC 28 only
 - [x] D6 § 8.2 gaps, batch 7 (Arrays): set-mismatch (LC 645), longest-subarray-with-sum-k (own 9015; LC 325 is premium), leaders-in-an-array (own 9016) in world 1; rotate-array (LC 189) in world 2; find-the-duplicate-number (LC 287, Floyd) in world 6; maximum-product-subarray (LC 152) in world 12. Big tests on all but set-mismatch
 - [x] D6 § 8.2 gaps, batch 8 (Linked lists, world 6): add-two-numbers (LC 2), palindrome-linked-list (LC 234), intersection-of-two-linked-lists (LC 160, judged through a fixed `check` that builds a shared tail). Big test on LC 160
-- [ ] D6 § 8.2 gaps, later batches: Stack & queue, Advanced graphs, 2-D DP
+- [x] D6 § 8.2 gaps, batch 9 (Stack & queue, world 4): implement-queue-using-stacks (LC 232, design), generate-parentheses (LC 22), sliding-window-maximum (LC 239, monotonic deque; big test)
+- [ ] D6 § 8.2 gaps, later batches: Advanced graphs, 2-D DP
 - [ ] D5 Java/C++: deferred by the owner
