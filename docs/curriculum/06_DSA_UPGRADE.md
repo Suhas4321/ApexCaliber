@@ -301,6 +301,7 @@ Run world by world. Script checks first, then a human read. Each world is one co
 - [x] Rollout, world 2 (Two Pointers): big test and ladder on all 8 (sort-colors N ≤ 300 and valid-palindrome have linear brute forces, so their big test only confirms the estimate)
 - [x] Rollout, world 3 (Sliding Window): big test and ladder on all 8
 - [x] Rollout, world 4 (Stack): big test and ladder on all 8 (min-stack is the first design-class big test; methods of a design class now count as repeated work in the estimate)
-- [ ] Rollout, worlds 5–12: not started
+- [x] Rollout, world 5 (Binary Search): big test and ladder on all 10 (inputs are small, so most linear brute forces pass; the estimate tells O(log N) from O(N))
+- [ ] Rollout, worlds 6–12: not started
 - [ ] D6 § 8.2 gaps: not started
 - [ ] D5 Java/C++: deferred by the owner
