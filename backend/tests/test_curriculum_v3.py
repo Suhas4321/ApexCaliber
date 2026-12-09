@@ -87,6 +87,22 @@ def test_tier_a_needs_a_simulator_and_four_cards():
     assert "simulator" in breaks(lambda d: d.update(tier="A"))
 
 
+def test_attention_simulator_config_is_checked():
+    from app.curriculum_schema import Simulator
+
+    lesson = yaml.safe_load((CONTENT / "genai" / "m2-inside-the-transformer" / "self-attention.lesson.yaml").read_text())
+    good = lesson["visual"]["simulator"]
+    Simulator.model_validate(good)
+    short = deepcopy(good)
+    short["config"]["sentences"][0]["tokens"][0]["q"] = [1, 0]
+    with pytest.raises(ValidationError, match="one per feature"):
+        Simulator.model_validate(short)
+    lost = deepcopy(good)
+    lost["config"]["focus"] = "money"
+    with pytest.raises(ValidationError, match="focus word"):
+        Simulator.model_validate(lost)
+
+
 def test_s15_word_limit():
     assert "s15" in breaks(lambda d: d["deck"][0].update(s15="word " * 50))
 

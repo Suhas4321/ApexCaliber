@@ -1,0 +1,160 @@
+id: genai-m2-kv-cache
+track: genai
+module: genai-m2
+title: 'KV cache: why the second token comes faster than the first'
+summary: The model saves every earlier token's keys and values, so each new token only computes its own. It makes streaming fast, and it eats GPU memory.
+tier: B
+level: advanced
+position: 4
+minutes: 7
+prereqs: [genai-m2-transformer-block]
+as_of: 2026-12
+sources:
+- title: 'Kwon et al., "Efficient Memory Management for Large Language Model Serving with PagedAttention" (vLLM, 2023), section 2'
+  url: https://arxiv.org/abs/2309.06180
+- title: 'Ainslie et al., "GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints" (2023)'
+  url: https://arxiv.org/abs/2305.13245
+- title: Chip Huyen, "Building LLM applications for production"
+  url: https://huyenchip.com/2023/04/11/llm-engineering.html
+
+question: Why does a chatbot pause before its first word, then stream the rest quickly?
+
+idea:
+  text: |-
+    Writing a reply has two phases. In **prefill**, the model reads your whole prompt at once and computes a key and a value for every token, in every layer.
+
+    In **decode**, it writes one token at a time. A new token needs only its own query, key and value; the earlier tokens' keys and values never change. The **KV cache** keeps them, so they are not computed again.
+  figure:
+    kind: flow
+    alt: "The prompt is processed in one prefill pass that fills the KV cache; then each decode step reads the cache, writes one token, and appends that token's key and value to the cache."
+    caption: Prefill fills the cache once; every decode step reads it and adds one entry.
+    motion: dot
+    nodes:
+    - {id: prompt, label: Your prompt}
+    - {id: prefill, label: Prefill, sub: all tokens at once}
+    - {id: cache, label: KV cache, sub: keys + values, accent: true}
+    - {id: decode, label: Decode, sub: one token per step}
+    edges:
+    - {from: prompt, to: prefill}
+    - {from: prefill, to: cache}
+    - {from: cache, to: decode}
+    - {from: decode, to: cache, label: add its K and V}
+
+analogy:
+  text: |-
+    Imagine writing an essay and, before every new word, rereading the whole book you are quoting from. Keeping notes as you go saves all that rereading.
+
+    The KV cache is those notes: each token's key and value, saved the first time.
+  breaks: |-
+    Notes are small, but the cache is not: it grows with every token, in every layer, for every user at once. And it belongs to one conversation, so another request cannot reuse it unless its prompt starts with exactly the same tokens.
+
+example:
+  text: |-
+    The vLLM paper works it out for a 13B model (OPT-13B): per token it stores a key and a value (2) × 5,120 numbers × 40 layers × 2 bytes each = 819,200 bytes, about **800 KB**.
+
+    That model allows 2,048 tokens, so one full request needs about **1.6 GB** of cache. Twenty such conversations at once need about 32 GB, on top of the model's own weights.
+  figure:
+    kind: bars
+    alt: "KV cache for one OPT-13B request, in gigabytes: about 0.4 at 512 tokens, 0.8 at 1,024 tokens and 1.6 at 2,048 tokens."
+    caption: Cache for one request on OPT-13B, in GB. It grows in a straight line with length.
+    unit: plain
+    bars:
+    - {label: 512 tokens, value: 0.4}
+    - {label: "1,024 tokens", value: 0.8}
+    - {label: "2,048 tokens", value: 1.6}
+
+visual:
+  intro: Here is one decode step with the cache in place.
+  figure:
+    kind: flow
+    alt: "One decode step: the newest token computes its query, key and value; its query is compared with every cached key; the cached values are mixed; and the next token is written."
+    caption: Only the newest token is computed; everything earlier is read from the cache.
+    motion: draw
+    nodes:
+    - {id: new, label: Newest token, sub: "compute its q, k, v"}
+    - {id: read, label: Read the cache, sub: all earlier k and v}
+    - {id: attn, label: Attention, sub: q vs every key}
+    - {id: next, label: Next token, accent: true}
+    edges:
+    - {from: new, to: read}
+    - {from: read, to: attn}
+    - {from: attn, to: next}
+  predict:
+  - prompt: With a KV cache, what does the model compute fresh for the 500th token it writes?
+    choices:
+    - Keys and values for all 499 earlier tokens
+    - Only that token's own query, key and value
+    - Nothing; it copies the 499th token's result
+    answer: 1
+    reveal: Only its own. The 499 earlier keys and values are read from the cache. Its query is still compared with all of them, so each step does a little more work as the text grows, but far less than recomputing everything.
+  - prompt: A conversation doubles in length. What happens to its KV cache?
+    choices: [It stays the same size, It doubles, It grows four times]
+    answer: 1
+    reveal: It doubles. The cache holds one key and one value per token per layer, so it grows in a straight line with length. Four times is tempting, because attention's compute grows with the square of the length, but storage does not.
+
+real_life:
+  use: |-
+    Serving dashboards track **time to first token** (prefill, which grows with prompt length) and **time per output token** (decode). Serving engines like vLLM manage cache memory in small pages so that more conversations fit on one GPU.
+  story:
+    label: illustrative
+    text: |-
+      A chatbot was fast in testing, but under real load requests started queueing. Real users had long conversations, and their KV caches filled the GPU's memory, so the server could hold fewer chats at once.
+
+      The team capped and summarised old history, moved to a serving engine with paged cache memory, and started tracking cache usage next to latency.
+
+engineer_note: Track time to first token and time per output token separately, because long prompts slow the first and long chats slow the second. KV cache memory, not raw compute, often caps how many users one GPU can serve.
+
+checks:
+- prompt: What does the KV cache store?
+  choices:
+  - Finished answers to earlier questions, for reuse
+  - The tokenizer's vocabulary
+  - Keys and values for earlier tokens, in every layer
+  answer: 2
+  explanation: '"Finished answers" is tempting because it sounds like a normal web cache. But it holds no text at all: it is the attention keys and values of the current conversation''s tokens, so the model does not recompute them.'
+- prompt: On very long prompts users wait a long time for the first word, but then it streams quickly. Which phase is slow?
+  choices: [Prefill, Decode, Sampling]
+  answer: 0
+  explanation: '"Decode" is tempting because that is when words appear. But the wait comes before any word: the model must first process the whole prompt to fill the cache, and that prefill grows with prompt length.'
+
+deck:
+- level: core
+  question: What is the KV cache, and why does it speed up generation?
+  weak: It caches the model's answers so it can reply faster.
+  s15: During generation, earlier tokens' keys and values never change. The KV cache stores them per layer, so each new token computes only its own and attends over the cache. Without it, every step would reprocess the whole sequence.
+  s45: |-
+    Generation has two phases. Prefill processes the prompt in parallel and writes every token's key and value, for every layer, into the KV cache. Decode then produces one token at a time: the new token computes its query, key and value, appends its key and value to the cache, and attends over everything cached. Because the causal mask means earlier tokens never look at later ones, their keys and values never change, so caching them is exact. That turns each step from reprocessing the whole sequence into processing one token, which is why streaming is fast after the first token.
+  followup:
+    question: What does the KV cache cost?
+    answer: GPU memory. It grows with tokens × layers × the key and value size, for every concurrent request. For OPT-13B, the vLLM paper puts it at about 800 KB per token, or 1.6 GB for one 2,048-token request.
+- level: tradeoff
+  question: KV cache memory limits how many users you can serve. What can you do?
+  weak: Buy more GPUs.
+  s15: Use a serving engine that pages cache memory, keep contexts short by trimming or summarising history, and prefer models with grouped-query attention, which store fewer keys and values. Then measure concurrency and latency together.
+  s45: |-
+    First, reduce waste: engines like vLLM store the cache in fixed-size blocks, like an operating system's memory pages, so memory is not reserved for tokens that never arrive. Second, reduce what is stored: trim, summarise or retrieve history instead of resending everything, and cap output length. Third, pick models built for it: grouped-query attention shares key and value heads across several query heads, so the cache is several times smaller with quality close to full attention. Finally, reuse shared prefixes such as a long system prompt where the engine supports it. I would load-test with realistic conversation lengths, not short demo prompts.
+  followup:
+    question: Why does prefill feel slow but decode is limited by memory?
+    answer: Prefill handles many tokens at once, so it keeps the GPU's maths units busy. Decode handles one token per request per step, so the GPU spends most of its time reading weights and the cache from memory. That is why batching many users together helps decode.
+
+resources:
+- title: 'Kwon et al., "Efficient Memory Management for LLM Serving with PagedAttention" (vLLM)'
+  url: https://arxiv.org/abs/2309.06180
+  kind: paper
+  level: advanced
+  minutes: 45
+- title: Chip Huyen, "Building LLM applications for production"
+  url: https://huyenchip.com/2023/04/11/llm-engineering.html
+  kind: article
+  level: builder
+  minutes: 40
+
+deeper:
+  summary: The cache-size formula, how grouped-query attention shrinks it, and what PagedAttention changes.
+  minutes: 3
+  text: |-
+    Bytes per token = 2 (key and value) × layers × (key-value heads × head size) × bytes per number. With full multi-head attention, key-value heads × head size equals the model's vector size, which is how the vLLM example gets 2 × 40 × 5,120 × 2.
+
+    **Grouped-query attention** (Ainslie et al., 2023) lets a group of query heads share one key head and one value head. With 8 key-value heads instead of 64, the cache is 8 times smaller.
+
+    **PagedAttention** (vLLM) stores each conversation's cache in fixed-size blocks that need not sit next to each other in memory, like virtual memory pages. That cuts the memory wasted by reserving space for the longest possible reply.

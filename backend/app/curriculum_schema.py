@@ -222,10 +222,44 @@ class BarsFigure(Strict):
 Figure = Annotated[FlowFigure | VectorFigure | TokenFigure | BarsFigure, Field(discriminator="kind")]
 
 
+class AttnToken(Strict):
+    text: str
+    q: list[float]
+    k: list[float]
+
+
+class AttnSentence(Strict):
+    label: str = Field(max_length=24)
+    tokens: list[AttnToken] = Field(min_length=2, max_length=10)
+
+
+class AttentionConfig(Strict):
+    features: list[str] = Field(min_length=2, max_length=4)
+    focus: str
+    sentences: list[AttnSentence] = Field(min_length=1, max_length=3)
+
+    @model_validator(mode="after")
+    def _shapes(self):
+        d = len(self.features)
+        for s in self.sentences:
+            for t in s.tokens:
+                if len(t.q) != d or len(t.k) != d:
+                    raise ValueError(f"AttentionSimulator: '{t.text}' needs {d} numbers in q and k, one per feature")
+            if self.focus not in [t.text for t in s.tokens]:
+                raise ValueError(f"AttentionSimulator: focus word '{self.focus}' is missing from '{s.label}'")
+        return self
+
+
 class Simulator(Strict):
-    component: Literal["SamplingSimulator"]
+    component: Literal["SamplingSimulator", "AttentionSimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _config(self):
+        if self.component == "AttentionSimulator":
+            AttentionConfig.model_validate(self.config)
+        return self
 
 
 class TextBlock(Strict):

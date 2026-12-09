@@ -19,6 +19,7 @@ import type { InterviewCard, LessonFigure, LessonV3Content, Predict, Resource } 
 import ChoiceGroup from '../learn/ChoiceGroup'
 import InlineCodeText from '../ui/InlineCodeText'
 import { Figure } from './Figures'
+import AttentionSimulator, { type AttentionConfig } from './AttentionSimulator'
 import SamplingSimulator, { type SamplingConfig } from './SamplingSimulator'
 import { v3Sections } from './sections'
 import './curriculum.css'
@@ -159,7 +160,8 @@ function SeeIt({ c }: { c: LessonV3Content }) {
       {open && (
         <div className="cv-visual ds-reveal">
           {v.figure && <Figure fig={v.figure} />}
-          {v.simulator && <SamplingSimulator config={v.simulator.config as SamplingConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'SamplingSimulator' && <SamplingSimulator config={v.simulator.config as SamplingConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'AttentionSimulator' && <AttentionSimulator config={v.simulator.config as unknown as AttentionConfig} alt={v.simulator.alt} />}
           {rest.map((p, i) => <PredictCard key={i} p={p} index={i + 1} />)}
         </div>
       )}
@@ -187,7 +189,7 @@ function PredictCard({ p, index, gate, onDone }: { p: Predict; index: number; ga
       ) : (
         <p role="status" className="cv-predict__reveal ds-reveal">
           {locked && <strong>{right ? 'You called it. ' : 'Good guess to test. '}</strong>}
-          {skipped && <strong>The answer: {p.choices[p.answer]}. </strong>}
+          {skipped && <strong>The answer: </strong>}
           <InlineCodeText text={p.reveal} />
         </p>
       )}
