@@ -320,5 +320,5 @@ Run world by world. Script checks first, then a human read. Each world is one co
 - [x] D6 § 8.2 gaps, batch 8 (Linked lists, world 6): add-two-numbers (LC 2), palindrome-linked-list (LC 234), intersection-of-two-linked-lists (LC 160, judged through a fixed `check` that builds a shared tail). Big test on LC 160
 - [x] D6 § 8.2 gaps, batch 9 (Stack & queue, world 4): implement-queue-using-stacks (LC 232, design), generate-parentheses (LC 22), sliding-window-maximum (LC 239, monotonic deque; big test)
 - [x] D6 § 8.2 gaps, batch 10 (Advanced graphs, world 10): min-cost-to-connect-all-points (LC 1584, Prim; big test), redundant-connection (LC 684, union-find), swim-in-rising-water (LC 778, max-cost Dijkstra), alien-dictionary (own 9017; LC 269 is premium; smallest-letter-first rule so the answer is unique)
-- [ ] D6 § 8.2 gaps, later batches: 2-D DP
+- [x] D6 § 8.2 gaps, batch 11 (2-D DP, world 12): longest-palindromic-subsequence (LC 516), distinct-subsequences (LC 115), interleaving-string (LC 97), burst-balloons (LC 312, interval DP). § 8.2 complete
 - [ ] D5 Java/C++: deferred by the owner
