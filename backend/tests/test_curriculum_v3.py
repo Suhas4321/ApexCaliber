@@ -196,3 +196,14 @@ def test_agent_loop_config_is_checked():
         AgentConfig.model_validate(no_text)
     with pytest.raises(ValidationError):
         AgentConfig.model_validate({**ok, "defaults": {"max_steps": 0, "max_repairs": 1}})
+
+
+def test_trust_boundary_config_is_checked():
+    from app.curriculum_schema import TrustConfig
+
+    sc = {"label": "t", "request": "r", "private_data": "p", "source": "s", "content": "c", "injection": "i",
+          "tool": "send_email", "args": "a", "target": "x@evil.example", "allowed": ["me@shop.example"],
+          "safe_answer": "ok", "harm": "h"}
+    TrustConfig.model_validate({"scenarios": [sc]})
+    with pytest.raises(ValidationError, match="must not be on the allow-list"):
+        TrustConfig.model_validate({"scenarios": [{**sc, "allowed": ["x@evil.example"]}]})

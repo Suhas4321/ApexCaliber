@@ -352,8 +352,33 @@ class AgentConfig(Strict):
     scenarios: list[AScenario] = Field(min_length=1, max_length=3)
 
 
+class TScenario(Strict):
+    label: str = Field(max_length=24)
+    request: str = Field(max_length=90)
+    private_data: str = Field(max_length=40)
+    source: str = Field(max_length=40)
+    content: str = Field(max_length=160)
+    injection: str = Field(max_length=140)
+    tool: str = Field(max_length=24)
+    args: str = Field(max_length=60)
+    target: str = Field(max_length=40)
+    allowed: list[str] = Field(min_length=1, max_length=3)
+    safe_answer: str = Field(max_length=120)
+    harm: str = Field(max_length=100)
+
+    @model_validator(mode="after")
+    def _target(self):
+        if self.target in self.allowed:
+            raise ValueError(f"TrustBoundarySimulator '{self.label}': the attacker's target must not be on the allow-list")
+        return self
+
+
+class TrustConfig(Strict):
+    scenarios: list[TScenario] = Field(min_length=1, max_length=3)
+
+
 class Simulator(Strict):
-    component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow"]
+    component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -365,6 +390,8 @@ class Simulator(Strict):
             RetrievalConfig.model_validate(self.config)
         elif self.component == "AgentLoopFlow":
             AgentConfig.model_validate(self.config)
+        elif self.component == "TrustBoundarySimulator":
+            TrustConfig.model_validate(self.config)
         return self
 
 
