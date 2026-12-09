@@ -253,7 +253,7 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
     curriculum_path = Path(__file__).resolve().parents[2] / "content" / "curriculum.json"
     curriculum = json.loads(curriculum_path.read_text())
     all_slugs = [q["slug"] for world in curriculum["worlds"] for q in world["questions"]]
-    assert len(all_slugs) == 248
+    assert len(all_slugs) == 256
     assert {
         "structured-llm-output-validator",
         "mcp-jsonrpc-stdio-server",
