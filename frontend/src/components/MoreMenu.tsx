@@ -1,7 +1,7 @@
 import { HardDriveDownload } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
-import { api } from '../api/client'
+import { api, ApiError } from '../api/client'
 import { hostedAuthEnabled } from '../lib/auth'
 
 type Status = Awaited<ReturnType<typeof api.backupStatus>>
@@ -40,7 +40,8 @@ export default function MoreMenu() {
   useEffect(() => {
     if (!open || hostedAuthEnabled) return
     setMessage(null)
-    api.backupStatus().then(setStatus).catch(() => setMessage('Could not check for a local backup. Try opening this menu again.'))
+    api.backupStatus().then(setStatus).catch((e) => setMessage(e instanceof ApiError && e.status === 403
+      ? e.message : 'Could not check for a local backup. Try opening this menu again.'))
   }, [open])
 
   async function backUp() {

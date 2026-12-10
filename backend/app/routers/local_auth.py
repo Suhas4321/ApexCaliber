@@ -77,7 +77,9 @@ def _new_session(response: Response, session: Session, user_id: str = LOCAL_USER
 
 
 def _safe_next_path(next_path: str | None) -> str:
-    if not next_path or not next_path.startswith("/") or next_path.startswith("//"):
+    # Browsers read "/\host" as "//host", so a backslash or control character could redirect off-site.
+    if (not next_path or not next_path.startswith("/") or next_path.startswith("//")
+            or "\\" in next_path or any(ord(ch) < 32 for ch in next_path)):
         return "/app"
     return next_path
 

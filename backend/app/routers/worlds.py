@@ -96,7 +96,7 @@ def world_cheatsheet(world_id: int, session: Session = Depends(get_session), use
     """10-minute revision sheet: every pattern's triggers and complexity, plus the learner's own
     pitches and working code for each question they've solved or studied."""
     world = session.get(World, world_id)
-    if world is None:
+    if world is None or (world.status == "archived" and not is_owner(session, user_id)):
         raise HTTPException(404, f"unknown world {world_id}")
     patterns, solved = [], []
     for q in world.questions:
