@@ -32,6 +32,8 @@ import HolBlockingSimulator, { type HolConfig } from './HolBlockingSimulator'
 import TlsHandshakeStepper, { type TlsConfig } from './TlsHandshakeStepper'
 import UrlJourneySimulator, { type UrlJourneyConfig } from './UrlJourneySimulator'
 import TcpLifecycleSimulator, { type TcpLifecycleConfig } from './TcpLifecycleSimulator'
+import QueryPipelineStepper, { type QueryPipelineConfig } from './QueryPipelineStepper'
+import JoinMatchSimulator, { type JoinConfig } from './JoinMatchSimulator'
 import { v3Sections } from './sections'
 import './curriculum.css'
 
@@ -185,6 +187,8 @@ function SeeIt({ c }: { c: LessonV3Content }) {
           {v.simulator?.component === 'TlsHandshakeStepper' && <TlsHandshakeStepper config={v.simulator.config as unknown as TlsConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'UrlJourneySimulator' && <UrlJourneySimulator config={v.simulator.config as unknown as UrlJourneyConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'TcpLifecycleSimulator' && <TcpLifecycleSimulator config={v.simulator.config as unknown as TcpLifecycleConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'QueryPipelineStepper' && <QueryPipelineStepper config={v.simulator.config as unknown as QueryPipelineConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'JoinMatchSimulator' && <JoinMatchSimulator config={v.simulator.config as unknown as JoinConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'TrustBoundarySimulator' && <TrustBoundarySimulator config={v.simulator.config as unknown as TrustConfig} alt={v.simulator.alt} />}
           {rest.map((p, i) => <PredictCard key={i} p={p} index={i + 1} />)}
         </div>
