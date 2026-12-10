@@ -105,7 +105,7 @@ export default function FlowDiagram({ fig }: { fig: FlowFigure }) {
   const running = !reduce && loop && inView && !paused
 
   // dot: one dot walks the edges in order. Moved by ref, so React does not re-render per frame.
-  const dot = useRef<SVGCircleElement>(null)
+  const dot = useRef<SVGRectElement>(null)
   const paths = useRef<(SVGPathElement | null)[]>([])
   const [lit, setLit] = useState(-1)
   useEffect(() => {
@@ -140,7 +140,7 @@ export default function FlowDiagram({ fig }: { fig: FlowFigure }) {
           data-motion={fig.motion} data-reduce={reduce || undefined} data-running={running || undefined} data-drawn={drawn || undefined}>
           <title id={title}>{fig.alt}</title>
           <defs>
-            <marker id={`${uid}-a`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <marker id={`${uid}-a`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
               <path d="M0 0L8 4L0 8z" className="cv-flow__head" />
             </marker>
           </defs>
@@ -156,7 +156,7 @@ export default function FlowDiagram({ fig }: { fig: FlowFigure }) {
             const b = geo.boxes[i]
             return (
               <g key={n.id} className="cv-flow__node" data-accent={n.accent || undefined} data-lit={nodeLit(n.id) || undefined}>
-                <rect x={b.x} y={b.y} width={NW} height={NH} rx={10} />
+                <rect x={b.x} y={b.y} width={NW} height={NH} rx={4} />
                 <text x={b.x + NW / 2} y={b.y + (n.sub ? NH / 2 - 7 : NH / 2)} className="cv-flow__label">{n.label}</text>
                 {n.sub && <text x={b.x + NW / 2} y={b.y + NH / 2 + 10} className="cv-flow__sub">{n.sub}</text>}
               </g>
@@ -171,7 +171,7 @@ export default function FlowDiagram({ fig }: { fig: FlowFigure }) {
               <text x={e.badge.x} y={e.badge.y}>{i + 1}</text>
             </g>
           ))}
-          {!reduce && fig.motion === 'dot' && <circle ref={dot} r={5} className="cv-flow__dot" transform={`translate(${geo.edges[0] ? geo.boxes[0].x : 0} -20)`} />}
+          {!reduce && fig.motion === 'dot' && <rect ref={dot} x={-6} y={-4} width={12} height={8} rx={1.5} className="cv-flow__dot" transform={`translate(${geo.edges[0] ? geo.boxes[0].x : 0} -20)`} />}
         </svg>
       </div>
       {!reduce && (

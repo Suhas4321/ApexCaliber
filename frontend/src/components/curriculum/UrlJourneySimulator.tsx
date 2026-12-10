@@ -77,7 +77,7 @@ export default function UrlJourneySimulator({ config, alt }: { config: UrlJourne
           </span>
         </div>
         <div
-          className="h-3 w-full rounded-full overflow-hidden bg-[var(--ds-stage-bg)] border border-[var(--ds-stage-line)]"
+          className="h-2 w-full rounded-[2px] overflow-hidden bg-[var(--ds-stage-bg)] border border-[var(--ds-stage-line)]"
           role="progressbar"
           aria-label="Illustrative time to first byte compared against 600 ms cross-continent first visit"
           aria-valuemin={0}
@@ -85,7 +85,7 @@ export default function UrlJourneySimulator({ config, alt }: { config: UrlJourne
           aria-valuenow={run.networkTtfbMs}
         >
           <span
-            className="block h-full rounded-full bg-[var(--ds-stage-key)] transition-[width] duration-200 motion-reduce:transition-none"
+            className="block h-full bg-[var(--ds-stage-key)] transition-[width] duration-200 motion-reduce:transition-none"
             style={{ width: `${barPercent}%` }}
           />
         </div>
