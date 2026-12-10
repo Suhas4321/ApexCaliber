@@ -28,6 +28,10 @@ import RoundRobinSimulator, { type RRConfig } from './RoundRobinSimulator'
 import InterleavingSimulator, { type InterleavingConfig } from './InterleavingSimulator'
 import DeadlockSimulator, { type DeadlockConfig } from './DeadlockSimulator'
 import PageFaultSimulator, { type PageFaultConfig } from './PageFaultSimulator'
+import HolBlockingSimulator, { type HolConfig } from './HolBlockingSimulator'
+import TlsHandshakeStepper, { type TlsConfig } from './TlsHandshakeStepper'
+import UrlJourneySimulator, { type UrlJourneyConfig } from './UrlJourneySimulator'
+import TcpLifecycleSimulator, { type TcpLifecycleConfig } from './TcpLifecycleSimulator'
 import { v3Sections } from './sections'
 import './curriculum.css'
 
@@ -177,6 +181,10 @@ function SeeIt({ c }: { c: LessonV3Content }) {
           {v.simulator?.component === 'DeadlockSimulator' && <DeadlockSimulator config={v.simulator.config as unknown as DeadlockConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'PageFaultSimulator' && <PageFaultSimulator config={v.simulator.config as unknown as PageFaultConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'RoundRobinSimulator' && <RoundRobinSimulator config={v.simulator.config as unknown as RRConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'HolBlockingSimulator' && <HolBlockingSimulator config={v.simulator.config as unknown as HolConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'TlsHandshakeStepper' && <TlsHandshakeStepper config={v.simulator.config as unknown as TlsConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'UrlJourneySimulator' && <UrlJourneySimulator config={v.simulator.config as unknown as UrlJourneyConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'TcpLifecycleSimulator' && <TcpLifecycleSimulator config={v.simulator.config as unknown as TcpLifecycleConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'TrustBoundarySimulator' && <TrustBoundarySimulator config={v.simulator.config as unknown as TrustConfig} alt={v.simulator.alt} />}
           {rest.map((p, i) => <PredictCard key={i} p={p} index={i + 1} />)}
         </div>

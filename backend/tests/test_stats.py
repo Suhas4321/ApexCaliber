@@ -31,7 +31,7 @@ def test_stats_endpoint_structure(client: TestClient):
     assert len(data["activity_this_week"]) == 7
 
     # Worlds in mastery
-    assert len(data["world_mastery"]) >= 38
+    assert len(data["world_mastery"]) >= 37  # W40, W41 archived (networking is lessons-only)
 
     # Seals & Badges
     assert len(data["seals"]) == 7

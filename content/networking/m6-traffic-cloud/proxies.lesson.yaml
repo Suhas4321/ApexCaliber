@@ -1,0 +1,151 @@
+id: net-m6-proxies
+track: networking
+module: net-m6
+title: 'Forward vs reverse proxies: Nginx in front of your app'
+summary: The difference between a forward proxy sitting in front of clients and a reverse proxy sitting in front of your backend app to terminate TLS, enforce upload limits and forward client IPs.
+tier: B
+level: builder
+fast_track: true
+position: 2
+minutes: 7
+prereqs: [net-m4-http-wire]
+sources:
+- title: Nginx — ngx_http_proxy_module documentation
+  url: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
+- title: Nginx — ngx_http_core_module (client_max_body_size)
+  url: https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size
+
+question: "You write a Python FastAPI server running on Uvicorn at port `8000`. Why do production teams almost always place Nginx or Envoy on port `443` in front of it instead of exposing Uvicorn directly to the internet?"
+
+idea:
+  text: |-
+    A **proxy** sits in the middle of a connection and forwards requests for someone else. Which side it protects splits proxies into two opposite tools.
+
+    A **forward proxy** stands in front of **clients** (like inside an office network) to hide client IPs or enforce outbound rules. A **reverse proxy** sits in front of **servers** (like Nginx before Uvicorn) so users never hit your app directly.
+
+    Reverse proxies terminate HTTPS/TLS and route URLs like `/static` vs `/api`. They enforce upload caps (Nginx defaults `client_max_body_size` to `1 MB`, returning `413`). They also set `X-Forwarded-For` and `X-Forwarded-Proto`.
+  figure:
+    kind: code
+    lang: text
+    alt: "Nginx reverse proxy server block passing requests to localhost port 8000 with 10M body limit and X-Forwarded-For and X-Forwarded-Proto headers."
+    caption: Typical Nginx reverse-proxy block forwarding HTTPS traffic to local Uvicorn.
+    code: |
+      client_max_body_size 10M;
+      location / {
+          proxy_pass http://127.0.0.1:8000;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto $scheme;
+          proxy_read_timeout 60s;
+      }
+
+analogy:
+  text: |-
+    Picture a corporate reception desk inside a busy building. Visitors never walk straight to engineering desks. Reception checks badges (TLS), rejects huge boxes (`413`), and sends guests to the right room (`proxy_pass`).
+
+    Meanwhile, the mailroom inspects parcels leaving the building from employees. That outbound checkpoint is a forward proxy.
+  breaks: |-
+    A receptionist hands you the physical envelope directly, so you know who sent it. A reverse proxy opens a brand-new TCP connection to your backend, so your app sees the proxy's IP unless it reads `X-Forwarded-For`.
+
+example:
+  text: |-
+    A user at `203.0.113.50` uploads a photo to `https://api.example.com/avatar` behind Nginx (`10.0.1.5`). Nginx forwards locally to Uvicorn (`127.0.0.1:8000`).
+
+    Nginx terminates TLS, checks `client_max_body_size 10M`, and sets `X-Forwarded-For: 203.0.113.50` plus `X-Forwarded-Proto: https`. Without those headers, Uvicorn logs would blame `127.0.0.1` for every caller and emit broken `http://` redirects.
+
+visual:
+  intro: Compare who a forward proxy represents versus who a reverse proxy protects, and watch what changes between the client IP and your backend socket.
+  figure:
+    kind: flow
+    alt: "Forward proxy sits between clients and the internet; reverse proxy sits between the internet and your backend app servers, terminating TLS and passing X-Forwarded-For."
+    caption: Forward proxy hides and governs clients; reverse proxy shields and front-ends servers.
+    nodes:
+    - {id: cli, label: Browsers, sub: "IP: 203.0.113.50"}
+    - {id: fwd, label: Forward proxy, sub: "client-side guard"}
+    - {id: net, label: Internet, sub: public network}
+    - {id: rev, label: Reverse proxy, sub: "TLS + X-Forwarded-*", accent: true}
+    - {id: app, label: App worker, sub: "sees 127.0.0.1", accent: true}
+    edges:
+    - {from: cli, to: fwd}
+    - {from: fwd, to: net}
+    - {from: net, to: rev}
+    - {from: rev, to: app}
+  predict:
+  - prompt: You deploy FastAPI behind Nginx on the same machine without setting any `X-Forwarded-For` header. When a user at `203.0.113.50` triggers an error, which client IP address does FastAPI's `request.client.host` report?
+    choices:
+    - "`203.0.113.50`, because TCP passes original client IPs through Nginx"
+    - "`127.0.0.1` (Nginx's local socket IP), because Nginx opened a separate TCP connection to FastAPI"
+    - "`0.0.0.0`, because localhost hides source addresses"
+    answer: 1
+    reveal: A reverse proxy accepts the user's TCP connection and opens its own fresh local socket to FastAPI. Unless Nginx adds `X-Forwarded-For` (and FastAPI trusts proxy headers from `127.0.0.1`), your backend sees only Nginx's IP.
+
+real_life:
+  use: |-
+    Nearly every web service places Nginx, Envoy, Caddy, or a cloud ALB in front of app workers (`Uvicorn`, `Gunicorn`, `Node`, `Go`). Proxies shield event loops from slow uploads ("slowloris" clients) and handle TLS + HTTP/2 cleanly.
+  story:
+    label: illustrative
+    text: |-
+      A team shipped a document-upload route behind default Nginx settings. Small PDFs worked in staging, yet users uploading `2 MB` scans hit instant `413 Request Entity Too Large` errors without a single line appearing in backend logs.
+
+      Nginx rejects bodies exceeding its default `client_max_body_size` (`1M`) before proxying a byte to the app. Raising the limit on that upload location and matching `proxy_read_timeout` fixed the failures immediately.
+
+engineer_note: "Always verify three reverse proxy settings before shipping: `X-Forwarded-For`/`X-Forwarded-Proto` trust rules, upload size limits (`client_max_body_size`), and upstream timeouts (`proxy_read_timeout`)."
+
+checks:
+- prompt: What is the key difference between a forward proxy and a reverse proxy?
+  choices:
+  - A forward proxy acts on behalf of outbound clients; a reverse proxy stands in front of backend servers to accept inbound client traffic
+  - A reverse proxy only runs inside web browsers
+  - Forward proxies use UDP while reverse proxies use TCP
+  answer: 0
+  explanation: Both proxies speak TCP and HTTP. The split is which side they represent — forward proxies front client networks going out to the internet, while reverse proxies front origin servers receiving traffic from the internet.
+- prompt: Users receive `413` errors on `1.5 MB` uploads behind Nginx, and your backend application logs show zero requests arriving. What likely blocked the upload?
+  choices:
+  - TLS 1.3 forbids bodies over `1 MB`
+  - DNS TTL expired mid-upload
+  - Nginx rejected the request upfront because `client_max_body_size` defaults to `1M`
+  answer: 2
+  explanation: DNS runs before HTTP and TLS encrypts multi-megabyte streams freely. Nginx inspects `Content-Length` against `client_max_body_size` (default `1M`) and returns `413` before contacting your upstream app.
+
+deck:
+- level: core
+  question: Explain forward proxy vs reverse proxy in plain words.
+  weak: A forward proxy sends requests and a reverse proxy sends responses.
+  s15: A forward proxy stands in front of clients to filter, cache or mask their outbound traffic to the internet. A reverse proxy stands in front of servers to accept inbound requests, terminate TLS and route traffic to backend workers.
+  s45: |-
+    Both sit in the network path, yet protect opposite sides. A forward proxy is deployed by a client organization — employees or scrapers route outbound traffic through it so websites see the proxy's IP rather than individual laptops. A reverse proxy is deployed by the service owner in front of application workers (`Nginx` in front of `Uvicorn`); browsers think they are talking to one origin server while the proxy terminates TLS, enforces request limits and shields backend processes.
+  followup:
+    question: Wait — why shouldn't a backend trust `X-Forwarded-For` from *every* caller blindly?
+    answer: Any client can forge an `X-Forwarded-For` header directly; your app must only read forwarded headers arriving from trusted proxy IPs and take the rightmost untrusted hop.
+- level: why
+  question: Why not just bind Uvicorn or Node.js straight to port `443` and skip Nginx?
+  weak: Python and Node cannot bind to port `443`.
+  s15: App workers handle business logic well, yet reverse proxies buffer slow mobile clients, terminate TLS/HTTP/3 in fast C/Rust stacks, serve static files straight from disk, and enforce size and rate limits before touching app memory.
+  s45: |-
+    Exposing application workers straight to the internet ties precious worker threads or async loops to slow, untrusted mobile networks. A dedicated reverse proxy buffers incoming requests before waking the app, stops huge payloads (`413`) and slow timeouts (`504`) upfront, handles certificate reloads and HTTP/2/HTTP/3 upgrades cleanly, and can drain traffic smoothly across worker restarts.
+  followup:
+    question: What error does Nginx return if an upstream app takes longer than `proxy_read_timeout` between response chunks?
+    answer: Nginx closes the upstream connection and sends `504 Gateway Time-out` to the browser (or `502 Bad Gateway` if the backend socket closes or refuses connection).
+- level: tradeoff
+  question: What gets harder when you put a reverse proxy in front of your app?
+  weak: Nothing — reverse proxies always speed up every request.
+  s15: Every extra hop adds small latency, timeouts can collide (`504` while your app keeps running), long streams like WebSockets/SSE require explicit timeout and buffering tweaks, and client IP/HTTPS scheme detection depends on `X-Forwarded-*` headers.
+  s45: |-
+    Adding a proxy introduces another network hop and another timeout timer to coordinate with your backend and load balancer. Default proxy settings often bite teams silently: `proxy_buffering` can delay SSE tokens until a buffer fills, `proxy_read_timeout` (`60s` default) drops quiet WebSockets, and forgetting `X-Forwarded-Proto` tricks apps behind TLS termination into generating `http://` URLs.
+  followup:
+    question: What Nginx directive disables response buffering for real-time Server-Sent Events (SSE)?
+    answer: "Setting `proxy_buffering off;` in Nginx (or sending `X-Accel-Buffering: no` from the app) flushes each SSE token chunk to the client immediately."
+
+resources:
+- title: Nginx — ngx_http_proxy_module
+  url: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
+  kind: docs
+  level: builder
+  minutes: 25
+
+deeper:
+  summary: How X-Forwarded-For lists multiple proxies and why rightmost parsing stops spoofing.
+  minutes: 2
+  text: |-
+    When traffic crosses CDN -> Load Balancer -> Nginx, each proxy appends the socket IP it saw onto `X-Forwarded-For` (`<spoofed?>, <real-client>, <cdn-ip>`).
+
+    Because any malicious user can attach `X-Forwarded-For: 192.0.2.99` on their initial HTTP request, reading the leftmost IP lets attackers spoof rate limits or auth checks. Always walk from the **right** and strip only IPs belonging to proxies you control.

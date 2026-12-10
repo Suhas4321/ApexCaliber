@@ -1,0 +1,154 @@
+id: net-m2-reliability
+track: networking
+module: net-m2
+title: 'TCP reliability: sequence numbers, ACKs and retransmission'
+summary: How TCP numbers every byte, uses cumulative ACKs to confirm arrival, recovers dropped packets via fast retransmit or timers, and why packet loss turns into latency rather than errors.
+tier: B
+level: builder
+position: 4
+minutes: 7
+prereqs: [net-m2-tcp-lifecycle]
+sources:
+- title: RFC 9293 — Transmission Control Protocol (TCP)
+  url: https://www.rfc-editor.org/rfc/rfc9293
+- title: Linux tcp(7) manual page
+  url: https://man7.org/linux/man-pages/man7/tcp.7.html
+
+question: You run an API call over hotel Wi-Fi that drops 2% of IP packets. Yet your Python code never catches a "PacketDroppedError" and receives every byte intact — just much more slowly. What turns lost packets into pure delay?
+
+idea:
+  text: |-
+    TCP gives **every byte** a **sequence number**. If a sender ships bytes `1,001` to `2,000`, the next chunk starts at `2,001`.
+
+    The receiver sends back a receipt called a **cumulative acknowledgment (ACK)**. It says: "I got everything cleanly up to byte `2,001`." If `2,001..3,000` drops while `3,001..4,000` lands, the receiver keeps repeating `"ACK 2001"`.
+
+    After **3 duplicate ACKs**, the sender resends byte `2,001` immediately (**fast retransmit**). If no later packets arrive at all, a **retransmission timeout (RTO)** timer — starting at `1` second before any RTT sample (RFC 6298) — triggers the resend.
+  figure:
+    kind: flow
+    alt: "Sender transmits segment 1 (bytes 1-1000), segment 2 (1001-2000 dropped), and segment 3 (2001-3000). Receiver replies ACK 1001 repeatedly, triggering fast retransmit of segment 2."
+    caption: Cumulative ACKs point at the first missing byte so the sender detects and resends gaps.
+    nodes:
+    - {id: s1, label: "Seg 1 (1..1000)", sub: arrives OK}
+    - {id: s2, label: "Seg 2 (1001..2000)", sub: "DROPPED on wire"}
+    - {id: s3, label: "Seg 3 (2001..3000)", sub: "held out of order"}
+    - {id: ack, label: "Dup ACK 1001", sub: "triggers resend", accent: true}
+    edges:
+    - {from: s1, to: s2}
+    - {from: s2, to: s3}
+    - {from: s3, to: ack}
+
+analogy:
+  text: |-
+    Imagine mailing numbered chapters of a novel with reply postcards. Your reader writes back: "I read cleanly up to Chapter 4."
+
+    Suppose Chapter 5 gets lost while Chapters 6, 7 and 8 arrive. Your reader locks Chapters 6–8 in a drawer and mails three cards saying "Still waiting on Chapter 5!" You see the cards and immediately mail Chapter 5 again.
+  breaks: |-
+    A human reader could start skimming Chapter 6 out of curiosity. A TCP receiver delivers a single unbroken stream to your app (`recv()`), so Chapters 6–8 sit frozen inside the kernel buffer until Chapter 5 lands.
+
+example:
+  text: |-
+    Suppose a `3 KB` JSON payload travels in three `1 KB` segments at a `50 ms` RTT:
+
+    - Segment 2 (`seq 1001..2000`) drops in a router queue, while Segment 3 (`2001..3000`) arrives.
+    - The receiver ACKs `1001` (still missing byte `1001`). With too few later packets to send 3 duplicate ACKs, the **RTO** timer fires after `200 ms–1,000 ms` and resends Segment 2.
+
+    Your app gets zero packet-loss exceptions. It only sees a `200–1,000 ms` tail-latency spike.
+
+visual:
+  intro: Trace both recovery paths — fast retransmit when later segments arrive, versus a slow timeout when the very last packet drops.
+  figure:
+    kind: flow
+    alt: "Two recovery paths: later packets arriving trigger duplicate ACKs and fast retransmit in 1 RTT; silence on the last packet waits for the Retransmission Timeout timer before resending."
+    caption: Tail packet loss (no following packets for duplicate ACKs) waits for the slow RTO timer.
+    nodes:
+    - {id: drop, label: "Packet lost", sub: "gap in stream"}
+    - {id: dup, label: "Dup ACKs x3", sub: "1 RTT resend", accent: true}
+    - {id: rto, label: "No dup ACKs", sub: "slow RTO (200ms–1s)"}
+    edges:
+    - {from: drop, to: dup, label: more packets}
+    - {from: drop, to: rto, label: last packet lost}
+  predict:
+  - prompt: An app sends a tiny 300-byte HTTP request inside a single TCP segment, and that single segment gets dropped before reaching the server. Why does recovery take much longer than dropping 1 packet inside a big file download?
+    choices:
+    - Tiny requests skip TCP checksums
+    - There are no following segments to produce 3 duplicate ACKs, so the sender must wait for the slow RTO timer
+    - The client shuts down its IP address first
+    answer: 1
+    reveal: In a big download, packets right behind the dropped one trigger 3 duplicate ACKs (`fast retransmit` in ~1 RTT). When the *only* (or last) packet drops, silence forces TCP to wait out its full Retransmission Timeout (**RTO**).
+
+real_life:
+  use: |-
+    TCP hides packet drops cleanly from your code. That tricks engineers into ignoring loss until p99 latency spikes. Watch TCP retransmits (`ss -ti` or Prometheus/CloudWatch counters) to spot lossy links early.
+  story:
+    label: illustrative
+    text: |-
+      A SaaS team noticed p99 latency on tiny `200 ms` mobile API replies suddenly jumping to `1.2 seconds`, even though server trace spans never crossed `30 ms`. Packet captures showed `1.5%` packet loss on a degraded regional ISP link.
+
+      Because each API reply fit in two packets, dropping the final packet missed duplicate-ACK recovery and hit the kernel's Retransmission Timeout (`~200 ms–1 s` backoff). Adding an edge PoP closer to mobile users cut both RTT and timeout recovery drastically.
+
+engineer_note: Packet loss over TCP shows up in metrics as **p99 tail latency spikes**, not HTTP 500s — check TCP retransmission counters (`ss -ti`) whenever app logs look fast but users report stalls.
+
+checks:
+- prompt: A TCP receiver gets bytes `1..1000`, misses `1001..2000`, and then receives `2001..3000`. What sequence number does its cumulative `ACK` report?
+  choices:
+  - "`1001`, because cumulative ACK always names the next missing byte (`1001`)"
+  - "`2001`, because two out of three packets arrived"
+  - "`3001`, because byte `3000` arrived most recently"
+  answer: 0
+  explanation: A standard cumulative `ACK` confirms continuous receipt from the start (`1..1000`), so it stays stuck pointing at byte `1001` until the gap `1001..2000` arrives.
+- prompt: Under RFC 6298, before any round-trip time (RTT) sample has been measured on a brand-new TCP connection (such as a dropped initial `SYN`), what is the initial retransmission timeout (**RTO**)?
+  choices:
+  - "`10` milliseconds"
+  - "`1` second (followed by exponential backoff if lost again)"
+  - "`60` seconds"
+  answer: 1
+  explanation: RFC 6298 sets initial `RTO` to `1` second before a connection measures its actual RTT (`1s -> 2s -> 4s...` on repeated `SYN` drops), explaining why dead-IP connects stall visibly.
+
+deck:
+- level: core
+  question: How does TCP detect and recover a lost packet?
+  weak: The router texts the sender when a packet drops.
+  s15: Every TCP byte has a sequence number, and receivers send cumulative ACKs naming the next expected byte. Loss triggers either **fast retransmit** (3 duplicate ACKs from later packets) or a slower **retransmission timeout (RTO)** resend.
+  s45: |-
+    TCP assigns a sequential byte number to every byte of payload. As packets arrive in order, the receiver sends cumulative `ACK`s advancing the acknowledged watermark. When one packet drops while later packets keep arriving, the receiver holds the later data out of order and repeats the same `ACK` number (`3 duplicate ACKs`), causing **fast retransmit** in about 1 RTT. If no trailing packets arrive — or the network drops everything — TCP waits until its **RTO** timer expires (starting at 1 second per RFC 6298, dynamically tuned once RTT is known) and resends.
+  followup:
+    question: What extension lets a receiver tell the sender *which* out-of-order blocks already arrived safely behind a gap?
+    answer: "**SACK** (Selective Acknowledgment): the receiver lists received byte blocks in a TCP option so the sender resends *only* the missing holes instead of everything after the gap."
+- level: why
+  question: Why does TCP packet loss look like high tail latency rather than socket errors to application code?
+  weak: TCP hides exceptions inside HTTP 200 status codes.
+  s15: TCP shields `read()`/`recv()` by pausing delivery and retransmitting lost segments behind the scenes. Your app reads unbroken bytes once recovered, experiencing the delay of extra round trips or RTO waits (`200 ms–1 s+`).
+  s45: |-
+    Unless retransmissions fail repeatedly past the kernel retry budget (minutes later), TCP never returns an error to `recv()`. Instead, the kernel absorbs packet drops, triggers duplicate ACKs or `RTO` timers, waits for the resend to cross the network again, and finally hands your code a clean byte stream. That is why even `1–2%` loss makes p99 API response times balloon.
+  followup:
+    question: Why do dropped `SYN` packets cost even more time than mid-stream drops?
+    answer: Before handshake completion there is no RTT estimate and no trailing packets for duplicate ACKs — RFC 6298 starts `RTO` at **1 second**, doubling (`1s, 2s, 4s...`) on each lost `SYN`.
+- level: tradeoff
+  question: Why doesn't TCP set its RTO timer super aggressively (say `5 ms`) to resend lost packets faster?
+  weak: CPU clocks cannot measure milliseconds.
+  s15: If `RTO` fires too early on normal jitter or slightly reordered packets, TCP sends wasteful duplicate packets that flood routers and shrink the congestion window unnecessarily.
+  s45: |-
+    Network latency fluctuates constantly with router queues. Setting `RTO` shorter than real RTT spikes causes **spurious retransmissions**: the sender floods the wire with copies of packets that were simply arriving `10 ms` late, wasting bandwidth and mistaking jitter for network congestion. Linux computes smoothed RTT plus variance (with a conservative floor like `TCP_RTO_MIN ~200 ms`) to balance speed against false alarms.
+  followup:
+    question: When is **fast retransmit** better than relying on `RTO`?
+    answer: Fast retransmit works on ~1 RTT without waiting for a timeout floor whenever 3 later segments arrive; mechanisms like Tail Loss Probe (TLP) also send an extra probe at the tail of a flight to avoid full RTO stalls.
+
+resources:
+- title: RFC 9293 — Transmission Control Protocol (TCP)
+  url: https://www.rfc-editor.org/rfc/rfc9293
+  kind: docs
+  level: advanced
+  minutes: 45
+- title: Linux tcp(7) manual page
+  url: https://man7.org/linux/man-pages/man7/tcp.7.html
+  kind: docs
+  level: builder
+  minutes: 25
+
+deeper:
+  summary: How TCP calculates smoothed RTT and RTO variance dynamically.
+  minutes: 2
+  text: |-
+    Once TCP measures real round-trip times (`RTT`), RFC 6298 tracks both a smoothed average (`SRTT`) and its jitter (`RTTVAR`), computing `RTO = SRTT + 4 × RTTVAR`.
+
+    Notice why **jitter** matters as much as average latency: a noisy wireless link with wild `20 ms–250 ms` swings produces a high `RTTVAR`, raising `RTO` automatically so transient spikes don't trigger unnecessary resends.

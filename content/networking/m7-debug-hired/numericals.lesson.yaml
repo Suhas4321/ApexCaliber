@@ -1,0 +1,153 @@
+id: net-m7-numericals
+track: networking
+module: net-m7
+title: "Networking math: subnets, bandwidth and RTT sums"
+summary: Step-by-step worked calculations for CIDR subnet sizing (including AWS's 5 reserved IPs), transfer time vs latency, and cold vs warm HTTPS round trips.
+tier: B
+level: builder
+position: 4
+minutes: 7
+prereqs: [net-m1-cidr-subnets, net-m0-latency-bandwidth, net-m5-type-a-url]
+sources:
+- title: RFC 4632 — CIDR Address Assignment
+  url: https://www.rfc-editor.org/rfc/rfc4632
+- title: Ilya Grigorik, High Performance Browser Networking
+  url: https://hpbn.co/
+
+question: "In a round you get three quick calculations: usable AWS hosts in a `/26`, download time for 10 MB over 100 Mbps, and wait time for a first HTTPS call at 40 ms RTT. How do you work each one out cleanly without a calculator?"
+
+idea:
+  text: |-
+    Networking interview math comes down to three habits you can do in your head. Never memorize raw answers when the underlying formula takes two steps.
+
+    First, a `/n` subnet leaves `32 - n` host bits, giving `2^(32 - n)` total IPv4 addresses. Subtract `2` for classic networks, or `5` for AWS VPC subnets.
+
+    Second, speeds use **bits per second**, while file sizes use **bytes**. Always multiply megabytes by `8` to get megabits before dividing by bandwidth, then add round-trip latency.
+
+    Third, add **round trips** in order. Cold TCP + TLS 1.3 HTTPS takes `4` RTTs (`DNS + TCP + TLS + HTTP`), while a warm reused socket takes `1` RTT.
+  figure:
+    kind: code
+    lang: text
+    alt: "Cheat table of the three interview formulas: CIDR host count 2^(32-n) minus 2 or 5, transfer time equals size in bits divided by bandwidth plus latency, cold HTTPS equals 4 RTTs."
+    caption: Keep these three formulas ready for back-of-the-envelope networking math.
+    code: |-
+      1. Subnet /n   -> 2^(32 - n) IPs (-2 classic, -5 AWS)
+      2. File time   -> (MB * 8 Mbit) / Mbps + latency
+      3. Cold HTTPS  -> DNS(1) + TCP(1) + TLS(1) + HTTP(1) = 4 RTT
+         Warm HTTPS  -> HTTP(1) = 1 RTT
+
+analogy:
+  text: |-
+    Like converting miles and gallons before planning a road trip. Mixing minutes, megabytes, and megabits without matching units is where wrong guesses happen.
+
+    Once every quantity shares the same unit (`bits` for size, `ms` for time, `powers of two` for IPs), the arithmetic becomes trivial.
+  breaks: |-
+    A road trip has no fixed cost before you drive the first mile. A network does: every handshake costs one round trip before any data moves. So add the round trips, not just the transfer time.
+
+example:
+  text: |-
+    Let's work through **Problem 1** (`/26` subnet sizing) and **Problem 2** (`10 MB` file over a `100 Mbps` link with `50 ms` latency), showing every step:
+  figure:
+    kind: code
+    lang: text
+    alt: "Step-by-step arithmetic for /26 subnet (64 total IPs, 62 classic usable, 59 AWS usable) and 10 MB over 100 Mbps plus 50 ms latency (80 Mbit / 100 Mbps = 0.8 s, plus 0.05 s = 0.85 s)."
+    caption: Always show unit conversions (`MB -> Mbit`) and reserved-IP subtractions explicitly.
+    code: |-
+      Problem 1: /26 subnet
+        Host bits   = 32 - 26 = 6
+        Total IPs   = 2^6 = 64
+        Classic net = 64 - 2 (network + broadcast) = 62 usable
+        AWS VPC     = 64 - 5 (AWS reserves 5)     = 59 usable
+
+      Problem 2: 10 MB over 100 Mbps, 50 ms RTT
+        Size (bits) = 10 MB * 8 bits/byte = 80 Mbit
+        Wire time   = 80 Mbit / 100 Mbps  = 0.80 s (800 ms)
+        Total       = 0.80 s + 0.05 s     = 0.85 s (850 ms)
+
+visual:
+  intro: Now compare **Problem 3** (cold vs warm HTTPS request at `40 ms` RTT, the same model as the URL journey in module 5) and **Problem 4** (distance floor for `4,000 km` of fibre at `200,000 km/s`).
+  figure:
+    kind: code
+    lang: text
+    alt: "Worked RTT sums: cold HTTPS at 40 ms RTT takes 4 * 40 = 160 ms (DNS 1 + TCP 1 + TLS 1 + HTTP 1); warm repeat takes 1 * 40 = 40 ms. 4,000 km fibre round trip = 8,000 km / 200,000 km/s = 40 ms floor."
+    caption: Count round trips before multiplying by RTT; fibre speed (~200,000 km/s) sets the floor.
+    code: |-
+      Problem 3: First HTTPS request at 40 ms RTT (exclude server CPU)
+        Cold visits = DNS(1) + TCP(1) + TLS 1.3(1) + HTTP(1) = 4 RTT
+        Cold wait   = 4 * 40 ms = 160 ms
+        Warm repeat = HTTP(1)   = 1 * 40 ms = 40 ms
+
+      Problem 4: Fibre distance floor over 4,000 km one-way
+        Round trip  = 2 * 4,000 km = 8,000 km
+        Speed floor = 8,000 km / 200,000 km/s = 0.04 s = 40 ms
+
+  predict:
+  - prompt: "A backend service sends a `20 MB` payload (`1 MB = 8 Mbit`) over a `100 Mbps` link that has a `50 ms` round-trip latency. Ignoring TCP slow start, roughly how long does the transfer take?"
+    choices:
+    - "`0.25 s` (`20 / 100 + 0.05`)"
+    - "`1.65 s` (`160 Mbit / 100 Mbps = 1.60 s`, plus `0.05 s`)"
+    - "`1.60 s` exactly because latency only affects small packets"
+    answer: 1
+    reveal: "Convert `20 MB * 8 = 160 Mbit`, divide `160 Mbit / 100 Mbps = 1.60 s`, then add the `50 ms` (`0.05 s`) round-trip wait for `1.65 s` total."
+
+real_life:
+  use: |-
+    Interviewers love mixing units like `MB` and `Mbps`. They also ask if doubling bandwidth speeds up a tiny `1 KB` JSON API.
+
+    At `40 ms` RTT, that `1 KB` call spends almost all its time in round trips. Bandwidth upgrades barely change it.
+  story:
+    label: illustrative
+    text: |-
+      A team created `/28` subnets (`16` total IPs each) for an autoscaling microservice pool expecting `14` worker pods per subnet. After AWS reserved `5` addresses in every subnet, only `11` IPs remained usable.
+
+      During a morning traffic spike, pods failed to launch with IP exhaustion errors even though monitoring showed fewer than 12 workers running. Sizing with `2^4 - 5 = 11` upfront caught why a `/27` (`27` usable) was needed instead.
+
+engineer_note: "When an interviewer mixes `MB` and `Mbps`, pause for two seconds and say 'converting bytes to bits by multiplying by 8' out loud — it prevents silly 8x arithmetic mistakes."
+
+checks:
+- prompt: "How many total addresses and AWS-usable host addresses exist inside a `/27` IPv4 subnet?"
+  choices:
+  - "`32` total addresses; `27` usable on AWS"
+  - "`32` total addresses; `30` usable on AWS"
+  - "`64` total addresses; `59` usable on AWS"
+  answer: 0
+  explanation: "`32 - 27 = 5` host bits gives `2^5 = 32` total addresses. Subtracting the `5` addresses reserved by AWS VPC leaves `32 - 5 = 27` usable host IPs."
+- prompt: "A client (`40 ms` RTT) makes a **first-ever** HTTPS visit over TCP + TLS 1.3 (count DNS, TCP, TLS and the request), excluding server processing. What is the network wait before byte one arrives?"
+  choices:
+  - "`80 ms` (2 RTTs)"
+  - "`120 ms` (3 RTTs)"
+  - "`160 ms` (4 RTTs: DNS + TCP + TLS + HTTP)"
+  answer: 2
+  explanation: "A cold visit runs DNS (`1` RTT), TCP (`1` RTT), TLS 1.3 (`1` RTT), and HTTP request/response (`1` RTT): `4 * 40 ms = 160 ms`."
+
+deck:
+- level: core
+  question: "How do you compute usable hosts in `/26` vs `/28` on AWS, and download time for 10 MB over 100 Mbps?"
+  weak: "A `/26` has 26 hosts and 10 MB over 100 Mbps takes 0.1 seconds."
+  s15: "`/26` leaves 6 host bits (`2^6 = 64` total, `62` classic, `59` on AWS); `/28` gives `16` total (`11` on AWS). `10 MB` is `80 Mbit`, so at `100 Mbps` it takes `0.8 s` plus round-trip latency (`0.85 s` at `50 ms`)."
+  s45: |-
+    Subtract the prefix length from 32 to get host bits: `/26` leaves `6` (`2^6 = 64` IPs), `/28` leaves `4` (`2^4 = 16` IPs). Subtract `2` for classic network/broadcast or `5` for AWS reserved addresses (`59` and `11` usable). For file transfer, multiply bytes by `8` (`10 MB * 8 = 80 Mbit`), divide `80 / 100 = 0.8 s`, and add one round trip (`0.05 s`) to get `0.85 s`.
+  followup:
+    question: "How does a cold HTTPS call differ from a warm repeat call at `40 ms` RTT?"
+    answer: "Cold pays DNS (`1`) + TCP (`1`) + TLS (`1`) + HTTP (`1`) = `4 * 40 = 160 ms`; a warm keep-alive reuse skips the first three and takes `1 * 40 = 40 ms`."
+- level: why
+  question: "Why does doubling bandwidth from 100 Mbps to 200 Mbps barely speed up tiny 2 KB API responses?"
+  weak: "Because 200 Mbps only helps downloads on UDP."
+  s15: "A `2 KB` payload (`16 Kbit`) serializes in under a millisecond even at `100 Mbps`, while round-trip latency (`40–160 ms`) completely dominates total wait time."
+  s45: |-
+    Transfer time equals `bits / bandwidth` plus round-trip latency. At `100 Mbps`, sending `2 KB` (`16 Kbit`) puts bits on the wire in `0.16 ms`. Doubling bandwidth shaves only `0.08 ms`, whereas the `1–4` network round trips cost `40–160 ms` — hundreds of times longer. Reducing trips via connection pooling, HTTP/2, or nearby edge caches wins every time for chatty APIs.
+  followup:
+    question: "What physical ceiling sets a floor on cross-continent latency even with unlimited bandwidth?"
+    answer: "Light in optical fibre travels at roughly `200,000 km/s` (`200 km/ms`), so a `4,000 km` one-way hop cannot make a round trip faster than `8,000 / 200,000 = 40 ms`."
+
+resources:
+- title: RFC 4632 — CIDR Address Assignment
+  url: https://www.rfc-editor.org/rfc/rfc4632
+  kind: docs
+  level: builder
+  minutes: 25
+- title: High Performance Browser Networking
+  url: https://hpbn.co/
+  kind: docs
+  level: builder
+  minutes: 35

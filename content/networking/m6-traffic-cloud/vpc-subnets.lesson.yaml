@@ -1,0 +1,153 @@
+id: net-m6-vpc-subnets
+track: networking
+module: net-m6
+title: 'Cloud networks: VPC, public and private subnets, NAT gateway'
+summary: How cloud Virtual Private Clouds carve CIDR space into public and private subnets, how route tables separate an Internet Gateway from a NAT Gateway, and why databases belong in private subnets.
+tier: B
+level: builder
+position: 5
+minutes: 7
+prereqs: [net-m1-cidr-subnets, net-m1-nat]
+sources:
+- title: AWS VPC — How Amazon VPC works
+  url: https://docs.aws.amazon.com/vpc/latest/userguide/how-it-works.html
+- title: AWS VPC — Subnet sizing
+  url: https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html
+
+question: "You launch a PostgreSQL database and an application load balancer in the cloud. How do you ensure browsers can reach the load balancer, your app can download OS updates, and nobody on the internet can even send a packet to your database?"
+
+idea:
+  text: |-
+    A **VPC** (Virtual Private Cloud) is your isolated private IP network in the cloud, such as `10.0.0.0/16`. You split it into smaller **subnets** (`10.0.1.0/24`), each guided by a **route table** (AWS naming; GCP and Azure use different names).
+
+    A subnet is **public** when its route table sends `0.0.0.0/0` (internet traffic) to an **Internet Gateway (IGW)**. Instances with public IPs there, like load balancers, can talk with the internet both ways.
+
+    A **private subnet** has zero route to an Internet Gateway, hiding workers and databases from inbound callers. To download patches or reach external APIs outbound, it sends `0.0.0.0/0` through a **NAT Gateway** sitting in a public subnet.
+  figure:
+    kind: flow
+    alt: "Public subnet routes 0.0.0.0/0 directly to an Internet Gateway; private subnet routes 0.0.0.0/0 out through a NAT Gateway sitting inside the public subnet."
+    caption: One route-table target decides inbound vs outbound-only internet reachability.
+    nodes:
+    - {id: privrt, label: Private subnet, sub: "0.0.0.0/0 -> NAT GW"}
+    - {id: pubrt, label: Public subnet, sub: "0.0.0.0/0 -> IGW", accent: true}
+    - {id: inet, label: Internet, sub: "inbound reaches pub"}
+    edges:
+    - {from: privrt, to: pubrt, label: outbound only}
+    - {from: pubrt, to: inet, label: both ways}
+
+analogy:
+  text: |-
+    Think of an office building with a public ground-floor lobby and keycard-only staff floors upstairs. Street visitors walk straight into the lobby (public subnet), where reception (load balancer) takes orders.
+
+    Staff desks and record vaults sit upstairs behind locked doors (private subnet). Staff can dial out via reception (NAT Gateway), yet strangers cannot walk upstairs.
+  breaks: |-
+    Physical floors rely on walls and locked doors. In a cloud VPC, traffic isolation comes strictly from **route tables** plus stateful Security Groups — one misconfigured `0.0.0.0/0 -> igw` route instantly turns a "private" subnet public.
+
+example:
+  text: |-
+    Suppose your VPC is `10.0.0.0/16`, where a `local` route connects subnets inside the VPC. Public subnet `10.0.1.0/24` holds your Load Balancer and NAT Gateway (`0.0.0.0/0 -> igw-123`).
+
+    Private subnet `10.0.2.0/24` holds FastAPI pods and Postgres (`0.0.0.0/0 -> nat-456`, zero public IPs). Users only reach the load balancer, while database pods still pull security updates through the NAT Gateway.
+
+visual:
+  intro: Trace the route tables separating inbound public access via the Internet Gateway from outbound-only private subnet traffic through the NAT Gateway.
+  figure:
+    kind: flow
+    alt: "Users enter via Internet Gateway into a Public subnet holding the Load Balancer and NAT Gateway. Private subnet holds App servers and Postgres DB, receiving traffic only internally from the Load Balancer and sending outbound requests through the NAT Gateway."
+    caption: Route tables decide whether a subnet is public (IGW) or private (NAT Gateway).
+    nodes:
+    - {id: net, label: Internet, sub: "public browsers"}
+    - {id: igw, label: Internet gateway, sub: "0.0.0.0/0 <-> pub"}
+    - {id: pub, label: Public subnet, sub: "ALB + NAT Gateway", accent: true}
+    - {id: priv, label: Private subnet, sub: "App + Postgres DB", accent: true}
+    edges:
+    - {from: net, to: igw}
+    - {from: igw, to: pub, label: "inbound & out"}
+    - {from: pub, to: priv, label: "ALB -> App / NAT"}
+  predict:
+  - prompt: You deploy a NAT Gateway inside your **private** subnet alongside your database, and point the private subnet's `0.0.0.0/0` route to it. Can private instances reach the public internet now?
+    choices:
+    - No — a NAT Gateway itself needs a public subnet route to the Internet Gateway to reach external sites
+    - Only if Postgres listens on port 80
+    - Yes — NAT Gateways work identically from any subnet
+    answer: 0
+    reveal: A NAT Gateway translates private IPs into its own public Elastic IP and hands packets off to the Internet Gateway. Putting the NAT Gateway inside a private subnet leaves it trapped without an Internet Gateway route!
+
+real_life:
+  use: |-
+    Production stacks keep databases, queues, and backend pods in private subnets across two or more Availability Zones. Only public load balancers, CDN origins, and NAT Gateways sit in public subnets. Service names differ across clouds — for example, GCP uses global VPCs and Cloud NAT.
+  story:
+    label: illustrative
+    text: |-
+      A developer spun up a test Postgres instance in a cloud console and clicked "Assign public IP" inside the default subnet to query it from a laptop. Months later, a cloud bill spike and security alert revealed automated bots hammering port `5432` from dozens of countries.
+
+      Because the default subnet routed `0.0.0.0/0` directly to an Internet Gateway, giving Postgres a public IP exposed it straight to internet scanners. Moving databases strictly into private subnets and connecting via VPN or bastion access blocked unsolicited traffic completely.
+
+engineer_note: Placing an instance in a private subnet hides it from internet scanners even if a Security Group misconfiguration occurs; remember the AWS names here (`IGW`, `NAT Gateway`) correspond to different service names on GCP and Azure.
+
+checks:
+- prompt: What single route-table configuration turns a VPC subnet into a **public subnet** on AWS?
+  choices:
+  - Assigning an Amazon RDS database to that subnet
+  - Sizing the subnet CIDR to `/24` or bigger
+  - Having a route sending `0.0.0.0/0` to an **Internet Gateway (IGW)**
+  answer: 2
+  explanation: Subnet size and attached services do not make a subnet public or private. A subnet is public strictly when its route table points external default traffic (`0.0.0.0/0`) to an Internet Gateway.
+- prompt: Your backend pods sit inside a **private subnet** and must call a third-party webhook API over the internet, without allowing anyone on the internet to initiate connections back to the pods. Which setup works?
+  choices:
+  - Put the NAT Gateway inside the private subnet without an Internet Gateway
+  - Put the pods in a subnet whose `0.0.0.0/0` route points to a **NAT Gateway** located inside a public subnet
+  - Remove the `local` route inside the VPC route table
+  answer: 1
+  explanation: Removing `local` breaks VPC communication, and a NAT Gateway inside a private subnet cannot reach the internet. Deploying the NAT Gateway in a public subnet and pointing the private subnet's `0.0.0.0/0` route to it gives outbound-only internet access.
+
+deck:
+- level: core
+  question: Explain public subnets, private subnets, Internet Gateways and NAT Gateways in a cloud VPC.
+  weak: Public subnets use HTTP and private subnets use HTTPS.
+  s15: A public subnet routes external traffic (`0.0.0.0/0`) to an Internet Gateway so resources with public IPs are reachable directly. A private subnet omits that route so databases stay hidden, using a NAT Gateway in a public subnet only for outbound requests.
+  s45: |-
+    Inside an isolated cloud VPC (using AWS naming; concepts map to GCP/Azure under different names), every subnet follows an attached route table. A **public subnet** points `0.0.0.0/0` to an **Internet Gateway**, exposing load balancers and NAT Gateways to the internet. A **private subnet** has no IGW route, hiding app servers and databases from unsolicited inbound connections; pointing its `0.0.0.0/0` route to a **NAT Gateway** (placed in a public subnet) gives private machines outbound internet access for patches and API calls.
+  followup:
+    question: What happens inside the VPC if a private subnet has NO `0.0.0.0/0` route at all?
+    answer: Instances in that subnet can still reach other subnets inside the VPC via the `local` route (plus private AWS services via VPC endpoints), while blocking all public internet access completely.
+- level: why
+  question: Why keep app workers in private subnets when they already have firewall rules (Security Groups)?
+  weak: Security Groups block traffic from load balancers.
+  s15: Putting servers in a private subnet gives defence in depth — without a public IP or Internet Gateway route, internet scanners cannot even deliver a packet to your server if someone temporarily opens a Security Group rule too wide.
+  s45: |-
+    Relying solely on a firewall leaves only one mistake between your database and the public internet. In a private subnet with no public IP and no Internet Gateway route, external packets simply cannot be routed to the database at the IP layer at all. You gain clean multi-layer isolation: edge load balancers live in public subnets, while application pods and databases stay unroutable from outside.
+  followup:
+    question: How do teams access a private-subnet database safely for debugging?
+    answer: Never give the database a public IP; connect through a private VPN, an AWS SSM Session Manager tunnel, or a temporary bastion host inside a restricted subnet.
+- level: tradeoff
+  question: What costs and limits come with NAT Gateways in production?
+  weak: NAT Gateways are free because AWS includes them with every subnet.
+  s15: NAT Gateways charge per hour plus per gigabyte processed, exist per Availability Zone (so multi-AZ fault tolerance needs one per AZ), and add unnecessary egress cost if used to reach cloud storage like S3 instead of VPC endpoints.
+  s45: |-
+    Although managed NAT Gateways scale bandwidth automatically, you pay hourly fees per Availability Zone plus per-GB data-processing charges. Sending gigabytes of S3 or DynamoDB traffic from private servers through a NAT Gateway runs up surprise cloud bills and creates an AZ dependency if shared across zones. Adding free **Gateway VPC Endpoints** (for S3/DynamoDB) routes private cloud-service traffic internally without touching a NAT Gateway.
+  followup:
+    question: Wait — what breaks if two Availability Zones share one single NAT Gateway and that AZ goes down?
+    answer: Private instances in the surviving healthy AZ lose all outbound internet access until a route table is updated; high-availability VPCs deploy one NAT Gateway per Availability Zone.
+
+resources:
+- title: AWS VPC — How Amazon VPC works
+  url: https://docs.aws.amazon.com/vpc/latest/userguide/how-it-works.html
+  kind: docs
+  level: builder
+  minutes: 25
+- title: AWS VPC — Subnet sizing
+  url: https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html
+  kind: docs
+  level: builder
+  minutes: 20
+
+deeper:
+  summary: How AWS, GCP and Azure name VPCs, subnets and NAT differently.
+  minutes: 2
+  text: |-
+    Although the concepts match across clouds, names and defaults differ:
+
+    - **AWS**: VPC is regional; subnets live inside one Availability Zone; **Internet Gateway** and a managed **NAT Gateway**.
+    - **GCP**: VPC is global across regions; subnets are regional; **Cloud NAT** serves private instances without requiring a dedicated public-subnet appliance.
+    - **Azure**: called a **Virtual Network (VNet)** with **Azure NAT Gateway**; private subnets historically allowed default outbound SNAT unless explicitly locked down.

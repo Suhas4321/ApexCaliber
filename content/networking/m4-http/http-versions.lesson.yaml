@@ -1,0 +1,164 @@
+id: net-m4-http-versions
+track: networking
+module: net-m4
+title: 'HTTP/1.1 vs HTTP/2 vs HTTP/3: head-of-line blocking'
+summary: How HTTP/2 runs many streams over one TCP connection, why one dropped TCP packet still stalls every stream, and how HTTP/3 fixes that with QUIC over UDP.
+tier: A
+level: builder
+fast_track: true
+position: 2
+minutes: 8
+as_of: 2026-12
+prereqs: [net-m4-http-wire, net-m2-reliability]
+sources:
+- title: RFC 9113 — HTTP/2
+  url: https://www.rfc-editor.org/rfc/rfc9113
+- title: "RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport"
+  url: https://www.rfc-editor.org/rfc/rfc9000
+- title: RFC 9114 — HTTP/3
+  url: https://www.rfc-editor.org/rfc/rfc9114
+- title: MDN — An overview of HTTP
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
+
+question: "A web page needs three files at once: HTML, styles and JSON. HTTP/1.1 opens several connections to load them together, yet HTTP/2 stalls all three files when a single packet drops on train Wi-Fi. Why?"
+
+idea:
+  text: |-
+    **Head-of-line (HOL) blocking** means ready items stall behind a stuck item in the same queue. Browsers hit this at two different layers.
+
+    On one **HTTP/1.1** connection, replies must finish one after another (**application-layer HOL blocking**). To load files together, browsers open up to `6` separate TCP connections per host, paying extra handshakes each time.
+
+    **HTTP/2** sends many **streams** (independent request-and-reply channels) over **one** TCP socket. Yet TCP delivers one ordered byte stream. One lost packet pauses **every** HTTP/2 stream until resent (**TCP-level HOL blocking**).
+
+    **HTTP/3** replaces TCP with **QUIC** over UDP, building TLS 1.3 in. QUIC tracks packet order per stream, so loss on stream 1 only pauses stream 1.
+  figure:
+    kind: flow
+    alt: "HTTP/1.1 opens multiple TCP connections; HTTP/2 puts 3 streams into one TCP connection where one loss blocks all 3; HTTP/3 puts 3 independent streams into one QUIC connection over UDP."
+    caption: HTTP/2 removes blocking in HTTP, while HTTP/3 removes blocking in transport.
+    motion: draw
+    nodes:
+    - {id: h1, label: HTTP/1.1, sub: 1 file per TCP conn}
+    - {id: h2, label: HTTP/2, sub: N streams on 1 TCP}
+    - {id: h3, label: HTTP/3 (QUIC), sub: N independent UDP, accent: true}
+    edges:
+    - {from: h1, to: h2, label: multiplex HTTP}
+    - {from: h2, to: h3, label: isolate streams}
+
+analogy:
+  text: |-
+    Picture supermarket checkouts. **HTTP/1.1** opens 3 separate till lanes. One slow cart never blocks the others, though you pay for 3 cashiers.
+
+    **HTTP/2** puts all 3 baskets onto one giant conveyor belt. One dropped item stops the whole belt and freezes all 3 baskets. **HTTP/3** gives each basket its own mini-belt on one counter, so only lane 1 stops when an apple drops.
+  breaks: |-
+    Real supermarket checkouts don't warm up their belt speed over round trips, and you wouldn't pay a 1-round-trip handshake just to step into a queue. Also, on a clean data-centre fibre link with near-zero packet loss, HTTP/2 rarely drops a packet, so its shared belt works great.
+
+example:
+  text: |-
+    Suppose a browser fetches three files (`R1`, `R2`, `R3`) after a 1-RTT handshake. Each file takes `1` RTT, and one packet of `R1` drops (+1 RTT resend):
+
+    - **HTTP/1.1 (3 TCP connections):** `R1` takes 3 RTTs, while `R2` and `R3` finish in 2 RTTs, at the cost of 3 separate TCP handshakes.
+    - **HTTP/2 (1 TCP connection):** TCP freezes the byte stream behind `R1`'s gap, so `R1`, `R2` and `R3` all finish at **3 RTTs**.
+    - **HTTP/3 (1 QUIC connection):** only `R1` waits until **3 RTTs**, while `R2` and `R3` finish at **2 RTTs** on just 1 handshake.
+
+visual:
+  intro: Toggle packet loss on Stream 1 below to compare all three lanes side by side.
+  simulator:
+    component: HolBlockingSimulator
+    alt: "Interactive simulator comparing HTTP/1.1 (3 separate TCP connections), HTTP/2 (1 TCP connection with 3 multiplexed streams) and HTTP/3 (1 QUIC connection with 3 independent streams) across round trips, with a toggle to drop 1 packet on Stream 1."
+    config:
+      resources: [R1, R2, R3]
+      drop_stream: 1
+  predict:
+  - prompt: An app loads three resources (`R1`, `R2`, `R3`) concurrently over one HTTP/2 connection. One TCP packet belonging to `R1` is lost, while `R2` and `R3` arrive safely. Do `R2` and `R3` finish before `R1` is retransmitted?
+    choices:
+    - Yes, because HTTP/2 multiplexes streams independently
+    - No, TCP holds everything after the gap until the retransmit arrives, so all three wait
+    - Only `R2` finishes; `R3` waits
+    answer: 1
+    reveal: HTTP/2 removes head-of-line blocking at the HTTP layer, yet TCP still sees one single ordered byte stream. Until `R1`'s missing packet is retransmitted, TCP won't deliver `R2` or `R3` to the browser. In HTTP/3 (QUIC), `R2` and `R3` finish right away.
+
+real_life:
+  use: |-
+    Public websites and mobile apps gain most from HTTP/3 on lossy 4G, 5G, and public Wi-Fi, where TCP resends would freeze an entire page. Inside data centres, loss is tiny and **gRPC** requires HTTP/2, so HTTP/2 stays the backend default.
+  story:
+    label: illustrative
+    text: |-
+      A mobile shopping app migrated its API gateway from HTTP/1.1 to HTTP/2 and saw great speedups in office tests, yet checkout screens felt slower for commuters on trains. With ~2% wireless packet loss, every dropped telemetry or image packet froze the checkout API call sharing that TCP connection.
+
+      Enabling HTTP/3 (QUIC) at the edge load balancer kept each stream's loss isolated, cutting commuter tail latency without changing any app code.
+
+engineer_note: HTTP/2 removes application-layer head-of-line blocking, yet one lost TCP segment still stalls all streams on that connection. Enable HTTP/3 at your edge for mobile and wireless users, and keep HTTP/2 inside data centres where gRPC relies on it.
+
+checks:
+- prompt: A client fetches three resources at once over HTTP/2 and one TCP segment drops. At which layer are the other two streams blocked?
+  choices:
+  - Transport (TCP) layer
+  - DNS layer
+  - Application (HTTP) layer
+  answer: 0
+  explanation: It is easy to think HTTP/2 streams are fully separate, because they are separate inside HTTP. Underneath, all streams share one ordered TCP byte stream, so TCP itself holds everything behind the gap.
+- prompt: Why can HTTP/3 finish Stream 2 immediately even when a packet on Stream 1 is lost?
+  choices:
+  - HTTP/3 opens a separate TCP connection for each stream
+  - HTTP/3 skips retransmitting lost packets completely
+  - HTTP/3 runs on QUIC over UDP, where each stream has its own independent order and retransmission
+  answer: 2
+  explanation: QUIC still retransmits lost packets reliably, otherwise data would be lost, and it uses one connection rather than many TCP sockets. Because QUIC manages ordering per stream on top of UDP, loss in Stream 1 never stalls Stream 2.
+
+deck:
+- level: core
+  question: What is the difference between HTTP/1.1, HTTP/2 and HTTP/3?
+  weak: HTTP/2 is faster HTTP/1.1, and HTTP/3 is the newest version.
+  s15: HTTP/1.1 handles one response at a time per TCP connection, so browsers open multiple connections. HTTP/2 multiplexes many streams over one TCP connection, removing HTTP blocking but keeping TCP blocking. HTTP/3 uses QUIC over UDP so streams are independent.
+  s45: |-
+    On one HTTP/1.1 connection, requests wait behind each other at the HTTP layer, forcing browsers to open up to six parallel TCP connections per host. HTTP/2 solves that by framing data into multiplexed streams on one TCP connection and compressing headers with HPACK. However, TCP still treats the connection as one ordered byte stream, so one dropped packet stalls every HTTP/2 stream until retransmitted. HTTP/3 replaces TCP with QUIC over UDP, building TLS 1.3 in and separating streams at the transport layer so loss affects only one stream.
+  followup:
+    question: How does HTTP/2 cut header overhead compared with HTTP/1.1?
+    answer: HTTP/2 uses HPACK header compression, keeping a table of repeated headers like User-Agent and Cookie so subsequent requests send short index numbers instead of full text lines. (HTTP/3 uses QPACK for the same job.)
+- level: why
+  question: Why does one dropped packet stall all streams in HTTP/2, even though streams are multiplexed?
+  weak: Because HTTP/2 buffers the whole page before rendering.
+  s15: TCP knows nothing about HTTP/2 streams. It sees one ordered byte stream, so when any segment goes missing, the receiving OS kernel holds all later bytes in its buffer until the missing segment is resent.
+  s45: |-
+    TCP promises the application an unbroken, in-order sequence of bytes identified by sequence numbers. HTTP/2 interleaves frames from multiple streams inside that single TCP stream. When one TCP packet containing bytes from Stream 1 drops on the wire, bytes from Stream 2 and Stream 3 still reach the receiver, yet sit past a sequence-number gap. The receiver's TCP stack refuses to hand anything past the gap up to the HTTP/2 parser until Stream 1's retransmit arrives, stalling every stream at once.
+  followup:
+    question: Don't separate HTTP/1.1 connections also avoid stalling each other when one packet drops?
+    answer: Yes! Separate HTTP/1.1 connections isolate loss because each has its own TCP stream. The trade-off is paying a separate handshake and slow-start warm-up per connection, plus browsers cap connections per host (typically around 6).
+- level: tradeoff
+  question: If HTTP/3 removes TCP head-of-line blocking, why not turn off HTTP/2 everywhere?
+  weak: HTTP/3 cannot carry HTTPS traffic.
+  s15: On low-loss data-centre links TCP drops are rare, HTTP/2 is mature across load balancers and gRPC, and some corporate firewalls block or throttle UDP port 443, requiring browsers to fall back to HTTP/2 over TCP.
+  s45: |-
+    HTTP/3 actually requires encryption (TLS 1.3 is built into QUIC). Yet switching everything isn't free: QUIC runs over UDP, and some strict enterprise firewalls still block or rate-limit UDP traffic, forcing browsers to fall back to HTTP/2. Inside data centres, packet loss is near zero so TCP head-of-line blocking rarely triggers, while HTTP/2 tooling, observability and gRPC support are far more mature. Most teams terminate HTTP/3 at their public CDN or edge proxy and keep HTTP/2 inside the cluster.
+  followup:
+    question: How does a browser learn that a server supports HTTP/3?
+    answer: 'Usually from an `Alt-Svc` header on the first HTTP/2 response (such as `Alt-Svc: h3=":443"`) or an `HTTPS` DNS record, after which the browser tries QUIC in parallel and switches smoothly.'
+- level: scale
+  question: Why did older HTTP/1.1 apps do "domain sharding" (assets on `img1`, `img2`, `img3`), and why can that hurt HTTP/2?
+  weak: To distribute files across multiple hard disks.
+  s15: Browsers capped HTTP/1.1 connections per hostname (~6), so spreading assets across subdomains bought more parallel connections. Under HTTP/2, splitting hostnames defeats multiplexing over one shared connection and forces extra DNS, TCP and TLS work.
+  s45: |-
+    In the HTTP/1.1 era, browsers limited each hostname to about six concurrent TCP connections, so heavy pages created subdomains like `static1.example.com` and `static2.example.com` to open more parallel pipes. With HTTP/2 and HTTP/3, one connection already carries dozens of streams in parallel, and a single connection warms up TCP congestion control faster and shares header compression state. Keeping old domain sharding under HTTP/2 splits traffic back into extra DNS lookups, extra handshakes and separate connections, slowing the page down.
+  followup:
+    question: What about bundling 50 tiny icons into one giant file (sprites) under HTTP/2?
+    answer: In HTTP/1.1, bundling avoided per-file request queues. Under HTTP/2 or HTTP/3, requesting separate small assets in parallel is cheap and lets each file be cached independently without invalidating the whole bundle on one edit.
+
+resources:
+- title: RFC 9114 — HTTP/3
+  url: https://www.rfc-editor.org/rfc/rfc9114
+  kind: docs
+  level: advanced
+  minutes: 25
+- title: MDN — An overview of HTTP
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
+  kind: article
+  level: beginner
+  minutes: 20
+
+deeper:
+  summary: How HTTP/3 combines transport and TLS 1.3 handshakes into 1 RTT (and what browsers cap on HTTP/1.1).
+  minutes: 2
+  text: |-
+    In HTTP/2 over TLS, the client must finish a 1-RTT TCP handshake first and then run the TLS handshake on top. QUIC integrates TLS 1.3 directly inside its initial packets (RFC 9001), setting up transport and encryption together in 1 round trip.
+
+    For HTTP/1.1, RFC 9112 asks clients to limit parallel connections to one server. Chrome and Firefox allow 6 per host.

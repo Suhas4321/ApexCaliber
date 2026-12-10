@@ -1,5 +1,4 @@
 # Computer Networking track, curriculum v3 (docs/curriculum/03_NETWORKS.md). Lesson text lives in the module folders.
-# The old network-foundations module stays in content/learning_paths.yaml (position 9) until the migration (§ 9).
 track: networking
 citadel_id: computer_networking
 modules:
@@ -33,3 +32,93 @@ modules:
     tradeoffs:
     - Larger subnets leave room for growth but waste limited private IP space and widen broadcast domains; tiny subnets run out quickly, especially on clouds that reserve 5 addresses per subnet.
     candidate_trap: Binding a server inside a container to `127.0.0.1` instead of `0.0.0.0`, or forgetting `-p` port publishing, and wondering why the host cannot reach it.
+- id: net-m2
+  folder: m2-transport
+  title: 'Transport: ports, TCP and UDP'
+  summary: How ports and sockets split traffic across programs, why TCP guarantees delivery while UDP skips it for speed, TCP's open/close lifecycle (`TIME_WAIT` and `CLOSE_WAIT`), packet loss, congestion control, connection pooling, timeouts with jitter, and kernel socket options.
+  position: 3
+  cue_card:
+    elevator_pitch: IP finds the machine, ports find the program, TCP guarantees an ordered byte stream while UDP sends fast datagrams, and production reliability hinges on pooling connections, setting separate connect/read timeouts with jitter, and closing sockets properly.
+    pillars:
+    - A socket is a file descriptor identified by a 4-tuple (`client IP, client port, server IP, server port`); one listening socket spawns one connected socket per client.
+    - TCP uses a 3-way handshake, sequence numbers, ACKs and congestion windows (CUBIC by default on Linux) to trade extra latency for ordered delivery; UDP skips all of that for speed (DNS, voice, QUIC).
+    - "`TIME_WAIT` holds ports briefly on whichever side closed first; `CLOSE_WAIT` means the remote peer closed and your own app forgot to call `close()`."
+    - Reuse one `httpx.AsyncClient` and DB pool instead of handshaking per request, and pair separate connect/read timeouts with exponential backoff and jitter only on idempotent calls.
+    tradeoffs:
+    - Reusing persistent connections eliminates TCP + TLS handshakes yet risks stale pooled sockets; aggressive retries raise recovery speed yet can trigger thundering-herd collapse without jitter.
+    candidate_trap: Blaming the client for `TIME_WAIT` when the server closed first, mistaking `CLOSE_WAIT` for a network issue instead of an unclosed app socket, or calling UDP "unreliable so useless".
+- id: net-m3
+  folder: m3-dns
+  title: 'DNS: from a name to an address'
+  summary: How domain names resolve through stub, recursive, root, TLD and authoritative servers, record types, TTL and negative caching, plus debugging with dig and /etc/resolv.conf.
+  position: 4
+  cue_card:
+    elevator_pitch: DNS turns human names like `api.example.com` into IP addresses by walking a tree of servers from root to TLD to authoritative, while caches hold each answer (and missing-record error) for its TTL.
+    pillars:
+    - Your OS stub resolver asks a recursive resolver, which checks its cache or walks root, TLD and authoritative servers to find the IP.
+    - Records serve different jobs, including A (IPv4), AAAA (IPv6), CNAME (alias), MX (mail), TXT (verification) and NS (authoritative servers).
+    - Every record carries a TTL in seconds; resolvers also cache negative answers like NXDOMAIN up to the zone's SOA minimum TTL.
+    - Debug DNS by checking `/etc/resolv.conf` for which resolver a host uses, then running `dig` and `dig +trace` to separate stale caches from broken delegations.
+    tradeoffs:
+    - Long TTLs cut lookup latency and load on your DNS servers, but slow down cutovers when IPs change; short TTLs speed rollouts at the cost of extra queries.
+    candidate_trap: Updating an A record and expecting everyone to see the new IP immediately, or forgetting that NXDOMAIN responses from early probes stay cached too.
+- id: net-m4
+  folder: m4-http
+  title: HTTP and APIs on the wire
+  summary: Raw HTTP/1.1 messages, why HTTP/2 and HTTP/3 handle packet loss differently, server push with SSE and WebSockets, REST vs gRPC vs GraphQL, and debugging requests with curl.
+  position: 5
+  cue_card:
+    elevator_pitch: HTTP is how browsers and APIs talk once a connection is open; HTTP/2 multiplexes streams over one TCP socket, HTTP/3 moves to QUIC so lost packets only stall one stream, and real-time or internal APIs pick SSE, WebSockets, GraphQL or gRPC for the job.
+    pillars:
+    - HTTP/1.1 messages have a start line, headers, one blank line and an optional body; `Host` is mandatory so one IP can serve many domains.
+    - HTTP/2 removes HTTP-layer head-of-line blocking, yet one lost TCP segment still stalls all streams; HTTP/3 uses QUIC over UDP so streams stay independent.
+    - Use SSE for one-way text streaming like AI tokens, and WebSockets (`101 Switching Protocols`) when both client and server push frames.
+    - REST fits public APIs, GraphQL lets clients pick exact fields, gRPC puts binary Protobuf on HTTP/2 for fast internal calls, and `curl -v/-w/-I` splits slow requests by stage.
+    tradeoffs:
+    - Multiplexing and persistent connections cut handshake waste, but HTTP/2 suffers under packet loss on one TCP pipe and long-lived connections need layer-7 load balancing.
+    candidate_trap: Claiming HTTP/2 solves all head-of-line blocking, or reading cumulative `curl -w` timings without subtracting earlier stages.
+- id: net-m5
+  folder: m5-tls-journey
+  title: TLS, and the whole journey
+  summary: How TLS 1.3 agrees on encryption keys in one round trip, certificate chains and SNI, mutual TLS and replayable 0-RTT data, and the whole request journey from typing a URL to a page arriving.
+  position: 6
+  cue_card:
+    elevator_pitch: TLS 1.3 encrypts traffic and proves server identity in one round trip using key shares and CA-signed certificates, while mutual TLS authenticates clients and persistent connections cut the full URL journey down from 4 round trips to 1.
+    pillars:
+    - TLS 1.3 sends key shares in ClientHello and ServerHello so both sides derive symmetric keys without sending secrets over the wire.
+    - Certificates chain from your OS root CAs through intermediates to the server leaf; SNI names the domain in ClientHello so one IP can serve many sites.
+    - Mutual TLS uses `CertificateRequest` for service-to-service identity; 0-RTT resumption skips a round trip but is replayable, so allow it only for idempotent reads.
+    - Typing a URL runs DNS -> TCP -> TLS -> HTTP -> reverse proxy -> app -> response (4 RTTs cold over TCP+TLS 1.3, 3 RTTs on HTTP/3, 1 RTT when DNS and connections are cached).
+    tradeoffs:
+    - 0-RTT and long session caches lower handshake latency, yet expose early data to replay; shrinking CA certificate lifetimes limit leaked-key blast radius, making automated renewal mandatory.
+    candidate_trap: Calling TLS 1.3 0-RTT safe for POST writes, or citing server handler time (`10 ms`) while forgetting that 3–4 network round trips dominate first-time mobile latency.
+- id: net-m6
+  folder: m6-traffic-cloud
+  title: Traffic infrastructure and the cloud
+  summary: Stateless vs stateful firewalls, forward and reverse proxies, L4 vs L7 load balancers and health checks, CDN edge caching, VPC public and private subnets, security groups vs NACLs, and VPNs.
+  position: 7
+  cue_card:
+    elevator_pitch: Real traffic rarely hits your app server directly; edge CDNs cache static and public responses, reverse proxies and L4/L7 load balancers terminate TLS and check health, and cloud VPC subnets with stateful firewalls isolate your database from the internet.
+    pillars:
+    - Reverse proxies terminate TLS, pass `X-Forwarded-For` and enforce body-size and read limits; L7 load balancers inspect paths and `/health` status codes, while L4 routes raw TCP/UDP packets fast.
+    - CDNs cache at nearby edge PoPs using `Cache-Control` (`s-maxage`, `no-cache` vs `no-store`, `private`) and cache keys (`Vary`).
+    - VPC public subnets route `0.0.0.0/0` to an Internet Gateway; private subnets have no direct inbound internet path and use a NAT Gateway for outbound-only calls.
+    - Stateful firewalls and Security Groups automatically allow return traffic for open outbound requests, whereas stateless firewalls and Network ACLs check every rule in numbered order in both directions.
+    tradeoffs:
+    - Deeper edge inspection (L7 routing, cookie stickiness, CDN caching) adds features and saves origin load, at the cost of TLS decryption CPU, WebSocket proxy tuning and stale-cache risk.
+    candidate_trap: Writing a shallow `/health` endpoint that always returns `200 OK` without checking the database, or putting a database in a public subnet because you confused an Internet Gateway with a NAT Gateway.
+- id: net-m7
+  folder: m7-debug-hired
+  title: Debugging and getting hired
+  summary: A layer-by-layer checklist for broken connections, reading tcpdump handshakes, an interview map of 15 recurring networking questions, and timed subnet and latency math.
+  position: 8
+  cue_card:
+    elevator_pitch: Real outages and interviews both test the same skill — isolate DNS, TCP, TLS and HTTP one step at a time, turn packet symptoms into exact mechanisms, and check round trips and subnet sizes with quick back-of-the-envelope math.
+    pillars:
+    - Debug broken connections from the bottom up with `dig` (DNS), `nc -vz` (TCP), `openssl s_client` (TLS) and `curl -v` (HTTP).
+    - Separate "Connection refused" (server sent a reset because no app listens on that port) from "Timed out" (packets vanished, usually a firewall drop).
+    - Capture packets only with authorization (`sudo` and traffic you own) using `tcpdump -i any -n port 443` and inspect `[S]`, `[S.]` and `[.]` handshake flags.
+    - Structure interview answers as definition, mechanism, backend consequence and trade-off, and keep subnet powers of two and RTT sums automatic.
+    tradeoffs:
+    - Live packet capture proves what truly crossed the wire, yet adds CPU load, disk volume and privacy risk compared with checking logs and `curl`/`dig` first.
+    candidate_trap: Restarting servers or guessing app bugs before checking whether `nc -vz` sees "Connection refused" or "Timed out", or citing HTTP server time without counting round trips.

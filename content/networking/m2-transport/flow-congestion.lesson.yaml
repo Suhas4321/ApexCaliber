@@ -1,0 +1,151 @@
+id: net-m2-flow-congestion
+track: networking
+module: net-m2
+title: 'Flow control and congestion control: CUBIC, BBR and slow start'
+summary: Why flow control protects the receiver while congestion control protects network routers, why new TCP connections ramp up via slow start (`initcwnd = 10`), and how Linux CUBIC differs from BBR.
+tier: B
+level: builder
+position: 5
+minutes: 7
+prereqs: [net-m2-reliability]
+sources:
+- title: High Performance Browser Networking (Ilya Grigorik)
+  url: https://hpbn.co/
+- title: RFC 9438 — CUBIC for Fast and Long-Distance Networks
+  url: https://www.rfc-editor.org/rfc/rfc9438
+
+question: You buy a fast 1 Gbps link across a clean network, yet opening a brand-new TCP connection only sends ~14 KB in the first round trip before ramping up. Why doesn't a new socket blast at 1 Gbps immediately?
+
+idea:
+  text: |-
+    Sending faster than the peer or the network can handle drops packets quickly. TCP prevents overload using two sliding **windows**. A window limits bytes in flight before an ACK arrives.
+
+    **Flow control** uses the receiver's **receive window (`rwnd`)**. The peer warns: "my app is behind on reading, only send `32 KB` right now." **Congestion control** uses the sender's **congestion window (`cwnd`)** to protect shared routers on the path.
+
+    In **slow start**, a new socket starts at **10 segments** (`initcwnd = 10`, RFC 6928, about `14.6 KB`). It doubles every round trip until loss or a cap stops it. Linux uses **CUBIC** (`RFC 9438`) by default, while **BBR** is a tuned option some services enable.
+  figure:
+    kind: flow
+    alt: "TCP sends the smaller of the sender's congestion window cwnd (protects network routers) and the receiver's rwnd (protects receiver app buffer)."
+    caption: In-flight bytes stay capped by `min(cwnd, rwnd)`.
+    nodes:
+    - {id: rwnd, label: "Flow ctrl (rwnd)", sub: "recv buffer limit"}
+    - {id: cwnd, label: "Congestion (cwnd)", sub: "network road limit", accent: true}
+    - {id: send, label: "Max in flight", sub: "min(cwnd, rwnd)", accent: true}
+    edges:
+    - {from: rwnd, to: send}
+    - {from: cwnd, to: send}
+
+analogy:
+  text: |-
+    **Flow control** is your coworker waving: `"Slow down, my desk is full."` Even if the delivery road is wide open, their inbox has no space left.
+
+    **Congestion control** is a highway bridge traffic jam. Even if your coworker's desk is huge, sending too many trucks at once stalls the road for everyone.
+  breaks: |-
+    A highway sign warns trucks *before* entering the bridge. Standard packet-loss algorithms like **CUBIC** only learn a router is full *after* a packet drops inside the queue (whereas BBR probes bottleneck bandwidth and minimum latency continuously).
+
+example:
+  text: |-
+    Suppose a `200 KB` response leaves a server (`1,460` bytes per segment) over a `100 ms` RTT link with zero loss:
+
+    - **RTT 1:** sends `10` segments (`~14.6 KB`)
+    - **RTT 2:** doubles to `20` segments (`~29.2 KB`)
+    - **RTT 3:** doubles to `40` segments (`~58.4 KB`)
+    - **RTT 4:** doubles to `80` segments (`~116.8 KB`), finishing the `200 KB` transfer in `4` round trips (`400 ms`).
+
+visual:
+  intro: Look at how slow start doubles the congestion window (`cwnd`, in 1,460-byte segments) each round trip from RFC 6928's `initcwnd = 10`.
+  figure:
+    kind: bars
+    alt: "Congestion window growth across round trips in slow start: RTT 1 = 10 segments, RTT 2 = 20 segments, RTT 3 = 40 segments, RTT 4 = 80 segments."
+    caption: Slow start doubles `cwnd` (segments per round trip) from 10 to 80 across 4 RTTs.
+    unit: plain
+    bars:
+    - {label: "RTT 1 (init)", value: 10}
+    - {label: RTT 2, value: 20}
+    - {label: RTT 3, value: 40}
+    - {label: RTT 4, value: 80}
+  predict:
+  - prompt: A new TCP connection starts in slow start (`initcwnd = 10` segments, ~14.6 KB). Approximately how many round trips does a single fresh connection take to send ~100 KB (`~70` segments) if the link has zero loss?
+    choices:
+    - "`50` round trips, adding 1 segment per trip"
+    - "`1` round trip (`10` segments sends all 100 KB)"
+    - "`4` round trips (`10 + 20 + 40 = 70` cumulative across flights 1–3, plus earlier setup/ACK rounds — finishing in `3–4` data flights)"
+    answer: 2
+    reveal: Slow start doubles exponentially (`10 -> 20 -> 40 -> 80`), reaching `70` cumulative segments (`~102 KB`) by the 3rd–4th round trip, rather than linear `1`-segment steps or fitting everything in RTT 1.
+
+real_life:
+  use: |-
+    Every new TCP socket restarts **slow start** at `10` segments. Idle sockets shrink down again when `tcp_slow_start_after_idle` is enabled. Reusing warm HTTP/2 connections keeps `cwnd` warmed up for fast replies.
+  story:
+    label: illustrative
+    text: |-
+      A team hosted large `400 KB` JSON search payloads over fresh short-lived HTTP connections to users 120 ms away. Even though servers sat on 10 Gbps links, mobile pages stalled for half a second on every download.
+
+      Switching to persistent pooled HTTP/2 connections skipped repeated 3-way handshakes and avoided restarting slow start at 10 segments on every response. Median JSON download latency dropped smoothly.
+
+engineer_note: Remember **CUBIC** (`RFC 9438`) is Linux's default congestion control, `cwnd` restarts small (`10` segments) on new connections, and **BBR** is a tuned option rather than a universal Linux default.
+
+checks:
+- prompt: What is the difference between TCP **flow control** (`rwnd`) and **congestion control** (`cwnd`)?
+  choices:
+  - Flow control protects the **receiver's** buffer from overflowing; congestion control protects shared **network routers** from collapsing
+  - Flow control only applies to UDP; congestion control applies to DNS
+  - Both measure the exact same limit on the sender's CPU
+  answer: 0
+  explanation: Flow control (`rwnd`) comes from the peer's advertised socket buffer ("my desk is full"), whereas congestion control (`cwnd`) comes from the sender observing packet drops or RTT growth along intermediate routers ("traffic jam on the road").
+- prompt: Why does a 1 Gbps connection over a high-latency cross-ocean path (`150 ms` RTT) take noticeably longer to reach full speed on a fresh socket than over a `1 ms` LAN link?
+  choices:
+  - Light travels slower on cross-ocean fibre for UDP only
+  - Slow start scales `cwnd` once per round trip (`RTT`), so doubling from `10` segments across `150 ms` hops takes seconds compared with milliseconds on a LAN
+  - Cross-ocean routers disable `rwnd`
+  answer: 1
+  explanation: Speed doesn't jump until acknowledgments return. On a `150 ms` RTT, four slow-start doublings consume `600 ms` just warming up the window — which is why long-distance links depend on connection reuse.
+
+deck:
+- level: core
+  question: Distinguish flow control, congestion control and slow start.
+  weak: Congestion control stops two browsers from opening the same URL.
+  s15: Flow control caps sending at the receiver's free buffer (`rwnd`). Congestion control caps sending at the network's estimated capacity (`cwnd`), starting small (`10` segments in slow start) and doubling each RTT until approaching loss.
+  s45: |-
+    TCP enforces `in_flight <= min(cwnd, rwnd)`. **Flow control** uses `rwnd` (sent in every ACK header) so a fast server cannot overwhelm a busy phone app that hasn't called `recv()` yet. **Congestion control** uses `cwnd` on the sender so millions of flows share Internet routers fairly: new connections start at `10` segments (**slow start**, RFC 6928) and double each round trip before switching to gentler growth (**congestion avoidance**, controlled by Linux's default **CUBIC** or alternatives like **BBR**).
+  followup:
+    question: What happens when an app stops calling `recv()` on an open TCP socket?
+    answer: Its receive buffer fills up until it advertises `rwnd = 0` (**zero window**), pausing the sender completely without dropping the connection!
+- level: why
+  question: Why does connection reuse matter even for bandwidth-heavy downloads, not just tiny API JSON?
+  weak: Old TCP connections compress JSON payloads more tightly.
+  s15: A brand-new connection starts at `initcwnd = 10` (`~14.6 KB`) and wastes several round trips climbing in slow start. Reusing a warm connection starts with a larger `cwnd` right away.
+  s45: |-
+    On short-lived requests across `100 ms+` links, fresh TCP sockets spend most of their life stuck in slow start (plus 1 RTT handshake) at a fraction of available bandwidth. Keeping a long-lived HTTP/2 or backend pool lets traffic cruise in congestion avoidance with a warmed-up window (watching out for `tcp_slow_start_after_idle` on Linux, which resets `cwnd` after idle gaps unless turned off).
+  followup:
+    question: Does switching to **BBR** make CUBIC obsolete everywhere?
+    answer: No — Linux ships **CUBIC** (`RFC 9438`) as its default; BBR helps on lossy/long-distance paths, yet can compete aggressively with CUBIC flows or inflate queues depending on bottleneck buffers.
+- level: tradeoff
+  question: How do loss-based **CUBIC** (Linux default) and **BBR** differ when routers have tiny vs giant buffers (**bufferbloat**)?
+  weak: CUBIC is only for IPv4 and BBR is only for IPv6.
+  s15: CUBIC speeds up until a packet drops inside a full router queue (inflating latency in giant queues). BBR models delivery bandwidth and minimum RTT instead, keeping queues low without relying on packet drops.
+  s45: |-
+    Because **CUBIC** (Linux's standard default) detects congestion only when a router overflows and drops a packet, oversized router buffers (**bufferbloat**) fill with seconds of queued traffic before CUBIC slows down. **BBR** measures actual bottleneck delivery rate and baseline RTT to pace packets smoothly without filling queues, which some large CDNs use for media and WAN delivery — though BBR and CUBIC fairness mixes require careful testing before changing kernel defaults.
+  followup:
+    question: Why do modern apps need large TCP receive window scaling (`RFC 7323`) on fast long-distance links?
+    answer: Standard 16-bit `rwnd` maxes out at `64 KB` — too small to fill the bandwidth-delay product (`BDP`) of a 1 Gbps × 100 ms pipe (`12.5 MB`!). Window scaling shifts `rwnd` up to gigabytes.
+
+resources:
+- title: High Performance Browser Networking (Ilya Grigorik)
+  url: https://hpbn.co/
+  kind: article
+  level: builder
+  minutes: 45
+- title: RFC 9438 — CUBIC Congestion Control
+  url: https://www.rfc-editor.org/rfc/rfc9438
+  kind: docs
+  level: advanced
+  minutes: 45
+
+deeper:
+  summary: Computing bandwidth-delay product (BDP) to size buffers for fast links.
+  minutes: 2
+  text: |-
+    To keep a pipe full at maximum throughput, you must keep `bandwidth × RTT` bytes in flight (**Bandwidth-Delay Product**, BDP). On a `1 Gbps` (`125 MB/s`) link at `100 ms` (`0.1 s`) RTT, `BDP = 125 × 0.1 = 12.5 MB`.
+
+    Original TCP's `65,535`-byte `rwnd` header field capped throughput far below `1 Gbps` on long paths until **RFC 7323** window scaling added a bit-shift multiplier during the `SYN` handshake.

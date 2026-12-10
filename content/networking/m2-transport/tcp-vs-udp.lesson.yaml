@@ -1,0 +1,153 @@
+id: net-m2-tcp-vs-udp
+track: networking
+module: net-m2
+title: 'TCP vs UDP: reliable byte stream vs fast datagrams'
+summary: Why TCP trades handshake and retransmission delays for guaranteed in-order byte delivery, while UDP skips delivery guarantees so DNS, voice calls and QUIC stay fast.
+tier: B
+level: beginner
+fast_track: true
+position: 2
+minutes: 7
+prereqs: [net-m2-ports-sockets]
+legacy_ids: [net-transport]
+sources:
+- title: High Performance Browser Networking (Ilya Grigorik)
+  url: https://hpbn.co/
+- title: Beej's Guide to Network Programming
+  url: https://beej.us/guide/bgnet/
+
+question: You are on a video call when your Wi-Fi drops one packet. Your friend's voice skips for a tiny blink and keeps going. Why doesn't a video call pause for half a second to resend that old syllable the way an HTTP API download does?
+
+idea:
+  text: |-
+    **Transport protocols** sit just above IP and decide *how* bytes arrive. Most internet traffic uses either **TCP** or **UDP**.
+
+    **TCP** (Transmission Control Protocol) connects first, numbers bytes, sends **ACK** receipts, fixes order, and resends lost data. Because one lost packet pauses later bytes until the resend arrives, reliability adds delay.
+
+    **UDP** (User Datagram Protocol) sends standalone **datagrams** right away with no handshake or built-in resends. UDP is not broken — skipping guarantees makes it ideal for live voice/video, single-packet **DNS**, and **QUIC** (HTTP/3).
+  figure:
+    kind: flow
+    alt: "TCP checks order and resends a dropped packet before delivering bytes to the app; UDP delivers each datagram straight to the app right away without pausing for dropped packets."
+    caption: TCP holds later data to preserve order; UDP delivers datagrams as they land.
+    nodes:
+    - {id: tcp, label: TCP stream, sub: "handshake + ordered", accent: true}
+    - {id: tdrop, label: Wait + resend, sub: "pauses on loss"}
+    - {id: udp, label: UDP datagrams, sub: "no handshake"}
+    - {id: ufast, label: Deliver now, sub: "app decides next"}
+    edges:
+    - {from: tcp, to: tdrop}
+    - {from: udp, to: ufast}
+
+analogy:
+  text: |-
+    **TCP** is mailing a long book by registered post. Every page is numbered, the receiver signs receipts, and missing pages are re-mailed before they read ahead.
+
+    **UDP** is calling out updates across a noisy room. Nobody signs receipts, words arrive immediately, and missed words are simply skipped as fresh news follows.
+  breaks: |-
+    In a room you can shout to everyone at once, and nobody controls how fast you talk. Even though UDP omits built-in congestion control, good real-time apps (like video calls or QUIC) still pace their own sending rate so they don't flood the network.
+
+example:
+  text: |-
+    Compare fetching JSON (`GET /orders/42`) over **TCP** vs a DNS lookup over **UDP**:
+
+    - REST and HTTP/2 APIs need every JSON brace in exact order, so they run on **TCP**.
+    - A standard DNS lookup fits inside one tiny **UDP** datagram to port `53`. Getting one reply takes `1` RTT with zero handshake overhead (DNS retries if silent).
+
+visual:
+  intro: Watch what separates TCP's connection, ordering and retransmission pipeline from UDP's minimal header-and-send path.
+  figure:
+    kind: flow
+    alt: "TCP connects first, orders numbered segments and resends lost data for HTTP and databases; UDP sends immediate datagrams with an 8-byte header for DNS, live video and QUIC."
+    caption: Choose TCP when every byte must arrive intact; choose UDP when speed or custom transport control wins.
+    nodes:
+    - {id: app, label: App chooses, sub: "API vs DNS/media"}
+    - {id: tcpl, label: TCP (20B+ hdr), sub: "APIs, DBs, HTTP/2", accent: true}
+    - {id: udpl, label: UDP (8B hdr), sub: "DNS, voice, QUIC"}
+    edges:
+    - {from: app, to: tcpl, label: exact order}
+    - {from: app, to: udpl, label: low latency}
+  predict:
+  - prompt: During a live online FPS game, a UDP packet carrying player coordinates from 100 ms ago gets lost in transit. What does UDP do?
+    choices:
+    - UDP freezes the game for a full second until the old coordinates are resent
+    - UDP does nothing — it delivers the newer coordinates arriving right behind it, leaving the game free to skip stale data
+    - UDP automatically converts the socket to TCP
+    answer: 1
+    reveal: Old player coordinates from 100 ms ago are already stale once newer coordinates arrive! UDP skips ordering and automatic retries so fresh state reaches the player right away.
+
+real_life:
+  use: |-
+    Backends default to **TCP** for REST, gRPC, PostgreSQL, Redis, and Kafka because missing one byte breaks SQL or JSON. Pick **UDP** for DNS, `StatsD` metrics, live audio/video, gaming, or **HTTP/3 (QUIC)**, which builds per-stream reliability on top of UDP.
+  story:
+    label: illustrative
+    text: |-
+      A studio built a multiplayer position-sync service on TCP because "TCP guarantees delivery." Whenever one player experienced brief packet loss on mobile, their screen froze completely for two seconds, then snapped forward as TCP flushed dozens of buffered updates at once.
+
+      Moving movement updates onto UDP allowed the client to apply the latest position immediately and discard older lost ticks, making gameplay smooth even on imperfect Wi-Fi.
+
+engineer_note: Never treat UDP as "broken TCP" — TCP guarantees an ordered byte stream by trading latency on packet loss, while UDP gives apps direct control over timing and retries.
+
+checks:
+- prompt: Which workloads are the strongest fit for **UDP** rather than plain TCP?
+  choices:
+  - Live voice calls, single-packet DNS queries and HTTP/3 (QUIC)
+  - Downloading a 50 MB software installer archive
+  - PostgreSQL transactions and bank transfers
+  answer: 0
+  explanation: Databases, bank transfers and file installers break if even one byte goes missing or out of order, so they rely on TCP. Live audio, short DNS queries and QUIC pick UDP to avoid handshake delay and stalled packet queues.
+- prompt: A live dashboard wants zero missing records and strict exact order, so a team switches from UDP to TCP. Which downside must they accept when a packet is lost on the wire?
+  choices:
+  - TCP doubles the MTU to 3,000 bytes
+  - TCP silently drops corrupted packets without telling the app
+  - TCP holds later packets at the receiver until the lost packet is retransmitted, turning loss into latency spikes
+  answer: 2
+  explanation: TCP does not drop bytes silently or alter Ethernet MTU. To keep its ordered byte stream intact, TCP buffers later packets until the missing gap is filled, causing head-of-line delay.
+
+deck:
+- level: core
+  question: Compare TCP and UDP, and say when you pick each one.
+  weak: TCP is reliable and fast; UDP is unreliable and only for video.
+  s15: TCP establishes a connection and guarantees ordered, lossless byte delivery via handshakes, ACKs and resends — best for APIs, HTTP and databases. UDP sends fast connectionless datagrams without guarantees — best for DNS, live media and QUIC.
+  s45: |-
+    TCP provides a reliable, ordered byte stream: both sides handshake first, number bytes, acknowledge receipt and retransmit lost packets, pausing later data until gaps close. That makes TCP essential for REST APIs, file downloads and SQL databases. UDP skips connection setup, ordering and automatic retries, wrapping messages in an 8-byte header — making it ideal for latency-sensitive live audio/video, single-packet DNS lookups and QUIC (which adds reliability per stream in user space).
+  followup:
+    question: Does TCP preserve message boundaries (for example, turning two `send()` calls into two `recv()` calls)?
+    answer: No! TCP is a continuous **byte stream** (`Application` code must frame messages with length prefixes or delimiters like `\n`), whereas UDP delivers discrete **datagrams** one message at a time.
+- level: why
+  question: Why did HTTP/3 (QUIC) move from TCP onto UDP instead of changing TCP directly?
+  weak: TCP cannot encrypt packets.
+  s15: Changing TCP inside OS kernels and middleboxes across millions of routers takes decades, and TCP enforces one global stream order. Building QUIC on UDP ships independent streams and TLS 1.3 cleanly in user space.
+  s45: |-
+    Firewalls, home routers and OS kernels inspect TCP headers everywhere and frequently drop unfamiliar TCP extensions. Because routers already forward plain UDP packets reliably, building QUIC on top of UDP let engineers bundle TLS 1.3 and independent stream recovery right inside browsers and proxies without waiting for kernel updates across the internet.
+  followup:
+    question: Wait — if QUIC runs on UDP, can packet loss go permanently unrecovered in HTTP/3?
+    answer: No! UDP itself doesn't retransmit, yet QUIC adds its own packet numbering, ACKs and retransmissions per stream on top of UDP so HTTP/3 stays 100% lossless.
+- level: tradeoff
+  question: What is the latency vs reliability trade-off between TCP and UDP?
+  weak: UDP always loses half of its packets.
+  s15: On clean networks UDP drops very few packets and avoids TCP's handshake + stall delay, while TCP guarantees exact arrival at the cost of at least 1 handshake RTT upfront and head-of-line pauses whenever any packet drops.
+  s45: |-
+    TCP removes retry bugs from your application code at the price of a 1-RTT 3-way handshake, a 20-byte+ header and stalling every queued byte whenever one packet is delayed or lost. UDP skips handshake latency and stalls entirely, yet pushes responsibility onto your application if packet loss or reordering matters — and requires your app to avoid overwhelming congested links.
+  followup:
+    question: Why does standard DNS use UDP first, then occasionally switch to TCP?
+    answer: Normal small queries finish in one round trip over UDP without handshake delay; if a reply is too big (truncated) or needs a large zone transfer, DNS retries cleanly over TCP.
+
+resources:
+- title: High Performance Browser Networking (Ilya Grigorik)
+  url: https://hpbn.co/
+  kind: article
+  level: builder
+  minutes: 45
+- title: Beej's Guide to Network Programming
+  url: https://beej.us/guide/bgnet/
+  kind: docs
+  level: beginner
+  minutes: 45
+
+deeper:
+  summary: Byte streams vs datagrams, and why TCP apps need framing.
+  minutes: 2
+  text: |-
+    When your Python code calls `sock.send(b"hello")` and `sock.send(b"world")` on **UDP**, the receiver reads two separate datagrams (`b"hello"` then `b"world"`). If your buffer is too short, excess bytes in a UDP datagram are truncated.
+
+    On **TCP**, two `send()` calls can arrive merged into one `b"helloworld"` read or split mid-word into `b"hel"` and `b"loworld"`. That is why TCP protocols like HTTP add explicit boundaries (`\r\n\r\n`, `Content-Length`) on top of the byte stream.

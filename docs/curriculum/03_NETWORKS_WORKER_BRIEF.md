@@ -65,6 +65,11 @@ Added after the M1 review, where every lesson opened the same way and leaned on 
 ```bash
 /home/suhas/Desktop/DSA/backend/.venv/bin/python scripts/validate_curriculum.py
 ```
+```bash
+/home/suhas/Desktop/DSA/backend/.venv/bin/python scripts/prose_check.py "content/networking/<folder>/*.lesson.yaml"
+```
+Every lesson must print `ok` (average 16 words per sentence or less; M0 averages about 14). Split every sentence it warns about unless it is a list after a colon.
+
 If you touched `frontend/`: `npx tsc --noEmit`, `npm run build` and `npm run test:journey` in `frontend/`. All must pass. Paste their last lines in your report.
 
 ## 6. Commit and report

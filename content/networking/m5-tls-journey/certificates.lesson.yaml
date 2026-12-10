@@ -1,0 +1,154 @@
+id: net-m5-certificates
+track: networking
+module: net-m5
+title: 'Certificates, trust chains, SNI and expiry'
+summary: How Certificate Authorities prove a server owns its domain, why SNI sits in plaintext ClientHello, and why shrinking certificate lifetimes make automated renewal mandatory.
+tier: B
+level: builder
+fast_track: true
+position: 2
+minutes: 7
+prereqs: [net-m5-tls]
+as_of: "2026-12"
+sources:
+- title: Let's Encrypt FAQ
+  url: https://letsencrypt.org/docs/faq/
+- title: CA/Browser Forum Baseline Requirements
+  url: https://cabforum.org/working-groups/server/baseline-requirements/requirements/
+- title: RFC 6066 — Transport Layer Security (TLS) Extensions
+  url: https://www.rfc-editor.org/rfc/rfc6066
+
+question: "Key exchange stops listeners from reading traffic, yet an attacker sitting on your router could swap in their own key share and read everything. How does your browser know it really reached your bank?"
+
+idea:
+  text: |-
+    A **TLS certificate** ties a domain name (inside Subject Alternative Names) to the server's public key and expiry date. A trusted **Certificate Authority (CA)** signs it. Your browser or OS already trusts that CA.
+
+    Servers send a **chain of trust**. An offline **Root CA** signs an **Intermediate CA**, which signs your server's **leaf certificate**. Because one IP often serves many domains, the client names its domain upfront using **SNI** (`Server Name Indication`, RFC 6066 § 3) in `ClientHello`.
+
+    Under CA/B Forum ballot SC-081, max public certificate lifetimes keep shrinking. Limits drop from `200` days (15 Mar 2026) to `100` days (15 Mar 2027) and `47` days (15 Mar 2029). Automated renewal is mandatory.
+  figure:
+    kind: bars
+    alt: "Maximum public TLS certificate lifetime schedule: 200 days from March 2026, 100 days from March 2027, and 47 days from March 2029 under CA/B Forum ballot SC-081."
+    caption: Maximum public certificate lifetime (days) under CA/B Forum ballot SC-081.
+    unit: plain
+    bars:
+    - {label: "Mar 2026 (days)", value: 200}
+    - {label: "Mar 2027 (days)", value: 100}
+    - {label: "Mar 2029 (days)", value: 47}
+
+analogy:
+  text: |-
+    Picture checking a passport against an official list. You trust the government's stamp (Root CA). That stamp authorizes local passport offices (Intermediate CA) to issue individual passports (leaf certificates).
+
+    When a traveller steps up, you check three things. You verify the signature, read the name, and confirm the passport hasn't expired.
+  breaks: |-
+    Passports last five or ten years, whereas public web certificates expire in months (and eventually 47 days). Passports also do not need an SNI field before walking up to a single multi-tenant booth.
+
+example:
+  text: |-
+    One cloud load balancer at `203.0.113.10` serves both `api.example.com` and `shop.example.org`. When opening TLS, your app sends `server_name: api.example.com` via SNI inside `ClientHello`.
+
+    The proxy reads that name before picking any certificate. It sends `api.example.com`'s leaf certificate plus its Intermediate CA, then signs `CertificateVerify`. Without SNI, it could only guess one default certificate and fail the other domain.
+
+visual:
+  intro: Follow the signature chain from your device's built-in trust store down to a server's certificate, with SNI picking the right leaf on a shared IP.
+  figure:
+    kind: flow
+    alt: "Chain of trust: OS Root CA store trusts an Intermediate CA signature, which trusts the server's leaf certificate selected by SNI in ClientHello."
+    caption: Your device verifies signatures backwards up to a pre-installed Root CA.
+    nodes:
+    - {id: root, label: Root CA, sub: "in OS/browser store", accent: true}
+    - {id: inter, label: Intermediate CA, sub: "signed by Root"}
+    - {id: leaf, label: Leaf certificate, sub: "picked via SNI"}
+    - {id: client, label: Browser verifies, sub: "name, chain, expiry", accent: true}
+    edges:
+    - {from: root, to: inter, label: signs}
+    - {from: inter, to: leaf, label: signs}
+    - {from: leaf, to: client, label: checked by}
+  predict:
+  - prompt: You run two distinct HTTPS domains (`api.example.com` and `shop.example.org`) behind one load-balancer IP address (`203.0.113.10`). Why can't the server just wait for the HTTP `Host` header to pick the right certificate?
+    choices:
+    - TLS requires the server to send its certificate *before* HTTP requests are encrypted and sent
+    - Load balancers only read IPv6 addresses
+    - HTTP `Host` headers do not work over TLS
+    answer: 0
+    reveal: HTTP headers arrive only *after* the TLS handshake finishes. Putting SNI inside the unencrypted `ClientHello` gives the server the domain name early enough to pick the matching certificate.
+
+real_life:
+  use: |-
+    Never renew production TLS certificates by hand with calendar reminders. Services like Let's Encrypt rotate certs over ACME every ~60 days. Cloud load balancers and Kubernetes cert-managers renew them automatically too.
+  story:
+    label: illustrative
+    text: |-
+      A team migrated a legacy internal portal onto a standalone VM and pasted a static TLS certificate into Nginx by hand. Two hundred days later, a Saturday deploy script reloaded Nginx just as the certificate hit midnight expiry.
+
+      Every automated worker calling that endpoint abruptly failed with TLS certificate errors, taking weekend billing jobs offline. Replacing manual copies with an ACME timer fixed both expiry and future short-lifetime cutovers.
+
+engineer_note: Automate certificate issuance and reload hooks from day one, and alert at least 14 days before expiry in case an ACME renewal silently fails.
+
+checks:
+- prompt: A shared Nginx proxy serves two HTTPS domains on one IPv4 address. Users visiting the second domain see a "certificate mismatch" warning showing the first domain's name. What is most likely missing or broken?
+  choices:
+  - Client DNS resolved the wrong port number
+  - TCP window scaling is disabled on the client
+  - Server Name Indication (SNI) matching on the client or Nginx `server_name` block fell back to the default certificate
+  answer: 2
+  explanation: DNS does not carry ports, and TCP window scaling only affects throughput. Because TLS picks a certificate before reading HTTP headers, a missing SNI match causes the server to return its default site certificate instead.
+- prompt: "Under CA/B Forum ballot SC-081 (as of December 2026), why are annual manual certificate checklists increasingly unsustainable?"
+  choices:
+  - Browsers refuse all RSA keys on port 443
+  - Public certificate maximum lifetimes drop from 200 days (Mar 2026) to 100 days (Mar 2027) and 47 days (Mar 2029)
+  - Intermediate CAs expire every 24 hours
+  answer: 1
+  explanation: RSA keys remain valid for signatures, and Intermediate CAs stay valid for years. Shrinking public leaf lifetimes down to 47 days makes manual swaps error-prone and makes ACME automation mandatory.
+
+deck:
+- level: core
+  question: How does a browser verify a server's TLS certificate?
+  weak: It asks DNS whether the certificate looks secure.
+  s15: The browser checks that the certificate's SAN matches the requested domain, hasn't expired, and traces a valid signature chain up through an Intermediate CA to a trusted Root CA in its OS store, plus verifies `CertificateVerify`.
+  s45: |-
+    Browsers carry a curated list of trusted Root CAs installed by the OS or browser vendor. During the handshake, the server sends its leaf certificate plus any Intermediate CAs linking it back to one of those roots. The client validates every digital signature up the chain, ensures the domain name matches the certificate's Subject Alternative Name (SAN) extension and isn't expired or revoked, and confirms `CertificateVerify` proves the server actually holds the matching private key.
+  followup:
+    question: Why use Intermediate CAs instead of signing leaf certificates directly with the Root CA?
+    answer: Root CAs are kept offline in ultra-secure vaults. Signing day-to-day certificates through replaceable Intermediate CAs contains damage if an intermediate key is ever compromised.
+- level: why
+  question: What problem does SNI solve, and what does it expose on the network?
+  weak: SNI encrypts domain names inside DNS responses.
+  s15: SNI lets a server with one IP address know which domain's certificate to send before HTTP starts. Because `ClientHello` is unencrypted, passive observers on the network can still see which hostname you asked for.
+  s45: |-
+    Before SNI (`RFC 6066 § 3`), a server on one IP address had to pick a single TLS certificate before seeing any HTTP `Host` header, limiting each IP to one HTTPS site. By putting `server_name` inside `ClientHello`, proxies choose the right certificate per domain. The catch is privacy: standard SNI travels in plaintext, allowing firewalls or ISPs to see which hostname you are connecting to unless **Encrypted Client Hello (ECH)** is enabled.
+  followup:
+    question: Wait — what if a server omits its Intermediate CA and only sends the leaf certificate?
+    answer: Browsers may sometimes fetch missing intermediates or cache them, yet backend HTTP clients like Python `httpx` or `curl` usually fail verification with an unknown issuer error. Always configure the full chain.
+- level: tradeoff
+  question: Why are browsers shrinking maximum TLS certificate lifetimes to 47 days by 2029?
+  weak: To force engineers to pay for certificates more often.
+  s15: Shorter lifetimes shrink how long a stolen or mis-issued certificate remains useful without relying on fragile revocation checks, at the cost of requiring automated issuance and renewal everywhere.
+  s45: |-
+    Certificate revocation lists (CRL/OCSP) are often slow, uncached or bypassed when clients fail open. Limiting certificate lifetimes to 200 days (2026), 100 days (2027) and 47 days (2029) forces stolen keys to age out rapidly even without live revocation checks. The operational trade-off is zero tolerance for manual key rotation: teams must deploy ACME automation and keep renewal ports or DNS APIs healthy.
+  followup:
+    question: What happens when a server forgets to reload Nginx/Envoy after ACME renews a certificate on disk?
+    answer: The new certificate sits quietly on disk while workers keep serving the old expired certificate from RAM until reloaded or restarted cleanly.
+
+resources:
+- title: Let's Encrypt FAQ
+  url: https://letsencrypt.org/docs/faq/
+  kind: docs
+  level: beginner
+  minutes: 15
+- title: CA/Browser Forum Baseline Requirements
+  url: https://cabforum.org/working-groups/server/baseline-requirements/requirements/
+  kind: docs
+  level: advanced
+  minutes: 30
+
+deeper:
+  summary: How ACME HTTP-01 and DNS-01 prove domain control automatically.
+  minutes: 2
+  text: |-
+    When Let's Encrypt issues a certificate via **ACME**, it needs automated proof that you control the domain name.
+
+    - **HTTP-01** serves a token file over plain TCP port `80` at `/.well-known/acme-challenge/<token>`. It needs public port `80` access and cannot issue wildcard (`*.example.com`) certificates.
+    - **DNS-01** writes a token into a `_acme-challenge.example.com` `TXT` record via your DNS provider API. It supports wildcards and internal servers not open to the internet.

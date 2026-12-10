@@ -1,0 +1,82 @@
+id: net-m2-socket-options
+track: networking
+module: net-m2
+title: 'Socket options: SO_REUSEADDR, TCP_NODELAY and listen backlog'
+summary: Why restarting a server hits "Address already in use" without SO_REUSEADDR, why Nagle's algorithm plus delayed ACKs can add 40 ms stalls fixed by TCP_NODELAY, and how Linux somaxconn caps the listen backlog.
+tier: C
+level: advanced
+position: 8
+minutes: 4
+prereqs: [net-m2-tcp-lifecycle, net-m2-reliability]
+sources:
+- title: RFC 9293 — Transmission Control Protocol (TCP)
+  url: https://www.rfc-editor.org/rfc/rfc9293
+- title: Linux tcp(7) manual page
+  url: https://man7.org/linux/man-pages/man7/tcp.7.html
+
+reference:
+  intro: You restart a server and hit `"Address already in use"`, notice weird `40 ms` delays on small writes, or drop incoming connections under a traffic burst despite low CPU. Three classic OS **socket options** explain all three.
+  bullets:
+  - "**`SO_REUSEADDR`**: on Linux, lets a restarted server bind its listening port even while old connections remain in `TIME_WAIT` (avoiding 60-second restart errors; note BSD/macOS and Windows handle active-port overlap differently, so Windows adds `SO_EXCLUSIVEADDRUSE`)."
+  - "**`TCP_NODELAY` (disables Nagle's algorithm)**: **Nagle** buffers tiny subsequent writes while an unacked packet is in flight. Combined with a peer's **Delayed ACK** (`~40 ms` on Linux), two small `write()` calls stall `40 ms` — setting `TCP_NODELAY` sends immediately."
+  - "**Listen backlog (`somaxconn`)**: completed 3-way-handshake sockets sit in the kernel's accept queue until your app calls `accept()`. Linux caps `listen(backlog)` at `net.core.somaxconn` (default `4096` on Linux 5.4+, raised from legacy `128`)."
+  - "**`SO_REUSEPORT` (Linux 3.9+)**: unlike `SO_REUSEADDR`, allows multiple worker processes to intentionally bind separate listening sockets to the exact same IP and port while the kernel hashes incoming flows across workers."
+
+engineer_note: Enable `SO_REUSEADDR` before `bind()` on listening sockets, enable `TCP_NODELAY` on request/response protocols like HTTP/2, RPC and Redis clients, and check `sysctl net.core.somaxconn` if bursts drop at `accept()`.
+
+checks:
+- prompt: Your RPC client calls `write(header)` (20 bytes) and immediately calls `write(body)` (40 bytes) over one TCP socket, and every request takes an extra **`40 ms`** on Linux despite a `0.5 ms` LAN. What happened?
+  choices:
+  - DNS cached an old IPv4 address for 40 ms
+  - Nagle's algorithm held the second tiny write waiting for an ACK, while the server held its ACK waiting to piggyback (**Delayed ACK**), burning `~40 ms` until the timer fired — fix with `TCP_NODELAY`
+  - "`SO_REUSEADDR` throttled the listening port backlog"
+  answer: 1
+  explanation: Nagle's algorithm waits for an `ACK` before sending another tiny write, while Delayed ACK (`~40 ms` on Linux) waits hoping for reply data — creating a mini deadlock fixed immediately by enabling `TCP_NODELAY` (or batching one `write()`).
+- prompt: You deploy a Python server that calls `listen(512)` on an older Linux box where `/proc/sys/net/core/somaxconn` is `128`. How big is the server's accept backlog actually?
+  choices:
+  - "`128`, because Linux silently clamps `listen(backlog)` to `net.core.somaxconn`"
+  - "`4096` on every OS regardless of kernel version"
+  - "`512`, because the application parameter overrides kernel sysctl"
+  answer: 0
+  explanation: "`listen(backlog)` is only a hint up to the OS ceiling `net.core.somaxconn` (historically `128`, raised to `4096` in modern Linux 5.4+). On older boxes, requesting `512` silently shrinks to `128`."
+
+deck:
+- level: core
+  question: Explain what `SO_REUSEADDR`, `TCP_NODELAY` and `listen` backlog (`somaxconn`) do.
+  weak: They increase Ethernet cable speed to 10 Gbps.
+  s15: "`SO_REUSEADDR` lets a restarted server re-bind a port still draining old `TIME_WAIT` sockets. `TCP_NODELAY` turns off Nagle's tiny-write buffering to stop 40 ms delayed-ACK stalls. `somaxconn` caps how many established sockets wait in the kernel `accept()` queue."
+  s45: |-
+    These three options prevent common socket surprises. Enabling `SO_REUSEADDR` prevents `"Address already in use"` errors for 60 seconds after restarting while dead connections drain in `TIME_WAIT` (with platform differences on BSD/Windows). Setting `TCP_NODELAY` disables Nagle's algorithm so small consecutive writes don't collide with Linux's `~40 ms` Delayed ACK timer. Finally, `listen(backlog)` is clamped by `net.core.somaxconn` (`4096` on modern Linux 5.4+, vs `128` historically), dropping or stalling bursts if workers accept too slowly.
+  followup:
+    question: How does `SO_REUSEADDR` differ on Linux vs Windows?
+    answer: On Linux, `SO_REUSEADDR` permits re-binding over `TIME_WAIT` yet blocks two active listeners on the same `(IP, port)` (use `SO_REUSEPORT` for that). On Windows, `SO_REUSEADDR` permits overlapping active binds unless `SO_EXCLUSIVEADDRUSE` is set!
+- level: tradeoff
+  question: Why did **Nagle's algorithm** exist originally, and when does disabling it (`TCP_NODELAY`) have a small cost?
+  weak: Nagle encrypts tiny SSH keystrokes.
+  s15: Nagle combined 1-byte terminal keystrokes into full packets so 40 bytes of TCP/IP header didn't overwhelm slow links. Turning it off (`TCP_NODELAY`) eliminates 40 ms delays on APIs, at the slight cost of sending more small packets if your app writes byte-by-byte without buffering.
+  s45: |-
+    In 1980s Telnet sessions, typing one key sent a 41-byte packet (`40` bytes header + `1` byte text). Nagle prevented network storms by holding tiny writes until earlier bytes were ACKed or a full `MSS` packet filled up. Modern HTTP/RPC frameworks write complete framed buffers cleanly (using user-space batching/writev), so Nagle hurts latency via `40 ms` Delayed-ACK stalls without saving real bandwidth — just avoid calling `send()` inside a tight 1-byte loop once `TCP_NODELAY` is on.
+  followup:
+    question: Wait — what if a high-throughput service wants Nagle *mostly* off yet delays only until one full frame finishes (`TCP_CORK`)?
+    answer: Linux provides `TCP_CORK` (`MSG_MORE`) to temporarily buffer header + body syscalls into one packet, then uncork immediately — whereas `TCP_NODELAY` flushes every write right away.
+
+resources:
+- title: Linux tcp(7) manual page
+  url: https://man7.org/linux/man-pages/man7/tcp.7.html
+  kind: docs
+  level: advanced
+  minutes: 25
+- title: RFC 9293 — Transmission Control Protocol (TCP)
+  url: https://www.rfc-editor.org/rfc/rfc9293
+  kind: docs
+  level: advanced
+  minutes: 45
+
+deeper:
+  summary: SYN backlog vs Accept backlog (the two queues inside Linux listen sockets).
+  minutes: 2
+  text: |-
+    Linux actually tracks **two queues** behind every `listen()` socket:
+
+    1. **SYN queue (`tcp_max_syn_backlog`)**: holds half-open `SYN_RECEIVED` handshakes waiting for the client's final `ACK` (protected by SYN cookies under flood).
+    2. **Accept queue (`min(backlog, somaxconn)`)**: holds fully `ESTABLISHED` connections waiting for your worker's `accept()` call; if full, Linux either drops the `ACK` or sends `RST` depending on `tcp_abort_on_overflow`.

@@ -1,0 +1,84 @@
+id: net-m7-packet-capture
+track: networking
+module: net-m7
+title: "Packet capture basics: tcpdump and Wireshark"
+summary: "How to capture raw packets safely with `tcpdump -i any -n port 443`, read `[S]`, `[S.]`, and `[.]` TCP handshake lines, and inspect saved captures in Wireshark."
+tier: C
+level: advanced
+position: 2
+minutes: 5
+prereqs: [net-m2-tcp-lifecycle, net-m7-cant-connect]
+sources:
+- title: tcpdump manual page
+  url: https://www.tcpdump.org/manpages/tcpdump.1.html
+- title: Wireshark User's Guide
+  url: https://www.wireshark.org/docs/wsug_html_chunked/
+
+reference:
+  intro: "**`tcpdump`** records raw packets crossing a machine's network card. Capturing requires **root** (`sudo`) or packet-capture privileges, so only capture traffic you own or have explicit permission to inspect."
+  bullets:
+  - "Run `sudo tcpdump -i any -n port 443` to listen on all interfaces (`-i any`), skip slow reverse DNS lookups (`-n`), and keep only port `443` packets."
+  - "Read each line from left to right: timestamp, `IP`, `sourceIP.port > destIP.port`, and `Flags [...]`."
+  - "In `Flags`, **`[S]`** is a client SYN opening a connection, **`[S.]`** is the server's SYN-ACK reply (the dot stands for ACK), and **`[.]`** is a plain ACK completing the 3-way handshake."
+  - "Add `host 198.51.100.10` to isolate one peer on a busy server so unrelated traffic does not flood your terminal."
+  - "Pass `-w trace.pcap` to write binary packets safely to a file, then open `trace.pcap` in **Wireshark** (a GUI viewer that decodes protocols, follows TCP streams, and graphs retransmissions visually)."
+  figure:
+    kind: command
+    alt: "Simulated output of tcpdump -i any -n -c 3 port 443 showing three TCP handshake lines with Flags [S], [S.], and [.] between 192.0.2.10.51422 and 198.51.100.20.443."
+    caption: "Simulated tcpdump output: 3-way TCP handshake (`[S]`, `[S.]`, `[.]`)."
+    cmd: "sudo tcpdump -i any -n -c 3 port 443"
+    output: |-
+      10:15:01.001 IP 192.0.2.10.51422 > 198.51.100.20.443: Flags [S]
+      10:15:01.021 IP 198.51.100.20.443 > 192.0.2.10.51422: Flags [S.]
+      10:15:01.022 IP 192.0.2.10.51422 > 198.51.100.20.443: Flags [.]
+    look: "SYN leaves `.51422` at `.001`, SYN-ACK returns from `.443` 20 ms later, ACK completes the open at `.022`."
+
+engineer_note: "Always pass `-n` and a tight filter like `port 443 and host 198.51.100.10` in production so `tcpdump` neither stalls on DNS lookups nor fills your disk."
+
+checks:
+- prompt: "You run `sudo tcpdump -i any -n port 443` and see repeated outbound `Flags [S]` lines from your host with zero `Flags [S.]` replies. What does that trace prove?"
+  choices:
+  - "Your machine sent TCP SYN packets, and no SYN-ACK ever returned to that interface"
+  - "Your TLS certificate expired on port `443`"
+  - "DNS reverse lookups failed because `-n` was passed"
+  answer: 0
+  explanation: "`Flags [S]` is the outgoing SYN; `Flags [S.]` would be the peer's SYN-ACK. Seeing only repeated `[S]` proves packets left your machine and either never reached the server or replies were dropped."
+- prompt: "Why do engineers capture with `tcpdump -n -w trace.pcap` on a Linux server and inspect the file later in Wireshark?"
+  choices:
+  - "Wireshark removes the root requirement on remote production servers"
+  - "`tcpdump` cannot print HTTP status codes without DNS enabled"
+  - "Filters on `tcpdump` capture lightly on headless servers without decoding overhead, while Wireshark lets you inspect streams, TLS handshakes and retransmissions interactively on your laptop"
+  answer: 2
+  explanation: "Recording raw packets directly to `.pcap` on the server avoids terminal flood and GUI dependencies; opening `.pcap` locally in Wireshark gives rich stream tracking and timeline views."
+
+deck:
+- level: core
+  question: "What do `-i any` and `-n` do in `tcpdump -i any -n port 443`, and what do `[S]`, `[S.]` and `[.]` mean?"
+  weak: "`tcpdump` prints application logs on port 443."
+  s15: "`-i any` listens across all network interfaces and `-n` stops slow IP-to-hostname lookups. In the output, `[S]` is SYN, `[S.]` is SYN-ACK, and `[.]` is ACK."
+  s45: |-
+    `tcpdump` reads packets straight off the kernel network stack, requiring root or packet-capture capability and authorization for that traffic. `-i any` captures across loopback and physical interfaces at once, while `-n` keeps IPs and ports numeric so DNS delays never distort packet timing. Each TCP line shows `Flags [S]` for SYN, `[S.]` for SYN-ACK (`.` stands for ACK), and `[.]` for ACK; writing to `-w capture.pcap` lets you examine full conversations later in Wireshark.
+  followup:
+    question: "How do you capture packets safely on a busy production host without running out of disk space?"
+    answer: "Combine a strict host/port filter with `-c <count>` to stop after N packets, or `-C` and `-W` to rotate fixed-size `.pcap` ring files."
+- level: tradeoff
+  question: "When should you reach for `tcpdump` instead of `curl -v` or server logs?"
+  weak: "Always run `tcpdump` first because HTTP logs lie."
+  s15: "Start with logs and `curl -v`; reach for `tcpdump` when you need ground truth on the wire, such as silent firewall drops, asymmetric paths, or proving whether a reset (`[R.]`) came from the app or a middlebox."
+  s45: |-
+    Server logs and `curl -v` are fast, safe, and require no root access, solving 90% of outages. However, logs never see packets dropped by a kernel filter before reaching the socket, and `curl` runs only from one endpoint. Capturing packets on the host with `tcpdump` settles "did the packet ever leave or arrive?" unambiguously, at the cost of capture permissions, small CPU overhead, and care not to log sensitive payloads.
+  followup:
+    question: "If traffic on port 443 is encrypted with TLS, what can Wireshark still tell you from a capture?"
+    answer: "Even without decryption keys, Wireshark still reveals TCP handshakes, packet loss, retransmissions, RTT delays, TLS versions, and unencrypted Server Name Indication (SNI) hostnames."
+
+resources:
+- title: tcpdump manual page
+  url: https://www.tcpdump.org/manpages/tcpdump.1.html
+  kind: docs
+  level: advanced
+  minutes: 25
+- title: Wireshark User's Guide
+  url: https://www.wireshark.org/docs/wsug_html_chunked/
+  kind: docs
+  level: advanced
+  minutes: 30

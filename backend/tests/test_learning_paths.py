@@ -161,22 +161,19 @@ def test_check_answers_are_not_concentrated_in_the_first_choice():
 
 
 def test_extended_paths_begin_with_foundations_and_gate_advanced_challenges(client):
-    network = next(m for m in client.get("/api/learning-paths/computer_networking").json()["modules"] if m["id"] == "network-foundations")
-    assert [lesson["id"] for lesson in network["lessons"]] == [
-        "net-client-server", "net-address-port", "net-dns", "net-transport", "net-handshake"
-    ]
-    assert network["lessons"][0]["ready"]
-    assert not network["lessons"][1]["ready"]
-    assert network["lessons"][2]["prerequisites"] == ["net-address-port"]
-    assert client.get("/api/questions/dns-recursive-resolver").json()["required_lessons"][-1]["id"] == "net-dns"
-    assert [item["id"] for item in client.get("/api/questions/tcp-three-way-handshake").json()["required_lessons"]] == [
-        "net-client-server", "net-address-port", "net-dns", "net-transport", "net-handshake"
-    ]
-    assert len(client.get("/api/lessons/net-handshake").json()["content"]["visual"]["tracks"]) == 2
+    modules = client.get("/api/learning-paths/computer_networking").json()["modules"]
+    assert [m["id"] for m in modules] == [f"net-m{i}" for i in range(8)]  # old network-foundations retired
+    assert modules[0]["lessons"][0]["id"] == "net-m0-client-server" and modules[0]["lessons"][0]["ready"]
+    # The two networking puzzles are archived (W40, W41); their locks point at the v3 lessons.
+    assert client.get("/api/questions/dns-recursive-resolver").status_code == 404
+    assert client.get("/api/questions/tcp-three-way-handshake").status_code == 404
+    # Old lesson URLs open their v3 replacement (legacy_ids).
+    for old, new in [("net-client-server", "net-m0-client-server"), ("net-address-port", "net-m2-ports-sockets"),
+                     ("net-dns", "net-m3-dns"), ("net-transport", "net-m2-tcp-vs-udp"), ("net-handshake", "net-m2-tcp-lifecycle")]:
+        assert client.get(f"/api/lessons/{old}").json()["id"] == new
     assert client.get("/api/questions/virtual-memory-page-replacement").status_code == 404  # archived
-    assert client.get("/api/lessons/net-client-server").json()["content"]["checks"]
     backend_first = client.get("/api/learning-paths/backend_apis").json()["modules"][0]["lessons"][0]
-    assert backend_first["prerequisite_details"] == [{"id": "net-client-server", "title": "What happens when you open a website?", "mastered": False}]
+    assert backend_first["prerequisite_details"] == [{"id": "net-m0-client-server", "title": "What happens when you open a website", "mastered": False}]
 
 
 def test_coordination_and_storage_lessons_gate_matching_practice(client):
@@ -263,7 +260,7 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         for module in path.json()["modules"]:
             for step in module["lessons"]:
                 all_lesson_ids.append(step["id"])
-    assert len([i for i in all_lesson_ids if i in LESSON_CHECKS]) == 56  # 10 old OS lessons replaced by content/os
+    assert len([i for i in all_lesson_ids if i in LESSON_CHECKS]) == 51  # old OS (10) and networking (5) lessons replaced by content/
     assert {
         "oop-encapsulation",
         "oop-abstraction",

@@ -1,0 +1,77 @@
+id: net-m6-vpn
+track: networking
+module: net-m6
+title: 'VPNs: site-to-site and client'
+summary: How VPNs build encrypted tunnels over the public internet to connect remote engineers (Client VPN) or entire office networks (Site-to-Site IPsec VPN) to private cloud subnets.
+tier: C
+level: advanced
+position: 7
+minutes: 4
+prereqs: [net-m6-vpc-subnets]
+sources:
+- title: AWS VPC — How Amazon VPC works
+  url: https://docs.aws.amazon.com/vpc/latest/userguide/how-it-works.html
+- title: AWS Site-to-Site VPN User Guide
+  url: https://docs.aws.amazon.com/vpn/latest/s2svpn/what-is-vpn-connections.html
+
+reference:
+  intro: Private subnets have no public access from the internet, yet engineers and office servers still need secure private paths into them. A **VPN** (Virtual Private Network) wraps private IP packets inside an encrypted tunnel over the public internet.
+  bullets:
+  - "**Site-to-Site VPN (office to cloud)**: connects an entire corporate LAN or data centre to a cloud VPC using encrypted **IPsec** tunnels between your gateway router and a cloud VPN gateway (with dual tunnels for failover and static or BGP routes)."
+  - "**Client VPN (laptop to cloud)**: software on a remote engineer's machine opens an encrypted tunnel (commonly **TLS/OpenVPN** or **WireGuard**) directly into private VPC subnets without exposing databases publicly."
+  - "**Split vs full tunnel**: a **split tunnel** routes only private company CIDR blocks (`10.0.0.0/16`) through the VPN while regular web browsing goes straight to the internet; a **full tunnel** routes all `0.0.0.0/0` traffic through the VPN."
+  - "**When VPNs aren't enough**: IPsec tunnels still traverse the congested public internet; enterprises needing predictable multi-gigabit latency buy dedicated private fibre links (**Direct Connect** / Cloud Interconnect)."
+  - "**Modern zero-trust alternatives**: many teams now replace broad Client VPNs with identity-aware SSH tunnels (such as SSM Session Manager) or per-app zero-trust proxies that grant access to one service instead of a whole subnet."
+
+engineer_note: Avoid overlapping CIDR ranges (`10.0.0.0/16` in both office and cloud VPC) before linking networks with a Site-to-Site VPN, and prefer split tunnels or identity-aware proxies so engineers don't route all video calls through one central VPN gateway.
+
+checks:
+- prompt: Your company office (`192.168.0.0/16`) needs a continuous encrypted link so on-premises warehouse scanners can write directly to a private AWS subnet (`10.20.0.0/16`) without installing VPN software on every scanner. Which VPN fits?
+  choices:
+  - Changing the subnet's Security Group to `0.0.0.0/0`
+  - Client VPN using browser cookies
+  - A **Site-to-Site IPsec VPN** between the office gateway router and the cloud VPC's VPN gateway
+  answer: 2
+  explanation: Client VPNs require individual client software per user device, and opening a Security Group to `0.0.0.0/0` still cannot route private IPs across the internet. A Site-to-Site IPsec VPN links both routers transparently so the whole office reaches `10.20.0.0/16`.
+- prompt: An engineer enables a **full-tunnel** Client VPN (`0.0.0.0/0 -> VPN`) while working from home. What unexpected side effect happens on their video calls and public downloads?
+  choices:
+  - Traffic fails DNS unless `/etc/hosts` lists every site
+  - All internet traffic travels through the company VPN gateway first ("hairpinning"), adding latency and eating office/VPC egress bandwidth
+  - Split-tunnel encryption stops working for `10.0.0.0/16`
+  answer: 1
+  explanation: Under a full tunnel, even public YouTube or video-call packets cross the encrypted VPN tunnel to the central gateway and back out to the internet. Split-tunnel VPNs route only private CIDR ranges (`10.20.0.0/16`) across the tunnel.
+
+deck:
+- level: core
+  question: Compare Site-to-Site VPN vs Client VPN when connecting to a cloud VPC.
+  weak: Site-to-Site VPN runs inside a browser and Client VPN runs on routers.
+  s15: Site-to-Site VPN links an entire on-premises network gateway to a cloud VPC via IPsec tunnels so every host can route across. Client VPN installs on individual laptops (often TLS/OpenVPN or WireGuard) so remote users reach private VPC resources.
+  s45: |-
+    A **Site-to-Site VPN** connects two networks router-to-router over encrypted **IPsec** tunnels (for instance an office data centre to a cloud Virtual Private Gateway or Transit Gateway, typically deploying two tunnels across Availability Zones and BGP routing). A **Client VPN** connects an individual remote engineer's laptop into private VPC subnets using TLS/OpenVPN or WireGuard after user authentication, letting developers reach private admin tools or databases from home.
+  followup:
+    question: What breaks permanently if both your office network and your AWS VPC were given `10.0.0.0/16`?
+    answer: Routing collides because routers see the same CIDR on both sides of the tunnel; you either re-IP one environment or set up complex NAT translation between networks.
+- level: tradeoff
+  question: Why are engineering teams replacing broad Client VPNs with identity-aware proxies or SSM tunnels?
+  weak: Client VPNs cannot use TLS encryption.
+  s15: Once connected to a traditional Client VPN, a compromised laptop often sits directly on the private subnet with broad network reach, and central VPN gateways bottleneck under heavy traffic. Per-service zero-trust proxies authenticate every call by user identity instead.
+  s45: |-
+    Traditional subnet-level VPNs create a hard outer shell and a soft inner network: anyone authenticated onto the VPN gets IP reachability to large chunks of the VPC, and full-tunnel users saturate gateway bandwidth. Modern **zero-trust** tools (like identity-aware HTTP/SSH proxies or AWS SSM Session Manager) verify user identity, device posture and per-app permissions per session without exposing whole VPC CIDR ranges.
+  followup:
+    question: When do teams still buy dedicated private fibre (like AWS Direct Connect) instead of Site-to-Site IPsec VPN?
+    answer: When hybrid workloads move huge data volumes continuously or need deterministic low latency without crossing congested public ISP peering links (while often still layering IPsec on top for encryption).
+
+resources:
+- title: AWS VPC — How Amazon VPC works
+  url: https://docs.aws.amazon.com/vpc/latest/userguide/how-it-works.html
+  kind: docs
+  level: advanced
+  minutes: 25
+
+deeper:
+  summary: How IPsec encapsulates packets inside tunnels and reduces effective MTU.
+  minutes: 2
+  text: |-
+    Because a VPN wraps your private IP packet (already up to `1,500` bytes) inside a new outer IP header plus **IPsec ESP** (or UDP) encryption overhead, the outer packet would exceed the `1,500`-byte Ethernet MTU.
+
+    VPN routers avoid silent black-hole drops by lowering the tunnel **MTU** (AWS Site-to-Site VPN allows at most `1,446` bytes) or clamping TCP `MSS` (`Maximum Segment Size`) during handshakes so inner packets fit cleanly without fragmentation.

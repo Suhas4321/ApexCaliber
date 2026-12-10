@@ -1,0 +1,163 @@
+id: net-m2-tcp-lifecycle
+track: networking
+module: net-m2
+title: 'TCP lifecycle: handshake, teardown, TIME_WAIT and CLOSE_WAIT'
+summary: How TCP opens with SYN/SYN-ACK/ACK, closes gracefully with FIN/ACK, why TIME_WAIT lands on whichever side closes first, and why CLOSE_WAIT leaks point straight to unclosed sockets in your code.
+tier: A
+level: builder
+fast_track: true
+position: 3
+minutes: 8
+prereqs: [net-m2-tcp-vs-udp]
+legacy_ids: [net-handshake]
+sources:
+- title: Beej's Guide to Network Programming
+  url: https://beej.us/guide/bgnet/
+- title: RFC 9293 — Transmission Control Protocol (TCP)
+  url: https://www.rfc-editor.org/rfc/rfc9293
+- title: Linux tcp(7) manual page
+  url: https://man7.org/linux/man-pages/man7/tcp.7.html
+
+question: You run `ss -tan` on a stressed backend box and see thousands of connections stuck in **`CLOSE_WAIT`**, while another host shows thousands in **`TIME_WAIT`**. One is a bug in your application code, and one is normal TCP cleanup. Which is which?
+
+idea:
+  text: |-
+    A TCP connection is always in one named **state**, like `ESTABLISHED` (open and working). `ss -tan` prints that state for every socket.
+
+    Opening takes three messages. The client says **SYN** ("can we talk?"), the server says **SYN-ACK** ("yes, can you hear me?"), and the client says **ACK** ("yes"). Now both sides are `ESTABLISHED`.
+
+    Closing takes four, because each side hangs up its own direction. A **FIN** means "I have nothing more to send", and an **ACK** confirms it.
+
+    The side that closes **first** ends in **`TIME_WAIT`**. It waits there for 60 seconds on Linux, so stray late packets die out. That is normal cleanup.
+
+    The other side moves to **`CLOSE_WAIT`** and stays there until *your code* calls `close()`. Thousands of `CLOSE_WAIT` sockets mean your code forgot to close them.
+  figure:
+    kind: flow
+    alt: "TCP open: CLOSED/LISTEN through SYN, SYN-ACK, ACK to ESTABLISHED. Close: active closer goes FIN_WAIT_1 -> FIN_WAIT_2 -> TIME_WAIT; passive closer goes CLOSE_WAIT -> LAST_ACK -> CLOSED."
+    caption: Active close ends in TIME_WAIT (2 x MSL); passive close pauses in CLOSE_WAIT until code calls close().
+    nodes:
+    - {id: open, label: "3-way open", sub: "SYN, SYN-ACK, ACK"}
+    - {id: est, label: "ESTABLISHED", sub: "data flows", accent: true}
+    - {id: active, label: "Active closer", sub: "-> TIME_WAIT (60s)"}
+    - {id: passive, label: "Passive closer", sub: "CLOSE_WAIT -> LAST"}
+    edges:
+    - {from: open, to: est}
+    - {from: est, to: active, label: "closes first"}
+    - {from: est, to: passive, label: "waits for close()"}
+
+analogy:
+  text: |-
+    A phone call with clear greetings and two polite goodbyes. You call and say hello (`SYN`), your friend confirms they hear you (`SYN-ACK`), and you answer back (`ACK`).
+
+    At the end, saying "I'm done, goodbye" (`FIN`) only closes your mouth — you still stay on the line (`FIN_WAIT_2`) while your friend finishes speaking (`CLOSE_WAIT`) until they also say "Goodbye" (`FIN`).
+  breaks: |-
+    After both hang up a real phone, the phone number works immediately for someone else. TCP keeps the **active closer** in `TIME_WAIT` for twice the Maximum Segment Lifetime (the longest a stray packet can survive; `60 s` in total on Linux) so late packets from the dead call cannot confuse a brand-new connection on the same ports.
+
+example:
+  text: |-
+    Suppose a Python API proxy connects outbound to an internal database (`10.0.2.15:5432`) and closes each short query socket immediately (`client.close()`). Because the proxy closed **first**, `TIME_WAIT` entries accumulate on the proxy — holding `~28,000` ephemeral source ports on Linux for `60` seconds each.
+
+    Conversely, if users disconnect from your API and your server worker keeps `5,000` sockets in **`CLOSE_WAIT`**, your route handler never closed the socket after reading EOF!
+
+visual:
+  intro: Step segment by segment through TCP open and close. Toggle who closes first (`Client` vs `Server`), then turn on "Server code never calls close()" to watch `CLOSE_WAIT` freeze.
+  simulator:
+    component: TcpLifecycleSimulator
+    alt: "Interactive RFC 9293 TCP lifecycle stepper showing Client and Server state badges, downward SYN/SYN-ACK/ACK/FIN/ACK arrows, active-closer TIME_WAIT, and server CLOSE_WAIT leak."
+    config:
+      close_first: client
+      never_close: false
+  predict:
+  - prompt: A server's code reads each request cleanly, yet due to a bug it never closes the socket when finished. After the client closes first, which TCP state piles up on the server?
+    choices:
+    - "`TIME_WAIT` on the server"
+    - "`CLOSE_WAIT` on the server, while the client waits in `FIN_WAIT_2`"
+    - "`SYN_RECEIVED` on the server"
+    answer: 1
+    reveal: Because the client closed first, the server kernel acknowledges the client's `FIN` and places the server socket in **`CLOSE_WAIT`**, waiting forever for the server app to call `close()`.
+
+real_life:
+  use: |-
+    Knowing `TIME_WAIT` vs `CLOSE_WAIT` solves two classic production incidents fast. `CLOSE_WAIT` piles mean a socket leak in *your own process* (missing `close()` or `with` block). `TIME_WAIT` piles belong to whichever side sent the first `FIN` — reuse connections via pooling so neither side cycles thousands of sockets per minute.
+  story:
+    label: illustrative
+    text: |-
+      A file-download API started throwing `"Cannot assign requested address"` and `"Too many open files"` every afternoon. Monitoring showed `8,400` sockets stuck in **`CLOSE_WAIT`** on the API container, while the client load balancer showed `FIN_WAIT_2`.
+
+      A streaming exception handler bypassed `response.close()` whenever clients cancelled downloads early, leaving sockets open forever inside `CLOSE_WAIT`. Wrapping the socket lifecycle in a `try/finally` block cleared `CLOSE_WAIT` to zero immediately.
+
+engineer_note: "`TIME_WAIT` always sits on the side that closes FIRST (even if that's the server), whereas `CLOSE_WAIT` means the peer already closed and your own application hasn't called `close()` yet."
+
+checks:
+- prompt: "Your backend server calls `close()` **first** after replying to short HTTP/1.0 requests from clients (`Connection: close`). Which machine piles up `TIME_WAIT` sockets?"
+  choices:
+  - Always the client browser, never the server
+  - Your backend server, because `TIME_WAIT` lands on whichever side closes the connection first
+  - Neither side enters `TIME_WAIT`
+  answer: 1
+  explanation: "`TIME_WAIT` is not 'the client state' — RFC 9293 places `TIME_WAIT` on whichever peer initiates the active close (`sends FIN first`). That is why busy servers closing connections first pile up `TIME_WAIT`."
+- prompt: You inspect a slow microservice with `ss -tan` and find `4,000` connections sitting in **`CLOSE_WAIT`**. What should you fix first?
+  choices:
+  - Fix the microservice's code where sockets/HTTP clients aren't closed (`with` / `try-finally`) after reading EOF
+  - Switch the service from TCP to UDP
+  - Make `TIME_WAIT` last longer, from 60 to 120 seconds
+  answer: 0
+  explanation: A longer `TIME_WAIT` changes nothing here, because `TIME_WAIT` and `CLOSE_WAIT` are different states. `CLOSE_WAIT` literally means the remote peer sent `FIN`, the local kernel replied `ACK`, and your own application code never called `close()` to send its `FIN`.
+
+deck:
+- level: core
+  question: Walk through the TCP 3-way handshake and 4-way teardown.
+  weak: TCP sends hello once, transfers files, and disconnects immediately.
+  s15: Opening takes 3 steps (`SYN -> SYN-ACK -> ACK`) so both ends enter `ESTABLISHED`. Closing takes 4 steps (`FIN -> ACK` then `FIN -> ACK`), moving the first closer through `FIN_WAIT_1/2` to `TIME_WAIT` while the peer passes `CLOSE_WAIT` and `LAST_ACK`.
+  s45: |-
+    To open a connection reliably, the client sends `SYN` (`SYN_SENT`) with an initial sequence number, the server answers `SYN-ACK` (`SYN_RECEIVED`), and the client returns `ACK`, placing both in `ESTABLISHED`. Because TCP is full-duplex, closing runs independently per direction: the side closing first sends `FIN` (`FIN_WAIT_1`), receives `ACK` (`FIN_WAIT_2`), then receives the peer's `FIN` and sends the final `ACK`, entering `TIME_WAIT` (`2 x MSL`). The passive side waits in `CLOSE_WAIT` until its app calls `close()`, sends `FIN` (`LAST_ACK`), and moves to `CLOSED`.
+  followup:
+    question: Wait — why does TCP need 3 messages to open instead of 2?
+    answer: Both peers must pick an initial sequence number AND confirm the other side received it. Without the third `ACK`, the server wouldn't know if its `SYN-ACK` arrived before allocating buffers.
+- level: why
+  question: Why does `TIME_WAIT` exist for 60 seconds (`2 x MSL`) instead of freeing the port immediately?
+  weak: It gives servers time to flush JSON logs to disk.
+  s15: "`TIME_WAIT` lets any delayed packets from the dead connection drain out cleanly and ensures the peer received our final `ACK` — preventing old bytes from corrupting a brand-new connection on the same 4-tuple."
+  s45: |-
+    Two hazards justify `TIME_WAIT` (`2 x MSL`, hardcoded to `60` seconds in Linux's `TCP_TIMEWAIT_LEN`). First, if our final `ACK` was dropped, the peer in `LAST_ACK` will retransmit its `FIN` — holding `TIME_WAIT` lets us re-ACK cleanly instead of sending a confusing `RST`. Second, stray delayed segments roaming the network must expire before a new socket reuses the exact same 4-tuple and accidentally reads stale bytes.
+  followup:
+    question: What goes wrong when a busy outbound client opens `30,000` short-lived TCP sockets/minute to the same backend IP?
+    answer: Each active close leaves its local ephemeral port tied up in `TIME_WAIT` for 60 seconds, exhausting Linux's `~28,232` ephemeral ports (`Cannot assign requested address`). Connection pooling fixes it.
+- level: tradeoff
+  question: What is the operational difference between `CLOSE_WAIT` and `TIME_WAIT` in production?
+  weak: Both are harmless kernel timers you should tune down in sysctl.
+  s15: "`TIME_WAIT` is normal TCP cleanup on whichever side closed first (reduce it by pooling connections, not breaking `TIME_WAIT`). `CLOSE_WAIT` is almost always a file-descriptor leak in your own code failing to call `close()`."
+  s45: |-
+    Tuning `TIME_WAIT` dangerously (`tcp_tw_recycle` was even removed from modern Linux!) causes silent data corruption behind NATs, whereas connection pooling eliminates excess `TIME_WAIT` cleanly without kernel hacks. By contrast, no kernel sysctl ever fixes `CLOSE_WAIT`: the OS is politely waiting for your code to close its file descriptor, so `CLOSE_WAIT` leaks must be fixed inside application handlers or HTTP client libraries.
+  followup:
+    question: What happens when a process holding `CLOSE_WAIT` sockets finally crashes or exits?
+    answer: The kernel closes all open file descriptors belonging to that exited process automatically, sending `FIN` (`LAST_ACK -> CLOSED`) and clearing the stuck sockets.
+- level: scale
+  question: Why does a high-traffic Nginx/API tier prefer letting *clients* close idle keep-alive connections first (or reusing pools)?
+  weak: Because servers cannot close TCP sockets without rebooting.
+  s15: Whichever side closes first enters `TIME_WAIT` (`60` s). If a busy server initiates close on tens of thousands of connections/sec, `TIME_WAIT` entries tie up its local state/ephemeral ports (especially on upstream proxy sockets).
+  s45: |-
+    Every `TIME_WAIT` entry occupies a kernel struct and (on outbound proxy-to-backend hops) locks one ephemeral source port on that `(proxy IP, backend IP, backend port)` tuple for 60 seconds. Keeping persistent keep-alive pools between proxies and app workers eliminates `TIME_WAIT` churn completely, while passive client-side closes move `TIME_WAIT` off the central proxy onto distributed user devices.
+  followup:
+    question: Why shouldn't an API server disable `SO_REUSEADDR` on a listening port?
+    answer: Without `SO_REUSEADDR`, restarting your server fails for up to 60 seconds whenever any dead client connection on that port is still draining in `TIME_WAIT`.
+
+resources:
+- title: RFC 9293 — Transmission Control Protocol (TCP)
+  url: https://www.rfc-editor.org/rfc/rfc9293
+  kind: docs
+  level: advanced
+  minutes: 45
+- title: Beej's Guide to Network Programming
+  url: https://beej.us/guide/bgnet/
+  kind: docs
+  level: beginner
+  minutes: 45
+
+deeper:
+  summary: How TCP Fast Open and simultaneous close fit into the RFC 9293 state machine.
+  minutes: 2
+  text: |-
+    If both peers happen to call `close()` at the exact same millisecond, both `FIN` segments cross in flight! Both peers transition from `FIN_WAIT_1` into a special state called **`CLOSING`**, send each other `ACK`, and both land in `TIME_WAIT`.
+
+    That symmetry in RFC 9293 Figure 5 proves the universal rule: `TIME_WAIT` always holds whichever endpoint closed actively — even both endpoints if they close simultaneously.
