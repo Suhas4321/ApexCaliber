@@ -1,0 +1,149 @@
+id: net-m6-cdn
+track: networking
+module: net-m6
+title: 'CDNs: edge caching, cache keys and invalidation'
+summary: How Content Delivery Networks serve images, scripts and public responses from nearby edge locations using `Cache-Control`, `Vary` cache keys and safe invalidation.
+tier: B
+level: builder
+position: 4
+minutes: 7
+prereqs: [net-m6-proxies]
+sources:
+- title: MDN — HTTP caching
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching
+- title: RFC 9111 — HTTP Caching
+  url: https://www.rfc-editor.org/rfc/rfc9111
+
+question: "Your servers run in Virginia, yet half your users browse from Tokyo and London. Even before your app writes one line of code, crossing the ocean takes 150 ms per round trip. How do edge servers answer in 15 ms?"
+
+idea:
+  text: |-
+    A **CDN** (Content Delivery Network) places reverse-proxy caches in cities around the world, called **edge locations** or Points of Presence (**PoPs**). When a user requests an image or public JSON file, DNS or Anycast routes them to the nearest PoP (`~15 ms` away).
+
+    The edge keeps a **cache key** (typically scheme + host + path, plus any request headers named in `Vary` such as `Accept-Encoding`). If a fresh copy is stored, it answers immediately as a **cache hit**; otherwise it fetches from your **origin** once and saves the reply.
+
+    Your server controls every cache through the `Cache-Control` response header: `max-age` sets freshness for browsers and edges, `s-maxage` overrides freshness strictly on shared caches like CDNs, `no-cache` forces revalidation (`ETag`), `no-store` forbids saving anywhere, and `private` allows browser caching while blocking CDNs.
+  figure:
+    kind: code
+    lang: http
+    alt: "HTTP response headers showing Cache-Control: public, max-age=60, s-maxage=3600, Vary: Accept-Encoding, and ETag."
+    caption: Origin response headers govern how long browsers and CDNs cache each reply.
+    code: |
+      HTTP/1.1 200 OK
+      Cache-Control: public, max-age=60, s-maxage=3600
+      Vary: Accept-Encoding
+      ETag: "v4"
+
+analogy:
+  text: |-
+    Local regional warehouses placed near customers instead of shipping every package from one central factory. The first shopper in Tokyo waits for a truck from Virginia (cache miss), and the warehouse keeps copies on its shelf for everyone else nearby (cache hit).
+  breaks: |-
+    Physical shelves don't check response headers like `Vary: Accept-Encoding` to serve compressed vs plain editions from one URL, or silently expire in 60 seconds and ask the factory (`304 Not Modified`) if anything changed.
+
+example:
+  text: |-
+    Your origin returns `Cache-Control: public, max-age=60, s-maxage=3600` and `Vary: Accept-Encoding` on `/pricing.json`.
+
+    A browser caches the JSON locally for `60` seconds (`max-age`), while the CDN edge caches separate compressed (`br` / `gzip`) copies for `1 hour` (`s-maxage=3600`). Meanwhile, `/me/profile` sets `Cache-Control: private, no-store` so the edge never stores one user's private profile and leaks it to the next visitor.
+
+visual:
+  intro: Follow what happens when an edge PoP holds a cached response vs when a miss must travel all the way to your origin server.
+  figure:
+    kind: flow
+    alt: "User in Tokyo hits nearby Edge PoP in 15 ms: cache hit returns right away; cache miss travels 150 ms to the Virginia Origin server, caches the response according to Cache-Control, and returns."
+    caption: Nearby cache hits skip transatlantic and transpacific round trips completely.
+    nodes:
+    - {id: user, label: Tokyo browser, sub: "requests asset"}
+    - {id: edge, label: Edge PoP, sub: "checks cache key", accent: true}
+    - {id: hit, label: Cache hit, sub: "15 ms reply", accent: true}
+    - {id: origin, label: Origin server, sub: "150 ms miss fetch"}
+    edges:
+    - {from: user, to: edge}
+    - {from: edge, to: hit, label: "fresh copy"}
+    - {from: edge, to: origin, label: "miss / stale"}
+  predict:
+  - prompt: "A backend sets `Cache-Control: no-cache` on `/catalog` alongside an `ETag: \"v4\"`. How does a CDN or browser behave on the next request?"
+    choices:
+    - "It saves the copy, yet sends a conditional check (`If-None-Match: \"v4\"`) to ask the origin if it is still valid before reusing it (`304 Not Modified`)"
+    - It caches the body permanently for one year
+    - It refuses to write the response anywhere and always downloads the full body again
+    answer: 0
+    reveal: Despite its misleading name, `no-cache` means "revalidate with the origin before using a saved copy" — whereas `no-store` forbids storing anything at all. Using `ETag` lets unchanged origins reply with an empty `304` header instead of full bytes.
+
+real_life:
+  use: |-
+    Put CDNs in front of static builds (`JS`, `CSS`, images), media downloads, and public read-heavy APIs. For static assets, avoid slow manual cache purges by embedding a content hash in filenames (`app.8f2a.js`) with `Cache-Control: public, max-age=31536000, immutable`.
+  story:
+    label: illustrative
+    text: |-
+      An engineer noticed logged-in user dashboard calls hitting the database too often and added `Cache-Control: public, max-age=300` to the API gateway config. Minutes later, customers began refreshing `/account` and seeing other strangers' email addresses and balances.
+
+      The CDN happily cached the first user's `/account` response by URL alone and served it to everyone hitting that PoP. Changing personalized routes to `Cache-Control: private, no-store` and isolating CDN caching strictly to unauthenticated public endpoints resolved the leak immediately.
+
+engineer_note: Never put `public` or `s-maxage` on responses containing user cookies or personal data; mark private API responses `no-store` (or `private`) so shared CDN edges never store them.
+
+checks:
+- prompt: Which `Cache-Control` directive forbids both browsers and shared CDNs from saving sensitive responses (like bank tokens or checkout screens) to disk or memory?
+  choices:
+  - "`s-maxage=0`"
+  - "`no-cache`"
+  - "`no-store`"
+  answer: 2
+  explanation: "`no-cache` allows saving a copy as long as the cache revalidates it first, and `s-maxage=0` only applies to shared caches. Only `no-store` directs every cache along the path not to store the message at all."
+- prompt: You deploy new frontend JavaScript files frequently (`app.<hash>.js`), and never want users stuck on stale code or waiting on CDN cache purges. Which pattern solves cache invalidation cleanly?
+  choices:
+  - "Add `Vary: User-Agent` to every JavaScript file"
+  - Put content hashes in asset filenames (`app.9d3c.js`) with long `max-age=31536000, immutable`, and serve `index.html` with `no-cache`
+  - Give `app.js` a fixed filename and `max-age=31536000`
+  answer: 1
+  explanation: "Fixing `app.js` with a one-year `max-age` freezes stale code in browsers, and `Vary: User-Agent` shatters cache hit ratios without invalidating versions. Content-hashed filenames give new URLs on every build while keeping cache hit rates near 100%."
+
+deck:
+- level: core
+  question: How does a CDN speed up responses, and what decides whether an item is cached?
+  weak: A CDN speeds up database queries by moving Postgres into every city.
+  s15: A CDN caches responses at edge PoPs near users so hits never cross the globe to your origin. Your `Cache-Control` header (`max-age`, `s-maxage`, `private`, `no-store`) and `Vary` cache keys decide what the edge keeps and for how long.
+  s45: |-
+    CDNs deploy globally distributed reverse proxies near end users. When a user requests an asset or public endpoint, DNS/Anycast sends them to the closest PoP (`10–20 ms`). If the edge stores a fresh response matching the cache key (URL plus headers named in `Vary`), it replies straight from memory or disk; on a miss, it fetches from your origin once and stores the reply according to `Cache-Control`.
+  followup:
+    question: What is the difference between `max-age` and `s-maxage`?
+    answer: "`max-age` applies to both browsers and CDNs, whereas `s-maxage` applies only to shared caches like CDNs and overrides `max-age` there — great for short browser freshness with longer edge caching."
+- level: why
+  question: Why does `Vary` exist, and what happens if you pick a poor header for it?
+  weak: "`Vary` compresses JavaScript files."
+  s15: "`Vary` tells caches which request headers change the response — like `Accept-Encoding` (`gzip` vs `br`) — so the cache splits keys safely. Picking broad headers like `User-Agent` creates thousands of fragmented keys and ruins your hit rate."
+  s45: |-
+    By default, a CDN keys cached entries by URL alone. If your origin returns gzip bytes for one caller and uncompressed bytes for another at the same URL, forgetting `Vary: Accept-Encoding` serves corrupted gzip text to browsers expecting plain text. Conversely, adding `Vary: User-Agent` or `Vary: Cookie` explodes unique cache keys per browser version or user, turning nearly every request into an origin miss.
+  followup:
+    question: How do CDNs protect origins even if 10,000 users miss the exact same uncached URL at once?
+    answer: "Request coalescing (or collapsed forwarding): the edge PoP sends only one fetch to the origin for a given cache key and shares the response across all waiting clients."
+- level: tradeoff
+  question: Compare content-hashed URLs vs manual CDN purges for cache invalidation.
+  weak: Manual purges update users' browsers immediately.
+  s15: Content-hashed URLs (`bundle.8f2a.js`) invalidate instantaneously everywhere with no stale-cache window, whereas manual purges take seconds to propagate across global PoPs and still cannot clear users' own browser caches.
+  s45: |-
+    When you publish `app.js` with `max-age=86400`, triggering a CDN purge clears the edge PoPs, yet anyone whose browser already downloaded `app.js` keeps running the old copy until their browser's 24-hour timer expires. Giving static files content hashes in the filename changes the URL whenever bytes change — letting immutable assets stay cached for a year while `index.html` (`no-cache`) points everyone to the new hash instantly.
+  followup:
+    question: What if you must pull down an already-published dynamic page (`news/top`) quickly?
+    answer: Use short `s-maxage` (or `stale-while-revalidate`), surrogate keys (cache tags) to purge exact groups via CDN API, and keep browser `max-age` low (`0` or `no-cache`).
+
+resources:
+- title: MDN — HTTP caching
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching
+  kind: docs
+  level: beginner
+  minutes: 25
+- title: RFC 9111 — HTTP Caching
+  url: https://www.rfc-editor.org/rfc/rfc9111
+  kind: docs
+  level: advanced
+  minutes: 45
+
+deeper:
+  summary: How stale-while-revalidate hides origin revalidation latency from visitors.
+  minutes: 2
+  # VERIFY: RFC 5861 defines `stale-while-revalidate` so caches may serve a stale entry immediately while refreshing asynchronously in the background — RFC 5861
+  text: |-
+    Even with a short TTL (`s-maxage=60`), the unfortunate visitor who arrives at second `61` pays the full origin round-trip delay while waiting for a fresh fetch.
+
+    Adding `Cache-Control: s-maxage=60, stale-while-revalidate=300` lets the CDN reply instantly with the slightly stale `61`-second-old copy while asynchronously fetching an updated copy from your origin in the background for the next user.

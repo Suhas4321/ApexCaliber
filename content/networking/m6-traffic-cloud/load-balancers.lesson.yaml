@@ -1,0 +1,147 @@
+id: net-m6-load-balancers
+track: networking
+module: net-m6
+title: 'Load balancers: L4 vs L7, health checks and WebSockets'
+summary: How load balancers split traffic across backend instances, why Layer 4 and Layer 7 differ on routing and WebSockets, and why shallow `/health` endpoints hide broken backends.
+tier: B
+level: builder
+fast_track: true
+position: 3
+minutes: 7
+prereqs: [net-m6-proxies]
+sources:
+- title: Nginx — ngx_http_proxy_module documentation
+  url: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
+
+question: "One server process handles 500 requests per second, yet launch day brings 5,000. You add ten identical backend machines, so how does one domain IP spread traffic across them without sending users to a crashed pod?"
+
+idea:
+  text: |-
+    A **load balancer** receives traffic on one public IP and distributes it across a pool of backend instances. It checks which instances are alive and removes dead ones automatically.
+
+    A **Layer 4 (L4) load balancer** forwards raw TCP or UDP packets using only IP addresses and ports, without decrypting TLS or reading HTTP URLs. A **Layer 7 (L7) load balancer** terminates TLS, reads HTTP paths, headers and cookies, and routes `/api` vs `/ws` to different server pools.
+
+    Because L7 understands HTTP, it runs smart **health checks** (`GET /health -> 200 OK`) and cookie-based **sticky sessions**. For persistent **WebSockets**, L4 passes frames transparently, while L7 requires explicit `Upgrade` handling and higher idle timeouts.
+  figure:
+    kind: flow
+    alt: "Comparison of Layer 4 and Layer 7 load balancers: L4 inspects IP and port only; L7 terminates TLS and inspects HTTP paths and headers before routing."
+    caption: L4 decides from IP and port; L7 reads inside decrypted HTTP requests.
+    nodes:
+    - {id: l4, label: L4 Load Balancer, sub: "IP + port (TCP/UDP)"}
+    - {id: l7, label: L7 Load Balancer, sub: "TLS + URL + headers", accent: true}
+    - {id: pool, label: Backend pool, sub: "API / WebSockets"}
+    edges:
+    - {from: l4, to: pool, label: raw stream}
+    - {from: l7, to: pool, label: path / health}
+
+analogy:
+  text: |-
+    A restaurant host standing at the front door seating guests across tables. Every customer arrives at one reception point (`example.com`), and the host sends each party to whichever waiter isn't overloaded or off-shift.
+  breaks: |-
+    A restaurant host only seats new parties once; an L7 load balancer can inspect every single order (`GET /billing` vs `GET /images`) and route them to completely different kitchens, or pin one user's WebSocket to the same table for hours.
+
+example:
+  text: |-
+    Three backend pods serve `api.example.com` behind an L7 load balancer: Pod A (`10.0.2.11`), Pod B (`10.0.2.12`) and Pod C (`10.0.2.13`). Pod C's database pool fills up and fails every user query with `500`, yet TCP port `8000` still accepts connections.
+
+    With a **TCP (L4) health check**, Pod C passes the handshake check and stays in rotation, failing one-third of all user requests. Switching to an **L7 `/health` check** that runs a tiny database ping marks Pod C unhealthy (`503`) and routes all traffic to Pods A and B.
+
+visual:
+  intro: Watch requests hit one entry point and distribute cleanly across healthy pods while bypassing a failing backend instance.
+  figure:
+    kind: flow
+    alt: "Requests flow from Clients into an L7 Load Balancer, which routes healthy traffic to App Pod A and App Pod B while skipping unhealthy App Pod C after failed /health checks."
+    caption: Health checks pull failing instances out of rotation before users hit errors.
+    motion: dot
+    nodes:
+    - {id: cli, label: Clients, sub: "HTTPS requests"}
+    - {id: lb, label: Load balancer, sub: "L7 routes + /health", accent: true}
+    - {id: a, label: Pod A, sub: "200 OK (healthy)", accent: true}
+    - {id: b, label: Pod B, sub: "200 OK (healthy)", accent: true}
+    - {id: c, label: Pod C, sub: "503 fail (removed)"}
+    edges:
+    - {from: cli, to: lb}
+    - {from: lb, to: a, label: traffic}
+    - {from: lb, to: b, label: traffic}
+    - {from: lb, to: c, label: health fail}
+  predict:
+  - prompt: You place ten pods behind a load balancer using source-IP **sticky sessions**, and 2,000 students connect from a single university campus NAT gateway. How evenly does load spread across your ten pods?
+    choices:
+    - Round-robin overrides the IP hash on HTTP GET requests
+    - Perfectly evenly at 200 students per pod
+    - Every student behind that single public NAT IP hashes onto the **same one pod**, overloading it while nine pods sit idle
+    answer: 2
+    reveal: Source-IP hashing only sees the campus NAT gateway's single public IP, so all 2,000 users map to the same backend pod. Cookie-based L7 stickiness — or keeping backends stateless in Redis — fixes NAT hotspots.
+
+real_life:
+  use: |-
+    Cloud setups pair **L4** load balancers (extreme throughput, UDP/non-HTTP protocols, TLS passthrough) with **L7** load balancers (HTTP path routing, TLS termination, canary weights). Most teams keep app servers stateless via Redis/Postgres so sticky sessions aren't needed at all.
+  story:
+    label: illustrative
+    text: |-
+      During a deploy, one new container started up with an empty config secret, causing every customer login query to crash with `500`. Yet the load balancer kept reporting `Healthy` and feeding half of production traffic into that broken pod.
+
+      The team's `/health` endpoint returned hardcoded `return {"ok": True}` before opening any downstream dependency. Updating `/health` (readiness) to verify the loaded config and database connection made the load balancer drop broken pods automatically.
+
+engineer_note: Separate liveness ("process didn't freeze") from readiness ("can reach DB and hold traffic"), and remember sticky sessions create hot spots and lose state whenever a pod restarts.
+
+checks:
+- prompt: Why can a **TCP** health check report a backend server as healthy even when every API request to that server returns `500 Internal Server Error`?
+  choices:
+  - TCP health checks inspect JSON response bodies randomly
+  - A TCP check only completes a 3-way handshake on the port, proving the OS/listener is open — not that app logic or database connections work
+  - TCP checks ignore port numbers
+  answer: 1
+  explanation: A TCP check passes as soon as the kernel accepts a socket on that port. An HTTP `/health` (readiness) probe actually exercises the web worker and critical dependencies before marking the pod ready.
+- prompt: How does a **Layer 7 (L7)** load balancer differ from a **Layer 4 (L4)** load balancer when handling `wss://` WebSockets and HTTP routes?
+  choices:
+  - "L7 terminates TLS and routes by HTTP path/headers before explicitly upgrading `Upgrade: websocket`; L4 passes raw TCP bytes transparently without inspecting HTTP paths"
+  - L4 parses HTTP cookies to pick servers
+  - L4 cannot carry WebSockets at all
+  answer: 0
+  explanation: L4 forwards raw TCP connections effortlessly without seeing URLs or cookies. L7 parses HTTP URLs and headers first, which lets you route `/ws` to a chat cluster, yet requires explicit WebSocket upgrade support and generous idle timeouts.
+
+deck:
+- level: core
+  question: Compare Layer 4 (L4) vs Layer 7 (L7) load balancing.
+  weak: L4 balances 4 servers and L7 balances 7 servers.
+  s15: L4 routes packets using only IP and port over TCP/UDP, giving massive speed without inspecting payloads. L7 terminates TLS and reads HTTP URLs, headers and cookies for smart routing and HTTP health checks.
+  s45: |-
+    Layer 4 operates at the transport layer: it forwards TCP/UDP flows by 4-tuple (IP and port) at very high speed with minimal CPU cost, because it doesn't decrypt TLS or parse HTTP. Layer 7 operates at the application layer: it terminates TLS, inspects the HTTP method, URL path, headers and cookies, routes `/api` vs `/static` cleanly, checks HTTP `/health` codes, and re-encrypts or sends HTTP upstream.
+  followup:
+    question: When would you pick an L4 load balancer over an L7 one?
+    answer: Pick L4 when carrying raw TCP/UDP protocols (databases, gRPC/TLS passthrough, gaming) or when extreme packet throughput matters more than URL-based routing.
+- level: why
+  question: Why do experienced backend teams avoid sticky sessions whenever possible?
+  weak: Cookies are blocked in all backend APIs.
+  s15: Sticky sessions break horizontal scaling cleanly — NAT gateways cause hot spots under IP hashing, and any pod restart or scale-in drops every pinned user's in-memory session at once.
+  s45: |-
+    If user sessions sit in one pod's local RAM via sticky routing, load distributes unevenly (especially behind office NATs or power-user traffic), and rolling deploys or autoscaling evictions kick logged-in users out mid-request. Keeping backend workers stateless by storing sessions and WebSocket pub/sub state in shared stores like Redis or Postgres lets any healthy pod answer any request seamlessly.
+  followup:
+    question: Wait — what if a legacy app *requires* sticky sessions temporarily?
+    answer: Use L7 load-balancer cookies rather than source-IP hashing so multiple users behind one corporate NAT can still spread across different pods.
+- level: tradeoff
+  question: What makes an HTTP health check "lie", and what happens if you make it *too* deep?
+  weak: Health checks always tell the truth if they return JSON.
+  s15: A shallow check (`return 200` unconditionally) lies when the database or disk fails; an overly deep check hitting external third-party APIs can falsely fail every pod at once if a downstream vendor blips.
+  s45: |-
+    If `/health` ignores critical local dependencies like database pools, broken pods stay in rotation serving `500`s. Conversely, if `/health` calls five downstream microservices or external payment APIs, one brief downstream timeout causes the load balancer to mark your entire fleet unhealthy simultaneously — turning a partial blip into a total outage. Test local readiness (process, config, primary DB connectivity) cleanly and quickly.
+  followup:
+    question: What should a graceful shutdown do to `/health` during a deploy?
+    answer: Fail `/health` (return `503`) first, wait a few seconds for the load balancer to stop sending new requests ("connection draining"), then finish active requests before exiting.
+
+resources:
+- title: Nginx — ngx_http_proxy_module
+  url: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
+  kind: docs
+  level: builder
+  minutes: 25
+
+deeper:
+  summary: Load-balancing algorithms beyond round-robin (least connections and power of two choices).
+  minutes: 2
+  # VERIFY: Least-connections routing avoids overloading pods stuck on slow queries compared with plain round-robin — Nginx upstream docs
+  text: |-
+    Plain **round-robin** sends equal counts of requests to every pod, which breaks down when some endpoints take `5 ms` and others take `2 seconds`. One pod ends up holding dozens of slow queries while fast neighbours sit empty.
+
+    **Least-connections** sends the next request to whichever pod currently holds the fewest active open requests, keeping queues balanced under uneven workloads. At large scale, **Power of Two Choices** picks two pods at random and routes to the less busy one without needing a global lock.
