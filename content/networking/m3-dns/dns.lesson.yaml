@@ -1,0 +1,164 @@
+id: net-m3-dns
+track: networking
+module: net-m3
+title: 'DNS: how a name becomes an address'
+summary: How your browser turns a domain name into an IP address using stub, recursive, root, TLD and authoritative servers, and why DNS is the first suspect in many outages.
+tier: B
+level: beginner
+fast_track: true
+position: 1
+minutes: 7
+prereqs: [net-m2-tcp-vs-udp]
+sources:
+- title: "RFC 1034 — Domain Names: Concepts and Facilities"
+  url: https://www.rfc-editor.org/rfc/rfc1034
+- title: "RFC 1035 — Domain Names: Implementation and Specification"
+  url: https://www.rfc-editor.org/rfc/rfc1035
+- title: How DNS works (comic)
+  url: https://howdns.works/
+- title: Julia Evans, "Implement DNS in a weekend"
+  url: https://implement-dns.wizardzines.com/
+
+question: "You type `api.example.com` into a browser or `curl`. Your network stack only routes IP addresses, not English names. Who turns `api.example.com` into an IP, and why does a broken lookup stop the whole request before TCP even starts?"
+
+idea:
+  # VERIFY: DNS uses port 53 (UDP for normal queries up to 512 bytes unless EDNS0 extends it, falling back to TCP on truncation or for zone transfers); 13 logical root servers — RFC 1035 / IANA
+  text: |-
+    In the request journey (`browser → DNS → TCP → TLS → HTTP → proxy → app`), **DNS** (Domain Name System) is the very first step. Before your app can open a TCP socket to an IP, DNS turns the domain name into that IP.
+
+    Your OS has a tiny **stub resolver** that does not search the internet itself. Instead, it sends one query (usually over UDP port 53) to a **recursive resolver** run by your network, ISP or cloud VPC.
+
+    If the recursive resolver does not have the answer cached, it walks a tree of three servers: **root** (`.` points to `.com`), **TLD** (`.com` points to `example.com`'s servers), and **authoritative** (the server that actually owns `example.com`'s records).
+  figure:
+    kind: flow
+    alt: "Four DNS players: the OS stub resolver asks the recursive resolver; on a cache miss, the recursive resolver gets referrals from root, then TLD, then the answer from the authoritative server."
+    caption: Your machine sends one question; the recursive resolver chases the referrals.
+    motion: draw
+    nodes:
+    - {id: stub, label: Stub resolver, sub: OS client}
+    - {id: rec, label: Recursive resolver, sub: checks cache, accent: true}
+    - {id: tree, label: Root & TLD, sub: refer downward}
+    - {id: auth, label: Authoritative, sub: owns the IP}
+    edges:
+    - {from: stub, to: rec, label: 1 ask}
+    - {from: rec, to: tree, label: 2 referrals}
+    - {from: tree, to: auth, label: 3 delegates}
+
+analogy:
+  text: |-
+    Asking a reference librarian. You (the stub) hand a book title to the librarian at the desk (the recursive resolver) and wait.
+
+    The librarian checks the floor directory (root), walks to the Science catalogue (TLD), finds the exact shelf card (authoritative), and brings the answer back to you.
+  breaks: |-
+    A librarian might carry the whole book back or give directions casually. DNS answers are tiny records stamped with an exact expiry timer, and the recursive resolver saves every referral along the way so later lookups skip straight to the shelf.
+
+example:
+  text: |-
+    You run `curl https://api.example.com`. On a cold cache, your stub asks your recursive resolver (`192.0.2.53`): "What is the IP for `api.example.com`?"
+
+    The resolver asks one of 13 logical **root** servers, which replies "ask the `.com` TLD servers". The `.com` server replies "ask `ns1.example.net`". Finally `ns1.example.net` (authoritative) answers `198.51.100.42`, and the resolver hands that IP back so `curl` can start TCP.
+
+visual:
+  intro: Follow one cold DNS query from your machine down the hierarchy to the IP answer.
+  figure:
+    kind: flow
+    alt: "A lookup travels from the OS stub to the recursive resolver, then asks Root, then .com TLD, then the Authoritative server for example.com."
+    caption: One moving lookup across the four DNS server roles on a cache miss.
+    motion: dot
+    nodes:
+    - {id: stub, label: Stub resolver, sub: your laptop}
+    - {id: rec, label: Recursive, sub: "192.0.2.53", accent: true}
+    - {id: root, label: Root (.), sub: "who runs .com?"}
+    - {id: tld, label: TLD (.com), sub: "who runs example?"}
+    - {id: auth, label: Authoritative, sub: "returns .100.42"}
+    edges:
+    - {from: stub, to: rec}
+    - {from: rec, to: root}
+    - {from: root, to: tld}
+    - {from: tld, to: auth}
+  predict:
+  - prompt: Your laptop queries `api.example.com` when no DNS server has cached it yet. Which server actually holds the authoritative IP record (`198.51.100.42`) for `api.example.com`?
+    choices:
+    - Your operating system's stub resolver
+    - The root server (`.`)
+    - "`example.com`'s authoritative name server"
+    answer: 2
+    reveal: Neither your stub resolver nor the root server stores individual domains' IPs. Root only points to `.com` TLD servers, `.com` only points to `example.com`'s authoritative server, and that authoritative server holds the IP record.
+
+real_life:
+  use: |-
+    "It's always DNS" is a familiar SRE line because a broken DNS lookup fails before a single TCP SYN packet ever leaves your service. Every upstream API, database hostname and service-discovery endpoint in a cloud VPC relies on DNS resolving quickly and cleanly.
+  story:
+    label: illustrative
+    text: |-
+      After a firewall audit tightened a backend subnet's outbound rules to "TCP 443 only", a payment worker began throwing "temporary failure in name resolution" on every request. The target API itself was healthy.
+
+      Blocking outbound UDP port 53 prevented the worker from talking to the VPC's recursive DNS resolver, so it never got an IP to connect to. Allowing UDP and TCP port 53 to the resolver fixed the outage at once.
+
+engineer_note: When an app fails to connect, check whether DNS returned an IP before debugging TCP, TLS or application code. Remember DNS uses port 53 over UDP for normal queries and falls back to TCP when answers grow large.
+
+checks:
+- prompt: What is the difference between a stub resolver and a recursive resolver?
+  choices:
+  - A stub resolver walks root and TLD servers itself; a recursive resolver only reads `/etc/hosts`
+  - A stub resolver forwards the lookup from your OS to a recursive resolver, which chases root, TLD and authoritative servers on cache misses
+  - A stub resolver resolves IPv4 only; a recursive resolver resolves IPv6 only
+  answer: 1
+  explanation: Reading `/etc/hosts` happens locally before DNS, not inside the recursive resolver. Your OS stub is deliberately minimal and hands the work to a recursive resolver, which maintains caches and walks the DNS tree when needed.
+- prompt: Why do standard DNS lookups normally travel over UDP port 53 instead of TCP?
+  choices:
+  - UDP skips the TCP 3-way handshake, finishing a small query in one round trip (falling back to TCP if truncated or too large)
+  - TCP cannot carry IP addresses or domain names
+  - DNS packets are too small to fit inside TCP
+  answer: 0
+  explanation: TCP can carry any DNS message, and DNS explicitly uses TCP when responses exceed UDP limits or for zone transfers. Normal lookups prefer UDP so a tiny name-to-IP query finishes in a single round trip without handshake latency.
+
+deck:
+- level: core
+  question: What happens when your machine resolves a domain name with DNS?
+  weak: Your browser asks a central DNS database for the IP address.
+  s15: Your OS stub resolver asks a recursive resolver. On a cache miss, that resolver queries a root server (pointing to the TLD), the TLD server (pointing to the authoritative server), and finally the authoritative server, which returns the IP.
+  s45: |-
+    Your application calls the OS stub resolver, which forwards the query over UDP port 53 to a configured recursive resolver. If the recursive resolver has a valid cached answer, it returns it immediately. On a cache miss, it starts an iterative walk: it asks a root server where `.com` lives, asks the `.com` TLD server which authoritative name servers own `example.com`, and queries one of those authoritative servers for the actual record. It caches the answer for its TTL and sends the IP back to your machine.
+  followup:
+    question: What happens on a second lookup for the same domain ten seconds later?
+    answer: The recursive resolver (and often the OS or browser cache) returns the IP straight from memory without contacting root, TLD or authoritative servers, saving several network round trips.
+- level: why
+  question: Why do engineers say "it's always DNS" during outages?
+  weak: Because DNS servers crash more often than web servers.
+  s15: Every request starts with DNS before TCP or HTTP can run. Misconfigured records, stale caches or a blocked port 53 look like total service outages, and diagnosing them requires checking resolution separately from app health.
+  s45: |-
+    DNS sits at the very start of every outbound call, from browsers to database connections inside a cluster. If DNS fails, returns a stale IP or hits a blocked port 53, every layer above reports timeouts or connection errors even though the target app is healthy. Because caches exist at the browser, OS, container runtime and recursive resolver, a bad change or expiry can break some hosts while others still work, making DNS failures slow and deceptive to track down.
+  followup:
+    question: What is the difference between a TLD server and an authoritative name server?
+    answer: A TLD server (like `.com`) knows which authoritative name servers own each domain under it. The authoritative name server holds the domain's actual records, such as IP addresses and mail servers.
+- level: tradeoff
+  question: When does DNS use TCP instead of UDP on port 53?
+  weak: Only for HTTPS websites.
+  s15: DNS starts on UDP port 53 for speed, and switches to TCP when a response is truncated (exceeding the UDP size limit, historically 512 bytes) or during zone transfers between name servers.
+  s45: |-
+    Standard DNS queries are tiny, so using connectionless UDP saves a full TCP handshake per lookup. However, classic DNS over UDP caps messages at 512 bytes (extended larger with EDNS0). If an answer has many records or DNSSEC signatures and overflows that limit, the server sets the truncated (`TC`) flag, telling the resolver to retry over TCP port 53. Zone transfers, which copy an entire domain's records between primary and secondary servers, also require TCP for reliable ordered delivery.
+  followup:
+    question: What breaks if a firewall allows UDP port 53 but blocks TCP port 53?
+    answer: Normal small lookups still work, while large responses (such as big TXT/DNSSEC replies) fail after setting the truncated bit because the TCP retry is blocked.
+
+resources:
+- title: How DNS works (comic)
+  url: https://howdns.works/
+  kind: article
+  level: beginner
+  minutes: 10
+- title: Julia Evans, "Implement DNS in a weekend"
+  url: https://implement-dns.wizardzines.com/
+  kind: article
+  level: builder
+  minutes: 60
+
+deeper:
+  summary: Iterative vs recursive queries, and why there are 13 root server addresses.
+  minutes: 2
+  # VERIFY: Root servers use Anycast so 13 logical addresses correspond to hundreds of physical instances globally — RFC 3258 / root-servers.org
+  text: |-
+    Your stub sends a **recursive** query ("go find the full answer for me"). Between the recursive resolver and root/TLD/authoritative servers, the queries are **iterative** ("if you don't know, tell me who to ask next").
+
+    There are 13 named root server addresses (`a.root-servers.net` through `m`) because all 13 fit cleanly inside a classic 512-byte UDP packet, yet **Anycast** routes each IP to hundreds of physical servers worldwide.

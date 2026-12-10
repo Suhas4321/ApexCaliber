@@ -1,0 +1,160 @@
+id: net-m3-ttl-caching
+track: networking
+module: net-m3
+title: 'TTL and caching: why DNS changes take time to spread'
+summary: How every DNS answer carries a Time To Live countdown, why missing-domain errors (NXDOMAIN) are cached too under RFC 2308, and how to lower TTLs safely before a migration.
+tier: B
+level: builder
+fast_track: true
+position: 3
+minutes: 7
+prereqs: [net-m3-dns]
+sources:
+- title: RFC 2308 — Negative Caching of DNS Queries (DNS NCACHE)
+  url: https://www.rfc-editor.org/rfc/rfc2308
+- title: "RFC 1034 — Domain Names: Concepts and Facilities"
+  url: https://www.rfc-editor.org/rfc/rfc1034
+- title: How DNS works (comic)
+  url: https://howdns.works/
+
+question: "You update the `A` record for `api.example.com` from `198.51.100.10` to `203.0.113.20`. An hour later, half your users still hit the old server — and a brand-new hostname you queried five minutes before creating it still fails with 'not found'. Why?"
+
+idea:
+  # VERIFY: Authoritative servers attach an SOA record to NXDOMAIN/NODATA replies; resolvers cache negative answers for min(SOA TTL, SOA MINIMUM) — RFC 2308 § 5
+  text: |-
+    In the request journey (`browser → DNS → TCP → TLS → HTTP → proxy → app`), most DNS lookups skip the authoritative server completely. Recursive resolvers, OS stubs and browsers keep answers in memory to avoid repeating the whole lookup on every click.
+
+    Every DNS record includes a **TTL** (Time To Live) in seconds, such as `300` (5 minutes) or `86400` (24 hours). While a resolver holds that entry, it answers queries from cache and counts the TTL down toward zero.
+
+    Even "this name does not exist" (**`NXDOMAIN`**) or "this name has no record of that type" (**`NODATA`**) is cached (**negative caching**, RFC 2308). Because there is no answer record, resolvers read the **SOA** record included in the reply and cache the failure for the smaller of the SOA record's TTL and its `MINIMUM` field.
+  figure:
+    kind: flow
+    alt: "A resolver caches a 3600-second A record at t=0. The admin changes the authoritative record at t=5 minutes, but the resolver keeps serving the old IP until its 3600-second timer expires."
+    caption: Changing the authoritative server does not clear caches already in the wild.
+    motion: draw
+    nodes:
+    - {id: c0, label: "t=0: Cache IP", sub: "TTL = 3600 s"}
+    - {id: edit, label: "t=5m: Admin edits", sub: new IP saved}
+    - {id: stale, label: "t=5m..60m: Stale", sub: serves old IP, accent: true}
+    - {id: exp, label: "t=60m: TTL=0", sub: fetches new IP}
+    edges:
+    - {from: c0, to: edit}
+    - {from: edit, to: stale}
+    - {from: stale, to: exp}
+
+analogy:
+  text: |-
+    Phone numbers saved in your contacts. If your friend changes numbers and you only check the public directory once a day, you keep calling the old number until tomorrow.
+
+    If you checked before they got a number and wrote "no number yet" in your notebook, you also won't check again until that note expires.
+  breaks: |-
+    A friend can text everyone "here is my new number" immediately. DNS has no global push mechanism: authoritative servers never notify recursive resolvers when a record changes, so old caches only clear when their own TTL timers hit zero.
+
+example:
+  text: |-
+    Suppose `api.example.com` has `TTL = 86400` (24 hours). If you swap its IP from `198.51.100.10` to `203.0.113.20` today without preparing, resolvers that cached it minutes earlier keep returning the old IP for nearly a full day.
+
+    Instead, lower the TTL to `60` seconds **at least 24 hours before** migrating. Once every old 24-hour entry has expired, swap the IP, and cutover completes worldwide within about a minute.
+
+visual:
+  intro: Follow the safe two-step cutover when migrating a domain with a long TTL.
+  figure:
+    kind: flow
+    alt: "Migration timeline: 24 hours before cutover lower TTL to 60 seconds; wait for old 24-hour caches to expire; at cutover swap the IP so caches refresh in 60 seconds; afterwards raise TTL back."
+    caption: Lower the TTL one full old-TTL window before changing the IP address.
+    motion: dot
+    nodes:
+    - {id: prep, label: "T-24h: Lower TTL", sub: "86400 -> 60 s"}
+    - {id: wait, label: Wait 24 hours, sub: old caches drain}
+    - {id: swap, label: "T=0: Swap IP", sub: new IP in 60 s, accent: true}
+    - {id: done, label: Raise TTL back, sub: "after verification"}
+    edges:
+    - {from: prep, to: wait}
+    - {from: wait, to: swap}
+    - {from: swap, to: done}
+  predict:
+  - prompt: "`api.example.com` currently has a `86,400`-second (24-hour) TTL. Five minutes before moving servers, an engineer sets the TTL to `60` seconds and changes the IP right away. When do resolvers that cached the old IP an hour ago switch over?"
+    choices:
+    - Within 60 seconds, because the TTL is now 60
+    - Up to 23 hours later, when their previously cached `86,400`-second entry expires
+    - Immediately, because the authoritative server pushes the update to resolvers
+    answer: 1
+    reveal: Resolvers holding an existing cache entry never ask the authoritative server again until that entry's original timer hits zero. Lowering the TTL at the last minute only helps callers whose cache happened to be empty.
+
+real_life:
+  use: |-
+    Production migrations lower DNS TTLs a day in advance (and keep both old and new servers running during overlap). On the negative-caching side, pre-checking a hostname before its record exists—or letting an automated tool poll too early—can poison resolvers with a cached `NXDOMAIN` right during launch.
+  story:
+    label: illustrative
+    text: |-
+      A deploy script health-checked `checkout.example.com` 30 seconds before Terraform finished creating its `A` record. The VPC recursive resolver received `NXDOMAIN` and cached it using the zone's 30-minute (`1800` s) SOA `MINIMUM` value (RFC 2308).
+
+      Even after the `A` record went live, every worker talking to that resolver failed DNS lookups for the next half hour until the negative cache expired.
+
+engineer_note: Lower a record's TTL at least one full old-TTL window *before* a migration, and never query a new hostname before its record exists. Both real IPs and `NXDOMAIN` errors stay cached until their timer expires.
+
+checks:
+- prompt: You query `new-api.example.com` before creating its `A` record and receive `NXDOMAIN`. Ten seconds later you create the `A` record, yet your resolver keeps returning `NXDOMAIN` for 15 minutes. Why?
+  choices:
+  - Recursive resolvers cache `NXDOMAIN` responses under RFC 2308 negative caching, using the zone's SOA minimum/TTL
+  - Authoritative DNS servers take 15 minutes to save any new `A` record
+  - "`NXDOMAIN` permanently blocks a subdomain from ever being used"
+  answer: 0
+  explanation: Authoritative servers update quickly (aside from secondary zone sync), and `NXDOMAIN` is never permanent. Under RFC 2308, resolvers cache negative answers for `min(SOA TTL, SOA MINIMUM)` so repeated typos do not flood authoritative servers.
+- prompt: "`api.example.com` has a `TTL` of `3600` seconds (1 hour), and you want traffic to move cleanly within 60 seconds during tomorrow's deploy. What is the right sequence?"
+  choices:
+  - Change the IP first, then set `TTL` to `60`
+  - Set `TTL` to `60` at least one hour before the deploy, wait for old caches to expire, then change the IP
+  - Change both `TTL` to `60` and the IP in the same edit right before deploying
+  answer: 1
+  explanation: Editing `TTL` and the IP together leaves resolvers that already cached the `3600`-second record stuck on the old IP for up to an hour. Lowering `TTL` first and waiting one full old-TTL window ensures every resolver holds at most a `60`-second cache at cutover.
+
+deck:
+- level: core
+  question: What is a DNS TTL, and why do DNS changes take time to spread?
+  weak: TTL is how many servers a DNS request hops through, and DNS takes 48 hours to copy files everywhere.
+  s15: TTL (Time To Live) is the number of seconds a resolver or client may cache a DNS record. Existing caches keep serving the old answer until their countdown reaches zero, because DNS has no global push invalidation.
+  s45: |-
+    Every DNS record is returned with a TTL in seconds, such as 300 or 3600. Recursive resolvers, OS stub caches and browsers hold onto that answer and count the TTL down to zero before asking the authoritative server again. Because authoritative servers do not push edits out to millions of resolvers, changing an IP leaves stale entries alive wherever an older cache has not yet expired. When planning a cutover, you lower the TTL ahead of time by at least one old-TTL window, wait for old caches to drain, then update the IP.
+  followup:
+    question: Does lowering the TTL right at the moment you change an IP speed up the rollout?
+    answer: No. Resolvers that already cached the old answer with the old TTL will not ask again until their existing countdown expires, so they never see the shorter TTL until it is too late.
+- level: why
+  question: What is DNS negative caching (RFC 2308), and why should backend engineers care?
+  weak: It means caching DNS answers on a negative priority server.
+  s15: Negative caching means resolvers cache "not found" responses (`NXDOMAIN` or `NODATA`) using the zone's SOA record TTL/minimum. Probing a hostname before its record is created can keep it broken for minutes or hours after creation.
+  s45: |-
+    Without negative caching, repeated requests for a mistyped domain would hammer root, TLD and authoritative servers every millisecond. Under RFC 2308, authoritative servers include the zone's SOA record in `NXDOMAIN` (domain does not exist) and `NODATA` (name exists, requested type does not) replies. Resolvers cache that negative result for the minimum of the SOA record's TTL and the SOA `MINIMUM` field. In deployments, running a script or health check against a new hostname before provisioning its record poisons the resolver's cache until that timer expires.
+  followup:
+    question: What is the difference between `NXDOMAIN` and `NODATA`?
+    answer: "`NXDOMAIN` means the domain name itself does not exist at all, so it applies to every record type. `NODATA` means the name exists, yet has no records of the queried type (for example querying `AAAA` when only `A` exists)."
+- level: tradeoff
+  question: What is the trade-off between a short DNS TTL (60 s) and a long TTL (86,400 s)?
+  weak: Short TTLs are always better because they are faster.
+  s15: Long TTLs maximize cache hits, cut latency and protect your authoritative servers from query spikes, but delay IP changes. Short TTLs let you fail over or migrate fast, at the cost of more DNS lookups and higher sensitivity to DNS outages.
+  s45: |-
+    A long TTL like 3600 or 86400 seconds means most lookups hit nearby recursive caches, shaving round trips off user requests and keeping traffic off your authoritative servers. The downside is slow recovery if you need to change IPs or fail over. A short TTL like 60 seconds makes migrations and active-passive DNS failover quick, yet sends far more queries to your authoritative servers, adds occasional lookup latency for users, and leaves you exposed if your DNS provider has an outage.
+  followup:
+    question: Beyond recursive resolvers, where else can DNS results get cached?
+    answer: Inside the OS stub cache (`systemd-resolved` or `nscd`), the web browser's internal DNS cache, and language runtimes or long-lived JVM/connection pools that resolve a hostname once at startup and reuse the IP forever.
+
+resources:
+- title: RFC 2308 — Negative Caching of DNS Queries (DNS NCACHE)
+  url: https://www.rfc-editor.org/rfc/rfc2308
+  kind: docs
+  level: advanced
+  minutes: 25
+- title: How DNS works (comic)
+  url: https://howdns.works/
+  kind: article
+  level: beginner
+  minutes: 10
+
+deeper:
+  summary: How HTTP client pools ignore TTL changes, and RFC 2308 SOA `MINIMUM` guidelines.
+  minutes: 2
+  # VERIFY: RFC 2308 recommends negative cache TTLs of 1–3 hours and advises against exceeding 1 day (86400 s) — RFC 2308 § 4
+  text: |-
+    Even with a 60-second DNS TTL, an application that opens a persistent TCP connection pool (such as a database pool or reused `httpx` client) resolves the IP when opening the connection and keeps sending traffic to that IP until the connection closes.
+
+    In RFC 2308, typical SOA `MINIMUM` values sit between a few minutes (for fast-moving cloud zones) and 1–3 hours, while values over 1 day (`86400` s) are discouraged because mistakes linger far too long.
