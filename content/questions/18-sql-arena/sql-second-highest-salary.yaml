@@ -209,3 +209,43 @@ twist:
 
 viz:
   title: "SQL Window Ranking Pipeline"
+
+complexity_story:
+  trigger: between 0 and 10^5 rows
+  title: Why Bare `LIMIT 1 OFFSET 1` Returns Empty Set Instead of `NULL` When Only 1 Tier Exists
+  summary: On `10^5` rows with duplicate or single distinct salaries, `ORDER BY DESC LIMIT 1 OFFSET 1` fails BOTH
+    tie deduplication (`DISTINCT`) AND returning an explicit `NULL` row on `1`-tier inputs unless wrapped safely.
+  rule: Deduplicate distinct values first (or use `MAX(salary) WHERE salary < (SELECT MAX(salary))`) and guarantee
+    a `NULL` single-row result when absent.
+stories:
+- id: sec-null-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: '`LIMIT 1 OFFSET 1` Returned Zero Rows on Single-Employee Startup Tenant, Crashing Report'
+  context: 'A compensation API expected exactly one SQL row (`{SecondHighestSalary: amount | null}`) when rendering
+    tenant summaries.'
+  trap: A brand-new 1-founder tenant returned 0 SQL rows from bare `OFFSET 1`, causing `.fetchone()` to raise `NoneType`
+    unpack errors!
+  resolution: Wrapping `SELECT (...) AS SecondHighestSalary` or using `MAX(salary) WHERE salary < (SELECT MAX(salary))`
+    always emits 1 row with `NULL` safely.
+  takeaway: '`MAX()` or an outer scalar subquery guarantees 1 row (`NULL` if empty) where bare `OFFSET 1` returns
+    0 rows.'
+- id: sec-dist-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Forgetting `DISTINCT` Before `OFFSET 1` When Top Two Earners Tie
+  context: Without `DISTINCT`, sorting `[100, 100, 80]` descending and skipping offset 1 returned `100` (the top
+    salary!) instead of `80`.
+  trap: Duplicate ties broke 'second highest' reports during annual merit reviews.
+  resolution: Computing `SELECT MAX(salary) FROM Employee WHERE salary < (SELECT MAX(salary) FROM Employee)` handles
+    duplicates AND empty results naturally.
+  takeaway: Always handle duplicate max values (`DISTINCT` or `< MAX()`) when querying Kth-highest metrics.
+- id: sec-idx-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Two Index Backward-Probes Answering 2nd Highest Salary in Sub-Millisecond `O(log N)`
+  context: With an index on `salary`, `MAX(salary)` followed by `MAX(salary) WHERE salary < max1` reads just 2 B-Tree
+    tips without sorting `10^5` rows!
+  trap: 'Full `DENSE_RANK()` sorting scanned unnecessary rows when only rank #2 was requested.'
+  resolution: Two backward index probes cut query latency from 55ms to 0.2ms on large tables.
+  takeaway: When K=2 and indexed, `< (SELECT MAX(...))` avoids sorting all N rows entirely.

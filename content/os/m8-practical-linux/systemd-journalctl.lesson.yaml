@@ -1,0 +1,145 @@
+id: os-m8-systemd-journalctl
+track: os
+module: os-m8
+title: 'systemd and journalctl: run a service and read its logs'
+summary: How a Linux server starts your API at boot, restarts it when it crashes, and keeps its logs. Plus how to read those logs when it won't start.
+tier: B
+level: builder
+position: 6
+minutes: 8
+prereqs: [os-m1-signals, os-m8-process-tools]
+sources:
+- title: systemd docs, systemd.service
+  url: https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html
+- title: systemd docs, journalctl
+  url: https://www.freedesktop.org/software/systemd/man/latest/journalctl.html
+- title: systemd docs, systemd-system.conf (default timeouts)
+  url: https://www.freedesktop.org/software/systemd/man/latest/systemd-system.conf.html
+
+question: You start your API by hand with `uvicorn main:app &` and log out. The server reboots overnight for updates, and in the morning your API is down. What should have been running it?
+
+idea:
+  text: |-
+    On most Linux servers, **systemd** is process 1, the first process (module 1). It starts services at boot, restarts them when they crash, and stops them cleanly.
+
+    You describe a service in a **unit file**: which user runs it, the command, and the restart policy. Then `systemctl enable --now api` starts it now and at every boot.
+
+    Everything the service prints to stdout and stderr goes to the **journal**. `journalctl -u api` reads it, so you don't need to manage log files yourself.
+  figure:
+    kind: flow
+    alt: "systemd reads the unit file, starts the API as its user, restarts it on failure, and sends its output to the journal, which journalctl reads."
+    caption: One file describes how the service runs; the journal keeps what it said.
+    nodes:
+    - {id: unit, label: api.service, sub: unit file}
+    - {id: sysd, label: systemd, sub: PID 1, accent: true}
+    - {id: api, label: Your API, sub: runs as app user}
+    - {id: j, label: Journal, sub: journalctl -u api}
+    edges:
+    - {from: unit, to: sysd}
+    - {from: sysd, to: api, label: "starts, restarts"}
+    - {from: api, to: j, label: "stdout, stderr"}
+
+analogy:
+  text: |-
+    A building's facilities manager with a card for each machine: who may operate it, how to switch it on, and what to do if it trips. After a power cut they go down the list and switch everything back on.
+
+    They also keep a logbook of everything each machine reported.
+  breaks: |-
+    A manager would notice a machine tripping every minute and call someone. systemd just keeps restarting it, up to a limit, so a crash loop can look "active" unless you read the logs.
+
+example:
+  text: |-
+    A unit file for a FastAPI app. `Restart=on-failure` restarts it if it crashes; the default is `no`, never restart.
+  figure:
+    kind: code
+    alt: "A systemd unit file for an API: runs as user app from /srv/api, loads an environment file, starts uvicorn, restarts on failure after 2 seconds."
+    lang: text
+    code: |-
+      [Unit]
+      Description=Orders API
+      After=network-online.target
+
+      [Service]
+      User=app
+      WorkingDirectory=/srv/api
+      EnvironmentFile=/etc/api.env
+      ExecStart=/srv/api/.venv/bin/uvicorn main:app --port 8000
+      Restart=on-failure
+      RestartSec=2
+
+      [Install]
+      WantedBy=multi-user.target
+
+visual:
+  intro: The service won't stay up. Status says it's restarting; the journal says why.
+  figure:
+    kind: command
+    alt: "journalctl for the api unit shows a KeyError for DATABASE_URL, then the service failing and being scheduled for restart."
+    cmd: journalctl -u api -n 4 --no-pager
+    output: |-
+      Dec 09 14:02:11 web1 uvicorn[9121]: KeyError: 'DATABASE_URL'
+      Dec 09 14:02:11 web1 systemd[1]: api.service: Failed.
+      Dec 09 14:02:13 web1 systemd[1]: api.service: Scheduled
+        restart job, restart counter is at 7.
+    look: "The app can't find `DATABASE_URL`. Check the `EnvironmentFile`, not your shell, since systemd doesn't load your `.bashrc`."
+  predict:
+  - prompt: "You run `systemctl stop api`. The API catches SIGTERM but takes 2 minutes to finish a long request. With default settings, what happens?"
+    choices:
+    - The stop command fails and the API keeps running
+    - systemd waits as long as it takes
+    - systemd sends SIGKILL after the stop timeout, 90 seconds by default
+    answer: 2
+    reveal: systemd sends SIGTERM, waits up to `TimeoutStopSec` (90 s by default), then sends SIGKILL. Set the timeout to fit your graceful shutdown, or make shutdown faster.
+
+real_life:
+  use: |-
+    The everyday commands are `systemctl status api`, `systemctl restart api`, `journalctl -u api -f` to follow live, `journalctl -u api --since "10 min ago"`, and `journalctl -p err -b` for errors since boot. After editing a unit file, run `systemctl daemon-reload` or systemd keeps using the old version. Docker and Kubernetes play the same role for containers, with the same ideas: restart policies, stop signals and grace periods.
+  story:
+    label: illustrative
+    text: |-
+      An API ran fine when started from a developer's terminal, but failed under systemd with a missing environment variable. Their shell had loaded it from `.bashrc`, which systemd never reads.
+
+      Moving the variables into an `EnvironmentFile` fixed it, and it became the single place to look for the service's settings.
+
+engineer_note: Use `Restart=on-failure` with a sensible `RestartSec`, and set `TimeoutStopSec` to cover your graceful shutdown. When a service "keeps restarting", the answer is in `journalctl -u`, not in `status`.
+
+checks:
+- prompt: You edited `/etc/systemd/system/api.service` to change the port, ran `systemctl restart api`, and it still uses the old port. What did you forget?
+  choices:
+  - Rebooting the server
+  - "`systemctl daemon-reload`"
+  - "`journalctl --rotate`"
+  answer: 1
+  explanation: "A reboot would work, but it's overkill. systemd caches unit files, so after editing one you run `systemctl daemon-reload`, then restart the service."
+
+deck:
+- level: core
+  question: How would you run a Python API as a service on a Linux VM?
+  weak: Run it with nohup in the background.
+  s15: Write a systemd unit with a dedicated user, the start command, an environment file and `Restart=on-failure`, enable it so it starts at boot, and read its logs with `journalctl -u`.
+  s45: |-
+    I'd create a non-root user, put the app and its virtualenv under /srv, and write a unit file: `User=`, `WorkingDirectory=`, `EnvironmentFile=` for secrets and config, `ExecStart=` with uvicorn or gunicorn, `Restart=on-failure` with a short `RestartSec`, and `TimeoutStopSec` long enough for graceful shutdown. `systemctl enable --now` starts it and makes it survive reboots. Output goes to the journal, so `journalctl -u api -f` is my log view, and I'd forward the journal to central logging. Usually Nginx sits in front for TLS. `nohup` gives none of that: no restart, no boot start, scattered logs.
+  followup:
+    question: How does systemd stop a service?
+    answer: It sends SIGTERM (or the configured `KillSignal=`), waits up to `TimeoutStopSec`, 90 seconds by default, then sends SIGKILL to whatever is left.
+- level: tradeoff
+  question: "`Restart=always` or `Restart=on-failure`?"
+  weak: Always, so it never goes down.
+  s15: "`on-failure` restarts after crashes or bad exit codes but respects a clean exit. `always` also restarts after clean exits, which suits long-running daemons but can hide bugs and fight deliberate stops."
+  s45: |-
+    `on-failure` restarts when the process exits with an error, dies from a signal or times out, so a deliberate clean exit stays stopped. That's the usual choice for APIs. `always` restarts even after a clean exit, good for daemons that should never stop on their own. Either way, a crash loop is still an outage, just a noisy one; systemd's start-rate limits will eventually stop trying, and the status may look busy rather than failed. So pair restarts with alerts on restart counts and logs, and fix the cause.
+  followup:
+    question: How do you see how many times a service restarted?
+    answer: "`systemctl show api -p NRestarts` shows the counter, and `journalctl -u api` shows each failure and restart with its reason."
+
+resources:
+- title: systemd docs, systemd.service
+  url: https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html
+  kind: docs
+  level: builder
+  minutes: 20
+- title: systemd docs, journalctl
+  url: https://www.freedesktop.org/software/systemd/man/latest/journalctl.html
+  kind: docs
+  level: builder
+  minutes: 15

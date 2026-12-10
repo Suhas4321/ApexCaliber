@@ -293,3 +293,40 @@ twist:
 viz:
   title: Mutex Lock Critical Section Timeline
   type: concurrency_timeline
+
+complexity_story:
+  trigger: ACQUIRE, RELEASE, READ, ADD, WRITE
+  title: Why Holding Mutexes Without Queued Blocked-Waiters Causes Spinlock CPU Burn or Unfair Reordering
+  summary: Enforcing strict `ACQUIRE` -> critical section (`READ/ADD/WRITE`) -> `RELEASE` in `O(N)` guarantees zero
+    lost updates, while queueing waiting threads cleanly when locked preserves fairness and prevents corruption.
+  rule: Reject `READ/WRITE` outside lock ownership, buffer blocked threads cleanly when lock is held, and transfer
+    ownership FIFO upon `RELEASE`.
+stories:
+- id: mtx-early-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Exception Inside Critical Section Skipped `lock.release()` and Froze All Workers
+  context: Code called `lock.acquire()`, processed a balance update that raised `KeyError`, then ran `lock.release()`
+    at the bottom.
+  trap: One unexpected error permanently stranded the mutex, hanging every subsequent HTTP worker until pod restart!
+  resolution: Using `with lock:` (`try/finally` automatic release) guaranteed lock handover even on runtime exceptions.
+  takeaway: 'Always pair lock acquisition with `with lock:` / `try...finally: release()`.'
+- id: mtx-double-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Acquiring a Non-Reentrant `threading.Lock` Twice Inside Nested Helper Functions
+  context: Outer function held `lock`, then called an inner helper that tried acquiring the exact same `threading.Lock()`.
+  trap: Because standard Mutex is non-reentrant, the thread deadlocked waiting on itself immediately!
+  resolution: Extracting lock-free inner helpers (`_update_unlocked()`) or explicitly distinguishing internal critical
+    boundaries prevented self-deadlock cleanly.
+  takeaway: Keep lock boundaries clear at public methods; avoid nested re-acquisitions of standard mutexes.
+- id: mtx-fifo-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Starvation-Free Mutex Handoff Keeping High-Contention Worker Latency Bounded
+  context: Queuing waiting threads cleanly and handing lock ownership in FIFO order eliminated worst-case thread
+    starvation spikes.
+  trap: Naive unfair retry spins previously delayed unlucky early callers behind constant burst arrivals.
+  resolution: Strict FIFO wait-queues + critical-section enforcement gave predictable zero-loss updates across thousands
+    of operations.
+  takeaway: Mutexes combine mutual exclusion (`READ->ADD->WRITE` intact) with clean FIFO waiting.

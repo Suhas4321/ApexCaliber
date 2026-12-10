@@ -273,3 +273,44 @@ twist:
   why: Once document chunks are indexed and retrieved by vector search, use a cross-encoder to rescore candidate passages.
 viz:
   title: Sliding Window Document Chunking Pipeline
+
+complexity_story:
+  trigger: 0 <= chunk_overlap < chunk_size
+  title: Why Stripping Section Headers & Breaking `chunk_overlap < chunk_size` Ruins RAG Answers
+  summary: Sliding window chunking runs cleanly in `O(N)` across `10^5`-char docs only when `0 <= overlap < chunk_size`
+    (guaranteeing positive stride) and metadata (`doc_id`, `chunk_index`, section headers) stays attached to every
+    split slice.
+  rule: Validate `stride = chunk_size - chunk_overlap >= 1`, avoid infinite trailing tiny stubs, and attach parent
+    doc/heading metadata on every emitted chunk.
+stories:
+- id: rcnk-orphan-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Chunking Without Parent Headings Let Product B's Refund Rules Answer Product A's Queries
+  context: A SaaS help-center PDF had `## Enterprise Cancellation` at page top, followed by 5 generic paragraphs
+    mentioning `it costs $0`.
+  trap: Chunks 2–5 dropped the heading completely—so vector search retrieved `it costs $0` for Starter Tier users
+    and promised free cancellations!
+  resolution: 'Prepending hierarchical section breadcrumb metadata (`[Doc: Pricing > Enterprise]`) into every chunk
+    made every retrieved snippet self-contained.'
+  takeaway: Never leave chunks context-orphaned; inject doc/section breadcrumbs into chunk text & metadata.
+- id: rcnk-overlap-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Setting `chunk_overlap = 50%` Across Tiny Chunks Doubled Vector DB Storage & Context Redundancy
+  context: Using `chunk_size=300, overlap=200` advanced only 100 chars per step (`3x` redundant vectors per sentence!).
+  trap: Top-3 vector results kept returning three overlapping slices of the exact same paragraph, hiding two other
+    critical sections completely!
+  resolution: Tuning `10–20%` smart sentence/recursive overlap (`~500` tokens size, `80` overlap) preserved continuity
+    without saturating Top-K diversity.
+  takeaway: Keep overlap around `10–20%` of `chunk_size`—excessive overlap duplicates Top-K slots with redundant
+    text.
+- id: rcnk-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Deterministic Overlap Chunker With Stable `(doc_id, chunk_index)` Upsert IDs
+  context: Assigning reproducible chunk indices allowed re-ingesting updated docs cleanly (`UPSERT` / `DELETE WHERE
+    doc_id = ?`) with zero orphan ghost chunks.
+  trap: Random UUIDs per chunk previously accumulated stale contradictory versions across every doc edit!
+  resolution: Deterministic chunk metadata kept knowledge bases clean, searchable, and auditably citable.
+  takeaway: Pair bounded overlap chunking with deterministic `(doc_id, idx)` IDs for clean incremental doc updates.

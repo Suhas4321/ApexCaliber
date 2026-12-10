@@ -26,17 +26,17 @@ monaco.editor.defineTheme('forge-dark', {
     { token: 'operator', foreground: '38BDF8' },
   ],
   colors: {
-    'editor.background': '#090D16',
-    'editor.lineHighlightBackground': '#0F1624',
-    'editorLineNumber.foreground': '#64748B',
-    'editorLineNumber.activeForeground': '#F1F5F9',
-    'editorGutter.background': '#090D16',
-    'editor.selectionBackground': '#1E2942',
-    'editorIndentGuide.background1': '#161F33',
-    'editorIndentGuide.activeBackground1': '#1E2942',
-    'editorCursor.foreground': '#34D399',
-    'editorBracketMatch.background': '#1E2942',
-    'editorBracketMatch.border': '#38BDF8',
+    'editor.background': '#070908',
+    'editor.lineHighlightBackground': '#0F1311',
+    'editorLineNumber.foreground': '#828D87',
+    'editorLineNumber.activeForeground': '#F4F6F5',
+    'editorGutter.background': '#070908',
+    'editor.selectionBackground': '#141A17',
+    'editorIndentGuide.background1': '#141A17',
+    'editorIndentGuide.activeBackground1': '#1B231F',
+    'editorCursor.foreground': '#00F59B',
+    'editorBracketMatch.background': '#141A17',
+    'editorBracketMatch.border': '#00F59B',
   },
 })
 
@@ -92,14 +92,12 @@ monaco.editor.defineTheme('forge', {
 
 loader.config({ monaco })
 
-/** Resolves current Monaco theme name based on theme preference or resolved dataset attribute */
-export function getMonacoTheme(theme?: string): 'forge-dark' | 'forge-light' {
-  if (theme === 'light' || theme === 'paper' || theme === 'studio-contrast') return 'forge-light'
-  if (theme === 'dark' || theme === 'carbon-dark') return 'forge-dark'
-  if (typeof document !== 'undefined') {
-    const docTheme = document.documentElement.dataset.theme
-    if (docTheme === 'light' || docTheme === 'paper' || docTheme === 'studio-contrast') return 'forge-light'
-  }
+/**
+ * Monaco's theme is global to every editor on the page. Code panes are night zones in both app themes
+ * (AGENTS.md invariant 2), so editors always use the dark theme; the argument is kept for existing callers.
+ */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function getMonacoTheme(_theme?: string): 'forge-dark' | 'forge-light' {
   return 'forge-dark'
 }
 

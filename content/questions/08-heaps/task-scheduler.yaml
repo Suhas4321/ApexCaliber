@@ -85,6 +85,15 @@ constraint_quiz:
     O(log 26) = O(1); the counting formula is O(N) too. O(log N) is impossible because you
     must read every task at least once to count it.
 
+speed_check:
+  steps: 1.0e+08
+
+scale:
+  n: 10000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        return [[rng.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ") for _ in range(n)], 7]
 pattern_quiz:
   prompt: >-
     Every interval you must choose which task to run, the same task needs a cooldown, and you
@@ -165,9 +174,8 @@ drills:
       next task is still cooling down. Return the number of intervals used (intervals are
       numbered from 1).
 
-      This is the rule the cooldown queue in the full solution encodes. If you run a task in
-      interval `t`, the next `n` intervals are blocked for it, so it may run again in interval
-      `t + n + 1`. Getting this off by one is the most common bug in the simulation.
+      If you schedule a task in interval `t`, the next `n` intervals are blocked for it, so it may
+      next run in interval `t + n + 1`. Missing this `+ 1` offset is the classic cooldown bug.
     function:
       name: fixedOrderTime
       params: [{name: order}, {name: n}]
@@ -196,10 +204,10 @@ drills:
     skill: edge
     goal: Compute the answer in O(N) with max(len(tasks), (maxCount − 1) · (n + 1) + numMax).
     instructions: |
-      Solve the full problem without a heap. Picture the most frequent task laid out as
-      `maxCount − 1` frames of `n + 1` slots each, followed by a final row. The final row holds
-      every task that ties for the maximum count (`numMax` of them). Everything else fits into
-      the gaps inside the frames.
+      Compute the minimum intervals mathematically without simulating step by step. Picture the
+      most frequent task laid out as `maxCount − 1` frames of `n + 1` slots each, followed by a
+      final row. The final row holds every task tying for the maximum count (`numMax` of them),
+      while smaller-frequency tasks fill frame gaps cleanly.
 
       Two edges decide correctness: ties for the maximum all land in the last row (so add
       `numMax`, not 1), and when there are more tasks than gaps, the frames simply stretch and
@@ -314,6 +322,29 @@ solution:
                     left -= 1
             return time
 
+ladder:
+- name: "Simulate, scanning every task type"
+  idea: "At each time slot, look through all task types for the one with the most copies left that is not cooling down."
+  time: "O(T · 26), T = total time"
+  space: "O(1)"
+  same_as: brute_force
+- name: "Heap plus a cooldown queue"
+  idea: "A max-heap picks the most frequent ready task; finished ones wait in a queue until their cooldown ends."
+  time: "O(N)"
+  space: "O(1) — 26 types"
+  same_as: solution
+- name: "Count the idle slots directly"
+  idea: "The most frequent task sets the frame: (max − 1) gaps of n + 1 slots, plus one slot per task tied for max. The answer is that or N, whichever is bigger."
+  time: "O(N)"
+  space: "O(1)"
+  code:
+    python: |
+      class Solution:
+          def leastInterval(self, tasks: List[str], n: int) -> int:
+              counts = Counter(tasks).values()
+              top = max(counts)
+              tied = sum(1 for c in counts if c == top)
+              return max(len(tasks), (top - 1) * (n + 1) + tied)
 pitch_script: |
   **(Clarify)** "So each interval runs one task or idles, the order is up to me, and two copies
   of the same letter need at least n intervals between them. I just return the number of
@@ -355,3 +386,37 @@ viz:
   heaps: [heap]
   arrays: [cooldown]
   watch: [time, remaining, n]
+
+complexity_story:
+  trigger: "10^4"
+  title: "O(N * max_gap) Naive Queues Drag at Large Cooldowns & 10^4 Tasks"
+  summary: >-
+    With up to `10^4` tasks and `n = 100`, picking max remaining frequency by scanning a cooldown map
+    each slot adds `O(26 * Time)` waste, whereas max-heap + FIFO cooldown or `O(N)` frame math stays fast.
+  rule: "Simulate greedy max-remaining tasks via max-heap + `deque([(rem, ready_at)])` (or jump directly using `O(N)` counting math)."
+
+stories:
+  - id: ts-off-by-one-cooldown-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Scheduling Cooldown `time + n` Instead of `time + n + 1`"
+    context: "A worker scheduler tracked per-tenant retry backoff timestamps (`next_ready = tick + cooldown`)."
+    trap: "With `cooldown = 2` on interval `1`, setting `ready = 1 + 2 = 3` allowed the next task after only *one* idle gap (`[A, _, A]`) instead of *two* (`[A, _, _, A]`)."
+    resolution: "Set `ready_at = time + n + 1` when popping a task (`pop cooldown queue` when `q[0][1] == time`)."
+    takeaway: "Cooldown `n` gaps between runs of the same task means it unlocks at `time + n + 1`."
+  - id: ts-zero-idle-floor-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Returning Frame Formula Without `max(len(tasks), ...)` Floor"
+    context: "Developer implemented `(maxCount - 1) * (n + 1) + numMax` directly to hit `O(N)` speed."
+    trap: "When distinct tasks exceeded gaps (e.g., `['A','A','B','C','D','E'], n = 1` -> frame says `3`), the formula returned less than total tasks!"
+    resolution: "Clamp strictly with `max(len(tasks), (max_count - 1) * (n + 1) + num_max)`."
+    takeaway: "You can never execute fewer CPU intervals than the number of tasks (`len(tasks)`)."
+  - id: ts-cfs-kernel-queue-map
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Priority Scheduling & Anti-Starvation Queues in Worker Pools"
+    context: "API job runners and OS runqueues must execute highest-demand tasks first while enforcing cool-off / fairness limits."
+    trap: "Pure FIFO queues starve heavy bursts behind tiny jobs; greedy tight loops spin 100% CPU during idle ticks."
+    resolution: "Pairing a priority heap with a cooldown queue (jumping time to `q[0][1]` when the heap empties) skips wasted idle ticks cleanly."
+    takeaway: "Fast-forwarding `time` when the ready heap empties prevents long idle loops on huge `n`."

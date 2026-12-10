@@ -73,6 +73,16 @@ constraint_quiz:
     small, and quickselect is O(N) on average. O(log N) is impossible because you must look at
     every element at least once: any element you skip could be the answer.
 
+speed_check:
+  steps: 1.7e+06
+  note: "Sorting fits. The interview asks whether you can avoid a full sort: a size-k heap or quickselect."
+
+scale:
+  n: 100000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        return [[rng.randint(-10**4, 10**4) for _ in range(n)], max(1, n // 2)]
 pattern_quiz:
   prompt: You need the kth largest value of an unsorted array. Which pattern fits?
   options:
@@ -263,6 +273,36 @@ solution:
         def findKthLargest(self, nums: List[int], k: int) -> int:
             return sorted(nums, reverse=True)[k - 1]  # orders all N values just to read one
 
+ladder:
+- name: "Sort everything"
+  idea: "Sort in descending order and read position `k − 1`. Python's sort is fast C code, so this is fine in practice."
+  time: "O(N log N)"
+  space: "O(N)"
+  same_as: brute_force
+- name: "Keep only the k largest"
+  idea: "A min-heap of size `k` holds the k largest so far. Its smallest value is the answer."
+  time: "O(N log k)"
+  space: "O(k)"
+  same_as: solution
+- name: "Quickselect"
+  idea: "Partition around a random pivot and keep only the side that holds the answer. Average O(N), worst case O(N²)."
+  time: "O(N) average"
+  space: "O(N)"
+  code:
+    python: |
+      class Solution:
+          def findKthLargest(self, nums: List[int], k: int) -> int:
+              while True:
+                  pivot = random.choice(nums)
+                  bigger = [x for x in nums if x > pivot]
+                  equal = sum(1 for x in nums if x == pivot)
+                  if k <= len(bigger):
+                      nums = bigger  # the answer is among the bigger ones
+                  elif k <= len(bigger) + equal:
+                      return pivot
+                  else:
+                      k -= len(bigger) + equal
+                      nums = [x for x in nums if x < pivot]
 pitch_script: |
   **(Clarify)** "So the kth largest counting duplicates, not the kth distinct value, and k is
   always between 1 and N. The array isn't sorted, and ideally I shouldn't sort it, right?"
@@ -309,3 +349,37 @@ viz:
     6: "Check if heap size exceeds window size k."
     7: "Pop smallest element from root of min-heap; sift-down."
     8: "Root of size-k min-heap is the kth largest element overall."
+
+complexity_story:
+  trigger: "10^5"
+  title: "Avoiding O(N log N) Sort Under 10^5 Constraints & Duplicate Inputs"
+  summary: >-
+    Although `nums.sort()` fits `10^5`, the spec asks to solve without full sorting: a size-`k`
+    min-heap runs in deterministic `O(N log k)` (whereas vanilla Quickselect degrades to `O(N^2)` on duplicates).
+  rule: "Push into a size-`k` min-heap (`heappushpop` when full) for guaranteed `O(N log k)`—never naive un-randomized Quickselect."
+
+stories:
+  - id: klea-quickselect-dup-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Naive Quickselect Chokes on `10^5` Equal Elements (`O(N^2)`)"
+    context: "Developer reached for vanilla Lomuto Quickselect expecting linear `O(N)` average performance."
+    trap: "Test suites filled with tens of thousands of identical elements (`[1, 1, 1, ..., 1]`) shrank partition sizes by only 1 element per step—blowing up to `O(N^2)` timeouts."
+    resolution: "Either partition 3-way (Dutch National Flag + random pivot) or maintain a deterministic size-`k` min-heap (`O(N log k)` worst-case)."
+    takeaway: "Un-randomized 2-way Quickselect goes quadratic on repeated duplicates—size-`k` min-heap guarantees `O(N log k)` worst-case."
+  - id: klea-distinct-set-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Deduplicating Values Before Selecting the Kth Largest"
+    context: "A ranking query removed duplicate elements via `set(nums)` before inserting into a heap."
+    trap: "On `[3, 2, 3, 1, 2, 4, 5, 5, 6], k = 4`, the spec asks for the 4th largest *in sorted order* (`4`), whereas deduplication shifted it to `3`."
+    resolution: "Keep all duplicate elements in the heap untouched so count rank matches sorted position `nums[-k]`."
+    takeaway: "'Kth largest element' means position `k` from the top in sorted order (with duplicates), *not* kth distinct value."
+  - id: klea-threshold-push-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Threshold Skip `if x > heap[0]: heapreplace(heap, x)` Cuts Heap Work"
+    context: "When `k` is large and random inputs stay small, blindly pushing and popping pays `2 * log k` sift costs every item."
+    trap: "Running both `heappush` and `heappop` needlessly writes twice into `heap` even for elements smaller than `heap[0]`."
+    resolution: "Once `len(heap) == k`, ignore `x <= heap[0]` in `O(1)` and call `heapq.heapreplace(heap, x)` only when `x > heap[0]`."
+    takeaway: "Pre-filtering `x <= heap[0]` + `heapreplace` halves heap sifts on bounded top-`k` streams."

@@ -1,0 +1,169 @@
+id: genai-m4-structured-outputs
+track: genai
+module: genai-m4
+title: 'Structured outputs: JSON, schemas and bounded repair'
+summary: Give the model a schema, make the API enforce it where you can, validate every reply in code, and try a repair at most once or twice.
+tier: B
+level: builder
+fast_track: true
+position: 3
+minutes: 7
+prereqs: [genai-m4-prompt-engineering]
+as_of: 2026-12
+sources:
+- title: OpenAI, "Introducing Structured Outputs in the API" (6 Aug 2024)
+  url: https://openai.com/index/introducing-structured-outputs-in-the-api/
+- title: Claude docs, "Structured outputs"
+  url: https://platform.claude.com/docs/en/build-with-claude/structured-outputs
+- title: Pydantic docs, "JSON"
+  url: https://docs.pydantic.dev/latest/concepts/json/
+
+question: Your code expects JSON with a `label` field. What happens the day the model replies "Sure! Here is the JSON:"?
+
+idea:
+  text: |-
+    Code needs data, not prose, so you describe the shape you want as a **schema** and check every reply against it. There are three levels of help from the API.
+
+    Asking in the prompt usually works but can drift. **JSON mode** guarantees valid JSON, but not your fields. **Strict schema mode** (OpenAI's Structured Outputs, Anthropic's structured outputs) restricts each next token to ones that keep the reply valid for your schema.
+  figure:
+    kind: flow
+    alt: "A schema goes to the model, the model returns JSON, your code validates it, and only valid data reaches the rest of your code."
+    caption: The schema guides the model; validation guards your code.
+    motion: dot
+    nodes:
+    - {id: schema, label: Your schema}
+    - {id: model, label: Model, sub: strict mode if any}
+    - {id: check, label: Validate in code, accent: true}
+    - {id: app, label: Rest of your app}
+    edges:
+    - {from: schema, to: model}
+    - {from: model, to: check, label: JSON}
+    - {from: check, to: app, label: valid data}
+
+analogy:
+  text: |-
+    A blank page lets people write anything; a form with labelled boxes gets the same fields back every time. A schema turns the model's blank page into a form.
+  breaks: |-
+    A form forces the shape, not the truth. A box marked "urgent" can hold a perfectly valid `true` that is simply wrong, so check meaning as well as shape.
+
+example:
+  text: |-
+    In Python, a Pydantic model is the schema. `model_validate_json` parses and checks the reply, and raises `ValidationError` if it does not fit.
+
+    If it fails, send the error back and ask for a fixed version, but only a bounded number of times. Here that is once; after that, the code stops and the caller uses a fallback.
+  figure:
+    kind: code
+    alt: "Python: a Pydantic Ticket model with a label limited to four values and an urgent flag, and a parse function that validates the reply and asks the model for one repair before giving up."
+    caption: Validate, repair once, then stop.
+    lang: python
+    code: |-
+      from typing import Literal
+      from pydantic import BaseModel, ValidationError
+
+      class Ticket(BaseModel):
+          label: Literal["billing", "repair", "delivery", "other"]
+          urgent: bool
+
+      def parse(raw: str, repairs: int = 1) -> Ticket:
+          for attempt in range(repairs + 1):
+              try:
+                  return Ticket.model_validate_json(raw)
+              except ValidationError as err:
+                  if attempt == repairs:
+                      raise  # the caller falls back
+                  raw = ask_model_to_fix(raw, str(err))
+
+visual:
+  intro: "In strict schema mode, the API masks tokens that would break the schema. Once the reply has opened the `label` value, only an allowed label can come next. OpenAI reported that its first model with this mode matched a complex schema in 100% of its tests, against under 40% for an older model without it."
+  figure:
+    kind: tokens
+    alt: "Inside the label value, the allowed next tokens are billing, repair, delivery and other; tokens such as Sure, Here and urgent are masked out."
+    caption: >-
+      What may come next inside the `label` value. Illustrative tokens.
+    rows:
+    - [{text: billing}, {text: repair}, {text: delivery}, {text: other}]
+    - [{text: Sure}, {text: Here}, {text: urgent}, {text: '}'}]
+    row_labels: [Allowed by the schema, Masked out]
+  predict:
+  - prompt: In JSON mode, without a schema, what is guaranteed?
+    choices:
+    - Valid JSON that matches your schema
+    - Nothing at all
+    - Valid JSON, but not that it has your fields
+    answer: 2
+    reveal: Valid JSON, but not your fields. OpenAI's own announcement says JSON mode does not guarantee the reply matches a particular schema; that is what strict schema mode adds.
+  - prompt: Strict schema mode is on. Can `urgent` still be wrong?
+    choices:
+    - Yes, because the shape is forced but not the truth
+    - No, because the schema guarantees correct values
+    - Only when the model is small
+    answer: 0
+    reveal: Yes. The schema guarantees a boolean, not the right one. Check meaning with business rules and evals.
+
+real_life:
+  use: |-
+    Extraction, classification, routing and tool calls all hand model output to code, so all of them need a schema. Even with strict mode on, keep validation in code: it also catches the business rules no schema can express.
+  story:
+    label: illustrative
+    text: |-
+      An invoice extractor sometimes returned the amount as the text "1,200.00" and sometimes as a number. The parser quietly turned failures into 0, and wrong totals reached the finance report.
+
+      The team made the amount a number in the schema, failed loudly on bad replies, and tracked parse failures on a dashboard.
+
+engineer_note: Validate every model reply against a schema, even in strict mode, and cap repairs at one or two. Track parse failures as a metric, never hide them behind defaults.
+
+checks:
+- prompt: Validation still fails after one repair. What should the code do?
+  choices:
+  - Keep retrying until it passes
+  - Return whatever text came back
+  - Stop and use a fallback, such as a default, a human, or a clear error
+  answer: 2
+  explanation: Unbounded retries can loop forever and burn tokens, and passing on bad text breaks code later. Stop, and let the caller choose a safe fallback.
+- prompt: Why use `Literal[...]` for the label instead of `str`?
+  choices:
+  - The schema then lists the only allowed labels, so a made-up one fails
+  - It makes the request cheaper
+  - It makes the model answer faster
+  answer: 0
+  explanation: With `str`, a label like "shipping" would pass and break code that expects four values. `Literal` makes the allowed set part of the contract, for strict mode and for validation.
+
+deck:
+- level: core
+  question: How do you get reliable structured output from an LLM?
+  weak: I ask it to reply in JSON.
+  s15: Define a schema, for example a Pydantic model, use the API's strict schema mode where offered, validate every reply in code, and repair at most once or twice before a fallback.
+  s45: |-
+    I define the output as a schema, usually a Pydantic model with tight types such as Literal for labels. If the provider offers strict structured outputs, I pass the schema so decoding cannot produce an invalid shape; JSON mode alone only guarantees valid JSON. Either way, I validate every reply in code, because strict mode checks shape, not truth, and some rules live outside the schema. On a failure I send the error back for one or two repairs, then fall back to a default, a human or a clear error. I track the parse failure rate as a metric.
+  followup:
+    question: What can a schema not catch?
+    answer: Values that are valid but wrong, such as the wrong label or a made-up amount, and rules across fields, like an end date after a start date. Those need business checks in code and evals on real cases.
+- level: tradeoff
+  question: Strict schema mode or prompting plus validation?
+  weak: Strict mode, because it is always right.
+  s15: Strict mode when your provider supports your schema, because the shape is guaranteed. Prompt plus validation when it does not, or for features the mode does not support. Validate in both cases.
+  s45: |-
+    Strict mode removes a whole class of failures: missing fields, wrong types and chatty text around the JSON. It ties you to providers and to the schema features they support, so very flexible schemas may not fit. Prompting with examples plus validation and a bounded repair works with any model, but the repair costs an extra call when it fails. Either way, validation stays, because neither guarantees correct values.
+  followup:
+    question: How does strict mode work under the hood?
+    answer: The provider turns the JSON Schema into a grammar and, at each step, only allows tokens that keep the output valid for it. OpenAI described converting the schema into a context-free grammar.
+
+resources:
+- title: OpenAI, "Introducing Structured Outputs in the API"
+  url: https://openai.com/index/introducing-structured-outputs-in-the-api/
+  kind: article
+  level: builder
+  minutes: 15
+- title: Claude docs, "Structured outputs"
+  url: https://platform.claude.com/docs/en/build-with-claude/structured-outputs
+  kind: docs
+  level: builder
+  minutes: 15
+
+deeper:
+  summary: How constrained decoding works, and where repair still matters.
+  minutes: 2
+  text: |-
+    Constrained decoding turns your JSON Schema into a grammar. At each step, any token that would make the output impossible to finish validly gets a probability of zero, so the model picks among the rest.
+
+    Repair still matters for models or schemas without strict mode, and for business rules. Keep it bounded and send the exact validation error, so the model knows what to fix.

@@ -1,171 +1,73 @@
-# ApexCaliber (formerly PatternForge)
+# ApexCaliber
 
-<div align="center">
+ApexCaliber is a local learning platform for aspiring software engineers and interview candidates. Its aim is to make unfamiliar engineering topics approachable: start with a small idea, see it in a familiar situation, try it, and only then tackle a harder question. The mountain and citadel theme represents that climb from base camp to advanced work.
 
-**The Full-Stack, Systems & AI Engineering Citadel Platform**
+**The product is in progress.** The existing challenge bank is much larger than the beginner lesson library. A topic appearing on the map does not mean it has a complete beginner-to-interview learning route yet.
 
-[![Tests](https://img.shields.io/badge/tests-32%20passed-brightgreen.svg)]()
-[![Curriculum](https://img.shields.io/badge/curriculum-198%20verified%20problems-blue.svg)]()
-[![Citadels](https://img.shields.io/badge/citadels-7%20specialized%20domains-purple.svg)]()
-[![Worlds](https://img.shields.io/badge/worlds-42%20total%20worlds-orange.svg)]()
-[![Protocol](https://img.shields.io/badge/protocol-apex.trace.v1-cyan.svg)]()
+## What is available today
 
-*Stop memorizing code templates. Master the causal mechanisms, basement-layer trade-offs, and failure modes of production engineering.*
+| Learning area | Current entry point |
+| --- | --- |
+| Data structures & algorithms | The established world map and code practice flow. |
+| Python & data | A short foundation route, then worlds and challenges. |
+| SQL, databases & caching | A foundation route covering tables, keys, joins, transactions and selected storage topics. |
+| Operating systems & concurrency | A foundation route from processes and threads toward races, locks, scheduling, deadlocks and selected I/O topics. |
+| Backend & APIs | Introductory HTTP lessons, then application questions. |
+| AI & retrieval | Introductory models and embeddings lessons, then application questions. |
+| Computer networking | Client/server, IP addresses and ports, DNS, TCP streams and the three-message handshake before application questions. |
+| System design | A separate syllabus with a client → server → database primer, SOLID, LLD and HLD assignments. |
 
-</div>
+The seven world-map citadels contain **42 worlds and 207 question files** (116 DSA). The beginner concept graph contains **16 modules and 57 authored lessons**, with prerequisite mappings for **33 challenges**. System design is an eighth learning area with **27 topics** (authored in `frontend/src/lib/systemDesignData.ts`); it is not part of the 42-world or 207-question counts. These are content counts as of 7 December 2026, not a claim that all topics are taught comprehensively.
 
----
+> **Curriculum overhaul (v3) is planned, not implemented.** The brief (Directive v3), sprint blueprints awaiting approval, migration tables and pedagogy rules live in [`docs/curriculum/`](docs/curriculum/MASTER_PLAN.md). Start with [`MASTER_PLAN.md`](docs/curriculum/MASTER_PLAN.md). The counts above will change as each sprint archives or migrates content.
 
-## 🏛️ The Pedagogical Philosophy: Two Distinct Engines
+For non-DSA citadels with an authored route, the citadel entry points to concepts before practice. Mapped questions show the full prerequisite chain, start at the first missing lesson, and return to the question after the required ideas are complete. Finished modules list their linked practice questions. Each concept lesson uses a situation, plain-language explanation, terms, worked example, an authored prompt in a second setting, misconception, and two checks. Learners can write an ungraded explanation before revealing the second example. Correct choices are distributed across positions rather than concentrated at the top. A correct pair of checks records lesson completion; it is **not** yet evidence of durable understanding. DSA retains its coding-centered flow.
 
-Traditional platforms force a single paradigm onto every topic—either reducing complex distributed systems to multiple-choice trivia or forcing distributed consensus into an empty coding box.
+## Run locally
 
-**ApexCaliber** splits engineering mastery into two deliberate learning architectures:
+You need Python 3.11+ and Node.js 20+. The launcher installs dependencies on first use.
 
-```
-                                 APEXCALIBER CURRICULUM
-                                           │
-         ┌─────────────────────────────────┴─────────────────────────────────┐
-         ▼                                                                   ▼
-  CITADEL I: DSA                                              CITADELS II–VII: SYSTEMS & AI
-  [Code-First Mastery]                                        [Concept Journey & POE First]
-  ────────────────────                                        ─────────────────────────────
-  • 12 Worlds · 107 Problems                                  • 30 Worlds · 91 Problems
-  • Line-by-Line Heap/Pointer Tracing                         • 6–7 Stage POE Simulation Loop
-  • Indian OA Real-World Hooks                                • Predict ➔ Observe ➔ Explain
-  • 3-Tier Socratic Hint System                               • Interactive Parameter Controls
-  • 4-Line Interview Pitch Defense                            • Pre-Wired Code Transfer Labs
-```
-
-### 1. Code-First Engine (Citadel I: Data Structures & Algorithms)
-Every algorithmic problem guides the developer through 4 rigorous phases:
-1. **Concept**: Why the pattern exists, Indian OA scenario vs clean LeetCode statement with trigger keywords.
-2. **Micro-drills**: 3 targeted exercises training isolated sub-mechanics.
-3. **Arena**: Real Monaco editor with line-by-line animated state tracing (pointers, heaps, trees, recursions). Socratic hints guide without giving away answers.
-4. **Pitch Studio**: Practice defending time/space complexity and trade-offs against a model interview script, scheduled via spaced repetition (3, 7, 21 days).
-
-### 2. Teaching-First Engine (Citadels II–VII: Systems, Runtime, Data & GenAI)
-Non-DSA systems problems adhere to the **`apex.trace.v1` Universal Learning Protocol**, powered by the **POE (Predict ➔ Observe ➔ Explain)** model:
-- **Incident Anchor**: Grounded in real-world outages (e.g. Swiggy delivery deadlocks, BharatPay token theft, SwiftCart 2M QPS polling stampedes, FitLabs 10GB OOM crashes).
-- **Predict**: Interactive hypothesis quiz confronting common misconceptions before seeing the simulation.
-- **Observe**: Interactive reactive controls (sliders, selectors, toggles) driving deterministic simulations (packet flows, buffer pools, page replacement, lock wait-for graphs).
-- **Explain**: Deep causal explanation illuminating why the systems invariant functions.
-- **Transfer Challenge**: Pre-wired coding sandbox with instant test execution—no blank-canvas homework fatigue.
-
----
-
-## 🏰 The 7 Citadels (42 Worlds · 198 Problems)
-
-| Citadel | Domain | Worlds Covered | Highlights & Systems Concepts |
-| :--- | :--- | :---: | :--- |
-| **🏰 Citadel I** | **Data Structures & Algorithms** | Worlds 1–12 *(107 problems)* | Two Pointers, Sliding Window, Monotonic Stack, Binary Search, Trees, Graphs, DP, Intervals. |
-| **🐍 Citadel II** | **Python Internals & Data Engineering** | Worlds 13–16 *(16 problems)* | PyObject 28-byte headers, O(1) generator streaming, SOLID OOP patterns, vectorized Pandas merges. |
-| **🗄️ Citadel III** | **Database Systems, SQL & In-Memory Caching** | Worlds 17, 18, 22–25, 39 *(25 problems)* | 8KB Slotted Heap Pages, B-Trees vs Hash indexes, ACID isolation anomalies, Redis cache-aside stampede mutex. |
-| **⚙️ Citadel IV** | **Operating Systems, Concurrency & Memory** | Worlds 19, 26–30, 42 *(18 problems)* | 4KB Virtual Memory paging, Belady's Anomaly, 3-color DFS deadlock cycle detection, CPython GIL contention. |
-| **🚀 Citadel V** | **Backend Engineering & API Design** | Worlds 20, 31–34 *(15 problems)* | HTTP lifecycle diagnostics, OAuth 2.0 Refresh Token Rotation (RTR), Pydantic 422 validation, HTTP 202 async backoff. |
-| **🤖 Citadel VI** | **GenAI Systems, RAG & Agents** | Worlds 21, 35–38 *(13 problems)* | Vector Cosine Similarity, Reciprocal Rank Fusion (RRF), LangGraph cyclic state machines, GEPA prompt optimization, Staff Resume Grill. |
-| **🌐 Citadel VII** | **High-Performance Networking** | Worlds 40–41 *(4 problems)* | Hierarchical recursive DNS resolution, TCP 3-Way Handshake, SYN flood resilience, sliding window rate limiters. |
-
----
-
-## 📚 Architectural Specifications & RFC Library
-
-Every systems world is engineered according to an explicit pedagogical blueprint published in [`docs/rfc/`](docs/rfc/):
-
-- [`W13_PYTHON_MEMORY.md`](docs/rfc/W13_PYTHON_MEMORY.md) — PyObject Memory Layout, Eager List Danger & Lazy Generator Streaming.
-- [`W17_DBMS_STORAGE.md`](docs/rfc/W17_DBMS_STORAGE.md) — 8KB Slotted Heap Pages, Item Pointers, and Physical Tuple IDs (`ctid`).
-- [`W21_VECTOR_SEARCH.md`](docs/rfc/W21_VECTOR_SEARCH.md) — Dense Vector Embeddings, Cosine Similarity & Unit Sphere Normalization.
-- [`W25_TRANSACTIONS_ACID.md`](docs/rfc/W25_TRANSACTIONS_ACID.md) — Transaction Isolation Levels, Dirty Reads, Phantom Reads & Optimistic Locks.
-- [`W27_LOCKS_DEADLOCKS.md`](docs/rfc/W27_LOCKS_DEADLOCKS.md) — Coffman Conditions, Wait-For Graphs (WFG), 3-Color DFS Cycle Detection.
-- [`W28_GIL_CONCURRENCY.md`](docs/rfc/W28_GIL_CONCURRENCY.md) — CPython Reference Counting, GIL Contention & Free-Threaded Python 3.13t.
-- [`W31_TOKEN_ROTATION.md`](docs/rfc/W31_TOKEN_ROTATION.md) — OAuth 2.0 Single-Use Refresh Token Rotation (RTR) & Family Revocation.
-- [`W32_FASTAPI_VALIDATION.md`](docs/rfc/W32_FASTAPI_VALIDATION.md) — Declarative Pydantic Schemas, CPython Boolean Inheritance & HTTP 422.
-- [`W33_ASYNC_POLLING.md`](docs/rfc/W33_ASYNC_POLLING.md) — HTTP 202 Accepted, Reverse Proxy Timeouts & Truncated Exponential Backoff with Jitter.
-- [`W34_RATE_LIMITER.md`](docs/rfc/W34_RATE_LIMITER.md) — Redis Sorted Sets, Sliding Window Log & Atomic Lua Scripts.
-- [`W35_HYBRID_RRF.md`](docs/rfc/W35_HYBRID_RRF.md) — BM25 Lexical + Vector Dense Retrieval & Reciprocal Rank Fusion ($k=60$).
-- [`W36_AGENT_GRAPH.md`](docs/rfc/W36_AGENT_GRAPH.md) — LangGraph Cyclic StateGraphs, Conditional Edge Routing & Step Budget Guards.
-- [`W37_PROMPT_OPTIMIZER.md`](docs/rfc/W37_PROMPT_OPTIMIZER.md) — GEPA Genetic Optimization, Token Budget Penalties & Pareto Frontiers.
-- [`W38_RESUME_GRILL.md`](docs/rfc/W38_RESUME_GRILL.md) — The 4-Part Staff Engineering Defense Matrix (Bottleneck $\rightarrow$ Alternatives $\rightarrow$ Primitives $\rightarrow$ Metrics).
-- [`W39_REDIS_CACHING.md`](docs/rfc/W39_REDIS_CACHING.md) — Cache-Aside, TTL Expiration, and Distributed Mutex Locks against Cache Stampedes.
-- [`W40_DNS_RESOLUTION.md`](docs/rfc/W40_DNS_RESOLUTION.md) — Root, TLD, and Authoritative Nameserver Resolution Hierarchy.
-- [`W41_TCP_HANDSHAKE.md`](docs/rfc/W41_TCP_HANDSHAKE.md) — TCP 3-Way Handshake, ISN Sequence Offsets & SYN Flood SYN Cookies.
-- [`W42_VIRTUAL_MEMORY.md`](docs/rfc/W42_VIRTUAL_MEMORY.md) — 4KB Paging, Hardware Page Fault Traps, Belady's Anomaly & LRU Stack Property.
-
----
-
-## ⚡ Quickstart
-
-### Prerequisites
-- **Python 3.11+**
-- **Node.js 20+**
-
-### 1. Launch Production Server
-```bash
-./run.sh
-```
-Builds the frontend and boots the FastAPI service on **http://127.0.0.1:8010**.
-
-### 2. Launch Development Server (Hot-Reload)
 ```bash
 ./run.sh dev
 ```
-Runs the FastAPI backend daemon on `:8010` and Vite dev server on **http://127.0.0.1:5173**.
 
-### 3. Run Automated Quality & Verification Suite
+Open <http://127.0.0.1:5173>. The API runs at <http://127.0.0.1:8010>. For a built frontend served by the API, use `./run.sh` and open <http://127.0.0.1:8010>.
+
 ```bash
 ./run.sh test
+cd frontend && npm run test:journey && npm run lint && npm run build
 ```
-Executes:
-1. Backend pytest suite (`32 passed, 0 failed`).
-2. Full curriculum test harness (`scripts/validate_content.py`): executes all reference solutions across all 198 problems.
 
----
+`./run.sh test` runs the backend test suite and validates the question content. The frontend checks are separate. The project uses FastAPI, React, Vite and SQLite by default; `backend/.env.example` documents the optional PostgreSQL configuration. The AI coach is optional and requires its own configuration.
 
-## 🛠️ Multi-Runner Execution Architecture
+**Public hosting:** The account foundation includes managed email sign-in, owner-keyed backend progress, and a hosted mode that disables the in-process code runner and admin routes. A real Supabase project and deployment are still needed for a live sign-in test. The site is not a full public coding platform until an isolated runner and the remaining [launch gates](docs/PUBLIC_LAUNCH_AND_ACCOUNTS.md) are finished.
 
-ApexCaliber includes specialized code execution runners tailored to distinct engineering disciplines:
+## Student accounts and hosted mode
 
-- **`algorithmic`**: High-performance Python sandbox tracing local frame pointers, array indices, variables, and recursive call trees.
-- **`python_practical`**: Realistic unit-test harness running assertions on production Python classes, generators, and async functions.
-- **`sql_schema`**: In-memory relational database engine evaluating queries against real schemas, table relationships, and window functions.
-- **`bash_terminal`**: Shell command evaluator testing Linux CLI pipes, sed/awk, and process inspection.
+The public homepage at `/` explains the learning method and leads to `/sign-in`, then the learning journey at `/app`. The local build asks the first visitor to create a **local username and password**; later visits require sign-in. The password is stored as a server-side hash and the session uses an HTTP-only cookie. Existing single-user SQLite progress remains under the local learner account. This local account is for one installation, not a cloud student account. A build configured with [Supabase Auth](https://supabase.com/docs/guides/auth/quickstarts/react) asks a new visitor for an email sign-in link before opening the journey. The email link returns them to the page they requested, including lesson or practice context. A valid saved session opens the requested page directly on later visits. The API verifies signed access tokens and scopes progress to the account; local progress is never assigned to a hosted student automatically.
 
----
+If you forget the local password, run `backend/.venv/bin/python backend/reset_local_password.py` on the machine with the local database. It asks for a new password without displaying it and signs out existing local sessions. It does not remove learning progress.
 
-## 💾 Local Storage & Data Portability
+To prepare a hosted **concept-learning beta**, create a Supabase project with asymmetric JWT signing, enable email sign-in, and set the Site URL to your HTTPS domain. Add the exact `https://your-domain.example/auth/callback` to [allowed redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls). Build the Docker image with `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` as build arguments. Provide `DATABASE_URL` (PostgreSQL), `SUPABASE_URL`, `PUBLIC_ORIGIN`, and `AUTO_BACKUP=false` as runtime settings; the Docker image sets `APP_MODE=hosted`. Keep database credentials and any AI keys out of frontend build variables. `backend/.env.example` and `frontend/.env.example` list the settings.
 
-- **Zero External Dependencies Required**: Progress, drafts, notes, and pitch recordings are stored in `backend/patternforge.db` (SQLite).
-- **Automated Backup & Restore**: State is automatically mirrored to `backend/backups/user_data.json` after every modification. If the SQLite database is ever reset, the next boot automatically restores your complete progress.
-- **Cloud Database (Optional)**: To connect a remote PostgreSQL/Supabase database, copy `backend/.env.example` to `backend/.env`, set `DATABASE_URL`, and install `requirements-postgres.txt`.
+In hosted mode, the backup/content-reload controls and in-process code execution are unavailable. The local `./run.sh` continues to support coding practice. Do not turn the hosted playground on by changing a flag: it needs a separate isolated worker. Test email delivery, two real accounts, deployment rollback, and database recovery in staging before inviting students.
 
----
+## Content and progress
 
-## ⌨️ Keyboard Shortcuts & Power Navigation
+- `content/questions/` holds the existing world and challenge YAML files. See [the content guide](docs/CONTENT_GUIDE.md) and `backend/app/content_schema.py` before adding a challenge.
+- `content/learning_paths.yaml` holds the current (legacy) beginner modules, lessons, prerequisite graph and challenge mappings, checked by `backend/app/lesson_schema.py` and `backend/app/services/learning_paths.py`. Under the v3 plan, lessons move track by track to typed files in `content/<track>/…` ([pedagogy guide](docs/curriculum/PEDAGOGY_GUIDE.md)); until a track migrates, this file stays the source for it.
+- Backend lesson and question progress is stored in SQLite by default and mirrored to `backend/backups/user_data.json` in local mode when automatic backup is enabled. Hosted accounts use owner-keyed database rows; system-design completion is synced to the account. Some workspace state and UI preferences remain in browser localStorage, so they are not yet a complete cross-device export.
 
-| Shortcut | Action |
-| :--- | :--- |
-| `Ctrl+K` or `/` | Global search for any question, topic, citadel, or pattern |
-| `Ctrl+Enter` | Run solution against test suite in active editor |
-| `Alt+1` – `Alt+4` | Switch between unlocked stages / tabs |
-| `←` / `→` | Step backward / forward through an execution trace |
-| `Space` | Play / Pause execution animation |
+When authoring or migrating a lesson, follow [`docs/curriculum/PEDAGOGY_GUIDE.md`](docs/curriculum/PEDAGOGY_GUIDE.md): teach prerequisites before testing them (machine-checked `prereqs`), label scenarios as illustrative unless a public postmortem is cited, include a "where this analogy breaks" note, and give every flashcard a weak answer, a 15-second answer and a 45-second answer. Content lives in content files; the database is generated from them and never edited by hand.
 
----
+## Highest-value improvements
 
-## 📜 Adding New Content
+The curriculum roadmap is now the sprint plan in [`docs/curriculum/MASTER_PLAN.md`](docs/curriculum/MASTER_PLAN.md): Sprint 0 (lesson renderer, diagrams, validator, archive helper, one flagship lesson), then GenAI, OS & Linux, Networking, DBMS with a PGlite SQL arena, FastAPI plus a new Infrastructure & Messaging track, and a DSA Solution Ladder. Each sprint stops for approval before migration and again before the next sprint.
 
-To author a new question or concept journey:
-1. Create a YAML file in `content/questions/<NN-world-name>/<slug>.yaml`.
-2. Follow the schema defined in `backend/app/content_schema.py` and [docs/CONTENT_GUIDE.md](docs/CONTENT_GUIDE.md).
-3. Validate locally:
-   ```bash
-   backend/.venv/bin/python scripts/validate_content.py <slug>
-   ```
+Three items remain outside that plan:
 
----
+1. **Validate with beginners.** Ask first-time learners to find the starting lesson, explain a concept in their own words, apply it to a new example, and resume the route later. Passing builds and content validators cannot establish that students understand the material.
+2. **Unscheduled tracks.** Python (`python_data`) and System Design are not in the v3 sprints. System Design content still lives in TypeScript files rather than `content/`; see decision D7 in the master plan.
+3. **Interface pass.** The runtime theme in `frontend/src/index.css` (obsidian/emerald) no longer matches the Cobalt Studio description in `DESIGN.md` and `AGENTS.md`. The UI direction will be decided separately; see decision D1 in the master plan.
 
-<div align="center">
-
-Crafted with precision for engineers who refuse to memorize solutions.
-
-</div>
+The current frontend assessment, visual contract, and shipped UI changes are recorded in [the UI/UX audit](docs/APEXCALIBER_UI_UX_AUDIT.md), [the design system](docs/APEXCALIBER_DESIGN_SYSTEM.md), and [the frontend changelog](docs/APEXCALIBER_FRONTEND_CHANGELOG.md).

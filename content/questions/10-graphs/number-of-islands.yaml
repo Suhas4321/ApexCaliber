@@ -84,6 +84,18 @@ constraint_quiz:
     cells. Scanning once and sinking each island once touches every cell a constant number of times:
     O(M·N), about 4 × 10⁵ operations.
 
+speed_check:
+  steps: 8.0e+09
+
+scale:
+  n: 90000
+  count_n: 64
+  n_name: the number of cells
+  make: |
+    def make(n, rng):
+        # About 40% land: many small islands (and shallow recursion).
+        side = max(1, int(n ** 0.5))
+        return [[["1" if rng.random() < 0.4 else "0" for _ in range(side)] for _ in range(side)]]
 pattern_quiz:
   prompt: >-
     Count groups of cells where a group is formed by cells connected horizontally or vertically.
@@ -327,6 +339,47 @@ solution:
                         count += 1
             return count
 
+ladder:
+- name: "Explore every land cell’s island"
+  idea: "From each land cell, explore its island from scratch and count it only from its first cell."
+  time: "O((M · N) · island size)"
+  space: "O(M · N)"
+  same_as: brute_force
+- name: "Union-Find"
+  idea: "Join each land cell with its land neighbours. The number of separate groups left is the answer."
+  time: "O(M · N · α)"
+  space: "O(M · N)"
+  code:
+    python: |
+      class Solution:
+          def numIslands(self, grid: List[List[str]]) -> int:
+              rows, cols = len(grid), len(grid[0])
+              parent = list(range(rows * cols))
+
+              def find(x):
+                  while parent[x] != x:
+                      parent[x] = parent[parent[x]]  # path halving
+                      x = parent[x]
+                  return x
+
+              groups = 0
+              for r in range(rows):
+                  for c in range(cols):
+                      if grid[r][c] != "1":
+                          continue
+                      groups += 1
+                      for nr, nc in ((r - 1, c), (r, c - 1)):
+                          if nr >= 0 and nc >= 0 and grid[nr][nc] == "1":
+                              a, b = find(r * cols + c), find(nr * cols + nc)
+                              if a != b:
+                                  parent[a] = b
+                                  groups -= 1
+              return groups
+- name: "Sink each island with DFS"
+  idea: "Count a land cell, then DFS its island and turn it to water so it is never counted again."
+  time: "O(M · N)"
+  space: "O(M · N)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "Land is the character '1', water is '0', and cells connect only horizontally or
   vertically, not diagonally. Outside the grid is water. Am I allowed to modify the grid, or should
@@ -381,3 +434,37 @@ viz:
     20: "Increment total island count."
     21: "Trigger DFS to sink all connected land in this island."
     22: "Return total number of discovered islands."
+
+complexity_story:
+  trigger: "1 <= m, n <= 300"
+  title: "`300 x 300` (`90,000` Cells) Breaks Recursive Stack & Unmarked BFS Queues"
+  summary: >-
+    A serpentine land strip inside a `300 x 300` grid exceeds Python's 1,000 recursion limit on
+    DFS, while marking BFS cells visited after pop causes exponential queue duplication and OOM.
+  rule: "Scan cells in `O(M * N)` and sink connected land iteratively (`stack`/`deque`) at discovery/enqueue time."
+
+stories:
+  - id: noi-dfs-stack-overflow-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "300 x 300 Snake Grid Triggers Python `RecursionError` at Depth > 1,000"
+    context: "A geospatial raster tile segmenter counted connected parcels recursively over `300 x 300` grids."
+    trap: "On a zig-zagged `300 x 300` coastline island (`~45,000` consecutive land steps), deep recursion hit `sys.getrecursionlimit()` (`1000`) and crashed workers."
+    resolution: "Use iterative BFS (`deque`) or an explicit Python `stack`, marking `grid[nr][nc] = '0'` right as each neighbor is pushed."
+    takeaway: "Grids up to `300 x 300` need iterative BFS/DFS in production Python to stay immune from `RecursionError`."
+  - id: noi-str-vs-int-grid-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Checking `if grid[r][c] == 1` on String `'1'` Grid Cells"
+    context: "Engine assumed numeric binary grids (`0` / `1`) matching typical matrix problems."
+    trap: "`grid` actually stores characters `'1'` and `'0'` (`'1' == 1` is `False` in Python!), quietly skipping every island and returning `0`."
+    resolution: "Check `grid[r][c] == '1'` and sink to `'0'` (or maintain a `visited` set if input mutation is disallowed)."
+    takeaway: "Inspect element types closely—character `'1'` vs integer `1` fails silently in Python equality."
+  - id: noi-enqueue-mark-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Sinking Cells at Enqueue Prevents Exponential Duplicate Queue Growth"
+    context: "Open `300 x 300` all-land tiles allow multiple parents to discover each `(r, c)` simultaneously."
+    trap: "Marking visited *after* `q.popleft()` pushes the same coordinates exponentially, blowing worker RAM."
+    resolution: "Assign `grid[nr][nc] = '0'` immediately before `q.append((nr, nc))` so each cell enters the queue strictly once."
+    takeaway: "In grid BFS, flip cell state right at enqueue time (`'1' -> '0'`), never after pop."

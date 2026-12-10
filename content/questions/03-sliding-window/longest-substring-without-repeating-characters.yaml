@@ -24,7 +24,7 @@ concept:
     r both only move right, so each character enters the window once and leaves at most once.
     Measure r − l + 1 right after the shrink, when the window is guaranteed valid.
   real_world: >-
-    Music and video apps (Spotify shuffle, YouTube autoplay) keep a window of recently played
+    Music and video apps (shuffle, autoplay) keep a window of recently played
     items so nothing repeats within it. Ad servers do frequency capping over a sliding window
     of impressions, and stream processors (Kafka Streams, Flink) run "deduplicate within the
     last N events" with exactly this add-on-the-right, evict-on-the-left bookkeeping.
@@ -77,6 +77,17 @@ constraint_quiz:
     source here: sorting destroys the contiguity the question is about. A sliding window is
     O(N) because l and r each move right at most N times.
 
+speed_check:
+  steps: 1.2e+09
+
+scale:
+  n: 50000
+  count_n: 50
+  n_name: the string length
+  make: |
+    def make(n, rng):
+        alphabet = string.ascii_letters + string.digits + " !?"
+        return ["".join(rng.choice(alphabet) for _ in range(n))]
 pattern_quiz:
   prompt: >-
     You need the longest contiguous stretch of a string in which no character appears twice.
@@ -122,9 +133,8 @@ drills:
       Walk the string with `r` from left to right, adding `s[r]` to a dictionary of counts.
       Return a list where position `r` holds the count of `s[r]` **right after** you added it.
 
-      This is the expand half of every variable window. The moment a count becomes `2` is
-      exactly the moment the window stops being "without repeating characters", so this
-      number is the signal the full solution reacts to.
+      Tracking live counts lets a stream spot the exact step where any character appears a
+      second time, without rescanning everything seen so far.
     function:
       name: countsOnEntry
       params: [{name: s}]
@@ -291,6 +301,33 @@ solution:
                     best = max(best, j - i + 1)
             return best
 
+ladder:
+- name: "Grow a window from every start"
+  idea: "From each start, add letters until one repeats. Restarting from every position redoes most of the work."
+  time: "O(N · Σ)"
+  space: "O(Σ)"
+  same_as: brute_force
+- name: "Sliding window"
+  idea: "Keep one window. Grow it on the right; when a letter repeats, shrink from the left until it doesn't. Each letter enters and leaves once."
+  time: "O(N)"
+  space: "O(Σ)"
+  same_as: solution
+- name: "Jump straight past the repeat"
+  idea: "Store the last index of each letter. On a repeat, move the left edge to one past that index in one step instead of shrinking letter by letter."
+  time: "O(N)"
+  space: "O(Σ)"
+  code:
+    python: |
+      class Solution:
+          def lengthOfLongestSubstring(self, s: str) -> int:
+              last = {}  # letter -> last index seen
+              best = l = 0
+              for r, c in enumerate(s):
+                  if c in last and last[c] >= l:
+                      l = last[c] + 1  # jump past the earlier copy
+                  last[c] = r
+                  best = max(best, r - l + 1)
+              return best
 pitch_script: |
   **(Clarify)** "So I return the length, not the substring itself, and it has to be
   contiguous. Spaces and symbols count as characters, and the empty string should give 0,
@@ -339,3 +376,37 @@ viz:
     9: "Character c is repeated; shrink window from left until the duplicate exits."
     10: "Decrement count of outgoing character at window left boundary."
     12: "Window contains only unique characters; record maximum window length."
+
+complexity_story:
+  trigger: "5 * 10^4"
+  title: "Log Scanners Break at Quadratic Window Resets"
+  summary: >-
+    With up to 50,000 characters including spaces and symbols, restarting the left edge from
+    l + 1 on every duplicate scales to ~2.5B checks and burns CPU under burst traffic.
+  rule: "Scan once in O(n) with a last-seen or live count map so each index enters at most once."
+
+stories:
+  - id: lswrc-stale-index-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Rewinding Left Pointer on a Stale Hit"
+    context: "A request tracer stored last_seen[ch] to compute the longest unique token streak in logs."
+    trap: "Seeing an old duplicate before left ran left = last_seen[ch] + 1 directly, jumping left backward into invalid duplicates."
+    resolution: "Clamp with left = max(left, last_seen[ch] + 1) so earlier out-of-window indices never pull left backward."
+    takeaway: "Only duplicates inside the active span matter; never let stale history rewind left."
+  - id: lswrc-full-reset-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Wiping the Whole Map on Any Repeat"
+    context: "First pass cleared seen = {} whenever a repeating character hit, restarting from scratch."
+    trap: "On 'dvdf', the second 'd' wiped 'v' too, capping the result at 2 instead of preserving 'vdf' (3)."
+    resolution: "Slide the left edge only past the earlier copy of the colliding character, preserving trailing unique chars."
+    takeaway: "Discarding the whole history drops clean suffix items that did not cause the collision."
+  - id: lswrc-stream-dedup-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Fixed-Alphabet Assumptions Fail Mixed Inputs"
+    context: "Trace payloads carried spaces, digits, and punctuation up to 50k characters long."
+    trap: "A hardcoded 26-slot array crashed with index errors on spaces and symbols."
+    resolution: "Using a hash map for last_seen[ch] handles arbitrary characters while staying linear time."
+    takeaway: "Always check character-set constraints before choosing a 26-slot array over a hash map."

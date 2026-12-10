@@ -214,3 +214,42 @@ twist:
 viz:
   title: View & Trigger Audit Pipeline
   type: sql_pipeline
+
+complexity_story:
+  trigger: automatically on salary updates
+  title: Why Manual Application Audit Logs Miss Direct SQL Hotfixes & Rollbacks
+  summary: Logging salary or ledger mutations from Python app code fails whenever scripts, retries, or admin consoles
+    update tables directly—whereas DB triggers execute atomically inside the exact modifying transaction.
+  rule: Use database `AFTER UPDATE` triggers for tamper-evident audit trails and `VIEW`s for live read projections
+    (`O(E + L)`).
+stories:
+- id: trig-miss-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: App-Level Audit Call Executed Even After DB Transaction Rolled Back
+  context: A FastAPI endpoint wrote an audit log to a side file/table BEFORE the main `COMMIT` failed on a check
+    constraint.
+  trap: Compliance dashboards showed fake salary raises that never actually committed in the database!
+  resolution: Moving audit writes inside an `AFTER UPDATE` DB trigger ensured audit entries commit and roll back
+    atomically with the row itself.
+  takeaway: Triggers live inside the transaction boundary—so rollbacks clean up failed audit entries automatically.
+- id: trig-loop-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Writing Recursive `AFTER UPDATE` Triggers That Re-Update the Same Source Table
+  context: A trigger wrote `updated_at = CURRENT_TIMESTAMP` using another `UPDATE` on the exact same table inside
+    `AFTER UPDATE`.
+  trap: The second `UPDATE` fired the trigger endlessly until SQLite/Postgres aborted with max recursion depth errors!
+  resolution: Using `BEFORE UPDATE` (`NEW.updated_at = ...`) or limiting `AFTER UPDATE` strictly to append-only
+    audit tables eliminated trigger loops.
+  takeaway: Audit triggers should `INSERT` into append-only history tables—never cascade updates back onto themselves.
+- id: trig-view-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Live View Projections + Immutable Compliance Audit Ledger
+  context: Pairing a dynamic `DepartmentSalarySummary` SQL view with an append-only `AuditLog` trigger kept HR totals
+    fresh without manual cache sync.
+  trap: Hand-maintained summary tables constantly drifted out of sync on manual DB migrations.
+  resolution: Views computed fresh summaries at read time while triggers captured every historical salary delta
+    automatically.
+  takeaway: Combine immutable trigger audit logs with clean SQL views for reliable compliance reporting.

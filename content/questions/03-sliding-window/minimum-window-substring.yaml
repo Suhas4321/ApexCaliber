@@ -84,6 +84,19 @@ constraint_quiz:
     slower and more code than needed. Expand/shrink with a `formed` counter touches each
     character of s at most twice and reads t once: O(m + n).
 
+speed_check:
+  steps: 5.0e+09
+
+scale:
+  n: 100000
+  count_n: 50
+  n_name: the length of s
+  make: |
+    def make(n, rng):
+        # The one "Z" that t needs sits near the end, so every start has to scan far.
+        s = [rng.choice("abcde") for _ in range(n)]
+        s[n - 2] = "Z"
+        return ["".join(s), "abcZ"]
 pattern_quiz:
   prompt: >-
     You want the shortest contiguous part of s that contains all of t's characters with
@@ -171,10 +184,9 @@ drills:
       window still covers `t`. Return the length of the **shortest suffix** of `s` that
       still covers `t`.
 
-      This is the shrink half of the full solution. Removing a character can only break
-      validity when its count falls **below** what `t` needs (`have[c] < need[c]`), and only
-      then does `formed` go down. Removing an extra copy, or a character `t` doesn't care
-      about, is free.
+      Removing a character breaks validity only when its count falls **below** what `t` needs
+      (`have[c] < need[c]`), and only then does `formed` go down. Removing an extra copy, or a
+      character `t` doesn't care about, leaves coverage intact.
     function:
       name: shortestCoveringSuffix
       params: [{name: s}, {name: t}]
@@ -207,13 +219,11 @@ drills:
     goal: Count how many characters of t the whole of s is missing, which decides when the answer is "".
     instructions: |
       Return how many characters of `t` (counted with multiplicity) are **missing** from `s`
-      as a whole. If the result is `0`, some window covers `t`; otherwise the answer to the
-      full problem is `""`.
+      as a whole. If the result is `0`, some substring covers `t`; otherwise return `""`.
 
-      The traps: `t = "aa"` needs **two** `a`s, so one `a` in `s` still leaves one missing,
-      and `'A'` and `'a'` are different characters. In the full solution, an impossible input
-      simply never reaches `formed == required`, so the best length stays at its sentinel and
-      you must return `""` instead of slicing with it.
+      Watch two traps: `t = "aa"` needs **two** `a`s (so one `a` still leaves one missing),
+      and `'A'` and `'a'` are distinct characters. When no valid substring exists, keep your
+      best-length sentinel clear so you return `""` instead of slicing with it.
     function:
       name: missingCount
       params: [{name: s}, {name: t}]
@@ -323,6 +333,17 @@ solution:
                         break
             return best
 
+ladder:
+- name: "From every start, grow until it covers t"
+  idea: "For each start, extend right until every needed letter is there, and keep the shortest."
+  time: "O(m² · Σ)"
+  space: "O(Σ)"
+  same_as: brute_force
+- name: "Grow to cover, shrink to tighten"
+  idea: "Grow on the right until the window covers `t`, then shrink from the left while it still does, recording the shortest."
+  time: "O(m + n)"
+  space: "O(Σ)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So the window must contain every character of t with its multiplicity, so
   'aa' needs two a's. Case matters, extra characters inside the window are fine, and if
@@ -364,3 +385,37 @@ viz:
   window: [l, r]
   maps: [need, have]
   watch: [formed, required, best_len, best_l]
+
+complexity_story:
+  trigger: "10^5"
+  title: "Re-Checking Need Maps on 10^5 Logs Stalls Queries"
+  summary: >-
+    Scanning every key of target `t` on each of 10^5 pointer moves degrades to O(m * |alphabet|)
+    scans and wastes CPU across dense log payloads.
+  rule: "Track one `formed == required` integer pair so every expand and shrink check finishes in O(1)."
+
+stories:
+  - id: mws-surplus-decrement-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Decrementing formed on Surplus Duplicates"
+    context: "A log snippet highlighter searched for the tightest line segment covering all alert tokens with repeats."
+    trap: "When popping a duplicate 'A' while enough 'A's remained inside the span, code decremented `formed` anyway and missed valid segments."
+    resolution: "Increment `formed` only when have[c] hits need[c], and decrement only when popping drops have[c] strictly below need[c]."
+    takeaway: "Duplicate surplus copies do not change coverage—only crossing exact required thresholds moves `formed`."
+  - id: mws-missing-sentinel-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Slicing with Unchecked Best Sentinel"
+    context: "When target string t contained a letter absent from s, no span ever became valid."
+    trap: "Returning s[best_l : best_l + best_len] with best_len still set to len(s) + 1 or infinity raised type/bounds errors or returned s."
+    resolution: "Initialize best_len = float('inf') and explicitly return \"\" whenever no valid slice was ever recorded."
+    takeaway: "Always validate your sentinel guard before slicing an unreachable best match."
+  - id: mws-record-inside-shrink-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Record Best Inside Shrink Before Dropping Left"
+    context: "Search proximity ranking must squeeze every redundant prefix token out without losing validity."
+    trap: "Updating best *after* the shrink while loop breaks records only after validity has already collapsed."
+    resolution: "Compare `(r - l + 1 < best_len)` inside `while formed == required` right before advancing `l`."
+    takeaway: "Minimize inside the valid `while` invariant right before peeling off the left edge."

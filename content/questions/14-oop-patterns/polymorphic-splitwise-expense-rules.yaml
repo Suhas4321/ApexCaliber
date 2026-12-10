@@ -1,0 +1,313 @@
+slug: polymorphic-splitwise-expense-rules
+lc: 9219
+citadel_id: python_data
+brick_layer: 3
+runner_type: python_practical
+concept:
+  problem_it_solves: 'Expense sharing apps support `EQUAL`, `EXACT`, and `PERCENT` splits (and later `SHARES`). Hardcoding `if/elif` rules inside `ExpenseManager` violates Open/Closed and invites floating-point penny drift (`100 / 3 = 33.33`). Polymorphic split calculators enforce exact integer paise/cent conservation cleanly.'
+  brute_force: Using float division (`total / n`) inside giant `if split_type == ...` blocks inside one service class.
+  brute_force_complexity: Phantom `$0.01` imbalance bugs and cross-file regressions whenever a new split rule arrives.
+  key_insight: Define a uniform `SplitStrategy.compute_shares(total_cents, participants, values) -> dict[str, int]` interface, compute all math in integer cents/paise, and assign `total % n` remainder pennies deterministically in participant order.
+  real_world: Splitwise expense ledgers, Razorpay split-settlement marketplaces, and SaaS multi-party revenue sharing.
+statement:
+  clean: |
+    Implement a polymorphic Splitwise expense processor in integer cents (`100` cents = `$1`) that preserves zero-sum balance conservation:
+    `compute_balances(self, expenses: list[dict]) -> dict[str, int]`.
+
+    Inputs:
+    - `expenses`: list of expense dicts:
+      `{"paid_by": str, "amount_cents": int, "split_type": "EQUAL" | "EXACT" | "PERCENT", "participants": list[str], "values": list[int]}`.
+
+    Polymorphic Split Rules:
+    1. `"EQUAL"`: Base share = `amount_cents // n`, remainder `rem = amount_cents % n`. Give `+1` cent to each of the first `rem` participants in order.
+    2. `"EXACT"`: `values[i]` is the exact share for `participants[i]`. Validate `sum(values) == amount_cents` (raise `ValueError` if invalid).
+    3. `"PERCENT"`: `values[i]` is integer percentage (`sum(values) == 100`). Each share starts at `(amount_cents * values[i]) // 100`, and leftover `amount_cents - sum(shares)` cents go `+1` each to the first participants in order so `sum(shares) == amount_cents`.
+
+    Ledger Balance Rule:
+    - `paid_by` gains `+amount_cents`; each participant `p` loses `-share[p]`.
+    - Return `{user: net_balance_cents}` containing only users with non-zero balances, sorted alphabetically by user key.
+  oa_story: |
+    **Splitwise Ledger — Zero-Sum Integer Cents & Polymorphic Split Rules**
+
+    A group dinner split `$100.00` three ways using floats (`33.33`), leaving a permanent `$0.01` imbalance that blocked group settlement. Worse, adding `PERCENT` and `EXACT` splits bloated `ExpenseService` with nested `if/elif` chains.
+
+    Build a clean polymorphic `SplitRule` hierarchy working strictly in integer cents with deterministic remainder distribution.
+  trigger_keywords:
+  - compute_balances
+  - amount_cents
+  - split_type
+  examples:
+  - input: 'expenses = [{"paid_by": "A", "amount_cents": 100, "split_type": "EQUAL", "participants": ["A", "B", "C"], "values": []}]'
+    output: '{"A": 66, "B": -33, "C": -33}'
+    explanation: A paid 100 and owes 34 (33 + 1 remainder cent), net +66; B and C owe 33 each. Sum = 66 - 33 - 33 = 0.
+  constraints:
+  - 0 <= len(expenses) <= 50
+  - 1 <= amount_cents <= 1000000
+constraint_quiz:
+  prompt: Why must Splitwise and fintech ledgers store monetary amounts as integer cents/paise rather than floats?
+  options:
+  - Because floating-point rounding (`100 / 3 = 33.33`) violates zero-sum conservation (`sum(balances) != 0`), creating stuck phantom pennies
+  - Because Python dictionaries cannot store float values
+  - Because SQL does not support decimal arithmetic
+  answer: 0
+  explanation: Integer cents plus explicit remainder allocation guarantee `sum(shares) == amount_cents` down to the exact penny.
+pattern_quiz:
+  prompt: How do you add a `"SHARES"` (`[2, 1, 1]`) split rule later without editing `ExpenseLedger`?
+  options:
+  - Register a new `SharesSplit` class implementing `.compute_shares(...)` in the strategy map
+  - Add a fourth `elif split_type == "SHARES"` block inside every billing function
+  - Store shares as global Singleton state
+  answer: 0
+  explanation: Polymorphic strategy classes isolate new split rules cleanly without touching existing calculators.
+function:
+  name: compute_balances
+  params:
+  - name: expenses
+    type: any
+  returns: any
+starter_code: |
+  class Solution:
+      def compute_balances(self, expenses: list[dict]) -> dict[str, int]:
+          pass
+tests:
+- args:
+  - - paid_by: A
+      amount_cents: 100
+      split_type: EQUAL
+      participants:
+      - A
+      - B
+      - C
+      values: []
+  expected:
+    A: 66
+    B: -33
+    C: -33
+  note: Distributes 1 remainder cent deterministically to first participant A
+- args:
+  - - paid_by: A
+      amount_cents: 1000
+      split_type: EXACT
+      participants:
+      - A
+      - B
+      values:
+      - 300
+      - 700
+    - paid_by: B
+      amount_cents: 200
+      split_type: PERCENT
+      participants:
+      - A
+      - B
+      values:
+      - 50
+      - 50
+  expected:
+    A: 600
+    B: -600
+  note: Combines EXACT and PERCENT splits preserving zero-sum balance
+- args:
+  - - paid_by: A
+      amount_cents: 100
+      split_type: EQUAL
+      participants:
+      - A
+      - B
+      values: []
+    - paid_by: B
+      amount_cents: 100
+      split_type: EQUAL
+      participants:
+      - A
+      - B
+      values: []
+  expected: {}
+  note: Cancels equal mutual debts cleanly to empty dict
+visualize_test: 0
+drills:
+- title: Integer Equal Split With Remainder
+  skill: setup
+  goal: Split integer cents without losing pennies.
+  instructions: Distribute `amount // n` to all and `+1` to the first `amount % n` participants.
+  function:
+    name: split_equal
+    params:
+    - name: amount_cents
+      type: any
+    - name: participants
+      type: any
+  starter_code: |
+    class Solution:
+        def split_equal(self, amount_cents: int, participants: list[str]) -> dict[str, int]:
+            pass
+  tests:
+  - args:
+    - 100
+    - - A
+      - B
+      - C
+    expected:
+      A: 34
+      B: 33
+      C: 33
+  solution: |
+    class Solution:
+        def split_equal(self, amount_cents: int, participants: list[str]) -> dict[str, int]:
+            n = len(participants)
+            base, rem = divmod(amount_cents, n)
+            return {p: base + (1 if i < rem else 0) for i, p in enumerate(participants)}
+  hint: Use `divmod(amount_cents, len(participants))`.
+- title: Percent Split With Remainder
+  skill: core
+  goal: Compute integer percentage shares summing strictly to total.
+  instructions: Floor `(amount_cents * pct) // 100`, then give `+1` to first `rem` participants.
+  function:
+    name: split_percent
+    params:
+    - name: amount_cents
+      type: any
+    - name: participants
+      type: any
+    - name: percents
+      type: any
+  starter_code: |
+    class Solution:
+        def split_percent(self, amount_cents: int, participants: list[str], percents: list[int]) -> dict[str, int]:
+            pass
+  tests:
+  - args:
+    - 101
+    - - A
+      - B
+    - - 50
+      - 50
+    expected:
+      A: 51
+      B: 50
+  solution: |
+    class Solution:
+        def split_percent(self, amount_cents: int, participants: list[str], percents: list[int]) -> dict[str, int]:
+            shares = [(amount_cents * p) // 100 for p in percents]
+            rem = amount_cents - sum(shares)
+            return {u: shares[i] + (1 if i < rem else 0) for i, u in enumerate(participants)}
+  hint: Compute `rem = amount_cents - sum(shares)` after floor division.
+- title: Polymorphic Strategy Dispatch
+  skill: edge
+  goal: Dispatch split calculators via dict map instead of if/elif.
+  instructions: Look up split class in `SPLIT_RULES` map and invoke `.compute(...)`.
+  function:
+    name: validate_exact
+    params:
+    - name: amount_cents
+      type: any
+    - name: values
+      type: any
+  starter_code: |
+    class Solution:
+        def validate_exact(self, amount_cents: int, values: list[int]) -> bool:
+            pass
+  tests:
+  - args:
+    - 500
+    - - 200
+      - 300
+    expected: true
+  - args:
+    - 500
+    - - 200
+      - 250
+    expected: false
+  solution: |
+    class Solution:
+        def validate_exact(self, amount_cents: int, values: list[int]) -> bool:
+            return sum(values) == amount_cents
+  hint: Check `sum(values) == amount_cents`.
+hints:
+- Create `EqualSplit`, `ExactSplit`, and `PercentSplit` classes sharing `compute(amount_cents, participants, values)`.
+- Register them in a `SPLIT_STRATEGIES` dict keyed by `"EQUAL"`, `"EXACT"`, `"PERCENT"`.
+- Filter out `bal == 0` entries and sort keys alphabetically in the final returned dict.
+solution:
+  code: |
+    class EqualSplit:
+        def compute(self, amount_cents: int, participants: list[str], values: list[int]) -> dict[str, int]:
+            base, rem = divmod(amount_cents, len(participants))
+            return {p: base + (1 if i < rem else 0) for i, p in enumerate(participants)}
+
+    class ExactSplit:
+        def compute(self, amount_cents: int, participants: list[str], values: list[int]) -> dict[str, int]:
+            if sum(values) != amount_cents:
+                raise ValueError("Exact split values must sum to amount_cents")
+            return dict(zip(participants, values))
+
+    class PercentSplit:
+        def compute(self, amount_cents: int, participants: list[str], values: list[int]) -> dict[str, int]:
+            if sum(values) != 100:
+                raise ValueError("Percentages must sum to 100")
+            shares = [(amount_cents * pct) // 100 for pct in values]
+            rem = amount_cents - sum(shares)
+            return {u: shares[i] + (1 if i < rem else 0) for i, u in enumerate(participants)}
+
+    SPLIT_STRATEGIES = {
+        "EQUAL": EqualSplit(),
+        "EXACT": ExactSplit(),
+        "PERCENT": PercentSplit(),
+    }
+
+    class Solution:
+        def compute_balances(self, expenses: list[dict]) -> dict[str, int]:
+            balances: dict[str, int] = {}
+            for exp in expenses:
+                payer = exp["paid_by"]
+                amt = exp["amount_cents"]
+                rule = SPLIT_STRATEGIES[exp["split_type"]]
+                shares = rule.compute(amt, exp["participants"], exp.get("values", []))
+                balances[payer] = balances.get(payer, 0) + amt
+                for user, share in shares.items():
+                    balances[user] = balances.get(user, 0) - share
+            return {u: bal for u, bal in sorted(balances.items()) if bal != 0}
+  explanation: Routes split rules polymorphically via `SPLIT_STRATEGIES` and enforces exact integer-cent zero-sum conservation.
+  time: O(E * P + U log U) across E expenses and U users
+  space: O(U) for net balance ledger
+pitch_script: |
+  **(Clarify)** "We process heterogeneous expense splits (`EQUAL`, `EXACT`, `PERCENT`) using polymorphic Strategy calculators in integer cents so net balances strictly sum to zero."
+
+  **(Core Invariant)** "Using floats for `100 / 3` leaves a phantom penny imbalance. Computing in integer cents and giving `total % n` remainder cents deterministically protects zero-sum conservation."
+
+  **(Solution)** "Adding a new rule like `SHARES` means writing one 5-line class and registering it in `SPLIT_STRATEGIES`—zero edits to `compute_balances`."
+twist:
+  lc: 9220
+  title: Adding `"SHARES"` Split + Min-Transactions Debt Simplifier
+  why: Explain how two min/max heaps settle net balances into at most `U - 1` transfers after computing net balances.
+viz:
+  title: Polymorphic Splitwise Strategy & Zero-Sum Conservation
+complexity_story:
+  trigger: 1 <= amount_cents <= 1000000
+  title: Why Float Splits & Scattered `if/elif` Rules Break Group Ledgers
+  summary: For `1 <= amount_cents <= 1000000`, float rounding breaks conservation (`sum(balances) != 0`), while polymorphic `SPLIT_STRATEGIES` isolate new split rules cleanly.
+  rule: Represent currency strictly in integer minor units (cents/paise) and dispatch varying split formulas polymorphically.
+stories:
+- id: splw-float-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Float `round(100 / 3, 2)` Split Left Unsettleable `$0.01` Phantom Debt Forever
+  context: A roommate expense tracker computed `33.33` per person using floating-point division.
+  trap: Even after every friend settled their calculated balances, the group summary still showed `-$0.01` unsettled!
+  resolution: Converting everything to integer `cents` and allocating `amount_cents % n` remainder cents eliminated drift permanently.
+  takeaway: Always store money as integer cents/paise and allocate remainders explicitly to protect zero-sum conservation.
+- id: splw-ifchain-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Adding `"BY_SHARES"` Broke Tax Rounding Inside One 300-Line `ExpenseService.add()` Method
+  context: Every split variant sat inside nested `if/elif` branches mixed with DB inserts and notifications.
+  trap: Modifying share percentages accidentally shifted `EQUAL` validation bounds and broke existing splits!
+  resolution: Extracting `EqualSplit`, `ExactSplit`, and `PercentSplit` into isolated Strategy classes decoupled rule logic cleanly.
+  takeaway: Isolate each split/pricing formula in its own polymorphic Strategy class with independent unit tests.
+- id: splw-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Two-Step Architecture (Polymorphic Net Ledger -> Heap Simplifier) Kept Splitwise Clean
+  context: Computing net user balances first via polymorphic rules, then running a greedy creditor/debtor heap simplifier.
+  trap: Trying to simplify edges directly during expense creation coupled split math to graph reduction.
+  resolution: Clean separation meant adding new split types required zero changes to debt settlement algorithms.
+  takeaway: Decouple expense split calculation (Strategy) from net debt simplification (Heaps).

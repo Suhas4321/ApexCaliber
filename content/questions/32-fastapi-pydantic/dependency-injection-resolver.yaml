@@ -256,3 +256,42 @@ twist:
 viz:
   title: Dependency Injection DAG Resolution
   type: http_lifecycle
+
+complexity_story:
+  trigger: len(dependency_graph) <= 100
+  title: Why Duplicate Per-Request `Depends()` Runs Exhaust DB Pools Without Request Caching
+  summary: Resolving a FastAPI `Depends()` DAG (`1 <= nodes <= 100`, `O(V + E)` topological sort) opens clean reusable
+    DB/Auth dependencies—yet disabling request-scoped caching (`use_cache=True`) or introducing cycles crashes boot/pools.
+  rule: Topologically resolve sub-dependencies once per request scope (post-order DFS / Kahn's), deduplicating diamond
+    nodes (`use_cache`) and rejecting cycles cleanly.
+stories:
+- id: di-cache-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Disabling `use_cache=True` Opened 3 Separate DB Sessions Inside One HTTP Request
+  context: A handler depended on `get_current_user` and `get_permissions`, both calling `Depends(get_db, use_cache=False)`
+    separately.
+  trap: Under burst traffic, 300 concurrent requests instantly claimed 900 Postgres connections (`3x` per request)
+    and deadlocked the pool on cross-session writes!
+  resolution: Restoring request-scoped DI memoization ensured `get_db` resolved ONCE at the root and shared cleanly
+    across every downstream dependency.
+  takeaway: Request-scoped DI caching prevents diamond dependency fan-out (`get_db` opened multiple times per request).
+- id: di-global-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Instantiating DB Connections Directly at Module Import Time Instead of `Depends()`
+  context: Opening a global session (`db = SessionLocal()`) at import time prevented overriding it cleanly in pytest
+    integration runs.
+  trap: Tests accidentally hit development/local files or corrupted state across parallel test cases.
+  resolution: Modeling request wiring via composable `Depends()` DAGs let pytest swap `get_db` cleanly with `app.dependency_overrides`.
+  takeaway: DI graphs separate *what a route needs* from *how it's constructed*—making testing & cleanup automatic.
+- id: di-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Boot-Time DAG Cycle Validation Across 80+ FastAPI Services
+  context: Running topological cycle checks over service wiring graphs caught circular auth/config dependencies
+    before deployment.
+  trap: Circular imports between `auth_service` and `user_service` previously caused intermittent startup crashes
+    depending on import order.
+  resolution: Topological DAG resolution made initialization order explicit, linear `O(V + E)`, and cleanly deterministic.
+  takeaway: Keep DI wiring strictly a DAG—init leaves (`Config`, `DB`) first, then business services, then routes.

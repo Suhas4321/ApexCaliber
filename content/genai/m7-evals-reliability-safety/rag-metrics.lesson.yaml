@@ -1,0 +1,153 @@
+id: genai-m7-rag-metrics
+track: genai
+module: genai-m7
+title: 'RAG metrics: faithfulness, context precision and context recall'
+summary: Grade the retrieval and the answer separately. Did we fetch the right chunks, rank them high, and does every claim in the answer come from them?
+tier: B
+level: builder
+position: 3
+minutes: 6
+prereqs: [genai-m7-evals, genai-m5-rag-end-to-end]
+as_of: 2026-12
+sources:
+- title: Ragas docs, "Faithfulness"
+  url: https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/faithfulness/
+- title: Ragas docs, "Context Precision"
+  url: https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/context_precision/
+- title: Ragas docs, "Context Recall"
+  url: https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/context_recall/
+
+question: Your RAG bot gave a wrong answer. Was it the search, or the model?
+
+idea:
+  text: |-
+    One score for the final answer cannot tell you which half failed. RAG metrics split it: **context recall** asks whether the chunks needed to answer were retrieved, and **context precision** asks whether the useful chunks were ranked near the top.
+
+    On the answer side, **faithfulness** asks whether every claim in the answer is supported by the retrieved chunks. **Response relevancy** asks whether the answer actually addresses the question.
+  figure:
+    kind: flow
+    alt: "The question goes to retrieval, which is graded by context recall and precision; the answer is then graded by faithfulness against the chunks and by relevancy against the question."
+    caption: Grade each half on its own.
+    motion: dot
+    nodes:
+    - {id: q, label: Question}
+    - {id: ret, label: Retrieved chunks, sub: 'recall, precision'}
+    - {id: ans, label: Answer, sub: faithfulness}
+    - {id: fit, label: 'Fits question?', sub: relevancy, accent: true}
+    edges:
+    - {from: q, to: ret}
+    - {from: ret, to: ans}
+    - {from: ans, to: fit}
+
+analogy:
+  text: |-
+    Marking an open-book exam twice: once for whether the student opened the right pages, and once for whether every sentence they wrote is actually on those pages.
+  breaks: |-
+    A teacher knows the subject. Ragas-style metrics often use a model as the marker, so the marks inherit that model's mistakes and should be spot-checked by people.
+
+example:
+  text: |-
+    **Faithfulness** in Ragas is the number of claims in the answer supported by the retrieved context, divided by all claims in the answer. A judge model splits the answer into claims and checks each against the chunks.
+
+    An answer with 4 claims, 3 of them found in the chunks, scores 3/4 = 0.75. The fourth claim came from the model's memory, or was made up.
+  figure:
+    kind: bars
+    alt: "Faithfulness for an answer with 4 claims, 3 supported by the chunks: 3 supported out of 4 gives 0.75."
+    caption: Faithfulness = supported claims / all claims = 3/4.
+    unit: plain
+    bars:
+    - {label: All claims, value: 4}
+    - {label: Supported claims, value: 3}
+
+visual:
+  intro: Two failing answers, two different fixes.
+  figure:
+    kind: flow
+    alt: "A decision chain: if context recall is low, fix retrieval; if recall is fine but faithfulness is low, fix the prompt or generation; if both are fine, check relevancy."
+    caption: Read the metrics in order and stop at the first low one.
+    motion: draw
+    nodes:
+    - {id: rec, label: 'Recall low?', sub: 'yes: fix retrieval'}
+    - {id: faith, label: 'Faithful low?', sub: 'yes: fix the prompt'}
+    - {id: rel, label: Check relevancy, accent: true}
+    edges:
+    - {from: rec, to: faith, label: 'no'}
+    - {from: faith, to: rel, label: 'no'}
+  predict:
+  - prompt: Context recall is 0.3 and faithfulness is 0.95. Where is the problem?
+    choices:
+    - Retrieval, because the needed facts were mostly not fetched
+    - Generation, because the model ignores the chunks
+    - Nothing; faithfulness is high
+    answer: 0
+    reveal: Retrieval. The model sticks closely to what it was given, but it was given the wrong chunks. Tune chunking, search or the re-ranker, not the prompt.
+  - prompt: Context recall is 0.9 and faithfulness is 0.5. Where is the problem?
+    choices:
+    - Retrieval
+    - Generation, because half the claims are not in the retrieved chunks
+    - The question was too short
+    answer: 1
+    reveal: Generation. The right chunks were there, but half the answer's claims are not supported by them. Tighten the prompt to answer only from sources, require citations, and check them.
+
+real_life:
+  use: |-
+    Teams run these metrics on a golden set of questions with reference answers on every pipeline change. Context recall needs a reference answer or labelled chunks; faithfulness and relevancy can also run on sampled production traffic.
+  story:
+    label: illustrative
+    text: |-
+      A team kept rewriting their RAG prompt because answers were wrong. When they finally scored context recall, it was below 0.4: the right chunks were rarely retrieved.
+
+      A fix to chunking raised recall, and the "prompt problem" went away.
+
+engineer_note: Always score retrieval and generation separately; one end-to-end score hides which half to fix. Spot-check judge-based metrics against human labels before trusting them.
+
+checks:
+- prompt: Which metric checks that every claim in the answer comes from the retrieved chunks?
+  choices:
+  - Context recall
+  - Response relevancy
+  - Faithfulness
+  answer: 2
+  explanation: Context recall grades retrieval, and relevancy checks the answer fits the question, not that it is supported.
+- prompt: An answer is on-topic but contains a made-up policy detail. Which score drops?
+  choices:
+  - Faithfulness
+  - Response relevancy
+  - Context precision
+  answer: 0
+  explanation: Relevancy can stay high, since the answer is on topic; Ragas notes relevancy does not measure factual accuracy. The unsupported claim lowers faithfulness.
+
+deck:
+- level: core
+  question: How did you evaluate your RAG system?
+  weak: We asked users if the answers were good.
+  s15: I scored retrieval and generation separately on a golden set. Context recall and precision for retrieval, faithfulness and relevancy for answers, with judge-based scores spot-checked against human labels.
+  s45: |-
+    I built a golden set of real questions with reference answers and, where possible, the chunks that contain them. For retrieval, I measured context recall, whether the needed information was fetched, and context precision, whether it ranked near the top. For generation, faithfulness, the share of answer claims supported by the retrieved chunks, and response relevancy. A judge model computes several of these, so I checked agreement with a human-labelled sample. Each pipeline change ran against the set in CI.
+  followup:
+    question: Why is faithfulness not the same as correctness?
+    answer: Faithfulness only checks the answer against the retrieved chunks. If the chunks are outdated or wrong, a perfectly faithful answer is still wrong, which is why recall and source quality matter too.
+- level: tradeoff
+  question: What are the limits of LLM-judged RAG metrics?
+  weak: They are objective, so none.
+  s15: The judge can miscount claims or misread support, scores shift with the judge model and prompt, and they cost tokens. Calibrate against human labels and keep the judge fixed when comparing runs.
+  s45: |-
+    Metrics like faithfulness rely on a model to split answers into claims and check each one, so they inherit its errors and biases. Changing the judge model or prompt changes the scores, so comparisons are only fair with the judge pinned. They also cost a model call per check. I spot-check a sample against people, report agreement, and use cheaper checks, like citation validation in code, where they suffice.
+  followup:
+    question: What can you check without a judge model?
+    answer: Whether cited chunk IDs exist and were retrieved, whether quoted text appears verbatim in the chunk, and retrieval hit rate when you have labelled gold chunks.
+
+resources:
+- title: Ragas docs, available metrics
+  url: https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/
+  kind: docs
+  level: builder
+  minutes: 20
+
+deeper:
+  summary: How context precision rewards ranking.
+  minutes: 2
+  text: |-
+    Ragas context precision averages precision at each position where a relevant chunk appears. A relevant chunk at rank 1 counts for more than the same chunk at rank 5.
+
+    That matches how models read prompts: content near the top is more likely to be used, so ranking matters, not just whether a chunk was fetched.

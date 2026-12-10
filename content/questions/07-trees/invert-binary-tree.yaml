@@ -79,6 +79,9 @@ constraint_quiz:
     form a chain of height 100, and 2¹⁰⁰ slots will never finish. Small N doesn't make an
     exponential approach safe when the exponent is the height.
 
+speed_check:
+  steps: 1.3e+30
+
 pattern_quiz:
   prompt: >-
     You must change the shape of the tree, and the change at each node is the same small local
@@ -126,10 +129,9 @@ drills:
       Swap the left and right children of the **root only** (don't go deeper) and return the
       root. An empty tree stays empty.
 
-      This is the local edit every call of the full solution performs. In Python, write it as
-      one tuple assignment, `root.left, root.right = root.right, root.left`: both right-hand
-      values are read before either pointer changes. Two separate assignments would lose one
-      child, the classic invert bug.
+      In Python, write it as a single tuple assignment, `root.left, root.right = root.right, root.left`:
+      both right-hand pointers are captured before either child slot is overwritten. Two separate
+      lines overwrite `root.left` before reading it, dropping an entire subtree.
     function:
       name: swapChildren
       params: [{name: root, type: TreeNode}]
@@ -159,10 +161,9 @@ drills:
       Return a **new** tree that is the mirror image of the input, built from fresh
       `TreeNode`s (leave the input untouched).
 
-      This isolates the contract of the full solution: a call returns the root of the mirrored
-      subtree, and the parent plugs the mirror of its *right* subtree in as its *left* child
-      and vice versa. Building a copy makes the return value impossible to ignore: if you
-      don't use what the recursive calls return, your new tree has no children.
+      Treat each call as returning the root of its mirrored copy: the parent attaches the
+      mirror of its *right* subtree as `new_node.left` and vice versa. Building fresh nodes makes
+      the return value impossible to omit—ignoring child returns leaves missing branches.
     function:
       name: mirrorCopy
       params: [{name: root, type: TreeNode}]
@@ -271,6 +272,44 @@ solution:
   time: O(N) — every node is visited once and swapped once
   space: O(H) — the recursion stack; O(log N) for a balanced tree, O(N) for a skewed one
 
+  brute_force_code: |
+    class Solution:
+        def invertTree(self, root: Optional[TreeNode]) -> Optional[TreeNode]:
+            def height(node):
+                return 0 if node is None else 1 + max(height(node.left), height(node.right))
+
+            h = height(root)
+            slots = [None] * (2 ** h - 1)  # one slot per possible position, empty ones included
+
+            def place(node, i):
+                if node:
+                    slots[i] = node.val
+                    place(node.left, 2 * i + 1)
+                    place(node.right, 2 * i + 2)
+
+            place(root, 0)
+            for d in range(h):  # mirror = reverse every level's slice
+                lo, hi = 2 ** d - 1, 2 ** (d + 1) - 1
+                slots[lo:hi] = slots[lo:hi][::-1]
+
+            def build(i):
+                if i >= len(slots) or slots[i] is None:
+                    return None
+                return TreeNode(slots[i], build(2 * i + 1), build(2 * i + 2))
+
+            return build(0)
+
+ladder:
+- name: "Mirror each level in an array"
+  idea: "Lay the tree into array slots, reverse every level, and rebuild. Empty slots make it waste space on skewed trees."
+  time: "O(2^H)"
+  space: "O(2^H)"
+  same_as: brute_force
+- name: "Swap children, recursively"
+  idea: "Mirror both subtrees, then attach them on opposite sides."
+  time: "O(N)"
+  space: "O(H)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So I mirror the tree, every node's left and right children swapped at every
   level, and return the root. Is modifying the tree in place fine, or do you want a copy? And
@@ -314,3 +353,37 @@ viz:
     6: "Recursively invert the right subtree."
     7: "Swap left and right children of current node."
     8: "Return inverted subtree root back to parent."
+
+complexity_story:
+  trigger: "[0, 100]."
+  title: "Linear Swaps Must Handle Null Children Without Recursion Risk"
+  summary: >-
+    Although `n <= 100` easily fits recursion, visiting every node once with O(H) stack (or BFS
+    queue) stays O(N) instead of copying whole trees per swap, and avoiding tuple-swap bugs matters.
+  rule: "Tuple-swap `node.left, node.right = node.right, node.left` per non-null node in DFS or iterative queue traversal."
+
+stories:
+  - id: ibt-sequential-assign-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Overwriting `root.left` Before Reading It Drops Half the Tree"
+    context: "A mirrored AST transformer wrote `root.left = invert(root.right)` directly before calling `root.right = invert(root.left)`."
+    trap: "By the time line two read `root.left`, it already held the newly swapped right subtree—mirroring the right branch onto both sides and losing left forever."
+    resolution: "Save a temp pointer or use atomic Python tuple unpack (`left, right = invert(right), invert(left)`)."
+    takeaway: "Swap child references in parallel via a temporary variable or tuple swap—never sequentially overwrite `left` then read `left`."
+  - id: ibt-missing-return-assign-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Forgetting to Reassign Child Pointers When Rebuilding Mirrors"
+    context: "Code recursed cleanly on children (`mirror(node.left)`, `mirror(node.right)`) but forgot to attach returned nodes or skip mutated links."
+    trap: "Returning copies without wiring `new_node.left = ...` discarded all deep recursive work."
+    resolution: "Make every recursive helper's contract explicit: mutate in place and return `root`, or construct and attach both returned subtrees."
+    takeaway: "Be unambiguous about recursion contracts: either mutate pointers in place or wire returned roots explicitly."
+  - id: ibt-bfs-shallow-skewed-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Iterative Queue Swap Protects Skewed Hierarchies From Stack Overflow"
+    context: "Real organizational hierarchies and DOM chains can skew thousands of levels deep beyond safe call-stack frames."
+    trap: "Unbounded recursive calls crash with `RecursionError` when skew exceeds ~1,000 depth."
+    resolution: "An explicit `deque` BFS (or Python stack) swaps children cleanly in `O(N)` with zero call-stack limit risk."
+    takeaway: "Always know the iterative BFS/stack counterpart when asked about arbitrarily deep skewed trees."

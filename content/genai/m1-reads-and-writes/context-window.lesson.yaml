@@ -1,0 +1,143 @@
+id: genai-m1-context-window
+track: genai
+module: genai-m1
+title: Context window, cost and "lost in the middle"
+summary: Everything a model reads and writes must fit in its context window. Long prompts cost more on every call and can still miss what sits in the middle.
+tier: B
+level: builder
+fast_track: true
+position: 4
+minutes: 8
+prereqs: [genai-m1-tokenization]
+as_of: 2026-12
+sources:
+- title: 'Liu et al., "Lost in the Middle: How Language Models Use Long Contexts" (2023)'
+  url: https://arxiv.org/abs/2307.03172
+- title: Chip Huyen, "Building LLM applications for production"
+  url: https://huyenchip.com/2023/04/11/llm-engineering.html
+
+question: Why does a chatbot "forget" the start of a very long conversation, and why can a longer prompt cost more yet answer worse?
+
+idea:
+  text: |-
+    The **context window** is the most tokens a model can handle in one request. It holds everything: the system prompt, the chat so far, any pasted documents, and the reply the model writes.
+
+    Anything that does not fit is simply not seen. And with most APIs you pay for every input token on every request, so a long context costs more each time you send it.
+  figure:
+    kind: bars
+    alt: "An example request's token budget: retrieved documents 12,000 tokens, chat history 6,000, system prompt 800, the reply 700, and the question 60."
+    caption: One example request, made-up numbers. All of it counts against the window; all but the reply is billed as input.
+    unit: plain
+    bars:
+    - {label: Documents, value: 12000}
+    - {label: Chat history, value: 6000}
+    - {label: System prompt, value: 800}
+    - {label: Reply, value: 700}
+    - {label: Question, value: 60}
+
+analogy:
+  text: |-
+    Think of a desk that only holds so many pages. Your instructions, the conversation and any documents all have to fit on it, and the answer gets written there too.
+
+    When the desk is full, something has to come off before anything new goes on.
+  breaks: |-
+    A person remembers a page after it leaves the desk; the model keeps nothing outside the window. And on a real desk every page is equally visible, but models tend to use the start and end of a long context better than the middle.
+
+example:
+  text: |-
+    Chat apps usually resend the whole conversation on every turn. Say each turn adds about 1,000 tokens: turn 1 sends 1,000 input tokens, turn 2 sends 2,000, and turn 10 sends 10,000.
+
+    Over 10 turns that is 1,000 + 2,000 + … + 10,000 = **55,000** input tokens, not 10,000. At a made-up price of $3 per million input tokens, the session costs about $0.17, and turn 10 alone costs $0.03.
+
+    So the cost of a conversation grows much faster than its length. Long chats need a plan: summarise old turns, or keep only what matters.
+
+visual:
+  intro: A research team hid one key fact at different places in a long set of documents, and checked how often models used it.
+  figure:
+    kind: flow
+    alt: "A long context drawn as three parts in order: the start, where facts were used well; the middle, where they were missed most often; and the end, where they were used well again."
+    caption: The U-shaped pattern Liu et al. (2023) found. Newer models vary, so test your own.
+    motion: draw
+    nodes:
+    - {id: start, label: Start, sub: used well}
+    - {id: middle, label: Middle, sub: missed most, accent: true}
+    - {id: end, label: End, sub: used well}
+    edges:
+    - {from: start, to: middle}
+    - {from: middle, to: end}
+  predict:
+  - prompt: In a long context, where is a key fact most likely to be missed?
+    choices: [At the very start, In the middle, At the very end]
+    answer: 1
+    reveal: >-
+      In the middle. In the study, accuracy was highest when the fact was near the start or end and dropped when it sat in the middle. Newer models do better, but the safe habit is the same: put what matters most near the start or end.
+
+real_life:
+  use: |-
+    Retrieved documents, chat memory, tool results and instructions all compete for the same window. Deciding what goes in, in what order, and what gets summarised or dropped is a big part of the job (often called **context engineering**).
+  story:
+    label: illustrative
+    text: |-
+      A contract-review tool pasted all 200 pages of a contract into the prompt and asked one question. The answer missed a clause on page 97, and every call was slow and expensive.
+
+      The team switched to retrieving only the few relevant sections and placing them first, right after the instructions. Answers improved, and each call used a fraction of the tokens.
+
+engineer_note: You pay for every input token on every call, so resending a long history gets expensive fast. Put the key instructions and evidence near the start or end, and send only what the question needs.
+
+checks:
+- prompt: A chat app resends the full history each turn, and each turn adds about the same number of tokens. How do the total input tokens grow?
+  choices:
+  - In step with the number of turns
+  - Faster than the number of turns
+  - They stay flat after the first turn
+  answer: 1
+  explanation: '"In step" is tempting, since each turn adds the same amount. But each turn resends everything before it, so the total is 1 + 2 + … + n units, which grows roughly with the square of the number of turns.'
+- prompt: A model has a 128K-token window. Can you send 120K tokens of documents and get a 20K-token reply?
+  choices:
+  - Yes, the window only limits input
+  - Yes, as long as you set max tokens to 20K
+  - No, input and output share the window
+  answer: 2
+  explanation: Setting max tokens feels like it should make room, so the last option is tempting. But the reply is written into the same window as the input; 120K + 20K is over 128K. Many models also cap output well below the window.
+
+deck:
+- level: core
+  question: What is a context window, and what happens when you exceed it?
+  weak: It is the model's memory.
+  s15: The maximum number of tokens per request, input and output together. Anything beyond it is cut off or rejected, so the app must choose what to keep, summarise or retrieve.
+  s45: |-
+    The context window is the token limit for a single request, covering the system prompt, history, retrieved documents, tool results and the generated reply. The model has no memory beyond it; every call starts from what you send. If you exceed it, the API rejects the request or older content gets truncated, depending on your code. So long-running chats and agents need a policy: keep recent turns, summarise older ones, retrieve relevant history, and trim bulky tool output. Size also matters below the limit, because every input token is billed and slows the first token.
+  followup:
+    question: How would you handle a conversation that outgrows the window?
+    answer: Keep the system prompt and recent turns verbatim, replace older turns with a running summary, store facts outside the model and retrieve them when relevant, and check with evals that answers do not get worse.
+- level: tradeoff
+  question: Long context or RAG?
+  weak: Use long context, because modern models have huge windows.
+  s15: Long context is simpler when the material is small and you need the whole thing at once. RAG wins on large or changing corpora, on cost and latency, and when you need citations.
+  s45: |-
+    Stuffing everything into a long window is simple and good for small, stable material, or when the task needs reasoning across a whole document. But you pay for all those tokens on every call, latency grows, and facts in the middle can be missed. RAG retrieves only the relevant chunks, so it scales to large and changing collections, costs less per question and makes citations easy, at the price of building and evaluating retrieval. In practice I often combine them: retrieve well, then use the larger window for generous context.
+  followup:
+    question: When is long context clearly the better choice?
+    answer: For a single long document that must be read as a whole, like summarising a contract or reviewing a codebase file by file, at low question volume, where building and evaluating retrieval is not worth it.
+
+resources:
+- title: Liu et al., "Lost in the Middle"
+  url: https://arxiv.org/abs/2307.03172
+  kind: paper
+  level: advanced
+  minutes: 40
+- title: Chip Huyen, "Building LLM applications for production"
+  url: https://huyenchip.com/2023/04/11/llm-engineering.html
+  kind: article
+  level: builder
+  minutes: 35
+
+deeper:
+  summary: Why long prompts slow the first word, and where prompt caching helps.
+  minutes: 3
+  text: |-
+    A request runs in two phases. **Prefill** reads all the input tokens in one big pass; **decode** then writes the reply one token at a time. A long prompt makes prefill longer, so the first word of the reply arrives later.
+
+    During prefill the model stores intermediate results for each input token (the **KV cache**, module 2), so the context also costs memory on the server.
+
+    Many providers offer **prompt caching**: if a long prefix, like your system prompt or a document, repeats exactly across calls, they can reuse that work and charge less for it. That is one more reason to put stable content first and changing content last.

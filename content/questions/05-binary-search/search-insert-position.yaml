@@ -74,6 +74,18 @@ constraint_quiz:
     a scan but still isn't logarithmic. Halving the range each step gives O(log N), about 14
     probes.
 
+speed_check:
+  steps: 1.0e+04
+  note: "Time is fine, but the problem demands O(log N)."
+
+scale:
+  n: 10000
+  count_n: 200
+  make: |
+    def make(n, rng):
+        # Insert past the end: a scan reads every value.
+        nums = sorted(rng.sample(range(-10**4, 10**4), n))
+        return [nums, 10**4]
 pattern_quiz:
   prompt: >-
     You must return the index of target if present, otherwise the index where it would be
@@ -283,6 +295,17 @@ solution:
                     return i
             return len(nums)
 
+ladder:
+- name: "Scan to the first bigger value"
+  idea: "Walk until a value is ≥ target; that index is the answer."
+  time: "O(N)"
+  space: "O(1)"
+  same_as: brute_force
+- name: "Lower bound by binary search"
+  idea: "Search the range [0, N] for the first index whose value is ≥ target."
+  time: "O(log N)"
+  space: "O(1)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "Values are distinct and sorted ascending. If target is present I return its
   index, otherwise the position where inserting it keeps the array sorted, and that can be
@@ -322,3 +345,37 @@ viz:
   pointers: [lo, hi, mid]
   window: [lo, hi]
   watch: [target]
+
+complexity_story:
+  trigger: "10^4"
+  title: "Sorted Routing Rules Must Scale in O(log n)"
+  summary: >-
+    Even at 10^4 distinct thresholds, the problem explicitly locks runtime to O(log n)—ruling
+    out any fallback linear loop after missing an exact match.
+  rule: "Search for the first element `>= target` (lower bound) so hits and insertion slots collapse to one loop."
+
+stories:
+  - id: sip-end-of-array-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Setting `hi = len(nums) - 1` Breaks Append Slots"
+    context: "A pricing bracket router looked up the first tier boundary `>= invoice_amount`."
+    trap: "Searching closed range `[0, n - 1]` with `lo < hi` capped the return index at `n - 1`, never returning `n` for values past the max tier."
+    resolution: "Initialize `hi = len(nums)` cleanly (`[0, n]` candidate insertion range) so values past `nums[-1]` settle on `n`."
+    takeaway: "An insertion index ranges from `0` to `len(nums)` inclusive—never leave `n` out of `hi`."
+  - id: sip-two-pass-fallback-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Doing Exact Lookup First, Then Scanning on Miss"
+    context: "First implementation returned `mid` on hit, `-1` on miss, and then scanned for the first item larger than target."
+    trap: "Miss-heavy workloads hit O(n) worst-case fallback loops instead of O(log n)."
+    resolution: "Return `lo` straight out of a standard `lo <= hi` search: when `lo` crosses `hi`, `lo` always points at the exact insertion point."
+    takeaway: "In standard `lo <= hi` search over sorted distinct arrays, returning `lo` after exit automatically handles every miss."
+  - id: sip-bisect-rate-tier-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "SLA Percentile & Tier Bucket Lookups (`bisect_left`)"
+    context: "Prometheus histogram scrapers and consistent hashing rings map live latencies or token hashes into sorted boundaries."
+    trap: "Writing bespoke `if/elif` trees for hundreds of dynamic bucket edges creates drift and O(n) branch checks."
+    resolution: "`bisect_left` (lower-bound search) finds exact matches or insertion buckets uniformly in `O(log n)`."
+    takeaway: "Lower-bound search solves both 'find exact boundary' and 'where would this insert' in one pattern."

@@ -91,6 +91,18 @@ constraint_quiz:
     orders (a course with one prerequisite can still depend on a course with five). Kahn's
     algorithm processes each course once and each rule once: O(V + E), the size of the input.
 
+speed_check:
+  steps: 1.0e+07
+  note: "About a second, right at the edge, and it grows quadratically; Kahn's algorithm is O(V + E)."
+
+scale:
+  n: 2000
+  count_n: 50
+  n_name: the number of courses
+  make: |
+    def make(n, rng):
+        # Course i needs course i + 1, so a left-to-right rescan unlocks only one course per pass.
+        return [n, [[i, i + 1] for i in range(n - 1)]]
 pattern_quiz:
   prompt: >-
     Produce an order of all items such that every "b before a" rule holds, or report that none
@@ -308,6 +320,17 @@ solution:
                         progress = True
             return order if len(order) == numCourses else []
 
+ladder:
+- name: "Rescan until nothing changes"
+  idea: "Sweep all courses, take any whose prerequisites are taken, and sweep again."
+  time: "O(V · (V + E))"
+  space: "O(V + E)"
+  same_as: brute_force
+- name: "Kahn’s topological order"
+  idea: "Start with courses that need nothing. Each one taken lowers its followers’ counts; a count of 0 joins the queue."
+  time: "O(V + E)"
+  space: "O(V + E)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So I return any order of all the courses that respects the rules, where [a, b]
   means b comes first, and an empty list if it's impossible. Multiple valid orders are fine,
@@ -346,3 +369,37 @@ viz:
   node: node
   dist: indegree
   watch: [order, nxt]
+
+complexity_story:
+  trigger: "1 <= numCourses <= 2000"
+  title: "Cycle Guard Must Empty-Fail on Partial DAGs (`len < numCourses`)"
+  summary: >-
+    With up to `2,000` nodes and `~4M` possible edges, Kahn's queue outputs valid topological ordering
+    directly in `O(V + E)`—provided partial cyclic prefixes return `[]` instead of truncated schedules.
+  rule: "Orient edges `prereq -> course`, peel `indegree == 0` nodes into `order`, and return `order` iff `len(order) == numCourses`."
+
+stories:
+  - id: cs2-reversed-edge-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Wiring `[course, prereq]` Forward Emits Exact Reverse Schedule"
+    context: "A CI step planner parsed pair `[a, b]` as `adj[a].append(b)` and pushed into Kahn's BFS."
+    trap: "Because `[a, b]` means *`b` must finish before `a`*, forward-wiring emitted `[final_deploy, build, lint]` backwards!"
+    resolution: "Add edge `adj[b].append(a)` and increment `indegree[a] += 1` so prerequisites unlock downstream dependents naturally."
+    takeaway: "Read dependency pairs carefully (`[a, b]` means `b -> a`); edge direction decides in-degree order."
+  - id: cs2-partial-order-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Returning `order` Early Without Checking `len(order) == numCourses`"
+    context: "Graph contained 2 valid root tasks `[0, 1]` and a 2-node cycle `2 <-> 3`."
+    trap: "Returning `order` after queue drainage gave callers `[0, 1]` (incomplete schedule!) instead of `[]` reporting an impossible DAG."
+    resolution: "Enforce `return order if len(order) == numCourses else []` right at exit."
+    takeaway: "Always return `[]` whenever Kahn's finished list length is less than `numCourses` (cycle detected)."
+  - id: cs2-kahn-vs-postorder-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Kahn's Queue Gives Valid Left-to-Right Order Without Post-Order Reversal"
+    context: "DFS topological sort records finished nodes in reverse dependency order, forcing callers to reverse at EOF—and fails silently if cycles aren't flagged separately."
+    trap: "Forgetting `.reverse()` on DFS post-order or skipping 3-color cycle guards breaks output validity."
+    resolution: "Kahn's BFS emits unlocked nodes forward in execution order cleanly while `len(order) == V` simultaneously checks cycles."
+    takeaway: "Reach for Kahn's BFS on scheduling problems: forward output order + automatic cycle verification in one loop."

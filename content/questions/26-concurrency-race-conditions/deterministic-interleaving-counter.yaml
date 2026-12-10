@@ -304,3 +304,42 @@ twist:
 viz:
   title: Deterministic Interleaving Timeline
   type: concurrency_timeline
+
+complexity_story:
+  trigger: len(steps) <= 1000
+  title: Why Passing `1,000` Local Runs Doesn't Disprove a Thread Preemption Lost Update
+  summary: Any non-atomic `READ -> ADD -> WRITE` schedule (`<= 1000` ops) silently overwrites peer threads' updates
+    whenever OS scheduling context-switches between `READ` and `WRITE`.
+  rule: Simulate per-thread local registers (`reg[tid]`) separate from shared RAM to diagnose exact interleavings
+    where updates vanish.
+stories:
+- id: race-ci-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Inventory Decrement Race Passed CI 100 Times Then Undersold Under Friday Flash Load
+  context: Local tests spawned 2 threads cleanly without contending CPU cores, so Thread A finished before Thread
+    B read.
+  trap: Under real OS scheduling bursts, Thread B pre-read the stale count before Thread A wrote back—silently dropping
+    Thread A's decrement!
+  resolution: Tracing the exact `T1.READ -> T2.READ -> T1.WRITE -> T2.WRITE` schedule proved why unprotected read-modify-write
+    must be locked or CAS-protected.
+  takeaway: Races fail only on unlucky OS interleavings—reason from instruction boundaries, not lucky test runs.
+- id: race-volatile-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Assuming Fresh Memory Reads Fix Non-Atomic Read-Modify-Write Updates
+  context: Seeing stale values, an engineer tried avoiding local caching variables where possible while still reading
+    then writing separately.
+  trap: Even with zero stale variable reuse across requests, reading `10` at `t=1` and writing `11` at `t=3` still
+    clobbers another thread's `t=2` write!
+  resolution: Making the entire `READ -> ADD -> WRITE` group an atomic critical section stops overlapping interleavings
+    altogether.
+  takeaway: Visibility alone never fixes lost updates—atomicity across the read-change-write span is mandatory.
+- id: race-replay-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Deterministic Interleaving Simulator Catching Concurrency Flaws Before Staging
+  context: Recording abstract thread operation traces let backend developers replay exact failure schedules deterministically.
+  trap: Non-reproducible 'heisenbugs' previously stayed open for months in bug trackers.
+  resolution: Deterministic schedule simulation exposed lost-update windows immediately in <1ms unit tests.
+  takeaway: Deterministic interleaving models turn slippery race conditions into repeatable unit tests.

@@ -504,3 +504,43 @@ journey:
   visualizer_type: sql_pipeline
   visualizer_config:
     title: SQL Transaction Execution Runner
+
+complexity_story:
+  trigger: between 2 and 1000 rows
+  title: Why Debiting Without Atomic `BEGIN...COMMIT` Creates Free Money Under Concurrent Requests
+  summary: Even across `2..1000` accounts, running two independent auto-commit SQL statements (or skipping `balance
+    >= amount` checks) leaves money deducted on failure or double-spent under concurrent bursts.
+  rule: Wrap debit + credit inside one transaction checking `balance >= amount` atomically, rolling back cleanly
+    if any guard fails.
+stories:
+- id: acid-split-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Server Crash Between Debit and Credit Vanished Customer Transfers From Both Accounts
+  context: A fintech backend ran `UPDATE accounts SET balance = balance - 200` in auto-commit mode, logged a webhook,
+    then ran the credit query.
+  trap: When a container scaled down right between the two SQL calls, the sender lost ₹200 while the receiver got
+    ₹0!
+  resolution: Wrapping both mutations inside one atomic `BEGIN ... COMMIT` block (with balance `CHECK (balance >=
+    0)` / conditional guard) prevented partial transfers.
+  takeaway: Debit and credit MUST share a single atomic database transaction—never separate auto-commits.
+- id: acid-neg-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Checking Balance Only in Python App Memory (`if bal >= amt:`) Before Calling UPDATE
+  context: A wallet API read `balance = 200` in Python, verified `200 >= 200`, and sent unconditional `SET balance
+    = balance - 200` twice in parallel.
+  trap: Two concurrent clicks BOTH saw `200`, BOTH passed the Python `if` check, and drove account balance to `-200`!
+  resolution: Moving the guard inside `WHERE id = :from AND balance >= :amt` + row locks prevented double-spending
+    even under 50 parallel taps.
+  takeaway: Validate invariants inside atomic SQL `WHERE` conditions or locked transactions, not stale Python reads.
+- id: acid-dead-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Idempotent Ledger Transfers With Canonical Account Lock Ordering
+  context: When locking source & destination rows (`SELECT ... FOR UPDATE`), acquiring locks in sorted `MIN(id),
+    MAX(id)` order prevented deadlocks on reverse transfers (`A->B` vs `B->A`).
+  trap: Symmetric opposing transfers previously triggered Postgres deadlock rollbacks at peak settlement hours.
+  resolution: Canonical lock ordering + ACID rollback checks handled thousands of concurrent wallet transfers with
+    zero deadlocks.
+  takeaway: Lock rows in consistent primary-key order + validate constraints inside ACID transactions.

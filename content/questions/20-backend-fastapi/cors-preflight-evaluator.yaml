@@ -279,3 +279,41 @@ twist:
 viz:
   title: CORS Preflight HTTP OPTIONS Cycle
   type: http_lifecycle
+
+complexity_story:
+  trigger: len(allowed_origins) <= 50
+  title: 'Why `Allow-Origin: *` + `Allow-Credentials: true` Crashes Browser Logins'
+  summary: 'Browsers check origin/method/headers (`O(H)` header scan) before sending credentialed API calls; the
+    Fetch spec explicitly forbids combining wildcard `*` origin with `Access-Control-Allow-Credentials: true`.'
+  rule: Validate `Origin` against an explicit exact allowlist (`<= 50` trusted domains) and echo only the matching
+    origin alongside allowed method & header subsets.
+stories:
+- id: cors-star-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Setting `allow_origins=['*']` With Cookie Auth Broke Every Production Frontend Call
+  context: After staging tests bypassed CORS with proxy rewrites, an engineer turned on `allow_origins=['*']` and
+    `allow_credentials=True` in prod.
+  trap: Every browser rejected the response per the Fetch spec, locking 100% of users out on sign-in!
+  resolution: Checking exact `Origin` membership against `allowed_origins` and echoing the specific matched domain
+    unlocked cookie auth cleanly.
+  takeaway: 'Wildcard `*` CANNOT be used with `Allow-Credentials: true`; validate against an explicit allowlist.'
+- id: cors-case-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Case-Sensitive Header Comparison Rejecting Valid Lowercased HTTP/2 `authorization` Headers
+  context: A preflight engine compared browser `Access-Control-Request-Headers` case-sensitively against `'Authorization'`.
+  trap: HTTP/2 clients lowercased headers to `'authorization'`, failing preflight checks randomly on newer Chrome
+    builds!
+  resolution: Normalizing requested and allowed headers to lowercase (`h.strip().lower()`) while matching methods
+    uppercase fixed HTTP/2 edge cases.
+  takeaway: HTTP header names are case-insensitive—normalize before evaluating CORS preflight subsets.
+- id: cors-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Strict Exact-Origin Allowlist Blocking Subdomain Prefix Spoofing
+  context: Validating exact normalized origins (`https://app.example.com`) defeated naive `.startswith('https://app')`
+    bypasses (`https://app.attacker.com`).
+  trap: Loose substring/regex origin checks in custom middleware previously risked cross-origin data leaks.
+  resolution: Set-based exact origin verification + explicit allowed header subset kept multi-tenant web auth airtight.
+  takeaway: Never validate CORS origins with `.startswith()` or unanchored regexes; use an exact allowlist set.

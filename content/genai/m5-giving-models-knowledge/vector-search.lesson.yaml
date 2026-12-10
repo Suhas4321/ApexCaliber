@@ -1,0 +1,167 @@
+id: genai-m5-vector-search
+track: genai
+module: genai-m5
+title: 'Vector search: HNSW and vector stores'
+summary: Exact search checks every vector. Approximate indexes like HNSW jump through layered graphs to find near neighbours fast, trading a little recall for speed.
+tier: B
+level: builder
+position: 3
+minutes: 7
+prereqs: [genai-m5-parsing-chunking]
+as_of: 2026-12
+sources:
+- title: 'Malkov and Yashunin, "Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs" (HNSW, 2016)'
+  url: https://arxiv.org/abs/1603.09320
+- title: pgvector README
+  url: https://github.com/pgvector/pgvector
+
+question: You have 10 million chunk vectors. How do you find the ten closest to a question in milliseconds?
+
+idea:
+  text: |-
+    **Exact search** compares the question's vector with every stored vector. It never misses, but the work grows with the collection.
+
+    **Approximate nearest neighbour** (ANN) indexes skip most of that work and may occasionally miss a true neighbour. The common one, **HNSW**, stacks graphs in layers: a sparse top layer for long jumps, denser layers below, and every vector in the bottom layer.
+  figure:
+    kind: flow
+    alt: "HNSW search: start in the sparse top layer with long jumps, move down to a denser middle layer, then search the bottom layer that holds every vector, and return the nearest found."
+    caption: Coarse to fine, one layer at a time.
+    motion: dot
+    nodes:
+    - {id: top, label: Top layer, sub: 'sparse, long jumps'}
+    - {id: mid, label: Middle layer}
+    - {id: bottom, label: Bottom layer, sub: every vector}
+    - {id: found, label: Nearest found, accent: true}
+    edges:
+    - {from: top, to: mid}
+    - {from: mid, to: bottom}
+    - {from: bottom, to: found}
+
+analogy:
+  text: |-
+    Finding a house: first the right neighbourhood, then the street, then the door. You never walk past every house in the city.
+  breaks: |-
+    A street map is exact. HNSW only follows promising links, so it can settle on a door near the best one rather than the best one itself; you tune how hard it looks.
+
+example:
+  text: |-
+    In Postgres, the pgvector extension stores vectors in a normal table. Without an index, pgvector does exact search, which its docs call perfect recall.
+
+    An HNSW index makes it approximate. `<=>` is cosine distance, and `hnsw.ef_search` is how many candidates each query keeps while searching: 40 by default. Higher finds more true neighbours and takes longer.
+  figure:
+    kind: code
+    alt: "SQL: create a chunks table with a 1024-dimension vector column, build an HNSW index with cosine distance, raise ef_search to 100, and select the 10 nearest rows by cosine distance."
+    caption: pgvector with an HNSW index.
+    lang: sql
+    code: |-
+      CREATE EXTENSION vector;
+      CREATE TABLE chunks (
+        id bigserial PRIMARY KEY,
+        body text,
+        embedding vector(1024)
+      );
+      CREATE INDEX ON chunks
+        USING hnsw (embedding vector_cosine_ops);
+
+      SET hnsw.ef_search = 100;  -- default is 40
+      SELECT id, body FROM chunks
+      ORDER BY embedding <=> $1
+      LIMIT 10;
+
+visual:
+  intro: Filters and approximate indexes interact in a way that surprises people.
+  figure:
+    kind: code
+    alt: "SQL: select the 10 nearest French chunks; comments explain that the index first gathers about ef_search close rows, then the WHERE clause drops those that are not French."
+    caption: A filtered nearest-neighbour query.
+    lang: sql
+    code: |-
+      SELECT id, body FROM chunks
+      WHERE lang = 'fr'
+      ORDER BY embedding <=> $1
+      LIMIT 10;
+      -- The index gathers about ef_search close rows,
+      -- then WHERE drops the ones that are not French.
+  predict:
+  - prompt: You raise hnsw.ef_search from 40 to 200. What happens?
+    choices:
+    - Faster queries and lower recall
+    - Slower queries and higher recall
+    - The index is rebuilt
+    answer: 1
+    reveal: Slower queries and higher recall. Each query keeps more candidates, so it misses fewer true neighbours and does more work. The index itself does not change.
+  - prompt: Only 5% of chunks are French, and this query returns 3 rows, not 10. Why?
+    choices:
+    - The index scans a limited candidate list, then the filter removes most of it
+    - French text cannot be embedded
+    - LIMIT is ignored when there is a WHERE clause
+    answer: 0
+    reveal: The index finds a limited list of close rows first, and the filter then throws most away. pgvector's docs describe this, and its iterative index scans keep searching until enough rows pass.
+
+real_life:
+  use: |-
+    pgvector keeps vectors next to the rest of your data, with joins, transactions and backups you already run. Dedicated vector databases often add built-in hybrid search and easier scaling for very large collections; measure on your own data before switching.
+  story:
+    label: illustrative
+    text: |-
+      A team filtered vector search by customer. Big customers got good results; small ones got one or two hits, or none.
+
+      The index found 40 close rows across all customers, then the filter kept only the small customer's few. They turned on iterative index scans and raised ef_search for filtered queries.
+
+engineer_note: Measure your ANN index's recall against exact search on a sample of real queries. Tune ef_search until recall is good enough, then check latency.
+
+checks:
+- prompt: What does pgvector do when there is no vector index?
+  choices:
+  - Exact search over every row, with perfect recall but slower at scale
+  - It refuses the query
+  - Approximate search with HNSW
+  answer: 0
+  explanation: Exact is the default; HNSW or IVFFlat only apply once you create that index. That makes exact search a handy baseline for measuring an index's recall.
+- prompt: Why are ANN indexes called approximate?
+  choices:
+  - They round the vectors to fewer digits
+  - They may miss some true nearest neighbours in exchange for speed
+  - They only work on small data
+  answer: 1
+  explanation: They skip most comparisons by following a graph, which is fast but can settle short of the true closest vector. Settings like ef_search control that trade.
+
+deck:
+- level: core
+  question: How does HNSW work?
+  weak: It is a fast database for vectors.
+  s15: HNSW builds layered proximity graphs. Search starts in a sparse top layer, greedily hops toward the query, then refines in denser layers down to the bottom one, which holds every vector. It is approximate but very fast.
+  s45: |-
+    HNSW, hierarchical navigable small world, stores vectors as nodes in a stack of proximity graphs. Each vector is in the bottom layer, and fewer and fewer appear in each higher layer. A search enters at the top, hops greedily to the neighbour closest to the query, then drops a layer and repeats, ending in the bottom layer with a candidate list of size ef_search. Build settings, like links per node (m) and ef_construction, set index quality and memory. The paper reports logarithmic scaling, which is why it stays fast at millions of vectors, at the cost of occasional misses.
+  followup:
+    question: What do m and ef_search control?
+    answer: m is the number of links per node, which raises recall and memory together; pgvector's default is 16. ef_search is the candidate list kept per query; higher means better recall and slower queries, with a default of 40.
+- level: tradeoff
+  question: pgvector or a dedicated vector database?
+  weak: A vector database, because it is built for vectors.
+  s15: pgvector when you already run Postgres and want vectors beside your data, with joins and transactions. A dedicated store when scale, built-in hybrid search or filtering features justify another system. Benchmark recall and latency on your data.
+  s45: |-
+    pgvector keeps one system: vectors sit next to rows, so filters, joins, permissions and transactions just work, and the team already knows how to back it up and run it. It supports exact search, HNSW and IVFFlat. A dedicated vector database is worth another system when collections get very large, when you need features like built-in hybrid search or rich filtering at speed, or a managed service. Either way, I benchmark recall against exact search and latency at my real size and filter patterns before deciding.
+  followup:
+    question: Why do filters make vector search harder?
+    answer: An approximate index finds a limited candidate list by distance, and a filter applied afterwards can discard most of it, so fewer results come back. Fixes include iterative scans, filtering inside the index, or separate indexes per large tenant.
+
+resources:
+- title: pgvector README
+  url: https://github.com/pgvector/pgvector
+  kind: docs
+  level: builder
+  minutes: 20
+- title: Malkov and Yashunin, the HNSW paper
+  url: https://arxiv.org/abs/1603.09320
+  kind: paper
+  level: advanced
+  minutes: 40
+
+deeper:
+  summary: Distances, and the other index type in pgvector.
+  minutes: 2
+  text: |-
+    pgvector offers `<->` for Euclidean distance, `<#>` for negative inner product and `<=>` for cosine distance. Use the one your embedding model was trained for; for vectors normalised to length 1, all three rank results the same way.
+
+    Its other index, IVFFlat, groups vectors into clusters and searches only the clusters nearest the query. It builds faster and uses less memory than HNSW, and usually gives lower recall at the same speed.

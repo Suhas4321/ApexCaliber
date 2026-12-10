@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import type { CheatSheet, World } from '../api/types'
+import InlineCodeText from './ui/InlineCodeText'
 import { Button, ConfidenceStars, DifficultyBadge, ErrorNote, LeetCodeLink, Markdown, Spinner } from './ui'
 
 const WORLD_NAMES = [
@@ -12,14 +13,24 @@ const WORLD_NAMES = [
   'Trees', 'Heaps', 'Backtracking', 'Graphs', 'Greedy & Intervals', 'Dynamic Programming',
 ]
 
-/** Input size → the complexity it allows: the constraint cheat-codes. */
+/** Biggest N in the limits → the speed that fits in Python (~10^7 simple steps a second, measured 9 Dec 2026). */
 const CHEAT_CODES: [string, string, string][] = [
-  ['N ≤ 12', 'O(N!)', 'permutations'],
-  ['N ≤ 20', 'O(2^N)', 'backtracking, bitmask subsets'],
-  ['N ≤ 500', 'O(N³)', 'interval / triple-loop DP'],
-  ['N ≤ 5·10³', 'O(N²)', 'pairwise DP, nested loops'],
-  ['N ≤ 10⁵ – 10⁶', 'O(N log N) or O(N)', 'sorting, heaps, binary search, two pointers, hashing'],
-  ['N up to 10⁹ (value range)', 'O(log N)', 'binary search on the answer, math'],
+  ['≤ 10–12', 'O(N!)', 'every ordering (permutations)'],
+  ['≤ 20–25', 'O(2ᴺ)', 'every subset, backtracking'],
+  ['≤ ~300', 'O(N³)', 'three nested loops, interval DP'],
+  ['≤ ~3,000', 'O(N²)', 'two nested loops, 2-D DP'],
+  ['10⁵ – 10⁶', 'O(N log N) or O(N)', 'sort, heap, two pointers, sliding window, hash map'],
+  ['≥ 10⁹ (a value, not a count)', 'O(log N)', 'binary search on the answer, maths'],
+]
+
+/** How to read the cost of code without maths. */
+const READ_RULES: [string, string][] = [
+  ['One loop over the input', 'N'],
+  ['A loop inside a loop', 'multiply: N × N = N²'],
+  ['Loops one after another', 'add, keep the biggest: N + N² → N²'],
+  ['Halve the range each step', 'log N (a million → 20 steps)'],
+  ['Hidden loops', '`x in list`, `pop(0)`, slicing, `sorted()` all cost N or more'],
+  ['Recursion', 'calls × work per call (two calls per level → 2ᴺ)'],
 ]
 
 const PITCH_LINES: [keyof CheatSheet['solved'][number]['pitch'], string][] = [
@@ -77,7 +88,7 @@ export default function WorldCheatSheet({ worldId, onWorldChange, onClose }: Pro
           />
           <motion.aside
             role="dialog"
-            aria-label="World cheat-sheet"
+            aria-label="Module cheat sheet"
             className="print-sheet absolute top-0 right-0 flex h-full w-full max-w-3xl flex-col border-l border-line bg-panel"
             initial={{ x: '100%' }}
             animate={{ x: 0 }}
@@ -91,7 +102,7 @@ export default function WorldCheatSheet({ worldId, onWorldChange, onClose }: Pro
                 value={worldId ?? 1}
                 onChange={(e) => onWorldChange(Number(e.target.value))}
                 className="ml-2 max-w-[16rem] truncate rounded-lg border border-chalk/[0.12] bg-chalk/[0.04] px-2 py-1 text-sm text-chalk"
-                aria-label="World"
+                aria-label="Module"
               >
                 {worlds.length > 0
                   ? worlds.map((w) => (
@@ -121,7 +132,7 @@ export default function WorldCheatSheet({ worldId, onWorldChange, onClose }: Pro
               {sheet && (
                 <article className="flex flex-col gap-8">
                   <section>
-                    <p className="text-xs text-faint">World {sheet.world_id}, 10-minute revision sheet</p>
+                    <p className="text-xs text-faint">Module {sheet.world_id}, 10-minute revision sheet</p>
                     <h3 className="font-plate text-2xl font-semibold">{sheet.name}</h3>
                     <p className="mt-1 text-muted italic">{sheet.tagline}</p>
                     <p className="mt-3 max-w-[70ch] text-chalk">{sheet.core_idea}</p>
@@ -135,18 +146,38 @@ export default function WorldCheatSheet({ worldId, onWorldChange, onClose }: Pro
                   </section>
 
                   <section>
-                    <h4 className="mb-2 text-sm font-semibold">Constraint cheat-codes</h4>
-                    <table className="w-full text-sm">
+                    <h4 className="text-sm font-semibold">How fast is fast enough?</h4>
+                    <p className="mt-1 max-w-[70ch] text-xs leading-relaxed text-muted">
+                      Ask one question: if the input doubles, how much more work does the code do? Then read the biggest N in the limits.
+                      Python does about 10 million simple steps a second (measured), and judges stop you after 1–2 seconds. C++ and Java fit about 10× more.
+                    </p>
+                    <table className="mt-2 w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-line text-left text-2xs text-faint">
+                          <th className="py-1.5 pr-4 font-medium">Biggest N</th>
+                          <th className="py-1.5 pr-4 font-medium">Fits in Python</th>
+                          <th className="py-1.5 font-medium">Typical tools</th>
+                        </tr>
+                      </thead>
                       <tbody>
                         {CHEAT_CODES.map(([n, c, what]) => (
                           <tr key={n} className="border-b border-line">
                             <td className="py-1.5 pr-4 font-mono text-xs text-muted">{n}</td>
-                            <td className="py-1.5 pr-4 font-mono text-xs text-cyan">{c}</td>
+                            <td className="py-1.5 pr-4 font-mono text-xs text-chalk">{c}</td>
                             <td className="py-1.5 text-xs text-muted">{what}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
+                    <h4 className="mt-5 text-sm font-semibold">Reading the cost of code</h4>
+                    <dl className="mt-1.5 grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[12rem_1fr]">
+                      {READ_RULES.map(([what, cost]) => (
+                        <div key={what} className="contents">
+                          <dt className="text-chalk">{what}</dt>
+                          <dd className="text-muted"><InlineCodeText text={cost} /></dd>
+                        </div>
+                      ))}
+                    </dl>
                   </section>
 
                   <section>
@@ -189,7 +220,7 @@ export default function WorldCheatSheet({ worldId, onWorldChange, onClose }: Pro
                           <div key={s.slug} className="break-inside-avoid rounded-xl border border-line bg-ink/60 p-4">
                             <div className="flex flex-wrap items-center gap-3">
                               {worlds.find((world) => world.id === worldId)?.citadel_id === 'dsa' && <LeetCodeLink lc={s.lc} url={`https://leetcode.com/problems/${s.slug}/`} />}
-                              <Link to={`/q/${s.slug}?stage=4`} onClick={onClose} className="font-semibold hover:text-cyan">
+                              <Link to={`/practice/${s.slug}?step=interview`} onClick={onClose} className="font-semibold hover:text-cyan">
                                 {s.title}
                               </Link>
                               <ConfidenceStars value={s.confidence} />

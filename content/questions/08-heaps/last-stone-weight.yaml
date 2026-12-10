@@ -84,6 +84,10 @@ constraint_quiz:
     isn't achievable, since every turn needs the current two heaviest stones. The sum alone
     doesn't determine the answer: [2,2] and [1,3] both sum to 4 but end at 0 and 2.
 
+speed_check:
+  steps: 2.7e+04
+  note: "Time is fine for 30 stones. A heap keeps each smash at O(log N) when N grows."
+
 pattern_quiz:
   prompt: >-
     Each turn you need the two largest values, and then a new value is put back into the
@@ -163,9 +167,9 @@ drills:
       Perform **exactly one** turn of the game (there are always at least two stones) and
       return the remaining stones sorted from heaviest to lightest.
 
-      This is the state transition of the whole problem. The first pop is the heaviest `y`, the
-      second is `x <= y`. If they're equal, push nothing; otherwise push `y - x` back as a
-      negated value so it competes again in the next turn, possibly as the new heaviest.
+      Each turn applies one pairwise smash: the first pop is the heaviest `y`, the second is
+      `x <= y`. When equal, drop both; otherwise negate and push `y - x` back so the survivor
+      competes dynamically in subsequent rounds.
     function:
       name: smashOnce
       params: [{name: stones}]
@@ -283,6 +287,17 @@ solution:
                     stones.append(y - x)
             return stones[0] if stones else 0
 
+ladder:
+- name: "Sort every turn"
+  idea: "Sort, smash the two heaviest, put the rest back, repeat."
+  time: "O(N² log N)"
+  space: "O(N)"
+  same_as: brute_force
+- name: "Max-heap"
+  idea: "Keep the stones in a max-heap (negated values in `heapq`); pop two, push the difference."
+  time: "O(N log N)"
+  space: "O(N)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So each turn I smash the two heaviest, equal stones both disappear, otherwise
   the heavier one survives with the difference, and I return the last weight or 0. There's at
@@ -316,3 +331,37 @@ twist:
 viz:
   heaps: [heap]
   watch: [y, x]
+
+complexity_story:
+  trigger: "1 <= stones.length <= 30"
+  title: "Re-Sorting per Turn Scales O(N^2 log N); Heap Scales O(N log N)"
+  summary: >-
+    Even though `stones.length <= 30` allows sorting on every iteration, re-inserting shards into
+    a negated `heapq` avoids repeated `O(N log N)` full-array sorts and drops runtime cleanly to `O(N log N)`.
+  rule: "Negate weights into a max-heap (`-x` in Python `heapq`) and loop `while len(heap) > 1` until `0` or `1` item remains."
+
+stories:
+  - id: lsw-double-negation-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Pushing `y - x` Without Re-Negating Corrupts Subsequent Pops"
+    context: "A priority simulator stored negated positive weights (`-w`) to mimic a max-heap in Python `heapq`."
+    trap: "After popping `-y` and `-x`, pushing positive `y - x` mixed positive leftovers with negative heap entries—causing small remainders to pop *before* heavier negated items."
+    resolution: "Pop with negation (`y = -heappop(h); x = -heappop(h)`) and push *back* with `-` (`heappush(h, -(y - x))` or `-y + x`)."
+    takeaway: "When simulating max-heap via negation in Python `heapq`, negate on **every** push and un-negate on **every** pop."
+  - id: lsw-all-smashed-index-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Returning `-heap[0]` Without Empty Guard When Final Pair Is Equal"
+    context: "Final loop terminated when equal top weights annihilated leaving zero elements."
+    trap: "Directly returning `-heap[0]` after `while len(heap) > 1` raised `IndexError` on `[2, 2]`."
+    resolution: "End cleanly with `return -heap[0] if heap else 0`."
+    takeaway: "A heap loop of pairs (`while len(heap) > 1`) can exit with either `1` or `0` elements—guard `if heap` before peeking."
+  - id: lsw-greedy-sort-shift-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "`O(N)` `heapify` Beats `O(N log N)` Repeated Sorting Under Scaled Logs"
+    context: "Bucket sorting or bisect-inserting remains linear-per-insert when weights grow up to `10^9`."
+    trap: "`list.sort()` per round scales poorly past a few thousand items."
+    resolution: "In-place `heapq.heapify` initializes in `O(N)` and maintains dynamic top-two extraction in `O(log N)` regardless of weight magnitude."
+    takeaway: "Whenever elements re-enter with mutated priority each step, reach for a priority queue over sorted arrays."

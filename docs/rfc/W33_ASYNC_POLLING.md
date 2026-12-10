@@ -1,5 +1,10 @@
 # ApexCaliber — World 33 Engineering & Pedagogical Specification
 
+> **Legacy per-world RFC (Nov 2026) — status under Curriculum v3 (7 Dec 2026):** W33 is **kept**. Owning blueprint: [05_FASTAPI_AND_INFRA.md](../curriculum/05_FASTAPI_AND_INFRA.md).
+> The motion graphic `AsyncJobPollingMotionGraphic.tsx` described here may be reused as a **visual reference** for the v3 lesson `backend-m6-background-jobs`.
+> **Do not reuse the "Real-World Incident" below as lesson content.** It names a company/product without a cited public postmortem. v3 requires such scenarios to be rewritten as a labelled *Illustrative Scenario* (PEDAGOGY_GUIDE § 1, § 8 rule 5).
+
+
 <text color="secondary" size="xs" weight="medium">RFC W33-001 · HTTP 202 ACCEPTED, LONG-RUNNING ASYNC JOBS & EXPONENTIAL BACKOFF POLLING · V1.0</text>
 
 <badge color="success">Phase 5: Production Workflows, Python Internals & Auth</badge>

@@ -83,6 +83,10 @@ constraint_quiz:
     are at most n! leaves, each node doing an O(n) loop. Diagonal pruning cuts far below n!
     in practice: n = 9 makes about 8,400 recursive calls, against 9! = 362,880 permutations.
 
+speed_check:
+  steps: 3.3e+06
+  note: "It fits at N = 9, but almost every board is thrown away; placing row by row with checks prunes them early."
+
 pattern_quiz:
   prompt: >-
     Place n items on a grid so that no two share a row, column or diagonal, and list every
@@ -127,10 +131,10 @@ drills:
       `queens[r]` is the column of the queen in row `r`. Return the board as `n` strings,
       with `'Q'` at the queen's column and `'.'` everywhere else.
 
-      The backtracking thinks in "one column per row", but the answer must be strings.
-      Building a string is `'.' * c + 'Q' + '.' * (n - c - 1)`. In the full solution, you
-      must build these strings **at the moment you record a solution**: the shared board is
-      undone afterwards, so storing a reference to it would leave you with empty boards.
+      Think in "one column per row", then build strings cleanly using
+      `'.' * c + 'Q' + '.' * (n - c - 1)`. Always materialize these strings **at the moment a
+      valid placement finishes**: because backtracking mutates the board rows afterward, storing
+      references leaves corrupted grids.
     function:
       name: renderBoard
       params: [{name: n}, {name: queens}]
@@ -307,6 +311,17 @@ solution:
                     res.append(['.' * c + 'Q' + '.' * (n - c - 1) for c in perm])
             return res
 
+ladder:
+- name: "Every column order"
+  idea: "One queen per row and column is a permutation. Check all n! of them for diagonal clashes."
+  time: "O(n! · n)"
+  space: "O(n)"
+  same_as: brute_force
+- name: "Row by row with three sets"
+  idea: "Place a queen row by row. Sets of used columns, `r - c` and `r + c` diagonals reject a square in O(1), and bad branches end early."
+  time: "O(n!) worst, much less in practice"
+  space: "O(n²) for the board"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So I return every board with n non-attacking queens, each as n strings with
   Q and dots, in any order. n is at most 9, and for n equal to 2 or 3 I return an empty
@@ -343,3 +358,37 @@ twist:
 viz:
   maps: [cols, diag, anti]
   watch: [r, c, res]
+
+complexity_story:
+  trigger: "1 <= n <= 9"
+  title: "`n <= 9` Fits `9! = 362,880` Pruned Row-Placements"
+  summary: >-
+    Trying all `n^2` cells (`C(81, 9) ~ 2.6 * 10^11`) explodes even at `n = 9`. Placing strictly
+    one queen per row drops raw candidates to `n!`, while `O(1)` diagonal sets prune bad branches early.
+  rule: "Place row-by-row and check `c not in cols`, `(r - c) not in diag`, and `(r + c) not in anti` in `O(1)`."
+
+stories:
+  - id: nq-shared-board-ref-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Storing Unjoined Mutable Row Lists Instead of Fresh Board Strings"
+    context: "A constraint solver recorded `res.append(board[:])` where `board` was `list[list[str]]` mutated in-place."
+    trap: "Shallow `board[:]` copied outer row pointers—when backtracking restored `board[r][c] = '.'`, every saved solution wiped all `'Q'`s back to `'.'`!"
+    resolution: "Snapshot fresh immutable strings at base case (`[''.join(row) for row in board]`) so later un-choose edits cannot touch saved states."
+    takeaway: "Shallow `list[:]` on nested 2D grids still aliases inner rows—materialize immutable strings on save."
+  - id: nq-scan-board-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Scanning Up Rows & Diagonals on Every Cell Inside `O(N! * N)`"
+    context: "Code ran a helper `is_safe(board, r, c)` walking up column and both diagonals on every placement."
+    trap: "Multiplies search cost by `O(N)` per attempt and opens subtle diagonal bounds mistakes."
+    resolution: "Track three hash sets (`cols`, `r - c`, `r + c`) adding before recursion and removing right after—giving `O(1)` attack checks."
+    takeaway: "Use diagonal invariants `(r - c)` and `(r + c)` in `O(1)` sets instead of rescanning board cells."
+  - id: nq-csp-row-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Row-Per-Step Variable Ordering in SAT & Register Allocation"
+    context: "Production CSP solvers (compiler register graph coloring, shift scheduling) assign one variable at a time and prune conflicts via bitmasks."
+    trap: "Enumerating `(r, c)` board positions in arbitrary order tests symmetric duplicates `n!` times over."
+    resolution: "Fixing row index `r` by recursion depth collapses the state space dramatically and turns set checks into single bitwise ANDs."
+    takeaway: "Assign one mutually exclusive dimension per depth level (`row = depth`) to eliminate positional permutations up front."

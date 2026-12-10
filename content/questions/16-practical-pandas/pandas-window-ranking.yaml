@@ -259,3 +259,41 @@ twist:
 
 viz:
   title: "Pandas Window Dense Ranking"
+
+complexity_story:
+  trigger: between 0 and 20,000 items
+  title: Why Row-Number `rank(method='first')` Fails Tie-Aware Top-N Queries
+  summary: Ranking `20,000` employees per department in `O(N log N)` requires `rank(method='dense', ascending=False)`
+    so two tied top earners both rank `#1` and the next distinct earner is accurately `#2`.
+  rule: Use `.groupby(dept)[val].rank(method='dense', ascending=False)` rather than naive slice indexing (`iloc[1]`)
+    or `.rank()` default `'average'`.
+stories:
+- id: pdwin-avg-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Default Pandas `rank(method='average')` Emitted Rank 1.5 and Missed Ties
+  context: A compensation audit looked for `df[df['rk'] == 2]` after calling `.groupby('dept')['salary'].rank(ascending=False)`
+    without `method='dense'`.
+  trap: When two VPs tied at top salary, pandas assigned BOTH rank `1.5` and assigned the next person rank `3`—leaving
+    `rk == 2` completely empty!
+  resolution: Switching to `method='dense'` guaranteed contiguous integer ranks `(1, 1, 2)` regardless of salary
+    ties.
+  takeaway: Always pass `method='dense'` (matching SQL `DENSE_RANK()`) for '2nd highest' or 'top K distinct' filters.
+- id: pdwin-empty-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Calling `.sort_values().groupby().nth(1)` Without Deduplicating Salaries First
+  context: Taking the 2nd row per group returned the *same* top salary twice whenever two people tied for first
+    place.
+  trap: Reports overpaid bonuses assuming distinct salary tiers.
+  resolution: '`rank(method=''dense'')` honors true value ties natively without throwing away valid co-holders.'
+  takeaway: Positional `.nth(1)` is `ROW_NUMBER`, not `DENSE_RANK`—handle value ties intentionally.
+- id: pdwin-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Deterministic Cross-Department Salary & Model Tier Ranking in 1 Line
+  context: Replacing 40 lines of `defaultdict` grouping and `sorted(set(...))` extraction with vectorized `groupby().rank(method='dense')`.
+  trap: Imperative group dictionaries hid empty-department bugs and tie-breaking drift.
+  resolution: One clean `dense` window rank handled ties, single-person depts (`N=1`), and deterministic output
+    sorting effortlessly.
+  takeaway: Vectorized `.groupby().rank(method='dense')` mirrors SQL analytics window functions in Pandas.

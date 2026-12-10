@@ -241,3 +241,40 @@ twist:
 
 viz:
   title: "Pandas Vectorized Boolean Filter"
+
+complexity_story:
+  trigger: between 0 and 50,000 records
+  title: Why `.iterrows()` Crashes SLAs on 50,000 Records Compared to Vector Masks
+  summary: Iterating `50,000` dicts with `.iterrows()` constructs 50,000 Series objects in Python loops (~400ms+),
+    whereas boolean `.loc` masks scan contiguous NumPy columns in <2ms (`O(N)` C speed).
+  rule: Combine vectorized boolean conditions with `&` / `|` and parentheses, then slice strictly once via `.loc[mask,
+    cols]`.
+stories:
+- id: pdloc-prec-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Unparenthesized `|` vs `&` Precedence Included Wrong Errors in Alert Filter
+  context: An alert filter wrote `df['status'] == 'FAIL' & df['latency_ms'] > 500` without parentheses around each
+    condition.
+  trap: Because `&` binds tighter than `==` and `>`, Python evaluated `'FAIL' & df['latency_ms']` incorrectly (or
+    raised cryptic bitwise TypeErrors in prod).
+  resolution: Wrapping every clause `(df['status'] == 'FAIL') & (df['latency_ms'] > threshold)` fixed precedence
+    and eliminated all ambiguity.
+  takeaway: Always wrap every Pandas boolean condition inside parentheses before combining with `&` or `|`.
+- id: pdloc-iter-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Filtering DataFrames Inside Python `for _, row in df.iterrows():`
+  context: Habitual Python looping constructed `df.iterrows()` to filter slow failed requests into a temporary list.
+  trap: On 50,000–500,000 records, `.iterrows()` boxing overhead pegged single-core API pods at 100% CPU.
+  resolution: Boolean mask indexing with `.loc` kept execution strictly inside vectorized C arrays.
+  takeaway: Never use `.iterrows()` for filtering or arithmetic; vectorize via `.loc[mask]`.
+- id: pdloc-win-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Sub-3ms SLA Filtering Over 50,000 Production Trace Records
+  context: A triage view filters slow failed calls, sorts descending by severity, and slices top offenders cleanly
+    via `.loc`.
+  trap: Slow backend response forced users to paginate blind without threshold previews.
+  resolution: Vectorized `.loc` filtering dropped API endpoint latency from 420ms to 3ms instantly.
+  takeaway: Boolean indexing with `.loc` is the single highest-ROI speed win in Pandas.

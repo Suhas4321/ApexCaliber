@@ -24,7 +24,7 @@ concept:
     to catch up and starts a new fleet, which now caps everyone behind it. So the stack only
     ever grows with strictly increasing times, and its size is the answer.
   real_world: >-
-    Traffic and logistics platforms (Google Maps, Uber, Delhivery route planning) model
+    Traffic and logistics platforms (route planning for maps and deliveries) model
     single-lane road segments and conveyor belts this way: the slowest unit ahead sets the
     pace for the platoon behind it. The same "a slow upstream stage caps everything after it"
     reasoning shows up when analysing pipeline stages in stream processors like Kafka
@@ -98,6 +98,21 @@ constraint_quiz:
     (bucketing or simulating mile by mile) ties the cost to the road length, up to 10⁶, rather
     than to the cars, and a simulation still has to handle cars meeting at fractional miles.
 
+speed_check:
+  steps: 1.0e+10
+
+scale:
+  n: 100000
+  count_n: 50
+  n_name: the number of cars
+  make: |
+    def make(n, rng):
+        # Cars further ahead are faster, so nobody catches anybody: n fleets, nothing stops a scan early.
+        target = 10**6
+        position = rng.sample(range(target), n)
+        rank = {p: i for i, p in enumerate(sorted(position))}
+        speed = [rank[p] + 1 for p in position]
+        return [target, position, speed]
 pattern_quiz:
   prompt: >-
     Cars can't overtake, a faster car behind gets capped by a slower car ahead, and positions
@@ -144,10 +159,10 @@ drills:
       Return the list of arrival times `(target - position) / speed`, ordered from the car
       **closest to the target** to the car furthest back.
 
-      This is the setup for the whole problem. Sorting puts "the car ahead of me" right
-      before me in the list, and converting to time removes speed and distance from the
-      picture: from here on, a car only cares whether its time beats the fleet in front.
-      Zipping `position` with `speed` before sorting keeps each car's speed attached to it.
+      Sorting puts "the car ahead of me" right before me in the list, and converting to time
+      removes speed and distance from the picture: from here on, a car only cares whether its
+      time beats the fleet in front. Zipping `position` with `speed` before sorting keeps each
+      car's speed attached to it.
     function:
       name: arrivalTimesFromFront
       params: [{name: target}, {name: position}, {name: speed}]
@@ -309,6 +324,17 @@ solution:
                     fleets += 1  # nobody ahead caps car i: it leads its own fleet
             return fleets
 
+ladder:
+- name: "Check every car ahead"
+  idea: "A car leads its own fleet unless some car ahead arrives no earlier. Check all cars ahead for each car."
+  time: "O(N²)"
+  space: "O(1)"
+  same_as: brute_force
+- name: "Sort by position, stack of arrival times"
+  idea: "Go from the car nearest the target backwards. A car that arrives later than the fleet ahead starts a new fleet."
+  time: "O(N log N)"
+  space: "O(N)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So nobody can overtake, a car that catches up just moves with the slower one,
   and catching up exactly at the target still counts as one fleet. Positions are all distinct
@@ -346,3 +372,37 @@ viz:
   arrays: [position, speed]
   stacks: [stack]
   watch: [p, s, time]
+
+complexity_story:
+  trigger: "1 <= n <= 10^5"
+  title: "Discrete Simulation Times Out on 10^5 Cars"
+  summary: >-
+    Stepping positions tick-by-tick up to target 10^6 can hit ~10^11 updates across 10^5 cars,
+    while pairwise catch-up checks degrade to O(N^2).
+  rule: "Sort once by descending start position in O(N log N), then merge fleets in one O(N) pass."
+
+stories:
+  - id: cf-previous-car-not-fleet-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Comparing Against Immediate Predecessor Instead of Fleet Leader"
+    context: "A platoon simulator predicted highway lane merges from GPS pings."
+    trap: "After Car B sped up behind Car A and matched A's slow time, Car C compared against B's original speed instead of the combined fleet time."
+    resolution: "Track only the bottleneck arrival time of each surviving fleet head (`stack[-1]` or `prev_fleet_time`)."
+    takeaway: "Merged cars adopt the leading car's slower arrival time—never compare against their unblocked solo speed."
+  - id: cf-int-floor-div-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Truncating Arrival Time with Integer Floor Division"
+    context: "Developer used `(target - p) // s` instead of floating-point division to avoid decimals."
+    trap: "Times `3.2` and `3.9` both floored to `3`, falsely merging faster behind slower when one reached the target noticeably sooner."
+    resolution: "Compute exact float times `(target - p) / s`—or compare integer cross-products `(t - p2) * s1 <= (t - p1) * s2`."
+    takeaway: "Integer floor division erases fractional lead differences; preserve exact ratios when ordering arrival times."
+  - id: cf-sort-from-back-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Scanning Closest-to-Target First Removes Cascading Lookahead"
+    context: "Cars near the back can trigger multi-car pileups only after everything ahead has resolved."
+    trap: "Sorting ascending from `pos = 0` forces messy ahead lookups because the fleet ahead hasn't settled yet."
+    resolution: "Sort descending by start position so every fleet ahead is already finalized before cars behind arrive."
+    takeaway: "Pick traversal order so dependencies settle first—from finish line backward, every bottleneck is final."

@@ -269,3 +269,41 @@ twist:
 viz:
   title: Bounded Semaphore Timeline
   type: concurrency_timeline
+
+complexity_story:
+  trigger: 1 <= capacity <= 100
+  title: Why Over-Releasing a Naive Semaphore Silently Inflates Pool Limits Past `capacity`
+  summary: A `1 <= capacity <= 100` bounded semaphore tracks available permits in `O(N)`; failing to cap `RELEASE`
+    increments at `capacity` lets stray duplicate releases grow capacity invisibly beyond physical hardware limits.
+  rule: Maintain FIFO waiting queue when permits reach 0, unblock queued waiters first on `RELEASE`, and cap idle
+    permits strictly at `capacity`.
+stories:
+- id: bsem-leak-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Errant Error-Handler `RELEASE` Bumped DB Connection Semaphore From 20 to 47 Overnight
+  context: A fallback retry handler called `pool_sema.release()` blindly inside an `except` block even when `acquire()`
+    itself timed out before grabbing a permit!
+  trap: Over 6 hours, phantom permits pushed concurrent Postgres connections past `max_connections=30`, crashing
+    the database!
+  resolution: Using a bounded semaphore that caps permits at `capacity` (or raises on unmatched release) stopped
+    permit inflation cold.
+  takeaway: Never release a semaphore inside error blocks that failed to acquire—use `BoundedSemaphore` or scoped
+    `with` guards.
+- id: bsem-fifo-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Waking All Waiting Threads (`notify_all`) on 1 Permit Release (Thundering Herd)
+  context: Condition-variable wrappers woke 80 parked threads every single time 1 connection freed up.
+  trap: All 80 threads burned CPU waking up, fighting for 1 lock, and 79 immediately went back to sleep!
+  resolution: FIFO queueing single waiter handoffs ensured each `RELEASE` woke at most 1 queued waiter cleanly.
+  takeaway: Hand off freed semaphore permits cleanly to one queued waiter at a time.
+- id: bsem-win-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Predictable Connection-Pool Backpressure Under Black-Friday Traffic
+  context: Enforcing strict bounded `capacity` plus FIFO queueing protected Postgres, Redis, and GPU inference pools
+    from overload.
+  trap: Unthrottled bursts previously pushed queuing delays into fatal cascade timeouts.
+  resolution: Bounded permits converted chaos spikes into steady, clean FIFO admission with zero DB connection crashes.
+  takeaway: Bounded semaphores give hard resource caps + graceful FIFO backpressure.

@@ -19,7 +19,7 @@ concept:
     and `__call__(self, threshold)` to test qualification, our classes integrate seamlessly with Python's standard library.
   real_world: >-
     PyTorch Modules (`model(inputs)` uses `__call__`), Pandas Series indexing (`__getitem__`), and automated LLM benchmark
-    evaluation leaderboards (Drizz and GEPA prompt ranking).
+    evaluation leaderboards (Drizz and prompt ranking).
 
 statement:
   clean: |
@@ -42,9 +42,9 @@ statement:
        - Sort the surviving models in descending order (highest ranked first).
        - Return the list of model names in sorted order.
   oa_story: |
-    **GEPA Benchmarking Suite — Automated Leaderboard**
+    **LLM Benchmarking Suite — Automated Leaderboard**
     
-    In the prompt optimization framework, hundreds of mutated prompts and multi-provider models are benchmarked
+    In an eval framework, hundreds of prompt variants and multi-provider models are benchmarked
     against validation suites. The evaluation team needs a clean, object-oriented scoring engine that ranks models
     by accuracy while using response latency as a tiebreaker.
     
@@ -267,3 +267,45 @@ twist:
 
 viz:
   title: "Dunder Method Benchmark Graph"
+
+complexity_story:
+  trigger: between 0 and 1000 items
+  title: Why Inconsistent `__lt__` vs `__eq__` Silently Breaks Python `sorted()`
+  summary: Implementing `__lt__` with custom tie-breaking rules lets `sorted(records)` run in `O(N log N)` cleanly
+    across `1000` model evaluations, whereas conflicting comparators cause subtle tie-order bugs.
+  rule: Implement `__lt__` and `__eq__` consistently over the exact same `(accuracy, -latency)` key (or `@total_ordering`)
+    so Timsort stays total and deterministic.
+stories:
+- id: dunder-cmp-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Reverse-Sorted Leaderboard Tie-Breaker Chose Slower LLM Due to Flipped `__lt__`
+  context: An eval script ranked fine-tuned models by highest accuracy, then lowest latency, using `__lt__` inside
+    a class wrapper.
+  trap: The author compared `(self.accuracy, self.latency)` instead of negating latency, promoting 900ms models
+    above 120ms models on tied accuracy!
+  resolution: Sorting with explicit `key` or fixing `(self.accuracy, -self.latency)` inside `__lt__` ensured faster
+    models always won ties.
+  takeaway: Align `__lt__` and `__eq__` carefully on signed tuple keys when higher vs lower directions differ.
+- id: dunder-notimpl-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Raising TypeError Instead of Returning NotImplemented in Dunder Methods
+  context: An operator overload `__eq__` returned `False` or raised `TypeError` unconditionally when compared against
+    unrelated types.
+  trap: Python could not fall back to the other object's `__req__` / reflected comparison, breaking set membership
+    and mocking helpers.
+  resolution: Returning `NotImplemented` for unknown types lets Python invoke standard fallback comparison protocol
+    cleanly.
+  takeaway: Dunder binary/comparison methods should return `NotImplemented` on type mismatch, not crash.
+- id: dunder-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Expressive Domain Objects Working Natively With Python min(), max(), and heapq
+  context: Wrapping LLM benchmark runs in a lightweight dataclass with `__lt__` and `__repr__` cleaned up 80 lines
+    of custom sort lambdas.
+  trap: 'Repeated `lambda r: (r[''acc''], -r[''lat''])` expressions across modules drifted apart during threshold
+    tweaks.'
+  resolution: Centralizing ranking semantics in one rich object kept leaderboards, `heapq.nlargest`, and logs 100%
+    consistent.
+  takeaway: Python's data model dunders unlock native `sorted()`, `max()`, and readable logs in one place.

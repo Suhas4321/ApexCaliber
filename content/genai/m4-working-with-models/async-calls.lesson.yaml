@@ -1,0 +1,78 @@
+id: genai-m4-async-calls
+track: genai
+module: genai-m4
+title: 'Async LLM calls and bounded concurrency'
+summary: Model calls are mostly waiting, so run many at once with asyncio, but cap how many are in flight with a semaphore to stay under rate limits.
+tier: C
+level: builder
+position: 6
+minutes: 4
+prereqs: [genai-m4-ai-service-fastapi]
+as_of: 2026-12
+sources:
+- title: Python docs, "Synchronization Primitives" (asyncio.Semaphore)
+  url: https://docs.python.org/3/library/asyncio-sync.html
+- title: FastAPI docs, "Concurrency and async / await"
+  url: https://fastapi.tiangolo.com/async/
+- title: Claude API docs, "Rate limits"
+  url: https://platform.claude.com/docs/en/api/rate-limits
+
+reference:
+  intro: |-
+    A model call takes seconds, and almost all of it is waiting for the provider. With `asyncio`, one process can wait on many calls at once, so 100 calls take about as long as the slowest few, not 100 times one.
+
+    But providers cap requests and tokens per minute. Fire all 100 at once and many come back as 429s, so cap how many run at the same time.
+  bullets:
+  - "`asyncio.gather` starts many calls together and returns their results in order."
+  - "`asyncio.Semaphore(n)` lets at most n tasks inside at once; the rest wait their turn. Python's docs recommend `async with sem:`, which releases the slot even on an error."
+  - "In FastAPI, a plain `def` route runs in a thread pool; inside `async def`, any blocking call stalls every request on that worker."
+  - "For jobs nobody is waiting on, such as overnight scoring, look for the provider's batch API instead of a big loop."
+  figure:
+    kind: code
+    alt: "Python: a semaphore of 10, a classify function that holds a slot while it calls the model, and classify_all that gathers one task per ticket."
+    caption: At most 10 calls in flight, however many tickets there are.
+    lang: python
+    code: |-
+      import asyncio
+
+      sem = asyncio.Semaphore(10)  # at most 10 calls in flight
+
+      async def classify(ticket: str) -> str:
+          async with sem:
+              msg = await llm.messages.create(
+                  model=MODEL, max_tokens=5,
+                  messages=[{"role": "user", "content": ticket}],
+              )
+          return msg.content[0].text
+
+      async def classify_all(tickets: list[str]) -> list[str]:
+          return await asyncio.gather(*(classify(t) for t in tickets))
+
+engineer_note: Size the semaphore from your rate limits, not from your CPU count. Give each call a timeout so one stuck request cannot hold a slot forever.
+
+checks:
+- prompt: You `gather` 100 model calls that share `Semaphore(10)`. How many run at once?
+  choices:
+  - At most 10
+  - All 100
+  - One at a time
+  answer: 0
+  explanation: '"All 100" is what `gather` alone would do. The semaphore lets 10 in; as each finishes, the next waiting task takes its slot.'
+
+deck:
+- level: core
+  question: How would you handle 100 parallel LLM requests?
+  weak: Start 100 threads.
+  s15: Use async calls with asyncio.gather, capped by a semaphore sized to the provider's rate limits, with a timeout per call and backoff on 429s. Offline jobs go to a batch API.
+  s45: |-
+    Model calls are I/O-bound, so I use the async client and asyncio rather than threads. I gather the tasks but wrap each call in a semaphore sized from the rate limits, counting tokens as well as requests. Each call has a timeout, and 429s back off using retry-after. Results come back in order, and I catch failures per task so one bad call does not sink the batch. If nobody is waiting on the answers, I use the provider's batch API instead. In a web server, the same semaphore stops traffic spikes from flooding the provider.
+  followup:
+    question: What if one call hangs?
+    answer: It holds a semaphore slot until it ends, so give each call a timeout, through the client or asyncio.wait_for. Then the slot frees, and that task fails alone while the others carry on.
+
+resources:
+- title: Python docs, "Synchronization Primitives" (asyncio.Semaphore)
+  url: https://docs.python.org/3/library/asyncio-sync.html
+  kind: docs
+  level: builder
+  minutes: 10

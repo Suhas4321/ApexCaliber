@@ -24,7 +24,7 @@ concept:
     and wasn't in Subsets.
   real_world: >-
     Exact solvers for tiny routing problems try every order: a rider batching 5 or 6 deliveries
-    (Swiggy, Dunzo-style hyperlocal apps) can afford all 720 stop orders to find the shortest
+    (hyperlocal delivery apps) can afford all 720 stop orders to find the shortest
     route. Model checkers such as TLA+'s TLC and concurrency-testing tools explore orderings of
     events to find race conditions, and query planners enumerate join orders for small numbers
     of tables before switching to heuristics.
@@ -71,6 +71,10 @@ constraint_quiz:
     the answer. O(N · 2^N) counts subsets, where order doesn't matter, and misses most
     orderings. O(N · N^N) is the brute force that tries sequences with repeats and filters
     them: it passes at N = 6 but grows far faster than N!.
+
+speed_check:
+  steps: 2.8e+05
+  note: "It fits at N = 6, but it checks 46,656 sequences to keep 720; backtracking builds only valid ones."
 
 pattern_quiz:
   prompt: >-
@@ -321,6 +325,17 @@ solution:
                     res.append([nums[i] for i in idx])
             return res
 
+ladder:
+- name: "Every index sequence, filtered"
+  idea: "Generate all N^N sequences of indices and keep those with no repeats."
+  time: "O(N^N · N)"
+  space: "O(N)"
+  same_as: brute_force
+- name: "Backtracking with a used list"
+  idea: "Fill one slot at a time with any number not used yet on this branch; undo on the way back."
+  time: "O(N · N!)"
+  space: "O(N)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "All the numbers are distinct, I return every ordering, and the list of
   permutations can be in any order, but each permutation's own order matters. N is at most 6."
@@ -355,3 +370,37 @@ twist:
 viz:
   arrays: [nums, used, path]
   pointers: [i]
+
+complexity_story:
+  trigger: "nums.length <= 6"
+  title: "`n <= 6` Caps Permutations at `6! = 720` (Above `n = 11` Explodes)"
+  summary: >-
+    Permutations grow factorially (`n!`, costing `O(n * n!)` total work): `6! = 720` runs cleanly,
+    `10! = 3.6M` strains timeouts, and `12! = 479M` OOMs servers immediately.
+  rule: "Loop all unused positions `0..n-1` per slot using a `used` array (or bitmask) and snapshot `path[:]` at `len(path) == n`."
+
+stories:
+  - id: perm-append-alias-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Pushing Uncopied `path` Leaves All 720 Results Blank"
+    context: "A delivery-route evaluator generated orderings by appending `path` into `routes` on leaf hits."
+    trap: "Unwinding recursion popped every item back out of `path`, silently wiping every stored ordering down to `[]`."
+    resolution: "Snapshot immediately with `res.append(path[:])` and unmark both `path.pop()` and `used[i] = False`."
+    takeaway: "Never save raw mutable `path` references—append `path[:]` at every complete permutation leaf."
+  - id: perm-start-index-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Using `range(start, n)` Makes Combinations Instead of Permutations"
+    context: "Developer reused the Subsets `start` index parameter inside permutations."
+    trap: "Forward-only loops skipped earlier elements `[2, 1]` and `[3, 1, 2]`, emitting only increasing combinations."
+    resolution: "Iterate `for i in range(n)` at every recursion depth while gating reuse with `if not used[i]:`."
+    takeaway: "Combinations step forward (`start..n-1`); permutations reconsider every unused index (`0..n-1` with `used[]`)."
+  - id: perm-used-vs-in-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "`used[i]` Boolean Array Beats `O(N)` `x not in path` Lookups"
+    context: "Checking `if nums[i] in path:` repeats a linear list scan on every branch."
+    trap: "Even small scans fail completely if follow-ups allow duplicate values (`Permutations II`)."
+    resolution: "Index membership via an explicit `used = [False] * n` list keeps checks `O(1)` and extends seamlessly to handling duplicates."
+    takeaway: "Track active choices via an `O(1)` `used[]` array (or integer bitmask) instead of scanning `in path`."

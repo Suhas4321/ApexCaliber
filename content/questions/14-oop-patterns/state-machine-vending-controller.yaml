@@ -1,0 +1,347 @@
+slug: state-machine-vending-controller
+lc: 9220
+citadel_id: python_data
+brick_layer: 3
+runner_type: python_practical
+concept:
+  problem_it_solves: 'Scattering `if self.status == "IDLE": ... elif self.status == "HAS_COIN": ...` across 5 methods causes missed state checks (`dispense()` while empty or refunding twice). Encapsulating behavior per state (`IdleState`, `HasMoneyState`, `SoldOutState`) makes illegal transitions impossible.'
+  brute_force: Duplicating status strings and `if/elif` checks across every user action (`insert_coin`, `select_item`, `cancel`).
+  brute_force_complexity: Adding one new state (`OUT_OF_STOCK` or `MAINTENANCE`) breaks every un-updated method.
+  key_insight: Each State object owns all legal actions (`insert_coin`, `select_item`, `cancel`) and returns or transitions to the next State explicitly, rejecting invalid actions cleanly.
+  real_world: Vending machines, Elevator controllers, Jira/Atlassian workflow transitions, and Ride/Order lifecycles.
+statement:
+  clean: |
+    Implement a State-Pattern Vending Machine controller:
+    `run_vending(self, inventory: dict[str, dict], events: list[dict]) -> dict`.
+
+    Inputs:
+    - `inventory`: maps `item_id -> {"price": int, "stock": int}`.
+    - `events`: sequential user actions:
+      - `{"type": "insert", "amount": int}`: add `amount` to current balance (only valid when `amount > 0`). Transitions `"IDLE"` -> `"HAS_MONEY"`.
+      - `{"type": "select", "item": str}`:
+        - If state is `"IDLE"` -> error `"insert_money_first"`.
+        - If item unknown or `stock <= 0` -> error `"out_of_stock"` (balance unchanged, stays in `"HAS_MONEY"`).
+        - If `balance < price` -> error `"insufficient_balance"`.
+        - Else deduct `1` stock, subtract `price`, refund change `(balance - price)` to `refunded`, append `item` to `dispensed`, reset `balance = 0`, and transition to `"IDLE"`.
+      - `{"type": "cancel"}`:
+        - If `"HAS_MONEY"`: add `balance` to `refunded`, reset `balance = 0`, transition to `"IDLE"`.
+        - If `"IDLE"`: error `"nothing_to_cancel"`.
+
+    Return `{"state": current_state, "balance": balance, "dispensed": dispensed, "refunded": refunded, "errors": errors}`.
+  oa_story: |
+    **SnackBox Kiosk — Eliminating Free-Snack Race Bugs with the State Pattern**
+
+    An airport snack kiosk checked `if status == "PAID"` only in `insert_coin()`, missing checks inside `select_item()` and `cancel()`. Passengers rapidly tapping `select` and `cancel` walked away with both snacks and refunded coins.
+
+    Refactor the controller into strict State classes where each state defines valid operations and transitions.
+  trigger_keywords:
+  - run_vending
+  - HAS_MONEY
+  - insert_money_first
+  examples:
+  - input: 'inventory = {"cola": {"price": 40, "stock": 2}}, events = [{"type": "select", "item": "cola"}, {"type": "insert", "amount": 50}, {"type": "select", "item": "cola"}]'
+    output: '{"state": "IDLE", "balance": 0, "dispensed": ["cola"], "refunded": 10, "errors": ["insert_money_first"]}'
+    explanation: Rejects select while IDLE, then accepts 50, dispenses cola (price 40), and refunds 10 change.
+  constraints:
+  - 0 <= len(events) <= 100
+  - 1 <= len(inventory) <= 20
+constraint_quiz:
+  prompt: When does the State pattern justify extra classes over a plain boolean flag?
+  options:
+  - When an object has 3+ distinct lifecycle phases and multiple operations behave differently in each phase
+  - 'When a user object only tracks `is_verified: True | False`'
+  - When sorting a list of integers
+  answer: 0
+  explanation: Use State when multiple actions branch differently across 3+ lifecycle states; skip it for simple 2-state flags.
+pattern_quiz:
+  prompt: What is the key structural difference between Strategy and State?
+  options:
+  - Strategy swaps independent algorithms chosen by the caller; State encapsulates lifecycle phases that transition internally between one another
+  - Strategy only works in Java
+  - State cannot hold references to a context object
+  answer: 0
+  explanation: Strategies are typically independent and swapped externally; States know their legal successor states and transition automatically.
+function:
+  name: run_vending
+  params:
+  - name: inventory
+    type: any
+  - name: events
+    type: any
+  returns: any
+starter_code: |
+  class Solution:
+      def run_vending(self, inventory: dict[str, dict], events: list[dict]) -> dict:
+          pass
+tests:
+- args:
+  - cola:
+      price: 40
+      stock: 2
+  - - type: select
+      item: cola
+    - type: insert
+      amount: 50
+    - type: select
+      item: cola
+  expected:
+    state: IDLE
+    balance: 0
+    dispensed:
+    - cola
+    refunded: 10
+    errors:
+    - insert_money_first
+  note: Rejects selection while IDLE then dispenses with change
+- args:
+  - chips:
+      price: 30
+      stock: 1
+  - - type: insert
+      amount: 20
+    - type: select
+      item: chips
+    - type: cancel
+    - type: cancel
+  expected:
+    state: IDLE
+    balance: 0
+    dispensed: []
+    refunded: 20
+    errors:
+    - insufficient_balance
+    - nothing_to_cancel
+  note: Guards insufficient balance, refunds on cancel, blocks double cancel
+- args:
+  - water:
+      price: 20
+      stock: 1
+  - - type: insert
+      amount: 20
+    - type: select
+      item: water
+    - type: insert
+      amount: 20
+    - type: select
+      item: water
+  expected:
+    state: HAS_MONEY
+    balance: 20
+    dispensed:
+    - water
+    refunded: 0
+    errors:
+    - out_of_stock
+  note: Blocks dispensing once stock hits zero while keeping balance intact
+visualize_test: 0
+drills:
+- title: IdleState Guard
+  skill: setup
+  goal: Reject selections and cancellations while IDLE.
+  instructions: Return `'insert_money_first'` for `'select'` and `'nothing_to_cancel'` for `'cancel'`.
+  function:
+    name: idle_error
+    params:
+    - name: event_type
+      type: any
+  starter_code: |
+    class Solution:
+        def idle_error(self, event_type: str) -> str:
+            pass
+  tests:
+  - args:
+    - select
+    expected: insert_money_first
+  - args:
+    - cancel
+    expected: nothing_to_cancel
+  solution: |
+    class Solution:
+        def idle_error(self, event_type: str) -> str:
+            return "insert_money_first" if event_type == "select" else "nothing_to_cancel"
+  hint: Map each invalid action while IDLE to its explicit error code.
+- title: Validate Item Dispense
+  skill: core
+  goal: Check stock and balance preconditions cleanly.
+  instructions: Return `'out_of_stock'` if stock <= 0, `'insufficient_balance'` if balance < price, else `'ok'`.
+  function:
+    name: check_dispense
+    params:
+    - name: stock
+      type: any
+    - name: price
+      type: any
+    - name: balance
+      type: any
+  starter_code: |
+    class Solution:
+        def check_dispense(self, stock: int, price: int, balance: int) -> str:
+            pass
+  tests:
+  - args:
+    - 0
+    - 30
+    - 50
+    expected: out_of_stock
+  - args:
+    - 2
+    - 30
+    - 20
+    expected: insufficient_balance
+  solution: |
+    class Solution:
+        def check_dispense(self, stock: int, price: int, balance: int) -> str:
+            if stock <= 0:
+                return "out_of_stock"
+            if balance < price:
+                return "insufficient_balance"
+            return "ok"
+  hint: Check stock exhaustion before checking balance.
+- title: Compute Refund Change
+  skill: edge
+  goal: Calculate change safely on purchase.
+  instructions: Return `balance - price` when `balance >= price`.
+  function:
+    name: calc_change
+    params:
+    - name: balance
+      type: any
+    - name: price
+      type: any
+  starter_code: |
+    class Solution:
+        def calc_change(self, balance: int, price: int) -> int:
+            pass
+  tests:
+  - args:
+    - 50
+    - 40
+    expected: 10
+  solution: |
+    class Solution:
+        def calc_change(self, balance: int, price: int) -> int:
+            return balance - price
+  hint: Subtract price from inserted balance.
+hints:
+- Create `IdleState` and `HasMoneyState` classes owning `insert()`, `select()`, and `cancel()` methods on a `VendingMachine` context.
+- Deep-copy or clone `inventory` stock values inside `__init__` so input mutation never surprises callers.
+- Reset `balance = 0` and transition back to `IdleState` immediately upon dispensing or cancelling.
+solution:
+  code: |
+    class IdleState:
+        name = "IDLE"
+
+        def insert(self, machine, amount: int) -> None:
+            if amount > 0:
+                machine.balance += amount
+                machine.state = machine.has_money_state
+
+        def select(self, machine, item: str) -> None:
+            machine.errors.append("insert_money_first")
+
+        def cancel(self, machine) -> None:
+            machine.errors.append("nothing_to_cancel")
+
+    class HasMoneyState:
+        name = "HAS_MONEY"
+
+        def insert(self, machine, amount: int) -> None:
+            if amount > 0:
+                machine.balance += amount
+
+        def select(self, machine, item: str) -> None:
+            slot = machine.inventory.get(item)
+            if not slot or slot["stock"] <= 0:
+                machine.errors.append("out_of_stock")
+                return
+            if machine.balance < slot["price"]:
+                machine.errors.append("insufficient_balance")
+                return
+            slot["stock"] -= 1
+            machine.dispensed.append(item)
+            machine.refunded += machine.balance - slot["price"]
+            machine.balance = 0
+            machine.state = machine.idle_state
+
+        def cancel(self, machine) -> None:
+            machine.refunded += machine.balance
+            machine.balance = 0
+            machine.state = machine.idle_state
+
+    class VendingMachine:
+        def __init__(self, inventory: dict[str, dict]) -> None:
+            self.inventory = {k: dict(v) for k, v in inventory.items()}
+            self.balance = 0
+            self.dispensed: list[str] = []
+            self.refunded = 0
+            self.errors: list[str] = []
+            self.idle_state = IdleState()
+            self.has_money_state = HasMoneyState()
+            self.state = self.idle_state
+
+        def handle(self, ev: dict) -> None:
+            kind = ev.get("type")
+            if kind == "insert":
+                self.state.insert(self, ev.get("amount", 0))
+            elif kind == "select":
+                self.state.select(self, ev.get("item", ""))
+            elif kind == "cancel":
+                self.state.cancel(self)
+
+    class Solution:
+        def run_vending(self, inventory: dict[str, dict], events: list[dict]) -> dict:
+            vm = VendingMachine(inventory)
+            for ev in events:
+                vm.handle(ev)
+            return {
+                "state": vm.state.name,
+                "balance": vm.balance,
+                "dispensed": vm.dispensed,
+                "refunded": vm.refunded,
+                "errors": vm.errors,
+            }
+  explanation: Delegates every vending action to explicit `IdleState` and `HasMoneyState` objects, eliminating scattered status checks.
+  time: O(E) over E input events
+  space: O(I + E) for inventory copy and history
+pitch_script: |
+  **(Clarify)** "We implement a State-Pattern vending controller where `IdleState` and `HasMoneyState` own valid actions and transitions."
+
+  **(Core Trap)** "Scattering `if status == ...` across `insert`, `select`, and `cancel` causes bugs when a new state (like maintenance or out-of-stock) forgets to block one method."
+
+  **(Solution)** "Every state class explicitly implements `insert`, `select`, and `cancel`, guarding stock/balance invariants before dispensing and resetting balance cleanly."
+twist:
+  lc: 9226
+  title: Adding a `MaintenanceState` During Technician Refill
+  why: Explain how adding a single `MaintenanceState` class blocks purchases and coins cleanly without touching existing `IdleState` or `HasMoneyState`.
+viz:
+  title: State-Pattern Vending Transition Machine
+complexity_story:
+  trigger: 0 <= len(events) <= 100
+  title: Why Scattered `if status ==` Blocks Leak Free Dispenses & Double Refunds
+  summary: Processing `0 <= len(events) <= 100` lifecycle transitions via dedicated State classes guarantees every state handles every action (`insert`, `select`, `cancel`) explicitly.
+  rule: Use the State pattern when entities cross 3+ lifecycle states with different rules per action; keep simple 2-state booleans plain.
+stories:
+- id: vend-disp-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Unchecked `cancel()` During Hardware Dispense Refunded Coins After Snack Dropped
+  context: A kiosk stored `status = "DISPENSING"` as a string but forgot to reject `cancel()` during that 2-second window.
+  trap: Users tapped cancel mid-drop and got both the snack AND a full cash refund!
+  resolution: Explicitly modeling `DispensingState.cancel()` to reject cancellation while motor ran closed the loophole.
+  takeaway: State classes turn forgotten transition cases into explicit methods every state must define.
+- id: vend-bool-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Writing `ActiveUserState` and `BannedUserState` for a Single `if is_banned:` Check
+  context: An engineer built 3 State files for a binary account suspension toggle.
+  trap: Over-engineering a 2-line boolean guard cluttered code reviews for zero benefit.
+  resolution: Reserve State for 3+ phases with differing multi-method behavior; use plain booleans for binary flags.
+  takeaway: Apply State only when multiple actions vary across 3+ lifecycle phases.
+- id: vend-jira-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: State Objects Made Atlassian-Style `TO_DO -> IN_PROGRESS -> BLOCKED` Workflows Clean
+  context: Adding a `"BLOCKED"` workflow phase requiring an approval comment before moving back to `"IN_PROGRESS"`.
+  trap: Procedural service checks previously leaked transitions across bulk-update endpoints.
+  resolution: Putting transition guards inside `BlockedState` enforced the comment invariant universally.
+  takeaway: Let state classes own both validation and next-state transition rules.

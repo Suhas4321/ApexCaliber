@@ -95,6 +95,25 @@ constraint_quiz:
     middle needs comparisons. Only the follow-up with values in [0, 100] allows a counting
     array that is effectively O(1).
 
+speed_check:
+  steps: 1.0e+10
+
+scale:
+  n: 50000
+  count_n: 50
+  n_name: the number of calls
+  make: |
+    def make(n, rng):
+        # Add a number, ask for the median, repeat.
+        ops, args = ["MedianFinder"], [[]]
+        for i in range(n - 1):
+            if i % 2 == 0:
+                ops.append("addNum")
+                args.append([rng.randint(-10**5, 10**5)])
+            else:
+                ops.append("findMedian")
+                args.append([])
+        return {"ops": ops, "args": args}
 pattern_quiz:
   prompt: >-
     Numbers arrive one at a time and you must report the median at any moment. Which pattern
@@ -356,6 +375,36 @@ solution:
                 return float(s[mid])
             return (s[mid - 1] + s[mid]) / 2
 
+ladder:
+- name: "Sort on every question"
+  idea: "Keep a plain list and sort it each time the median is asked."
+  time: "O(N log N) per findMedian"
+  space: "O(N)"
+  same_as: brute_force
+- name: "Keep the list sorted"
+  idea: "Insert each number in its place with `bisect.insort`; the median is then just the middle."
+  time: "O(N) per addNum, O(1) per findMedian"
+  space: "O(N)"
+  code:
+    python: |
+      class MedianFinder:
+
+          def __init__(self):
+              self.nums = []  # always sorted
+
+          def addNum(self, num: int) -> None:
+              bisect.insort(self.nums, num)  # binary search, then shift to make room
+
+          def findMedian(self) -> float:
+              n = len(self.nums)
+              if n % 2:
+                  return float(self.nums[n // 2])
+              return (self.nums[n // 2 - 1] + self.nums[n // 2]) / 2
+- name: "Two heaps"
+  idea: "A max-heap holds the lower half and a min-heap the upper half. The median sits on their tops."
+  time: "O(log N) per addNum, O(1) per findMedian"
+  space: "O(N)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So numbers arrive one at a time, findMedian can be called any time after at
   least one number, and for an even count I return the average of the two middle values as a
@@ -392,3 +441,37 @@ twist:
 viz:
   heaps: [self.small, self.large]
   watch: [num]
+
+complexity_story:
+  trigger: "5 * 10^4"
+  title: "Insertion-Sort Shifts Fail 5 * 10^4 Median Queries"
+  summary: >-
+    Keeping a flat sorted array across `5 * 10^4` `addNum` calls shifts elements linearly
+    (`~1.25 * 10^9` writes), whereas two balanced heaps push in `O(log N)` and read the median in `O(1)`.
+  rule: "Route each incoming number through `small` (negated max-heap) -> `large` (min-heap) and rebalance whenever sizes cross."
+
+stories:
+  - id: fmfds-direct-half-push-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Balancing Heap Counts Without Enforcing `max(small) <= min(large)`"
+    context: "A telemetry latency monitor routed alternating numbers directly into `small` and `large` to keep counts equal."
+    trap: "Pushing a huge incoming spike into `small` just because `len(small) <= len(large)` broke ordering (`max(small) > min(large)`), corrupting every median thereafter."
+    resolution: "Always push into `small` first, immediately pop `-heappop(small)` over to `large`, and pop back if `len(large) > len(small)` (two unconditional hops guarantee order + balance!)."
+    takeaway: "Use the two-step route (`small -> large`, rebalance if `len(large) > len(small)`) so cross-heap ordering never breaks."
+  - id: fmfds-int-floor-median-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Using Integer `// 2` When Total Stream Count Is Even"
+    context: "Developer averaged both heap tops with `(-small[0] + large[0]) // 2`."
+    trap: "On `[2, 3]`, `(2 + 3) // 2` returned `2` instead of exact floating-point `2.5`."
+    resolution: "Return `(-self.small[0] + self.large[0]) / 2.0` on even lengths and `-self.small[0]` when `len(small) > len(large)`."
+    takeaway: "Even-length median averages require exact `/` division—never integer floor `//`."
+  - id: fmfds-streaming-quantile-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Real-Time p50 SLA Gauges Under Unbounded Arrival Streams"
+    context: "Metrics engines track rolling p50 response times without keeping or re-sorting huge historical buffers on every HTTP request."
+    trap: "Per-query quickselect scans entire arrays linearly (`O(N)` per read)."
+    resolution: "Dual heaps give exact `O(log N)` writes and zero-scan `O(1)` p50 reads continuously."
+    takeaway: "Two opposing heaps (max-heap below, min-heap above) maintain *any* streaming order statistic split cleanly."

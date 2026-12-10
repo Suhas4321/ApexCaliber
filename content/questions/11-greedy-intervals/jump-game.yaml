@@ -70,6 +70,20 @@ constraint_quiz:
     the interviewer wants. Nothing needs sorting, so O(N log N) isn't natural. Tracking a
     single farthest-reach value is one pass, O(N).
 
+speed_check:
+  steps: 5.0e+07
+  note: "One greedy pass tracking the farthest reach is O(N)."
+
+scale:
+  n: 10000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        # Long jumps, then a gap wider than any jump: the answer is False and every index looks far ahead.
+        gap = min(1001, max(1, n // 4))
+        reach = max(1, gap - 1)
+        head = [rng.randint(1, reach) for _ in range(n - gap - 1)]
+        return [head + [0] * gap + [1]]
 pattern_quiz:
   prompt: >-
     Each position lets you jump any distance up to nums[i] to the right. Can you reach the
@@ -264,6 +278,30 @@ solution:
                         break
             return good[0]
 
+ladder:
+- name: "Mark good spots from the right"
+  idea: "An index is good if it can jump to a good index. Check every jump length from each index."
+  time: "O(N · max jump)"
+  space: "O(N)"
+  same_as: brute_force
+- name: "Leftmost good index"
+  idea: "Walk from the right, remembering the leftmost index that reaches the end. An index is good if it can reach that one."
+  time: "O(N)"
+  space: "O(1)"
+  code:
+    python: |
+      class Solution:
+          def canJump(self, nums: List[int]) -> bool:
+              goal = len(nums) - 1
+              for i in range(len(nums) - 2, -1, -1):
+                  if i + nums[i] >= goal:
+                      goal = i  # i can reach the goal, so reaching i is enough
+              return goal == 0
+- name: "Farthest reach so far"
+  idea: "Walk left to right keeping the farthest reachable index; if you ever stand past it, you are stuck."
+  time: "O(N)"
+  space: "O(1)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "I start at index 0, each value is the maximum jump, so I can jump any
   distance from 0 up to it, and I just return whether the last index is reachable? A
@@ -299,3 +337,35 @@ viz:
   arrays: [nums]
   pointers: [i, farthest]
   watch: [farthest]
+
+complexity_story:
+  trigger: "nums.length <= 10^4"
+  title: "Why Backtracking Branches Timeout at 10,000 Steps"
+  summary: "Exploring every jump size recursively causes exponential rework when positions have 10^3+ valid step lengths."
+  rule: "Maintain a single rolling ceiling `farthest = max(farthest, i + nums[i])` in `O(N)` time and abort immediately if `i > farthest`."
+
+stories:
+  - id: jg1-deadzone-scan-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Scanning Across Unreachable Zeros False-Recovers Reach"
+    context: "A cluster health-probe verifier iterated `for i in range(n): farthest = max(farthest, i + nums[i])` without guarding reach."
+    trap: "Disconnected downstream pods after a `0`-gap silently raised `farthest`, reporting dead clusters as reachable."
+    resolution: "Add `if i > farthest: return False` at the top of every iteration before updating `farthest`."
+    takeaway: "You cannot jump forward from index `i` unless your running horizon already covers `i`."
+  - id: jg1-memo-timeout-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Memoizing N Edges When Reach Forms a Single Horizon"
+    context: "A dependency checker built top-down DP `can_reach(i)` iterating all step lengths `1..nums[i]` per cell."
+    trap: "Worst-case inputs like `[9999, 9998, ..., 1, 0, 0]` degraded to `O(N^2)` and hit 10k-element timeouts."
+    resolution: "Collapse the entire reach prefix `[0..farthest]` into one monotonic max integer (`O(N)` / `O(1)`)."
+    takeaway: "Whenever reachability covers a solid contiguous interval `[0..farthest]`, replace DP arrays with one greedy ceiling."
+  - id: jg1-backward-shrink-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Backward Target-Shrinking Pass in O(1) Memory"
+    context: "A failover path validator walks right-to-left pulling `goal = i` backward whenever `i + nums[i] >= goal`."
+    trap: "Tracking forward jumps naively fails when only the goal-reachability invariant matters."
+    resolution: "Check `i + nums[i] >= goal` backwards from `n - 2` down to `0` and verify `goal == 0` at exit."
+    takeaway: "Both forward horizon (`i <= farthest`) and backward goal-shrinking run linearly with zero heap allocations."

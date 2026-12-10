@@ -81,6 +81,10 @@ constraint_quiz:
     O(N!) is both wrong (pieces keep their order, nothing is permuted) and far too large:
     16! ≈ 2 × 10^13.
 
+speed_check:
+  steps: 5.2e+05
+  note: "It fits at N = 16, but most cuttings are rejected; backtracking stops at the first non-palindrome."
+
 pattern_quiz:
   prompt: >-
     You must return all ways to split a string into contiguous pieces where each piece
@@ -128,11 +132,9 @@ drills:
       Return `True` if the substring of `s` from index `l` to index `r` **inclusive** is a
       palindrome.
 
-      Use two pointers that move toward each other and stop at the first mismatch, instead of
-      building `s[l:r + 1]` and reversing it. In the full problem this check runs for every
-      candidate piece, so it should work on indices and give up early. Note the inclusive
-      `r`: the recursion talks about "the piece from start to end", and off-by-one here
-      silently drops the last letter.
+      Use two pointers moving inward and stop at the first mismatch, instead of allocating
+      `s[l:r + 1]` and reversing it. Watch the inclusive `r`: off-by-one here silently drops
+      the final character of the slice `[start..end]`.
     function:
       name: isPal
       params: [{name: s}, {name: l}, {name: r}]
@@ -164,11 +166,10 @@ drills:
       Return **every** way to cut `s` into contiguous non-empty pieces, with no palindrome
       condition at all. Any order of the cuttings is fine.
 
-      This is the skeleton of the real solution: `dfs(start)` loops `end` from `start` to
-      `len(s) - 1`, chooses the piece `s[start:end + 1]`, recurses from `end + 1`, and pops.
-      When `start == len(s)` the pieces cover the whole string, so record a copy of `path`.
-      For a string of length N you should get 2^(N−1) cuttings; the real problem only adds
-      one `if` before choosing a piece.
+      Notice the core loop: `dfs(start)` tries every `end` from `start` to `len(s) - 1`, cuts
+      `s[start:end + 1]`, recurses from `end + 1`, and pops cleanly. When `start == len(s)`,
+      all characters are covered so snapshot `path[:]`. A string of length `N` yields `2^(N-1)`
+      cuts—adding one predicate guard before pushing cuts keeps only valid sub-branches.
     function:
       name: allPartitions
       params: [{name: s}]
@@ -317,6 +318,44 @@ solution:
                     res.append(pieces)
             return res
 
+ladder:
+- name: "Every way to cut"
+  idea: "Try all 2^(N−1) cut patterns and keep those where every piece is a palindrome."
+  time: "O(N · 2^N)"
+  space: "O(N)"
+  same_as: brute_force
+- name: "Backtrack only on palindromic pieces"
+  idea: "Choose where the next piece ends, but only go deeper when that piece is a palindrome."
+  time: "O(N · 2^N) worst"
+  space: "O(N)"
+  same_as: solution
+- name: "Plus a palindrome table"
+  idea: "Fill `pal[i][j]` once (a piece is a palindrome if its ends match and its inside is one). Each check is then O(1)."
+  time: "O(N · 2^N) worst"
+  space: "O(N²)"
+  code:
+    python: |
+      class Solution:
+          def partition(self, s: str) -> List[List[str]]:
+              n = len(s)
+              pal = [[False] * n for _ in range(n)]
+              for i in range(n - 1, -1, -1):
+                  for j in range(i, n):
+                      pal[i][j] = s[i] == s[j] and (j - i < 2 or pal[i + 1][j - 1])
+              res, path = [], []
+
+              def dfs(start):
+                  if start == n:
+                      res.append(path[:])
+                      return
+                  for end in range(start, n):
+                      if pal[start][end]:
+                          path.append(s[start:end + 1])
+                          dfs(end + 1)
+                          path.pop()
+
+              dfs(0)
+              return res
 pitch_script: |
   **(Clarify)** "I need every way to cut s into contiguous pieces where each piece is a
   palindrome, and the pieces stay in their original order inside each answer. The answers
@@ -354,3 +393,37 @@ viz:
   arrays: [s, path]
   pointers: [start, end, l, r]
   watch: [res]
+
+complexity_story:
+  trigger: "s.length <= 16"
+  title: "`n <= 16` Caps All Cuttings at `2^15 = 32,768` (Cost: `O(N * 2^N)`)"
+  summary: >-
+    Each gap between letters can cut or not cut (`2^(N-1)` partitions, up to `32,768` when `N = 16`).
+    Without an `O(N^2)` precomputed table or two-pointer check, slicing `s[start:end+1][::-1]` allocates copies inside every branch.
+  rule: "Precompute `pal[l][r]` in `O(N^2)` (or check two pointers in place), recurse `dfs(end + 1)` only on valid spans, and append `path[:]`."
+
+stories:
+  - id: pp-slice-alias-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Appending `path` Directly Returned Corrupted Empty Partitions"
+    context: "A tokenizer enumerated all valid palindromic word segments into `results` via `results.append(path)`."
+    trap: "Unwinding recursion popped every segment out of `path`, leaving `results` filled with identical empty `[]` lists."
+    resolution: "Copy the active list at `start == len(s)` using `results.append(path[:])`."
+    takeaway: "Mutating `path` in-place demands `path[:]` whenever saving a partition at the base case."
+  - id: pp-min-cut-confusion-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Recursing on `end` Instead of `end + 1` Spins Infinite Self-Loops"
+    context: "Developer wrote `dfs(end)` after appending `s[start:end + 1]`."
+    trap: "On the first iteration (`end == start`), calling `dfs(start)` re-sliced the identical prefix forever until `RecursionError` crashed workers."
+    resolution: "Advance strictly to `dfs(end + 1)` because inclusive slice `s[start:end + 1]` consumed character `end`."
+    takeaway: "Check loop bounds carefully: after slicing `s[start : end + 1]`, the next uncovered character starts at `end + 1`."
+  - id: pp-dp-pal-table-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Precomputed `is_pal[l][r]` Cuts Redundant String Scans Across `2^15` Paths"
+    context: "Identical suffix substrings get tested repeatedly across thousands of prefix cut branches."
+    trap: "Re-running palindrome verification inside exponential paths wastes redundant comparisons and substring slices."
+    resolution: "Fill an `N x N` boolean `pal[l][r]` table in `O(N^2)` before backtracking so every guard check inside `dfs` is `O(1)`."
+    takeaway: "Pair `O(N^2)` DP precomputation with exponential backtracking whenever the same sub-check repeats across branches."

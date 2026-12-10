@@ -234,3 +234,43 @@ twist:
   why: Once individual telemetry events are parsed, aggregate high-cardinality metrics in Pandas across model providers.
 viz:
   title: Nested JSON Path Traversal & Fallback Tree
+
+complexity_story:
+  trigger: dot-separated alphanumeric tokens
+  title: Why `data['a']['b'][0]` Chains Panic API Endpoints on Optional Webhook Keys
+  summary: Dotted path traversal takes `O(T)` over `T` path tokens, yet chained bracket indexing blows up with `KeyError`,
+    `IndexError`, or `TypeError` (`NoneType is not subscriptable`) on partial third-party payloads.
+  rule: Step token-by-token, verifying `dict` key presence or valid integer `list` bounds (`0 <= idx < len(curr)`),
+    returning `default` cleanly on any mismatch.
+stories:
+- id: jpath-none-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: '`payload.get(''shipping'', {}).get(''city'')` Crashed When `''shipping''` Was Explicitly Null'
+  context: An order webhook handler assumed `.get('shipping', {})` returned a dict whenever `shipping` was absent.
+  trap: 'When Stripe sent `''shipping'': null`, `.get(''shipping'', {})` returned `None` (key existed!), causing
+    `.get(''city'')` to crash with `AttributeError`!'
+  resolution: Checking `isinstance(curr, dict)` at every traversal step handled missing, null, scalar, and array
+    mismatches safely.
+  takeaway: Explicit `null` values defeat `.get(k, {})`; always validate `isinstance(curr, dict)` per hop.
+- id: jpath-catchall-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: 'Using `except Exception: return default` to Mask Structural Bugs'
+  context: 'A developer wrapped 10 lines of unsafe nested indexing in one broad `try ... except Exception: return
+    None`.'
+  trap: Unrelated bugs inside type casting or downstream callbacks got silently swallowed as 'missing path' for
+    weeks.
+  resolution: Walking tokens explicitly with type guards (`dict` vs `list` + digit index bounds) fails safely without
+    hiding real errors.
+  takeaway: Replace broad `except Exception` guards around bracket chains with explicit type-checked path stepping.
+- id: jpath-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Unified Dot-Path Config & Webhook Extractor With Zero Crash Rate
+  context: A microservice extracts optional fields like `items.0.metadata.sku` from 30 heterogeneous partner webhook
+    formats.
+  trap: Deep defensive `if a and a.b and ...` pyramids bloated handler readability across 12 files.
+  resolution: One clean `O(T)` resolver eliminated all `KeyError`/`IndexError` pages without sacrificing strict
+    type safety.
+  takeaway: Type-safe dotted path traversal makes semi-structured webhook handling crisp and crash-proof.

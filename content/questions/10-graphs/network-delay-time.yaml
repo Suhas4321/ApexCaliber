@@ -24,7 +24,7 @@ concept:
     so the answer is the maximum shortest time, or −1 if some node is never reached.
   real_world: >-
     Link-state routing protocols (OSPF, IS-IS) run Dijkstra on every router to build forwarding
-    tables from link latencies. Google Maps and Ola/Uber ETA engines run Dijkstra variants (A*,
+    tables from link latencies. Map and ride-hailing ETA engines run Dijkstra variants (A*,
     contraction hierarchies) on road graphs weighted by travel time, and CDN and service-mesh
     controllers pick lowest-latency paths between points of presence the same way.
 
@@ -87,6 +87,10 @@ constraint_quiz:
     not the least time, so a 1-hop edge of weight 10 beats a 2-hop route of total 3. Dijkstra with
     a heap is O(E log V), a few million steps, and it needs non-negative weights, which the
     constraints guarantee.
+
+speed_check:
+  steps: 6.0e+05
+  note: "Time is fine at n = 100. Dijkstra with a heap is the answer that scales."
 
 pattern_quiz:
   prompt: >-
@@ -318,6 +322,17 @@ solution:
             slowest = max(dist[1:])
             return slowest if slowest < float("inf") else -1
 
+ladder:
+- name: "Bellman–Ford"
+  idea: "Relax every edge n − 1 times. Works with any weights, but does far more work than needed here."
+  time: "O(V · E)"
+  space: "O(V)"
+  same_as: brute_force
+- name: "Dijkstra with a heap"
+  idea: "Always settle the closest unsettled node next; weights are never negative, so its time is final."
+  time: "O(E log V)"
+  space: "O(V + E)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "Nodes are 1 to n, edges are directed with non-negative times, and I return the
   time when the last node receives the signal from k, or -1 if some node never does. So the
@@ -353,3 +368,37 @@ viz:
   node: node
   dist: dist
   watch: [d, nxt, w]
+
+complexity_story:
+  trigger: "1 <= times.length <= 6000"
+  title: "DFS Without Better-Path Re-Relaxation or Heap Pops Stalls at `6,000` Edges"
+  summary: >-
+    Unweighted BFS fails weighted latencies (`0..100ms`), and DFS re-explores nodes exponentially across
+    dense `6,000`-edge graphs; min-heap Dijkstra settles every vertex greedily in `O(E log V)`.
+  rule: "Run Dijkstra min-heap `(dist, u)` from `k`, discard stale pops `if d > best[u]: continue`, and check `len(best) == n`."
+
+stories:
+  - id: ndt-stale-pop-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Relaxing Outdated Heap Entries Without `if d > dist[u]: continue`"
+    context: "A packet-routing simulator pushed improved `(new_d, v)` entries into `heapq` (lazy deletion) without filtering stale pops."
+    trap: "Popping an older, slower `(old_d, u)` entry later still iterated all outgoing edges from `u`, triggering repeated work across dense `6,000`-edge topologies."
+    resolution: "Record `dist[v] = cand` on push *and* skip stale pops cleanly with `if d > dist.get(u, inf): continue`."
+    takeaway: "In Python Dijkstra, always write `if d > dist[u]: continue` right after `heappop` to skip superseded paths."
+  - id: ndt-bfs-weighted-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Using Unweighted BFS (`dist` Hop Count) on Non-Negative Link Weights"
+    context: "Developer ran plain FIFO BFS tracking hops and recording edge sums on first discovery."
+    trap: "A 1-hop congested link (`100ms`) settled before a faster 2-hop bypass (`2ms + 3ms = 5ms`), reporting wrong latencies."
+    resolution: "Order frontier expansion by cumulative travel cost `(cost, node)` via min-heap Dijkstra (since all `wi >= 0`)."
+    takeaway: "Use BFS for uniform hop cost (`1`), and min-heap Dijkstra whenever edge weights differ (`w >= 0`)."
+  - id: ndt-early-unreachable-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Checking `len(settled) == n` Catches Disconnected Nodes Immediately"
+    context: "Directed edges allow sink components to exist with zero inbound path from source node `k`."
+    trap: "Taking `max(dist.values())` over only reached nodes forgets isolated unreachable servers."
+    resolution: "Check `len(settled) == n`: if fewer than `n` nodes were settled, return `-1`; otherwise return `max(settled.values())`."
+    takeaway: "Verify all `1..n` nodes settled (`len(dist) == n`) before returning the max shortest latency."

@@ -280,3 +280,44 @@ twist:
 
 viz:
   title: "Stateless JWT RBAC Lifecycle Guard"
+
+complexity_story:
+  trigger: '''admin'', ''developer'', ''viewer'''
+  title: Why Stateless JWTs Cannot Instant-Revoke Compromised Sessions Without Stateful Backups
+  summary: Stateless JWT verification checks signature, expiry (`exp`), and RBAC role (`'admin'` > `'developer'`
+    > `'viewer'`) in `O(1)` without a DB hit—yet stolen tokens stay valid until expiry unless paired with short
+    TTLs + Redis blocklist/rotation.
+  rule: Verify cryptographic signature BEFORE trusting claims, reject missing/expired `exp`, and check hierarchical
+    RBAC cleanly against short-lived access JWTs.
+stories:
+- id: jwt-alg-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Decoding Unverified JWT Claims Before Signature Verification Allowed Role Forgery
+  context: An auth filter ran base64 decode on the payload first and skipped checking `alg` strictly against `HS256`.
+  trap: 'An attacker crafted an unsigned `''alg'': ''none''` token claiming `role: ''admin''` and bypassed role
+    checks in staging!'
+  resolution: Enforcing constant-time HMAC signature verification with pinned algorithm (`HS256` only) BEFORE parsing
+    claims closed the forge hole.
+  takeaway: Never decode-and-trust JWT claims without pinned cryptographic verification first.
+- id: jwt-ttl-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Issuing 30-Day Long-Lived Stateless JWTs With Zero Revocation Support
+  context: Wanting to avoid Redis/DB lookups on every API request, a service issued stateless JWTs expiring 30 days
+    out.
+  trap: When an employee left the company (or reported a stolen laptop), engineers had NO way to revoke their valid
+    admin JWT without rotating the global secret and logging everyone out!
+  resolution: Switching to short 10-minute stateless access JWTs + stateful Redis-backed refresh tokens gave instant
+    logout/revocation AND fast `O(1)` per-request auth.
+  takeaway: Pair short-lived stateless JWTs (`5–15 min`) with stateful Redis refresh tokens when revocation matters.
+- id: jwt-rbac-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Hierarchical RBAC + Audience/Expiry Enforcement Tested on Edge Timestamps
+  context: Explicitly enforcing `role_rank >= required_rank` (`admin > developer > viewer`) and strict `current_time
+    < exp` eliminated drift across microservices.
+  trap: Copy-pasted `if role == 'admin' or role == ...` checks across 20 FastAPI routers previously locked out admins
+    from developer tools.
+  resolution: One shared RBAC dependency guard standardized authorization across every API route.
+  takeaway: Model RBAC hierarchies explicitly and combine short JWT TTLs with Redis revocation for safety.

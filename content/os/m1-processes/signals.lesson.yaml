@@ -1,0 +1,144 @@
+id: os-m1-signals
+track: os
+module: os-m1
+title: 'Signals: SIGTERM, SIGKILL and graceful shutdown'
+summary: Signals are short messages the kernel delivers to a process. Handling SIGTERM well is what keeps deploys from dropping requests.
+tier: B
+level: builder
+fast_track: true
+position: 5
+minutes: 7
+as_of: 2026-12
+prereqs: [os-m1-fork-exec-wait]
+sources:
+- title: Linux man-pages, signal(7)
+  url: https://man7.org/linux/man-pages/man7/signal.7.html
+- title: Docker docs, docker container stop
+  url: https://docs.docker.com/reference/cli/docker/container/stop/
+- title: Kubernetes docs, Pod lifecycle (termination of Pods)
+  url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+
+question: Every time your team deploys, a few users get errors for a second or two. The new code is fine. What is going wrong with the old code as it stops?
+
+idea:
+  text: |-
+    A **signal** is a tiny message from the kernel to a process, identified by a number and a name. Ctrl+C sends **SIGINT**; the `kill` command sends **SIGTERM** by default.
+
+    A process can **catch** most signals and run its own code, for example finishing current work before exiting. **SIGKILL** (`kill -9`) can't be caught: the kernel removes the process at once.
+
+    **Graceful shutdown** means: on SIGTERM, stop taking new work, finish what's in progress, close connections, then exit.
+  figure:
+    kind: flow
+    alt: "SIGTERM arrives, the app stops accepting new requests, finishes the ones in flight, closes connections and exits cleanly."
+    caption: Graceful shutdown, triggered by SIGTERM.
+    motion: dot
+    nodes:
+    - {id: term, label: SIGTERM, sub: please stop}
+    - {id: stop, label: Stop new work}
+    - {id: finish, label: Finish in-flight, accent: true}
+    - {id: close, label: Close connections}
+    - {id: exit, label: Exit 0}
+    edges:
+    - {from: term, to: stop}
+    - {from: stop, to: finish}
+    - {from: finish, to: close}
+    - {from: close, to: exit}
+
+analogy:
+  text: |-
+    SIGTERM is the "we close in 10 minutes" announcement in a shop. Staff serve the people already at the till, lock the door to newcomers and cash up.
+
+    SIGKILL is a power cut. Everything stops mid-sentence, and whatever wasn't saved is lost.
+  breaks: |-
+    A shop decides how long closing takes. Your process doesn't: Docker or Kubernetes waits only a fixed grace period after SIGTERM, then sends SIGKILL anyway.
+
+example:
+  text: |-
+    `docker stop` sends SIGTERM to the container's main process, waits 10 seconds by default, then sends SIGKILL. Kubernetes waits 30 seconds by default.
+
+    If your app ignores SIGTERM, every stop takes the full 10 seconds and ends with a SIGKILL. Any request in progress at that moment is cut off.
+
+visual:
+  intro: What a deploy looks like from the old container's side.
+  figure:
+    kind: flow
+    alt: "Docker sends SIGTERM, then waits a grace period of 10 seconds. If the app has exited, the deploy goes on. If not, Docker sends SIGKILL and any work in progress is lost."
+    caption: The grace period is your app's window to shut down cleanly.
+    motion: dot
+    nodes:
+    - {id: term, label: SIGTERM sent}
+    - {id: grace, label: Grace period, sub: 10 s in Docker, accent: true}
+    - {id: clean, label: Exited cleanly}
+    - {id: kill, label: SIGKILL, sub: work lost}
+    edges:
+    - {from: term, to: grace}
+    - {from: grace, to: clean, label: in time}
+    - {from: grace, to: kill, label: too slow}
+  predict:
+  - prompt: You write a handler for SIGKILL that saves the user's work before exiting. What happens when someone runs `kill -9` on your process?
+    choices:
+    - The handler never runs; the process is removed at once
+    - The handler runs and the work is saved
+    - The process ignores the signal
+    answer: 0
+    reveal: SIGKILL (and SIGSTOP) can't be caught, blocked or ignored. That guarantee is the point. It's the kernel's last resort, which is also why it is the wrong tool for a normal shutdown.
+
+real_life:
+  use: |-
+    Uvicorn, Gunicorn and most web frameworks already shut down gracefully on SIGTERM. The common breakage is around them: a shell script as the container's main process that doesn't pass signals on, or a grace period shorter than your slowest request.
+  story:
+    label: illustrative
+    text: |-
+      A team's container started their app with `sh -c "python app.py"`. The shell became PID 1 and didn't forward SIGTERM, so the app never heard it.
+
+      Every deploy waited 10 seconds and then SIGKILLed the app mid-request. Switching to `exec python app.py` (or the JSON form of `CMD`) made the app receive SIGTERM directly, and the errors disappeared.
+
+engineer_note: Make your app handle SIGTERM by draining work, and make sure it actually receives the signal, so don't hide it behind a shell. Use `kill -9` only when a process won't respond to SIGTERM.
+
+checks:
+- prompt: Which signal can a process catch to clean up before exiting?
+  choices:
+  - SIGKILL
+  - SIGTERM
+  - Neither, signals can't be caught
+  answer: 1
+  explanation: SIGKILL is tempting because it is the "strongest" stop, but that strength is exactly why it can't be caught. SIGTERM can be caught, which is why it's the polite, default way to ask a process to stop.
+- prompt: "`docker stop` gives your app 10 seconds. Your longest request takes 25 seconds. What happens to one that is mid-way when the stop begins?"
+  choices:
+  - It always finishes
+  - It may be cut off by SIGKILL
+  - Docker waits as long as needed
+  answer: 1
+  explanation: Docker doesn't wait for your work, only for the grace period. After 10 seconds it sends SIGKILL. Raise the timeout (`docker stop -t 30`, or Kubernetes' `terminationGracePeriodSeconds`) or make requests shorter.
+
+deck:
+- level: core
+  question: What is the difference between SIGTERM and SIGKILL?
+  weak: SIGKILL is a stronger version of SIGTERM.
+  s15: SIGTERM asks a process to stop and can be caught, so it can clean up. SIGKILL can't be caught or ignored; the kernel removes the process immediately, with no cleanup.
+  s45: |-
+    Both end a process, but differently. SIGTERM, the default for `kill`, can be caught: the app can stop taking new requests, finish in-flight work, flush data and close connections, which is graceful shutdown. SIGKILL, `kill -9`, can't be caught, blocked or ignored, so the kernel tears the process down at once: buffers aren't flushed and in-flight work is lost. Docker and Kubernetes send SIGTERM first, wait a grace period, 10 seconds and 30 seconds by default, then SIGKILL. So SIGKILL is a last resort, and an app must handle SIGTERM to deploy without dropping requests.
+  followup:
+    question: Your container ignores SIGTERM even though your app handles it. Why?
+    answer: Usually the app isn't PID 1. A shell wrapper like `sh -c` is PID 1 and doesn't forward signals. Use `exec` in the script or the exec form of CMD. Also, PID 1 has no default signal actions, so an init like `tini` (`docker run --init`) helps.
+- level: why
+  question: How do you shut down a web service without dropping requests?
+  weak: Just stop the server quickly.
+  s15: Handle SIGTERM by first stopping new traffic, by failing readiness or closing the listener. Then let in-flight requests finish, close connections and exit, all within the grace period.
+  s45: |-
+    On SIGTERM, the service should first stop receiving new traffic: in Kubernetes, the pod is removed from the service endpoints, and failing the readiness check helps. Then it finishes in-flight requests, closes database pools and flushes logs or queues, and exits with code 0. All of it must fit inside the grace period, so set that longer than the slowest request. Frameworks like Uvicorn already drain on SIGTERM, so the main job is making sure the signal reaches the app and the timeouts line up.
+  followup:
+    question: What about long background jobs?
+    answer: Make them resumable. On SIGTERM, stop picking up new jobs and either finish the current one or put it back on the queue so another worker can retry it.
+
+resources:
+- title: You Suck at Programming, "Basic Unix signals with kill"
+  url: https://www.youtube.com/watch?v=u9pvL2lfcvM
+  kind: video
+  level: builder
+  minutes: 1
+- title: Linux man-pages, signal(7)
+  url: https://man7.org/linux/man-pages/man7/signal.7.html
+  kind: docs
+  level: advanced
+  minutes: 15

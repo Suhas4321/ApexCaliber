@@ -1,0 +1,179 @@
+id: genai-m7-hallucination
+track: genai
+module: genai-m7
+title: 'Hallucination, grounding and citations'
+summary: Models state false things fluently because training and tests reward a confident guess. Ground answers in sources, allow "I don't know", and check citations in code.
+tier: B
+level: builder
+fast_track: true
+position: 5
+minutes: 7
+prereqs: [genai-m5-rag-end-to-end, genai-m7-evals]
+as_of: 2026-12
+sources:
+- title: 'Kalai, Nachum, Vempala and Zhang, "Why Language Models Hallucinate" (2025)'
+  url: https://arxiv.org/abs/2509.04664
+- title: Claude docs, "Reduce hallucinations"
+  url: https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations
+- title: Eugene Yan, "Patterns for Building LLM-based Systems & Products" (2023)
+  url: https://eugeneyan.com/writing/llm-patterns/
+
+question: Why does a model invent a court case or a refund policy, and say it with total confidence?
+
+idea:
+  text: |-
+    A **hallucination** is a fluent, confident statement that is false or unsupported. The model predicts likely text; it has no built-in signal that says "this fact is not in my weights".
+
+    A 2025 OpenAI paper by Kalai and colleagues adds a reason it persists: training and most benchmarks **reward guessing over admitting uncertainty**. A guess sometimes scores; "I don't know" never does.
+  figure:
+    kind: flow
+    alt: "How guessing gets rewarded: a question the model is unsure about, a confident guess that is sometimes right, a benchmark that scores only accuracy, so guessing beats abstaining."
+    caption: If tests only count right answers, guessing always pays.
+    motion: dot
+    nodes:
+    - {id: q, label: Unsure question}
+    - {id: guess, label: Confident guess, sub: sometimes right}
+    - {id: score, label: Accuracy-only test}
+    - {id: win, label: Guessing wins, accent: true}
+    edges:
+    - {from: q, to: guess}
+    - {from: guess, to: score}
+    - {from: score, to: win}
+
+analogy:
+  text: |-
+    A student on a test with no penalty for wrong answers. Leaving a question blank scores zero, so they guess every time, in confident handwriting.
+  breaks: |-
+    A student knows when they are guessing. A model often does not, so you cannot just ask it to flag its guesses; you need sources and checks outside the model.
+
+example:
+  text: |-
+    Claude's docs list three basic fixes. Give the model **permission to say "I don't know"**; for long documents, have it **extract word-for-word quotes first**; and make it **cite a source for each claim** so answers can be checked.
+
+    The paper's fix is for evals: **penalise confident errors more than abstentions**, and give partial credit for saying "I'm not sure". The scoring rule below does that.
+  figure:
+    kind: code
+    alt: "A Python scoring rule for an eval: a correct answer scores 1, an abstention scores 0, and a wrong answer scores minus 2, so guessing only pays when the model is likely right."
+    caption: A scoring rule that stops rewarding blind guesses.
+    lang: python
+    code: |-
+      def score(answer, truth):
+          if answer is None or answer == "I don't know":
+              return 0     # abstaining is safe
+          if answer == truth:
+              return 1
+          return -2        # a confident error costs more
+
+      # With these numbers, guessing only pays when the
+      # chance of being right is above 2/3.
+
+visual:
+  intro: Each layer catches some hallucinations. None catches all of them, and Claude's docs say these steps reduce hallucinations without eliminating them.
+  figure:
+    kind: flow
+    alt: "Layers against hallucination: retrieve sources, prompt to answer only from them and allow I don't know, require a citation per claim, check citations in code, and show the sources to the user."
+    caption: Defence in layers, from sources to a check the user can see.
+    motion: dashes
+    nodes:
+    - {id: src, label: Retrieve sources}
+    - {id: prompt, label: Answer from them, sub: "or say I don't know"}
+    - {id: cite, label: Cite each claim}
+    - {id: check, label: Check in code, sub: IDs and quotes}
+    - {id: show, label: Show sources, accent: true}
+    edges:
+    - {from: src, to: prompt}
+    - {from: prompt, to: cite}
+    - {from: cite, to: check}
+    - {from: check, to: show}
+  predict:
+  - prompt: Under the scoring rule above, the model is 50% sure of an answer. Should it answer or abstain?
+    choices:
+    - Answer, because 50% is a fair chance
+    - Abstain, because answering averages 0.5 × 1 + 0.5 × −2 = −0.5
+    - It makes no difference
+    answer: 1
+    reveal: Abstain. Answering averages −0.5, abstaining scores 0. Penalising confident errors makes honest uncertainty the better strategy, which is the change the paper argues benchmarks need.
+  - prompt: A cited answer quotes "refunds within 60 days", but the cited chunk says 30 days. Which layer should catch it?
+    choices:
+    - Retrieval
+    - The code check that quoted text appears in the cited chunk
+    - Nothing can catch this
+    answer: 1
+    reveal: The code check. Retrieval did its job; the model misquoted. Checking that each quote appears word for word in its cited chunk catches this cheaply, without a judge model.
+
+real_life:
+  use: |-
+    Products that must be trustworthy show sources next to answers, refuse when the sources are silent, and log unsupported claims as eval failures. Eugene Yan notes that RAG reduces hallucination by grounding the model in retrieved context, but only if the prompt makes it stick to that context.
+  story:
+    label: illustrative
+    text: |-
+      An internal HR bot answered "Yes, you can carry over 10 days" with no source. The policy said 5.
+
+      The team added a rule: no citation, no answer. Unsupported answers became "I can't find that in the policy", and a link to HR.
+
+engineer_note: Make "I don't know" a correct answer in your prompt and your evals. Check citations and quotes in code before the user sees them.
+
+checks:
+- prompt: According to Kalai and colleagues, why do hallucinations persist?
+  choices:
+  - Models are too small to store facts
+  - Training and evaluation reward guessing over acknowledging uncertainty
+  - Sampling temperature is set too high
+  answer: 1
+  explanation: Size and temperature can affect error rates, but the paper's argument is about incentives. If abstaining scores zero, a guess is always the better bet.
+- prompt: Which step makes an answer checkable by the user?
+  choices:
+  - Raising the temperature
+  - Asking the model to be more careful
+  - Citing a source for each claim and showing the sources
+  answer: 2
+  explanation: Asking for care is not verifiable, and temperature adds randomness. Citations let the user and your code check each claim.
+
+deck:
+- level: core
+  question: What causes hallucinations, and how do you reduce them?
+  weak: Bad training data; use a better model.
+  s15: Models predict plausible text and are rewarded for guessing rather than abstaining. Reduce it by grounding in retrieved sources, allowing "I don't know", citing per claim, checking citations in code, and scoring confident errors as worse than abstentions.
+  s45: |-
+    A model generates likely text and has no reliable internal signal for "I don't know this". Kalai and colleagues argue training and benchmarks reinforce guessing because accuracy-only scoring never rewards abstaining. In a product I ground answers in retrieved sources, tell the model to answer only from them and to say when they are silent, require a citation per claim, and check in code that citations exist and quotes match. In evals, faithfulness and a scoring rule that penalises confident errors keep the pressure on.
+  followup:
+    question: Can you eliminate hallucinations?
+    answer: No. You can make them rarer and easier to catch. Claude's docs say the techniques reduce but do not eliminate them, so high-stakes outputs still need checks or human review.
+- level: tradeoff
+  question: Strict grounding makes the bot say "I don't know" more often. Is that acceptable?
+  weak: No, users want answers.
+  s15: Usually yes, for factual products. A wrong confident answer costs more trust than an honest "I can't find that". Track the abstention rate, and fix coverage gaps in the sources rather than loosening the rule.
+  s45: |-
+    It is a precision-recall trade. Strict grounding raises the share of answers you can trust and lowers coverage. For policy, legal, medical or financial answers, a wrong answer is far costlier, so I accept more abstentions, route them to a person or a search page, and treat a rising abstention rate as a sign the sources are missing content. For low-stakes creative tasks, grounding matters less.
+  followup:
+    question: How do you measure this trade?
+    answer: On a golden set, track answer rate, accuracy of the answers given, and the rate of confident errors. A good change raises accuracy without a large drop in answer rate.
+- level: why
+  question: Why ask for direct quotes before the answer?
+  weak: It makes answers longer.
+  s15: Quotes pin the answer to text that exists in the document. The model reasons from the quotes, and your code can check each quote appears word for word.
+  s45: |-
+    For long documents, Claude's docs suggest extracting word-for-word quotes first, then answering from them. That narrows the model's attention to real text, makes its basis visible, and gives you something mechanical to verify: each quote must appear exactly in the source. If a quote is missing, the answer is suspect before any judge model runs.
+  followup:
+    question: What if the model paraphrases instead of quoting?
+    answer: Ask for quotes inside a specific tag, check them with exact or near-exact matching, and treat a failed match as an error to retry or flag.
+
+resources:
+- title: OpenAI, "Why language models hallucinate"
+  url: https://openai.com/index/why-language-models-hallucinate/
+  kind: article
+  level: builder
+  minutes: 15
+- title: Claude docs, "Reduce hallucinations"
+  url: https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations
+  kind: docs
+  level: builder
+  minutes: 10
+
+deeper:
+  summary: Why fixing the leaderboards matters.
+  minutes: 2
+  text: |-
+    The paper argues against adding more hallucination benchmarks on their own. Most leaderboards score only accuracy, so models tuned to climb them learn to guess.
+
+    Changing how existing benchmarks score, with a penalty for confident errors, would reward models that know when to stop. Your own evals can do this today.

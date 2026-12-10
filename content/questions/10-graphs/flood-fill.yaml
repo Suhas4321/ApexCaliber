@@ -94,6 +94,10 @@ constraint_quiz:
     4 neighbours per pixel, so it is O(M·N), and you can't beat that because the region itself can
     be the whole image.
 
+speed_check:
+  steps: 6.0e+06
+  note: "It fits at 50 × 50, but each pixel re-explores the region; one DFS or BFS touches each pixel once."
+
 pattern_quiz:
   prompt: >-
     You must change every cell reachable from one start cell through side-sharing steps onto cells
@@ -214,11 +218,10 @@ drills:
       the start colour that contains index `start` to `color`, **using recursion that spreads to
       `i - 1` and `i + 1`**, and return the row.
 
-      Two bugs live here, and both show up in the real problem. First, read `old = row[start]`
-      *before* you overwrite anything: comparing against `row[start]` later compares against the
-      new colour. Second, the recursion uses "still the old colour" as its only visited check.
-      If `color == old`, recolouring changes nothing, index 0 sends you to 1, 1 sends you back to
-      0, and the recursion never ends. Return the row unchanged in that case.
+      Two bugs break traversal here. First, capture `old = row[start]` *before* painting:
+      comparing against `row[start]` mid-walk reads the mutated value instead. Second, when
+      `color == old`, recolouring changes nothing—index 0 hops to 1, 1 hops right back to 0, and
+      recursion loops forever unless you exit immediately when `old == color`.
     function:
       name: paintRun
       params: [{name: row}, {name: start}, {name: color}]
@@ -334,6 +337,17 @@ solution:
                 image[r][c] = color
             return image
 
+ladder:
+- name: "Sweep until nothing spreads"
+  idea: "Scan the whole image again and again, adding cells next to the filled area, until a sweep adds nothing."
+  time: "O((M · N)²)"
+  space: "O(M · N)"
+  same_as: brute_force
+- name: "DFS from the start pixel"
+  idea: "Paint a pixel and recurse into its four neighbours with the old colour. The paint itself marks it as visited."
+  time: "O(M · N)"
+  space: "O(M · N)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So I recolour every pixel connected to the start through up, down, left or right
   moves, as long as it had the start pixel's original colour. Diagonals don't count, and I can
@@ -370,3 +384,37 @@ viz:
   grid: image
   cell: [r, c]
   watch: [old, color]
+
+complexity_story:
+  trigger: "1 <= m, n <= 50"
+  title: "`50 x 50` Grids (`2,500` Cells) Need `O(1)` Color Guard & Single Visit"
+  summary: >-
+    Even at `2,500` cells, failing to check `old == color` loops infinitely on untouched neighbors
+    until `RecursionError`, while marking BFS cells *after* pop causes queue OOM duplication.
+  rule: "Capture `old = image[sr][sc]`, return early if `old == color`, and mark new color **before** recursing or enqueuing."
+
+stories:
+  - id: ff-same-color-inf-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Calling Flood Fill With `image[sr][sc] == color` Loops Forever"
+    context: "A raster bucket-fill tool used `if image[r][c] != old: return` as its sole cycle guard."
+    trap: "When a user clicked an already-blue pixel with blue paint, painting changed nothing so neighbors kept re-queuing `(0,0) <-> (0,1)` until recursion/heap crashed."
+    resolution: "Add `if old == color: return image` right at function entry before touching any neighbor."
+    takeaway: "Always short-circuit `if start_color == new_color: return image` when relying on grid color as the visited flag."
+  - id: ff-visited-after-pop-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Using BFS and Painting Cells *After* `queue.popleft()`"
+    context: "Engine pushed uncolored 4-neighbors to `deque` and only recolored when popped."
+    trap: "On open `50 x 50` uniform grids, diagonal neighbors shared both intermediate parents—enqueueing the same cells exponentially and ballooning queue memory."
+    resolution: "Recolor (`image[nr][nc] = color`) at **enqueue** time (`q.append((nr, nc))`), guaranteeing every cell enters the queue once."
+    takeaway: "In unweighted grid BFS, always mark/paint on **enqueue**, never on dequeue."
+  - id: ff-stale-start-color-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Caching `old = image[sr][sc]` Before Mutating `(sr, sc)`"
+    context: "Comparing neighbors dynamically against `image[sr][sc]` mid-traversal breaks cleanly on pixel 2."
+    trap: "Once `(sr, sc)` updates to `color`, `image[sr][sc]` no longer matches the original fill region."
+    resolution: "Bind `old = image[sr][sc]` into an immutable local scalar before calling `dfs(sr, sc)`."
+    takeaway: "Freeze initial state invariants (`old`) in a local variable before mutating cells in-place."

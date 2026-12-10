@@ -21,7 +21,7 @@ concept:
   real_world: >-
     Monitoring systems (Prometheus, Grafana, Datadog) compute "average latency over the last
     5 minutes" by adding the newest sample and dropping the oldest, never by re-scanning the
-    whole window. Trading charts on apps like Zerodha Kite draw 20-day and 50-day moving
+    whole window. Trading charts on broker apps draw 20-day and 50-day moving
     averages the same way, and rate limiters keep running counts over a fixed time window.
 
 statement:
@@ -67,6 +67,16 @@ constraint_quiz:
     contiguity anyway. O(N) is achievable because each slide costs one add and one subtract.
     O(K) is impossible: when k = 1 you still have to read all N elements to find the best one.
 
+speed_check:
+  steps: 2.5e+09
+
+scale:
+  n: 100000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        # A wide window (k = n / 2): re-adding the window from scratch costs k every step.
+        return [[rng.randint(-10**4, 10**4) for _ in range(n)], n // 2]
 pattern_quiz:
   prompt: >-
     Every candidate is a contiguous block of exactly k elements, and consecutive blocks overlap
@@ -266,6 +276,17 @@ solution:
                     best = total
             return best / k
 
+ladder:
+- name: "Add up every window again"
+  idea: "`sum(nums[i:i + k])` for every start. The slice and sum hide a loop of k inside each step."
+  time: "O(N · k)"
+  space: "O(k) for the slice"
+  same_as: brute_force
+- name: "Slide the sum"
+  idea: "Move the window one step: add the new number, subtract the one that left."
+  time: "O(N)"
+  space: "O(1)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So the subarray has to be contiguous and exactly k long, values can be
   negative, and I return the average as a float, with a small tolerance allowed. k is always
@@ -299,3 +320,35 @@ viz:
   pointers: [l, r]
   window: [l, r]
   watch: [window_sum, best, k]
+
+complexity_story:
+  trigger: "10^5"
+  title: "Why N = 10^5 with k ~ N/2 Freezes Fresh Slice Summing (`O(N * k)`)"
+  summary: "Re-summing `sum(nums[i:i+k])` at every position allocates ~50,000 slices and adds ~2.5 billion entries (~10s timeout). Sliding `+ entering - leaving` does 2 operations per step (`O(N)`)."
+  rule: "On fixed-width windows, carry one running state and update only the 1 entering and 1 leaving index."
+
+stories:
+  - id: mas-zero-seed-bug
+    kind: production-bug
+    tag: 2 AM BUG
+    title: "Initializing `best = 0` Failed Whenever Every Margin Was Negative"
+    context: "A kitchen margin reporter initialized `best = 0` before scanning 4-hour shifts over a stormy day where every interval lost money."
+    trap: "Because negative averages like `-5.5` never beat `best = 0`, the dashboard silently reported `+0.00` profit across a losing day."
+    resolution: "Seeding `best = window_sum` strictly from the very first real window (`nums[:k]`) guaranteed real negative maxima won cleanly."
+    takeaway: "Always initialize `best` from an actual first window—never hardcode `0` when inputs can contain negatives."
+  - id: mas-slice-sum-wrong
+    kind: wrong-pattern
+    tag: WRONG PATTERN
+    title: "Writing `sum(nums[r-k+1 : r+1])` Inside the Loop Instead of Subtracting Leaving Items"
+    context: "A developer shipped a concise loop calling Python's `sum(nums[i : i + k])` over a 100k telemetry log."
+    trap: "Each slice allocated a fresh array and summed `k` numbers—degrading to `O(N * k)` CPU spikes when `k` exceeded `10,000`."
+    resolution: "Adding `nums[r]` and subtracting `nums[r - k]` kept per-tick telemetry aggregation strictly O(1)."
+    takeaway: "Avoid slicing or calling `sum()` inside sliding loops; mutate the delta cleanly in O(1)."
+  - id: mas-prometheus-rolling-avg
+    kind: system-map
+    tag: PRODUCTION MAP
+    title: "Prometheus Rolling Latency Averages & Candlestick Moving Windows"
+    context: "Observability backends and stock chart tools draw 20-bar moving averages across continuous streams."
+    trap: "Re-reading all `k` prior bars on every incoming tick saturates dashboards under burst telemetry."
+    resolution: "Subtracting the dropped tail value and adding the newest reading keeps chart redraws instantaneous."
+    takeaway: "Fixed-width sliding metrics always boil down to `+ entering - leaving`."

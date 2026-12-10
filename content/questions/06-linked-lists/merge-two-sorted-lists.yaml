@@ -81,6 +81,10 @@ constraint_quiz:
     new link anyway. One comparison of the two heads per attached node gives O(N + M) in the
     worst case, and that's optimal.
 
+speed_check:
+  steps: 5.0e+02
+  note: "Time is fine. The point is to reuse the sorted order and splice nodes without copying."
+
 pattern_quiz:
   prompt: >-
     You must combine two sorted linked lists into one sorted list by relinking their nodes.
@@ -128,8 +132,8 @@ drills:
 
       Without a dummy you need an `if head is None` branch for the first node. With
       `dummy = ListNode()` and `tail = dummy`, every node is attached the same way:
-      `tail.next = node; tail = tail.next`. The real head is `dummy.next`. This is exactly how
-      the merged list is built.
+      `tail.next = node; tail = tail.next`. Returning `dummy.next` gives the true head cleanly
+      with zero empty-head special cases.
     function:
       name: buildList
       params: [{name: values}]
@@ -298,6 +302,17 @@ solution:
                 tail = tail.next
             return dummy.next
 
+ladder:
+- name: "Collect, sort, rebuild"
+  idea: "Put every value in a list, sort it, and build new nodes."
+  time: "O((N + M) log(N + M))"
+  space: "O(N + M)"
+  same_as: brute_force
+- name: "Splice with a dummy head"
+  idea: "Compare the two fronts and attach the smaller one. When one list runs out, attach the rest of the other."
+  time: "O(N + M)"
+  space: "O(1)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "Both lists are sorted in non-decreasing order, either can be empty, and I
   should reuse the existing nodes rather than create new ones. I return the head of the merged
@@ -330,3 +345,37 @@ twist:
     of lists each round, which reuses this exact function and is also O(N log k).
 
 viz: {}
+
+complexity_story:
+  trigger: "[0, 50]"
+  title: "Zero-Allocation Pointer Relinking vs. Rebuilding Arrays"
+  summary: >-
+    Even when each list has at most 50 nodes, extracting values to an array, sorting (`O((n+m) log(n+m))`),
+    and allocating fresh nodes adds `O(n + m)` heap waste instead of relinking in `O(1)` extra space.
+  rule: "Compare heads with a `dummy` sentinel (`tail = dummy`), advance the smaller pointer, and splice `tail.next = list1 or list2`."
+
+stories:
+  - id: mtsl-alloc-new-nodes-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Forgetting Leftover Remainder When One List Ends Early"
+    context: "A sorted event stream combiner looped strictly `while l1 and l2` and returned `dummy.next`."
+    trap: "Whenever one input stream emptied before the other, every trailing node from the longer stream was silently dropped on the floor."
+    resolution: "Finish after the loop with one pointer assignment: `tail.next = l1 or l2`."
+    takeaway: "The `while l1 and l2` loop stops once one stream drains—always splice the non-empty tail `l1 or l2`."
+  - id: mtsl-no-dummy-head-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Branching Manually Before the Loop to Pick the Initial Head"
+    context: "First implementation checked empty `l1`, empty `l2`, both empty, and smaller initial node before starting the loop."
+    trap: "Duplicate comparison logic diverged subtly when duplicate keys appeared in `l1` and `l2`."
+    resolution: "Start `dummy = ListNode()`, walk everything with one uniform comparison loop, and return `dummy.next`."
+    takeaway: "A `dummy` sentinel collapses all empty-list edge cases into zero special-case code."
+  - id: mtsl-sstable-compaction-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "LSM-Tree Sorted Run Merging in RocksDB & LevelDB"
+    context: "Storage engines flush sorted memtables into immutable SSTables that must periodically merge during background compaction."
+    trap: "Re-sorting unsorted values burns CPU during heavy write bursts and increases compaction stalls."
+    resolution: "Two-way and k-way iterator merges advance only the smallest active cursor in sorted order with minimal allocation."
+    takeaway: "Merging pre-sorted runs via smallest-head selection is the core primitive of external sorting and storage compaction."

@@ -72,6 +72,15 @@ constraint_quiz:
     slower than needed. A single sliding window is O(N) (or O(26 · N) if you recompute the
     max over 26 counts each step), and both pass easily.
 
+speed_check:
+  steps: 5.0e+09
+
+scale:
+  n: 100000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        return ["".join(rng.choice("ABCD") for _ in range(n)), n // 10]
 pattern_quiz:
   prompt: >-
     Find the longest contiguous stretch that can be made all one letter with at most k
@@ -118,9 +127,8 @@ drills:
       position `r` holds the number of replacements needed to make `s[0..r]` all one letter,
       which is `(r + 1) - maxFreq`.
 
-      This is the cost formula the whole problem rests on: keep the most frequent letter,
-      replace the rest. Notice you can maintain `maxFreq` in O(1) per step, because only the
-      letter that just entered changed its count.
+      Keeping the most common letter and swapping out the remaining ones gives the exact
+      edit cost for any slice, and updating `maxFreq` as each letter arrives stays O(1).
     function:
       name: prefixCosts
       params: [{name: s}]
@@ -189,8 +197,8 @@ drills:
     skill: edge
     goal: Extract the answer without a best variable, by trusting that the window size only grows.
     instructions: |
-      Return the answer to the full problem, but **without** a `best` variable: when the loop
-      finishes, return `len(s) - l`, the size of the final window.
+      Compute the longest valid substring length using `k` replacements, but **without** a
+      separate `best` max tracker: return `len(s) - l` when the right edge finishes.
 
       This only works because of the stale-`maxFreq` argument: the window size never goes
       down, and it grows only when a real window of that size is valid. If you "fixed"
@@ -293,6 +301,17 @@ solution:
                         best = max(best, j - i + 1)
             return best
 
+ladder:
+- name: "Every window, counted from scratch"
+  idea: "For each start, extend right while tracking the most common letter; the window is fine while length − top count ≤ k."
+  time: "O(N²)"
+  space: "O(1)"
+  same_as: brute_force
+- name: "Sliding window with the best count"
+  idea: "Same test, one window: shrink from the left only when more than k letters would need replacing."
+  time: "O(N)"
+  space: "O(1) — 26 letters"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So I can change at most k characters to any uppercase letter, and I want
   the longest contiguous block that ends up all one letter. k can be zero, and it can be as
@@ -331,3 +350,37 @@ viz:
   window: [l, r]
   maps: [count]
   watch: [c, max_freq, best, k]
+
+complexity_story:
+  trigger: "10^5"
+  title: "Per-Slice Recounting Blows 10^5 Budgets"
+  summary: >-
+    Checking all O(n^2) substrings or scanning 26 buckets inside every shrink step turns a 10^5
+    telemetry trace into tens of millions of redundant comparisons.
+  rule: "Maintain one O(n) pass with 26-letter counts and monotonic max_freq in O(1) space."
+
+stories:
+  - id: lrcr-stale-maxfreq-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Rescanning 26 Buckets Inside the Shrink Loop"
+    context: "A noisy telemetry smoother flagged the longest steady trace fixable with k bit flips."
+    trap: "Engineers recomputed max(counts.values()) on every shrink step, turning tight bursts 26x slower under load."
+    resolution: "Keep max_freq monotonically high instead: only a strictly larger majority count can beat the current best length."
+    takeaway: "A stale high max_freq never produces a false record—only future strictly higher counts beat best."
+  - id: lrcr-anchor-first-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Anchoring Replacements to the First Letter"
+    context: "First attempt counted every character inside the slice that differed from s[l]."
+    trap: "On 'ABBB' with k = 1, changing the lone 'A' fixes length 4, yet anchoring on 'A' falsely stops at length 2."
+    resolution: "Measure repairs as slice_len - max_freq so the dominant character anywhere inside the slice wins."
+    takeaway: "The target majority letter can enter halfway through the span; track max_freq, not s[l]."
+  - id: lrcr-telemetry-burst-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Hardware Telemetry Noise Smoother"
+    context: "Edge sensor pipelines identify the longest steady run when transient glitches flip up to k packets."
+    trap: "Splitting runs at every glitch fragments alarms instead of recovering steady streaks."
+    resolution: "Measuring span length minus peak bucket count recovers clean streaks in O(n) single-pass memory."
+    takeaway: "Whenever repair budget equals window size minus dominant frequency, pair O(26) counts with monotonic peak tracking."

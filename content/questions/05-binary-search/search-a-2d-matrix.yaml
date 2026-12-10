@@ -82,6 +82,21 @@ constraint_quiz:
     100 × 7 = 700 reads. Because rows also follow each other in order, the whole grid is one
     sorted sequence of 10⁴ values, and one binary search needs about 14 reads.
 
+speed_check:
+  steps: 1.0e+04
+  note: "Time is fine, but the problem demands O(log(m · n))."
+
+scale:
+  n: 10000
+  count_n: 100
+  n_name: m · n
+  make: |
+    def make(n, rng):
+        # Square-ish grid of sorted values; the target is absent.
+        cols = max(1, int(n ** 0.5))
+        rows = max(1, n // cols)
+        vals = sorted(rng.sample(range(-10**4, 10**4, 2), rows * cols))
+        return [[vals[r * cols:(r + 1) * cols] for r in range(rows)], vals[-1] - 1]
 pattern_quiz:
   prompt: >-
     Rows are sorted and each row starts above the previous row's last value. Which pattern
@@ -128,10 +143,10 @@ drills:
       A matrix has `n` columns. For each flat index `k` in `indices`, return `[row, col]`
       where the k-th element (counting left to right, top to bottom) lives.
 
-      This is the only new piece compared with ordinary binary search. Each row holds `n`
+      That mapping turns flat coordinates into 2D grid coordinates. Each row holds `n`
       elements, so `k // n` full rows come before element `k` and `k % n` is how far into its
-      row it is. Divide by the **column count** `n`, not the row count `m`: on a square
-      matrix both work, which is why the bug hides until a non-square test.
+      row it sits. Always divide by the **column count** `n`, not the row count `m`: on a
+      square grid both match, hiding the bug until a non-square test arrives.
     function:
       name: flatToCell
       params: [{name: n}, {name: indices}]
@@ -294,6 +309,31 @@ solution:
                         return True
             return False
 
+ladder:
+- name: "Check every cell"
+  idea: "Two loops over the grid."
+  time: "O(m · n)"
+  space: "O(1)"
+  same_as: brute_force
+- name: "Pick the row, then search it"
+  idea: "Binary search the first column for the right row, then binary search inside that row."
+  time: "O(log m + log n)"
+  space: "O(1)"
+  code:
+    python: |
+      class Solution:
+          def searchMatrix(self, matrix: List[List[int]], target: int) -> bool:
+              firsts = [row[0] for row in matrix]
+              r = bisect.bisect_right(firsts, target) - 1
+              if r < 0:
+                  return False
+              c = bisect.bisect_left(matrix[r], target)
+              return c < len(matrix[r]) and matrix[r][c] == target
+- name: "One search over the flat grid"
+  idea: "Read the grid as one sorted list of m · n values; index `k` is row `k // n`, column `k % n`."
+  time: "O(log(m · n))"
+  space: "O(1)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So rows are sorted, every row starts above where the previous row ended, all
   rows have the same length, and I return a boolean. The target is log of m times n, and m
@@ -332,3 +372,37 @@ viz:
   pointers: [row]
   window: [row, row]
   watch: [lo, hi, mid, col, value, target]
+
+complexity_story:
+  trigger: "1 <= m, n <= 100"
+  title: "Flattening Copies Memory; Staircase Misses log(m * n)"
+  summary: >-
+    Even when `m, n <= 100`, copying all rows into a 1D list allocates O(m * n) RAM and O(m * n)
+    time, and staircase search runs O(m + n) instead of true O(log(m * n)).
+  rule: "Virtualize `[0 .. m*n - 1]` as one 1D range and map `mid -> matrix[mid // cols][mid % cols]` in O(1) space."
+
+stories:
+  - id: s2d-divide-by-rows-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Using `mid // m` Instead of `mid // n` (Columns)"
+    context: "A tiled texture lookup table mapped flat tile IDs back into `(row, col)` page offsets."
+    trap: "It passed every square test matrix (`4x4`), then crashed out-of-bounds in production on `3x8` non-square shards."
+    resolution: "Compute `row, col = divmod(mid, n)` using column count `n`, never row count `m`."
+    takeaway: "Stride length in row-major order is always the number of columns (`n`), never rows (`m`)."
+  - id: s2d-flatten-alloc-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Concatenating Matrix Rows Before Searching"
+    context: "Code built `flat = [x for row in matrix for x in row]` before probing."
+    trap: "Materializing the flattened array spent O(m * n) time and memory up front, violating O(log(m * n)) time completely."
+    resolution: "Keep the matrix untouched in memory and compute `matrix[mid // n][mid % n]` on the fly."
+    takeaway: "Virtual coordinate arithmetic preserves strict O(1) memory while searching across dimensions."
+  - id: s2d-sst-partition-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "One Logarithmic Search Beats Two-Stage Row + Col Confusion"
+    context: "Row-first lookup needs one lower-bound edge case (`row_hi`), plus empty/single-row checks, then a second pass."
+    trap: "Handling `target < matrix[0][0]` or wrong row boundary breaks two-pass indexing easily."
+    resolution: "Treating the entire monotonic grid as `[0, m*n - 1]` collapses two tricky loops into one standard pass."
+    takeaway: "When rows continue monotonically across boundaries, search the virtual 1D index range in one clean pass."

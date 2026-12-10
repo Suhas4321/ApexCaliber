@@ -237,3 +237,44 @@ twist:
 
 viz:
   title: "Leftmost Prefix Composite Index Rule"
+
+complexity_story:
+  trigger: between 0 and 10 column names
+  title: Why Querying `(status, created_at)` Skips an Index Built on `(user_id, status, created_at)`
+  summary: Even across indexes up to `10` columns wide, a B+Tree orders keys lexicographically from column 0; omitting
+    the leftmost prefix (`user_id`) breaks ordered navigation completely unless an index starts with your leading
+    predicate.
+  rule: 'Place equality columns first, put the high-selectivity/most-queried column on the left, and put range/sort
+    columns last (`ESR` rule: Equality -> Sort -> Range).'
+stories:
+- id: cidx-left-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: '`WHERE tenant_id` Fast, `WHERE status = ''FAILED''` Timed Out Every Alert Cron'
+  context: An orders table had `INDEX (tenant_id, status, created_at)`, which made per-tenant dashboards instant.
+  trap: When an ops cron queried `WHERE status = 'FAILED' AND created_at > NOW() - INTERVAL '5m'` across ALL tenants,
+    skipping `tenant_id` forced a full 50M-row sequential scan!
+  resolution: Adding a partial/dedicated index `ON orders (status, created_at) WHERE status = 'FAILED'` gave ops
+    sub-5ms alerts with negligible write overhead.
+  takeaway: Composite `(A, B, C)` serves `(A)`, `(A, B)`, and `(A, B, C)`—NOT `(B)` or `(B, C)` alone.
+- id: cidx-all-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Indexing Every Single Individual Column Instead of One Ordered Composite Key
+  context: Not trusting composite order, an engineer created 6 separate single-column indexes on one high-write
+    table.
+  trap: Inserts slowed by 5x maintaining 6 B-Trees while complex queries still fell back to slow bitmap merges and
+    disk bloat.
+  resolution: Consolidating queries under 2 carefully ordered composite `(equality, sort, range)` indexes tripled
+    write throughput.
+  takeaway: Prefer fewer purposeful composite indexes (`Equality, Sort, Range`) over indexing every column individually.
+- id: cidx-esr-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Applying the ESR Rule Cut Feed Query IOPS by 94%
+  context: Changing a timeline index from `(created_at, user_id)` (range before equality!) to `(user_id, created_at
+    DESC)` stopped scanning every user's recent feed entries.
+  trap: Range-first B-Tree ordering scattered a single user's tweets across distant index leaf pages.
+  resolution: Putting equality (`user_id`) first clustered each user's timeline contiguously in disk leaves, turning
+    4,000 page reads into 3.
+  takeaway: Always order composite keys Equality first, then Range/Sort—never Range before Equality.

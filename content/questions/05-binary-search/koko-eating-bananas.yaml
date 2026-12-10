@@ -92,6 +92,17 @@ constraint_quiz:
     pile. Binary searching the speed needs about log₂(10⁹) ≈ 30 checks of O(N) each, around
     3 × 10⁵ steps.
 
+speed_check:
+  steps: 1.0e+13
+
+scale:
+  n: 10000
+  count_n: 50
+  n_name: the number of piles
+  make: |
+    def make(n, rng):
+        piles = [rng.randint(1, 10**9) for _ in range(n)]
+        return [piles, n + rng.randint(0, n)]
 pattern_quiz:
   prompt: >-
     You need the minimum speed such that a total time stays within a limit, and a higher speed
@@ -133,13 +144,12 @@ drills:
     skill: setup
     goal: Compute the total hours at a fixed speed k with integer ceiling division.
     instructions: |
-      Return the total number of hours Koko needs to finish all piles at speed `k`.
+      Return the total number of hours needed to finish all piles at fixed speed `k`.
 
-      A pile of `p` bananas takes `ceil(p / k)` hours: a half-eaten pile still burns a whole
-      hour. Write it as `(p + k - 1) // k`. That stays in exact integers, unlike
-      `math.ceil(p / k)`, which goes through floating point and can round wrongly for values
-      near 10¹⁸ (and in Java/C++ `p / k` silently floors). This function is the cost model
-      that the whole binary search is built on.
+      A pile of `p` items takes `ceil(p / k)` hours: a partial remainder still burns a full hour.
+      Write `(p + k - 1) // k` to stay in exact integers, unlike `math.ceil(p / k)`, which uses
+      floating point and can lose precision near 10¹⁸ (and in Java/C++ `p / k` floors). This helper
+      scores any candidate speed `k`.
     function:
       name: hoursAtSpeed
       params: [{name: piles}, {name: k}]
@@ -166,14 +176,13 @@ drills:
     skill: core
     goal: Evaluate feasible(k) = hours(k) <= h for every k and see that it flips from False to True exactly once.
     instructions: |
-      Return a list whose entry `k - 1` is `True` if Koko can finish within `h` hours at
+      Return a list whose entry `k - 1` is `True` if all piles finish within `h` hours at
       speed `k`, for every `k` from `1` to `max(piles)`.
 
-      Look at the output: it's always some `False`s followed only by `True`s. That shape is
-      the whole justification for binary search on the answer. A faster speed can never need
-      more hours, so once a speed works, every faster speed works too. If the list could go
-      `T F T`, binary search would be wrong. Always convince yourself the predicate is
-      monotonic before you reach for this pattern.
+      Look at the output: it is always zero or more `False`s followed exclusively by `True`s.
+      A faster speed can never take *more* hours, so once a threshold works, every faster speed
+      works too. Whenever a yes/no helper stays monotonic like `F, F, T, T` (never `T F T`),
+      you can halve the candidate range instead of testing every speed one by one.
     function:
       name: feasibilityMap
       params: [{name: piles}, {name: h}]
@@ -200,15 +209,12 @@ drills:
     skill: edge
     goal: Write the lower-bound loop (lo < hi, hi = mid, lo = mid + 1) that returns the first True in a monotonic list.
     instructions: |
-      `flags` is monotonic: some `False`s, then only `True`s. Return the index of the first
-      `True`, or `len(flags)` if there is none. Use binary search, not a scan.
+      `flags` is monotonic: zero or more `False`s, then only `True`s. Return the index of the
+      first `True`, or `len(flags)` if none exists, in O(log n) probes without scanning.
 
-      Start with `lo, hi = 0, len(flags)` (index `len(flags)` stands for "no True at all").
-      If `flags[mid]` is `True`, the answer is `mid` or something left of it, so set
-      `hi = mid`, **not** `mid - 1`, or you may jump past the answer. If it's `False`, the
-      answer is strictly right, so `lo = mid + 1`. When `lo == hi` the window holds exactly
-      one candidate: return `lo`. In Koko, `flags[k]` is replaced by `hours(k) <= h`, and
-      `hi = max(piles)` is always feasible, so no "none" case is needed.
+      Start with `lo, hi = 0, len(flags)` (`len(flags)` stands for "none found"). If `flags[mid]`
+      is `True`, keep `mid` in play by setting `hi = mid` (never `mid - 1`, which skips a valid
+      first match). If `False`, move strictly right with `lo = mid + 1`. Exit at `lo == hi`.
     function:
       name: firstTrue
       params: [{name: flags}]
@@ -302,6 +308,17 @@ solution:
                     return k
             return max(piles)
 
+ladder:
+- name: "Try every speed from 1 up"
+  idea: "Check speed 1, 2, 3… until Koko finishes in time. With piles up to 10⁹ that can mean a billion tries."
+  time: "O(N · M)"
+  space: "O(1)"
+  same_as: brute_force
+- name: "Binary search the speed"
+  idea: "If a speed works, every faster speed works too. So halve the range of speeds each time: about 30 checks of N piles."
+  time: "O(N log M)"
+  space: "O(1)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "Each hour she works on a single pile, so a pile of p at speed k takes ceil of
   p over k hours, and leftover time in that hour is wasted. h is at least the number of piles,
@@ -342,3 +359,37 @@ viz:
   # so the visualizer doesn't draw a misleading [lo..hi] box over the piles array.
   window: null  # lo/hi are answer values, not indices: no range box
   watch: [lo, hi, mid, k, hours, h]
+
+complexity_story:
+  trigger: "1 <= piles[i] <= 10^9"
+  title: "Trying Speeds 1..10^9 Stalls Worker Autoscalers"
+  summary: >-
+    Testing eating speeds one by one up to max(piles) = 10^9 would trigger 10^13 pile checks
+    against 10^4 piles, stalling even simple queries.
+  rule: "Halve the answer interval `[1, max(piles)]` in ~30 monotonic `feasible(k)` probes for `O(N log M)` runtime."
+
+stories:
+  - id: koko-hi-mid-minus-one-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Setting `hi = mid - 1` Skips the Optimal Speed"
+    context: "A worker-pool right-sizer searched `[1, max_batch]` for the minimum throughput meeting an SLA deadline."
+    trap: "On a feasible midpoint `hours(mid) <= h`, code set `hi = mid - 1` and discarded the minimal valid speed itself."
+    resolution: "Shrink the upper bound with `hi = mid` whenever `mid` succeeds so the candidate stays inside the active window."
+    takeaway: "In first-True monotonic search, keep feasible `mid` alive (`hi = mid`); only move `+1` on failures (`lo = mid + 1`)."
+  - id: koko-sum-overflow-ceil-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Using `math.ceil(p / k)` and 32-Bit Hour Sums"
+    context: "Handler totaled hours using float division `math.ceil(p / k)` with `lo = 0` or signed 32-bit counters."
+    trap: "Large integer quotients lose float precision (`>= 2^53`), `lo = 0` triggers ZeroDivisionError, and 32-bit hours overflow past `2^31`."
+    resolution: "Use `lo = 1`, compute integer ceil `(p + k - 1) // k`, and keep accumulators 64-bit safe."
+    takeaway: "Replace float `ceil(p / k)` with `(p + k - 1) // k` and keep `lo >= 1` for divisor safety."
+  - id: koko-worker-autoscaler-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Minimum Consumer Concurrency for SLA Batch Draining"
+    context: "CI job schedulers and Kafka partition throttlers pick the lowest worker speed finishing backlog before a target SLA window."
+    trap: "Linear trial loops over speed tiers scale poorly when job sizes span orders of magnitude."
+    resolution: "Because higher speed monotonically lowers total drain time, logarithmic probing over `[1, max_job]` converges in ~30 passes."
+    takeaway: "Any 'smallest capacity/rate finishing within deadline H' minimizes over monotonic feasibility."

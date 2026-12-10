@@ -1,5 +1,9 @@
 # ApexCaliber — World 13 Engineering & Pedagogical Specification
 
+> **Legacy per-world RFC (Nov 2026) — status under Curriculum v3 (7 Dec 2026):** kept, but the Python track is **unscheduled** in v3 (MASTER_PLAN D7). Owning blueprint: Python (`python_data`).
+> **Do not reuse the "Real-World Incident" below as lesson content.** It names a company/product without a cited public postmortem. v3 requires such scenarios to be rewritten as a labelled *Illustrative Scenario* (PEDAGOGY_GUIDE § 1, § 8 rule 5).
+
+
 <text color="secondary" size="xs" weight="medium">RFC W13-001 · PYTHON PYOBJECT INTERNALS, LIST MATERIALIZATION & LAZY GENERATOR STREAMING · V1.0</text>
 
 <badge color="success">Phase 5: Production Workflows, Python Internals & Auth</badge>

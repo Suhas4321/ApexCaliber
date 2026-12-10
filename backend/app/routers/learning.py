@@ -2,12 +2,14 @@
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_session
-from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonPrerequisite, LessonProgress, Progress, Question, utcnow
+from app.auth import LOCAL_USER_ID, optional_student, require_student
+from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonPrerequisite, LessonProgress, Progress, Question, World, utcnow
 from app.services.backup_manager import auto_dump
+from app.services.learning_paths import lesson_aliases
 
 router = APIRouter(prefix="/api", tags=["learning"])
 
@@ -16,37 +18,80 @@ class CheckAnswer(BaseModel):
     answer: int = Field(ge=0)
 
 
-def _mastered(session: Session) -> set[str]:
-    return set(session.scalars(select(LessonProgress.lesson_id).where(LessonProgress.mastered.is_(True))))
+def _mastered(session: Session, user_id: str | None = LOCAL_USER_ID) -> set[str]:
+    if user_id is None:
+        return set()
+    return set(session.scalars(select(LessonProgress.lesson_id).where(
+        LessonProgress.user_id == user_id, LessonProgress.mastered.is_(True))))
 
 
-def required_lessons(session: Session, slug: str) -> list[dict]:
-    rows = session.execute(
-        select(Lesson.id, Lesson.title, LessonProgress.mastered)
-        .join(ChallengePrerequisite, ChallengePrerequisite.lesson_id == Lesson.id)
-        .outerjoin(LessonProgress, LessonProgress.lesson_id == Lesson.id)
+def _ordered_prerequisites(session: Session, targets: list[str]) -> list[str]:
+    """Return the full prerequisite chain with every parent before its child."""
+    edges = session.execute(select(LessonPrerequisite.lesson_id, LessonPrerequisite.prerequisite_id)).all()
+    lesson_positions = {
+        lesson_id: (module_position, lesson_position, lesson_id)
+        for lesson_id, module_position, lesson_position in session.execute(
+            select(Lesson.id, LearningModule.position, Lesson.position)
+            .join(LearningModule, LearningModule.id == Lesson.module_id)
+        )
+    }
+    parents: dict[str, list[str]] = {}
+    for lesson_id, parent_id in edges:
+        parents.setdefault(lesson_id, []).append(parent_id)
+    order: list[str] = []
+    seen: set[str] = set()
+
+    def visit(lesson_id: str) -> None:
+        if lesson_id in seen:
+            return
+        seen.add(lesson_id)
+        for parent_id in sorted(parents.get(lesson_id, []), key=lesson_positions.__getitem__):
+            visit(parent_id)
+        order.append(lesson_id)
+
+    for lesson_id in sorted(targets, key=lesson_positions.__getitem__):
+        visit(lesson_id)
+    return order
+
+
+def required_lessons(session: Session, slug: str, user_id: str | None = LOCAL_USER_ID) -> list[dict]:
+    targets = session.scalars(
+        select(ChallengePrerequisite.lesson_id)
         .where(ChallengePrerequisite.question_slug == slug)
-        .order_by(Lesson.position)
+        .order_by(ChallengePrerequisite.lesson_id)
     ).all()
-    return [{"id": lesson_id, "title": title, "mastered": bool(mastered)} for lesson_id, title, mastered in rows]
+    ordered = _ordered_prerequisites(session, list(targets))
+    if not ordered:
+        return []
+    details = session.execute(
+        select(Lesson.id, Lesson.title, LessonProgress.mastered)
+        .outerjoin(LessonProgress, and_(LessonProgress.lesson_id == Lesson.id,
+                                        LessonProgress.user_id == (user_id or "")))
+        .where(Lesson.id.in_(ordered))
+    ).all()
+    by_id = {lesson_id: {"id": lesson_id, "title": title, "mastered": bool(mastered)}
+             for lesson_id, title, mastered in details}
+    return [by_id[lesson_id] for lesson_id in ordered]
 
 
 @router.get("/learning-paths/summary")
-def learning_summary(session: Session = Depends(get_session)):
+def learning_summary(session: Session = Depends(get_session), user_id: str | None = Depends(optional_student)):
     total_concepts = session.scalar(select(func.count()).select_from(Lesson)) or 0
-    concepts_mastered = session.scalar(select(func.count()).select_from(LessonProgress).where(LessonProgress.mastered.is_(True))) or 0
+    concepts_mastered = session.scalar(select(func.count()).select_from(LessonProgress).where(
+        LessonProgress.user_id == (user_id or ""), LessonProgress.mastered.is_(True))) or 0
     total_challenges = session.scalar(select(func.count()).select_from(Question)) or 0
-    challenges_solved = session.scalar(select(func.count()).select_from(Progress).where(Progress.solved.is_(True))) or 0
+    challenges_solved = session.scalar(select(func.count()).select_from(Progress).where(
+        Progress.user_id == (user_id or ""), Progress.solved.is_(True))) or 0
     return {"concepts_mastered": concepts_mastered, "total_concepts": total_concepts,
             "challenges_solved": challenges_solved, "total_challenges": total_challenges}
 
 
 @router.get("/learning-paths/{citadel_id}")
-def learning_path(citadel_id: str, session: Session = Depends(get_session)):
+def learning_path(citadel_id: str, session: Session = Depends(get_session), user_id: str | None = Depends(optional_student)):
     modules = session.scalars(select(LearningModule).where(LearningModule.citadel_id == citadel_id).order_by(LearningModule.position)).all()
     if not modules:
         raise HTTPException(404, "No authored learning path for this citadel yet")
-    mastered = _mastered(session)
+    mastered = _mastered(session, user_id)
     edges = session.execute(select(LessonPrerequisite.lesson_id, LessonPrerequisite.prerequisite_id)).all()
     parents: dict[str, list[str]] = {}
     for lesson_id, parent in edges:
@@ -57,10 +102,21 @@ def learning_path(citadel_id: str, session: Session = Depends(get_session)):
     for module in modules:
         lessons = session.scalars(select(Lesson).where(Lesson.module_id == module.id).order_by(Lesson.position)).all()
         completed = all(lesson.id in mastered for lesson in lessons)
+        linked_questions = session.execute(
+            select(Question.slug, Question.title)
+            .join(ChallengePrerequisite, ChallengePrerequisite.question_slug == Question.slug)
+            .join(Lesson, Lesson.id == ChallengePrerequisite.lesson_id)
+            .join(World, World.id == Question.world_id)
+            .where(Lesson.module_id == module.id, World.status != "archived")
+            .order_by(Question.world_id, Question.position)
+        ).all()
+        practice_challenges = list({slug: {"slug": slug, "title": title}
+                                    for slug, title in linked_questions}.values())
         output.append({
             "id": module.id, "title": module.title, "summary": module.summary,
             "position": module.position, "completed": completed,
             "cue_card": module.cue_card if completed else None,
+            "practice_challenges": practice_challenges,
             "lessons": [{"id": lesson.id, "title": lesson.title, "summary": lesson.summary,
                          "position": lesson.position, "mastered": lesson.id in mastered,
                          "prerequisites": parents.get(lesson.id, []),
@@ -72,32 +128,49 @@ def learning_path(citadel_id: str, session: Session = Depends(get_session)):
 
 
 @router.get("/lessons/{lesson_id}")
-def lesson_detail(lesson_id: str, session: Session = Depends(get_session)):
-    lesson = session.get(Lesson, lesson_id)
+def lesson_detail(lesson_id: str, session: Session = Depends(get_session), user_id: str | None = Depends(optional_student)):
+    lesson = session.get(Lesson, lesson_id) or session.get(Lesson, lesson_aliases(session).get(lesson_id, ""))
     if not lesson:
         raise HTTPException(404, "Unknown lesson")
+    lesson_id = lesson.id  # an old id resolves to the lesson that replaced it
     parents = session.scalars(select(LessonPrerequisite.prerequisite_id).where(LessonPrerequisite.lesson_id == lesson_id)).all()
-    prerequisite_titles = dict(session.execute(select(Lesson.id, Lesson.title).where(Lesson.id.in_(parents))).all()) if parents else {}
-    mastered = _mastered(session)
-    progress = session.get(LessonProgress, lesson_id)
+    prerequisite_chain = _ordered_prerequisites(session, list(parents))
+    prerequisite_titles = dict(session.execute(select(Lesson.id, Lesson.title).where(Lesson.id.in_(prerequisite_chain))).all()) if prerequisite_chain else {}
+    mastered = _mastered(session, user_id)
+    progress = session.get(LessonProgress, (user_id, lesson_id)) if user_id else None
     content = dict(lesson.content)
     content["checks"] = [{"prompt": item["prompt"], "choices": item["choices"]} for item in content["checks"]]
     module = session.get(LearningModule, lesson.module_id)
+    practice_slugs = content.pop("practice", None) or []
+    practice_rows = {q.slug: q for q in session.scalars(select(Question).where(Question.slug.in_(practice_slugs)))} if practice_slugs else {}
+    practice_questions = [{"slug": s, "title": practice_rows[s].title, "difficulty": practice_rows[s].difficulty}
+                          for s in practice_slugs if s in practice_rows]
     return {"id": lesson.id, "module_id": lesson.module_id, "citadel_id": module.citadel_id, "title": lesson.title,
             "summary": lesson.summary, "position": lesson.position, "content": content,
             "prerequisites": list(parents),
-            "prerequisite_details": [{"id": parent, "title": prerequisite_titles[parent], "mastered": parent in mastered} for parent in parents],
+            "prerequisite_details": [{"id": parent, "title": prerequisite_titles[parent], "mastered": parent in mastered} for parent in prerequisite_chain],
             "ready": all(parent in mastered for parent in parents),
-            "passed_checks": progress.passed_checks if progress else [], "mastered": bool(progress and progress.mastered)}
+            "passed_checks": progress.passed_checks if progress else [], "mastered": bool(progress and progress.mastered),
+            "practice_questions": practice_questions}
+
+
+def practice_lessons(session: Session, slug: str) -> list[dict]:
+    """Lessons that list this question under `practice` (the reverse of the soft lesson -> practice link)."""
+    out = []
+    for lesson in session.scalars(select(Lesson).order_by(Lesson.module_id, Lesson.position)):
+        if slug in ((lesson.content or {}).get("practice") or []):
+            out.append({"id": lesson.id, "title": lesson.title})
+    return out
 
 
 @router.post("/lessons/{lesson_id}/checks/{check_index}")
-def check_lesson(lesson_id: str, check_index: int, body: CheckAnswer, session: Session = Depends(get_session)):
-    lesson = session.get(Lesson, lesson_id)
+def check_lesson(lesson_id: str, check_index: int, body: CheckAnswer, session: Session = Depends(get_session), user_id: str = Depends(require_student)):
+    lesson = session.get(Lesson, lesson_id) or session.get(Lesson, lesson_aliases(session).get(lesson_id, ""))
     if not lesson:
         raise HTTPException(404, "Unknown lesson")
+    lesson_id = lesson.id  # an old id resolves to the lesson that replaced it
     parents = session.scalars(select(LessonPrerequisite.prerequisite_id).where(LessonPrerequisite.lesson_id == lesson_id)).all()
-    mastered = _mastered(session)
+    mastered = _mastered(session, user_id)
     if any(parent not in mastered for parent in parents):
         raise HTTPException(409, "Complete the prerequisite lessons first")
     checks = lesson.content["checks"]
@@ -107,7 +180,7 @@ def check_lesson(lesson_id: str, check_index: int, body: CheckAnswer, session: S
     if body.answer >= len(check["choices"]):
         raise HTTPException(422, "Answer is outside the choices")
     correct = body.answer == check["answer"]
-    progress = session.get(LessonProgress, lesson_id) or LessonProgress(lesson_id=lesson_id, passed_checks=[])
+    progress = session.get(LessonProgress, (user_id, lesson_id)) or LessonProgress(user_id=user_id, lesson_id=lesson_id, passed_checks=[])
     passed = set(progress.passed_checks or [])
     if correct:
         passed.add(check_index)
@@ -120,3 +193,27 @@ def check_lesson(lesson_id: str, check_index: int, body: CheckAnswer, session: S
     auto_dump(session)
     return {"correct": correct, "explanation": check["explanation"],
             "passed_checks": progress.passed_checks, "mastered": progress.mastered}
+
+
+@router.post("/learning-paths/{citadel_id}/fast-track")
+def fast_track_citadel(citadel_id: str, session: Session = Depends(get_session), user_id: str = Depends(require_student)):
+    """Mark all foundational lessons in a citadel as mastered for experienced learners."""
+    modules = session.scalars(select(LearningModule).where(LearningModule.citadel_id == citadel_id)).all()
+    if not modules:
+        raise HTTPException(404, "No authored learning path for this citadel yet")
+    module_ids = [m.id for m in modules]
+    lessons = session.scalars(select(Lesson).where(Lesson.module_id.in_(module_ids))).all()
+    now = utcnow()
+    for lesson in lessons:
+        progress = session.get(LessonProgress, (user_id, lesson.id)) or LessonProgress(
+            user_id=user_id, lesson_id=lesson.id, passed_checks=[]
+        )
+        checks_count = len((lesson.content or {}).get("checks", []))
+        progress.passed_checks = list(range(checks_count))
+        progress.mastered = True
+        if progress.mastered_at is None:
+            progress.mastered_at = now
+        session.add(progress)
+    session.commit()
+    auto_dump(session)
+    return {"citadel_id": citadel_id, "mastered_count": len(lessons), "unlocked": True}

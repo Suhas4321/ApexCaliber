@@ -25,7 +25,7 @@ concept:
     Keep dp[i][state] = best profit at the end of day i in that state, and each state's value
     is the best over the arrows coming into it.
   real_world: >-
-    Order-management systems in trading platforms (Zerodha Kite, Groww) model every order as a
+    Order-management systems in trading platforms model every order as a
     state machine (open, partially filled, filled, cancelled) with rules on which transitions
     are legal. The "best score per state per time step" table is the Viterbi algorithm, which
     decodes speech recognisers and hidden Markov models, and the same idea plans retry
@@ -86,6 +86,15 @@ constraint_quiz:
     three numbers per day, so O(n) is enough. Sorting throws away time order, and you can't
     sell before you buy.
 
+speed_check:
+  steps: 1.0e+100
+
+scale:
+  n: 5000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        return [[rng.randint(0, 1000) for _ in range(n)]]
 pattern_quiz:
   prompt: >-
     Unlimited transactions, at most one share held at a time, and after a sale you're blocked
@@ -317,6 +326,29 @@ solution:
 
             return best(0, False)
 
+ladder:
+- name: "Plain recursion"
+  idea: "On each day, holding or not, try every allowed move. The same (day, holding) states are solved again and again."
+  time: "O(2^N)"
+  space: "O(N)"
+  same_as: brute_force
+- name: "Three states per day (table)"
+  idea: "Track the best profit for holding, just sold and resting at the end of each day."
+  time: "O(N)"
+  space: "O(N)"
+  same_as: solution
+- name: "Three variables"
+  idea: "Each day only needs yesterday’s three values, so keep just those."
+  time: "O(N)"
+  space: "O(1)"
+  code:
+    python: |
+      class Solution:
+          def maxProfit(self, prices: List[int]) -> int:
+              hold, sold, rest = -prices[0], 0, 0
+              for p in prices[1:]:
+                  hold, sold, rest = max(hold, rest - p), hold + p, max(rest, sold)
+              return max(sold, rest)
 pitch_script: |
   **(Clarify)** "I can do any number of transactions, hold at most one share, and after a sell
   I can't buy the next day. Can I sell and do nothing for several days? Yes, the cooldown is
@@ -356,3 +388,35 @@ viz:
   col_labels: states
   label_offset: 0
   watch: [i]
+
+complexity_story:
+  trigger: "5000"
+  title: "Why N <= 5,000 Rejects Exponential Decision Trees"
+  summary: "Branching buy/sell/hold choices across 5,000 days produces `3^5000` timelines. A three-state machine collapses all history into 3 ints per day."
+  rule: "Track daily `(hold, sold, rest)` profit tuples in `O(N)` time and `O(1)` rolling space."
+
+stories:
+  - id: stcd-inplace-overwrite-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Updating State Scalars In-Place Skips the Mandatory Cooldown Day"
+    context: "A market-maker bot rebalanced daily positions (`hold`, `sold`, `rest`) sequentially in-place without saving prior values."
+    trap: "Writing `sold = hold + p` BEFORE `rest = max(rest, sold)` let today's sell bleed into today's `rest`, enabling back-to-back trades."
+    resolution: "Unpack a simultaneous tuple update (`hold, sold, rest = max(hold, rest - p), hold + p, max(rest, sold)`) so every RHS reads yesterday's values."
+    takeaway: "Always compute next states strictly from yesterday's saved tuple rather than sequential scalar mutations."
+  - id: stcd-greedy-peaks-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Taking Greedy Local Upticks Blind to Day-After Rallies"
+    context: "A swing-trade heuristic locked in a `$1` rise immediately rather than skipping cooldown across an impending breakout."
+    trap: "Selling early forced a mandatory cooldown freeze right through the highest single-day spike."
+    resolution: "Model finite automaton modes (`hold`, `sold`, `rest`) explicitly so DP evaluates cooldown opportunity cost automatically."
+    takeaway: "When actions lock out future turns, expand DP states (`hold / cooldown / free`) instead of lookback hacks."
+  - id: stcd-fsm-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Three-State Finite Automaton in O(1) Memory"
+    context: "A cloud spot-instance bidder tracks long-horizon commitment windows via a clean three-node state machine."
+    trap: "Scanning lookback offsets (`dp[i - 2]`) bloats code and invites tricky index-`0`/`1` edge errors."
+    resolution: "Maintain rolling `(hold, sold, rest)` scalars (`hold = -prices[0], sold = 0, rest = 0`) in one `O(N)` pass."
+    takeaway: "Finite-state DP unifies cooldowns, transaction fees (#714), and k-buy caps cleanly."

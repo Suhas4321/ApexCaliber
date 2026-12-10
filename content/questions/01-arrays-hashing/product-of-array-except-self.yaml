@@ -77,6 +77,20 @@ constraint_quiz:
     and is slower than required. O(1) is impossible because you must produce N outputs. Two
     linear sweeps (prefix then suffix) give O(N).
 
+speed_check:
+  steps: 1.0e+10
+
+scale:
+  n: 100000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        # Mostly 1 and -1 so every product stays small, a few 2s, and one 0 somewhere.
+        nums = [rng.choice((1, -1)) for _ in range(n)]
+        for i in rng.sample(range(n), min(n, 20)):
+            nums[i] = 2
+        nums[rng.randrange(n)] = 0
+        return [nums]
 pattern_quiz:
   prompt: >-
     Each answer[i] combines everything except position i, division is banned, and the result
@@ -123,9 +137,8 @@ drills:
       Return a list `out` where `out[i]` is the product of `nums[0] * ... * nums[i-1]`, and
       `out[0] = 1` because nothing is to the left of index 0.
 
-      This is the left half of every answer. The detail that matters is **exclusive**: write
-      the running product into `out[i]` *before* multiplying in `nums[i]`, so index i never
-      includes itself.
+      This builds an **exclusive** left scan: record the running total into `out[i]`
+      *before* multiplying in `nums[i]`, so index `i` stays cleanly excluded from its own slot.
     function:
       name: prefixProducts
       params: [{name: nums}]
@@ -156,9 +169,8 @@ drills:
       Return a list `out` where `out[i]` is the product of `nums[i+1] * ... * nums[n-1]`, and
       `out[n-1] = 1` because nothing is to the right of the last index.
 
-      This is the right half of every answer, and the mirror image of the prefix drill. Loop
-      with `range(n - 1, -1, -1)`, and again record before you multiply, so index i is
-      excluded from its own suffix.
+      Mirror the left sweep backwards using `range(n - 1, -1, -1)`, recording `suffix`
+      *before* updating `suffix *= nums[i]` so index `i` excludes itself.
     function:
       name: suffixProducts
       params: [{name: nums}]
@@ -187,17 +199,13 @@ drills:
     skill: edge
     goal: Multiply a running suffix into an array that already holds prefix products, in place.
     instructions: |
-      `answer` already holds the exclusive prefix products of `nums` (the output of the first
-      drill). Walk from right to left with a running `suffix` variable, multiply it into
-      `answer[i]`, and return `answer`. Now `answer[i]` is the product of everything except
-      `nums[i]`, and you never needed a separate suffix array.
+      `answer` holds cumulative values to the left of each index. Walk right to left with a
+      running `suffix` scalar, multiply it into `answer[i]`, and return `answer` without
+      allocating a second suffix array.
 
-      Two things to get right. Order: do `answer[i] *= suffix` **before** `suffix *= nums[i]`,
-      or index i multiplies itself in. Zeros: no special case is needed. With one zero at
-      position z, every prefix or suffix that crosses z becomes 0, so only `answer[z]` stays
-      non-zero. With two or more zeros, every index has a zero on at least one side, so all
-      answers are 0. This is exactly why division (total ÷ nums[i]) fails and this approach
-      doesn't.
+      Two edge rules matter: multiply `answer[i] *= suffix` **before** `suffix *= nums[i]`,
+      and let zeros propagate naturally (one zero zeroes every index except its own; two zeros
+      zero everything—breaking naive total-product division completely).
     function:
       name: applySuffix
       params: [{name: nums}, {name: answer}]
@@ -283,6 +291,32 @@ solution:
                 answer.append(p)
             return answer
 
+ladder:
+- name: "Multiply everything else"
+  idea: "For each position, multiply all the other numbers. N products of N − 1 numbers each."
+  time: "O(N²)"
+  space: "O(1) extra"
+  same_as: brute_force
+- name: "Left products and right products"
+  idea: "Build `left[i]` (product of everything before `i`) and `right[i]` (everything after). The answer is `left[i] * right[i]`."
+  time: "O(N)"
+  space: "O(N)"
+  code:
+    python: |
+      class Solution:
+          def productExceptSelf(self, nums: List[int]) -> List[int]:
+              n = len(nums)
+              left, right = [1] * n, [1] * n
+              for i in range(1, n):
+                  left[i] = left[i - 1] * nums[i - 1]
+              for i in range(n - 2, -1, -1):
+                  right[i] = right[i + 1] * nums[i + 1]
+              return [left[i] * right[i] for i in range(n)]
+- name: "Reuse the answer array"
+  idea: "Write the left products straight into the answer, then sweep from the right with one running number."
+  time: "O(N)"
+  space: "O(1) extra"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "Just to confirm: no division allowed, the array can contain zeros and
   negatives, all partial products fit in 32 bits, and the output array doesn't count as
@@ -319,3 +353,35 @@ viz:
   arrays: [nums, answer]
   pointers: [i]
   watch: [prefix, suffix]
+
+complexity_story:
+  trigger: "10^5"
+  title: "Why 10^5 Elements Ban Both Nested Products & Division"
+  summary: "Recomputing every product except i runs ~10^10 multiplications (timeout), while computing total_product // nums[i] violates the division ban and crashes with ZeroDivisionError on 0."
+  rule: "Carry cumulative exclusive prefix and suffix sweeps in O(N) time and O(1) extra scalar space."
+
+stories:
+  - id: paes-zero-div-bug
+    kind: production-bug
+    tag: 2 AM BUG
+    title: "Multiplying Everything Then Dividing Crashed on Zero Factors"
+    context: "A fare engine computed total surge weight once and divided by `factors[i]` to test removing each pricing rule."
+    trap: "The first time a promo disabled a fee stage (`factors[i] = 0`), integer division raised `ZeroDivisionError` in production checkout."
+    resolution: "Computing left-cumulative and right-cumulative exclusive products avoided division completely and handled zero/double-zero lists with zero branches."
+    takeaway: "Exclusive prefix x suffix sweeps handle zeros cleanly without division."
+  - id: paes-extra-arrays-wrong
+    kind: wrong-pattern
+    tag: WRONG PATTERN
+    title: "Allocating Three N-Length Lists on Constrained Pricing Kiosks"
+    context: "A billing library constructed full `left_prods`, `right_prods`, and `output` lists across 100k items."
+    trap: "Triple memory overhead tripped strict embedded memory caps on point-of-sale devices."
+    resolution: "Writing prefix passes directly into `answer` and folding suffix products from a single scalar cut extra RAM to O(1)."
+    takeaway: "Reuse the output list for prefix storage and track suffix state in one scalar."
+  - id: paes-feature-ablation-map
+    kind: system-map
+    tag: PRODUCTION MAP
+    title: "Leave-One-Out Attribution & A/B Pipeline Sensitivity"
+    context: "ML ranking pipelines evaluate how dropping each individual multiplicative signal affects the remaining stack score."
+    trap: "Re-running full feature multiplication N times quadratically scales latency with model depth."
+    resolution: "Precomputing cumulative prefix and suffix chains evaluates every single-feature exclusion in linear time."
+    takeaway: "Any associative leave-one-out range problem splits cleanly into left-prefix + right-suffix passes."

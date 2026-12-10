@@ -232,3 +232,40 @@ twist:
 
 viz:
   title: "JSON Tree Flattening"
+
+complexity_story:
+  trigger: between 1 and 10 levels
+  title: Why Unchecked Recursion Overflows on Pathological JSON Payloads
+  summary: Realistic telemetry spans `1..10` levels (`O(N)` nodes), but unvalidated attacker webhooks nested `1,200`
+    objects deep crash Python's default `1000`-frame recursion stack unless bounded or iterative.
+  rule: Track parent key path iteratively or safely bound depth (`O(N)` nodes) while formatting nested dicts/lists
+    deterministically.
+stories:
+- id: jsonflat-crash-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Deeply Nested Webhook Payload Raised RecursionError Across Every Celery Worker
+  context: A naive recursive telemetry flattener assumed partner webhook JSON stayed under 10 keys deep.
+  trap: A misconfigured integration looped self-referencing JSON 1,400 levels deep, crashing ingestion workers with
+    `RecursionError` and blocking the whole DLQ.
+  resolution: Switching to an explicit stack (`deque`/list stack) eliminated call-stack overflow and capped malformed
+    depth cleanly.
+  takeaway: Convert arbitrary-depth tree flatteners to an explicit stack (or reject depth > limit at ingress).
+- id: jsonflat-collide-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Dropping Parent Prefixes Causes Key Collisions on Nested Fields
+  context: To produce flat analytics tables, a script kept only leaf key names (`id`, `status`, `latency`).
+  trap: '`user.id` overwrote `order.id` and `payment.status` overwrote `job.status`, silently corrupting warehouse
+    analytics.'
+  resolution: Joining ancestor segments with `.` (`user.id`, `order.id`) preserves full hierarchy without key collision.
+  takeaway: Always preserve full dotted path prefixes—and choose a separator safe from collisions.
+- id: jsonflat-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Schema-Free JSON Telemetry Ingested Straight Into Columnar Postgres & Parquet Analytics
+  context: Event pipelines flatten arbitrary nested LLM span attributes into `dotted.key` metrics for fast dashboard
+    queries.
+  trap: Deeply nested JSONB paths previously defeated simple BI column exports and required expensive dynamic unpacking.
+  resolution: Canonical `O(N)` flattening turned heterogeneous SDK traces into flat searchable columns in one pass.
+  takeaway: Flattening nested JSON deterministically bridges flexible webhooks and rigid analytical stores.

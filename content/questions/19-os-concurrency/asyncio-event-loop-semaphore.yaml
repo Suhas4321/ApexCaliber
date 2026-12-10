@@ -1,6 +1,6 @@
 slug: asyncio-event-loop-semaphore
 lc: 9403
-citadel_id: os_concurrency
+citadel_id: python_data
 brick_layer: 3
 runner_type: python_practical
 
@@ -253,3 +253,44 @@ twist:
 
 viz:
   title: "Asyncio Semaphore Event Loop Timeline"
+
+complexity_story:
+  trigger: max_concurrency >= 1
+  title: Why Unbounded `asyncio.gather(*tasks)` Blows Downstreams & File Descriptors
+  summary: Launching `5,000` coroutines concurrently via `asyncio.gather` without `asyncio.Semaphore(K)` opens 5,000
+    simultaneous sockets—crashing Postgres/OpenAI with `429` or `Too many open files` instead of running `ceil(N
+    / K)` waves.
+  rule: Bound fan-out with `async with asyncio.Semaphore(max_concurrency):` so at most `K` tasks occupy sockets/connections
+    concurrently.
+stories:
+- id: asem-fd-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: '`asyncio.gather()` Over 2,000 Webhook URLs Exhausted Container Socket Limits'
+  context: A notification batch awaited `asyncio.gather(*(fetch(u) for u in users))` to maximize async concurrency.
+  trap: At peak morning digest, 2,000 concurrent TLS handshakes exhausted `ulimit -n` file descriptors and triggered
+    `429 Too Many Requests` across partners.
+  resolution: Wrapping each HTTP fetch in `async with asyncio.Semaphore(25):` kept latency fast while holding sockets
+    stable under 25.
+  takeaway: Async event loops still need backpressure—bound fan-out with `asyncio.Semaphore`.
+- id: asem-loop-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Chunking Fixed Batches (`gather(batch1); gather(batch2)`) Instead of Sliding Semaphore
+  context: 'To cap load, an engineer sliced 100 tasks into chunks of 10 sequentially (`for chunk in chunks(tasks,
+    10): await gather(...)`).'
+  trap: Nine fast tasks waited completely idle for one 10-second slow tail task in every batch, tripling total runtime!
+  resolution: Using `asyncio.Semaphore(10)` let the 11th task start the instant any single slot freed—keeping all
+    10 lanes full.
+  takeaway: Fixed sequential `gather` batches suffer head-of-line tail blocking; a Semaphore keeps concurrency sliding
+    smoothly.
+- id: asem-win-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Smooth Bounded Concurrency Against LLM API Rate Limits & DB Pools
+  context: Embedding backfill workers combine `asyncio.Semaphore(16)` with per-provider retry backoff to saturate
+    rate limits safely.
+  trap: Uncapped coroutines previously tripped instant OpenAI quota bans during document re-indexing.
+  resolution: Semaphore throttling ran continuous steady batches finishing 4x faster than synchronous queues with
+    zero 429 bans.
+  takeaway: Pair non-blocking async I/O with a bounded Semaphore matching downstream pool capacity.

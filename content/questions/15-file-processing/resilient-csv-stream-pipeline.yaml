@@ -287,3 +287,42 @@ twist:
 
 viz:
   title: "Resilient CSV Stream Pipeline"
+
+complexity_story:
+  trigger: 0 and 1000 lines
+  title: Why Naive `.split(',')` Corrupts Quoted CSV Fields & Crashing on Bad Rows Kills Batches
+  summary: Even across `<= 1000` CSV rows, `'Bengaluru, KA'` inside quotes breaks `.split(',')`, and letting one
+    malformed line raise uncaught drops 999 clean records.
+  rule: Use Python's RFC-4180 `csv` reader and isolate bad lines into dead-letter errors rather than aborting the
+    whole stream.
+stories:
+- id: csv-split-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Naive line.split(',') Shifted Columns Right Whenever Addresses Contained Commas
+  context: A partner merchant upload parser parsed lines using `row = line.split(',')` to extract amounts and GST
+    IDs.
+  trap: Every company name with `'Pvt, Ltd'` shifted columns by 1, turning tax rates into dollar amounts on valid
+    rows.
+  resolution: Replacing manual `.split(',')` with `csv.DictReader` handled quoted commas, escaped quotes, and CRLF
+    newlines seamlessly.
+  takeaway: Never parse CSV with `.split(',')`; always use a real CSV state machine like `csv.reader` / `DictReader`.
+- id: csv-abort-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Aborting an Entire 10,000-Row Partner Import Because Row 7 Had Invalid UTF-8 or Blank Cost
+  context: The pipeline raised unhandled `ValueError` at row 7 and discarded all 9,993 valid rows before committing.
+  trap: Operations teams had to manually hunt lines in Notepad while partners retried duplicate uploads.
+  resolution: Separating valid parsed rows from an explicit `errors` / dead-letter array let 9,993 valid rows land
+    cleanly while surfacing line 7 to the user.
+  takeaway: Stream parsers should quarantine malformed records with line numbers instead of crashing the batch.
+- id: csv-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Deterministic Stream Ingestion With Per-Row Validation & Quarantine Report
+  context: Partner catalog imports validate headers, coerce numeric fields safely, and return `{valid_rows, errors}`
+    cleanly.
+  trap: Silent `NaN` propagation previously broke downstream SQL inserts with cryptic constraint failures.
+  resolution: Explicit per-row boundary parsing catches bad rows early in `O(N * C)` while keeping valid catalogs
+    flowing.
+  takeaway: Clean CSV pipelines combine RFC-4180 parsing with row-level DLQ error reporting.

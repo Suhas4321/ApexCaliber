@@ -77,6 +77,15 @@ constraint_quiz:
     from one or two steps back. Binary search needs a monotonic yes/no question over a sorted
     space, and there isn't one here.
 
+speed_check:
+  steps: 1.0e+100
+
+scale:
+  n: 1000
+  count_n: 10
+  make: |
+    def make(n, rng):
+        return [[rng.randint(0, 999) for _ in range(n)]]
 pattern_quiz:
   prompt: >-
     A teammate suggests: "Start on the cheaper of steps 0 and 1, then always move to the
@@ -299,6 +308,17 @@ solution:
 
             return reach(len(cost))
 
+ladder:
+- name: "Plain recursion"
+  idea: "Cheapest way to reach step i is from i − 1 or i − 2; recomputed every time."
+  time: "O(2^N)"
+  space: "O(N)"
+  same_as: brute_force
+- name: "Table"
+  idea: "Fill dp[2..n] from the bottom, each from the two before it."
+  time: "O(N)"
+  space: "O(N)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So I pay cost of i when I leave step i, I can climb one or two steps per move,
   I can start on step 0 or 1 for free, and the top is just past the last step, index n. All
@@ -336,3 +356,35 @@ viz:
   table: dp
   col_labels: cost
   watch: [i, n]
+
+complexity_story:
+  trigger: "cost.length <= 1000"
+  title: "Why 1,000 Steps Favor Constant-Space Bottom-Up Over Call Stacks"
+  summary: "Branching step+1 vs step+2 explodes without DP; even memoized recursion nears Python's default stack depth (`1000`) at `len(cost) == 1000`."
+  rule: "Iterate `i` from `2` to `n` inclusive (past the array end!), rolling `prev2, prev1 = prev1, min(prev2, prev1) + ...` in `O(N)` / `O(1)`."
+
+stories:
+  - id: mccs-last-stair-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Stopping at Last Stair cost[n - 1] Instead of the Roof at Index n"
+    context: "A billing path router returned `dp[n - 1]` instead of jumping past the array end to `top = n`."
+    trap: "On `[10, 15, 20]`, stopping at `n - 1` forced paying `20` on the last hop instead of stepping clean over it from index `1` (`15`)."
+    resolution: "Treat the roof `n` as an extra step (`cost = 0`): loop `i` up to `n` inclusive or return `min(prev2, prev1)`."
+    takeaway: "The target 'top of the floor' sits ONE step past `cost[-1]`—so you can step off from either `n - 1` or `n - 2`."
+  - id: mccs-recursion-limit-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Top-Down Memo Recursion Hitting Python's 1,000-Frame Stack Cap"
+    context: "An engineer shipped `@cache def dfs(i)` starting at `dfs(len(cost))` with CPython's default recursion limit of `1000`."
+    trap: "Max-constraint arrays of `1,000` stairs crashed in production with `RecursionError` despite `O(N)` asymptotic complexity."
+    resolution: "Write a simple bottom-up `for i in range(2, len(cost) + 1)` loop cleanly immune to recursion limits."
+    takeaway: "At `N >= 1,000`, iterative bottom-up DP avoids Python call-stack overflows cleanly."
+  - id: mccs-nonmutating-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Non-Mutating Two-Register Rolling Climb"
+    context: "A latency estimator maintains `(prev2, prev1) = (0, 0)` representing min accumulated toll ending at `i - 2` and `i - 1`."
+    trap: "Mutating caller `cost[i]` in-place saves no big-O space while silently corrupting shared input arrays."
+    resolution: "Compute `nxt = min(prev1 + cost[i - 1], prev2 + cost[i - 2])` and slide `(prev2, prev1)` in `O(1)` read-only space."
+    takeaway: "Rolling two scalar integers achieves `O(1)` space without mutating caller inputs."

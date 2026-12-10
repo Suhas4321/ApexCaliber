@@ -109,6 +109,36 @@ export interface Quiz {
   explanation: string
 }
 
+export interface StoryCase {
+  id: string
+  kind: 'production-bug' | 'wrong-pattern' | 'architecture-win' | 'system-map'
+  tag: string
+  title: string
+  context: string
+  trap: string
+  resolution: string
+  takeaway?: string
+  /** A public write-up the story refers to (postmortem, engineering blog). */
+  source_label?: string
+  source_url?: string
+}
+
+export interface ComplexityStory {
+  title: string
+  summary: string
+  rule: string
+  trigger?: string | null
+}
+
+export interface LadderRung {
+  name: string
+  idea: string
+  time: string
+  space: string
+  same_as?: 'brute_force' | 'solution' | null
+  code?: Record<string, string>
+}
+
 export interface QuestionContent {
   slug: string
   lc: number
@@ -134,6 +164,10 @@ export interface QuestionContent {
     constraints: string[]
   }
   constraint_quiz: Quiz
+  /** Step 1: how many steps the simple way takes at the biggest input (Python does ~10^7 per second). */
+  speed_check?: { steps: number; note?: string | null }
+  scale?: { n: number; count_n: number; n_name?: string | null } | null
+  ladder?: LadderRung[]
   pattern_quiz: Quiz
   function: FunctionSpec
   starter_code: string
@@ -146,6 +180,8 @@ export interface QuestionContent {
   twist: { lc: number; title: string; why: string }
   viz: VizConfig
   journey?: JourneyStage[] | null
+  stories?: StoryCase[]
+  complexity_story?: ComplexityStory | null
 }
 
 export interface PredictionChoice {
@@ -241,6 +277,9 @@ export interface QuestionDetail extends QuestionSummary {
   drafts: Record<string, string>
   prev_slug: string | null
   next_slug: string | null
+  required_lessons: Array<{ id: string; title: string; mastered: boolean }>
+  /** Python lessons that list this question as practice. Optional reading, never a lock. */
+  python_lessons?: Array<{ id: string; title: string }>
 }
 
 export interface RunError {
@@ -334,6 +373,29 @@ export interface RunResult {
   trace: Trace | null
   progress: Progress
   custom: boolean
+  /** The big generated test and the estimated growth (only when every normal test passed). */
+  scale?: ScaleResult | null
+}
+
+export interface ScaleResult {
+  n: number
+  passed: boolean
+  too_slow: boolean
+  runtime_ms: number | null
+  limit_ms: number | null
+  reference_ms: number | null
+  error: string | null
+  estimate: {
+    label: string
+    exponent: number | null
+    maybe: string | null
+    /** A hidden scan, confirmed by a too-slow big test, raised the label above the line-count growth. */
+    raised?: boolean
+    sizes: number[]
+    steps: Array<number | null>
+    notes: Array<{ line: number; text: string }>
+    sort: boolean
+  } | null
 }
 
 export interface ReviewItem {
@@ -476,6 +538,12 @@ export interface TimelineEvent {
   created_at: string
 }
 
+export interface MonthlyCalendarDay {
+  date: string
+  count: number
+  status: 'overclock' | 'active' | 'freeze' | 'idle'
+}
+
 export interface CitadelSeal {
   citadel_id: string
   numeral: string
@@ -484,6 +552,13 @@ export interface CitadelSeal {
   unlocked: boolean
   solved: number
   total: number
+  lessons_solved?: number
+  lessons_total?: number
+  pct?: number
+  tier_index?: number
+  current_title?: string | null
+  next_title?: string
+  next_threshold_pct?: number
 }
 
 export interface AchievementBadge {
@@ -499,8 +574,16 @@ export interface StatsResponse {
   xp: number
   level_xp: number
   streak: number
+  longest_streak?: number
+  hotfix_tickets_remaining?: number
+  hotfix_tickets_used?: number
+  hotfix_tickets_capacity?: number
+  overclock_days?: number
+  monthly_calendar?: MonthlyCalendarDay[]
   total_solved: number
   total_questions: number
+  lessons_mastered?: number
+  lessons_total?: number
   readiness_score: number
   peaks: PeakStat[]
   first_try_pass_rate: number | null

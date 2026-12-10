@@ -1,0 +1,150 @@
+id: os-m5-oom-and-leaks
+track: os
+module: os-m5
+title: Memory leaks, swap and the OOM killer
+summary: '"Killed" with exit code 137 usually means the kernel ran out of memory and chose your process. How leaks get you there, how to read `free` and `dmesg`, and how container limits change the picture.'
+tier: B
+level: builder
+fast_track: true
+position: 6
+minutes: 8
+as_of: 2026-12
+prereqs: [os-m5-page-replacement, os-m1-signals]
+sources:
+- title: Docker docs, Resource constraints (memory)
+  url: https://docs.docker.com/engine/containers/resource_constraints/
+- title: Mel Gorman, "Understanding the Linux Virtual Memory Manager", ch. 13 (Out Of Memory Management)
+  url: https://www.kernel.org/doc/gorman/html/understand/understand016.html
+- title: Brendan Gregg, Linux Performance
+  url: https://www.brendangregg.com/linuxperf.html
+
+question: Your Python worker runs fine for six hours, then disappears. The only trace is "Killed" in the logs and exit code 137, with no traceback. What happened?
+
+idea:
+  text: |-
+    A **memory leak** is memory a program keeps holding but no longer needs. In Python that's usually a growing global list or dict, an unbounded cache, or objects kept alive by a reference you forgot.
+
+    The process's memory grows until the machine, or the container's **memory limit**, runs out. Then the kernel's **OOM killer** (out of memory) picks a process, usually the biggest, and sends it **SIGKILL**.
+
+    SIGKILL can't be caught, so there's no traceback and no cleanup. The exit code is 128 + 9 = **137**.
+  figure:
+    kind: flow
+    alt: "A leak makes memory grow. The memory limit is reached. The OOM killer sends SIGKILL. The process exits with code 137 and no traceback."
+    caption: No exception is raised. The process is simply killed.
+    motion: dot
+    nodes:
+    - {id: leak, label: Leak, sub: memory grows}
+    - {id: limit, label: Limit reached, sub: host or container}
+    - {id: oom, label: OOM killer, sub: sends SIGKILL, accent: true}
+    - {id: dead, label: Exit code 137, sub: no traceback}
+    edges:
+    - {from: leak, to: limit}
+    - {from: limit, to: oom}
+    - {from: oom, to: dead}
+
+analogy:
+  text: |-
+    A shared fridge with a hard rule: when it's full, the manager throws out the biggest pile of food without asking.
+
+    Your leftovers that you kept "just in case" made yours the biggest pile. The manager doesn't leave a note.
+  breaks: |-
+    The OOM killer doesn't only look at size. Each process has an `oom_score`, which you can adjust, and the kernel protects some processes. Usually the biggest one still goes.
+
+example:
+  text: |-
+    First, check memory the right way. In `free -h`, the "free" column is often near zero on a healthy box, because Linux uses spare RAM as cache. The number that matters is "available": memory that can be handed out right now.
+  figure:
+    kind: command
+    alt: "free -h output: 7.7 GB total, 210 MB free, 1.4 GB available, and swap almost full."
+    cmd: free -h
+    output: |2-
+             total   used   free  shared  buff/cache  available
+      Mem:   7.7Gi  5.9Gi  210Mi   120Mi       1.6Gi      1.4Gi
+      Swap:  2.0Gi  1.8Gi  200Mi
+    look: "\"available\" is 1.4Gi, so memory is tight but not gone. Swap is 90% used, a sign of pressure."
+
+visual:
+  intro: Then confirm that the kernel killed your process. The kernel log records every OOM kill.
+  figure:
+    kind: command
+    alt: "dmesg output showing the kernel's out-of-memory message: it killed process 4127, a python process, using about 1.9 GB of resident memory."
+    cmd: sudo dmesg -T | grep -i "out of memory"
+    output: |-
+      [Wed Dec  9 14:02:11 2026] Out of memory: Killed process
+        4127 (python) total-vm:2548312kB, anon-rss:1987640kB,
+        file-rss:0kB, shmem-rss:0kB, oom_score_adj:0
+    look: "The PID and name tell you who was killed. `anon-rss` (about 1.9 GB here) is how much memory it held."
+  predict:
+  - prompt: A container has a 512 MB memory limit. The host has 32 GB free. The app inside grows to 600 MB. What happens?
+    choices:
+    - Nothing; the host has plenty of memory
+    - The kernel kills it for crossing its limit, and the container exits with 137
+    - The app gets a MemoryError and keeps running
+    answer: 1
+    reveal: Container limits are enforced by the kernel through cgroups, regardless of free host memory. Crossing the limit triggers an OOM kill inside that cgroup. `docker inspect` shows `OOMKilled` as true, and Kubernetes shows the reason OOMKilled.
+
+real_life:
+  use: |-
+    Exit code 137 in Docker or Kubernetes almost always means an OOM kill (or someone sent `kill -9`). Check `docker inspect` for `OOMKilled`, or `kubectl describe pod` for the last state's reason. Then find the growth: graph RSS over time; a steady climb that never comes down is a leak, and a sharp jump points to one large request or job.
+  figure:
+    kind: command
+    alt: "docker inspect output showing OOMKilled true and exit code 137 for the api container."
+    cmd: docker inspect -f '{{.State.OOMKilled}} {{.State.ExitCode}}' api
+    output: true 137
+    look: "`true` means the kernel killed it for memory. `137` alone could also be a manual `kill -9`."
+  story:
+    label: illustrative
+    text: |-
+      A FastAPI service cached every computed report in a module-level dict "for speed". Memory rose a little with every new report, and pods restarted with exit code 137 every few hours.
+
+      The team replaced the dict with a bounded cache (`functools.lru_cache(maxsize=256)`), memory flattened, and the restarts stopped.
+
+engineer_note: Every in-process cache needs a bound, such as a max size, a TTL or both. Note that `functools.cache` is unbounded, while `lru_cache` defaults to 128 entries.
+
+checks:
+- prompt: "`free -h` shows free: 150Mi, buff/cache: 5.2Gi, available: 5.0Gi. Is the machine short of memory?"
+  choices:
+  - No, about 5 GB is available, because the cache can be reclaimed
+  - Can't tell without restarting
+  - Yes, only 150 MB is free
+  answer: 0
+  explanation: The free column is the trap. Linux fills spare RAM with file cache and gives it back on demand, so "available" is the real headroom. 5 GB available is healthy.
+- prompt: Why does an OOM-killed Python process leave no traceback?
+  choices:
+  - The traceback is written to swap
+  - Python disables tracebacks when memory is low
+  - It's killed with SIGKILL, which can't be caught, so no Python code runs
+  answer: 2
+  explanation: Python would print a traceback for a MemoryError, but the OOM killer doesn't raise one. It sends SIGKILL, which ends the process immediately; no handler, `finally` block or logger gets a chance to run.
+
+deck:
+- level: core
+  question: Your container keeps restarting with exit code 137. What's going on?
+  weak: The app crashed.
+  s15: Exit code 137 is 128 + 9, killed by SIGKILL, almost always the OOM killer because the container went over its memory limit. Confirm with `docker inspect` or `kubectl describe pod`, then find what's using the memory.
+  s45: |-
+    137 means the process got SIGKILL. In containers that's nearly always the kernel's OOM killer enforcing the cgroup memory limit, even if the host has spare memory. I'd confirm with `docker inspect` showing OOMKilled true, or Kubernetes reporting OOMKilled. Then I'd graph the process's memory over time: a slow, steady climb suggests a leak, such as an unbounded cache or a growing global; a sudden spike suggests one large request, such as loading a whole file or query result into memory. Fixes are bounding caches, streaming large data, and setting the limit to measured peak usage plus headroom.
+  followup:
+    question: How would you find a leak in a Python service?
+    answer: Reproduce with steady traffic and watch RSS. Use `tracemalloc` to compare snapshots and see which lines allocate the growing memory, or a heap profiler like memray. Look first at caches, globals and objects held by long-lived references.
+- level: tradeoff
+  question: Should a server have swap?
+  weak: Yes, more memory is always better.
+  s15: A little swap lets the kernel move idle pages out and survive short spikes, but heavy swapping makes everything slow. Many container platforms prefer no swap, strict limits and a fast restart.
+  s45: |-
+    Swap gives a safety margin: rarely used pages can go to disk, freeing RAM for active work, and a brief spike doesn't kill anything. The cost is that if the working set really doesn't fit, the box starts thrashing, latency explodes and health checks may fail anyway, only slower and more confusingly. For stateless services behind a load balancer, a quick OOM kill and restart is often better than a slow, half-alive instance, which is why Kubernetes historically required swap to be off. For a single important database box, a small amount of swap plus monitoring is a common compromise.
+  followup:
+    question: What is oom_score_adj?
+    answer: A per-process value from -1000 to 1000 that makes a process more or less likely to be chosen by the OOM killer. -1000 effectively exempts it. Docker's docs warn against using it to dodge kills, since then something more important may die.
+
+resources:
+- title: Docker docs, Resource constraints (memory)
+  url: https://docs.docker.com/engine/containers/resource_constraints/
+  kind: docs
+  level: builder
+  minutes: 10
+- title: Brendan Gregg, Linux Performance
+  url: https://www.brendangregg.com/linuxperf.html
+  kind: article
+  level: advanced
+  minutes: 20

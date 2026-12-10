@@ -236,3 +236,41 @@ twist:
 viz:
   title: Analytical Window Revenue Pipeline
   type: sql_pipeline
+
+complexity_story:
+  trigger: len(MonthlyRevenue) <= 120
+  title: Why `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` Protects Window Totals Over Duplicates
+  summary: Computing running sums and `LAG()` month-over-month deltas over `120` months in `O(N log N)` eliminates
+    slow triangular self-joins (`O(N^2)`)—while explicit `ROUND` / `NULLIF` guards prevent division-by-zero crashes.
+  rule: Combine `SUM(revenue) OVER (ORDER BY month)` with `LAG(revenue) OVER (ORDER BY month)` and `NULLIF(prev,
+    0)` in one sorted window scan.
+stories:
+- id: mom-zero-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Zero Revenue in Launch Month Caused `Division by Zero` Crash in Board Dashboard
+  context: Monthly growth calculated `(curr - prev) * 100.0 / prev` straight off `LAG(revenue)`.
+  trap: When a new product line had `0` revenue in month 1 and `$1,200` in month 2, Postgres aborted the whole BI
+    report with `division by zero`!
+  resolution: Wrapping denominator with `NULLIF(LAG(revenue) OVER (ORDER BY month), 0)` safely emitted `NULL` growth
+    instead of crashing.
+  takeaway: Always guard window growth ratios with `NULLIF(prev, 0)`—never divide blindly by `LAG()`.
+- id: mom-tri-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Computing Cumulative Revenue With a Triangular `m2.month <= m1.month` Self-Join
+  context: An analyst calculated cumulative totals by joining `MonthlyRevenue` against itself on `<= month`.
+  trap: Across 10 years of daily ledger cohorts (`3,650` days), quadratic self-joins built 6.6M intermediate rows!
+  resolution: Replacing the self-join with `SUM(revenue) OVER (ORDER BY month)` kept computation strictly linear
+    `O(N)` after sort.
+  takeaway: Never write triangular `<=` self-joins for running totals; window frames run in one linear pass.
+- id: mom-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Executive Cohort Retention & Cumulative ARR Computed in One Clean Window Query
+  context: Combining running `SUM()` and `LAG()` in one sorted `MonthlyRevenue` scan eliminated multi-step Python
+    post-processing.
+  trap: Previously, Pandas scripts fetched daily ledgers just to compute MoM percentages and cumulative charts.
+  resolution: One clean window query computed exact MoM %, NULL-guarded edges, and running totals straight from
+    Postgres.
+  takeaway: SQL window functions (`SUM OVER`, `LAG`) turn analytics pipelines into fast declarative queries.

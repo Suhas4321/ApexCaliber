@@ -237,3 +237,39 @@ twist:
 
 viz:
   title: "SQL Anti-Join Lifecycle"
+
+complexity_story:
+  trigger: between 0 and 10^5 rows
+  title: Why `NOT IN (SELECT ...)` Silently Returns 0 Rows Whenever Any Order Has `customerId IS NULL`
+  summary: On `10^5` rows, `NOT IN` breaks completely via SQL three-valued logic if the subquery yields a single
+    `NULL` (`x != NULL` is `UNKNOWN`), whereas `LEFT JOIN ... WHERE o.id IS NULL` or `NOT EXISTS` is NULL-safe in
+    `O(C + O)`.
+  rule: Never write `NOT IN (subquery)` on nullable columns; use `NOT EXISTS` or `LEFT JOIN ... WHERE right_key
+    IS NULL`.
+stories:
+- id: anti-notin-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: One Guest-Checkout Null `customerId` Emptied the Entire Win-Back Email Campaign
+  context: A marketing cron queried inactive accounts using `WHERE id NOT IN (SELECT customerId FROM Orders)`.
+  trap: After an app update inserted one anonymous guest order with `customerId = NULL`, SQL three-valued logic
+    turned every row comparison into `UNKNOWN`, returning zero targets for days!
+  resolution: Switching to `NOT EXISTS (SELECT 1 FROM Orders o WHERE o.customerId = c.id)` handled `NULL` rows safely.
+  takeaway: Avoid `NOT IN (SELECT nullable_col ...)`; always prefer `NOT EXISTS` or `LEFT JOIN ... IS NULL`.
+- id: anti-corr-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Executing Unindexed Correlated Scans Without Checking Anti-Join Plans
+  context: Writing `WHERE (SELECT COUNT(*) FROM Orders o WHERE o.customerId = c.id) = 0` forced full inner counting
+    per customer on engines that fail to decorrelate.
+  trap: The query counted all 50 orders per active buyer instead of short-circuiting on the first match.
+  resolution: '`NOT EXISTS` short-circuits immediately on the very first matching order row using an index probe.'
+  takeaway: '`NOT EXISTS` expresses pure presence checks and short-circuits on the first hit cleanly.'
+- id: anti-hash-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Hash Anti-Join Finding Stale Tenants & Orphan Records Across 10^5 Rows in 15ms
+  context: Billing reconciliation identifies orphaned trials via indexed `LEFT JOIN ... WHERE sub.user_id IS NULL`.
+  trap: Previously, exporting both CSVs to Python wasted network I/O and memory.
+  resolution: PostgreSQL's single Hash Anti-Join completed the diff directly inside DB memory in milliseconds.
+  takeaway: Anti-joins (`LEFT JOIN ... IS NULL` / `NOT EXISTS`) are fundamental and NULL-safe.

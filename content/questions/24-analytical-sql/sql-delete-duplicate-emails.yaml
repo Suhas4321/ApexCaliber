@@ -205,3 +205,42 @@ twist:
 viz:
   title: Deduplication Selection Pipeline
   type: sql_pipeline
+
+complexity_story:
+  trigger: len(Contacts) <= 1000
+  title: Why Unbounded Duplicate Cleanup Locks Production Tables & Fails Without `MIN(id)` Anchor
+  summary: Identifying duplicate contacts cleanly via `GROUP BY email` keeping `MIN(id)` runs linearly on indexed
+    email (`O(N)`), whereas self-join deletes on unindexed tables or missing unique constraints let duplicates return
+    immediately.
+  rule: Quarantine/delete rows where `id NOT IN (SELECT MIN(id) ... GROUP BY email)`—and add a `UNIQUE INDEX` afterward
+    so duplicates stay banned.
+stories:
+- id: dedup-mysql-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Cleaning Duplicates Once Without Adding `UNIQUE(email)` Let Double-Clicks Recreate Them
+  context: Ops ran a Friday cleanup script deleting duplicate signups, assuming double-signup race bugs were rare.
+  trap: On Monday morning, concurrent double-tap requests recreated 400 fresh duplicate emails during mobile checkout
+    spikes!
+  resolution: After isolating duplicates (`id > MIN(id)`), applying a `UNIQUE` database index blocked race duplicates
+    atomically.
+  takeaway: Deduplication scripts treat symptoms; a `UNIQUE` index on normalized email cures the root cause.
+- id: dedup-keepmax-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Deleting Earliest `MIN(id)` Blindly When Child Orders Still Reference Original User ID
+  context: A cleanup kept `MAX(id)` and deleted the original `MIN(id)` row without checking foreign references.
+  trap: Purging the original account broke user order history and invalidated saved login tokens!
+  resolution: Keeping the canonical `MIN(id)` anchor (or repointing FKs in a transaction first) preserved historical
+    integrity cleanly.
+  takeaway: Keep the oldest canonical `MIN(id)` anchor—or migrate child foreign keys before purging duplicates.
+- id: dedup-win-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Case-Normalized Deduplication Staging Before Enforcing `UNIQUE (LOWER(email))`
+  context: Identifying duplicate variants (`User@Mail.com` vs `user@mail.com`) via normalized grouping preserved
+    clean CRM records cleanly.
+  trap: Direct `CREATE UNIQUE INDEX` failed migration rollouts until conflicting historical records were isolated.
+  resolution: Surfacing exact non-canonical IDs first let teams safely merge metadata before locking uniqueness
+    in schema.
+  takeaway: Normalize, audit non-minimal duplicates, merge FKs, then lock uniqueness via constraint.

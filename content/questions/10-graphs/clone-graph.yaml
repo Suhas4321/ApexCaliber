@@ -99,6 +99,10 @@ constraint_quiz:
     Exploring every path is what happens without the visited map: exponential at best, infinite with
     cycles.
 
+speed_check:
+  steps: 1.0e+100
+  note: "The naive copy never stops: every edge points both ways, so it copies forever."
+
 pattern_quiz:
   prompt: >-
     You must copy a structure of nodes whose pointers can form cycles, so that the copy has exactly
@@ -327,6 +331,36 @@ solution:
   time: O(V + E) — each node is cloned once, and each adjacency entry (2 per undirected edge) is followed once
   space: O(V) — the copies map plus the recursion stack (up to V deep on a path-shaped graph), not counting the clone itself
 
+  brute_force_code: |
+    class Solution:
+        def cloneGraph(self, node: Optional['Node']) -> Optional['Node']:
+            if node is None:
+                return None
+            # Pass 1: find every node (values are unique 1..n here).
+            seen, stack = {node.val: node}, [node]
+            while stack:
+                cur = stack.pop()
+                for nb in cur.neighbors:
+                    if nb.val not in seen:
+                        seen[nb.val] = nb
+                        stack.append(nb)
+            # Pass 2: make a copy of each, then wire the copies by value.
+            copies = {v: Node(v) for v in seen}
+            for v, orig in seen.items():
+                copies[v].neighbors = [copies[nb.val] for nb in orig.neighbors]
+            return copies[node.val]
+
+ladder:
+- name: "Find all nodes, then copy and wire"
+  idea: "One pass collects every node by value, a second makes copies and links them. Relies on values being unique."
+  time: "O(V + E)"
+  space: "O(V)"
+  same_as: brute_force
+- name: "DFS with an old → new map"
+  idea: "Copy a node, store it in the map before visiting neighbours, and reuse stored copies when a cycle comes back."
+  time: "O(V + E)"
+  space: "O(V)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "I get a reference to node 1 of a connected undirected graph, or None for an empty
   graph, and I return node 1 of a brand-new copy, with no original nodes reused. Values are unique,
@@ -364,3 +398,37 @@ viz:
   node: cur
   visited: [copies]
   watch: [twin]
+
+complexity_story:
+  trigger: "[0, 100]"
+  title: "Graphs Contain Cycles—Cloning Without Pre-Registered Map Spins Forever"
+  summary: >-
+    Even at `<= 100` nodes, cyclic edges (`1 <-> 2`) cause infinite recursion or stale queue loops
+    unless each clone is registered inside `copies[node] = Node(node.val)` **before** recursing into neighbors.
+  rule: "Check `if not node: return None`, store `copies[cur] = Node(cur.val)` *first*, then wire neighbor clones in `O(V + E)`."
+
+stories:
+  - id: cg-register-after-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Storing `copies[node] = clone` *After* Exploring Neighbors Causes Infinite Cycle"
+    context: "A dependency-graph cloner created `clone`, looped over neighbors recursively, and intended to save `copies[node] = clone` at return."
+    trap: "Neighbor `2` saw neighbor `1` was not in `copies` yet and called `dfs(1)` again—spinning endlessly around edge `1 <-> 2`."
+    resolution: "Always insert `copies[node] = Node(node.val)` **before** looping over `node.neighbors`."
+    takeaway: "In cyclic graphs, register `copies[node]` immediately upon creation before exploring any outgoing edge."
+  - id: cg-shallow-list-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Sharing Neighbor Pointers `clone.neighbors = node.neighbors`"
+    context: "First attempt initialized `Node(node.val, node.neighbors)` for fast edge wiring."
+    trap: "Cloned objects pointed straight into *original* `Node` instances—failing deep-copy isolation tests when callers mutated the input."
+    resolution: "Append exclusively `dfs(nei)` (or `copies[nei]`) into a fresh `[]` neighbor list on every clone."
+    takeaway: "Every object inside a deep graph clone must originate from `copies[...]`, never raw original references."
+  - id: cg-empty-none-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Using `copies` Hash Map as Both Visited Set & Lookup Table"
+    context: "Maintaining separate `visited = set()` and `copies = {}` duplicates key checks and invites drift."
+    trap: "Forgetting to check `visited` while updating `copies` creates detached duplicate copies for shared neighbors."
+    resolution: "Let `if nei not in copies: copies[nei] = Node(nei.val); q.append(nei)` serve both roles cleanly in BFS or DFS."
+    takeaway: "The `old -> copy` map *is* your visited set—if a node key exists, its clone already exists and needs no revisit."

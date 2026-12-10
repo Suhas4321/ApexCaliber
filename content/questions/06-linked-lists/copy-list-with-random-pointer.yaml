@@ -94,6 +94,17 @@ constraint_quiz:
     with an old → new dictionary give O(N) time and O(N) space (an interleaving trick can
     even remove the map, for O(1) extra space).
 
+speed_check:
+  steps: 1.0e+06
+  note: "Time is fine at 1000 nodes. Interviewers want O(N) with a hash map (or O(1) extra space by weaving)."
+
+scale:
+  n: 1000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        # Every random pointer aims near the end, so finding it by walking is as slow as it gets.
+        return [[[rng.randint(-10**4, 10**4), rng.randint(max(0, n - 10), n - 1)] for _ in range(n)]]
 pattern_quiz:
   prompt: >-
     You must deep-copy a structure where any node can point to any other node, including
@@ -152,8 +163,8 @@ drills:
       Walk the list once to build `index_of[node] = position`, then walk again and look up
       `index_of[node.random]`. The key is the node *object*, not its value: in
       `[[3,null],[3,0],[3,null]]` all three values are 3, but they are three different keys.
-      This identity map is exactly the old → new map of the full problem, with positions
-      instead of copies.
+      Mapping node references by identity rather than `.val` works identically whether you
+      are recording indices or cloning independent node pointers later.
     function:
       name: randomIndices
       params: [{name: head, type: RandomListNode}]
@@ -185,10 +196,9 @@ drills:
     skill: core
     goal: Clone a list in two passes, translating every pointer through an old → new map.
     instructions: |
-      Make a copy of a plain singly linked list using the same two-pass shape as the full
-      problem. Pass 1: create `ListNode(cur.val)` for every node and store
-      `old_to_new[cur] = copy`. Pass 2: set `old_to_new[cur].next = old_to_new[cur.next]`.
-      Return `old_to_new[head]`.
+      Clone a singly linked list in two passes: pass 1 creates `ListNode(cur.val)` for each
+      node and records `old_to_new[cur] = copy`; pass 2 wires
+      `old_to_new[cur].next = old_to_new[cur.next]`. Return `old_to_new[head]`.
 
       For a plain list you could copy in one pass, but the two-pass habit is what makes the
       random pointer easy: in pass 2 every target already has a copy, so wiring is just a
@@ -347,6 +357,17 @@ solution:
                 cur, clone = cur.next, clone.next
             return dummy.next
 
+ladder:
+- name: "Find each random target by walking"
+  idea: "Copy the chain first. For each random pointer, count how far its target is from the head, then walk the copy that far."
+  time: "O(N²)"
+  space: "O(1) extra"
+  same_as: brute_force
+- name: "Map old node to new node"
+  idea: "First pass makes every copy and stores old → new in a dict. Second pass wires `next` and `random` by lookup."
+  time: "O(N)"
+  space: "O(N)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So I need N brand-new nodes with the same values, and both next and random in
   the copy must point to copied nodes, never the originals. Random can be null or point to any
@@ -381,3 +402,37 @@ twist:
 
 viz:
   maps: [old_to_new]
+
+complexity_story:
+  trigger: "0 <= n <= 1000"
+  title: "Forward Pointer Lookahead Breaks on Arbitrary `random` Graphs"
+  summary: >-
+    Even at `n <= 1000`, walking from `head` to count steps for each `.random` pointer costs
+    `O(N^2)` (~10^6 hops), and cloning in one pass fails whenever `.random` points forward.
+  rule: "Allocate clones first in `{old: copy}` (Pass 1) then wire `.next` and `.random` (Pass 2) — or interleave copies in `O(1)` space."
+
+stories:
+  - id: clrp-missing-none-key-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Forgetting `old_to_new = {None: None}` Raises `KeyError` on Tails"
+    context: "A graph serializer indexed `old_to_new[cur.random]` for every pointer during deep cloning."
+    trap: "Tail `.next` and leaf `.random` pointers hold `None`, crashing with `KeyError: None` or aliasing values instead of node object identity."
+    resolution: "Seed `old_to_new = {None: None}` so `old_to_new[cur.next]` and `old_to_new[cur.random]` work cleanly with zero `if` branches."
+    takeaway: "Pre-seed `{None: None}` in pointer translation tables and always key dicts by node object, never `.val`."
+  - id: clrp-shallow-alias-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Copying `clone.random = cur.random` Without Remapping"
+    context: "Developer cloned `next` nodes cleanly, then assigned `copy.random = orig.random` by mistake."
+    trap: "The cloned structure secretly kept live references into the original input list—violating deep-copy isolation and leaking mutations."
+    resolution: "Route both pointers exclusively through `old_to_new[...]`, ensuring every `next` and `random` points strictly inside the cloned graph."
+    takeaway: "Every edge in a deep copy must pass through the identity translation map (`old_to_new`), never point back to input nodes."
+  - id: clrp-interleave-o1-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Three-Pass Interleaved Clones (`A -> A' -> B -> B'`) Eliminate Hash Tables"
+    context: "Memory-sensitive runtimes want `O(1)` extra space while keeping arbitrary random jumps intact."
+    trap: "Allocating an `O(N)` dictionary increases GC pressure inside tight cloning loops."
+    resolution: "Insert `copy` right after each `orig`, set `orig.next.random = orig.random.next`, then unzip original and copied chains back cleanly."
+    takeaway: "Pass 1 create, Pass 2 wire solves cloning simply; interleaving (`cur.next`) achieves strict `O(1)` auxiliary space when asked."

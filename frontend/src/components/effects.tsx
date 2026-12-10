@@ -158,7 +158,7 @@ function getSystemTheme(): ResolvedTheme {
 }
 
 function resolveStoredTheme(stored: string | null): { preference: ThemePreference; resolved: ResolvedTheme } {
-  if (stored === 'light' || stored === 'paper' || stored === 'studio-contrast') {
+  if (!stored || stored === 'light' || stored === 'paper' || stored === 'studio-contrast') {
     return { preference: 'light', resolved: 'light' }
   }
   if (stored === 'dark' || stored === 'carbon-dark') {
@@ -195,7 +195,7 @@ export function useTheme(): [ResolvedTheme, (t: ThemePreference | Theme) => void
     const mediaQuery = window.matchMedia('(prefers-color-scheme: light)')
     const onMediaChange = (e: MediaQueryListEvent) => {
       const currentStored = localStorage.getItem(STORAGE_KEY)
-      if (!currentStored || currentStored === 'system') {
+      if (currentStored === 'system') {
         const nextResolved: ResolvedTheme = e.matches ? 'light' : 'dark'
         document.documentElement.dataset.theme = nextResolved
         setResolvedState(nextResolved)
@@ -287,14 +287,14 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
       {resolved === 'light' ? (
         <>
           <Sun size={14} className="text-amber shrink-0" />
-          <span className={`${compact ? 'hidden' : 'hidden lg:inline'} font-mono text-[11px] font-semibold tracking-tight uppercase text-amber`}>
+          <span className={`${compact ? 'hidden' : 'hidden lg:inline'} font-mono text-2xs font-semibold tracking-tight uppercase text-amber`}>
             Light
           </span>
         </>
       ) : (
         <>
           <Moon size={14} className="text-action shrink-0" />
-          <span className={`${compact ? 'hidden' : 'hidden lg:inline'} font-mono text-[11px] font-semibold tracking-tight uppercase text-action`}>
+          <span className={`${compact ? 'hidden' : 'hidden lg:inline'} font-mono text-2xs font-semibold tracking-tight uppercase text-action`}>
             Dark
           </span>
         </>

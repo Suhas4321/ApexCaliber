@@ -65,6 +65,19 @@ constraint_quiz:
     because temperatures are bounded, but it is a trick that breaks if the range grows; the
     stack works for any values.
 
+speed_check:
+  steps: 5.0e+09
+
+scale:
+  n: 100000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        # A random first half, then temperatures that never rise: checking every later day
+        # finds nothing there, which is the worst case for the simple scan.
+        half = n // 2
+        rest = sorted((rng.randint(30, 100) for _ in range(n - half)), reverse=True)
+        return [[rng.randint(30, 100) for _ in range(half)] + rest]
 pattern_quiz:
   prompt: >-
     For each element you need the next element to the right that is strictly greater.
@@ -174,8 +187,7 @@ drills:
       none.
 
       Two details decide correctness: an equal temperature must **not** pop (use `<`, not
-      `<=`), and days still on the stack at the end never get resolved, so the result has to
-      start filled with the default (`-1` here, `0` in the real problem).
+      `<=`), and leftover indices never resolved must keep their default (`-1` here).
     function:
       name: nextWarmerIndex
       params: [{name: temperatures}]
@@ -253,6 +265,17 @@ solution:
                         break
             return answer
 
+ladder:
+- name: "Scan forward from every day"
+  idea: "For each day, walk forward until a warmer day. A long cold stretch makes every day scan to the end."
+  time: "O(N²)"
+  space: "O(1) extra"
+  same_as: brute_force
+- name: "Stack of days still waiting"
+  idea: "Keep a stack of days with no warmer day yet. A warmer day pops everyone colder and answers them. Each day is pushed and popped once."
+  time: "O(N)"
+  space: "O(N)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So for each day I return how many days until a strictly warmer one, and 0 if
   there's none. Equal temperatures don't count as warmer, right?"
@@ -286,3 +309,37 @@ viz:
   stacks: [stack]
   stack_values: {stack: temperatures}
   watch: [t, j]
+
+complexity_story:
+  trigger: "10^5"
+  title: "Forward Scans Stall on Decreasing 10^5 Series"
+  summary: >-
+    Scanning ahead for each day collapses to 5 * 10^9 checks whenever temperatures drift steadily
+    downward across 10^5 readings.
+  rule: "Push unresolved day indices on a decreasing monotonic stack so each day enters and pops once in O(N)."
+
+stories:
+  - id: dt-value-not-index-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Storing Raw Values Instead of Indices"
+    context: "A monitoring job computed wait duration until the next CPU spike from time-series metrics."
+    trap: "Pushing only `t` onto the stack broke waiting-gap arithmetic (`i - prev_index`) once duplicate readings appeared."
+    resolution: "Push index `i` onto the stack and read `temperatures[stack[-1]]` during comparisons."
+    takeaway: "When results need distances or slot writes, push indices—they give both position and value."
+  - id: dt-lte-equal-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Popping Equal Readings with <= Instead of <"
+    context: "Developer used `while temperatures[stack[-1]] <= t` to find the next strictly warmer reading."
+    trap: "On plateaus like [70, 70, 75], day 0 popped at equal day 1 and reported wait 1 even though 70 is not warmer than 70."
+    resolution: "Use strict `<` inside the while guard so plateaus stay waiting until a strictly higher value arrives."
+    takeaway: "Carefully match strict (`<`) vs. non-strict (`<=`) inequality to 'strictly greater' vs. 'at least'."
+  - id: dt-sla-wait-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Next Threshold Breach in Time-Series Alerts"
+    context: "Observability backends compute 'time until recovery' across metric snapshots without nested lookaheads."
+    trap: "Per-point forward loops lag during downward drifts across long retention windows."
+    resolution: "A single decreasing stack resolves all pending breaches immediately when the spike arrives in amortized O(N)."
+    takeaway: "Every 'next strictly greater element to the right' query shrinks to one monotonic decreasing stack pass."

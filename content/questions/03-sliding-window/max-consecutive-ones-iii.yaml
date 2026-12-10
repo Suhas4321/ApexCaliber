@@ -22,8 +22,7 @@ concept:
     most N times in total, so the whole scan is O(N) even with a while loop inside the for.
   real_world: >-
     SRE teams track error budgets this way: "the longest stretch of minutes with at most k
-    SLO breaches" is a window counting bad minutes. Video streaming players (Hotstar,
-    YouTube) measure quality over windows that tolerate a few dropped segments, and fraud
+    SLO breaches" is a window counting bad minutes. Video streaming players measure quality over windows that tolerate a few dropped segments, and fraud
     systems flag the longest run of activity with at most k failed OTP attempts.
 
 statement:
@@ -71,6 +70,16 @@ constraint_quiz:
     would pass, but it is more code and still not optimal. A variable sliding window is O(N),
     because each pointer only moves forward and at most N times.
 
+speed_check:
+  steps: 5.0e+09
+
+scale:
+  n: 100000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        # Half zeros and k = n / 2 flips: windows stay valid for a long way from every start.
+        return [[rng.randint(0, 1) for _ in range(n)], n // 2]
 pattern_quiz:
   prompt: >-
     You want the longest contiguous run that contains at most k "bad" elements. Which pattern
@@ -116,10 +125,9 @@ drills:
     instructions: |
       Return the length of the longest run of consecutive `1`'s (no flips allowed).
 
-      Use the window vocabulary from the start: `r` walks the array, `l` marks where the
-      current run begins, and the run's length is `r - l + 1`. When `nums[r]` is `0`, no
-      window ending at `r` can be all ones, so restart with `l = r + 1`, which makes the
-      length `0`. This is the `k = 0` version of the full problem.
+      Use clean window bounds: `r` walks forward cleanly, `l` marks where the active stretch
+      begins, and window length is `r - l + 1`. Whenever `nums[r]` is `0`, restart `l = r + 1`
+      so length resets immediately to `0`.
     function:
       name: maxConsecutiveOnes
       params: [{name: nums}]
@@ -288,6 +296,17 @@ solution:
                     best = max(best, r - l + 1)
             return best
 
+ladder:
+- name: "Restart from every index"
+  idea: "From each start, extend right until you have used more than k flips."
+  time: "O(N²)"
+  space: "O(1)"
+  same_as: brute_force
+- name: "Window that holds at most k zeros"
+  idea: "Grow on the right, count zeros, and shrink from the left when there are more than k."
+  time: "O(N)"
+  space: "O(1)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "The array only has zeros and ones, I can flip up to k zeros, not exactly k,
   and I return the length of the longest run of ones afterwards. k can be zero, and it can
@@ -325,3 +344,35 @@ viz:
   pointers: [l, r]
   window: [l, r]
   watch: [zeros, k, best]
+
+complexity_story:
+  trigger: "10^5"
+  title: "Why N = 10^5 with Large k Requires One-Way Shrinkage (`O(N)`)"
+  summary: "Testing every start `l` forward runs ~5 x 10^9 checks on all-ones arrays. Expanding `r` and advancing `l` monotonically whenever zeros exceed `k` moves each index at most once (`<= 2N` steps)."
+  rule: "When extending an invalid window can only keep it invalid, advance `l` once per broken condition and never reset `l` backward."
+
+stories:
+  - id: mco-score-before-shrink-bug
+    kind: production-bug
+    tag: 2 AM BUG
+    title: "Updating `best` Before Shrinking `l` Counted Invalid Oversized Windows"
+    context: "A fleet SLA streak job computed `best = max(best, r - l + 1)` as soon as `r` advanced, before shrinking out excess breaches."
+    trap: "Whenever `zeros` jumped to `k + 1`, the oversized invalid stretch was recorded into `best` before `l` corrected it."
+    resolution: "Moving `best = max(best, r - l + 1)` strictly *after* the `while zeros > k` loop ensures only valid windows score."
+    takeaway: "In variable-window longest problems, sequence strictly: **Expand r -> Shrink while invalid -> Score r - l + 1**."
+  - id: mco-greedy-first-k-wrong
+    kind: wrong-pattern
+    tag: WRONG PATTERN
+    title: "Greedily Consuming `k` Grace Passes on the Very First Zeroes Seen"
+    context: "An analytics helper consumed all `k` grace flips immediately on early zeroes `[1, 0, 0, 1, 1, 1, 1, 0]` (`k = 1`)."
+    trap: "It locked `[1, 0]` early (length 2) and failed to slide grace passes onto the much longer trailing run `[1, 1, 1, 1, 0]` (length 5)."
+    resolution: "Counting zeros inside `[l..r]` and shedding early zeros as `l` slides automatically shifts grace capacity onto the densest run."
+    takeaway: "Don't commit limited budgets greedily up front—slide them flexibly inside an active `[l, r]` window."
+  - id: mco-sre-error-budget-map
+    kind: system-map
+    tag: PRODUCTION MAP
+    title: "SRE Error Budgets & Streaming OTP-Failure Streak Windows"
+    context: "Reliability telemetry finds the longest healthy uptime streak allowing at most `k` tolerated fault minutes over 100k samples."
+    trap: "Binary-searching length or re-counting windows from every minute wastes CPU on dashboards."
+    resolution: "A two-pointer window tracking `bad_minutes <= k` updates live uptime streaks in O(1) amortized time per event."
+    takeaway: "Rephrase 'at most k edits/flips' as 'longest window containing at most k bad items'."

@@ -259,3 +259,41 @@ twist:
 viz:
   title: Hierarchical Lock Ordering Timeline
   type: concurrency_timeline
+
+complexity_story:
+  trigger: len(thread_requests) <= 100
+  title: Why Arbitrarily Ordered Nested Locks Always Deadlock Eventually Under Parallel Traffic
+  summary: Given `<= 100` multi-lock request sequences (`O(T * K^2)` / `O(T * K log K)`), sorting every thread's
+    acquired resources by global total rank eliminates cycles mathematically without runtime rollback overhead.
+  rule: Break circular wait cleanly by sorting requested resource IDs into one canonical global order BEFORE acquiring
+    the first lock.
+stories:
+- id: hlock-order-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Bulk Inventory Checkout Deadlocked Whenever Carts Listed SKUs in User-Add Order
+  context: 'A checkout service looped `for item in cart.items: lock_row(item.sku)` directly in array order.'
+  trap: Customer A added `[SKU_X, SKU_Y]` while Customer B added `[SKU_Y, SKU_X]`, creating immediate inverse-lock
+    database deadlocks!
+  resolution: Sorting `sorted(set(item.sku for item in cart.items))` before locking prevented every circular wait
+    at zero extra cost.
+  takeaway: Always sort dynamic sets of locked rows/keys into one deterministic global order before acquiring locks.
+- id: hlock-try-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Using Naive `try_lock()` Spin Loops Without Ordering (Causing Livelock)
+  context: To dodge deadlocks, two transactions grabbed Lock A, failed `try_lock(B)`, dropped A, and instantly retried
+    in lockstep.
+  trap: Both threads spun politely dropping and re-grabbing locks for minutes (livelock!) at 100% CPU.
+  resolution: Enforcing strict canonical lock ordering acquired all locks smoothly in one forward pass without retry
+    churn.
+  takeaway: Random `try_lock` spins trade deadlock for livelock; canonical lock ordering solves both cleanly.
+- id: hlock-win-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Deadlock-Free Multi-Account Settlement Verified by Lock Hierarchy
+  context: Assigning deterministic ordinal ranks across table groups and row IDs eliminated DB `deadlock detected`
+    errors across batch payouts.
+  trap: Overnight payouts used to abort 2–5% of runs needing manual operations reruns.
+  resolution: Canonical lock sorting reduced batch failure retries to zero permanently.
+  takeaway: Sort locks globally whenever acquiring >1 lock—simpler, faster, and mathematically deadlock-free.

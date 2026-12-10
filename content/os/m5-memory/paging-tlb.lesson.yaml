@@ -1,0 +1,119 @@
+id: os-m5-paging-tlb
+track: os
+module: os-m5
+title: Paging, page tables and the TLB
+summary: Memory is mapped in fixed-size pages, so an address splits into a page number and an offset. The TLB caches recent lookups so translation is almost free.
+tier: B
+level: builder
+position: 2
+minutes: 7
+prereqs: [os-m5-virtual-memory]
+sources:
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 18-20 (Paging, TLBs)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+- title: Linux kernel docs, Memory management concepts
+  url: https://www.kernel.org/doc/html/latest/admin-guide/mm/concepts.html
+
+question: Mapping every single byte to a physical address would need a map bigger than memory itself. So how does the kernel keep the map small?
+
+idea:
+  text: |-
+    It maps memory in fixed-size blocks. Virtual memory is cut into **pages**, physical memory into **frames** of the same size, usually 4 KB on Linux.
+
+    An address then splits in two: the **page number** (which page) and the **offset** (which byte inside it). The page table maps page numbers to frame numbers, and the offset is copied across unchanged.
+
+    Looking up the page table in memory on every access would be slow. So the CPU keeps a small cache of recent translations, the **TLB** (translation lookaside buffer).
+  figure:
+    kind: flow
+    alt: "A virtual address splits into page number and offset. The TLB is checked first; on a miss, the page table is read. The frame number joins the offset to form the physical address."
+    caption: TLB hit means no trip to the page table.
+    motion: dot
+    nodes:
+    - {id: va, label: Page + offset}
+    - {id: tlb, label: TLB, sub: recent lookups, accent: true}
+    - {id: pt, label: Page table, sub: only on a miss}
+    - {id: pa, label: Frame + offset}
+    edges:
+    - {from: va, to: tlb}
+    - {from: tlb, to: pt, label: miss}
+    - {from: pt, to: pa}
+
+analogy:
+  text: |-
+    A big book's index says which shelf each chapter is on, not where each word is. You find the chapter's shelf, then count to the page you need.
+
+    The TLB is your memory of the last few shelves you visited. Most of the time you don't need the index at all.
+  breaks: |-
+    Your memory of shelves stays valid. The TLB must be partly flushed when the kernel switches to another process's page table, which is one hidden cost of a context switch.
+
+example:
+  text: |-
+    Pages are 4 KB, which is 4,096 bytes, so the offset is the low 12 bits. Take virtual address 20,500.
+
+    Page number = 20,500 ÷ 4,096 = 5, remainder 20, so offset = 20. If the page table says page 5 is in frame 9, the physical address is 9 × 4,096 + 20 = 36,884.
+
+visual:
+  intro: Why the page table has levels.
+  figure:
+    kind: flow
+    alt: "A flat page table for a 32-bit address space with 4 KB pages has about one million entries per process. A multi-level table only creates the parts that are used."
+    caption: Most of an address space is empty, so most of the table never needs to exist.
+    nodes:
+    - {id: flat, label: Flat table, sub: 1M entries each}
+    - {id: tree, label: Multi-level table, sub: a tree of tables, accent: true}
+    - {id: small, label: Only used parts, sub: are ever created}
+    edges:
+    - {from: flat, to: tree, label: split it up}
+    - {from: tree, to: small}
+  predict:
+  - prompt: "With 4 KB pages, what are the page number and offset of virtual address 8,200?"
+    choices:
+    - Page 2, offset 8
+    - Page 8, offset 200
+    - Page 2, offset 200
+    answer: 0
+    reveal: 2 × 4,096 = 8,192, and 8,200 − 8,192 = 8. So page 2, offset 8. Splitting the decimal digits doesn't work; the split is in binary, at 4,096.
+
+real_life:
+  use: |-
+    TLB misses matter for programs that touch huge amounts of memory at random, such as databases and in-memory caches. **Huge pages** (2 MB instead of 4 KB) let one TLB entry cover far more memory. Databases like PostgreSQL can use them; for others, such as Redis, the docs advise turning transparent huge pages off, because they interact badly with `fork`.
+  story:
+    label: illustrative
+    text: |-
+      A team running a large in-memory cache saw high CPU with no obvious hot code. Profiling showed many cycles spent on TLB misses, because the cache touched gigabytes of memory at random.
+
+      Turning on huge pages for that process cut the misses, and CPU use dropped. The code didn't change.
+
+engineer_note: Page size and TLBs are invisible until you work with very large memory. Then huge pages are the first knob, but read your database's docs before turning them on.
+
+checks:
+- prompt: "Pages are 4 KB (4,096 bytes). Virtual address 12,300 is on page 3, and page 3 maps to frame 5. What is the physical address?"
+  choices:
+  - 12,300
+  - 5,012
+  - 20,492
+  answer: 2
+  explanation: "Keeping the same address is the trap: only the offset is kept. 3 × 4,096 = 12,288, so the offset is 12,300 − 12,288 = 12. Physical address = 5 × 4,096 + 12 = 20,480 + 12 = 20,492."
+
+deck:
+- level: core
+  question: What does the TLB do?
+  weak: It stores pages.
+  s15: The TLB is a small, fast CPU cache of recent virtual-to-physical page translations. A hit skips the page table walk; a miss reads the page table from memory, which is much slower.
+  s45: |-
+    Translating an address means finding the page number's entry in the page table, which on x86-64 is usually a walk through four levels in memory. Doing that on every access would multiply the cost of every load. The TLB caches recent translations, so most accesses hit and translation is nearly free. Misses cost a page table walk. Switching processes means a new page table, so TLB entries for the old process become useless; tagged TLBs reduce that cost. Huge pages help programs with large, random working sets because each entry covers more memory.
+  followup:
+    question: Why are page tables multi-level?
+    answer: A flat table needs an entry for every page in the address space, even unused ones. A tree of tables only creates the parts that are actually used, so mostly-empty address spaces stay cheap.
+
+resources:
+- title: Tech With Nikola, "But, what is Virtual Memory?"
+  url: https://www.youtube.com/watch?v=A9WLYbE0p-I
+  kind: video
+  level: beginner
+  minutes: 21
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 18-20 (free book)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+  kind: article
+  level: builder
+  minutes: 30

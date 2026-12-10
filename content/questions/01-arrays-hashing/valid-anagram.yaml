@@ -63,6 +63,19 @@ constraint_quiz:
     only counts. Counting is a single O(N) pass over each string. O(log N) is impossible
     because every character has to be read at least once.
 
+speed_check:
+  steps: 2.5e+09
+
+scale:
+  n: 50000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        # t is a shuffle of s: the answer is True, so every letter must be checked.
+        s = [rng.choice(string.ascii_lowercase) for _ in range(n)]
+        t = s[:]
+        rng.shuffle(t)
+        return ["".join(s), "".join(t)]
 pattern_quiz:
   prompt: You must check that two strings use the same letters the same number of times. Which pattern fits?
   options:
@@ -135,9 +148,9 @@ drills:
       Return `true` if `word` can be spelled using the letters in `tiles`, each tile used at
       most once (leftover tiles are fine), otherwise `false`.
 
-      This is the "count down" half of the anagram check: count the supply, then walk the
-      demand and spend one unit per character. If the count is already 0 when you need it,
-      the demand has one more copy than the supply, so stop right there.
+      Build a supply table first, then walk your demand sequence and spend one unit per item.
+      If a needed letter already sits at `0`, demand has exceeded supply—stop immediately instead
+      of looping back over remaining characters.
     function:
       name: canSpell
       params: [{name: word}, {name: tiles}]
@@ -162,18 +175,17 @@ drills:
               return True
     hint: "Check `count[ch] == 0` *before* subtracting, so a missing letter is caught immediately."
 
-  - title: Why the length check finishes the job
+  - title: Detect length vs. supply mismatch
     skill: edge
-    goal: Use the length-mismatch exit so that "never went negative" proves every count is zero.
+    goal: Use an early length mismatch guard so "no negative balance" proves exact equality.
     instructions: |
       Diagnose a pair of strings. Return `"length"` if their lengths differ, `"count"` if the
-      lengths match but some character's count doesn't, and `"anagram"` if `t` is an anagram
-      of `s`.
+      lengths match but some character's count doesn't match, and `"anagram"` if `t` uses
+      every character of `s` with zero leftovers.
 
-      "Spend the counts" alone allows leftovers: `t = "ab"` fits inside `s = "abc"`. Checking
-      lengths first closes that gap. If both strings have the same total and `t` never
-      overdraws a count, nothing can be left over, so you never need a final "are all counts
-      zero?" pass.
+      Without an up-front length guard, spending `"ab"` from `"abc"` never hits zero and wrongly
+      looks balanced with `"c"` left over. Checking equal lengths first means spending every slot
+      without going negative leaves zero leftovers automatically.
     function:
       name: anagramVerdict
       params: [{name: s}, {name: t}]
@@ -263,6 +275,26 @@ solution:
                     return False
             return True
 
+ladder:
+- name: "Cross off letters"
+  idea: "For each letter of `s`, find and remove a matching letter in `t`. Each search scans what is left."
+  time: "O(N²)"
+  space: "O(N)"
+  same_as: brute_force
+- name: "Sort both"
+  idea: "Anagrams have the same letters, so their sorted forms are equal."
+  time: "O(N log N)"
+  space: "O(N)"
+  code:
+    python: |
+      class Solution:
+          def isAnagram(self, s: str, t: str) -> bool:
+              return sorted(s) == sorted(t)
+- name: "Count letters"
+  idea: "Add 1 for each letter of `s`, subtract 1 for each letter of `t`. Every count must end at zero."
+  time: "O(N)"
+  space: "O(1) — 26 letters"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "Just to confirm: an anagram must use every letter exactly once, so lengths
   have to match, and the strings are only lowercase English letters? Is it case-sensitive,
@@ -308,3 +340,43 @@ viz:
     9: "Check if string t demands more copies of character ch than s provided."
     11: "Decrement matching character count as consumed by string t."
     12: "All character frequencies balanced perfectly; strings are valid anagrams."
+
+complexity_story:
+  trigger: "5 * 10^4"
+  title: "Why 50,000 Letters Break Nested Scanning"
+  summary: "Crossing off letters of s inside t one by one degrades to ~2.5 billion checks at N = 50,000. Tallying letter counts visits each character once (~100,000 ops total)."
+  rule: "Compare character totals directly in O(N) rather than paying O(N^2) searches or O(N log N) sorting."
+
+stories:
+  - id: va-set-bug
+    kind: production-bug
+    tag: 2 AM BUG
+    title: "Using `set(s) == set(t)` Lost Duplicate Letter Counts"
+    context: "A SKU barcode validator checked whether a warehouse pick list contained the same item types by converting both strings into sets."
+    trap: "`set('aacc')` and `set('ccac')` both simplify to `{'a', 'c'}`—passing quantity mismatches silently while dropping multiplicity completely."
+    resolution: "Counting exact occurrences with a dictionary or 26-slot integer array preserved multiplicity while still validating in O(N) time."
+    takeaway: "Sets throw away multiplicity; whenever counts matter (`\"aab\"` vs `\"abb\"`), use a count map or frequency array."
+  - id: va-sorting-wrong
+    kind: wrong-pattern
+    tag: WRONG PATTERN
+    title: "Sorting Multi-Megabyte Payloads Only to Verify Equality"
+    context: "A log auditor verified that reordered record streams kept exact multiset parity by allocating sorted copies of both full arrays."
+    trap: "Sorting spent O(N log N) time and allocated massive sorted buffers on every payload check even when position ordering was irrelevant."
+    resolution: "Running a single count-up pass on the first stream followed by a count-down pass on the second kept memory tight and time strictly linear."
+    takeaway: "Skip O(N log N) sorting whenever exact element counts tell the entire story."
+  - id: va-unicode-win
+    kind: architecture-win
+    tag: CLEAN WIN
+    title: "Counting Map Handled Unicode Locale Expansion Without Rewrites"
+    context: "An international vocabulary quiz launched in English (`a-z`) and soon expanded to accented Latin and Devanagari scripts."
+    trap: "A rigid `[0] * 26` index assumption crashes with `IndexError` as soon as a multi-byte character arrives (`ord(ch) - ord('a') < 0` or `>= 26`)."
+    resolution: "Normalizing Unicode forms and tallying in a character-keyed dict cleanly scaled across scripts in a single linear pass."
+    takeaway: "A 26-slot array optimizes strict lowercase ASCII; a character count map adapts cleanly to any Unicode alphabet."
+  - id: va-search-reconcile
+    kind: system-map
+    tag: PRODUCTION MAP
+    title: "Warehouse Pick-Pack Ledger Balancing"
+    context: "Automated fulfillment centers reconcile scanned outbound parcel items against original order item lists at packing stations."
+    trap: "Searching the full order manifest per barcode scan repeatedly re-reads items under peak conveyor load."
+    resolution: "Pre-counting expected SKUs (+1) and decrementing per barcode scan (-1) catches missing or extra items the instant any count hits zero before scan."
+    takeaway: "Count-up (+1) then count-down (-1) catches mismatches cleanly on the very first overdrawn item."

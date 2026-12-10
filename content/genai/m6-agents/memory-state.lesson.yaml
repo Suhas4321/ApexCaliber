@@ -1,0 +1,177 @@
+id: genai-m6-memory-state
+track: genai
+module: genai-m6
+title: 'Memory, state and durable execution'
+summary: Short-term memory is the conversation; long-term memory is a store the agent searches. Checkpoints save the run so it can pause for a person or resume after a crash without repeating side effects.
+tier: B
+level: advanced
+position: 5
+minutes: 7
+prereqs: [genai-m6-tool-calling-loop]
+as_of: 2026-12
+sources:
+- title: 'Lilian Weng, "LLM Powered Autonomous Agents" (2023)'
+  url: https://lilianweng.github.io/posts/2023-06-23-agent/
+- title: LangGraph docs, "Persistence" and "Interrupts"
+  url: https://docs.langchain.com/oss/python/langgraph/persistence
+- title: Temporal docs, "Understanding Temporal"
+  url: https://docs.temporal.io/evaluate/understanding-temporal
+
+question: Your agent is on step 7 of 10 when the server restarts. What happens to the run, and to the refund it already sent?
+
+idea:
+  text: |-
+    **Short-term memory** is what sits in the context window for this run: the messages and tool results so far. **Long-term memory** lives outside the model, such as a database or vector store the agent searches, and lasts across runs.
+
+    **State** is everything needed to continue a run: the messages, counters and pending tool calls. A **checkpoint** saves that state after each step, so the run can pause and resume later.
+  figure:
+    kind: flow
+    alt: "Relevant facts are retrieved from a long-term memory store into the context window, which is short-term memory; the agent takes a step, and a checkpoint of its state is saved."
+    caption: Long-term memory is fetched into short-term memory; state is saved after every step.
+    motion: dashes
+    nodes:
+    - {id: store, label: Memory store, sub: long-term}
+    - {id: ctx, label: Context window, sub: short-term}
+    - {id: agent, label: Agent step}
+    - {id: ckpt, label: Checkpoint, sub: state after step, accent: true}
+    edges:
+    - {from: store, to: ctx, label: retrieve}
+    - {from: ctx, to: agent}
+    - {from: agent, to: ckpt, label: save}
+
+analogy:
+  text: |-
+    A checkpoint is a save point in a video game. If the console crashes, you restart from the last save, not from the title screen.
+  breaks: |-
+    Loading a save rewinds the game world too. A real refund or email does not rewind, so a resumed run can send it twice unless the action itself checks whether it already happened.
+
+example:
+  text: |-
+    The fix is an **idempotency key**: a key that is the same every time this run retries this action. The tool checks it first and returns the saved result instead of acting again.
+
+    This matters because resuming often re-runs a step from its start. LangGraph's docs warn that a resumed node restarts from the beginning, so side effects before a pause must be idempotent.
+  figure:
+    kind: code
+    alt: "A Python refund tool that builds a key from the run id and order id, returns the saved result if that key was already used, and otherwise passes the key to the payment provider and saves the result."
+    caption: An idempotent tool. A retry with the same key does nothing new.
+    lang: python
+    code: |-
+      def issue_refund(run_id, order_id, amount):
+          key = f"{run_id}:refund:{order_id}"  # same on retry
+          if (done := db.get(key)) is not None:
+              return done  # already refunded: do not repeat
+          result = payments.refund(order_id, amount,
+                                   idempotency_key=key)
+          db.put(key, result)
+          return result
+
+visual:
+  intro: A run that saves a checkpoint after each step, crashes, and resumes.
+  figure:
+    kind: flow
+    alt: "Step 1 runs and is saved, step 2 runs and is saved, step 3 crashes; on restart the run loads the last checkpoint and repeats step 3."
+    caption: Resume from the last save, then redo only the step that was cut off.
+    motion: dot
+    nodes:
+    - {id: s1, label: Step 1, sub: saved}
+    - {id: s2, label: Step 2, sub: saved}
+    - {id: s3, label: Step 3, sub: crash}
+    - {id: load, label: Load checkpoint}
+    - {id: again, label: Redo step 3, accent: true}
+    edges:
+    - {from: s1, to: s2}
+    - {from: s2, to: s3}
+    - {from: s3, to: load, label: restart}
+    - {from: load, to: again}
+  predict:
+  - prompt: The run crashes during step 3, after the refund API call but before the checkpoint. On resume, what happens?
+    choices:
+    - Step 3 is skipped, because it already started
+    - The run starts again from step 1
+    - Step 3 runs again, so the refund must be idempotent to avoid paying twice
+    answer: 2
+    reveal: Step 3 runs again. The last save is after step 2, so the step is redone, and without an idempotency key the customer is refunded twice. Durable runs make retries safe only if side effects are.
+  - prompt: An agent pauses for a person to approve a payment, and the approval arrives two days later. What makes that possible?
+    choices:
+    - Keeping the process running for two days
+    - A saved checkpoint, resumed with the person's answer
+    - A longer context window
+    answer: 1
+    reveal: A checkpoint. The run's state is saved when it pauses, so nothing has to stay in memory. LangGraph, for example, resumes it on the same thread with the approval as the resume value.
+
+real_life:
+  use: |-
+    Long-running agents run on a durable layer, either an agent framework's checkpointer or a workflow engine. Temporal's docs define durable execution as a guarantee that code runs to completion even when the process or machine running it fails.
+  story:
+    label: illustrative
+    text: |-
+      An onboarding agent sent welcome emails, then created accounts. After a deploy restarted it mid-run, it resumed from its checkpoint and sent every welcome email again.
+
+      The team added an idempotency key to the email tool, keyed on run and recipient. The next restart sent nothing twice.
+
+engineer_note: Checkpoint after every step, and give every tool with outside effects an idempotency key. Test by killing the worker mid-run and resuming.
+
+checks:
+- prompt: Which is long-term memory for an agent?
+  choices:
+  - The messages in the current context window
+  - A vector store of past conversations the agent searches
+  - The step counter in the current run
+  answer: 1
+  explanation: The context window is short-term memory, and the step counter is part of the run's state. Long-term memory lives outside the model and lasts across runs.
+- prompt: Why must a tool that sends email be idempotent in a checkpointed agent?
+  choices:
+  - Email servers reject duplicate messages
+  - Checkpoints make email faster
+  - On resume, a step can run again, so the email could be sent twice
+  answer: 2
+  explanation: Email servers usually accept duplicates, and checkpoints are about recovery, not speed. Resumes re-run steps, so the action must recognise a repeat.
+
+deck:
+- level: core
+  question: How do you give an agent memory?
+  weak: Use a model with a bigger context window.
+  s15: Short-term memory is the run's context, trimmed or summarised as it grows. Long-term memory is an external store the agent writes to and searches, such as facts about a user, kept across runs.
+  s45: |-
+    I split memory by lifetime. Within a run, the context window holds messages and tool results; I trim or summarise old turns so it does not overflow. Across runs, the agent saves useful facts, such as a user's preferences or past decisions, to a store, often a database plus vector search, and retrieves the relevant ones at the start of a task. Separately, the run's state is checkpointed, which is for recovery, not recall. I also decide what not to remember, for privacy.
+  followup:
+    question: What goes wrong with long-term memory?
+    answer: Stale or wrong facts get retrieved and trusted, and personal data is kept longer than allowed. Store facts with sources and dates, let users see and delete them, and expire what is no longer true.
+- level: tradeoff
+  question: What is durable execution, and what does it cost?
+  weak: It means using a database.
+  s15: The run's progress is saved so it completes even if the process crashes, resuming from the last saved point. It costs storage, some latency per step, and the discipline of making side effects idempotent.
+  s45: |-
+    Durable execution means a workflow's state is recorded as it goes, so after a crash it picks up where it left off instead of starting again. Agent frameworks do this with a checkpoint after each step; engines like Temporal record an event history and replay it. It also lets a run pause for days waiting on a person. The costs are writes on every step, care with anything non-deterministic, and making every side effect idempotent, because the interrupted step may run again.
+  followup:
+    question: What does "replay" mean in Temporal?
+    answer: A worker rebuilds the workflow's state from its recorded event history, re-running the workflow code while reusing recorded results instead of repeating finished activities.
+- level: why
+  question: Why is human approval a state problem, not a UI problem?
+  weak: You just show a button.
+  s15: The approval may take minutes or days, so the run must stop, save its exact state and resume later, possibly on another machine, without repeating earlier side effects.
+  s45: |-
+    When an agent asks for approval, nothing guarantees the person answers before the process restarts. So the run saves its state at the pause, including the pending tool call, and ends. When the answer arrives, the run is loaded from that checkpoint and resumed with the decision. In LangGraph, for example, an interrupt saves state and the graph is resumed on the same thread with the answer, and the node restarts from its beginning, so earlier side effects in it must be idempotent.
+  followup:
+    question: What should the approver see?
+    answer: The exact tool and arguments, why the agent wants to run it, and what happens if they deny it, so they approve an action, not a vague summary.
+
+resources:
+- title: 'Lilian Weng, "LLM Powered Autonomous Agents"'
+  url: https://lilianweng.github.io/posts/2023-06-23-agent/
+  kind: article
+  level: advanced
+  minutes: 30
+- title: LangGraph docs, "Interrupts"
+  url: https://docs.langchain.com/oss/python/langgraph/interrupts
+  kind: docs
+  level: advanced
+  minutes: 15
+
+deeper:
+  summary: Threads, stores and time travel.
+  minutes: 2
+  text: |-
+    In LangGraph, a checkpointer saves state per thread, which gives short-term memory, human approval and recovery. A separate store holds long-term memory shared across threads.
+
+    Because every step is saved, you can also reload an earlier checkpoint and try a different path, which helps when debugging a run that went wrong.

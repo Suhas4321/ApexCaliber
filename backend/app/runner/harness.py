@@ -103,7 +103,7 @@ def build_list(values):
     return dummy.next
 
 
-def list_to_json(head, limit=10_000):
+def list_to_json(head, limit=1_000_000):
     out = []
     seen = set()
     while head is not None:
@@ -139,7 +139,7 @@ def random_list_to_json(head, original_ids):
     index = {}
     cur = head
     while cur is not None:
-        if id(cur) in index or len(nodes) > 10_000:
+        if id(cur) in index or len(nodes) > 1_000_000:
             raise ValueError("returned list contains a cycle")
         if id(cur) in original_ids:
             raise ValueError("returned list reuses original nodes; it must be a deep copy")
@@ -772,6 +772,274 @@ def call_once(ns, spec, test_args, tracer=None):
     return actual, out.getvalue()[:STDOUT_LIMIT]
 
 
+
+# ---------------------------------------------------------------------------------------------
+# Large input + estimated complexity (D3). Runs only after every normal test passes.
+# The input maker is authored content (trusted), never user code.
+# ---------------------------------------------------------------------------------------------
+
+
+class StepCap(BaseException):
+    """The step counter hit its budget (the code grows too fast to finish the count)."""
+
+
+class LineCounter:
+    """Counts executed lines of the user's code: a machine-independent measure of work."""
+
+    def __init__(self, cap):
+        self.cap = cap
+        self.count = 0
+
+    def global_trace(self, frame, event, arg):
+        if event != "call" or frame.f_code.co_filename != SOLUTION_FILE:
+            return None
+        return self.local_trace
+
+    def local_trace(self, frame, event, arg):
+        if event == "line":
+            self.count += 1
+            if self.count > self.cap:
+                raise StepCap()
+        return self.local_trace
+
+
+HASHED_CALLS = {"set", "dict", "Counter", "defaultdict", "OrderedDict", "frozenset"}
+LINEAR_METHODS = {"index", "count", "remove", "insert", "copy", "reverse"}
+LINEAR_BUILTINS = {"sum", "min", "max", "sorted", "list", "reversed", "tuple", "any", "all"}
+LOG_CALLS = {"heappush", "heappop", "heappushpop", "heapreplace", "bisect_left", "bisect_right", "insort", "insort_left", "insort_right", "bisect"}
+
+
+def _fixed_slice(node):
+    """`a[:3]` or `a[-2:]`: a slice whose size does not grow with the input."""
+    if not (isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice)):
+        return False
+    lo, hi = node.slice.lower, node.slice.upper
+
+    def const(x):
+        return isinstance(x, ast.Constant) or (isinstance(x, ast.UnaryOp) and isinstance(x.operand, ast.Constant))
+    return (lo is None and hi is not None and const(hi)) or (hi is None and lo is not None and const(lo)
+                                                            and isinstance(lo, ast.UnaryOp)) or (const(lo) and const(hi))
+
+
+def hidden_costs(code, design=False):
+    """Finds work a line counter cannot see: C-level loops inside Python loops, sorting, heaps.
+
+    In a design class every method runs once per call, so its body counts as inside a loop."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return {"linear_in_loop": [], "sort": False, "log_in_loop": False}
+    hashed = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            v = node.value
+            is_hashed = isinstance(v, (ast.Set, ast.Dict, ast.SetComp, ast.DictComp)) or (
+                isinstance(v, ast.Call) and getattr(v.func, "id", getattr(v.func, "attr", None)) in HASHED_CALLS)
+            small = isinstance(v, ast.Constant) or (isinstance(v, (ast.Tuple, ast.List)) and
+                                                    all(isinstance(e, ast.Constant) for e in v.elts))
+            if is_hashed or small:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                for t in targets:
+                    for n in ast.walk(t):
+                        if isinstance(n, ast.Name):
+                            hashed.add(n.id)
+                        elif isinstance(n, ast.Attribute):
+                            hashed.add(n.attr)
+    found, seen_lines = [], set()
+    sort = False
+    log_in_loop = False
+
+    def note(node, text):
+        if node.lineno not in seen_lines and len(found) < 3:
+            seen_lines.add(node.lineno)
+            found.append({"line": node.lineno, "text": text})
+
+    def visit(node, in_loop):
+        nonlocal sort, log_in_loop
+        loops = (ast.For, ast.While, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+        if isinstance(node, ast.Call):
+            name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+            if name in ("sorted", "sort"):
+                sort = True
+            if in_loop and name in LOG_CALLS:
+                log_in_loop = True
+            if in_loop and name in ("sorted", "sort"):
+                note(node, "sorting inside a loop sorts everything again each time")
+            elif in_loop and isinstance(node.func, ast.Attribute) and name in LINEAR_METHODS:
+                note(node, f"`.{name}()` inside a loop walks the whole list each time")
+            elif in_loop and isinstance(node.func, ast.Attribute) and name == "pop" and node.args and \
+                    isinstance(node.args[0], ast.Constant) and node.args[0].value == 0:
+                note(node, "`.pop(0)` inside a loop shifts every item each time (use `collections.deque`)")
+            elif in_loop and isinstance(node.func, ast.Name) and name in LINEAR_BUILTINS and len(node.args) == 1 and \
+                    not isinstance(node.args[0], (ast.Constant, ast.Tuple)) and not _fixed_slice(node.args[0]):
+                note(node, f"`{name}(...)` inside a loop goes through all its items each time")
+        if in_loop and isinstance(node, ast.Compare):
+            for op, right in zip(node.ops, node.comparators):
+                if isinstance(op, (ast.In, ast.NotIn)):
+                    rname = getattr(right, "id", None) or getattr(right, "attr", None)
+                    if isinstance(right, (ast.Set, ast.Dict, ast.Constant, ast.Tuple)) or rname in hashed \
+                            or _fixed_slice(right):
+                        continue
+                    if isinstance(right, (ast.Name, ast.Attribute, ast.Subscript)):
+                        note(node, "`in` on a list or string inside a loop scans it each time (a set is O(1))")
+        if in_loop and isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice) and \
+                isinstance(node.ctx, ast.Load) and not _fixed_slice(node):
+            note(node, "slicing `a[i:j]` inside a loop copies those items each time")
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            # The first `for ... in <iter>` is evaluated once; everything else runs per item.
+            first_iter = node.generators[0].iter
+            visit(first_iter, in_loop)
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, ast.comprehension):
+                    for part in [child.target, *child.ifs] + ([] if child.iter is first_iter else [child.iter]):
+                        visit(part, True)
+                else:
+                    visit(child, True)
+            return
+        for child in ast.iter_child_nodes(node):
+            inner = in_loop or (isinstance(node, loops) and child is not getattr(node, "iter", None))
+            visit(child, inner)
+
+    visit(tree, False)
+    if design:
+        before = len(found)
+        for fn in ast.walk(tree):
+            if isinstance(fn, ast.FunctionDef) and fn.name != "__init__":
+                for stmt in fn.body:
+                    visit(stmt, True)
+        for note_ in found[before:]:  # these run once per call, not inside a loop of yours
+            note_["text"] = note_["text"].replace("inside a loop", "on every call")
+    return {"linear_in_loop": found, "sort": sort, "log_in_loop": log_in_loop}
+
+
+PY_LINES_PER_SECOND = 1.5e7  # measured: simple traced-off lines CPython runs per second
+
+
+def classify(counts, capped, hidden):
+    """counts: line counts at N, 2N, 4N, 8N (None after the cap). Returns (label, exponent)."""
+    usable = [c for c in counts if c is not None]
+    if len(usable) < 2:
+        return "too many steps to count", None, None
+    slopes = [math.log2(max(b, 1) / max(a, 1)) for a, b in zip(usable, usable[1:])]
+    # Capped means the next doubling blew the budget: trust only the last slope, and treat
+    # a slope that is itself growing fast as exponential.
+    e = slopes[-1] if capped else sum(slopes[-2:]) / len(slopes[-2:])
+    if capped and (e >= 3.5 or (len(slopes) >= 2 and slopes[-1] - slopes[-2] > 1.0)):
+        return "2ᴺ or worse", round(e, 2), None
+    if e < 0.35:
+        growing = usable[-1] - usable[0] >= 3
+        base = "log N" if growing else "1"
+    elif e < 0.8:
+        base = "√N to N"
+    elif e < 1.08:
+        base = "N"
+    elif e < 1.4:
+        base = "N log N"
+    elif e < 1.65:
+        base = "N to N²"
+    elif e < 2.4:
+        base = "N²"
+    elif e < 2.65:
+        base = "N² to N³"
+    elif e < 3.5:
+        base = "N³"
+    else:
+        return "2ᴺ or worse", round(e, 2), None
+    # Work the line counter cannot see. Sorting and heaps are certain; a scan inside a loop only
+    # *may* be big (the list could stay small), so it becomes a "could be" note, not the label.
+    if base == "N" and (hidden["sort"] or hidden["log_in_loop"]):
+        base = "N to N log N" if hidden["sort"] and not hidden["log_in_loop"] else "N log N"
+    elif base in ("1", "log N") and hidden["sort"]:
+        base = "N log N"
+    maybe = None
+    if hidden["linear_in_loop"]:
+        maybe = {"1": "N", "log N": "N", "N": "N²", "N to N log N": "N²", "N log N": "N²", "N²": "N³"}.get(base)
+    return base, round(e, 2), maybe
+
+
+def run_scale(ns, spec, code, scale):
+    """The big test (correct and fast enough?) and the estimated growth of the user's code."""
+    out = {"n": scale["n"], "passed": False, "too_slow": False, "runtime_ms": None, "limit_ms": None,
+           "reference_ms": None, "error": None, "estimate": None}
+    gen = {"__builtins__": __builtins__, "random": random, "math": math, "string": string}
+    exec(compile(scale["make"], "<scale-maker>", "exec"), gen)
+    make = gen["make"]
+    args = make(scale["n"], random.Random(scale.get("seed", 7)))
+
+    ref_ns = make_namespace(spec)
+    with redirect_stdout(io.StringIO()):
+        exec(compile(scale["reference"], "<reference>", "exec"), ref_ns)
+    start = time.perf_counter()
+    expected, _ = call_once(ref_ns, spec, args)
+    ref_s = time.perf_counter() - start
+    base_limit = float(scale.get("limit", 1.0))
+    limit_s = min(max(base_limit, ref_s * 10), max(base_limit, 5.0))
+    out["reference_ms"] = round(ref_s * 1000, 1)
+    out["limit_ms"] = round(limit_s * 1000)
+
+    start = time.perf_counter()
+    signal.setitimer(signal.ITIMER_REAL, limit_s)
+    try:
+        actual, _ = call_once(ns, spec, args)
+        out["passed"] = matches(actual, expected, spec.get("compare", "exact"))
+        if not out["passed"]:
+            out["error"] = "Your answer differs from ours on the big input."
+    except TestTimeout:
+        out["too_slow"] = True
+    except (Exception, RecursionError) as exc:  # noqa: BLE001
+        out["error"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    out["runtime_ms"] = round((time.perf_counter() - start) * 1000, 1)
+
+    # Estimated growth: count the lines your code runs at N, 2N, 4N, 8N (independent of machine speed).
+    base_n = int(scale.get("count_n", 50))
+    counts, capped = [], False
+    signal.setitimer(signal.ITIMER_REAL, 4.0)
+    try:
+        for k in range(4):
+            n = base_n * 2 ** k
+            sample = make(n, random.Random(1000 + n))
+            counter = LineCounter(cap=1_500_000)
+            try:
+                call_once(ns, spec, sample, counter)
+                counts.append(counter.count)
+            except StepCap:
+                capped = True
+                counts.append(None)
+                break
+    except TestTimeout:
+        capped = True
+    except (Exception, RecursionError):  # noqa: BLE001
+        counts = []
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        sys.settrace(None)
+    if len([c for c in counts if c is not None]) >= 2 or capped:
+        hidden = hidden_costs(code, design=spec.get("kind", "function") == "design")
+        label, exponent, maybe = classify(counts, capped, hidden)
+        raised = False  # True when a hidden scan, confirmed by a too-slow big test, raised the label
+        if maybe:
+            fast = out["passed"] and out["runtime_ms"] is not None and \
+                out["runtime_ms"] <= max(5 * (out["reference_ms"] or 0), 100)
+            usable = [c for c in counts if c is not None]
+            predicted_s = None
+            if exponent is not None and usable:
+                last_n = base_n * 2 ** (len(usable) - 1)
+                predicted_s = usable[-1] * (scale["n"] / last_n) ** exponent / PY_LINES_PER_SECOND
+            if fast:
+                # As fast as ours on the big input: whatever that call scans stays small.
+                maybe = None
+            elif out["too_slow"] and predicted_s is not None and predicted_s < limit_s / 2:
+                # The lines alone should have fit, but it was too slow: the hidden scan is real.
+                label, maybe, raised = maybe, None, True
+        out["estimate"] = {"label": label, "exponent": exponent, "maybe": maybe, "raised": raised,
+                           "sizes": [base_n * 2 ** k for k in range(len(counts))], "steps": counts,
+                           "notes": hidden["linear_in_loop"],
+                           "sort": hidden["sort"]}
+    return out
+
+
 def run(payload):
     code = payload["code"]
     spec = payload["function"]
@@ -811,10 +1079,22 @@ def run(payload):
         entry["runtime_ms"] = round((time.perf_counter() - start) * 1000, 2)
         result["results"].append(entry)
 
+    scale = payload.get("scale")
+    if scale and result["results"] and all(r["passed"] for r in result["results"]):
+        try:
+            result["scale"] = run_scale(ns, spec, code, scale)
+        except Exception as exc:  # noqa: BLE001 - a broken maker must not hide the normal results
+            result["scale"] = {"n": scale.get("n"), "error": f"big test could not run: {exc}", "passed": False,
+                               "too_slow": False, "estimate": None}
+
     trace_cfg = payload.get("trace")
     if trace_cfg is not None and tests:
         idx = trace_cfg.get("test_index", 0)
         idx = idx if 0 <= idx < len(tests) else 0
+        if trace_cfg.get("auto_first_failure"):
+            first_fail = next((r["index"] for r in result["results"] if not r["passed"]), None)
+            if first_fail is not None and 0 <= first_fail < len(tests):
+                idx = first_fail
         tracer = Tracer(int(trace_cfg.get("max_steps", 1500)), code=payload.get("code", ""))
         trace = {
             "test_index": idx,

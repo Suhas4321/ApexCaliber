@@ -238,3 +238,41 @@ twist:
   why: Once events are received, extract deeply nested payload properties safely without KeyError exceptions.
 viz:
   title: Observer Pattern Pub-Sub Event Bus Architecture
+
+complexity_story:
+  trigger: len(operations) <= 100
+  title: Why Unbounded List Scans on Unsubscribe/Publish Hurt Event Buses
+  summary: Even on `len(operations) <= 100`, mutating a subscriber list while iterating during `publish()` skips
+    callbacks, and duplicate subscriptions fire billing webhooks twice.
+  rule: Maintain insertion-ordered deduplicated subscribers per event type and iterate over a snapshot (`list(subs)`)
+    on `publish()`.
+stories:
+- id: obs-dup-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Duplicate Subscriber Registration Charged Users Twice on `order.paid`
+  context: A checkout webhook module called `bus.subscribe('order.paid', send_receipt)` inside a retry-reloaded
+    FastAPI dependency.
+  trap: Because the bus stored handlers in a plain `list` without dedup checks, three reloads fired three identical
+    emails and loyalty credits per purchase.
+  resolution: Deduplicating subscriptions per `(event, handler)` and cleaning up on detach stopped duplicate firing
+    permanently.
+  takeaway: Observer buses must guard against duplicate registration of the same handler.
+- id: obs-mut-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Mutating Subscriber Collection While Publishing Events
+  context: A one-shot subscriber called `bus.unsubscribe(...)` inside its own callback during `publish()`.
+  trap: Mutating the live list shifted indices mid-loop and caused the very next critical security listener to be
+    skipped silently.
+  resolution: Iterating over `list(subscribers[event])` (a snapshot) isolates live detachments during broadcast.
+  takeaway: Always snapshot subscriber collections before iterating during event dispatch.
+- id: obs-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Decoupled Telemetry, Slack Alerts, and Audit Logging Around One Domain Event
+  context: User signup emits a single `user.created` event consumed independently by analytics, welcome email, and
+    CRM sync observers.
+  trap: Direct sequential calls previously made signup block for 2.4 seconds if the CRM timed out.
+  resolution: An Observer bus cleanly decoupled core persistence from downstream listeners with easy unit isolation.
+  takeaway: Use Observer for clean 1-to-many domain events—and keep failure isolation per subscriber.

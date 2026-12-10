@@ -1,0 +1,148 @@
+id: os-m7-choose-model
+track: os
+module: os-m7
+title: 'threading vs multiprocessing vs asyncio: which, when'
+summary: One question, "is this code waiting or computing?", picks the right tool almost every time. A decision guide with FastAPI examples.
+tier: B
+level: builder
+fast_track: true
+position: 2
+minutes: 7
+as_of: 2026-12
+prereqs: [os-m7-gil, os-m6-io-models-epoll]
+sources:
+- title: Python docs, concurrent.futures
+  url: https://docs.python.org/3/library/concurrent.futures.html
+- title: Python docs, Coroutines and Tasks (asyncio.to_thread)
+  url: https://docs.python.org/3/library/asyncio-task.html
+- title: FastAPI docs, Concurrency and async / await
+  url: https://fastapi.tiangolo.com/async/
+
+question: Your FastAPI service calls a partner API, resizes images and talks to a database. Should it use threads, processes or asyncio?
+
+idea:
+  text: |-
+    Ask one question per job: is it mostly **waiting** (I/O-bound) or mostly **computing** (CPU-bound)?
+
+    For waiting, use **asyncio** when your libraries are async (httpx, asyncpg) and you have many connections, since it's the cheapest per connection. Use **threads** when the library only blocks (`requests`, a sync database driver); the GIL is released while they wait.
+
+    For computing in pure Python, use **processes** (`ProcessPoolExecutor`, `multiprocessing`), each with its own interpreter and GIL. Or use a library that does the math in C and releases the GIL, like NumPy.
+  figure:
+    kind: flow
+    alt: "Decision: if the job mostly waits and the library is async, use asyncio; if it waits but the library blocks, use threads; if it mostly computes, use processes."
+    caption: Waiting or computing? Then, is the library async?
+    nodes:
+    - {id: q, label: "Waits or computes?", accent: true}
+    - {id: async, label: asyncio, sub: async libraries}
+    - {id: thr, label: Threads, sub: blocking libraries}
+    - {id: proc, label: Processes, sub: own GIL each}
+    edges:
+    - {from: q, to: async, label: waits}
+    - {from: q, to: thr, label: waits on sync lib}
+    - {from: q, to: proc, label: computes}
+
+analogy:
+  text: |-
+    A restaurant. Waiters juggle many tables because most of a table's time is waiting, which is asyncio. Extra waiters help when some customers insist on chatting, which is threads for blocking libraries.
+
+    But cooking is real work, and more waiters won't cook faster. You need more cooks with their own stoves, which is processes.
+  breaks: |-
+    Cooks are cheap to add in a story. Each process costs real memory, and handing it data means copying, so very small tasks can cost more to send than to do.
+
+example:
+  text: |-
+    In the FastAPI service, the partner API call goes in an `async def` endpoint with an async client like httpx. The legacy sync database driver goes in a plain `def` endpoint, which FastAPI runs in its thread pool, or behind `await asyncio.to_thread(...)`.
+
+    The image resize is CPU-heavy pure Python, so it goes to a `ProcessPoolExecutor`, or to a task queue like Celery if it takes seconds. Nothing heavy runs on the event loop itself.
+  figure:
+    kind: code
+    alt: "FastAPI endpoint that awaits an async HTTP call, runs a blocking call in a thread, and runs a CPU-heavy function in a process pool."
+    lang: python
+    code: |-
+      pool = ProcessPoolExecutor(max_workers=4)
+
+      @app.post("/report")
+      async def report(req: ReportIn):
+          # waiting, async library: await it
+          data = await http.get(req.source_url)
+          # waiting, blocking library: send to a thread
+          row = await asyncio.to_thread(legacy_db.fetch, req.id)
+          # computing, pure Python: send to a process
+          loop = asyncio.get_running_loop()
+          pdf = await loop.run_in_executor(pool, render, data, row)
+          return {"size": len(pdf)}
+
+visual:
+  intro: Match each job to a tool.
+  figure:
+    kind: flow
+    alt: "Three jobs: 500 calls with httpx go to asyncio; a sync S3 upload with boto3 goes to threads; hashing a million passwords in pure Python goes to processes."
+    caption: Same service, three different tools.
+    nodes:
+    - {id: a, label: 500 httpx calls, sub: asyncio}
+    - {id: b, label: boto3 upload, sub: threads}
+    - {id: c, label: Pure-Python crunch, sub: processes, accent: true}
+    edges:
+    - {from: a, to: b}
+    - {from: b, to: c}
+  predict:
+  - prompt: A job computes statistics over a large array with NumPy and takes 4 seconds. Will 4 threads help?
+    choices:
+    - No, threads never help CPU work in Python
+    - Often yes; NumPy releases the GIL during heavy operations, so threads can use several cores
+    - Only with asyncio
+    answer: 1
+    reveal: "\"Threads don't help CPU work\" is true for pure-Python loops, but NumPy does its math in C and releases the GIL while it runs. Many such libraries do, so measure before reaching for processes."
+
+real_life:
+  use: |-
+    Real Python backends mix all three. Uvicorn or Gunicorn runs several worker processes to use every core; each worker runs an asyncio event loop; blocking calls go to a thread pool; slow CPU jobs go to a task queue like Celery or RQ, which runs them in separate processes.
+  story:
+    label: illustrative
+    text: |-
+      A team wrapped every endpoint in `async def` because "async is faster", but kept their sync database driver. Under load, each query blocked the event loop, and the service handled fewer requests than before.
+
+      Switching those endpoints back to plain `def`, so FastAPI ran them in its thread pool, fixed throughput until they moved to an async driver.
+
+engineer_note: "`async def` only helps if everything inside it awaits. If a library blocks, use plain `def` (FastAPI threads it) or `asyncio.to_thread`."
+
+checks:
+- prompt: You must hash one million passwords with a pure-Python function as fast as possible on an 8-core machine. Which tool?
+  choices:
+  - A ProcessPoolExecutor with about 8 workers
+  - A ThreadPoolExecutor with 100 threads
+  - asyncio with 1,000 tasks
+  answer: 0
+  explanation: Threads look natural for "do many things at once", but pure-Python hashing is computing, so the GIL lets only one thread run at a time. asyncio doesn't help either, since nothing is waiting. Processes each get their own GIL and core.
+
+deck:
+- level: core
+  question: When would you use threading, multiprocessing or asyncio?
+  weak: asyncio is the fastest, so use it.
+  s15: asyncio for many concurrent I/O tasks with async libraries; threads for I/O with blocking libraries; multiprocessing for CPU-bound pure-Python work, since each process has its own GIL.
+  s45: |-
+    I classify the work first. I/O-bound work spends its time waiting, and the GIL is released while waiting, so threads work, and asyncio works even better at high connection counts because coroutines are far cheaper than threads, as long as every library in the path is async. CPU-bound pure-Python work needs real parallelism, so I use processes, via ProcessPoolExecutor or a task queue for long jobs, accepting the memory and serialisation cost. If the heavy part is in NumPy or another GIL-releasing library, threads may be enough. In FastAPI, that maps to `async def` with async clients, plain `def` for blocking calls, and process pools or Celery for heavy computation.
+  followup:
+    question: What's the cost of multiprocessing?
+    answer: Each process has its own interpreter and memory, start-up takes time, and arguments and results are pickled and copied between processes. That's fine for big chunks of work but wasteful for tiny tasks.
+- level: tradeoff
+  question: "In FastAPI, `async def` or plain `def` for an endpoint?"
+  weak: Always async def, it's faster.
+  s15: "`async def` if everything inside awaits non-blocking calls. Plain `def` if it calls blocking libraries, because FastAPI runs those in a thread pool. A blocking call inside `async def` freezes the whole worker."
+  s45: |-
+    FastAPI runs `async def` endpoints directly on the event loop, so they're cheapest, but they must never block: one synchronous database call or `time.sleep` there stalls every request on that worker. Plain `def` endpoints run in a thread pool, so blocking calls are fine, at the cost of a thread per concurrent request, capped by the pool size. My rule: async libraries mean `async def`; blocking libraries mean plain `def`; a mix means `async def` with `asyncio.to_thread` around the blocking parts. CPU-heavy work belongs in neither; send it to a process pool or a queue.
+  followup:
+    question: How can you spot a blocked event loop?
+    answer: Run asyncio in debug mode, which logs callbacks that take longer than 100 ms, or watch for latency rising across all endpoints at once while CPU on one core sits at 100%.
+
+resources:
+- title: ArjanCodes, "Asyncio Finally Explained, What the Event Loop Really Does"
+  url: https://www.youtube.com/watch?v=RIVcqT2OGPA
+  kind: video
+  level: builder
+  minutes: 14
+- title: FastAPI docs, Concurrency and async / await
+  url: https://fastapi.tiangolo.com/async/
+  kind: docs
+  level: builder
+  minutes: 15

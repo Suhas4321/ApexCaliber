@@ -1,8 +1,8 @@
 """Dump / restore of user data (progress, pitch notes, drafts, submissions) as JSON.
 
 The curriculum itself lives in content/ (in git), so a backup only needs what *you* created.
-Auto-dump runs after every write so a paused Supabase project or a deleted SQLite file never
-loses data. Restore replaces all user data with the dump's contents.
+Auto-dump is local-only. Restore replaces the local learner's data with the dump's contents;
+hosted accounts use managed PostgreSQL backups and never call these routes.
 """
 
 import json
@@ -16,7 +16,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.auth import LOCAL_USER_ID
 from app.models import Draft, Lesson, LessonProgress, PitchNote, Progress, Question, Submission, utcnow
+from app.services.learning_paths import carried_progress, lesson_aliases
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +50,7 @@ def _dict_to_row(model, data: dict):
         if value is not None and col.type.python_type is datetime:
             value = datetime.fromisoformat(value)
         kwargs[col.name] = value
+    kwargs["user_id"] = LOCAL_USER_ID
     return model(**kwargs)
 
 
@@ -59,11 +62,11 @@ def export_user_data(session: Session) -> dict:
     for name, model in USER_TABLES.items():
         if name == "submissions":
             # Keep the most recent submissions plus at least all passing submissions up to MAX_BACKUP_SUBMISSIONS
-            stmt = select(Submission).order_by(Submission.id.desc()).limit(MAX_BACKUP_SUBMISSIONS)
+            stmt = select(Submission).where(Submission.user_id == LOCAL_USER_ID).order_by(Submission.id.desc()).limit(MAX_BACKUP_SUBMISSIONS)
             rows = list(reversed(session.scalars(stmt).all()))
             tables_out[name] = [_row_to_dict(r) for r in rows]
         else:
-            tables_out[name] = [_row_to_dict(r) for r in session.scalars(select(model))]
+            tables_out[name] = [_row_to_dict(r) for r in session.scalars(select(model).where(model.user_id == LOCAL_USER_ID))]
     return {
         "format_version": FORMAT_VERSION,
         "exported_at": utcnow().isoformat(),
@@ -88,7 +91,7 @@ def dump_to_file(session: Session, backup_dir: Path | None = None) -> Path:
 
 
 def auto_dump(session: Session) -> None:
-    if not settings.auto_backup:
+    if settings.app_mode != "local" or not settings.auto_backup:
         return
     try:
         dump_to_file(session)
@@ -106,10 +109,10 @@ def import_user_data(session: Session, data: dict) -> dict[str, int]:
     counts: dict[str, int] = {}
     # Delete children first (all reference questions only, so order among them doesn't matter).
     for model in USER_TABLES.values():
-        session.execute(delete(model))
+        session.execute(delete(model).where(model.user_id == LOCAL_USER_ID))
     for name, model in USER_TABLES.items():
         if name == "lesson_progress":
-            rows = [r for r in tables.get(name, []) if r.get("lesson_id") in known_lessons]
+            rows = [r for r in _with_new_lesson_ids(session, tables.get(name, [])) if r.get("lesson_id") in known_lessons]
         else:
             rows = [r for r in tables.get(name, []) if r.get("question_slug") in known_slugs]
         for r in rows:
@@ -117,6 +120,22 @@ def import_user_data(session: Session, data: dict) -> dict[str, int]:
         counts[name] = len(rows)
     session.commit()
     return counts
+
+
+def _with_new_lesson_ids(session: Session, rows: list[dict]) -> list[dict]:
+    """Backups made before a lesson was replaced still restore, onto the lesson that replaced it."""
+    aliases = lesson_aliases(session)
+    out: dict[str, dict] = {}
+    for row in rows:
+        new_id = aliases.get(row.get("lesson_id"))
+        if new_id:
+            passed = carried_progress(bool(row.get("mastered")), len(session.get(Lesson, new_id).content.get("checks", [])))
+            if passed is None:
+                continue
+            row = {**row, "lesson_id": new_id, "passed_checks": passed}
+        if row["lesson_id"] not in out or (row.get("mastered") and not out[row["lesson_id"]].get("mastered")):
+            out[row["lesson_id"]] = row
+    return list(out.values())
 
 
 def restore_from_file(session: Session, backup_dir: Path | None = None) -> dict[str, int]:

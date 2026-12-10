@@ -95,6 +95,18 @@ constraint_quiz:
     looking at the border is impossible, because interior cells like (2,2) in example 1 can be in
     the answer.
 
+speed_check:
+  steps: 1.6e+09
+
+scale:
+  n: 40000
+  count_n: 64
+  n_name: the number of cells
+  make: |
+    def make(n, rng):
+        # A smooth slope: water from most cells can reach a large part of the grid.
+        side = max(1, int(n ** 0.5))
+        return [[[r + c + rng.randint(0, 1) for c in range(side)] for r in range(side)]]
 pattern_quiz:
   prompt: >-
     You must find every cell from which water can reach two different target regions (the two
@@ -336,6 +348,17 @@ solution:
                         result.append([sr, sc])
             return result
 
+ladder:
+- name: "Pour water from every cell"
+  idea: "From each cell, follow water downhill and check which oceans it touches."
+  time: "O((m · n)²)"
+  space: "O(m · n)"
+  same_as: brute_force
+- name: "Climb up from each ocean"
+  idea: "BFS uphill from each ocean’s border. Cells reached from both oceans are the answer."
+  time: "O(m · n)"
+  space: "O(m · n)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "Water moves to a neighbour that's lower or equal, so plateaus let it through. The
   Pacific is the top and left edges, the Atlantic the bottom and right edges, and I return the
@@ -374,3 +397,37 @@ viz:
   cell: [r, c]
   visited: [visited, pacific, atlantic]
   watch: [nr, nc]
+
+complexity_story:
+  trigger: "1 <= m, n <= 200"
+  title: "Forward Flow From Every Cell Degrades to `O((M * N)^2)` (`1.6 * 10^9`)"
+  summary: >-
+    Launching a separate traversal downhill from each of `200 * 200 = 40,000` cells scales to
+    `~1.6 * 10^9` operations; reversing uphill from both ocean borders visits each cell at most twice (`O(M * N)`).
+  rule: "Run two uphill searches (`heights[nr][nc] >= heights[r][c]`) seeded from Pacific and Atlantic edges, then intersect."
+
+stories:
+  - id: pawf-strict-inequality-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Checking `heights[nr][nc] > heights[r][c]` Blocks Equal-Height Plateaus"
+    context: "A terrain runoff analyzer walked uphill from coasts testing strictly taller neighbors (`>`)."
+    trap: "Problem rules let water flow onto **equal or lower** neighbors (`<=`), meaning reverse uphill walks must allow `heights[nr][nc] >= heights[r][c]` across flat shelves like `[3, 3, 3]`."
+    resolution: "Reverse downhill `<=` carefully into uphill `>=` (including equal elevations)."
+    takeaway: "Reversing edges flips `<=` cleanly into `>=`—never turn inclusive plateau flow into strict `>`."
+  - id: pawf-per-cell-flood-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Searching Downhill From All `40,000` Interior Cells Separately"
+    context: "First version tested `can_reach(r, c, pac) and can_reach(r, c, atl)` inside nested `(r, c)` loops."
+    trap: "On a `200 x 200` plateau, restarting a fresh `visited` grid from every single cell blew past `10^8` steps and timed out."
+    resolution: "Invert the direction: seed Pacific (top + left border) into `pac_set` and Atlantic (bottom + right border) into `atl_set`, then return `pac_set & atl_set`."
+    takeaway: "When many sources test reachability to few targets, flip edges and start from the targets (`O(M * N)` total)."
+  - id: pawf-corner-dual-seed-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Corner Cells Reach Both Edges Automatically Without Corner Hacks"
+    context: "Top-right `(0, cols - 1)` and bottom-left `(rows - 1, 0)` touch both ocean borders simultaneously."
+    trap: "Trying to trace single-ocean paths misses border corners touching two oceans."
+    resolution: "Seeding top+left rows/cols for Pacific and bottom+right rows/cols for Atlantic naturally puts shared corners in both reachable sets."
+    takeaway: "Two independent border-seeded sets intersect cleanly (`pac & atl`) with zero corner special-casing."

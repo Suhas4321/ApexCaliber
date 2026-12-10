@@ -28,7 +28,8 @@ from app.runner.dispatcher import dispatch_run  # noqa: E402
 from app.services.content_loader import content_path, load_curriculum, read_question_content  # noqa: E402
 
 
-def check_solution(runner_type: str, content_dict: dict, label: str, code: str, function: dict, tests: list[dict], reference_code: str = "") -> list[str]:
+def check_solution(runner_type: str, content_dict: dict, label: str, code: str, function: dict, tests: list[dict], reference_code: str = "",
+                   expect_errors_only: bool = False) -> list[str]:
     result = dispatch_run(
         runner_type=runner_type,
         code=code,
@@ -44,6 +45,10 @@ def check_solution(runner_type: str, content_dict: dict, label: str, code: str, 
         return [f"{label}: fatal error {result['fatal_error']}"]
     problems = []
     for r in result["results"]:
+        if expect_errors_only:
+            if r.get("error"):
+                problems.append(f"{label}: test {r['index']} raised {r['error']}")
+            continue
         if not r["passed"]:
             detail = r.get("error") or {"expected": r.get("expected"), "actual": r.get("actual")}
             problems.append(f"{label}: test {r['index']} failed: {detail}")
@@ -90,6 +95,36 @@ def validate(content: QuestionContent) -> tuple[list[str], list[str]]:
             )
             if d_starter.get("compile_error"):
                 errors.append(f"drill {i} starter_code does not compile: {d_starter['compile_error']}")
+
+    for i, rung in enumerate(content.ladder):
+        if rung.code:
+            errors += check_solution(runner_type, content_dict, f"ladder {i} ({rung.name})", rung.code["python"], fn, tests,
+                                     reference_code=content.solution.code)
+        elif rung.same_as == "brute_force" and not content.solution.brute_force_code:
+            errors.append(f"ladder {i} reuses brute_force_code, but there is none")
+
+    if content.scale is not None:
+        # The big-input maker must build valid arguments: run it at the step-count size.
+        import random
+        gen: dict = {"random": random, "math": __import__("math"), "string": __import__("string")}
+        try:
+            exec(content.scale.make, gen)
+            sample = gen["make"](content.scale.count_n, random.Random(1))
+            if fn.get("kind") == "design":
+                shape_ok = isinstance(sample, dict) and set(sample) == {"ops", "args"} and \
+                    len(sample["ops"]) == len(sample["args"]) and sample["ops"][:1] == [fn["name"]]
+                shape_error = 'scale.make must return {"ops": [...], "args": [...]} starting with the constructor'
+            else:
+                shape_ok = isinstance(sample, list) and len(sample) == len(fn.get("params", []))
+                shape_error = "scale.make must return a list with one item per parameter"
+            if not shape_ok:
+                errors.append(shape_error)
+            else:
+                errors += check_solution(runner_type, content_dict, "solution on a scale sample", content.solution.code, fn,
+                                         [{"args": sample, "expected": None}], reference_code=content.solution.code,
+                                         expect_errors_only=True)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"scale.make failed: {type(exc).__name__}: {exc}")
 
     clean = content.statement.clean.lower()
     for kw in content.statement.trigger_keywords:

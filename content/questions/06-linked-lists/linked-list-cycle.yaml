@@ -88,6 +88,17 @@ constraint_quiz:
     directly, and finding the end of a list means walking it. Floyd's two pointers take at
     most N iterations with two variables: O(N) time, O(1) space.
 
+speed_check:
+  steps: 1.0e+04
+  note: "Time is fine. The follow-up asks for O(1) memory, which a set of seen nodes breaks."
+
+scale:
+  n: 10000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        # The tail links back to the head: one full lap before the pointers meet.
+        return [{"values": [rng.randint(-10**5, 10**5) for _ in range(n)], "pos": 0}]
 pattern_quiz:
   prompt: >-
     You must detect whether following next pointers ever loops back, using O(1) extra memory.
@@ -136,9 +147,7 @@ drills:
 
       Both checks in the guard are required. If `fast` is `None` you can't read `fast.next`,
       and if `fast.next` is `None`, then `fast.next.next` raises an error. An even-length list
-      ends with `fast` on `None`; an odd-length list ends with `fast` on the last node. Floyd's
-      algorithm uses exactly this guard, and it's how it answers `false` on lists without a
-      cycle.
+      ends with `fast` on `None`; an odd-length list ends with `fast` on the tail node.
     function:
       name: fastHops
       params: [{name: head, type: ListNode}]
@@ -167,14 +176,13 @@ drills:
     skill: core
     goal: Advance slow by one and fast by two, then check `slow is fast` after the move.
     instructions: |
-      Run Floyd's loop and return the number of steps (iterations) after which `slow` and
-      `fast` are on the same node, or `-1` if fast runs off the end.
+      Run the 1x/2x pointer loop and return the step count after which `slow` and `fast` land
+      on the same node, or `-1` if `fast` runs off the end.
 
-      Two details matter. First, both pointers start on the head, so they are trivially
-      "equal" before anything happens: you must move them **before** comparing, or every list
-      looks cyclic. Second, compare the nodes with `is`, not their values: two different nodes
-      can both hold 5. Look at the `[1,2,3,4,5,6,7,8]` loop-back-to-head case: the pointers
-      meet after 8 steps, exactly when slow finishes its first lap, never later.
+      Two details matter. First, both pointers start on `head`, so they match before stepping:
+      always advance **before** comparing, or every list looks cyclic. Second, compare node
+      identity with `is`, not `.val`: two distinct nodes can share value `5`. Notice on an
+      8-node loop back to head, they collide cleanly after 8 steps.
     function:
       name: meetingStep
       params: [{name: head, type: ListNodeCycle}]
@@ -307,6 +315,17 @@ solution:
                 cur = cur.next
             return False
 
+ladder:
+- name: "Remember every node"
+  idea: "Keep a set of nodes you have visited. Seeing one again means a cycle."
+  time: "O(N)"
+  space: "O(N)"
+  same_as: brute_force
+- name: "Slow and fast pointers"
+  idea: "One pointer moves 1 step, the other 2. In a cycle the fast one laps the slow one; otherwise it falls off the end."
+  time: "O(N)"
+  space: "O(1)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "I only get the head, and I return whether following next pointers ever
   revisits a node. Two different nodes can hold the same value, so I should compare nodes,
@@ -341,3 +360,37 @@ twist:
     distance is a multiple of the cycle length).
 
 viz: {}
+
+complexity_story:
+  trigger: "10^4"
+  title: "Seen-Node Sets Break the O(1) Space Follow-Up at 10^4"
+  summary: >-
+    Putting every visited pointer into a `set()` passes in `O(N)` time, yet stores up to 10^4
+    heap references—failing strict `O(1)` memory limits in pointer-constrained environments.
+  rule: "Advance `slow` by 1 and `fast` by 2 under `while fast and fast.next`; inside a cycle they always collide in `O(1)` RAM."
+
+stories:
+  - id: llc-val-equality-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Checking `slow.val == fast.val` Instead of Node Identity"
+    context: "A graph-edge validator checked cycle presence by comparing payload integers on two pointers."
+    trap: "List `[1, 2, 1, 3]` has two different nodes storing `1`; `slow.val == fast.val` triggered a false loop detection and dropped valid tasks."
+    resolution: "Check object reference identity (`slow is fast`) rather than `.val`."
+    takeaway: "Loops repeat *node references*, never just scalar values—compare `slow is fast`."
+  - id: llc-visited-set-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Using a `visited` Hash Set Under Constant-Space Limits"
+    context: "Developer stored `seen.add(cur)` while walking 10,000 nodes."
+    trap: "Wait-free constant-memory monitors in kernel/embedded paths cannot allocate an `O(N)` hash table."
+    resolution: "Race a 1x pointer against a 2x pointer in `O(1)` memory; relative speed 1 guarantees convergence within one lap."
+    takeaway: "Reach for 1x/2x pointer racing whenever cycle detection requires `O(1)` extra space."
+  - id: llc-redirect-loop-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Symlink & HTTP Redirect Chain Loop Detection"
+    context: "Proxy middleware and webhook dispatchers follow chained node pointers across customer rules."
+    trap: "Tracking unbounded history buffers per worker inflates heap under malicious redirect loops."
+    resolution: "Tortoise-and-hare stepping halts finite or cyclic chains in linear time and constant memory."
+    takeaway: "Every chained single-next reference graph detects loops cleanly in `O(1)` space with `while fast and fast.next`."

@@ -221,3 +221,41 @@ twist:
 
 viz:
   title: "Self-Join Manager Comparison"
+
+complexity_story:
+  trigger: between 0 and 10^5 rows
+  title: Why Missing an Index on Self-Join FK (`managerId`) Causes Quadratic Scans
+  summary: Comparing rows within the same `10^5`-row table via self-join `e.managerId = m.id` executes in `O(N)`
+    hash/index join—but failing to filter `e.salary > m.salary` cleanly or joining reversed aliases yields inverted
+    results.
+  rule: Alias self-joins semantically (`e` vs `mgr`), join on `e.managerId = mgr.id` (`INNER JOIN` naturally drops
+    NULL top managers), and index FK columns.
+stories:
+- id: self-alias-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Flipped Self-Join Aliases Flagged Managers Making Less Than Interns as Anomalies
+  context: Writing `FROM Employee a JOIN Employee b ON a.id = b.managerId` confused an engineer, who filtered `a.salary
+    > b.salary`.
+  trap: The audit report surfaced executives earning more than juniors instead of juniors earning more than managers!
+  resolution: Using unmistakable aliases (`emp` vs `mgr` on `emp.managerId = mgr.id`) prevented mental inversion
+    instantly.
+  takeaway: Never name self-join aliases `a` and `b`; always name them by role (`emp`, `mgr`).
+- id: self-n1-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Fetching All Employees in Python Then Firing `SELECT salary WHERE id = managerId` in a Loop
+  context: An ORM handler queried `employees = Employee.all()` and lazily read `emp.manager.salary` inside Python.
+  trap: 100,000 extra SQL round-trips stalled worker threads and exhausted connection pools completely.
+  resolution: Pushing the comparison (`emp.salary > mgr.salary`) into one relational SQL self-join executed inside
+    a single DB hash join.
+  takeaway: Avoid ORM N+1 attribute lazy loads across self-referencing trees; join or prefetch in SQL.
+- id: self-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Single-Pass SQL Audit Over 100k Org Hierarchy Records
+  context: Checking payroll anomalies, referral bonuses, and referrer chains in one self-join on primary key `id`.
+  trap: Application-side dictionary builds consumed excess Python API memory during nightly batch runs.
+  resolution: SQL hash self-join returned anomalies directly over the wire in <40ms without transferring non-matching
+    rows.
+  takeaway: Relational self-joins keep hierarchical pairwise checks inside the database engine cleanly.

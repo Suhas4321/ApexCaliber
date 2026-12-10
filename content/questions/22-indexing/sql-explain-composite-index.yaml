@@ -202,3 +202,43 @@ twist:
 viz:
   title: EXPLAIN QUERY PLAN Index Search
   type: sql_pipeline
+
+complexity_story:
+  trigger: on (user_id, status, created_at)
+  title: Why Uninspected `EXPLAIN QUERY PLAN` Queries Silently Fall Back to `SCAN`
+  summary: Even with `(user_id, status, created_at)` present, wrapping an indexed column in `DATE(created_at)` or
+    skipping `user_id` silently defeats B-Tree traversal—forcing `SCAN` until verified via `EXPLAIN`.
+  rule: Keep predicates sargable (bare column names, no functions around indexed columns) and verify `SEARCH ...
+    USING INDEX` in `EXPLAIN QUERY PLAN`.
+stories:
+- id: exp-func-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Wrapping `DATE(created_at) = '2026-03-01'` Bypassed Every Index During Peak Load
+  context: A daily ledger export filtered transactions using `WHERE DATE(created_at) = '2026-03-01'` despite having
+    `(created_at, amount)` indexed.
+  trap: SQLite/Postgres could not map B-Tree timestamps through `DATE(...)`, degrading silently into a full table
+    scan.
+  resolution: Rewriting to half-open range `created_at >= '2026-03-01' AND created_at < '2026-03-02'` restored `SEARCH
+    USING INDEX` immediately.
+  takeaway: Keep indexed columns unwrapped (sargable) on the left of comparisons (`col >= X` not `fn(col) = Y`).
+- id: exp-guess-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Adding Blind Indexes Without Ever Running EXPLAIN QUERY PLAN in Staging
+  context: Developers shipped migrations assuming the query planner would pick their newly added composite index
+    automatically.
+  trap: Because query predicates skipped the leading key or used `OR`, `EXPLAIN` actually showed `SCAN TABLE` the
+    whole time.
+  resolution: Checking `EXPLAIN QUERY PLAN` in automated migration checks caught unindexed queries before release.
+  takeaway: Never guess what index the query planner chooses—verify `SEARCH` vs `SCAN` with `EXPLAIN`.
+- id: exp-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Query Plan Regression Gate Catching Sequential Scans in CI
+  context: A backend team asserted `EXPLAIN QUERY PLAN` strings inside integration tests for core checkout and ledger
+    paths.
+  trap: Silent schema changes or careless `LIKE '%term%'` wildcards previously degraded queries unnoticed until
+    prod scale.
+  resolution: CI failed any PR introducing an unintended full `SCAN` on multi-million-row tables.
+  takeaway: Treat `EXPLAIN` output like unit assertions on critical high-traffic queries.

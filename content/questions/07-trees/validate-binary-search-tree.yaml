@@ -87,6 +87,67 @@ constraint_quiz:
     alone already tells you the answer without sorting. One bad node can hide anywhere, so a
     single path can't be enough. Passing bounds down checks every node exactly once: O(N).
 
+speed_check:
+  steps: 5.0e+07
+  note: "The worst case is a chain, where it re-reads subtrees; passing a (low, high) range is O(N)."
+
+scale:
+  n: 10000
+  count_n: 50
+  n_name: the number of nodes
+  make: |
+    def shape(n, rng):
+        # A left "spine" of up to 2000 nodes (deep, but safe for recursion), and a bushy tree
+        # hanging off the root's right side. Returns left/right child arrays.
+        spine = min(2000, max(1, n // 5))
+        left, right = [-1] * n, [-1] * n
+        for i in range(spine - 1):
+            left[i] = i + 1
+        rest = list(range(spine, n))
+        if rest:
+            right[0] = rest[0]
+            for k in range(1, len(rest)):
+                parent = rest[(k - 1) // 2]
+                if k % 2 == 1:
+                    left[parent] = rest[k]
+                else:
+                    right[parent] = rest[k]
+        return left, right
+
+
+    def level_order(vals, left, right):
+        out, queue = [], [0]
+        for node in queue:
+            if node == -1:
+                out.append(None)
+                continue
+            out.append(vals[node])
+            queue += [left[node], right[node]]
+        while out and out[-1] is None:
+            out.pop()
+        return out
+
+
+    def bst_values(n, left, right, rng):
+        # In-order ranks make the shape a valid BST.
+        order, stack, node = [], [], 0
+        while stack or node != -1:
+            while node != -1:
+                stack.append(node)
+                node = left[node]
+            node = stack.pop()
+            order.append(node)
+            node = right[node]
+        sorted_vals = sorted(rng.sample(range(-10**9, 10**9), n))
+        vals = [0] * n
+        for rank, node in enumerate(order):
+            vals[node] = sorted_vals[rank]
+        return vals
+
+    def make(n, rng):
+        # A valid BST: the answer is True, so every node is checked.
+        left, right = shape(n, rng)
+        return [level_order(bst_values(n, left, right, rng), left, right)]
 pattern_quiz:
   prompt: >-
     Whether a node is valid depends on the values of all its ancestors, not just its parent.
@@ -325,6 +386,37 @@ solution:
 
             return check(root)
 
+ladder:
+- name: "Subtree max and min at every node"
+  idea: "Check that the left subtree’s max is smaller and the right’s min is bigger, recomputing both every time."
+  time: "O(N · H)"
+  space: "O(H)"
+  same_as: brute_force
+- name: "In-order must be increasing"
+  idea: "An in-order walk of a valid BST gives strictly increasing values. Compare each value with the previous one."
+  time: "O(N)"
+  space: "O(H)"
+  code:
+    python: |
+      class Solution:
+          def isValidBST(self, root: Optional[TreeNode]) -> bool:
+              prev = float('-inf')
+              stack, node = [], root
+              while stack or node:
+                  while node:
+                      stack.append(node)
+                      node = node.left
+                  node = stack.pop()
+                  if node.val <= prev:
+                      return False
+                  prev = node.val
+                  node = node.right
+              return True
+- name: "Pass the allowed range down"
+  idea: "Each node must sit strictly between a low and a high bound; going left lowers the high, going right raises the low."
+  time: "O(N)"
+  space: "O(H)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So a BST here means strictly smaller on the whole left subtree and strictly
   greater on the whole right subtree, so duplicates make it invalid. Values can be the full
@@ -359,3 +451,37 @@ twist:
 
 viz:
   watch: [low, high]
+
+complexity_story:
+  trigger: "10^4"
+  title: "Per-Node Subtree Scans Degrade to O(N^2) on 10^4 Nodes"
+  summary: >-
+    Finding `max(left)` and `min(right)` independently from every node scales to `~10^8` calls
+    on skewed `10^4` chains, whereas passing `(low, high)` bounds checks everything in one `O(N)` sweep.
+  rule: "Pass strict open bounds `(low, high)` top-down checking `low < node.val < high`, or run in-order comparing `prev < node.val`."
+
+stories:
+  - id: vbst-local-child-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "3 AM Config Router Bug: Checking Only Immediate `left` & `right` Children"
+    context: "A cached routing tree validator verified only `node.left.val < node.val < node.right.val` before putting rules live."
+    trap: "A multi-tenant hierarchy placed a value larger than the global root deep inside `root.left.right` (`[5, 1, 4, null, null, 3, 6]` / `[5, 4, 6, null, null, 3, 7]`); local checks passed, crashing production routing."
+    resolution: "Propagate cumulative ancestor bounds `(low, high)` downward: recurse left with `(low, node.val)` and right with `(node.val, high)`."
+    takeaway: "BST order is a *global* ancestor constraint, never just immediate child comparisons—propagate `(low, high)` bounds."
+  - id: vbst-int32-sentinel-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Seeding Bounds with `-2^31` / `2^31 - 1` Rejects Boundary Values"
+    context: "Validator initialized `low = -2147483648` and `high = 2147483647` matching constraint limits `-2^31 <= Node.val <= 2^31 - 1`."
+    trap: "Single-node tree `[2147483647]` failed strict `node.val < high` (`2^31 - 1 < 2^31 - 1` is False!)."
+    resolution: "Initialize boundaries with `-float('inf')` and `float('inf')` (or `None` bounds in 32-bit/64-bit safe languages)."
+    takeaway: "Use `float('-inf')` / `float('inf')` or nullable `Node` boundaries so exact 32-bit `INT_MIN`/`INT_MAX` nodes still validate."
+  - id: vbst-inorder-monotonic-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Iterative In-Order Validates `10^4` Skewed BSTs Without Call-Stack Overflow"
+    context: "Deeply skewed valid BSTs exceed Python's 1,000 recursion frames while using plain recursive bounds."
+    trap: "Recursive `(low, high)` hits `RecursionError` on skewed 5,000-node chains."
+    resolution: "An explicit stack iterative in-order walk checks strictly increasing `prev < node.val` in `O(N)` with zero call-stack depth."
+    takeaway: "A binary tree is a valid BST iff its in-order traversal produces strictly increasing values (`prev < cur.val`)."

@@ -614,3 +614,42 @@ journey:
     \ \"not_found\":\n            return {\"status_code\": 404, \"reason\": \"Not\
     \ Found\", \"retryable\": False}\n        return {\"status_code\": 500, \"reason\"\
     : \"Internal Server Error\", \"retryable\": False}\n"
+
+complexity_story:
+  trigger: scenario is a valid dictionary
+  title: 'Why Returning HTTP `200 OK` With `{error: ...}` or Mapping `401` vs `403` Wrong Breaks SDKs'
+  summary: Classifying failures cleanly (`O(1)` rule evaluation) separates transient retries (`429`/`503`) from
+    permanent auth (`401` unauthenticated vs `403` unauthorized) and malformed client payloads (`400`/`422`).
+  rule: 'Follow exact HTTP contract semantics: `401` triggers token refresh/re-login, `403` forbids escalation,
+    `429`/`503` backs off, `4xx` never blind-retries.'
+stories:
+- id: http-200-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Returning HTTP `200` on Database Validation Failures Made CDN & Mobile Clients Cache Errors
+  context: 'A legacy endpoint wrapped failures inside `return {''ok'': False, ''err'': ''Unauthorized''}` with HTTP
+    `200`.'
+  trap: Edge proxies cached the `200` body briefly and React Query treated failed fetches as fresh data—never triggering
+    token refresh!
+  resolution: Mapping missing auth cleanly to `401`, missing permission to `403`, and rate-limits to `429` restored
+    auto-refresh and observability alerts.
+  takeaway: Never disguise errors inside `200 OK`; real status codes power caches, gateways, and retry logic.
+- id: http-401v403-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Returning `401 Unauthorized` When a Logged-In Viewer Lacks Admin Role
+  context: A RBAC middleware returned `401` whenever a signed-in user lacked `admin` role.
+  trap: Frontend axios interceptors interpreted `401` as expired token -> silently called `/refresh` -> got `401`
+    again -> infinite sign-in redirect loop!
+  resolution: Reserving `401` for invalid/missing identity and `403 Forbidden` for valid user without role permissions
+    ended the redirect loop instantly.
+  takeaway: '`401` means ''Who are you? (re-auth)''; `403` means ''I know you, and you cannot access this.'''
+- id: http-retry-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Zero-Config Observability & Client Retry Safety Across Microservices
+  context: Standardizing error precedence (`503` service down -> `429` throttled -> `401` -> `403` -> `422` validation)
+    aligned backend & frontend teams.
+  trap: Monitoring dashboards previously conflated bad client input (`400`) with server crashes (`500`).
+  resolution: Clean 4xx vs 5xx separation cut on-call false alerts by 80% in the very first sprint.
+  takeaway: Accurate HTTP status classification separates client mistakes (`4xx`) from retryable server load (`5xx`/`429`).

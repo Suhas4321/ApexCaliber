@@ -75,6 +75,15 @@ constraint_quiz:
     answer you already gave. "Without the extra arrays" means keeping O(N) time while
     replacing the two arrays with two running maxima: O(N) time, O(1) space.
 
+speed_check:
+  steps: 4.0e+08
+
+scale:
+  n: 20000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        return [[rng.randint(0, 10**5) for _ in range(n)]]
 pattern_quiz:
   prompt: >-
     Each bar's water depends on the tallest wall to its left and the tallest wall to its
@@ -152,15 +161,10 @@ drills:
     skill: core
     goal: With pointers at both ends, always process the side whose current bar is lower.
     instructions: |
-      Run the two-pointer sweep and return the indices in the order they get **settled**.
-      While `l < r`: if `height[l] < height[r]` settle `l` and move it right, otherwise
-      settle `r` and move it left. The bar where the pointers meet is never settled (it is
-      the tallest bar, so it holds no water).
-
-      Why the lower side? If `height[l] < height[r]`, the right side already has a wall at
-      least `height[r]`, which is taller than anything seen on the left. So bar `l`'s water
-      is decided by the left maximum alone, and you can settle it now without knowing the
-      true right maximum.
+      Practice the ordering mechanic on two pointers: compare `height[l] < height[r]` to settle
+      whichever side currently sits under the shorter outer rim. Notice we settle `l` when left
+      is smaller because a guaranteed wall on the right already meets or exceeds anything tracked
+      on the left—even without precomputing the rest of the right side.
     function:
       name: settleOrder
       params: [{name: height}]
@@ -196,10 +200,10 @@ drills:
       `height[0..i]`) and `maxRight` (tallest in `height[i..n-1]`), both **including** bar
       `i`, then `water[i] = min(maxLeft[i], maxRight[i]) - height[i]`.
 
-      The edge cases are the bars that hold nothing: the first and last bars (one side has
-      no wall beyond them) and any bar that is a local peak. With inclusive maxima they come
-      out as exactly 0 without any special-case `if`. If you use "strictly left of i"
-      maxima instead, the first bar compares against nothing and peaks go negative.
+      Building `maxLeft` and `maxRight` explicitly teaches the fundamental per-bar water balance:
+      water above index `i` rises to `min(maxLeft[i], maxRight[i]) - height[i]`. Including bar `i`
+      inside each running max guarantees peaks and edge bars flatten naturally to `0` instead of
+      dipping negative.
     function:
       name: waterPerBar
       params: [{name: height}]
@@ -299,6 +303,36 @@ solution:
                 total += min(left, right) - height[i]
             return total
 
+ladder:
+- name: "Look left and right from every bar"
+  idea: "Water above a bar = the smaller of the tallest wall on each side, minus the bar. Finding both walls scans the list each time."
+  time: "O(N²)"
+  space: "O(1)"
+  same_as: brute_force
+- name: "Remember the tallest walls"
+  idea: "One pass from the left stores the tallest wall so far, one pass from the right does the same. Then each bar is one subtraction."
+  time: "O(N)"
+  space: "O(N)"
+  code:
+    python: |
+      class Solution:
+          def trap(self, height: List[int]) -> int:
+              n = len(height)
+              left, right = [0] * n, [0] * n
+              tallest = 0
+              for i in range(n):
+                  tallest = max(tallest, height[i])
+                  left[i] = tallest
+              tallest = 0
+              for i in range(n - 1, -1, -1):
+                  tallest = max(tallest, height[i])
+                  right[i] = tallest
+              return sum(min(left[i], right[i]) - height[i] for i in range(n))
+- name: "Two pointers, no arrays"
+  idea: "The lower side is always the bottleneck, so settle that side and move inward. Two running maxima replace both arrays."
+  time: "O(N)"
+  space: "O(1)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "The bars have width one, heights are non-negative, and water runs off both
   ends. I return the total units trapped. A single bar or a monotonic slope traps nothing,
@@ -335,3 +369,35 @@ viz:
   arrays: [height]
   pointers: [l, r]
   watch: [left_max, right_max, total]
+
+complexity_story:
+  trigger: "2 * 10^4"
+  title: "Why N = 20,000 + Constant Memory Bans Nested Scans & Prefix Arrays"
+  summary: "Scanning left & right maxes from every bar runs ~4 x 10^8 reads (timeout), while prefix_max + suffix_max arrays allocate 2 extra N-element lists. Tracking running `left_max` and `right_max` inward takes O(N) time and O(1) RAM."
+  rule: "Process whichever side has the lower bounding rim (`height[l] < height[r]`) so only two scalars are needed."
+
+stories:
+  - id: trw-negative-water-bug
+    kind: production-bug
+    tag: 2 AM BUG
+    title: "Adding `left_max - height[l]` Before Updating `left_max` Subtracted Flood Depth"
+    context: "A drainage calculator added `left_max - height[l]` first and only updated `left_max = max(left_max, height[l])` afterwards."
+    trap: "Whenever `l` stepped onto a new tallest retaining wall, `left_max - height[l]` turned negative and erased earlier waterlocked segments from the sum."
+    resolution: "Updating `left_max = max(left_max, height[l])` strictly BEFORE computing `left_max - height[l]` ensures any peak produces `0` instead of a negative subtraction."
+    takeaway: "Include the current bar in `left_max` / `right_max` before subtracting `height[pos]`."
+  - id: trw-global-max-wrong
+    kind: wrong-pattern
+    tag: WRONG PATTERN
+    title: "Using Prefix/Suffix Tables on Low-Memory Mobile Clients"
+    context: "An on-device road flood-alert module allocated `left_max[N]` and `right_max[N]` lists per route stretch."
+    trap: "Peak survey arrays doubled heap churn inside memory-constrained background tasks even though only `min(left, right)` was needed at each bar."
+    resolution: "Replacing both O(N) arrays with two inward pointers plus `left_max`/`right_max` integers kept speed O(N) using O(1) memory."
+    takeaway: "When a formula needs only `min(left_bound, right_bound)`, settle the smaller end first in O(1) space."
+  - id: trw-dem-hydrology-map
+    kind: system-map
+    tag: PRODUCTION MAP
+    title: "Elevation Water-Mark Envelopes & Storm Drainage Depth Grids"
+    context: "Civic drainage alerts scan road elevation surveys to highlight segments submerged between higher flanking ground."
+    trap: "Assuming a local tallest bar on the left sets water level ignores whether the right edge drops off freely."
+    resolution: "Bounding every bar dynamically against the lower of its left/right enclosing rims pinpoints pooled water in a single pass."
+    takeaway: "Every bar's steady water level depends strictly on the smaller enclosing peak."

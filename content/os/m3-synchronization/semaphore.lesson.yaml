@@ -1,0 +1,125 @@
+id: os-m3-semaphore
+track: os
+module: os-m3
+title: 'Semaphores, and mutex vs semaphore'
+summary: A semaphore is a counter of permits. It lets up to N threads in at once, or makes one thread wait for a signal from another. Interviewers love the comparison with a mutex.
+tier: B
+level: builder
+fast_track: true
+position: 3
+minutes: 7
+prereqs: [os-m3-mutex]
+legacy_ids: [os-semaphore]
+sources:
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 31 (Semaphores)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+- title: Python docs, asyncio synchronization primitives (Semaphore)
+  url: https://docs.python.org/3/library/asyncio-sync.html
+
+question: An external API allows at most 5 requests at a time from you, and your service has 50 workers. How do you let exactly 5 through and make the rest wait?
+
+idea:
+  text: |-
+    A **semaphore** holds a count of **permits**. **wait** (also called P, or acquire) takes a permit, or blocks if there are none. **signal** (V, or release) returns one and wakes a waiter.
+
+    A **counting semaphore** starting at 5 lets up to 5 threads in at once. A **binary semaphore** starts at 1, so it behaves much like a mutex.
+
+    Unlike a mutex, a semaphore has no owner. One thread can wait and a **different** thread can signal, which makes it a way to say "your data is ready".
+  figure:
+    kind: flow
+    alt: "Fifty workers ask a semaphore with 5 permits. Five get permits and call the API; the rest wait until a permit is returned."
+    caption: The count is the number of free permits.
+    motion: dashes
+    nodes:
+    - {id: workers, label: 50 workers}
+    - {id: sem, label: Semaphore, sub: 5 permits, accent: true}
+    - {id: api, label: External API, sub: 5 at a time}
+    - {id: wait, label: The other 45, sub: wait for a permit}
+    edges:
+    - {from: workers, to: sem}
+    - {from: sem, to: api, label: has permit}
+    - {from: sem, to: wait, label: none left}
+
+analogy:
+  text: |-
+    A car park with a "spaces left: 5" board. Each car that enters makes it 4, 3, 2... At 0, the barrier stays down and cars queue.
+
+    When a car leaves, the number goes up and the barrier lets the next one in. A mutex is a car park with exactly one space and a named ticket.
+  breaks: |-
+    In a car park, the car that leaves is the one that entered. A semaphore doesn't check: any thread can signal, even one that never waited, which is powerful for signalling but easy to misuse.
+
+example:
+  text: |-
+    Python asyncio version: `sem = asyncio.Semaphore(5)`, then each task does `async with sem: await call_api()`.
+
+    Start 50 tasks. At most 5 are inside `call_api` at any moment; the 6th waits until one of the first 5 finishes. The external API never sees more than 5 at once.
+
+visual:
+  intro: Mutex vs semaphore, side by side.
+  figure:
+    kind: flow
+    alt: "A mutex allows one holder, has an owner, and is used to protect data. A semaphore allows N holders, has no owner, and is used to limit or signal."
+    caption: Protect data with a mutex; count or signal with a semaphore.
+    motion: draw
+    nodes:
+    - {id: mutex, label: Mutex, sub: "1 holder, owned"}
+    - {id: protect, label: Protects data}
+    - {id: sem, label: Semaphore, sub: "N permits, no owner", accent: true}
+    - {id: limit, label: Limits or signals}
+    edges:
+    - {from: mutex, to: protect}
+    - {from: sem, to: limit}
+  predict:
+  - prompt: A semaphore starts at 3. Five threads call wait, and nobody signals yet. How many are blocked?
+    choices:
+    - "0"
+    - "2"
+    - "5"
+    answer: 1
+    reveal: The first 3 take the 3 permits and carry on; the count is now 0. Threads 4 and 5 block until someone signals.
+
+real_life:
+  use: |-
+    Semaphores cap concurrency: parallel calls to a rate-limited API, open database connections, simultaneous downloads. Connection pools are semaphores with extra bookkeeping. Signalling semaphores sit inside queues and producer–consumer buffers (lesson 6).
+  story:
+    label: illustrative
+    text: |-
+      A scraper launched 2,000 asyncio tasks at once against one site. The site started returning errors and then blocked the scraper's IP.
+
+      Wrapping each request in `async with asyncio.Semaphore(10):` kept at most 10 requests in flight. The job took a little longer and finished without a single block.
+
+engineer_note: When you fan out async or threaded calls, cap them with a semaphore sized to what the other side allows. Unbounded fan-out is how you overload databases and get rate-limited.
+
+checks:
+- prompt: Which tool fits "let at most 10 downloads run at once"?
+  choices:
+  - A mutex
+  - No tool is needed
+  - A counting semaphore set to 10
+  answer: 2
+  explanation: A mutex is tempting because it's the familiar lock, but it allows only one at a time, so downloads would run one by one. A counting semaphore with 10 permits allows exactly 10 at once.
+- prompt: What is a key difference between a mutex and a semaphore?
+  choices:
+  - A mutex is owned by the thread that locked it; a semaphore has no owner
+  - A semaphore is faster
+  - A mutex can count to any number
+  answer: 0
+  explanation: Speed isn't the difference; it depends on the implementation. The key is ownership. A mutex should be released by the thread that took it, while any thread can signal a semaphore, which is what makes semaphores good for signalling.
+
+deck:
+- level: core
+  question: What is the difference between a mutex and a semaphore?
+  weak: A semaphore is just a mutex with a number.
+  s15: A mutex lets one thread into a critical section and is owned by that thread. A semaphore is a counter of permits with no owner; it allows up to N holders, and is also used for signalling between threads.
+  s45: |-
+    A mutex is for mutual exclusion: one holder at a time, and the thread that locks it must unlock it, which lets some implementations add priority inheritance and deadlock checks. A semaphore keeps a count: wait decrements it and blocks at zero, signal increments it and wakes a waiter. A counting semaphore limits concurrency to N, for example connections to a database. Because it has no owner, one thread can signal and another can wait, which is how producer–consumer says "an item is ready". A binary semaphore looks like a mutex but lacks ownership, so I use a mutex to protect data and a semaphore to count or signal.
+  followup:
+    question: Why not use a binary semaphore instead of a mutex?
+    answer: Without ownership, any thread can release it, which hides bugs. It also can't support priority inheritance or recursive locking. Mutexes are the clearer, safer tool for protecting data.
+
+resources:
+- title: Nutshell, "Mutex vs Semaphore Explained"
+  url: https://www.youtube.com/watch?v=iwJt6hqWfTE
+  kind: video
+  level: builder
+  minutes: 6

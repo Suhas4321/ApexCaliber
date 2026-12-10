@@ -591,3 +591,47 @@ journey:
   visualizer_type: system_blueprint
   visualizer_config:
     title: Vector Cosine Similarity Sandbox
+
+complexity_story:
+  trigger: 0 <= top_k <= 50
+  title: Why Brute-Force Flat Scan Dies at 1M Vectors Without HNSW / IVF Indexing & Pre-Filtering
+  summary: Linear brute-force cosine scoring scans cleanly over small sets (`top_k <= 50`, `O(N * D)`), yet scaling
+    past `100k–10M` chunks demands ANN (`HNSW` / `IVF`) plus metadata *pre-filtering* (never post-filtering after
+    `top_k`!).
+  rule: Compute exact cosine similarity safely over `N * D`, and explain how ANN (`HNSW`) + pre-filtering keeps
+    multi-tenant RAG both fast (`O(log N)`) and recall-safe.
+stories:
+- id: vcs-postfilt-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Post-Filtering `top_k = 5` by `tenant_id` Returned Zero Results for Small Enterprise Tenants
+  context: A RAG retriever asked the vector index for global `top_k=5`, then filtered `where chunk.tenant_id ==
+    user.tenant` afterward in Python!
+  trap: Because top-5 global results belonged to larger noisy tenants, User B received 0 context chunks (`'I don't
+    know'`) despite 300 matching docs sitting in the DB!
+  resolution: Moving `tenant_id` into metadata *pre-filtering* inside the vector DB (`WHERE tenant_id = ? ORDER
+    BY embedding <=> query LIMIT 5`) guaranteed full tenant recall.
+  takeaway: Always pre-filter tenant/ACL metadata during vector search—post-filtering `top_k` causes empty context
+    starvation!
+- id: vcs-dim-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Upgrading Embedding Model (`384 -> 1536` dims) Without Re-Indexing Historical Chunks
+  context: Deploying a new embedding endpoint wrote 1536-dim vectors alongside legacy 384-dim vectors in the same
+    collection.
+  trap: Cosine dimension mismatch exceptions crashed search on old docs (or worse, compared incompatible vector
+    spaces silently).
+  resolution: Tagging collections/namespaces explicitly with `embedding_model_version` + zero-downtime blue/green
+    index rebuild prevented space poisoning.
+  takeaway: Vector embeddings from different models/versions are completely incompatible spaces—version indexes
+    strictly.
+- id: vcs-hnsw-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Sub-15ms Retrieval Scaling From Prototype Flat Scan to Millions via `pgvector` HNSW / Qdrant
+  context: Starting simple with exact flat cosine verification on small corpora, then enabling HNSW (`m=16, ef_construction=64`)
+    at scale preserved >97% recall@10.
+  trap: Teams over-engineered distributed multi-node vector clusters when Postgres `pgvector` handled their 80,000
+    docs effortlessly in RAM.
+  resolution: Matching index complexity to corpus size saved infra cost while delivering crisp ANN latency.
+  takeaway: Know exact cosine (`O(N * D)`) math cold, plus HNSW (`O(log N)` approx) + pre-filter rules for scale.

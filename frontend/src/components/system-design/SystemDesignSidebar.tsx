@@ -1,5 +1,5 @@
 import { ArrowLeft, CheckCircle2, ChevronDown, ChevronRight, Layers, LayoutGrid, PanelLeftClose, Server, ShieldCheck } from 'lucide-react'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { HLD_PROBLEMS, LLD_PROBLEMS, SOLID_PLAYBOOK } from '../../lib/systemDesignData'
 
@@ -32,14 +32,20 @@ export default function SystemDesignSidebar({
   const toggle = (k: string) => setOpenSections((p) => ({ ...p, [k]: !p[k] }))
   const pct = totalCount > 0 ? Math.round((solvedCount / totalCount) * 100) : 0
 
-  const solidItems = SOLID_PLAYBOOK.map((sp, i) => ({ id: `solid-${sp.letter}`, num: `0${i + 1}`, label: sp.name.split('(')[0].trim(), tag: sp.letter }))
-  const lldItems = LLD_PROBLEMS.map((l, i) => ({ id: l.id, num: `0${i + 1}`, label: l.title.replace(/^\d+\.\s*/, ''), tag: 'LLD' }))
-  const hldItems = HLD_PROBLEMS.map((h, i) => ({ id: h.id, num: String(i + 1).padStart(2, '0'), label: h.title.replace(/^\d+\.\s*/, ''), tag: h.difficulty }))
+  const solidItems = SOLID_PLAYBOOK.map((sp, i) => ({ id: `solid-${sp.letter}`, num: `0${i + 1}`, label: sp.name.split('(')[0].trim(), tag: undefined as string | undefined, group: undefined as string | undefined }))
+  const lldItems = LLD_PROBLEMS.map((l, i) => ({
+    id: l.id,
+    num: String(i + 1).padStart(2, '0'),
+    label: l.title.replace(/^\d+\.\s*/, ''),
+    tag: undefined as string | undefined,
+    group: (l.tier === 'A' ? 'Games' : 'Real-world systems') as string | undefined,
+  }))
+  const hldItems = HLD_PROBLEMS.map((h, i) => ({ id: h.id, num: String(i + 1).padStart(2, '0'), label: h.title.replace(/^\d+\.\s*/, ''), tag: h.difficulty as string | undefined, group: undefined as string | undefined }))
 
   const sections = [
-    { key: 'solid' as const, name: '1. OOP & SOLID', icon: ShieldCheck, color: 'text-violet-600 dark:text-violet-400', active: 'border-violet-500 bg-violet-500/10 dark:bg-violet-600/20', items: solidItems },
-    { key: 'lld' as const, name: '2. Low-Level Design', icon: Layers, color: 'text-cyan', active: 'border-cyan bg-cyan/10 dark:bg-cyan-600/20', items: lldItems },
-    { key: 'hld' as const, name: '3. Distributed HLD', icon: Server, color: 'text-amber', active: 'border-amber bg-amber/10 dark:bg-amber-600/20', items: hldItems },
+    { key: 'solid' as const, name: '1. OOP & SOLID', icon: ShieldCheck, color: 'text-cyan dark:text-cyan', active: 'bg-panel-2 text-chalk font-semibold', items: solidItems },
+    { key: 'lld' as const, name: '2. Low-Level Design', icon: Layers, color: 'text-cyan', active: 'bg-panel-2 text-chalk font-semibold', items: lldItems },
+    { key: 'hld' as const, name: '3. Distributed HLD', icon: Server, color: 'text-amber', active: 'bg-panel-2 text-chalk font-semibold', items: hldItems },
   ]
 
   return (
@@ -49,9 +55,9 @@ export default function SystemDesignSidebar({
     >
       <div className="p-4 border-b border-line bg-panel-2 space-y-2.5">
         <div className="flex items-center justify-between">
-          <Link to="/" className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-chalk transition-colors">
+          <Link to="/home" className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-chalk transition-colors">
             <ArrowLeft size={13} />
-            <span>Exit to Dashboard</span>
+            <span>Learning home</span>
           </Link>
           {onClose && (
             <button
@@ -66,24 +72,22 @@ export default function SystemDesignSidebar({
           )}
         </div>
         <div>
-          <div className="flex items-center justify-between text-2xs">
-            <span className="font-plate font-bold text-violet-600 dark:text-violet-400 uppercase tracking-wider">Citadel VIII</span>
-            <span className="font-mono text-muted">{solvedCount}/{totalCount} Done ({pct}%)</span>
-          </div>
-          <h2 className="font-plate text-sm font-bold text-chalk mt-0.5">System Design & Architecture</h2>
+          <span className="font-plate text-2xs font-bold text-cyan uppercase tracking-wider">Learning path</span>
+          <h2 className="font-plate text-sm font-bold text-chalk mt-0.5">System Design</h2>
           <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-panel-3">
-            <div className="h-full rounded-full bg-violet-500 dark:bg-violet-400 transition-all duration-300" style={{ width: `${pct}%` }} />
+            <div className="h-full rounded-full bg-cyan dark:bg-cyan transition-[width] duration-300" style={{ width: `${pct}%` }} />
           </div>
+          <p className="mt-1 font-mono text-2xs text-muted">{solvedCount} of {totalCount} lessons done</p>
         </div>
         <button
           type="button"
           onClick={() => onSelect(null)}
           className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
-            selected === null ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/30' : 'text-muted hover:bg-panel hover:text-chalk'
+            selected === null ? 'bg-cyan/15 text-cyan dark:text-cyan border border-cyan/30' : 'text-muted hover:bg-panel hover:text-chalk'
           }`}
         >
           <LayoutGrid size={13} />
-          <span>Curriculum Overview</span>
+          <span>Course overview</span>
         </button>
       </div>
 
@@ -98,7 +102,7 @@ export default function SystemDesignSidebar({
               <button
                 type="button"
                 onClick={() => toggle(sec.key)}
-                className="flex w-full items-center justify-between px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-muted hover:text-chalk"
+                className="flex w-full items-center justify-between px-2 py-1 text-2xs font-bold uppercase tracking-wider text-muted hover:text-chalk"
               >
                 <div className="flex items-center gap-1.5">
                   <Icon size={13} className={sec.color} />
@@ -112,21 +116,25 @@ export default function SystemDesignSidebar({
                   {sec.items.map((it, idx) => {
                     const isSelected = selected?.kind === sec.key && selected.index === idx
                     const done = completedIds.includes(it.id)
+                    const groupStart = it.group && it.group !== sec.items[idx - 1]?.group
                     return (
+                      <Fragment key={it.id}>
+                      {groupStart && <p className="px-2 pt-1.5 pb-0.5 text-2xs font-semibold text-faint">{it.group}</p>}
                       <button
-                        key={it.id}
                         type="button"
                         onClick={() => onSelect({ kind: sec.key, index: idx })}
-                        className={`flex w-full items-center justify-between gap-1.5 rounded px-2 py-1.5 text-left transition-colors ${
-                          isSelected ? `${sec.active} text-chalk font-semibold border-l-2` : 'text-muted hover:bg-panel-2 hover:text-chalk'
+                        title={it.label}
+                        className={`flex w-full items-start justify-between gap-1.5 rounded px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--study-accent)] ${
+                          isSelected ? sec.active : 'text-muted hover:bg-panel-2 hover:text-chalk'
                         }`}
                       >
-                        <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="flex items-baseline gap-1.5 min-w-0">
                           <span className="font-mono text-2xs text-faint">{it.num}</span>
-                          <span className="truncate">{it.label}</span>
+                          <span className="line-clamp-2 leading-snug">{it.label}</span>
                         </div>
-                        {done ? <CheckCircle2 size={12} className="text-emerald shrink-0" /> : <span className="font-mono text-[10px] text-faint shrink-0">{it.tag}</span>}
+                        {done ? <CheckCircle2 size={12} className="mt-0.5 text-emerald shrink-0" aria-label="Done" /> : it.tag && <span className="font-mono text-2xs text-faint shrink-0">{it.tag}</span>}
                       </button>
+                      </Fragment>
                     )
                   })}
                 </div>

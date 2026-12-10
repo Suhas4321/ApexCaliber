@@ -1,6 +1,6 @@
 slug: python-gil-contention
 lc: 9402
-citadel_id: os_concurrency
+citadel_id: python_data
 brick_layer: 2
 runner_type: python_practical
 concept:
@@ -582,3 +582,43 @@ journey:
   visualizer_type: system_blueprint
   visualizer_config:
     title: OS Concurrency Advisor Sandbox
+
+complexity_story:
+  trigger: worker_count >= 1
+  title: Why Thread Pools Make CPU-Bound Python Slower Than 1 Thread Under the GIL
+  summary: Threads release the GIL during C-level network/disk I/O waits, yet battle lock contention on every `sys.getswitchinterval()`
+    tick during pure-Python CPU math—no matter how high `worker_count` scales.
+  rule: 'Match execution model to bottleneck: `asyncio`/Threads for I/O-bound waits; `multiprocessing`/ProcessPool
+    (or C extensions) for CPU-bound crunching.'
+stories:
+- id: gil-slow-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Adding 16 Threads to Cosine-Similarity / Encryption Workers Made API 40% Slower
+  context: A developer refactored a sequential Python hash/embedding scorer onto `ThreadPoolExecutor(max_workers=16)`.
+  trap: Because pure-Python loops held the GIL continuously, 16 threads thrashed OS futex wakeups and made single-core
+    execution slower than a plain loop!
+  resolution: Moving pure-Python CPU work onto `ProcessPoolExecutor` (or NumPy C-vector ops, which release the GIL)
+    scaled linearly across all 8 cores.
+  takeaway: Threading CPU-bound pure Python hits GIL serialization plus lock-thrashing overhead.
+- id: gil-mpio-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Using Heavy `multiprocessing` Pools Just to Wait on 50 HTTP API Calls
+  context: Fearful of the GIL, a team spawned 32 OS child processes merely to call an external REST API (`99%` waiting
+    on network sockets).
+  trap: Pickling payloads and booting 32 Python interpreters ate 2.4 GB RAM just to sit idle waiting on network
+    replies!
+  resolution: Switching I/O orchestration to `asyncio` (`httpx.AsyncClient` + Semaphore) handled 500 network waits
+    inside 1 lightweight 45 MB process.
+  takeaway: Save heavy `multiprocessing` for CPU work; use `asyncio` or modest threads for I/O waits where Python
+    already releases the GIL.
+- id: gil-win-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Workload-Classified Router Dispatching Async I/O vs ProcessPool CPU Stages
+  context: An ingestion gateway fetches PDFs concurrently via `asyncio` and hands CPU parsing/chunking to a small
+    bounded `ProcessPoolExecutor`.
+  trap: Mixing CPU parsing straight inside the async event loop previously froze health checks for 3 seconds.
+  resolution: Hybrid classification kept event loop heartbeats sub-5ms while saturating every CPU core cleanly.
+  takeaway: Classify workload first (`IO_BOUND`, `CPU_BOUND`, `MIXED`)—then pick `asyncio`, threads, or processes.

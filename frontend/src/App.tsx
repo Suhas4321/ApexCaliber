@@ -1,227 +1,149 @@
-import { ChevronRight, Compass, Flame, FlaskConical, Mountain, ScrollText, Search } from 'lucide-react'
-import { motion, useReducedMotion } from 'motion/react'
-import type { ReactNode } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
-import CommandPalette, { openCommandPalette } from './components/CommandPalette'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Navigate, Outlet, ScrollRestoration, useLocation } from 'react-router-dom'
+import { MotionConfig } from 'motion/react'
+import { AppSidebar } from './components/StudyNavigation'
+import AsyncScrollRestoration from './components/AsyncScrollRestoration'
+import AppHeader from './components/AppHeader'
+import CommandPalette from './components/CommandPalette'
 import ErrorBoundary from './components/ErrorBoundary'
-import MoreMenu from './components/MoreMenu'
-import TopBarHUD from './components/TopBarHUD'
-import ApexCaliberLogo from './components/ApexCaliberLogo'
-import { ThemeToggle } from './components/effects'
-import { GlassSurface } from './components/vendor/vsrc/glass-surface'
-import { citadelForWorld, getCitadel } from './lib/citadels'
-import { GrimoireProvider, useGrimoire } from './lib/grimoire'
+import { useTheme } from './components/effects'
+import { getCitadel } from './lib/citadels'
+import { GrimoireProvider } from './lib/grimoire'
+import { useAuth } from './lib/auth'
+import { signInPath } from './lib/authNavigation'
+import { isLessonPath, isSystemDesignPath, trackFromPath } from './lib/routes'
+import './design/tokens.css'
+import './pages/StudyPages.css'
 
-const itemClass = (active: boolean) =>
-  `relative z-10 flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-medium transition-colors ${
-    active ? 'text-chalk font-semibold' : 'text-muted hover:text-chalk'
-  }`
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+const RAIL_KEY = 'apex-sidebar-rail'
 
-/** Dock item: lifts on hover; the active item gets a sliding pill behind it. */
-function DockItem({ active, children }: { active: boolean; children: ReactNode }) {
-  const reduce = useReducedMotion()
-  return (
-    <motion.div
-      whileHover={reduce ? undefined : { y: -1 }}
-      transition={{ type: 'spring', stiffness: 500, damping: 28 }}
-      className="relative block"
-    >
-      {active && (
-        <motion.span
-          layoutId={reduce ? undefined : 'dock-pill'}
-          className="absolute inset-0 rounded-lg border border-line bg-panel-2"
-          transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-        />
-      )}
-      {children}
-    </motion.div>
+/**
+ * App shell (UI-2 step 4; decision #11, inset layout). The sidebar sits on the page ground; pages render
+ * in a raised panel whose header holds the toggle, breadcrumb and account. Lessons and System Design get
+ * the room: System Design folds the sidebar to its icon rail, lessons hide it until you reach the left edge.
+ */
+function AppShell() {
+  const { pathname, search, hash } = useLocation()
+  const auth = useAuth()
+  const [mode] = useTheme()
+  const rootRef = useRef<HTMLDivElement>(null)
+  const lesson = isLessonPath(pathname)
+  const roomy = lesson || isSystemDesignPath(pathname)
+  // Lessons hide the sidebar completely; it slides over the page when you touch the left edge,
+  // press the header toggle or Ctrl+B, and goes away when you leave it or press Escape.
+  const [peek, setPeek] = useState(false)
+  const [peekPath, setPeekPath] = useState(pathname)
+  if (peekPath !== pathname) { setPeekPath(pathname); setPeek(false) }
+  const saved = () => { try { return localStorage.getItem(RAIL_KEY) === 'true' } catch { return false } }
+  const [rail, setRail] = useState(() => roomy || saved())
+  // Clicks fold the sidebar smoothly; the keyboard shortcut and page changes are instant.
+  const [animate, setAnimate] = useState(false)
+  // Adjusted during render when the route kind changes (React's alternative to an effect).
+  const [wasRoomy, setWasRoomy] = useState(roomy)
+  if (wasRoomy !== roomy) {
+    setWasRoomy(roomy)
+    setRail(roomy || saved())
+    setAnimate(false)
+  }
+  const toggleRail = useCallback((smooth: boolean) => {
+    setAnimate(smooth)
+    setRail((r) => {
+      // Only the ordinary pages remember the choice; lessons always start on the rail.
+      if (!roomy) { try { localStorage.setItem(RAIL_KEY, String(!r)) } catch { /* storage blocked */ } }
+      return !r
+    })
+  }, [roomy])
+
+  // ⌘B / Ctrl+B toggles the sidebar. Instant: keyboard actions never animate.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === 'b' && (e.metaKey || e.ctrlKey) && !e.altKey) { e.preventDefault(); if (lesson) setPeek((p) => !p); else toggleRail(false) }
+      if (e.key === 'Escape' && lesson) setPeek(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [toggleRail, lesson])
+
+  useEffect(() => {
+    const names: Record<string, string> = { '/home': 'Home', '/curriculum': 'Table of contents', '/progress': 'Progress', '/practice': 'Practice', '/finder': 'Pattern finder', '/tracks/system-design': 'System Design', '/private/resume': 'Resume Grill', '/playground': 'Playground', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
+    const track = trackFromPath(pathname)
+    const title = names[pathname] ?? (isLessonPath(pathname) ? 'Lesson' : track ? getCitadel(track).shortName : pathname.startsWith('/practice/') ? 'Coding practice' : 'Learning workspace')
+    document.title = `${title} · ApexCaliber`
+  }, [pathname])
+
+  if (auth.enabled && auth.loading) {
+    return <div className="grid min-h-screen place-items-center bg-void text-muted" role="status">Loading your learning path…</div>
+  }
+
+  const isAuthRoute = pathname === '/sign-in' || pathname === '/sign-up' || pathname === '/auth' || pathname === '/auth/callback'
+  if (auth.enabled && !auth.session && !isAuthRoute) {
+    return <Navigate to={signInPath(`${pathname}${search}${hash}`)} replace />
+  }
+
+  const page = (
+    <ErrorBoundary key={pathname} fallbackTitle="Workspace encountered an unexpected error">
+      <Outlet />
+      {/* B-2: new pages open at the top (or at #hash); Back/Forward return to where you were. */}
+      <ScrollRestoration />
+      <AsyncScrollRestoration />
+    </ErrorBoundary>
   )
-}
+  const skip = <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-panel focus:px-4 focus:py-2 focus:text-chalk focus:shadow-xl">Skip to main content</a>
 
-/** Row 2 breadcrumb bar shown only on non-dashboard pages. */
-function BreadcrumbBar() {
-  const { pathname, state } = useLocation()
-  if (pathname === '/') return null
-
-  const crumbs: { label: string; to?: string }[] = [{ label: 'Home', to: '/' }]
-
-  const citadelMatch = /^\/citadel\/([^/]+)/.exec(pathname)
-  const worldMatch = /^\/world\/(\d+)/.exec(pathname)
-  const questionMatch = /^\/q\/([^/]+)/.exec(pathname)
-  const learningMatch = /^\/learn\/([^/]+)/.exec(pathname)
-  const lessonMatch = /^\/lesson\/([^/]+)/.exec(pathname)
-
-  if (citadelMatch) {
-    const cit = getCitadel(citadelMatch[1])
-    crumbs.push({ label: `Citadel ${cit.numeral}: ${cit.shortName}` })
-  } else if (worldMatch) {
-    const worldId = Number(worldMatch[1])
-    const cit = citadelForWorld(worldId)
-    crumbs.push({
-      label: `Citadel ${cit.numeral}: ${cit.shortName}`,
-      to: cit.id === 'dsa' ? '/' : `/citadel/${cit.id}`,
-    })
-    const stateWorldName = (state as { world?: { name?: string } } | null)?.world?.name
-    const worldName = stateWorldName ? `World ${worldId}: ${stateWorldName.replace(/ — .*/, '')}` : `World ${worldId}`
-    crumbs.push({ label: worldName })
-  } else if (questionMatch) {
-    crumbs.push({ label: 'Question Workspace' })
-  } else if (learningMatch) {
-    const cit = getCitadel(learningMatch[1])
-    crumbs.push({ label: cit.shortName, to: `/citadel/${cit.id}` })
-    crumbs.push({ label: 'Concept route' })
-  } else if (lessonMatch) {
-    crumbs.push({ label: 'Concept lesson' })
-  } else if (pathname === '/resume-grill') {
-    const cit = getCitadel('ai_resume')
-    crumbs.push({
-      label: `Citadel ${cit.numeral}: ${cit.shortName}`,
-      to: `/citadel/${cit.id}`,
-    })
-    crumbs.push({ label: 'Resume Grill' })
-  } else if (pathname === '/finder') {
-    crumbs.push({ label: 'Pattern Finder' })
-  } else if (pathname === '/playground') {
-    crumbs.push({ label: 'Playground' })
-  } else if (pathname === '/stats') {
-    crumbs.push({ label: 'Expedition Log' })
-  } else {
-    const seg = pathname.replace(/^\//, '')
-    crumbs.push({ label: seg.charAt(0).toUpperCase() + seg.slice(1) })
+  // Full-screen IDE routes and auth pages keep their own layout.
+  if (pathname.startsWith('/practice/')) {
+    // The practice workspace is full screen but on the design system (UI-4b), so overlays portal into [data-ds].
+    return (
+      <MotionConfig reducedMotion="user">
+        <div ref={rootRef} data-ds data-mode={mode} className="h-dvh w-screen overflow-hidden" style={{ background: 'var(--ds-surface)', color: 'var(--ds-text)' }}>
+          {skip}<CommandPalette /><main id="main-content" tabIndex={-1} className="h-full w-full overflow-hidden">{page}</main>
+        </div>
+      </MotionConfig>
+    )
+  }
+  if (pathname === '/playground') {
+    return <div className="h-screen w-screen overflow-hidden bg-void text-chalk">{skip}<CommandPalette /><main id="main-content" tabIndex={-1} className="h-full w-full overflow-hidden">{page}</main></div>
+  }
+  if (isAuthRoute) {
+    return <div className="min-h-screen bg-void text-chalk">{skip}<main id="main-content" tabIndex={-1}>{page}</main></div>
   }
 
   return (
-    <nav aria-label="Breadcrumb" className="w-full border-b border-line bg-panel-2/70 text-xs text-muted backdrop-blur-md">
-      <div className="shell flex h-9 items-center gap-1.5 overflow-x-auto no-scrollbar">
-        {crumbs.map((c, i) => {
-          const isLast = i === crumbs.length - 1
-          return (
-            <div key={i} className="flex items-center gap-1.5 shrink-0">
-              {i > 0 && <ChevronRight size={12} className="text-faint" />}
-              {c.to && !isLast ? (
-                <Link to={c.to} className="transition-colors hover:text-chalk">
-                  {c.label}
-                </Link>
-              ) : (
-                <span className={isLast ? 'font-medium text-chalk' : ''}>{c.label}</span>
-              )}
+    <MotionConfig reducedMotion="user">
+      <div ref={rootRef} data-ds data-mode={mode} className="app-shell min-h-screen lg:flex">
+        {skip}
+        {lesson ? (peek ? (
+          <aside className="ds-aside-peek no-print hidden lg:block fixed inset-y-0 left-0 z-50 w-[268px]" aria-label="Sidebar"
+            onMouseLeave={() => setPeek(false)}
+            onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setPeek(false) }}>
+            <div className="ds-scroll-quiet h-full overflow-y-auto overflow-x-hidden">
+              <AppSidebar rail={false} />
             </div>
-          )
-        })}
-      </div>
-    </nav>
-  )
-}
+          </aside>
+        ) : (
+          <div className="no-print hidden lg:block fixed inset-y-0 left-0 z-40 w-3" aria-hidden onMouseEnter={() => setPeek(true)} />
+        )) : (
+        <aside className="ds-aside no-print hidden lg:block sticky top-0 h-screen shrink-0" data-animate={animate} style={{ width: rail ? 64 : 268 }}>
+          <div className="ds-scroll-quiet h-full overflow-y-auto overflow-x-hidden">
+            <AppSidebar rail={rail} />
+          </div>
+          {/* Edge rail: click the sidebar's edge to collapse or expand (shadcn SidebarRail pattern). */}
+          <button onClick={() => toggleRail(true)} aria-label={rail ? 'Expand sidebar' : 'Collapse sidebar'} title={`${rail ? 'Expand' : 'Collapse'} sidebar (${isMac ? '⌘' : 'Ctrl+'}B)`}
+            tabIndex={-1} className="ds-edge-rail absolute inset-y-0 -right-2 w-4 cursor-ew-resize" />
+        </aside>
+        )}
 
-function TopBar() {
-  const openGrimoire = useGrimoire()
-  const { pathname } = useLocation()
-  const worldMatch = /^\/world\/(\d+)/.exec(pathname)
-  const onJourney = pathname === '/' || pathname.startsWith('/citadel') || pathname.startsWith('/world') || pathname.startsWith('/q/') || pathname.startsWith('/learn/') || pathname.startsWith('/lesson/')
-
-  return (
-    <GlassSurface
-      asChild
-      glass={{
-        scale: -48,
-        chroma: 2,
-        border: 0.1,
-        mapBlur: 10,
-        blur: 16,
-        saturate: 1.25,
-        fallbackBlur: 12,
-      }}
-    >
-      <header className="no-print sticky top-0 z-40 w-full !overflow-visible border-b border-line bg-panel/85 shadow-sm backdrop-blur-xl">
-        {/* Row 1: Primary bar */}
-        <div className="shell flex h-14 items-center justify-between gap-3">
-          {/* Left: Brand */}
-          <Link to="/" aria-label="ApexCaliber home" className="flex items-center shrink-0 transition-opacity hover:opacity-90">
-            <ApexCaliberLogo size="sm" />
-          </Link>
-
-          {/* Center: Navigation (collapses on <1024px) */}
-          <nav className="hidden lg:flex items-center gap-1">
-            <DockItem active={onJourney}>
-              <NavLink to="/" aria-label="Journey" className={() => itemClass(onJourney)}>
-                <Mountain size={14} /> <span>Journey</span>
-              </NavLink>
-            </DockItem>
-            <DockItem active={pathname === '/resume-grill'}>
-              <NavLink to="/resume-grill" aria-label="Resume Grill" className={({ isActive }) => itemClass(isActive)}>
-                <Flame size={14} /> <span>Resume Grill</span>
-              </NavLink>
-            </DockItem>
-            <DockItem active={false}>
-              <button
-                aria-label="Open the Grimoire"
-                className={itemClass(false)}
-                onClick={() => openGrimoire(worldMatch ? Number(worldMatch[1]) : undefined)}
-              >
-                <ScrollText size={14} /> <span>Grimoire</span>
-              </button>
-            </DockItem>
-            <DockItem active={pathname === '/finder'}>
-              <NavLink to="/finder" aria-label="Pattern Finder" className={({ isActive }) => itemClass(isActive)}>
-                <Compass size={14} /> <span>Finder</span>
-              </NavLink>
-            </DockItem>
-            <DockItem active={pathname === '/playground'}>
-              <NavLink to="/playground" aria-label="Playground" className={({ isActive }) => itemClass(isActive)}>
-                <FlaskConical size={14} /> <span>Playground</span>
-              </NavLink>
-            </DockItem>
-          </nav>
-
-          {/* Right: Actions */}
-          <div className="flex items-center gap-2 shrink-0">
-            <TopBarHUD />
-            <button
-              onClick={openCommandPalette}
-              aria-label="Search (Ctrl+K)"
-              className="flex h-8 w-8 items-center justify-center gap-2 rounded-lg border border-line bg-panel-2 text-xs text-muted transition-colors hover:border-line-strong hover:text-chalk sm:w-auto sm:px-2.5"
-            >
-              <Search size={14} />
-              <span className="hidden sm:inline">Search</span>
-              <kbd className="keycap hidden sm:inline-flex">Ctrl K</kbd>
-            </button>
-            <ThemeToggle compact />
-            <MoreMenu onOpenGrimoire={() => openGrimoire(worldMatch ? Number(worldMatch[1]) : undefined)} />
-            <Link
-              to="/stats"
-              aria-label="View profile stats"
-              title="Suhas · Engineer Profile"
-              className="hidden size-8 rounded-full bg-gradient-to-br from-violet-400 to-cyan-400 p-[2px] transition-transform hover:scale-105 active:scale-95 sm:block"
-            >
-              <div className="grid size-full place-items-center rounded-full bg-panel text-[11px] font-bold text-chalk">
-                SD
-              </div>
-            </Link>
+        <div className={`flex-1 min-w-0 lg:py-2 lg:pr-2 ${lesson ? 'lg:pl-2' : ''}`}>
+          {/* Inset panel: owns the header, so every page has its context and actions at the top. */}
+          <div className="min-h-screen lg:min-h-[calc(100vh-16px)] lg:rounded-[var(--ds-radius-l)] lg:border" style={{ background: 'var(--ds-surface)', borderColor: 'var(--ds-line)' }}>
+            <AppHeader container={rootRef} rail={lesson ? !peek : rail} onRail={() => (lesson ? setPeek((p) => !p) : toggleRail(true))} />
+            <CommandPalette />
+            <main id="main-content" tabIndex={-1} className="min-w-0">{page}</main>
           </div>
         </div>
-
-        {/* Row 2: Breadcrumbs on non-dashboard pages */}
-        <BreadcrumbBar />
-      </header>
-    </GlassSurface>
-  )
-}
-
-function AppShell() {
-  const { pathname } = useLocation()
-  // Hide the website header on full-screen IDE routes (/q/:slug and /playground)
-  const isFullscreenIde = pathname.startsWith('/q/') || pathname === '/playground'
-
-  return (
-    <div className={isFullscreenIde ? 'h-screen w-screen overflow-hidden bg-void text-chalk' : 'min-h-screen bg-void text-chalk'}>
-      {!isFullscreenIde && <TopBar />}
-      <CommandPalette />
-      <main className={isFullscreenIde ? 'h-full w-full overflow-hidden' : ''}>
-        <ErrorBoundary fallbackTitle="Workspace encountered an unexpected error">
-          <Outlet />
-        </ErrorBoundary>
-      </main>
-    </div>
+      </div>
+    </MotionConfig>
   )
 }
 

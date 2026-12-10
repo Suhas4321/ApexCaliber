@@ -22,7 +22,7 @@ concept:
     once left to right, drop each element into its pointer's slot and advance that pointer by 2.
     Reading left to right is what preserves each sign's original order.
   real_world: >-
-    Feed-blending services (LinkedIn, Instagram, Flipkart's home page) interleave sponsored and
+    Feed-blending services (social feeds, shopping home pages) interleave sponsored and
     organic items into fixed alternating slots while keeping each list's ranking intact. RAID 0
     and Kafka partitioners stripe records round-robin across fixed positions, and counting sort /
     radix sort compute each element's destination from a running counter in exactly this way,
@@ -79,6 +79,17 @@ constraint_quiz:
     work because you already know every element's destination. A single pass with two write
     pointers is O(N). O(log N) is impossible since every element must be read and written.
 
+speed_check:
+  steps: 1.0e+10
+
+scale:
+  n: 200000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        # All positives first, then all negatives: the worst case for shifting into place.
+        half = n // 2
+        return [[rng.randint(1, 10**5) for _ in range(half)] + [-rng.randint(1, 10**5) for _ in range(half)]]
 pattern_quiz:
   prompt: >-
     Alternate positives and negatives starting with a positive, keeping each sign's original
@@ -124,9 +135,9 @@ drills:
       Return `True` if `nums` already satisfies the target shape: it begins with a positive and
       every consecutive pair has opposite signs. Otherwise return `False`.
 
-      Writing the check reveals the whole trick. "Starts positive and alternates" is the same as
-      "index `i` is positive exactly when `i` is even". So positives own the even slots and
-      negatives own the odd slots, and every element's destination is fixed in advance.
+      Checking structural alternation directly highlights an invariant: starting positive and
+      switching signs means index `i` is positive whenever `i` is even, and negative whenever `i`
+      is odd. Each stream owns pre-assigned fixed output slots before you place a single number.
     function:
       name: isAlternating
       params: [{name: nums}]
@@ -290,6 +301,31 @@ solution:
                 arr[i] = val
             return arr
 
+ladder:
+- name: "Shift each value into place"
+  idea: "When a slot has the wrong sign, find the next right one and shift everything between to make room."
+  time: "O(N²)"
+  space: "O(N)"
+  same_as: brute_force
+- name: "Split, then interleave"
+  idea: "Collect the positives and the negatives in two lists, then zip them back together."
+  time: "O(N)"
+  space: "O(N)"
+  code:
+    python: |
+      class Solution:
+          def rearrangeArray(self, nums: List[int]) -> List[int]:
+              pos = [x for x in nums if x > 0]
+              neg = [x for x in nums if x < 0]
+              result = []
+              for p, q in zip(pos, neg):
+                  result += [p, q]
+              return result
+- name: "Write straight into even and odd slots"
+  idea: "Positives go to slots 0, 2, 4…, negatives to 1, 3, 5…. One pass, no extra lists."
+  time: "O(N)"
+  space: "O(N) for the result"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So I have equal numbers of positives and negatives, no zeros, I need to alternate
   starting with a positive, and within each sign the original order must be kept. I can return a
@@ -325,3 +361,35 @@ viz:
   arrays: [nums, result]
   pointers: ["pos:result", "neg:result"]
   watch: [x, pos, neg]
+
+complexity_story:
+  trigger: "2 * 10^5"
+  title: "Why Shifting Misplaced Signs Explodes to 10^10 Moves at N = 2 * 10^5"
+  summary: "When 100,000 negatives precede 100,000 positives, in-place rotation shifts elements ~10^10 times (~20s freeze). Stepping two write pointers (`pos=0, neg=1` by +2) finishes in one O(N) pass."
+  rule: "When destination slots follow deterministic stride offsets (2k and 2k+1), route straight to target slots in one pass."
+
+stories:
+  - id: ra-swap-order-bug
+    kind: production-bug
+    tag: 2 AM BUG
+    title: "Swapping Misplaced Pairs Directly Reversed Driver Fairness Order"
+    context: "To avoid creating a destination list, a dispatcher swapped out-of-place negative rider IDs directly with ahead positive driver IDs."
+    trap: "Every swap vaulted one rider past waiting riders behind them, violating FIFO dispatch fairness immediately."
+    resolution: "Writing directly into a new result array via monotone `pos += 2` and `neg += 2` cursors preserved FIFO arrival order cleanly in O(N)."
+    takeaway: "Use forward write pointers (`+2` stride) rather than arbitrary across-array swaps whenever order within categories must stay stable."
+  - id: ra-split-concat-wrong
+    kind: wrong-pattern
+    tag: WRONG PATTERN
+    title: "Using Fixed `2k` Slots Even When Driver/Rider Counts Became Uneven"
+    context: "A developer reused the `pos += 2, neg += 2` template on an off-peak batch with 9 drivers and 3 riders."
+    trap: "Advancing `pos` past index `6` hit `IndexError: list assignment index out of range` while leaving `None`/0 holes."
+    resolution: "Adding an unequal-count tail step (`zip`/interleave `min(len)` then extend leftovers) handled asymmetric queues safely without holes."
+    takeaway: "Direct `+2` indexing requires equal category counts; split and zip + append leftovers when counts differ."
+  - id: ra-feed-blending-map
+    kind: system-map
+    tag: PRODUCTION MAP
+    title: "Ranked Feed Interleaving & Round-Robin Partition Striping"
+    context: "Social feeds and e-commerce home grids interleave organic posts and sponsored slots deterministically without resorting."
+    trap: "Merging feeds via repeated array insertions degrades quadratically under 200k-item ranking batches."
+    resolution: "Computing stride offsets `(0, 2, 4...)` and `(1, 3, 5...)` writes balanced streams in one linear pass."
+    takeaway: "Deterministic index strides make multi-stream interleaving O(N) and perfectly order-preserving."

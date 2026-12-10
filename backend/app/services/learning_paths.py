@@ -1,5 +1,6 @@
 """Sync authored lessons and a checked prerequisite DAG into normalized tables."""
 
+import logging
 from pathlib import Path
 
 import yaml
@@ -7,14 +8,29 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.lesson_schema import LearningPaths
-from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonPrerequisite, Question
+from app.services.curriculum import lesson_content, read_curriculum
+from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonPrerequisite, LessonProgress, Question
+
+log = logging.getLogger(__name__)
 
 
 def read_learning_paths(path: Path) -> LearningPaths:
+    """The legacy graph, checked together with the v3 lessons in content/<track>/ (one shared DAG)."""
     data = LearningPaths.model_validate(yaml.safe_load(path.read_text()))
+    v3 = read_curriculum(path.parent)
+    v3_graph = {lesson.id: lesson.prereqs for item in v3 for lesson in item.lessons}
     lessons = {lesson.id for module in data.modules for lesson in module.lessons}
+    clash = lessons & set(v3_graph)
+    if clash:
+        raise ValueError(f"lesson ids in both learning_paths.yaml and content/<track>/: {sorted(clash)}")
+    if {m.id for m in data.modules} & {item.module.id for item in v3}:
+        raise ValueError("module id in both learning_paths.yaml and content/<track>/")
     if len(lessons) != sum(len(module.lessons) for module in data.modules):
         raise ValueError("duplicate lesson id in learning paths")
+    lessons |= set(v3_graph)
+    retired = {old for item in v3 for lesson in item.lessons for old in lesson.legacy_ids}
+    if retired & lessons:
+        raise ValueError(f"legacy_ids still used as live lesson ids: {sorted(retired & lessons)}")
     module_ids = [module.id for module in data.modules]
     if len(module_ids) != len(set(module_ids)):
         raise ValueError("duplicate module id in learning paths")
@@ -27,6 +43,13 @@ def read_learning_paths(path: Path) -> LearningPaths:
             if missing:
                 raise ValueError(f"{lesson.id}: unknown prerequisites {sorted(missing)}")
             graph[lesson.id] = lesson.prerequisites
+    for lesson_id, parents in v3_graph.items():
+        if len(parents) != len(set(parents)):
+            raise ValueError(f"{lesson_id}: duplicate lesson prerequisite")
+        missing = set(parents) - lessons
+        if missing:
+            raise ValueError(f"{lesson_id}: unknown prerequisites {sorted(missing)}")
+        graph[lesson_id] = parents
     seen: set[str] = set()
     visiting: set[str] = set()
 
@@ -76,6 +99,23 @@ def sync_learning_paths(session: Session, content_dir: Path) -> None:
             lesson.position = item.position
             lesson.content = item.content.model_dump()
             session.add(lesson)
+    v3 = read_curriculum(content_dir)
+    for item in v3:
+        module = session.get(LearningModule, item.module.id) or LearningModule(id=item.module.id)
+        module.citadel_id = item.citadel_id
+        module.title = item.module.title
+        module.summary = item.module.summary
+        module.position = item.module.position
+        module.cue_card = item.module.cue_card.model_dump()
+        session.add(module)
+        for v3_lesson in item.lessons:
+            lesson = session.get(Lesson, v3_lesson.id) or Lesson(id=v3_lesson.id)
+            lesson.module_id = module.id
+            lesson.title = v3_lesson.title
+            lesson.summary = v3_lesson.summary
+            lesson.position = v3_lesson.position
+            lesson.content = lesson_content(v3_lesson)
+            session.add(lesson)
     session.flush()
     # The manifest owns graph edges. Progress rows are never removed or rewritten.
     session.execute(delete(LessonPrerequisite))
@@ -84,10 +124,67 @@ def sync_learning_paths(session: Session, content_dir: Path) -> None:
         for item in definition.lessons:
             for parent in item.prerequisites:
                 session.add(LessonPrerequisite(lesson_id=item.id, prerequisite_id=parent))
+    for item in v3:
+        for v3_lesson in item.lessons:
+            for parent in v3_lesson.prereqs:
+                session.add(LessonPrerequisite(lesson_id=v3_lesson.id, prerequisite_id=parent))
     known_questions = set(session.scalars(select(Question.slug)))
+    for definition in data.modules:
+        for item in definition.lessons:
+            for slug in item.content.practice:
+                if slug not in known_questions:
+                    raise ValueError(f"unknown practice slug in lesson {item.id}: {slug}")
     for item in data.challenges:
         if item.slug not in known_questions:
             raise ValueError(f"unknown challenge slug in learning paths: {item.slug}")
         for required in item.requires:
             session.add(ChallengePrerequisite(question_slug=item.slug, lesson_id=required))
+    session.flush()
+    report = retire_aliased_lessons(session)
     session.commit()
+    for line in report:
+        log.info("lesson migration: %s", line)
+
+
+def lesson_aliases(session: Session) -> dict[str, str]:
+    """Old lesson id -> the v3 lesson that replaces it (its `legacy_ids`)."""
+    return {old: lesson_id for lesson_id, content in session.execute(select(Lesson.id, Lesson.content))
+            for old in (content or {}).get("legacy_ids", [])}
+
+
+def carried_progress(mastered: bool, n_checks: int) -> list[int] | None:
+    """passed_checks for the new lesson, or None to drop: old partial checks were different questions."""
+    return list(range(n_checks)) if mastered else None
+
+
+def retire_aliased_lessons(session: Session) -> list[str]:
+    """Move progress off lessons that a v3 lesson replaces, then remove the old rows.
+
+    Runs on every sync and does nothing once done. Only lessons named in some v3 `legacy_ids`
+    are touched, and content can no longer list them (read_learning_paths rejects that).
+    """
+    aliases = lesson_aliases(session)
+    old_lessons = session.scalars(select(Lesson).where(Lesson.id.in_(aliases))).all() if aliases else []
+    if not old_lessons:
+        return []
+    report = []
+    for row in session.scalars(select(LessonProgress).where(LessonProgress.lesson_id.in_(aliases))).all():
+        new_id = aliases[row.lesson_id]
+        passed = carried_progress(row.mastered, len(session.get(Lesson, new_id).content.get("checks", [])))
+        target = session.get(LessonProgress, (row.user_id, new_id))
+        if passed is not None and not (target and target.mastered):
+            target = target or LessonProgress(user_id=row.user_id, lesson_id=new_id)
+            target.passed_checks, target.mastered, target.mastered_at = passed, True, row.mastered_at
+            session.add(target)
+        report.append(f"{row.user_id}: {row.lesson_id} -> {new_id} ({'mastered' if passed is not None else 'partial, dropped'})")
+        session.delete(row)
+    session.flush()
+    modules = {lesson.module_id for lesson in old_lessons}
+    for lesson in old_lessons:
+        session.delete(lesson)
+    session.flush()
+    for module_id in modules:
+        if not session.scalar(select(Lesson.id).where(Lesson.module_id == module_id).limit(1)):
+            session.delete(session.get(LearningModule, module_id))
+    report.append(f"removed {len(old_lessons)} old lessons and {len(modules)} emptied modules")
+    return report

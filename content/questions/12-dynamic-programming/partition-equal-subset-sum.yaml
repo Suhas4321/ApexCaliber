@@ -75,6 +75,19 @@ constraint_quiz:
     200 × 10⁴ = 2 × 10⁶ steps. (This is "pseudo-polynomial": fast because the numbers are
     small, not because N is.)
 
+speed_check:
+  steps: 1.0e+60
+
+scale:
+  n: 200
+  count_n: 10
+  make: |
+    def make(n, rng):
+        # All even numbers with an odd half: no split exists, so nothing can stop the search early.
+        nums = [2 * rng.randint(1, 50) for _ in range(n)]
+        if (sum(nums) // 2) % 2 == 0:
+            nums[0] = nums[0] + 2 if nums[0] < 100 else nums[0] - 2
+        return [nums]
 pattern_quiz:
   prompt: >-
     You must choose a subset of the numbers, each used at most once, that sums to exactly half
@@ -305,6 +318,32 @@ solution:
 
             return can(0, total // 2)
 
+ladder:
+- name: "Take it or leave it"
+  idea: "Try every subset by recursing with and without each number."
+  time: "O(2^N)"
+  space: "O(N)"
+  same_as: brute_force
+- name: "Set of reachable sums"
+  idea: "Keep the set of sums some subset can make; add each number to all of them."
+  time: "O(N · S)"
+  space: "O(S)"
+  code:
+    python: |
+      class Solution:
+          def canPartition(self, nums: List[int]) -> bool:
+              total = sum(nums)
+              if total % 2:
+                  return False
+              sums = {0}
+              for x in nums:
+                  sums |= {s + x for s in sums if s + x <= total // 2}
+              return total // 2 in sums
+- name: "Boolean row, filled backwards"
+  idea: "dp[s] = can some subset make s. Going backwards uses each number once."
+  time: "O(N · S)"
+  space: "O(S)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "Every element goes into exactly one of the two subsets, and I need the two
   sums to be equal. All values are positive, up to 100, and there are at most 200 of them."
@@ -343,3 +382,35 @@ twist:
 viz:
   table: dp
   watch: [x, s, target]
+
+complexity_story:
+  trigger: "nums.length <= 200"
+  title: "Why N <= 200 & Max Sum 20,000 Runs Pseudopolynomial 0/1 Knapsack"
+  summary: "`N <= 200` and `nums[i] <= 100` bounds half-sum `target` to at most `10,000`. A `200 * 10,000` = `2,000,000`-step 1D DP finishes cleanly where `2^200` backtracking hangs forever."
+  rule: "Exit immediately on odd `sum(nums)`, then sweep a 1D `dp[target + 1]` boolean array BACKWARDS per number."
+
+stories:
+  - id: pess-forward-loop-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Forward Inner Sum Loop Clones One Item Unlimited Times"
+    context: "A shard balancer copied a forward `range(x, target + 1)` inner loop onto indivisible `0/1` server weights."
+    trap: "On `[1, 3]` with `target = 2`, sweeping up set `dp[1] = True` then immediately read `dp[1]` to set `dp[2] = True` (`1 + 1`)!"
+    resolution: "Iterate capacity BACKWARD (`for s in range(target, x - 1, -1)`) so `dp[s - x]` still holds the previous row."
+    takeaway: "0/1 Knapsack MUST sweep the inner capacity loop DOWNWARD; forward sweeps belong exclusively to unbounded reuse."
+  - id: pess-odd-total-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Skipping the Odd-Total Fast-Fail Gate Before Allocating DP"
+    context: "A budget-splitting worker ran full knapsack DP on odd-sum payloads like `[1, 2, 4]` (`sum = 7`) before checking parity."
+    trap: "Allocating `target = total // 2` (`3`) searched for an impossible integer split where fractional `3.5` can never balance."
+    resolution: "Add `if total % 2 != 0: return False` upfront before building the `target + 1` DP array."
+    takeaway: "Always verify parity (`total & 1 == 0`) first—an odd integer array can never partition equally."
+  - id: pess-bitset-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "1D Backwards Boolean Sweep (or Python BigInt Bitset)"
+    context: "A partition matcher tracks reachable sums via backward `dp[target + 1]`—or `bits |= bits << x` bit-shifts."
+    trap: "Allocating full `200 x 10,000` 2D matrices burns unnecessary RAM and cache lines."
+    resolution: "Sweep backward in `O(target)` bytes (breaking immediately once `dp[target]` turns `True`), or check `(bits >> target) & 1`."
+    takeaway: "1D backward traversal compresses `O(N * sum)` space down to `O(sum)` cleanly without duplicating items."

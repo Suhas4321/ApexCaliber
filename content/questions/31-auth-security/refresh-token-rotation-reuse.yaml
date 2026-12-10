@@ -587,3 +587,45 @@ journey:
   visualizer_type: system_blueprint
   visualizer_config:
     title: OAuth 2.0 RTR Security Engine Sandbox
+
+complexity_story:
+  trigger: active_token, used_tokens, revoked
+  title: Why Rotating Refresh Tokens Without Reuse-Detection Silently Leaves Stolen Sessions Alive
+  summary: 'Tracking `active_token`, `used_tokens`, and `revoked` (`O(U)` or `O(1)` hashed lookup) catches token
+    theft immediately: if an attacker OR legitimate user replays an already-rotated token, the entire session family
+    must revoke instantly.'
+  rule: On rotation, move old token into `used_tokens` and mint a fresh one; if ANY `used_token` reappears later,
+    flag replay theft and mark `revoked = True`.
+stories:
+- id: rot-replay-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Stolen Refresh Token Stayed Valid After Victim User Rotated Once
+  context: An OAuth backend swapped old refresh tokens cleanly when unused, simply returning `401` without revoking
+    the session if an already-used token arrived.
+  trap: When an attacker stole Token A first and rotated to Token B silently, the user's legitimate retry with Token
+    A failed—leaving the attacker holding valid Token B!
+  resolution: Triggering immediate session family revocation (`revoked = True`) whenever ANY spent token reappears
+    locks out both tokens cleanly and forces fresh login.
+  takeaway: Refresh-token reuse is an emergency theft signal—revoke the *entire* session family, don't just reject
+    that one call.
+- id: rot-stateless-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Trying to Implement Single-Use Refresh Rotation Using Stateless Un-Tracked JWTs
+  context: A developer rotated JWT refresh tokens without persisting `active_token` / `used_tokens` in Redis/Postgres.
+  trap: Without server state recording spent tokens, an attacker could replay the exact same refresh token 1,000
+    times for endless new access tokens!
+  resolution: Backing refresh token families with atomic Redis/Postgres state made single-use rotation & revocation
+    mathematically enforceable.
+  takeaway: Access JWTs can be stateless; Refresh token rotation & replay detection MUST be backed by stateful server
+    storage.
+- id: rot-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: OAuth2 Theft Detection Closing Hijacked Sessions in <2ms via Redis Hash State
+  context: Comparing presented hashed tokens against `active_token` vs `used_tokens` protected banking/SaaS accounts
+    cleanly.
+  trap: Users on public Wi-Fi previously faced silent session hijack persistence across 30-day refresh cycles.
+  resolution: Strict family revocation + replay alerting stopped session hijacking within one request cycle.
+  takeaway: One-time refresh rotation + full session-family revocation catches stolen tokens on first reuse.

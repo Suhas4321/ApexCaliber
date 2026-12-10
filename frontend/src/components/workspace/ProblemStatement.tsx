@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { QuestionContent } from '../../api/types'
+import { ConstraintPill } from '../ui/ConstraintPopover'
 
 type MdNode = { type: string; value?: string; children?: MdNode[]; data?: { hName?: string } }
 
@@ -33,68 +34,89 @@ function highlightTriggers(keywords: string[]) {
 }
 
 export default function ProblemStatement({ content }: { content: QuestionContent }) {
-  const [mode, setMode] = useState<'clean' | 'story'>('story')
   const st = content.statement
+  const [mode, setMode] = useState<'clean' | 'story'>(st.clean ? 'clean' : 'story')
   const plugins = useMemo(() => [remarkGfm, highlightTriggers(st.trigger_keywords)], [st.trigger_keywords])
 
   return (
-    <div>
-      <div className="mb-4 inline-flex rounded-md border border-line p-0.5 text-sm" role="tablist">
+    <div className="space-y-5">
+      <div className="flex items-center gap-5 border-b border-line text-xs" role="tablist">
         {(
           [
-            ['story', 'OA story'],
-            ['clean', 'LeetCode core'],
+            ['story', 'Story'],
+            ['clean', 'Plain'],
           ] as const
         ).map(([m, label]) => (
           <button
             key={m}
+            type="button"
             role="tab"
             aria-selected={mode === m}
             onClick={() => setMode(m)}
-            className={`rounded px-3 py-1 ${mode === m ? 'bg-panel-2 text-chalk' : 'text-muted hover:text-chalk'}`}
+            className={`min-h-[44px] sm:min-h-[36px] border-b-2 -mb-px pb-2 pt-1 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+              mode === m
+                ? 'border-[var(--study-accent)] text-chalk font-semibold'
+                : 'border-transparent text-muted hover:text-chalk'
+            }`}
           >
             {label}
           </button>
         ))}
       </div>
 
-      <div className="prose-forge">
-        {mode === 'story' ? (
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{st.oa_story}</ReactMarkdown>
-        ) : (
-          <ReactMarkdown remarkPlugins={plugins}>{st.clean}</ReactMarkdown>
-        )}
-      </div>
-      {mode === 'story' && (
-        <p className="mt-3 text-xs text-faint">
-          Strip the story away: what is actually being asked? Switch to LeetCode core to check yourself.
-        </p>
-      )}
-      {mode === 'clean' && (
-        <p className="mt-3 text-xs text-faint">Highlighted phrases are the trigger words that point to the pattern.</p>
-      )}
-
-      <div className="mt-5 flex flex-col gap-2">
-        {st.examples.map((ex, i) => (
-          <div key={i} className="rounded-md border border-line bg-ink/50 px-3 py-2 font-mono text-xs">
-            <div>
-              <span className="font-sans text-muted">Input </span>
-              {ex.input}
-            </div>
-            <div>
-              <span className="font-sans text-muted">Output </span>
-              {ex.output}
-            </div>
-            {ex.explanation && <div className="mt-1 font-sans text-muted">{ex.explanation}</div>}
-          </div>
-        ))}
+      <div>
+        <div className="prose-forge">
+          {mode === 'story' ? (
+            <>
+              <span className="ds-badge not-prose mb-3">Illustrative scenario</span>
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>{st.oa_story}</ReactMarkdown>
+            </>
+          ) : (
+            <ReactMarkdown remarkPlugins={plugins}>{st.clean}</ReactMarkdown>
+          )}
+        </div>
       </div>
 
-      <ul className="mt-4 flex flex-col gap-1 font-mono text-xs text-muted">
-        {st.constraints.map((c) => (
-          <li key={c}>{c}</li>
-        ))}
-      </ul>
+      <div className="border-t border-line pt-4 space-y-2.5">
+        <div className="font-mono text-xs uppercase tracking-wider text-faint">Examples</div>
+        <dl className="divide-y divide-line border-t border-b border-line font-mono text-xs">
+          {st.examples.map((ex, i) => (
+            <div key={i} className="grid grid-cols-1 gap-1 py-3 sm:grid-cols-[44px_1fr] sm:gap-3 overflow-x-auto">
+              <dt className="text-faint pt-0.5">Ex {i + 1}</dt>
+              <dd className="space-y-1 min-w-0">
+                <div className="break-words">
+                  <span className="text-faint">Input: </span>
+                  <span className="text-chalk">{ex.input}</span>
+                </div>
+                <div className="break-words">
+                  <span className="text-faint">Output: </span>
+                  <span className="font-semibold text-[var(--study-accent)]">{ex.output}</span>
+                </div>
+                {ex.explanation && (
+                  <div className="font-sans text-xs text-muted pt-0.5 leading-relaxed">
+                    {ex.explanation}
+                  </div>
+                )}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+
+      <div className="space-y-2">
+        <div className="font-mono text-xs uppercase tracking-wider text-faint">Constraints</div>
+        <ul className="flex flex-wrap items-center gap-x-5 gap-y-1 list-none p-0">
+          {st.constraints.map((c, idx) => (
+            <li key={c}>
+              <ConstraintPill
+                constraint={c}
+                complexityStory={content.complexity_story}
+                constraintIndex={idx}
+              />
+            </li>
+          ))}
+        </ul>
+      </div>
     </div>
   )
 }

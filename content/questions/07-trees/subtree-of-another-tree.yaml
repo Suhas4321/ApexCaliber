@@ -82,6 +82,69 @@ constraint_quiz:
     limits grew to 10⁵, but it isn't required here. O(log m) is impossible since you may have to
     look at every node, and the match can start anywhere, not only at the root.
 
+speed_check:
+  steps: 2.0e+06
+  note: "It fits here. The interview point is a clean recursive same-tree check."
+
+scale:
+  n: 2000
+  count_n: 50
+  n_name: the number of nodes in root
+  make: |
+    def shape(n, rng):
+        # A left "spine" of up to 2000 nodes (deep, but safe for recursion), and a bushy tree
+        # hanging off the root's right side. Returns left/right child arrays.
+        spine = min(2000, max(1, n // 5))
+        left, right = [-1] * n, [-1] * n
+        for i in range(spine - 1):
+            left[i] = i + 1
+        rest = list(range(spine, n))
+        if rest:
+            right[0] = rest[0]
+            for k in range(1, len(rest)):
+                parent = rest[(k - 1) // 2]
+                if k % 2 == 1:
+                    left[parent] = rest[k]
+                else:
+                    right[parent] = rest[k]
+        return left, right
+
+
+    def level_order(vals, left, right):
+        out, queue = [], [0]
+        for node in queue:
+            if node == -1:
+                out.append(None)
+                continue
+            out.append(vals[node])
+            queue += [left[node], right[node]]
+        while out and out[-1] is None:
+            out.pop()
+        return out
+
+
+    def bst_values(n, left, right, rng):
+        # In-order ranks make the shape a valid BST.
+        order, stack, node = [], [], 0
+        while stack or node != -1:
+            while node != -1:
+                stack.append(node)
+                node = left[node]
+            node = stack.pop()
+            order.append(node)
+            node = right[node]
+        sorted_vals = sorted(rng.sample(range(-10**9, 10**9), n))
+        vals = [0] * n
+        for rank, node in enumerate(order):
+            vals[node] = sorted_vals[rank]
+        return vals
+
+    def make(n, rng):
+        # Every value is 1, so many starting points look right for a while; subRoot is not inside.
+        left, right = shape(n, rng)
+        m = max(1, n // 2)
+        sub = [1] * m + [2]
+        return [level_order([1] * n, left, right), sub]
 pattern_quiz:
   prompt: >-
     You need to know whether an exact copy of one tree appears anywhere inside another. Which
@@ -306,6 +369,17 @@ solution:
 
             return walk(root)
 
+ladder:
+- name: "Serialize every subtree"
+  idea: "Rebuild the serial form of every subtree of `root` and compare with `subRoot`’s."
+  time: "O(m · m)"
+  space: "O(m)"
+  same_as: brute_force
+- name: "Same-tree check at every node"
+  idea: "At each node of `root`, run a same-tree check against `subRoot`; it stops at the first mismatch."
+  time: "O(m · n)"
+  space: "O(H)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "A subtree means a node together with all of its descendants, so a match has to
   go all the way to the leaves, nothing extra below. And the whole tree counts as its own
@@ -341,3 +415,37 @@ twist:
     count hits 2, record that node.
 
 viz: {}  # root and subRoot are both drawn; the active call's first node is highlighted
+
+complexity_story:
+  trigger: "2000"
+  title: "O(m * n) Pairwise Comparison Hits ~2 * 10^6 Steps at 2,000 Nodes"
+  summary: >-
+    Running `isSameTree` at every node of a 2,000-node host against a 1,000-node candidate scales
+    to `O(m * n)` (`~2 * 10^6` steps), whereas explicit null-marked serialization + KMP/hashing hits `O(m + n)`.
+  rule: "Walk `root` matching `isSameTree(node, subRoot)` for clean `O(m * n)`, or serialize with delimiters + KMP/Merkle hashes for `O(m + n)`."
+
+stories:
+  - id: sat-substring-digit-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Serializing `[12]` Matched Subtree `[2]` Without Boundary Delimiters"
+    context: "Code serialized nodes using `,`.join and ran `sub_str in root_str` to test subtree matches in linear time."
+    trap: "String `'#2,null,null'` appeared as a substring inside `'#12,null,null'` (`'12'` ends with `'2'`), returning false positives."
+    resolution: "Prefix every serialized value with a delimiter (`f'^{node.val}'` or bracket tokens `,` on *both* sides) plus explicit `#` nulls."
+    takeaway: "Tree serialization substring matching requires unambiguous node boundaries (`^val`) *and* explicit null tokens."
+  - id: sat-shortcircuit-on-val-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Stopping Descent When `node.val == subRoot.val` Fails"
+    context: "A tree matcher returned `isSameTree(node, subRoot)` immediately whenever `node.val == subRoot.val`."
+    trap: "On `[1, 1]` looking for `[1]`, the top `1` had an extra left child so `isSameTree` was False—and returning early skipped checking `node.left` (`[1]`), which did match!"
+    resolution: "Check `isSameTree(node, subRoot) or isSubtree(node.left, subRoot) or isSubtree(node.right, subRoot)` so deeper matching roots still get tested."
+    takeaway: "A value match that fails structural match must still keep searching left and right descendants."
+  - id: sat-merkle-dom-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Subtree Merkle Hashing in AST Compilers & Virtual DOMs"
+    context: "Compilers detect duplicated expression subtrees across thousands of AST nodes in linear pass time."
+    trap: "Naive recursive equality comparisons repeat identical checks down tall subtrees."
+    resolution: "Bottom-up structural tuple IDs or salted hashes identify duplicate subtrees in `O(m + n)`."
+    takeaway: "Bottom-up Merkle structural signatures reduce subtree containment from `O(m * n)` down to `O(m + n)`."

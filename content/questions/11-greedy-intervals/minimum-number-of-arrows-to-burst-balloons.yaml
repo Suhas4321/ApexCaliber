@@ -78,6 +78,19 @@ constraint_quiz:
     end costs O(N log N) and the greedy pass is O(N), so O(N log N) is the target. O(N) is out
     because the input is unsorted and the greedy needs end order.
 
+speed_check:
+  steps: 1.0e+100
+
+scale:
+  n: 100000
+  count_n: 10
+  make: |
+    def make(n, rng):
+        out = []
+        for _ in range(n):
+            s = rng.randint(-2**31, 2**31 - 2 - 10**6)
+            out.append([s, s + rng.randint(1, 10**6)])
+        return [out]
 pattern_quiz:
   prompt: >-
     You must place the fewest points so that every interval contains at least one of them.
@@ -287,6 +300,17 @@ solution:
                         return k
             return len(points)
 
+ladder:
+- name: "Try every set of arrow positions"
+  idea: "Try 1 arrow, 2 arrows… at every combination of endpoints until all balloons burst."
+  time: "exponential"
+  space: "O(N)"
+  same_as: brute_force
+- name: "Sort by end, shoot at the earliest end"
+  idea: "The balloon that ends first needs an arrow somewhere; its right edge also hits as many others as possible."
+  time: "O(N log N)"
+  space: "O(1)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "An arrow at x bursts a balloon when x is between its start and end inclusive, so
   two balloons that touch at one point can be burst by one arrow? And coordinates can go down to
@@ -327,3 +351,35 @@ viz:
   arrays: [points]
   pointers: [i]
   watch: [arrow_x, arrows, start, end]
+
+complexity_story:
+  trigger: "10^5"
+  title: "Why Coordinate Brute Force Dies at 100k Balloons"
+  summary: "Scanning 10^5 unsorted `[x_start, x_end]` spans spanning `±2^31` fails on both integer range size and nested checks."
+  rule: "Sort balloons by right edge `x_end` ascending (`O(N log N)`), fire one arrow at each active intersection tail."
+
+stories:
+  - id: mnab-zero-sentinel-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Seeding arrow_x = 0 Breaks Negative Signed Coordinates"
+    context: "A geo-fence trigger tracker initialized `arrow_x = 0` assuming intervals started in `[0..∞)`."
+    trap: "Negative spans like `[-2^31, -5]` compared `< 0` cleanly but skipped firing whenever initial bounds sat below zero."
+    resolution: "Sort balloons by `x_end` and seed directly from the first item: `arrows = 1; arrow_x = points[0][1]`."
+    takeaway: "Never use sentinel `0` on `[-2^31, 2^31 - 1]` spans; initialize from the sorted first interval or `-math.inf`."
+  - id: mnab-sort-start-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Sorting by Start Position Without Tracking Intersection Tail"
+    context: "A batch trigger coalescer sorted jobs by `start` and compared against the previous job's raw `end` instead of `min(end)`."
+    trap: "A wide early `[1, 100]` span kept extending `end = 100` across `[2, 5]` and `[10, 12]`, firing one arrow through non-overlapping pins."
+    resolution: "Sort by right edge `x_end` ascending (`O(N log N)`), firing cleanly at each `arrow_x` whenever `start > arrow_x`."
+    takeaway: "Sorting by earliest `x_end` guarantees no balloon ends earlier than your current shot target."
+  - id: mnab-deadline-batch-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Boundary-Inclusive Deadline Batch Coalescer"
+    context: "A telemetry flush daemon batches overlapping SLA windows `[earliest, latest]` by sorting on `latest` deadline."
+    trap: "Splitting windows early leaves redundant downstream flush calls on aligned `start == latest` edges."
+    resolution: "Trigger one shared flush at `arrow_x = latest` so every span with `start <= arrow_x` rides the same batch."
+    takeaway: "Inclusive touch (`start == arrow_x`) still bursts the balloon; only strict `start > arrow_x` starts a fresh shot."

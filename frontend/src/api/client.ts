@@ -1,5 +1,7 @@
 import type { ActivityEvent, CheatSheet, CoachReply, CoachStatus, Pitch, Progress, QuestionDetail, ReviewQueue, RunResult, StatsResponse, Trace, World } from './types'
+import type { ResumeDefenseData } from '../lib/resumeDefenseData'
 import type { CheckResult, LearningPath, LearningSummary, LessonDetail } from './learningTypes'
+import { accessToken } from '../lib/auth'
 
 export class ApiError extends Error {
   status: number
@@ -12,14 +14,19 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response
   try {
+    const token = await accessToken()
     res = await fetch(path, {
       ...init,
-      headers: { 'Content-Type': 'application/json', ...init?.headers },
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init?.headers },
     })
   } catch {
     throw new ApiError(0, 'Backend is not reachable. Start it with ./run.sh (or uvicorn on port 8010).')
   }
   if (!res.ok) {
+    if (res.status === 401 && !window.location.pathname.startsWith('/sign-in')) {
+      const next = window.location.pathname + window.location.search
+      window.location.assign(`/sign-in?next=${encodeURIComponent(next)}`)
+    }
     let message = `${res.status} ${res.statusText}`
     try {
       const body = await res.json()
@@ -37,6 +44,11 @@ const json = (body: unknown) => JSON.stringify(body)
 export const api = {
   learningSummary: () => request<LearningSummary>('/api/learning-paths/summary'),
   learningPath: (citadelId: string) => request<LearningPath>(`/api/learning-paths/${citadelId}`),
+  fastTrackPath: (citadelId: string) =>
+    request<{ citadel_id: string; mastered_count: number; unlocked: boolean }>(
+      `/api/learning-paths/${citadelId}/fast-track`,
+      { method: 'POST' },
+    ),
   lesson: (lessonId: string) => request<LessonDetail>(`/api/lessons/${lessonId}`),
   checkLesson: (lessonId: string, checkIndex: number, answer: number) =>
     request<CheckResult>(`/api/lessons/${lessonId}/checks/${checkIndex}`, { method: 'POST', body: json({ answer }) }),
@@ -69,6 +81,8 @@ export const api = {
     request<CoachReply>(`/api/questions/${slug}/ask-coach`, { method: 'POST', body: json(body) }),
   backupRestore: () => request<{ restored: Record<string, number> }>('/api/backup/restore', { method: 'POST' }),
   stats: () => request<StatsResponse>('/api/stats'),
+  privateStatus: () => request<{ resume: boolean }>('/api/private/status'),
+  resumeData: () => request<ResumeDefenseData>('/api/private/resume'),
   playgroundRun: (body: {
     code: string
     function_name: string

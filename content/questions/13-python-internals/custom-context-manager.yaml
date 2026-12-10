@@ -257,3 +257,44 @@ twist:
 
 viz:
   title: "Transaction State Machine"
+
+complexity_story:
+  trigger: 0 and 100 operations
+  title: Why Partial Mutations Survive Unrolled Try/Except Blocks
+  summary: Ad-hoc `try/except` wrappers often commit half-written dict or DB mutations when a second exception fires
+    during cleanup; context managers guarantee `__exit__` always runs in `O(K)` cleanup.
+  rule: Snapshot or stage uncommitted mutations in `__enter__`, and roll back deterministically inside `__exit__`
+    when `exc_type` is present.
+stories:
+- id: ctx-leak-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Manual Close Skipped After Validation Error Leaves Corrupted Cache State
+  context: A checkout handler mutated an in-memory wallet ledger directly across three function calls and relied
+    on cleanup at the bottom of the function.
+  trap: When step 2 raised an exception, step 3 and cleanup never ran—leaving negative intermediate balances persisted
+    across subsequent requests.
+  resolution: Wrapping state mutation inside a `Transaction` context manager guaranteed `__exit__` restored the
+    pre-entry snapshot whenever `exc_type is not None`.
+  takeaway: Never trust linear code flow for cleanup; move rollback into `__exit__` (`with ...:`).
+- id: ctx-swallow-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Swallowing Unexpected Exceptions Inside __exit__ With Blind Return True
+  context: A wrapper always returned `True` from `__exit__`, even on `KeyboardInterrupt` or malformed input type
+    bugs.
+  trap: Returning `True` unconditionally hides critical system faults and returns stale snapshots as if transactions
+    succeeded.
+  resolution: Only suppress expected domain aborts (like explicit rollback exceptions) and let unexpected programming
+    errors propagate untouched.
+  takeaway: Suppressing exceptions in `__exit__` must be surgical, never blanket `return True`.
+- id: ctx-atomic-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Deterministic Copy-on-Enter + Atomic Commit on Clean Exit
+  context: A billing worker processes up to 100 ledger mutations per job by staging changes onto a shallow-cloned
+    state dict in `__enter__`.
+  trap: Directly mutating shared dictionaries leaks half-finished retries into worker threads on crash.
+  resolution: Staging on entry and swapping back only on clean exit guarantees strict all-or-nothing updates without
+    leaking connections or locks.
+  takeaway: Pair `__enter__` staging with `__exit__` rollback so partial failures never corrupt caller state.

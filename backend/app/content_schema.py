@@ -191,12 +191,81 @@ class VizConfig(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
+class SpeedCheck(Strict):
+    """Step 1 "is the simple way fast enough?" data: the brute force's step count at the biggest input."""
+
+    steps: float = Field(gt=0)
+    note: str | None = None  # shown with the answer, e.g. "time is fine, but the follow-up asks for O(1) space"
+
+
+class ScaleTest(Strict):
+    """One big generated input (correct *and* fast enough?) plus the sizes for the growth estimate.
+
+    `make` is Python source defining `make(n, rng) -> list of args` (the function's positional
+    arguments). It must produce valid input for any n; `rng` is a seeded `random.Random`.
+    """
+
+    make: str
+    n: int = Field(gt=0)  # size of the big test, usually the problem's upper limit
+    count_n: int = Field(default=50, gt=0)  # step counting runs at count_n, 2x, 4x, 8x
+    n_name: str | None = None  # what N measures when it isn't the list length, e.g. "the amount"
+    limit: float = Field(default=1.0, gt=0)  # seconds; the real limit is max(limit, 10x our time)
+    seed: int = 7
+
+
+class LadderRung(Strict):
+    """One step of the solution ladder (simple -> best). Code is per language; Python first.
+
+    A rung either reuses existing code (`same_as`) or carries its own (`code`), never both.
+    """
+
+    name: str
+    idea: str  # one or two plain sentences
+    time: str
+    space: str
+    same_as: Literal["brute_force", "solution"] | None = None
+    code: dict[str, str] = Field(default_factory=dict)  # language -> source, e.g. {"python": "..."}
+
+    @model_validator(mode="after")
+    def _one_source(self):
+        if bool(self.same_as) == bool(self.code):
+            raise ValueError("a ladder rung needs exactly one of same_as or code")
+        if self.code and "python" not in self.code:
+            raise ValueError("ladder code needs a python version")
+        return self
+
+
+class StoryCase(Strict):
+    id: str
+    kind: Literal["production-bug", "wrong-pattern", "architecture-win", "system-map"]
+    tag: str
+    title: str
+    context: str
+    trap: str
+    resolution: str
+    takeaway: str | None = None
+    # A public write-up this story refers to (postmortem, engineering blog). Stories stay
+    # "Illustrative" unless they carry one.
+    source_label: str | None = None
+    source_url: str | None = None
+
+
+class ComplexityStory(Strict):
+    title: str
+    summary: str
+    rule: str
+    trigger: str | None = None
+
+
 class QuestionContent(Strict):
     slug: str
     lc: int
     concept: Concept
     statement: Statement
     constraint_quiz: Quiz
+    speed_check: SpeedCheck | None = None
+    scale: ScaleTest | None = None
+    ladder: list[LadderRung] = Field(default_factory=list, max_length=4)
     pattern_quiz: Quiz
     function: FunctionSpec
     starter_code: str
@@ -216,6 +285,8 @@ class QuestionContent(Strict):
     concept_trace: dict[str, Any] | None = None
     visual_demo: dict[str, Any] | None = None
     journey: list[JourneyStage] | None = None
+    stories: list[StoryCase] = Field(default_factory=list)
+    complexity_story: ComplexityStory | None = None
 
     @model_validator(mode="after")
     def _visualize_test_in_range(self):

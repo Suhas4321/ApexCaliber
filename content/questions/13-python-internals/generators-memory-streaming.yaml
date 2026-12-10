@@ -572,3 +572,44 @@ journey:
   visualizer_type: system_blueprint
   visualizer_config:
     title: Log Streaming Engine Sandbox
+
+complexity_story:
+  trigger: 10^5 string records
+  title: Why .readlines() Crashes Containers at 10^5–10^7 Log Lines
+  summary: Materializing `10^5` to `10^7` strings into a Python `list` allocates hundreds of megabytes of heap per
+    worker, while a `yield` generator streams line by line in `O(1)` auxiliary memory.
+  rule: Stream large files/logs lazily with `yield` so peak RSS stays bounded by one active line regardless of log
+    size.
+stories:
+- id: gen-oom-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Kubernetes Worker OOMKilled Because log_file.readlines() Loaded 4 GB Into RAM
+  context: An ingestion cron read rotated NGINX access logs using `lines = f.readlines()` inside a container capped
+    at 512 MB RAM.
+  trap: Small local fixtures passed easily, but Friday's traffic spike triggered Linux OOMKiller (`Exit Code 137`)
+    mid-parse.
+  resolution: Switching to lazy iteration (`for line in f:` with `yield`) kept peak memory flat under 18 MB regardless
+    of file size.
+  takeaway: Never call `.readlines()` or build full intermediate lists when processing streaming log files.
+- id: gen-listcomp-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Chaining List Comprehensions Inside a Log Pipeline
+  context: A developer chained `[parse(x) for x in raw]` -> `[clean(y) for y in parsed]` -> `[filter_err(z) for
+    z in cleaned]`.
+  trap: Three stacked list comprehensions duplicate the entire dataset in RAM three times before emitting a single
+    error alert.
+  resolution: Composing generator expressions (`(parse(x) for x in raw)`) streams each record through all stages
+    without storing intermediate lists.
+  takeaway: Compose generators for single-pass pipelines; only collect at the final sink.
+- id: gen-pipeline-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: O(1) Memory Log Extractor Handling Millions of Audit Lines
+  context: An observability collector tails high-volume container logs, filtering error statuses and extracting
+    structured metadata on the fly.
+  trap: Buffering full hourly batches delayed alerts and forced vertical scaling on collector nodes.
+  resolution: Using `yield` generators cut worker container memory by 92% and emitted error summaries within milliseconds
+    of log flush.
+  takeaway: Generators turn memory-bound ETL scripts into constant-footprint streaming pipelines.

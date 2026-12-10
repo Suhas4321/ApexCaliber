@@ -36,7 +36,9 @@ export function LeetCodeLogo({ size = 16 }: { size?: number }) {
 }
 
 /** Logo + #number linking straight to the problem on leetcode.com. */
+/** Our own questions use numbers from 9000 up and have no LeetCode page, so they get no link. */
 export function LeetCodeLink({ lc, url, showLabel = false }: { lc: number; url: string; showLabel?: boolean }) {
+  if (!url || !(lc > 0 && lc < 9000)) return null
   return (
     <a
       href={url}
@@ -79,7 +81,7 @@ export function RustBadge({ rust }: { rust: Rust }) {
 /** Solid surface for reading and coding: never glass, so text stays crisp. */
 export function Panel({ title, children, className = '', aside }: { title?: ReactNode; children: ReactNode; className?: string; aside?: ReactNode }) {
   return (
-    <section className={`card rounded-2xl ${className}`}>
+    <section className={`card ${className}`}>
       {title && (
         <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5">
           <h3 className="text-sm font-semibold text-chalk">{title}</h3>
@@ -91,19 +93,19 @@ export function Panel({ title, children, className = '', aside }: { title?: Reac
   )
 }
 
-/** Floating liquid-glass container (navigation, journey nodes, capsules). */
+/** Floating surface container (navigation capsules, secondary callouts). */
 export function GlassCard({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <div className={`card rounded-2xl ${className}`}>{children}</div>
+  return <div className={`card ${className}`}>{children}</div>
 }
 
 type ButtonVariant = 'primary' | 'emerald' | 'glass' | 'outline' | 'ghost'
 
 const BUTTON_STYLES: Record<ButtonVariant, string> = {
-  // Solid, high-contrast pills with a hover lift (same in every zone)
+  // Quiet, consistent actions across lessons and tools.
   primary:
-    'bg-action text-surface-0 font-semibold shadow-[0_4px_16px_-4px_rgba(0,0,0,0.4)] hover:brightness-110 hover:-translate-y-px',
+    'bg-action text-[var(--study-on-accent)] font-semibold hover:bg-action-hi',
   emerald:
-    'bg-success text-white font-semibold shadow-[0_6px_16px_-6px_rgb(5_150_105/0.55)] hover:bg-emerald hover:-translate-y-px',
+    'bg-success text-white font-semibold hover:bg-emerald',
   glass: 'text-chalk border border-line-strong bg-panel hover:bg-panel-2 hover:border-chalk/25',
   outline: 'text-chalk border border-line-strong bg-panel hover:bg-panel-2 hover:border-chalk/25',
   ghost: 'text-muted hover:text-chalk hover:bg-chalk/[0.05]',
@@ -113,11 +115,15 @@ export function Button({
   children,
   variant = 'primary',
   className = '',
+  onClick,
+  type = 'button',
   ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: ButtonVariant }) {
   return (
     <button
-      className={`inline-flex items-center justify-center gap-2 rounded-full px-4 py-2 text-sm transition-[background-color,box-shadow,border-color,transform] duration-200 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100 ${BUTTON_STYLES[variant]} ${className}`}
+      type={type}
+      onClick={onClick}
+      className={`inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm transition-[transform,background-color,border-color] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-40 disabled:active:scale-100 ${BUTTON_STYLES[variant]} ${className}`}
       {...props}
     >
       {children}

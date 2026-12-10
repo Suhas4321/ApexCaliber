@@ -228,3 +228,45 @@ twist:
 viz:
   title: Optimistic Locking Version Pipeline
   type: sql_pipeline
+
+complexity_story:
+  trigger: len(Inventory) <= 1000
+  title: Why Unversioned Read-Modify-Write Corrupts Inventory Stock Even With Valid Transactions
+  summary: Under `READ COMMITTED`, two concurrent checkouts reading `stock = 5` and writing `4` overwrite each other
+    cleanly without errors—unless guarded by optimistic `version` matching (`WHERE version = expected`) or conditional
+    decrement.
+  rule: Include `version = old_version` in `UPDATE ... SET version = version + 1` and treat `0` affected rows as
+    a conflict retry signal.
+stories:
+- id: opt-lost-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Last 1 Concert Ticket Sold Twice Because Two Checkouts Read `version=3` Together
+  context: 'An inventory updater read `{stock: 1, version: 3}` in Python and executed `UPDATE Inventory SET stock
+    = 0 WHERE sku = ''TIX''` ignoring `version`.'
+  trap: Both buyers committed sequentially with zero SQL error—selling 2 seats for 1 physical chair!
+  resolution: Adding `AND version = :expected_version AND stock >= :qty` guaranteed Buyer 1 bumped `version=4` while
+    Buyer 2 matched 0 rows and aborted cleanly.
+  takeaway: Optimistic locking only works when `version = expected` is checked inside the `WHERE` clause of the
+    `UPDATE`.
+- id: opt-pess-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Holding Pessimistic Row Locks While Waiting on External User Forms or Payment Webhooks
+  context: An engineer acquired `SELECT ... FOR UPDATE` when a user merely opened checkout, waiting 4 minutes for
+    OTP entry.
+  trap: Idle user sessions locked hot SKUs and exhausted Postgres connection pools across the whole storefront!
+  resolution: Using short optimistic `version` CAS checks at order submission kept DB transactions under 5 milliseconds
+    without blocking browsers.
+  takeaway: Use optimistic locking (`version`) for low-contention web flows; reserve `FOR UPDATE` strictly for sub-ms
+    internal ledger steps.
+- id: opt-win-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Bounded CAS Retry Loop Handling Flash-Sale Contention Without Long Locks
+  context: Combining `WHERE version = expected` detection with jittered 2-attempt optimistic retry absorbed checkout
+    spikes cleanly.
+  trap: Blind overwrites previously caused weekly inventory reconciliation deficits.
+  resolution: Atomic conditional updates surfaced conflicts explicitly and maintained 100% accurate stock across
+    concurrent spikes.
+  takeaway: Optimistic CAS (`WHERE version = old`) turns silent lost updates into clean, detectable retries.

@@ -274,3 +274,43 @@ twist:
 viz:
   title: HMAC-SHA256 Stateless Token Cycle
   type: http_lifecycle
+
+complexity_story:
+  trigger: secret is non-empty string
+  title: Why Using `==` String Compare on HMAC Signatures Enables Timing Attacks & Why `exp` Drift Matters
+  summary: Signing and verifying JSON tokens (`O(M)` payload length) breaks security instantly if signatures use
+    early-exit `==` equality (leaking bytes via microsecond timing) or skip mandatory `exp > current_time` bounds.
+  rule: Verify HMAC-SHA256 digests strictly with constant-time `hmac.compare_digest()` and validate `exp` & issuer
+    claims before returning payload data.
+stories:
+- id: hmac-eq-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Python `sig == expected` Exposed Early-Exit Timing Side Channel on Admin Webhook Tokens
+  context: A webhook validator compared hex HMAC digests using Python's plain `==` string equality operator.
+  trap: Security researchers flagged timing variance on prefix byte matches in pen-test audits alongside missing
+    expiry bounds.
+  resolution: Replacing `==` with `hmac.compare_digest()` made verification strictly constant-time regardless of
+    byte matches.
+  takeaway: Always use `hmac.compare_digest()`—never `==`—when comparing signatures, tokens, or API secrets.
+- id: hmac-enc-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Storing Sensitive PII / Passwords Inside Base64-Encoded JWT Payloads
+  context: Confusing signing (`HMAC`) with encryption (`JWE`), a service stuffed `ssn`, `otp_secret`, and DB roles
+    plaintext inside a signed JWT.
+  trap: Any user clicking `base64 -d` in Chrome DevTools read confidential fields—signing proves authenticity, NOT
+    secrecy!
+  resolution: Keeping JWT payloads minimal (`sub`, `role`, `exp`, `jti`) and storing sensitive PII server-side eliminated
+    exposure.
+  takeaway: Signed JWTs (`HS256`/`RS256`) are Base64 readable by anyone—never put secrets inside claims.
+- id: hmac-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Zero-Dependency Constant-Time Token Signer Passing AppSec Audits
+  context: Canonical URL-safe Base64url formatting without padding drift, pinned HS256 signing, and strict expiry
+    checks kept stateless API auth fast cleanly.
+  trap: Mismatched Base64 padding across Go and Python services previously broke cross-service logins intermittently.
+  resolution: Uniform RFC-7519 Base64url encoding + constant-time `compare_digest` eliminated auth flakes permanently.
+  takeaway: Combine canonical Base64url encoding, pinned HMAC verification, `compare_digest()`, and strict `exp`
+    checks.

@@ -1,0 +1,175 @@
+id: genai-m5-rag-end-to-end
+track: genai
+module: genai-m5
+title: 'RAG end to end: retrieve, prompt, answer with citations'
+summary: Find the best passages, put them in the prompt with IDs, ask for an answer that cites them, and check those citations in code.
+tier: B
+level: builder
+fast_track: true
+position: 4
+minutes: 7
+prereqs: [genai-m5-vector-search]
+as_of: 2026-12
+sources:
+- title: 'Lewis et al., "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks" (RAG, 2020)'
+  url: https://arxiv.org/abs/2005.11401
+- title: Claude docs, "Citations"
+  url: https://platform.claude.com/docs/en/build-with-claude/citations
+- title: 'Liu et al., "Lost in the Middle: How Language Models Use Long Contexts" (2023)'
+  url: https://arxiv.org/abs/2307.03172
+
+question: The right document is in your index. How does it end up in the model's answer, with a source the user can check?
+
+idea:
+  text: |-
+    A RAG request has five steps. Turn the question into a search, fetch the top few chunks, build a prompt that holds the chunks with IDs, generate an answer that cites those IDs, and check the citations before showing it.
+
+    The prompt also says what to do when the chunks do not contain the answer. Without that, the model fills the gap from memory.
+  figure:
+    kind: flow
+    alt: "The question is searched, the top chunks are retrieved, a prompt is built with chunk IDs, the model answers with citations, and the citations are checked before the answer is shown."
+    caption: One RAG request, start to finish.
+    motion: dot
+    nodes:
+    - {id: q, label: Question}
+    - {id: ret, label: Retrieve top k}
+    - {id: build, label: Build prompt, sub: chunks with IDs}
+    - {id: gen, label: Answer + cite}
+    - {id: check, label: Check citations, accent: true}
+    edges:
+    - {from: q, to: ret}
+    - {from: ret, to: build}
+    - {from: build, to: gen}
+    - {from: gen, to: check}
+
+analogy:
+  text: |-
+    It is an open-book exam where every claim needs a footnote. The student looks up the right pages, writes the answer, and marks which page each sentence came from.
+  breaks: |-
+    A student knows when the book is silent. A model will happily answer from memory, so the prompt must tell it to say "I can't find that" instead.
+
+example:
+  text: |-
+    Here is a prompt for the refund question. Each chunk sits in a tag with an ID, title and page, and the instructions ask for a citation after every claim.
+
+    A good reply reads: "No. Opened software cannot be refunded [S2], even within the 30-day window [S1]." Your code can then check that S1 and S2 were really in the prompt.
+  figure:
+    kind: code
+    alt: "A RAG prompt: instructions to answer only from the sources, cite each claim with its source id, and say so if the answer is missing; two sources from the refund policy, pages 3 and 4; then the question about returning opened software after 10 days."
+    caption: Sources with IDs, a citation rule, and an exit for missing answers.
+    lang: text
+    code: |-
+      Answer using only the sources below.
+      Cite each claim with its source id, like [S2].
+      If the sources do not contain the answer, say
+      "I can't find that in the documents."
+
+      <source id="S1" title="Refund policy" page="3">
+      Refunds are allowed within 30 days of delivery.
+      </source>
+      <source id="S2" title="Refund policy" page="4">
+      Opened software cannot be refunded.
+      </source>
+
+      Question: Can I return opened software after 10 days?
+
+visual:
+  intro: Citations turn "trust me" into "check me". Some APIs now return them as data; Claude's citations feature returns the exact passages that support each claim.
+  figure:
+    kind: flow
+    alt: "Checking citations: each cited ID is looked up among the sources that were sent; unknown IDs are rejected, and known ones are shown to the user as links."
+    caption: The answer is only shown once its citations check out.
+    motion: draw
+    nodes:
+    - {id: ans, label: 'Answer cites [S2]'}
+    - {id: known, label: 'Was S2 sent?'}
+    - {id: show, label: Show with link, accent: true}
+    - {id: reject, label: Reject or retry}
+    edges:
+    - {from: ans, to: known}
+    - {from: known, to: show, label: 'yes'}
+    - {from: known, to: reject, label: 'no'}
+  predict:
+  - prompt: Retrieval returns nothing relevant. What should a good RAG answer be?
+    choices:
+    - A best guess from the model's memory
+    - A clear "I can't find that in the documents"
+    - A list of whatever sources came back
+    answer: 1
+    reveal: A clear "I can't find that". A guess from memory looks just as confident as a grounded answer, which is exactly what RAG is meant to prevent.
+  - prompt: How can your code check the citations?
+    choices:
+    - Confirm each cited ID was sent and its text supports the claim
+    - Trust them, because models cite correctly
+    - Count how many citations there are
+    answer: 0
+    reveal: Confirm each ID was in the prompt, which is cheap and exact, and spot-check that its text supports the claim, which needs an eval or a judge. Models can cite an ID that was never sent.
+
+real_life:
+  use: |-
+    Citations let users verify answers and let you measure how grounded they are. Log the retrieved chunks with every answer, so a bad answer can be traced to retrieval or to generation.
+  story:
+    label: illustrative
+    text: |-
+      A support bot sometimes cited "[S7]" when only five sources had been sent. Users clicked through to nothing.
+
+      The team added a check that rejects unknown IDs and retries once, and logged each case. The logs showed the bad citations came from answers where retrieval had missed.
+
+engineer_note: Give every chunk an ID and a source, ask for citations, and check in code that each cited ID was sent. Log the retrieved chunks with every answer.
+
+checks:
+- prompt: Your RAG bot gives a wrong answer. What do you check first?
+  choices:
+  - Whether the right chunk was retrieved at all
+  - Whether a bigger model helps
+  - Whether the prompt is long enough
+  answer: 0
+  explanation: If the right chunk never reached the prompt, no model can answer from it. Checking the logged chunks splits the problem into retrieval and generation.
+- prompt: Why tell the model to say "I can't find that"?
+  choices:
+  - To make answers shorter
+  - So it does not fill gaps from memory when the sources are silent
+  - To make retrieval faster
+  answer: 1
+  explanation: Without an allowed way out, the model answers from what it learned in training, which may be old or wrong, and looks grounded when it is not.
+
+deck:
+- level: core
+  question: Walk me through a RAG pipeline end to end.
+  weak: Put the documents in a vector database and ask the model.
+  s15: Offline, parse, chunk, embed and index documents with metadata. Per question, retrieve the top chunks, often with hybrid search and re-ranking, put them in the prompt with IDs, generate a cited answer, and check citations.
+  s45: |-
+    Offline: >-
+      parse documents to clean text, chunk them with overlap, attach metadata like source, page and permissions, embed, and index, often both a vector index and a keyword index. Per question: optionally rewrite the query, retrieve candidates, merge and filter by permissions, re-rank, and keep the top few. The prompt holds instructions, the chunks with IDs, and the question, plus a rule to say when the answer is missing. The model answers with citations; code checks the cited IDs and logs everything. I evaluate retrieval recall and answer faithfulness separately, because they fail for different reasons.
+  followup:
+    question: How many chunks do you send?
+    answer: Enough to usually include the answer, and no more. Tune top-k on real questions while measuring recall and answer quality. Too many chunks cost tokens and bury the useful one; models can use text in the middle of a long context less well.
+- level: why
+  question: Why does RAG reduce hallucination, and when does it not?
+  weak: Because the model reads the documents, it cannot be wrong.
+  s15: The model answers from text in front of it rather than memory, and citations make claims checkable. It still fails when retrieval misses, when sources conflict or are stale, or when the model ignores or misreads them.
+  s45: |-
+    RAG grounds the answer in passages placed in the prompt, so the model needs to recall less, and citations let users and code check each claim. But it moves the failure points. If retrieval misses, the model may answer from memory anyway. If sources are outdated or contradict each other, the answer inherits that. The model can still misread a passage or cite one that does not support the claim. So I measure retrieval recall and answer faithfulness separately, add an "I can't find it" path, and check citations in code.
+  followup:
+    question: What is faithfulness?
+    answer: Whether every claim in the answer is supported by the retrieved sources. It differs from correctness, because a faithful answer to a wrong source is still wrong. It is usually checked with a model as judge plus human spot checks.
+
+resources:
+- title: Claude docs, "Citations"
+  url: https://platform.claude.com/docs/en/build-with-claude/citations
+  kind: docs
+  level: builder
+  minutes: 15
+- title: 'Lewis et al., "Retrieval-Augmented Generation" (the RAG paper)'
+  url: https://arxiv.org/abs/2005.11401
+  kind: paper
+  level: advanced
+  minutes: 45
+
+deeper:
+  summary: Order in the prompt, and citations as an API feature.
+  minutes: 2
+  text: |-
+    The "Lost in the Middle" study found models use information best when it sits at the start or end of a long context. Put the strongest chunks first, and keep top-k modest.
+
+    With Claude's citations feature, you send documents as content blocks with citations switched on. The reply carries the exact cited passages, which do not count toward output tokens, so you need not ask for quotes in the prompt.

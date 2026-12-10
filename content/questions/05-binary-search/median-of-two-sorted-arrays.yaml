@@ -86,6 +86,20 @@ constraint_quiz:
     medians isn't the overall median. Binary searching the partition of the shorter array is
     O(log(min(m, n))), which is within O(log(m + n)).
 
+speed_check:
+  steps: 2.0e+03
+  note: "Time is fine, but the problem demands O(log(m + n))."
+
+scale:
+  n: 2000
+  count_n: 100
+  n_name: m + n
+  make: |
+    def make(n, rng):
+        m = n // 2
+        a = sorted(rng.randint(-10**6, 10**6) for _ in range(m))
+        b = sorted(rng.randint(-10**6, 10**6) for _ in range(n - m))
+        return [a, b]
 pattern_quiz:
   prompt: >-
     Two sorted arrays, you need the combined middle element, and the time limit is
@@ -336,6 +350,17 @@ solution:
                 return float(merged[total // 2])
             return (merged[total // 2 - 1] + merged[total // 2]) / 2
 
+ladder:
+- name: "Merge, then take the middle"
+  idea: "Merge the two sorted lists like in merge sort and read the middle value(s)."
+  time: "O(m + n)"
+  space: "O(m + n)"
+  same_as: brute_force
+- name: "Binary search the cut"
+  idea: "Choose how many values of the shorter list go to the left half; the rest of the left half comes from the other list. Binary search until both sides line up."
+  time: "O(log(min(m, n)))"
+  space: "O(1)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "Both arrays are sorted ascending, either one can be empty but not both, and
   for an even total I average the two middle values and return a float. And the target is
@@ -375,3 +400,37 @@ viz:
   pointers: ["i:nums1", "j:nums2"]
   window: [lo, hi]
   watch: [half, max_left1, min_right1, max_left2, min_right2]
+
+complexity_story:
+  trigger: "m + n <= 2000"
+  title: "Merging Arrays Fails the Mandatory O(log(m + n)) Contract"
+  summary: >-
+    Although `m + n <= 2000` looks easy for `O(m + n)` two-pointer merging, the interview
+    contract rejects linear scans and requires logarithmic partition search.
+  rule: "Binary search the cut index `i` only in the **shorter** array so `j = half - i` stays valid in `O(log(min(m, n)))`."
+
+stories:
+  - id: mtsa-search-longer-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Searching the Longer Array Triggers Out-of-Bounds `j`"
+    context: "A quantile aggregator partitioned two pre-sorted metric shards without swapping `nums1` and `nums2` by length."
+    trap: "When `len(nums1) > len(nums2)`, probing extreme cuts `i` pushed `j = half - i` negative or past `len(nums2)`, crashing with IndexError."
+    resolution: "Ensure `if len(nums1) > len(nums2): nums1, nums2 = nums2, nums1` at the top so `0 <= i <= m` always keeps `0 <= j <= n`."
+    takeaway: "Always binary search the *shorter* array—swapping up front eliminates negative/out-of-bounds `j` indices mathematically."
+  - id: mtsa-edge-empty-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Forgetting Sentinel `-inf` / `+inf` Borders at Cuts `0` and `m`"
+    context: "Partition comparison read `nums1[i - 1]` and `nums2[j]` directly without boundary guards."
+    trap: "When all values of one shard lay left of the median (or an input shard was empty `[]`), `i = 0` read `nums1[-1]` wrongly."
+    resolution: "Use `-inf` when a cut index sits at `0` (`left border`) and `+inf` when a cut hits `len` (`right border`)."
+    takeaway: "`-inf` and `+inf` border sentinels unify empty partitions, single-element arrays, and non-overlapping ranges seamlessly."
+  - id: mtsa-quantile-federation-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Zero-Copy Median Across Two Sharded Time-Series"
+    context: "Distributed query planners compute exact percentiles across two sorted RPC streams without transferring or merging `O(m + n)` payloads."
+    trap: "Pulling and sorting or merging millions of sorted points saturates coordinator memory."
+    resolution: "Partitioning via 4 scalar border probes locates exact rank splits in `log(min(m, n))` probes and `O(1)` extra RAM."
+    takeaway: "Partition-based search generalizes cleanly beyond median to `k`-th smallest across sorted shards."

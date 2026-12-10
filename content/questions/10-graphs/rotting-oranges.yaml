@@ -24,7 +24,7 @@ concept:
     and stop as soon as no fresh oranges remain so the last, empty level doesn't add a phantom minute.
   real_world: >-
     Multi-source BFS is how contact-tracing and epidemic models compute "infected by day k" from
-    several patients zero, how ride-hailing apps (Ola, Uber) compute the distance from every map cell
+    several patients zero, how ride-hailing apps compute the distance from every map cell
     to the nearest available driver, and how game maps precompute distance-to-nearest-exit fields.
     Message propagation in gossip protocols (Cassandra, Consul) spreads in exactly these rounds.
 
@@ -90,6 +90,10 @@ constraint_quiz:
     right answer but pays a heap log factor for nothing, because every step costs exactly one
     minute and BFS already processes cells in distance order. O(M + N) can't even read the floor.
     Multi-source BFS enqueues each crate once and checks 4 neighbours: O(M·N), about 4 × 10⁶ steps.
+
+speed_check:
+  steps: 1.0e+04
+  note: "Time is fine on a 10 × 10 grid. Multi-source BFS is the answer that scales."
 
 pattern_quiz:
   prompt: >-
@@ -348,6 +352,17 @@ solution:
                 return -1
             return minutes
 
+ladder:
+- name: "Rescan the grid every minute"
+  idea: "Each minute, scan every cell for a fresh orange next to a rotten one."
+  time: "O((M · N)²)"
+  space: "O(M · N)"
+  same_as: brute_force
+- name: "Multi-source BFS"
+  idea: "Put every rotten orange in the queue at minute 0 and spread one ring per minute."
+  time: "O(M · N)"
+  space: "O(M · N)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So rotting spreads up, down, left and right, one step per minute, from all rotten
   oranges simultaneously. I return the minutes until no fresh orange is left, -1 if some can never
@@ -384,3 +399,37 @@ viz:
   grid: grid
   cell: [r, c]
   watch: [minutes, fresh]
+
+complexity_story:
+  trigger: "1 <= m, n <= 10"
+  title: "Per-Source Flooding Repeats Work & Drops Simultaneous Waves"
+  summary: >-
+    At `m, n <= 10`, running separate passes from each initial rotten orange fails simultaneous
+    time simulation (`max` step per source needs min-across-sources updates); multi-source BFS finishes in one `O(M * N)` sweep.
+  rule: "Seed `deque` with *all* initial `2`s at `minute = 0`, rot `1 -> 2` **before** pushing, and decrement `fresh` until `0`."
+
+stories:
+  - id: ro-phantom-last-minute-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Counting the Empty Final BFS Wave Adds an Extra Phantom Minute"
+    context: "A network broadcast estimator incremented `minutes += 1` at the end of every outer `while q:` wave."
+    trap: "When the last fresh cell rotted and entered the queue, popping that cell popped `0` new neighbors yet still added `+1` phantom minute (`4 -> 5`)."
+    resolution: "Loop cleanly with `while q and fresh > 0:`—the instant `fresh` drops to `0`, stop counting waves!"
+    takeaway: "Guard multi-source BFS waves with `while q and fresh > 0:` so zero-change final waves never add phantom ticks."
+  - id: ro-zero-fresh-minus-one-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Running From Only One Source or Returning `-1` When `fresh == 0` Up Front"
+    context: "Developer started `minutes = 0`, saw empty queue on grid `[[0]]` (no rotten oranges, no fresh oranges), and returned `-1`."
+    trap: "No fresh oranges exist in `[[0]]` or `[[0, 2]]`—all zero fresh items are already done at minute `0`, not unreachable `-1`!"
+    resolution: "Count `fresh` during initial grid scan, then return `minutes if fresh == 0 else -1` after BFS finishes."
+    takeaway: "Track explicit `fresh` remaining count: return `0` when initial `fresh == 0`, and `-1` only if `fresh > 0` after flooding."
+  - id: ro-enqueue-rot-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Multi-Source Shortest Propagation in CDN Cache & Alert Waves"
+    context: "Computing minimum hops to reach every cluster node from *any* active seed replica requires simultaneous wave expansion."
+    trap: "Single-source sequential floods revisit grids repeatedly and compute incorrect min-distances."
+    resolution: "Pre-loading all source seeds into a single level-0 `deque` and marking neighbors infected on enqueue finishes shortest wave distance in one `O(M * N)` scan."
+    takeaway: "Multi-source shortest waves always pre-seed all level-0 sources together and mutate state immediately on enqueue."

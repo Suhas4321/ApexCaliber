@@ -1,0 +1,191 @@
+id: genai-m1-sampling
+track: genai
+module: genai-m1
+title: 'Choosing the next token: temperature and top-p'
+summary: The model scores every possible next token; sampling picks one. Temperature and top-p reshape the odds, which is why answers vary.
+tier: A
+level: beginner
+fast_track: true
+position: 3
+minutes: 8
+prereqs: [genai-m1-tokenization]
+as_of: 2026-12
+sources:
+- title: Holtzman et al., "The Curious Case of Neural Text Degeneration" (nucleus / top-p sampling)
+  url: https://arxiv.org/abs/1904.09751
+- title: Hugging Face, "How to generate text"
+  url: https://huggingface.co/blog/how-to-generate
+- title: Thinking Machines Lab, "Defeating Nondeterminism in LLM Inference"
+  url: https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/
+- title: OpenAI API reference, chat completions (temperature and top_p)
+  url: https://platform.openai.com/docs/api-reference/chat/create
+
+question: Why does the same prompt give a different answer each time, and what do the "temperature" and "top-p" settings in every AI API actually do?
+
+idea:
+  text: |-
+    At every step, the model gives each token in its vocabulary a score, called a **logit**. A function called **softmax** turns those scores into chances that add up to 100%.
+
+    Then a **sampler** draws one token using those chances. **Temperature** and **top-p** reshape the chances *before* the draw, so they control how adventurous the pick is.
+  figure:
+    kind: flow
+    alt: "Scores for every token are divided by the temperature, turned into chances by softmax, trimmed to the top-p set, and then one token is drawn."
+    caption: The order things happen in, for every single token.
+    motion: dot
+    nodes:
+    - {id: logits, label: Scores, sub: one per token}
+    - {id: temp, label: ÷ temperature}
+    - {id: soft, label: Softmax, sub: scores to chances}
+    - {id: topp, label: Top-p cut, sub: drop long shots}
+    - {id: draw, label: Draw one token, accent: true}
+    edges:
+    - {from: logits, to: temp}
+    - {from: temp, to: soft}
+    - {from: soft, to: topp}
+    - {from: topp, to: draw}
+
+analogy:
+  text: |-
+    Picture drawing a name from a hat. Each possible token gets tickets in the hat; a higher score gets more tickets.
+
+    **Temperature** changes how fair the hat is: low temperature gives the favourite almost all the tickets, high temperature evens them out. **Top-p** throws the long shots' tickets away before anyone draws.
+  breaks: |-
+    The hat is rebuilt for every token, and one surprising early pick changes everything after it. And at temperature 0 there is no draw at all: the model simply takes the top token (this is called **greedy** decoding).
+
+example:
+  text: |-
+    Take two tokens with scores 2 and 0. Softmax raises e to each score and shares them out: at temperature 1, e² ≈ 7.39 and e⁰ = 1, so the chances are 7.39 ÷ 8.39 ≈ **88%** and 12%.
+
+    Temperature divides the scores first. At 0.5 they become 4 and 0, giving **98%** and 2%; at 2 they become 1 and 0, giving **73%** and 27%.
+
+    Top-p keeps the smallest group of top tokens whose chances add up to at least p. At temperature 1 with p = 0.8, the top token alone (88%) is enough, so only it can be picked; with p = 0.9 both stay in.
+  figure:
+    kind: bars
+    alt: "Chance of the top token, from the worked example: 98 percent at temperature 0.5, 88 percent at temperature 1, 73 percent at temperature 2."
+    caption: Chance of the top token in the worked example. Higher temperature, flatter odds.
+    unit: percent
+    bars:
+    - {label: T = 0.5, value: 98}
+    - {label: T = 1, value: 88}
+    - {label: T = 2, value: 73}
+
+visual:
+  intro: Now try it with eight candidate next tokens. The scores are made up, but the maths is exactly what the worked example did.
+  simulator:
+    component: SamplingSimulator
+    alt: "Sampling simulator: eight candidate next tokens for 'My favourite food is', with sliders for temperature and top-p, a bar for each token's chance, and buttons to pick one token or twenty."
+    config:
+      prompt: My favourite food is
+      seed: 7
+      temperature: 1
+      top_p: 1
+      candidates:
+      - {token: pizza, logit: 3.2}
+      - {token: pasta, logit: 2.6}
+      - {token: sushi, logit: 2.3}
+      - {token: ice cream, logit: 1.9}
+      - {token: rice, logit: 1.5}
+      - {token: tacos, logit: 1.2}
+      - {token: cheese, logit: 0.6}
+      - {token: broccoli, logit: 0.1}
+  predict:
+  - prompt: Set temperature to 0 and pick 20 times. How many different tokens will you see?
+    choices: ['1', About 3, All 8]
+    answer: 0
+    reveal: One. Temperature 0 is greedy, so it always takes the top token. In this toy that is exact. Real APIs can still vary slightly at temperature 0, because of how requests are batched and computed on GPUs, so never treat it as a guarantee.
+  - prompt: Put temperature back to 1, then drag top-p down to 0.5. What happens to long shots like "broccoli"?
+    choices: [They get a bigger chance, They are cut to 0%, Nothing changes]
+    answer: 1
+    reveal: They are cut. At temperature 1, "pizza" (about 38%) and "pasta" (about 21%) already add up past 50%, so top-p keeps just those two and shares their chances out again.
+  - prompt: Compare temperature 2 with temperature 0.5, picking 20 times each. Which gives more different tokens?
+    choices: [Temperature 0.5, They give the same, Temperature 2]
+    answer: 2
+    reveal: Temperature 2. It flattens the odds, so long shots win more often. That variety is useful for brainstorming, and risky when you need the same answer every time.
+
+real_life:
+  use: |-
+    Extraction, classification and code generation usually run at a low temperature for consistent output. Brainstorming, naming and creative writing run higher for variety.
+  story:
+    label: illustrative
+    text: |-
+      A team's invoice extractor ran at temperature 1. Every so often a reply used a slightly different field name, and the parser downstream broke.
+
+      They set the temperature to 0, asked for a fixed output format (structured outputs, module 4), and added a validator that retries when the format is wrong.
+
+engineer_note: Use a low temperature, or 0, for extraction, labels and code, and raise it only when you want variety. Change temperature or top-p, not both at once, and never rely on temperature 0 alone for repeatable output.
+
+checks:
+- prompt: With top-p = 0.9, which tokens can be picked?
+  choices:
+  - The smallest set of top tokens whose chances add up to at least 90%
+  - Only tokens with at least a 90% chance
+  - The 90 highest-scoring tokens
+  answer: 0
+  explanation: '"At least 90% chance" is tempting because the 0.9 looks like a per-token cut-off. But top-p works on the running total: sort tokens by chance and keep adding until the sum reaches 90%.'
+- prompt: You need the same label for the same support ticket every time. Which setting fits best?
+  choices:
+  - Temperature 1.5
+  - Temperature 0, plus a fixed output format and a validator
+  - Top-p 1.0 with temperature 1
+  answer: 1
+  explanation: Top-p 1.0 sounds "neutral", so it is tempting, but with temperature 1 the label can still change between calls. Temperature 0 removes most of the variation, and a fixed format plus validation catches what is left.
+
+deck:
+- level: core
+  question: What does temperature do?
+  weak: Temperature controls how creative the model is.
+  s15: It divides the logits before softmax. Below 1 the distribution gets sharper, so top tokens dominate; above 1 it gets flatter, so unlikely tokens are picked more often. At 0 it is greedy.
+  s45: |-
+    The model outputs a logit for every token; softmax turns logits into probabilities. Temperature divides the logits before that softmax. With T below 1, differences between scores grow, so the top tokens take almost all the probability and output becomes focused and repeatable. With T above 1, differences shrink, the distribution flattens, and rarer tokens get picked, which adds variety but also mistakes. T = 0 is treated as greedy: always the argmax. I use low temperature for extraction and code, higher for brainstorming.
+  followup:
+    question: What happens as temperature gets very high?
+    answer: The odds approach uniform, so the pick becomes close to random over the vocabulary, and text turns into nonsense. That is why APIs cap temperature, often at 2.
+- level: why
+  question: Why isn't temperature 0 perfectly deterministic in production?
+  weak: Because the AI is random by nature.
+  s15: Greedy decoding is deterministic in theory, but serving systems batch requests and run floating-point maths on GPUs in orders that can change. Tiny numeric differences can flip a close pick, and the rest of the answer follows.
+  s45: |-
+    At temperature 0 the sampler always takes the top token, so on paper the output is fixed. In practice the logits themselves can differ slightly between calls: requests are batched with other users' requests, and floating-point addition on GPUs is not associative, so a different batch can change the result in the last digits. If two tokens are nearly tied, that flips the pick, and every later token builds on it. Providers also update models. So for repeatability I add caching, fixed output formats with validation, and regression evals, not just temperature 0.
+  followup:
+    question: How do you get repeatable outputs anyway?
+    answer: Cache responses keyed on the exact input, pin the model version, use a seed parameter if the provider offers one, enforce a schema with validation and retries, and run regression evals on every change.
+- level: tradeoff
+  question: Temperature or top-p, which should you tune?
+  weak: You should always set both to get the best results.
+  s15: Usually one, not both. Temperature reshapes all the odds smoothly; top-p cuts the unreliable tail and adapts to how confident the model is. Tuning both at once makes effects hard to reason about.
+  s45: |-
+    Temperature changes the shape of the whole distribution. Top-p, or nucleus sampling, keeps only the smallest set of top tokens covering probability p, so when the model is confident the set is tiny, and when it is unsure the set grows. That adaptiveness avoids the long tail of nonsense tokens without forcing greedy output. Provider docs generally advise changing one of the two, not both. My default is to tune temperature first, and use top-p when I want variety without the tail.
+  followup:
+    question: What is top-k, and how is it different from top-p?
+    answer: Top-k keeps a fixed number of the highest-scoring tokens, say 40, whatever their chances. Top-p keeps a variable number based on how much probability they cover, so it adapts to how confident the model is.
+- level: scale
+  question: Millions of creative replies a day, and users say answers feel samey. What do you change, and how do you know it helped?
+  weak: Turn the temperature up until the answers are different.
+  s15: Raise temperature or top-p a little, or vary the prompt, then A/B test. Measure diversity and quality together, because more variety can mean more mistakes.
+  s45: |-
+    First check whether the sameness comes from sampling or from the prompt; a rigid prompt gives samey output at any temperature. Then try a modest increase in temperature or top-p on a small share of traffic. I would measure both sides: diversity, such as distinct n-grams or embedding spread across replies, and quality, such as an LLM judge checked against human ratings, plus user signals like regenerate rate. Ship it only if diversity goes up without quality or safety going down.
+  followup:
+    question: Why not just set temperature to 2 for everyone?
+    answer: Quality and safety drop quickly as odds flatten. The model picks weak tokens, then builds on them, so answers drift or turn incoherent. Raise it in small steps and measure.
+
+resources:
+- title: Hugging Face, "How to generate text"
+  url: https://huggingface.co/blog/how-to-generate
+  kind: article
+  level: builder
+  minutes: 20
+- title: Holtzman et al., "The Curious Case of Neural Text Degeneration"
+  url: https://arxiv.org/abs/1904.09751
+  kind: paper
+  level: advanced
+  minutes: 60
+
+deeper:
+  summary: The softmax formula, why dividing by temperature works, and greedy vs beam search.
+  minutes: 4
+  text: |-
+    Softmax gives token i the chance p_i = e^(z_i / T) ÷ Σ e^(z_j / T), where z are the logits and T is the temperature. Dividing by a small T stretches the gaps between scores, and e^x turns bigger gaps into much bigger ratios.
+
+    As T approaches 0, the top token's share approaches 100%, which is why T = 0 is implemented as greedy. As T grows, every share approaches 1 ÷ (vocabulary size).
+
+    **Beam search** keeps several candidate continuations at once and picks the one with the best total score. It suits tasks like translation but tends to sound repetitive in open-ended chat, which is why chat models usually sample.

@@ -236,3 +236,45 @@ twist:
   why: Explore how vector normalization enables replacing expensive cosine similarity with simple dot products in vector indexes.
 viz:
   title: Two-Stage Retrieval & Cross-Encoder Architecture
+
+complexity_story:
+  trigger: 1 <= top_k <= 50
+  title: Why Feeding 20 Raw Vector Hits Straight to an LLM Triggers 'Lost in the Middle' & Slowness
+  summary: Bi-encoder HNSW retrieves `<= 200` candidates fast (`10ms`), while a Two-Stage Cross-Encoder jointly
+    attends query+passage pairs to promote the `top_k <= 50` cleanest chunks (`O(C * L + C log C)`) without paying
+    Cross-Encoder cost over the whole DB.
+  rule: Use fast Bi-Encoders for candidate generation (`K=50..200`), Cross-Encoder reranking on `<= 50` pairs for
+    precision, and feed only the sharpest `3–8` chunks to generation.
+stories:
+- id: rerank-all-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Running Cross-Encoder Directly Across 50,000 Passages Turned Search Latency Into 42 Seconds
+  context: Impressed by Cross-Encoder accuracy benchmarks, an intern skipped bi-encoder retrieval and ran pairwise
+    BERT attention against the full table.
+  trap: Because Cross-Encoders cannot precompute separate document embeddings (`O(N)` full forward passes per query!),
+    GPU inference timed out immediately!
+  resolution: Switching to the standard 2-stage funnel (Fast ANN Bi-Encoder `Top-50` -> Cross-Encoder Rerank `Top-5`)
+    brought end-to-end latency down to 140ms.
+  takeaway: Bi-Encoders index vectors offline for `ms` retrieval; Cross-Encoders rerank only top-`50` candidates
+    online.
+- id: rerank-stuff-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Dumping 25 Un-Reranked Chunks Into Long-Context Prompts ('Context Stuffing')
+  context: Instead of reranking, a developer set `top_k = 25` to compensate for weak bi-encoder top-5 ordering.
+  trap: Prompt input grew to 15k tokens (`O(N^2)` prefill delay + $$$), and relevant facts buried in positions 8–16
+    triggered 'Lost in the Middle' misses!
+  resolution: Reranking to tight `top_k = 5` kept LLM context concise, accurate, cheaper, and 3x faster to first
+    token.
+  takeaway: Don't bloat prompts to hide messy retrieval—rerank down to high-signal top-5 context.
+- id: rerank-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Two-Stage Hybrid + Cross-Encoder Pipeline Lifting Groundedness Score From 0.71 to 0.94
+  context: Combining BM25+Vector RRF recall (`Top-30`) with Cross-Encoder precision reranking (`Top-5`) fed LLMs
+    clean, non-contradictory passages.
+  trap: Distractor paragraphs previously tricked LLMs into quoting wrong deprecation notices.
+  resolution: Reranking filtered distractors cleanly before generation, slicing hallucinated citations in half.
+  takeaway: Production RAG funnel = Hybrid Retrieval (high recall) -> Cross-Encoder Reranker (high precision) ->
+    Grounded Generation.

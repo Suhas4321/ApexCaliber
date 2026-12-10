@@ -51,6 +51,7 @@ def test_stats_with_progress_and_submissions(client: TestClient):
         now = utcnow()
         # Add progress
         p = Progress(
+            user_id="local",
             question_slug=q.slug,
             solved=True,
             solved_at=now,
@@ -66,6 +67,7 @@ def test_stats_with_progress_and_submissions(client: TestClient):
 
         # Add a submission
         sub = Submission(
+            user_id="local",
             question_slug=q.slug,
             target="main",
             code="def solve(): pass",
@@ -104,6 +106,7 @@ def test_stats_rust_camps_detection(client: TestClient):
         # 25 days ago = rusted (> 21 days)
         old_time = now - timedelta(days=25)
         p2 = Progress(
+            user_id="local",
             question_slug=q2.slug,
             solved=True,
             solved_at=old_time,
@@ -127,3 +130,35 @@ def test_stats_rust_camps_detection(client: TestClient):
     # Weakest lessons should include q2 because it had confidence 1 and 3 attempts
     weak_slugs = [w["slug"] for w in data["weakest_lessons"]]
     assert q2.slug in weak_slugs
+
+
+def test_weakest_lessons_skip_zero_attempts(client: TestClient):
+    # B-10: a question only studied (no attempt) must not be suggested as "worth another try".
+    with SessionLocal() as db:
+        q = db.query(Question).all()[2]
+        db.merge(Progress(user_id="local", question_slug=q.slug, attempts=0, studied_solution=True))
+        db.commit()
+    data = client.get("/api/stats").json()
+    assert q.slug not in [w["slug"] for w in data["weakest_lessons"]]
+    assert all(w["attempts"] > 0 for w in data["weakest_lessons"])
+
+
+def test_streak_hotfix_tickets_and_overclock():
+    from app.routers.stats import calculate_streak_details
+
+    today = utcnow().date()
+    d0 = today.strftime("%Y-%m-%d")
+    d2 = (today - timedelta(days=2)).strftime("%Y-%m-%d")
+    d3 = (today - timedelta(days=3)).strftime("%Y-%m-%d")
+
+    # Missed yesterday (1 day gap), plus an overclock day (5 items) on d2
+    details = calculate_streak_details(
+        active_dates={d0, d2, d3},
+        day_item_counts={d0: 2, d2: 5, d3: 1},
+        today_date=today,
+    )
+    assert details["streak"] == 4  # d0 + freeze(d1) + d2 + d3
+    assert details["hotfix_tickets_used"] == 1
+    assert details["hotfix_tickets_remaining"] == 2  # base 2 + 1 overclock - 1 used = 2
+    assert details["overclock_days"] == 1
+    assert len(details["monthly_calendar"]) == 35

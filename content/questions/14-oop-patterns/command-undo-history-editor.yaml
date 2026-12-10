@@ -1,0 +1,300 @@
+slug: command-undo-history-editor
+lc: 9226
+citadel_id: python_data
+brick_layer: 3
+runner_type: python_practical
+concept:
+  problem_it_solves: 'Supporting reliable `undo()` and `redo()` in a text editor, Chess move history, or transaction log is brittle if operations mutate state directly without recording inverse deltas. The Command pattern encapsulates every edit as an object owning both `execute()` and `undo()`.'
+  brute_force: Saving full document string snapshots on every single keystroke (O(N * L) memory bloat) or hardcoding reverse logic in giant switch statements.
+  brute_force_complexity: O(N * L) memory blowup on large documents and broken redo stacks after new edits.
+  key_insight: Push each executed Command onto `undo_stack`, clear `redo_stack` whenever a fresh edit executes, move popped commands between `undo_stack` and `redo_stack`, and call `.undo()` / `.execute()`.
+  real_world: Collaborative document undo/redo, Chess game move replay (`MoveCommand`), and database/UI transaction queues.
+statement:
+  clean: |
+    Implement a Command-Pattern text editor supporting `append`, `delete`, `undo`, and `redo`:
+    `execute_commands(self, commands: list[dict]) -> dict`.
+
+    Commands:
+    - `{"op": "append", "text": str}`: appends `text` to the end of the document, pushes command to `undo_stack`, and clears `redo_stack`.
+    - `{"op": "delete", "count": int}`: deletes up to `min(count, len(doc))` trailing characters, saves the exact deleted substring inside the Command so `undo()` restores it, pushes to `undo_stack`, and clears `redo_stack`. (No-op if `count <= 0` or `doc` empty.)
+    - `{"op": "undo"}`: if `undo_stack` non-empty, pops top command, calls `.undo()`, and pushes it onto `redo_stack`.
+    - `{"op": "redo"}`: if `redo_stack` non-empty, pops top command, calls `.execute()`, and pushes it back onto `undo_stack`.
+
+    Return `{"content": doc_text, "undo_depth": len(undo_stack), "redo_depth": len(redo_stack)}`.
+  oa_story: |
+    **DocCraft Editor — Reliable Multi-Step Undo/Redo & Redo-Branch Invalidation**
+
+    A rich-text editor initially cloned the entire 50 KB document on every edit, spiking RAM under rapid typing—and forgot to clear the redo stack after a new edit following an undo.
+
+    Implement lightweight Command objects (`AppendCommand`, `DeleteCommand`) storing only the local delta needed for exact `execute()` and `undo()`.
+  trigger_keywords:
+  - execute_commands
+  - undo_depth
+  - redo_depth
+  examples:
+  - input: 'commands = [{"op": "append", "text": "hello "}, {"op": "append", "text": "world"}, {"op": "delete", "count": 5}, {"op": "undo"}, {"op": "undo"}]'
+    output: '{"content": "hello ", "undo_depth": 1, "redo_depth": 2}'
+    explanation: Deletes "world", undoes delete ("hello world"), undoes append ("hello ").
+  constraints:
+  - 0 <= len(commands) <= 100
+constraint_quiz:
+  prompt: Why must executing a brand-new edit (`append` or `delete`) clear `redo_stack`?
+  options:
+  - Because branching into a new timeline invalidates previously undone future commands
+  - Because Python lists cannot hold both undo and redo items simultaneously
+  - To prevent integer overflow
+  answer: 0
+  explanation: Once a user edits after an undo, the old redo branch no longer matches the current document state.
+pattern_quiz:
+  prompt: When should you AVOID the Command pattern in backend Python?
+  options:
+  - For plain synchronous CRUD functions with no undo, queuing, or replay requirements
+  - For Chess move undo history
+  - For document editor undo/redo
+  answer: 0
+  explanation: Command shines specifically for Undo/Redo, delayed queues, and audit replay—avoid it for ordinary direct calls.
+function:
+  name: execute_commands
+  params:
+  - name: commands
+    type: any
+  returns: any
+starter_code: |
+  class Solution:
+      def execute_commands(self, commands: list[dict]) -> dict:
+          pass
+tests:
+- args:
+  - - op: append
+      text: 'hello '
+    - op: append
+      text: world
+    - op: delete
+      count: 5
+    - op: undo
+    - op: undo
+  expected:
+    content: 'hello '
+    undo_depth: 1
+    redo_depth: 2
+  note: Undoes delete and append sequentially using saved deltas
+- args:
+  - - op: append
+      text: abc
+    - op: append
+      text: xyz
+    - op: undo
+    - op: append
+      text: '123'
+    - op: redo
+  expected:
+    content: abc123
+    undo_depth: 2
+    redo_depth: 0
+  note: Clears redo_stack upon new edit so trailing redo is a safe no-op
+- args:
+  - - op: undo
+    - op: delete
+      count: 4
+    - op: append
+      text: go
+    - op: delete
+      count: 10
+    - op: undo
+    - op: redo
+  expected:
+    content: ''
+    undo_depth: 2
+    redo_depth: 0
+  note: Clamps delete count cleanly to document length and restores exact deleted string
+visualize_test: 0
+drills:
+- title: Reversible Delete Delta
+  skill: setup
+  goal: Capture exact deleted suffix before truncating text.
+  instructions: Return `(doc[:-actual], doc[-actual:])` for clamped count `min(count, len(doc))`.
+  function:
+    name: delete_tail
+    params:
+    - name: doc
+      type: any
+    - name: count
+      type: any
+  starter_code: |
+    class Solution:
+        def delete_tail(self, doc: str, count: int) -> list[str]:
+            pass
+  tests:
+  - args:
+    - hello
+    - 2
+    expected:
+    - hel
+    - lo
+  solution: |
+    class Solution:
+        def delete_tail(self, doc: str, count: int) -> list[str]:
+            actual = min(max(0, count), len(doc))
+            if actual == 0:
+                return [doc, ""]
+            return [doc[:-actual], doc[-actual:]]
+  hint: Slice `doc[:-actual]` and `doc[-actual:]` when `actual > 0`.
+- title: Clear Redo on Branch Edit
+  skill: core
+  goal: Maintain consistent undo/redo stacks on fresh edits.
+  instructions: Append item to `undo` and return empty `redo` list.
+  function:
+    name: push_edit
+    params:
+    - name: undo_items
+      type: any
+    - name: item
+      type: any
+  starter_code: |
+    class Solution:
+        def push_edit(self, undo_items: list[str], item: str) -> dict:
+            pass
+  tests:
+  - args:
+    - - c1
+    - c2
+    expected:
+      undo:
+      - c1
+      - c2
+      redo: []
+  solution: |
+    class Solution:
+        def push_edit(self, undo_items: list[str], item: str) -> dict:
+            return {"undo": [*undo_items, item], "redo": []}
+  hint: Return updated undo list and empty redo list.
+- title: Safe Empty Stack Undo
+  skill: edge
+  goal: Ignore undo/redo gracefully when stack is empty.
+  instructions: Return `True` iff stack has at least one command.
+  function:
+    name: can_pop
+    params:
+    - name: stack
+      type: any
+  starter_code: |
+    class Solution:
+        def can_pop(self, stack: list) -> bool:
+            pass
+  tests:
+  - args:
+    - []
+    expected: false
+  solution: |
+    class Solution:
+        def can_pop(self, stack: list) -> bool:
+            return len(stack) > 0
+  hint: Guard `.pop()` with `if stack:`.
+hints:
+- Build `AppendCommand` and `DeleteCommand` each owning `execute(doc)` and `undo(doc)`.
+- Save `self._deleted = doc[-n:]` inside `DeleteCommand.execute()` so `undo()` appends `self._deleted` back cleanly.
+- Clear `redo_stack.clear()` after any fresh `append` or `delete` command executes.
+solution:
+  code: |
+    class AppendCommand:
+        def __init__(self, text: str) -> None:
+            self._text = text
+
+        def execute(self, doc: str) -> str:
+            return doc + self._text
+
+        def undo(self, doc: str) -> str:
+            return doc[: len(doc) - len(self._text)]
+
+    class DeleteCommand:
+        def __init__(self, count: int) -> None:
+            self._count = count
+            self._deleted = ""
+
+        def execute(self, doc: str) -> str:
+            actual = min(max(0, self._count), len(doc))
+            self._deleted = doc[len(doc) - actual :] if actual > 0 else ""
+            return doc[: len(doc) - actual]
+
+        def undo(self, doc: str) -> str:
+            return doc + self._deleted
+
+    class Solution:
+        def execute_commands(self, commands: list[dict]) -> dict:
+            doc = ""
+            undo_stack = []
+            redo_stack = []
+
+            for cmd_spec in commands:
+                op = cmd_spec.get("op")
+                if op == "append":
+                    cmd = AppendCommand(cmd_spec.get("text", ""))
+                    doc = cmd.execute(doc)
+                    undo_stack.append(cmd)
+                    redo_stack.clear()
+                elif op == "delete":
+                    count = cmd_spec.get("count", 0)
+                    if count > 0 and doc:
+                        cmd = DeleteCommand(count)
+                        doc = cmd.execute(doc)
+                        undo_stack.append(cmd)
+                        redo_stack.clear()
+                elif op == "undo" and undo_stack:
+                    cmd = undo_stack.pop()
+                    doc = cmd.undo(doc)
+                    redo_stack.append(cmd)
+                elif op == "redo" and redo_stack:
+                    cmd = redo_stack.pop()
+                    doc = cmd.execute(doc)
+                    undo_stack.append(cmd)
+
+            return {
+                "content": doc,
+                "undo_depth": len(undo_stack),
+                "redo_depth": len(redo_stack),
+            }
+  explanation: Encapsulates forward and inverse string deltas inside `AppendCommand` and `DeleteCommand` managed by undo/redo stacks.
+  time: O(N * K) over N commands with edit lengths K
+  space: O(N * K) storing delta strings only rather than full document clones
+pitch_script: |
+  **(Clarify)** "We implement reversible text editing (`append`, `delete`, `undo`, `redo`) using the Command pattern so only small deltas are stored per step."
+
+  **(Core Trap)** "Cloning the entire document on every edit blows up memory, and forgetting to clear `redo_stack` on a new edit after an undo corrupts document offsets."
+
+  **(Solution)** "Each Command stores just the text added or deleted, pushes onto `undo_stack`, clears `redo_stack` on new edits, and moves cleanly between stacks on undo/redo."
+twist:
+  lc: 9227
+  title: Chess `MoveCommand` With Captured Piece & Castling State
+  why: Explain how saving `(captured_piece, prev_castling_rights)` inside each `MoveCommand` makes Chess undo bit-exact.
+viz:
+  title: Command Undo/Redo Stack & Delta Restoration
+complexity_story:
+  trigger: 0 <= len(commands) <= 100
+  title: Why Full-Snapshot Undo Blows Memory & Stale Redo Stacks Corrupt State
+  summary: Across `0 <= len(commands) <= 100` edits, storing small delta Commands instead of full document copies cuts RAM massively while clearing `redo_stack` on branch edits prevents offset corruption.
+  rule: Store minimal inverse state inside each Command object and always clear `redo_stack` when a new forward edit occurs.
+stories:
+- id: cmd-redo-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Stale `redo_stack` After New Edit Re-Applied Old Deletions at Wrong Character Offsets
+  context: An editor pushed new typing onto `undo_stack` without clearing `redo_stack` left over from earlier undos.
+  trap: Users tapping Redo accidentally spliced deleted paragraphs from 3 minutes earlier into new sentences!
+  resolution: Calling `redo_stack.clear()` whenever any new forward edit executed eliminated branch corruption immediately.
+  takeaway: Always clear the redo stack as soon as a fresh forward command runs after an undo.
+- id: cmd-crud-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Wrapping Read-Only `GET /profile` Endpoints in `GetProfileCommand` Added Pointless Indirection
+  context: A codebase enforced Command wrappers on every service call regardless of undo or queuing needs.
+  trap: Simple 5-line reads grew into 4 files (`Command`, `Handler`, `Bus`, `Registry`) with zero undo/replay usage!
+  resolution: Restricting Command to genuine Undo/Redo, deferred job queues, and macro replay kept endpoints crisp.
+  takeaway: Use Command strictly for reversible edits, queued actions, or replayable transaction logs.
+- id: cmd-chess-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Delta `Command` Objects Let Chess & Drawing Apps Rewind 500 Moves in Microseconds
+  context: Replacing 500 full board-matrix deep copies with tiny `MoveCommand(src, dst, captured)` records.
+  trap: Full snapshots exhausted mobile memory during long AI game searches and undo replays.
+  resolution: Lightweight delta Commands cut memory 50x and made undo/redo instantaneous.
+  takeaway: Encapsulate minimal forward/inverse deltas per Command for instant O(1)-per-step Undo/Redo.

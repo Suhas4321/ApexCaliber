@@ -135,7 +135,7 @@ export default function WorldPreviewPopover({
               <div className="mt-4 rounded-xl border border-amber/30 bg-amber/10 p-3.5 flex items-center gap-3">
                 <Lock size={18} className="text-amber shrink-0" />
                 <div>
-                  <p className="text-xs font-semibold text-amber">Camp is locked</p>
+                  <p className="text-xs font-semibold text-amber">Module is locked</p>
                   <p className="text-2xs text-muted">Complete earlier prerequisite worlds to unlock this altitude station.</p>
                 </div>
               </div>

@@ -31,7 +31,7 @@ export function useUserStats(worlds?: World[] | null): UserStats {
   const [events, setEvents] = useState<ActivityEvent[]>([])
   const [readinessScore, setReadinessScore] = useState<number>(0)
   const [serverSolved, setServerSolved] = useState<number | null>(null)
-  const [serverTotal, setServerTotal] = useState<number>(193)
+  const [serverTotal, setServerTotal] = useState<number>(0)
   const [isDailyClaimed, setIsDailyClaimed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(DAILY_CLAIMED_KEY_PREFIX + todayKey) === 'true'
@@ -48,7 +48,7 @@ export function useUserStats(worlds?: World[] | null): UserStats {
       .then((s) => {
         setReadinessScore(s.readiness_score ?? 0)
         setServerSolved(s.total_solved ?? 0)
-        setServerTotal(s.total_questions || 193)
+        setServerTotal(s.total_questions ?? 0)
       })
       .catch(() => {})
   }, [])

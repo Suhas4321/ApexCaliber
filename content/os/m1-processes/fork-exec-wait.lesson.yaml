@@ -1,0 +1,132 @@
+id: os-m1-fork-exec-wait
+track: os
+module: os-m1
+title: 'fork, exec and wait: how Linux starts every process'
+summary: Linux makes a new process by copying an existing one (fork), then loading a new program into the copy (exec). The parent collects the result with wait.
+tier: B
+level: builder
+fast_track: true
+position: 4
+minutes: 7
+prereqs: [os-m1-process-states]
+sources:
+- title: Linux man-pages, fork(2), execve(2), wait(2)
+  url: https://man7.org/linux/man-pages/man2/fork.2.html
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 5 (Process API)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+
+question: When you type `ls` in a terminal, a new process appears and disappears. Where does it come from, and how does the shell know when it's finished?
+
+idea:
+  text: |-
+    **fork** makes an almost exact copy of the calling process. Now there are two: the **parent** (the original) and the **child** (the copy), each continuing from the same line.
+
+    **exec** replaces the code in a process with a new program. The PID stays the same; everything else is swapped out.
+
+    **wait** lets the parent pause until its child finishes, and collect its exit code (0 means success).
+  figure:
+    kind: flow
+    alt: "The shell forks into a parent and a child. The child calls exec to become the ls program. The parent calls wait, and when ls exits, the parent receives its exit code."
+    caption: Copy, replace, wait. Every command you run starts this way.
+    motion: dot
+    nodes:
+    - {id: shell, label: Shell, sub: PID 500}
+    - {id: fork, label: fork()}
+    - {id: child, label: Child copy, sub: PID 501}
+    - {id: exec, label: exec("ls"), sub: PID 501 runs ls, accent: true}
+    - {id: wait, label: Shell wait(), sub: gets exit code}
+    edges:
+    - {from: shell, to: fork}
+    - {from: fork, to: child}
+    - {from: child, to: exec}
+    - {from: exec, to: wait, label: exits}
+
+analogy:
+  text: |-
+    A manager photocopies a trusted employee, desk and all (fork). Then they hand the copy a new job description and a fresh desk (exec).
+
+    The manager then waits for the new hire's report at the end of the job (wait).
+  breaks: |-
+    Real photocopying is slow. `fork` is fast because Linux doesn't copy the memory at all until someone writes to it: parent and child share it, and only the pages that change get copied (copy-on-write, module 5).
+
+example:
+  text: |-
+    Python's `subprocess.run(["ls", "-l"])` does exactly this. It forks, the child execs `ls -l`, and your script waits.
+
+    When `ls` finishes, `run` returns an object with `returncode = 0`. If `ls` fails (a folder doesn't exist), the code is non-zero and your script can check it.
+
+visual:
+  intro: After fork, both processes run the same next line. How does each know which one it is?
+  figure:
+    kind: code
+    alt: A small C program that forks, then branches on the return value
+    caption: fork returns 0 in the child and the child's PID in the parent.
+    lang: text
+    code: |-
+      pid = fork();
+      if (pid == 0) {
+          // child: become a new program
+          execlp("ls", "ls", "-l", NULL);
+      } else {
+          // parent: wait for the child
+          waitpid(pid, &status, 0);
+      }
+  predict:
+  - prompt: The child calls `exec` successfully. What happens to the lines written after `exec` in the child's code?
+    choices:
+    - They run after ls finishes
+    - They never run, because the code was replaced
+    - They run before ls starts
+    answer: 1
+    reveal: exec throws away the old program and starts the new one, so nothing after a successful exec runs in the child. Those lines only run if exec fails (for example, the program isn't found).
+
+real_life:
+  use: |-
+    Your shell, `subprocess`, cron, Docker's entry points and Gunicorn's pre-fork workers all use fork and exec. Gunicorn forks the master into workers without exec, so every worker starts with the app already loaded.
+  story:
+    label: illustrative
+    text: |-
+      A deploy script ran a database migration with `subprocess` but never checked the return code. The migration failed, the script carried on, and the new code went live against the old schema.
+
+      They switched to `subprocess.run(..., check=True)`, which raises an error on a non-zero exit code, and the deploy now stops on a failed migration.
+
+engineer_note: Always check a child process's exit code; non-zero means it failed. In Python, `subprocess.run(..., check=True)` does this for you.
+
+checks:
+- prompt: What does fork return in the child process?
+  choices:
+  - The child's own PID
+  - The parent's PID
+  - "0"
+  answer: 2
+  explanation: The child's own PID sounds logical, but that is what the parent receives. The child gets 0, which is how the code tells the two apart after the split.
+- prompt: After a successful exec, which of these stays the same?
+  choices:
+  - The PID
+  - The program code
+  - The heap contents
+  answer: 0
+  explanation: It's tempting to think exec makes a brand new process, but it reuses the current one. The code, heap and stack are replaced, while the PID (and open files, unless marked close-on-exec) stay.
+
+deck:
+- level: core
+  question: How does Linux create a new process?
+  weak: It calls a function called createProcess.
+  s15: With fork and exec. fork copies the calling process into a child; exec replaces the child's program with a new one. The parent can wait to collect the child's exit status.
+  s45: |-
+    Linux splits process creation in two. fork duplicates the caller: the child gets a copy of the address space, open file descriptors and environment, and both continue from the same point; fork returns 0 in the child and the child's PID in the parent. The child usually calls exec, which loads a new program into the same process, keeping the PID. The parent calls wait or waitpid to collect the exit status, otherwise the child stays a zombie. fork is cheap because memory is shared copy-on-write. Splitting the steps lets the child set up redirection or environment between them, which is how shells do pipes.
+  followup:
+    question: Why split it into fork and exec instead of one call?
+    answer: Between the two, the child can change its own setup without affecting the parent, such as redirecting stdout to a file, closing descriptors or changing directory. That is how a shell implements `>` and pipes.
+
+resources:
+- title: Core Dumped, "The Weird Way Linux Creates Processes"
+  url: https://www.youtube.com/watch?v=SwIPOf2YAgI
+  kind: video
+  level: builder
+  minutes: 18
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 5 (free book)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+  kind: article
+  level: builder
+  minutes: 20

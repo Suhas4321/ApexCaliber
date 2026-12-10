@@ -1,5 +1,8 @@
 # ApexCaliber identity and prerequisite-first learning
 
+> **Curriculum v3 note (7 Dec 2026):** the prerequisite-first teaching requirements in this addendum are now formalized (machine-checked `prereqs`, tiers, ownership) in [curriculum/PEDAGOGY_GUIDE.md](./curriculum/PEDAGOGY_GUIDE.md) and the sprint blueprints, which take precedence. The **product-identity / UI** sections remain input for the separate UI pass.
+
+
 7 November 2026. Addendum to the frontend design audit. Proposed requirements, not implemented curriculum or UI. Implementation remains deferred until the user resumes it. Redesign work is maintained on `codex/learning-experience-redesign`.
 
 ## Product identity

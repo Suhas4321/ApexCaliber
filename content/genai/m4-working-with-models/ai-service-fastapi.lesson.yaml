@@ -1,0 +1,187 @@
+id: genai-m4-ai-service-fastapi
+track: genai
+module: genai-m4
+title: 'Putting an LLM behind a FastAPI service'
+summary: Your backend sits between users and the model. It keeps the key secret, checks what comes in and goes out with Pydantic, sets timeouts, and can stream the reply.
+tier: B
+level: builder
+fast_track: true
+position: 5
+minutes: 8
+prereqs: [genai-m4-structured-outputs]
+as_of: 2026-12
+sources:
+- title: FastAPI docs, "Concurrency and async / await"
+  url: https://fastapi.tiangolo.com/async/
+- title: FastAPI docs, "Custom Response" (StreamingResponse)
+  url: https://fastapi.tiangolo.com/advanced/custom-response/
+- title: FastAPI docs, "Settings and Environment Variables"
+  url: https://fastapi.tiangolo.com/advanced/settings/
+- title: HTTPX docs, "Timeouts"
+  url: https://www.python-httpx.org/advanced/timeouts/
+
+question: An interviewer asks, "How did you put the model behind your backend?" What would you draw?
+
+idea:
+  text: |-
+    The browser never talks to the model provider directly. It calls **your** API, which checks the input, calls the provider with your secret key, checks the output and sends back the answer.
+
+    In Python that is usually a FastAPI route with Pydantic models for the request and the response, and the provider's SDK or a plain HTTP client for the call.
+  figure:
+    kind: flow
+    alt: "A request goes from the client to your FastAPI route, which validates input, calls the provider with a timeout, validates the output, and responds."
+    caption: Your service sits in the middle and owns the rules.
+    motion: dot
+    nodes:
+    - {id: client, label: Browser or app}
+    - {id: route, label: FastAPI route, sub: Pydantic in}
+    - {id: call, label: Provider call, sub: key + timeout, accent: true}
+    - {id: out, label: Response, sub: Pydantic out}
+    edges:
+    - {from: client, to: route}
+    - {from: route, to: call}
+    - {from: call, to: out}
+
+analogy:
+  text: |-
+    Your API is a restaurant kitchen and the model provider is a supplier. Customers order from the kitchen, never from the supplier, and never see the kitchen's account number.
+
+    The kitchen checks each order, sets a deadline for deliveries, and has a plan when one is late.
+  breaks: |-
+    A supplier sends the same item every time. A model can send something different, or malformed, for the same order, so the kitchen checks every delivery.
+
+example:
+  text: |-
+    Here is a whole endpoint. The Anthropic SDK reads the key from the `ANTHROPIC_API_KEY` environment variable, and the client sets a 30-second timeout and two retries.
+
+    `Ask` rejects empty or huge questions before any money is spent; FastAPI answers those with a 422. The return type `Answer` is checked on the way out.
+  figure:
+    kind: code
+    alt: "Python: an async Anthropic client with a timeout and retries, Pydantic models Ask and Answer, and a POST /ask route that calls the model and returns the answer text."
+    caption: Key from the environment, checks on both sides, a timeout on the call.
+    lang: python
+    code: |-
+      llm = AsyncAnthropic(timeout=30.0, max_retries=2)  # env key
+
+      class Ask(BaseModel):
+          question: str = Field(min_length=1, max_length=2000)
+
+      class Answer(BaseModel):
+          text: str
+
+      @app.post("/ask")
+      async def ask(body: Ask) -> Answer:
+          msg = await llm.messages.create(
+              model=MODEL, max_tokens=500,
+              system="Answer in two sentences.",
+              messages=[{"role": "user", "content": body.question}],
+          )
+          return Answer(text=msg.content[0].text)
+
+visual:
+  intro: Streaming takes one more piece. FastAPI's `StreamingResponse` accepts a generator and sends each piece as soon as it is yielded.
+  figure:
+    kind: code
+    alt: "Python: a POST /ask/stream route with an inner async generator that opens a streaming call to the model and yields each text piece, wrapped in a StreamingResponse."
+    caption: Yield text as it arrives; FastAPI sends each piece.
+    lang: python
+    code: |-
+      from fastapi.responses import StreamingResponse
+
+      @app.post("/ask/stream")
+      async def ask_stream(body: Ask):
+          msgs = [{"role": "user", "content": body.question}]
+
+          async def pieces():
+              async with llm.messages.stream(
+                  model=MODEL, max_tokens=500, messages=msgs,
+              ) as stream:
+                  async for text in stream.text_stream:
+                      yield text
+
+          return StreamingResponse(pieces(), media_type="text/plain")
+  predict:
+  - prompt: Why use `async def` with the async client here?
+    choices:
+    - So waiting on the model does not block other requests
+    - It makes the model generate faster
+    - FastAPI only accepts async routes
+    answer: 0
+    reveal: So waiting does not block other requests. A model call is mostly waiting, and while one request waits, the event loop serves others. The model is no faster, and FastAPI accepts plain `def` routes too.
+  - prompt: Someone posts a 50,000-character question. Where is it stopped?
+    choices:
+    - At the provider, which charges you for it
+    - Inside the model, which ignores the extra text
+    - At the Ask model, which rejects it with a 422
+    answer: 2
+    reveal: At `Ask`. Its `max_length=2000` fails validation, so FastAPI returns a 422 before any call is made or paid for.
+
+real_life:
+  use: |-
+    Interviewers commonly ask how you wired a model into a backend. A good answer names the pieces: the key in the environment or a secret manager, Pydantic on both sides, timeouts and retries, streaming, and logs.
+
+    SDK or raw HTTP? The SDK gives types, retries and stream helpers; a plain client like HTTPX gives full control, but you build those yourself, and its default timeout is only 5 seconds of inactivity.
+  story:
+    label: illustrative
+    text: |-
+      A team called a synchronous SDK client inside `async def` routes. Under load, one slow model call froze every other request on that worker until it returned.
+
+      They switched to the async client. Plain `def` routes would also have worked, because FastAPI runs those in a thread pool.
+
+engineer_note: Keep provider keys in the environment or a secret manager, never in the frontend or the repo. Put a timeout on every model call, and validate both what comes in and what goes out.
+
+checks:
+- prompt: Inside an `async def` route you call a blocking, synchronous SDK. What happens under load?
+  choices:
+  - FastAPI moves the call to a thread for you
+  - Nothing, because Python handles it
+  - The call blocks the event loop, so other requests on that worker wait
+  answer: 2
+  explanation: FastAPI uses a thread pool only for routes declared with plain `def`. Code inside `async def` runs on the event loop itself, so a blocking call there stalls everything on that worker.
+- prompt: Why call the model from your backend instead of from the browser?
+  choices:
+  - Browsers cannot make HTTP calls
+  - The key stays secret, and you control limits, checks and logs
+  - It is always faster
+  answer: 1
+  explanation: A key shipped to a browser can be copied by anyone. Your backend keeps it secret and is the one place to enforce limits, validation and logging.
+
+deck:
+- level: core
+  question: How did you integrate the LLM into your backend?
+  weak: The frontend calls the model API directly.
+  s15: A FastAPI service sits in front of the provider. Pydantic validates input and output, the key lives in the environment, the async client has a timeout and retries, and long answers stream back.
+  s45: |-
+    The client calls my FastAPI service, never the provider. A Pydantic request model rejects bad or oversized input with a 422 before any tokens are spent. The route uses the provider's async SDK, with the key read from the environment, a timeout and a small retry count. I validate the model's reply against a response schema and repair once if needed. For chat, I stream with StreamingResponse so users see words early. I log request IDs, latency, tokens and errors, and rate-limit per user so one client cannot use up the provider quota.
+  followup:
+    question: How do you handle the provider being down?
+    answer: Timeouts and bounded retries first, then a fallback, such as a second provider or model, a cached answer, or a clear error. A circuit breaker stops calling a provider that keeps failing, so requests fail fast instead of piling up.
+- level: tradeoff
+  question: Provider SDK or raw HTTP?
+  weak: Raw HTTP, because it has no dependencies.
+  s15: The SDK for most work, because it brings types, retries, streaming helpers and error classes. Raw HTTP when you need full control, a provider without a good SDK, or one client for many providers.
+  s45: |-
+    The official SDK handles the fiddly parts: auth headers, typed responses, retries with backoff, streaming events and error classes. That is less code and fewer bugs. Raw HTTP with a client like HTTPX gives full control over connection pools, timeouts and retries, and avoids SDK upgrades, but I rebuild those features myself. Its default timeout is only 5 seconds of inactivity, which a long prompt can exceed. Teams calling many providers sometimes put one gateway or wrapper in front of them all.
+  followup:
+    question: Which timeouts matter on an HTTP client?
+    answer: HTTPX splits them into four. Connect is waiting to open a connection, read is waiting for the next piece of data, write is waiting to send, and pool is waiting for a free connection. For streaming, the read timeout is the gap between pieces, not the total time.
+
+resources:
+- title: FastAPI docs, "Concurrency and async / await"
+  url: https://fastapi.tiangolo.com/async/
+  kind: docs
+  level: builder
+  minutes: 20
+- title: FastAPI docs, "Custom Response" (StreamingResponse)
+  url: https://fastapi.tiangolo.com/advanced/custom-response/
+  kind: docs
+  level: builder
+  minutes: 10
+
+deeper:
+  summary: Settings, and what browsers need from a stream.
+  minutes: 2
+  text: |-
+    FastAPI's docs recommend `pydantic-settings`: a `BaseSettings` class reads environment variables, case-insensitively, and can load a `.env` file during development. Wrap it in a cached `get_settings()` dependency so it is read once.
+
+    Plain text streaming works with `fetch` and a stream reader. If you need named events, send `text/event-stream` in server-sent events format, which is what the providers themselves use.

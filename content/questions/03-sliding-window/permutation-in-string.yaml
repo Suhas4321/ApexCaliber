@@ -74,6 +74,19 @@ constraint_quiz:
     repeated work the interviewer wants removed. Updating two counts per slide and comparing
     26-slot arrays is O(26 · n), about 2.6 × 10⁵ steps.
 
+speed_check:
+  steps: 3.0e+08
+
+scale:
+  n: 10000
+  count_n: 50
+  n_name: the length of s2
+  make: |
+    def make(n, rng):
+        # s1 has a "z" and s2 has none, so the answer is False and every window is checked.
+        s1 = "".join(rng.choice("abcdefghijklmnopqrstuvwxy") for _ in range(n // 2 - 1)) + "z"
+        s2 = "".join(rng.choice("abcdefghijklmnopqrstuvwxy") for _ in range(n))
+        return [s1, s2]
 pattern_quiz:
   prompt: >-
     You must check whether any length-k stretch of s2 is a rearrangement of s1. Which
@@ -151,9 +164,8 @@ drills:
       For every window of length `k` in `s`, report how many times the letter `ch` appears in
       it. Return the counts in window order (there are `len(s) - k + 1` windows).
 
-      Don't re-count each window. When the window moves one step, exactly one letter enters
-      (`s[r]`) and one leaves (`s[r - k]`); update the count for just those two. In the full
-      problem you do the same thing to all 26 slots at once.
+      Avoid recounting the whole span at each step: only the incoming element `s[r]` and the
+      outgoing element `s[r - k]` change, so updating just those two keeps every shift O(1).
     function:
       name: windowCountOf
       params: [{name: s}, {name: k}, {name: ch}]
@@ -286,6 +298,31 @@ solution:
                     return True
             return False
 
+ladder:
+- name: "Sort every window"
+  idea: "Sort each window of length len(s1) and compare with sorted s1."
+  time: "O(n · k log k)"
+  space: "O(k)"
+  same_as: brute_force
+- name: "Count letters in every window"
+  idea: "Compare letter counts instead of sorting, but rebuild the counts for each window."
+  time: "O(n · k)"
+  space: "O(1) — 26 letters"
+  code:
+    python: |
+      class Solution:
+          def checkInclusion(self, s1: str, s2: str) -> bool:
+              k = len(s1)
+              need = Counter(s1)
+              for i in range(len(s2) - k + 1):
+                  if Counter(s2[i:i + k]) == need:
+                      return True
+              return False
+- name: "Slide the counts"
+  idea: "Keep 26 counts for the window: add the letter that enters, remove the one that leaves, compare."
+  time: "O(26 · n)"
+  space: "O(1)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So I just return true or false, the permutation has to appear as a
   contiguous block in s2, and both strings are lowercase letters only? If s1 is longer than
@@ -322,3 +359,37 @@ viz:
   pointers: [l, r]
   window: [l, r]
   watch: [k]
+
+complexity_story:
+  trigger: "10^4"
+  title: "Sorting Substrings Blows Up 10^4 Inputs"
+  summary: >-
+    With strings up to 10^4 chars, slicing and sorting every k-length candidate causes O(n * k log k)
+    work and ~10^8 heap allocations per request.
+  rule: "Slide a fixed-size 26-letter frequency table (plus an optional `matches` count) in O(n) time."
+
+stories:
+  - id: pis-off-by-one-window
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Off-by-One Drop Expands Fixed Span"
+    context: "A packet matcher scanned s2 for any k-byte scramble of a short alert signature s1."
+    trap: "Code decremented s2[r - k - 1] instead of s2[r - k], silently keeping k + 1 items inside the span."
+    resolution: "Preload indices 0..k-1 first, then on each r >= k add s2[r] and decrement s2[r - k]."
+    takeaway: "Verify fixed-width window boundaries on index k right after priming the first k items."
+  - id: pis-subset-check-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Comparing Unique Character Sets Only"
+    context: "A developer tried set(s2[l:r]) == set(s1) to skip maintaining counts per slide."
+    trap: "Target 'aab' falsely matched window 'abb' because both contain the exact same distinct letters."
+    resolution: "Track exact 26-slot frequency counts so multiplicities match alongside distinct letters."
+    takeaway: "Permutations demand identical character counts, never just matching character sets."
+  - id: pis-matches-26-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "O(1) Slide Updates via matches == 26"
+    context: "High-throughput payload checks spent measurable CPU comparing two 26-int arrays on every byte."
+    trap: "Scanning 26 slots per step turns a small loop constant into noticeable tail latency."
+    resolution: "Maintaining a single `matches` counter over the 26 slots updates only when the entering or leaving letter crosses its target."
+    takeaway: "Update boundary deltas for the two changed letters instead of comparing all 26 buckets per step."

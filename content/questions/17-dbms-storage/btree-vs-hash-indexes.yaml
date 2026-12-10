@@ -274,3 +274,44 @@ twist:
 
 viz:
   title: "B-Tree vs Hash Index Benchmark"
+
+complexity_story:
+  trigger: either 'point' or 'range'
+  title: Why Hash Indexes Collapse on `BETWEEN` & Prefix Range Queries
+  summary: Hash indexes answer `= point` lookups in `O(1)`, yet cannot compare ordering for `<`, `>`, or `BETWEEN`
+    (`'range'`), forcing full table scans where B+Trees traverse leaves in `O(log N + K)`.
+  rule: Use B+Trees as default for ordered keys/ranges (`WHERE ts BETWEEN ...` or `ORDER BY`) and reserve Hash/Redis
+    for pure `=` key lookups.
+stories:
+- id: idx-hashrange-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Adding a Hash Index on `created_at` Forced Full Table Scans on Daily Invoices
+  context: To speed up audit lookups, an engineer created `USING HASH (created_at)` in PostgreSQL.
+  trap: Range filters (`WHERE created_at >= '2026-01-01'`) couldn't use bucket hashes at all—scanning 40 million
+    rows sequentially and locking checkout writes.
+  resolution: Replacing the hash index with a standard B-Tree index turned 12-second scans into 3ms leaf-chain sweeps.
+  takeaway: Hash indexes accelerate `=` only; B+Trees accelerate `=`, `<`, `>`, `BETWEEN`, `LIKE 'abc%'`, and `ORDER
+    BY`.
+- id: idx-mongo-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Choosing MongoDB Over Postgres Thinking Document Stores Skip Index Math
+  context: A team picked MongoDB expecting schemaless reads to 'just be fast' without designing B-Tree or compound
+    keys, while also needing Redis TTL counters.
+  trap: Unindexed `$gte/$lte` range queries over nested arrays caused collection scans under production load, while
+    lacking ACID joins for billing.
+  resolution: Using PostgreSQL B-Trees (plus GIN on JSONB where needed) for relational integrity and Redis TTL keys
+    for ephemeral rate limits matched each engine to its access pattern.
+  takeaway: Every database (Postgres, MongoDB, Redis) lives or dies by index choice—B-Trees for ordered/relational
+    data, Redis for hot TTL state.
+- id: idx-gin-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Pairing B-Tree Composite Keys With Postgres GIN Indexes for Geospatial/Tag Filters
+  context: A food-delivery app combines B-Tree indexes on `(city_id, created_at)` with GIN indexes on restaurant
+    tag arrays (and H3 hex buckets for driver zones).
+  trap: Mixing full-text tags, range timestamps, and point lookups inside one generic index previously failed planner
+    selectivity.
+  resolution: Matching B-Trees to range/prefix queries and GIN to multi-value arrays kept P99 search under 14ms.
+  takeaway: Choose index type by operator (`=` -> Hash/Redis, ranges/sort -> B-Tree, JSONB/arrays/text -> GIN).

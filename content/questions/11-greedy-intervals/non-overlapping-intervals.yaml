@@ -74,6 +74,19 @@ constraint_quiz:
     it is O(N), so O(N log N) is the target. Plain O(N) isn't available because the input is
     unsorted and the greedy depends on processing intervals in end order.
 
+speed_check:
+  steps: 1.0e+10
+
+scale:
+  n: 100000
+  count_n: 10
+  make: |
+    def make(n, rng):
+        out = []
+        for _ in range(n):
+            s = rng.randint(-5 * 10**4, 5 * 10**4 - 10)
+            out.append([s, s + rng.randint(1, 10)])
+        return [out]
 pattern_quiz:
   prompt: >-
     You want to keep as many intervals as possible with no two overlapping. Which greedy rule is
@@ -194,7 +207,7 @@ drills:
       A common bug is starting with `prev_end = 0` or `-1`. With `[[-10,-5],[-4,-1]]` every
       start is below 0, so nothing is ever kept and you return 0 instead of 2. Start from
       negative infinity (or from the first interval after sorting) so the first interval is
-      always kept. In the full problem the answer is then `len(intervals) - kept`.
+      always kept, leaving `len(intervals) - kept` as the minimum removals.
     function:
       name: maxNonOverlapping
       params: [{name: intervals}]
@@ -282,6 +295,32 @@ solution:
                         return n - size
             return n
 
+ladder:
+- name: "Try every subset to keep"
+  idea: "Check subsets from largest to smallest until one has no overlaps."
+  time: "O(2^N · N log N)"
+  space: "O(N)"
+  same_as: brute_force
+- name: "DP over intervals sorted by start"
+  idea: "`keep[i]` = most intervals you can keep ending with interval i, built from earlier ones that end before it starts."
+  time: "O(N²)"
+  space: "O(N)"
+  code:
+    python: |
+      class Solution:
+          def eraseOverlapIntervals(self, intervals: List[List[int]]) -> int:
+              ivs = sorted(intervals)
+              keep = [1] * len(ivs)
+              for i in range(len(ivs)):
+                  for j in range(i):
+                      if ivs[j][1] <= ivs[i][0]:
+                          keep[i] = max(keep[i], keep[j] + 1)
+              return len(ivs) - max(keep)
+- name: "Sort by end, keep the earliest finisher"
+  idea: "Keeping the interval that ends first leaves the most room for the rest."
+  time: "O(N log N)"
+  space: "O(1)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So I return how many intervals to remove, not which ones, and intervals that
   only touch, like 1 to 2 and 2 to 3, don't count as overlapping? The input isn't sorted?"
@@ -318,3 +357,35 @@ viz:
   arrays: [intervals]
   pointers: [i]
   watch: [prev_end, kept, start, end]
+
+complexity_story:
+  trigger: "intervals.length <= 10^5"
+  title: "Why Backtracking Subsets Explodes Past N = 25"
+  summary: "Choosing keep/drop subsets across 100,000 intervals has `2^100000` states—sorting by end time solves it in `O(N log N)`."
+  rule: "Sort by finish time `end` ascending; greedily keep every interval with `start >= prev_end` and drop the rest."
+
+stories:
+  - id: noiv-strict-touch-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Strict Inequality Drops Valid Back-to-Back Bookings"
+    context: "A meeting-room conflict pruner checked `start > prev_end` instead of `start >= prev_end` after sorting by finish time."
+    trap: "Legitimate consecutive bookings like `[9, 10]` followed by `[10, 11]` collided at minute `10`, cancelling 18% of valid slots."
+    resolution: "Allow touching bounds cleanly (`if start >= prev_end: kept += 1; prev_end = end`) for half-open reservations."
+    takeaway: "Calendar intervals touching at an endpoint (`prev_end == start`) do NOT conflict—use `>=` to keep both."
+  - id: noiv-sort-start-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Sorting by Start Time Lets One Marathon Lock Starve Everything"
+    context: "A CI scheduler prioritized queued locks by earliest `start` time (`key=lambda x: x[0]`)."
+    trap: "Keeping `[0, 24]` evicted ten short `[1, 2], [2, 3], ...` checks—and negative intervals broke naive `prev_end = 0` seeds."
+    resolution: "Sort by earliest `end` time ascending and initialize `prev_end = intervals[0][1]` (or `-math.inf`)."
+    takeaway: "Sort by earliest finish time (`end`)—freeing the resource earliest always maximizes remaining schedule count."
+  - id: noiv-complement-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Maximize Kept Slots, Subtract From N for Minimum Drops"
+    context: "A spectrum slot allocator keeps maximal disjoint broadcasts via Earliest-Deadline-First and flags the complement."
+    trap: "Trying to decide greedily which interval to *remove* misses clean monotonic invariants."
+    resolution: "Count maximum keepable slots `kept` in `O(N log N)` and return `len(intervals) - kept`."
+    takeaway: "Flip 'minimum drops' into 'maximum non-overlapping keeps' via Earliest-Finish-Time greedy."

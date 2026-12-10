@@ -1,5 +1,10 @@
 # ApexCaliber — World 17 Engineering & Pedagogical Specification
 
+> **Legacy per-world RFC (Nov 2026) — status under Curriculum v3 (7 Dec 2026):** W17 is **archived**; its topic becomes the Tier B lesson `dbms-m5-disk-pages`. Owning blueprint: [04_DBMS_AND_SQL.md](../curriculum/04_DBMS_AND_SQL.md).
+> The motion graphic `BTreeVsHashIndexMotionGraphic.tsx` described here may be reused as a **visual reference** for the v3 BPlusTreeLookupSimulator.
+> **Do not reuse the "Real-World Incident" below as lesson content.** It names a company/product without a cited public postmortem. v3 requires such scenarios to be rewritten as a labelled *Illustrative Scenario* (PEDAGOGY_GUIDE § 1, § 8 rule 5).
+
+
 <text color="secondary" size="xs" weight="medium">RFC W17-002 · 8KB DISK HEAP PAGES, BUFFER POOLS & B-TREE SCANS · V1.0</text>
 
 <badge color="success">Phase 3: Storage, ACID & Caching</badge>

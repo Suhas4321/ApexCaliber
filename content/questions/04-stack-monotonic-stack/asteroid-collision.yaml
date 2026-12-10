@@ -83,6 +83,17 @@ constraint_quiz:
     because each asteroid is pushed once and popped at most once. O(N · 1000) ties the cost to
     the size range, which has nothing to do with the number of collisions.
 
+speed_check:
+  steps: 1.0e+08
+
+scale:
+  n: 10000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        # Big right-movers, then small left-movers: every left-mover explodes at the same boundary.
+        half = n // 2
+        return [[rng.randint(500, 1000) for _ in range(half)] + [-rng.randint(1, 499) for _ in range(n - half)]]
 pattern_quiz:
   prompt: >-
     Items arrive in order, and each new item may cancel the most recent survivors, possibly
@@ -172,8 +183,8 @@ drills:
       - top equal to `|a|`: pop it, and `a` explodes too, so stop
       - top bigger than `|a|`: `a` explodes, stop
 
-      Push `a` only if it survived. This loop is the heart of the full problem: the outer
-      loop just calls it once per asteroid.
+      Push `a` only if it survived—repeating this collapse check on each arriving element
+      handles arbitrary chain reactions in order.
     function:
       name: landOne
       params: [{name: stack}, {name: a}]
@@ -317,6 +328,17 @@ solution:
                         break  # rescan from the start
             return row
 
+ladder:
+- name: "Collide one pair, rescan"
+  idea: "Find the first pair that meets, resolve it, and start scanning again from the left."
+  time: "O(N²)"
+  space: "O(N)"
+  same_as: brute_force
+- name: "Stack of survivors"
+  idea: "Keep survivors on a stack. A left-mover only meets right-movers on top; pop while it wins."
+  time: "O(N)"
+  space: "O(N)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So positive moves right, negative moves left, all at the same speed. When two
   meet the smaller one explodes, equal sizes both explode, and I return the survivors in their
@@ -355,3 +377,37 @@ viz:
   arrays: [asteroids]
   stacks: [stack]
   watch: [a, top, alive]
+
+complexity_story:
+  trigger: "10^4"
+  title: "Repeated Adjacent Sweeps Degrade to O(N^2) Chains"
+  summary: >-
+    Rescanning the slice to remove one colliding pair per pass requires ~10^8 steps on long
+    chain-reaction inputs of 10^4 elements.
+  rule: "Simulate collisions left-to-right with one survivor stack in O(N) total pushes and pops."
+
+stories:
+  - id: ac-sign-symmetry-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Colliding Left-Then-Right Pairs By Mistake"
+    context: "A physics particle simplifier treated any opposite signs (`top * a < 0`) as a collision."
+    trap: "Input `[-5, 10]` satisfies `top * a < 0`, yet -5 moves left and 10 moves right so they separate forever without colliding."
+    resolution: "Collide strictly when `stack and stack[-1] > 0 and a < 0`—only a right-mover followed by a left-mover can meet."
+    takeaway: "Opposite directions only collide when moving toward each other (`top > 0` before `incoming < 0`)."
+  - id: ac-tie-push-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Pushing Incoming Asteroid After an Equal-Size Pop"
+    context: "Developer popped `stack[-1]` when `abs(a) >= stack[-1]` and pushed `a` outside the while loop."
+    trap: "On `[8, -8]`, popping `8` exited cleanly and then erroneously pushed `-8` as a survivor instead of destroying both."
+    resolution: "Track an `alive = True` flag (or Python `while ... else: stack.append(a)` with `break` on tie/loss)."
+    takeaway: "Separate 'top exploded and incoming survived' from 'both exploded' so equal ties never push."
+  - id: ac-chain-stack-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Incremental Cancellation in Text & Command Buffers"
+    context: "Streaming token reducers (like backspace collapsing or inverse algebraic terms) cancel adjacent opposite tokens in order."
+    trap: "Wait-free multi-pass scans duplicate traversal whenever one cancellation exposes another."
+    resolution: "Check only the top of an active survivor stack via a short `while` loop so nested cancellations settle in O(N)."
+    takeaway: "When removing an item exposes its immediate left neighbor to new cancellation, keep survivors on a stack."

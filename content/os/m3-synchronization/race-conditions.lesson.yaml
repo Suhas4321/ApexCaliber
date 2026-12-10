@@ -1,0 +1,162 @@
+id: os-m3-race-conditions
+track: os
+module: os-m3
+title: 'Race conditions: why count += 1 can lose updates'
+summary: When two threads update shared data, the result can depend on who goes first, step by step. You'll find the order that loses an update, then fix it with a lock.
+tier: A
+level: beginner
+fast_track: true
+position: 1
+minutes: 8
+prereqs: [os-m2-process-vs-thread]
+legacy_ids: [os-race]
+sources:
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 26 (Concurrency - An Introduction)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+- title: Core Dumped, "The Weirdest Bug in Programming - Race Conditions"
+  url: https://www.youtube.com/watch?v=bhpzTWtee2A
+- title: Python docs, threading (Lock objects)
+  url: https://docs.python.org/3/library/threading.html
+
+question: Two people buy the last concert ticket at the same second, and both get a confirmation. The code checked "is there a ticket left?" first. How did it sell one ticket twice?
+
+idea:
+  text: |-
+    A **race condition** is a bug where the result depends on the **timing** of threads. It happens when threads share data and at least one of them changes it.
+
+    `count += 1` looks like one step, but the CPU does three: **read** the value, **add** 1 to its own copy, **write** it back. Another thread can run between those steps.
+
+    The steps that must not be interleaved form a **critical section**. Making only one thread at a time enter it is called **mutual exclusion**, and a lock is the usual tool.
+  figure:
+    kind: flow
+    alt: "count += 1 is really three steps: read the shared value into the thread's own copy, add 1 to the copy, then write the copy back."
+    caption: Another thread can run between any two of these steps.
+    motion: dot
+    nodes:
+    - {id: read, label: Read count, sub: into own copy}
+    - {id: add, label: Add 1, sub: to the copy}
+    - {id: write, label: Write back, sub: to shared count, accent: true}
+    edges:
+    - {from: read, to: add}
+    - {from: add, to: write}
+
+analogy:
+  text: |-
+    Two people edit the same cell in a shared spreadsheet that only saves when you press Enter. Both see 5, both type 6, both press Enter.
+
+    The cell says 6. Each person did their job correctly; the timing threw one change away.
+  breaks: |-
+    Spreadsheets often warn you about a conflict. Memory never does: the second write silently replaces the first, and nothing records that it happened.
+
+example:
+  text: |-
+    The counter is 5. Thread A reads 5. Before A writes, thread B also reads 5.
+
+    A adds 1 and writes 6. B adds 1 to **its** copy, 5, and also writes 6. Two increments ran, but the counter went up by one: a **lost update**.
+
+visual:
+  intro: You are the scheduler. Run one step of A or B at a time and try to make the counter end below 7. Then switch the lock on and try again.
+  simulator:
+    component: InterleavingSimulator
+    alt: "A shared counter starts at 5. Threads A and B each read it, add 1 to their own copy, and write it back. Buttons run one step of either thread. An optional lock makes a thread wait to read while the other is mid-update."
+    config:
+      mode: counter
+      start: 5
+  predict:
+  - prompt: Both threads add 1 to a counter that starts at 5. Without a lock, which final values are possible?
+    choices:
+    - Only 7
+    - Anything from 5 to 7
+    - 6 or 7, depending on the order
+    answer: 2
+    reveal: "If both read before either writes, one update is lost and you get 6; any order where one finishes first gives 7. Try A read, B read, then let both finish."
+  - prompt: With the lock on, can you still get 6?
+    choices:
+    - No, B can't read until A has written
+    - Yes, with the right order
+    - Only if B goes first
+    answer: 0
+    reveal: The lock turns read-add-write into one block that the other thread must wait for. Whoever gets the lock first finishes before the other can read, so every order gives 7.
+
+real_life:
+  use: |-
+    Races show up wherever two requests touch the same data: double-booked seats, negative stock, counters that drift, two users both "claiming" the last coupon. They also happen across processes and machines, through a shared database, where an in-process lock can't help.
+  story:
+    label: illustrative
+    text: |-
+      A ticket site's code did `if seats_left > 0:` then `seats_left -= 1` then `book()`. Under a launch-day rush, two requests passed the check at the same moment, and both booked the last seat.
+
+      The fix moved the check and the update into one database statement: `UPDATE events SET seats_left = seats_left - 1 WHERE id = ? AND seats_left > 0`. The database does it atomically and reports 0 rows changed for the loser.
+
+engineer_note: Look for "check, then act" on shared data; it's the most common race. Make it one atomic step (a lock, an atomic operation, or a conditional `UPDATE` with a `WHERE`), and remember that a lock inside one process doesn't protect data shared across processes.
+
+checks:
+- prompt: Why can `count += 1` lose updates when two threads run it?
+  choices:
+  - The CPU adds numbers wrongly under load
+  - It is read, add and write, and another thread can run between them
+  - Python runs threads in random order
+  answer: 1
+  explanation: Random order sounds like the culprit, but order alone isn't the problem. The problem is that one line is three steps, so another thread can read the old value before this one writes the new value.
+- prompt: "An API does `if stock > 0: stock -= 1`, with stock in Postgres, and runs as 4 worker processes. Does a Python `threading.Lock` fix the race?"
+  choices:
+  - No, it only coordinates threads inside one process
+  - Yes, the lock stops all races
+  - Only if the GIL is on
+  answer: 0
+  explanation: A lock feels like it should stop everything, but a `threading.Lock` lives in one process's memory, and the other 3 workers never see it. Make the database do it atomically, with a conditional UPDATE or a row lock.
+
+deck:
+- level: core
+  question: What is a race condition?
+  weak: When two threads run at the same time.
+  s15: A bug where the outcome depends on the timing of threads or processes accessing shared data, with at least one writing. Classic example, `count += 1` losing updates because read, add and write interleave.
+  s45: |-
+    A race condition happens when several threads or processes access shared state, at least one modifies it, and the correctness depends on the order in which their steps interleave. `count += 1` compiles to read, add and write; if two threads both read before either writes, one increment is lost. The general pattern is check-then-act, like "if there is stock, decrement it". The fix is to make the critical section atomic, using a mutex, an atomic instruction, or for data in a database a conditional update or row lock. Races are hard to find because they depend on timing and may appear only under load.
+  followup:
+    question: How would you find a race condition in practice?
+    answer: Look for shared mutable state touched by several threads or requests, especially check-then-act. Stress tests with many parallel requests help, as do tools like ThreadSanitizer, or Go's `-race` flag. Logs of impossible states, such as negative stock, are a strong hint.
+- level: why
+  question: Doesn't Python's GIL prevent race conditions?
+  weak: Yes, because only one thread runs at a time.
+  s15: No. The GIL means one thread runs Python bytecode at a time, but it can switch between bytecodes, and `x += 1` is several. It also does nothing for other processes or a shared database.
+  s45: |-
+    The GIL stops two threads executing Python bytecode simultaneously in a standard CPython build, but a thread can be switched out between bytecodes. `x += 1` is a load, an add and a store, so another thread can interleave and an update can be lost. The GIL also doesn't help with races between processes, like Gunicorn workers, or between servers sharing a database. And free-threaded Python builds remove the GIL entirely. So you still need locks, thread-safe structures like `queue.Queue`, or atomic operations in the database.
+  followup:
+    question: Which Python operations are safe without a lock?
+    answer: Some single operations on built-in types, like `list.append` or `dict[key] = value`, happen to be atomic in CPython, but relying on that is fragile. Use `threading.Lock`, `queue.Queue` or other thread-safe tools for shared state.
+- level: tradeoff
+  question: Lock in the application or atomic update in the database?
+  weak: Always use a lock.
+  s15: An application lock only works inside one process. For data in a database shared by many workers, use the database, with a conditional UPDATE, SELECT ... FOR UPDATE, or a unique constraint.
+  s45: |-
+    A mutex protects memory inside one process, so it's right for in-process state like a cache. Most web apps run several processes and machines that share a database, so a local lock can't see the other workers. There, push the atomicity into the database: a single conditional `UPDATE ... WHERE stock > 0` and checking the affected row count, `SELECT ... FOR UPDATE` inside a transaction, or a unique constraint that makes a duplicate fail. Distributed locks, for example in Redis, exist but are harder to get right, so I reach for them last.
+  followup:
+    question: What does SELECT ... FOR UPDATE do?
+    answer: Inside a transaction, it locks the selected rows, so other transactions trying to lock or update them wait until this one commits or rolls back. It turns check-then-act on those rows into a critical section.
+- level: scale
+  question: How do you prevent double-booking the last seat under heavy load?
+  weak: Check availability before booking.
+  s15: Make the check and the booking one atomic database step, such as a conditional update or a unique constraint on the seat, so the second request fails cleanly instead of overselling.
+  s45: |-
+    The bug is check-then-act across concurrent requests. I'd let the database arbitrate: `UPDATE seats SET holder = ? WHERE seat_id = ? AND holder IS NULL`, then check one row was affected, or a unique constraint on the seat in a bookings table, so the second insert fails. For very hot items I'd add a short reservation with an expiry and an idempotency key, so retries don't double-book. Application locks don't work across many servers, and a distributed lock adds a failure mode, so I'd use those only if the database can't express the rule.
+  followup:
+    question: What is an idempotency key for here?
+    answer: If a client retries after a timeout, the same key tells the server it's the same request, so it returns the first result instead of booking twice. The key is stored with a unique constraint.
+
+resources:
+- title: Core Dumped, "The Weirdest Bug in Programming - Race Conditions"
+  url: https://www.youtube.com/watch?v=bhpzTWtee2A
+  kind: video
+  level: beginner
+  minutes: 19
+
+deeper:
+  summary: Why races are rare in testing and common in production, and what "atomic" really means.
+  minutes: 3
+  text: |-
+    The window for a race is tiny: a few nanoseconds between a read and a write. In testing, with one user, it almost never opens. In production, with thousands of requests a second on many cores, it opens many times a day.
+
+    **Atomic** means "all or nothing, and nobody sees it half done". CPUs offer a few atomic instructions (module lesson on compare-and-swap); locks build bigger atomic blocks out of them; databases offer atomic statements and transactions.
+
+    Even reading can be unsafe: a 64-bit value written by one thread might, on some hardware, be read half-old and half-new by another. Languages define a **memory model** that says which reads are guaranteed to see which writes, and locks are how you get those guarantees.

@@ -268,3 +268,41 @@ twist:
 
 viz:
   title: "Pandas Data Cleaning Pipeline"
+
+complexity_story:
+  trigger: between 0 and 10,000 items
+  title: Why `df[mask]['col'] = x` Silently Drops Imputations (`SettingWithCopyWarning`)
+  summary: On `10,000` telemetry rows, chained indexing edits a temporary throwaway slice instead of the real DataFrame—and
+    imputing before filtering corrupts group medians.
+  rule: Sort/dedup cleanly, mutate columns strictly via `.loc[mask, col]` or `.fillna()`, and keep operations vectorized
+    in `O(N log N)`.
+stories:
+- id: pd-copy-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Imputed Null Latencies Vanished Silently Due to Chained Assignment
+  context: An ETL cleanup job patched null records using `clean_df[clean_df['latency'].isna()]['latency'] = 0`.
+  trap: Logs suppressed pandas warnings, so production stored unmodified `NaN`s and crashed downstream SQL NOT NULL
+    inserts.
+  resolution: Replacing chained slices with `.loc` or explicit `df = df.assign(...)` guaranteed deterministic in-place
+    cleaning.
+  takeaway: Never ignore `SettingWithCopyWarning`; always write via `.loc[row_mask, col]` or explicit `.copy()`.
+- id: pd-leak-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Computing Global Mean/Median Before Splitting Train vs Test or Removing Sentinel Outliers
+  context: An engineer imputed missing values using `-999` error codes still mixed inside numeric columns.
+  trap: Fake `-999` error sentinels dragged the computed median downward, skewing anomaly baselines across every
+    dashboard.
+  resolution: Replacing invalid/negative sentinels with `pd.NA` BEFORE computing group statistics kept distributions
+    accurate.
+  takeaway: Scrub domain sentinel errors to `NaN` first, then impute cleanly per group.
+- id: pd-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Reproducible Vectorized Ingestion Guarding ML Feature Pipelines
+  context: Daily model eval telemetry normalizes missing scores, deduplicates `test_id` keeping freshest records,
+    and sorts deterministically.
+  trap: Hand-rolled Python loops cleaning nested dicts grew flaky and hard to verify under edge null cases.
+  resolution: A 10-line vectorized Pandas pipeline handled 10,000 rows in <12ms with zero hidden mutations.
+  takeaway: Vectorized `.dropna` / `.fillna` / `.drop_duplicates` replace fragile nested Python loops cleanly.

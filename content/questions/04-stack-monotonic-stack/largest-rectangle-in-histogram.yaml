@@ -74,6 +74,16 @@ constraint_quiz:
     O(N · max height), trying every height level, is up to 10⁹ steps and depends on the
     values instead of the number of bars.
 
+speed_check:
+  steps: 1.0e+10
+
+scale:
+  n: 100000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        # Rising bars: every bar can stretch all the way to the right end.
+        return [sorted(rng.randint(5000, 10**4) for _ in range(n))]
 pattern_quiz:
   prompt: >-
     The answer for each bar depends on the nearest strictly shorter bar on its left and on
@@ -126,8 +136,8 @@ drills:
       never block anything to the right of `i`, because `i` is at least as short and closer.
       Whatever is left on top is the left blocker. Then push `i`.
 
-      This is the same stack the full solution uses. The left edge of each rectangle is
-      "one past the left blocker", and this drill is exactly how you find it.
+      That stack finds the exact left blocker of each bar: one index past its nearest strictly
+      shorter neighbor to the left.
     function:
       name: previousSmaller
       params: [{name: heights}]
@@ -197,8 +207,8 @@ drills:
       Each leftover bar's right boundary is the last index, `n - 1`, so pop them one by one
       and use `n` where the main loop used `i`. Forgetting this step is the classic bug: on a
       strictly increasing histogram like `[1, 2, 3, 4, 5]`, nothing is ever popped during the
-      scan, and the whole answer lives in the leftovers. (Appending a sentinel bar of height
-      0 at the end does this flush automatically, which is what the full solution does.)
+      scan, and the whole answer lives in the leftovers. (Or append a sentinel `0` height at
+      the end so the main loop flushes them automatically.)
     function:
       name: flushLeftovers
       params: [{name: heights}, {name: stack}]
@@ -297,6 +307,40 @@ solution:
                 best = max(best, heights[i] * (r - l + 1))
             return best
 
+ladder:
+- name: "Stretch every bar"
+  idea: "For each bar, walk left and right while bars are at least as tall. Area = height × width."
+  time: "O(N²)"
+  space: "O(1)"
+  same_as: brute_force
+- name: "Nearest smaller bar on each side"
+  idea: "Two stack passes find, for every bar, the first shorter bar on the left and on the right. The width is the gap between them."
+  time: "O(N)"
+  space: "O(N)"
+  code:
+    python: |
+      class Solution:
+          def largestRectangleArea(self, heights: List[int]) -> int:
+              n = len(heights)
+              left, right = [-1] * n, [n] * n
+              stack = []
+              for i in range(n):
+                  while stack and heights[stack[-1]] >= heights[i]:
+                      stack.pop()
+                  left[i] = stack[-1] if stack else -1
+                  stack.append(i)
+              stack = []
+              for i in range(n - 1, -1, -1):
+                  while stack and heights[stack[-1]] >= heights[i]:
+                      stack.pop()
+                  right[i] = stack[-1] if stack else n
+                  stack.append(i)
+              return max(heights[i] * (right[i] - left[i] - 1) for i in range(n))
+- name: "One stack pass"
+  idea: "Keep rising bars on a stack. When a shorter bar arrives, each popped bar knows both its edges, so its area is ready."
+  time: "O(N)"
+  space: "O(N)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "Every bar has width 1, heights can be zero, and I return just the maximum
   area. The rectangle has to be contiguous, and its height is limited by the shortest bar it
@@ -335,3 +379,37 @@ viz:
   stacks: [stack]
   stack_values: {stack: heights}
   watch: [best, h, top, left]
+
+complexity_story:
+  trigger: "10^5"
+  title: "Per-Bar Expansion Crashes 10^5 Flat Runs"
+  summary: >-
+    Scanning left and right from each bar hits O(N^2) (~10^10 checks) on flat or ascending
+    histograms, while sweeping height levels degrades on 10^4 bar heights.
+  rule: "Use one increasing monotonic index stack (plus a trailing 0 sentinel) so every bar computes area once in O(N)."
+
+stories:
+  - id: lrh-missing-end-flush-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Forgetting Leftover Stack Flush on Rising Sequences"
+    context: "A chart-viewport fitter shipped an increasing-stack rectangle finder without flushing trailing entries."
+    trap: "On strictly ascending bars `[1, 2, 3, 4, 5]`, zero bars ever popped inside the main loop—returning `0` instead of `9`."
+    resolution: "Append a sentinel height `0` at index `n` (or pop all remaining indices with right boundary `n` after the loop)."
+    takeaway: "Every increasing stack still holding entries at EOF needs a synthetic `0` flush to close open spans."
+  - id: lrh-wrong-width-from-popped-index
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Using Popped Index Instead of Previous Top for Width"
+    context: "Developer wrote `width = i - top` right after `top = stack.pop()`, forgetting tall bars already popped earlier."
+    trap: "On `[2, 1, 5, 6, 2, 3]`, popping `5` after `6` had already exited yielded width 1 instead of covering `6`'s column too (width 2, area 10)."
+    resolution: "After popping `top`, look at the *new* stack top: `width = i - stack[-1] - 1 if stack else i`."
+    takeaway: "The true left boundary sits one past the *remaining* stack top, covering every taller bar popped earlier."
+  - id: lrh-matrix-row-pipeline-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Packing Largest Free Regions in 2D Occupancy Grids"
+    context: "CAD layout tools and warehouse bin-packers find maximum empty rectangular zones inside binary occupancy grids."
+    trap: "Checking every pair of corners in 2D costs O(R^2 * C^2)."
+    resolution: "Accumulate column heights row-by-row and feed each row into this O(C) stack pass for total O(R * C) runtime."
+    takeaway: "Once you master 1D histogram boundaries, 2D maximal rectangle problems fold directly into one stack pass per row."

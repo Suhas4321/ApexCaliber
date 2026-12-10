@@ -565,3 +565,42 @@ journey:
     : cache_hits,\n            \"root_queries\": root_queries,\n            \"resolved_ips\"\
     : resolved_ips,\n            \"cache_hit_rate\": rate,\n            \"final_cache\"\
     : resolver_cache,\n        }\n"
+
+complexity_story:
+  trigger: len(queries) <= 1000
+  title: Why Ignoring DNS TTL Caching Turns `1,000` Microservice Calls Into Slow Root Lookups
+  summary: Resolving `1,000` queries across recursive DNS (`O(Q)`) avoids external Root -> TLD -> Authoritative
+    UDP trips whenever valid `expires_at > now` TTL cache entries hit—yet expired (`now >= expires_at`) entries
+    must miss cleanly.
+  rule: Check `(domain in cache and now < ttl_expires_at)`; evict/refresh stale entries at `now >= expires_at` cleanly
+    before routing traffic.
+stories:
+- id: dns-unbounded-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: JVM / Python DNS Cache Ignored TTL and Routed Traffic to Decommissioned Old ALB IPs
+  context: An internal service cached resolved DNS IPs permanently in process memory without storing `expires_at
+    = now + ttl`.
+  trap: When AWS auto-scaled and rotated load-balancer IPs, pods kept hammering dead IP addresses for hours until
+    manual restart!
+  resolution: Tracking `expires_at = timestamp + ttl` on every cached record picked up blue/green IP swaps automatically
+    within TTL seconds.
+  takeaway: Cache DNS for performance, but strictly honor record TTL expiry so IP failovers actually work.
+- id: dns-zero-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Setting `TTL = 0` Across High-QPS Internal Services Exhausted CoreDNS Pods
+  context: Wanting instant failover, ops set internal microservice DNS TTLs to `0` seconds.
+  trap: Every single HTTP RPC call triggered full recursive DNS lookups, crushing Kubernetes `CoreDNS` CPU and hitting
+    conntrack UDP limits!
+  resolution: Using sensible `30s–60s` TTL caching dropped CoreDNS QPS by 95% while keeping failover clean.
+  takeaway: Tiny/zero DNS TTLs flood recursive resolvers; pick balanced 30–60s TTLs for hot internal calls.
+- id: dns-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Local Resolver Cache Saving 40ms Per Microservice Hop Across Multi-Region Traffic
+  context: Adding TTL-respecting recursive resolver caching in local sidecars dropped P95 inter-service lookup time
+    from 42ms to <0.3ms.
+  trap: Uncached UDP round trips across AZs previously added hidden tail jitter on every API request.
+  resolution: Clean cache-hit ratios (>98%) stabilized tail latencies and protected upstream authoritative servers.
+  takeaway: Recursive resolution hits Root->TLD->Auth only on cold or TTL-expired misses.

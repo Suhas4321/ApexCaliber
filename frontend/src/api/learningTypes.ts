@@ -1,3 +1,5 @@
+import type { StoryCase } from './types'
+
 export type LearningSummary = {
   concepts_mastered: number
   total_concepts: number
@@ -32,6 +34,7 @@ export type LearningPath = {
     position: number
     completed: boolean
     cue_card: CueCard | null
+    practice_challenges: Array<{ slug: string; title: string }>
     lessons: LessonStep[]
   }>
 }
@@ -40,18 +43,70 @@ export type LessonDetail = LessonStep & {
   module_id: string
   citadel_id: string
   passed_checks: number[]
-  content: {
+  content: LegacyLessonContent | LessonV3Content
+  /** Practice questions that use this lesson (soft link, never locked). */
+  practice_questions?: Array<{ slug: string; title: string; difficulty: string }>
+}
+
+/** The original lesson body (content/learning_paths.yaml). */
+export type LegacyLessonContent = {
+    format?: undefined
     situation: string
     explanation: string
     terms: Array<{ name: string; meaning: string }>
     worked_example: string
+    second_example_prompt: string
     second_example: string
     misconception: string
     visual: LessonVisual | null
     checks: Array<{ prompt: string; choices: string[] }>
     sources: string[]
-  }
+    stories?: StoryCase[]
 }
+
+// ── Curriculum v3 (content/<track>/…/*.lesson.yaml, backend/app/curriculum_schema.py) ──
+export type Level = 'beginner' | 'builder' | 'advanced'
+export type FlowFigure = {
+  kind: 'flow'; alt: string; caption?: string; motion: 'dashes' | 'dot' | 'draw'
+  nodes: Array<{ id: string; label: string; sub?: string; accent?: boolean }>
+  edges: Array<{ from: string; to: string; label?: string }>
+}
+export type VectorFigure = { kind: 'vectors'; alt: string; caption?: string; points: Array<{ label: string; x: number; y: number; group?: string }>; query?: string }
+export type TokenFigure = { kind: 'tokens'; alt: string; caption?: string; rows: Array<Array<{ text: string; id?: number }>>; row_labels?: string[] }
+export type BarsFigure = { kind: 'bars'; alt: string; caption?: string; unit: 'percent' | 'plain'; bars: Array<{ label: string; value: number }> }
+export type CodeFigure = { kind: 'code'; alt: string; caption?: string; lang: 'python' | 'json' | 'http' | 'sql' | 'text'; code: string }
+export type CommandFigure = { kind: 'command'; alt: string; caption?: string; cmd: string; output: string; look: string }
+export type LessonFigure = FlowFigure | VectorFigure | TokenFigure | BarsFigure | CodeFigure | CommandFigure
+export type Predict = { prompt: string; choices: string[]; answer: number; reveal: string }
+export type InterviewCard = {
+  level: 'core' | 'why' | 'tradeoff' | 'scale'; question: string; weak: string; s15: string; s45: string
+  followup: { question: string; answer: string }
+}
+export type Resource = { title: string; url: string; kind: 'video' | 'article' | 'tool' | 'paper' | 'docs' | 'course'; level: Level; minutes: number }
+export type TextBlock = { text: string; figure?: LessonFigure }
+export type LessonV3Content = {
+  format: 'v3'
+  tier: 'A' | 'B' | 'C'
+  level: Level
+  fast_track: boolean
+  minutes: number
+  as_of?: string
+  sources: Array<{ title: string; url: string }>
+  question?: string
+  idea?: TextBlock
+  analogy?: TextBlock & { breaks: string }
+  example?: TextBlock
+  visual?: { intro?: string; figure?: LessonFigure; simulator?: { component: 'SamplingSimulator' | 'AttentionSimulator' | 'RetrievalPipelineSimulator' | 'AgentLoopFlow' | 'TrustBoundarySimulator' | 'RoundRobinSimulator' | 'InterleavingSimulator' | 'DeadlockSimulator' | 'PageFaultSimulator'; alt: string; config: Record<string, unknown> }; predict: Predict[] }
+  real_life?: { use: string; story: { label: 'illustrative' | 'cited'; text: string; source?: { title: string; url: string } }; figure?: LessonFigure }
+  engineer_note?: string
+  reference?: { intro?: string; bullets: string[]; table?: { columns: string[]; rows: string[][] }; figure?: LessonFigure }
+  checks: Array<{ prompt: string; choices: string[] }>
+  deck: InterviewCard[]
+  resources: Resource[]
+  deeper?: { summary: string; minutes: number; text: string }
+}
+
+export const isV3 = (c: LessonDetail['content']): c is LessonV3Content => c.format === 'v3'
 
 export type CheckResult = {
   correct: boolean
@@ -61,7 +116,7 @@ export type CheckResult = {
 }
 
 export type LessonVisual = {
-  kind: 'race' | 'join' | 'model'
+  kind: 'race' | 'join' | 'model' | 'growth'
   title: string
   tracks: Array<{
     id: string

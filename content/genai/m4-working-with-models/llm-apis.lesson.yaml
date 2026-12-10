@@ -1,0 +1,184 @@
+id: genai-m4-llm-apis
+track: genai
+module: genai-m4
+title: 'LLM APIs: roles, streaming, errors and retries'
+summary: A model API call is a list of messages with roles, sent in full every time. Learn what to stream, which errors to retry, and how long to wait.
+tier: B
+level: builder
+fast_track: true
+position: 1
+minutes: 8
+prereqs: [genai-m1-sampling, genai-m1-context-window]
+as_of: 2026-12
+sources:
+- title: Claude API docs, "Errors"
+  url: https://platform.claude.com/docs/en/api/errors
+- title: Claude API docs, "Rate limits"
+  url: https://platform.claude.com/docs/en/api/rate-limits
+- title: Claude API docs, "Streaming messages"
+  url: https://platform.claude.com/docs/en/build-with-claude/streaming
+
+question: Your app calls a model API and works fine on your laptop. What breaks when a thousand people use it at once?
+
+idea:
+  text: |-
+    A chat API call sends a list of **messages**, each with a **role**: `user` for the person, `assistant` for the model's earlier replies. Instructions go in a **system** prompt, a separate field in some APIs and a message with role `system` in others.
+
+    The API is **stateless**: it remembers nothing between calls, so you send the whole conversation every time. Ask it to **stream** and the reply arrives token by token, as server-sent events.
+  figure:
+    kind: code
+    alt: A request body with a model name, a token limit, a system prompt, three messages with user and assistant roles, and stream set to true.
+    caption: One request carries the whole conversation so far.
+    lang: json
+    code: |-
+      {
+        "model": "your-model-id",
+        "max_tokens": 300,
+        "system": "You answer billing questions for a bike shop.",
+        "messages": [
+          {"role": "user", "content": "Why was I charged twice?"},
+          {"role": "assistant", "content": "Sorry! Which date?"},
+          {"role": "user", "content": "3 March"}
+        ],
+        "stream": true
+      }
+
+analogy:
+  text: |-
+    Think of ordering at a busy counter that never remembers you. Every slip has to carry the whole order, and when the kitchen says "busy, come back in a moment", you wait before asking again instead of shouting.
+  breaks: |-
+    A real counter learns its regulars. The API learns nothing from your calls; anything it should know has to be in the request.
+  figure:
+    kind: flow
+    alt: "A request gets a 429 busy reply, the app waits, retries, and then gets a 200 OK."
+    caption: A busy reply means wait, then try again.
+    motion: dot
+    nodes:
+    - {id: req, label: Send request}
+    - {id: busy, label: 429 rate limited, sub: or 529 overloaded}
+    - {id: wait, label: Wait, sub: "as told, or backoff"}
+    - {id: ok, label: 200 OK, accent: true}
+    edges:
+    - {from: req, to: busy}
+    - {from: busy, to: wait}
+    - {from: wait, to: ok, label: retry}
+
+example:
+  text: |-
+    Some errors pass if you try again: 429 (rate limit), 500 and above, 529 (overloaded) and timeouts. Others fail the same way every time, such as 400 (bad request) and 401 (bad key), so retrying them only wastes calls.
+
+    For the ones worth retrying, wait longer each time: 0.5 s, then 1, 2, 4, capped at 8. That is **exponential backoff**, and Anthropic's own SDK uses this 0.5 to 8 second range. Add a little randomness (**jitter**) so many clients that failed together do not all retry at the same instant.
+  figure:
+    kind: bars
+    alt: "Wait before each retry with exponential backoff: 0.5 seconds, then 1, 2 and 4 seconds."
+    caption: Seconds to wait before each retry, doubling each time.
+    unit: plain
+    bars:
+    - {label: Retry 1, value: 0.5}
+    - {label: Retry 2, value: 1}
+    - {label: Retry 3, value: 2}
+    - {label: Retry 4, value: 4}
+
+visual:
+  intro: Here is what a rate-limited reply looks like, in the shape the Claude API docs describe.
+  figure:
+    kind: code
+    alt: An HTTP 429 Too Many Requests response with a retry-after header of 12 and an error body of type rate_limit_error.
+    caption: The status, a header saying how long to wait, and a typed error.
+    lang: http
+    code: |-
+      HTTP/1.1 429 Too Many Requests
+      retry-after: 12
+
+      {
+        "type": "error",
+        "error": {
+          "type": "rate_limit_error",
+          "message": "..."
+        }
+      }
+  predict:
+  - prompt: Your call gets this reply. What should your code do?
+    choices:
+    - Retry right away
+    - Give up and show the user an error
+    - Wait about 12 seconds, then retry
+    answer: 2
+    reveal: Wait about 12 seconds, then retry. The `retry-after` header says how long the limit lasts; retrying sooner just earns another 429.
+  - prompt: Which of these errors is worth retrying?
+    choices:
+    - 529 overloaded
+    - 401 authentication error
+    - 400 invalid request
+    answer: 0
+    reveal: 529 overloaded. The docs describe it as the API being temporarily overloaded, so a later try can pass. A bad key or a malformed request fails the same way every time.
+
+real_life:
+  use: |-
+    Every LLM feature wraps its calls in timeouts, retries and limits. Official SDKs already retry some errors (Anthropic's Python SDK retries twice by default), so check what yours does before adding your own loop.
+
+    Rate limits are counted per minute, in requests and in input and output tokens, so one long prompt can hit a limit that many short ones would not.
+  story:
+    label: illustrative
+    text: |-
+      A team wrapped the SDK in its own five-try retry loop, not knowing the SDK already retried twice. During a provider slowdown each click became up to fifteen calls, which made the rate-limit errors worse.
+
+      They removed the outer loop, set one overall deadline per request, and showed users a clear "try again in a moment" message.
+
+engineer_note: Log the request ID, model, token counts and latency of every call. A stream can fail after a 200 OK, so handle error events mid-stream as well.
+
+checks:
+- prompt: Your chat app sends only the newest user message on each turn. What happens?
+  choices:
+  - The model forgets the earlier conversation
+  - The API rejects the request
+  - The provider fills in the history for you
+  answer: 0
+  explanation: '"The provider fills it in" is the tempting guess. The API is stateless: it sees only what is in the request, so your app must send the history each time.'
+- prompt: Why add random jitter to retry delays?
+  choices:
+  - It makes each retry cheaper
+  - It hides errors from the logs
+  - So clients that failed together do not all retry at the same moment
+  answer: 2
+  explanation: Without jitter, every client that failed at once retries at once, and hits the limit again together. Jitter spreads them out; it does not change the price or the logs.
+
+deck:
+- level: core
+  question: Walk me through calling an LLM API in production.
+  weak: I call the API and return the text.
+  s15: Send the system prompt and full history with a token limit, stream the reply, and set a timeout. Retry 429, 5xx and overload errors with backoff and jitter, honouring retry-after; never retry bad requests. Log usage.
+  s45: |-
+    The API is stateless, so each call carries the system prompt, the conversation so far and a max_tokens limit, trimmed to fit the context window. I stream the reply so users see words early, and set a timeout on every call. Errors split in two: rate limits, server errors, overloads and timeouts can pass on a retry, so I retry them with exponential backoff and jitter and follow the retry-after header; bad requests and bad keys never pass, so I fail fast. I check how many retries the SDK already does so I do not stack loops. I log request IDs, token counts and latency.
+  followup:
+    question: How do you stay under rate limits?
+    answer: Limits are per minute, in requests and in input and output tokens. I count tokens before sending, cap concurrency, queue bursts, cache repeated work and back off on 429. If I still hit them often, I ask the provider for a higher tier.
+- level: why
+  question: Why stream the response?
+  weak: Because it is faster.
+  s15: The model writes token by token. Streaming shows the first words long before the reply is finished, so the app feels quick and users can stop it early. The total time does not drop.
+  s45: |-
+    A model produces one token at a time, so a long answer can take many seconds to finish. Without streaming, the user stares at a spinner for all of it. With streaming, the server sends each piece as server-sent events, and the first words appear in a fraction of that time, which is what people notice. It also lets users cancel a reply going the wrong way. The cost: errors can arrive after a 200 OK, you handle partial output, and you cannot validate a JSON reply until it is complete.
+  followup:
+    question: What is hard about streaming?
+    answer: Errors can arrive mid-stream after a 200, so you need error events and cleanup. You cannot validate structured output until it ends. Proxies and load balancers may buffer the stream, and client disconnects should cancel the model call to save tokens.
+
+resources:
+- title: Claude API docs, "Errors" (status codes and retries)
+  url: https://platform.claude.com/docs/en/api/errors
+  kind: docs
+  level: builder
+  minutes: 10
+- title: Claude API docs, "Streaming messages"
+  url: https://platform.claude.com/docs/en/build-with-claude/streaming
+  kind: docs
+  level: builder
+  minutes: 15
+
+deeper:
+  summary: The event order inside a stream, and what rate limits actually count.
+  minutes: 2
+  text: |-
+    A Claude stream starts with `message_start`. Each content block then sends `content_block_start`, one or more `content_block_delta` events carrying text, and `content_block_stop`. A `message_delta` and a `message_stop` end it, and `ping` events can appear anywhere.
+
+    Rate limits are measured per model class in requests per minute and input and output tokens per minute. The input count covers uncached tokens only, so prompt caching also helps you stay under the limit.

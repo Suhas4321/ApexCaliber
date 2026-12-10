@@ -277,3 +277,40 @@ twist:
 
 viz:
   title: "Factory Singleton Lifecycle"
+
+complexity_story:
+  trigger: between 0 and 200 items
+  title: Why Hardcoded Provider Constructors Fail Multi-Model Migrations
+  summary: Constructing OpenAI or Anthropic SDK clients inline across handlers prevents central key validation and
+    failover—even on `<= 200` prompt batches—whereas a Registry Factory instantiates cleanly in `O(1)` per request.
+  rule: Map provider names to lightweight client classes in a registry dict and raise explicit `ValueError` on unknown
+    keys.
+stories:
+- id: fac-hardcode-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Rate-Limit Switchover Missed Two Endpoints That Hardcoded Direct OpenAI Calls
+  context: During an upstream outage, ops flipped the config flag from `openai` to `anthropic`, expecting all endpoints
+    to failover.
+  trap: Two endpoints bypassed the helper and constructed `OpenAIClient()` directly, dropping 40% of live user traffic.
+  resolution: Routing every instantiation through `ProviderFactory.create(name)` made single-config switchover 100%
+    effective.
+  takeaway: Never instantiate interchangeable vendor SDKs inline; enforce one factory entry point.
+- id: fac-reinit-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Spinning Up Heavy TLS Connection Pools Inside a Per-Prompt Factory Loop
+  context: A developer created brand-new SDK client instances with fresh TCP/TLS pools for all 200 prompts in a
+    batch.
+  trap: TLS handshakes added 120ms overhead per prompt and leaked unclosed sockets.
+  resolution: Caching client singletons or reusing HTTP sessions inside the factory eliminated repeated handshakes.
+  takeaway: Separate object selection (Factory) from pooled HTTP transport reuse.
+- id: fac-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Pluggable Local Ollama vs Cloud Model Switching for CI & Prod
+  context: An AI service runs against cheap mock/local providers in pytest and Claude/GPT in production using a
+    single environment string.
+  trap: Vendor SDK imports littered tests and broke offline developer laptops.
+  resolution: Factory-resolved providers allowed zero-network unit runs with deterministic response stubs in CI.
+  takeaway: Factories decouple runtime configuration from vendor-specific constructor details.

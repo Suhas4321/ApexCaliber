@@ -73,6 +73,18 @@ constraint_quiz:
     cost of sorting, and the input is already sorted). O(1) is impossible: without looking
     at any element you can't know whether target is present.
 
+speed_check:
+  steps: 1.0e+04
+  note: "Time is fine, but the problem demands O(log N): about 14 checks instead of 10,000."
+
+scale:
+  n: 10000
+  count_n: 200
+  make: |
+    def make(n, rng):
+        # The target is absent, so a scan has to look at every value.
+        nums = sorted(rng.sample(range(-9999, 9999), n))
+        return [nums, 9999]
 pattern_quiz:
   prompt: The array is sorted, values are unique, and you need O(log n). Which pattern fits?
   options:
@@ -117,10 +129,9 @@ drills:
       (`lo = mid + 1`). Starting from `lo, hi = 0, n - 1`, return the **size of the search
       space** (`hi - lo + 1`) at the start of every iteration.
 
-      This is the skeleton of every binary search in this world: two indices that bound the
-      remaining candidates, a loop that runs **while the range is non-empty** (`lo <= hi`,
-      so a one-element range is still checked), and a midpoint computed as
-      `lo + (hi - lo) // 2`. The output shows why it is O(log N): 8 → 4 → 2 → 1.
+      Two indices `[lo..hi]` bound the remaining candidates cleanly: keep looping **while the
+      range is non-empty** (`lo <= hi`, so a single element is still probed) and compute
+      `lo + (hi - lo) // 2` so large bounds never overflow. Watch the range halve: 8 → 4 → 2 → 1.
     function:
       name: searchSpaceSizes
       params: [{name: n}]
@@ -282,6 +293,17 @@ solution:
                     return i
             return -1
 
+ladder:
+- name: "Scan left to right"
+  idea: "Check every value until you find the target."
+  time: "O(N)"
+  space: "O(1)"
+  same_as: brute_force
+- name: "Halve the range"
+  idea: "Compare with the middle value and throw away the half that cannot hold the target."
+  time: "O(log N)"
+  space: "O(1)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "The array is sorted ascending with unique values, I return the index of
   target or -1 if it's missing, and the requirement is O(log n). Can the array be empty? The
@@ -329,3 +351,37 @@ viz:
     8: "nums[mid] is smaller than target; eliminate the left half by setting lo = mid + 1."
     11: "nums[mid] is larger than target; eliminate the right half by setting hi = mid - 1."
     12: "Search interval exhausted (lo > hi); target does not exist in array."
+
+complexity_story:
+  trigger: "10^4"
+  title: "Linear Probing Wastes Cycles Even at 10^4 Log Pages"
+  summary: >-
+    Scanning 10^4 sorted entries one by one costs up to 10,000 reads on misses, whereas
+    halving bounds resolves any sorted array or storage index page in <= 14 probes.
+  rule: "Maintain an inclusive `[lo, hi]` interval (or half-open `[lo, hi)`) and cut one half on each comparison."
+
+stories:
+  - id: bs-bloch-overflow-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Integer Overflow Inside `(lo + hi) / 2` Exposed After 9 Years"
+    context: "Java's JDK `Arrays.binarySearch` shipped `(low + high) / 2` in standard library code for nearly a decade."
+    trap: "Once arrays crossed ~1.1B elements in 32-bit systems, `low + high` wrapped negative—producing a negative array index crash."
+    resolution: "Compute `lo + (hi - lo) // 2` (or unsigned shift `>>> 1`) so intermediate sums never exceed the upper bound."
+    takeaway: "Always compute `lo + (hi - lo) // 2` in fixed-width languages and interviews—even if Python bigints hide it."
+  - id: bs-missing-plus-minus-one-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Setting `lo = mid` or `hi = mid` Inside a `lo <= hi` Loop"
+    context: "A developer mixed open and closed interval updates inside an exact-match search."
+    trap: "When `lo == hi` didn't match target, writing `hi = mid` looped forever on the last 1–2 elements, timing out workers."
+    resolution: "Pair `while lo <= hi` strictly with exclusive moves `lo = mid + 1` and `hi = mid - 1` so intervals strictly shrink."
+    takeaway: "Match loop condition to updates: `lo <= hi` shrinks by `+1 / -1`; `lo < hi` keeps one candidate at `hi = mid`."
+  - id: bs-sstable-kafka-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Kafka Offset Indexes & SSTable Block Locators"
+    context: "RocksDB SSTable index blocks and Kafka `.index` files map sparse byte offsets sorted in memory."
+    trap: "Sequential scans across sparse index pages add millisecond tail spikes under random point lookups."
+    resolution: "Halving sorted index arrays locates the nearest offset block in logarithmic probes with zero extra heap allocation."
+    takeaway: "Whenever records are strictly ordered on disk or RAM, logarithmic halving beats linear probing at every scale."

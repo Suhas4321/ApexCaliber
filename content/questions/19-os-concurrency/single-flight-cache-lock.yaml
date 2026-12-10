@@ -273,3 +273,43 @@ twist:
 
 viz:
   title: "Single Flight Concurrency Lock & Coalesce Timeline"
+
+complexity_story:
+  trigger: len(requests) <= 100
+  title: Why 100 Simultaneous Cache Misses Trigger a Stampede That Kills Upstream Databases
+  summary: When a hot cache key expires and `100` concurrent coroutines miss at once, all `100` slam the upstream
+    DB/LLM simultaneously—whereas per-key Single-Flight coalescing executes `1` upstream fetch (`O(K)` unique keys).
+  rule: Track an in-flight `asyncio.Future`/task per cache key so concurrent callers await the single shared flight
+    instead of querying downstream redundantly.
+stories:
+- id: sf-exp-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: 1-Minute TTL Expiry on Homepage Config Fired 1,400 Identical DB Queries in 50ms
+  context: 'A high-traffic catalog endpoint cached homepage banners with naive cache-aside (`if miss: db.query()`)
+    without request coalescing.'
+  trap: Every 60 seconds when the key expired, 1,400 concurrent requests saw cache-miss together and brought Postgres
+    CPU to 100%.
+  resolution: Adding a Single-Flight future registry per key coalesced all 1,400 callers behind 1 shared DB query.
+  takeaway: Cache-aside without Single-Flight collapses on hot key expiry—coalesce concurrent in-flight misses per
+    key.
+- id: sf-global-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Using One Global Lock Across ALL Keys Instead of Per-Key Coalescing
+  context: To prevent duplicate misses on `keyA`, a developer put a single shared mutex around the entire fetch
+    block.
+  trap: Users querying completely unrelated `keyB` and `keyC` sat blocked behind `keyA`'s slow upstream query!
+  resolution: Keying in-flight futures by `in_flight[key]` isolated contention strictly per cache key while unrelated
+    keys ran fully in parallel.
+  takeaway: Never use a coarse global lock for cache coalescing; isolate in-flight Futures by key.
+- id: sf-cleanup-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Error-Safe `try/finally` Single-Flight Registry That Never Poisons Keys on Failure
+  context: Ensuring the leader coroutine clears `in_flight.pop(key, None)` inside `finally:`—even when the upstream
+    DB throws—kept transient failures recoverable.
+  trap: Waiters failing to clean up poisoned keys previously stuck forever waiting on dead futures.
+  resolution: Using `try/finally` cleanup plus shared exception propagation gave rock-solid request coalescing across
+    10,000+ RPS.
+  takeaway: Always pop per-key in-flight markers in `finally:` so one failed fetch never permanently locks a key.

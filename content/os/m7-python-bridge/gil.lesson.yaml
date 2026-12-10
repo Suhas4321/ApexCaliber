@@ -1,0 +1,142 @@
+id: os-m7-gil
+track: os
+module: os-m7
+title: "The GIL: why threads don't speed up CPU work in Python"
+summary: Python threads are real OS threads, yet four of them won't crunch numbers four times faster. Why the GIL exists, when it lets go, and what free-threaded Python changes.
+tier: B
+level: builder
+fast_track: true
+position: 1
+minutes: 8
+as_of: 2026-12
+prereqs: [os-m3-race-conditions, os-m2-concurrency-vs-parallelism]
+sources:
+- title: Python docs, Glossary (global interpreter lock)
+  url: https://docs.python.org/3/glossary.html
+- title: PEP 703, Making the Global Interpreter Lock Optional in CPython
+  url: https://peps.python.org/pep-0703/
+- title: PEP 779, Criteria for supported status for free-threaded Python
+  url: https://peps.python.org/pep-0779/
+- title: Python docs, Python support for free threading
+  url: https://docs.python.org/3/howto/free-threading-python.html
+
+question: Your laptop has 8 cores. You split a slow number-crunching loop across 4 Python threads, and it runs no faster, sometimes slower. Are Python threads fake?
+
+idea:
+  text: |-
+    No, they're real OS threads. But standard CPython has a **global interpreter lock** (GIL): a thread must hold it to run Python code, so only one thread runs Python bytecode at a time.
+
+    Why? Every Python object carries a **reference count**, the number of variables pointing at it, and it's freed when that count hits zero. Two threads updating the same count at once is a race condition (module 3) that could free an object still in use, and one big lock is the simplest, fastest fix for single-threaded code.
+
+    The GIL is **released while a thread waits**: on a socket, a file, `time.sleep`, or inside many C libraries like NumPy during heavy work. So threads still help when your program mostly waits; they don't help when it mostly computes in pure Python.
+  figure:
+    kind: flow
+    alt: "Thread A holds the GIL and runs Python code. When it starts waiting on the network it releases the GIL, and thread B takes it and runs. A pure-Python loop is forced to hand over about every 5 milliseconds."
+    caption: One holder at a time. Waiting releases it; computing only gives it up on a timer.
+    motion: dot
+    nodes:
+    - {id: a, label: Thread A runs, sub: holds the GIL, accent: true}
+    - {id: wait, label: A waits on I/O, sub: releases the GIL}
+    - {id: b, label: Thread B runs, sub: takes the GIL}
+    - {id: swap, label: Or every ~5 ms, sub: forced hand-over}
+    edges:
+    - {from: a, to: wait}
+    - {from: wait, to: b}
+    - {from: b, to: swap}
+
+analogy:
+  text: |-
+    A panel discussion with one microphone. Anyone may speak, but only whoever holds the mic.
+
+    When a speaker stops to look something up, they pass the mic on, and nobody waits. If everyone wants to talk non-stop, the mic just rotates, and the panel says no more per minute than one speaker would.
+  breaks: |-
+    Panelists can think in parallel while one talks. Threads stuck behind the GIL can't run any Python at all, though C code that released the GIL keeps running.
+
+example:
+  text: |-
+    A FastAPI service has two slow jobs. One calls three partner APIs, about 300 ms each, mostly waiting. Run in three threads, the calls overlap and finish in about 300 ms instead of 900 ms.
+
+    The other resizes images with a pure-Python loop, about one second each. Three threads still take about three seconds, because only one can compute at a time. Three processes, each with its own interpreter and its own GIL, can take about one second on three cores.
+
+visual:
+  intro: "Three CPU-heavy tasks of about one second each, on a machine with spare cores. Worked out from the Python glossary's own example, not measured."
+  figure:
+    kind: bars
+    alt: "Seconds to finish three one-second CPU tasks: about 3 in one thread, about 3 in three threads, about 1 in three processes."
+    caption: Threads share one GIL; processes each have their own.
+    unit: plain
+    bars:
+    - {label: One thread, value: 3}
+    - {label: Three threads, value: 3}
+    - {label: Three processes, value: 1}
+  predict:
+  - prompt: A script downloads 100 web pages with `requests`, one at a time, and takes 50 seconds. It's moved to a pool of 10 threads. About how long now?
+    choices:
+    - About 0.5 seconds
+    - Still about 50 seconds, because of the GIL
+    - About 5 seconds; each thread releases the GIL while it waits on the network
+    answer: 2
+    reveal: The work is almost all waiting, and waiting releases the GIL, so 10 downloads overlap at a time. That's roughly a 10× speed-up, limited by the pool size and the network, not by the GIL.
+
+real_life:
+  use: |-
+    FastAPI runs plain `def` endpoints in a thread pool, which works well for endpoints that wait on a database or another service. A CPU-heavy `def` endpoint is different: it holds the GIL and slows every other thread in that worker process. That's why Python servers scale across cores with several worker processes (Uvicorn's or Gunicorn's `--workers`), and why heavy computation goes to a process pool or a task queue.
+  story:
+    label: illustrative
+    text: |-
+      A team moved PDF report generation, pure-Python and CPU-heavy, from one thread to eight, expecting an 8× speed-up. Throughput barely changed, and API latency got worse because report threads kept taking the GIL.
+
+      Moving reports to a `ProcessPoolExecutor` with four workers made them about four times faster and left the API responsive.
+
+engineer_note: Ask "is this code waiting or computing?" Threads or asyncio for waiting; processes, or a library like NumPy that releases the GIL, for computing.
+
+checks:
+- prompt: Two threads each run `counter += 1` a million times on a shared counter. Does the GIL guarantee the final value is 2,000,000?
+  choices:
+  - Yes, the GIL makes every Python statement atomic
+  - No; `counter += 1` is several bytecode steps, and a thread switch can happen between them
+  - Yes, but only on one core
+  answer: 1
+  explanation: The GIL protects the interpreter's own internals, like reference counts, not your code's logic. `+=` reads, adds and writes in separate steps, so the race from module 3 is still possible; use a `threading.Lock`.
+
+deck:
+- level: core
+  question: What is the GIL, and why does Python have it?
+  weak: It stops Python from using threads.
+  s15: A lock in CPython that lets only one thread execute Python bytecode at a time. It exists to keep reference counting and other interpreter internals safe without fine-grained locks, which kept single-threaded code fast and C extensions simple.
+  s45: |-
+    CPython manages memory with reference counts on every object. Updating them from several threads without protection would corrupt them, freeing live objects or leaking dead ones. Rather than lock every object, CPython uses one global lock: a thread must hold the GIL to run Python bytecode. It's released during blocking I/O and by many C extensions during long operations, and a running thread is asked to hand it over about every 5 ms. So I/O-bound programs still benefit from threads, while CPU-bound pure-Python code doesn't. For CPU work I'd use multiprocessing or a GIL-releasing library, and free-threaded builds are now an option too.
+  followup:
+    question: Does the GIL make your code thread-safe?
+    answer: No. It protects the interpreter, not your logic. Operations like `x += 1` or check-then-act sequences span several bytecodes, and threads can switch between them, so you still need locks.
+- level: tradeoff
+  question: Should you switch to free-threaded Python?
+  weak: Yes, it removes the GIL so everything is faster.
+  s15: It lets threads run Python in parallel on many cores, which helps CPU-bound threaded code. But single-threaded code runs a bit slower, and some C extensions aren't ready yet and re-enable the GIL. Measure before switching.
+  s45: |-
+    Free-threaded CPython, the separate `t` build, has been officially supported since Python 3.14, though the standard build still has the GIL. It can give real multi-core speed-ups for CPU-bound code that already uses threads. The costs are some single-threaded overhead, extensions that must be marked as supporting free threading or the GIL is re-enabled at import, and the fact that your own code now faces real parallel races, so shared data needs locks. For a typical web service, which is I/O-bound and scales with processes, the benefit is small today. For CPU-heavy threaded workloads, it's worth benchmarking.
+  followup:
+    question: How do you check whether the GIL is enabled at run time?
+    answer: On Python 3.13 and later, `sys._is_gil_enabled()` returns whether it's on. A free-threaded build can still turn it on, for example if an extension that doesn't support free threading is imported.
+
+deeper:
+  summary: How free-threaded Python removes the GIL and what it costs (PEP 703 in plain words).
+  minutes: 4
+  text: |-
+    PEP 703 replaces the single lock with several cheaper techniques. **Biased reference counting** lets the thread that created an object update its count without atomic operations, and other threads use slower atomic updates. **Immortal objects**, like `None` and small integers, never change their counts at all.
+
+    Built-in containers like `dict` and `list` get their own lightweight locks, so concurrent use doesn't corrupt them. Your code's logic is still your responsibility: two threads doing check-then-act on a dict can still race.
+
+    The result is a separate build, installed as `python3.14t` or `python3.15t`, that runs threads truly in parallel. Single-threaded code pays some overhead, and extensions must declare support or the interpreter turns the GIL back on.
+
+resources:
+- title: Core Dumped, "Why Python Is Removing The GIL"
+  url: https://www.youtube.com/watch?v=UXwoAKB-SvE
+  kind: video
+  level: builder
+  minutes: 14
+- title: Python docs, Python support for free threading
+  url: https://docs.python.org/3/howto/free-threading-python.html
+  kind: docs
+  level: advanced
+  minutes: 15

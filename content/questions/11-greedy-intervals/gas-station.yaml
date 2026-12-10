@@ -81,6 +81,9 @@ constraint_quiz:
     O(N) per candidate start is just the brute force again. A single pass with the reset
     trick is O(N), because each station is visited exactly once.
 
+speed_check:
+  steps: 1.0e+10
+
 pattern_quiz:
   prompt: >-
     A circular list of gains and costs; find the unique start where the running balance
@@ -165,8 +168,7 @@ drills:
       The reason you may skip straight to `i + 1`: every station between the old candidate
       and `i` was reached with fuel to spare, so starting there with an empty tank can only
       be worse, and it would also die at `i`. Notice the last candidate can be invalid (even
-      `n`) when there isn't enough gas in total; that's why the full solution also checks
-      the totals.
+      `n`) when there isn't enough gas in total; checking the overall net surplus confirms whether a loop closes.
     function:
       name: resetStarts
       params: [{name: gas}, {name: cost}]
@@ -304,6 +306,17 @@ solution:
                     return s
             return -1
 
+ladder:
+- name: "Try every start"
+  idea: "From each station, drive around until the tank goes negative."
+  time: "O(N²)"
+  space: "O(1)"
+  same_as: brute_force
+- name: "One pass, restart after a failure"
+  idea: "If you run dry at station i, no start between the last start and i can work either, so restart at i + 1."
+  time: "O(N)"
+  space: "O(1)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So the route is circular, I start with an empty tank, cost[i] is the fuel to
   go from i to i plus one, and arriving with exactly zero fuel is fine? I return the unique
@@ -343,3 +356,35 @@ viz:
   arrays: [gas, cost]
   pointers: [i, start]
   watch: [tank, start]
+
+complexity_story:
+  trigger: "n <= 10^5"
+  title: "Why 100,000 Stations Break Simulation From Every Start"
+  summary: "Trying a circular drive from every station costs up to N * N / 2 = 5,000,000,000 steps—guaranteed timeout on 10^5 routes."
+  rule: "Track total net gas alongside current tank; when tank drops below zero at `i`, jump start straight to `i + 1` in `O(N)`."
+
+stories:
+  - id: gas-step-one-timeout
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Restarting Just One Stop Later Causes an O(N^2) Storm"
+    context: "A ring-buffer replication job restarted at `start + 1` whenever buffer credits ran negative at shard `i`."
+    trap: "On degraded 100k-shard rings, stepping `start` forward by 1 triggered 5 billion checks and stalled health sweeps."
+    resolution: "Jump `start = i + 1` and reset `tank = 0`—every intermediate stop reached with surplus fuel would also die at `i`."
+    takeaway: "Whenever cumulative tank turns negative at `i`, skip the entire `[start..i]` block at once."
+  - id: gas-no-global-check-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Accepting the Surviving Start Without Checking Global Net Fuel"
+    context: "A delivery dispatch script returned `start` cleanly upon reaching `n - 1` without checking total fuel balance."
+    trap: "When `sum(gas) < sum(cost)`, routes survived to `n - 1` yet ran dry on the wrap-around leg back to stop `0`."
+    resolution: "Accumulate `total += gas[i] - cost[i]` across all stations and return `-1` if `total < 0`."
+    takeaway: "Local tank survival proves the suffix works; global balance `total >= 0` proves the circular wrap closes."
+  - id: gas-single-pass-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Single-Pass Deficit Reset Across Circular Shards"
+    context: "An energy grid controller tracks cumulative surplus while advancing one recovery cursor whenever local reserves hit negative."
+    trap: "Explicit circular array duplication (`nums + nums`) doubles memory and invites subtle `2 * n` index bugs."
+    resolution: "Maintain two scalars `(total, tank)` and one pointer `start` over a single read-only `O(N)` pass."
+    takeaway: "Combine `total >= 0` feasibility with `start = i + 1` local resets to avoid copying or wrapping arrays."

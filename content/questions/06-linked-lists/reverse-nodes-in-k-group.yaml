@@ -86,6 +86,16 @@ constraint_quiz:
     reversing in place visits each node a constant number of times (once to count, once to
     reverse) with a handful of pointers: O(N) time, O(1) space.
 
+speed_check:
+  steps: 5.0e+03
+  note: "Time is fine. The follow-up asks for O(1) extra memory."
+
+scale:
+  n: 5000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        return [[rng.randint(0, 1000) for _ in range(n)], 3]
 pattern_quiz:
   prompt: >-
     You must reverse a linked list in consecutive chunks of k nodes, leave a short final
@@ -140,9 +150,8 @@ drills:
       `k` steps to reach `kth`, record it, and continue from `kth`. The moment a step falls
       off the end of the list, stop: that group is short.
 
-      This is the guard of the full problem. You must know a group is complete *before*
-      reversing it, because the left-out nodes at the end have to stay exactly as they are,
-      and un-reversing them afterwards is both slower and bug-prone.
+      Counting `k` nodes ahead first avoids partially reversing a trailing group shorter than `k`
+      and having to undo pointer writes afterward.
     function:
       name: groupEnds
       params: [{name: head, type: ListNode}, {name: k}]
@@ -217,11 +226,9 @@ drills:
       head. If the second group has fewer than `k` nodes, return the list unchanged. Assume
       the list has at least `k` nodes.
 
-      This is the reconnection that every group after the first needs. The node before the
-      group (`group_prev`, here the k-th node) still points at the group's *old first* node,
-      so after reversing you must set `group_prev.next = kth`. Get this wrong and the
-      reversed group is cut off from everything before it. In the full problem you then move
-      `group_prev` to the old first node, which is now the group's tail.
+      This reconnection handles every group past the first. `group_prev` (here the k-th node)
+      still points at the group's *old first* node, so after flipping the segment you set
+      `group_prev.next = kth`, then advance `group_prev` to that old first node (now the tail).
     function:
       name: reverseSecondGroup
       params: [{name: head, type: ListNode}, {name: k}]
@@ -343,6 +350,17 @@ solution:
             nodes[-1].next = None
             return nodes[0]
 
+ladder:
+- name: "Copy nodes into a list"
+  idea: "Put the nodes in a Python list, reverse each full block of k, and relink."
+  time: "O(N)"
+  space: "O(N)"
+  same_as: brute_force
+- name: "Reverse each group in place"
+  idea: "Check that k nodes remain, reverse them with the usual arrow flip, and reconnect both ends."
+  time: "O(N)"
+  space: "O(1)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So I reverse the nodes in consecutive groups of k, a final group shorter than
   k stays in its original order, and I can't swap values. k is between 1 and n, and the
@@ -379,3 +397,37 @@ twist:
 
 viz:
   watch: [k]
+
+complexity_story:
+  trigger: "1 <= k <= n <= 5000"
+  title: "O(1) Extra Space Forbids Recursive Group Stacks on 5,000 Nodes"
+  summary: >-
+    Even at `n <= 5000`, dumping values into an array uses `O(N)` memory, and recursive k-group
+    calls risk hitting `O(N / k)` call-stack space (`~5000` frames when `k = 1`, blowing Python's 1,000-frame cap).
+  rule: "Iterate block-by-block behind a `dummy` node using `group_prev`, `kth`, and `group_next` in strict `O(1)` space."
+
+stories:
+  - id: rnkg-reverse-short-tail-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Reversing Leftover Short Group (`< k` Nodes) Before Checking Length"
+    context: "A packet chunker reversed fixed 4-record segments in place across trailing frame buffers."
+    trap: "On length 6 with `k = 4`, reversing the final 2 nodes turned `[5, 6]` into `[6, 5]` instead of keeping incomplete trailers intact (`n = 5000`, `k = 3`)."
+    resolution: "Walk `kth` ahead `k` steps *before* flipping pointers (`for _ in range(k): kth = kth.next; if not kth: break`)."
+    takeaway: "Verify a complete `k`-node window exists *before* flipping a single pointer."
+  - id: rnkg-lost-group-tail-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Forgetting to Save Old Group Head (`tmp = group_prev.next`) Before Splice"
+    context: "Code hooked `group_prev.next = kth` cleanly, then tried advancing `group_prev = kth`."
+    trap: "`kth` is the *new head* of the reversed group, not its end! Advancing to `kth` re-reversed inside already finished nodes and dropped trailing chunks."
+    resolution: "Save `old_head = group_prev.next` before reassigning `group_prev.next = kth`, then move `group_prev = old_head`."
+    takeaway: "A group's old first node becomes its new tail—save it before overwriting `group_prev.next`."
+  - id: rnkg-intrusive-splice-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "In-Place Sublist Splicing in C/Rust Intrusive Queues"
+    context: "Kernel runqueues and memory allocators reorder fixed-size descriptor chunks inside lock-free or intrusive linked chains."
+    trap: "Copying node descriptors into scratch buffers breaks external pointers and stalls under zero-allocation constraints."
+    resolution: "Locating `[group_prev, group_next)` brackets first and flipping links in place keeps `O(1)` RAM with zero allocator calls."
+    takeaway: "Pre-locating `group_next` and seeding `prev = group_next` stitches both ends of a reversed chunk seamlessly."

@@ -1,0 +1,69 @@
+id: genai-m9-serving
+track: genai
+module: genai-m9
+title: 'Serving: continuous batching and PagedAttention'
+summary: Self-hosted models serve many users at once. Schedule work token by token instead of request by request, and store the KV cache in small pages so little memory is wasted.
+tier: C
+level: advanced
+position: 4
+minutes: 4
+prereqs: [genai-m2-kv-cache]
+sources:
+- title: 'Yu et al., "Orca: A Distributed Serving System for Transformer-Based Generative Models" (OSDI 2022)'
+  url: https://www.usenix.org/conference/osdi22/presentation/yu
+- title: 'Kwon et al., "Efficient Memory Management for Large Language Model Serving with PagedAttention" (2023)'
+  url: https://arxiv.org/abs/2309.06180
+
+reference:
+  intro: |-
+    Batching requests keeps a GPU busy, but answers finish at different lengths. **Continuous batching**, introduced by Orca as iteration-level scheduling, rebuilds the batch after every token step, so a finished request leaves and a waiting one joins at once.
+
+    The other limit is the **KV cache**, which is large and grows as each answer gets longer. vLLM's **PagedAttention** stores it in fixed-size blocks, like an operating system's memory pages, for near-zero waste and 2–4 times the throughput of earlier systems at the same latency.
+  table:
+    columns: [Problem, Old approach, Fix]
+    rows:
+    - [Answers end at different times, 'Wait for the whole batch to finish', 'Continuous batching: swap requests each step']
+    - [KV cache size is unknown upfront, 'Reserve the maximum length per request', 'PagedAttention: allocate small blocks as needed']
+    - [Many requests share a prompt, 'Store a copy for each', 'Share the same blocks between requests']
+  figure:
+    kind: flow
+    alt: "Continuous batching: a batch runs one token step, finished requests leave, waiting requests join, and the next step runs."
+    caption: The batch is rebuilt after every token step.
+    motion: dot
+    nodes:
+    - {id: step, label: One token step, sub: whole batch}
+    - {id: out, label: Finished leave}
+    - {id: in, label: Waiting join, sub: if memory allows}
+    edges:
+    - {from: step, to: out}
+    - {from: out, to: in}
+    - {from: in, to: step, label: next step}
+
+engineer_note: Open-source servers such as vLLM do both for you. Size the GPU for the KV cache of your real concurrency and context lengths, not only for the weights.
+
+checks:
+- prompt: What problem does PagedAttention solve?
+  choices:
+  - Slow attention maths on long prompts
+  - Wasted GPU memory from reserving space for each request's KV cache upfront
+  - Prompt injection through retrieved pages
+  answer: 1
+  explanation: It is a memory-management fix. Allocating the KV cache in small blocks on demand cuts waste, so more requests fit in one batch.
+
+deck:
+- level: tradeoff
+  question: You self-host a model and throughput is poor. What do you look at?
+  weak: Buy more GPUs.
+  s15: Use a server with continuous batching and paged KV cache, like vLLM. Then check KV cache memory, because it limits how many requests fit at once, and tune the batch size against latency targets.
+  s45: |-
+    Static batching wastes the GPU while short answers wait for long ones, so I use continuous batching, which swaps requests at every token step. The number of requests in flight is usually limited by KV cache memory, which grows with context length; PagedAttention allocates it in blocks and cuts waste, so more requests fit. Then I tune maximum batch size and context length against p95 latency, and consider quantization or prefix sharing to free more memory.
+  followup:
+    question: What is the trade-off of bigger batches?
+    answer: More throughput and lower cost per token, but each request waits a little longer per step, so latency rises. You pick the point that meets your latency target.
+
+resources:
+- title: 'vLLM paper (Kwon et al., 2023)'
+  url: https://arxiv.org/abs/2309.06180
+  kind: paper
+  level: advanced
+  minutes: 40

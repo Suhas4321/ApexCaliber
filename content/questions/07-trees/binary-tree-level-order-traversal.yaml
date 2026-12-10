@@ -79,6 +79,66 @@ constraint_quiz:
     has to appear in the output, so you must visit all N nodes. A BFS touches each node exactly
     once: O(N).
 
+speed_check:
+  steps: 2.0e+06
+  note: "It fits, but it visits the tree once per level; one BFS visits each node once."
+
+scale:
+  n: 2000
+  count_n: 50
+  n_name: the number of nodes
+  make: |
+    def shape(n, rng):
+        # A left "spine" of up to 2000 nodes (deep, but safe for recursion), and a bushy tree
+        # hanging off the root's right side. Returns left/right child arrays.
+        spine = min(2000, max(1, n // 5))
+        left, right = [-1] * n, [-1] * n
+        for i in range(spine - 1):
+            left[i] = i + 1
+        rest = list(range(spine, n))
+        if rest:
+            right[0] = rest[0]
+            for k in range(1, len(rest)):
+                parent = rest[(k - 1) // 2]
+                if k % 2 == 1:
+                    left[parent] = rest[k]
+                else:
+                    right[parent] = rest[k]
+        return left, right
+
+
+    def level_order(vals, left, right):
+        out, queue = [], [0]
+        for node in queue:
+            if node == -1:
+                out.append(None)
+                continue
+            out.append(vals[node])
+            queue += [left[node], right[node]]
+        while out and out[-1] is None:
+            out.pop()
+        return out
+
+
+    def bst_values(n, left, right, rng):
+        # In-order ranks make the shape a valid BST.
+        order, stack, node = [], [], 0
+        while stack or node != -1:
+            while node != -1:
+                stack.append(node)
+                node = left[node]
+            node = stack.pop()
+            order.append(node)
+            node = right[node]
+        sorted_vals = sorted(rng.sample(range(-10**9, 10**9), n))
+        vals = [0] * n
+        for rank, node in enumerate(order):
+            vals[node] = sorted_vals[rank]
+        return vals
+
+    def make(n, rng):
+        left, right = shape(n, rng)
+        return [level_order([rng.randint(-1000, 1000) for _ in range(n)], left, right)]
 pattern_quiz:
   prompt: >-
     The output is grouped by distance from the root, and each group is ordered left to right.
@@ -209,11 +269,10 @@ drills:
     instructions: |
       Return the values on the **deepest level**, left to right. Return `[]` for an empty tree.
 
-      Two details trip people up in the full problem. First, `level` must be a **new list each
-      round**; reusing one list (or clearing it after appending it to the result) leaves every
-      entry pointing at the same object. Second, the empty tree must return `[]`, not `[[]]`
-      and not a crash on `None.left`. Here you overwrite `last` with each finished level, so
-      when the queue empties it holds the bottom row.
+      Two details decide correctness here. First, `level` must be a **new list each round**;
+      reusing one list (or clearing it after appending to results) leaves references pointing at
+      the same mutated buffer. Second, an empty tree must return `[]`, not `[[]]` and not crash
+      on `None.left`. Overwriting `last` each round retains the bottom level cleanly.
     function:
       name: deepestLevel
       params: [{name: root, type: TreeNode}]
@@ -325,6 +384,38 @@ solution:
                 res.append(level)
             return res
 
+ladder:
+- name: "Walk from the root for every depth"
+  idea: "For depth 0, 1, 2…, walk the tree again and collect the nodes at that depth."
+  time: "O(N · H)"
+  space: "O(H)"
+  same_as: brute_force
+- name: "DFS with the depth passed down"
+  idea: "Visit nodes in any order but carry the depth; append each value to `levels[depth]`."
+  time: "O(N)"
+  space: "O(N)"
+  code:
+    python: |
+      class Solution:
+          def levelOrder(self, root: Optional[TreeNode]) -> List[List[int]]:
+              levels = []
+
+              def dfs(node, depth):
+                  if not node:
+                      return
+                  if depth == len(levels):
+                      levels.append([])
+                  levels[depth].append(node.val)
+                  dfs(node.left, depth + 1)
+                  dfs(node.right, depth + 1)
+
+              dfs(root, 0)
+              return levels
+- name: "BFS with a queue, one level at a time"
+  idea: "The queue holds exactly one level; pop `len(queue)` nodes and push their children."
+  time: "O(N)"
+  space: "O(W), W = widest level"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So I return one list per level, top to bottom, and each level left to right.
   For an empty tree I return an empty list, not a list containing an empty list. Right?"
@@ -359,3 +450,37 @@ twist:
 
 viz:
   arrays: [queue, level, res]
+
+complexity_story:
+  trigger: "2000"
+  title: "list.pop(0) Degrades Queue Draining Across 2,000 Nodes"
+  summary: >-
+    Using a plain Python `list` with `queue.pop(0)` shifts every remaining element per pop
+    (`O(W^2)` across wide layers of 2,000 nodes), whereas `collections.deque.popleft()` keeps every pop `O(1)`.
+  rule: "Snapshot `n = len(q)` once per layer using `collections.deque` so child pushes stay separate from the active row."
+
+stories:
+  - id: btlot-aliasing-level-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Calling `level.clear()` After Appending Reused Buffer Corrupts Output"
+    context: "A tree serializer tried reducing allocations by reusing one `level` list across every level iteration."
+    trap: "Calling `res.append(level); level.clear()` left `res` holding pointers to the *same* list, turning the output into `[[], [], []]`."
+    resolution: "Allocate a fresh `level = []` inside the outer `while q:` loop before collecting the current tier's `len(q)` nodes."
+    takeaway: "Never reuse and `.clear()` a list you just appended into results—allocate a fresh list per level."
+  - id: btlot-empty-double-bracket-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Pushing `root` Without Checking `if not root` Returns `[[]]`"
+    context: "Queue initialized as `q = deque([root])` on null tree inputs."
+    trap: "With `root = None`, the inner `if node:` check skipped everything and still appended empty `level = []`—returning `[[]]` instead of `[]`."
+    resolution: "Return `[]` early when `root is None`, and only enqueue non-null children (`if node.left: q.append(...)`)."
+    takeaway: "Guard `if not root: return []` up front so null inputs never enqueue `None` or append empty levels."
+  - id: btlot-len-snapshot-win
+    kind: architecture-win
+    tag: "CLEAN WIN"
+    title: "Snapshotting `len(q)` Eliminates Sentinel `None` Delimiters"
+    context: "Pushing `None` sentinels between layers requires delicate null-requeue guards to stop infinite loops at EOF."
+    trap: "Forgetting `if q:` before re-appending the `None` level marker spins an infinite loop of empty levels."
+    resolution: "Freezing `for _ in range(len(q)):` cleanly processes only the current depth tier before newly pushed children."
+    takeaway: "Use `for _ in range(len(q)):` instead of null sentinels to partition BFS levels cleanly in Python."

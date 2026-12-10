@@ -606,3 +606,42 @@ journey:
   visualizer_type: system_blueprint
   visualizer_config:
     title: HTTP 202 Backoff Simulator Sandbox
+
+complexity_story:
+  trigger: max_attempts <= 100
+  title: Why Unclamped Exponential Polling Multipliers (`backoff^attempt`) Sleep for Hours on Slow Jobs
+  summary: Simulating `<= 100` poll steps (`O(A * M)`) proves why exponential backoff MUST enforce `max_interval_ms`
+    clamping AND `max_attempts` termination—otherwise `100ms * 2^25` freezes clients silently.
+  rule: Advance polling interval as `min(max_interval_ms, interval * backoff_multiplier)` and stop deterministically
+    on `COMPLETED` or `max_attempts` timeout.
+stories:
+- id: poll-unclamp-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Missing `max_interval_ms` Cap Left UI Spinner Frozen for 37 Minutes After Brief Wait
+  context: A billing export poller used `interval *= 2` starting at 500ms over up to 20 attempts without any upper
+    cap.
+  trap: When an export took 25 seconds, backoff blew past 16s -> 32s -> 64s -> 128s, leaving users staring at an
+    unresponsive spinner long after the file finished!
+  resolution: Clamping intervals at `min(interval * multiplier, max_interval_ms)` (e.g. `10_000ms`) bounded tail
+    UX latency cleanly.
+  takeaway: Always clamp exponential backoff with a `max_interval_ms` ceiling.
+- id: poll-forever-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Polling `while status == 'PENDING':` Without `max_attempts` Cutoff
+  context: A background webhook client polled `/jobs/{id}` forever waiting for `'DONE'` when a crashed worker dropped
+    the job in `FAILED` or dead state.
+  trap: Orphaned poll loops leaked memory and hammered status routes for weeks after deployments!
+  resolution: Enforcing both `max_attempts` budget and terminal failure detection stopped infinite client polling.
+  takeaway: Every polling loop needs a hard `max_attempts` / deadline timeout—jobs can die without transitioning
+    nicely.
+- id: poll-clean-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Capped Exponential Backoff Balancing Fast Short Jobs & Calm Long Jobs
+  context: Starting fast (`250ms`) catches quick 1-second AI summaries quickly, while clamping at `5s` keeps 2-minute
+    imports light on API servers.
+  trap: Fixed 5s intervals felt sluggish on quick jobs, while fixed 250ms hammered DBs on slow jobs.
+  resolution: Clamped backoff gave instant response on fast runs and 90% fewer status reads on long runs.
+  takeaway: Start snappy, multiply smoothly, clamp at `max_interval_ms`, and cap with `max_attempts`.

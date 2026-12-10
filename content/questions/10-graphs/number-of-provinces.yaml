@@ -90,6 +90,24 @@ constraint_quiz:
     (8 × 10⁶ steps) would pass at this size, but it does n times more work than needed. A DFS (or
     Union-Find) over the matrix reads each row once: O(n²).
 
+speed_check:
+  steps: 8.0e+06
+  note: "It fits at n = 200, but it is a factor of n slower than one DFS over the matrix."
+
+scale:
+  n: 200
+  count_n: 25
+  n_name: the number of cities
+  make: |
+    def make(n, rng):
+        # About n / 10 groups of friends.
+        group = [rng.randrange(max(1, n // 10)) for _ in range(n)]
+        m = [[1 if i == j else 0 for j in range(n)] for i in range(n)]
+        for i in range(n):
+            for j in range(i + 1, n):
+                if group[i] == group[j] and rng.random() < 0.3:
+                    m[i][j] = m[j][i] = 1
+        return [m]
 pattern_quiz:
   prompt: >-
     Cities are linked directly or through chains of other cities, and you must count the separate
@@ -317,6 +335,43 @@ solution:
             # count cities that no smaller-numbered city can reach: one per province
             return sum(1 for j in range(n) if not any(reach[i][j] for i in range(j)))
 
+ladder:
+- name: "Who can reach whom (Floyd–Warshall)"
+  idea: "Fill a reachability table through every middle city, then count cities no smaller city can reach."
+  time: "O(n³)"
+  space: "O(n²)"
+  same_as: brute_force
+- name: "Union-Find"
+  idea: "Join every connected pair; count the groups left."
+  time: "O(n² · α)"
+  space: "O(n)"
+  code:
+    python: |
+      class Solution:
+          def findCircleNum(self, isConnected: List[List[int]]) -> int:
+              n = len(isConnected)
+              parent = list(range(n))
+
+              def find(x):
+                  while parent[x] != x:
+                      parent[x] = parent[parent[x]]
+                      x = parent[x]
+                  return x
+
+              groups = n
+              for i in range(n):
+                  for j in range(i + 1, n):
+                      if isConnected[i][j]:
+                          a, b = find(i), find(j)
+                          if a != b:
+                              parent[a] = b
+                              groups -= 1
+              return groups
+- name: "DFS from each unvisited city"
+  idea: "Each DFS covers one province. Count how many DFS runs you start."
+  time: "O(n²)"
+  space: "O(n)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "So isConnected is a symmetric n by n matrix with 1s on the diagonal, a province is a
   group of cities connected directly or through other cities, and I return how many provinces there
@@ -354,3 +409,37 @@ viz:
   visited: [visited]
   node: node
   watch: [provinces, city]
+
+complexity_story:
+  trigger: "1 <= n <= 200"
+  title: "`O(N^2)` Adjacency Matrix Scan vs. Union-Find Merge Counting"
+  summary: >-
+    Even when `n <= 200` (`40,000` matrix entries), building extra `O(N^2)` edge lists wastes RAM
+    when DFS/BFS reads matrix rows directly—and Union-Find counts components cleanly via real merges.
+  rule: "Iterate upper triangle `j > i` once checking `isConnected[i][j] == 1` (`Union-Find`), or DFS unvisited rows `0..n-1`."
+
+stories:
+  - id: nop-reincrement-uf-bug
+    kind: production-bug
+    tag: "2 AM BUG"
+    title: "Decrementing Component Count on Redundant Self-Merges"
+    context: "A cluster-membership tracker initialized `components = n` and decremented `components -= 1` per edge `(i, j)` in `isConnected`."
+    trap: "When triangle edges `0-1`, `1-2`, and `0-2` closed a cycle inside the same province, decrementing on `union(0, 2)` pushed `components` down to `0` or negative!"
+    resolution: "Decrement `components -= 1` inside `union(i, j)` **strictly when `find(i) != find(j)`** (returning `True` only on distinct-root merges)."
+    takeaway: "In Disjoint-Set component counting, subtract 1 *only* when `find(a) != find(b)` changes roots."
+  - id: nop-direct-parent-array-wrong
+    kind: wrong-pattern
+    tag: "WRONG PATTERN"
+    title: "Reading `parent[i]` Directly Without Calling `find(i)`"
+    context: "After uniting edges cleanly, code counted distinct roots via `len(set(parent))`."
+    trap: "Before final path compression, intermediate chain nodes still held old direct parents—double-counting connected components as separate provinces."
+    resolution: "Maintain a dedicated scalar `provinces` updated on real unions (or count `sum(1 for i in range(n) if find(i) == i)`)."
+    takeaway: "Never read `parent[i]` raw for root identity—always call `find(i)` or maintain a live merge counter."
+  - id: nop-vpc-partition-win
+    kind: system-map
+    tag: "PRODUCTION MAP"
+    title: "Counting Surviving Reachable Subnets During Network Partitioning"
+    context: "Distributed orchestrators check heartbeats (`N x N` connectivity matrix) to count isolated partition groups during split-brain events."
+    trap: "Duplicating a dense `N x N` matrix into full undirected adjacency lists allocates extra edge objects needlessly."
+    resolution: "Scanning strictly upper-triangle entries (`for j in range(i + 1, n):`) with path-compressed Union-Find settles components with near-zero extra memory."
+    takeaway: "On symmetric `N x N` matrices, probe `j > i` once with Union-Find `O(1)` amortized merges."

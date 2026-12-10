@@ -43,6 +43,16 @@ constraint_quiz:
     - "O(1) time with O(1) auxiliary space"
   answer: 0
   explanation: "With nested loops comparing adjacent elements for each prefix, the total comparisons are n*(n-1)/2, which is O(n^2)."
+speed_check:
+  steps: 1.0e+04
+  note: "At 100 elements any sort is instant. This question is about learning how swaps move the largest value to the end."
+
+scale:
+  n: 100
+  count_n: 25
+  make: |
+    def make(n, rng):
+        return [[rng.randint(-1000, 1000) for _ in range(n)]]
 pattern_quiz:
   prompt: "Which core mechanism enables Bubble Sort to place the largest unsorted element at the end of the array each pass?"
   options:
@@ -222,6 +232,35 @@ solution:
                     if nums[j] > nums[j + 1]:
                         nums[j], nums[j + 1] = nums[j + 1], nums[j]
             return nums
+ladder:
+- name: "Full passes every time"
+  idea: "Compare every neighbouring pair on every pass, even the end that is already sorted."
+  time: "O(N²)"
+  space: "O(1)"
+  same_as: brute_force
+- name: "Skip the sorted end"
+  idea: "After pass `i`, the largest `i + 1` values are in place, so each pass can stop one step earlier."
+  time: "O(N²)"
+  space: "O(1)"
+  same_as: solution
+- name: "Stop when nothing moves"
+  idea: "If a whole pass makes no swap, the list is sorted. An already-sorted list now takes one pass."
+  time: "O(N²) worst, O(N) if already sorted"
+  space: "O(1)"
+  code:
+    python: |
+      class Solution:
+          def bubbleSort(self, nums: list[int]) -> list[int]:
+              n = len(nums)
+              for i in range(n):
+                  swapped = False
+                  for j in range(n - i - 1):
+                      if nums[j] > nums[j + 1]:
+                          nums[j], nums[j + 1] = nums[j + 1], nums[j]
+                          swapped = True
+                  if not swapped:
+                      break  # no swaps: already sorted
+              return nums
 pitch_script: |
   **(Clarify)** "I will clarify the requirements: we are given an array of integers `nums`, and need to sort it in ascending order in place using the adjacent swapping mechanism of Bubble Sort. The array may contain duplicates or negative values."
 
@@ -251,3 +290,35 @@ viz:
     6: "Compare adjacent elements nums[j] and nums[j+1] to check if they violate ascending order."
     7: "Swap nums[j] and nums[j+1] along an arc to bubble the larger value to the right."
     8: "All passes complete; return the fully sorted array."
+
+complexity_story:
+  trigger: "nums.length <= 100"
+  title: "Why N <= 100 Tolerates O(N^2) Swaps While N = 10^5 Freezes"
+  summary: "On N <= 100 elements, adjacent passes do <= 5,000 comparisons (~0.1ms). Scaling the same nested swaps to 100,000 packages multiplies work to ~5 x 10^9 steps (~10+ seconds stall)."
+  rule: "Adjacent quadratic swapping stays safe only on tiny calibrated bounds (`N <= 10^3`); large inputs require O(N log N) Timsort/MergeSort."
+
+stories:
+  - id: bs-bound-off-by-one-bug
+    kind: production-bug
+    tag: 2 AM BUG
+    title: "Scanning `j` to `n - 1` Without Stopping Early Crashed With `IndexError`"
+    context: "A conveyor calibration script swapped adjacent scales `if nums[j] > nums[j + 1]` while looping `for j in range(n - i):`."
+    trap: "On the very first pass (`i = 0`), `j` hit `n - 1` and reading `nums[n]` raised `IndexError: list index out of range` immediately."
+    resolution: "Bounding the inner sweep strictly to `range(0, n - i - 1)` kept `j + 1 < n` invariant across every pass while locking sorted suffix maxima."
+    takeaway: "Shrink inner swap bounds to `n - i - 1` because both indices `j` and `j + 1` must remain valid."
+  - id: bs-large-array-wrong
+    kind: wrong-pattern
+    tag: WRONG PATTERN
+    title: "Running Nested Neighbor Swaps on 100,000 Warehouse Orders"
+    context: "A junior engineer reused a tiny embedded sorting loop inside an analytics export endpoint sorting 100,000 records."
+    trap: "Worst-case O(N^2) swaps pinned export workers at 100% CPU for half a minute per query."
+    resolution: "Switching API exports to built-in Timsort (`O(N log N)`) dropped 100k-row sorting under 25ms while leaving tiny `<= 100`-item conveyor hardware intact."
+    takeaway: "Verify constraint bounds (`N <= 100` vs `N <= 10^5`) before shipping quadratic in-place sorting."
+  - id: bs-sorted-sensor-win
+    kind: architecture-win
+    tag: CLEAN WIN
+    title: "Short-Circuiting Already-Sorted Sensor Streams With a `swapped` Flag"
+    context: "Conveyor belts routinely sent batches whose box weights were already sorted in ascending order."
+    trap: "Standard nested passes still burned all `N(N - 1)/2` comparisons verifying an already-sorted conveyor."
+    resolution: "Adding a single `swapped = False` flag per outer pass allowed immediate early exit in O(N) best-case time after one clean verification sweep."
+    takeaway: "Adding a `swapped` early-exit flag turns nearly-sorted O(N^2) passes into linear checks."

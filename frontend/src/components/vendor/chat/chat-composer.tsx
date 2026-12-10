@@ -72,6 +72,7 @@ export function ChatComposer({
 
   return (
     <form
+      noValidate
       onSubmit={handleSubmit}
       className={cn(
         'relative rounded-2xl border border-line bg-surface-2 p-3 shadow-md transition-all focus-within:border-accent/60 focus-within:ring-1 focus-within:ring-accent/20',
@@ -131,7 +132,7 @@ export function ChatComposer({
 
         {/* Submit button */}
         <div className="flex items-center gap-2">
-          <span className="hidden sm:inline text-[11px] text-muted">
+          <span className="hidden sm:inline text-2xs text-muted">
             <kbd className="font-mono bg-surface-3 px-1.5 py-0.5 rounded border border-line text-2xs">Ctrl</kbd> + <kbd className="font-mono bg-surface-3 px-1.5 py-0.5 rounded border border-line text-2xs">Enter</kbd>
           </span>
           <button

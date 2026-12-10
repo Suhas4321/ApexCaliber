@@ -20,7 +20,7 @@ concept:
     exactly f times, then walk from the highest bucket down and stop as soon as you have k
     values. The count becomes the address.
   real_world: >-
-    "Trending now" rails on Swiggy, Zomato or YouTube, top error codes on an observability
+    "Trending now" rails in food-delivery and video apps, top error codes on an observability
     dashboard, and heavy-hitter detection in rate limiters all count events in a hash map and
     pull out the top k. At very large scale, systems like Redis TopK or Count-Min Sketch
     approximate the count step, but the "count, then extract top k" shape is the same.
@@ -80,6 +80,24 @@ constraint_quiz:
     any frequency. Counting is O(N), and since every frequency lies in 1..N, bucketing by
     frequency is O(N) too. (A size-k min-heap gives O(N log k), which also beats O(N log N).)
 
+speed_check:
+  steps: 1.0e+10
+
+scale:
+  n: 100000
+  count_n: 50
+  make: |
+    def make(n, rng):
+        # k values with clearly higher counts than the rest, so the answer is unique.
+        k = 10
+        top = rng.sample(range(-10**4, 10**4 + 1), k)
+        nums = []
+        for i, v in enumerate(top):
+            nums += [v] * (n // 40 + (k - i))
+        rest = [v for v in range(-10**4, 10**4 + 1) if v not in set(top)]
+        nums += [rng.choice(rest) for _ in range(n - len(nums))]
+        rng.shuffle(nums)
+        return [nums, k]
 pattern_quiz:
   prompt: >-
     You need the k values with the highest counts, in any order, faster than sorting. Which
@@ -119,15 +137,14 @@ tests:
 visualize_test: 0
 
 drills:
-  - title: Count every value
+  - title: Count every item
     skill: setup
-    goal: Build a value → count map in one pass and return it as [value, count] pairs.
+    goal: Build a value -> count dictionary in one loop and output [value, count] pairs.
     instructions: |
       Return a list of `[value, count]` pairs, one per distinct value in `nums`, in any order.
 
-      This is step one of Top K Frequent: before you can rank anything you need each value's
-      frequency, and a dictionary gives you that in one pass instead of rescanning the array
-      for every value. Return pairs, not the dict.
+      Scanning the whole list via `nums.count(x)` inside a loop multiplies work to O(N^2).
+      Accumulating frequencies into a single dictionary captures every count in one pass.
     function:
       name: countPairs
       params: [{name: nums}]
@@ -150,17 +167,15 @@ drills:
               return [[x, c] for x, c in count.items()]
     hint: "`count[x] = count.get(x, 0) + 1` inside a single loop, then turn `count.items()` into pairs."
 
-  - title: Use the count as an index
+  - title: Index a table directly by frequency
     skill: core
-    goal: Build frequency buckets where buckets[f] lists every value that appears exactly f times.
+    goal: Place values into slots where `buckets[f]` stores every value appearing `f` times.
     instructions: |
-      Return a list `buckets` of length `len(nums) + 1` where `buckets[f]` is the list of
-      values that appear exactly `f` times in `nums`. Inside each bucket, keep values in the
-      order they **first appear** in `nums` (that is the order a dict or `Counter` iterates in).
+      Return a list `buckets` of length `len(nums) + 1` where `buckets[f]` holds the list of
+      values appearing exactly `f` times in `nums`, preserving insertion order within each slot.
 
-      This is the move that beats sorting: a frequency is an integer from 1 to N, so it can be
-      an array index. Why `len(nums) + 1` buckets? If every element is the same value, its
-      count is N, and index N must exist. `buckets[0]` is always empty.
+      Because a value can repeat at most `N = len(nums)` times, every frequency is a small
+      integer index `1..N`. Allocating `len(nums) + 1` slots ensures index `N` exists cleanly.
     function:
       name: frequencyBuckets
       params: [{name: nums}]
@@ -276,6 +291,27 @@ solution:
             pairs.sort(reverse=True)
             return [x for _, x in pairs[:k]]
 
+ladder:
+- name: "Count each value, then sort"
+  idea: "`nums.count(x)` for every distinct value rescans the whole list each time."
+  time: "O(N · D) for D distinct values"
+  space: "O(D)"
+  same_as: brute_force
+- name: "Counter, then a heap of size k"
+  idea: "Count once with `Counter`, then keep the k most frequent with `heapq.nlargest`."
+  time: "O(N + D log k)"
+  space: "O(D)"
+  code:
+    python: |
+      class Solution:
+          def topKFrequent(self, nums: List[int], k: int) -> List[int]:
+              count = Counter(nums)
+              return heapq.nlargest(k, count.keys(), key=count.get)
+- name: "Buckets by frequency"
+  idea: "A count is at most N, so put values in bucket `count`. Walk buckets from high to low until you have k."
+  time: "O(N)"
+  space: "O(N)"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "Just to confirm: I return k values in any order, k is at most the number of
   distinct values, and there's never a tie for the k-th spot? And values can be negative?"
@@ -314,3 +350,35 @@ viz:
   pointers: ["f:buckets"]
   maps: [count]
   watch: [k, x, f]
+
+complexity_story:
+  trigger: "10^5"
+  title: "Why Full Sorting Breaks the O(N log N) Ceiling at N = 10^5"
+  summary: "Sorting 100,000 distinct pairs costs O(N log N), whereas every count lives strictly between 1 and N—allowing direct array-index bucketing in O(N) linear time."
+  rule: "Whenever items carry bounded integer counts (1..N), bucket them by index instead of comparison-sorting."
+
+stories:
+  - id: tkf-shared-buckets-bug
+    kind: production-bug
+    tag: 2 AM BUG
+    title: "Initializing Buckets With `[[]] * (N + 1)` Merged Every Frequency"
+    context: "A trending leaderboard script initialized its frequency table as `buckets = [[]] * (len(nums) + 1)` before sorting top sellers."
+    trap: "Appending a single SKU to `buckets[3]` appended it into all N + 1 bucket slots simultaneously because `*` copied references to the same single list object."
+    resolution: "Switching initialization to `[[] for _ in range(len(nums) + 1)]` allocated separate bucket lists so frequencies remained independent."
+    takeaway: "Never create nested lists with `[[]] * n`; always use `[[] for _ in range(n)]`."
+  - id: tkf-full-sort-wrong
+    kind: wrong-pattern
+    tag: WRONG PATTERN
+    title: "Sorting the Entire Product Catalog Just to Render Top 5 Badges"
+    context: "Every minute a grocery dashboard re-sorted all 120,000 product entries just to display the top `k = 5` trending items."
+    trap: "Comparison sorting touched O(N log N) operations per worker tick while discarding 99.99% of the ordered result immediately."
+    resolution: "Bucketing by bounded frequency count (O(N)) or maintaining a size-k min-heap (O(N log k)) skipped sorting cold long-tail items completely."
+    takeaway: "Use bounded bucket indexing (`O(N)`) or a bounded heap (`O(N log k)`) instead of sorting the full dataset."
+  - id: tkf-redis-topk
+    kind: system-map
+    tag: PRODUCTION MAP
+    title: "Real-Time 'Trending Now' Rails & Latency Error Bars"
+    context: "Observability dashboards (Datadog/Grafana) and delivery apps surface the top `k` hottest endpoints, error codes, or dishes per 60-second bucket."
+    trap: "Re-running `nums.count(x)` inside loops degrades to O(N^2) during rush spikes."
+    resolution: "Counting arrivals once into a hash map and grouping by frequency or min-heap keeps per-window leaderboard refreshes linear."
+    takeaway: "Combine `value -> count` aggregation with top-k extraction (`bucket walk` or `heapq`) for real-time leaderboards."

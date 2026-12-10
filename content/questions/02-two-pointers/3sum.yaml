@@ -24,7 +24,7 @@ concept:
     whose value equals the previous i, and after recording a triplet, skip l past every copy
     of the value just used.
   real_world: >-
-    Reconciliation jobs at payment companies (Razorpay, Juspay) look for small groups of
+    Reconciliation jobs at payment companies look for small groups of
     ledger entries that net to zero to auto-close disputes. Ad and pricing engines search
     sorted price lists for bundles that hit an exact budget, and the "sort once, then squeeze
     with two pointers" step is how query engines evaluate band joins on sorted columns.
@@ -76,6 +76,15 @@ constraint_quiz:
     element is O(N²), about 4.5 × 10⁶ pair checks. O(N log N) is not realistic: there can
     be Θ(N²) distinct answer triplets, so just writing the output can take quadratic time.
 
+speed_check:
+  steps: 4.5e+09
+
+scale:
+  n: 3000
+  count_n: 25
+  make: |
+    def make(n, rng):
+        return [[rng.randint(-10**5, 10**5) for _ in range(n)]]
 pattern_quiz:
   prompt: >-
     Find all unique triplets that sum to zero, with values returned (not indices). Which
@@ -120,8 +129,8 @@ drills:
     skill: setup
     goal: Sort, then loop over the fixed element, skipping a value equal to the previous one and stopping once it is positive.
     instructions: |
-      Sort `nums`, then return the list of values the outer loop of 3Sum actually uses as
-      the fixed first element `nums[i]`, in order.
+      Sort `nums`, then return the deduplicated list of candidate first values `nums[i]` an
+      ordered search needs to inspect while leaving 2 positions ahead for partners.
 
       Rules: `i` runs from 0 to `n - 3` (two slots must remain for the pair). Skip `i` when
       `i > 0` and `nums[i] == nums[i - 1]`: the same first value would only rediscover the
@@ -166,10 +175,9 @@ drills:
       whose values sum to `target`, or `[]` if there is none. Each test has at most one such
       pair.
 
-      Start with `l = 0` and `r = n - 1`. If the sum is too small, the only way to grow it is
-      to replace the smaller value, so `l += 1`. If it's too big, `r -= 1`. Each comparison
-      rules out one index for good, which is why this inner search is O(N) and 3Sum is
-      O(N²) overall.
+      Start with `l = 0` and `r = n - 1`. If the sum is too small, advancing `l` increases the sum;
+      if too big, shrinking `r` decreases it. Retiring one hopeless endpoint per check keeps the
+      inward pair scan `O(N)` per outer anchor.
     function:
       name: pairWithSum
       params: [{name: nums}, {name: target}]
@@ -325,6 +333,34 @@ solution:
                             found.add(tuple(sorted((nums[i], nums[j], nums[k]))))
             return [list(t) for t in found]
 
+ladder:
+- name: "Check every triple"
+  idea: "Three nested loops and a set to drop repeats. 3,000 numbers make about 4.5 billion triples."
+  time: "O(N³)"
+  space: "O(answers)"
+  same_as: brute_force
+- name: "Fix one, two-sum the rest with a set"
+  idea: "For each `i`, walk the rest and look up `-(a + b)` in a set of values seen so far. Sort each triple to drop repeats."
+  time: "O(N²)"
+  space: "O(N)"
+  code:
+    python: |
+      class Solution:
+          def threeSum(self, nums: List[int]) -> List[List[int]]:
+              found = set()
+              for i in range(len(nums)):
+                  seen = set()
+                  for j in range(i + 1, len(nums)):
+                      need = -nums[i] - nums[j]
+                      if need in seen:
+                          found.add(tuple(sorted((nums[i], nums[j], need))))
+                      seen.add(nums[j])
+              return [list(t) for t in found]
+- name: "Sort, fix one, two pointers"
+  idea: "After sorting, fix `nums[i]` and squeeze two pointers from both ends. Skipping equal neighbours removes repeats without a set."
+  time: "O(N²)"
+  space: "O(1) extra"
+  same_as: solution
 pitch_script: |
   **(Clarify)** "I return values, not indices, each distinct triplet once, in any order.
   The same value can appear in a triplet more than once if it appears more than once in
@@ -376,3 +412,35 @@ viz:
     17: "Total > 0: sum too large, retreat right pointer r to smaller value."
     19: "Triplet found: total is 0. Record [nums[i], nums[l], nums[r]]."
     22: "Skip duplicate values on left pointer to avoid duplicate triplets."
+
+complexity_story:
+  trigger: "3 <= nums.length <= 3000"
+  title: "Why N = 3,000 Rejects O(N^3) Triples Yet Allows O(N^2)"
+  summary: "Checking all N^3 triples (~4.5 x 10^9 checks) times out instantly. Sorting once (O(N log N)) and squeezing a two-pointer pair per anchor runs ~4.5 x 10^6 checks (~10ms) with clean duplicate skipping."
+  rule: "At N ~ 3,000, collapse 3-element problems to Sort + anchor loop + O(N) two-pointer inner squeeze."
+
+stories:
+  - id: 3s-lookahead-skip-bug
+    kind: production-bug
+    tag: 2 AM BUG
+    title: "Skipping `nums[i] == nums[i + 1]` Dropped Valid `[-1, -1, 2]` Matches"
+    context: "A sports-integrity audit skipped consecutive outer anchors by testing `if nums[i] == nums[i + 1]: continue`."
+    trap: "Skipping forward threw away the first `-1` in `[-1, -1, 2]`, so the remaining `-1` only saw index `[2]` to its right and missed `[-1, -1, 2]` completely."
+    resolution: "Checking `if i > 0 and nums[i] == nums[i - 1]: continue` processes the first copy with the widest suffix and skips only redundant clones."
+    takeaway: "Compare `nums[i] == nums[i - 1]` (look behind), NEVER `nums[i + 1]` (look ahead), when pruning repeated outer anchors."
+  - id: 3s-set-tuple-wrong
+    kind: wrong-pattern
+    tag: WRONG PATTERN
+    title: "Collecting Raw Matches Into a Set of Sorted Tuples Without Sorting Up Front"
+    context: "A developer fixed inner pair sums on an unsorted slice and relied on `seen.add(tuple(sorted(...)))` to deduplicate outputs."
+    trap: "Hashing and sorting every matching triple wasted memory and still evaluated thousands of identical anchor copies cleanly avoided by sorting first."
+    resolution: "Sorting once before the outer loop aligned duplicates contiguously so simple neighbor checks avoided extra hash sets altogether."
+    takeaway: "When returning values (not indices), sort once upfront so duplicate skipping costs O(1) per element."
+  - id: 3s-recon-band-join
+    kind: system-map
+    tag: PRODUCTION MAP
+    title: "Fintech Zero-Net Dispute Reconciliation & Bundle Solvers"
+    context: "Payment systems hunt sets of 3 ledger adjustments (`+charge`, `-fee`, `-refund`) balancing exactly to zero."
+    trap: "Running 3 nested table scans quadratically explodes CPU whenever daily adjustment logs hit thousands of rows."
+    resolution: "Ordering signed adjustments and anchoring one item while squeezing `(l, r)` finds every balancing triple cleanly."
+    takeaway: "k-Sum reduces to sorting + (k - 2) anchors wrapping an O(N) two-pointer pair squeeze."

@@ -1,0 +1,362 @@
+slug: structured-llm-output-validator
+lc: 9634
+citadel_id: ai_resume
+brick_layer: 5
+runner_type: python_practical
+concept:
+  problem_it_solves: 'Production AI workflows (tool calls, invoice extractors, SQL routers) crash when an LLM wraps JSON in markdown fences (` ```json ... ``` `) or emits `"age": "twenty"` instead of an integer. A deterministic parser + strict schema validator with bounded repair attempts turns flaky text generation into reliable typed objects.'
+  brute_force: Calling `json.loads(raw_text)` directly on raw completions without fence stripping, type verification, or bounded retry caps.
+  brute_force_complexity: Unhandled `JSONDecodeError` crashes or silent `bool`/`int` type bugs across downstream pipelines.
+  key_insight: Strip optional markdown fences first, parse JSON safely, verify exact field presence and types (remembering `isinstance(True, int)` is True in Python!), and stop after `1 + max_repairs` attempts.
+  real_world: Pydantic `model_validate_json` repair pipelines, Instructor structured outputs, and constrained JSON decoding fallbacks.
+statement:
+  clean: |
+    Implement a deterministic structured-output parser and bounded schema validator:
+    `parse_and_validate(self, raw_outputs: list[str], required_schema: dict[str, str], max_repairs: int = 2) -> dict`.
+
+    Inputs:
+    - `raw_outputs`: sequential raw text completions from the LLM (`raw_outputs[0]` is the initial response; `raw_outputs[1:]` are repair attempts).
+    - `required_schema`: dictionary mapping required field name to expected type name (`"str"`, `"int"`, `"float"`, or `"bool"`).
+    - `max_repairs`: maximum repair retries after the initial attempt (`total_budget = 1 + max_repairs`).
+
+    Validation Rules:
+    1. Try up to `min(len(raw_outputs), 1 + max_repairs)` completions in order.
+    2. Strip leading/trailing whitespace. If wrapped in a markdown fence (e.g., starts with ```` ```json ```` or ```` ``` ```` and ends with ```` ``` ````), strip the outer opening and closing fence lines cleanly.
+    3. Parse JSON via `json.loads` and ensure the top-level value is a `dict`.
+    4. Validate every `(field, expected_type)` in `required_schema`:
+       - Missing field -> `"missing:<field>"`
+       - Type mismatch -> `"type:<field>"`:
+         - `"str"`: `isinstance(val, str)`
+         - `"bool"`: `isinstance(val, bool)`
+         - `"int"`: `isinstance(val, int) and not isinstance(val, bool)`
+         - `"float"`: `isinstance(val, (int, float)) and not isinstance(val, bool)`
+    5. On the first valid payload, return immediately:
+       `{"status": "valid", "attempts": attempt_num, "data": parsed_dict, "errors": []}`.
+    6. If all allowed attempts fail, return:
+       `{"status": "failed", "attempts": attempts_used, "data": None, "errors": last_errors}`.
+  oa_story: |
+    **FinOps Invoice Agent — Strict Typed Extraction Gate**
+
+    A billing extraction agent periodically received markdown-wrapped JSON (` ```json ... ``` `) and stringified numbers (`"amount": "450"` or `"approved": 1`) from an open-weight model, silently corrupting downstream Postgres inserts.
+
+    The platform team mandated a bounded parser + strict validator that cleans markdown fences, catches Python's `bool`-is-`int` trap, and limits repair calls to `1 + max_repairs`. Implement this validator.
+  trigger_keywords:
+  - parse_and_validate
+  - required_schema
+  - max_repairs
+  examples:
+  - input: 'raw_outputs = ["```json\n{\"amount\": 42, \"approved\": true}\n```"], required_schema = {"amount": "int", "approved": "bool"}, max_repairs = 2'
+    output: '{"status": "valid", "attempts": 1, "data": {"amount": 42, "approved": true}, "errors": []}'
+    explanation: Strips the markdown json fence and validates both int and bool types on attempt 1.
+  - input: 'raw_outputs = ["{\"amount\": true}", "{\"amount\": 99}"], required_schema = {"amount": "int"}, max_repairs = 1'
+    output: '{"status": "valid", "attempts": 2, "data": {"amount": 99}, "errors": []}'
+    explanation: Rejects boolean true as an int on attempt 1, then succeeds on repair attempt 2.
+  constraints:
+  - 0 <= max_repairs <= 5
+  - 1 <= len(raw_outputs) <= 10
+constraint_quiz:
+  prompt: Why must an integer schema check in Python explicitly exclude `bool` (`not isinstance(val, bool)`)?
+  options:
+  - Because `bool` is a subclass of `int` in Python, so `isinstance(True, int)` evaluates to `True`
+  - Because JSON cannot represent booleans
+  - Because `json.loads` converts `True` into `"1"`
+  - Because dictionaries cannot hold boolean values
+  answer: 0
+  explanation: In Python, `bool` inherits from `int`; failing to exclude `bool` lets `true`/`false` pass integer validation silently.
+pattern_quiz:
+  prompt: What eliminates malformed JSON syntax at generation time when your inference provider supports it?
+  options:
+  - Constrained decoding (masking disallowed tokens against a finite-state JSON grammar)
+  - Increasing sampling temperature to 1.8
+  - Removing system prompts completely
+  - Switching from UTF-8 to ASCII
+  answer: 0
+  explanation: Constrained decoding masks invalid vocabulary logits against the target JSON schema during token generation.
+function:
+  name: parse_and_validate
+  params:
+  - name: raw_outputs
+    type: any
+  - name: required_schema
+    type: any
+  - name: max_repairs
+    type: any
+  returns: any
+starter_code: |
+  import json
+
+  class Solution:
+      def parse_and_validate(self, raw_outputs: list[str], required_schema: dict[str, str], max_repairs: int = 2) -> dict:
+          pass
+tests:
+- args:
+  - - "```json\n{\"amount\": 42, \"approved\": true}\n```"
+  - amount: int
+    approved: bool
+  - 2
+  expected:
+    status: valid
+    attempts: 1
+    data:
+      amount: 42
+      approved: true
+    errors: []
+  note: Strips markdown code fence and validates on first attempt
+- args:
+  - - "{\"amount\": true}"
+    - "{\"amount\": 99}"
+  - amount: int
+  - 1
+  expected:
+    status: valid
+    attempts: 2
+    data:
+      amount: 99
+    errors: []
+  note: Rejects bool as int on attempt 1 and succeeds on repair attempt 2
+- args:
+  - - "not json"
+    - "{\"score\": \"bad\"}"
+    - "{\"score\": 1.5}"
+  - score: float
+  - 1
+  expected:
+    status: failed
+    attempts: 2
+    data: null
+    errors:
+    - type:score
+  note: Stops after 1 + max_repairs (2 attempts) before reaching attempt 3
+- args:
+  - - "{\"name\": \"Ada\", \"score\": 10}"
+  - name: str
+    score: float
+  - 0
+  expected:
+    status: valid
+    attempts: 1
+    data:
+      name: Ada
+      score: 10
+    errors: []
+  note: Accepts int values for float schema fields cleanly
+visualize_test: 0
+drills:
+- title: Strip Markdown Code Fences
+  skill: setup
+  goal: Remove outer ```json or ``` fences around JSON payloads.
+  instructions: Strip whitespace, and if text starts with ``` and ends with ```, drop the first and last fence lines.
+  function:
+    name: strip_json_fence
+    params:
+    - name: raw
+      type: any
+  starter_code: |
+    class Solution:
+        def strip_json_fence(self, raw: str) -> str:
+            pass
+  tests:
+  - args:
+    - "```json\n{\"a\": 1}\n```"
+    expected: "{\"a\": 1}"
+  - args:
+    - "{\"a\": 1}"
+    expected: "{\"a\": 1}"
+  solution: |
+    class Solution:
+        def strip_json_fence(self, raw: str) -> str:
+            text = raw.strip()
+            if text.startswith("```") and text.endswith("```"):
+                lines = text.splitlines()
+                if len(lines) >= 2:
+                    return "\n".join(lines[1:-1]).strip()
+            return text
+  hint: Split into lines and slice `[1:-1]` when surrounded by triple backticks.
+- title: Strict Python Type Check
+  skill: core
+  goal: Guard against Python's bool-is-int subclass trap.
+  instructions: Return True iff value matches expected ('str', 'bool', 'int', 'float') while rejecting bool for int/float.
+  function:
+    name: matches_type
+    params:
+    - name: value
+      type: any
+    - name: expected
+      type: any
+  starter_code: |
+    class Solution:
+        def matches_type(self, value, expected: str) -> bool:
+            pass
+  tests:
+  - args:
+    - true
+    - int
+    expected: false
+  - args:
+    - 12
+    - float
+    expected: true
+  - args:
+    - true
+    - bool
+    expected: true
+  solution: |
+    class Solution:
+        def matches_type(self, value, expected: str) -> bool:
+            if expected == "str":
+                return isinstance(value, str)
+            if expected == "bool":
+                return isinstance(value, bool)
+            if expected == "int":
+                return isinstance(value, int) and not isinstance(value, bool)
+            if expected == "float":
+                return isinstance(value, (int, float)) and not isinstance(value, bool)
+            return False
+  hint: Check `not isinstance(value, bool)` for both int and float.
+- title: Collect Schema Errors
+  skill: edge
+  goal: Report missing keys and type mismatches deterministically.
+  instructions: Return list of `'missing:<field>'` or `'type:<field>'` strings in schema key order.
+  function:
+    name: collect_errors
+    params:
+    - name: data
+      type: any
+    - name: schema
+      type: any
+  starter_code: |
+    class Solution:
+        def collect_errors(self, data: dict, schema: dict[str, str]) -> list[str]:
+            pass
+  tests:
+  - args:
+    - a: true
+    - a: int
+      b: str
+    expected:
+    - type:a
+    - missing:b
+  solution: |
+    class Solution:
+        def collect_errors(self, data: dict, schema: dict[str, str]) -> list[str]:
+            errs = []
+            for k, t in schema.items():
+                if k not in data:
+                    errs.append(f"missing:{k}")
+                elif t == "int" and not (isinstance(data[k], int) and not isinstance(data[k], bool)):
+                    errs.append(f"type:{k}")
+                elif t == "str" and not isinstance(data[k], str):
+                    errs.append(f"type:{k}")
+            return errs
+  hint: Check key membership first, then validate the expected type.
+hints:
+- 'Loop over `raw_outputs[: 1 + max_repairs]` and increment `attempts` each try.'
+- Use `splitlines()` to peel off outer markdown fence lines before calling `json.loads`.
+- Check `not isinstance(val, bool)` when validating `"int"` and `"float"`.
+solution:
+  code: |
+    import json
+
+    class Solution:
+        def parse_and_validate(self, raw_outputs: list[str], required_schema: dict[str, str], max_repairs: int = 2) -> dict:
+            def strip_fence(raw: str) -> str:
+                text = raw.strip()
+                if text.startswith("```") and text.endswith("```"):
+                    lines = text.splitlines()
+                    if len(lines) >= 2:
+                        return "\n".join(lines[1:-1]).strip()
+                return text
+
+            def matches_type(val, expected: str) -> bool:
+                if expected == "str":
+                    return isinstance(val, str)
+                if expected == "bool":
+                    return isinstance(val, bool)
+                if expected == "int":
+                    return isinstance(val, int) and not isinstance(val, bool)
+                if expected == "float":
+                    return isinstance(val, (int, float)) and not isinstance(val, bool)
+                return False
+
+            budget = min(len(raw_outputs), 1 + max_repairs)
+            last_errors: list[str] = []
+
+            for idx in range(budget):
+                cleaned = strip_fence(raw_outputs[idx])
+                try:
+                    parsed = json.loads(cleaned)
+                except Exception:
+                    last_errors = ["invalid_json"]
+                    continue
+
+                if not isinstance(parsed, dict):
+                    last_errors = ["not_object"]
+                    continue
+
+                errs: list[str] = []
+                for field, expected_type in required_schema.items():
+                    if field not in parsed:
+                        errs.append(f"missing:{field}")
+                    elif not matches_type(parsed[field], expected_type):
+                        errs.append(f"type:{field}")
+
+                if not errs:
+                    return {
+                        "status": "valid",
+                        "attempts": idx + 1,
+                        "data": parsed,
+                        "errors": [],
+                    }
+                last_errors = errs
+
+            return {
+                "status": "failed",
+                "attempts": budget,
+                "data": None,
+                "errors": last_errors,
+            }
+  explanation: Strips markdown code fences, validates strict JSON object schemas with Python bool-exclusion, and enforces the `1 + max_repairs` retry budget.
+  time: O(R * (L + F)) where R is bounded attempts, L is payload length, F is schema fields
+  space: O(L) for parsed JSON payload
+pitch_script: |
+  **(Clarify)** "We normalize raw LLM completions, strip markdown fences, parse JSON, and validate exact field types up to `1 + max_repairs` attempts."
+
+  **(Core Trap)** "Two real bugs hit teams here: models wrapping JSON in markdown fences even when told not to, and Python treating `bool` as a subclass of `int` (`isinstance(True, int) == True`)."
+
+  **(Solution)** "We strip outer backtick fences first, enforce strict type checks excluding booleans from numbers, return crisp validation error strings for repair prompts, and cap retries."
+twist:
+  lc: 9635
+  title: Constrained Decoding Grammar Masking
+  why: Explain how finite-state grammar masking prevents invalid JSON tokens from ever being sampled in the first place.
+viz:
+  title: Bounded Structured Output Validation & Repair
+complexity_story:
+  trigger: 0 <= max_repairs <= 5
+  title: Why Unbounded Schema Repair Loops & `isinstance(True, int)` Break Structured Pipelines
+  summary: Each failed attempt triggers another full LLM completion (`1 + max_repairs` over `0 <= max_repairs <= 5`). Unbounded repair loops burn tokens on stubborn prompts, while naive `isinstance(val, int)` lets booleans pass as quantities.
+  rule: Cap repair retries tightly, explicitly exclude `bool` from numeric checks, and prefer native constrained decoding where supported.
+stories:
+- id: struct-bool-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: 'Python `isinstance(True, int)` Let `"quantity": true` Corrupt Warehouse Inventory Counts'
+  context: An extraction validator checked `isinstance(val, int)` manually before Pydantic adoption.
+  trap: 'Because `bool` subclasses `int` in Python, an LLM hallucinating `"quantity": true` passed validation and wrote `1` into live stock!'
+  resolution: Checking `not isinstance(val, bool)` (and adopting Pydantic strict validation) stopped silent bool-to-int coercion permanently.
+  takeaway: Always guard numeric validation in Python against `bool` (`isinstance(x, int) and not isinstance(x, bool)`).
+- id: struct-retry-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Infinite "Fix Your JSON" Repair Loops Burned $400 Overnight on a Truncated `max_tokens` Output
+  context: A batch job retried `json.loads` until valid without capping retries or checking finish reason.
+  trap: When a huge invoice hit `max_tokens`, every retry truncated at the exact same character and looped endlessly!
+  resolution: Enforcing `max_repairs = 2` plus inspecting `finish_reason == "length"` terminated broken inputs immediately.
+  takeaway: Bound repair retries (`1 + max_repairs`) and never retry truncated completions blindly with the exact same token cap.
+- id: struct-cfg-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Fence Normalization + Typed Error Feedback Lifted Extraction Pass Rate to 99.4%
+  context: Feeding exact validation errors (`"missing:invoice_id"`, `"type:amount"`) back into one bounded repair turn fixed almost all edge-case slips.
+  trap: Generic `"Try again"` repair prompts previously repeated the exact same mistake.
+  resolution: Targeted schema error messages plus markdown fence stripping resolved 95% of initial parse failures on the first retry.
+  takeaway: When repairing structured outputs, tell the model the exact missing field or type error—and cap retries strictly.
