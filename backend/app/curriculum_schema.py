@@ -408,9 +408,26 @@ class InterleavingConfig(Strict):
         return self
 
 
+class DProcess(Strict):
+    name: str = Field(max_length=4)
+    needs: list[str] = Field(min_length=1, max_length=3)
+
+
+class DeadlockConfig(Strict):
+    resources: list[str] = Field(min_length=2, max_length=3)
+    processes: list[DProcess] = Field(min_length=2, max_length=3)
+
+    @model_validator(mode="after")
+    def _known(self):
+        for p in self.processes:
+            if set(p.needs) - set(self.resources) or len(p.needs) != len(set(p.needs)):
+                raise ValueError(f"DeadlockSimulator: {p.name} needs unknown or repeated resources")
+        return self
+
+
 class Simulator(Strict):
     component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator",
-                       "RoundRobinSimulator", "InterleavingSimulator"]
+                       "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -428,6 +445,8 @@ class Simulator(Strict):
             RRConfig.model_validate(self.config)
         elif self.component == "InterleavingSimulator":
             InterleavingConfig.model_validate(self.config)
+        elif self.component == "DeadlockSimulator":
+            DeadlockConfig.model_validate(self.config)
         return self
 
 

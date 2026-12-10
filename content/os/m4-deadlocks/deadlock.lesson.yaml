@@ -1,0 +1,161 @@
+id: os-m4-deadlock
+track: os
+module: os-m4
+title: 'Deadlock: when everyone waits forever'
+summary: Two threads each hold one lock and want the other's. Nobody can move, ever. You'll cause one in the graph, see the four conditions light up, then make it impossible with lock ordering.
+tier: A
+level: builder
+fast_track: true
+position: 1
+minutes: 8
+prereqs: [os-m3-mutex]
+sources:
+- title: Coffman, Elphick and Shoshani, "System Deadlocks" (1971)
+  url: https://dl.acm.org/doi/10.1145/356586.356588
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 32 (Common Concurrency Problems)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+- title: PostgreSQL docs, Explicit Locking (Deadlocks)
+  url: https://www.postgresql.org/docs/current/explicit-locking.html
+
+question: Your app freezes under load. CPU is near 0%, nothing is in the logs, and every request just hangs until it times out. What could make busy code stop dead without crashing?
+
+idea:
+  text: |-
+    A **deadlock** is a group of threads where each one waits for something another one holds, in a circle. None can continue, so they wait forever.
+
+    It needs **four conditions at once** (Coffman, 1971). **Mutual exclusion**: a resource is held by one thread at a time. **Hold and wait**: a thread holds one resource while waiting for another.
+
+    **No preemption**: nobody can take a resource away. **Circular wait**: the waits form a loop. Break **any one** condition and deadlock can't happen.
+  figure:
+    kind: flow
+    alt: "Thread 1 holds lock A and waits for lock B. Thread 2 holds lock B and waits for lock A. The waits form a loop."
+    caption: A cycle of waits. Neither thread will ever let go.
+    motion: dot
+    nodes:
+    - {id: t1, label: Thread 1, sub: holds A}
+    - {id: b, label: Lock B, accent: true}
+    - {id: t2, label: Thread 2, sub: holds B}
+    - {id: a, label: Lock A, accent: true}
+    edges:
+    - {from: t1, to: b, label: waits for}
+    - {from: b, to: t2, label: held by}
+    - {from: t2, to: a, label: waits for}
+    - {from: a, to: t1, label: held by}
+
+analogy:
+  text: |-
+    A four-way junction with no signals. Four cars enter at once, and each waits for the car on its right to move.
+
+    Every driver is following the rules, and no one can go. The only way out is for someone outside to make one car reverse.
+  breaks: |-
+    Drivers eventually get out and talk. Threads don't notice they're stuck: without a timeout or a detector, they really do wait forever.
+
+example:
+  text: |-
+    A bank transfer locks the "from" account, then the "to" account. Transfer X moves money from Asha to Ben: it locks Asha, then wants Ben.
+
+    At the same moment, transfer Y moves money from Ben to Asha: it locks Ben, then wants Asha. Each holds one account and waits for the other.
+
+visual:
+  intro: You move the two processes. Each needs both resources, in the order shown on its button. Try to get them stuck, then switch on lock ordering and try again.
+  simulator:
+    component: DeadlockSimulator
+    alt: "A resource-allocation graph with processes P1 and P2 and resources R1 and R2. P1 takes R1 then R2; P2 takes R2 then R1. Buttons move one process at a time. Solid arrows show which process holds a resource; dashed arrows show which resource a process waits for. A checkbox makes both take R1 before R2."
+    config:
+      resources: [R1, R2]
+      processes:
+      - {name: P1, needs: [R1, R2]}
+      - {name: P2, needs: [R2, R1]}
+  predict:
+  - prompt: Which order of moves causes the deadlock?
+    choices:
+    - P1 takes R1, P1 takes R2, then P2 moves
+    - P2 finishes completely, then P1 moves
+    - P1 takes R1, P2 takes R2, then each asks for the other
+    answer: 2
+    reveal: Each takes its first resource before the other has finished, so each then waits for the one the other holds, and the cycle closes. Any order where one process gets both resources first works fine.
+  - prompt: With lock ordering on (everyone takes R1 before R2), can you still make a cycle?
+    choices:
+    - Yes, with the same moves
+    - No; whoever gets R1 first also gets R2, and the other waits holding nothing
+    - Only with three processes
+    answer: 1
+    reveal: With one global order, a process waiting for R1 holds nothing, so nobody holds R2 while waiting for R1. Circular wait can't form, and that breaks one of the four conditions.
+
+real_life:
+  use: |-
+    Deadlocks appear with threads and locks, and just as often in databases: two transactions update the same rows in opposite orders. PostgreSQL and MySQL detect this, abort one transaction with a "deadlock detected" error, and let the other finish. Your code must catch that error and retry.
+  story:
+    label: illustrative
+    text: |-
+      A payments service saw a few "deadlock detected" errors a day. Two kinds of job updated the same two tables, one in the order orders-then-payments, the other payments-then-orders.
+
+      They changed both jobs to update orders first, then payments, and added a retry on deadlock errors. The errors went to zero.
+
+engineer_note: Take locks (and update database rows) in one consistent order everywhere, such as by table name or by ID. Also put a timeout on lock waits and retry deadlock errors, because databases will pick a victim for you.
+
+checks:
+- prompt: Which is NOT one of the four conditions needed for deadlock?
+  choices:
+  - Hold and wait
+  - Circular wait
+  - Starvation
+  answer: 2
+  explanation: Starvation sounds like it belongs, since it's another kind of stuck, but it's a different problem, where one thread keeps losing. The four conditions are mutual exclusion, hold and wait, no preemption and circular wait.
+- prompt: "Transfers lock the two accounts in a fixed order: the account with the smaller ID first. Why does that prevent deadlock?"
+  choices:
+  - It removes circular wait, since everyone asks for locks in the same order
+  - It makes transfers faster
+  - It removes mutual exclusion
+  answer: 0
+  explanation: Speed is a side effect at best. The point is that with one global order, no thread can hold a "later" lock while waiting for an "earlier" one, so a cycle of waits can never form.
+
+deck:
+- level: core
+  question: What is a deadlock, and what conditions does it need?
+  weak: When the program hangs.
+  s15: A set of threads each waiting for a resource held by another in the set, so none proceeds. It requires mutual exclusion, hold and wait, no preemption and circular wait, all at once.
+  s45: |-
+    Deadlock is permanent blocking: every thread in a group waits for a resource held by another member. Coffman's four necessary conditions are mutual exclusion, where resources are held exclusively; hold and wait, where threads keep what they have while requesting more; no preemption, where resources can't be taken away; and circular wait, a cycle in the wait-for graph. All four must hold, so preventing any one prevents deadlock. In practice the easiest is breaking circular wait with a global lock order; next is avoiding hold-and-wait by acquiring everything up front or with try-lock and back-off.
+  followup:
+    question: How would you debug a deadlock in a running service?
+    answer: Take a thread dump, such as `py-spy dump`, `jstack` or `gdb`, and look for threads blocked on locks and which thread holds each one; a cycle is the deadlock. For databases, read the deadlock report in the logs, which lists the transactions and locks involved.
+- level: why
+  question: Prevention, avoidance and detection. What's the difference?
+  weak: They are all ways to stop deadlocks.
+  s15: Prevention designs out a condition, like lock ordering. Avoidance checks each request and refuses unsafe ones, like the Banker's algorithm. Detection lets deadlocks happen, finds the cycle and breaks it, like databases do.
+  s45: |-
+    Prevention makes one of the four conditions impossible by design: a global lock order removes circular wait; acquiring all locks at once removes hold and wait. Avoidance allows all conditions but checks each request against what threads might still need, granting it only if the system stays in a safe state; the Banker's algorithm does this, and it needs maximum demands up front, so it's rare outside textbooks. Detection and recovery lets deadlocks happen, periodically looks for cycles in the wait-for graph, and breaks them by aborting a victim. Databases use detection plus rollback; application code mostly uses prevention plus timeouts.
+  followup:
+    question: Why don't operating systems run the Banker's algorithm?
+    answer: It needs every process's maximum resource needs in advance, a fixed number of processes and resources, and a check on every request. Real systems don't know those numbers, so they prevent deadlocks by design or detect and recover.
+- level: tradeoff
+  question: Lock ordering or timeouts with retry?
+  weak: Use timeouts so it never hangs.
+  s15: Lock ordering prevents deadlocks entirely but needs discipline across the codebase. Timeouts with retry recover from any deadlock but waste work and, without jitter, can livelock. Use ordering, and add timeouts as a safety net.
+  s45: |-
+    A consistent global order, by ID or by a fixed hierarchy, makes deadlock impossible and costs nothing at run time, but every code path must follow it, and that gets hard with dynamic locks or third-party code. Try-lock with a timeout, then release everything and retry, recovers from any deadlock, including ones you didn't foresee, but the work is wasted and, if two threads back off and retry in lockstep, they can livelock, so add random jitter. In databases you get detection for free, so the practical recipe is ordering plus retrying on deadlock errors.
+  followup:
+    question: What is livelock?
+    answer: Threads keep changing state in response to each other but make no progress, like two people stepping aside in a corridor forever. Retrying in lockstep after timeouts can cause it; random back-off breaks the symmetry.
+- level: scale
+  question: You see "deadlock detected" errors in Postgres. What do you do?
+  weak: Increase the timeout.
+  s15: Read the deadlock report to see which statements and rows conflicted, make all code paths touch those rows or tables in the same order, keep transactions short, and retry the aborted transaction.
+  s45: |-
+    Postgres detects the cycle, aborts one transaction and logs which statements and locks were involved. I'd use that report to find the two code paths, then make them acquire rows in a consistent order, such as sorting IDs before updating a batch, or updating parent before child. I'd keep transactions short and avoid user think-time or network calls inside them, and use SELECT ... FOR UPDATE to lock up front where needed. Because some deadlocks are hard to rule out entirely, the application should also retry a transaction that fails with a deadlock error, a small number of times with back-off.
+  followup:
+    question: Why does sorting IDs before a batch update help?
+    answer: Two batches that touch overlapping rows then lock them in the same order, so one simply waits for the other instead of each grabbing some rows and waiting on the rest.
+
+resources:
+- title: TechPrep, "Deadlock - Operating Systems, Simply Explained"
+  url: https://www.youtube.com/watch?v=y7DOHyBTWps
+  kind: video
+  level: beginner
+  minutes: 6
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 32 (free book)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+  kind: article
+  level: builder
+  minutes: 20

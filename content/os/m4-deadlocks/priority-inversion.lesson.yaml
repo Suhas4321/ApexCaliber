@@ -1,0 +1,127 @@
+id: os-m4-priority-inversion
+track: os
+module: os-m4
+title: 'Priority inversion: the bug that reset a Mars lander'
+summary: A low-priority task holding a lock can stall a high-priority one, while medium tasks run freely. It happened on Mars in 1997, and priority inheritance fixed it.
+tier: B
+level: advanced
+position: 5
+minutes: 7
+prereqs: [os-m2-scheduling, os-m3-mutex]
+sources:
+- title: Mike Jones, "What really happened on Mars?" (with Glenn Reeves' account)
+  url: https://www.cs.unc.edu/~anderson/teach/comp790/papers/mars_pathfinder_long_version.html
+- title: Phil Koopman, "Mars Pathfinder Incident" (lecture)
+  url: https://www.youtube.com/watch?v=pr9J0pxHI6c
+
+question: The highest-priority task in a system should always run first. So how can it end up waiting behind tasks less important than itself?
+
+idea:
+  text: |-
+    Three tasks: **High**, **Medium** and **Low** priority. Low takes a lock. Then High wakes up, needs the same lock, and waits for Low to release it.
+
+    Now Medium wakes up. It doesn't need the lock, and it outranks Low, so the scheduler runs Medium instead of Low. Low can't finish, so it can't release the lock, and High waits behind Medium.
+
+    That's **priority inversion**: High is effectively running at Low's priority. The fix, **priority inheritance**, temporarily lifts Low to High's priority while it holds the lock High needs.
+  figure:
+    kind: flow
+    alt: "Low holds the lock. High waits for the lock. Medium preempts Low, so Low can't release the lock, and High keeps waiting."
+    caption: Medium never touches the lock, yet it blocks High.
+    motion: dot
+    nodes:
+    - {id: low, label: Low holds lock}
+    - {id: high, label: High waits, sub: needs the lock, accent: true}
+    - {id: med, label: Medium runs, sub: preempts Low}
+    - {id: stuck, label: High stuck, sub: behind Medium}
+    edges:
+    - {from: low, to: high}
+    - {from: high, to: med}
+    - {from: med, to: stuck}
+
+analogy:
+  text: |-
+    A junior clerk has the only key to the records room. The director urgently needs a file and waits outside.
+
+    Meanwhile, managers keep giving the junior clerk other jobs, so the clerk never gets back to unlock the room. The fix: while the director waits, the clerk is treated as the director's errand and nobody may interrupt them.
+  breaks: |-
+    The office could just break the door down. A real-time system can't; preempting a lock holder mid-update would corrupt the shared data, which is exactly what the lock is for.
+
+example:
+  text: |-
+    Priorities: High = 3, Medium = 2, Low = 1. At t=0 Low takes the lock.
+
+    At t=1 High arrives and blocks on the lock. At t=2 Medium arrives and runs for 10 units.
+
+    Without inheritance, Low resumes only at t=12, releases the lock, and High finally runs: it waited more than 11 units for a lock Low needed only briefly. With inheritance, Low runs at priority 3 from t=1, finishes the critical section, and High runs at once.
+
+visual:
+  intro: The same timeline, with and without priority inheritance.
+  figure:
+    kind: flow
+    alt: "With priority inheritance, when High blocks on the lock, Low is raised to High's priority, finishes its critical section, releases the lock, and High runs before Medium."
+    caption: Inheritance lets the lock holder finish quickly, then drops it back.
+    motion: dot
+    nodes:
+    - {id: block, label: High blocks, sub: on Low's lock}
+    - {id: boost, label: Low raised, sub: to High's priority, accent: true}
+    - {id: rel, label: Low releases}
+    - {id: run, label: High runs, sub: before Medium}
+    edges:
+    - {from: block, to: boost}
+    - {from: boost, to: rel}
+    - {from: rel, to: run}
+  predict:
+  - prompt: With priority inheritance on, Medium wakes while Low (boosted) holds the lock. Who runs?
+    choices:
+    - Medium, because it outranks Low's normal priority
+    - High, because it is the most important
+    - Low, because it is temporarily at High's priority
+    answer: 2
+    reveal: Low is running at High's priority while High waits for its lock, so Medium can't preempt it. High can't run yet because it needs the lock, which Low is about to release.
+
+real_life:
+  use: |-
+    Priority inversion matters in real-time and embedded systems, such as cars, aircraft, robots and audio. Linux supports priority inheritance through `PTHREAD_PRIO_INHERIT` mutexes. On normal servers you meet a cousin of it: a low-priority batch job holding a database lock that your urgent API request needs.
+  story:
+    label: cited
+    text: |-
+      In July 1997, NASA's Mars Pathfinder lander kept resetting itself on Mars. A low-priority weather task held a shared bus lock; a high-priority bus task waited for it; medium-priority communication tasks ran in between. A watchdog saw the high-priority task miss its deadline and reset the system.
+
+      Engineers reproduced it on an identical machine on Earth, then switched on priority inheritance for that mutex by sending a patch to the lander. The resets stopped.
+    source:
+      title: Mike Jones, "What really happened on Mars?"
+      url: https://www.cs.unc.edu/~anderson/teach/comp790/papers/mars_pathfinder_long_version.html
+
+engineer_note: On servers, watch for low-priority jobs (reports, migrations, backfills) that take locks your urgent requests need. Keep their transactions short, or run them when traffic is low.
+
+checks:
+- prompt: In priority inversion, which task actually delays the high-priority task the most?
+  choices:
+  - The low-priority task, by holding the lock
+  - The medium-priority task, by preempting the lock holder
+  - The scheduler, by being slow
+  answer: 1
+  explanation: Blaming the low-priority task is natural, since it holds the lock, but it would release the lock quickly if allowed to run. The long delay comes from medium-priority work preempting it, though medium never touches the lock.
+
+deck:
+- level: core
+  question: What is priority inversion, and how is it fixed?
+  weak: When priorities are set the wrong way round.
+  s15: A high-priority task waits for a lock held by a low-priority task, which is preempted by medium-priority tasks, so high effectively waits on medium. Priority inheritance temporarily raises the lock holder to the waiter's priority.
+  s45: |-
+    Priority inversion needs three priority levels and a shared lock. Low holds the lock; High blocks on it; Medium, which doesn't need the lock, preempts Low. Low can't release the lock until Medium finishes, so High is delayed by unrelated medium work, potentially without bound. The standard fixes are priority inheritance, where the lock holder inherits the highest priority of any task waiting on it until it releases, and priority ceiling, where taking the lock raises the holder to a preset ceiling. The Mars Pathfinder resets in 1997 were this bug, fixed by enabling inheritance on a mutex.
+  followup:
+    question: Why can't the scheduler just preempt Low and give the lock to High?
+    answer: The lock protects shared data that Low may be halfway through changing. Taking the lock away mid-update would leave the data inconsistent, so Low must finish its critical section first.
+
+resources:
+- title: Mike Jones, "What really happened on Mars?"
+  url: https://www.cs.unc.edu/~anderson/teach/comp790/papers/mars_pathfinder_long_version.html
+  kind: article
+  level: builder
+  minutes: 10
+- title: Phil Koopman, "Mars Pathfinder Incident" (lecture)
+  url: https://www.youtube.com/watch?v=pr9J0pxHI6c
+  kind: video
+  level: builder
+  minutes: 3

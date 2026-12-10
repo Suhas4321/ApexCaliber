@@ -26,6 +26,7 @@ import TrustBoundarySimulator, { type TrustConfig } from './TrustBoundarySimulat
 import SamplingSimulator, { type SamplingConfig } from './SamplingSimulator'
 import RoundRobinSimulator, { type RRConfig } from './RoundRobinSimulator'
 import InterleavingSimulator, { type InterleavingConfig } from './InterleavingSimulator'
+import DeadlockSimulator, { type DeadlockConfig } from './DeadlockSimulator'
 import { v3Sections } from './sections'
 import './curriculum.css'
 
@@ -172,6 +173,7 @@ function SeeIt({ c }: { c: LessonV3Content }) {
           {v.simulator?.component === 'RetrievalPipelineSimulator' && <RetrievalPipelineSimulator config={v.simulator.config as unknown as RetrievalConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'AgentLoopFlow' && <AgentLoopFlow config={v.simulator.config as unknown as AgentConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'InterleavingSimulator' && <InterleavingSimulator config={v.simulator.config as unknown as InterleavingConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'DeadlockSimulator' && <DeadlockSimulator config={v.simulator.config as unknown as DeadlockConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'RoundRobinSimulator' && <RoundRobinSimulator config={v.simulator.config as unknown as RRConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'TrustBoundarySimulator' && <TrustBoundarySimulator config={v.simulator.config as unknown as TrustConfig} alt={v.simulator.alt} />}
           {rest.map((p, i) => <PredictCard key={i} p={p} index={i + 1} />)}
