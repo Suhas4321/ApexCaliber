@@ -33,7 +33,19 @@ You draft the Networking lessons. Claude reviews every commit, checks facts and 
   ```
   Ports 8000, 8010, 8011, 5173 and 5174 belong to others. Never touch `backend/patternforge.db`.
 
-## 3. Content rules
+## 3. Style rules (hard; drafts that break them are rejected)
+
+Added after the M1 review, where every lesson opened the same way and leaned on unexplained jargon.
+
+- **Unique hook per lesson.** Never open with "In the request journey (...)" or any line another lesson uses.
+- **Beginner first.** Explain each new term in everyday words before using it. No unexplained acronyms.
+- **Short.** Sentences under about 20 words; at most 3 sentences per paragraph; no em-dash chains.
+- **Safe examples.** Only documentation IPs (`192.0.2.x`, `198.51.100.x`, `203.0.113.x`) and `example.com/.net/.org`. Exact numbers only.
+- **Self-contained guesses.** The figure is hidden until the learner answers, so a predict prompt must make sense without it. Never "in the output above".
+- **Real mechanisms.** Story causes are real, specific mechanisms; no invented terms.
+- **Copy M0's tone** (`content/networking/m0-start-here/`), not the M1 first draft.
+
+## 4. Content rules
 
 - **Facts:** use only facts in 03_NETWORKS.md § 8, or a primary source (RFC, man page, official docs) you link in the lesson's `resources`. For anything else, put a YAML comment on the line above: `# VERIFY: <claim> — <where you read it>`. Claude checks every VERIFY before merge. Don't write facts from memory without one.
 - **Links:** only URLs from § 7, or ones you opened yourself. Mark new ones `# VERIFY: link`.
@@ -45,7 +57,7 @@ You draft the Networking lessons. Claude reviews every commit, checks facts and 
 - **Answers:** spread correct choices across positions. Run `scripts/spread_answers.py` on the module, then re-read every explanation so none says "the second option".
 - **Don't** edit `content/learning_paths.yaml`, `content/curriculum.json`, `backend/`, the migration (§ 9) or any `.md` file. Those are Claude's. If something there blocks you, say so in your report.
 
-## 4. Before each commit
+## 5. Before each commit
 
 ```bash
 /home/suhas/Desktop/DSA/backend/.venv/bin/python scripts/check_lessons.py "content/networking/<folder>/*.lesson.yaml"
@@ -55,7 +67,7 @@ You draft the Networking lessons. Claude reviews every commit, checks facts and 
 ```
 If you touched `frontend/`: `npx tsc --noEmit`, `npm run build` and `npm run test:journey` in `frontend/`. All must pass. Paste their last lines in your report.
 
-## 5. Commit and report
+## 6. Commit and report
 
 - One commit per module: `feat(net): M<n> "<module title>"`. Body: lesson IDs, and the list of VERIFY lines.
 - Never `git push`, `merge`, `rebase`, `reset --hard`, delete branches, or run `rm -rf`, `DROP` or `DELETE`. Never sign in anywhere or type credentials.
