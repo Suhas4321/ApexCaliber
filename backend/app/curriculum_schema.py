@@ -377,8 +377,28 @@ class TrustConfig(Strict):
     scenarios: list[TScenario] = Field(min_length=1, max_length=3)
 
 
+class RRProcess(Strict):
+    name: str = Field(max_length=4)
+    arrival: int = Field(ge=0, le=20)
+    burst: int = Field(ge=1, le=30)
+
+
+class RRConfig(Strict):
+    processes: list[RRProcess] = Field(min_length=2, max_length=5)
+    quantum: int = Field(default=2, ge=1)
+    switch_cost: int = Field(default=1, ge=1, le=3)
+
+    @model_validator(mode="after")
+    def _names(self):
+        names = [p.name for p in self.processes]
+        if len(names) != len(set(names)):
+            raise ValueError("RoundRobinSimulator: process names must be unique")
+        return self
+
+
 class Simulator(Strict):
-    component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator"]
+    component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator",
+                       "RoundRobinSimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -392,6 +412,8 @@ class Simulator(Strict):
             AgentConfig.model_validate(self.config)
         elif self.component == "TrustBoundarySimulator":
             TrustConfig.model_validate(self.config)
+        elif self.component == "RoundRobinSimulator":
+            RRConfig.model_validate(self.config)
         return self
 
 

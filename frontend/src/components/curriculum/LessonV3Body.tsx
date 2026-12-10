@@ -24,6 +24,7 @@ import RetrievalPipelineSimulator, { type RetrievalConfig } from './RetrievalPip
 import AgentLoopFlow, { type AgentConfig } from './AgentLoopFlow'
 import TrustBoundarySimulator, { type TrustConfig } from './TrustBoundarySimulator'
 import SamplingSimulator, { type SamplingConfig } from './SamplingSimulator'
+import RoundRobinSimulator, { type RRConfig } from './RoundRobinSimulator'
 import { v3Sections } from './sections'
 import './curriculum.css'
 
@@ -169,6 +170,7 @@ function SeeIt({ c }: { c: LessonV3Content }) {
           {v.simulator?.component === 'AttentionSimulator' && <AttentionSimulator config={v.simulator.config as unknown as AttentionConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'RetrievalPipelineSimulator' && <RetrievalPipelineSimulator config={v.simulator.config as unknown as RetrievalConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'AgentLoopFlow' && <AgentLoopFlow config={v.simulator.config as unknown as AgentConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'RoundRobinSimulator' && <RoundRobinSimulator config={v.simulator.config as unknown as RRConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'TrustBoundarySimulator' && <TrustBoundarySimulator config={v.simulator.config as unknown as TrustConfig} alt={v.simulator.alt} />}
           {rest.map((p, i) => <PredictCard key={i} p={p} index={i + 1} />)}
         </div>

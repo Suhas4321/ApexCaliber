@@ -1,0 +1,119 @@
+id: os-m2-context-switch
+track: os
+module: os-m2
+title: 'Context switch: what it costs to change tasks'
+summary: To run a different thread, the kernel saves one thread's place and loads another's. Each switch is small, but thousands per second, plus cold caches, add up.
+tier: B
+level: builder
+position: 3
+minutes: 6
+prereqs: [os-m2-concurrency-vs-parallelism, os-m1-process-states]
+sources:
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 6 (Limited Direct Execution)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+- title: Core Dumped, "How Hardware Assist Software When Multitasking"
+  url: https://www.youtube.com/watch?v=1HHeyUVz43k
+
+question: A team raised their server's thread pool from 50 to 2,000 threads, hoping for more speed. It got slower. How can more workers mean less work done?
+
+idea:
+  text: |-
+    A **context switch** is the kernel stopping one thread and starting another on the same core. It saves the current thread's **registers** (including where it was in the code) and loads the next thread's.
+
+    Switching between two processes also changes the memory map, so the CPU's address cache (the **TLB**, module 5) must be refilled. The new thread also finds the CPU caches full of someone else's data.
+
+    The save-and-load part is quick, on the order of microseconds. The hidden cost is the cold caches afterwards.
+  figure:
+    kind: flow
+    alt: "Thread A is running. A timer interrupt fires, the kernel saves A's registers, loads B's registers, and thread B runs."
+    caption: Save one, load the other. The CPU caches stay cold for a while after.
+    motion: dot
+    nodes:
+    - {id: a, label: Thread A runs}
+    - {id: irq, label: Timer fires}
+    - {id: save, label: Save A's registers}
+    - {id: load, label: Load B's registers, accent: true}
+    - {id: b, label: Thread B runs, sub: caches cold}
+    edges:
+    - {from: a, to: irq}
+    - {from: irq, to: save}
+    - {from: save, to: load}
+    - {from: load, to: b}
+
+analogy:
+  text: |-
+    A chef working on a curry is told to switch to a cake. They note the curry's step on a card (save), clear the counter and fetch the cake's card and ingredients (load).
+
+    The note-taking takes seconds. The real loss is that the counter is now laid out for the wrong dish, and it takes a while to get back into flow.
+  breaks: |-
+    A chef chooses when to switch. A thread usually doesn't: the kernel switches it when its time slice ends or when it blocks on I/O.
+
+example:
+  text: |-
+    Say a switch plus the cache warm-up costs about 5 µs. With 50 busy threads and 10 ms time slices on one core, that's about 100 switches a second: 0.5 ms of overhead, nothing.
+
+    With 2,000 threads fighting over 8 cores, plus locks that force extra switches, you can reach hundreds of thousands of switches a second. Now a real share of every second goes to switching instead of working.
+
+visual:
+  intro: When does the kernel switch?
+  figure:
+    kind: flow
+    alt: "Three triggers lead to a context switch: the time slice ends, the thread blocks on I/O or a lock, or a higher-priority thread wakes up."
+    caption: Blocking is the most common trigger in servers.
+    motion: draw
+    nodes:
+    - {id: slice, label: Time slice ends}
+    - {id: block, label: Blocks on I/O, sub: or a lock}
+    - {id: wake, label: Urgent task wakes}
+    - {id: sw, label: Context switch, accent: true}
+    edges:
+    - {from: slice, to: sw}
+    - {from: block, to: sw}
+    - {from: wake, to: sw}
+  predict:
+  - prompt: Which switch is usually cheaper, between two threads of the same process or between two different processes?
+    choices:
+    - Two different processes
+    - Two threads of the same process
+    - They cost exactly the same
+    answer: 1
+    reveal: Threads of one process share a memory map, so the kernel doesn't need to switch page tables, and much of the TLB and caches stay useful. Switching processes changes the address space too.
+
+real_life:
+  use: |-
+    `vmstat 1` shows context switches per second in the `cs` column, and `pidstat -w` shows them per process. A sudden jump often means lock contention or far too many threads.
+  story:
+    label: illustrative
+    text: |-
+      A Java service's latency doubled after someone raised the thread pool to 2,000 "to handle more load". `vmstat` showed context switches up tenfold and CPU busy, but little real work done.
+
+      Most threads were waking up, finding a shared lock taken, and sleeping again. A pool of 64 threads gave higher throughput and steadier latency.
+
+engineer_note: More threads than cores helps only while they're waiting on I/O. Past that, extra threads add switching and lock fights, so size pools from measurements, not hope.
+
+checks:
+- prompt: What does the kernel save during a context switch?
+  choices:
+  - The thread's whole heap
+  - Nothing; it restarts the thread
+  - The thread's registers and program counter
+  answer: 2
+  explanation: Saving the heap sounds thorough, but the heap stays where it is in memory; copying it would be enormous. Only the CPU state is saved, meaning the registers, including the program counter that marks where the thread stopped.
+
+deck:
+- level: core
+  question: What is a context switch, and why is it expensive?
+  weak: It's when the computer changes programs and it's slow.
+  s15: The kernel saves the running thread's CPU state and loads another's. The direct cost is small, but it also disturbs caches and, between processes, the TLB, so work afterwards runs slower.
+  s45: |-
+    A context switch happens when the kernel takes a thread off a core, because its time slice ended, it blocked on I/O or a lock, or a more urgent thread woke, and runs another. It saves registers and the program counter, and loads the next thread's. Between processes it also switches the address space, which invalidates TLB entries unless the CPU tags them. The direct cost is microseconds; the indirect cost is cold CPU caches and TLB misses. A few hundred switches a second are harmless; hundreds of thousands, from oversized thread pools or lock contention, waste a large share of CPU time. `vmstat` shows the rate.
+  followup:
+    question: How would you reduce context switching in a server?
+    answer: Size thread pools near the core count for CPU work, use async I/O instead of a thread per connection, reduce lock contention, and pin hot threads to cores if needed. Measure with `vmstat` or `pidstat -w` before and after.
+
+resources:
+- title: Core Dumped, "How Hardware Assist Software When Multitasking"
+  url: https://www.youtube.com/watch?v=1HHeyUVz43k
+  kind: video
+  level: builder
+  minutes: 14
