@@ -38,12 +38,8 @@ export default function QueryPipelineStepper({ config, alt }: { config: QueryPip
   }
 
   const toggleAliasInWhere = () => {
-    setUseAliasInWhere((prev) => {
-      const next = !prev
-      // Jump straight to WHERE (step index 1) so the learner immediately sees the effect.
-      setStepIndex(1)
-      return next
-    })
+    setUseAliasInWhere((prev) => !prev)
+    setStepIndex(1) // jump straight to WHERE so the learner sees the effect
   }
 
   const onRadioKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {

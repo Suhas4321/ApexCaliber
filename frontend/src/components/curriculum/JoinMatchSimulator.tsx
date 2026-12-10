@@ -68,16 +68,16 @@ export default function JoinMatchSimulator({ config, alt }: { config: JoinConfig
           <table className="cv-join__matrix">
             <thead>
               <tr>
-                <th scope="col">customers \ orders</th>
+                <th scope="col"><span aria-hidden>cust ↓ order →</span><span className="sr-only">Customers by row, orders by column</span></th>
                 {ORDERS.map((o) => {
                   const keptUnmatched = showUnmatchedRight && sim.unmatchedOrders.has(o.id)
                   return (
                     <th key={o.id} scope="col" data-kept={keptUnmatched || undefined}>
-                      <span className="cv-join__hdr-main">order {o.id}</span>
+                      <span className="cv-join__hdr-main">{o.id}</span>
                       <span className="cv-join__hdr-sub">
-                        cust {o.customer_id === null ? <span className="cv-null">NULL</span> : o.customer_id} · {o.amount}
+                        <span className="sr-only">order {o.id}, customer </span>→{o.customer_id === null ? <span className="cv-null">NULL</span> : o.customer_id}
                       </span>
-                      {keptUnmatched && <span className="cv-join__kept">kept (NULL)</span>}
+                      {keptUnmatched && <span className="cv-join__kept">kept</span>}
                     </th>
                   )
                 })}
@@ -89,17 +89,18 @@ export default function JoinMatchSimulator({ config, alt }: { config: JoinConfig
                 return (
                   <tr key={c.id}>
                     <th scope="row" data-kept={keptUnmatched || undefined}>
-                      <span className="cv-join__hdr-main">{c.id} · {c.name}</span>
-                      {keptUnmatched && <span className="cv-join__kept">kept (NULL)</span>}
+                      <span className="cv-join__hdr-main">{c.id} {c.name}</span>
+                      {keptUnmatched && <span className="cv-join__kept">kept</span>}
                     </th>
                     {sim.pairs[rIdx].map((cell) => {
                       const state = isCross ? 'cross' : cell.matchesOn ? 'match' : 'miss'
                       return (
                         <td key={cell.orderId} data-state={state}>
-                          {isCross ? (
-                            '✓ kept'
-                          ) : cell.matchesOn ? (
-                            '✓ match'
+                          {isCross || cell.matchesOn ? (
+                            <>
+                              <span aria-hidden>✓</span>
+                              <span className="sr-only">{isCross ? 'kept' : 'match'}</span>
+                            </>
                           ) : (
                             <>
                               <span aria-hidden>·</span>

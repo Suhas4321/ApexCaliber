@@ -132,7 +132,7 @@ export function simulateJoin(joinType: JoinType): JoinSimulation {
     unmatchedOrders,
     grid: {
       title,
-      columns: ['customer_id', 'name', 'order_id', 'amount'],
+      columns: ['c.id', 'name', 'o.id', 'amount'],
       rows,
     },
     rowCount: rows.length,

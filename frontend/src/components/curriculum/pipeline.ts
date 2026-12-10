@@ -155,7 +155,6 @@ function buildGroupsSteps(): PipelineStep[] {
         cells: [r.dept.name, r.emp.name, r.emp.salary],
         state: 'kept',
         group: gNum,
-        note: `group ${gNum}: ${name}`,
       })
     }
   })
@@ -333,7 +332,7 @@ function buildAliasSteps(useAliasInWhere: boolean): PipelineStep[] {
       {
         clause: 'WHERE',
         title: 'Error at WHERE',
-        explanation: "SELECT runs after WHERE, so the alias doesn't exist yet. Write salary * 12 > 500000.",
+        explanation: 'The query stops here. PostgreSQL rejects it before any row is filtered.',
         grid: {
           title: 'employees (stopped at WHERE)',
           columns: ['id', 'name', 'dept_id', 'salary'],
@@ -363,7 +362,7 @@ function buildAliasSteps(useAliasInWhere: boolean): PipelineStep[] {
     return {
       cells: [e.name, e.dept_id, e.salary],
       state: 'removed',
-      note: e.dept_id === null ? 'NULL != 2' : `dept_id ${e.dept_id} != 2`,
+      note: e.dept_id === null ? 'NULL = 2 is unknown' : `dept_id ${e.dept_id} is not 2`,
     }
   })
 
