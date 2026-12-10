@@ -56,7 +56,7 @@ def test_two_students_have_separate_progress_and_drafts(client):
 
 def test_lesson_checks_and_anonymous_writes_are_isolated(client):
     alice, bob = str(uuid4()), str(uuid4())
-    lesson_id = "os-process"
+    lesson_id = "os-m0-what-an-os-does"
     with SessionLocal() as session:
         answer = session.get(Lesson, lesson_id).content["checks"][0]["answer"]
 

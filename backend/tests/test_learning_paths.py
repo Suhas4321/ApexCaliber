@@ -8,7 +8,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from app.services.learning_paths import read_learning_paths
+from uuid import uuid4
+
+from app.db import SessionLocal
+from app.models import LearningModule, Lesson, LessonProgress, utcnow
+from app.services.learning_paths import read_learning_paths, retire_aliased_lessons
 
 
 LESSON_CHECKS = {
@@ -22,37 +26,53 @@ def correct_answer(lesson_id, check_index):
     return LESSON_CHECKS[lesson_id][check_index]["answer"]
 
 
-def test_os_foundations_unlock_in_order_and_backup_mastery(client, backup_dir):
+def v3_answers(track: str) -> dict[str, list[int]]:
+    root = Path(__file__).resolve().parents[2] / "content" / track
+    return {lesson["id"]: [check["answer"] for check in lesson["checks"]]
+            for lesson in (yaml.safe_load(p.read_text()) for p in root.glob("*/*.lesson.yaml"))}
+
+
+OS_ANSWERS = v3_answers("os")
+
+
+def master(client, lesson_id):
+    for index, answer in enumerate(OS_ANSWERS[lesson_id]):
+        assert client.post(f"/api/lessons/{lesson_id}/checks/{index}", json={"answer": answer}).json()["correct"]
+
+
+def test_os_track_unlocks_in_order_and_backs_up_mastery(client, backup_dir):
     path = client.get("/api/learning-paths/os_concurrency")
     assert path.status_code == 200
-    # The v3 OS modules (content/os/) come first; the legacy modules follow until the migration.
-    legacy = [m for m in path.json()["modules"] if not m["id"].startswith("os-m")]
-    lessons = legacy[0]["lessons"]
-    assert [item["id"] for item in lessons] == ["os-process", "os-thread", "os-race", "os-mutex"]
-    assert lessons[0]["ready"] and not lessons[1]["ready"]
-    assert legacy[0]["cue_card"] is None
-    # The old OS puzzles are archived (02_OS_AND_LINUX § 9.1): hidden from practice lists and from non-owners.
-    assert legacy[0]["practice_challenges"] == []
-    assert client.get("/api/questions/memory-isolation-threads-vs-processes").status_code == 404
+    modules = path.json()["modules"]
+    # Lessons only (02_OS_AND_LINUX § 9): the old modules and puzzles are gone.
+    assert [m["id"] for m in modules] == [f"os-m{i}" for i in range(10)]
+    assert sum(len(m["lessons"]) for m in modules) == 54
+    # The only live practice is the Python asyncio lab, listed under the OS lessons it needs.
+    assert {item["slug"] for m in modules for item in m["practice_challenges"]} == {"asyncio-event-loop-semaphore"}
+    first = modules[0]
+    assert [item["id"] for item in first["lessons"]] == [
+        "os-m0-what-an-os-does", "os-m0-user-kernel-mode", "os-m0-syscalls", "os-m0-kernel-types"]
+    assert first["lessons"][0]["ready"] and not first["lessons"][1]["ready"]
+    assert first["cue_card"] is None
 
     # A moved Python lab stays gated by the OS lessons it needs.
     challenge = client.get("/api/questions/asyncio-event-loop-semaphore").json()
     assert challenge["citadel_id"] == "python_data"
-    assert challenge["required_lessons"][0]["id"] == "os-process"
+    assert {"os-m7-asyncio-event-loop", "os-m3-semaphore"} <= {item["id"] for item in challenge["required_lessons"]}
     assert all(not item["mastered"] for item in challenge["required_lessons"])
     assert client.post("/api/questions/asyncio-event-loop-semaphore/run", json={"code": "pass"}).status_code == 409
+    assert client.get("/api/questions/memory-isolation-threads-vs-processes").status_code == 404  # archived
 
-    first = client.get("/api/lessons/os-process").json()
-    assert "answer" not in first["content"]["checks"][0]
-    assert client.post("/api/lessons/os-thread/checks/0", json={"answer": 0}).status_code == 409
-    wrong = client.post("/api/lessons/os-process/checks/0", json={"answer": (correct_answer("os-process", 0) + 1) % 3}).json()
+    assert "answer" not in client.get("/api/lessons/os-m0-what-an-os-does").json()["content"]["checks"][0]
+    assert client.post("/api/lessons/os-m0-user-kernel-mode/checks/0", json={"answer": 0}).status_code == 409
+    wrong = client.post("/api/lessons/os-m0-what-an-os-does/checks/0",
+                        json={"answer": (OS_ANSWERS["os-m0-what-an-os-does"][0] + 1) % 3}).json()
     assert not wrong["correct"] and not wrong["mastered"]
-    assert client.post("/api/lessons/os-process/checks/0", json={"answer": correct_answer("os-process", 0)}).json()["passed_checks"] == [0]
-    completed = client.post("/api/lessons/os-process/checks/1", json={"answer": correct_answer("os-process", 1)}).json()
-    assert completed["mastered"]
-    assert client.get("/api/lessons/os-thread").json()["ready"]
-    assert client.get("/api/questions/asyncio-event-loop-semaphore").json()["required_lessons"][0]["mastered"]
-    assert len(client.get("/api/lessons/os-race").json()["content"]["visual"]["tracks"]) == 2
+    master(client, "os-m0-what-an-os-does")
+    assert client.get("/api/lessons/os-m0-user-kernel-mode").json()["ready"]
+    assert "os-m0-what-an-os-does" in {item["id"] for item in challenge["required_lessons"]}
+    required = client.get("/api/questions/asyncio-event-loop-semaphore").json()["required_lessons"]
+    assert next(item for item in required if item["id"] == "os-m0-what-an-os-does")["mastered"]
 
     summary = client.get("/api/learning-paths/summary").json()
     assert summary["concepts_mastered"] >= 1
@@ -61,23 +81,54 @@ def test_os_foundations_unlock_in_order_and_backup_mastery(client, backup_dir):
     assert summary["total_concepts"] == len(LESSON_CHECKS) + v3_lessons
     assert "challenges_solved" in summary
     saved = json.loads((backup_dir / "user_data.json").read_text())
-    assert any(row["lesson_id"] == "os-process" and row["mastered"] for row in saved["tables"]["lesson_progress"])
+    assert any(row["lesson_id"] == "os-m0-what-an-os-does" and row["mastered"] for row in saved["tables"]["lesson_progress"])
 
-    for lesson_id in ("os-thread", "os-race", "os-mutex"):
-        for check_index in (0, 1):
-            result = client.post(f"/api/lessons/{lesson_id}/checks/{check_index}", json={"answer": correct_answer(lesson_id, check_index)})
-            assert result.status_code == 200
-            assert result.json()["correct"]
-    completed_module = next(m for m in client.get("/api/learning-paths/os_concurrency").json()["modules"] if m["id"] == "os-foundations")
-    assert completed_module["completed"]
-    assert len(completed_module["cue_card"]["pillars"]) == 4
-    assert completed_module["cue_card"]["candidate_trap"]
+    for lesson_id in ("os-m0-user-kernel-mode", "os-m0-syscalls", "os-m0-kernel-types"):
+        master(client, lesson_id)
+    done = client.get("/api/learning-paths/os_concurrency").json()["modules"][0]
+    assert done["completed"]
+    assert len(done["cue_card"]["pillars"]) >= 3
+    assert done["cue_card"]["candidate_trap"]
 
 
-def test_challenge_and_deep_link_start_at_first_available_os_idea(client):
-    assert [item["id"] for item in client.get("/api/lessons/os-mutex").json()["prerequisite_details"]] == [
-        "os-process", "os-thread", "os-race"
-    ]
+def test_old_lesson_ids_open_their_replacement(client):
+    old = client.get("/api/lessons/os-thread")
+    assert old.status_code == 200 and old.json()["id"] == "os-m2-process-vs-thread"
+    assert client.get("/api/lessons/not-a-lesson").status_code == 404
+    details = client.get("/api/lessons/os-m3-mutex").json()["prerequisite_details"]
+    assert "os-m3-race-conditions" in {item["id"] for item in details}
+
+
+def test_replaced_lessons_hand_over_progress_then_disappear(client):
+    user = str(uuid4())
+    with SessionLocal() as session:
+        session.add(LearningModule(id="old-os", citadel_id="os_concurrency", title="Old", position=99, cue_card={}))
+        session.add(Lesson(id="os-process", module_id="old-os", title="Old process", position=1, content={"checks": []}))
+        session.add(Lesson(id="os-race", module_id="old-os", title="Old race", position=2, content={"checks": []}))
+        session.flush()
+        session.add(LessonProgress(user_id=user, lesson_id="os-process", passed_checks=[0, 1], mastered=True, mastered_at=utcnow()))
+        session.add(LessonProgress(user_id=user, lesson_id="os-race", passed_checks=[0], mastered=False))
+        session.commit()
+
+        report = retire_aliased_lessons(session)
+        session.commit()
+        assert report[-1] == "removed 2 old lessons and 1 emptied modules"
+        moved = session.get(LessonProgress, (user, "os-m1-program-vs-process"))
+        assert moved.mastered and moved.passed_checks == list(range(len(OS_ANSWERS["os-m1-program-vs-process"])))
+        assert session.get(LessonProgress, (user, "os-m3-race-conditions")) is None  # partial checks were other questions
+        assert session.get(Lesson, "os-process") is None and session.get(LearningModule, "old-os") is None
+        assert retire_aliased_lessons(session) == []  # idempotent
+
+
+def test_old_backups_restore_onto_replacement_lessons(client):
+    from app.services.backup_manager import _with_new_lesson_ids
+    rows = [{"user_id": "local", "lesson_id": "os-process", "passed_checks": [0, 1], "mastered": True},
+            {"user_id": "local", "lesson_id": "os-race", "passed_checks": [0], "mastered": False},
+            {"user_id": "local", "lesson_id": "db-table", "passed_checks": [0], "mastered": False}]
+    with SessionLocal() as session:
+        out = {row["lesson_id"]: row for row in _with_new_lesson_ids(session, rows)}
+    assert set(out) == {"os-m1-program-vs-process", "db-table"}
+    assert out["os-m1-program-vs-process"]["mastered"]
 
 
 def test_db_path_starts_with_tables_not_joins(client):
@@ -110,13 +161,6 @@ def test_check_answers_are_not_concentrated_in_the_first_choice():
 
 
 def test_extended_paths_begin_with_foundations_and_gate_advanced_challenges(client):
-    os_modules = [m for m in client.get("/api/learning-paths/os_concurrency").json()["modules"] if not m["id"].startswith("os-m")]
-    assert [module["id"] for module in os_modules] == ["os-foundations", "os-systems", "os-coordination-and-io"]
-    assert [lesson["id"] for lesson in os_modules[1]["lessons"]] == [
-        "os-scheduling", "os-virtual-memory", "os-deadlock"
-    ]
-    assert os_modules[1]["lessons"][0]["prerequisites"] == ["os-process"]
-
     network = client.get("/api/learning-paths/computer_networking").json()["modules"][0]
     assert [lesson["id"] for lesson in network["lessons"]] == [
         "net-client-server", "net-address-port", "net-dns", "net-transport", "net-handshake"
@@ -136,18 +180,14 @@ def test_extended_paths_begin_with_foundations_and_gate_advanced_challenges(clie
 
 
 def test_coordination_and_storage_lessons_gate_matching_practice(client):
-    os_modules = client.get("/api/learning-paths/os_concurrency").json()["modules"]
-    assert os_modules[-1]["id"] == "os-coordination-and-io"
-    assert [lesson["id"] for lesson in os_modules[-1]["lessons"]] == ["os-semaphore", "os-files", "os-async"]
-    async_prereqs = set(os_modules[-1]["lessons"][-1]["prerequisites"])
-    assert async_prereqs == {"os-scheduling", "os-thread", "os-files"}
-    assert {"os-async", "os-semaphore"}.issubset({lesson["id"] for lesson in client.get("/api/questions/asyncio-event-loop-semaphore").json()["required_lessons"]})
+    # Cross-track links point at the v3 OS lessons that replaced os-race and os-files.
+    assert "os-m3-race-conditions" in client.get("/api/lessons/db-isolation").json()["prerequisites"]
+    assert "os-m6-file-descriptors" in client.get("/api/lessons/db-pages").json()["prerequisites"]
 
     db_modules = client.get("/api/learning-paths/sql_dbms").json()["modules"]
     assert [lesson["id"] for lesson in db_modules[-1]["lessons"]] == ["db-normalization", "db-isolation", "db-pages"]
     assert client.get("/api/questions/heap-pages-and-scans").json()["required_lessons"][-1]["id"] == "db-pages"
     assert any(choice.startswith("No, PostgreSQL") for choice in client.get("/api/lessons/db-pages").json()["content"]["checks"][0]["choices"])
-    assert len(client.get("/api/lessons/os-semaphore").json()["content"]["visual"]["tracks"]) == 2
     assert len(client.get("/api/lessons/db-pages").json()["content"]["visual"]["tracks"]) == 2
 
 
@@ -155,10 +195,13 @@ def test_authoring_graph_rejects_cycles_and_duplicate_challenge_mappings(tmp_pat
     source = Path(__file__).resolve().parents[2] / "content" / "learning_paths.yaml"
     valid = yaml.safe_load(source.read_text())
     path = tmp_path / "learning_paths.yaml"
+    for track in source.parent.iterdir():  # v3 lessons share the graph, so they come along
+        if (track / "track.yaml").exists():
+            (tmp_path / track.name).symlink_to(track)
 
     cyclic = deepcopy(valid)
-    os_mod = next(m for m in cyclic["modules"] if m["id"] == "os-foundations")
-    os_mod["lessons"][0]["prerequisites"] = ["os-mutex"]
+    db_mod = next(m for m in cyclic["modules"] if m["id"] == "db-foundations")
+    db_mod["lessons"][0]["prerequisites"] = ["db-join"]
     path.write_text(yaml.safe_dump(cyclic))
     with pytest.raises(ValueError, match="cycle"):
         read_learning_paths(path)
@@ -220,7 +263,7 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         for module in path.json()["modules"]:
             for step in module["lessons"]:
                 all_lesson_ids.append(step["id"])
-    assert len([i for i in all_lesson_ids if i in LESSON_CHECKS]) == 66
+    assert len([i for i in all_lesson_ids if i in LESSON_CHECKS]) == 56  # 10 old OS lessons replaced by content/os
     assert {
         "oop-encapsulation",
         "oop-abstraction",

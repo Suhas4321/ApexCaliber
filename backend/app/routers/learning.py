@@ -9,6 +9,7 @@ from app.db import get_session
 from app.auth import LOCAL_USER_ID, optional_student, require_student
 from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonPrerequisite, LessonProgress, Progress, Question, World, utcnow
 from app.services.backup_manager import auto_dump
+from app.services.learning_paths import lesson_aliases
 
 router = APIRouter(prefix="/api", tags=["learning"])
 
@@ -128,9 +129,10 @@ def learning_path(citadel_id: str, session: Session = Depends(get_session), user
 
 @router.get("/lessons/{lesson_id}")
 def lesson_detail(lesson_id: str, session: Session = Depends(get_session), user_id: str | None = Depends(optional_student)):
-    lesson = session.get(Lesson, lesson_id)
+    lesson = session.get(Lesson, lesson_id) or session.get(Lesson, lesson_aliases(session).get(lesson_id, ""))
     if not lesson:
         raise HTTPException(404, "Unknown lesson")
+    lesson_id = lesson.id  # an old id resolves to the lesson that replaced it
     parents = session.scalars(select(LessonPrerequisite.prerequisite_id).where(LessonPrerequisite.lesson_id == lesson_id)).all()
     prerequisite_chain = _ordered_prerequisites(session, list(parents))
     prerequisite_titles = dict(session.execute(select(Lesson.id, Lesson.title).where(Lesson.id.in_(prerequisite_chain))).all()) if prerequisite_chain else {}
@@ -163,9 +165,10 @@ def practice_lessons(session: Session, slug: str) -> list[dict]:
 
 @router.post("/lessons/{lesson_id}/checks/{check_index}")
 def check_lesson(lesson_id: str, check_index: int, body: CheckAnswer, session: Session = Depends(get_session), user_id: str = Depends(require_student)):
-    lesson = session.get(Lesson, lesson_id)
+    lesson = session.get(Lesson, lesson_id) or session.get(Lesson, lesson_aliases(session).get(lesson_id, ""))
     if not lesson:
         raise HTTPException(404, "Unknown lesson")
+    lesson_id = lesson.id  # an old id resolves to the lesson that replaced it
     parents = session.scalars(select(LessonPrerequisite.prerequisite_id).where(LessonPrerequisite.lesson_id == lesson_id)).all()
     mastered = _mastered(session, user_id)
     if any(parent not in mastered for parent in parents):

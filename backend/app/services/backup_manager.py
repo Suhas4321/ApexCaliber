@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.auth import LOCAL_USER_ID
 from app.models import Draft, Lesson, LessonProgress, PitchNote, Progress, Question, Submission, utcnow
+from app.services.learning_paths import carried_progress, lesson_aliases
 
 log = logging.getLogger(__name__)
 
@@ -111,7 +112,7 @@ def import_user_data(session: Session, data: dict) -> dict[str, int]:
         session.execute(delete(model).where(model.user_id == LOCAL_USER_ID))
     for name, model in USER_TABLES.items():
         if name == "lesson_progress":
-            rows = [r for r in tables.get(name, []) if r.get("lesson_id") in known_lessons]
+            rows = [r for r in _with_new_lesson_ids(session, tables.get(name, [])) if r.get("lesson_id") in known_lessons]
         else:
             rows = [r for r in tables.get(name, []) if r.get("question_slug") in known_slugs]
         for r in rows:
@@ -119,6 +120,22 @@ def import_user_data(session: Session, data: dict) -> dict[str, int]:
         counts[name] = len(rows)
     session.commit()
     return counts
+
+
+def _with_new_lesson_ids(session: Session, rows: list[dict]) -> list[dict]:
+    """Backups made before a lesson was replaced still restore, onto the lesson that replaced it."""
+    aliases = lesson_aliases(session)
+    out: dict[str, dict] = {}
+    for row in rows:
+        new_id = aliases.get(row.get("lesson_id"))
+        if new_id:
+            passed = carried_progress(bool(row.get("mastered")), len(session.get(Lesson, new_id).content.get("checks", [])))
+            if passed is None:
+                continue
+            row = {**row, "lesson_id": new_id, "passed_checks": passed}
+        if row["lesson_id"] not in out or (row.get("mastered") and not out[row["lesson_id"]].get("mastered")):
+            out[row["lesson_id"]] = row
+    return list(out.values())
 
 
 def restore_from_file(session: Session, backup_dir: Path | None = None) -> dict[str, int]:

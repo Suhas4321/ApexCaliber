@@ -62,8 +62,8 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
     let live = true
     api.lesson(lessonId).then((item) => {
       if (!live) return
-      // Old /lesson/:id links: swap in the canonical /tracks/:track/:lesson address, keeping ?query.
-      if (pathname.startsWith('/lesson/')) {
+      // Old /lesson/:id links, and ids of lessons since replaced: swap in the canonical address, keeping ?query.
+      if (pathname.startsWith('/lesson/') || item.id !== lessonId) {
         navigate(`/tracks/${item.citadel_id}/${item.id}${window.location.search}`, { replace: true })
         return
       }

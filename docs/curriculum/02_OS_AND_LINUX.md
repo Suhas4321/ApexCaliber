@@ -306,6 +306,8 @@ YouTube titles were confirmed through YouTube's oEmbed API; the other URLs retur
 
 ## 9. Migration (old content → new IDs)
 
+> **Status: done 10 Dec 2026.** § 9.1 and § 9.2: 11 questions archived (their worlds set to `archived`), 3 moved to `python_data` as W28 "Python Concurrency Labs". § 9.3: the 10 concept lessons replaced through `legacy_ids`, with the one mastered row (`os-process`) carried to `os-m1-program-vs-process`. See MASTER_PLAN for the mechanism.
+
 Data checked 7 Dec 2026: no `os_concurrency` question has any progress, submission or draft row. Lesson `os-process` has a **mastered** progress row, so it migrates by alias. Re-check with the `--dry-run` before running.
 
 ### 9.1 Questions (all 14)

@@ -1,5 +1,6 @@
 """Sync authored lessons and a checked prerequisite DAG into normalized tables."""
 
+import logging
 from pathlib import Path
 
 import yaml
@@ -8,7 +9,9 @@ from sqlalchemy.orm import Session
 
 from app.lesson_schema import LearningPaths
 from app.services.curriculum import lesson_content, read_curriculum
-from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonPrerequisite, Question
+from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonPrerequisite, LessonProgress, Question
+
+log = logging.getLogger(__name__)
 
 
 def read_learning_paths(path: Path) -> LearningPaths:
@@ -25,6 +28,9 @@ def read_learning_paths(path: Path) -> LearningPaths:
     if len(lessons) != sum(len(module.lessons) for module in data.modules):
         raise ValueError("duplicate lesson id in learning paths")
     lessons |= set(v3_graph)
+    retired = {old for item in v3 for lesson in item.lessons for old in lesson.legacy_ids}
+    if retired & lessons:
+        raise ValueError(f"legacy_ids still used as live lesson ids: {sorted(retired & lessons)}")
     module_ids = [module.id for module in data.modules]
     if len(module_ids) != len(set(module_ids)):
         raise ValueError("duplicate module id in learning paths")
@@ -133,4 +139,52 @@ def sync_learning_paths(session: Session, content_dir: Path) -> None:
             raise ValueError(f"unknown challenge slug in learning paths: {item.slug}")
         for required in item.requires:
             session.add(ChallengePrerequisite(question_slug=item.slug, lesson_id=required))
+    session.flush()
+    report = retire_aliased_lessons(session)
     session.commit()
+    for line in report:
+        log.info("lesson migration: %s", line)
+
+
+def lesson_aliases(session: Session) -> dict[str, str]:
+    """Old lesson id -> the v3 lesson that replaces it (its `legacy_ids`)."""
+    return {old: lesson_id for lesson_id, content in session.execute(select(Lesson.id, Lesson.content))
+            for old in (content or {}).get("legacy_ids", [])}
+
+
+def carried_progress(mastered: bool, n_checks: int) -> list[int] | None:
+    """passed_checks for the new lesson, or None to drop: old partial checks were different questions."""
+    return list(range(n_checks)) if mastered else None
+
+
+def retire_aliased_lessons(session: Session) -> list[str]:
+    """Move progress off lessons that a v3 lesson replaces, then remove the old rows.
+
+    Runs on every sync and does nothing once done. Only lessons named in some v3 `legacy_ids`
+    are touched, and content can no longer list them (read_learning_paths rejects that).
+    """
+    aliases = lesson_aliases(session)
+    old_lessons = session.scalars(select(Lesson).where(Lesson.id.in_(aliases))).all() if aliases else []
+    if not old_lessons:
+        return []
+    report = []
+    for row in session.scalars(select(LessonProgress).where(LessonProgress.lesson_id.in_(aliases))).all():
+        new_id = aliases[row.lesson_id]
+        passed = carried_progress(row.mastered, len(session.get(Lesson, new_id).content.get("checks", [])))
+        target = session.get(LessonProgress, (row.user_id, new_id))
+        if passed is not None and not (target and target.mastered):
+            target = target or LessonProgress(user_id=row.user_id, lesson_id=new_id)
+            target.passed_checks, target.mastered, target.mastered_at = passed, True, row.mastered_at
+            session.add(target)
+        report.append(f"{row.user_id}: {row.lesson_id} -> {new_id} ({'mastered' if passed is not None else 'partial, dropped'})")
+        session.delete(row)
+    session.flush()
+    modules = {lesson.module_id for lesson in old_lessons}
+    for lesson in old_lessons:
+        session.delete(lesson)
+    session.flush()
+    for module_id in modules:
+        if not session.scalar(select(Lesson.id).where(Lesson.module_id == module_id).limit(1)):
+            session.delete(session.get(LearningModule, module_id))
+    report.append(f"removed {len(old_lessons)} old lessons and {len(modules)} emptied modules")
+    return report
