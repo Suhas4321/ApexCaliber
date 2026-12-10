@@ -31,3 +31,11 @@ test('0-RTT resumption allows 0 RTT early data and marks it as replayable', () =
   assert.equal(run.steps[0].replayable, true)
   assert.match(run.steps[0].summary, /can be replayed/i)
 })
+
+test('0-RTT resumption with mutual TLS sends no certificates (RFC 8446 § 4.3.2)', () => {
+  const run = simulateTlsHandshake({ mtls: true, zeroRtt: true })
+  assert.equal(run.rttBeforeAppData, 0)
+  assert.ok(run.steps.every((s) => !s.flight.includes('Certificate')))
+  assert.equal(run.steps[1].encrypted, false)
+  assert.ok(run.steps.at(-1).serverKeys.includes('Client identity from the first visit'))
+})

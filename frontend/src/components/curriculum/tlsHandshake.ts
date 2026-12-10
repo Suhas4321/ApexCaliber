@@ -51,47 +51,40 @@ export function simulateTlsHandshake(opts: TlsOptions): TlsHandshakeRun {
       },
       {
         id: 'server-flight-early',
-        label: mtls ? 'ServerHello + Finished + CertReq' : 'ServerHello + Finished',
+        label: 'ServerHello + Finished',
         direction: 'server-to-client',
-        flight: mtls
-          ? 'ServerHello (key share) + EncryptedExtensions + CertificateRequest + Finished'
-          : 'ServerHello (key share) + EncryptedExtensions + Finished',
-        encrypted: true,
+        flight: 'ServerHello (key share) + EncryptedExtensions + Finished',
+        encrypted: false,
         replayable: false,
-        summary: mtls
-          ? 'Server processes replayable 0-RTT data, replies with its key share, and requests a fresh client Certificate.'
-          : 'Server processes replayable 0-RTT data and sends its fresh key share and Finished.',
+        summary: 'Server checks the ticket, accepts the early data and replies with its key share and Finished. It sends no certificate: the ticket from the first visit already proves who it is.',
         clientKeys: ['Early traffic key', 'Fresh DH shared secret'],
         serverKeys: ['Early key (accepted replayable data)', 'Fresh DH shared secret', 'Handshake traffic keys'],
       },
       {
         id: 'derive-fresh',
-        label: 'Derive fresh app keys',
+        label: 'Both derive fresh app keys',
         direction: 'both',
         flight: 'HKDF derives forward-secret Application keys',
         encrypted: true,
         replayable: false,
-        summary: 'Both sides combine the fresh Diffie-Hellman shares into forward-secret Application traffic keys.',
+        summary: 'Both sides mix the fresh key shares into new application keys. Nothing is sent for this step.',
         clientKeys: ['Fresh Handshake keys', 'Fresh Application keys'],
         serverKeys: ['Fresh Handshake keys', 'Fresh Application keys'],
       },
       {
         id: 'client-finish-app',
-        label: mtls ? 'Client Cert + Finished + App Data' : 'Client Finished + App Data',
+        label: 'Client Finished + App Data',
         direction: 'client-to-server',
-        flight: mtls
-          ? 'Client Certificate + CertificateVerify + Finished + Application Data'
-          : 'Finished + forward-secret Application Data',
+        flight: 'Finished + forward-secret Application Data',
         encrypted: true,
         replayable: false,
         summary: mtls
-          ? 'Client proves its fresh identity with CertificateVerify and switches to forward-secret Application Data.'
-          : 'Client confirms the handshake and sends normal forward-secret Application Data.',
+          ? 'Client sends Finished and normal application data. Its certificate is not sent again: on resumption, the identity checked on the first visit carries over.'
+          : 'Client confirms the handshake and sends normal, non-replayable application data.',
         clientKeys: ['Fresh Application keys'],
-        serverKeys: mtls ? ['Fresh Application keys', 'Verified client identity'] : ['Fresh Application keys'],
+        serverKeys: mtls ? ['Fresh Application keys', 'Client identity from the first visit'] : ['Fresh Application keys'],
       },
     ]
-
     return { rttBeforeAppData: 0, steps }
   }
 
@@ -149,7 +142,7 @@ export function simulateTlsHandshake(opts: TlsOptions): TlsHandshakeRun {
     {
       id: 'app-data',
       label: mtls ? 'Client Cert + Finished + App Data' : 'Client Finished + App Data',
-      direction: 'both',
+      direction: 'client-to-server',
       flight: mtls
         ? 'Client Certificate + CertificateVerify + Finished -> Encrypted Application Data'
         : 'Client Finished -> Encrypted Application Data',

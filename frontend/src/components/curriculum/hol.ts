@@ -124,7 +124,7 @@ export function simulateHol(
     {
       version: 'http1',
       label: singleHttp1Conn ? 'HTTP/1.1 (1 conn)' : 'HTTP/1.1 (separate)',
-      transport: singleHttp1Conn ? '1 TCP conn · sequential' : `${n} TCP conns · ${n} handshakes`,
+      transport: singleHttp1Conn ? '1 TCP connection, one file at a time' : `${n} TCP connections, ${n} handshakes`,
       connections: singleHttp1Conn ? 1 : n,
       handshakes: singleHttp1Conn ? 1 : n,
       streams: h1Streams,
@@ -134,7 +134,7 @@ export function simulateHol(
     {
       version: 'http2',
       label: 'HTTP/2 (TCP)',
-      transport: '1 TCP conn · 3 streams',
+      transport: `1 TCP connection, ${n} streams`,
       connections: 1,
       handshakes: 1,
       streams: h2Streams,
@@ -144,7 +144,7 @@ export function simulateHol(
     {
       version: 'http3',
       label: 'HTTP/3 (QUIC)',
-      transport: '1 QUIC/UDP conn · 3 streams',
+      transport: `1 QUIC connection over UDP, ${n} streams`,
       connections: 1,
       handshakes: 1,
       streams: h3Streams,
