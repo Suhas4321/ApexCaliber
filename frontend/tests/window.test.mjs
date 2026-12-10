@@ -55,3 +55,23 @@ test('stepping marks current row, frame/partition rows, and other-partition rows
   assert.equal(sumRows.usesIdTieBreaker, true)
   assert.match(sumRows.sql, /ORDER BY salary DESC, id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW/)
 })
+
+test('LAG marks only the row it reads; ranking functions mark no extra rows', () => {
+  // Cara (index 2): LAG reads Asha (index 1).
+  assert.deepEqual(
+    simulateWindow({ fn: 'LAG', partition: false, frame: 'range' }, 2).rows.map((r) => r.mark),
+    ['', '↑ read', '▶ current', '', '', '', ''],
+  )
+  assert.deepEqual(
+    simulateWindow({ fn: 'RANK', partition: true, frame: 'range' }, 1).rows.map((r) => r.mark),
+    ['', '▶ current', '', 'other dept', 'other dept', 'other dept', 'other dept'],
+  )
+})
+
+test('explanations name the right neighbour', () => {
+  const at = (fn, partition, frame, i) => simulateWindow({ fn, partition, frame }, i).explanation
+  assert.equal(at('SUM', true, 'rows', 4), 'Faye ties at 45000 but comes next, so the ROWS total stops at Dina: 92000.')
+  assert.equal(at('RANK', false, 'range', 3), '3 people earn more than Eli, so RANK gives 4.')
+  assert.equal(at('DENSE_RANK', false, 'range', 6), '4 higher salaries come first. DENSE_RANK counts each salary once, so Gus gets 5.')
+  assert.match(at('RANK', false, 'range', 1), /RANK gives both 2; nobody gets 3, so the next rank is 4\./)
+})

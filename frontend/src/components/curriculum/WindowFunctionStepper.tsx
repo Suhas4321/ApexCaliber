@@ -124,7 +124,7 @@ export default function WindowFunctionStepper({ config, alt }: { config: WindowC
                 return (
                   <tr key={r.id} className="cv-win__row" data-role={r.role}>
                     <td className="cv-win__mark">
-                      {r.mark || <span className="sr-only">outside window</span>}
+                      {r.mark || (r.role === 'outside' && <span className="sr-only">outside window</span>)}
                     </td>
                     <td>{r.name}</td>
                     <td>{r.dept}</td>
@@ -137,6 +137,10 @@ export default function WindowFunctionStepper({ config, alt }: { config: WindowC
           </table>
         </div>
       </div>
+
+      <p className="cv-sim__tally" aria-live="polite">
+        {sim.explanation}
+      </p>
 
       <div className="cv-pipe__controls">
         <div className="cv-sim__actions">
@@ -178,9 +182,6 @@ export default function WindowFunctionStepper({ config, alt }: { config: WindowC
         </span>
       </div>
 
-      <p className="cv-sim__tally" aria-live="polite">
-        {sim.explanation}
-      </p>
     </div>
   )
 }

@@ -19,7 +19,8 @@ export type SalaryRow = {
   salary: number
 }
 
-export type WindowRole = 'current' | 'window' | 'other' | 'outside'
+// plain: same partition, but this function doesn't single it out (ranking functions see the whole partition).
+export type WindowRole = 'current' | 'window' | 'read' | 'other' | 'outside' | 'plain'
 
 export type WindowSimRow = SalaryRow & {
   result: number | null
@@ -59,7 +60,7 @@ export const WINDOW_FNS: readonly { id: WindowFn; label: string }[] = [
 
 export const WINDOW_FRAMES: readonly { id: WindowFrame; label: string }[] = [
   { id: 'range', label: 'Default (RANGE)' },
-  { id: 'rows', label: 'ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW' },
+  { id: 'rows', label: 'ROWS (up to this row)' },
 ]
 
 export const TIE_BREAKER_NOTE =
@@ -159,7 +160,8 @@ function roleForRow(
   const cur = sorted[currentIndex]
   const row = sorted[idx]
   if (partition && row.dept !== cur.dept) return 'other'
-  if (fn !== 'SUM') return 'window'
+  if (fn === 'LAG') return idx === currentIndex - 1 ? 'read' : 'plain'
+  if (fn !== 'SUM') return 'plain'
   if (frame === 'range') return row.salary >= cur.salary ? 'window' : 'outside'
   return idx < currentIndex ? 'window' : 'outside'
 }
@@ -167,8 +169,10 @@ function roleForRow(
 const ROLE_MARK: Record<WindowRole, string> = {
   current: '▶ current',
   window: 'in window',
+  read: '↑ read',
   other: 'other dept',
   outside: '',
+  plain: '',
 }
 
 function explainRow(
@@ -208,7 +212,8 @@ function explainRow(
       const skipped = (res ?? 0) + 1
       return `${row.name} ties with ${peer.name} at ${row.salary}. RANK gives both ${res}; nobody gets ${skipped}, so the next rank is ${nextAfter}.`
     }
-    return `After ${posInPart} ${posInPart === 1 ? 'row' : 'rows'} ahead${partition ? ` in ${row.dept}` : ''}, RANK places ${row.name} at ${res}.`
+    const higher = (res ?? 1) - 1
+    return `${higher} ${higher === 1 ? 'person earns' : 'people earn'} more than ${row.name}${partition ? ` in ${row.dept}` : ''}, so RANK gives ${res}.`
   }
 
   if (fn === 'DENSE_RANK') {
@@ -218,13 +223,14 @@ function explainRow(
     if (peer) {
       return `${row.name} ties with ${peer.name} at ${row.salary}, so DENSE_RANK gives both ${res} with no gap after.`
     }
-    return `After the tie, DENSE_RANK leaves no gap and gives ${row.name} ${res}.`
+    const levels = (res ?? 1) - 1
+    return `${levels} higher ${levels === 1 ? 'salary' : 'salaries'} ${levels === 1 ? 'comes' : 'come'} first${partition ? ` in ${row.dept}` : ''}. DENSE_RANK counts each salary once, so ${row.name} gets ${res}.`
   }
 
   if (fn === 'SUM') {
     if (frame === 'range') {
       if (posInPart === 0) {
-        return `${newPartPrefix}Default frame: ${row.name} starts${partition ? ` ${row.dept}` : ''} at ${res}.`
+        return `${newPartPrefix}${row.name} is first, so the total is just ${res}.`
       }
       if (peer) {
         return `Default frame: ${row.name}'s total includes ${peer.name} (tied at ${row.salary}), so both show ${res}.`
@@ -232,10 +238,10 @@ function explainRow(
       return `Default frame: adding ${row.name}'s ${row.salary} brings the running total to ${res}.`
     }
     if (posInPart === 0) {
-      return `${newPartPrefix}ROWS frame starts at ${row.name}, so the running total is ${res}.`
+      return `${newPartPrefix}${row.name} is first, so the total is just ${res}.`
     }
     if (peer && row.id < peer.id) {
-      return `ROWS frame stops at ${row.name} (excludes ${peer.name} ahead), so the total is ${res}.`
+      return `${peer.name} ties at ${row.salary} but comes next, so the ROWS total stops at ${row.name}: ${res}.`
     }
     return `ROWS frame adds ${row.name}'s ${row.salary} to reach ${res}.`
   }
