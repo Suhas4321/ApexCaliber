@@ -95,7 +95,7 @@ export type LessonV3Content = {
   idea?: TextBlock
   analogy?: TextBlock & { breaks: string }
   example?: TextBlock
-  visual?: { intro?: string; figure?: LessonFigure; simulator?: { component: 'SamplingSimulator' | 'AttentionSimulator' | 'RetrievalPipelineSimulator' | 'AgentLoopFlow' | 'TrustBoundarySimulator' | 'RoundRobinSimulator'; alt: string; config: Record<string, unknown> }; predict: Predict[] }
+  visual?: { intro?: string; figure?: LessonFigure; simulator?: { component: 'SamplingSimulator' | 'AttentionSimulator' | 'RetrievalPipelineSimulator' | 'AgentLoopFlow' | 'TrustBoundarySimulator' | 'RoundRobinSimulator' | 'InterleavingSimulator'; alt: string; config: Record<string, unknown> }; predict: Predict[] }
   real_life?: { use: string; story: { label: 'illustrative' | 'cited'; text: string; source?: { title: string; url: string } }; figure?: LessonFigure }
   engineer_note?: string
   reference?: { intro?: string; bullets: string[]; table?: { columns: string[]; rows: string[][] }; figure?: LessonFigure }

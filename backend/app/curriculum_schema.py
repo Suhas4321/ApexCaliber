@@ -396,9 +396,21 @@ class RRConfig(Strict):
         return self
 
 
+class InterleavingConfig(Strict):
+    mode: Literal["counter", "buffer"]
+    start: int | None = Field(default=None, ge=0, le=99)
+    size: int | None = Field(default=None, ge=2, le=5)
+
+    @model_validator(mode="after")
+    def _shape(self):
+        if (self.mode == "counter") != (self.start is not None) or (self.mode == "buffer") != (self.size is not None):
+            raise ValueError("InterleavingSimulator: counter mode needs start; buffer mode needs size")
+        return self
+
+
 class Simulator(Strict):
     component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator",
-                       "RoundRobinSimulator"]
+                       "RoundRobinSimulator", "InterleavingSimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -414,6 +426,8 @@ class Simulator(Strict):
             TrustConfig.model_validate(self.config)
         elif self.component == "RoundRobinSimulator":
             RRConfig.model_validate(self.config)
+        elif self.component == "InterleavingSimulator":
+            InterleavingConfig.model_validate(self.config)
         return self
 
 

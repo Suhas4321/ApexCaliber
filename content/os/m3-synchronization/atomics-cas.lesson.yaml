@@ -1,0 +1,117 @@
+id: os-m3-atomics-cas
+track: os
+module: os-m3
+title: 'Atomics and compare-and-swap: updates without a lock'
+summary: The CPU can update one value in a single, uninterruptible step. Compare-and-swap is the trick behind lock-free counters, spinlocks, and the "update only if unchanged" pattern in databases.
+tier: B
+level: advanced
+position: 5
+minutes: 7
+prereqs: [os-m3-mutex]
+sources:
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 28 (Locks, hardware support)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+- title: Core Dumped, "The 80's Algorithm to Avoid Race Conditions (and Why It Failed)"
+  url: https://www.youtube.com/watch?v=QAzuAn3nFGo
+
+question: Locks make threads sleep and wake, which costs time. For something as small as adding 1 to a counter, is there a way to be safe without a lock at all?
+
+idea:
+  text: |-
+    CPUs provide **atomic instructions**: operations on one memory value that no other core can interrupt or see half-done. "Atomic add" is one.
+
+    The most useful is **compare-and-swap (CAS)**: "if the value is still X, set it to Y; tell me whether it worked". If someone changed it in the meantime, nothing is written and you retry with the new value.
+
+    A **spinlock** is built from CAS: keep trying to swap "free" to "taken". It never sleeps, which is fast for very short waits and wasteful for long ones.
+  figure:
+    kind: flow
+    alt: "Compare-and-swap: read the current value, compute the new value, then try to swap. If the value is unchanged, the swap succeeds; if another thread changed it, retry from the read."
+    caption: Optimistic. Assume nobody else changed it, and check at the last moment.
+    motion: dot
+    nodes:
+    - {id: read, label: Read value, sub: say 5}
+    - {id: calc, label: Compute new, sub: "5 + 1 = 6"}
+    - {id: cas, label: CAS(5 → 6), accent: true}
+    - {id: ok, label: Done}
+    - {id: retry, label: Changed, sub: retry}
+    edges:
+    - {from: read, to: calc}
+    - {from: calc, to: cas}
+    - {from: cas, to: ok, label: still 5}
+    - {from: cas, to: retry, label: not 5}
+
+analogy:
+  text: |-
+    A shopkeeper updates a price tag only if it still says ₹100: "change ₹100 to ₹120". If a colleague already changed it to ₹110, the update is refused, and the shopkeeper rethinks from ₹110.
+
+    Nobody locks the shelf. Conflicts are rare, so checking at the last moment is cheaper than queuing every time.
+  breaks: |-
+    The shopkeeper sees ₹110 and knows something changed. CAS only compares values, so if it went 100 → 110 → 100, the swap succeeds even though the value changed twice (the "ABA problem"). Most code doesn't care; some lock-free data structures must.
+
+example:
+  text: |-
+    Two threads increment a counter of 5 with CAS. Both read 5 and compute 6. Thread A's CAS(5 → 6) succeeds; the counter is 6.
+
+    Thread B's CAS(5 → 6) fails, because the value is now 6, not 5. B re-reads 6, computes 7, and CAS(6 → 7) succeeds. No update is lost, and nobody slept.
+
+visual:
+  intro: The same "update only if unchanged" idea, in a database.
+  figure:
+    kind: code
+    alt: An optimistic-locking SQL update that only applies if the row's version is unchanged
+    caption: "Optimistic locking: CAS on a version number."
+    lang: sql
+    code: |-
+      -- read: price = 100, version = 7
+      UPDATE products
+      SET price = 120, version = version + 1
+      WHERE id = 42 AND version = 7;
+      -- 0 rows updated means someone else won:
+      -- re-read and retry
+  predict:
+  - prompt: Many threads hammer the same counter with CAS. What happens as contention grows?
+    choices:
+    - More CAS attempts fail and retry, wasting CPU
+    - Every CAS still succeeds first time
+    - CAS starts losing updates
+    answer: 0
+    reveal: CAS never loses updates, but under heavy contention many attempts fail and loop. Lock-free code is fast when conflicts are rare; when they're common, a lock or splitting the counter (one per core, summed later) can win.
+
+real_life:
+  use: |-
+    Atomic counters track metrics in high-throughput servers. Go's `sync/atomic`, Java's `AtomicLong` and C++'s `std::atomic` all expose CAS. Optimistic locking in ORMs (a version column) and `ETag` / `If-Match` in HTTP APIs are the same idea one level up.
+  story:
+    label: illustrative
+    text: |-
+      Two support agents edited the same customer record at once, and the second save silently overwrote the first. A phone number change was lost.
+
+      The team added a version column and a conditional update. Now the second save gets "this record changed since you opened it" and the agent reloads before saving.
+
+engineer_note: For "read, change, save" on shared records, optimistic locking (version column or ETag) prevents lost updates without holding locks. It fits when conflicts are rare; when they're frequent, lock the row instead.
+
+checks:
+- prompt: A CAS(5 → 6) fails. What does that tell the thread?
+  choices:
+  - The CPU had an error
+  - The value is now 6
+  - Another thread changed the value since it was read
+  answer: 2
+  explanation: It's tempting to assume the value must be 6 now, but it could be anything other than 5. The failure only says "not what you read", so the thread re-reads the current value and tries again.
+
+deck:
+- level: core
+  question: What is compare-and-swap, and how is it used?
+  weak: It compares two values and swaps them.
+  s15: An atomic CPU instruction that sets a memory location to a new value only if it still holds an expected value, and reports success. Lock-free counters and spinlocks retry it in a loop.
+  s45: |-
+    CAS takes an address, an expected value and a new value, and atomically writes the new value only if the current value equals the expected one, returning whether it did. To update shared data without a lock, you read the value, compute the new one, and CAS it; if it fails, someone changed it, so you re-read and retry. That gives lock-free counters, stacks and queues, and spinlocks. It's fast when contention is low, because nobody sleeps, but under heavy contention retries waste CPU, and it has the ABA problem. Optimistic locking in databases, with version columns, is the same pattern.
+  followup:
+    question: What is the ABA problem?
+    answer: A value changes from A to B and back to A between your read and your CAS, so the CAS succeeds even though the state changed. It matters for lock-free structures that reuse memory; fixes include version counters alongside the value.
+
+resources:
+- title: Core Dumped, "The 80's Algorithm to Avoid Race Conditions (and Why It Failed)"
+  url: https://www.youtube.com/watch?v=QAzuAn3nFGo
+  kind: video
+  level: advanced
+  minutes: 20

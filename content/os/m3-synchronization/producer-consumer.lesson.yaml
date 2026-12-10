@@ -1,0 +1,163 @@
+id: os-m3-producer-consumer
+track: os
+module: os-m3
+title: 'Producer–consumer: the pattern inside every job queue'
+summary: Producers put work into a fixed-size buffer and consumers take it out. A mutex and two semaphores keep it correct. Switch each one off and watch what breaks.
+tier: A
+level: builder
+position: 6
+minutes: 8
+prereqs: [os-m3-semaphore]
+sources:
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 30 and 31 (bounded buffer)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+- title: Python docs, queue (A synchronized queue class)
+  url: https://docs.python.org/3/library/queue.html
+
+question: Your API takes uploads fast, but processing each one is slow. How do you hand work from the fast part to the slow part without losing any, and without running out of memory?
+
+idea:
+  text: |-
+    In **producer–consumer** (also called the **bounded buffer**), producers add items to a buffer with a fixed number of slots and consumers remove them. Three tools keep it correct.
+
+    A **mutex** makes "claim a slot, then fill it" one step, so two producers never write the same slot. A semaphore **empty** counts free slots: producers wait on it when the buffer is full.
+
+    A semaphore **full** counts filled slots: consumers wait on it when the buffer is empty. Each side signals the other's semaphore when it is done.
+  figure:
+    kind: flow
+    alt: "Producers wait for a free slot, write the item under the mutex, and signal full. Consumers wait for a filled slot, take the item, and signal empty."
+    caption: "empty: free slots. full: items waiting. The mutex guards the slots."
+    motion: dashes
+    nodes:
+    - {id: prod, label: Producers, sub: wait on empty}
+    - {id: buf, label: Buffer, sub: N slots + mutex, accent: true}
+    - {id: cons, label: Consumers, sub: wait on full}
+    edges:
+    - {from: prod, to: buf, label: "put, signal full"}
+    - {from: buf, to: cons, label: "take, signal empty"}
+
+analogy:
+  text: |-
+    A restaurant pass: cooks put plates on a shelf with 5 spaces, and waiters take them to tables. When the shelf is full, cooks wait; when it's empty, waiters wait.
+
+    Only one cook reaches onto the shelf at a time, so two plates never land on the same space.
+  breaks: |-
+    Cooks can see the shelf. Threads can't "see" each other; the semaphores are the only way a producer learns there is space, and the only way a consumer learns there is food.
+
+example:
+  text: |-
+    A buffer of 3 slots, two producers and one consumer. Producer 1 claims slot 0. Before it writes, producer 2 also looks for the next free slot and, with no mutex, also picks slot 0.
+
+    Both write slot 0, and producer 1's item is overwritten: lost. With the mutex, producer 2 waits until producer 1 has written and moved the "in" pointer to slot 1.
+
+visual:
+  intro: You run the producers and the consumer one step at a time. Each guard is on to start with. Switch one off, then try to lose an item or read an empty slot.
+  simulator:
+    component: InterleavingSimulator
+    alt: "A buffer with 3 slots, two producers and one consumer. Each producer first claims a slot, then writes an item; the consumer takes the oldest item. Checkboxes switch the mutex and the semaphores off, and counters show lost items and empty takes."
+    config:
+      mode: buffer
+      size: 3
+  predict:
+  - prompt: Switch the mutex off. Which order loses an item?
+    choices:
+    - Producer 1 claims and writes, then producer 2 claims and writes
+    - Producer 1 claims, producer 2 claims, then both write
+    - The consumer takes before anyone writes
+    answer: 1
+    reveal: Both producers claim before either writes, so both get the same slot and the second write overwrites the first. The mutex makes "claim, then write" one unit, so the second producer has to wait.
+  - prompt: Mutex back on, semaphores off. Run producer 1 eight steps in a row. What happens to the first item?
+    choices:
+    - It is overwritten when producer 1 wraps around
+    - Producer 1 waits when the buffer is full
+    - The consumer takes it automatically
+    answer: 0
+    reveal: Without the empty semaphore, nothing tells the producer the buffer is full, so it wraps around and writes over an item nobody has taken. With semaphores on, producer 1 waits after 3 items.
+
+real_life:
+  use: |-
+    Every job queue is producer–consumer: Celery and RQ workers, Kafka consumers, `queue.Queue` between threads, `asyncio.Queue` between tasks. The "bounded" part is what gives **backpressure**: when consumers fall behind, producers slow down instead of memory growing without limit.
+  story:
+    label: illustrative
+    text: |-
+      An image service pushed upload jobs into an unbounded in-memory queue. During a traffic spike the workers fell behind, the queue grew to millions of jobs, and the process ran out of memory, losing every queued job.
+
+      They switched to `queue.Queue(maxsize=1000)` and made the API answer "busy, retry later" when it was full. Spikes now slow uploads down instead of crashing the service.
+
+engineer_note: Make queues bounded, and decide what producers do when the queue is full (wait, reject, or drop). An unbounded queue just moves the crash later and makes it bigger.
+
+checks:
+- prompt: In the bounded buffer, what does the "empty" semaphore count?
+  choices:
+  - Items waiting to be consumed
+  - Consumers that are idle
+  - Free slots, so producers wait when it reaches 0
+  answer: 2
+  explanation: It's easy to swap the two, since "empty" sounds like "nothing to consume". It counts empty slots, so producers decrement it and block at 0, meaning the buffer is full. The "full" semaphore counts items, for consumers.
+- prompt: Why do production queues usually have a maximum size?
+  choices:
+  - Queues are faster when small
+  - So that slow consumers push back on producers instead of memory growing without limit
+  - Because semaphores can't count past 1,000
+  answer: 1
+  explanation: Speed is a common guess, but the real reason is safety. A bounded queue gives backpressure. When consumers fall behind, producers must wait or reject work, rather than the queue silently eating all memory.
+
+deck:
+- level: core
+  question: Explain the producer–consumer problem and its solution.
+  weak: Producers make data and consumers use it.
+  s15: Producers add items to a fixed-size buffer and consumers remove them. A mutex protects the buffer, an "empty" semaphore makes producers wait when it's full, and a "full" semaphore makes consumers wait when it's empty.
+  s45: |-
+    The bounded-buffer problem has two kinds of threads sharing a fixed-size buffer. Three things can go wrong: two producers write the same slot, a producer overwrites an unconsumed item when the buffer is full, and a consumer reads when it is empty. The classic solution uses a mutex around the buffer update and two counting semaphores: empty starts at N, and producers wait on it before adding, then signal full; full starts at 0, and consumers wait on it before removing, then signal empty. The order matters: wait on the semaphore before taking the mutex, or a producer can sleep while holding the mutex and deadlock everyone.
+  followup:
+    question: What happens if a producer takes the mutex before waiting on "empty"?
+    answer: If the buffer is full, it sleeps on "empty" while holding the mutex. Consumers need that mutex to remove an item and signal "empty", so nobody can proceed. That's a deadlock.
+- level: why
+  question: Why does a bounded queue matter in production systems?
+  weak: To save memory.
+  s15: It creates backpressure. When consumers fall behind, producers block or get rejected instead of the queue growing until the process runs out of memory.
+  s45: |-
+    Producers and consumers rarely run at exactly the same rate. With an unbounded queue, a burst or a slow consumer makes the queue grow without limit; latency rises because items wait longer, and eventually memory runs out and every queued item is lost. A bounded queue turns that into an explicit decision: block the producer, reject with a retry signal such as HTTP 429 or 503, or drop low-value work. It also surfaces the problem early in monitoring, as queue depth at its limit, instead of as a crash.
+  followup:
+    question: What would you monitor on a job queue?
+    answer: Queue depth, the age of the oldest item, processing rate versus arrival rate, failure and retry counts, and how often producers hit the limit.
+- level: tradeoff
+  question: When a queue is full, should producers block or be rejected?
+  weak: Block, so nothing is lost.
+  s15: Block when the producer is internal and can afford to wait. Reject with a retry signal when the producer is a user request, so it fails fast instead of piling up waiting threads.
+  s45: |-
+    Blocking is simple and loses nothing, which suits internal pipelines where the producer can slow down. But in a web request, blocking ties up a worker and the client's connection, and under load you run out of workers, so the slowdown spreads upstream. Rejecting fast, with a 429 or 503 and a Retry-After, keeps the service responsive and lets clients back off. Many systems block with a timeout and reject after it expires. For work that must not be lost, use a durable broker with persistence rather than an in-memory queue.
+  followup:
+    question: Where does an in-memory queue lose data?
+    answer: Anything in it is lost if the process crashes or restarts. For important jobs, use a durable broker that persists messages and only removes them after the consumer acknowledges success.
+- level: scale
+  question: Your consumers can't keep up with a job queue. What do you do?
+  weak: Add more consumers.
+  s15: First measure arrival rate, processing time and where consumers wait. Then add consumers if the work parallelises, batch the work, speed up each job, or shed and deprioritise low-value jobs.
+  s45: |-
+    I'd start by measuring arrival rate versus processing rate, queue depth over time and where each job spends its time. If consumers wait on a downstream database, adding consumers just moves the bottleneck. If the work is independent and the downstream can take it, scale consumers out. Otherwise, make each job cheaper with batching, caching or fewer round trips. Separate queues by priority so urgent work isn't stuck behind bulk work, and keep the queue bounded so overload turns into rejections rather than an out-of-memory crash.
+  followup:
+    question: How would you keep one slow job type from blocking the rest?
+    answer: Give it its own queue and consumer pool, or route by job type, so heavy jobs only compete with each other. Add per-job timeouts so a stuck job doesn't hold a worker forever.
+
+resources:
+- title: Python docs, queue (A synchronized queue class)
+  url: https://docs.python.org/3/library/queue.html
+  kind: docs
+  level: builder
+  minutes: 10
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 30 (free book)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+  kind: article
+  level: advanced
+  minutes: 20
+
+deeper:
+  summary: The classic pseudocode, and why the order of the two waits matters.
+  minutes: 2
+  text: |-
+    A producer runs `wait(empty); lock(mutex); put(item); unlock(mutex); signal(full)`. A consumer runs `wait(full); lock(mutex); item = take(); unlock(mutex); signal(empty)`.
+
+    Swap the first two lines in the producer and you get a deadlock when the buffer is full: the producer holds the mutex while sleeping on empty, and the consumer can't get the mutex to make space.
+
+    Python's `queue.Queue` implements exactly this with one lock and two condition variables (`not_full`, `not_empty`).

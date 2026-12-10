@@ -1,0 +1,120 @@
+id: os-m3-mutex
+track: os
+module: os-m3
+title: 'Mutex: one at a time'
+summary: A mutex (lock) lets exactly one thread into a critical section. Use it, keep it short, and always release it, even when errors happen.
+tier: B
+level: beginner
+position: 2
+minutes: 6
+prereqs: [os-m3-race-conditions]
+sources:
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 28 (Locks)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+- title: Python docs, threading (Lock objects)
+  url: https://docs.python.org/3/library/threading.html
+
+question: You've found a race on a shared counter. How do you make a block of code run by only one thread at a time, without making the whole program single-threaded?
+
+idea:
+  text: |-
+    A **mutex** (short for mutual exclusion), or **lock**, has two operations. **Acquire**: take the lock, or wait until it's free. **Release**: give it back.
+
+    Wrap the critical section in acquire and release, and only one thread can be inside at once. The others wait at the door, usually sleeping, so they use no CPU.
+
+    The rest of the program still runs in parallel. Only the locked section is one at a time.
+  figure:
+    kind: flow
+    alt: "A thread acquires the lock, runs the critical section, and releases the lock. A second thread that arrives meanwhile waits until the lock is released."
+    caption: Everything between acquire and release runs one thread at a time.
+    motion: dot
+    nodes:
+    - {id: acq, label: Acquire lock, sub: or wait}
+    - {id: cs, label: Critical section, sub: one thread only, accent: true}
+    - {id: rel, label: Release lock}
+    - {id: next, label: Next thread enters}
+    edges:
+    - {from: acq, to: cs}
+    - {from: cs, to: rel}
+    - {from: rel, to: next}
+
+analogy:
+  text: |-
+    A one-person washroom with a single key on a hook. Take the key, go in, come out, hang the key back.
+
+    Anyone else who arrives waits until the key is back. Nobody walks in on anyone.
+  breaks: |-
+    People notice when someone keeps the key for an hour. Programs don't: if a thread crashes or forgets to release, every other thread waits forever. That's why code releases locks automatically (`with lock:`).
+
+example:
+  text: |-
+    In Python, `with lock:` acquires on entry and releases on exit, **even if an exception is raised** inside.
+
+    Wrapping `count += 1` this way in two threads, each adding 1,000,000 times, always gives 2,000,000. Without the lock, the total can come out short; how short varies from run to run.
+
+visual:
+  intro: The same idea in code.
+  figure:
+    kind: code
+    alt: A Python counter protected by a threading lock
+    caption: "`with lock:` always releases, even on errors."
+    lang: python
+    code: |-
+      import threading
+
+      count = 0
+      lock = threading.Lock()
+
+      def add_many(n):
+          global count
+          for _ in range(n):
+              with lock:          # acquire
+                  count += 1      # critical section
+              # released here, even on error
+  predict:
+  - prompt: Inside the `with lock:` block, a thread makes a 2-second HTTP call. Eight threads share this lock. What happens to throughput?
+    choices:
+    - Nothing changes
+    - It doubles
+    - It collapses, because the threads now queue for 2 seconds each
+    answer: 2
+    reveal: Only one thread can hold the lock, so all eight queue behind a slow network call, and the program behaves as if it had one thread. Keep critical sections tiny, and never do slow I/O while holding a lock.
+
+real_life:
+  use: |-
+    Mutexes protect in-memory shared state: caches, connection pools, counters, lazily-built objects. Databases and Redis use the same idea, row locks and `SET NX` locks, for data shared across processes.
+  story:
+    label: illustrative
+    text: |-
+      A service refreshed an auth token inside a lock, and the refresh called an external server. When that server slowed to 10 seconds, every request in the service waited behind the lock.
+
+      The team moved the network call outside the lock. Now one thread fetches the new token, and the lock is held only to swap it in.
+
+engineer_note: Hold a lock for as little code as possible, and never across network calls, disk I/O or sleeps. Always acquire with `with` (or try/finally), so an error can't leave it locked.
+
+checks:
+- prompt: Why use `with lock:` instead of calling `acquire()` and `release()` yourself?
+  choices:
+  - It releases the lock even if the code inside raises an error
+  - It is faster
+  - It allows two threads in at once
+  answer: 0
+  explanation: Speed is a natural guess, but it's the same lock underneath. The benefit is safety, because the lock is released on every exit, including exceptions, so one error can't freeze every other thread.
+
+deck:
+- level: core
+  question: What is a mutex, and how do you use it correctly?
+  weak: It's a lock that makes code thread-safe.
+  s15: A mutex allows only one thread into a critical section at a time. Acquire it before touching shared data, release after, and keep the section short. Use `with` or try/finally so it's always released.
+  s45: |-
+    A mutex enforces mutual exclusion: acquire blocks until the lock is free, release lets the next waiter in. You wrap the critical section, the code that reads and writes shared state, in acquire and release. To use it well: keep the section as short as possible, never do slow I/O inside, always release on every path, with `with lock:` or try/finally, and if you need several locks, always take them in the same order to avoid deadlock. A mutex is owned, so the thread that locked it should be the one that unlocks it, unlike a semaphore.
+  followup:
+    question: What is a reentrant lock?
+    answer: A lock the same thread can acquire again without deadlocking itself, counting how many times it must release. Python's `threading.RLock` is one. It's useful when a locked function calls another function that takes the same lock.
+
+resources:
+- title: Python docs, threading (Lock objects)
+  url: https://docs.python.org/3/library/threading.html
+  kind: docs
+  level: builder
+  minutes: 10
