@@ -1,0 +1,123 @@
+id: os-m6-ipc
+track: os
+module: os-m6
+title: 'IPC: how processes talk to each other'
+summary: Processes can't see each other's memory, so they talk through pipes, sockets, message queues or a deliberately shared piece of memory. Each one trades speed against safety.
+tier: B
+level: builder
+position: 5
+minutes: 6
+prereqs: [os-m6-file-descriptors, os-m1-fork-exec-wait]
+sources:
+- title: Linux man-pages, pipe(7)
+  url: https://man7.org/linux/man-pages/man7/pipe.7.html
+- title: Linux man-pages, unix(7)
+  url: https://man7.org/linux/man-pages/man7/unix.7.html
+- title: Python docs, subprocess (Popen.communicate)
+  url: https://docs.python.org/3/library/subprocess.html
+
+question: Virtual memory keeps every process in its own box. So how does `cat access.log | grep 500` get data from one program into another?
+
+idea:
+  text: |-
+    Processes talk through the kernel, using **inter-process communication** (IPC). There are two families: send messages through the kernel, or share a piece of memory.
+
+    **Pipes** carry a byte stream one way between related processes; the shell's `|` creates one. **Sockets** carry data both ways, either across the network or between processes on one machine (**Unix domain sockets**). **Message queues** deliver whole messages.
+
+    **Shared memory** maps the same physical pages into two processes. It's the fastest, since nothing is copied, but now two processes share data, so they need locks or semaphores again.
+  figure:
+    kind: flow
+    alt: "Two processes can pass data by sending it through the kernel, using pipes, sockets or message queues, or by sharing one region of memory."
+    caption: Message passing copies through the kernel; shared memory skips the copy but needs locking.
+    nodes:
+    - {id: a, label: Process A}
+    - {id: k, label: Kernel, sub: pipe or socket}
+    - {id: b, label: Process B}
+    - {id: shm, label: Shared memory, sub: no copy, accent: true}
+    edges:
+    - {from: a, to: k, label: write}
+    - {from: k, to: b, label: read}
+    - {from: a, to: shm}
+    - {from: shm, to: b}
+
+analogy:
+  text: |-
+    Two colleagues in separate offices can pass notes under the door (pipes and sockets) or write on a shared whiteboard in the corridor (shared memory).
+
+    Notes are slower but each one arrives whole. On the whiteboard, someone can read a sentence while the other is still halfway through writing it.
+  breaks: |-
+    A note under the door never jams. A pipe has a fixed capacity, 64 KB by default on Linux, and when it's full the writer blocks until the reader catches up.
+
+example:
+  text: |-
+    In `cat access.log | grep 500`, the shell creates a pipe, then forks two children. It points `cat`'s stdout (fd 1) at the pipe's write end and `grep`'s stdin (fd 0) at the read end.
+
+    Neither program knows about pipes. Each just writes to fd 1 or reads from fd 0, which is why any program can be plugged into a pipeline.
+
+visual:
+  intro: Pick the mechanism for the job.
+  figure:
+    kind: flow
+    alt: "For a shell pipeline use a pipe. For a local service like Docker or a database use a Unix socket. For large data shared between processes use shared memory with a lock."
+    caption: Most backend IPC is sockets; shared memory is for heavy, same-machine data.
+    nodes:
+    - {id: q, label: "What do you need?"}
+    - {id: pipe, label: Pipe, sub: shell pipelines}
+    - {id: sock, label: Unix socket, sub: local services, accent: true}
+    - {id: shm, label: Shared memory, sub: big data plus lock}
+    edges:
+    - {from: q, to: pipe, label: one-way stream}
+    - {from: q, to: sock, label: request and reply}
+    - {from: q, to: shm, label: large and fast}
+  predict:
+  - prompt: "Python code starts a child with `stdout=PIPE`, then waits for the child to exit before reading its output. The child prints 1 MB. What happens?"
+    choices:
+    - It hangs; the child blocks on the full pipe and the parent waits forever
+    - Python raises an error at once
+    - It works, just slowly
+    answer: 0
+    reveal: The pipe fills at about 64 KB, so the child blocks on its next write, and the parent is waiting for the child to exit. That's a deadlock. `Popen.communicate()` reads while waiting, which is why the Python docs recommend it.
+
+real_life:
+  use: |-
+    You use IPC every day without naming it. The Docker CLI talks to the Docker daemon over the Unix socket `/var/run/docker.sock`. Nginx often forwards to a local app server over a Unix socket, and PostgreSQL's server processes share their buffer cache through shared memory.
+  story:
+    label: illustrative
+    text: |-
+      A data script ran a converter with `subprocess.Popen(..., stdout=PIPE)` and called `wait()` before reading. It worked on small test files and hung forever on real ones.
+
+      Replacing `wait()` and `read()` with `communicate()` fixed it. The bug was a full pipe, not the converter.
+
+engineer_note: In Python, read a child's output with `subprocess.run(..., capture_output=True)` or `communicate()`, never `wait()` followed by `read()`. For local services, prefer a Unix socket over TCP on localhost, since it skips the network stack and can be locked down with file permissions.
+
+checks:
+- prompt: Two processes on one machine must exchange several gigabytes of image data quickly. Which IPC fits best, and what's the catch?
+  choices:
+  - A TCP socket to another machine
+  - A pipe, with no catch
+  - Shared memory; it avoids copying, but access must be synchronised with a lock or semaphore
+  answer: 2
+  explanation: A pipe works but copies every byte through the kernel twice. Shared memory maps the same pages into both processes, so nothing is copied, but they can now race on the data, so they need synchronisation.
+
+deck:
+- level: core
+  question: What IPC mechanisms do you know, and when would you use each?
+  weak: Pipes and sockets.
+  s15: Pipes for one-way streams between related processes, Unix sockets for local request-reply, TCP sockets across machines, message queues for discrete messages, and shared memory for large data at high speed, with locking.
+  s45: |-
+    Message-passing mechanisms copy data through the kernel and are safe by default: pipes give a one-way byte stream, used by shells and for parent-child communication; Unix domain sockets give two-way streams or datagrams between local processes, can pass file descriptors, and are used by Docker and databases; message queues keep message boundaries. Shared memory maps the same pages into several processes, so it's the fastest, with no copying, but brings back race conditions, so you pair it with semaphores or mutexes. Across machines, everything becomes a network socket or a broker like Kafka.
+  followup:
+    question: How does Python's multiprocessing send data between processes?
+    answer: By default it pickles objects and sends them through pipes or queues, so large objects are copied and serialised. For big arrays, `multiprocessing.shared_memory` avoids the copy.
+
+resources:
+- title: Core Dumped, "IPC, To Share Memory Or To Send Messages"
+  url: https://www.youtube.com/watch?v=Y2mDwW2pMv4
+  kind: video
+  level: builder
+  minutes: 15
+- title: Linux man-pages, pipe(7)
+  url: https://man7.org/linux/man-pages/man7/pipe.7.html
+  kind: docs
+  level: builder
+  minutes: 10

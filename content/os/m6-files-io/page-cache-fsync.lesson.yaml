@@ -1,0 +1,133 @@
+id: os-m6-page-cache-fsync
+track: os
+module: os-m6
+title: 'The page cache and fsync: when is data really saved?'
+summary: When `write` returns, your data is in memory, not on disk. Here's how databases make a commit survive a power cut, and the 2018 surprise that made PostgreSQL change how it handles errors.
+tier: B
+level: advanced
+position: 3
+minutes: 7
+prereqs: [os-m6-file-descriptors, os-m5-virtual-memory]
+sources:
+- title: Linux man-pages, fsync(2)
+  url: https://man7.org/linux/man-pages/man2/fsync.2.html
+- title: Jonathan Corbet, "PostgreSQL's fsync() surprise", LWN (2018)
+  url: https://lwn.net/Articles/752063/
+- title: PostgreSQL docs, Error Handling (data_sync_retry)
+  url: https://www.postgresql.org/docs/current/runtime-config-error-handling.html
+
+question: Your code writes an order to a file, `write` returns success, and you tell the customer "saved". One second later the power fails, and after reboot the order isn't there. Was `write` lying?
+
+idea:
+  text: |-
+    Not exactly. `write` copies your bytes into the **page cache**, the kernel's in-memory copy of file data, marks those pages **dirty**, and returns. That takes microseconds.
+
+    The kernel writes dirty pages to disk later, in the background, typically within about 30 seconds. Until then the data exists only in RAM, so a power cut or kernel crash loses it.
+
+    `fsync(fd)` forces the file's dirty data to storage and waits until the device says it's done. Only after `fsync` returns successfully can you call the data durable.
+  figure:
+    kind: flow
+    alt: "write puts data into the page cache in RAM and returns. Later, background writeback or an explicit fsync moves it to the disk."
+    caption: "`write` stops at RAM. `fsync` waits for the disk."
+    motion: dot
+    nodes:
+    - {id: w, label: write()}
+    - {id: pc, label: Page cache, sub: dirty pages in RAM, accent: true}
+    - {id: f, label: fsync() or later}
+    - {id: disk, label: Disk, sub: survives power cut}
+    edges:
+    - {from: w, to: pc, label: returns here}
+    - {from: pc, to: f}
+    - {from: f, to: disk}
+
+analogy:
+  text: |-
+    You jot a booking in pencil on a notepad, then copy all the bookings into the ledger in ink at the end of the hour. Pencil is fast; ink is permanent.
+
+    If the notepad is lost before you ink it, those bookings are gone. `fsync` is copying this page into the ledger right now and waiting until the ink is dry.
+  breaks: |-
+    You know which bookings are still in pencil. Programs usually don't, and even `fsync` has a catch: after a failed flush, Linux may drop the dirty pages, so retrying can report success while the data is gone.
+
+example:
+  text: |-
+    A database commit can't afford that. So on every commit it appends the change to its **write-ahead log** (WAL) and calls `fsync` on the log before saying "committed".
+
+    `fsync` costs anywhere from well under a millisecond on fast SSDs to several milliseconds on spinning disks. So databases **batch**: one flush can cover many transactions that committed at the same moment.
+
+visual:
+  intro: What is safe when the power fails?
+  figure:
+    kind: flow
+    alt: "Three moments: after write returns the data is in RAM only and can be lost; after fsync returns it is on disk and safe; for a new file, the directory must also be synced so the name survives."
+    caption: For a new or renamed file, sync the directory too, or the name may be lost.
+    nodes:
+    - {id: a, label: write() done, sub: RAM only, accent: true}
+    - {id: b, label: fsync() done, sub: data on disk}
+    - {id: c, label: fsync(directory), sub: the name is safe}
+    edges:
+    - {from: a, to: b}
+    - {from: b, to: c, label: new files}
+  predict:
+  - prompt: A program writes a config file, renames it over the old one and exits, without any `fsync`. The power fails 5 seconds later. What can the file look like after reboot?
+    choices:
+    - Always the new version, because the program finished
+    - Possibly the old version, or an empty or partial new one
+    - Always the old version
+    answer: 1
+    reveal: Without `fsync`, neither the new data nor the rename may have reached the disk. The safe pattern is to write a temp file, `fsync` it, rename it over the old one, then `fsync` the directory.
+
+real_life:
+  use: |-
+    Databases, queues like Kafka and anything with a "write-ahead log" live on this rule. Their durability settings, like PostgreSQL's `synchronous_commit` or Redis's `appendfsync`, are really choices about when to call `fsync`, trading speed for how much you can lose.
+  story:
+    label: cited
+    text: |-
+      In 2018 PostgreSQL developers found that when a background write to disk failed, Linux could mark the pages clean and drop the data. A later `fsync` could then succeed, so data was lost without any error.
+
+      PostgreSQL's response was to treat a failed flush as fatal. By default it now crashes and recovers from its WAL rather than retrying a flush it can't trust.
+    source:
+      title: Jonathan Corbet, "PostgreSQL's fsync() surprise", LWN (2018)
+      url: https://lwn.net/Articles/752063/
+
+engineer_note: For data you must not lose, write a temp file, `fsync` it, rename it into place, then `fsync` the directory. For everything else, let your database do it and choose its durability setting on purpose.
+
+checks:
+- prompt: Why do databases call `fsync` on the log at commit, instead of on every data file?
+  choices:
+  - Appending to one log and flushing it once is far cheaper, and the log is enough to rebuild the data files after a crash
+  - Data files can't be flushed
+  - The log is smaller, so it's the only file that matters
+  answer: 0
+  explanation: The data files matter too, but they can be rebuilt. One sequential append plus one `fsync` per commit, or per batch of commits, is much cheaper than flushing many scattered pages, and crash recovery replays the log.
+
+deck:
+- level: core
+  question: What does `fsync` do, and why does it matter?
+  weak: It saves the file.
+  s15: "`write` only copies data into the kernel's page cache. `fsync` forces that file's dirty data and metadata to stable storage and waits for it, so the data survives a crash or power cut."
+  s45: |-
+    Writes are buffered: `write` updates the page cache and returns, and the kernel flushes dirty pages later. That makes writes fast, but anything not yet flushed is lost on power failure or a kernel crash. `fsync` flushes the file's data and metadata and blocks until the storage reports completion; `fdatasync` skips metadata that isn't needed to read the data back. New files also need the directory synced so the name persists. Databases rely on this: they append to a write-ahead log and `fsync` it before acknowledging a commit, often grouping many commits into one flush to keep it cheap.
+  followup:
+    question: What was PostgreSQL's fsync surprise?
+    answer: After a failed writeback, Linux could drop the dirty pages and a retried `fsync` could succeed, losing data silently. PostgreSQL now treats a failed flush as fatal and recovers from its WAL.
+- level: tradeoff
+  question: "`fsync` on every write, or not?"
+  weak: Always fsync to be safe.
+  s15: Fsyncing every write is safest but slowest, limited by the device's flush latency. Batching commits, or fsyncing once a second, is much faster but can lose the last moment of writes in a crash.
+  s45: |-
+    Each `fsync` waits for the device, so its latency caps how many durable writes per second one writer can do. Options trade durability for throughput: flush on every commit, as banking systems should; group commit, where many transactions share one flush and you get the same durability at higher throughput; or flush on a timer, like Redis's `appendfsync everysec`, losing up to about a second of writes on a crash. Replication to another machine is another way to survive a single machine's failure. Pick based on what losing the last second of data would cost.
+  followup:
+    question: Why can a cloud disk make `fsync` slow?
+    answer: Network-attached volumes send each flush over the network to replicated storage, so a flush can take milliseconds. Local NVMe is much faster, which is why databases often care about the storage type.
+
+resources:
+- title: Jonathan Corbet, "PostgreSQL's fsync() surprise", LWN
+  url: https://lwn.net/Articles/752063/
+  kind: article
+  level: advanced
+  minutes: 12
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 42 (Crash Consistency)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+  kind: article
+  level: advanced
+  minutes: 30
