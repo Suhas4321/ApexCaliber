@@ -1,0 +1,79 @@
+id: net-m5-mtls-0rtt
+track: networking
+module: net-m5
+title: 'Mutual TLS and 0-RTT: service auth and replay risk'
+summary: How mutual TLS (mTLS) authenticates both sides between internal services, how TLS 1.3 0-RTT sends early data in flight 1, and why 0-RTT is restricted to idempotent requests.
+tier: C
+level: advanced
+position: 3
+minutes: 4
+prereqs: [net-m5-tls, net-m5-certificates]
+as_of: "2026-12"
+sources:
+- title: RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3
+  url: https://www.rfc-editor.org/rfc/rfc8446
+
+reference:
+  intro: Standard HTTPS authenticates only the server, because anyone on the internet can visit as a client. Inside microservices and performance-sensitive edges, two TLS 1.3 features pull in opposite directions — **mutual TLS (mTLS)** adds client identity proof, while **0-RTT** sends early data before the handshake finishes.
+  bullets:
+  - "**Mutual TLS (mTLS)**: the server sends an encrypted `CertificateRequest` during the handshake, and the client replies with its own `Certificate` and `CertificateVerify` signature."
+  - "**Service-to-service trust**: microservices, service meshes and partner webhooks use mTLS so callers prove identity cryptographically without rotating static bearer tokens."
+  - "**0-RTT early data (RFC 8446 § 2.3)**: a returning client uses a previously issued Pre-Shared Key (PSK) ticket to encrypt application data right alongside `ClientHello`, reaching the server in 0 round trips."
+  - "**Replay risk**: because 0-RTT early data does not wait for a fresh `ServerHello` challenge, an eavesdropper who copies Flight 1 can replay it and trigger the request again."
+  - "**Idempotent only**: never accept 0-RTT on state-changing writes (`POST`, payments, deletes); enable it only for safe, repeatable reads (`GET`) with anti-replay limits."
+
+engineer_note: "Keep mTLS client certificates short-lived and automatically rotated across pods, and reject 0-RTT early data (for instance when `Early-Data: 1` is set) on any endpoint that mutates state."
+
+checks:
+- prompt: During a mutual TLS (mTLS) handshake, which extra proof does the client send compared with normal browser HTTPS?
+  choices:
+  - An unencrypted username and password inside `ClientHello`
+  - A BGP origin attestation inside SNI
+  - Its own `Certificate` and a `CertificateVerify` signature over the handshake transcript
+  answer: 2
+  explanation: mTLS never sends passwords in `ClientHello` or touches BGP. In response to the server's `CertificateRequest`, the client presents its own certificate chain and signs the handshake transcript in `CertificateVerify`.
+- prompt: Why must servers refuse TLS 1.3 0-RTT early data on a `POST /orders` endpoint?
+  choices:
+  - Because `POST` bodies cannot be encrypted in TLS 1.3
+  - Because an attacker (or retried packet) can replay Flight 1 and submit duplicate orders before a fresh server challenge runs
+  - Because 0-RTT requires UDP instead of TCP
+  answer: 1
+  explanation: "TLS 1.3 encrypts 0-RTT data with a resumption key and works over TCP as well as QUIC. The risk is **replayability**: without fresh server randomness, repeating Flight 1 causes the server to process the write again."
+
+deck:
+- level: core
+  question: How does mutual TLS (mTLS) differ from standard HTTPS?
+  weak: mTLS encrypts data twice with two passwords.
+  s15: In standard HTTPS only the server presents a certificate; in mTLS the server sends a `CertificateRequest` and the client also sends its `Certificate` and `CertificateVerify` signature so both sides authenticate each other.
+  s45: |-
+    Public web TLS only verifies the server, leaving client authentication to cookies or bearer tokens at the HTTP layer. In mutual TLS (mTLS), the server includes a `CertificateRequest` in its encrypted handshake flight. The client responds with its own leaf certificate and signs the handshake transcript in `CertificateVerify`, giving both peers cryptographic proof of identity before application traffic begins. Backend systems pair mTLS with short-lived internal CAs to lock down service-to-service calls.
+  followup:
+    question: If a client uses mTLS over 0-RTT resumption, does mTLS protect the 0-RTT early data against replay?
+    answer: No. Early data arrives in Flight 1 before the server sees a fresh `CertificateVerify` from the client, so replaying Flight 1 still replays the 0-RTT request.
+- level: tradeoff
+  question: What is the trade-off of deploying mTLS across internal microservices?
+  weak: mTLS slows down every HTTP byte by half.
+  s15: mTLS gives strong, tokenless caller identity across zero-trust networks, at the operational cost of running an internal CA, issuing workload certificates continuously and handling expiry outages.
+  s45: |-
+    Replacing shared API keys with mTLS means compromised network access alone does not let an attacker call internal billing or database proxies, and rotated certs expire automatically without hunting down hardcoded secrets. The trade-off is operational complexity: teams must run an automated certificate infrastructure (such as SPIFFE/SPIRE or a service mesh) so pods obtain and reload short-lived certificates cleanly, because one expired internal CA takes service-to-service traffic down instantly.
+  followup:
+    question: Wait — why do many services put mTLS in a sidecar proxy instead of every application binary?
+    answer: Sidecars centralize TLS rotation, logging and mTLS verification in one audited proxy process so Python, Go or Node services just speak local HTTP.
+
+resources:
+- title: RFC 8446 — TLS 1.3 (Sections 2.3, 4.3, 8)
+  url: https://www.rfc-editor.org/rfc/rfc8446
+  kind: docs
+  level: advanced
+  minutes: 45
+
+deeper:
+  summary: How servers defend 0-RTT endpoints using RFC 8446 Section 8 anti-replay rules.
+  minutes: 2
+  # VERIFY: RFC 8446 § 8 defines single-use session tickets, ClientHello strike registers, and arrival-time windows to mitigate 0-RTT replay — RFC 8446 § 8
+  text: |-
+    RFC 8446 § 8 leaves three practical tools for servers that accept 0-RTT on safe operations:
+
+    - **Single-use tickets / strike registers**: track each ticket ID used for 0-RTT and reject duplicates within a cluster window.
+    - **Tight arrival-time windows**: discard `ClientHello` early data if the client's obfuscated ticket age misses the server clock by more than a few seconds.
+    - **Fallback to 1-RTT (`hello_retry` / reject `early_data`)**: simply refuse `early_data` on sensitive routes so the client transparently resends after the 1-RTT handshake finishes.

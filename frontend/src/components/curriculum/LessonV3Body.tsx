@@ -29,6 +29,8 @@ import InterleavingSimulator, { type InterleavingConfig } from './InterleavingSi
 import DeadlockSimulator, { type DeadlockConfig } from './DeadlockSimulator'
 import PageFaultSimulator, { type PageFaultConfig } from './PageFaultSimulator'
 import HolBlockingSimulator, { type HolConfig } from './HolBlockingSimulator'
+import TlsHandshakeStepper, { type TlsConfig } from './TlsHandshakeStepper'
+import UrlJourneySimulator, { type UrlJourneyConfig } from './UrlJourneySimulator'
 import { v3Sections } from './sections'
 import './curriculum.css'
 
@@ -179,6 +181,8 @@ function SeeIt({ c }: { c: LessonV3Content }) {
           {v.simulator?.component === 'PageFaultSimulator' && <PageFaultSimulator config={v.simulator.config as unknown as PageFaultConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'RoundRobinSimulator' && <RoundRobinSimulator config={v.simulator.config as unknown as RRConfig} alt={v.simulator.alt} />}
           {(v.simulator?.component as string) === 'HolBlockingSimulator' && <HolBlockingSimulator config={v.simulator!.config as unknown as HolConfig} alt={v.simulator!.alt} />}
+          {(v.simulator?.component as string) === 'TlsHandshakeStepper' && <TlsHandshakeStepper config={v.simulator!.config as unknown as TlsConfig} alt={v.simulator!.alt} />}
+          {(v.simulator?.component as string) === 'UrlJourneySimulator' && <UrlJourneySimulator config={v.simulator!.config as unknown as UrlJourneyConfig} alt={v.simulator!.alt} />}
           {v.simulator?.component === 'TrustBoundarySimulator' && <TrustBoundarySimulator config={v.simulator.config as unknown as TrustConfig} alt={v.simulator.alt} />}
           {rest.map((p, i) => <PredictCard key={i} p={p} index={i + 1} />)}
         </div>

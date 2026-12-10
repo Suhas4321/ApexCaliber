@@ -460,7 +460,8 @@ class PageFaultConfig(Strict):
 
 class Simulator(Strict):
     component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator",
-                       "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator", "PageFaultSimulator", "HolBlockingSimulator"]
+                       "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator", "PageFaultSimulator", "HolBlockingSimulator",
+                       "TlsHandshakeStepper", "UrlJourneySimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
 

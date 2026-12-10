@@ -1,0 +1,165 @@
+id: net-m5-tls
+track: networking
+module: net-m5
+title: 'TLS 1.3: agree on secrets in 1 round trip'
+summary: How a browser and server agree on an encryption key in public in 1 round trip, verify server identity with digital signatures, and handle replayable 0-RTT resumption safely.
+tier: A
+level: builder
+fast_track: true
+position: 1
+minutes: 8
+prereqs: [net-m4-http-wire]
+as_of: "2026-12"
+sources:
+- title: RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3
+  url: https://www.rfc-editor.org/rfc/rfc8446
+- title: RFC 10024 — Post-Quantum Hybrid Key Exchange in TLS 1.3
+  url: https://www.rfc-editor.org/rfc/rfc10024
+- title: Let's Encrypt FAQ
+  url: https://letsencrypt.org/docs/faq/
+
+question: "Your laptop and a bank server meet for the first time on public café Wi-Fi. Everyone nearby can sniff every packet. How do two strangers agree on a secret encryption key without ever sending that key over the air?"
+
+idea:
+  text: |-
+    **TLS** (Transport Layer Security) wraps TCP (or QUIC) to provide encryption, tamper detection and proof of identity. HTTPS is simply HTTP sent inside a TLS tunnel.
+
+    In **TLS 1.3**, the client starts with a `ClientHello` that includes an ephemeral public **key share**. The server answers with `ServerHello` and its own key share, allowing both sides to compute the same secret key locally via Diffie-Hellman math.
+
+    Once keys are ready after that single round trip, the server sends encrypted `Certificate`, `CertificateVerify` (a signature over the handshake) and `Finished` messages. To resist future quantum computers, TLS 1.3 also defines post-quantum hybrid key exchange such as `X25519MLKEM768` (RFC 10024, August 2026).
+  figure:
+    kind: flow
+    alt: "TLS 1.3 handshake steps: ClientHello with key share, ServerHello with key share, both derive keys, server sends encrypted Certificate and Finished, then encrypted HTTP application data flows."
+    caption: One round trip sets up shared keys before the first HTTP request travels.
+    nodes:
+    - {id: ch, label: 1 ClientHello, sub: "+ key share"}
+    - {id: sh, label: 2 ServerHello, sub: "+ key share"}
+    - {id: keys, label: 3 Derive keys, sub: "both sides", accent: true}
+    - {id: auth, label: 4 Server auth, sub: "Cert + Finished"}
+    - {id: app, label: 5 App data, sub: "HTTPS request", accent: true}
+    edges:
+    - {from: ch, to: sh}
+    - {from: sh, to: keys}
+    - {from: keys, to: auth}
+    - {from: auth, to: app}
+
+analogy:
+  text: |-
+    Agreeing on a secret code in public, then whispering in it. You shout half of a public colour recipe across a room, and the server shouts back its half.
+
+    Each of you mixes the other's public colour with a private secret paint only you hold. Both bowls turn the exact same shade, even though nobody watching knows your private colours.
+  breaks: |-
+    Colour mixing stops listeners from reading messages, yet an impostor across the room could shout back their own half instead. That is why the server must also sign the handshake with its certificate (`CertificateVerify`).
+
+example:
+  text: |-
+    A browser opens TLS 1.3 to `api.example.com` on port `443`. It sends `ClientHello` with an `X25519` key share and the target hostname, and receives `ServerHello` plus encrypted authentication in one round trip.
+
+    The browser verifies the signature, sends its `Finished` message, and immediately appends encrypted `GET /orders/42` in the very next flight. Total wait before encrypted application data: **1 RTT**.
+
+visual:
+  intro: Step through a TLS 1.3 handshake flight by flight. Watch which keys each side knows at every step, then switch on mutual TLS and 0-RTT resumption.
+  simulator:
+    component: TlsHandshakeStepper
+    alt: "Interactive TLS 1.3 handshake stepper showing ClientHello, ServerHello, key derivation, encrypted authentication, and application data, with toggles for mutual TLS and replayable 0-RTT early data."
+    config:
+      mtls: false
+      zero_rtt: false
+  predict:
+  - prompt: During a brand-new TLS 1.3 connection (without 0-RTT), when can the server first read encrypted application data from the client?
+    choices:
+    - Only after 3 round trips following TCP
+    - In Flight 1 alongside `ClientHello`, before the server answers
+    - After 1 round trip finishes, once the client receives `ServerHello` and sends encrypted data in Flight 2
+    answer: 2
+    reveal: A new TLS 1.3 handshake needs **1 round trip** to exchange key shares and verify the server before the client sends encrypted HTTP requests. With **0-RTT** resumption, the client can send early data in Flight 1 using an older session ticket, at the cost of replay risk.
+
+real_life:
+  use: |-
+    Modern browsers and API clients negotiate TLS 1.3 on port `443` by default. In production, TLS usually terminates at your reverse proxy or load balancer so backend pods receive plain HTTP inside the private network (covered in Module 6).
+  story:
+    label: illustrative
+    text: |-
+      A backend team enabled TLS 1.3 **0-RTT** on their edge proxy to shave one round trip off mobile checkout calls. Soon after, a handful of customers reported being billed twice after switching between Wi-Fi and cellular networks.
+
+      Because 0-RTT early data uses keys from an older session ticket rather than a fresh server challenge, an attacker or retried network packet can replay that first flight. Turning 0-RTT off for non-idempotent `POST` endpoints stopped the duplicate writes.
+
+engineer_note: "Remember the TLS 1.3 rule on 0-RTT: early data can be replayed by anyone capturing Flight 1, so only enable it for safe, idempotent reads."
+
+checks:
+- prompt: Why does a TLS 1.3 client include a key share inside its very first `ClientHello` message?
+  choices:
+  - So the server can skip verifying its identity certificate
+  - So both sides can compute a shared handshake key in 1 round trip instead of negotiating cipher parameters first
+  - So the client does not need a TCP or QUIC connection
+  answer: 1
+  explanation: Guessing a key share upfront saves a full extra round trip compared with older TLS versions that picked algorithms first and exchanged keys second. The server still sends its certificate and signature before application traffic begins.
+- prompt: A service accepts TLS 1.3 **0-RTT** early data on a `POST /transfers` payment endpoint. What security bug does that introduce?
+  choices:
+  - 0-RTT sends client passwords inside DNS queries
+  - An attacker can capture Flight 1 and replay the transfer request multiple times
+  - 0-RTT traffic is sent in unencrypted plaintext
+  answer: 1
+  explanation: 0-RTT data is encrypted using a previous Pre-Shared Key (PSK), not plaintext, and never touches DNS. However, because no fresh server randomness protects Flight 1, anyone who intercepts those packets can replay them to trigger duplicate actions.
+
+deck:
+- level: core
+  question: How does a TLS 1.3 handshake work in 1 round trip?
+  weak: The browser asks the server for its password and encrypts traffic with it.
+  s15: The client sends `ClientHello` with a key share; the server replies with `ServerHello` and its share, both derive symmetric keys, and the server proves identity with encrypted `Certificate`, `CertificateVerify` and `Finished`. The client sends encrypted HTTP right after.
+  s45: |-
+    TLS 1.3 completes in 1 round trip by sending an ephemeral public key share directly inside `ClientHello`. The server responds with `ServerHello` and its own key share, giving both endpoints enough data to derive symmetric handshake keys via HKDF without transmitting secrets across the network. Everything after `ServerHello` is encrypted: the server sends its certificate chain, signs the handshake transcript in `CertificateVerify` to prove private-key ownership, and ends with `Finished`. Once the client checks those messages, it sends `Finished` plus its first encrypted HTTP request.
+  followup:
+    question: What would happen without `CertificateVerify`?
+    answer: Any active attacker on the path could intercept `ClientHello`, invent their own key share, and send someone else's public certificate. `CertificateVerify` forces the server to sign the whole handshake transcript using its matching private key.
+- level: why
+  question: Why did TLS 1.3 drop older RSA static key exchange in favour of ephemeral Diffie-Hellman (`ECDHE`)?
+  weak: RSA keys were too slow for mobile CPUs.
+  s15: Ephemeral Diffie-Hellman guarantees forward secrecy by throwing away temporary key shares after each session, so stealing a server's certificate key years later cannot decrypt recorded traffic.
+  s45: |-
+    In older TLS handshakes using RSA key transport, the client encrypted the session key with the server's long-term public key. If anyone recorded traffic for years and later stole that private key, they could decrypt every past session. TLS 1.3 requires ephemeral key exchange: temporary key shares generate fresh session secrets and are wiped immediately, giving every connection **forward secrecy**.
+  followup:
+    question: Does forward secrecy stop an attacker with today's stolen key from impersonating the server live?
+    answer: No. Stolen long-term private keys let an attacker forge `CertificateVerify` on new active connections until the certificate is revoked or expires; forward secrecy specifically protects recorded past traffic.
+- level: tradeoff
+  question: What is the performance vs safety trade-off with TLS 1.3 0-RTT resumption?
+  weak: 0-RTT makes every HTTPS request free with no downsides.
+  s15: 0-RTT cuts handshake delay to zero round trips on repeat connections, but early data can be replayed across the wire. Only safe, idempotent endpoints should accept it.
+  s45: |-
+    For mobile users on high-latency links, saving an entire round trip via 0-RTT makes returning API requests noticeably faster by attaching encrypted bytes to `ClientHello` using a saved Pre-Shared Key (PSK). The trade-off is that 0-RTT lacks a fresh server challenge, so captured packets can be replayed maliciously or by duplicate network retries. Gateways mitigate this by rejecting 0-RTT on state-changing routes or requiring explicit idempotency.
+  followup:
+    question: How can an origin server tell an HTTP request arrived as 0-RTT early data behind Nginx?
+    # VERIFY: RFC 8470 defines the `Early-Data: 1` HTTP header added by proxies to signal replayable 0-RTT requests — RFC 8470
+    answer: "Reverse proxies mark forwarded 0-RTT requests with the `Early-Data: 1` header so backend code can reject or defer non-idempotent operations (`RFC 8470`)."
+- level: scale
+  question: Why do large services terminate TLS at edge proxies instead of inside each application worker?
+  weak: Application frameworks cannot parse HTTPS headers.
+  s15: Edge load balancers offload heavy asymmetric signing and certificate rotation in one place, inspect HTTP paths for L7 routing, and reuse warm pools to plain internal services (or terminate and re-encrypt).
+  s45: |-
+    Asymmetric cryptography during `CertificateVerify` and automated certificate rotation require careful key management and CPU work. Terminating TLS at dedicated edge proxies or load balancers lets a tiny fleet manage certificates and HTTP/3 connections while routing L7 HTTP paths across hundreds of backend workers. Inside shared cloud infrastructure, teams either trust a private VPC link or re-encrypt proxy-to-app hops with mTLS.
+  followup:
+    question: How does TLS session resumption help when edge servers restart or scale horizontally?
+    answer: Sharing encrypted session ticket keys across the edge fleet lets any proxy instance resume a returning client's PSK without holding per-connection state in RAM.
+
+resources:
+- title: RFC 8446 — TLS 1.3
+  url: https://www.rfc-editor.org/rfc/rfc8446
+  kind: docs
+  level: advanced
+  minutes: 45
+- title: Let's Encrypt FAQ
+  url: https://letsencrypt.org/docs/faq/
+  kind: docs
+  level: beginner
+  minutes: 15
+
+deeper:
+  summary: How the TLS 1.3 key schedule steps through Early, Handshake and Master secrets.
+  minutes: 2
+  # VERIFY: TLS 1.3 key schedule uses HKDF-Extract and HKDF-Expand-Label across Early Secret, Handshake Secret and Master Secret epochs — RFC 8446 § 7.1
+  text: |-
+    RFC 8446 drives all key material through a staged chain using **HKDF** (HMAC-based Extract-and-Expand Key Derivation Function). Each stage mixes new entropy with the cryptographic hash of all handshake messages exchanged so far.
+
+    1. **Early Secret** feeds optional 0-RTT resumption keys from a Pre-Shared Key (or zeros on a fresh handshake).
+    2. **Handshake Secret** mixes in the ephemeral Diffie-Hellman secret to encrypt server and client authentication messages.
+    3. **Master Secret** generates the final **Application Traffic Keys** used for HTTP bytes, separating key scopes completely so neither side reuses a single monolithic master secret.

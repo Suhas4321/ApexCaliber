@@ -1,0 +1,160 @@
+id: net-m5-type-a-url
+track: networking
+module: net-m5
+title: 'What happens when you type a URL'
+summary: The complete request journey from pressing Enter to seeing a page — DNS lookup, TCP handshake, TLS 1.3, HTTP request, reverse proxy, app code and response — and why repeat visits cut round trips from 4 to 1.
+tier: A
+level: builder
+fast_track: true
+position: 4
+minutes: 8
+prereqs: [net-m3-dns, net-m4-http-wire, net-m5-tls]
+as_of: "2026-12"
+sources:
+- title: alex, "What happens when..." (GitHub)
+  url: https://github.com/alex/what-happens-when
+- title: Ilya Grigorik, High Performance Browser Networking
+  url: https://hpbn.co/
+
+question: "You type https://shop.example.org/cart into your browser and press Enter. This is one of the most commonly asked questions in networking interviews — how do DNS, TCP, TLS, HTTP, proxies and your app fit into one timed sequence?"
+
+idea:
+  text: |-
+    A cold page load walks seven hops before the first byte of HTML or JSON returns to your screen. First, **DNS** turns `shop.example.org` into an IP address (`198.51.100.10`), taking **1 RTT** if not cached locally.
+
+    Next, the browser opens a **TCP handshake** (**1 RTT**) and completes a **TLS 1.3 handshake** (**1 RTT**) to verify certificates and agree on keys. Finally, it sends the **HTTP request** (`0.5` RTT out), which hits a **reverse proxy** that forwards to your **app** inside the data centre and returns the **response** (`0.5` RTT back).
+
+    Total cold network time before the first byte: **4 RTTs** over TCP + TLS 1.3, **3 RTTs** with HTTP/3 (QUIC merges transport and TLS handshakes), and just **1 RTT** on a repeat visit that reuses DNS cache and an open TLS connection.
+  figure:
+    kind: flow
+    alt: "Seven hops of typing a URL: DNS lookup, TCP handshake, TLS handshake, HTTP request, reverse proxy, application server, and HTTP response back to browser."
+    caption: Every module so far connects in order on one cold request.
+    motion: dot
+    nodes:
+    - {id: dns, label: 1 DNS lookup, sub: "name -> IP"}
+    - {id: tcp, label: 2 TCP open, sub: "1 RTT (or QUIC)"}
+    - {id: tls, label: 3 TLS 1.3, sub: "keys + cert"}
+    - {id: http, label: 4-5 HTTP + Proxy, sub: "edge routes request", accent: true}
+    - {id: app, label: 6-7 App + Reply, sub: "runs code + 200 OK", accent: true}
+    edges:
+    - {from: dns, to: tcp}
+    - {from: tcp, to: tls}
+    - {from: tls, to: http}
+    - {from: http, to: app}
+
+analogy:
+  text: |-
+    Running a relay race across six specialists to get a parcel delivered. First a runner checks the map (DNS), then another shakes hands at the gate (TCP), and a third swaps security badges (TLS).
+
+    Only after those warm-up laps does your courier hand the order slip through reception (reverse proxy) to the kitchen (app) and sprint the finished parcel back.
+  breaks: |-
+    On a second order thirty seconds later, the runner already remembers the address and keeps the gate and security line open, skipping the first three legs completely.
+
+example:
+  text: |-
+    A user across the ocean (`150 ms` per round trip) visits `https://shop.example.org/cart` for the first time. Notice how the `4` cold round trips add up before the browser reads byte one:
+
+    `DNS (150 ms) + TCP (150 ms) + TLS 1.3 (150 ms) + HTTP round trip (150 ms) = 600 ms` of pure network travel (plus server query time). Thirty seconds later, cached DNS and a reused TLS socket drop the network wait to `1 × 150 ms = 150 ms`.
+
+visual:
+  intro: Switch between a local (`20 ms`) and cross-continent (`150 ms`) user, then toggle a cached second visit and HTTP/3 to watch how skipped handshakes shrink time to first byte.
+  simulator:
+    component: UrlJourneySimulator
+    alt: "Interactive URL journey simulator breaking a request into DNS, TCP, TLS, HTTP request, reverse proxy, app and response, with round-trip time bars for 20 ms vs 150 ms, second visit reuse and HTTP/3."
+    config:
+      default_rtt_ms: 20
+  predict:
+  - prompt: On a second visit to the same website 30 seconds later, which hops in the URL journey are typically skipped?
+    choices:
+    - Reverse proxy routing inside the cloud
+    - The HTTP request and HTTP response, because the server guesses what you want
+    - DNS lookup, TCP handshake and TLS handshake (cached address and open keep-alive socket)
+    answer: 2
+    reveal: Your OS or browser still remembers the DNS answer for its TTL, and connection pooling keeps the TCP/TLS session open. The browser sends the new HTTP request immediately over that warm pipe, cutting startup to **1 RTT**.
+
+real_life:
+  use: |-
+    In interviews, answer "What happens when you type a URL?" in exact hop order — DNS, TCP, TLS, HTTP, reverse proxy, app, response — then immediately explain how caching, connection pools and CDNs eliminate the first three round trips in production.
+  story:
+    label: illustrative
+    text: |-
+      Users in Europe reported that a checkout API took over `700 ms` per action, even though server traces reported only `12 ms` inside the database and app handler. Every request was closing its connection (`Connection: close`) at the client SDK.
+
+      Because each click forced a brand-new TCP + TLS 1.3 handshake across a `150 ms` transatlantic link, callers paid `2` extra round trips (`300 ms`) on every single button press. Switching to a pooled persistent `HTTP` client cut latency in half immediately.
+
+engineer_note: "Server CPU metrics (`10 ms`) lie when users feel `600 ms`: count round trips across DNS, TCP and TLS before optimizing Python or SQL."
+
+checks:
+- prompt: A cross-continent client (`150 ms` per round trip) makes a **first-ever** HTTPS visit over TCP + TLS 1.3 (cold DNS cache, new connection). How many milliseconds of network round-trip latency occur before the first response byte arrives (excluding server processing)?
+  choices:
+  - "`450` ms (3 RTTs)"
+  - "`600` ms (4 RTTs)"
+  - "`150` ms (1 RTT)"
+  answer: 1
+  explanation: "Work step by step: DNS lookup = `1` RTT (`150 ms`), TCP 3-way handshake = `1` RTT (`150 ms`), TLS 1.3 handshake = `1` RTT (`150 ms`), and HTTP request + response = `1` RTT (`150 ms`). `1 + 1 + 1 + 1 = 4 RTTs × 150 ms = 600 ms`."
+- prompt: Why does switching that cold first visit from HTTP/2 (over TCP) to **HTTP/3 (over QUIC)** save one full round trip?
+  choices:
+  - HTTP/3 merges transport setup and TLS 1.3 handshake into one combined 1-RTT QUIC handshake
+  - HTTP/3 bypasses DNS lookups completely
+  - HTTP/3 runs without encryption or certificates
+  answer: 0
+  explanation: HTTP/3 still needs DNS on a cold cache miss and always enforces TLS 1.3 encryption with certificates. Because QUIC embeds TLS 1.3 directly inside its initial UDP packet exchange, transport + crypto setup finishes in `1 RTT` instead of `1 + 1 = 2 RTTs` (`3 RTTs` total instead of `4`).
+
+deck:
+- level: core
+  question: Walk through what happens when you type a URL into a browser and press Enter.
+  weak: The browser asks Google DNS, downloads the HTML page over TCP, and shows it.
+  s15: First DNS resolves the hostname to an IP (if uncached), next TCP and TLS 1.3 open an encrypted connection, then the browser sends an HTTP request to a reverse proxy that forwards it to the app server, which sends the response back to render.
+  s45: |-
+    Opening a URL runs through clear layers in order. If the address isn't cached, your OS and recursive DNS resolver walk root, TLD and authoritative servers to get the IP. Next the client completes a TCP 3-way handshake (or QUIC in HTTP/3) and a 1-RTT TLS 1.3 handshake checking the server's certificate chain via SNI. The browser then sends an HTTP `GET` request to the reverse proxy at the server edge, which forwards it to the application handler and database; the HTTP response streams back for the browser to parse HTML, CSS and API calls.
+  followup:
+    question: On a browser cache miss versus hit, what part does the browser do *after* receiving the first HTML response?
+    answer: It parses the HTML DOM and fires parallel HTTP requests for referenced JS, CSS and image URLs, reusing the open TLS/HTTP2 or HTTP/3 connection.
+- level: why
+  question: Why does connection reuse matter so much even for fast backend code (`5 ms` handler latency)?
+  weak: TCP connections use too much battery to open twice.
+  s15: Opening a fresh TCP + TLS 1.3 connection costs `2 RTTs` before HTTP even leaves the client. Over a `150 ms` cross-region link that wastes `300 ms` per request, dwarfing `5 ms` of database work.
+  s45: |-
+    Handshakes are bound by the speed of light in fibre, not server CPU speed. If your service runs in Virginia and a user sits in Frankfurt (`~80–150 ms` RTT), every fresh TCP + TLS connection adds two round trips before a single API byte can arrive. Pooling warm HTTP/2 or database connections eliminates that startup tax so repeated requests cost `1 RTT` plus local app execution time.
+  followup:
+    question: Why do modern backends also move edge proxies closer to users with a CDN?
+    answer: Terminating TCP and TLS at a nearby edge PoP (`10–20 ms` away instead of `150 ms`) cuts handshake RTTs drastically while keeping persistent pools back to the origin.
+- level: tradeoff
+  question: What is the difference in latency vs complexity between HTTP/2 and HTTP/3 for first-time visitors?
+  weak: HTTP/3 removes all latency from websites.
+  s15: HTTP/3 cuts cold connection setup from 2 RTTs (TCP + TLS) to 1 RTT via QUIC and stops packet loss from stalling parallel streams, at the cost of UDP firewall blocks (forcing TCP fallback) and higher CPU overhead in user-space QUIC stacks.
+  s45: |-
+    Moving to HTTP/3 trims one full round trip on cold visits by bundling QUIC transport and TLS 1.3 handshakes, and prevents one lost packet from stalling sibling assets on mobile links. However, some corporate networks block or throttle UDP port `443`, forcing browsers to race HTTP/2 fallback cleanly, and UDP packets lack mature hardware offload compared with Linux kernel TCP, increasing CPU cost on busy proxies.
+  followup:
+    question: How does a browser learn a site supports HTTP/3 on its very first visit?
+    answer: "Usually the first visit uses HTTP/2 and receives an `Alt-Svc: h3=\":443\"` header (or reads an HTTPS DNS record upfront) so later connections use QUIC."
+- level: scale
+  question: Your user says "the website is completely broken" — how do you use the 7-hop URL journey to isolate the bug in under a minute?
+  weak: Restart the web servers and clear Redis cache.
+  s15: Test each layer in sequence (`dig` for DNS, `curl -v` or `nc` for TCP/TLS, `curl -I` / proxy logs for HTTP and app status) and fix the first hop that fails or stalls.
+  s45: |-
+    Never guess randomly inside application code before verifying which hop failed. First check **DNS** (`dig`) to confirm the hostname resolves to the expected edge IP; next test **TCP** and **TLS** (`curl -v` with `-w` timing breakdown) to separate refused ports, firewall drops and expired SNI certificates from slow backends. Only once the request cleanly passes the reverse proxy (`2xx`/`4xx`/`5xx` status logs) do you profile application handlers and database queries.
+  followup:
+    question: What should your first check be if `dig` returns an IP, TCP connects in `20 ms`, and `curl -v` errors immediately during `SSL`?
+    answer: Inspect the leaf certificate's domain (`SAN`), full intermediate chain, and expiry date shown in `curl -v` — plus verify the client sent the expected SNI hostname.
+
+resources:
+- title: alex, "What happens when..." (GitHub)
+  url: https://github.com/alex/what-happens-when
+  kind: article
+  level: builder
+  minutes: 45
+- title: High Performance Browser Networking (Ilya Grigorik)
+  url: https://hpbn.co/
+  kind: article
+  level: builder
+  minutes: 120
+
+deeper:
+  summary: How HTTP 103 Early Hints and 0-RTT overlap with the critical rendering path.
+  minutes: 2
+  # VERIFY: HTTP 103 Early Hints (RFC 8297) lets the server hint preload assets while the app still computes the 200 OK response — RFC 8297
+  text: |-
+    Even inside the final HTTP round trip, servers do not always sit silent while computing a slow database page. With `103 Early Hints`, a reverse proxy can tell the browser to start preloading critical CSS and font URLs while the origin app builds the final `200 OK` HTML.
+
+    Once the first HTML chunk arrives (`TTFB`), the browser parses the DOM, kicks off parallel subresource fetches over the warm connection, runs layout and paints the screen.
