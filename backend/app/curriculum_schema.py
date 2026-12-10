@@ -547,10 +547,15 @@ class PageFaultConfig(Strict):
         return self
 
 
+class QueryPipelineConfig(Strict):
+    query: Literal["groups", "alias"]
+
+
 class Simulator(Strict):
     component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator",
                        "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator", "PageFaultSimulator", "HolBlockingSimulator",
-                       "TlsHandshakeStepper", "UrlJourneySimulator", "TcpLifecycleSimulator"]
+                       "TlsHandshakeStepper", "UrlJourneySimulator", "TcpLifecycleSimulator",
+                       "QueryPipelineStepper", "JoinMatchSimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -572,6 +577,8 @@ class Simulator(Strict):
             DeadlockConfig.model_validate(self.config)
         elif self.component == "PageFaultSimulator":
             PageFaultConfig.model_validate(self.config)
+        elif self.component == "QueryPipelineStepper":
+            QueryPipelineConfig.model_validate(self.config)
         return self
 
 
