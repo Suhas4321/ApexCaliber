@@ -1,0 +1,134 @@
+id: net-m0-packets
+track: networking
+module: net-m0
+title: 'Packets and encapsulation: headers inside headers'
+summary: Data crosses the network in packets of about 1,500 bytes. Each layer wraps the data in its own header, like envelopes inside envelopes, and the receiver unwraps them in reverse.
+tier: B
+level: beginner
+position: 3
+minutes: 6
+prereqs: [net-m0-layers]
+sources:
+- title: RFC 894, "IP datagrams over Ethernet" (1,500-byte maximum)
+  url: https://www.rfc-editor.org/rfc/rfc894
+- title: RFC 791, "Internet Protocol"
+  url: https://www.rfc-editor.org/rfc/rfc791
+
+question: "Your API returns a 1 MB JSON response. It doesn't travel as one big blob. So how does it cross the network, and how does the other side know what each piece is?"
+
+idea:
+  text: |-
+    The network moves data in small pieces called **packets**. On Ethernet and most Wi-Fi, one packet carries at most about **1,500 bytes**. This limit is called the **MTU** (maximum transmission unit).
+
+    Each layer wraps what it gets from above in its own **header**: a few bytes of labels. HTTP data gets a TCP header (ports, sequence number), then an IP header (addresses), then a link header (the next hop's hardware address). This wrapping is **encapsulation**.
+
+    The receiver unwraps in reverse. Each layer reads its own header, strips it, and passes the rest up.
+  figure:
+    kind: code
+    alt: "One packet, outermost header first: a link header with the next hop's hardware address, an IP header from 203.0.113.10 to 198.51.100.7, a TCP header from port 443 to port 51234, then the HTTP data."
+    caption: One packet, outermost header first. IP and TCP headers are 20+ bytes each, leaving about 1,460 bytes for data.
+    lang: text
+    code: |-
+      [ link ]  next hop's hardware address
+      [ IP   ]  203.0.113.10 -> 198.51.100.7
+      [ TCP  ]  port 443 -> port 51234
+      [ data ]  HTTP/1.1 200 OK ...
+
+analogy:
+  text: |-
+    Envelopes inside envelopes. Your letter goes in an envelope with a flat number (TCP), and that goes in a bigger envelope with the street address (IP). The van driver adds a label for the next sorting office only (link).
+
+    At each sorting office the van label is thrown away and a new one is added for the next stretch. The inner envelopes stay closed until they reach the building.
+  breaks: |-
+    Real envelopes don't care about size. Packets do: if your data is bigger than about 1,460 bytes, TCP splits it across many packets, and the receiver has to put them back in order.
+
+example:
+  text: |-
+    A 1 MB response is 1,000,000 bytes. Each packet carries about 1,460 bytes of data, after 20 bytes of IP header and 20 of TCP header. So 1,000,000 ÷ 1,460 ≈ **685 packets**, each with its own headers.
+
+    The client's TCP collects them, puts them in order using their sequence numbers, and asks again for any that went missing. Your app just sees one complete response.
+
+visual:
+  intro: What happens to the headers along the way.
+  figure:
+    kind: flow
+    alt: "The server wraps data in TCP, IP and link headers. At each router the link header is replaced while IP and TCP headers travel on unchanged. The client unwraps all three."
+    caption: Routers swap the link header at every hop; the IP and TCP headers ride through.
+    motion: dot
+    nodes:
+    - {id: server, label: Server wraps, sub: "TCP, IP, link"}
+    - {id: r1, label: Router 1, sub: new link header}
+    - {id: r2, label: Router 2, sub: new link header}
+    - {id: client, label: Client unwraps, sub: "link, IP, TCP", accent: true}
+    edges:
+    - {from: server, to: r1}
+    - {from: r1, to: r2}
+    - {from: r2, to: client}
+  predict:
+  - prompt: A router in the middle of the internet forwards your packet. Which header does it need to read to decide where it goes next?
+    choices:
+    - The IP header, for the destination address
+    - The HTTP data, for the URL
+    - The TCP header, for the port
+    answer: 0
+    reveal: Routers work at the internet layer. They read the destination IP address, look it up in their routing table and pick the next hop. They don't need ports or URLs. (Firewalls and load balancers do look deeper; you'll meet them in module 6.)
+
+real_life:
+  use: |-
+    Packet size explains real behaviour: large responses take many round trips to grow to full speed (module 2), and a link with a smaller MTU, such as some VPNs, can break connections that work elsewhere. Tools like `tcpdump` show these headers directly (module 7).
+  story:
+    label: illustrative
+    text: |-
+      A service worked for small requests but hung on large uploads, only for users on the company VPN. The VPN added its own header, so full-size packets no longer fit and were dropped silently.
+
+      Lowering the packet size on the VPN fixed it. Small requests fit in one packet, which is why they never failed.
+
+engineer_note: Your code never sees packets, but it pays for them. Big responses mean many packets and more chances of loss, so compress JSON and paginate large lists.
+
+checks:
+- prompt: "Roughly how many packets does a 146 KB response need, if each packet carries about 1,460 bytes of data?"
+  choices:
+  - About 10
+  - About 1,000
+  - About 100
+  answer: 2
+  explanation: "146 KB is 146,000 bytes. Divide by 1,460 bytes per packet: 146,000 ÷ 1,460 = 100 packets. The trap is mixing up KB and bytes; 1,000 would be a 1.46 MB response."
+- prompt: When the client receives a packet, which header does it read first?
+  choices:
+  - The TCP header
+  - The link header
+  - The HTTP data
+  answer: 1
+  explanation: The headers go in from the top layer down, so they come off from the bottom up. The network card reads the outer link header first, then IP, then TCP, and only then is the HTTP data handed to the program.
+
+deck:
+- level: core
+  question: What is encapsulation?
+  weak: Putting data in a packet.
+  s15: Each layer wraps the data from the layer above with its own header. HTTP data gets a TCP header, then an IP header, then a link header; the receiver strips them in reverse order.
+  s45: |-
+    On the way out, each layer treats what it gets from above as plain data and adds its own header in front. The application's HTTP bytes become a TCP segment with ports and a sequence number, then an IP packet with source and destination addresses, then a link-layer frame with the next hop's hardware address. On the way in, each layer reads and removes its own header and passes the rest up. Routers along the way only unwrap as far as IP: they replace the link header for each hop and leave the inner headers alone.
+  followup:
+    question: What is the MTU and why does it matter?
+    answer: The largest packet a link can carry, 1,500 bytes on standard Ethernet. Data larger than that is split into many packets. If some link on the path has a smaller MTU, full-size packets can be dropped, which shows up as connections that hang on large transfers.
+- level: why
+  question: Why split data into packets instead of sending it as one stream of bits?
+  weak: Because packets are faster.
+  s15: Packets let many conversations share the same links, and a lost piece can be resent alone instead of restarting everything.
+  s45: |-
+    Splitting data into packets lets one cable carry many conversations at once, with packets from different users interleaved. Routers can forward each packet on its own, so the network keeps working when one route fails. When a packet is lost, only that piece is resent. The cost is overhead, since every packet carries its own headers, and the receiver has to reorder pieces that arrive out of order, which TCP does for you.
+  followup:
+    question: Who puts the packets back in order?
+    answer: The transport layer on the receiving machine. TCP numbers every byte and uses those sequence numbers to reorder packets and spot gaps. UDP doesn't, so apps using UDP handle order themselves if they care.
+
+resources:
+- title: Kurose & Ross, lecture videos and slides (chapter 1)
+  url: https://gaia.cs.umass.edu/kurose_ross/lectures.php
+  kind: course
+  level: beginner
+  minutes: 60
+- title: Ilya Grigorik, "High Performance Browser Networking" (free online)
+  url: https://hpbn.co/
+  kind: article
+  level: builder
+  minutes: 30

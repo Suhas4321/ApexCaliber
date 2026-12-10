@@ -24,5 +24,6 @@ for p in sorted(glob.glob(sys.argv[1])):
         assert new[target] == items[ans]
         return f"{m.group('ind')}choices:\n" + '\n'.join(new) + f"\n{m.group('ind')}answer: {target}\n"
     s2 = BLOCK.sub(fix, s)
+    k += 1  # shift the cycle per file, so lessons with 3 questions don't all get the same pattern
     if s2 != s: open(p, 'w').write(s2)
 print("spread", k)
