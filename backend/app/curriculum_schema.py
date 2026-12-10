@@ -14,7 +14,7 @@ import math
 import re
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 # ── Limits from the learner-psychology rules (01_GENAI § 2). Change them there first. ──
 MAX_SENTENCES_PER_PARAGRAPH = 3
@@ -551,11 +551,16 @@ class QueryPipelineConfig(Strict):
     query: Literal["groups", "alias"]
 
 
+class WindowConfig(Strict):
+    fn: Literal["ROW_NUMBER", "RANK", "DENSE_RANK", "SUM", "LAG"] = "ROW_NUMBER"
+    partition: StrictBool = False
+
+
 class Simulator(Strict):
     component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator",
                        "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator", "PageFaultSimulator", "HolBlockingSimulator",
                        "TlsHandshakeStepper", "UrlJourneySimulator", "TcpLifecycleSimulator",
-                       "QueryPipelineStepper", "JoinMatchSimulator"]
+                       "QueryPipelineStepper", "JoinMatchSimulator", "WindowFunctionStepper"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -579,6 +584,8 @@ class Simulator(Strict):
             PageFaultConfig.model_validate(self.config)
         elif self.component == "QueryPipelineStepper":
             QueryPipelineConfig.model_validate(self.config)
+        elif self.component == "WindowFunctionStepper":
+            WindowConfig.model_validate(self.config)
         return self
 
 
