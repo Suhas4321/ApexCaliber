@@ -76,7 +76,14 @@ export type TokenFigure = { kind: 'tokens'; alt: string; caption?: string; rows:
 export type BarsFigure = { kind: 'bars'; alt: string; caption?: string; unit: 'percent' | 'plain'; bars: Array<{ label: string; value: number }> }
 export type CodeFigure = { kind: 'code'; alt: string; caption?: string; lang: 'python' | 'json' | 'http' | 'sql' | 'text'; code: string }
 export type CommandFigure = { kind: 'command'; alt: string; caption?: string; cmd: string; output: string; look: string }
-export type LessonFigure = FlowFigure | VectorFigure | TokenFigure | BarsFigure | CodeFigure | CommandFigure
+export type GridCell = string | number | null
+export type GridRow = { cells: GridCell[]; state?: 'kept' | 'removed' | 'added'; group?: number; note?: string }
+export type Grid = { title: string; columns: string[]; rows: GridRow[]; highlight?: string[] }
+export type TableFigure = { kind: 'table'; alt: string; caption?: string; tables: Grid[]; step?: string }
+export type SchemaColumn = { name: string; type?: string; key?: 'PK' | 'FK' | 'PK FK' | 'UNIQUE'; ref?: string }
+export type SchemaTable = { name: string; columns: SchemaColumn[] }
+export type SchemaFigure = { kind: 'schema'; alt: string; caption?: string; tables: SchemaTable[]; after?: SchemaTable[] }
+export type LessonFigure = FlowFigure | VectorFigure | TokenFigure | BarsFigure | CodeFigure | CommandFigure | TableFigure | SchemaFigure
 export type Predict = { prompt: string; choices: string[]; answer: number; reveal: string }
 export type InterviewCard = {
   level: 'core' | 'why' | 'tradeoff' | 'scale'; question: string; weak: string; s15: string; s45: string

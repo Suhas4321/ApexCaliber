@@ -3,9 +3,11 @@
  * hand-drawn SVG). Each figure carries alt text that says what it shows, plus a visible caption.
  */
 import { useId } from 'react'
-import type { BarsFigure, CodeFigure, CommandFigure, LessonFigure, TokenFigure, VectorFigure } from '../../api/learningTypes'
+import type { BarsFigure, CodeFigure, CommandFigure, LessonFigure, TableFigure, TokenFigure, VectorFigure } from '../../api/learningTypes'
 import InlineCodeText from '../ui/InlineCodeText'
 import FlowDiagram from './FlowDiagram'
+import { ResultGrid } from './ResultGrid'
+import SchemaDiagram from './SchemaDiagram'
 
 export function Figure({ fig, compact }: { fig: LessonFigure; compact?: boolean }) {
   return (
@@ -16,8 +18,26 @@ export function Figure({ fig, compact }: { fig: LessonFigure; compact?: boolean 
       {fig.kind === 'bars' && <Bars fig={fig} />}
       {fig.kind === 'code' && <CodeBlock fig={fig} />}
       {fig.kind === 'command' && <CommandCard fig={fig} />}
+      {fig.kind === 'table' && <TableBlock fig={fig} />}
+      {fig.kind === 'schema' && <SchemaDiagram fig={fig} />}
       {fig.caption && <figcaption className="cv-figure__cap"><InlineCodeText text={fig.caption} /></figcaption>}
     </figure>
+  )
+}
+
+/** One small table, or input -> output with the step between them. */
+function TableBlock({ fig }: { fig: TableFigure }) {
+  const [a, b] = fig.tables
+  return (
+    <div className="cv-stage cv-tables" data-zone="night" role="group" aria-label={fig.alt}>
+      <ResultGrid grid={a} />
+      {b && (
+        <>
+          <p className="cv-tables__step"><span aria-hidden>↓</span> {fig.step ? <code>{fig.step}</code> : 'becomes'}</p>
+          <ResultGrid grid={b} />
+        </>
+      )}
+    </div>
   )
 }
 

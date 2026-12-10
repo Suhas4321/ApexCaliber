@@ -214,8 +214,8 @@ Within a module each lesson requires the one before it unless listed. Cross-modu
 All simulators follow the OS and Networking ones: logic in a `.ts` file with a `frontend/tests/*.test.mjs` test, a view with `cv-sim … data-zone="night"`, hairline grids and sequence layouts (no scaled SVG), runtime palette, one green accent, no violet, keyboard-operable, no colour-only state (struck-through rows, labels and check marks carry meaning), nothing looping under reduced motion. No new dependency.
 
 ### 6.1 New figure kinds (Claude builds these before M0)
-- **`table`**: a small result grid. Fields: `columns`, `rows`, optional `caption`, per-row `state` (`kept`, `removed` = struck through, `added`, `group: n`) and per-cell `highlight`. `null` renders as a `NULL` chip. Up to 8 rows; scrolls sideways inside its own box at 390 px.
-- **`schema`**: 2–5 tables as hairline boxes listing columns with `PK` / `FK` / `UNIQUE` badges, and FK lines labelled `1` and `N` at their ends (labels, not colour). Optional `before`/`after` pair for normalization.
+- **`table`** (built 11 Dec): one or two grids (`tables`), each with `title`, ≤ 5 `columns`, ≤ 8 `rows` and optional `highlight` columns. A row has `cells`, `state` (`kept`, `removed` = struck through, `added` = "+"), `group` (1–6) and a short `note`. `null` renders as a `NULL` chip. Two grids plus `step` (e.g. `WHERE salary > 40000`) show input → output, always stacked. Renderer: `ResultGrid.tsx`, which the SQL simulators reuse.
+- **`schema`** (built 11 Dec): 1–5 tables listing columns with `type` and `PK` / `FK` / `UNIQUE` badges; an FK names its `ref` (`table.column`, checked). Links are written out as `orders.customer_id  N ── 1  customers.id`, not drawn as lines, so they stay readable when boxes wrap on a phone. Optional `after` tables show a redesign (Before / After).
 - Both get a schema check in `curriculum_schema.py` and a renderer test. They replace v1's Mermaid/DBML plan.
 
 ### 6.2 Tier A simulators (5)
