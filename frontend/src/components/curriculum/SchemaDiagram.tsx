@@ -30,9 +30,11 @@ function Panel({ tables, label }: { tables: SchemaTable[]; label?: string }) {
           {links.map((l) => (
             <li key={l.from}>
               <code>{l.from}</code>
-              <span className="cv-schema__rel" aria-hidden><b>N</b><i /><b>1</b></span>
-              <span className="sr-only">: many rows point to one row in</span>
-              <code>{l.to}</code>
+              <span className="cv-schema__to">
+                <span className="cv-schema__rel" aria-hidden><b>N</b><i /><b>1</b></span>
+                <span className="sr-only">: many rows point to one row in</span>
+                <code>{l.to}</code>
+              </span>
             </li>
           ))}
         </ul>

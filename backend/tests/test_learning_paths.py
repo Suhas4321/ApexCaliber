@@ -133,7 +133,12 @@ def test_old_backups_restore_onto_replacement_lessons(client):
 
 def test_db_path_starts_with_tables_not_joins(client):
     path = client.get("/api/learning-paths/sql_dbms").json()
-    lessons = path["modules"][0]["lessons"]
+    first = path["modules"][0]
+    assert first["id"] == "dbms-m0"
+    assert [item["id"] for item in first["lessons"]] == [
+        "dbms-m0-why-database", "dbms-m0-tables-rows", "dbms-m0-relations", "dbms-m0-first-query"]
+    # The older module stays until the migration; it now comes after M0.
+    lessons = next(m for m in path["modules"] if m["id"] == "db-foundations")["lessons"]
     assert [item["id"] for item in lessons] == ["db-table", "db-key", "db-join", "db-transaction"]
     assert lessons[0]["ready"] and not lessons[2]["ready"]
     assert client.get("/api/lessons/db-table").json()["content"]["worked_example"]

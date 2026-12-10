@@ -20,7 +20,7 @@ def sample() -> dict:
 
 def test_all_v3_content_is_valid():
     modules = read_curriculum(CONTENT)
-    assert modules and modules[0].module.id == "genai-m0"
+    assert {"genai-m0", "dbms-m0"} <= {item.module.id for item in modules}
     for item in modules:
         assert [lesson.position for lesson in item.lessons] == sorted(lesson.position for lesson in item.lessons)
 
