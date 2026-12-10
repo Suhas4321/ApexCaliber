@@ -1,0 +1,122 @@
+id: os-m8-namespaces-cgroups
+track: os
+module: os-m8
+title: 'Namespaces and cgroups: what a container really is'
+summary: A container isn't a tiny virtual machine. It's an ordinary Linux process with blinkers on (namespaces) and a budget (cgroups).
+tier: B
+level: builder
+position: 8
+minutes: 8
+prereqs: [os-m5-oom-and-leaks, os-m5-virtual-memory]
+sources:
+- title: Linux man-pages, namespaces(7)
+  url: https://man7.org/linux/man-pages/man7/namespaces.7.html
+- title: Linux kernel docs, Control Group v2
+  url: https://docs.kernel.org/admin-guide/cgroup-v2.html
+- title: Julia Evans, "What even is a container"
+  url: https://jvns.ca/blog/2016/10/10/what-even-is-a-container/
+
+question: Inside a container, `ps` shows your app as PID 1 and nothing else. On the host, the same app is PID 48213 among hundreds of others. Which one is true?
+
+idea:
+  text: |-
+    Both. A container is a normal process on the host, sharing the host's kernel. Two kernel features change how it looks and what it may use.
+
+    **Namespaces** control what a process can **see**. A PID namespace gives it its own process numbers, a network namespace its own interfaces and ports, and a mount namespace its own file system tree.
+
+    **cgroups** (control groups) control what it can **use**: memory, CPU time, number of processes, disk I/O. A container is a process in its own namespaces and cgroup, started from an image's files.
+  figure:
+    kind: flow
+    alt: "A container is an ordinary process. Namespaces limit what it sees: its own PIDs, network and files. Cgroups limit what it uses: memory, CPU and process count."
+    caption: Namespaces are what you see; cgroups are what you can use.
+    nodes:
+    - {id: proc, label: Ordinary process, sub: on the host kernel}
+    - {id: ns, label: Namespaces, sub: what it sees}
+    - {id: cg, label: cgroups, sub: what it can use, accent: true}
+    - {id: ctr, label: A container}
+    edges:
+    - {from: proc, to: ns}
+    - {from: ns, to: cg}
+    - {from: cg, to: ctr}
+
+analogy:
+  text: |-
+    A horse wearing blinkers, with a fixed food budget. The blinkers decide what it can see; the budget decides how much it can eat.
+
+    It's still a horse in the same field as all the others. It just can't see them, and can't eat their food.
+  breaks: |-
+    Blinkers are perfect walls in this story. Containers share one kernel, so a kernel bug can let a process escape, which is why containers are a weaker boundary than virtual machines.
+
+example:
+  text: |-
+    `docker run --memory 512m api` puts the container in a cgroup whose `memory.max` is 512 MB. The app inside can read its own limit.
+  figure:
+    kind: command
+    alt: "Inside the container, reading /sys/fs/cgroup/memory.max returns 536870912 bytes, which is 512 MB."
+    cmd: cat /sys/fs/cgroup/memory.max
+    output: "536870912"
+    look: "536,870,912 bytes is 512 × 1024 × 1024, the 512 MB limit. Crossing it triggers the OOM killer inside this cgroup: exit code 137 (module 5)."
+
+visual:
+  intro: Memory and CPU limits fail differently.
+  figure:
+    kind: flow
+    alt: "Hitting the memory limit gets the process killed with exit code 137. Hitting the CPU limit only slows it down, which shows up as latency."
+    caption: Memory over the limit kills; CPU over the limit throttles.
+    nodes:
+    - {id: mem, label: Memory limit hit, sub: "OOM kill, exit 137", accent: true}
+    - {id: cpu, label: CPU limit hit, sub: "throttled, slower"}
+    edges:
+    - {from: mem, to: cpu, label: compare}
+  predict:
+  - prompt: "A container has a CPU limit of 1 core on a 16-core host. Your app starts one worker per `os.cpu_count()`. What happens?"
+    choices:
+    - It fails to start
+    - It starts 1 worker, matching the limit
+    - It starts 16 workers that share 1 core's worth of time, so they get throttled
+    answer: 2
+    reveal: A CPU quota doesn't hide the host's cores, so `os.cpu_count()` says 16. Sixteen workers then compete for one core of time, adding memory and switching for nothing. Set the worker count explicitly from the limit.
+
+real_life:
+  use: |-
+    Every Docker and Kubernetes setting maps to these two features. Memory requests and limits become cgroup memory settings, CPU limits become a CPU quota, and isolated networking is a network namespace. When a pod is "OOMKilled", it's the cgroup's `memory.max` at work; when it's slow under a CPU limit, it's being throttled.
+  story:
+    label: illustrative
+    text: |-
+      A team moved their API into Kubernetes with a 1-CPU limit. Gunicorn's config used "2 × cores + 1" workers, read from the 32-core host, so each pod started 65 workers. Memory use ballooned and the pods were OOM-killed.
+
+      They set the worker count explicitly per pod, and memory and latency settled.
+
+engineer_note: Inside containers, size worker pools and caches from the container's limits, not the host's numbers. Read them from environment variables you set or from `/sys/fs/cgroup`.
+
+checks:
+- prompt: Which statement about containers is true?
+  choices:
+  - Each container runs its own kernel, like a virtual machine
+  - Containers are host processes, isolated with namespaces and limited with cgroups, sharing the host kernel
+  - Containers can't see the host's files under any circumstances
+  answer: 1
+  explanation: The "mini virtual machine" picture is common but wrong; there's no second kernel. That's why containers start in milliseconds, and also why they're a weaker security boundary than VMs.
+
+deck:
+- level: core
+  question: What is a container, at the OS level?
+  weak: A lightweight virtual machine.
+  s15: A regular process on the host kernel, isolated with namespaces, which control what it can see, and constrained with cgroups, which control what it can use, running from an image's file system.
+  s45: |-
+    Containers are built from kernel features, not a hypervisor. Namespaces give a process its own view: PID numbering, network interfaces and ports, mount points, hostname, IPC and user IDs. cgroups account for and limit resources: memory, CPU, PIDs and block I/O. A runtime like Docker combines these with a layered image as the root file system. Because they share the host kernel, containers start fast and are dense, but isolation is weaker than a VM's. Memory limits are enforced by the OOM killer in the cgroup, hence exit 137, and CPU limits by throttling.
+  followup:
+    question: Why can't you run a Windows container on a Linux host without a VM?
+    answer: Containers share the host's kernel. A Windows program needs a Windows kernel, so it needs a virtual machine to provide one.
+
+resources:
+- title: Julia Evans, "What even is a container"
+  url: https://jvns.ca/blog/2016/10/10/what-even-is-a-container/
+  kind: article
+  level: builder
+  minutes: 10
+- title: Linux kernel docs, Control Group v2
+  url: https://docs.kernel.org/admin-guide/cgroup-v2.html
+  kind: docs
+  level: advanced
+  minutes: 30

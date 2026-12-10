@@ -1,0 +1,121 @@
+id: os-m8-disk-memory-tools
+track: os
+module: os-m8
+title: 'Disk and memory tools: df, du and free'
+summary: A full disk takes down databases, logging and deploys all at once. Find what filled it in two commands, and read memory the right way.
+tier: B
+level: builder
+position: 5
+minutes: 7
+prereqs: [os-m6-inodes-links, os-m5-oom-and-leaks]
+sources:
+- title: Linux man-pages, df(1)
+  url: https://man7.org/linux/man-pages/man1/df.1.html
+- title: Brendan Gregg, Linux Performance
+  url: https://www.brendangregg.com/linuxperf.html
+
+question: Suddenly your API can't write logs, the database refuses inserts, and even `git pull` fails with "No space left on device". Where did the disk go?
+
+idea:
+  text: |-
+    **`df -h`** shows each file system's size, used space and free space. It answers "which disk is full?"
+
+    **`du -sh`** measures how much a folder uses. `du -sh /var/* | sort -h` lists folders smallest to largest, so the culprit is at the bottom, and you repeat one level deeper.
+
+    Two traps: **`df -i`** shows inodes, which millions of tiny files can exhaust while bytes remain free, and **deleted-but-open** files (module 6) use space that `du` can't see. `lsof +L1` finds those.
+  figure:
+    kind: flow
+    alt: "Start with df -h to find the full file system. Then du -sh, sorted, to find the biggest folder, and repeat deeper. If du and df disagree, look for deleted files still open with lsof +L1."
+    caption: Which disk, which folder, and what du can't see.
+    nodes:
+    - {id: df, label: df -h, sub: which disk is full}
+    - {id: du, label: du -sh | sort -h, sub: which folder, accent: true}
+    - {id: lsof, label: lsof +L1, sub: deleted but open}
+    edges:
+    - {from: df, to: du}
+    - {from: du, to: lsof, label: numbers disagree}
+
+analogy:
+  text: |-
+    A full storeroom. `df` is the sign on the door saying "100% full". `du` is walking shelf by shelf to see which one is overflowing.
+
+    `lsof +L1` finds boxes that were crossed off the inventory but are still physically sitting there, because someone is holding them.
+  breaks: |-
+    In a storeroom you can see every box. On disk, space held by deleted-but-open files is invisible to `du`, which only counts files that still have names.
+
+example:
+  text: |-
+    `df -h` shows the root file system at 100%. Then `du` finds the folder.
+  figure:
+    kind: command
+    alt: "df -h shows the root filesystem, 50 GB, at 100 percent used."
+    cmd: df -h
+    output: |-
+      Filesystem      Size  Used Avail Use% Mounted on
+      /dev/nvme0n1p1   50G   50G     0 100% /
+      tmpfs           3.9G     0  3.9G   0% /dev/shm
+    look: "The root file system `/` is the full one. Next, find which folder under it grew."
+
+visual:
+  intro: Drill down with `du`.
+  figure:
+    kind: command
+    alt: "du on /var/log, sorted, shows the app folder using 38 GB."
+    cmd: sudo du -sh /var/log/* | sort -h | tail -3
+    output: |-
+      120M    /var/log/syslog
+      2.1G    /var/log/journal
+      38G     /var/log/app
+    look: "/var/log/app holds 38 GB: logs that are never rotated. Delete or compress old files, then set up `logrotate`."
+  predict:
+  - prompt: You delete 30 GB of old logs from /var/log/app, but `df` still shows the disk full. The app is still running. Why, and what do you do?
+    choices:
+    - Deleted files go to a trash folder; empty it
+    - "`df` updates once an hour; wait"
+    - The app still holds the current log file open; restart it or make it reopen its logs
+    answer: 2
+    reveal: If you deleted the file the app is writing to, its descriptor keeps the space allocated (module 6). `lsof +L1` lists it; restarting the app, or signalling it to reopen logs, releases the space.
+
+real_life:
+  use: |-
+    Disk-full incidents usually come from logs without rotation, Docker images and volumes piling up (`docker system df`), core dumps, or a database growing past forecasts. Alert on disk usage at 80%, not 100%. For memory, the same habit applies as in module 5: read the "available" column of `free -h`, not "free".
+  story:
+    label: illustrative
+    text: |-
+      A small team's server went down on a Sunday. Debug logging, left on after an incident, had written 40 GB in a week, and PostgreSQL stopped accepting writes when the disk filled.
+
+      They turned debug logging off, added `logrotate` with compression and a disk alert at 80%. It never happened again.
+
+engineer_note: Every log file needs rotation, either `logrotate` or the journal's size limits. Alert on disk at 80% so you find out on a Tuesday, not when the database stops.
+
+checks:
+- prompt: "`df -h` shows 40% used, yet creating any new file fails with \"No space left on device\". What do you check?"
+  choices:
+  - "`du -sh /`"
+  - "`df -i`, for inodes"
+  - "`free -h`"
+  answer: 1
+  explanation: "With 60% of bytes free, `du` won't find a space problem. Every file needs an inode, and millions of tiny files, like cache or session files, can use them all up. `df -i` shows that."
+
+deck:
+- level: core
+  question: "A server says \"No space left on device\". How do you investigate?"
+  weak: Delete some files.
+  s15: "`df -h` to find the full file system, `du -sh dir/* | sort -h` to drill into the biggest folders, `df -i` if bytes are free but inodes aren't, and `lsof +L1` if space is held by deleted files that are still open."
+  s45: |-
+    First `df -h` to see which mount is full. Then `du -sh` on its top-level folders, sorted, and repeat deeper until I find the growth, typically logs, Docker images, temp files or database data. If `df` and `du` disagree, a process is likely holding deleted files open, and `lsof +L1` shows which, so restarting it frees the space. If bytes are free but writes fail, `df -i` checks inode exhaustion from many small files. Then I fix the cause, with log rotation, image pruning or retention policies, and add an alert well before 100%.
+  followup:
+    question: Why do `df` and `du` sometimes disagree?
+    answer: "`df` asks the file system how many blocks are used; `du` adds up the files it can find by name. Deleted-but-open files, and files hidden under a mount point, are counted by `df` but not `du`."
+
+resources:
+- title: Brendan Gregg, Linux Performance
+  url: https://www.brendangregg.com/linuxperf.html
+  kind: article
+  level: builder
+  minutes: 20
+- title: Linux man-pages, df(1)
+  url: https://man7.org/linux/man-pages/man1/df.1.html
+  kind: docs
+  level: builder
+  minutes: 5

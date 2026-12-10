@@ -274,7 +274,7 @@ YouTube titles were confirmed through YouTube's oEmbed API; the other URLs retur
 | R31 | [MIT Missing Semester](https://missing.csail.mit.edu/) ([Lecture 1, the shell](https://www.youtube.com/watch?v=MSgoeuMqUmU)) | course | Beginner |
 | R32 | [Travis Media, "Linux File Permissions in 5 Minutes"](https://www.youtube.com/watch?v=LnKoncbQBsM) | video | Beginner |
 | R33 | [TLDP, Bash Beginner's Guide](https://tldp.org/LDP/Bash-Beginners-Guide/html/) | book | Beginner |
-| R34 | find a checked `systemd`/`journalctl` source while authoring | — | — |
+| R34 | [systemd.service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) + [journalctl](https://www.freedesktop.org/software/systemd/man/latest/journalctl.html) (freedesktop.org) | reference | Builder |
 | R35 | [Julia Evans, "What even is a container"](https://jvns.ca/blog/2016/10/10/what-even-is-a-container/) + [`cgroups(7)`](https://man7.org/linux/man-pages/man7/cgroups.7.html) | article + reference | Builder |
 | R36 | [Brendan Gregg, "Linux Performance Analysis in 60s" (video post)](https://brendangregg.com/blog/2015-12-03/linux-perf-60s-video.html) | video + article | Builder |
 

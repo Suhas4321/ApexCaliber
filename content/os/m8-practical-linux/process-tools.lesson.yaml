@@ -1,0 +1,127 @@
+id: os-m8-process-tools
+track: os
+module: os-m8
+title: 'Process tools: ps, top, kill and lsof'
+summary: Find what's eating the CPU, stop it politely, and find which process is holding port 8000.
+tier: B
+level: builder
+position: 4
+minutes: 7
+prereqs: [os-m1-signals, os-m6-file-descriptors]
+sources:
+- title: Linux man-pages, ps(1)
+  url: https://man7.org/linux/man-pages/man1/ps.1.html
+- title: Linux man-pages, lsof(8)
+  url: https://man7.org/linux/man-pages/man8/lsof.8.html
+- title: Linux man-pages, ss(8)
+  url: https://man7.org/linux/man-pages/man8/ss.8.html
+
+question: Your laptop fan is screaming, or the server's CPU graph is pinned at 100%. Then you try to restart your API and get "Address already in use". How do you find the culprit in each case?
+
+idea:
+  text: |-
+    **`ps`** takes a snapshot of processes: who runs them, their PID, CPU and memory. `ps aux --sort=-%cpu | head` lists the hungriest first.
+
+    **`top`** (or the friendlier **`htop`**) shows the same thing live, plus load average and memory. Press `M` to sort by memory and `P` by CPU.
+
+    **`kill PID`** sends SIGTERM, a polite request to stop (module 1); **`kill -9 PID`** sends SIGKILL and is the last resort. **`lsof`** lists open files, and since sockets are files, `lsof -i :8000` shows who holds a port.
+  figure:
+    kind: flow
+    alt: "Find the process with ps or top, ask it to stop with kill, which sends SIGTERM, and only if it ignores that, use kill -9."
+    caption: Find, ask politely, then force only if needed.
+    nodes:
+    - {id: find, label: ps / top, sub: find the PID}
+    - {id: term, label: kill PID, sub: SIGTERM, accent: true}
+    - {id: wait, label: Wait a few seconds}
+    - {id: nine, label: kill -9 PID, sub: last resort}
+    edges:
+    - {from: find, to: term}
+    - {from: term, to: wait}
+    - {from: wait, to: nine, label: still alive}
+
+analogy:
+  text: |-
+    A building manager with a resident list (`ps`), a live camera feed (`top`), and a list of which room holds which parking spot (`lsof`).
+
+    To clear a room, they knock first (SIGTERM). They only break the door (SIGKILL) if nobody answers.
+  breaks: |-
+    A knock can't be ignored forever in a building. A process can catch SIGTERM and take its time, or ignore it, which is why services also need a stop timeout.
+
+example:
+  text: |-
+    The CPU is pinned. `ps` shows a `worker.py` process using 97% CPU, a runaway job stuck in a loop.
+  figure:
+    kind: command
+    alt: "ps sorted by CPU shows python worker.py at 97 percent CPU."
+    cmd: ps aux --sort=-%cpu | head -4
+    output: |-
+      USER   PID %CPU %MEM    RSS COMMAND
+      app   4127 97.3  6.1 498212 python worker.py
+      app   4130  2.1  3.4 276880 uvicorn main:app
+      root   812  0.3  0.2  18044 sshd
+    look: "PID 4127 is the culprit. Check its logs before killing it, then `kill 4127` and let it shut down cleanly."
+
+visual:
+  intro: "Now the second problem: port 8000 is taken."
+  figure:
+    kind: command
+    alt: "lsof for port 8000 shows an old uvicorn process with PID 3988 listening."
+    cmd: sudo lsof -i :8000
+    output: |-
+      COMMAND  PID USER FD   TYPE DEVICE NODE NAME
+      uvicorn 3988  app 7u   IPv4  81721  TCP *:8000 (LISTEN)
+    look: "An old uvicorn (PID 3988) never stopped. `ss -ltnp` shows the same thing on boxes without lsof."
+  predict:
+  - prompt: You run `kill 3988`, and 10 seconds later it's still listening. What's the most sensible next step?
+    choices:
+    - Check what it's doing, then `kill -9 3988` if it's truly stuck
+    - Run your new server on port 8001 and forget about it
+    - Reboot the server
+    answer: 0
+    reveal: SIGTERM gives the process a chance to finish requests and clean up, and most servers exit within seconds. If it's hung, SIGKILL is the right tool, but look at its logs or state first so you learn why it hung.
+
+real_life:
+  use: |-
+    These are the tools for "something is wrong right now". `top` tells you if the box is CPU- or memory-bound and which process is responsible.
+
+    `lsof -p PID` shows a process's open files and sockets, which also finds the leaked connections behind "Too many open files" (module 6). `pgrep -f worker.py` finds PIDs by command line, so you don't have to copy numbers by hand.
+  story:
+    label: illustrative
+    text: |-
+      After a failed deploy, the new API wouldn't start: "Address already in use". The old process had been started by hand in a terminal session that was still open.
+
+      `lsof -i :8000` found it in seconds. The team moved the API under systemd so only one copy could ever run.
+
+engineer_note: Reach for `kill` (SIGTERM) first and `kill -9` only when a process ignores it. In production, find out why it hung before it happens again.
+
+checks:
+- prompt: Your API won't start because port 8000 is already in use. Which command finds the process holding it?
+  choices:
+  - "`free -h`"
+  - "`df -h`"
+  - "`lsof -i :8000` or `ss -ltnp`"
+  answer: 2
+  explanation: "`df` is disk space and `free` is memory. A listening socket is an open file descriptor, so `lsof -i :8000` (or `ss -ltnp`) shows the process and PID that owns it."
+
+deck:
+- level: core
+  question: A server's CPU is at 100%. Walk me through finding the cause.
+  weak: Restart the server.
+  s15: Run `top` or `ps aux --sort=-%cpu` to find the process, check whether it's user code or system time, look at its logs and threads, then fix or stop it with SIGTERM before SIGKILL.
+  s45: |-
+    I'd start with `top` to see load average, the split between user, system and I/O-wait time, and which process is on top. If it's our service, I'd check its logs and recent deploys, and use `py-spy dump` or `top -H` to see which thread or function is hot. If it's a runaway job, I'd stop it with SIGTERM and give it time, using SIGKILL only if it's hung, then fix the bug. If no single process stands out but load is high, I'd look at I/O wait and memory pressure instead, because the CPU may just be waiting on disk or swap.
+  followup:
+    question: What does a high `wa` value in top mean?
+    answer: The CPU is idle but waiting for disk I/O to finish. The bottleneck is storage, not computation, so look at `iostat` and which process is reading or writing heavily.
+
+resources:
+- title: MIT, The Missing Semester (Lecture 1, the shell)
+  url: https://www.youtube.com/watch?v=MSgoeuMqUmU
+  kind: video
+  level: beginner
+  minutes: 75
+- title: Linux man-pages, lsof(8)
+  url: https://man7.org/linux/man-pages/man8/lsof.8.html
+  kind: docs
+  level: builder
+  minutes: 15
