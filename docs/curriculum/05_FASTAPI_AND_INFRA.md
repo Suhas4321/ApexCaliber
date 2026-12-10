@@ -18,7 +18,7 @@
 | | `backend-m1-cookies-vs-storage` | Cookies (`HttpOnly`, `Secure`, `SameSite`) vs `localStorage` | B | `backend-m1-headers` |
 | | `backend-m1-idempotency-keys` | Idempotency keys for unsafe retries | B | `backend-m1-status-codes` |
 | **M2 REST Contracts** | `backend-m2-resource-design` | Resources, verbs, status semantics | B | `backend-m1-status-codes` |
-| | `backend-m2-pagination-filtering` | Pagination (offset vs cursor), filtering, sorting | B | `backend-m2-resource-design`, `dbms-m5-pagination` |
+| | `backend-m2-pagination-filtering` | Pagination (offset vs cursor), filtering, sorting | B | `backend-m2-resource-design`, `dbms-m6-pagination` |
 | | `backend-m2-versioning` | API versioning strategies | C | `backend-m2-resource-design` |
 | | `backend-m2-errors` | Error contracts (Problem Details) | B | `backend-m2-resource-design` |
 | **M3 Browser Security** | `backend-m3-cors-preflight` | Same-origin policy, CORS, preflight | **A** (**CorsPreflightSimulator**) | `backend-m1-headers` |
@@ -34,12 +34,12 @@
 | | `backend-m5-dependency-injection` | `Depends`: request-scoped dependencies, `yield` cleanup | B | `backend-m5-asgi-servers` |
 | | `backend-m5-middleware` | Middleware order; request/response hooks | C | `backend-m5-asgi-servers` |
 | | `backend-m5-def-vs-async-def` | `def` vs `async def` (threadpool vs event loop; blocking calls starve the loop) | **A** (**EventLoopStarvationSimulator**) | `backend-m5-asgi-servers`, `os-m5-threading-multiprocessing-asyncio` |
-| | `backend-m5-sqlalchemy-alembic` | SQLAlchemy sessions per request; Alembic migrations | B | `backend-m5-dependency-injection`, `dbms-m6-acid-wal` |
+| | `backend-m5-sqlalchemy-alembic` | SQLAlchemy sessions per request; Alembic migrations | B | `backend-m5-dependency-injection`, `dbms-m7-acid` |
 | | `backend-m5-testing` | `pytest` + `TestClient`; dependency overrides | B | `backend-m5-dependency-injection` |
 | | `backend-m5-observability` | Structured logging, request IDs, metrics, traces | C | `backend-m5-middleware` |
 | **M6 Async Work & Rate Limiting** | `backend-m6-background-jobs` | `BackgroundTasks` vs a queue + worker; 202 + polling | B | `backend-m5-def-vs-async-def` |
 | | `backend-m6-rate-limit-algorithms` | Token bucket vs fixed window vs sliding window (log & counter) | **A** (**RateLimiterSimulator**) | `backend-m1-status-codes` |
-| | `backend-m6-rate-limit-redis` | Implementing a limiter on Redis (atomicity, TTL) → `See also` DBMS M6 | B | `backend-m6-rate-limit-algorithms`, `dbms-m6-cache-aside-stampede` |
+| | `backend-m6-rate-limit-redis` | Implementing a limiter on Redis (atomicity, TTL) → `See also` DBMS M8 | B | `backend-m6-rate-limit-algorithms`, `dbms-m8-caching` |
 
 **Proposed Tier A (4):** `backend-m3-cors-preflight`, `backend-m4-refresh-rotation`, `backend-m5-def-vs-async-def`, `backend-m6-rate-limit-algorithms`.
 
