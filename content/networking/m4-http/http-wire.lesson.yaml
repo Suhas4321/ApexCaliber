@@ -1,0 +1,165 @@
+id: net-m4-http-wire
+track: networking
+module: net-m4
+title: 'HTTP on the wire: one request and one response'
+summary: The exact plain-text lines a browser and server exchange over an HTTP/1.1 connection, why the `Host` header is mandatory, and how `Content-Length` marks where one body ends.
+tier: B
+level: beginner
+fast_track: true
+position: 1
+minutes: 7
+prereqs: [net-m2-tcp-lifecycle]
+see_also: [backend-http, backend-status]
+sources:
+- title: MDN — An overview of HTTP
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
+- title: RFC 9110 — HTTP Semantics
+  url: https://www.rfc-editor.org/rfc/rfc9110
+- title: RFC 9112 — HTTP/1.1
+  # VERIFY: link
+  url: https://www.rfc-editor.org/rfc/rfc9112
+
+question: "Your browser just finished the TCP handshake with a web server. What exact bytes travel over that open pipe to ask for `/orders/42` and get JSON back?"
+
+idea:
+  # VERIFY: HTTP/1.1 messages consist of start-line, header fields, an empty CRLF line, and optional body; Host is mandatory in HTTP/1.1 and missing Host returns 400 — RFC 9112
+  text: |-
+    **HTTP** (Hypertext Transfer Protocol) is the language your browser and backend app speak once a connection is open. You can read HTTP/1.1 directly because every line is plain text.
+
+    Every request and response has four parts in strict order. First comes a **start line** saying what you want or how it went. Next come **headers**, which are `Name: value` metadata lines, followed by one empty line, and then an optional **body** like HTML or JSON.
+
+    One rule trips beginners up: every HTTP/1.1 request must include a **`Host`** header (such as `Host: api.example.com`). That lets one server IP host many websites on the same machine.
+  figure:
+    kind: flow
+    alt: "Four parts of an HTTP/1.1 message in order: start line, headers, one blank line, and an optional body."
+    caption: Every HTTP/1.1 request and response follows these same four parts.
+    motion: draw
+    nodes:
+    - {id: start, label: 1 Start line, sub: method or status}
+    - {id: hdr, label: 2 Headers, sub: "Host, Content-Type"}
+    - {id: blank, label: 3 Blank line, sub: ends headers, accent: true}
+    - {id: body, label: 4 Body, sub: JSON or HTML}
+    edges:
+    - {from: start, to: hdr}
+    - {from: hdr, to: blank}
+    - {from: blank, to: body}
+
+analogy:
+  text: |-
+    A formal business letter. At the very top is a subject line ("Send order 42"). Under that sit neat key-value notes (`To`, `Format`), then an empty line before the letter body itself.
+
+    Status codes and REST design rules belong to the Backend track; here we look strictly at the envelope on the wire.
+  breaks: |-
+    A person reading a letter forgives a missing blank line or an extra space. An HTTP server parses raw bytes on a shared TCP stream, so one missing blank line or wrong byte count corrupts the next message.
+
+example:
+  text: |-
+    Suppose your app reuses one TCP connection for two requests in a row. How does the server know where request 1's body stops and request 2 begins?
+
+    The sender adds `Content-Length: 26`, telling the receiver to read exactly 26 bytes after the blank line. (For streamed responses of unknown length, HTTP/1.1 uses `Transfer-Encoding: chunked` instead.)
+
+visual:
+  intro: Read one raw HTTP/1.1 request and its response side by side.
+  figure:
+    kind: code
+    alt: "Raw HTTP/1.1 GET request to /orders/42 with Host and Accept headers, followed by an HTTP/1.1 200 OK response with Content-Type, Content-Length 26, a blank line, and a 26-byte JSON body."
+    caption: "`>` lines are what the client sends; `<` lines are what the server sends back."
+    lang: http
+    code: |-
+      GET /orders/42 HTTP/1.1
+      Host: api.example.com
+      Accept: application/json
+
+      HTTP/1.1 200 OK
+      Content-Type: application/json
+      Content-Length: 26
+
+      {"id": 42, "status": "ok"}
+  predict:
+  - prompt: An HTTP/1.1 client opens a socket to `198.51.100.10` and sends `GET /health HTTP/1.1` followed by a blank line, omitting the `Host` header. What does a compliant HTTP/1.1 server reply?
+    choices:
+    - It returns `400 Bad Request` because `Host` is required in HTTP/1.1
+    - It redirects the request to HTTP/2
+    - It guesses the hostname using reverse DNS and returns `200 OK`
+    answer: 0
+    reveal: RFC 9112 requires a `Host` header on every HTTP/1.1 request so a server sharing one IP across multiple domains knows which site you meant. Without `Host`, the server rejects it with `400 Bad Request`.
+
+real_life:
+  use: |-
+    Whenever you pass `-v` to `curl`, it prints these exact wire lines (`>` for sent headers, `<` for received headers). Knowing the wire shape also explains **HTTP request smuggling**, a security bug where a proxy and backend disagree on `Content-Length` vs `Transfer-Encoding`.
+  story:
+    label: illustrative
+    text: |-
+      A tiny health-check script opened a raw TCP socket to an internal Nginx proxy and sent `GET /health HTTP/1.1` with a blank line. Nginx returned `400 Bad Request` on every check, even though `curl` returned `200 OK`.
+
+      The hand-written script omitted `Host: api.example.com`. Adding that one header line fixed the check immediately.
+
+engineer_note: Every HTTP/1.1 request requires a `Host` header, one blank line before the body, and an exact `Content-Length` (or chunked encoding) when carrying a body. Notice HTTP/1.1 headers sit in plain text inside the connection until TLS wraps it (module 5).
+
+checks:
+- prompt: Why does HTTP/1.1 require a `Host` header even after TCP already connected to the server's IP address?
+  choices:
+  - To encrypt the password inside the request body
+  - Because TCP packets do not carry IP addresses
+  - To tell the server which domain name the client wants when one IP serves multiple sites
+  answer: 2
+  explanation: IP packets already reach the right machine, and HTTP/1.1 itself does not encrypt anything. Requiring `Host` lets one server IP or reverse proxy route requests to different apps by domain name.
+- prompt: On a persistent TCP connection reused for many requests, what tells the server where the headers end and where the body ends?
+  choices:
+  - Closing the TCP connection after every header line
+  - A blank line ends the headers, and `Content-Length` (or chunked encoding) marks the end of the body
+  - Each JSON field travels in its own IP packet
+  answer: 1
+  explanation: "Closing TCP would defeat connection reuse, and TCP is a continuous stream without packet boundaries exposed to the app. HTTP uses an empty line after headers plus `Content-Length` (or `Transfer-Encoding: chunked`) to frame each message."
+
+deck:
+- level: core
+  question: What does an HTTP/1.1 request and response look like on the wire?
+  weak: It sends JSON over a browser link.
+  s15: "Each HTTP/1.1 message has four plain-text parts in order: a start line (method and path, or status code), `Name: value` headers, one empty line, and an optional body framed by `Content-Length` or chunked encoding."
+  s45: |-
+    On the wire, HTTP/1.1 is plain text sent over TCP. A request starts with a line like `GET /orders/42 HTTP/1.1`, followed by header lines such as `Host` and `Accept`, a blank line marking the end of headers, and an optional body. A response starts with a status line like `HTTP/1.1 200 OK`, then response headers such as `Content-Type` and `Content-Length`, another blank line, and the body bytes. Because HTTP/1.1 reuses TCP connections, `Content-Length` or `Transfer-Encoding` tells the receiver where one message stops and the next starts.
+  followup:
+    question: "What happens when a server sends `Transfer-Encoding: chunked` instead of `Content-Length`?"
+    # VERIFY: Chunked transfer coding writes each chunk's hex byte size followed by CRLF, chunk data, and a final `0` chunk — RFC 9112 § 7.1
+    answer: The server writes the body in pieces, printing each chunk's byte count in hexadecimal before its data, and ends the message with a zero-length chunk so the client knows streaming is done.
+- level: why
+  question: Why does HTTP/1.1 require a `Host` header, and what breaks without it?
+  weak: It prints the domain name in server logs.
+  s15: One IP address often serves dozens of domains behind a single web server or reverse proxy. `Host` names which site the client wants, and servers reject HTTP/1.1 requests without it with `400 Bad Request`.
+  s45: |-
+    A TCP socket connects to an IP address and port, which tells the server nothing about which domain name the user typed in DNS. Modern servers and reverse proxies routinely host hundreds of different websites on one IP. HTTP/1.1 made the `Host` header mandatory so the server knows which virtual host or upstream app should handle the request. Under RFC 9112, if a request lacks `Host` or sends conflicting `Host` headers, the server rejects it with `400 Bad Request`.
+  followup:
+    question: What replaces the `Host` header in HTTP/2 and HTTP/3?
+    # VERIFY: HTTP/2 and HTTP/3 replace Host with the `:authority` pseudo-header — RFC 9113 / RFC 9114
+    answer: Both HTTP/2 and HTTP/3 carry the target host and port in a binary `:authority` pseudo-header instead of a plain-text `Host` line.
+- level: tradeoff
+  question: Why did HTTP/2 move away from HTTP/1.1's plain-text format?
+  weak: Plain text cannot carry images or JSON fast enough.
+  s15: Plain text is easy to read and debug, yet slow and error-prone to parse, repeats big header strings every request, and cannot easily interleave multiple responses on one connection. Binary frames solve all three.
+  s45: |-
+    HTTP/1.1's text format was great for early debugging, because you could type it by hand. However, parsing whitespace-delimited text is slower and creates subtle edge cases like request smuggling when proxies disagree on framing. Text headers like cookies and user-agent also repeat unchanged on every call. HTTP/2 switched to compact binary frames with header compression so a client and server can split one TCP connection into parallel streams cleanly.
+  followup:
+    question: If HTTP/1.1 is plain text, why can't someone on public Wi-Fi read your password in headers?
+    answer: HTTPS wraps HTTP inside TLS encryption before it hits the network, so everyone on the wire sees only encrypted records. Plain unencrypted `http://` really does send headers and passwords in readable text.
+
+resources:
+- title: MDN — An overview of HTTP
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
+  kind: article
+  level: beginner
+  minutes: 20
+- title: RFC 9110 — HTTP Semantics
+  url: https://www.rfc-editor.org/rfc/rfc9110
+  kind: docs
+  level: advanced
+  minutes: 30
+
+deeper:
+  summary: How HTTP/1.1 frames bodies when size isn't known upfront (chunked), and request smuggling.
+  minutes: 2
+  # VERIFY: Sending both Content-Length and Transfer-Encoding is malformed under RFC 9112 § 6.3 and poses request-smuggling risks
+  text: |-
+    When an API streams generated output before knowing the final byte count, it omits `Content-Length` and sends `Transfer-Encoding: chunked`. Each piece starts with its hex byte size on its own line, ending with `0` and a blank line.
+
+    Never send both `Content-Length` and `Transfer-Encoding` in one message. RFC 9112 flags that combination as malformed (`400 Bad Request`) because proxies and origin servers that pick different headers can be tricked into **request smuggling**.

@@ -1,0 +1,164 @@
+id: net-m4-realtime
+track: networking
+module: net-m4
+title: 'Pushing updates: polling, long polling, SSE and WebSockets'
+summary: Four ways a server gets live updates to a client. When simple polling is enough, why AI token streaming uses Server-Sent Events (SSE), and when to open a two-way WebSocket.
+tier: B
+level: builder
+fast_track: true
+position: 3
+minutes: 7
+prereqs: [net-m4-http-versions]
+see_also: [genai-m4-ai-service-fastapi]
+sources:
+- title: MDN — Server-sent events
+  url: https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events
+- title: MDN — WebSockets API
+  url: https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API
+- title: RFC 6455 — The WebSocket Protocol
+  url: https://www.rfc-editor.org/rfc/rfc6455
+
+question: "Plain HTTP waits for the client to ask first; the server cannot speak uninvited. So how do live chat rooms, stock feeds and AI token streams push data to your screen the instant it exists?"
+
+idea:
+  # VERIFY: SSE streams UTF-8 events with Content-Type: text/event-stream and EventSource auto-reconnect; WebSockets upgrade via GET + 101 Switching Protocols — MDN SSE / RFC 6455
+  text: |-
+    Four common patterns turn request-reply HTTP into live updates:
+
+    - **Short polling:** the client asks on a timer ("any update?" every 2 s). Simple, yet wastes requests when nothing changed.
+    - **Long polling:** the client asks, and the server holds the request open until data arrives (or times out), then replies so the client immediately asks again.
+    - **SSE (Server-Sent Events):** one HTTP response with `Content-Type: text/event-stream` stays open while the server streams lines like `data: hello`. One-way only (server to client), with automatic browser reconnects.
+    - **WebSockets (RFC 6455):** an HTTP request asks to switch protocols (`Upgrade: websocket`). If the server answers `101 Switching Protocols`, that TCP socket becomes a two-way pipe where both sides send text or binary frames anytime.
+  figure:
+    kind: flow
+    alt: "Comparison: short polling asks on a timer, long polling waits for one reply, SSE keeps an HTTP stream open one-way from server to client, and WebSockets upgrade to a two-way pipe."
+    caption: Pick the simplest direction your feature actually needs.
+    motion: draw
+    nodes:
+    - {id: poll, label: Polling, sub: ask on a timer}
+    - {id: lpoll, label: Long polling, sub: wait then reply}
+    - {id: sse, label: SSE, sub: "server -> client", accent: true}
+    - {id: ws, label: WebSockets, sub: 2-way upgrade 101}
+    edges:
+    - {from: poll, to: lpoll}
+    - {from: lpoll, to: sse}
+    - {from: sse, to: ws}
+
+analogy:
+  text: |-
+    **Short polling** is walking to your letterbox every two minutes. **Long polling** is standing at the letterbox until one letter drops, walking back inside, then walking straight out again.
+
+    **SSE** is tuning into a one-way radio broadcast. A **WebSocket** is an open phone call where both people can talk at the same time.
+  breaks: |-
+    Listening to a radio broadcast costs the station nothing extra per listener. On a web server, every open SSE or WebSocket connection holds a socket (a file descriptor) and memory open on your backend until the user leaves.
+
+example:
+  text: |-
+    Suppose you build an AI chat assistant. The user sends one prompt (`POST /chat`), and the model generates one word every 40 milliseconds.
+
+    With **SSE**, the server replies `Content-Type: text/event-stream` and pushes `data: {"token": "Hello"}\n\n` as each token arrives. If you instead build a shared whiteboard where 20 cursors move every 50 ms in both directions, use **WebSockets**.
+
+visual:
+  intro: Trace the four steps of a WebSocket connection from HTTP handshake to close.
+  figure:
+    kind: flow
+    alt: "WebSocket timeline: client sends HTTP GET with Upgrade websocket, server replies 101 Switching Protocols, both sides exchange frames freely, then either sends a Close frame."
+    caption: WebSockets start as HTTP, switch protocols at 101, then leave HTTP behind.
+    motion: dot
+    nodes:
+    - {id: req, label: HTTP GET, sub: "Upgrade: websocket"}
+    - {id: res, label: 101 Switching, sub: leaves HTTP behind, accent: true}
+    - {id: duplex, label: Open pipe, sub: "client <-> server"}
+    - {id: cls, label: Close frame, sub: clean teardown}
+    edges:
+    - {from: req, to: res}
+    - {from: res, to: duplex}
+    - {from: duplex, to: cls}
+  predict:
+  - prompt: You are building an AI assistant that streams generated tokens from the server to the browser as they arrive, after one prompt from the user. Which choice gives server-to-client text streaming over standard HTTP with built-in browser reconnects?
+    choices:
+    - Short polling every 500 ms
+    - WebSockets
+    - Server-Sent Events (SSE)
+    answer: 2
+    reveal: "SSE runs over an ordinary HTTP response (`Content-Type: text/event-stream`), passes through proxies and firewalls cleanly, and includes automatic reconnects (`EventSource`) when only the server streams text."
+
+real_life:
+  use: |-
+    LLM token streaming almost always uses **SSE** (also covered from the FastAPI server side in the GenAI track), because traffic flows one way per turn and runs over standard HTTP/2. Real-time chat apps, collaborative documents and live multiplayer games pick **WebSockets** for low-latency two-way binary or text frames.
+  story:
+    label: illustrative
+    text: |-
+      A team put a WebSocket server behind Nginx using the default config. Users saw their live notifications silently disconnect after 60 seconds whenever nobody typed a message.
+
+      Nginx's default `proxy_read_timeout` closes an idle upstream connection after 60 seconds with no bytes read. Adding WebSocket `ping`/`pong` heartbeats every 25 seconds (and raising the proxy timeout) kept quiet connections alive cleanly.
+
+engineer_note: Use SSE when only the server pushes text, such as AI token streaming or live dashboards. Pick WebSockets only for two-way or binary streams, and remember proxies close idle sockets unless you send periodic heartbeats.
+
+checks:
+- prompt: How does a browser upgrade a normal connection into a WebSocket?
+  choices:
+  - It switches straight to UDP without an HTTP handshake
+  - "It sends an HTTP `GET` with `Upgrade: websocket` and receives `101 Switching Protocols`"
+  - "It sends an HTTP `POST` with `Content-Type: text/event-stream`"
+  answer: 1
+  explanation: "`text/event-stream` is SSE, not WebSockets, and WebSockets run over TCP rather than UDP. A WebSocket starts as an HTTP `GET` upgrade request and switches protocols once the server answers `101 Switching Protocols`."
+- prompt: Why do AI apps commonly choose SSE over WebSockets for streaming model tokens?
+  choices:
+  - SSE works over ordinary HTTP (`text/event-stream`), works cleanly with proxies and HTTP/2, and suits server-to-client text
+  - WebSockets cannot send JSON text
+  - SSE is two-way binary streaming
+  answer: 0
+  explanation: WebSockets handle JSON fine, yet add two-way upgrade state that token streaming does not need. Because token output only flows from server to client, SSE stays inside standard HTTP with built-in reconnect support.
+
+deck:
+- level: core
+  question: Compare polling, long polling, Server-Sent Events (SSE) and WebSockets.
+  weak: WebSockets are modern and polling is outdated.
+  s15: Short polling checks on a timer; long polling holds each HTTP request open until one event arrives. SSE keeps one HTTP response open for server-to-client text streams. WebSockets upgrade HTTP (`101`) into a persistent two-way frame pipe.
+  s45: |-
+    Short polling sends repeated HTTP requests on an interval. It is easy to cache and stateless, yet noisy or laggy. Long polling cuts empty replies by holding the request open until an event happens, then immediately re-requesting. SSE stays on standard HTTP with `Content-Type: text/event-stream` for one-way text streams, with built-in browser reconnects. WebSockets upgrade a socket past HTTP via `101 Switching Protocols` for low-overhead, full-duplex messaging.
+  followup:
+    question: How does SSE resume without missing events after a brief disconnect?
+    # VERIFY: SSE events carry `id: <value>` and browsers send `Last-Event-ID` header on automatic reconnect — MDN SSE / WHATWG HTML
+    answer: Each event can include an `id:` line. When the browser reconnects automatically, it sends a `Last-Event-ID` header so the server can replay missed events since that ID.
+- level: why
+  question: When would you pick SSE over WebSockets (and vice versa)?
+  weak: Always use WebSockets because they are faster.
+  s15: Pick SSE for one-way server-to-client text updates like AI token streaming or feeds, because it stays plain HTTP. Pick WebSockets when the client also streams data back continuously, or when you need binary frames.
+  s45: |-
+    If data only streams from server to client, like LLM tokens or build logs, SSE fits naturally over HTTP/2. It works with standard HTTP auth and proxies, and reconnects automatically. WebSockets need a `101` upgrade handshake, custom reconnect code and explicit proxy tuning, and don't multiplex over HTTP/2. Choose WebSockets when both sides push messages often, like live chat or multiplayer games, or when sending binary frames.
+  followup:
+    question: What happens to SSE over HTTP/1.1 vs HTTP/2 in a browser?
+    answer: Over HTTP/1.1, browsers cap connections per host (~6), so opening many SSE tabs can exhaust the limit. Over HTTP/2, all SSE streams share one multiplexed connection cleanly (up to stream limits like 100).
+- level: tradeoff
+  question: What gets harder on the backend when thousands of users hold open SSE or WebSocket connections?
+  weak: Nothing changes except faster responses.
+  s15: "Connections become long-lived and stateful: each open client uses memory and a file descriptor, proxies can time out idle connections, and scaling across multiple servers requires a pub/sub broker so server A can notify users on server B."
+  s45: |-
+    In plain request-reply HTTP, any server instance can handle the next request and free the socket quickly. With SSE or WebSockets, thousands of clients stay pinned to specific server processes simultaneously, raising memory use, file-descriptor limits (`ulimit -n`) and deploy complexity during graceful shutdowns. Load balancers also close idle connections unless you send periodic heartbeats, and broadcasting a message from one user to another requires an external pub/sub layer like Redis because clients land on different backend pods.
+  followup:
+    question: "Can a client send headers like `Authorization: Bearer ...` with the browser's built-in `EventSource`?"
+    # VERIFY: Browser `EventSource` API does not support custom request headers; apps pass cookies or use `fetch()` streaming instead — MDN EventSource
+    answer: No. The standard browser `EventSource` API only supports cookies and URL parameters, not custom `Authorization` headers. That is why many AI web apps read SSE streams using `fetch()` and a `ReadableStream` instead.
+
+resources:
+- title: MDN — Server-sent events
+  url: https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events
+  kind: docs
+  level: beginner
+  minutes: 15
+- title: MDN — WebSockets API
+  url: https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API
+  kind: docs
+  level: builder
+  minutes: 20
+
+deeper:
+  summary: How WebSocket masking works, and why fetch often replaces EventSource for AI APIs.
+  minutes: 2
+  # VERIFY: RFC 6455 § 5.3 requires clients to mask WebSocket frames sent to servers; servers do not mask frames to clients
+  text: |-
+    In RFC 6455, every WebSocket frame sent from a client to a server is XOR-masked with a random 32-bit key (to prevent buggy old proxies from misreading frame bytes as HTTP requests), while server-to-client frames are unmasked.
+
+    For SSE, browsers' built-in `EventSource` can only make `GET` requests without custom headers. Because LLM APIs usually take a `POST` body and an `Authorization` header, frontends typically call `fetch()` and parse the `text/event-stream` chunks manually.

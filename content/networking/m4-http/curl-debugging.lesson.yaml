@@ -1,0 +1,183 @@
+id: net-m4-curl-debugging
+track: networking
+module: net-m4
+title: 'Debugging HTTP with curl: -v, timing breakdown and -I'
+summary: How to inspect every header and handshake step with `curl -v`, check headers without downloading a body with `curl -I`, and split slow calls by stage with `curl -w`.
+tier: B
+level: builder
+position: 5
+minutes: 7
+prereqs: [net-m4-http-wire]
+sources:
+- title: curl manual
+  url: https://curl.se/docs/manpage.html
+- title: MDN — An overview of HTTP
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
+
+question: "A user says your API took 1.8 seconds to respond, yet your server logs show the Python handler finished in 15 milliseconds. How do you split that 1.8 seconds into DNS, TCP, TLS and server time from one terminal command?"
+
+idea:
+  # VERIFY: `curl -v` shows TCP connect, TLS handshake, sent (`>`) and received (`<`) headers; `-I` sends `HEAD`; `-w` prints cumulative timestamps (`time_namelookup`, `time_connect`, `time_appconnect`, `time_starttransfer`, `time_total`) — curl manual
+  text: |-
+    **`curl`** lets you watch a single HTTP request layer by layer from the command line. Three flags solve most API debugging questions.
+
+    **`curl -v`** (verbose) prints the IP it connected to, TLS details, every request line sent (`>`), and every response header received (`<`). **`curl -I`** sends an HTTP **`HEAD`** request, fetching only headers without downloading a large body.
+
+    **`curl -w`** (write-out) prints cumulative timestamps in seconds from start: DNS (`time_namelookup`), TCP connect (`time_connect`), TLS finish (`time_appconnect`), first byte (`time_starttransfer`), and end (`time_total`).
+  figure:
+    kind: flow
+    alt: "Cumulative timestamps printed by curl -w from zero: time_namelookup (DNS), time_connect (TCP), time_appconnect (TLS), time_starttransfer (first byte), and time_total (end)."
+    caption: Subtract each cumulative `curl -w` mark from the one before it to isolate each stage.
+    motion: draw
+    nodes:
+    - {id: dns, label: time_namelookup, sub: DNS done}
+    - {id: tcp, label: time_connect, sub: TCP done}
+    - {id: tls, label: time_appconnect, sub: TLS done}
+    - {id: ttfb, label: time_starttransfer, sub: first byte (TTFB), accent: true}
+    - {id: tot, label: time_total, sub: body finished}
+    edges:
+    - {from: dns, to: tcp}
+    - {from: tcp, to: tls}
+    - {from: tls, to: ttfb}
+    - {from: ttfb, to: tot}
+
+analogy:
+  text: |-
+    Tracking a parcel with checkpoint timestamps: "found street address" (`namelookup`), "unlocked gate" (`connect`), "checked ID" (`appconnect`), "first box handed over" (`starttransfer`), "whole shipment delivered" (`total`).
+
+    Subtracting two checkpoints tells you exactly which stop held things up.
+  breaks: |-
+    Courier timestamps each record how long *that* step took on its own. Every `curl -w` timestamp counts cumulatively from `t = 0`, so forgetting to subtract earlier steps makes TLS or server time look bigger than it is.
+
+example:
+  text: |-
+    Suppose you want to verify caching headers on a 50 MB export without downloading 50 MB. Pass **`-I`** to send a `HEAD` request and read only the status and headers.
+  figure:
+    kind: command
+    alt: "Simulated output of curl -sI https://api.example.com/export.csv showing HTTP/2 200, content-type text/csv, content-length 52428800, and cache-control max-age=60."
+    caption: Simulated output of `curl -sI` (`HEAD` request, no body downloaded).
+    cmd: curl -sI https://api.example.com/export.csv
+    output: |-
+      HTTP/2 200
+      content-type: text/csv; charset=utf-8
+      content-length: 52428800
+      cache-control: max-age=60
+    look: "`content-length: 52428800` reports the 50 MB size without transferring those 50 MB over the wire."
+
+visual:
+  intro: "Next, run `curl -v` to inspect the IP, TLS version, sent request (`>`) and received response (`<`)."
+  figure:
+    kind: command
+    alt: "Simulated output of curl -v https://api.example.com/orders showing connection to 198.51.100.42 port 443, TLSv1.3 handshake, sent GET /orders HTTP/2 request headers, and HTTP/2 200 JSON response."
+    caption: Simulated output of `curl -v` against an HTTPS endpoint.
+    cmd: curl -v https://api.example.com/orders
+    output: |-
+      * Connected to api.example.com (198.51.100.42) port 443
+      * TLSv1.3 (OUT), TLS handshake, Client hello (1):
+      * TLSv1.3 (IN), TLS handshake, Server hello (2):
+      > GET /orders HTTP/2
+      > Host: api.example.com
+      > accept: */*
+      < HTTP/2 200
+      < content-type: application/json
+      < content-length: 26
+      {"id": 42, "status": "ok"}
+    look: "`*` lines show TCP/TLS setup (`198.51.100.42`), `>` shows what curl sent, `<` shows what the server answered."
+  predict:
+  - prompt: "`curl -w` prints `time_namelookup: 0.004`, `time_connect: 0.018`, `time_appconnect: 0.042`, `time_starttransfer: 1.842`, `time_total: 1.845` (in seconds). Where did most of the 1.8 seconds go?"
+    choices:
+    - Waiting for the server (or its downstream call) before the first byte (`time_starttransfer` − `time_appconnect`)
+    - TLS handshake (`time_appconnect` − `time_connect`)
+    - DNS lookup (`time_namelookup`)
+    answer: 0
+    reveal: All `curl -w` times start at zero. DNS took `0.004` s, TCP finished at `0.018` s, TLS finished at `0.042` s, and then `1.842 − 0.042 = 1.800` seconds passed waiting for the server to return the first byte.
+
+real_life:
+  use: |-
+    Putting `curl -w` variables into a small format file (`@timings.txt`) is a fast SRE check when a service "feels slow". Combine `-s -o /dev/null` to hide the body while keeping the timing summary clean.
+  figure:
+    kind: command
+    alt: "Simulated output of curl -s -o /dev/null -w @timings.txt https://api.example.com/orders showing cumulative timings: dns 0.004s, connect 0.018s, tls 0.042s, ttfb 1.842s, total 1.845s."
+    caption: Simulated output of `curl -w` with a timing format file.
+    cmd: curl -so /dev/null -w @timings.txt https://api.example.com/
+    output: |-
+      dns:      0.004s
+      connect:  0.018s
+      tls:      0.042s
+      ttfb:     1.842s
+      total:    1.845s
+    look: "`ttfb` jumped from `0.042s` to `1.842s` (+`1.800s`), proving server processing or a proxy waited, not DNS or TLS."
+  story:
+    label: illustrative
+    text: |-
+      Users overseas reported 750 ms API calls even though server-side handler logs showed 12 ms execution times. Running `curl -w` from a test box in that region printed `time_namelookup: 0.010s`, `time_connect: 0.240s`, `time_appconnect: 0.490s` and `time_starttransfer: 0.740s`.
+
+      The 12 ms server time was real. The other 730 ms went to three 240 ms round trips across continents (TCP, TLS and HTTP). Enabling persistent connection pooling and adding a regional edge proxy cut repeat calls under 260 ms.
+
+engineer_note: "`curl -w` timings are cumulative from zero, so subtract the prior value to get each stage's own duration. Use `-I` to inspect headers without downloading a huge body and `-v` to verify the exact IP, TLS and header lines."
+
+checks:
+- prompt: "In `curl -w` output, `time_connect` is `0.030` s and `time_appconnect` is `0.095` s. How long did the TLS handshake take on its own?"
+  choices:
+  - "`0.125` seconds"
+  - "`0.095` seconds"
+  - "`0.065` seconds"
+  answer: 2
+  explanation: "Reading `0.095` s directly is the classic trap because `curl -w` timings are cumulative from `t = 0`. Subtract TCP connect time (`0.030` s) from TLS completion (`0.095` s): `0.095 − 0.030 = 0.065` seconds."
+- prompt: You want to check the `Content-Length` and `Cache-Control` headers of a 500 MB export endpoint without downloading the file body. Which flag does that?
+  choices:
+  - "`-o` (writes output to a file)"
+  - "`-I` (sends a `HEAD` request)"
+  - "`-v` (prints verbose trace with the body)"
+  answer: 1
+  explanation: "`-v` still downloads the whole 500 MB body unless you suppress or stop it. Passing `-I` sends an HTTP `HEAD` request, so the server sends status and headers with an empty body."
+
+deck:
+- level: core
+  question: How do you debug a slow or broken HTTP request with `curl`?
+  weak: Run `curl <url>` and see if it prints an error.
+  s15: Use `curl -v` to see the connected IP, TLS handshake and exact sent (`>`) and received (`<`) headers, `curl -I` to fetch headers only via `HEAD`, and `curl -w` to split latency across DNS, TCP, TLS and first byte.
+  s45: |-
+    First I run `curl -v` to trace the full exchange: which IP DNS picked, whether TCP and TLS succeeded, and the exact request and response headers. If I only need metadata like `Content-Length` or `Cache-Control` on a large download, I use `curl -I` to send a `HEAD` request without pulling the body. To diagnose slow requests, I run `curl -s -o /dev/null -w` with `time_namelookup`, `time_connect`, `time_appconnect`, `time_starttransfer` and `time_total`, subtracting each stage from the previous one to see whether DNS, handshakes or server processing caused the delay.
+  followup:
+    question: In `curl -v`, what do `*`, `>` and `<` at the start of lines mean?
+    answer: "`*` lines are diagnostic notes from curl (like IP connected and TLS version), `>` lines are request lines and headers curl sent, and `<` lines are response status and headers the server sent back."
+- level: why
+  question: Why must you subtract earlier `curl -w` timestamps to find how long TLS or server processing took?
+  weak: Because `curl` counts backwards from `time_total`.
+  s15: Every `curl -w` timer is measured cumulatively from `t = 0` when the command started, not as a standalone interval. Subtracting `time_connect` from `time_appconnect` isolates TLS; subtracting `time_appconnect` from `time_starttransfer` isolates server wait plus one HTTP trip.
+  s45: |-
+    In `curl`, `time_namelookup`, `time_connect`, `time_appconnect`, `time_starttransfer` and `time_total` all measure elapsed seconds from the moment `curl` began. If DNS took half a second, every later timer includes that half second too. So `time_appconnect - time_connect` gives the TLS handshake duration, and `time_starttransfer - time_appconnect` gives the round trip plus server think time before the first response byte arrives. Note that on plain `http://` without TLS, `time_appconnect` stays `0`, so subtract `time_connect` instead.
+  followup:
+    question: What happens to `time_namelookup`, `time_connect` and `time_appconnect` when `curl` reuses an already open connection in one command?
+    answer: On a second URL in the same `curl` invocation reusing a warm socket, DNS, connect and TLS times drop near zero because no new lookup or handshake runs.
+- level: tradeoff
+  question: When can `curl -I` (`HEAD`) mislead you compared with a real `GET` request?
+  weak: "`curl -I` is always identical to `GET` except without the body."
+  s15: Some endpoints, signed URLs or strict proxies forbid `HEAD` and return `405` or `403` even when `GET` works, and `HEAD` skips catching mid-stream body failures or wrong JSON payloads.
+  s45: |-
+    In theory RFC 9110 says `HEAD` should return the exact headers `GET` would. In practice, some API frameworks only register `GET` routes or signed cloud storage URLs sign the exact HTTP method, so `curl -I` fails with `405 Method Not Allowed` or `403 Forbidden` while `GET` works. Also, `HEAD` cannot test whether the server crashes mid-stream while serializing a large response body. When `-I` returns `405`, run `curl -s -D - -o /dev/null` with `GET` to inspect headers safely.
+  followup:
+    question: How do you test a DNS or VirtualHost routing change with `curl` before changing public DNS?
+    # VERIFY: `curl --resolve host:port:ip` overrides DNS resolution for that host while keeping Host and TLS SNI intact — curl manual
+    answer: Use `curl --resolve api.example.com:443:203.0.113.10 https://api.example.com/health`, which connects straight to the test IP while still sending the real `Host` header and TLS server name.
+
+resources:
+- title: curl manual
+  url: https://curl.se/docs/manpage.html
+  kind: docs
+  level: builder
+  minutes: 20
+- title: MDN — An overview of HTTP
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
+  kind: article
+  level: beginner
+  minutes: 20
+
+deeper:
+  summary: How to test a backend IP directly with --resolve without editing /etc/hosts, and reading time_appconnect on plain HTTP.
+  minutes: 2
+  text: |-
+    When testing a new load balancer IP before updating DNS, avoid editing `/etc/hosts`. Pass `--resolve api.example.com:443:203.0.113.10` to `curl`, and it routes to `203.0.113.10` while keeping the `Host` header and TLS hostname intact.
+
+    Watch one `curl -w` quirk: on plain `http://` (no TLS), `time_appconnect` is `0`. Only subtract `time_appconnect` for `https://`; for plain HTTP, server wait is `time_starttransfer - time_connect`.

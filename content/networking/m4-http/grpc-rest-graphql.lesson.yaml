@@ -1,0 +1,160 @@
+id: net-m4-grpc-rest-graphql
+track: networking
+module: net-m4
+title: 'REST vs gRPC vs GraphQL: what each puts on the wire'
+summary: How REST, GraphQL and gRPC format their requests and replies on the wire, why public APIs prefer REST, and why internal microservices reach for gRPC.
+tier: B
+level: builder
+position: 4
+minutes: 7
+prereqs: [net-m4-http-versions]
+sources:
+- title: gRPC — Core concepts
+  url: https://grpc.io/docs/what-is-grpc/core-concepts/
+- title: MDN — An overview of HTTP
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
+
+question: "Three teams build the same user lookup: one fetches JSON from `/users/42`, one posts a tiny field list to `/graphql`, and one sends binary bytes over HTTP/2. What actually crosses the wire in each, and how do you choose?"
+
+idea:
+  # VERIFY: gRPC uses Protocol Buffers binary serialization from .proto contracts over HTTP/2 with unary, server, client and bidirectional streaming — grpc.io core concepts
+  # VERIFY: GraphQL typically sends queries via HTTP POST to a single endpoint and returns JSON matching the requested fields — GraphQL HTTP conventions
+  text: |-
+    REST, GraphQL and gRPC all ride on HTTP, yet they put very different bytes on the wire.
+
+    - **REST:** gives each resource a URL (`/users/42`), uses HTTP verbs (`GET`, `POST`, `DELETE`) and usually returns plain JSON. Simple to cache and debug, though clients sometimes get extra unused fields (**over-fetching**) or make several calls to assemble one screen (**under-fetching**).
+    - **GraphQL:** sends a query listing the exact fields you want (usually `POST /graphql`), and returns JSON matching that exact shape.
+    - **gRPC:** defines methods and messages in a `.proto` contract, encodes data into compact binary **Protocol Buffers**, and runs over **HTTP/2** for multiplexing and streaming.
+  figure:
+    kind: flow
+    alt: "Decision path: public web or mobile APIs choose REST (simple, cacheable) or GraphQL (flexible shapes); high-volume internal microservices choose gRPC (HTTP/2 and binary Protobuf)."
+    caption: REST and GraphQL target browsers and public clients; gRPC shines between internal services.
+    motion: draw
+    nodes:
+    - {id: pub, label: Public / web, sub: browsers and curl}
+    - {id: rest, label: REST or GraphQL, sub: JSON on HTTP}
+    - {id: svc, label: Service-to-service, sub: internal cluster}
+    - {id: grpc, label: gRPC, sub: HTTP/2 + binary, accent: true}
+    edges:
+    - {from: pub, to: rest}
+    - {from: svc, to: grpc}
+
+analogy:
+  text: |-
+    Ordering food. **REST** is fixed combo meals on a menu board (`GET /combo/42`). It is easy for anyone to order and for the kitchen to pre-pack.
+
+    **GraphQL** is a custom bowl slip where you tick only the exact toppings you want in one order. **gRPC** is a tight shorthand code shared only between stations inside the kitchen.
+  breaks: |-
+    A custom kitchen slip doesn't overload the fridge. In GraphQL, one deeply nested query from a user ("get users -> orders -> items -> sellers") can accidentally trigger hundreds of database queries unless you guard query depth and batch loads.
+
+example:
+  text: |-
+    Fetching just Ada's name illustrates the payload difference. REST returns the full user JSON object (`id`, `name`, `email`, `created_at`). GraphQL requests `{ user(id: 42) { name } }` and gets only `name` back.
+
+    gRPC calls `UserService/GetUser` over HTTP/2 and sends compact binary tag-value bytes with no field names repeated on the wire, cutting payload size and CPU parsing time.
+
+visual:
+  intro: Look at what crosses the wire for all three API styles.
+  figure:
+    kind: code
+    alt: "Wire comparison: REST sends GET /users/42 and receives full JSON; GraphQL sends POST /graphql with a query and gets selected fields; gRPC sends POST /users.UserService/GetUser over HTTP/2 with application/grpc binary Protobuf bytes."
+    caption: Human-readable JSON (REST, GraphQL) versus compact binary frames on HTTP/2 (gRPC).
+    lang: text
+    code: |-
+      REST     GET /users/42 HTTP/1.1
+               -> {"id":42,"name":"Ada","email":"a@example.com"}
+
+      GraphQL  POST /graphql HTTP/1.1
+               {"query":"{ user(id: 42) { name } }"}
+               -> {"data":{"user":{"name":"Ada"}}}
+
+      gRPC     POST /users.UserService/GetUser HTTP/2
+               content-type: application/grpc
+               [5-byte frame header + binary protobuf bytes]
+  predict:
+  - prompt: An internal billing service calls an auth service thousands of times per second inside one cluster, and both teams want strict schema code generation plus bidirectional streaming. Which API style fits best on the wire?
+    choices:
+    - GraphQL over HTTP/1.1
+    - REST with JSON over HTTP/1.1
+    - gRPC
+    answer: 2
+    reveal: gRPC generates typed client and server stubs from `.proto` schemas, encodes payloads as compact binary Protocol Buffers, and uses HTTP/2 streams natively for unary and bidirectional streaming calls.
+
+real_life:
+  use: |-
+    Most teams expose **REST** (JSON) for public APIs because browsers, `curl` and CDN caches work cleanly out of the box, reach for **GraphQL** when mobile or rich UIs aggregate many backend entities with tailored fields, and use **gRPC** for low-latency service-to-service communication.
+  story:
+    label: illustrative
+    text: |-
+      A backend team switched an internal microservice call from REST over HTTP/1.1 to gRPC, then noticed adding new pods during load tests did not spread traffic. One pod hit 100% CPU while new pods sat idle.
+
+      Their older layer-4 load balancer balanced at TCP connection open time, and gRPC kept one long-lived HTTP/2 connection open to the first pod. Switching to a layer-7 HTTP/2-aware proxy balanced individual RPC streams across every pod evenly.
+
+engineer_note: Use REST with JSON for public APIs so browsers, CDNs and `curl` work naturally; use gRPC between internal services when binary speed, `.proto` contracts or streaming matter. Because gRPC keeps long-lived HTTP/2 connections open, load-balance it at layer 7 (per request), not only per TCP connection.
+
+checks:
+- prompt: Why do public web APIs usually prefer REST over gRPC?
+  choices:
+  - REST is always faster to serialize than binary Protocol Buffers
+  - REST uses plain URLs and JSON that work directly in browsers, `curl` and standard HTTP/CDN caches
+  - gRPC cannot run over encrypted TLS connections
+  answer: 1
+  explanation: Binary Protobuf is smaller and faster to parse than JSON, and gRPC works great over TLS. Public APIs pick REST because readable JSON, standard status codes and URL-based CDN caching work everywhere without proxies or generated stubs.
+- prompt: Which problem is GraphQL specifically designed to solve compared with fixed REST endpoints?
+  choices:
+  - Eliminating over-fetching extra fields and under-fetching across multiple endpoints by letting clients request exact fields
+  - Replacing HTTP with raw Ethernet frames
+  - Skipping TCP handshakes completely
+  answer: 0
+  explanation: GraphQL still runs over standard HTTP and TCP. Its main win is letting a client ask for the exact shape of data it needs in one query, cutting extra payload bytes and multiple round trips on mobile clients.
+
+deck:
+- level: core
+  question: Compare REST, GraphQL and gRPC on the wire.
+  weak: REST uses URLs, GraphQL is for React, and gRPC is from Google.
+  s15: REST maps resources to URLs and HTTP verbs with JSON payloads. GraphQL posts a field-selection query to one endpoint and returns matching JSON. gRPC serializes `.proto` schemas into binary Protocol Buffers over HTTP/2.
+  s45: |-
+    REST uses standard HTTP methods against resource URLs like `/users/42`, returning readable JSON that proxies and CDNs cache easily. GraphQL typically exposes one `POST /graphql` endpoint where the client specifies the exact fields it needs, avoiding over-fetching and multiple round trips at the cost of breaking simple URL caching. gRPC skips JSON entirely: you define contracts in `.proto` files, generate typed stubs, and send compact binary Protocol Buffer frames inside multiplexed HTTP/2 streams, supporting unary and streaming RPCs.
+  followup:
+    question: Can a browser call a standard gRPC server directly?
+    # VERIFY: Browsers cannot expose raw HTTP/2 framing/trailers needed by native gRPC, so web clients use `grpc-web` via an Envoy/proxy translation — grpc.io docs
+    answer: Not directly in native gRPC, because browser `fetch` APIs don't expose raw HTTP/2 trailers and framing cleanly. Web apps usually go through a `grpc-web` proxy (like Envoy) or an HTTP/JSON gateway.
+- level: why
+  question: Why is gRPC faster than JSON REST for service-to-service traffic?
+  weak: Because gRPC uses UDP instead of TCP.
+  s15: Binary Protocol Buffers pack data without repeating text field names, making payloads smaller and faster to encode and decode, while HTTP/2 multiplexes concurrent RPCs over a single persistent connection.
+  s45: |-
+    Actually gRPC uses HTTP/2 over TCP, not UDP. Its speed comes from two layers: first, Protocol Buffers serialize fields by numeric tags in binary rather than parsing verbose UTF-8 JSON keys and numbers every call. Second, running over HTTP/2 lets services keep one warm persistent connection open and multiplex thousands of concurrent RPC streams without opening new sockets or stalling at the HTTP layer.
+  followup:
+    question: What load-balancing mistake often bites teams adopting gRPC?
+    answer: Using a layer-4 TCP load balancer, which pins all streams of a persistent HTTP/2 connection onto one backend pod. Teams fix this with a layer-7 (HTTP/2-aware) proxy or client-side load balancing.
+- level: tradeoff
+  question: What are the main trade-offs of GraphQL compared with REST?
+  weak: GraphQL is always better because it returns less data.
+  s15: GraphQL cuts over-fetching and extra round trips, yet loses standard HTTP URL caching (everything hits `POST /graphql`), makes rate limiting harder, and risks expensive nested N+1 database queries without server safeguards.
+  s45: |-
+    GraphQL shines when mobile or web clients need custom combinations of fields without waiting for new backend endpoints. The cost is complexity on the server: because queries usually hit `POST /graphql`, CDNs and HTTP caches cannot cache by URL out of the box. You also have to guard against deep or cyclic queries, batch nested fields (DataLoader pattern) to avoid N+1 database queries, and measure complexity per query rather than counting simple endpoint hits.
+  followup:
+    question: What is an N+1 query problem in GraphQL?
+    answer: Fetching a list of N parents in 1 database query, then running a separate database query per parent to resolve a nested child field. Batching lookups together with a DataLoader solves it.
+
+resources:
+- title: gRPC — Core concepts
+  url: https://grpc.io/docs/what-is-grpc/core-concepts/
+  kind: docs
+  level: builder
+  minutes: 15
+- title: MDN — An overview of HTTP
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
+  kind: article
+  level: beginner
+  minutes: 20
+
+deeper:
+  summary: How HTTP/2 trailers carry gRPC status codes, and REST vs gRPC vs GraphQL summary.
+  minutes: 2
+  # VERIFY: gRPC returns `grpc-status` and `grpc-message` in HTTP/2 trailing HEADERS frames after the data stream completes — gRPC over HTTP2 spec
+  text: |-
+    Unlike REST, where the status code (`200`, `500`) sits at the start before the body, gRPC servers often start streaming before knowing whether the whole call succeeded. So gRPC sends HTTP `200` upfront and puts the real **`grpc-status`** (`0` = OK) inside HTTP/2 **trailers** sent after the body.
+
+    Quick rule of thumb: **REST** for public APIs and caching, **GraphQL** for flexible multi-entity UIs, and **gRPC** for fast, strongly typed internal services.
