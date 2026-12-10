@@ -1,0 +1,120 @@
+id: os-m1-process-states
+track: os
+module: os-m1
+title: 'Process states: ready, running, waiting'
+summary: A process is always in one state, and most server processes spend most of their life waiting. The states explain CPU usage, load and why waiting is cheap.
+tier: B
+level: beginner
+position: 3
+minutes: 6
+prereqs: [os-m1-program-vs-process]
+sources:
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 4 (The Abstraction - The Process)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+- title: Linux man-pages, proc(5) (process state codes)
+  url: https://man7.org/linux/man-pages/man5/proc.5.html
+
+question: Your server has 200 processes but only 8 CPU cores, and the CPU is 10% busy. What are all those processes doing?
+
+idea:
+  text: |-
+    Every process is in one **state** at a time. **Running**: on a CPU core right now. **Ready**: could run, waiting for a free core.
+
+    **Waiting** (also called blocked): can't run until something happens, like data arriving from the disk or network. **New** and **terminated** are the start and the end.
+
+    The kernel moves processes between these states. A waiting process uses no CPU at all, so 200 processes on 8 cores is normal.
+  figure:
+    kind: flow
+    alt: "A new process becomes ready, then running. A running process can go back to ready when its turn ends, to waiting when it needs I/O, or to terminated when it exits. A waiting process returns to ready when the I/O is done."
+    caption: Ready means "could run"; waiting means "can't run yet".
+    motion: draw
+    nodes:
+    - {id: new, label: New}
+    - {id: ready, label: Ready, sub: wants a CPU}
+    - {id: run, label: Running, sub: on a CPU, accent: true}
+    - {id: wait, label: Waiting, sub: "for disk, network"}
+    - {id: done, label: Terminated}
+    edges:
+    - {from: new, to: ready}
+    - {from: ready, to: run, label: picked}
+    - {from: run, to: wait, label: needs I/O}
+    - {from: wait, to: ready, label: I/O done}
+    - {from: run, to: done, label: exits}
+
+analogy:
+  text: |-
+    A clinic with one doctor. Patients in the **waiting room** are ready. The patient in the doctor's room is **running**.
+
+    A patient sent for an X-ray is **waiting**: they couldn't see the doctor even if the room were free. When the X-ray is back, they rejoin the waiting room.
+  breaks: |-
+    A doctor finishes with one patient before calling the next. The kernel can interrupt a running process at any moment, when its time slice ends, and send it back to ready (module 2).
+
+example:
+  text: |-
+    An API request reads a user from the database. The worker process sends the query, then calls `read` on the socket. No data yet, so the kernel moves it to **waiting**.
+
+    5 ms later the reply arrives. The kernel moves the worker to **ready**; a moment later a core is free and it's **running** again, building the response.
+
+visual:
+  intro: In `top` or `ps`, the state shows as a letter.
+  figure:
+    kind: flow
+    alt: "Linux state letters. R means running or ready. S means sleeping, waiting for an event. D means waiting for disk and can't be interrupted. Z means zombie."
+    caption: Linux groups running and ready together as R.
+    motion: draw
+    nodes:
+    - {id: r, label: R, sub: running or ready, accent: true}
+    - {id: s, label: S, sub: sleeping (waiting)}
+    - {id: d, label: D, sub: "disk wait"}
+    - {id: z, label: Z, sub: zombie (lesson 6)}
+    edges:
+    - {from: r, to: s}
+    - {from: r, to: d}
+    - {from: r, to: z}
+  predict:
+  - prompt: An API's workers are slow, yet the CPU is only 5% busy. In `ps`, almost all workers show state S. What are they most likely doing?
+    choices:
+    - Computing something heavy
+    - Waiting on I/O, such as a slow database or API
+    - Crashed
+    answer: 1
+    reveal: S means sleeping, waiting for an event. Low CPU plus many sleeping workers points at something they are waiting on, usually a slow database, a slow downstream API or a lock. Adding CPUs wouldn't help.
+
+real_life:
+  use: |-
+    Most web servers are **I/O-bound**: their processes spend most of the time waiting for the database or network. That's why a single machine can host hundreds of processes or thousands of connections, and why asyncio helps them (module 7).
+  story:
+    label: illustrative
+    text: |-
+      A team scaled their API from 4 to 16 CPUs to fix slow responses, and nothing improved. The CPU had been mostly idle all along.
+
+      `ps` showed every worker in S, waiting on the database. A missing index made each query slow; adding it fixed the latency, and they went back to 4 CPUs.
+
+engineer_note: Before adding CPUs, check what the processes are waiting on. High latency with low CPU usage means the bottleneck is I/O or a lock, not compute.
+
+checks:
+- prompt: A process asked to read from the disk and the data isn't there yet. Which state is it in?
+  choices:
+  - Ready
+  - Running
+  - Waiting
+  answer: 2
+  explanation: Ready is tempting, but ready means "could run if given a core". This process couldn't run even with a free core, because it needs the data first. So it is waiting (blocked).
+
+deck:
+- level: core
+  question: What are the states of a process?
+  weak: Running and not running.
+  s15: New, ready, running, waiting (blocked) and terminated. Ready means it could run and is waiting for a CPU; waiting means it is blocked on an event such as I/O and can't run yet.
+  s45: |-
+    A process starts as new, becomes ready, and the scheduler picks ready processes to run on a core. A running process leaves the CPU in three ways: its time slice ends and it goes back to ready; it asks for I/O or a lock and becomes waiting, or blocked; or it exits and is terminated. When the awaited event happens, a waiting process returns to ready. On Linux, `ps` shows R for running or ready, S for interruptible sleep, D for uninterruptible disk wait and Z for zombie. Lots of S with low CPU usually means an I/O-bound bottleneck.
+  followup:
+    question: What is the difference between S and D states?
+    answer: S is interruptible sleep, where a signal can wake the process. D is uninterruptible sleep, usually waiting on disk or a network filesystem, and even `kill -9` waits until the I/O finishes. Many D processes point to a storage problem.
+
+resources:
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 4 (free book)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+  kind: article
+  level: beginner
+  minutes: 15

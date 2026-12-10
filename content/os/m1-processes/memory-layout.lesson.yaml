@@ -1,0 +1,124 @@
+id: os-m1-memory-layout
+track: os
+module: os-m1
+title: 'A process''s memory: code, data, heap and stack'
+summary: Every process's memory has four parts. Knowing them explains stack overflows, memory leaks, and why the heap is slower than the stack.
+tier: B
+level: beginner
+position: 2
+minutes: 7
+prereqs: [os-m1-program-vs-process]
+sources:
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 13 (Address Spaces) and ch. 14 (Memory API)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+- title: Core Dumped, "WHY IS THE HEAP SO SLOW?"
+  url: https://www.youtube.com/watch?v=ioJkA7Mw2-U
+
+question: Why does a function that calls itself too many times crash with "stack overflow", while a list that grows to millions of items is fine?
+
+idea:
+  text: |-
+    A process's memory has four parts. **Code** holds the instructions. **Data** holds global variables.
+
+    The **stack** holds each function call's local variables. It grows when a function is called and shrinks when it returns, and it is small (often 8 MB on Linux).
+
+    The **heap** holds things created at run time that must outlive one call, like lists and objects. It is big, and it grows as you ask for more.
+  figure:
+    kind: flow
+    alt: "Process memory from top to bottom: the stack, which grows down, free space, the heap, which grows up, then global data, then code."
+    caption: The stack and the heap grow toward each other through the free space.
+    motion: draw
+    nodes:
+    - {id: stack, label: Stack, sub: function calls, accent: true}
+    - {id: free, label: Free space}
+    - {id: heap, label: Heap, sub: "objects, lists"}
+    - {id: data, label: Data, sub: globals}
+    - {id: code, label: Code, sub: instructions}
+    edges:
+    - {from: stack, to: free, label: grows down}
+    - {from: heap, to: free, label: grows up}
+    - {from: data, to: heap}
+    - {from: code, to: data}
+
+analogy:
+  text: |-
+    The **stack** is your desk: a small pile of papers for the task in hand. Start a sub-task and you put a sheet on top; finish it and you throw that sheet away.
+
+    The **heap** is a storeroom: big, with shelves you claim and must remember to free. Fetching from it takes a little longer than grabbing from your desk.
+  breaks: |-
+    In languages like Python and Java, nobody "remembers to free": a garbage collector cleans the storeroom for you. But it can only clean what nothing points to any more, so leaks still happen.
+
+example:
+  text: |-
+    A recursive function `f(n)` calls `f(n - 1)` with no stopping case. Each call adds a frame (its local variables and where to return) to the stack.
+
+    At around 1,000 calls, Python stops you with `RecursionError`, its own guard set well below the real limit. In C, the frames keep coming until the stack's few MB are full, and the process crashes with a stack overflow. A list of 10 million numbers lives on the heap and is fine.
+
+visual:
+  intro: Each function call adds one frame to the stack.
+  figure:
+    kind: flow
+    alt: "main calls handle_request, which calls parse_json. Each call pushes a frame on the stack; each return pops it off."
+    caption: Calls stack up; returns peel them off in reverse.
+    motion: dot
+    nodes:
+    - {id: main, label: main(), sub: frame 1}
+    - {id: handle, label: handle_request(), sub: frame 2}
+    - {id: parse, label: parse_json(), sub: frame 3, accent: true}
+    edges:
+    - {from: main, to: handle, label: call}
+    - {from: handle, to: parse, label: call}
+  predict:
+  - prompt: A long-running API keeps adding every request's data to a global list and never removes it. Where does memory grow, and what happens eventually?
+    choices:
+    - The stack grows and you get a stack overflow
+    - The heap grows until the system runs out of memory
+    - Nothing, Python frees it automatically
+    answer: 1
+    reveal: The list lives on the heap, and the global still points to it, so the garbage collector can't free it. The heap keeps growing until the OS kills the process for using too much memory (module 5).
+
+real_life:
+  use: |-
+    "Memory keeps climbing until the pod restarts" is a common production bug. It is almost always the heap: a cache with no size limit, a global list, or objects kept alive by a reference nobody meant to keep.
+  story:
+    label: illustrative
+    text: |-
+      An API's memory grew by 50 MB an hour and the container restarted every night. A heap profile showed one dict holding a response for every request ever served, a "cache" with no limit.
+
+      They replaced it with an LRU cache capped at 10,000 items. Memory went flat.
+
+engineer_note: A stack overflow is almost always runaway recursion. A memory leak in a garbage-collected language is almost always a reference you forgot about, usually a global or an unbounded cache.
+
+checks:
+- prompt: Where does a local variable inside a function normally live?
+  choices:
+  - On the stack
+  - On the heap
+  - In the code section
+  answer: 0
+  explanation: The heap is tempting because objects live there, but the function's own local slots live in its stack frame and vanish when it returns. (In Python, a local name sits in the frame but the object it points to is on the heap.)
+- prompt: Why is the stack so fast to use?
+  choices:
+  - It is stored on the CPU
+  - It is never freed
+  - Adding or removing a frame is just moving one pointer
+  answer: 2
+  explanation: It isn't stored on the CPU, though its top is usually in a fast cache. Its speed comes from its simple rule. A frame is added or removed by moving the stack pointer, with no search for free space.
+
+deck:
+- level: core
+  question: What is the difference between the stack and the heap?
+  weak: The stack is a data structure and the heap is a tree.
+  s15: The stack holds function-call frames and local variables; it is small, fast, and freed automatically on return. The heap holds dynamically created objects that outlive a call; it is large, and is freed manually or by a garbage collector.
+  s45: |-
+    Each thread gets a stack: a contiguous region where every function call pushes a frame with its locals and return address, popped on return. Allocation is just moving a pointer, so it's very fast, but it's small, usually around 8 MB, and deep recursion overflows it. The heap is a shared region for objects created at run time whose lifetime isn't tied to one call. Allocating means finding free space, which is slower, and freeing is either manual, as in C, or done by a garbage collector, as in Python and Java. Leaks happen on the heap when objects stay referenced.
+  followup:
+    question: If Python has a garbage collector, how can it leak memory?
+    answer: The collector frees only objects that nothing references. A global list, an unbounded cache or a listener never removed keeps objects reachable, so they are never freed, and memory grows.
+
+resources:
+- title: Core Dumped, "WHY IS THE HEAP SO SLOW?"
+  url: https://www.youtube.com/watch?v=ioJkA7Mw2-U
+  kind: video
+  level: builder
+  minutes: 18
