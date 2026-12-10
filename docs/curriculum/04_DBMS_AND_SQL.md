@@ -346,6 +346,7 @@ Rules: the worker may cite a specific V1/V2 video only after Claude has opened i
 | PgBouncer pool modes session / transaction / statement; transaction mode never supports `SET`/`RESET` or `LISTEN` | R34 | ✓ |
 | `NOT IN` against a list containing `NULL` returns no rows | R5; ran in SQLite 3.46 | ✓ |
 | SQLite 3.46 runner: `ON CONFLICT` works; `PERCENTILE_CONT` and `median` are missing | ran 11 Dec | ✓ |
+| PostgreSQL rejects a `SELECT` alias in `WHERE`/`HAVING` (allowed in `ORDER BY`/`GROUP BY`); **SQLite accepts it**, so the runner won't show this error. Teach the PostgreSQL rule; the alias error in QueryPipelineStepper is labelled simulated PostgreSQL output | R19 (`SELECT` docs); ran in SQLite | ✓ |
 | `numeric` is exact and recommended for money; floating types are inexact | R22 | check exact wording while authoring |
 | InnoDB: default page 16 kB, default isolation Repeatable Read, clustered primary key | MySQL docs (blocked to scripts) | check by hand before use |
 
