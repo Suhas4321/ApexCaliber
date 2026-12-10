@@ -262,7 +262,7 @@ Checked 10 Dec 2026 unless marked "verify".
 | `/n` leaves `32 − n` host bits: `/24` = 256 addresses, `/28` = 16 | RFC 4632 | Classic networks reserve the network and broadcast addresses (254 usable in a `/24`) |
 | AWS reserves 5 addresses in every subnet (first 4 and the last); a `/28` leaves 11 usable; subnets range from `/28` to `/16` | R22 (subnet sizing) | Say "on AWS"; other clouds differ |
 | Private IPv4 ranges: `10/8`, `172.16/12`, `192.168/16` | RFC 1918 | |
-| TCP states and transitions; `TIME_WAIT` is held by the side that closes first, for 2 × MSL | RFC 9293 | Linux holds `TIME_WAIT` for 60 s: **verify** against kernel docs before stating a number |
+| TCP states and transitions; `TIME_WAIT` is held by the side that closes first, for 2 × MSL | RFC 9293 | Linux holds `TIME_WAIT` for 60 s (`TCP_TIMEWAIT_LEN` in [include/net/tcp.h](https://github.com/torvalds/linux/blob/master/include/net/tcp.h), checked 10 Dec 2026) |
 | `CLOSE_WAIT` = the peer sent FIN and the local application hasn't closed yet | RFC 9293 | |
 | HTTP/2 multiplexes streams over one TCP connection; TCP head-of-line blocking remains | RFC 9113 | Guardrail |
 | QUIC runs over UDP, streams are independent, TLS 1.3 is built in | RFC 9000, RFC 9001 | |
@@ -275,7 +275,7 @@ Checked 10 Dec 2026 unless marked "verify".
 | DHCP's four messages: Discover, Offer, Request, Acknowledge | RFC 2131 | |
 | Linux's default congestion control is CUBIC; BBR exists and is used by some large services | RFC 9438; kernel docs | Don't overclaim BBR adoption |
 | Light in fibre travels at about two-thirds of its speed in a vacuum (about 200,000 km/s) | R2 | Use for the latency numeric check |
-| Linux's default ephemeral port range | [ip-sysctl docs](https://docs.kernel.org/networking/ip-sysctl.html) | **verify** the exact default before using it |
+| Linux's default ephemeral port range is 32768–60999 (`ip_local_port_range`) | [ip-sysctl docs](https://docs.kernel.org/networking/ip-sysctl.html) | Checked 10 Dec 2026 |
 | gRPC runs over HTTP/2 | R18 | |
 | Security groups are stateful; network ACLs are stateless | R22 | |
 
