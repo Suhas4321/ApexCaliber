@@ -1,10 +1,10 @@
 # Sprint 3 — Computer Networking
 
-> **Status (11 Dec 2026):** blueprint **v2** approved 10 Dec 2026 (§ 12). **M0–M6 drafted (41 lessons, all 4 simulators); M7 not started.**
-> - M0 (Claude) and M1 (worker, rewritten by Claude): merged into `curriculum/sprint-3-networks`.
-> - M2–M6 (worker): fact-checked, VERIFY lines cleared, HOL / TLS / TCP simulator views rebuilt by Claude, on branch `review/networks`. Not merged yet.
-> - Visuals (11 Dec): flow diagrams (shared `FlowDiagram`, all tracks) now use 4 px outline nodes, 1 px edges and a packet-shaped moving marker; bar tracks are square. The four simulators use hairline grids or sequence diagrams.
-> - **Open:** tone pass. `scripts/prose_check.py` fails 21 of the 41 lessons (average sentence too long; M0 passes). Then M7, then the migration (§ 9).
+> **Status (11 Dec 2026):** **content complete on `review/networks`, not merged.** 45 lessons in M0–M7, 4 simulators, migration (§ 9) done.
+> - Every lesson passes `check_lessons`, `validate_curriculum` and `scripts/prose_check.py`; all VERIFY lines checked and removed.
+> - Visuals: flow diagrams use 4 px outline nodes, 1 px edges and a packet-shaped marker; the four simulators are hairline grids or sequence diagrams.
+> - Migration: W40/W41 archived, `network-foundations` removed, `legacy_ids` on 5 lessons; dry run on a copy of the real database moved no progress (there was none).
+> - **Open:** owner review, then merge `review/networks` → `curriculum/sprint-3-networks` → `main`.
 > **Track:** `networking` · **Citadel ID (kept):** `computer_networking`, display name **"Computer Networking"**.
 > **Track rule:** no coding puzzles. Learning happens through simulators, flow diagrams, Command Scenario Cards (simulated output), numeric checks and interview decks, exactly as in OS.
 > **Teaching method:** the 10-step arc, two depths and psychology rules of [01_GENAI.md § 2](./01_GENAI.md), as applied in [02_OS_AND_LINUX.md § 2](./02_OS_AND_LINUX.md). Step 7 is "**Backend engineer must know**".
@@ -167,7 +167,7 @@ Modules run M0 → M7. Inside a module, lessons run in table order. Key prerequi
 - `net-m2-tcp-lifecycle` → `net-m4-http-wire` → `net-m4-http-versions` (+ `net-m2-reliability`) → `net-m4-realtime`, `net-m4-grpc-rest-graphql`.
 - `net-m4-http-wire` → `net-m5-tls` → `net-m5-certificates`; `net-m3-dns` + `net-m4-http-wire` + `net-m5-tls` → `net-m5-type-a-url`.
 - `net-m4-http-wire` → `net-m6-proxies` → `net-m6-load-balancers`, `net-m6-cdn`; `net-m1-cidr-subnets` + `net-m1-nat` → `net-m6-vpc-subnets`.
-- `net-m5-type-a-url` + `net-m4-curl-debugging` → `net-m7-cant-connect`.
+- `net-m5-type-a-url` + `net-m4-curl-debugging` → `net-m7-cant-connect`; `net-m2-tcp-lifecycle` + `net-m7-cant-connect` → `net-m7-packet-capture`; `net-m5-type-a-url` + `net-m7-cant-connect` → `net-m7-interview-map`; `net-m1-cidr-subnets` + `net-m0-latency-bandwidth` + `net-m5-type-a-url` → `net-m7-numericals`.
 - Added while drafting (11 Dec): `net-m4-http-wire` → `net-m4-curl-debugging`; `net-m5-tls` + `net-m5-certificates` → `net-m5-mtls-0rtt`; `net-m1-ip-addresses` → `net-m6-firewalls`; `net-m6-firewalls` + `net-m6-vpc-subnets` → `net-m6-security-groups`; `net-m6-vpc-subnets` → `net-m6-vpn`.
 
 The fast track is a valid path on its own: each ★ lesson's prerequisites are ★, or the lesson's intro says "skim X first". Only two ★ lessons have a non-★ prerequisite: `net-m4-http-versions` (skim `net-m2-reliability`) and `net-m7-cant-connect` (skim `net-m4-curl-debugging`).
