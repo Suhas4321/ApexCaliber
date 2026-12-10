@@ -28,7 +28,6 @@ def startup() -> None:
     Base.metadata.create_all(engine)
     with SessionLocal() as session:
         sync_content(session, settings.content_dir)
-        sync_learning_paths(session, settings.content_dir)
         if settings.app_mode == "local":
             # Old single-user tables remain untouched. Copy once into owner-keyed tables;
             # never import legacy local data into a hosted account automatically.
@@ -45,6 +44,8 @@ def startup() -> None:
                     payload = {key: value for key, value in row.items() if key in columns}
                     session.add(model(user_id=LOCAL_USER_ID, **payload))
                 session.commit()
+        # After the legacy copy, so progress on lessons replaced by legacy_ids moves to the new lesson.
+        sync_learning_paths(session, settings.content_dir)
         # Only restore a legacy local backup when none of the new local-owned tables has data.
         has_user_data = any(
             session.scalar(select(func.count()).select_from(model).where(model.user_id == LOCAL_USER_ID))

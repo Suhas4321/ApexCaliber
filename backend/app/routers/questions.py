@@ -31,9 +31,10 @@ from app.routers.learning import practice_lessons, required_lessons
 router = APIRouter(prefix="/api/questions", tags=["questions"])
 
 
-def _question(session: Session, slug: str) -> Question:
+def _question(session: Session, slug: str, user_id: str | None) -> Question:
+    """The question, or 404 if it doesn't exist or sits in an archived world the caller doesn't own."""
     question = session.get(Question, slug)
-    if question is None:
+    if question is None or (session.get(World, question.world_id).status == "archived" and not is_owner(session, user_id)):
         raise HTTPException(404, f"unknown question {slug!r}")
     return question
 
@@ -46,12 +47,13 @@ def _content(question: Question) -> dict:
 
 @router.get("/{slug}", response_model=QuestionDetail)
 def get_question(slug: str, session: Session = Depends(get_session), user_id: str | None = Depends(optional_student)):
-    question = _question(session, slug)
+    question = _question(session, slug, user_id)
     world = session.get(World, question.world_id)
-    if world.status == "archived" and not is_owner(session, user_id):
-        raise HTTPException(404, f"No question {slug}")
     now = utcnow()
-    ordered = session.scalars(select(Question.slug).order_by(Question.world_id, Question.position)).all()
+    visible = select(Question.slug).join(World, World.id == Question.world_id)
+    if not is_owner(session, user_id):
+        visible = visible.where(World.status != "archived")
+    ordered = session.scalars(visible.order_by(Question.world_id, Question.position)).all()
     idx = ordered.index(slug)
     pitch = session.get(PitchNote, (user_id, slug)) if user_id else None
     drafts = {d.target: d.code for d in session.scalars(select(Draft).where(Draft.user_id == (user_id or ""), Draft.question_slug == slug))}
@@ -92,7 +94,7 @@ def _save_draft(session: Session, slug: str, target: str, code: str, user_id: st
 def run_code(slug: str, body: RunIn, session: Session = Depends(get_session), user_id: str = Depends(require_student)):
     if settings.app_mode == "hosted":
         raise HTTPException(503, "Code execution is unavailable until isolated runners are deployed")
-    question = _question(session, slug)
+    question = _question(session, slug, user_id)
     required = required_lessons(session, slug, user_id)
     old_progress = session.get(Progress, (user_id, slug))
     if required and not all(item["mastered"] for item in required) and not (old_progress and old_progress.solved):
@@ -173,14 +175,14 @@ def run_code(slug: str, body: RunIn, session: Session = Depends(get_session), us
 
 @router.put("/{slug}/draft", status_code=204)
 def save_draft(slug: str, body: DraftIn, session: Session = Depends(get_session), user_id: str = Depends(require_student)):
-    _question(session, slug)
+    _question(session, slug, user_id)
     _save_draft(session, slug, body.target, body.code, user_id)
     session.commit()
 
 
 @router.patch("/{slug}/progress", response_model=ProgressOut)
 def patch_progress(slug: str, body: ProgressPatch, session: Session = Depends(get_session), user_id: str = Depends(require_student)):
-    _question(session, slug)
+    _question(session, slug, user_id)
     progress = get_or_create_progress(session, slug, user_id)
     for field, value in body.model_dump(exclude_none=True).items():
         if field == "hints_used":
@@ -193,7 +195,7 @@ def patch_progress(slug: str, body: ProgressPatch, session: Session = Depends(ge
 
 @router.post("/{slug}/confidence", response_model=ProgressOut)
 def rate_confidence(slug: str, body: ConfidenceIn, session: Session = Depends(get_session), user_id: str = Depends(require_student)):
-    _question(session, slug)
+    _question(session, slug, user_id)
     progress = get_or_create_progress(session, slug, user_id)
     if not (progress.solved or progress.studied_solution):
         raise HTTPException(409, "solve the question (or study the solution) before rating it")
@@ -211,7 +213,7 @@ def rate_confidence(slug: str, body: ConfidenceIn, session: Session = Depends(ge
 
 @router.put("/{slug}/pitch", response_model=PitchOut)
 def save_pitch(slug: str, body: PitchIn, session: Session = Depends(get_session), user_id: str = Depends(require_student)):
-    _question(session, slug)
+    _question(session, slug, user_id)
     pitch = session.get(PitchNote, (user_id, slug)) or PitchNote(user_id=user_id, question_slug=slug)
     for field, value in body.model_dump().items():
         setattr(pitch, field, value)
@@ -267,13 +269,13 @@ _DEMO_TRACE_CACHE: dict[str, dict] = {}
 
 
 @router.get("/{slug}/demo-trace")
-def get_demo_trace(slug: str, session: Session = Depends(get_session)):
+def get_demo_trace(slug: str, session: Session = Depends(get_session), user_id: str | None = Depends(optional_student)):
     """Returns a cached execution trace of the reference solution on the default visualize_test."""
     if settings.app_mode == "hosted":
         raise HTTPException(503, "Execution traces are unavailable until isolated runners are deployed")
+    question = _question(session, slug, user_id)
     if slug in _DEMO_TRACE_CACHE:
         return _DEMO_TRACE_CACHE[slug]
-    question = _question(session, slug)
     content = _content(question)
     runner_type = question.runner_type or content.get("runner_type", "python_trace")
     spec = content["function"]
@@ -303,7 +305,7 @@ def get_demo_trace(slug: str, session: Session = Depends(get_session)):
 def ask_coach(slug: str, body: CoachIn, session: Session = Depends(get_session), user_id: str = Depends(require_student)):
     if settings.app_mode == "hosted":
         raise HTTPException(503, "AI coach is unavailable until usage limits are deployed")
-    question = _question(session, slug)
+    question = _question(session, slug, user_id)
     content = _content(question)
     out = CoachOut(enabled=ai_coach.provider() is not None,
                    fallback_hints=content["hints"], fallback_script=content["pitch_script"])

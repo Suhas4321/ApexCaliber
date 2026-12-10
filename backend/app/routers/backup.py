@@ -4,14 +4,21 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.db import get_session
-from app.auth import require_student
+from app.auth import LOCAL_USER_ID, require_student
 from app.services import backup_manager
 
 router = APIRouter(prefix="/api/backup", tags=["backup"])
 
 
+def require_backup_owner(user_id: str = Depends(require_student)) -> str:
+    """The backup file holds the first local account's data only, so only that account may dump or restore it."""
+    if user_id != LOCAL_USER_ID:
+        raise HTTPException(403, "Only the first local account can use the data backup")
+    return user_id
+
+
 @router.get("/status")
-def backup_status(_user_id: str = Depends(require_student)):
+def backup_status(_user_id: str = Depends(require_backup_owner)):
     path = backup_manager.backup_path()
     if not path.exists():
         return {"path": str(path), "exists": False, "modified_at": None, "size_bytes": 0}
@@ -25,13 +32,13 @@ def backup_status(_user_id: str = Depends(require_student)):
 
 
 @router.post("/dump")
-def dump(session: Session = Depends(get_session), _user_id: str = Depends(require_student)):
+def dump(session: Session = Depends(get_session), _user_id: str = Depends(require_backup_owner)):
     path = backup_manager.dump_to_file(session)
     return {"path": str(path), **backup_status()}
 
 
 @router.post("/restore")
-def restore(session: Session = Depends(get_session), _user_id: str = Depends(require_student)):
+def restore(session: Session = Depends(get_session), _user_id: str = Depends(require_backup_owner)):
     try:
         counts = backup_manager.restore_from_file(session)
     except FileNotFoundError as exc:

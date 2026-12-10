@@ -79,7 +79,8 @@ def learning_summary(session: Session = Depends(get_session), user_id: str | Non
     total_concepts = session.scalar(select(func.count()).select_from(Lesson)) or 0
     concepts_mastered = session.scalar(select(func.count()).select_from(LessonProgress).where(
         LessonProgress.user_id == (user_id or ""), LessonProgress.mastered.is_(True))) or 0
-    total_challenges = session.scalar(select(func.count()).select_from(Question)) or 0
+    total_challenges = session.scalar(select(func.count()).select_from(Question).join(World, World.id == Question.world_id)
+                                      .where(World.status != "archived")) or 0
     challenges_solved = session.scalar(select(func.count()).select_from(Progress).where(
         Progress.user_id == (user_id or ""), Progress.solved.is_(True))) or 0
     return {"concepts_mastered": concepts_mastered, "total_concepts": total_concepts,
