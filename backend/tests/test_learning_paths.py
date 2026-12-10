@@ -31,15 +31,16 @@ def test_os_foundations_unlock_in_order_and_backup_mastery(client, backup_dir):
     assert [item["id"] for item in lessons] == ["os-process", "os-thread", "os-race", "os-mutex"]
     assert lessons[0]["ready"] and not lessons[1]["ready"]
     assert legacy[0]["cue_card"] is None
-    assert {item["slug"] for item in legacy[0]["practice_challenges"]} == {
-        "memory-isolation-threads-vs-processes", "deterministic-interleaving-counter",
-        "mutex-protected-counter", "processes-vs-threads-memory",
-    }
+    # The old OS puzzles are archived (02_OS_AND_LINUX § 9.1): hidden from practice lists and from non-owners.
+    assert legacy[0]["practice_challenges"] == []
+    assert client.get("/api/questions/memory-isolation-threads-vs-processes").status_code == 404
 
-    challenge = client.get("/api/questions/memory-isolation-threads-vs-processes").json()
-    assert [item["id"] for item in challenge["required_lessons"]] == ["os-process", "os-thread"]
+    # A moved Python lab stays gated by the OS lessons it needs.
+    challenge = client.get("/api/questions/asyncio-event-loop-semaphore").json()
+    assert challenge["citadel_id"] == "python_data"
+    assert challenge["required_lessons"][0]["id"] == "os-process"
     assert all(not item["mastered"] for item in challenge["required_lessons"])
-    assert client.post("/api/questions/memory-isolation-threads-vs-processes/run", json={"code": "pass"}).status_code == 409
+    assert client.post("/api/questions/asyncio-event-loop-semaphore/run", json={"code": "pass"}).status_code == 409
 
     first = client.get("/api/lessons/os-process").json()
     assert "answer" not in first["content"]["checks"][0]
@@ -50,8 +51,7 @@ def test_os_foundations_unlock_in_order_and_backup_mastery(client, backup_dir):
     completed = client.post("/api/lessons/os-process/checks/1", json={"answer": correct_answer("os-process", 1)}).json()
     assert completed["mastered"]
     assert client.get("/api/lessons/os-thread").json()["ready"]
-    assert [item["mastered"] for item in client.get("/api/questions/memory-isolation-threads-vs-processes").json()["required_lessons"]] == [True, False]
-    assert client.get("/api/questions/mutex-protected-counter").json()["required_lessons"][-1]["id"] == "os-mutex"
+    assert client.get("/api/questions/asyncio-event-loop-semaphore").json()["required_lessons"][0]["mastered"]
     assert len(client.get("/api/lessons/os-race").json()["content"]["visual"]["tracks"]) == 2
 
     summary = client.get("/api/learning-paths/summary").json()
@@ -72,12 +72,9 @@ def test_os_foundations_unlock_in_order_and_backup_mastery(client, backup_dir):
     assert completed_module["completed"]
     assert len(completed_module["cue_card"]["pillars"]) == 4
     assert completed_module["cue_card"]["candidate_trap"]
-    assert all(item["mastered"] for item in client.get("/api/questions/mutex-protected-counter").json()["required_lessons"])
 
 
 def test_challenge_and_deep_link_start_at_first_available_os_idea(client):
-    required = client.get("/api/questions/mutex-protected-counter").json()["required_lessons"]
-    assert [item["id"] for item in required] == ["os-process", "os-thread", "os-race", "os-mutex"]
     assert [item["id"] for item in client.get("/api/lessons/os-mutex").json()["prerequisite_details"]] == [
         "os-process", "os-thread", "os-race"
     ]
@@ -132,7 +129,7 @@ def test_extended_paths_begin_with_foundations_and_gate_advanced_challenges(clie
         "net-client-server", "net-address-port", "net-dns", "net-transport", "net-handshake"
     ]
     assert len(client.get("/api/lessons/net-handshake").json()["content"]["visual"]["tracks"]) == 2
-    assert client.get("/api/questions/virtual-memory-page-replacement").json()["required_lessons"][-1]["id"] == "os-virtual-memory"
+    assert client.get("/api/questions/virtual-memory-page-replacement").status_code == 404  # archived
     assert client.get("/api/lessons/net-client-server").json()["content"]["checks"]
     backend_first = client.get("/api/learning-paths/backend_apis").json()["modules"][0]["lessons"][0]
     assert backend_first["prerequisite_details"] == [{"id": "net-client-server", "title": "What happens when you open a website?", "mastered": False}]

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.db import get_session
 from app.auth import LOCAL_USER_ID, optional_student, require_student
-from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonPrerequisite, LessonProgress, Progress, Question, utcnow
+from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonPrerequisite, LessonProgress, Progress, Question, World, utcnow
 from app.services.backup_manager import auto_dump
 
 router = APIRouter(prefix="/api", tags=["learning"])
@@ -105,7 +105,8 @@ def learning_path(citadel_id: str, session: Session = Depends(get_session), user
             select(Question.slug, Question.title)
             .join(ChallengePrerequisite, ChallengePrerequisite.question_slug == Question.slug)
             .join(Lesson, Lesson.id == ChallengePrerequisite.lesson_id)
-            .where(Lesson.module_id == module.id)
+            .join(World, World.id == Question.world_id)
+            .where(Lesson.module_id == module.id, World.status != "archived")
             .order_by(Question.world_id, Question.position)
         ).all()
         practice_challenges = list({slug: {"slug": slug, "title": title}
