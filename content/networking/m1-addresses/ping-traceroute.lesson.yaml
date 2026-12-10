@@ -1,0 +1,157 @@
+id: net-m1-ping-traceroute
+track: networking
+module: net-m1
+title: '`ping` and `traceroute`: ICMP and the TTL trick'
+summary: How `ping` checks reachability and round-trip time with ICMP, how `traceroute` uncovers every hop using TTL, and why blocked ICMP means silence proves nothing.
+tier: B
+level: builder
+position: 7
+minutes: 7
+prereqs: [net-m1-routing]
+sources:
+- title: RFC 792 — Internet Control Message Protocol (ICMP)
+  url: https://www.rfc-editor.org/rfc/rfc792
+- title: Linux man-pages, ping(8)
+  url: https://man7.org/linux/man-pages/man8/ping.8.html
+- title: Linux man-pages, traceroute(8)
+  url: https://man7.org/linux/man-pages/man8/traceroute.8.html
+
+question: "You cannot reach an API server, so you run `ping` and `traceroute`. How do those two commands find out whether packets reach the server, and why do rows of `* * *` in `traceroute` not always mean the network is down?"
+
+idea:
+  text: |-
+    In the request journey (`browser → DNS → TCP → TLS → HTTP → proxy → app`), `ping` and `traceroute` test the IP layer before TCP or HTTP even starts. Both rely on **ICMP** (Internet Control Message Protocol), a control channel carried inside IP packets for diagnostics and error reports.
+
+    **`ping`** sends an ICMP Echo Request and times how long it takes for the target host to return an ICMP Echo Reply (the round-trip time, RTT).
+
+    **`traceroute`** maps the router path by exploiting **TTL** (Time To Live), a hop counter inside every IP packet that each router reduces by 1. Sending packets with `TTL=1`, `TTL=2`, `TTL=3` forces each router along the way to drop the packet when TTL hits 0 and send back an ICMP Time Exceeded notice revealing its IP.
+  figure:
+    kind: flow
+    alt: "traceroute sends three probes with TTL 1, TTL 2 and TTL 3. Router 1 drops TTL 1 and replies Time Exceeded; Router 2 drops TTL 2 and replies; TTL 3 reaches the server."
+    caption: Increasing TTL by 1 makes each router along the path announce itself.
+    motion: dot
+    nodes:
+    - {id: src, label: Your machine, sub: sends TTL 1 then 2}
+    - {id: r1, label: Router 1, sub: "TTL 1 -> 0: reply"}
+    - {id: r2, label: Router 2, sub: "TTL 2 -> 0: reply", accent: true}
+    - {id: dst, label: Target server, sub: "TTL 3 arrives"}
+    edges:
+    - {from: src, to: r1, label: TTL=1}
+    - {from: r1, to: r2, label: TTL=2}
+    - {from: r2, to: dst, label: TTL=3}
+
+analogy:
+  text: |-
+    `traceroute` is mailing a stack of postcards stamped "self-destruct after 1 post office", "self-destruct after 2 post offices", "self-destruct after 3 post offices".
+
+    Each post office that destroys a postcard mails you back a slip saying "destroyed here", letting you trace every stop from start to finish.
+  breaks: |-
+    Real post offices always return the slip, and postcards follow predictable sorting hubs. Internet routers often silence ICMP replies, and two successive probes can even take different paths, so missing slips do not prove a broken road.
+
+example:
+  text: |-
+    First, `ping -c 3` sends three Echo Requests and summarizes loss and round-trip latency. Look at the `ttl=` and `time=` values on each reply, plus the packet-loss line at the bottom.
+  figure:
+    kind: command
+    alt: "Simulated output of ping -c 3 api.example.com showing three replies around 18 ms and 0 percent packet loss."
+    caption: Simulated output of `ping -c 3`.
+    cmd: ping -c 3 api.example.com
+    output: |-
+      PING api.example.com (198.51.100.20) 56(84) bytes of data.
+      64 bytes from 198.51.100.20: icmp_seq=1 ttl=54 time=18.4 ms
+      64 bytes from 198.51.100.20: icmp_seq=2 ttl=54 time=18.1 ms
+      64 bytes from 198.51.100.20: icmp_seq=3 ttl=54 time=18.9 ms
+      --- api.example.com ping statistics ---
+      3 packets transmitted, 3 received, 0% packet loss
+    look: "0% loss and steady ~18 ms RTT show IP reachability works. Notice `-c 3` stops after 3 packets instead of running forever."
+
+visual:
+  intro: "Next, run `traceroute -n` (`-n` skips reverse DNS so each hop prints faster). Look closely at hop 2."
+  figure:
+    kind: command
+    alt: "Simulated output of traceroute -n 198.51.100.20 showing hop 1 at 192.168.1.1, hop 2 showing three stars, hop 3 at 203.0.113.2, and hop 4 reaching 198.51.100.20."
+    caption: Simulated output of `traceroute -n`.
+    cmd: traceroute -n 198.51.100.20
+    output: |-
+      traceroute to 198.51.100.20, 30 hops max, 60 byte packets
+       1  192.168.1.1    1.21 ms  1.15 ms  1.18 ms
+       2  * * *
+       3  203.0.113.2   11.40 ms 11.32 ms 11.55 ms
+       4  198.51.100.20 18.51 ms 18.29 ms 18.44 ms
+    look: "Hop 2 prints `* * *`, yet hops 3 and 4 succeed at ~18 ms — hop 2 still forwarded traffic."
+  predict:
+  - prompt: A `traceroute` shows hop 2 as `* * *`, while hops 3 and 4 after it reply cleanly. What happened at hop 2?
+    choices:
+    - The router at hop 2 forwarded the probes for hops 3 and 4, and simply did not send ICMP Time Exceeded back
+    - Your local DNS server is down
+    - The router at hop 2 dropped all traffic, so packets never reached hop 3
+    answer: 0
+    reveal: If hop 2 had dropped normal forwarding, probes with TTL=3 and TTL=4 could never reach hops 3 and 4. That router silently forwarded traffic and either rate-limited or blocked its own ICMP Time Exceeded replies.
+
+real_life:
+  use: |-
+    Backend and SRE engineers reach for `ping` as a fast sanity check for basic IP reachability and latency, and `traceroute` (or `mtr`) when traffic slows down or stops at a firewall or VPN gateway. However, cloud security groups and firewalls routinely block ICMP Echo, so a timed-out `ping` never proves an HTTPS port is closed.
+  story:
+    label: illustrative
+    text: |-
+      An engineer tried to debug a webhook timeout by running `ping` against the partner's API domain and saw `100% packet loss`. They escalated to the network team assuming a routing outage.
+
+      The partner's load balancer simply dropped ICMP while still answering port 443 normally. A TCP check (`curl -v` or `nc -vz`) succeeded in 25 ms, proving the network was fine and the timeout lived in the app itself.
+
+engineer_note: "`ping` and `traceroute` test IP reachability, not whether an app port is open. Because firewalls and cloud security groups often block ICMP, silence (`* * *` or `100% packet loss`) proves nothing on its own — always confirm TCP port reachability too."
+
+checks:
+- prompt: How does `traceroute` discover each intermediate router between your machine and a server?
+  choices:
+  - It installs temporary agents onto each router along the path
+  - It asks DNS for a list of all routers on the internet
+  - It sends probes with TTL starting at 1 and reads the ICMP Time Exceeded reply as each router drops TTL to 0
+  answer: 2
+  explanation: Routers never publish a full map in DNS. Starting TTL at 1 makes the first router drop the packet and report ICMP Time Exceeded; TTL=2 reaches the second router, and so on until the target responds.
+- prompt: "You run `ping api.example.com` and get `100% packet loss`, yet `curl https://api.example.com/health` returns `200 OK`. Why?"
+  choices:
+  - "`curl` bypasses IP routing completely"
+  - A firewall or cloud security group drops ICMP Echo packets while allowing TCP port 443
+  - "`ping` only works inside private networks"
+  answer: 1
+  explanation: "`curl` still uses IP routing underneath. Many production servers and cloud load balancers drop ICMP Echo traffic (`ping`) by policy while allowing HTTPS (TCP 443), so ICMP silence does not mean the service is unreachable."
+
+deck:
+- level: core
+  question: How do `ping` and `traceroute` work?
+  weak: "`ping` connects over HTTP and `traceroute` downloads the routing table from your ISP."
+  s15: "`ping` sends ICMP Echo Requests and measures round-trip time to Echo Replies. `traceroute` sends packets with TTL starting at 1, incrementing by 1 per hop, and records the ICMP Time Exceeded replies each router returns when TTL hits 0."
+  s45: |-
+    Both tools rely on ICMP, the IP layer's control and error protocol. `ping` sends an ICMP Echo Request to the target IP and listens for an Echo Reply, reporting packet loss and round-trip latency. `traceroute` maps the path by setting the IP packet's Time To Live field to 1, then 2, then 3. Each router along the route decrements TTL by 1; when it reaches zero, the router drops the packet and returns an ICMP Time Exceeded message containing its own IP, revealing that hop.
+  followup:
+    question: What does `traceroute` send by default on Linux to know it reached the final destination, and what happens if that is blocked?
+    answer: Classic Linux `traceroute` sends UDP probes to high ports (starting at 33434) so the target replies with ICMP Port Unreachable. If firewalls block UDP probes, you can switch to ICMP (`-I`) or TCP (`-T`) probes, or run `mtr`.
+- level: why
+  question: "`ping` shows 100% packet loss, or `traceroute` shows `* * *` at hop 4. Does that mean the destination is unreachable?"
+  weak: Yes, 100% packet loss always means the server or link is down.
+  s15: No. Firewalls and cloud security groups often drop ICMP, and routers often rate-limit Time Exceeded replies. If later hops in `traceroute` reply, or a TCP check on the app port succeeds, traffic is still passing.
+  s45: |-
+    No — ICMP silence is inconclusive. Many servers and cloud load balancers block ICMP Echo requests altogether, so `ping` can show 100% loss while HTTPS works fine. Similarly, if `traceroute` shows stars at hop 4 yet hops 5 and 6 answer cleanly, hop 4 simply suppressed or rate-limited its ICMP Time Exceeded replies while forwarding packets normally. Only when every hop after a point goes dark and a direct TCP check fails do you have real evidence of a cut or firewall drop.
+  followup:
+    question: What should you run instead when ICMP is blocked and you need to verify an API is reachable?
+    answer: Test the actual transport port with a TCP connect check such as `nc -vz host 443` or `curl -v https://host/`, which tests routing, firewall rules for that port and whether the service is listening.
+
+resources:
+- title: RFC 792 — Internet Control Message Protocol (ICMP)
+  url: https://www.rfc-editor.org/rfc/rfc792
+  kind: docs
+  level: advanced
+  minutes: 20
+- title: Linux man-pages, traceroute(8)
+  url: https://man7.org/linux/man-pages/man8/traceroute.8.html
+  kind: docs
+  level: builder
+  minutes: 10
+
+deeper:
+  summary: Why TTL exists in the first place (preventing infinite routing loops), and what `mtr` adds.
+  minutes: 2
+  text: |-
+    TTL was not invented for `traceroute`; it exists to stop routing loops. If two misconfigured routers bounce a packet back and forth forever, TTL hits 0 within at most 255 hops (often starting at 64 on Linux) and drops the packet safely.
+
+    On servers, `mtr` combines `ping` and `traceroute` in one continuously updated table, making intermittent packet loss at one hop much easier to spot than a single `traceroute` run.

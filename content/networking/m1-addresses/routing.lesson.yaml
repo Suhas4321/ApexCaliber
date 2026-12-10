@@ -1,0 +1,144 @@
+id: net-m1-routing
+track: networking
+module: net-m1
+title: 'Routing: routers, routing tables and the default gateway'
+summary: How a machine or router picks the next hop using longest-prefix match, why traffic leaves through a default gateway, and how to read `ip route`.
+tier: B
+level: beginner
+position: 4
+minutes: 7
+prereqs: [net-m1-cidr-subnets]
+sources:
+- title: Kurose & Ross, Computer Networking lecture slides and videos (Ch. 4)
+  url: https://gaia.cs.umass.edu/kurose_ross/lectures.php
+- title: Linux man-pages, ip-route(8)
+  url: https://man7.org/linux/man-pages/man8/ip-route.8.html
+
+question: You deploy a server with two network cards, one for the local database subnet and one facing the internet. How does the Linux kernel decide which card and which router each outgoing packet uses?
+
+idea:
+  text: |-
+    In the request journey (`browser → DNS → TCP → TLS → HTTP → proxy → app`), a packet rarely travels in one leap. **Routing** is how each machine and each **router** along the way forwards the packet one hop closer to its destination IP.
+
+    Every host and router keeps a **routing table** mapping CIDR prefixes to either "directly attached on interface X" or "send via router Y (the next hop)". When multiple rows match a destination IP, the kernel picks the **longest prefix match** (the most specific CIDR, such as `/24` beating `/16`).
+
+    When no specific route matches, traffic falls through to the **default route** (`default` or `0.0.0.0/0`), which sends packets to the **default gateway** — the local router that knows how to reach the wider network.
+  figure:
+    kind: command
+    alt: "Simulated output of ip route showing a default gateway via 192.168.1.1 on eth0, a local subnet on eth0, and a private subnet on eth1."
+    caption: Simulated output of `ip route` on a Linux server with two interfaces.
+    cmd: ip route
+    output: |-
+      default via 192.168.1.1 dev eth0
+      10.0.2.0/24 dev eth1 proto kernel src 10.0.2.15
+      192.168.1.0/24 dev eth0 proto kernel src 192.168.1.20
+    look: "Traffic for `10.0.2.x` goes straight out `eth1`; everything else falls back to `default` via `192.168.1.1`."
+
+analogy:
+  text: |-
+    Road signposts at every junction. You do not need a map of every house in the country to leave town: the local signpost only says "city centre -> left, highway -> straight".
+
+    At the highway junction, the next signpost sends you toward the right region, until a local street sign delivers you to the door. The **default gateway** is the catch-all sign saying "everywhere else -> take the highway".
+  breaks: |-
+    Road signs tell drivers which turn to take based on destination city names, and routes stay fairly static. Routing tables match binary IP prefixes (longest prefix wins), and routes can flip dynamically in seconds if a link goes down.
+
+example:
+  text: |-
+    Suppose a router's table has three rules: `10.0.1.0/24 -> eth1`, `10.0.0.0/16 -> eth2`, and `0.0.0.0/0 (default) -> eth0`.
+
+    A packet arrives for `10.0.1.42`. All three rules match `10.0.1.42`, because `/0` matches everything and `10.0.0.0/16` covers `10.0.0.0` to `10.0.255.255`. Longest-prefix match compares `/24`, `/16` and `/0`, so **`/24` wins** and the packet leaves via `eth1`.
+
+visual:
+  intro: Follow one packet hopping across routers from your laptop to a remote server.
+  figure:
+    kind: flow
+    alt: "A packet travels hop by hop from laptop to home router, to ISP router, to cloud gateway, to the destination server, keeping the same destination IP at every hop."
+    caption: Each router reads the destination IP, checks its table, and hands the packet to the next hop.
+    motion: dot
+    nodes:
+    - {id: lap, label: Laptop, sub: "192.168.1.20"}
+    - {id: home, label: Home gateway, sub: "via default route"}
+    - {id: isp, label: ISP router, sub: longest prefix, accent: true}
+    - {id: gw, label: Cloud gateway, sub: enters VPC}
+    - {id: srv, label: App server, sub: "10.0.2.15"}
+    edges:
+    - {from: lap, to: home}
+    - {from: home, to: isp}
+    - {from: isp, to: gw}
+    - {from: gw, to: srv}
+  predict:
+  - prompt: "A server's routing table has `10.0.1.0/24 -> eth1`, `10.0.0.0/16 -> eth2`, and `default -> eth0`. Which interface handles a packet to `10.0.1.99`?"
+    choices:
+    - "`eth2`, because `/16` covers a bigger range"
+    - "`eth0`, because `default` is listed first"
+    - "`eth1`, because `/24` is a longer (more specific) prefix than `/16` or `/0`"
+    answer: 2
+    reveal: Routing tables never go by line order; they pick the longest matching prefix. Both `/24` and `/16` match `10.0.1.99`, and 24 bits is more specific than 16, so `eth1` wins.
+
+real_life:
+  use: |-
+    On any Linux box, `ip route` (and `ip route get <ip>`) is how you check why traffic takes the wrong exit — for example, after attaching a VPN or a second cloud network interface. Missing or duplicate default routes are a classic cause of "this server cannot reach the database or the internet".
+  story:
+    label: illustrative
+    text: |-
+      An engineer connected a worker server to a company VPN and suddenly lost SSH access to it from the cloud console. The VPN client had pushed a new `default` route that sent all replies back through the VPN tunnel instead of the cloud gateway.
+
+      Running `ip route` revealed the hijacked default route. Restricting the VPN route to the office `/16` prefix restored both SSH and internal access.
+
+engineer_note: When a server loses reachability after a VPN or extra interface is added, check `ip route` and `ip route get <ip>` first. A silent second `default` route or an overly broad prefix often captures traffic meant for somewhere else.
+
+checks:
+- prompt: "Your server has `default via 192.168.1.1 dev eth0` and `172.16.0.0/16 via 10.0.0.1 dev eth1`. Where does it send a packet to `8.8.8.8`?"
+  choices:
+  - Out `eth1` via `10.0.0.1`
+  - Out `eth0` via `192.168.1.1`
+  - Directly to `8.8.8.8` without a gateway
+  answer: 1
+  explanation: "`8.8.8.8` does not match `172.16.0.0/16`, so `eth1` is skipped. It falls back to `default` (`0.0.0.0/0`), sending the packet to the default gateway `192.168.1.1` on `eth0`."
+- prompt: What rule decides which route wins when two entries in a routing table both match the destination IP?
+  choices:
+  - Longest prefix match (highest `/n` wins)
+  - Shortest prefix match (lowest `/n` wins)
+  - First line in the table wins
+  answer: 0
+  explanation: Shortest prefix or line order would let broad catch-all routes shadow specific local networks. Longest prefix match guarantees the most specific subnet rule always wins.
+
+deck:
+- level: core
+  question: What is a routing table and what does a default gateway do?
+  weak: A routing table stores usernames and passwords for routers.
+  s15: A routing table maps destination IP prefixes to interfaces or next-hop routers, choosing the longest matching prefix. The default gateway (`0.0.0.0/0`) is the fallback router for everything without a more specific match.
+  s45: |-
+    A routing table tells a host or router where to send a packet for a given destination IP. Each row maps a CIDR prefix to either a directly attached interface or a next-hop router IP. When several rows match, the kernel uses longest-prefix match so the most specific subnet wins. If no specific prefix matches, traffic uses the default route, `0.0.0.0/0`, which forwards the packet to the default gateway on the local link so that router can carry it onward.
+  followup:
+    question: Does the destination IP change as a packet passes through routers?
+    answer: Normally no — routing reads the destination IP without rewriting it, changing only the outer link-layer MAC header at each hop. The main exception is NAT, which rewrites IP headers at network boundaries.
+- level: why
+  question: On a Linux server, how do you check which interface and gateway a packet to a given IP will actually use?
+  weak: Guess from the IP address in `ifconfig`.
+  s15: Run `ip route` to inspect the full routing table, or `ip route get <ip>` to ask the kernel which interface, source IP and gateway it picks for that exact destination.
+  s45: |-
+    I run `ip route` to read the whole table and look for unexpected default routes, overlapping subnets or VPN tunnels. Better yet, `ip route get <destination-ip>` executes the kernel's exact lookup and prints the chosen output interface, source address and next-hop gateway in one line. If traffic goes out the wrong interface, it immediately proves whether the issue is a missing route, a hijacked default gateway or a wrong subnet mask.
+  followup:
+    question: Why can adding a second network interface break outbound traffic on a server?
+    answer: Two DHCP interfaces or a VPN can install competing default routes, sending reply packets out a different interface than requests arrived on (asymmetric routing), which firewalls or cloud routers often drop.
+
+resources:
+- title: Linux man-pages, ip-route(8)
+  url: https://man7.org/linux/man-pages/man8/ip-route.8.html
+  kind: docs
+  level: builder
+  minutes: 15
+- title: Kurose & Ross, Computer Networking lecture videos and slides (Ch. 4)
+  url: https://gaia.cs.umass.edu/kurose_ross/lectures.php
+  kind: course
+  level: beginner
+  minutes: 45
+
+deeper:
+  summary: How asymmetric routing breaks servers, and what `ip route get` prints.
+  minutes: 2
+  text: |-
+    When a server has two interfaces (`eth0` and `eth1`) and traffic arrives on `eth1`, the kernel still looks up the client's IP in the main routing table to send replies. If the default route points out `eth0`, replies leave the wrong door and stateful firewalls drop them.
+
+    `ip route get 198.51.100.10` asks the Linux kernel directly without sending a packet, printing the exact next hop (`via ... dev ... src ...`) it would choose.

@@ -1,0 +1,162 @@
+id: net-m1-ip-addresses
+track: networking
+module: net-m1
+title: 'IP addresses: public, private, 127.0.0.1 and 0.0.0.0'
+summary: How IPv4 and IPv6 name machines on a network, why private addresses exist, and why binding to 127.0.0.1 inside Docker hides your API from the outside world.
+tier: B
+level: beginner
+fast_track: true
+position: 1
+minutes: 7
+prereqs: [net-m0-layers]
+sources:
+- title: RFC 1918 — Address Allocation for Private Internets
+  url: https://www.rfc-editor.org/rfc/rfc1918
+- title: RFC 4632 — Classless Inter-domain Routing (CIDR)
+  url: https://www.rfc-editor.org/rfc/rfc4632
+- title: RFC 6890 — Special-Purpose IP Address Registries
+  url: https://www.rfc-editor.org/rfc/rfc6890
+- title: RFC 4291 — IP Version 6 Addressing Architecture
+  url: https://www.rfc-editor.org/rfc/rfc4291
+
+question: "You run your FastAPI app inside a Docker container and it prints `Uvicorn running on http://127.0.0.1:8000`. It works inside the container, yet `curl localhost:8000` from your laptop gets nothing. Why?"
+
+idea:
+  text: |-
+    In the request journey (`browser → DNS → TCP → TLS → HTTP → proxy → app`), right after DNS looks up a name, the browser needs an **IP address** to reach the target machine.
+
+    An **IPv4** address is 32 bits written as four numbers from 0 to 255, such as `203.0.113.10`, which gives about 4.3 billion addresses. **IPv6** uses 128-bit hexadecimal addresses such as `2001:db8::1` (with `::1` as loopback) so the world does not run out.
+
+    **Public** IPs are globally unique on the internet, while **private** IPv4 ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) are reused freely inside homes, offices and cloud networks.
+
+    Two special IPv4 addresses trip people up daily: **`127.0.0.1`** (loopback) only talks to the same machine, while binding a server to **`0.0.0.0`** tells it to accept connections on every network interface that machine has.
+  figure:
+    kind: flow
+    alt: "A machine has two doors: loopback 127.0.0.1 for local processes only, and eth0 for outside traffic. Binding to 0.0.0.0 answers both; binding to 127.0.0.1 answers only local callers."
+    caption: "`0.0.0.0` answers every interface on the machine; `127.0.0.1` answers only itself."
+    motion: draw
+    nodes:
+    - {id: ext, label: Outside request, sub: arrives on eth0}
+    - {id: loc, label: Same machine, sub: uses loopback}
+    - {id: bind0, label: Bind 0.0.0.0, sub: listens on all, accent: true}
+    - {id: bind127, label: Bind 127.0.0.1, sub: loopback only}
+    edges:
+    - {from: ext, to: bind0, label: accepted}
+    - {from: loc, to: bind0, label: accepted}
+    - {from: loc, to: bind127, label: accepted}
+
+analogy:
+  text: |-
+    A public IP is a building's unique street address that postal vans can find from anywhere in the country. A private IP like `192.168.1.5` is a flat number inside the building: thousands of buildings have a "Flat 5".
+
+    `127.0.0.1` is an intercom wired only between rooms inside your own flat. `0.0.0.0` is answering both the intercom and the front door.
+  breaks: |-
+    A flat has one front door and one street address. A cloud server or container often has several network interfaces at once, and its public IP usually belongs to a router or load balancer in front of it rather than the machine itself.
+
+example:
+  text: |-
+    Inside a container, there are at least two interfaces: `lo` (`127.0.0.1`) and a virtual Ethernet card `eth0` (for example `172.17.0.2`).
+
+    If Uvicorn binds to `127.0.0.1:8000`, it ignores traffic arriving on `172.17.0.2`. Start it with `--host 0.0.0.0` instead and traffic from Docker's bridge reaches it immediately.
+
+visual:
+  intro: Watch what happens when a request enters the container from your host laptop.
+  figure:
+    kind: flow
+    alt: "A request from the host enters the container via eth0 at 172.17.0.2. Because the app listens on 127.0.0.1 only, the kernel refuses the packet on eth0."
+    caption: Traffic from outside the container arrives on eth0, never on loopback.
+    motion: dot
+    nodes:
+    - {id: host, label: Host curl, sub: "to localhost:8000"}
+    - {id: eth, label: Container eth0, sub: "172.17.0.2"}
+    - {id: app, label: App socket, sub: "127.0.0.1:8000", accent: true}
+    - {id: drop, label: Connection reset, sub: wrong interface}
+    edges:
+    - {from: host, to: eth, label: port forward}
+    - {from: eth, to: app, label: checks bind}
+    - {from: app, to: drop, label: not listening}
+  predict:
+  - prompt: You run a server with `--host 127.0.0.1` inside Docker and publish port 8000 to your laptop. Why does `curl localhost:8000` on the laptop fail?
+    choices:
+    - "`127.0.0.1` is only for IPv6"
+    - Docker blocks all traffic on port 8000 by default
+    - Incoming container traffic arrives on the container's bridge interface (`eth0`), not on `127.0.0.1`
+    answer: 2
+    reveal: Inside the container, `127.0.0.1` is the container's own private loopback, separate from your laptop's `127.0.0.1`. Packets forwarded by Docker arrive on the container's virtual `eth0`, so the app must bind to `0.0.0.0` to listen there.
+
+real_life:
+  use: |-
+    Backend services bind to `0.0.0.0` inside containers and behind load balancers, while keeping local admin ports or sidecar proxies on `127.0.0.1` so nothing outside the machine can reach them. On the internet, servers increasingly hold both an IPv4 and an IPv6 address (dual-stack) so both kinds of clients can connect.
+  story:
+    label: illustrative
+    text: |-
+      A developer tested a new Python API locally (`uvicorn main:app`), wrapped it in a container image, and deployed it behind a health checker. Every deployment failed health checks with "connection refused", even though shelling into the container and running `curl 127.0.0.1:8000/health` returned `200 OK`.
+
+      Uvicorn's default host is `127.0.0.1`. Adding `--host 0.0.0.0` to the Dockerfile command fixed it in one line.
+
+engineer_note: Bind servers inside containers to `0.0.0.0` so traffic from Docker or a load balancer can reach them. Reserve `127.0.0.1` for processes that only callers on the same machine should ever touch.
+
+checks:
+- prompt: Which IPv4 address is NOT in one of the three RFC 1918 private ranges (`10/8`, `172.16/12`, `192.168/16`)?
+  choices:
+  - "`10.24.0.5`"
+  - "`172.32.0.1`"
+  - "`192.168.100.12`"
+  answer: 1
+  explanation: "`172.32.0.1` looks close to `172.16`, which is the classic trap, but `172.16/12` stops at `172.31.255.255`. Both `10.24.0.5` and `192.168.100.12` are private."
+- prompt: Your container logs show the API listening on `127.0.0.1:8000`, and `curl` works inside the container, yet the host cannot reach it. What is the direct fix?
+  choices:
+  - Change the listen host to `0.0.0.0`
+  - Change the listen port to `80`
+  - Switch the container to IPv6
+  answer: 0
+  explanation: Changing the port does not change which network interface the socket listens on. Listening on `0.0.0.0` accepts packets arriving on the container's bridge interface as well as loopback.
+
+deck:
+- level: core
+  question: What is the difference between a public IP, a private IP, 127.0.0.1 and 0.0.0.0?
+  weak: A public IP is for websites and 127.0.0.1 is your computer's public address.
+  s15: Public IPs are globally routed on the internet; private IPs (`10/8`, `172.16/12`, `192.168/16`) work only inside local networks; `127.0.0.1` is loopback to this machine alone; binding `0.0.0.0` listens on all interfaces.
+  s45: |-
+    A public IP is globally unique and routable across the internet. A private IP comes from the three RFC 1918 blocks (`10/8`, `172.16/12`, `192.168/16`), which anyone can reuse inside a home LAN or cloud VPC because routers do not forward them onto the public internet. Loopback `127.0.0.1` never leaves the host network stack at all; packets sent there loop straight back to the same machine. Binding a server to `0.0.0.0` is not a destination address; it tells the OS to accept connections arriving on every IPv4 interface on that machine.
+  followup:
+    question: How is IPv6 different from IPv4, and what is IPv6's loopback address?
+    answer: IPv4 uses 32-bit addresses (~4.3 billion total), while IPv6 uses 128-bit hexadecimal addresses (~3.4 × 10^38), removing address exhaustion. IPv6's loopback address is `::1`, and its "listen on all interfaces" address is `::`.
+- level: why
+  question: Your API works inside a container, yet requests from your laptop or a load balancer get "connection refused". What do you check?
+  weak: Check if the API code crashed or needs more memory.
+  s15: Check which IP the server bound to. Servers inside containers often default to `127.0.0.1`, which accepts only in-container loopback traffic; binding to `0.0.0.0` lets the container interface accept external requests.
+  s45: |-
+    First I check the bind address in the startup logs or with `ss -ltnp`. Many frameworks default to `127.0.0.1`, which binds only to the container's own loopback interface. Traffic from your laptop or a cloud load balancer arrives on the container's virtual Ethernet interface, so the kernel refuses it before it ever reaches the app. Switching the bind address to `0.0.0.0` fixes the bind, and then I verify that the container port is published with `-p` and allowed by host firewalls.
+  followup:
+    question: Is binding to 0.0.0.0 inside a container unsafe?
+    answer: Not on its own. Inside a container or private subnet, access is still gated by whether you publish the port (`docker run -p`), host firewalls and cloud security groups. Keeping internal admin ports on `127.0.0.1` adds another layer when only local processes need them.
+- level: tradeoff
+  question: Why do private IPv4 networks still dominate internal servers even though IPv6 exists?
+  weak: IPv6 is slower than IPv4.
+  s15: RFC 1918 private ranges let every company reuse millions of IPv4 addresses internally behind NAT, and switching every router, firewall, tool and legacy app to IPv6 takes time and dual-stack effort.
+  s45: |-
+    IPv4 ran short of public addresses decades ago, so private ranges (`10/8`, `172.16/12`, `192.168/16`) combined with NAT let millions of networks reuse the same private numbers. IPv6 solves exhaustion with 128-bit addresses, so every machine can have a unique address without NAT. Still, IPv4 and IPv6 are not directly compatible on the wire, so migrating means running both (dual-stack), updating firewall rules, logging and tooling, and keeping IPv4 for legacy clients. Many internal VPCs keep IPv4 because private blocks are already plentiful there.
+  followup:
+    question: Can an IPv4-only client talk directly to an IPv6-only server?
+    answer: No, the packet formats differ. Either the server runs dual-stack (both addresses), or a proxy or translation gateway converts between them at the edge.
+
+resources:
+- title: RFC 1918 — Address Allocation for Private Internets
+  url: https://www.rfc-editor.org/rfc/rfc1918
+  kind: docs
+  level: builder
+  minutes: 20
+- title: RFC 4632 — Classless Inter-domain Routing (CIDR)
+  url: https://www.rfc-editor.org/rfc/rfc4632
+  kind: docs
+  level: builder
+  minutes: 25
+
+deeper:
+  summary: The full special-purpose ranges (loopback, link-local, documentation IPs) and IPv6 notation rules.
+  minutes: 3
+  text: |-
+    `127.0.0.1` is just the best-known address inside the entire `127.0.0.0/8` block (16 million loopback addresses). `169.254.0.0/16` is link-local, used when a device cannot reach DHCP (and `169.254.169.254` is used by cloud metadata services).
+
+    In docs and examples you will often see `192.0.2.x`, `198.51.100.x` or `203.0.113.x`: those blocks are reserved for documentation so tutorials never collide with real servers. In IPv6, leading zeros in a group can be dropped and one run of all-zero groups can collapse to `::` (`2001:0db8:0000:0000:0000:0000:0000:0001` becomes `2001:db8::1`).

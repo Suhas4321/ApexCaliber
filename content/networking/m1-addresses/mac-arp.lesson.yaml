@@ -1,0 +1,145 @@
+id: net-m1-mac-arp
+track: networking
+module: net-m1
+title: 'Local delivery: MAC addresses, switches and ARP'
+summary: Why IP packets also need hardware MAC addresses on a local wire, how a switch forwards frames, and how ARP translates an IP into a MAC.
+tier: B
+level: beginner
+position: 3
+minutes: 7
+prereqs: [net-m1-ip-addresses, net-m0-packets]
+sources:
+- title: Kurose & Ross, Computer Networking lecture slides and videos (Ch. 6)
+  url: https://gaia.cs.umass.edu/kurose_ross/lectures.php
+- title: RFC 826 — An Ethernet Address Resolution Protocol
+  url: https://www.rfc-editor.org/rfc/rfc826
+
+question: Your laptop sends a packet to `198.51.100.7`, miles away on the internet. Before it even leaves your room, how does the Wi-Fi or Ethernet card know which local device on the wire should take the frame first?
+
+idea:
+  text: |-
+    In the request journey (`browser → DNS → TCP → TLS → HTTP → proxy → app`), every hop across a physical cable or Wi-Fi link uses the **link layer** below IP.
+
+    Each network interface has a **MAC address**, a 48-bit (6-byte) hardware identifier written in hex like `00:1a:2b:3c:4d:5e`. A local **switch** learns which MAC sits behind each port from incoming frames and delivers frames directly to that port.
+
+    Your machine knows the next IP to reach (a local device or the default router), not its MAC. **ARP** bridges the gap: it broadcasts "Who has this IP?" on the link, and only the owner replies directly with its MAC.
+  figure:
+    kind: flow
+    alt: "An IP packet is wrapped inside an Ethernet frame with a destination MAC address. The switch reads that MAC address and forwards the frame out of the matching port."
+    caption: IP names the final machine; MAC moves the frame across one local link.
+    motion: draw
+    nodes:
+    - {id: pkt, label: IP packet, sub: dest IP}
+    - {id: frame, label: Ethernet frame, sub: "+ dest MAC"}
+    - {id: sw, label: Switch, sub: MAC-to-port table, accent: true}
+    - {id: dst, label: Next device, sub: on same LAN}
+    edges:
+    - {from: pkt, to: frame, label: wrap}
+    - {from: frame, to: sw}
+    - {from: sw, to: dst, label: one port}
+
+analogy:
+  text: |-
+    Your **IP address** is the school's street address; your **MAC address** is your personal name on the class register. The register name only helps inside the classroom, where the teacher (the switch) knows which seat each student sits in.
+
+    ARP is standing up in the room and calling out: "Who sits at locker `192.168.1.1`?" Only that student raises a hand and says their name.
+  breaks: |-
+    A student's name doesn't change when they sit down, and people notice an impostor. Network interfaces can change their MAC address in software (VMs and containers generate virtual MACs all the time), and plain ARP trusts any reply it hears on the local wire.
+
+example:
+  text: |-
+    Laptop A (`192.168.1.10`) wants to reach an external website, so it must send the frame to its router (`192.168.1.1`) first.
+
+    Finding no entry in its **ARP cache**, A broadcasts an ARP Request to `ff:ff:ff:ff:ff:ff` asking who holds `192.168.1.1`. Everyone on the LAN hears it and ignores it unless the IP matches, and only the router sends a **unicast** ARP Reply back with its MAC.
+
+visual:
+  intro: Follow one ARP lookup across a local switch before the first IP packet can leave.
+  figure:
+    kind: flow
+    alt: "Host A sends a broadcast ARP Request to the switch. The switch floods it to all ports. Only the router at 192.168.1.1 sends a unicast ARP Reply back to Host A."
+    caption: Request goes to everyone on the LAN; the reply goes only to the asker.
+    motion: dot
+    nodes:
+    - {id: hosta, label: Host A, sub: needs .1 MAC}
+    - {id: sw, label: Switch, sub: floods broadcast}
+    - {id: rtr, label: "Router (.1)", sub: unicast reply, accent: true}
+    edges:
+    - {from: hosta, to: sw, label: "Who has .1?"}
+    - {from: sw, to: rtr, label: broadcast}
+    - {from: rtr, to: hosta, label: "my MAC is ..."}
+  predict:
+  - prompt: Host A sends a packet to a web server at `198.51.100.7` on the public internet. Whose MAC address does Host A look up with ARP?
+    choices:
+    - The web server's MAC address
+    - Its local default router's (gateway's) MAC address
+    - No MAC address is needed on Ethernet
+    answer: 1
+    reveal: ARP broadcasts do not cross routers onto the internet. Host A checks the destination IP, sees it is outside the local subnet, and ARPs for its local gateway's MAC address so the router can carry the packet onward.
+
+real_life:
+  use: |-
+    Campus networking rounds ask about MAC vs IP, switches vs hubs, and ARP almost every time. In backend work, you rarely write ARP code, though debugging a floating failover IP or a stale ARP cache in a server rack occasionally brings up `ip neigh` (Linux's ARP table viewer) or gratuitous ARP.
+  story:
+    label: illustrative
+    text: |-
+      A standby load balancer took over a shared private IP (`10.0.4.10`) after the primary crashed, yet nearby app servers kept sending frames to the dead machine's MAC address for over a minute.
+
+      The failover script had moved the IP without sending an unsolicited ("gratuitous") ARP announcement to update the switches and hosts' ARP caches. Adding that announcement cut failover drops to under a second.
+
+engineer_note: ARP only works inside a single subnet and translates an IPv4 address into a local MAC address. For any remote IP, a host always ARPs for its default gateway's MAC, never the distant server's.
+
+checks:
+- prompt: In ARP, how are the Request and Reply frames sent across Ethernet?
+  choices:
+  - Request is broadcast (`ff:ff:ff:ff:ff:ff`); Reply is unicast to the requester
+  - Request is unicast; Reply is broadcast
+  - Both are broadcast to every router on the internet
+  answer: 0
+  explanation: The sender does not yet know the target's MAC address, so it has no choice but to broadcast the Request to `ff:ff:ff:ff:ff:ff`. Once the owner sees the sender's MAC inside that request, it replies directly via unicast.
+- prompt: How does a switch avoid flooding normal data frames to every port on the network?
+  choices:
+  - It learns which MAC address lives on which port from incoming source MACs
+  - It splits every packet into smaller IP fragments
+  - It reads destination IP addresses and runs DNS lookups
+  answer: 0
+  explanation: A Layer 2 switch never needs IP or DNS. It watches the source MAC on each incoming frame, saves `(MAC, port)` in its forwarding table, and sends future frames for that MAC only out that port.
+
+deck:
+- level: core
+  question: What is the difference between a MAC address and an IP address, and why do we need both?
+  weak: MAC is for Wi-Fi and IP is for websites.
+  s15: A MAC address is a 48-bit link-layer hardware identifier used within one local network. An IP address is a logical network-layer address used to route packets across many networks end to end.
+  s45: |-
+    A MAC address lives at the link layer: 48 bits burned into a network interface, used by switches to move a frame across a single cable or Wi-Fi link. An IP address lives at the network layer: a hierarchical address based on which subnet a machine sits in, used by routers to forward packets across the internet. You need both because IP stays unchanged from source to destination while the outer frame's MAC addresses are rewritten at every hop for the next local wire.
+  followup:
+    question: Does a packet keep the same MAC addresses all the way across the internet?
+    answer: No. The destination IP stays the same from start to finish (unless NAT changes it), while each router strips the incoming link-layer frame and wraps the IP packet in a fresh frame with the next hop's MAC address.
+- level: why
+  question: How does ARP work, and what happens when the target IP is on another network?
+  weak: ARP asks DNS for the MAC address of any server.
+  s15: ARP broadcasts "Who has this IP?" (`ff:ff:ff:ff:ff:ff`) on the local subnet, and the owner replies via unicast with its MAC. For remote IPs, the host ARPs for its default gateway's MAC instead.
+  s45: |-
+    When a host wants to send an IPv4 packet to another device on the same subnet and lacks its MAC address in the ARP cache, it sends a broadcast Ethernet frame containing an ARP Request. All devices on that subnet inspect it, and the one holding that IP sends a unicast ARP Reply with its MAC, which the sender caches. If the destination IP is outside the local subnet, broadcasts cannot cross routers, so the host checks its routing table and ARPs for the default gateway's MAC address.
+  followup:
+    question: What does IPv6 use instead of ARP?
+    answer: Neighbor Discovery Protocol (NDP), which runs on top of ICMPv6 and uses targeted multicast rather than local broadcast frames.
+
+resources:
+- title: Kurose & Ross, Computer Networking lecture videos and slides (Ch. 6)
+  url: https://gaia.cs.umass.edu/kurose_ross/lectures.php
+  kind: course
+  level: beginner
+  minutes: 45
+- title: RFC 826 — An Ethernet Address Resolution Protocol
+  url: https://www.rfc-editor.org/rfc/rfc826
+  kind: docs
+  level: advanced
+  minutes: 20
+
+deeper:
+  summary: How switches handle unknown destinations, and how to inspect the ARP cache on Linux.
+  minutes: 2
+  text: |-
+    When a switch receives a frame whose destination MAC is not yet in its table, it floods the frame out of all ports except the one it arrived on. As soon as the target replies, the switch records its port and stops flooding.
+
+    On Linux, running `ip neigh` prints your local ARP cache, showing IP addresses, the interface (`dev`), the learned MAC (`lladdr`), and states like `REACHABLE` or `STALE`.
