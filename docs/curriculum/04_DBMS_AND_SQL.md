@@ -1,6 +1,6 @@
 # Sprint 4 — Databases & SQL
 
-> **Status:** blueprint **v2 drafted 11 Dec 2026**. **STOP: needs owner approval** (§ 12). Replaces v1 (7 Dec 2026).
+> **Status:** blueprint **v2 approved 11 Dec 2026** (all four § 12 recommendations). Replaces v1 (7 Dec 2026). Building: figures and M0 (Claude), M1 simulators (worker).
 > **Track:** `dbms` · **Citadel ID (kept):** `sql_dbms`, display name **"Databases & SQL"**.
 > **Focus:** how a database works inside, PostgreSQL in production, and the SQL patterns interviews test. **Not here:** SQLAlchemy sessions and Alembic migrations stay in Backend (`backend-m5-sqlalchemy-alembic`); this track links to them once, from `dbms-m7-acid`.
 > **Teaching method:** the 10-step arc, two depths and psychology rules of [01_GENAI.md § 2](./01_GENAI.md), as applied in [02_OS_AND_LINUX.md § 2](./02_OS_AND_LINUX.md). Step 7 is "**Backend engineer must know**".
@@ -412,7 +412,10 @@ Build order: figures → M0 → M1 (quality gate) → M2–M9.
 
 ---
 
-## 12. Owner decisions needed
+## 12. Owner decisions (11 Dec 2026)
+
+Approved with the recommended answer to all four.
+
 
 1. **Runner:** practise on the existing SQLite runner with PostgreSQL-compatible SQL now, and build PGlite later (recommended)? Or build PGlite first (a large build before any lesson ships)?
 2. **Size and Tier A:** 55 lessons, 25 on the fast track, 5 simulators (pipeline, joins, windows, B-tree, isolation). OK?
