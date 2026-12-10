@@ -25,11 +25,13 @@ def correct_answer(lesson_id, check_index):
 def test_os_foundations_unlock_in_order_and_backup_mastery(client, backup_dir):
     path = client.get("/api/learning-paths/os_concurrency")
     assert path.status_code == 200
-    lessons = path.json()["modules"][0]["lessons"]
+    # The v3 OS modules (content/os/) come first; the legacy modules follow until the migration.
+    legacy = [m for m in path.json()["modules"] if not m["id"].startswith("os-m")]
+    lessons = legacy[0]["lessons"]
     assert [item["id"] for item in lessons] == ["os-process", "os-thread", "os-race", "os-mutex"]
     assert lessons[0]["ready"] and not lessons[1]["ready"]
-    assert path.json()["modules"][0]["cue_card"] is None
-    assert {item["slug"] for item in path.json()["modules"][0]["practice_challenges"]} == {
+    assert legacy[0]["cue_card"] is None
+    assert {item["slug"] for item in legacy[0]["practice_challenges"]} == {
         "memory-isolation-threads-vs-processes", "deterministic-interleaving-counter",
         "mutex-protected-counter", "processes-vs-threads-memory",
     }
@@ -66,7 +68,7 @@ def test_os_foundations_unlock_in_order_and_backup_mastery(client, backup_dir):
             result = client.post(f"/api/lessons/{lesson_id}/checks/{check_index}", json={"answer": correct_answer(lesson_id, check_index)})
             assert result.status_code == 200
             assert result.json()["correct"]
-    completed_module = client.get("/api/learning-paths/os_concurrency").json()["modules"][0]
+    completed_module = next(m for m in client.get("/api/learning-paths/os_concurrency").json()["modules"] if m["id"] == "os-foundations")
     assert completed_module["completed"]
     assert len(completed_module["cue_card"]["pillars"]) == 4
     assert completed_module["cue_card"]["candidate_trap"]
@@ -111,7 +113,7 @@ def test_check_answers_are_not_concentrated_in_the_first_choice():
 
 
 def test_extended_paths_begin_with_foundations_and_gate_advanced_challenges(client):
-    os_modules = client.get("/api/learning-paths/os_concurrency").json()["modules"]
+    os_modules = [m for m in client.get("/api/learning-paths/os_concurrency").json()["modules"] if not m["id"].startswith("os-m")]
     assert [module["id"] for module in os_modules] == ["os-foundations", "os-systems", "os-coordination-and-io"]
     assert [lesson["id"] for lesson in os_modules[1]["lessons"]] == [
         "os-scheduling", "os-virtual-memory", "os-deadlock"

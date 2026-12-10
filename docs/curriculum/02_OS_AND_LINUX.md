@@ -1,6 +1,6 @@
 # Sprint 2 — OS & Linux
 
-> **Status:** blueprint **v2** drafted 10 Dec 2026. **STOP: needs owner approval** (§ 11). It replaces the 7 Dec draft, and keeps that draft's migration tables (§ 9) with the IDs remapped.
+> **Status:** blueprint **v2** approved 10 Dec 2026 (§ 11); building M0 → M9. It replaces the 7 Dec draft, and keeps that draft's migration tables (§ 9) with the IDs remapped.
 > **Track:** `os` · **Citadel ID (kept):** `os_concurrency`, display name **"OS & Linux"**.
 > **Track rule (kept):** no coding puzzles. Learning happens through simulators, flow diagrams, Command Scenario Cards (simulated output), numeric checks and interview decks.
 > **Teaching method:** the same as GenAI. The 10-step arc, the two depths and the learner-psychology rules in [01_GENAI.md § 2](./01_GENAI.md) apply to every lesson here, as do the four new lesson fields (`resources`, `deck.followup`, `engineer_note`, `deeper`). Step 7 is "**Backend engineer must know**" in this track.
@@ -362,8 +362,8 @@ Old modules `os-foundations`, `os-systems` and `os-coordination-and-io` are arch
 
 ---
 
-## 11. Open questions for the owner
+## 11. Owner decisions (10 Dec 2026)
 
-1. **Size:** 54 lessons with a 21-lesson fast track. OK?
-2. **Python questions:** move the 3 Python concurrency questions into the Python track as optional labs, or archive them?
-3. **Pilot stop:** the GenAI teaching style is already approved. Build all of OS straight through (stopping only if something new comes up), or stop after M0 + M1 for a look?
+1. **Size:** keep all 54 lessons, with the 21-lesson ★ fast track.
+2. **Python questions:** the 3 Python concurrency questions move to `python_data` as optional labs (done at the migration step).
+3. **No pilot stop:** the GenAI teaching style is already approved, so OS is built straight through, M0 → M9, one module per commit. It stops early only if something new needs a decision.

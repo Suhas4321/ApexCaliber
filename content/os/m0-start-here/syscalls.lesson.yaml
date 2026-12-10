@@ -1,0 +1,132 @@
+id: os-m0-syscalls
+track: os
+module: os-m0
+title: 'System calls: how a program asks the OS for anything'
+summary: Opening a file, sending data, starting a program, getting the time from the kernel. Each is a system call, the only door from your code into the kernel.
+tier: B
+level: beginner
+fast_track: true
+position: 3
+minutes: 7
+prereqs: [os-m0-user-kernel-mode]
+sources:
+- title: Linux man-pages, syscalls(2)
+  url: https://man7.org/linux/man-pages/man2/syscalls.2.html
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 6 (Limited Direct Execution)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+
+question: When your Python code runs `print("hi")`, how do the letters actually reach the screen, if your program isn't allowed to touch hardware?
+
+idea:
+  text: |-
+    A **system call** (syscall) is a request from a program to the kernel. Linux has a few hundred: `open`, `read`, `write`, `fork`, `exec`, `socket` and so on.
+
+    Most of your code never makes them directly. A **library call** like Python's `print` or C's `printf` does some work in your process, then makes the syscall for you (here, `write`).
+
+    A syscall switches the CPU into kernel mode, so it costs more than a normal function call.
+  figure:
+    kind: flow
+    alt: "Python's print calls a library, the library calls the write system call, the kernel takes over, and the text appears on the terminal."
+    caption: A library call is ordinary code. The syscall is the step that crosses into the kernel.
+    motion: dot
+    nodes:
+    - {id: py, label: print("hi"), sub: your code}
+    - {id: lib, label: Library, sub: formats the text}
+    - {id: sys, label: write(), sub: the system call, accent: true}
+    - {id: kern, label: Kernel}
+    - {id: tty, label: Terminal}
+    edges:
+    - {from: py, to: lib}
+    - {from: lib, to: sys}
+    - {from: sys, to: kern}
+    - {from: kern, to: tty}
+
+analogy:
+  text: |-
+    A bank customer can't walk into the vault. They fill in a slip (the syscall), hand it over the counter, and a teller does the job.
+
+    The teller checks the slip first: is this your account, is there enough money? The kernel checks every syscall the same way.
+  breaks: |-
+    Bank slips are rare and slow. Programs make thousands of syscalls a second, each taking well under a microsecond to cross. "Slow" only shows up when you make millions of tiny ones.
+
+example:
+  text: |-
+    A script writes 1,000,000 numbers to a file. Version A calls `write` once per number: 1,000,000 syscalls.
+
+    Version B collects the numbers in memory and writes once per 64 KB block: a few hundred syscalls. Same output, far fewer crossings, and B is much faster. This is what **buffering** does for you, and Python's `open()` buffers by default.
+
+visual:
+  intro: A library can turn many of your calls into one syscall.
+  figure:
+    kind: flow
+    alt: "Many small print calls go into a buffer inside the program; when the buffer is full, one write system call sends it all to the kernel."
+    caption: Buffering batches many small writes into one crossing.
+    motion: dashes
+    nodes:
+    - {id: calls, label: Many prints}
+    - {id: buf, label: Buffer, sub: in your process}
+    - {id: sys, label: One write(), accent: true}
+    - {id: kern, label: Kernel}
+    edges:
+    - {from: calls, to: buf}
+    - {from: buf, to: sys, label: when full}
+    - {from: sys, to: kern}
+  predict:
+  - prompt: Your program prints a progress line, then crashes. The line never appears on screen. Why might that be?
+    choices:
+    - The kernel lost it
+    - Print never makes a syscall
+    - It was still in the buffer when the program died
+    answer: 2
+    reveal: The text was sitting in your process's buffer, waiting for enough data to make one `write`. The crash ended the process before that happened. Flushing (`print(..., flush=True)`) forces the syscall now.
+
+real_life:
+  use: |-
+    The tool `strace` lists every syscall a process makes. When an app hangs, `strace -p <pid>` often shows the answer at once: stuck in `read` on a socket (waiting for the network) or `futex` (waiting for a lock).
+  story:
+    label: illustrative
+    text: |-
+      A data export job took an hour. `strace` showed it calling `write` with a few bytes each time, millions of times, because the code wrote to an unbuffered file.
+
+      Opening the file with normal buffering cut the job to a few minutes. Nothing else changed.
+
+engineer_note: "\"Why is this slow?\" can be a syscall question: too many small reads or writes. Batch I/O, and use `strace -c` to count calls when you suspect it."
+
+checks:
+- prompt: Which of these makes a system call?
+  choices:
+  - Adding two numbers in a loop
+  - Reading a line from a file
+  - Sorting a list in memory
+  answer: 1
+  explanation: Sorting feels like heavy work, so it's tempting, but it stays inside your own memory and needs no kernel help. Reading a file needs the disk, which only the kernel can reach, so it makes a syscall (`read`).
+- prompt: Why does buffering make writing faster?
+  choices:
+  - It compresses the data
+  - It skips the kernel completely
+  - It turns many small writes into a few large syscalls
+  answer: 2
+  explanation: Skipping the kernel sounds faster, but it's impossible, since only the kernel can reach the disk. Buffering keeps the kernel in the loop and simply crosses into it far fewer times.
+
+deck:
+- level: core
+  question: What is a system call, and how is it different from a library call?
+  weak: A system call is when the system calls your function.
+  s15: A system call is a request to the kernel, like `open`, `read` or `fork`, and it switches the CPU into kernel mode. A library call, like `printf`, is normal code in your process that may make a syscall inside.
+  s45: |-
+    Programs run in user mode and can't touch hardware, so they ask the kernel through system calls such as `open`, `read`, `write`, `fork` and `socket`. A syscall switches the CPU to kernel mode at a fixed entry point; the kernel checks the request, does the work and returns. A library call is just a function in your process. `printf` formats text in a buffer and later calls `write`. The difference matters for performance: syscalls cost more, so libraries buffer and batch them. I can see a program's syscalls with `strace`.
+  followup:
+    question: How would you find out why a running process is stuck?
+    answer: Attach `strace -p <pid>` to see which syscall it is blocked in. A `read` on a socket means it is waiting for the network; `futex` means a lock; `wait` means a child process. Then check that resource.
+
+resources:
+- title: explainshell.com (see what each part of a command does)
+  url: https://explainshell.com/
+  kind: tool
+  level: beginner
+  minutes: 5
+- title: Linux man-pages, syscalls(2)
+  url: https://man7.org/linux/man-pages/man2/syscalls.2.html
+  kind: docs
+  level: advanced
+  minutes: 10
