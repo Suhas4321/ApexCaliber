@@ -1,0 +1,151 @@
+id: os-m7-asyncio-event-loop
+track: os
+module: os-m7
+title: How the asyncio event loop runs on epoll
+summary: The `epoll` call from module 6 is the heart of every FastAPI worker. Follow one request from `await` to the kernel and back, and see why one blocking call freezes everything.
+tier: B
+level: advanced
+position: 3
+minutes: 8
+as_of: 2026-12
+prereqs: [os-m7-choose-model, os-m6-io-models-epoll]
+see_also: [os-m6-io-models-epoll]
+sources:
+- title: Python docs, Event Loop (SelectorEventLoop)
+  url: https://docs.python.org/3/library/asyncio-eventloop.html
+- title: Python docs, selectors
+  url: https://docs.python.org/3/library/selectors.html
+- title: Python docs, Developing with asyncio (debug mode)
+  url: https://docs.python.org/3/library/asyncio-dev.html
+- title: Uvicorn docs, Settings (--loop)
+  url: https://uvicorn.dev/settings/
+
+question: One Uvicorn worker is a single thread, yet it serves hundreds of requests at once. Where does each request wait while the others run?
+
+idea:
+  text: |-
+    In the kernel. When your coroutine hits `await` on a socket read, the event loop registers that socket's file descriptor with **epoll** (module 6) and parks the coroutine. Control returns to the loop.
+
+    The loop then does one thing in a cycle: run every task that's ready, then call `epoll_wait`, which sleeps until some socket has data or the next timer is due. When the kernel reports a ready socket, the loop wakes the coroutine waiting on it.
+
+    On Linux, asyncio's default `SelectorEventLoop` uses `selectors.DefaultSelector`, which is epoll. Uvicorn can swap in **uvloop**, built on libuv, which also sits on epoll but is faster.
+  figure:
+    kind: flow
+    alt: "A coroutine awaits a socket. The loop registers the socket with epoll and parks the coroutine. The loop calls epoll_wait. When the socket is ready, the coroutine resumes, then the loop goes back to waiting."
+    caption: Every await on the network ends up as a file descriptor in epoll.
+    motion: dot
+    nodes:
+    - {id: aw, label: await read(), sub: coroutine parks}
+    - {id: reg, label: Register fd, sub: in epoll}
+    - {id: wait, label: epoll_wait(), sub: loop sleeps, accent: true}
+    - {id: go, label: fd ready, sub: coroutine resumes}
+    edges:
+    - {from: aw, to: reg}
+    - {from: reg, to: wait}
+    - {from: wait, to: go}
+    - {from: go, to: wait, label: next cycle}
+
+analogy:
+  text: |-
+    One waiter, many tables, and a buzzer on each table. The waiter takes an order, hands it to the kitchen, and doesn't stand there waiting; when a buzzer goes, they go to that table.
+
+    The buzzer board is epoll. As long as the waiter never stops to do a long job themselves, one waiter covers the whole room.
+  breaks: |-
+    A waiter notices when they've been stuck too long. The event loop can't: a blocking call simply never returns control, so the buzzers ring and nobody comes.
+
+example:
+  text: |-
+    Three requests arrive together at one worker. Each endpoint waits one second, but one version uses `time.sleep(1)` and the other `await asyncio.sleep(1)`.
+
+    `time.sleep` blocks the thread, so the loop can't reach `epoll_wait` or start the next request: they finish at 1, 2 and 3 seconds. `asyncio.sleep` parks the coroutine as a timer, so all three wait together and finish at about 1 second.
+  figure:
+    kind: code
+    alt: "Two FastAPI endpoints: one calls time.sleep and blocks the event loop, the other awaits asyncio.sleep and lets other requests run."
+    lang: python
+    code: |-
+      @app.get("/bad")
+      async def bad():
+          time.sleep(1)           # blocks the whole loop
+          return {"ok": True}
+
+      @app.get("/good")
+      async def good():
+          await asyncio.sleep(1)  # parks; loop serves others
+          return {"ok": True}
+
+visual:
+  intro: What one blocking call does to everyone else on the worker.
+  figure:
+    kind: flow
+    alt: "A blocking call runs inside an async endpoint. The loop can't call epoll_wait, so ready sockets go unread, other requests and health checks time out, and the platform may restart the pod."
+    caption: The kernel has the data ready; nobody is there to read it.
+    nodes:
+    - {id: block, label: Blocking call, sub: in async def, accent: true}
+    - {id: stuck, label: Loop stuck, sub: no epoll_wait}
+    - {id: queue, label: Sockets ready, sub: but unread}
+    - {id: fail, label: Timeouts, sub: health checks fail}
+    edges:
+    - {from: block, to: stuck}
+    - {from: stuck, to: queue}
+    - {from: queue, to: fail}
+  predict:
+  - prompt: "One Uvicorn worker. Ten requests arrive at once at an `async def` endpoint that calls a synchronous database driver taking 200 ms. About when does the last response go out?"
+    choices:
+    - After about 2 seconds; each query blocks the loop, so they run one after another
+    - After about 20 seconds
+    - After about 200 ms, since async runs them together
+    answer: 0
+    reveal: A synchronous call never yields to the loop, so the ten queries run back to back, 10 × 200 ms. An async driver, or a plain `def` endpoint in FastAPI's thread pool, would let them overlap.
+
+real_life:
+  use: |-
+    This is why "never block the event loop" is the first rule of async Python. FastAPI's own docs say to use plain `def` when you call libraries that don't support `await`. asyncio's debug mode (`PYTHONASYNCIODEBUG=1`) logs any callback that holds the loop for more than 100 ms, which points straight at the blocking line.
+  story:
+    label: illustrative
+    text: |-
+      After a deploy, Kubernetes kept restarting an API's pods. The new code called a synchronous S3 client inside an `async def` endpoint, so during large uploads the loop was blocked and the `/health` endpoint, on the same loop, stopped answering.
+
+      Wrapping the upload in `asyncio.to_thread` kept the loop free; health checks passed and the restarts stopped.
+
+engineer_note: Turn on asyncio debug mode in staging to catch slow callbacks. In production, a latency spike across all endpoints at once, with one core pegged, usually means something is blocking the loop.
+
+checks:
+- prompt: What is the asyncio event loop doing while all its coroutines are waiting for network data?
+  choices:
+  - Running the coroutines in background threads
+  - Checking each socket in a tight loop, using 100% CPU
+  - Sleeping in `epoll_wait` until the kernel reports a ready socket or a timer is due
+  answer: 2
+  explanation: Busy-checking sockets would burn a core, which is exactly what multiplexing avoids. The loop hands all its file descriptors to epoll and sleeps in the kernel until one is ready, so an idle server uses almost no CPU.
+
+deck:
+- level: core
+  question: How does the asyncio event loop work?
+  weak: It runs async functions in parallel.
+  s15: One thread runs a loop that resumes ready coroutines, then waits in the OS's I/O multiplexer, epoll on Linux, until sockets are ready or timers expire. Each `await` on I/O registers interest and yields control back to the loop.
+  s45: |-
+    Coroutines are paused functions. When one awaits a network read, the loop registers the socket's file descriptor with its selector, epoll on Linux, and switches to other work. Each iteration, the loop runs every ready callback, computes how long until the next scheduled timer, and calls the selector's wait with that timeout. The kernel returns the ready descriptors, and the loop schedules the coroutines waiting on them. It's concurrency, not parallelism: one thread, cooperative switching only at `await`. Uvicorn runs this loop per worker process, optionally with uvloop, and uses several workers to use several cores.
+  followup:
+    question: Why does a CPU-heavy coroutine hurt other requests?
+    answer: Switching happens only at `await`. A coroutine computing for two seconds never awaits, so the loop can't run anything else or poll epoll for two seconds; every other request on that worker waits.
+- level: scale
+  question: Your async API's p99 latency spikes for all endpoints together under load. How do you find the cause?
+  weak: Add more servers.
+  s15: Suspect a blocked event loop. Enable asyncio debug mode or a profiler to find slow callbacks, look for sync I/O or CPU work inside `async def`, then move it to async libraries, threads or processes.
+  s45: |-
+    Latency rising everywhere at once on a worker, with one core near 100%, points at the event loop being blocked, not at any single endpoint. I'd reproduce under load with asyncio debug mode, which logs callbacks over 100 ms, or use a sampling profiler like py-spy on a worker to see what the loop thread is executing. The usual culprits are synchronous HTTP or database clients, file I/O, JSON parsing of huge payloads, or CPU-heavy code inside `async def`. Fixes are async libraries, `asyncio.to_thread` for unavoidable blocking calls, and process pools or queues for heavy computation. More workers only hide it.
+  followup:
+    question: Why don't more Uvicorn workers fix it?
+    answer: Each worker has its own loop, so more workers spread the damage, but every one still freezes whenever it hits the blocking call. Throughput rises a little; tail latency stays bad until the blocking code is fixed.
+
+resources:
+- title: ArjanCodes, "Asyncio Finally Explained, What the Event Loop Really Does"
+  url: https://www.youtube.com/watch?v=RIVcqT2OGPA
+  kind: video
+  level: builder
+  minutes: 14
+- title: Bit Shift, "Why Epoll Scales While Select Crashes"
+  url: https://www.youtube.com/watch?v=qEwRlsFwkoM
+  kind: video
+  level: builder
+  minutes: 2
