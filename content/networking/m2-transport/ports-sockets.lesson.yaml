@@ -1,0 +1,153 @@
+id: net-m2-ports-sockets
+track: networking
+module: net-m2
+title: 'Ports and sockets: how one IP runs many programs'
+summary: How 16-bit port numbers reach the right program on a machine, how a 4-tuple separates every client conversation, and why every open socket uses an operating-system file descriptor.
+tier: B
+level: beginner
+fast_track: true
+position: 1
+minutes: 7
+prereqs: [net-m1-ip-addresses, os-m6-file-descriptors]
+see_also: [os-m6-io-models-epoll]
+sources:
+- title: Beej's Guide to Network Programming
+  url: https://beej.us/guide/bgnet/
+
+question: Your server has one IP address (`198.51.100.10`), yet it serves web API requests, talks to PostgreSQL, and runs SSH at the same time without mixing bytes between programs. How does one IP keep thousands of conversations apart?
+
+idea:
+  text: |-
+    An IP address picks the **machine**. A **port** (a number from `0` to `65,535`) picks the **program** running on that machine — like `443` for HTTPS or `5432` for PostgreSQL.
+
+    When your browser calls a server, the OS gives the browser a temporary **ephemeral port** (on Linux, `32768` to `60999` by default). Together, the four numbers `(client IP, client port, server IP, server port)` form a **4-tuple** that uniquely identifies one connection.
+
+    On the server, one **listening socket** waits on port `443` and hands each new caller a separate **connected socket**. Every socket is an OS **file descriptor**, so opening thousands of sockets can hit your process's open-file limit.
+  figure:
+    kind: flow
+    alt: "One server IP at 198.51.100.10 holds port 443 for the API, port 5432 for Postgres, and port 22 for SSH."
+    caption: One server IP splits incoming packets by destination port number.
+    nodes:
+    - {id: ip, label: "198.51.100.10", sub: "one server IP"}
+    - {id: api, label: "Port 443", sub: "API listening", accent: true}
+    - {id: pg, label: "Port 5432", sub: "PostgreSQL"}
+    - {id: ssh, label: "Port 22", sub: "SSH admin"}
+    edges:
+    - {from: ip, to: api}
+    - {from: ip, to: pg}
+    - {from: ip, to: ssh}
+
+analogy:
+  text: |-
+    A big apartment block with one street address and numbered flat doors inside. Mail for the building reaches the lobby by street address (`IP`), then goes to flat `443` or flat `5432` (`port`).
+
+    Each new visitor calling the main reception desk (`listening socket`) gets their own private phone line (`connected socket`) so conversations never cross.
+  breaks: |-
+    An apartment building can run out of flats cleanly, whereas an OS allocates a kernel file descriptor for each active phone line. If an app forgets to hang up old calls, the OS stops handing out new file descriptors (`Too many open files`).
+
+example:
+  text: |-
+    Two users behind different networks connect to `api.example.com` (`198.51.100.10`) on port `443`:
+    - Alice (`203.0.113.10:51001`) -> `198.51.100.10:443`
+    - Bob (`192.0.2.25:51001`) -> `198.51.100.10:443`
+
+    Even though both clients happened to pick local port `51001`, their **4-tuples** differ because Alice and Bob have different source IPs. The server maintains one listening socket and two independent connected sockets.
+
+visual:
+  intro: Follow how one listening socket accepts two callers on the same server port (`443`) by giving each 4-tuple its own connected socket.
+  figure:
+    kind: flow
+    alt: "Listening socket on 0.0.0.0:443 accepts two callers and spawns separate connected socket file descriptors fd 7 and fd 8."
+    caption: One listening socket accepts incoming connections; each client gets its own connected fd.
+    nodes:
+    - {id: alice, label: "Alice .10:51001", sub: "caller 1"}
+    - {id: bob, label: "Bob .25:51001", sub: "caller 2"}
+    - {id: listen, label: "Listen :443", sub: "accept() queue", accent: true}
+    - {id: fd7, label: "Socket fd 7", sub: "Alice <-> :443"}
+    - {id: fd8, label: "Socket fd 8", sub: "Bob <-> :443"}
+    edges:
+    - {from: alice, to: listen}
+    - {from: bob, to: listen}
+    - {from: listen, to: fd7}
+    - {from: listen, to: fd8}
+  predict:
+  - prompt: You start a second copy of your API server on the same machine and ask it to listen on `0.0.0.0:8000` while the first copy is already listening on `0.0.0.0:8000`. Why does the second server fail with "Address already in use"?
+    choices:
+    - Because port 8000 is reserved for DNS
+    - Because a server cannot accept two clients on port 8000
+    - Because two independent listening sockets cannot share the same IP and port unless using special options like `SO_REUSEPORT`
+    answer: 2
+    reveal: One listening socket can serve thousands of client **connected** sockets on port `8000`, yet only one listening socket normally owns `(0.0.0.0, 8000)` at a time (unless `SO_REUSEPORT` is intentionally configured).
+
+real_life:
+  use: |-
+    Two errors trace straight back to ports and sockets: `"Address already in use"` when another process still owns your port, and `"Too many open files"` when leaked sockets exhaust your file-descriptor limit (see also `os-m6-io-models-epoll` for how servers watch thousands of sockets cleanly).
+  story:
+    label: illustrative
+    text: |-
+      After a deploy, a test worker started hanging on every outbound HTTP request after twenty minutes. Monitoring showed CPU near zero, while `lsof` revealed `1,024` open sockets stuck on that process.
+
+      The worker opened a fresh socket per webhook without closing replies and hit Linux's default `1,024` per-process file-descriptor soft limit. Fixing the unclosed client session stopped the exhaustion immediately.
+
+engineer_note: Remember that one listening socket can handle thousands of concurrent clients because each connected socket has a distinct 4-tuple, and every connected socket still counts as a file descriptor.
+
+checks:
+- prompt: A server receives packets from two browser tabs on your laptop (`203.0.113.10`), both hitting `198.51.100.10:443`. What prevents their bytes from mixing together?
+  choices:
+  - TCP blocks a client IP from opening two tabs at once
+  - Each tab uses its own ephemeral source port, giving each connection a unique 4-tuple
+  - The server temporarily opens port 444 for the second tab
+  answer: 1
+  explanation: Server port `443` stays fixed. Your OS gives each tab a different source port (such as `51001` and `51002`), making both 4-tuples distinct.
+- prompt: You inspect a healthy web server serving `500` active users on port `443`. Roughly how many socket file descriptors is that server process holding open?
+  choices:
+  - "`1` listening socket plus `500` connected client sockets (`501` total)"
+  - "`500` listening sockets on ports `443` through `943`"
+  - Exactly `1` socket total
+  answer: 0
+  explanation: Incoming connections all target listening port `443`, and `accept()` creates one dedicated connected socket file descriptor for each active client connection.
+
+deck:
+- level: core
+  question: What is a port, a socket and a 4-tuple?
+  weak: A port is a cable hole on a server and a socket is an IP address.
+  s15: A port is a 16-bit number (`0–65535`) routing traffic to a specific program. A socket is an OS file descriptor representing one endpoint, and TCP identifies each connection uniquely by its 4-tuple `(src IP, src port, dst IP, dst port)`.
+  s45: |-
+    While an IP address delivers packets to the right host, a **port** directs them to the right listening program inside that host. A **socket** is the kernel object (accessed via a file descriptor) your code reads from and writes to. Because a server handles many callers on one port (`443`), the kernel separates flows by the **4-tuple** — source IP, source port, destination IP and destination port — so thousands of users share port `443` cleanly.
+  followup:
+    question: Wait — what is the default ephemeral port range on Linux?
+    answer: "`32768–60999` (`ip_local_port_range`, roughly `28,232` ports per destination `(IP, port)` tuple)."
+- level: why
+  question: Why does a server use a listening socket plus connected sockets instead of just one socket for everything?
+  weak: Listening sockets only work for UDP.
+  s15: A listening socket stays free to accept new incoming callers on port `443`, while each connected socket isolates one client's private byte stream, buffer and state cleanly as its own file descriptor.
+  s45: |-
+    Reading every client's bytes from one shared pipe would scramble requests and make closing one dead connection break everyone else. By letting one listening socket spawn a fresh connected socket per `accept()`, each client gets its own TCP buffers, state machine and kernel file descriptor. Event loops like `epoll` can then monitor all connected file descriptors efficiently.
+  followup:
+    question: Wait — can one machine open more than 65,535 connections total to *different* backend servers?
+    answer: Yes! The 65,535 port cap applies per `(src IP, src port, dst IP, dst port)` 4-tuple; connecting to distinct server IPs or ports reuses local ephemeral ports cleanly.
+- level: tradeoff
+  question: What resource limits do thousands of concurrent sockets hit on a Linux server?
+  weak: Only CPU speed limits open sockets.
+  s15: Each socket allocates a file descriptor (`ulimit -n`) and kernel send/receive buffers in RAM. Leaving idle or unclosed sockets around exhausts file descriptors long before CPU saturates.
+  s45: |-
+    Because every open socket consumes a kernel file descriptor and send/receive memory buffers, opening 50,000 idle connections uses significant RAM and fails completely if your process hits `ulimit -n` (`Too many open files`). Ephemeral ports (`~28k` on Linux) can also run out when one outbound client hits one `(IP, port)` rapidly without pooling. Production boxes raise file-descriptor limits and enforce idle timeouts.
+  followup:
+    question: If a Python app exits with `"Address already in use"`, how do you see what owns the port?
+    answer: Run `ss -ltnp` (or `lsof -i :8000`) to print the listening socket and process PID holding that port.
+
+resources:
+- title: Beej's Guide to Network Programming
+  url: https://beej.us/guide/bgnet/
+  kind: docs
+  level: beginner
+  minutes: 45
+
+deeper:
+  summary: Well-known, registered and ephemeral port ranges (0 to 65,535).
+  minutes: 2
+  # VERIFY: Ports 0–1023 are system/well-known ports (root/CAP_NET_BIND_SERVICE on older Linux), 1024–49151 registered, and Linux defaults ephemeral outbound ports to 32768–60999 — IANA / Linux ip-sysctl docs
+  text: |-
+    IANA groups 16-bit ports (`0–65,535`) into three bands: `0–1023` (system/well-known ports like `22`, `80`, `443`), `1024–49,151` (registered application ports like `5432`, `6379`, `8000`), and `49,152–65,535` (dynamic/private).
+
+    Linux chooses outbound client ports from `ip_local_port_range`, defaulting to `32768–60999`. Non-root Linux processes traditionally cannot bind below `1024` unless granted `CAP_NET_BIND_SERVICE` or reverse-proxied from Nginx.
