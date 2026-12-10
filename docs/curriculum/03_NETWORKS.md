@@ -1,6 +1,9 @@
 # Sprint 3 — Computer Networking
 
-> **Status:** blueprint **v2** approved 10 Dec 2026 with the recommended answers (§ 12). Building: Claude writes M0, the Antigravity worker writes M1 in parallel. It replaces the 7 Dec draft: same topics, plus a beginner on-ramp, the backend topics the draft missed, and the OS teaching method.
+> **Status (11 Dec 2026):** blueprint **v2** approved 10 Dec 2026 (§ 12). **M0–M6 drafted (41 lessons, all 4 simulators); M7 not started.**
+> - M0 (Claude) and M1 (worker, rewritten by Claude): merged into `curriculum/sprint-3-networks`.
+> - M2–M6 (worker): fact-checked, VERIFY lines cleared, HOL / TLS / TCP simulator views rebuilt by Claude, on branch `review/networks`. Not merged yet.
+> - **Open:** tone pass. `scripts/prose_check.py` fails 25 of the 41 lessons (average sentence too long; M0 passes). Then M7, then the migration (§ 9).
 > **Track:** `networking` · **Citadel ID (kept):** `computer_networking`, display name **"Computer Networking"**.
 > **Track rule:** no coding puzzles. Learning happens through simulators, flow diagrams, Command Scenario Cards (simulated output), numeric checks and interview decks, exactly as in OS.
 > **Teaching method:** the 10-step arc, two depths and psychology rules of [01_GENAI.md § 2](./01_GENAI.md), as applied in [02_OS_AND_LINUX.md § 2](./02_OS_AND_LINUX.md). Step 7 is "**Backend engineer must know**".
@@ -164,6 +167,7 @@ Modules run M0 → M7. Inside a module, lessons run in table order. Key prerequi
 - `net-m4-http-wire` → `net-m5-tls` → `net-m5-certificates`; `net-m3-dns` + `net-m4-http-wire` + `net-m5-tls` → `net-m5-type-a-url`.
 - `net-m4-http-wire` → `net-m6-proxies` → `net-m6-load-balancers`, `net-m6-cdn`; `net-m1-cidr-subnets` + `net-m1-nat` → `net-m6-vpc-subnets`.
 - `net-m5-type-a-url` + `net-m4-curl-debugging` → `net-m7-cant-connect`.
+- Added while drafting (11 Dec): `net-m4-http-wire` → `net-m4-curl-debugging`; `net-m5-tls` + `net-m5-certificates` → `net-m5-mtls-0rtt`; `net-m1-ip-addresses` → `net-m6-firewalls`; `net-m6-firewalls` + `net-m6-vpc-subnets` → `net-m6-security-groups`; `net-m6-vpc-subnets` → `net-m6-vpn`.
 
 The fast track is a valid path on its own: each ★ lesson's prerequisites are ★, or the lesson's intro says "skim X first". Only two ★ lessons have a non-★ prerequisite: `net-m4-http-versions` (skim `net-m2-reliability`) and `net-m7-cant-connect` (skim `net-m4-curl-debugging`).
 
@@ -247,7 +251,7 @@ Every URL below returned HTTP 200 to a script on 10 Dec 2026, except where noted
 | R25 | [RFC 8446 (TLS 1.3)](https://www.rfc-editor.org/rfc/rfc8446), [RFC 10024 (post-quantum hybrid key exchange, Aug 2026)](https://www.rfc-editor.org/rfc/rfc10024) | docs | Advanced | |
 | R26 | [Let's Encrypt FAQ](https://letsencrypt.org/docs/faq/) | docs | Beginner | |
 | R27 | [CA/Browser Forum Baseline Requirements](https://cabforum.org/working-groups/server/baseline-requirements/requirements/) | docs | Advanced | Source for the lifetime schedule |
-| R28 | [freeCodeCamp, "Computer Networking Fundamentals Course"](https://www.youtube.com/watch?v=fQbBPa0ADvs) | video | Beginner | 12 h 18 min; optional, for those who like long courses |
+| R28 | [freeCodeCamp, "Computer Networking Fundamentals Course"](https://www.youtube.com/watch?v=fQbBPa0ADvs) | video | Beginner | 12 h 18 min; optional. Over the schema's 600-minute resource cap, so cite one chapter of it, not the whole course |
 
 Not used: Cloudflare's Learning Center pages answer HTTP 403 to scripts, so they couldn't be checked automatically. Check them in a browser before citing any.
 
