@@ -1,0 +1,118 @@
+id: os-m5-copy-on-write
+track: os
+module: os-m5
+title: 'Copy-on-write: why fork is cheap'
+summary: fork seems to copy a whole process, yet it takes microseconds. Parent and child share every page until one of them writes, and that is also why a Redis snapshot can make memory grow.
+tier: B
+level: advanced
+position: 5
+minutes: 6
+prereqs: [os-m5-virtual-memory, os-m1-fork-exec-wait]
+sources:
+- title: Linux man-pages, fork(2)
+  url: https://man7.org/linux/man-pages/man2/fork.2.html
+- title: Redis docs, Redis persistence
+  url: https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/
+
+question: A process using 4 GB calls `fork`. The child is an exact copy, yet `fork` returns almost instantly and memory use barely moves. How can you copy 4 GB that fast?
+
+idea:
+  text: |-
+    You don't copy it. `fork` copies the parent's **page table**, so both processes point at the same physical pages, and marks those pages **read-only**.
+
+    Reading is free and shared. When either process **writes** to a page, the CPU faults, and the kernel copies just that one page, gives the writer its own copy, and lets the write continue.
+
+    That's **copy-on-write** (COW): you pay for copies only of pages that actually change. A child that calls `exec` right away copies almost nothing.
+  figure:
+    kind: flow
+    alt: "After fork, parent and child share pages marked read-only. When one writes, the page faults, the kernel copies that one page, and the writer gets its own copy."
+    caption: Only written pages are ever copied.
+    motion: dot
+    nodes:
+    - {id: fork, label: fork(), sub: copy page table}
+    - {id: shared, label: Pages shared, sub: marked read-only}
+    - {id: write, label: Child writes page, accent: true}
+    - {id: copy, label: Copy that page, sub: one page only}
+    edges:
+    - {from: fork, to: shared}
+    - {from: shared, to: write}
+    - {from: write, to: copy, label: fault}
+
+analogy:
+  text: |-
+    Two students share one printed set of notes. Neither photocopies anything up front.
+
+    When one wants to scribble on a page, they photocopy just that page and write on their copy. Pages nobody marks up stay shared forever.
+  breaks: |-
+    Students decide when to copy. With COW, the hardware catches the first write automatically, so programs don't know it is happening.
+
+example:
+  text: |-
+    Redis saves snapshots by forking. The child writes the data to disk while the parent keeps serving requests, and COW means the child sees a frozen copy of the data at the moment of the fork.
+
+    If the parent receives few writes during the snapshot, little is copied. If it updates keys all over memory, each touched page is copied, and in the worst case memory approaches double.
+
+visual:
+  intro: How much memory does a snapshot cost?
+  figure:
+    kind: bars
+    alt: "Extra memory during a snapshot of a 4 GB dataset: none if no pages are written, 1 GB if a quarter are, 2 GB if half are, 4 GB if all are."
+    caption: "Worked out from the rule, not measured: extra memory is the share of pages written, times 4 GB."
+    unit: plain
+    bars:
+    - {label: No pages written, value: 0}
+    - {label: A quarter written, value: 1}
+    - {label: Half written, value: 2}
+    - {label: All pages written, value: 4}
+  predict:
+  - prompt: During a snapshot, the parent handles one million writes. Which pattern copies the most memory?
+    choices:
+    - Writes spread across millions of different keys
+    - It's the same either way, since the number of writes is equal
+    - The same 10 hot keys, updated over and over
+    answer: 0
+    reveal: Copying is per page, and only the first write to a page copies it. Ten hot keys live on a handful of pages, so they're copied once. Writes spread across the whole dataset touch most pages, and each touched page is copied.
+
+real_life:
+  use: |-
+    COW shows up anywhere a process forks to do work in the background: Redis snapshots and log rewrites, PostgreSQL's process-per-connection model, and Python's `multiprocessing` with the fork start method. The Redis docs explain that snapshotting benefits from copy-on-write semantics, so the dataset isn't copied up front.
+  story:
+    label: illustrative
+    text: |-
+      A Redis box with 6 GB of data on an 8 GB machine ran fine for months. Then traffic grew, the snapshot coincided with a write-heavy hour, and copied pages pushed memory over the edge.
+
+      The OOM killer killed Redis. The fix was more headroom and snapshots at a quieter time.
+
+engineer_note: Size machines that fork under load (Redis, some databases) with headroom for copied pages, not just the dataset. Writes during the fork decide the cost.
+
+checks:
+- prompt: Right after `fork`, the child only reads data and then exits. How much memory was copied?
+  choices:
+  - All of the parent's memory
+  - Almost none; reads use the shared pages
+  - Exactly half
+  answer: 1
+  explanation: Copying everything is what `fork` appears to do, but COW copies a page only when someone writes to it. A child that only reads shares every page with the parent.
+
+deck:
+- level: core
+  question: What is copy-on-write, and why does fork use it?
+  weak: It copies memory when you write a file.
+  s15: After fork, parent and child share physical pages marked read-only. The first write to a page faults, and the kernel copies only that page. Fork is fast because almost nothing is copied up front.
+  s45: |-
+    A naive fork would copy the parent's entire memory, slow and usually wasted, since the child often calls exec immediately. With copy-on-write, fork duplicates the page table and marks all private pages read-only in both processes. Reads proceed on shared memory. A write triggers a page fault; the kernel allocates a new page, copies the contents, updates the writer's mapping to the copy, and resumes. So memory cost grows only with the number of pages that diverge. The catch is that the cost is deferred, so a write-heavy parent during a long-lived fork, like a Redis snapshot, can see memory grow a lot.
+  followup:
+    question: Why is fork slower for a process with a huge heap even with COW?
+    answer: The page table itself must be copied, and for a process with many gigabytes mapped that's a lot of entries. Redis's docs note fork can pause it for milliseconds or more with big datasets.
+
+resources:
+- title: Core Dumped, "The Weird Way Linux Creates Processes"
+  url: https://www.youtube.com/watch?v=SwIPOf2YAgI
+  kind: video
+  level: builder
+  minutes: 18
+- title: Redis docs, Redis persistence
+  url: https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/
+  kind: docs
+  level: advanced
+  minutes: 15

@@ -207,3 +207,16 @@ def test_trust_boundary_config_is_checked():
     TrustConfig.model_validate({"scenarios": [sc]})
     with pytest.raises(ValidationError, match="must not be on the allow-list"):
         TrustConfig.model_validate({"scenarios": [{**sc, "allowed": ["x@evil.example"]}]})
+
+
+def test_command_card_is_one_command_with_short_output():
+    from app.curriculum_schema import CommandFigure
+
+    ok = {"kind": "command", "alt": "free", "cmd": "free -h", "output": "Mem: 7.7Gi", "look": "the available column"}
+    CommandFigure.model_validate(ok)
+    with pytest.raises(ValidationError, match="one line"):
+        CommandFigure.model_validate({**ok, "cmd": "free -h\nuptime"})
+    with pytest.raises(ValidationError, match="max 12"):
+        CommandFigure.model_validate({**ok, "output": "\n".join(["x"] * 13)})
+    with pytest.raises(ValidationError, match="over 64"):
+        CommandFigure.model_validate({**ok, "output": "x" * 65})

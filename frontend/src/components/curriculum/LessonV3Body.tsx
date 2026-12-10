@@ -27,6 +27,7 @@ import SamplingSimulator, { type SamplingConfig } from './SamplingSimulator'
 import RoundRobinSimulator, { type RRConfig } from './RoundRobinSimulator'
 import InterleavingSimulator, { type InterleavingConfig } from './InterleavingSimulator'
 import DeadlockSimulator, { type DeadlockConfig } from './DeadlockSimulator'
+import PageFaultSimulator, { type PageFaultConfig } from './PageFaultSimulator'
 import { v3Sections } from './sections'
 import './curriculum.css'
 
@@ -127,7 +128,7 @@ export function Rich({ text }: { text: string }) {
 function Split({ figure, children }: { figure?: LessonFigure; children: ReactNode }) {
   if (!figure) return <div className="cv-text">{children}</div>
   // Code needs the full reading width, so it sits under the text rather than beside it.
-  if (figure.kind === 'code') return <div className="cv-text">{children}<Figure fig={figure} /></div>
+  if (figure.kind === 'code' || figure.kind === 'command') return <div className="cv-text">{children}<Figure fig={figure} /></div>
   return (
     <div className="cv-split">
       <div className="cv-text">{children}</div>
@@ -174,6 +175,7 @@ function SeeIt({ c }: { c: LessonV3Content }) {
           {v.simulator?.component === 'AgentLoopFlow' && <AgentLoopFlow config={v.simulator.config as unknown as AgentConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'InterleavingSimulator' && <InterleavingSimulator config={v.simulator.config as unknown as InterleavingConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'DeadlockSimulator' && <DeadlockSimulator config={v.simulator.config as unknown as DeadlockConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'PageFaultSimulator' && <PageFaultSimulator config={v.simulator.config as unknown as PageFaultConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'RoundRobinSimulator' && <RoundRobinSimulator config={v.simulator.config as unknown as RRConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'TrustBoundarySimulator' && <TrustBoundarySimulator config={v.simulator.config as unknown as TrustConfig} alt={v.simulator.alt} />}
           {rest.map((p, i) => <PredictCard key={i} p={p} index={i + 1} />)}

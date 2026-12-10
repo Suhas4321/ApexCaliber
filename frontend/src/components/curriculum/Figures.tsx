@@ -3,7 +3,7 @@
  * hand-drawn SVG). Each figure carries alt text that says what it shows, plus a visible caption.
  */
 import { useId } from 'react'
-import type { BarsFigure, CodeFigure, LessonFigure, TokenFigure, VectorFigure } from '../../api/learningTypes'
+import type { BarsFigure, CodeFigure, CommandFigure, LessonFigure, TokenFigure, VectorFigure } from '../../api/learningTypes'
 import InlineCodeText from '../ui/InlineCodeText'
 import FlowDiagram from './FlowDiagram'
 
@@ -15,6 +15,7 @@ export function Figure({ fig, compact }: { fig: LessonFigure; compact?: boolean 
       {fig.kind === 'tokens' && <TokenStrip fig={fig} />}
       {fig.kind === 'bars' && <Bars fig={fig} />}
       {fig.kind === 'code' && <CodeBlock fig={fig} />}
+      {fig.kind === 'command' && <CommandCard fig={fig} />}
       {fig.caption && <figcaption className="cv-figure__cap"><InlineCodeText text={fig.caption} /></figcaption>}
     </figure>
   )
@@ -36,6 +37,22 @@ function CodeBlock({ fig }: { fig: CodeFigure }) {
           ))}
         </code>
       </pre>
+    </div>
+  )
+}
+
+/** A Command Card: the command, an example of its output (labelled simulated, never presented as live), and what to read in it. */
+function CommandCard({ fig }: { fig: CommandFigure }) {
+  return (
+    <div className="cv-stage cv-code cv-cmd" data-zone="night">
+      <span className="cv-code__lang">Simulated output</span>
+      <pre tabIndex={0} aria-label={`Terminal: ${fig.alt}`}>
+        <code>
+          <span className="cv-cmd__line"><span aria-hidden>$ </span>{fig.cmd + '\n'}</span>
+          {fig.output.replace(/\n+$/, '')}
+        </code>
+      </pre>
+      <p className="cv-cmd__look"><strong>Look for:</strong> <InlineCodeText text={fig.look} /></p>
     </div>
   )
 }

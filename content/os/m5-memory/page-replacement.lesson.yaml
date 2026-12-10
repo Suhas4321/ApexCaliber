@@ -1,0 +1,160 @@
+id: os-m5-page-replacement
+track: os
+module: os-m5
+title: 'Page faults and page replacement: FIFO, LRU, Optimal'
+summary: When a page isn't in memory, the kernel must load it, and when memory is full, something else must go. You'll run three policies and find the case where more memory makes things worse.
+tier: A
+level: builder
+fast_track: true
+position: 4
+minutes: 8
+prereqs: [os-m5-paging-tlb]
+sources:
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 21-22 (Swapping, Policies)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+- title: Belady, Nelson and Shedler, "An anomaly in space-time characteristics of certain programs" (1969)
+  url: https://dl.acm.org/doi/10.1145/363011.363155
+
+question: Your server has 8 GB of RAM and your processes want 10 GB. Nothing crashes, but everything becomes painfully slow. Where did the time go?
+
+idea:
+  text: |-
+    When a program touches a page that isn't in RAM, the CPU raises a **page fault**. The kernel loads the page, from disk or swap, then lets the program continue.
+
+    If every frame is full, the kernel must first **evict** a page. A **replacement policy** chooses which one: **FIFO** evicts the oldest-loaded page, **LRU** the least recently used, and **Optimal** the one used furthest in the future.
+
+    Optimal is impossible in practice, since nobody knows the future, but it's the yardstick. Real kernels approximate LRU.
+  figure:
+    kind: flow
+    alt: "The program touches a page that is not in memory. A page fault happens. If memory is full the kernel evicts a page, then loads the needed one, and the program continues."
+    caption: Every fault costs a disk read, which is far slower than a memory access.
+    motion: dot
+    nodes:
+    - {id: touch, label: Touch page 5}
+    - {id: fault, label: Page fault, sub: not in RAM, accent: true}
+    - {id: evict, label: Evict a victim, sub: if memory is full}
+    - {id: load, label: Load page 5}
+    - {id: go, label: Program continues}
+    edges:
+    - {from: touch, to: fault}
+    - {from: fault, to: evict}
+    - {from: evict, to: load}
+    - {from: load, to: go}
+
+analogy:
+  text: |-
+    A small desk holds three books; the rest are in the library downstairs. When you need a book that isn't on the desk, you walk down to fetch it, and if the desk is full, one book goes back.
+
+    Which book you return decides how many trips you make. Return the one you'll need again soon, and you'll be back downstairs in a minute.
+  breaks: |-
+    You can plan which books you'll need. The kernel can't see the future, so it guesses from the past, which is what LRU does.
+
+example:
+  text: |-
+    Three frames, and the program uses pages 1, 2, 3, 4, 1, 2. The first three are faults that fill the frames.
+
+    Page 4 is a fault: FIFO evicts 1, the oldest. Then page 1 is needed again, another fault, which evicts 2, and then 2 faults too. That's 6 faults in 6 references.
+
+visual:
+  intro: The reference string is 1, 2, 3, 4, 1, 2, 5, 1, 2, 3, 4, 5. Step through it, change the policy and the number of frames, and watch the fault count.
+  simulator:
+    component: PageFaultSimulator
+    alt: "A page replacement table for the reference string 1 2 3 4 1 2 5 1 2 3 4 5. Choose FIFO, LRU or Optimal and 1 to 5 frames, then step through the references. Each column shows the frames after one reference and marks faults. A bar chart shows the number of faults for each frame count."
+    config:
+      refs: [1, 2, 3, 4, 1, 2, 5, 1, 2, 3, 4, 5]
+      frames: 3
+  predict:
+  - prompt: FIFO with 3 frames gives 9 faults on this string. With 4 frames, how many?
+    choices:
+    - 9, the same
+    - 10, more than with 3
+    - Fewer, about 6
+    answer: 1
+    reveal: 10. Giving FIFO more memory made it worse. This is Belady's anomaly, and FIFO can show it because the oldest page isn't always the least useful one. LRU and Optimal never get worse with more frames.
+  - prompt: With 3 frames, rank the policies from fewest to most faults on this string.
+    choices:
+    - Optimal 7, FIFO 9, LRU 10
+    - LRU 7, Optimal 9, FIFO 10
+    - All three give 9
+    answer: 0
+    reveal: Optimal is always the best possible. Here LRU does worse than FIFO, since the string cycles through more pages than fit, so the least recently used page is exactly the one needed next. No real policy wins on every input.
+
+real_life:
+  use: |-
+    On a server, page faults that read from disk are a warning sign. If a machine's processes need more memory than it has, it keeps evicting pages it needs a moment later.
+
+    That's **thrashing**: the disk is busy, the CPU waits, and throughput collapses. A box that is constantly swapping is a box that is dying.
+  story:
+    label: illustrative
+    text: |-
+      A reporting job and the main API shared one VM. When the job ran, the two together needed more memory than the VM had, and API latency jumped from 50 ms to several seconds while the disk light stayed on.
+
+      Nothing was broken in the code. Moving the job to its own machine, so each fit in RAM, fixed it.
+
+engineer_note: Check `vmstat 1` and watch the `si` and `so` columns (swap in, swap out). Steady non-zero values mean the box is thrashing, so add memory or run less on it; tuning code won't help.
+
+checks:
+- prompt: "Frames: 3, policy LRU. The frames hold pages 1, 2 and 3, last used in the order 2, then 3, then 1, so page 1 is the most recent. Page 4 arrives. Which page is evicted?"
+  choices:
+  - Page 3
+  - Page 1
+  - Page 2
+  answer: 2
+  explanation: Page 1 is tempting because it was loaded first, but that's FIFO thinking. LRU looks at last use, and page 2 was used longest ago, so it goes.
+- prompt: Why can't a real kernel use the Optimal policy?
+  choices:
+  - It needs too much memory
+  - It needs to know which pages will be used in the future
+  - It's patented
+  answer: 1
+  explanation: Memory cost isn't the problem; Optimal is simple to state. It evicts the page used furthest in the future, which the kernel can't know, so it's used only as a benchmark.
+
+deck:
+- level: core
+  question: What is a page fault?
+  weak: An error when memory is corrupted.
+  s15: A page fault is the CPU's signal that a program touched a page that isn't currently in RAM. The kernel loads the page and resumes the program. It's normal, not an error, unless the address is invalid.
+  s45: |-
+    When the MMU finds no valid mapping for a virtual page, it raises a page fault and the kernel takes over. A minor fault is cheap: the page is already in memory, for example in the page cache or shared, and just needs mapping. A major fault needs a disk read, from the file or swap, which costs orders of magnitude more than a memory access. If the address isn't valid at all, the kernel sends SIGSEGV. Many faults are normal, since programs load lazily, but a high rate of major faults signals memory pressure.
+  followup:
+    question: How do you see page faults for a process?
+    answer: "`ps -o min_flt,maj_flt -p PID` shows minor and major faults; `vmstat 1` shows system-wide swap activity. Rising major faults mean pages are being read from disk."
+- level: why
+  question: Why does LRU work well in practice, and why is it approximated?
+  weak: Because it removes old pages.
+  s15: Programs have locality, so recently used pages are likely to be used again soon. Exact LRU needs a timestamp update on every memory access, which is too expensive, so kernels use cheap approximations like the clock algorithm.
+  s45: |-
+    LRU bets on temporal locality: the recent past predicts the near future, which holds for most code and data. But true LRU would require updating an ordering on every single memory access, far too costly in hardware or software. So kernels approximate it: the CPU sets an "accessed" bit when a page is used, and the clock algorithm sweeps pages, clearing bits and evicting the first page whose bit is still clear. Linux keeps active and inactive lists along the same lines. The result is close to LRU at a fraction of the cost.
+  followup:
+    question: When does LRU do badly?
+    answer: On a loop over more pages than fit in memory. Each page is evicted just before it's needed again, so every access faults. Sequential scans are the classic case.
+- level: tradeoff
+  question: What is thrashing, and what do you do about it?
+  weak: The computer is too slow.
+  s15: Thrashing is when the working set of running processes doesn't fit in RAM, so the system spends most of its time paging rather than working. Fix it by reducing the load or adding memory.
+  s45: |-
+    Each process has a working set, the pages it uses actively. When the sum of working sets exceeds RAM, pages are evicted that will be needed almost immediately, so faults pile up, the disk saturates and CPU use drops because everything is waiting. Adding more processes makes it worse. The fix is to cut the demand, by running fewer processes, fixing memory hogs or splitting workloads across machines, or to add RAM. Some teams disable or limit swap so a memory-hungry process is killed quickly instead of dragging the whole box down.
+  followup:
+    question: Swap on or off for servers?
+    answer: It depends. A little swap lets the kernel push out truly idle pages and absorb spikes, but heavy swapping makes latency terrible. Many container platforms run without swap and rely on memory limits and fast restarts instead.
+- level: scale
+  question: Your service's latency spikes whenever a nightly batch job runs on the same host. How do you confirm memory pressure?
+  weak: Look at CPU usage.
+  s15: Check `vmstat 1` for swap-in and swap-out, `free -h` for the available column, and major page faults per process. Rising swap activity and major faults while the job runs confirms it.
+  s45: |-
+    I'd watch the host while the job runs. `vmstat 1` shows swap-in and swap-out per second; steady non-zero values mean thrashing. `free -h` shows available memory dropping toward zero. Per process, major faults climbing on the API confirm its pages are being evicted by the job. Then I'd fix the cause: give the job a memory limit with cgroups or a container limit, schedule it on another machine, or reduce its memory use. Adding RAM works too, but isolating the workloads prevents the next surprise.
+  followup:
+    question: Why does CPU usage often drop during thrashing?
+    answer: Processes spend their time blocked, waiting for the disk to bring pages back. The CPU has nothing to run, so it looks idle while the system is overloaded.
+
+resources:
+- title: BitLemon, "What is a Page Fault"
+  url: https://www.youtube.com/watch?v=eoFcFqPiPjk
+  kind: video
+  level: builder
+  minutes: 3
+- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 21-22 (free book)
+  url: https://pages.cs.wisc.edu/~remzi/OSTEP/
+  kind: article
+  level: builder
+  minutes: 30

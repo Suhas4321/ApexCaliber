@@ -243,7 +243,29 @@ class CodeFigure(Strict):
         return self
 
 
-Figure = Annotated[FlowFigure | VectorFigure | TokenFigure | BarsFigure | CodeFigure, Field(discriminator="kind")]
+class CommandFigure(Strict):
+    """A Command Card: one shell command and an example of its output (always labelled simulated)."""
+    kind: Literal["command"]
+    alt: str
+    caption: str | None = None
+    cmd: str = Field(min_length=1, max_length=MAX_CODE_COLS)
+    output: str
+    look: str = Field(min_length=1, max_length=160)  # what to read in the output
+
+    @model_validator(mode="after")
+    def _short(self):
+        if "\n" in self.cmd:
+            raise ValueError("command card: cmd must be one line")
+        lines = self.output.rstrip("\n").split("\n")
+        if len(lines) > 12:
+            raise ValueError(f"command card output has {len(lines)} lines (max 12)")
+        long = [l for l in lines if len(l) > MAX_CODE_COLS]
+        if long:
+            raise ValueError(f"command output line over {MAX_CODE_COLS} characters: {long[0]!r}")
+        return self
+
+
+Figure = Annotated[FlowFigure | VectorFigure | TokenFigure | BarsFigure | CodeFigure | CommandFigure, Field(discriminator="kind")]
 
 
 class AttnToken(Strict):
@@ -425,9 +447,20 @@ class DeadlockConfig(Strict):
         return self
 
 
+class PageFaultConfig(Strict):
+    refs: list[int] = Field(min_length=6, max_length=16)
+    frames: int = Field(ge=1, le=5)
+
+    @model_validator(mode="after")
+    def _pages(self):
+        if any(not 0 <= r <= 9 for r in self.refs):
+            raise ValueError("PageFaultSimulator: pages are single digits 0-9")
+        return self
+
+
 class Simulator(Strict):
     component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator",
-                       "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator"]
+                       "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator", "PageFaultSimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -447,6 +480,8 @@ class Simulator(Strict):
             InterleavingConfig.model_validate(self.config)
         elif self.component == "DeadlockSimulator":
             DeadlockConfig.model_validate(self.config)
+        elif self.component == "PageFaultSimulator":
+            PageFaultConfig.model_validate(self.config)
         return self
 
 
