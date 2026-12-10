@@ -1,0 +1,147 @@
+id: net-m1-nat
+track: networking
+module: net-m1
+title: 'NAT: sharing one public IP, and how Docker publishes a port'
+summary: How Network Address Translation lets dozens of private devices share a single public IP, why inbound connections fail without port forwarding, and what `docker run -p` does.
+tier: B
+level: builder
+fast_track: true
+position: 5
+minutes: 7
+prereqs: [net-m1-ip-addresses]
+see_also: [net-m2-ports-sockets]
+sources:
+- title: RFC 3022 — Traditional IP Network Address Translator (Traditional NAT)
+  url: https://www.rfc-editor.org/rfc/rfc3022
+- title: Docker docs — Networking overview and published ports
+  url: https://docs.docker.com/engine/network/
+
+question: Every phone and laptop in your home shares one public IP from your internet provider, yet none of them gets someone else's web page. Meanwhile, nobody on the internet can connect to your laptop — and Docker needs `-p 8080:8000` to expose your container. How does that work?
+
+idea:
+  text: |-
+    Private addresses like `192.168.1.10` don't work on the public internet. So the router at the edge of your network swaps them for its own public address on the way out, and swaps back when replies come in. This swap is **NAT** (network address translation).
+
+    Many devices share that one public address. To tell their traffic apart, the router also uses **ports**: numbered doors from 0 to 65,535 on each machine, so one address can hold many conversations (more in module 2).
+
+    For each outgoing connection, the router picks a fresh port and writes down "port 40001 belongs to laptop `.10`". When a reply arrives on port 40001, it looks up the note and passes the reply to the right laptop.
+  figure:
+    kind: flow
+    alt: "Two laptops on 192.168.1.10 and 192.168.1.11 send traffic through a NAT router. The router rewrites both to public IP 203.0.113.5 using different ports 40001 and 40002."
+    caption: NAT tracks each connection by rewriting `(private IP, port)` to `(public IP, port)`.
+    motion: draw
+    nodes:
+    - {id: a, label: "Laptop A .10", sub: "src port 51000"}
+    - {id: b, label: "Laptop B .11", sub: "src port 51000"}
+    - {id: nat, label: NAT router, sub: "203.0.113.5 + table", accent: true}
+    - {id: srv, label: Public server, sub: "sees :40001/:40002"}
+    edges:
+    - {from: a, to: nat, label: ":40001"}
+    - {from: b, to: nat, label: ":40002"}
+    - {from: nat, to: srv}
+
+analogy:
+  text: |-
+    An office switchboard: the company has one public phone number, and staff inside sit at private extensions (`.10`, `.11`).
+
+    When an employee calls out, the switchboard operator notes "extension 10 is using external line 40001". When a reply comes back to line 40001, the operator routes it back to extension 10.
+  breaks: |-
+    An operator knows every extension even before anyone calls. A NAT router only writes a note when a device inside calls out first. So a stranger calling in finds no note and is dropped, unless you set up port forwarding.
+
+example:
+  text: |-
+    Docker puts containers on a private bridge subnet (such as `172.17.0.2`), behind a NAT on your host machine. Containers can reach the internet outbound, yet outside callers cannot reach `172.17.0.2` directly.
+
+    Running `docker run -p 8080:8000` adds an inbound NAT (port-forwarding) rule: packets arriving at host port `8080` are rewritten and forwarded to `172.17.0.2:8000`. Use `-p 127.0.0.1:8080:8000` if only the host itself should reach it.
+
+visual:
+  intro: Trace both outbound NAT (internet access) and inbound port forwarding (`docker run -p`).
+  figure:
+    kind: flow
+    alt: "A host browser connects to localhost port 8080. Docker's NAT rule rewrites destination port 8080 to container 172.17.0.2 port 8000, and the app replies."
+    caption: "`-p 8080:8000` creates an explicit inbound translation rule into the container."
+    motion: dot
+    nodes:
+    - {id: cli, label: Host browser, sub: "hits host :8080"}
+    - {id: dnat, label: Docker NAT rule, sub: "8080 -> .0.2:8000", accent: true}
+    - {id: app, label: Container app, sub: "0.0.0.0:8000"}
+    edges:
+    - {from: cli, to: dnat}
+    - {from: dnat, to: app, label: forward}
+    - {from: app, to: dnat, label: reply}
+  predict:
+  - prompt: A container runs an API listening on `0.0.0.0:8000`, and you start it WITHOUT `-p 8080:8000`. Can a teammate on your office Wi-Fi connect to your laptop on port 8000 or 8080 to reach the container?
+    choices:
+    - Yes, because the container bound to `0.0.0.0`
+    - No, because without `-p`, the host has no NAT rule forwarding external traffic to the container's private IP
+    - Yes, on port 8000 only
+    answer: 1
+    reveal: Binding `0.0.0.0` inside the container is necessary so the container accepts packets arriving on its interface, yet the host still will not forward external ports into the container's private network unless you publish them with `-p`.
+
+real_life:
+  use: |-
+    NAT explains why your laptop behind home Wi-Fi cannot host a public website without router port forwarding or a tunnel, why cloud private subnets need a **NAT gateway** to download OS packages (`apt` or `pip`) outbound while blocking inbound callers, and how `docker run -p` works on your laptop.
+  story:
+    label: illustrative
+    text: |-
+      A backend team deployed a database container alongside their API and ran `docker run -p 5432:5432 postgres` on a shared cloud VM so their local GUI could inspect tables. Because Docker's `-p 5432:5432` binds `0.0.0.0` by default and opens a host firewall rule, automated scanners on the public internet immediately started probing port 5432.
+
+      Changing it to `-p 127.0.0.1:5432:5432` (and dropping the `-p` flag entirely when only containers on the same Docker network need it) locked the database off the public interface.
+
+engineer_note: "`docker run -p 8000:8000` publishes on `0.0.0.0` by default, not `127.0.0.1`. Bind local-only ports explicitly with `-p 127.0.0.1:8000:8000`, and remember outbound NAT lets private servers reach the internet without letting the internet in."
+
+checks:
+- prompt: Two laptops on the same home Wi-Fi (`192.168.1.10` and `192.168.1.11`) both fetch `example.com` at the same time through one public IP. How does the NAT router send each reply back to the right laptop?
+  choices:
+  - It assigns each connection a distinct external port in its NAT table and maps replies back using that port
+  - It assigns a second temporary public IP to the second laptop
+  - It checks the HTTP hostname inside the encrypted payload
+  answer: 0
+  explanation: The NAT router cannot read encrypted payloads and usually has only one public IP. By rewriting each flow to a unique `(public IP, port)` entry in its translation table, it matches returning packets cleanly back to the right `(private IP, port)`.
+- prompt: Why can't an uninvited caller on the public internet open a TCP connection straight to your laptop behind a typical home NAT router?
+  choices:
+  - Routers drop all TCP packets by default
+  - Private IPv4 addresses are encrypted on Wi-Fi
+  - The router has no NAT table entry mapping that inbound port to your laptop
+  answer: 2
+  explanation: Routers allow outbound connections and create table entries for them, not blocking TCP overall. Uninvited inbound packets arrive at the single public IP with no matching row in the NAT table, so the router drops them unless port forwarding is configured.
+
+deck:
+- level: core
+  question: What is NAT, and how does it let many devices share one public IP?
+  weak: NAT turns private IPs into public IPs by giving each device its own public IP.
+  s15: NAT translates private addresses to a public address at the router. Using port translation (NAPT), it rewrites both the source IP and source port, tracking each connection in a table so replies return to the right internal host.
+  s45: |-
+    Because public IPv4 addresses are scarce, homes, offices and private cloud subnets use RFC 1918 private addresses behind a NAT router. On outbound packets, port-based NAT rewrites the private source IP to the router's public IP and assigns a unique external source port, recording the mapping in a connection table. When replies return to that public IP and port, the router looks up the original private IP and port and translates them back. Unsolicited inbound connections lack a table entry and are dropped unless port forwarding is set up.
+  followup:
+    question: Does IPv6 still need NAT to save addresses?
+    answer: No, IPv6 has enough 128-bit addresses for every device to hold a globally unique address. Networks still use stateful firewalls at the edge to block uninvited inbound traffic, because security never depended on NAT alone.
+- level: why
+  question: What does `docker run -p 8080:8000` actually do, and what is the common security pitfall?
+  weak: It speeds up port 8000 inside Docker.
+  s15: It sets up a port-forwarding (NAT) rule mapping host port `8080` to container port `8000`. The pitfall is that without a host IP prefix, Docker binds `0.0.0.0:8080`, exposing the port outside `localhost`.
+  s45: |-
+    Containers sit on an isolated private Docker bridge network, so external machines cannot route directly to a container's private IP. Passing `-p 8080:8000` creates a destination NAT rule on the host that forwards traffic arriving on host port `8080` to port `8000` on the container, while the app inside still needs to listen on `0.0.0.0:8000`. A common pitfall on Linux hosts is that Docker's `-p` rule binds `0.0.0.0` by default and can bypass host firewall defaults unless you write `-p 127.0.0.1:8080:8000`.
+  followup:
+    question: When two containers on the same Docker network talk to each other, do they need `-p`?
+    answer: No. Containers on the same user-defined Docker bridge network reach each other directly over their private container IPs and internal service names, without publishing anything to the host.
+
+resources:
+- title: RFC 3022 — Traditional IP Network Address Translator (Traditional NAT)
+  url: https://www.rfc-editor.org/rfc/rfc3022
+  kind: docs
+  level: advanced
+  minutes: 25
+- title: Docker docs — Networking overview and published ports
+  url: https://docs.docker.com/engine/network/
+  kind: docs
+  level: builder
+  minutes: 15
+
+deeper:
+  summary: Source NAT vs Destination NAT, and how peer-to-peer apps punch through NAT.
+  minutes: 2
+  text: |-
+    Outbound sharing ("rewrite my private source IP to our public IP") is called **SNAT** (Source NAT, or masquerading). Inbound port forwarding (`docker run -p` or a cloud load balancer mapping public port 443 to a private server) is **DNAT** (Destination NAT).
+
+    Video calls and peer-to-peer games often use **NAT traversal** (like STUN and ICE): both peers make outbound packets toward a helper server so their NAT routers open temporary port mappings, then send packets directly to each other's discovered public ports.

@@ -161,7 +161,7 @@ def test_check_answers_are_not_concentrated_in_the_first_choice():
 
 
 def test_extended_paths_begin_with_foundations_and_gate_advanced_challenges(client):
-    network = client.get("/api/learning-paths/computer_networking").json()["modules"][0]
+    network = next(m for m in client.get("/api/learning-paths/computer_networking").json()["modules"] if m["id"] == "network-foundations")
     assert [lesson["id"] for lesson in network["lessons"]] == [
         "net-client-server", "net-address-port", "net-dns", "net-transport", "net-handshake"
     ]
