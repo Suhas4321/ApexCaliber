@@ -21,11 +21,15 @@ question: You run `ss -tan` on a stressed backend box and see thousands of conne
 
 idea:
   text: |-
-    Every TCP connection follows a strict state diagram (RFC 9293 Figure 5). Opening takes a **3-way handshake**: the client sends **SYN** (`SYN_SENT`), the server replies **SYN-ACK** (`SYN_RECEIVED`), and the client returns **ACK** (`ESTABLISHED`).
+    A TCP connection is always in one named **state**, like `ESTABLISHED` (open and working). `ss -tan` prints that state for every socket.
 
-    Closing takes a **4-way teardown** because each direction closes independently. Whichever side closes **first** (the active closer) sends **FIN**, passes through `FIN_WAIT_1` and `FIN_WAIT_2`, acknowledges the peer's **FIN**, and waits in **`TIME_WAIT`** for `2 × MSL` (**Maximum Segment Lifetime**, fixed at `60` seconds on Linux) before becoming `CLOSED`.
+    Opening takes three messages. The client says **SYN** ("can we talk?"), the server says **SYN-ACK** ("yes, can you hear me?"), and the client says **ACK** ("yes"). Now both sides are `ESTABLISHED`.
 
-    The passive side receives **FIN**, sends **ACK**, and enters **`CLOSE_WAIT`** until its **own application code** calls `close()` (which sends the second **FIN** and moves to `LAST_ACK`). If thousands of **`CLOSE_WAIT`** sockets pile up, your backend code forgot to close sockets!
+    Closing takes four, because each side hangs up its own direction. A **FIN** means "I have nothing more to send", and an **ACK** confirms it.
+
+    The side that closes **first** ends in **`TIME_WAIT`**. It waits there for 60 seconds on Linux, so stray late packets die out. That is normal cleanup.
+
+    The other side moves to **`CLOSE_WAIT`** and stays there until *your code* calls `close()`. Thousands of `CLOSE_WAIT` sockets mean your code forgot to close them.
   figure:
     kind: flow
     alt: "TCP open: CLOSED/LISTEN through SYN, SYN-ACK, ACK to ESTABLISHED. Close: active closer goes FIN_WAIT_1 -> FIN_WAIT_2 -> TIME_WAIT; passive closer goes CLOSE_WAIT -> LAST_ACK -> CLOSED."
@@ -46,7 +50,7 @@ analogy:
 
     At the end, saying "I'm done, goodbye" (`FIN`) only closes your mouth — you still stay on the line (`FIN_WAIT_2`) while your friend finishes speaking (`CLOSE_WAIT`) until they also say "Goodbye" (`FIN`).
   breaks: |-
-    After both hang up a real phone, the phone number works immediately for someone else. TCP keeps the **active closer** in `TIME_WAIT` for twice the Maximum Segment Lifetime (`60 s` on Linux) so late packets from the dead call cannot confuse a brand-new connection on the same ports.
+    After both hang up a real phone, the phone number works immediately for someone else. TCP keeps the **active closer** in `TIME_WAIT` for twice the Maximum Segment Lifetime (the longest a stray packet can survive; `60 s` in total on Linux) so late packets from the dead call cannot confuse a brand-new connection on the same ports.
 
 example:
   text: |-
@@ -95,9 +99,9 @@ checks:
   choices:
   - Fix the microservice's code where sockets/HTTP clients aren't closed (`with` / `try-finally`) after reading EOF
   - Switch the service from TCP to UDP
-  - Increase Linux `MSL` from 60 seconds to 120 seconds
+  - Make `TIME_WAIT` last longer, from 60 to 120 seconds
   answer: 0
-  explanation: Extending MSL affects `TIME_WAIT`, not `CLOSE_WAIT`. `CLOSE_WAIT` literally means the remote peer sent `FIN`, the local kernel replied `ACK`, and your own application code never called `close()` to send its `FIN`.
+  explanation: A longer `TIME_WAIT` changes nothing here, because `TIME_WAIT` and `CLOSE_WAIT` are different states. `CLOSE_WAIT` literally means the remote peer sent `FIN`, the local kernel replied `ACK`, and your own application code never called `close()` to send its `FIN`.
 
 deck:
 - level: core
@@ -152,7 +156,6 @@ resources:
 deeper:
   summary: How TCP Fast Open and simultaneous close fit into the RFC 9293 state machine.
   minutes: 2
-  # VERIFY: RFC 9293 Figure 5 defines the `CLOSING` state when both peers send `FIN` simultaneously (`FIN_WAIT_1 -> CLOSING -> TIME_WAIT`) — RFC 9293 § 3.3.2
   text: |-
     If both peers happen to call `close()` at the exact same millisecond, both `FIN` segments cross in flight! Both peers transition from `FIN_WAIT_1` into a special state called **`CLOSING`**, send each other `ACK`, and both land in `TIME_WAIT`.
 
