@@ -17,11 +17,11 @@ question: A downstream recommendation API stops answering packets silently. Sudd
 
 idea:
   text: |-
-    Without a **timeout**, your worker waits forever on a stuck socket (`0` progress, tied-up threads, exhausted connection pools) until callers time out and cascade failures backward.
+    Without a **timeout**, your worker hangs forever on a stuck socket. Threads stall, connection pools fill up, and errors cascade backward to every caller.
 
-    Always set **two separate timeouts**: a short **connect timeout** (e.g., `1–2 s` waiting for the TCP `SYN-ACK` handshake) and a **read timeout** (waiting for response bytes once connected). A server that never accepts TCP fails fast on connect; a slow query trips read timeout.
+    Always set **two separate timeouts**. Use a short **connect timeout** (`1–2 s`) for the TCP `SYN-ACK` handshake, and a **read timeout** for reply bytes. Unreachable hosts fail fast on connect; slow queries hit read timeout.
 
-    When retrying transient failures, wait longer between attempts (**exponential backoff**: e.g., `100 ms -> 200 ms -> 400 ms`) and add random **jitter** so thousands of clients don't slam a recovering server simultaneously. Above all: **retry only idempotent requests** (`GET`, or writes carrying an idempotency key) so retries never double-charge users!
+    On transient failures, wait longer each try (**exponential backoff**: `100 ms -> 200 ms -> 400 ms`) plus random **jitter**. Jitter prevents clients from hammering recovering servers together. Above all, **retry only idempotent requests** (`GET` or calls with an idempotency key) so retries never double-charge users.
   figure:
     kind: flow
     alt: "Outbound call sets Connect timeout first, then Read timeout; on failure, idempotent calls retry using exponential backoff plus random jitter while non-idempotent writes fail safely."
@@ -40,17 +40,18 @@ idea:
 
 analogy:
   text: |-
-    Calling a busy mechanic. You let the phone ring 4 times before hanging up (**connect timeout**). Once they answer, you wait up to 10 seconds for them to read back your estimate (**read timeout**).
+    Calling a busy mechanic works the same way. Let the phone ring 4 times before hanging up (**connect timeout**). Once they pick up, wait up to 10 seconds for them to read your bill (**read timeout**).
 
-    If nobody picks up, you don't hammer redial every 100 ms — you wait a bit longer each try, plus a random handful of seconds (**backoff with jitter**), so everyone calling after lunch doesn't hit their desk at the exact same second.
+    If nobody picks up, don't redial every `100 ms`. Wait longer each try plus random seconds (**backoff with jitter**). That stops everyone calling after lunch from hitting the line at the exact same second.
   breaks: |-
     If you already paid on a prior call and aren't sure the mechanic heard you, ringing again to "pay again" charges you twice — which is why retries are strictly for idempotent actions.
 
 example:
   text: |-
-    In `httpx`: `httpx.Timeout(connect=1.0, read=5.0, write=5.0, pool=2.0)`.
-    - If a host drops `SYN` packets silently (`blackhole IP`), `connect=1.0` fails cleanly in **1 second** rather than hanging for Linux's multi-minute `SYN` retry default.
-    - If `GET /inventory` gets a `503` after connect, an exponential **jittered** wait picks a random delay in `[0, min(cap, base * 2^attempt)]` ("full jitter") before trying again; a non-idempotent `POST /charge` without an idempotency key fails fast without retrying.
+    In `httpx`, configure: `httpx.Timeout(connect=1.0, read=5.0, write=5.0, pool=2.0)`.
+
+    - If a host drops `SYN` packets silently (`blackhole IP`), `connect=1.0` fails cleanly in **1 second** instead of hanging for Linux's multi-minute `SYN` retry default.
+    - If `GET /inventory` returns `503`, a **full jitter** retry picks a random wait in `[0, min(cap, base * 2^attempt)]`. A plain `POST /charge` without an idempotency key stops immediately without retrying.
 
 visual:
   intro: Trace how a silent packet drop hits connect timeout versus how an overloaded backend triggers read timeout and jittered retry decisions.
@@ -79,7 +80,7 @@ visual:
 
 real_life:
   use: |-
-    Notice **python's standard `requests` / old HTTP clients** historically defaulted to *infinite* timeouts if you omitted `timeout=`! Always pass explicit `connect` and `read` timeouts everywhere, add full jitter to retries, and enforce **retry budgets** (`<= 2–3` retries) so stacked microservices don't multiply retries (`3 × 3 × 3 = 27x` load!).
+    Old clients like Python's `requests` default to no timeout if you omit `timeout=`. Pass explicit `connect` and `read` timeouts on every outbound call. Add full jitter to retries and enforce **retry budgets** (`<= 2–3`) so stacked services never multiply load (`3 × 3 × 3 = 27x`).
   story:
     label: illustrative
     text: |-

@@ -17,11 +17,11 @@ question: Your Python FastAPI route calls an internal payments service that logs
 
 idea:
   text: |-
-    Opening a brand-new HTTPS connection spends round trips before a single HTTP byte arrives: `1` RTT for the **TCP handshake**, plus `1` RTT for **TLS 1.3**, before `1` RTT sends the HTTP request and returns the response (**3 RTTs total**).
+    Opening a brand-new HTTPS connection costs extra round trips before any HTTP byte moves. The **TCP handshake** takes `1` RTT. **TLS 1.3** takes another `1` RTT, and then HTTP itself takes `1` RTT (`3` RTTs total).
 
-    With **HTTP keep-alive** and a **connection pool**, the client keeps open sockets warm in memory so later requests skip both handshakes and finish in **1 RTT**. That rule applies equally to database drivers (`SQLAlchemy` / `asyncpg` **database connection pools**) so every SQL query does not open a fresh Postgres connection.
+    **HTTP keep-alive** and a **connection pool** keep open sockets warm in memory. Later calls skip both handshakes and finish in `1` RTT. Database drivers (`SQLAlchemy` / `asyncpg`) use **database connection pools** the same way.
 
-    In Python, create **one shared `httpx.AsyncClient`** at application startup and reuse it across all requests rather than constructing a new client per endpoint call.
+    In Python, create **one shared `httpx.AsyncClient`** at startup. Reuse it across requests instead of building a fresh client per handler call.
   figure:
     kind: flow
     alt: "Cold per-request client spends TCP SYN/ACK (1 RTT) + TLS 1.3 (1 RTT) + HTTP request (1 RTT); shared httpx.AsyncClient pool skips both handshakes for 1 RTT total."
@@ -38,15 +38,17 @@ idea:
 
 analogy:
   text: |-
-    Keeping an office phone line open for quick follow-up questions instead of hanging up, redialling reception, and re-verifying security badges before asking every single question.
+    Imagine keeping an office phone line open for quick follow-up questions. You talk right away instead of hanging up, redialling reception, and checking security badges every single time.
   breaks: |-
     An unused phone line still occupies a desk. Open pooled sockets consume file descriptors and proxy memory, so proxies close idle pooled connections after a timeout (`keepalive_timeout`) — meaning clients must tolerate stale-connection retries safely.
 
 example:
   text: |-
-    Compare calling `https://payments.example.com` across a `50 ms` RTT link **with** vs **without** one shared `httpx.AsyncClient`:
-    - **New client per request:** `50 ms` (TCP `SYN/SYN-ACK`) + `50 ms` (TLS 1.3 handshake) + `50 ms` (HTTP request/reply) = **`150 ms`** of network wait before byte one (`3` RTTs).
-    - **Shared `httpx.AsyncClient` pool:** TCP + TLS are already open, costing just **`50 ms`** (`1` RTT) — cutting network latency by **3×** and dropping `TIME_WAIT` port churn on your API pods.
+    Compare calling `https://payments.example.com` across a `50 ms` RTT link with vs without one shared `httpx.AsyncClient`.
+
+    With a new client per request, TCP costs `50 ms` and TLS 1.3 costs `50 ms`. The HTTP trip adds `50 ms`, totaling `150 ms` (`3` RTTs) before byte one.
+
+    With a shared `httpx.AsyncClient` pool, TCP and TLS are already warm. The request costs `50 ms` (`1` RTT), cutting network wait by `3×` and reducing `TIME_WAIT` port churn.
 
 visual:
   intro: Compare round trips spent before the first HTTP response byte arrives for a fresh HTTPS connection versus a pooled keep-alive connection.
@@ -69,7 +71,7 @@ visual:
 
 real_life:
   use: |-
-    Initialize one shared `httpx.AsyncClient` during FastAPI's `lifespan` startup (and close it once on shutdown), and keep database pools (`pool_size`, `max_overflow`) tuned to avoid overwhelming Postgres `max_connections`.
+    Create one shared `httpx.AsyncClient` during FastAPI's `lifespan` startup, and close it once at shutdown. Keep database pools (`pool_size`, `max_overflow`) tuned so workers do not exceed Postgres `max_connections`.
   story:
     label: illustrative
     text: |-
