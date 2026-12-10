@@ -3,7 +3,7 @@
 > **Status (11 Dec 2026):** blueprint **v2** approved 10 Dec 2026 (§ 12). **M0–M6 drafted (41 lessons, all 4 simulators); M7 not started.**
 > - M0 (Claude) and M1 (worker, rewritten by Claude): merged into `curriculum/sprint-3-networks`.
 > - M2–M6 (worker): fact-checked, VERIFY lines cleared, HOL / TLS / TCP simulator views rebuilt by Claude, on branch `review/networks`. Not merged yet.
-> - **Open:** tone pass. `scripts/prose_check.py` fails 25 of the 41 lessons (average sentence too long; M0 passes). Then M7, then the migration (§ 9).
+> - **Open:** tone pass. `scripts/prose_check.py` fails 21 of the 41 lessons (average sentence too long; M0 passes). Then M7, then the migration (§ 9).
 > **Track:** `networking` · **Citadel ID (kept):** `computer_networking`, display name **"Computer Networking"**.
 > **Track rule:** no coding puzzles. Learning happens through simulators, flow diagrams, Command Scenario Cards (simulated output), numeric checks and interview decks, exactly as in OS.
 > **Teaching method:** the 10-step arc, two depths and psychology rules of [01_GENAI.md § 2](./01_GENAI.md), as applied in [02_OS_AND_LINUX.md § 2](./02_OS_AND_LINUX.md). Step 7 is "**Backend engineer must know**".
