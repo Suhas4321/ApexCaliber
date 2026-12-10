@@ -1,6 +1,6 @@
 # Sprint 3 — Computer Networking
 
-> **Status:** blueprint **v2** drafted 10 Dec 2026. **STOP: needs owner approval** (§ 12). It replaces the 7 Dec draft: same topics, plus a beginner on-ramp, the backend topics the draft missed, and the OS teaching method.
+> **Status:** blueprint **v2** approved 10 Dec 2026 with the recommended answers (§ 12). Building: Claude writes M0, the Antigravity worker writes M1 in parallel. It replaces the 7 Dec draft: same topics, plus a beginner on-ramp, the backend topics the draft missed, and the OS teaching method.
 > **Track:** `networking` · **Citadel ID (kept):** `computer_networking`, display name **"Computer Networking"**.
 > **Track rule:** no coding puzzles. Learning happens through simulators, flow diagrams, Command Scenario Cards (simulated output), numeric checks and interview decks, exactly as in OS.
 > **Teaching method:** the 10-step arc, two depths and psychology rules of [01_GENAI.md § 2](./01_GENAI.md), as applied in [02_OS_AND_LINUX.md § 2](./02_OS_AND_LINUX.md). Step 7 is "**Backend engineer must know**".
@@ -331,7 +331,10 @@ Done early (10 Dec): the old module `network-foundations` moved to position 9, s
 
 ---
 
-## 12. Open questions for the owner
+## 12. Owner decisions (10 Dec 2026)
+
+Approved with the recommended answer to each question below. Q5 changed: instead of an M0-only pilot, Claude writes M0 and the worker writes M1 at the same time, and M1 is the quality check before M2–M7 are handed out.
+
 
 1. **Size:** 45 lessons with a 23-lesson fast track. OK, or trim the Advanced cards (6)?
 2. **Tier A picks:** TCP lifecycle, HTTP versions, TLS handshake, URL journey. OK?

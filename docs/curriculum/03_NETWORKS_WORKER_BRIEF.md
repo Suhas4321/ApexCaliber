@@ -2,7 +2,7 @@
 
 You draft the Networking lessons. Claude reviews every commit, checks facts and links, and merges. The owner approves.
 
-**Start only when** [03_NETWORKS.md](./03_NETWORKS.md) says "approved" in its status line. Draft **one module per task**, starting with M0. After M0, stop and wait for review (owner decision § 12 Q5).
+**Start only when** [03_NETWORKS.md](./03_NETWORKS.md) says "approved" in its status line. Draft **one module per task**. Claude writes M0; your first task is **M1**. After M1, stop and wait for review.
 
 ## 1. Read first, in this order
 
