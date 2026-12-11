@@ -1,0 +1,159 @@
+id: dbms-m8-sharding
+track: dbms
+module: dbms-m8
+title: "Sharding: spreading rows across servers"
+summary: Sharding splits a database across multiple servers using a shard key. It scales writes beyond one machine, at the cost of cross-shard queries, distributed joins and hot shards.
+tier: B
+level: advanced
+position: 3
+minutes: 7
+prereqs: [dbms-m8-partitioning]
+sources:
+- title: Citus docs (distributed PostgreSQL)
+  url: https://docs.citusdata.com/en/stable/
+
+question: "Your primary server is at 100 percent CPU from writes alone, and a bigger machine is not enough. Replicas scale reads, and partitions stay on one server. How do you split writes across machines?"
+
+idea:
+  text: |-
+    **Sharding** splits rows horizontally across **separate database servers**, called shards. Each server stores a slice of the data and handles writes for its slice.
+
+    A **shard key** (such as `tenant_id` or `user_id`) decides which server owns each row. Core PostgreSQL cannot shard across machines on its own. Teams use an extension such as **Citus** or route queries in app code.
+
+    Sharding scales writes past one server. In return, queries without the shard key get harder.
+  figure:
+    kind: flow
+    alt: "App or router hashes tenant_id and sends each query to Shard 1, Shard 2 or Shard 3."
+    caption: "A router uses the shard key to send each request to one server."
+    motion: dot
+    nodes:
+    - {id: app, label: App or router, sub: reads shard key}
+    - {id: s1, label: Shard 1, sub: tenants 1 to 100, accent: true}
+    - {id: s2, label: Shard 2, sub: tenants 101 to 200}
+    - {id: s3, label: Shard 3, sub: tenants 201 to 300}
+    edges:
+    - {from: app, to: s1, label: tenant 42}
+    - {from: app, to: s2, label: tenant 150}
+    - {from: app, to: s3, label: tenant 280}
+
+analogy:
+  text: |-
+    Imagine splitting one huge city library across three towns by the author's last name. Books for A to H live in Town 1, I to P in Town 2, and Q to Z in Town 3.
+
+    Finding a book by author sends you straight to one town. Counting every mystery novel in the whole library forces you to call all three towns and add the answers.
+  breaks: Library towns rarely move books around. In a sharded database, splitting or rebalancing shards when servers fill up moves live data across the network while apps keep writing.
+
+example:
+  text: |-
+    Suppose orders are sharded by `tenant_id` across three servers. A query for `tenant_id = 42` hits one shard. Joining `orders` with `users` on `tenant_id` also stays local if both share that key.
+
+    Searching by `email` without `tenant_id` fans out to all three shards and merges the results.
+  figure:
+    kind: table
+    alt: "Three query patterns across shards: query with shard key hits 1 shard; query without shard key fans out to all shards; join on different keys needs network shuffle."
+    caption: "Illustrative routing across three shards."
+    tables:
+    - title: "how queries land on shards"
+      columns: [query shape, servers hit, cost]
+      highlight: [servers hit]
+      rows:
+      - cells: ["WHERE tenant_id = 42", "1 shard", "fast, local"]
+      - cells: ["WHERE email = 'a@example.com'", "all shards", "fan-out and merge"]
+      - cells: ["JOIN on non-shard key", "all shards", "network shuffle"]
+
+visual:
+  intro: Even with a good shard key, one giant customer can turn one shard into a bottleneck. That uneven load is a hot shard.
+  figure:
+    kind: bars
+    unit: plain
+    caption: "Illustrative requests per second across three shards when one large tenant dominates Shard 2."
+    alt: "Bar chart: Shard 1 gets 100 requests per second, Shard 2 gets 800 because of one hot tenant, and Shard 3 gets 100."
+    bars:
+    - label: "Shard 1"
+      value: 100
+    - label: "Shard 2 (hot)"
+      value: 800
+    - label: "Shard 3"
+      value: 100
+  predict:
+  - prompt: "Your tables are sharded by `tenant_id`. An admin endpoint queries `COUNT(*) FROM orders WHERE status = 'failed'` without `tenant_id`. What must happen?"
+    choices:
+    - "The query fans out to every shard and combines their counts"
+    - "Only Shard 1 answers for the whole cluster"
+    - "The shard key is ignored and all data moves to one server"
+    answer: 0
+    reveal: "Because failed orders can live on any shard, the coordinator or app must ask every shard and sum the partial counts. That slows down as you add more shards."
+  - prompt: "One customer generates 80 percent of your traffic, and you shard by `customer_id`. What happens?"
+    choices:
+    - "Traffic splits evenly across all shards automatically"
+    - "Reads become faster on every shard"
+    - "That customer's shard becomes a hot shard while other servers sit mostly idle"
+    answer: 2
+    reveal: "Hashing `customer_id` always maps that customer to one shard, so one server still carries 80 percent of the load. Fixing a hot shard means splitting that key further or isolating big tenants."
+
+real_life:
+  use: |-
+    Do not shard early. First tune indexes and queries, use connection pooling, add read replicas, and upgrade the server hardware.
+
+    When you must shard, pick a **shard key** that appears in most queries and spreads load evenly, like `tenant_id` in B2B apps. Keep related tables on the same key so joins stay local. Copy tiny lookup tables to every shard.
+  story:
+    label: illustrative
+    text: |-
+      A messaging startup sharded by `country_code` at launch. Almost every user lived in one country, so one shard ran hot while four others stayed nearly empty.
+
+      Switching the shard key to `workspace_id` spread traffic evenly across all five nodes and kept each workspace's joins on one machine.
+
+engineer_note: Say "sharding splits data across separate servers by a shard key to scale writes, and I delay it until vertical scaling and replicas are exhausted because cross-shard queries, joins and hot shards add real cost."
+
+# VERIFY: docs.citusdata.com returned 403 to urllib; Citus colocation, single-shard routing, fan-out queries, and reference tables checked via web search summary.
+checks:
+- prompt: "How does partitioning differ from sharding?"
+  choices:
+  - "They are identical names for the same feature"
+  - "Partitioning splits a table into smaller pieces on one server; sharding spreads data across separate servers"
+  - "Partitioning is for NoSQL only; sharding is for SQL only"
+  answer: 1
+  explanation: Both split large tables by a key, so people mix up the words. Partitioning keeps every piece on one PostgreSQL instance, while sharding distributes slices across independent machines.
+- prompt: "What makes a good shard key?"
+  choices:
+  - "High cardinality, even traffic spread, and presence in most queries"
+  - "A column with only two values like is_active"
+  - "A column rarely used in WHERE clauses"
+  answer: 0
+  explanation: A boolean column puts everyone into two buckets, creating instant hot shards. A good shard key keeps most queries on one shard and distributes load fairly.
+
+deck:
+- level: core
+  question: What is sharding, and how is it different from partitioning?
+  weak: Splitting the database into smaller parts.
+  s15: "Partitioning splits one table on a single server. Sharding splits data across separate database servers using a shard key so writes scale past one machine."
+  s45: |-
+    With partitioning, all child tables stay on one PostgreSQL server, which shares CPU, memory and write capacity. With sharding, each shard is its own database server holding a subset of rows chosen by a shard key. Core PostgreSQL needs an extension like Citus or app-level routing to shard. You gain write scale, at the cost of distributed operations.
+  followup:
+    question: What happens to foreign keys across shards?
+    answer: A server cannot cheaply enforce a foreign key to a row on another machine, so foreign keys usually work only between colocated tables sharing the same shard key.
+- level: tradeoff
+  question: What are the hardest problems after sharding?
+  weak: It costs more servers.
+  s15: "Cross-shard queries must fan out, joins across different keys shuffle data, hot shards overload one node, and resharding moves live data."
+  s45: |-
+    Any query without the shard key fans out to every shard and merges partial results. Joins between tables sharded on different keys require moving rows across the network. A skewed key creates a hot shard where one machine bottlenecks while others sit idle. Finally, changing the shard key or adding shards later requires migrating data across servers cleanly.
+  followup:
+    question: How do you handle small shared tables like countries or plans in a sharded database?
+    answer: Store them as reference tables copied to every shard, so each shard can join with them locally without network trips.
+- level: scale
+  question: When should a team actually shard PostgreSQL?
+  weak: As soon as the table has a million rows.
+  s15: "Only after query tuning, indexes, pooling, read replicas and vertical scaling are no longer enough for write throughput or storage."
+  s45: |-
+    A single modern PostgreSQL server with good indexes, partitioning and read replicas handles far more traffic than most apps ever see. Sharding adds routing complexity, multi-node transactions and harder schema changes. Wait until writes, connection limits or total data size genuinely outgrow one primary machine before splitting across servers.
+  followup:
+    question: What is the difference between hash sharding and range sharding?
+    answer: Hash sharding spreads keys evenly and avoids write hotspots on sequential IDs, while range sharding keeps nearby keys together for range scans.
+
+resources:
+- title: Citus docs (distributed PostgreSQL)
+  url: https://docs.citusdata.com/en/stable/
+  kind: docs
+  level: advanced
+  minutes: 20
