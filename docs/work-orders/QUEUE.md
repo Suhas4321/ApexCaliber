@@ -7,18 +7,21 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 
 **Thin slice first** (decision 1): WO-01 → WO-03 and UI-1/UI-2 merge into `main` before any new lesson is visible. Lessons are written in parallel, but stay invisible until WO-14.
 
+**Where we are (11 Dec 2026):** WO-01, WO-02, WO-03, WO-04, WO-05 done and merged. UI-2 part 1 built (sign-off pending). Next: owner's UI-2 notes → UI-2 part 2; Claude writes WO-06; owner writes signals for hash map and stack.
+**How status is kept:** every step gets one line here the same day: *implemented (who, commit)* → *reviewed (verdict)* → *merged (commit)* → *owner signed off*. A new agent should never have to guess.
+
 **Release order:** WO-01 → WO-02 → WO-03 run one after another (each builds on the last). WO-05 (lessons) touches different files, so it can run beside them.
 
 | # | Who | What | Depends on | Status |
 | :-: | :-: | :--- | :--- | :--- |
 | WO-01 | W | [**Pattern tags in the API**](./WO-01-pattern-tags.md): read-only loader, `pattern` on every problem, `GET /api/patterns/{track}` with primary-only counts | — | **done** (accepted 11 Dec) |
 | WO-02 | W | [**Interview sets API**](./WO-02-prep-sets-api.md): sets with progress from `student_progress`, pattern hidden until solved, refresher links, set choice table, "Had an interview yet?" table | WO-01 | **done** (accepted 11 Dec) |
-| WO-03 | W | [**Mixed Review, mastery, review list, events**](./WO-03-mixed-review-mastery.md): 5-problem rounds with hidden pattern, 20-min timed mode, guesses table, 4 mastery levels, unrated solves due after 7 days (existing queue), events table | WO-01, WO-02 | **written** |
+| WO-03 | W | [**Mixed Review, mastery, review list, events**](./WO-03-mixed-review-mastery.md): 5-problem rounds with hidden pattern, 20-min timed mode, guesses table, 4 mastery levels, unrated solves due after 7 days (existing queue), events table | WO-01, WO-02 | **done** (implemented by Antigravity, reviewed and merged 11 Dec) |
 | UI-1 | C | **Static HTML mockups** (1440 + 390, light + dark): path picker, roadmap with concept rows, concept lesson page, skip check (4 questions, pass at 3), set view (concepts collapsed, refresher links), Pattern Path, mastery grid, Mixed Review with timer, "Had an interview yet?" prompt | — | **approved 11 Dec 2026** ([mockups](../ui/mockups/prep/index.html)) |
-| UI-2 | C | **Three tabs + set view + Pattern Path + mastery grid + Mixed Review + review list**, on the existing 191 problems and 14 lessons | UI-1 picked, WO-03 | **part 1 built 11 Dec** (tabs, path picker, sets, outcome question, Pattern Path); mastery grid + Mixed Review wait for WO-03; owner sign-off pending |
+| UI-2 | C | **Three tabs + set view + Pattern Path + mastery grid + Mixed Review + review list**, on the existing 191 problems and 14 lessons | UI-1 picked, WO-03 | **part 1 built 11 Dec** (tabs, path picker, sets, outcome question, Pattern Path), on `main`; **owner sign-off pending** (owner has UI changes to give). Part 2 next: mastery grid, Mixed Review screen + timer, review list (backend ready since WO-03) |
 | WO-04 | C | Schema `practice` block + `scripts/validate_dsa.py` + `plan.yaml` + pattern index (with `starters`) + **set data** `content/prep_sets/dsa.yaml` + `scripts/validate_prep_sets.py` | — | **done** |
 | WO-05 | W | **M3 Linear data structures** (6 lessons) | WO-04 | **done** (accepted with fixes 11 Dec; owner signals pending: hash map, stack) |
-| WO-06 | W | M4 Patterns on linear data (9 lessons). Core pattern → `TODO(owner)`: two-pointers, sliding-window, prefix-sums, list-pointers, monotonic-stack, binary-search, intervals, design | WO-05 merged | queued |
+| WO-06 | W | M4 Patterns on linear data (9 lessons). Core pattern → `TODO(owner)`: two-pointers, sliding-window, prefix-sums, list-pointers, monotonic-stack, binary-search, intervals, design | WO-05 merged | **not written yet** (Claude writes it next) |
 | WO-07 | W | M5 Recursion (2) + M6 Backtracking (2). Core: backtracking | WO-06 | queued |
 | WO-08 | W | M7 Trees and heaps (6). Core: tree-dfs, tree-bfs, heaps | WO-07 | queued |
 | WO-09 | W | M8 Graphs (5). Core: bfs-dfs; topological-sort is Important → TODO(owner) too | WO-08 | queued |
