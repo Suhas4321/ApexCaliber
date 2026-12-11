@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.db import get_session
@@ -19,7 +19,7 @@ from app.schemas import (
     WorldOut,
 )
 from app.services import ai_coach
-from app.services.progress_service import question_summary
+from app.services.progress_service import UNRATED_REVIEW_AFTER, question_summary
 from app.services.spaced_repetition import rust_level
 
 router = APIRouter(prefix="/api", tags=["worlds"])
@@ -65,23 +65,45 @@ def list_worlds(citadel_id: str | None = None, session: Session = Depends(get_se
 @router.get("/review", response_model=ReviewOut)
 def review_queue(session: Session = Depends(get_session), user_id: str | None = Depends(optional_student)):
     now = utcnow()
+    unrated_cutoff = now - UNRATED_REVIEW_AFTER
     rows = session.execute(
         select(Progress, Question, World)
         .join(Question, Question.slug == Progress.question_slug)
         .join(World, World.id == Question.world_id)
-        .where(Progress.next_review_at.is_not(None))
+        .where(
+            or_(
+                Progress.next_review_at.is_not(None),
+                and_(
+                    Progress.next_review_at.is_(None),
+                    Progress.solved.is_(True),
+                    Progress.solved_at <= unrated_cutoff,
+                ),
+            )
+        )
         .where(Progress.user_id == (user_id or ""))
         .order_by(Progress.next_review_at)
     ).all()
 
     due, upcoming = [], []
     for p, q, w in rows:
-        item = ReviewItem(
-            slug=q.slug, lc=q.lc, title=q.title, difficulty=q.difficulty, world_id=w.id,
-            world_name=w.name, confidence=p.confidence, next_review_at=p.next_review_at,
-            overdue_days=round((now - p.next_review_at).total_seconds() / 86400, 1),
-        )
-        (due if p.next_review_at <= now else upcoming).append(item)
+        if p.next_review_at is not None:
+            due_at = p.next_review_at
+            item = ReviewItem(
+                slug=q.slug, lc=q.lc, title=q.title, difficulty=q.difficulty, world_id=w.id,
+                world_name=w.name, confidence=p.confidence, next_review_at=due_at,
+                overdue_days=round((now - due_at).total_seconds() / 86400, 1),
+            )
+            (due if due_at <= now else upcoming).append(item)
+        elif p.solved_at is not None:
+            due_at = p.solved_at + UNRATED_REVIEW_AFTER
+            item = ReviewItem(
+                slug=q.slug, lc=q.lc, title=q.title, difficulty=q.difficulty, world_id=w.id,
+                world_name=w.name, confidence=p.confidence, next_review_at=due_at,
+                overdue_days=round((now - due_at).total_seconds() / 86400, 1),
+            )
+            due.append(item)
+
+    due.sort(key=lambda it: it.next_review_at)
 
     rusting = [
         {"world_id": w.id, "world_name": w.name, "rust": w.rust, "last_practiced_at": w.last_practiced_at}
