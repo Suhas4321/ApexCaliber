@@ -1,7 +1,9 @@
 # WO-05: M3 "Linear data structures" (6 concept lessons)
 
 > Read [`README.md`](./README.md) first (hard rules, branch, commits, checks). Then read every `# RULE` and `# STYLE` comment in [`GOLDEN_REFERENCE.lesson.yaml`](./GOLDEN_REFERENCE.lesson.yaml).
-> Branch: `wo/05-m3-linear` from `feat/dsa-concept-first`. Released by the owner on: ____
+> Branch: `wo/05-m3-linear` from `feat/dsa-concept-first`. Released by the owner on: 11 Dec 2026
+>
+> **Review 11 Dec 2026 · gate 7/7 · ACCEPT WITH FIXES.** Rejects: none. Fixed in place (`51134ef`): 2 jargon words, the hook's coupling count and the queue story (both errors were in this order). New validator rules: none.
 
 ## Files to create / change (nothing else)
 
@@ -72,7 +74,7 @@ Core pattern? **Yes** → `signals: TODO(owner)`. The validator will print `INCO
 
 ## Lesson 4: `dsa-m3-linked-list` (new)
 
-- **Hook (exact):** "A train has 12 coaches. To reach coach 9 you walk through coaches 1 to 8, yet adding a coach in the middle takes one coupling. Why is one move slow and the other fast?"
+- **Hook (exact):** "A train has 12 coaches. To reach coach 9 you walk through coaches 1 to 8, yet adding a coach in the middle only means changing two couplings. Why is one move slow and the other fast?"
 - **The one idea:** each node holds a value and an arrow (`next`) to the next node. You can't jump to position k, you walk. But once you're at a node, linking a new one after it is one step.
 - **Idea figure** (`kind: code`, `lang: text`): `head -> [3 | •] -> [7 | •] -> [1 | None]`, with the line "walk: follow next until None".
 - **Analogy (fixed):** a college treasure hunt where each clue says where the next clue is hidden. `breaks`: real clues can't be re-pointed in one move; in code, changing `next` is one assignment, and losing the only arrow to the rest loses the rest.
@@ -113,7 +115,7 @@ Core pattern? **Yes** (the stack pattern starts here) → `signals: TODO(owner)`
 - **Predict 2 (exact):** "`q = deque([1, 2, 3])`, then `q.append(4)`, then `q.popleft()`. What does `print(list(q))` show?" Choices `[1, 2, 3]` / `[2, 3, 4]` / `[1, 2, 3, 4]`; `answer: 1`.
 - **Checks:** (1) trap: why `list.pop(0)` in a loop is O(N²) in total. (2) task fit: "process print jobs in the order they arrive" → deque, vs stack, vs set.
 - **When not to use:** you need the newest item first → stack; you need the smallest first → heap (later lesson).
-- **Story (illustrative):** a support-ticket tool that served tickets with `pop(0)` and slowed during a sale (the same mechanism as the arrays draft's story, but use a **different** setting: a print-job queue in a college lab).
+- **Story (illustrative):** a backlog large enough that the O(N) shift really dominates (reviewed: a college results portal with 2 million queued events; a small print queue can't stall on `pop(0)`).
 - **Deck card:** "Why use collections.deque instead of a list for a queue?"
 - **deeper:** BFS uses a queue (later lessons); `maxlen=` for a sliding window of recent items; `queue.Queue` is for threads, not algorithms.
 - Core pattern? **No.** Write signals (for example: "process in order of arrival", "level by level", "minimum steps", "last K items").

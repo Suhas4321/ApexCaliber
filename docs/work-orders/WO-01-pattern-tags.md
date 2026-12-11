@@ -1,7 +1,9 @@
 # WO-01: Pattern tags in the API
 
 > Read [`README.md`](./README.md) first. Its branch and commit rules apply. **Its lesson rules don't** (this order is backend code).
-> Branch: `wo/01-pattern-tags` from `feat/dsa-concept-first`. Released by the owner on: ____
+> Branch: `wo/01-pattern-tags` from `feat/dsa-concept-first`. Released by the owner on: 11 Dec 2026
+>
+> **Review 11 Dec 2026 · gate 7/7 · ACCEPT.** Contract matches; one Progress query; breaking primary-only counting turns `test_primary_only_counting` red. Fixes: none.
 
 ## Goal
 
