@@ -17,10 +17,11 @@ WO-09, WO-10, WO-11 and WO-12 were reviewed and merged into `feat/dsa-concept-fi
 4. **`content/learning_paths.yaml`:** all 14 old lessons are now replaced (Claude checked: every one is in some `legacy_ids`), so **delete the whole `dsa-foundations` module**. Fix 3 below is no longer needed; drop it. Fix 4 (`contains-duplicate` → `dsa-m3-hash-map-set`) stays.
 5. **Fix 1 (skip a prerequisite whose module is planned but not live)** is no longer needed by any lesson: no lesson needs an M1 lesson. Keep the code you wrote, but test it with a temporary content folder (a 2-module `plan.yaml` with one module in `track.yaml`), not with real lessons.
 6. **Tests** (`test_dsa_switch.py`) now check: 44 DSA v3 lessons in 10 modules and no `dsa-foundations`; a learner who mastered `dsa-big-o` has `dsa-m2-big-o` mastered after sync; `dsa-hash-and-scale` → `dsa-m3-hash-map-set` as before; old id `dsa-why-production` resolves to `dsa-m0-why-dsa`; the practice and signals checks as before.
-7. **Acceptance numbers:** `validate_dsa.py content/dsa` must end `44 checked · 0 failed · 19 incomplete (TODO(owner) signals)`. Dry run: Claude's read-only count is **20 progress rows on the 14 old lessons, all mastered**; each must show `-> <new id> (mastered)`, then `removed 14 old lessons and 1 emptied modules`.
+7. **Acceptance numbers:** `validate_prep_sets.py` must print `1 checked · 0 failed`. `validate_dsa.py content/dsa` must end `44 checked · 0 failed · 19 incomplete (TODO(owner) signals)`. Dry run: Claude's read-only count is **20 progress rows on the 14 old lessons, all mastered**; each must show `-> <new id> (mastered)`, then `removed 14 old lessons and 1 emptied modules`.
 8. **Gate command:** `review_gate.py WO-14a wo/14a-switch-m3-m7` (base `feat/dsa-concept-first`, the default).
 9. **After the restart**, `/tracks/dsa` shows M0, M2 … M10 and no old "Start here" module.
-10. **Later:** only M1 is left. It has no `legacy_ids`, so Claude adds it to `track.yaml` when WO-13 is accepted. The final WO-14 check follows.
+10. **Interview-set refreshers (found by Claude 11 Dec 2026):** `content/prep_sets/dsa.yaml` has 160 `refresher:` lines that name old lesson ids (`py-dsa-recursion` 34, `py-dsa-collections` 25, `dsa-arrays-ram` 22, `py-dsa-loops` 20, `dsa-hash-and-scale` 19, `py-dsa-classes` 14, `py-dsa-numbers` 12, `dsa-strings-immutability` 8, `py-dsa-sorting` 6). Once `dsa-foundations` is gone, `validate_prep_sets.py` rule P10 fails. Replace each with its v3 lesson through the `legacy_ids` mapping (write a one-off script; do not commit it), and update the file's header comment to say refreshers are v3 lesson ids. Change nothing else in that file. `content/prep_sets/dsa.yaml` is now an allowed file for this order.
+11. **Later:** only M1 is left. It has no `legacy_ids`, so Claude adds it to `track.yaml` when WO-13 is accepted. The final WO-14 check follows.
 
 ## How the switch works today (Claude checked the code on 11 Dec 2026)
 
@@ -55,6 +56,7 @@ WO-09, WO-10, WO-11 and WO-12 were reviewed and merged into `feat/dsa-concept-fi
 | 8 | `backend/tests/test_dsa_switch.py` | **New.** Tests listed under Acceptance. |
 | 9 | `backend/tests/test_learning_paths.py` | Only tests that name the 7 removed old lessons or the old `contains-duplicate` gate: update them to the new ids, and say why in a one-line comment. |
 | 10 | `backend/tests/test_prep_sets.py` | Same rule as row 9. |
+| 11 | `content/prep_sets/dsa.yaml` | Scope change item 10 only: refresher ids → v3 ids. |
 
 One commit per row group: (1–3) content, (4–6) backend, (7) validator, (8–10) tests. `Work-Order: WO-14a` trailer on each.
 
