@@ -35,6 +35,8 @@ import TcpLifecycleSimulator, { type TcpLifecycleConfig } from './TcpLifecycleSi
 import QueryPipelineStepper, { type QueryPipelineConfig } from './QueryPipelineStepper'
 import JoinMatchSimulator, { type JoinConfig } from './JoinMatchSimulator'
 import WindowFunctionStepper, { type WindowConfig } from './WindowFunctionStepper'
+import BPlusTreeSimulator, { type BPlusTreeConfig } from './BPlusTreeSimulator'
+import IsolationTimeline, { type IsolationConfig } from './IsolationTimeline'
 import { v3Sections } from './sections'
 import './curriculum.css'
 
@@ -191,6 +193,8 @@ function SeeIt({ c }: { c: LessonV3Content }) {
           {v.simulator?.component === 'QueryPipelineStepper' && <QueryPipelineStepper config={v.simulator.config as unknown as QueryPipelineConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'JoinMatchSimulator' && <JoinMatchSimulator config={v.simulator.config as unknown as JoinConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'WindowFunctionStepper' && <WindowFunctionStepper config={v.simulator.config as unknown as WindowConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'BPlusTreeSimulator' && <BPlusTreeSimulator config={v.simulator.config as unknown as BPlusTreeConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'IsolationTimeline' && <IsolationTimeline config={v.simulator.config as unknown as IsolationConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'TrustBoundarySimulator' && <TrustBoundarySimulator config={v.simulator.config as unknown as TrustConfig} alt={v.simulator.alt} />}
           {rest.map((p, i) => <PredictCard key={i} p={p} index={i + 1} />)}
         </div>

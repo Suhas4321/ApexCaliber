@@ -1,0 +1,156 @@
+id: dbms-m3-constraints
+track: dbms
+module: dbms-m3
+title: "Constraints: let the database guard the truth"
+summary: PRIMARY KEY, FOREIGN KEY, UNIQUE, NOT NULL and CHECK let the database refuse bad rows itself. The app can have bugs and two requests can race, but the rule still holds.
+tier: B
+level: beginner
+position: 2
+minutes: 7
+prereqs: [dbms-m3-writes, dbms-m0-relations]
+sources:
+- title: PostgreSQL docs, "Constraints"
+  url: https://www.postgresql.org/docs/current/ddl-constraints.html
+- title: PostgreSQL docs, "CREATE TABLE"
+  url: https://www.postgresql.org/docs/current/sql-createtable.html
+
+question: "Two people sign up with the same email at the same moment. Your code checked that the email was free, and both checks passed. Which part of the system can still refuse the second one?"
+
+idea:
+  text: |-
+    A **constraint** is a rule the database checks on every write, whatever program sends it. If a row breaks a rule, the whole statement is refused.
+
+    `PRIMARY KEY` is unique and never empty, and `UNIQUE` forbids repeats. `NOT NULL` forbids a missing value. `CHECK (age >= 13)` tests any condition you write.
+
+    A `FOREIGN KEY` points at another table's key, so a loan cannot name a member who does not exist. `ON DELETE CASCADE` deletes the child rows when the parent goes. `ON DELETE RESTRICT` blocks the delete instead.
+  figure:
+    kind: schema
+    alt: "Two tables. members has id as primary key, email marked UNIQUE and not null, and age with a check. loans has id as primary key, member_id as a foreign key to members.id, and book."
+    caption: "Rules live in the table definition. Every program that writes here must obey them."
+    tables:
+    - name: members
+      columns:
+      - {name: id, type: integer, key: PK}
+      - {name: email, type: text, key: UNIQUE}
+      - {name: age, type: integer}
+    - name: loans
+      columns:
+      - {name: id, type: integer, key: PK}
+      - {name: member_id, type: integer, key: FK, ref: members.id}
+      - {name: book, type: text}
+
+analogy:
+  text: |-
+    Picture a doorman at the library entrance. He checks every visitor, even those who came in through the side door your app forgot about.
+
+    The app's own check is a polite sign on the door. The doorman is the constraint.
+  breaks: A doorman can be overruled by a manager. A constraint can be dropped or disabled by someone with enough rights, so guard those rights too.
+
+example:
+  text: |-
+    The table holds member 1, Asha, aged 20. Four bad writes are tried, and each is refused. They are a second row with Asha's email, a row with no email, a member aged 9, and a loan for member 99.
+
+    A valid loan for member 1 is accepted. Then member 1 is deleted. Because the loan's foreign key says `ON DELETE CASCADE`, the loan goes with her, and zero loans remain.
+  figure:
+    kind: table
+    alt: "Five attempted writes and what the database did. Duplicate email, missing email, age 9 and a loan for member 99 were refused. A valid loan for member 1 was accepted."
+    caption: "Run in SQLite on 11 Dec 2026. Each refusal is one rule at work."
+    tables:
+    - title: "attempts and results"
+      columns: [write, rule, result]
+      highlight: [result]
+      rows:
+      - cells: ["member, same email", "UNIQUE", "refused"]
+        state: removed
+      - cells: ["member, no email", "NOT NULL", "refused"]
+        state: removed
+      - cells: ["member aged 9", "CHECK age >= 13", "refused"]
+        state: removed
+      - cells: ["loan for member 99", "FOREIGN KEY", "refused"]
+        state: removed
+      - cells: ["loan for member 1", "all rules", "accepted"]
+
+visual:
+  intro: The app checks first, and the database checks last. The last check is the one that always runs.
+  figure:
+    kind: flow
+    alt: "A request goes to the app, which checks the data, then to the database, which checks the constraints, and only then to the table."
+    caption: "The app check can be skipped or can race. The database check cannot."
+    motion: draw
+    nodes:
+    - {id: request, label: Request, sub: "from any client"}
+    - {id: app, label: App check, sub: "can have bugs"}
+    - {id: db, label: Constraints, sub: "always run", accent: true}
+    - {id: table, label: Table, sub: "only valid rows"}
+    edges:
+    - {from: request, to: app}
+    - {from: app, to: db}
+    - {from: db, to: table}
+  predict:
+  - prompt: "A loan row names `member_id = 99`, but no member 99 exists, and the table has a foreign key to members. What does the database do?"
+    choices:
+    - "Stores it, and fixes the link later"
+    - "Refuses the insert"
+    - "Stores it with `member_id` set to NULL"
+    answer: 1
+    reveal: "A foreign key must point at a row that exists. Nothing is changed and the statement fails."
+  - prompt: "Member 1 has one loan, and the loan's foreign key says `ON DELETE CASCADE`. What happens to the loan when member 1 is deleted?"
+    choices:
+    - "It is deleted too"
+    - "It stays, pointing at nothing"
+    - "The delete is refused"
+    answer: 0
+    reveal: "`CASCADE` passes the delete down to the child rows. With `RESTRICT`, the delete would be refused instead."
+
+real_life:
+  use: |-
+    Put **the rules that must always be true** in the database: unique emails, required fields, valid ranges and real links between tables. Keep the app's checks too, because they give friendly messages.
+
+    The app should catch the database's error and turn it into a clear reply, such as "that email is already used".
+  story:
+    label: illustrative
+    text: |-
+      A sign-up page checked for an existing email before saving. During a busy minute, two requests for the same email passed the check together.
+
+      Two accounts were created. A `UNIQUE` rule would have refused the second one.
+
+engineer_note: Say "the app validates for friendly errors, but the database enforces the rules that must never break, so a bug or a race cannot corrupt the data."
+
+checks:
+- prompt: "Your code runs `SELECT` to see if an email exists, then `INSERT` if not. Two sign-ups arrive together. What can happen without a UNIQUE rule?"
+  choices:
+  - "The database refuses the second insert automatically"
+  - "Both checks see no row, and both inserts succeed"
+  - "The second request waits, then fails"
+  answer: 1
+  explanation: It is tempting to think the database prevents duplicates by itself. It only enforces rules you declare. With no `UNIQUE`, both inserts are valid.
+- prompt: "You need to reject any member younger than 13. Which fits best?"
+  choices:
+  - "`CHECK (age >= 13)`"
+  - "`UNIQUE (age)`"
+  - "`NOT NULL`"
+  answer: 0
+  explanation: "`NOT NULL` is tempting because it is about age being present, but it allows age 9. `UNIQUE` forbids repeats, not small values. `CHECK` tests the condition you write."
+
+deck:
+- level: core
+  question: Why put constraints in the database and not only in application code?
+  weak: Because the database is safer.
+  s15: "Many programs and scripts write to the database, and app checks can have bugs or race each other. Constraints are checked on every write, so the data stays valid whatever sends it."
+  s45: |-
+    Application code can be bypassed by a script, a second service or a bug. Two requests can also pass the same check at the same moment. A constraint runs inside the database on every write, so it cannot be skipped, and a `UNIQUE` rule settles a race in a single place. Keep app validation too, so users get clear messages instead of raw database errors.
+  followup:
+    question: What is the difference between ON DELETE CASCADE and RESTRICT?
+    answer: "`CASCADE` deletes the child rows when the parent is deleted. `RESTRICT` refuses the delete while child rows exist."
+
+resources:
+- title: PostgreSQL docs, "Constraints"
+  url: https://www.postgresql.org/docs/current/ddl-constraints.html
+  kind: docs
+  level: beginner
+  minutes: 15
+- title: PostgreSQL docs, "CREATE TABLE"
+  url: https://www.postgresql.org/docs/current/sql-createtable.html
+  kind: docs
+  level: builder
+  minutes: 15

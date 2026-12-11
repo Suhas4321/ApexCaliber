@@ -1,0 +1,156 @@
+id: dbms-m4-anomalies
+track: dbms
+module: dbms-m4
+title: "Why one big table hurts: anomalies"
+summary: When one table repeats the same fact on many rows, updates miss copies, new facts need fake rows, and deletes erase facts you wanted to keep. These three failures are called update, insert and delete anomalies.
+tier: B
+level: beginner
+position: 1
+minutes: 7
+prereqs: [dbms-m3-constraints]
+sources:
+- title: PostgreSQL docs, "Table Basics"
+  url: https://www.postgresql.org/docs/current/ddl-basics.html
+- title: PostgreSQL docs, "Constraints"
+  url: https://www.postgresql.org/docs/current/ddl-constraints.html
+
+question: "Asha changed her email, and half of her old orders still show the old address. Nothing crashed and every query ran fine. How did one customer end up with two emails?"
+
+idea:
+  text: |-
+    Imagine one wide table where every order line repeats the customer's name and email. The same fact, Asha's email, is written on every one of her rows.
+
+    That causes three **anomalies**, which means three ways the data goes wrong.
+
+    - **Update anomaly:** you change some copies and miss others.
+    - **Insert anomaly:** you cannot record a fact without a fake row, such as a new product with no order.
+    - **Delete anomaly:** deleting one row also erases a fact, such as a customer's only record.
+
+    The cause is the same each time. One fact lives in many places.
+  figure:
+    kind: table
+    alt: "One wide table of four order lines. Asha appears on two rows with the same email, and Pen with price 10 appears on three rows."
+    caption: "Asha's email is stored twice and Pen's price three times. Each repeat is a place to go wrong."
+    tables:
+    - title: "order_lines (one wide table)"
+      columns: [id, customer, email, product, price]
+      highlight: [email, price]
+      rows:
+      - cells: [1, Asha, "asha@example.com", Pen, 10]
+        group: 1
+      - cells: [2, Asha, "asha@example.com", Book, 50]
+        group: 1
+      - cells: [3, Ben, "ben@example.com", Pen, 10]
+      - cells: [4, Chen, "chen@example.com", Pen, 10]
+
+analogy:
+  text: |-
+    Think of one phone number written in five notebooks. When the number changes, you must find all five.
+
+    Miss one notebook, and now your family has two numbers for the same person.
+  breaks: Notebooks never check each other. A database can, but only if each fact has one home, which is what the next lessons build.
+
+example:
+  text: |-
+    An update changes Asha's email on row 1 only. Now a query for her emails returns two different values, and nothing in the table says which is right.
+
+    Then order 3, Ben's only order, is deleted. Ben's name and email are gone, because his details lived only in that row. A customer with no orders can never be stored here at all.
+  figure:
+    kind: table
+    alt: "The wide table after changing Asha's email on row 1 only. Row 1 shows asha.new, and row 2 still shows the old asha address."
+    caption: "Run in SQLite on 11 Dec 2026. One customer, two emails."
+    tables:
+    - title: "after UPDATE ... WHERE id = 1"
+      columns: [id, customer, email]
+      highlight: [email]
+      rows:
+      - cells: [1, Asha, "asha.new@example.com"]
+        state: added
+        note: changed
+      - cells: [2, Asha, "asha@example.com"]
+        note: stale copy
+      - cells: [3, Ben, "ben@example.com"]
+      - cells: [4, Chen, "chen@example.com"]
+
+visual:
+  intro: Count the different emails each customer has after the partial update.
+  figure:
+    kind: bars
+    unit: plain
+    caption: "Distinct emails per customer (run in SQLite, 11 Dec 2026). A customer should have 1."
+    alt: "Bar chart: Asha has 2 distinct emails, Ben has 1 and Chen has 1."
+    bars:
+    - label: Asha
+      value: 2
+    - label: Ben
+      value: 1
+    - label: Chen
+      value: 1
+  predict:
+  - prompt: "Asha has 2 rows in the wide table. You update her email on only one row. How many different emails does Asha have now?"
+    choices:
+    - "2"
+    - "1"
+    - "0"
+    answer: 0
+    reveal: "The row you did not change still holds the old email, so there are two. The table cannot tell you which one is correct."
+  - prompt: "Ben has exactly one row in the wide table. You delete it to cancel his order. What happens to Ben's email?"
+    choices:
+    - "It stays in the table"
+    - "It is deleted with the row"
+    - "It moves to another customer"
+    answer: 1
+    reveal: "His email existed only on that row, so it goes with it. This is the delete anomaly."
+
+real_life:
+  use: |-
+    Look for **anomalies** whenever you see the same value typed on many rows, such as a customer name or a product price. Ask where that fact should live once.
+
+    Some repetition is fine on purpose, for speed. A later lesson covers when to break the rule and how to keep copies in sync.
+  story:
+    label: illustrative
+    text: |-
+      A store kept products and orders in one sheet. When a product was renamed, only some rows were changed.
+
+      Reports then showed the same product under two names, and sales were split across both.
+
+engineer_note: Say "one fact in many rows gives update, insert and delete anomalies, so I give each fact one home and point to it with a key."
+
+checks:
+- prompt: "Your table repeats the customer email on every order row. A teammate suggests a script that updates every row when an email changes. Does that remove the problem?"
+  choices:
+  - "Yes, the script keeps every copy in sync"
+  - "No, any code path that forgets the script, or fails halfway, leaves two emails"
+  - "Yes, because the database repairs mismatches itself"
+  answer: 1
+  explanation: A script sounds like a full fix. But the table still allows two values, so one missed path or a half-finished run brings the problem back. Storing the email once removes the possibility.
+- prompt: "Where should a customer's email be stored so it can change in one place?"
+  choices:
+  - "On every order row, with a script to sync it"
+  - "In a customers table, with one row per customer"
+  - "In a text column of notes"
+  answer: 1
+  explanation: Copies on every order row are tempting because each row is complete. One row in a customers table makes the email a single fact. Orders then refer to it by key.
+
+deck:
+- level: core
+  question: What are update, insert and delete anomalies?
+  weak: Bugs in the database.
+  s15: "They are problems caused by repeating a fact on many rows. An update can miss copies, an insert may need a fake row, and a delete can erase a fact you wanted to keep."
+  s45: |-
+    If a table repeats a fact on many rows, the fact can disagree with itself. An update anomaly is changing some copies and missing others. An insert anomaly is being unable to record a fact, such as a new product, until a related row exists. A delete anomaly is losing a fact, such as a customer's details, when you delete the only row that held it. The fix is to store each fact once and link to it.
+  followup:
+    question: How do you fix them?
+    answer: Split the table so that each fact has one home, then link the tables with keys. This is called normalisation, and the next lesson covers its rules.
+
+resources:
+- title: PostgreSQL docs, "Table Basics"
+  url: https://www.postgresql.org/docs/current/ddl-basics.html
+  kind: docs
+  level: beginner
+  minutes: 5
+- title: PostgreSQL docs, "Constraints"
+  url: https://www.postgresql.org/docs/current/ddl-constraints.html
+  kind: docs
+  level: beginner
+  minutes: 15

@@ -1,0 +1,155 @@
+id: dbms-m6-pagination
+track: dbms
+module: dbms-m6
+title: "Pagination: why OFFSET slows down and keyset does not"
+summary: OFFSET 4000 makes the database read and throw away 4,000 rows before returning yours, so deep pages get slower. Keyset pagination remembers the last row seen and seeks straight past it, so each page costs the same.
+tier: B
+level: builder
+position: 4
+minutes: 7
+prereqs: [dbms-m6-n-plus-one]
+sources:
+- title: Use The Index, Luke, "Paging Through Results"
+  url: https://use-the-index-luke.com/no-offset
+- title: PostgreSQL docs, "LIMIT and OFFSET"
+  url: https://www.postgresql.org/docs/current/queries-limit.html
+
+question: "An infinite-scroll feed is quick on page 1 and crawls on page 400. Both pages return exactly 10 rows, so why does the database work harder for the later one?"
+
+idea:
+  text: |-
+    `LIMIT 10 OFFSET 4000` means "skip 4,000 rows, then give me 10". The database cannot jump to row 4,001. It must **produce and discard** the first 4,000, so the work grows with the page number.
+
+    **Keyset pagination**, also called a cursor, works differently. The client sends the last row it saw, such as `WHERE (created, id) > (last_created, last_id) ORDER BY created, id LIMIT 10`. With an index on those columns, the database **seeks** to that spot and reads 10 rows.
+
+    The cost of each page stays the same, however deep you go.
+  figure:
+    kind: table
+    alt: "Two queries for page 401: OFFSET skips 4000 rows then returns 10, keyset seeks past the last seen key and returns 10."
+    caption: "Same 10 rows, different work."
+    tables:
+    - title: "page 401, two ways"
+      columns: [method, query, rows read]
+      highlight: [rows read]
+      rows:
+      - cells: [OFFSET, "ORDER BY created, id LIMIT 10 OFFSET 4000", "4010"]
+      - cells: [Keyset, "WHERE (created, id) > (?, ?) ... LIMIT 10", "10"]
+
+analogy:
+  text: |-
+    "Skip the first 10,000 books and give me the next 10" means someone has to count past 10,000 books, every time.
+
+    "Start after call number QA76.9" lets the librarian walk straight to that shelf. The count never matters.
+  breaks: A librarian remembers a number only if you tell them. Keyset paging needs the client to send back the last row's key, so you cannot jump to "page 37" directly.
+
+example:
+  text: |-
+    This ran in SQLite with 5,000 rows and an index on `(created, id)`. Both queries return 10 rows. The OFFSET version is an index scan from the start, and the keyset version is a search that begins at the last seen key.
+
+    The words in the plan are the point. SCAN walks from the start. SEARCH seeks into the index.
+  figure:
+    kind: table
+    alt: "SQLite plans: OFFSET 4000 shows SCAN posts USING INDEX ip; the keyset query shows SEARCH posts USING INDEX ip (created>?)."
+    caption: "Run in SQLite on 11 Dec 2026. Row-value comparison (a, b) > (x, y) also works in PostgreSQL."
+    tables:
+    - title: "EXPLAIN QUERY PLAN"
+      columns: [query, plan]
+      highlight: [plan]
+      rows:
+      - cells: ["ORDER BY created, id LIMIT 10 OFFSET 4000", "SCAN posts USING INDEX ip"]
+      - cells: ["WHERE (created, id) > (?, ?) ... LIMIT 10", "SEARCH posts USING INDEX ip (created>?)"]
+
+visual:
+  intro: The bars count rows the database must read to return one page of 10, from the OFFSET arithmetic. It is counting, not a stopwatch.
+  figure:
+    kind: bars
+    unit: plain
+    caption: "Rows read for page 1, page 10 and page 401 (10 rows per page). Keyset reads 10 every time."
+    alt: "Bar chart: OFFSET reads 10 rows for page 1, 100 for page 10 and 4010 for page 401. Keyset reads 10 for each."
+    bars:
+    - label: offset, p1
+      value: 10
+    - label: offset, p10
+      value: 100
+    - label: offset, p401
+      value: 4010
+    - label: keyset, any
+      value: 10
+  predict:
+  - prompt: "With 10 rows per page, how many rows does `OFFSET` make the database read to return page 50?"
+    choices:
+    - "About 500 (490 skipped plus 10)"
+    - "10"
+    - "50"
+    answer: 0
+    reveal: "Page 50 skips 49 pages of 10, which is 490 rows, then returns 10. That is about 500 rows read, and it grows with every page."
+  - prompt: "Keyset pagination orders by `created` only, and several rows share the same `created` value. What can go wrong?"
+    choices:
+    - "Rows with the same value can be skipped or repeated between pages"
+    - "Nothing, ties never matter"
+    - "The query becomes slower"
+    answer: 0
+    reveal: "If the cursor is only `created`, the next page cannot tell which of the tied rows were already sent. Add a unique tie-breaker, such as `id`, so the order is total."
+
+real_life:
+  use: |-
+    Use **keyset pagination** for feeds, logs and APIs where users scroll forward. Return a `next_cursor` holding the last row's sort key, and the client sends it back for the next page.
+
+    Keep `OFFSET` for small, bounded lists where users really need "page 7 of 12". Show only what you can afford to count.
+  story:
+    label: illustrative
+    text: |-
+      A notifications API used `OFFSET` and was fine at launch. Heavy users with thousands of notifications saw the deep pages time out.
+
+      Switching to a cursor made every page cost the same. Old clients kept working because the response also kept a page field for a while.
+
+engineer_note: Say "OFFSET reads and discards every skipped row, so deep pages slow down; keyset pagination seeks past the last seen key on an index, with a unique tie-breaker, and costs the same on every page."
+
+# VERIFY: Use The Index, Luke documents keyset paging; row-value comparison (a, b) > (x, y) is supported by PostgreSQL and by SQLite 3.15 and later
+checks:
+- prompt: "Why does `OFFSET 100000 LIMIT 10` get slow?"
+  choices:
+  - "The database must read and discard 100,000 rows before returning 10"
+  - "LIMIT 10 is slow by itself"
+  - "Indexes cannot be used with OFFSET"
+  answer: 0
+  explanation: The query only returns 10 rows, which makes it look cheap. But the skipped rows are still produced and thrown away, so the work follows the offset.
+- prompt: "What must a keyset cursor include besides the sort column?"
+  choices:
+  - "A unique tie-breaker such as the primary key"
+  - "The page number"
+  - "The total row count"
+  answer: 0
+  explanation: The page number feels natural, and it is exactly what keyset paging avoids. Without a unique tie-breaker, rows sharing the same sort value can be skipped or repeated.
+
+deck:
+- level: core
+  question: Why is OFFSET pagination slow on deep pages?
+  weak: Because OFFSET is bad.
+  s15: "The database must produce and discard every skipped row. Work grows with the offset, even though the page is always 10 rows."
+  s45: |-
+    `OFFSET n` has no shortcut to row n. The database walks through the ordered rows, counts and discards n of them, then returns the page. Page 1 is cheap, and page 400 reads 4,000 extra rows. Results can also shift between requests if rows are inserted, so users may see duplicates or gaps.
+  followup:
+    question: What other problem does OFFSET have?
+    answer: If rows are added or removed while a user pages, the pages shift. A row can appear twice or be skipped.
+- level: tradeoff
+  question: What is keyset pagination and what does it give up?
+  weak: Faster pagination.
+  s15: "It filters by the last row's key and uses an index to seek, so each page costs the same. It gives up jumping to an arbitrary page number."
+  s45: |-
+    The client sends back the last row's sort key, and the query says `WHERE (sort_col, id) > (last_sort, last_id) ORDER BY sort_col, id LIMIT n`. An index on those columns lets the database seek straight to that spot. The cost per page is flat, and results do not shift. The trade-off is that you can only go to the next or previous page, not to "page 37", and you must keep a unique tie-breaker in the order.
+  followup:
+    question: How do you go to the previous page?
+    answer: Flip the comparison and the order, fetch the rows, then reverse them in code. Or keep a stack of cursors in the client.
+
+resources:
+- title: Use The Index, Luke, "Paging Through Results"
+  url: https://use-the-index-luke.com/no-offset
+  kind: article
+  level: builder
+  minutes: 10
+- title: PostgreSQL docs, "LIMIT and OFFSET"
+  url: https://www.postgresql.org/docs/current/queries-limit.html
+  kind: docs
+  level: builder
+  minutes: 5

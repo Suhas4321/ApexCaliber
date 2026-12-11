@@ -1,0 +1,169 @@
+id: dbms-m3-writes
+track: dbms
+module: dbms-m3
+title: "INSERT, UPDATE, DELETE and upserts"
+summary: INSERT adds rows, UPDATE changes them and DELETE removes them, and RETURNING hands back what changed. INSERT ... ON CONFLICT makes an import safe to run twice, and DELETE, TRUNCATE and DROP remove different amounts.
+tier: B
+level: beginner
+fast_track: true
+position: 1
+minutes: 7
+prereqs: [dbms-m1-aggregates]
+sources:
+- title: PostgreSQL docs, "INSERT"
+  url: https://www.postgresql.org/docs/current/sql-insert.html
+- title: PostgreSQL docs, "Data Manipulation"
+  url: https://www.postgresql.org/docs/current/dml.html
+
+question: "Your stock import crashes halfway, because one book code in the file already exists in the table. How can the same file run twice and still leave exactly the right stock counts?"
+
+idea:
+  text: |-
+    Three commands change data. `INSERT` adds rows, `UPDATE` changes rows, and `DELETE` removes rows. `UPDATE` and `DELETE` act on **every row** unless you add a `WHERE`.
+
+    Add `RETURNING` and the database hands back the rows it just changed. That saves a second query. PostgreSQL and recent SQLite both support it.
+
+    An **upsert** is "insert, or update if it already exists". Write `INSERT ... ON CONFLICT (key) DO UPDATE` to change the existing row, or `DO NOTHING` to skip it, and give the key a `UNIQUE` or primary-key rule.
+  figure:
+    kind: code
+    lang: sql
+    alt: "Three SQL statements: INSERT a row and return it, UPDATE a quantity with a WHERE and return it, and DELETE a row and return its key."
+    code: |-
+      INSERT INTO inventory (sku, title, qty)
+      VALUES ('B3', 'Ulysses', 2)
+      RETURNING sku, title, qty;
+
+      UPDATE inventory SET qty = qty - 1
+      WHERE sku = 'B1' RETURNING sku, qty;
+
+      DELETE FROM inventory
+      WHERE sku = 'B3' RETURNING sku;
+
+analogy:
+  text: |-
+    Think of the library's card catalogue. Adding a card, correcting a card and pulling a card out are three different jobs.
+
+    An upsert is the librarian saying: "If this book already has a card, update it. Otherwise write a new one."
+  breaks: A librarian looks at the card by eye. The database finds the existing row only through a key that is guaranteed unique.
+
+example:
+  text: |-
+    Stock is B1 Dune with 2 copies, B2 Emma with 5 and B3 Ulysses with 2. The import brings B1 with 10 more copies and a new book B4.
+
+    `ON CONFLICT (sku) DO UPDATE SET qty = inventory.qty + excluded.qty` adds 10 to B1, so it becomes 12. B4 has no conflict, so it is inserted. `excluded` means the row you tried to insert.
+  figure:
+    kind: table
+    alt: "Stock before and after an upsert import. B1 Dune goes from 2 to 12 copies, B2 and B3 are unchanged, and B4 Hamlet with 4 copies is added."
+    caption: "The conflict on B1 updates it. B4 has no conflict, so it is inserted."
+    step: "INSERT ... ON CONFLICT (sku) DO UPDATE"
+    tables:
+    - title: "inventory before"
+      columns: [sku, title, qty]
+      rows:
+      - cells: [B1, Dune, 2]
+      - cells: [B2, Emma, 5]
+      - cells: [B3, Ulysses, 2]
+    - title: "inventory after"
+      columns: [sku, title, qty]
+      highlight: [qty]
+      rows:
+      - cells: [B1, Dune, 12]
+        note: qty 2 to 12
+      - cells: [B2, Emma, 5]
+      - cells: [B3, Ulysses, 2]
+      - cells: [B4, Hamlet, 4]
+        state: added
+        note: new row
+
+visual:
+  intro: "Three commands remove data, and they remove very different amounts."
+  figure:
+    kind: table
+    alt: "Three commands compared: DELETE with WHERE removes chosen rows and keeps the table; TRUNCATE removes every row and keeps the table; DROP TABLE removes the table itself."
+    caption: "TRUNCATE is PostgreSQL syntax and is not run in the SQLite runner. DELETE ran in SQLite on 11 Dec 2026."
+    tables:
+    - title: "What each command removes"
+      columns: [command, removes, table kept]
+      highlight: [removes]
+      rows:
+      - cells: ["DELETE ... WHERE", "only the chosen rows", "yes"]
+      - cells: ["DELETE (no WHERE)", "every row, one by one", "yes"]
+      - cells: ["TRUNCATE", "every row, in one step", "yes"]
+      - cells: ["DROP TABLE", "the table itself", "no"]
+  predict:
+  - prompt: "B1 has `qty = 2`. You run `INSERT ... VALUES ('B1', 'Dune', 10) ON CONFLICT (sku) DO UPDATE SET qty = inventory.qty + excluded.qty`. What is B1's qty afterwards?"
+    choices:
+    - "10"
+    - "12"
+    - "2"
+    answer: 1
+    reveal: "The conflict turns the insert into an update. `inventory.qty` is the old 2, and `excluded.qty` is the 10 you tried to insert, so the result is 12."
+  - prompt: "A table has 4 rows. You run `UPDATE inventory SET qty = 0` with no WHERE. How many rows change?"
+    choices:
+    - "0"
+    - "1"
+    - "4"
+    answer: 2
+    reveal: "Without a `WHERE`, an `UPDATE` hits every row. Run a `SELECT` with the same `WHERE` first, and wrap risky changes in a transaction."
+
+real_life:
+  use: |-
+    Use **`ON CONFLICT`** for repeatable imports and "create or update" endpoints. Use **`RETURNING`** so an API can reply with the saved row. Keep `TRUNCATE` and `DROP` for whole tables.
+
+    Do not build an upsert by running a `SELECT` and then an `INSERT` or `UPDATE` in code. Two requests can run the check at the same moment, and both will insert.
+  story:
+    label: illustrative
+    text: |-
+      A club app imported its member list every night. When one row failed, the whole import stopped and was run again by hand.
+
+      Writing the import as an upsert let it run twice without harm, and a repeated row simply updated itself.
+
+engineer_note: Say "I make imports safe to rerun with INSERT ON CONFLICT, return the saved row with RETURNING, and I never UPDATE or DELETE without a WHERE that I have first run as a SELECT."
+
+checks:
+- prompt: "You meant to delete one cancelled order and ran `DELETE FROM orders;` with no WHERE. What happens?"
+  choices:
+  - "The database asks which row you meant"
+  - "Every row in `orders` is deleted"
+  - "Nothing, because DELETE needs a WHERE"
+  answer: 1
+  explanation: A WHERE feels required, so the last choice is tempting. But `DELETE` without it is valid and removes every row. Test the WHERE with a `SELECT` first.
+- prompt: "A nightly import must be safe to run twice and must update stock for books that already exist. Which fits best?"
+  choices:
+  - "Plain `INSERT`, and ignore the errors"
+  - "`SELECT` each row first, then `INSERT` or `UPDATE` in code"
+  - "`INSERT ... ON CONFLICT (sku) DO UPDATE`"
+  answer: 2
+  explanation: Ignoring errors skips the updates. The check-then-write version is tempting, but two runs can both pass the check before either writes. The upsert does it in one atomic statement.
+
+deck:
+- level: core
+  question: What is an upsert and how do you write one?
+  weak: Update or insert.
+  s15: "An upsert inserts a row, or updates the existing one if the key already exists. Write `INSERT ... ON CONFLICT (key) DO UPDATE SET ...`, or `DO NOTHING` to skip duplicates."
+  s45: |-
+    `INSERT ... ON CONFLICT (sku)` names the column with a `UNIQUE` or primary-key rule. If the new row would break that rule, the database runs the `DO UPDATE` branch on the existing row instead, where `excluded` is the row you tried to insert. `DO NOTHING` skips it. Because it is one statement, it is safe when two requests arrive together.
+  followup:
+    question: Why is SELECT then INSERT unsafe for the same job?
+    answer: Two requests can both see "not found" and both insert. A unique rule with an upsert lets the database settle it.
+- level: tradeoff
+  question: What is the difference between DELETE, TRUNCATE and DROP?
+  weak: They all delete things.
+  s15: "`DELETE` removes the rows you choose with `WHERE`. `TRUNCATE` empties the whole table in one step. `DROP TABLE` removes the table itself."
+  s45: |-
+    `DELETE ... WHERE` removes selected rows and can be filtered. `DELETE` with no `WHERE` removes every row, one by one. `TRUNCATE` is a PostgreSQL command that empties a whole table in one step, with no `WHERE`. `DROP TABLE` removes the table, its rows and its structure. Use the smallest command that does the job.
+  followup:
+    question: How do you stop a mistaken DELETE from being permanent?
+    answer: Run it inside a transaction and check the row count before you commit. If it is wrong, roll back.
+
+resources:
+- title: PostgreSQL docs, "INSERT"
+  url: https://www.postgresql.org/docs/current/sql-insert.html
+  kind: docs
+  level: beginner
+  minutes: 10
+- title: PostgreSQL docs, "Data Manipulation"
+  url: https://www.postgresql.org/docs/current/dml.html
+  kind: docs
+  level: beginner
+  minutes: 10

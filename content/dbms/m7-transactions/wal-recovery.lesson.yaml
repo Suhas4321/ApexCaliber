@@ -1,0 +1,159 @@
+id: dbms-m7-wal-recovery
+track: dbms
+module: dbms-m7
+title: "The write-ahead log: how a commit survives a power cut"
+summary: The database writes each change to a log before it changes the data pages. After a crash it replays the log from the last checkpoint, so every committed change comes back and unfinished ones are ignored.
+tier: B
+level: builder
+position: 2
+minutes: 7
+prereqs: [dbms-m7-acid]
+sources:
+- title: PostgreSQL docs, "Write-Ahead Logging (WAL)"
+  url: https://www.postgresql.org/docs/current/wal-intro.html
+- title: PostgreSQL docs, "WAL Configuration"
+  url: https://www.postgresql.org/docs/current/wal-configuration.html
+
+question: "A commit returns 'success', and a second later the power fails. The data files were never fully updated, yet the change is still there when the server restarts. Where was it stored?"
+
+idea:
+  text: |-
+    Updating many scattered data pages on every commit would be slow. So PostgreSQL first appends a short description of the change to the **write-ahead log (WAL)**, a file that is only ever added to. A commit is durable once its log record reaches disk.
+
+    The data pages are changed in memory and written to disk later. If the server crashes first, it **replays** the log on startup and redoes the changes that were not yet in the data files.
+
+    A **checkpoint** forces all changed pages to disk and marks a point in the log. Recovery only needs to replay from the last checkpoint.
+  figure:
+    kind: flow
+    alt: "A commit writes a log record to the WAL on disk first. Data pages are written later. After a crash, recovery replays the log from the last checkpoint."
+    caption: "Illustrative: log first, data pages later, replay after a crash."
+    motion: dot
+    nodes:
+    - {id: tx, label: Commit, sub: change made}
+    - {id: wal, label: WAL on disk, sub: append record, accent: true}
+    - {id: pg, label: Data pages, sub: written later}
+    - {id: rec, label: Crash recovery, sub: replay the log}
+    edges:
+    - {from: tx, to: wal}
+    - {from: wal, to: pg, label: later}
+    - {from: wal, to: rec, label: after crash}
+
+analogy:
+  text: |-
+    A librarian keeps a logbook. Before moving any book, they write "move book 12 to shelf C" in the book, in ink, in order.
+
+    If the lights go out mid-move, they read the logbook and finish every move that was written. Shelving can wait, but the log cannot.
+  breaks: A logbook is read by a person. The WAL is replayed automatically on startup, and it is also the stream that replicas use to copy changes, which a later lesson covers.
+
+example:
+  text: |-
+    Say the log holds three records: set A to 5 (committed), set B to 9 (committed), set C to 7 (no commit record). The server crashes after the last checkpoint.
+
+    Recovery replays A and B, because they committed. It does not keep C, because that transaction never committed.
+  figure:
+    kind: table
+    alt: "Recovery after a crash: records for A and B were committed so they are replayed and kept; the record for C had no commit so it is not kept."
+    caption: "Illustrative log. Recovery redoes committed work and ignores the rest."
+    tables:
+    - title: "WAL records after the last checkpoint"
+      columns: [record, committed, after recovery]
+      highlight: [after recovery]
+      rows:
+      - cells: ["set A = 5", "yes", "kept"]
+      - cells: ["set B = 9", "yes", "kept"]
+      - cells: ["set C = 7", "no", "not kept"]
+
+visual:
+  intro: "The same story as a table. The point is the order: log first, data later, and only committed work survives."
+  figure:
+    kind: table
+    alt: "Order of events for a commit: write log record, flush log to disk, report success, write data pages later, checkpoint."
+    caption: "Why the order matters: success is reported only after the log is on disk."
+    tables:
+    - title: "life of a commit"
+      columns: [step, event, power loss safe]
+      highlight: [power loss safe]
+      rows:
+      - cells: ["1", "write change to the log", "no"]
+      - cells: ["2", "flush the log to disk", "now yes"]
+      - cells: ["3", "report COMMIT success", "yes"]
+      - cells: ["4", "write data pages later", "yes"]
+      - cells: ["5", "checkpoint", "yes"]
+  predict:
+  - prompt: "The server reported COMMIT success, then lost power before the data pages were written. Is the change lost?"
+    choices:
+    - "No, the log record was already on disk, so recovery replays it"
+    - "Yes, only data pages count"
+    - "It depends on the table size"
+    answer: 0
+    reveal: "Success is reported only after the log is flushed to disk. On restart, recovery replays the log and redoes the change."
+  - prompt: "What does a checkpoint give you?"
+    choices:
+    - "A shorter recovery, because replay can start from the checkpoint"
+    - "A backup of the whole database"
+    - "Faster commits"
+    answer: 0
+    reveal: "At a checkpoint all changed pages are on disk, so older log is no longer needed for recovery. A checkpoint is not a backup, and it costs I/O rather than saving it."
+
+real_life:
+  use: |-
+    This is why commits are fast and safe together: one append to the log, not many random page writes. It is also why disks with a **fast, honest flush** matter for databases.
+
+    The same log feeds **replicas** and **point-in-time recovery**, which later lessons cover.
+  story:
+    label: illustrative
+    text: |-
+      A small team's server rebooted after a power cut. They braced for lost orders.
+
+      The database started, replayed its log for a few seconds, and every order that had returned success was still there.
+
+engineer_note: Say "the WAL records each change before the data pages change, so a commit is durable once the log is flushed, and recovery replays the log from the last checkpoint."
+
+# VERIFY: PostgreSQL docs, wal-intro: changes to data files must be written only after they have been logged; checkpoints guarantee the data files contain all information written before the checkpoint (wal-configuration)
+checks:
+- prompt: "Why does a database write to the log before the data pages?"
+  choices:
+  - "A log append is one cheap sequential write, and it is enough to rebuild the pages after a crash"
+  - "Data pages are always larger than the log"
+  - "To make queries faster"
+  answer: 0
+  explanation: Writing the data pages first feels more direct. But many scattered page writes are slow, and a crash in the middle would leave them half done. The log is the safe, quick record.
+- prompt: "After a crash, which transactions does recovery keep?"
+  choices:
+  - "Those with a commit record in the log"
+  - "All transactions that started"
+  - "Only the last one"
+  answer: 0
+  explanation: Keeping everything that started sounds safest, but unfinished work would be half applied. Only committed transactions are redone.
+
+deck:
+- level: core
+  question: What is the write-ahead log and why does it exist?
+  weak: A log of changes.
+  s15: "Changes are appended to the log before the data pages change. A commit is durable when its log record is on disk, and recovery replays the log."
+  s45: |-
+    The write-ahead log is an append-only record of every change. The rule is log first, data second. Because a log append is sequential and cheap, commits are fast, and the data pages can be written later in the background. After a crash the database replays the log from the last checkpoint, redoing committed work.
+  followup:
+    question: What does a checkpoint do?
+    answer: It flushes all changed pages to disk and records a point in the log, so recovery only has to replay from there.
+- level: tradeoff
+  question: What other jobs does the WAL do?
+  weak: Nothing.
+  s15: "It feeds replicas, which replay the same log, and it enables point-in-time recovery from a base backup plus the archived log."
+  s45: |-
+    Because the log describes every change in order, a replica can follow the primary by replaying it. A base backup plus the archived log can rebuild the database to any moment. The cost is extra disk writes, and old log files must be kept or archived until they are no longer needed. A busy database can produce a lot of WAL.
+  followup:
+    question: Does synchronous commit change durability?
+    answer: Turning it off lets the server report success before the log is flushed. It is faster, but a crash can lose the last few commits.
+
+resources:
+- title: PostgreSQL docs, "Write-Ahead Logging (WAL)"
+  url: https://www.postgresql.org/docs/current/wal-intro.html
+  kind: docs
+  level: builder
+  minutes: 8
+- title: PostgreSQL docs, "WAL Configuration"
+  url: https://www.postgresql.org/docs/current/wal-configuration.html
+  kind: docs
+  level: advanced
+  minutes: 12

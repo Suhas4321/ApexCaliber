@@ -1,0 +1,177 @@
+id: dbms-m1-logical-order
+track: dbms
+module: dbms-m1
+title: "Logical query order: FROM to LIMIT"
+summary: SQL reads a query from FROM to LIMIT, not from top to bottom. Knowing that order explains why a SELECT alias fails inside WHERE.
+tier: A
+level: beginner
+fast_track: true
+position: 1
+minutes: 7
+prereqs: [dbms-m0-first-query]
+sources:
+- title: Julia Evans, "SQL queries don't start with SELECT"
+  url: https://jvns.ca/blog/2019/10/03/sql-queries-don-t-start-with-select/
+- title: PostgreSQL docs, "SELECT"
+  url: https://www.postgresql.org/docs/current/sql-select.html
+
+question: "You write `SELECT name, salary * 12 AS yearly FROM employees WHERE yearly > 500000`. You named `yearly` on line 1, so why does PostgreSQL say `column \"yearly\" does not exist` on line 3?"
+
+idea:
+  text: |-
+    You write `SELECT` at the top of a query, because you want to see the columns first. Yet SQL doesn't read a query from top to bottom.
+
+    SQL reads `FROM` and `JOIN` first to gather the rows. Next come `WHERE`, `GROUP BY` and `HAVING`. Only then does `SELECT` pick columns and create aliases, followed by `ORDER BY` and `LIMIT`.
+
+    That's why `yearly` doesn't exist when `WHERE` runs. You can use `yearly` in `ORDER BY`, because `ORDER BY` runs after `SELECT`.
+  figure:
+    kind: flow
+    alt: "Six stages of a SQL query in logical order: FROM and JOIN, then WHERE, then GROUP BY and HAVING, then SELECT, then ORDER BY, then LIMIT."
+    caption: Logical order from input tables to final rows. SELECT comes after WHERE, GROUP BY and HAVING.
+    motion: draw
+    nodes:
+    - {id: fj, label: "1. FROM / JOIN", sub: gather rows}
+    - {id: wh, label: "2. WHERE", sub: filter rows}
+    - {id: gh, label: "3. GROUP / HAVING", sub: make groups}
+    - {id: se, label: "4. SELECT", sub: "pick cols & alias", accent: true}
+    - {id: ob, label: "5. ORDER BY", sub: sort result}
+    - {id: li, label: "6. LIMIT", sub: keep top rows}
+    edges:
+    - {from: fj, to: wh}
+    - {from: wh, to: gh}
+    - {from: gh, to: se}
+    - {from: se, to: ob}
+    - {from: ob, to: li}
+
+analogy:
+  text: |-
+    Think of an assembly line in a factory. Each station takes the tray from the station before it, does one job, and passes the tray on.
+
+    The labelling station (`SELECT`) only stamps new labels near the end. An earlier inspection station (`WHERE`) can't read a label that hasn't been stamped yet.
+  breaks: |-
+    A factory moves parts along one belt in strict order. A database planner can reorder steps or skip work with an index, as long as the final rows stay identical (module 6).
+
+example:
+  text: |-
+    Suppose `employees` has six rows. Asha (52000) and Ben (61000) are in Sales; Chen (38000), Dina (45000) and Eli (47000) are in Support; Faye (70000) has a `NULL` (unknown) department.
+
+    We ask for departments with at least two staff earning over 40000, sorted by average pay, keeping the top one. `FROM` and `JOIN` drop Faye because `NULL` matches nothing, leaving five rows.
+
+    `WHERE` drops Chen (38000), leaving four rows. `GROUP BY` and `HAVING` keep Sales and Support (two rows each). `SELECT` builds the columns, `ORDER BY` puts Sales (56500) first, and `LIMIT 1` keeps Sales alone.
+  figure:
+    kind: table
+    alt: "The six employee rows reduced step by step to one output row: Sales with 2 staff and 56500 average pay."
+    caption: Six input rows narrow down through JOIN, WHERE, GROUP BY, HAVING, ORDER BY and LIMIT.
+    step: "JOIN, WHERE > 40000, GROUP BY, LIMIT 1"
+    tables:
+    - title: employees
+      columns: [name, dept_id, salary]
+      rows:
+      - cells: [Asha, 1, 52000]
+      - cells: [Ben, 1, 61000]
+      - cells: [Chen, 2, 38000]
+        state: removed
+        note: "38000 <= 40000"
+      - cells: [Dina, 2, 45000]
+      - cells: [Eli, 2, 47000]
+      - cells: [Faye, null, 70000]
+        state: removed
+        note: "NULL matches nothing"
+    - title: result
+      columns: [dept, staff, avg_pay]
+      rows:
+      - cells: [Sales, 2, 56500]
+
+visual:
+  intro: Step through the query clause by clause, then switch to the second query to test a SELECT alias inside WHERE.
+  simulator:
+    component: QueryPipelineStepper
+    alt: "Interactive SQL pipeline stepper showing each clause highlighted in written order alongside the rows it produces."
+    config:
+      query: groups
+  predict:
+  - prompt: "You have six employee rows with salaries 38000 to 70000. You want departments with at least two staff: `SELECT d.name, COUNT(*) FROM ... WHERE COUNT(*) >= 2`. Why does PostgreSQL reject `COUNT(*)` in `WHERE`?"
+    choices:
+    - COUNT(*) is too slow inside WHERE
+    - WHERE runs before GROUP BY, so the groups don't exist yet
+    - COUNT(*) can only appear inside ORDER BY
+    answer: 1
+    reveal: "WHERE filters single rows before GROUP BY groups them. At the WHERE step, COUNT(*) doesn't exist yet. Move the group test to HAVING, which runs after GROUP BY."
+
+real_life:
+  use: |-
+    Every backend engineer hits `column "..." does not exist` when filtering on a computed column or an aggregate. Knowing the logical order lets you spot the fix in seconds: move row conditions with raw expressions to `WHERE`, and move group conditions to `HAVING`.
+  story:
+    label: illustrative
+    text: |-
+      A developer wrote a reporting endpoint locally on SQLite, filtering `WHERE yearly > 500000` using a `SELECT` alias. All unit tests passed.
+
+      On staging, which ran PostgreSQL, the endpoint crashed with `column "yearly" does not exist`. SQLite allows a `SELECT` alias in `WHERE`, while PostgreSQL and the SQL standard forbid it. Rewriting `WHERE salary * 12 > 500000` fixed both.
+
+engineer_note: SQL reads FROM and JOIN first, then WHERE, GROUP BY, HAVING, SELECT, ORDER BY and LIMIT. Never rely on a SELECT alias inside WHERE or HAVING, even if SQLite lets it pass.
+
+checks:
+- prompt: "Which clause runs right after SELECT in SQL's logical order?"
+  choices:
+  - GROUP BY
+  - WHERE
+  - ORDER BY
+  answer: 2
+  explanation: WHERE and GROUP BY run before SELECT, so neither can see SELECT aliases. ORDER BY runs right after SELECT, which is why sorting by a column alias works.
+- prompt: "You want to keep only customers whose total order amount is over 500. Where does `SUM(amount) > 500` belong?"
+  choices:
+  - In WHERE, before GROUP BY
+  - In HAVING, after GROUP BY
+  - In LIMIT, at the end
+  answer: 1
+  explanation: WHERE checks single rows before any groups exist, so it can't compute a group's SUM. HAVING runs after GROUP BY and filters the finished groups.
+
+deck:
+- level: core
+  question: In what logical order does SQL read a SELECT query?
+  weak: It reads SELECT first, then FROM and WHERE.
+  s15: SQL reads FROM and JOIN first, then WHERE, GROUP BY, HAVING, SELECT, ORDER BY and LIMIT. That order decides which columns and aliases each clause can see.
+  s45: |-
+    Although we write SELECT first, SQL processes the query logically from FROM to LIMIT. First FROM and JOIN gather and combine the rows. Next WHERE removes single rows that fail its test. Then GROUP BY collects rows into groups, and HAVING removes groups that fail its test. Only then does SELECT compute output expressions and create column aliases. Finally ORDER BY sorts the result (and can use SELECT aliases) and LIMIT keeps the first rows.
+  followup:
+    question: Does the database always execute those steps in that exact order?
+    answer: No. The logical order fixes what the query means, not the physical plan. The planner can use an index or push filters down as long as the result is identical.
+- level: why
+  question: Why can you use a SELECT alias in ORDER BY, but not in WHERE?
+  weak: Because WHERE doesn't support aliases.
+  s15: Because WHERE runs before SELECT, so the alias doesn't exist yet. ORDER BY runs after SELECT, when the alias is already defined.
+  s45: |-
+    Every clause only sees the columns produced by earlier logical steps. When WHERE runs, only the columns from FROM and JOIN exist. SELECT hasn't evaluated its expressions or assigned AS aliases yet, so PostgreSQL raises "column does not exist". By the time ORDER BY runs, SELECT has already produced the new column names, so ORDER BY can sort by them. Note that SQLite is permissive and accepts SELECT aliases in WHERE, which hides this bug until you run on PostgreSQL.
+  followup:
+    question: How do you avoid repeating a long expression in both SELECT and WHERE?
+    answer: Compute the expression inside a subquery or CTE (WITH), then filter on the alias in the outer query's WHERE.
+- level: tradeoff
+  question: When should a filter go in WHERE versus HAVING?
+  weak: Always use HAVING because it handles everything.
+  s15: Tests on single rows go in WHERE; tests on aggregates go in HAVING. PostgreSQL won't even let HAVING test a raw column that isn't grouped.
+  s45: |-
+    WHERE tests individual rows before grouping, while HAVING tests whole groups after GROUP BY. A condition on a raw column like `salary > 40000` belongs in WHERE. In HAVING, PostgreSQL rejects it, because one group holds many salaries and "the" salary isn't defined (SQLite quietly picks one row's value). Dropping rows in WHERE also means less work for GROUP BY. Reserve HAVING for conditions on aggregates like `COUNT(*) >= 2` or `SUM(amount) > 500`.
+  followup:
+    question: Can a query have both WHERE and HAVING?
+    answer: Yes. WHERE drops unwanted rows first, GROUP BY groups the survivors, and HAVING drops unwanted groups.
+- level: scale
+  question: A report groups 10 million orders by customer, then keeps one customer with `HAVING customer_id = 42`. What would you change?
+  weak: HAVING is slower syntax.
+  s15: Move the test to WHERE. It's about single rows, so the database can drop every other customer before grouping, often by jumping to them with an index.
+  s45: |-
+    `HAVING customer_id = 42` is legal because `customer_id` is the group key, but it reads as "group everyone, then throw away all but one group". Written as `WHERE customer_id = 42`, the database can discard the other rows first, or find customer 42's rows directly with an index on that column (module 5). Then GROUP BY only has one customer's orders to sum. Keep HAVING for tests that need the finished group, like `COUNT(*) >= 2`.
+  followup:
+    question: Doesn't PostgreSQL fix this by itself?
+    answer: Often it does, by moving a HAVING test with no aggregate into WHERE. Write it in WHERE anyway, so the intent is clear to people and to every database.
+
+resources:
+- title: Julia Evans, "SQL queries don't start with SELECT"
+  url: https://jvns.ca/blog/2019/10/03/sql-queries-don-t-start-with-select/
+  kind: article
+  level: beginner
+  minutes: 5
+- title: PostgreSQL docs, "SELECT"
+  url: https://www.postgresql.org/docs/current/sql-select.html
+  kind: docs
+  level: builder
+  minutes: 15

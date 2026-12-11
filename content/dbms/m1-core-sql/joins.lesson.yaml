@@ -1,0 +1,170 @@
+id: dbms-m1-joins
+track: dbms
+module: dbms-m1
+title: "Joins: matching rows across tables"
+summary: A join pairs rows from two tables and keeps the pairs that pass ON. Duplicate keys multiply rows, NULL never matches NULL, and outer joins keep unmatched rows with NULLs on the missing side.
+tier: A
+level: beginner
+fast_track: true
+position: 4
+minutes: 8
+prereqs: [dbms-m0-relations, dbms-m1-logical-order]
+sources:
+- title: Lukas Eder, "Say NO to Venn diagrams when explaining JOINs"
+  url: https://blog.jooq.org/say-no-to-venn-diagrams-when-explaining-joins/
+- title: PostgreSQL docs, "SELECT"
+  url: https://www.postgresql.org/docs/current/sql-select.html
+
+question: "Your orders page needs each order together with its customer's name. Customers live in one table and orders in another, and Ben placed two orders. Why does joining them make Ben appear twice?"
+
+idea:
+  text: |-
+    A **join** pairs every row from the left table with every row from the right. It then keeps the pairs that pass the `ON` test, such as `customers.id = orders.customer_id`.
+
+    Think of a pair grid, not Venn circles. Venn circles suggest unique items, whereas joins **multiply rows**: Ben matches orders 11 and 12, so Ben appears twice.
+
+    Most join types differ only in which unmatched rows they keep.
+
+    - **`INNER JOIN`** keeps only matching pairs.
+    - **`LEFT JOIN`** keeps matching pairs plus unmatched left rows, with `NULL` on the right.
+    - **`RIGHT JOIN`** keeps matching pairs plus unmatched right rows, with `NULL` on the left.
+    - **`FULL JOIN`** keeps unmatched rows from both sides.
+    - **`CROSS JOIN`** skips `ON` and keeps every pair.
+  figure:
+    kind: code
+    alt: "A LEFT JOIN query pairing each customer with their orders using ON c.id = o.customer_id."
+    lang: sql
+    code: |-
+      SELECT c.id, c.name,
+             o.id AS order_id, o.amount
+      FROM customers c
+      LEFT JOIN orders o ON c.id = o.customer_id;
+
+analogy:
+  text: |-
+    Picture a party host holding a guest list on the left and a coat-check list on the right. An inner match lists only guests whose coat tag matches; a left match keeps every guest, even one who checked no coat.
+  breaks: |-
+    At a party, each guest still takes one seat. In SQL, if Ben checked two coats (two orders), Ben appears twice in the result—once per matching pair.
+
+example:
+  text: |-
+    Take four customers: 1 Asha, 2 Ben, 3 Chen and 4 Dina. Take five orders: 10 for customer 1, 11 and 12 for 2, 13 with `NULL`, and 14 for 4.
+
+    `INNER JOIN` keeps the four matching pairs: Asha with 10, Ben twice (11 and 12), and Dina with 14. Chen has no orders. Order 13 has `customer_id = NULL` (unknown), which never equals anything—not even another `NULL`.
+
+    `LEFT JOIN` adds `(3, Chen, NULL, NULL)`. `RIGHT JOIN` adds `(NULL, NULL, 13, 60)`. `FULL JOIN` keeps both extras (six rows), and `CROSS JOIN` returns all `4 x 5 = 20` pairs.
+  figure:
+    kind: table
+    alt: "Result of customers LEFT JOIN orders: Asha with order 10, Ben twice with orders 11 and 12, Dina with order 14, and Chen added with NULL order columns."
+    caption: "LEFT JOIN keeps Ben twice (two matching orders) and adds Chen with NULL order columns."
+    tables:
+    - title: "customers LEFT JOIN orders"
+      columns: [c.id, name, o.id, amount]
+      rows:
+      - cells: [1, Asha, 10, 300]
+      - cells: [2, Ben, 11, 150]
+      - cells: [2, Ben, 12, 90]
+      - cells: [4, Dina, 14, 200]
+      - cells: [3, Chen, null, null]
+        state: added
+        note: no orders
+
+visual:
+  intro: Switch between INNER, LEFT, RIGHT, FULL and CROSS to see which cells in the 4 × 5 pair grid enter the output.
+  simulator:
+    component: JoinMatchSimulator
+    alt: "Interactive 4 by 5 customer-by-order pair grid and resulting join output table for INNER, LEFT, RIGHT, FULL and CROSS joins."
+    config: {}
+  predict:
+  - prompt: "Customers has 4 rows (`1 Asha, 2 Ben, 3 Chen, 4 Dina`). Orders has 5 rows: customer 1 has one order, customer 2 has two orders, customer 4 has one order, and order 13 has `customer_id = NULL`. `customers INNER JOIN orders` returns 4 rows. Ben (customer 2) places a third order. How many rows does the inner join return now?"
+    choices:
+    - "4"
+    - "5"
+    - "6"
+    answer: 1
+    reveal: "Each new matching pair is a new row. Ben now matches three orders, so Ben appears three times, and the inner join grows from 4 rows to 5. Joins never collapse duplicate matches."
+  - prompt: "Two tables each have a row whose join column is `NULL`. Does `INNER JOIN ... ON a.k = b.k` match those two rows?"
+    choices:
+    - Yes, because both keys are NULL
+    - No, because NULL never equals anything, not even NULL
+    - Only in a LEFT JOIN
+    answer: 1
+    reveal: "NULL means unknown, so `NULL = NULL` is unknown, not true. Order 13 never matches in INNER, LEFT, RIGHT or FULL; it only appears in RIGHT and FULL as an unmatched row."
+
+real_life:
+  use: |-
+    Almost every API endpoint uses a join to combine rows, such as an order with its customer. Remember that joins multiply matching rows. Joining two child tables at once can inflate `SUM(amount)` if you don't aggregate first.
+  story:
+    label: illustrative
+    text: |-
+      A billing report joined `customers` to both `orders` and `support_tickets` in one query, then ran `SUM(orders.amount)`. Customers with three support tickets had every order summed three times.
+
+      Nobody noticed until finance compared the report to bank deposits. Splitting the counts or aggregating before joining fixed the multiplication.
+
+engineer_note: Think of joins as matching row pairs, not Venn circles. Always check whether duplicate keys on either side will multiply rows before you aggregate.
+
+checks:
+- prompt: "Table A has 4 rows and table B has 5 rows. How many rows does `A CROSS JOIN B` return?"
+  choices:
+  - "9"
+  - "20"
+  - "4"
+  answer: 1
+  explanation: Adding 4 + 5 gives 9, which is a common guess. CROSS JOIN pairs every row of A with every row of B with no ON condition, so 4 × 5 = 20 rows.
+- prompt: "You want every customer, even those with zero orders, and you put `WHERE orders.amount > 100` after a `LEFT JOIN`. What happens to Chen, whose `orders.amount` is `NULL`?"
+  choices:
+  - Chen is removed, turning the LEFT JOIN into an INNER JOIN
+  - SQL raises an error
+  - Chen stays with amount NULL
+  answer: 0
+  explanation: "WHERE runs after JOIN (lesson 1). For Chen's NULL row, `NULL > 100` is unknown, so WHERE removes Chen. Put `orders.amount > 100` inside `ON` if you still want Chen kept."
+
+deck:
+- level: core
+  question: What is the difference between INNER, LEFT, RIGHT, FULL and CROSS joins?
+  weak: They combine tables in different ways.
+  s15: INNER keeps only pairs that match ON. LEFT keeps unmatched left rows (with NULLs on the right); RIGHT keeps unmatched right rows; FULL keeps both; CROSS keeps all `M × N` pairs without checking ON.
+  s45: |-
+    Every join except CROSS tests pairs of rows against an ON condition. INNER JOIN outputs only pairs where ON is true. LEFT JOIN keeps every INNER row plus any left-table row that matched nothing, padding the right columns with NULL. RIGHT JOIN does the same for the right table, and FULL JOIN keeps unmatched rows from both sides. CROSS JOIN skips ON completely and returns every possible pair from the two tables.
+  followup:
+    question: Does a `NULL` join key ever match another `NULL` join key in `ON a.k = b.k`?
+    answer: No. `NULL = NULL` evaluates to unknown, not true, so the pair fails `ON`. In outer joins, those rows appear as unmatched with NULLs on the other side.
+- level: why
+  question: Why are Venn diagrams misleading for explaining SQL joins?
+  weak: Because joins aren't sets.
+  s15: "Venn circles imply each item appears at most once. In SQL, joins pair rows: one customer with two orders produces two rows, and a `CROSS JOIN` has no circle equivalent at all."
+  s45: |-
+    A Venn diagram shows overlapping sets where an element is either inside or outside. SQL tables are multisets of rows, and a join produces matching pairs. When a customer has two matching orders, they appear twice in the output—something a Venn diagram hides. Two tables with many matching keys can even output more rows than either input table. Thinking in terms of a left-by-right pair grid explains duplicate multiplication, `CROSS JOIN`, and `NULL` non-matches naturally.
+  followup:
+    question: When *does* a Venn diagram fit SQL?
+    answer: Set operations that stack results with matching columns—`UNION`, `INTERSECT` and `EXCEPT` (lesson 6).
+- level: tradeoff
+  question: When putting a filter on the right table of a `LEFT JOIN`, should it go in `ON` or in `WHERE`?
+  weak: Put all filters in WHERE.
+  s15: Put it in `ON` if you want to keep unmatched left rows with NULLs; put it in `WHERE` only if you want to drop them (which turns the `LEFT JOIN` into an `INNER JOIN`).
+  s45: |-
+    Because SQL reads `JOIN` before `WHERE`, filtering the right table in `ON` restricts which right rows can match while still preserving every left row in a `LEFT JOIN`. Putting `WHERE orders.amount > 100` after the join tests the `NULL` rows produced for customers with no matching orders. Since `NULL > 100` is unknown, `WHERE` deletes those rows and silently collapses your `LEFT JOIN` into an `INNER JOIN`. Keeping the condition in `ON` preserves the left rows as intended.
+  followup:
+    question: Does `ON` vs `WHERE` make the same difference for an `INNER JOIN`?
+    answer: No. In an `INNER JOIN`, unmatched rows are dropped either way, so a condition in `ON` and in `WHERE` return the same rows.
+- level: scale
+  question: What goes wrong when you join two one-to-many child tables in a single query before aggregating?
+  weak: The query becomes slow.
+  s15: Matching rows multiply across both child tables, so `SUM` and `COUNT` overcount every parent row. Aggregate or deduplicate one side first before joining.
+  s45: |-
+    Suppose customer 2 has two orders and three support tickets. Joining `customers` to `orders` and `tickets` in one query creates `2 × 3 = 6` rows for customer 2. Running `SUM(orders.amount)` on that joined result counts each order three times, silently tripling revenue. Fix it by computing each child summary in its own subquery or CTE first, then joining the one-row-per-customer summaries together.
+  followup:
+    question: Why do people rarely catch this bug in small test fixtures?
+    answer: Test fixtures often give each user one order and one ticket (`1 × 1 = 1`), where multiplication stays invisible until production data has multiple children.
+
+resources:
+- title: Lukas Eder, "Say NO to Venn diagrams when explaining JOINs"
+  url: https://blog.jooq.org/say-no-to-venn-diagrams-when-explaining-joins/
+  kind: article
+  level: beginner
+  minutes: 8
+- title: PostgreSQL docs, "SELECT"
+  url: https://www.postgresql.org/docs/current/sql-select.html
+  kind: docs
+  level: builder
+  minutes: 15

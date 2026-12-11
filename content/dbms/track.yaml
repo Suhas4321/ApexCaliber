@@ -18,3 +18,137 @@ modules:
     tradeoffs:
     - A database adds a server to run and a language to learn. For data that many users share, that cost is far smaller than the bugs of hand-made files.
     candidate_trap: Using a name or email as the primary key. People change both, and every table that points at the old value breaks. Use a meaningless id that never changes.
+- id: dbms-m1
+  folder: m1-core-sql
+  title: 'Reading data: core SQL'
+  summary: How SQL reads a query from FROM to LIMIT, how NULL behaves in comparisons and aggregates, how GROUP BY and HAVING summarise rows, and how joins match rows across tables.
+  position: 2
+  cue_card:
+    elevator_pitch: SQL reads a query in logical order from FROM to LIMIT, not from top to bottom. In that flow, NULL means unknown, aggregates collapse groups after WHERE filters rows, and joins match pairs of rows by an ON condition.
+    pillars:
+    - SQL reads FROM and JOIN first, then WHERE, GROUP BY, HAVING, SELECT, ORDER BY and LIMIT. A SELECT alias isn't ready when WHERE runs.
+    - NULL means unknown, so any comparison with NULL is unknown. Use IS NULL, COALESCE, NULLIF and NOT EXISTS instead of = NULL or NOT IN.
+    - WHERE filters single rows before grouping; HAVING filters groups after GROUP BY. COUNT(*) counts every row, while COUNT(col) skips NULL.
+    - A join pairs rows across two tables and keeps pairs that pass ON. Duplicate keys multiply rows, and NULL never matches NULL.
+    tradeoffs:
+    - Standard SQL's logical order forces you to repeat an expression in WHERE instead of reusing a SELECT alias, or wrap it in a subquery. In return, every clause has clear inputs and predictable column scope.
+    candidate_trap: Using NOT IN against a column that can contain NULL. One NULL turns every row's test into unknown, so the query returns zero rows. Use NOT EXISTS instead.
+- id: dbms-m2
+  folder: m2-window-functions
+  title: 'Analytical SQL: window functions'
+  summary: How window functions rank, compare and total rows without collapsing them, how to find streaks and duplicates, and how a recursive WITH walks trees of any depth.
+  position: 3
+  cue_card:
+    elevator_pitch: A window function adds a per-group value to every row without collapsing rows. OVER (PARTITION BY ... ORDER BY ...) picks the group and its order, and the same tool finds ranks, previous rows, running totals, streaks and duplicates.
+    pillars:
+    - A window function keeps every row. PARTITION BY splits rows into groups, ORDER BY inside OVER orders each group, and an empty OVER () means the whole table.
+    - ROW_NUMBER never repeats, RANK repeats on ties and skips, and DENSE_RANK repeats and never skips. Filter on a rank in an outer query, because WHERE runs before windows.
+    - LAG and LEAD read the previous or next row. A running SUM with ORDER BY counts every tied row together, so add a unique tie-breaker.
+    - Streaks use day minus ROW_NUMBER, duplicates use ROW_NUMBER per group, and a recursive WITH repeats a join until no new rows appear.
+    tradeoffs:
+    - A window function reads the table once and keeps the detail rows, but the database must sort or group each partition. A huge partition can dominate the time, so filter first with WHERE.
+    candidate_trap: Using ROW_NUMBER for a top-N list when ties matter. The tied row that loses is picked by chance, so use RANK or DENSE_RANK, or add a unique tie-breaker.
+- id: dbms-m3
+  folder: m3-writing-data
+  title: Writing data safely
+  summary: How INSERT, UPDATE, DELETE and upserts change rows, how constraints and data types keep the data valid, why parameterized queries stop SQL injection, and what DDL, DML, DCL and TCL mean.
+  position: 4
+  cue_card:
+    elevator_pitch: Writes need a WHERE and a safe retry, rules belong in the database as constraints, money needs an exact type, and user text must travel as a parameter and never inside the SQL string.
+    pillars:
+    - INSERT, UPDATE and DELETE act on every row without a WHERE. RETURNING hands back what changed, and INSERT ON CONFLICT makes an import safe to run twice.
+    - Constraints (PRIMARY KEY, FOREIGN KEY, UNIQUE, NOT NULL, CHECK) are checked on every write, so a bug or a race in the app cannot break the rule.
+    - Use numeric or integer paise for money because floating point is inexact, and timestamptz for moments in time.
+    - Joining user text into SQL lets it run as SQL. Parameterized queries keep values apart from the command, and column names need an allow-list.
+    tradeoffs:
+    - Database rules add a little work on each write and need a clear error message in the app. In return, no bug, script or race can store a row that breaks the rule.
+    candidate_trap: Checking for a duplicate with a SELECT and then inserting. Two requests pass the check together, so add a UNIQUE rule and use ON CONFLICT.
+- id: dbms-m4
+  folder: m4-schema-design
+  title: Schema design
+  summary: Why one big table goes wrong, how normal forms give every fact one home, when to copy data on purpose, how to model 1:1, 1:N and M:N links, and what views, materialized views and triggers are for.
+  position: 5
+  cue_card:
+    elevator_pitch: Give each fact one home and point to it with a key. Break that rule only for a measured slow read, and then keep the copy in sync in the same transaction.
+    pillars:
+    - Repeating a fact on many rows causes update, insert and delete anomalies. The fix is to split the table and link the parts by key.
+    - 1NF is one value per cell, 2NF is every column depending on the whole key, and 3NF is depending on the key and nothing else.
+    - One-to-many puts a foreign key on the many side. Many-to-many needs a junction table. Soft delete adds a deleted_at filter to every query.
+    - A view re-runs its query on every read. A materialized view stores the result and is stale until REFRESH, and CONCURRENTLY needs a unique index.
+    tradeoffs:
+    - A normalised design needs more tables and joins on reads. In return every fact has one home, so updates are simple and consistent.
+    candidate_trap: Copying a counter or name onto many rows for speed before measuring. The copy goes stale the first time one code path forgets to update it.
+- id: dbms-m5
+  folder: m5-storage-indexes
+  title: Storage and indexes
+  summary: How a table is stored as pages, why a lookup without an index reads everything, how a B-tree finds a row in a few steps, how composite and covering indexes work, and what each index costs.
+  position: 6
+  cue_card:
+    elevator_pitch: A table is a heap of 8 kB pages, so without an index even one row means reading every page. A B-tree index is a short sorted tree that finds a row in a few page reads, at the price of slower writes.
+    pillars:
+    - A table is a heap of fixed-size pages, usually 8 kB, with rows in no set order. A sequential scan reads all of them, so its cost follows table size.
+    - A B-tree keeps keys sorted in a short, wide tree. A lookup reads one page per level, and linked leaves let a range scan seek once and then walk along.
+    - A composite index is sorted left to right, so it helps queries on the leading columns. A covering index holds every needed column, and PostgreSQL still checks the visibility map.
+    - Every index slows writes and takes space. GIN, BRIN, partial and expression indexes fit special queries, and unused indexes are pure cost.
+    tradeoffs:
+    - An index turns a long scan into a few page reads. In return every insert, delete and key update must also change each index, and it takes disk space and memory.
+    candidate_trap: Adding indexes on every column to be safe. Each one slows every write, and a low-selectivity index is often ignored by the planner anyway.
+- id: dbms-m6
+  folder: m6-query-performance
+  title: Query performance
+  summary: How to read EXPLAIN ANALYZE, why the planner sometimes ignores an index, how to spot and fix the N+1 query problem, why OFFSET pagination slows down, and why connections need a pool.
+  position: 7
+  cue_card:
+    elevator_pitch: Slow queries are found by measuring, not guessing. Read the plan with EXPLAIN ANALYZE, check that estimated and actual rows agree, send fewer queries per request, and page with keys instead of offsets.
+    pillars:
+    - EXPLAIN shows the plan tree and ANALYZE runs the query to add real rows and times. Read from the innermost node out, and compare estimated rows with actual rows.
+    - The planner uses statistics, so stale ones give bad plans and ANALYZE refreshes them. A filter that matches most rows correctly uses a Seq Scan, and pg_stat_statements finds the costliest queries.
+    - N+1 is one query for a list plus one per row. A join or an IN query loads it in one trip, so count queries per request.
+    - OFFSET reads and discards every skipped row, while keyset pagination seeks past the last key. Each PostgreSQL connection is a process, so pool them.
+    tradeoffs:
+    - Keyset pagination and transaction pooling make cost flat and connections plentiful. In return you lose jumping to page N and session features such as SET.
+    candidate_trap: Blaming the database for a slow page when the app sends hundreds of tiny queries. Every query looks fast, so only counting them per request shows the problem.
+- id: dbms-m7
+  folder: m7-transactions
+  title: Transactions and concurrency
+  summary: How a transaction makes steps all-or-nothing, how the write-ahead log survives a crash, how MVCC lets readers and writers share rows, what each isolation level allows, and how locks, deadlocks and VACUUM behave.
+  position: 8
+  cue_card:
+    elevator_pitch: A transaction makes several statements all-or-nothing. The WAL makes commits survive crashes, MVCC lets readers and writers work on different row versions, and the isolation level decides which anomalies can still happen.
+    pillars:
+    - ACID means atomic, consistent, isolated and durable. BEGIN starts a transaction, COMMIT keeps it, ROLLBACK undoes it, and the write-ahead log makes a commit durable.
+    - MVCC writes a new row version on every update, stamped with xmin and xmax. Each transaction reads its own snapshot, so reading never blocks writing.
+    - PostgreSQL defaults to Read Committed. Repeatable Read prevents non-repeatable reads and phantoms, and only Serializable prevents write skew, so code must retry on serialization errors.
+    - FOR UPDATE locks a row, a version column checks for clashes when saving, and SKIP LOCKED shares a queue. Lock in one order to avoid deadlocks, and keep transactions short so VACUUM can clean up.
+    tradeoffs:
+    - Higher isolation and locks give stronger guarantees. In return you get aborted transactions to retry, waiting sessions, and more state for the database to track.
+    candidate_trap: Reading a value, computing a new one in code and writing it back. Two sessions can do this at once and one update is lost, so use an atomic UPDATE, a row lock or a version check.
+- id: dbms-m8
+  folder: m8-scaling
+  title: Scaling past one server
+  summary: How primary and replica servers share read traffic using the WAL, how partitioning and sharding split large tables, when SQL or NoSQL fits, how a cache helps, and how backups restore to a point in time.
+  position: 9
+  cue_card:
+    elevator_pitch: One database server hits limits on reads, table size or writes. Replicas scale reads via the WAL, partitioning splits big tables on one server, sharding spreads data across servers, caches absorb hot reads, and base backups plus WAL archives give point-in-time recovery.
+    pillars:
+    - Replicas follow the primary by replaying its WAL. Async replication is fast but lags; sync replication waits for a replica before confirming commit.
+    - Partitioning splits one large table by range, list or hash on one server so queries prune unneeded partitions and old data drops cheaply.
+    - Sharding spreads rows across separate servers by a shard key. Cross-shard queries and hot shards are the main costs.
+    - Cache-aside stores hot reads with a TTL, and a base backup plus archived WAL lets you restore to any chosen second.
+    tradeoffs:
+    - Every step past one server adds operational work, network delay or stale-read risk. Scale vertically and tune indexes and queries before splitting data across servers.
+    candidate_trap: Sending a user's immediate read to an async replica right after a write. Replication lag can hide the new row, so route read-your-writes to the primary or wait for the WAL position.
+- id: dbms-m9
+  folder: m9-interview-prep
+  title: Interview prep
+  summary: The 15 SQL query patterns with practice links, 20 core DBMS theory questions with crisp answers, and a full booking-app schema design capstone.
+  position: 10
+  cue_card:
+    elevator_pitch: Strong database interviews connect the SQL pattern to edge cases like NULLs and ties, answer theory prompts with mechanism plus trade-off, and defend every schema, constraint and index choice from real queries.
+    pillars:
+    - Recognize the 15 recurring SQL shapes—anti joins, self joins, conditional pivots, top-N windows, LAG/LEAD, streaks, dedup and safe writes—and always test NULLs and ties.
+    - Answer DBMS theory prompts in four beats—plain definition, internal mechanism, production symptom, and trade-off—covering ACID, MVCC, isolation, WAL, indexes and replication.
+    - Design schemas from access patterns first. Pick exact types, put constraints in the database, model M:N with junction tables, and add composite indexes matching query order.
+    tradeoffs:
+    - Memorizing one clever query fails when the interviewer changes tie rules, adds NULLs or flips the workload. Explaining why a pattern fits lets you adapt on the spot.
+    candidate_trap: Writing a query or picking a schema before clarifying edge cases—ties, NULL values, concurrency clashes, and the top read vs write paths.

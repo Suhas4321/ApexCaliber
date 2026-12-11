@@ -1,0 +1,177 @@
+id: dbms-m2-ranking
+track: dbms
+module: dbms-m2
+title: "Ranking: ROW_NUMBER, RANK and DENSE_RANK"
+summary: ROW_NUMBER never repeats a number, RANK repeats on ties and then skips, and DENSE_RANK repeats on ties and never skips. Pick by what a tie should do, then filter in an outer query for top N per group.
+tier: B
+level: builder
+fast_track: true
+position: 2
+minutes: 7
+prereqs: [dbms-m2-window-basics]
+sources:
+- title: PostgreSQL docs, "Window Functions" (built-in list)
+  url: https://www.postgresql.org/docs/current/functions-window.html
+- title: PostgreSQL docs, "Window Functions" (tutorial)
+  url: https://www.postgresql.org/docs/current/tutorial-window.html
+
+question: "Two runners tie for silver. Does the next runner get bronze or fourth place? SQL has three answers, and the wrong one quietly drops people from a top 3 list."
+
+idea:
+  text: |-
+    Three functions number rows in order. They differ only in what a **tie** does. A tie means two rows have the same value in the `ORDER BY`.
+
+    `ROW_NUMBER()` gives every row a different number, even on a tie. `RANK()` gives tied rows the same number, then **skips** numbers: 1, 2, 2, 4. `DENSE_RANK()` gives tied rows the same number and **never skips**: 1, 2, 2, 3.
+
+    For **top N per group**, rank inside each group, then filter in an outer query. You cannot filter on a rank in the same `WHERE`.
+  figure:
+    kind: table
+    alt: "Seven staff ranked by salary across the whole company. Asha and Cara tie at 52000 and Dina and Faye tie at 45000. ROW_NUMBER counts 1 to 7, RANK gives 1, 2, 2, 4, 5, 5, 7 and DENSE_RANK gives 1, 2, 2, 3, 4, 4, 5."
+    caption: "Same salaries, three numberings. The ties are Asha and Cara, and Dina and Faye."
+    tables:
+    - title: "ORDER BY salary DESC"
+      columns: [name, salary, row_number, rank, dense_rank]
+      highlight: [row_number, rank, dense_rank]
+      rows:
+      - cells: [Ben, 61000, 1, 1, 1]
+      - cells: [Asha, 52000, 2, 2, 2]
+        group: 1
+      - cells: [Cara, 52000, 3, 2, 2]
+        group: 1
+      - cells: [Eli, 47000, 4, 4, 3]
+      - cells: [Dina, 45000, 5, 5, 4]
+        group: 2
+      - cells: [Faye, 45000, 6, 5, 4]
+        group: 2
+      - cells: [Gus, 39000, 7, 7, 5]
+
+analogy:
+  text: |-
+    Think of a photo finish. Two runners cross the line together, so they share a medal.
+
+    `RANK` then hands out fourth place to the next runner, because three people finished ahead. `DENSE_RANK` hands out third place, because only two distinct times were faster.
+  breaks: Real races use one fixed rule. In SQL you choose the rule for each query, and `ROW_NUMBER` ignores ties entirely and picks an order for tied rows.
+
+example:
+  text: |-
+    The goal is the top 2 salaries in each department. With `ROW_NUMBER() <= 2`, Sales keeps Ben and Asha, and Cara is dropped. That is only because her `id` is higher, so the tie was settled by chance.
+
+    With `DENSE_RANK() <= 2`, Cara stays, because she ties with Asha. Support keeps Faye the same way. Use `ROW_NUMBER` only when you truly want exactly N rows.
+  figure:
+    kind: table
+    alt: "Top 2 per department. With ROW_NUMBER at most 2, four rows remain and Cara and Faye are dropped. With DENSE_RANK at most 2, six rows remain and Cara and Faye are kept."
+    caption: "Same data, two filters. Ties decide who survives."
+    step: "rn <= 2 vs dr <= 2"
+    tables:
+    - title: "ROW_NUMBER <= 2"
+      columns: [name, dept, salary]
+      rows:
+      - cells: [Ben, Sales, 61000]
+      - cells: [Asha, Sales, 52000]
+      - cells: [Eli, Support, 47000]
+      - cells: [Dina, Support, 45000]
+    - title: "DENSE_RANK <= 2"
+      columns: [name, dept, salary]
+      rows:
+      - cells: [Ben, Sales, 61000]
+      - cells: [Asha, Sales, 52000]
+      - cells: [Cara, Sales, 52000]
+        state: added
+        note: ties with Asha
+      - cells: [Eli, Support, 47000]
+      - cells: [Dina, Support, 45000]
+      - cells: [Faye, Support, 45000]
+        state: added
+        note: ties with Dina
+
+visual:
+  intro: Compare the three functions on the same salaries. Watch what happens after each tie.
+  figure:
+    kind: bars
+    unit: plain
+    caption: "The number each function gives Gus, the lowest paid of 7 staff (run in SQLite, 11 Dec 2026)."
+    alt: "Bar chart of Gus's number: ROW_NUMBER 7, RANK 7 and DENSE_RANK 5."
+    bars:
+    - label: ROW_NUMBER
+      value: 7
+    - label: RANK
+      value: 7
+    - label: DENSE_RANK
+      value: 5
+  predict:
+  - prompt: "Four salaries sorted high to low: 61000, 52000, 52000, 47000. What does `RANK()` give the row with 47000?"
+    choices:
+    - "3"
+    - "4"
+    - "2"
+    answer: 1
+    reveal: "Three rows finished ahead of 47000, counting the tie as two. `RANK` skips from 2 straight to 4."
+  - prompt: "Same four salaries: 61000, 52000, 52000, 47000. What does `DENSE_RANK()` give the row with 47000?"
+    choices:
+    - "2"
+    - "4"
+    - "3"
+    answer: 2
+    reveal: "`DENSE_RANK` counts distinct values, and 61000 then 52000 are the two above it. So 47000 is the third value, rank 3."
+
+real_life:
+  use: |-
+    Use **`ROW_NUMBER`** when you want exactly N rows or a unique id, such as the latest order per customer. Use **`RANK` or `DENSE_RANK`** when ties should all stay, such as "top 3 products per category". For the Nth highest salary value, use `DENSE_RANK`.
+
+    Always add a tie-breaker, such as `, id`, to a `ROW_NUMBER` order. Otherwise the same query can return a different row next time.
+  story:
+    label: illustrative
+    text: |-
+      A shop app showed each category's "top 3 sellers" using `ROW_NUMBER`. Two products tied for third place, and only one showed up.
+
+      The seller of the other product complained. Switching to `DENSE_RANK` showed both.
+
+engineer_note: Say "ROW_NUMBER for exactly N or a unique pick, DENSE_RANK when ties should all appear and I want the Nth distinct value, and I filter in an outer query because WHERE runs first."
+
+checks:
+- prompt: "You want the 3rd highest distinct salary and write `WHERE rn = 3` using `ROW_NUMBER() OVER (ORDER BY salary DESC)`. On our 7 staff, what does it return?"
+  choices:
+  - "47000, the third highest value"
+  - "52000, a tied value, because ROW_NUMBER counts rows and not values"
+  - An error
+  answer: 1
+  explanation: It is tempting to think row 3 means the third value. But Asha and Cara both earn 52000, so row 3 is Cara. The third distinct value is 47000, and `DENSE_RANK() = 3` finds it.
+- prompt: "You need the top 3 products in each category, and products that tie must all appear. Which fits best?"
+  choices:
+  - "`LIMIT 3`"
+  - "`ROW_NUMBER() <= 3` per category"
+  - "`DENSE_RANK() <= 3` per category, filtered in an outer query"
+  answer: 2
+  explanation: "`LIMIT 3` is tempting, but it cuts the whole result and not each category. `ROW_NUMBER` fixes the group but drops tied products. `DENSE_RANK` keeps ties."
+
+deck:
+- level: core
+  question: What is the difference between ROW_NUMBER, RANK and DENSE_RANK?
+  weak: They all number rows.
+  s15: "`ROW_NUMBER` is always unique. `RANK` repeats on ties and then skips (1, 2, 2, 4). `DENSE_RANK` repeats on ties and does not skip (1, 2, 2, 3)."
+  s45: |-
+    All three number rows in the order given by `OVER (ORDER BY ...)`. They differ on ties. `ROW_NUMBER` forces unique numbers, so tied rows get an arbitrary order unless you add a tie-breaker. `RANK` gives tied rows the same number and skips the next numbers. `DENSE_RANK` gives tied rows the same number and continues with the next number.
+  followup:
+    question: How do you get the Nth highest salary?
+    answer: Rank salaries with `DENSE_RANK() OVER (ORDER BY salary DESC)` in a subquery. Then select the rows where the rank equals N. `DISTINCT` gives one value if several people share it.
+- level: tradeoff
+  question: Why can a top-N-per-group query with ROW_NUMBER return different rows on different runs?
+  weak: Databases are unpredictable.
+  s15: "If two rows tie on the `ORDER BY`, `ROW_NUMBER` still has to pick an order, and the database may choose differently. Add a unique tie-breaker like `id`."
+  s45: |-
+    `ROW_NUMBER` must give each row a distinct number. When the `ORDER BY` values tie, nothing in the query says which tied row comes first, so the database may order them differently between runs or after data changes. Adding a unique column, such as `ORDER BY salary DESC, id`, makes the result repeatable. If tied rows should all be kept, switch to `RANK` or `DENSE_RANK`.
+  followup:
+    question: Why can't you write WHERE RANK() OVER (...) <= 3 directly?
+    answer: WHERE runs before window functions are calculated. Compute the rank in a subquery or CTE and filter in the outer query.
+
+resources:
+- title: PostgreSQL docs, "Window Functions" (built-in list)
+  url: https://www.postgresql.org/docs/current/functions-window.html
+  kind: docs
+  level: builder
+  minutes: 10
+- title: PostgreSQL docs, "Window Functions" (tutorial)
+  url: https://www.postgresql.org/docs/current/tutorial-window.html
+  kind: docs
+  level: builder
+  minutes: 8

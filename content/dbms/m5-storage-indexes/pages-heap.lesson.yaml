@@ -1,0 +1,166 @@
+id: dbms-m5-pages-heap
+track: dbms
+module: dbms-m5
+title: "Pages and the heap: why one row can read the whole table"
+summary: A table is stored as a pile of fixed-size pages, usually 8 kB each, with rows in no set order. With no index, finding one row means reading every page, which is a sequential scan.
+tier: B
+level: beginner
+fast_track: true
+position: 1
+minutes: 7
+prereqs: [dbms-m4-triggers-procedures]
+sources:
+- title: PostgreSQL docs, "Database Page Layout"
+  url: https://www.postgresql.org/docs/current/storage-page-layout.html
+- title: PostgreSQL docs, "Using EXPLAIN"
+  url: https://www.postgresql.org/docs/current/using-explain.html
+
+question: "A login page runs `SELECT * FROM users WHERE email = 'asha@example.com'` and the answer is one row. Why can the database still touch every part of a 100,000-row table to find it?"
+
+idea:
+  text: |-
+    A database does not read single rows from disk. It reads **pages**, which are fixed-size blocks. In PostgreSQL a page is usually **8 kB**.
+
+    A table is a **heap**: a pile of pages with rows dropped into any page that has room. Nothing keeps the rows sorted, so the row you want could be on any page.
+
+    With no index, the database must check every page. That is a **sequential scan**. The cost grows with the table size, not with the size of the answer.
+  figure:
+    kind: flow
+    alt: "A query for one email reads page 1, page 2, page 3 and on to the last page of the heap, then returns one row."
+    caption: "Illustrative: a heap scan checks pages one after another until the last page."
+    motion: dot
+    nodes:
+    - {id: q, label: Query, sub: email = asha}
+    - {id: p1, label: Page 1, sub: 80 rows}
+    - {id: p2, label: Page 2, sub: 80 rows}
+    - {id: pn, label: Page 1250, sub: 80 rows, accent: true}
+    - {id: out, label: Result, sub: 1 row}
+    edges:
+    - {from: q, to: p1}
+    - {from: p1, to: p2}
+    - {from: p2, to: pn, label: and so on}
+    - {from: pn, to: out}
+
+analogy:
+  text: |-
+    Picture a library whose books are dropped onto shelves in the order they arrive. There is no catalogue.
+
+    To find one title you walk past every shelf, even after you have spotted it, because a second copy might sit further along.
+  breaks: A librarian can see a whole shelf at a glance. A database reads one whole page at a time, and the time goes into reading pages, not into looking at single rows.
+
+example:
+  text: |-
+    Say each row takes about 100 bytes, so about 80 rows fit in one 8 kB page. A table of 100,000 rows then needs about 1,250 pages.
+
+    A sequential scan reads all 1,250 to return one row. SQLite is a different engine, but its plan shows the same idea when no index exists.
+  figure:
+    kind: table
+    alt: "SQLite query plan for a one-email lookup on a 1000-row table: SCAN users, which means it reads every row."
+    caption: "Run in SQLite on 11 Dec 2026. SCAN means a full pass over the table."
+    tables:
+    - title: "EXPLAIN QUERY PLAN, no index"
+      columns: [query, plan]
+      highlight: [plan]
+      rows:
+      - cells: ["WHERE email = 'u500@example.com'", "SCAN users"]
+
+visual:
+  intro: The bars come from the sizes above (100,000 rows, 80 rows per page). They are arithmetic, not a stopwatch.
+  figure:
+    kind: bars
+    unit: plain
+    caption: "Pages read to find one row. The index figure is an estimate for a 4-level B-tree; the next lesson shows why."
+    alt: "Bar chart: a sequential scan reads about 1250 pages and an index lookup reads about 4 pages."
+    bars:
+    - label: seq scan
+      value: 1250
+    - label: index lookup
+      value: 4
+  predict:
+  - prompt: "A table holds 100,000 rows, about 80 per page. You query for one row with no index. About how many pages does a sequential scan read?"
+    choices:
+    - "About 1,250, every page"
+    - "1, because only one row matches"
+    - "About 80"
+    answer: 0
+    reveal: "Without an index the database cannot know which page holds the row, so it reads them all: 100,000 divided by 80 is about 1,250 pages."
+  - prompt: "The table doubles to 200,000 rows. Roughly what happens to a sequential scan for one row?"
+    choices:
+    - "It stays the same, because the answer is still one row"
+    - "It takes about twice as many page reads"
+    - "It gets four times slower"
+    answer: 1
+    reveal: "A scan reads every page, so twice the pages means about twice the work, even though the answer is still one row."
+
+real_life:
+  use: |-
+    A sequential scan is **not always bad**. On a tiny table, or when a query needs most of the rows anyway, reading pages in order is the fastest plan.
+
+    It becomes a problem when a query wants a few rows from a big table. That is when you add an index.
+  story:
+    label: illustrative
+    text: |-
+      A signup form checked "is this email taken?" on every keystroke. It felt fine with 500 test users.
+
+      With a few hundred thousand real users, each check scanned the whole table. Adding an index on the email column brought it back to instant.
+
+engineer_note: Say "a table is a heap of 8 kB pages, so without an index even a one-row lookup is a sequential scan whose cost grows with table size."
+
+# VERIFY: the 80 rows per page and 1,250 pages figures are arithmetic from an assumed 100-byte row; real pages also hold a header and per-row overhead
+checks:
+- prompt: "A query returns 1 row from a 1-million-row table with no index. What decides how long it takes?"
+  choices:
+  - "That it returns only 1 row"
+  - "How many pages the table occupies"
+  - "How long the email text is"
+  answer: 1
+  explanation: One row sounds cheap, so the first choice is tempting. But the database cannot find it without reading the pages, so the page count sets the cost.
+- prompt: "A report needs 90 percent of the rows in a table. Is a sequential scan a bad plan?"
+  choices:
+  - "Yes, always use an index"
+  - "No, reading pages in order is often the fastest way to get most rows"
+  - "Yes, because heaps are sorted"
+  answer: 1
+  explanation: Indexes feel like the fast option, so "always use one" is tempting. When most pages are needed anyway, jumping around through an index costs extra, so a plain scan can win.
+
+deck:
+- level: core
+  question: What is a sequential scan, and why can it be slow?
+  weak: It reads the whole table.
+  s15: "It reads every page of the table in order and checks each row. The cost grows with table size, even when only one row matches."
+  s45: |-
+    A table is a heap of fixed-size pages, usually 8 kB each in PostgreSQL, and rows are not sorted. With no index, the database has no way to know which page holds your row, so it reads them all. Cost follows the number of pages, not the number of matching rows. It is fine for small tables and for queries that need most rows.
+  followup:
+    question: How big is a page?
+    answer: Usually 8 kB in PostgreSQL, though it can be changed when the server is built. MySQL's InnoDB uses 16 kB by default.
+- level: why
+  question: Why does the database read whole pages instead of single rows?
+  weak: That is how disks work.
+  s15: "Disks and memory move data in blocks. Reading one row costs the same as reading its whole page, so the database works in pages."
+  s45: |-
+    Storage hands data over in blocks, not single bytes, so the database picks a block size and organises everything in it. One page holds many rows, and reading it once gives all of them. This is also why a one-row query still pays for a full page, and why keeping related rows on the same page helps.
+  followup:
+    question: What does a page hold besides rows?
+    answer: A small header and an array of item pointers, so rows can sit anywhere on the page. Index entries live in pages of the same size.
+# VERIFY: InnoDB default page size is 16 kB (MySQL docs); check by hand before quoting
+- level: tradeoff
+  question: When is a sequential scan the right plan?
+  weak: Never, add an index.
+  s15: "When the table is small or the query needs a large share of the rows. Reading pages in order is cheap, and an index would add extra jumps."
+  s45: |-
+    An index finds a few rows fast, but each match then needs a jump to its heap page. If a query wants a big share of the table, those jumps cost more than a straight pass. The planner weighs both and often picks the scan on purpose. The rule of thumb is to index for queries that return a small share of the rows.
+  followup:
+    question: How do you see which plan the database chose?
+    answer: Put `EXPLAIN` in front of the query. A plan line that starts with Seq Scan means a sequential scan.
+
+resources:
+- title: PostgreSQL docs, "Database Page Layout"
+  url: https://www.postgresql.org/docs/current/storage-page-layout.html
+  kind: docs
+  level: beginner
+  minutes: 8
+- title: PostgreSQL docs, "Using EXPLAIN"
+  url: https://www.postgresql.org/docs/current/using-explain.html
+  kind: docs
+  level: builder
+  minutes: 15
