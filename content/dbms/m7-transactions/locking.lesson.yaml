@@ -1,0 +1,159 @@
+id: dbms-m7-locking
+track: dbms
+module: dbms-m7
+title: "Locking: FOR UPDATE, version checks and job queues"
+summary: When two sessions might change the same row, you can lock it with SELECT FOR UPDATE, or check a version column when you save. FOR UPDATE SKIP LOCKED lets many workers share a job queue without clashing.
+tier: B
+level: builder
+position: 5
+minutes: 7
+prereqs: [dbms-m7-isolation-levels]
+sources:
+- title: PostgreSQL docs, "Explicit Locking"
+  url: https://www.postgresql.org/docs/current/explicit-locking.html
+- title: PostgreSQL docs, "SELECT" (locking clause)
+  url: https://www.postgresql.org/docs/current/sql-select.html
+
+question: "Two requests both read 'stock = 1', both decide to sell it, and both write 'stock = 0'. One sale is lost. How can you make the second request wait, or notice and stop?"
+
+idea:
+  text: |-
+    There are two ways to protect a row you plan to change.
+
+    **Pessimistic locking** locks the row first. Adding `FOR UPDATE` to a `SELECT` locks the row. Any other session that tries to lock or change it **waits** until you commit.
+
+    Use it when clashes are likely.
+
+    **Optimistic locking** takes no lock. The row has a `version` column, and you save with `UPDATE` and `WHERE id = 1 AND version = 7`. If another session saved first, zero rows change, and you reload and retry.
+
+    Use it when clashes are rare.
+  figure:
+    kind: flow
+    alt: "Session A locks the row with FOR UPDATE and works; session B waits for A's commit, then locks the row and works with the new value."
+    caption: "Illustrative: FOR UPDATE makes the second session wait."
+    nodes:
+    - {id: a, label: Session A, sub: FOR UPDATE, accent: true}
+    - {id: row, label: Row locked, sub: others wait}
+    - {id: c, label: A commits, sub: lock released}
+    - {id: b, label: Session B, sub: now proceeds}
+    edges:
+    - {from: a, to: row}
+    - {from: row, to: c}
+    - {from: c, to: b}
+
+analogy:
+  text: |-
+    Reserving a book means putting your name on a hold slip. Nobody else can borrow it until you return the slip.
+
+    Checking nobody changed it is different. You take the book, and at the desk the clerk says "this edition changed since you looked, start again".
+  breaks: A hold slip can be forgotten, and the book stays blocked. A database lock is released automatically at commit or rollback, so keep transactions short.
+
+example:
+  text: |-
+    This ran in SQLite with a `docs` table and a `version` column. Editor A saves with `WHERE version = 1` and changes 1 row, and the version becomes 2.
+
+    Editor B then saves with the same `WHERE version = 1` and changes 0 rows. B's code sees "0 rows updated" and knows to reload instead of overwriting A.
+  figure:
+    kind: table
+    alt: "Optimistic locking in SQLite: editor A's update changes 1 row and bumps version to 2; editor B's update with the old version changes 0 rows."
+    caption: "Run in SQLite on 11 Dec 2026."
+    tables:
+    - title: "save with a version check"
+      columns: [editor, rows updated, version after]
+      highlight: [rows updated]
+      rows:
+      - cells: [A, "1", "2"]
+      - cells: [B, "0", "2"]
+
+visual:
+  intro: The picture of the waiting session is above. The table below sets the two approaches next to each other.
+  figure:
+    kind: table
+    alt: "Pessimistic versus optimistic locking, and SKIP LOCKED for queues, with when each fits."
+    caption: "PostgreSQL syntax. Not run here, except the version check above."
+    tables:
+    - title: "pick a locking style"
+      columns: [style, how, good when]
+      highlight: [good when]
+      rows:
+      - cells: [FOR UPDATE, "lock the row, others wait", "clashes are likely"]
+      - cells: [Version column, "save only if unchanged", "clashes are rare"]
+      - cells: [SKIP LOCKED, "take unlocked rows only", "many workers, one queue"]
+  predict:
+  - prompt: "Session A runs `SELECT ... FOR UPDATE` on a row and has not committed. Session B runs the same statement. What happens to B?"
+    choices:
+    - "B waits until A commits or rolls back"
+    - "B reads the old value and carries on"
+    - "B gets an error at once"
+    answer: 0
+    reveal: "FOR UPDATE takes a row lock. A second lock request on the same row waits for it to be released. With `NOWAIT` it would error at once, and with `SKIP LOCKED` it would skip the row."
+  - prompt: "Several workers each run `SELECT ... FROM jobs WHERE done = false LIMIT 1 FOR UPDATE SKIP LOCKED`. What do they get?"
+    choices:
+    - "Each worker gets a different unlocked job"
+    - "They all get the same job"
+    - "Only one worker ever gets a job"
+    answer: 0
+    reveal: "SKIP LOCKED skips rows another transaction already locked. Each worker therefore claims a different job, and none wait for each other."
+
+real_life:
+  use: |-
+    For **stock decrements** and balances, the best fix is often one atomic statement: `UPDATE stock SET qty = qty - 1 WHERE id = 1 AND qty > 0`. No lock logic in code is needed.
+
+    For **background workers**, use `FOR UPDATE SKIP LOCKED` so many workers can pull from one table. For user edits that may take minutes, use a **version column** so no lock stays open.
+  story:
+    label: illustrative
+    text: |-
+      A ticket site read the seat count, then wrote the new count from app code. Under load, two buyers got the last seat.
+
+      One atomic update with `qty > 0` in its `WHERE` fixed it. The second buyer's update changed 0 rows, and the app said "sold out".
+
+engineer_note: Say "I prefer an atomic UPDATE, then FOR UPDATE when I must read first, a version column for long edits, and SKIP LOCKED for job queues."
+
+# VERIFY: FOR UPDATE, NOWAIT and SKIP LOCKED are in the PostgreSQL SELECT locking clause (sql-select); the SKIP LOCKED queue pattern is not run here
+checks:
+- prompt: "Which statement avoids a lost update on a counter without any explicit lock?"
+  choices:
+  - "`UPDATE stock SET qty = qty - 1 WHERE id = 1 AND qty > 0`"
+  - "Read qty in code, subtract 1, then write the value back"
+  - "`SELECT qty FROM stock WHERE id = 1`"
+  answer: 0
+  explanation: Reading then writing from code looks natural, but another session can change the value in between. A single atomic statement does the read and write together.
+- prompt: "An optimistic update reports 0 rows changed. What does it mean?"
+  choices:
+  - "Someone else changed the row first, so reload and retry"
+  - "The database is broken"
+  - "The update succeeded silently"
+  answer: 0
+  explanation: Zero looks like a failure of the database. It means the version in your WHERE no longer matches, so another session saved first.
+
+deck:
+- level: core
+  question: What is the difference between pessimistic and optimistic locking?
+  weak: One locks and one does not.
+  s15: "Pessimistic takes a row lock up front with FOR UPDATE, and others wait. Optimistic checks a version column when saving and retries if it changed."
+  s45: |-
+    Pessimistic locking suits rows that clash often, because the second session simply waits its turn. The cost is that waiting sessions hold up work, and a long transaction holds the lock for a long time. Optimistic locking takes no lock and suits rare clashes and long user edits. When it loses, it must reload and retry.
+  followup:
+    question: What does NOWAIT do?
+    answer: Added to FOR UPDATE, it makes the statement fail at once if the row is already locked, instead of waiting.
+- level: tradeoff
+  question: How do you build a job queue in PostgreSQL?
+  weak: Use a table.
+  s15: "Workers claim rows with FOR UPDATE SKIP LOCKED, so each gets a different job and none wait on each other."
+  s45: |-
+    Put jobs in a table with a status column. A worker runs a transaction that selects one pending row with `FOR UPDATE SKIP LOCKED`, does or marks the work, and commits. Rows locked by other workers are skipped, so workers never block each other. It is simple and works well at moderate volume, while a dedicated queue suits very high rates.
+  followup:
+    question: What if a worker crashes mid-job?
+    answer: Its transaction rolls back and the row is unlocked, so another worker can pick it up. Keep jobs safe to run twice.
+
+resources:
+- title: PostgreSQL docs, "Explicit Locking"
+  url: https://www.postgresql.org/docs/current/explicit-locking.html
+  kind: docs
+  level: builder
+  minutes: 15
+- title: PostgreSQL docs, "SELECT" (locking clause)
+  url: https://www.postgresql.org/docs/current/sql-select.html
+  kind: docs
+  level: advanced
+  minutes: 10

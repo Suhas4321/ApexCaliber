@@ -1,0 +1,157 @@
+id: dbms-m7-vacuum
+track: dbms
+module: dbms-m7
+title: "VACUUM and bloat: cleaning up old row versions"
+summary: Updates and deletes leave dead row versions behind. VACUUM reclaims them for reuse, and autovacuum runs it for you. A transaction left open for hours stops the cleanup, so the table keeps growing.
+tier: B
+level: advanced
+position: 7
+minutes: 7
+prereqs: [dbms-m7-deadlocks]
+sources:
+- title: PostgreSQL docs, "Routine Vacuuming"
+  url: https://www.postgresql.org/docs/current/routine-vacuuming.html
+- title: PostgreSQL docs, "Autovacuum"
+  url: https://www.postgresql.org/docs/current/runtime-config-autovacuum.html
+
+question: "A table holds 1 million live rows, but its files on disk keep growing, and queries on it slowly get slower. Nobody inserted more rows. What is taking the space?"
+
+idea:
+  text: |-
+    Because of MVCC, an `UPDATE` leaves the old row version behind and a `DELETE` only marks it. These are **dead row versions**.
+
+    They take space and make scans read pages that hold nothing useful. That wasted space is called **bloat**.
+
+    **VACUUM** finds dead versions that no running transaction can still need, and marks their space reusable. **Autovacuum** is a background process that runs it automatically. By default it starts for a table once about 20 percent of its rows are dead, plus a small fixed amount.
+
+    A vacuum can only remove a dead version if **no open transaction could still see it**. One transaction left open for hours holds back all cleanup behind it.
+  figure:
+    kind: flow
+    alt: "An update leaves a dead row version. Autovacuum later marks the space reusable, unless an old open transaction might still need the version."
+    caption: "Illustrative: cleanup waits for the oldest open transaction."
+    nodes:
+    - {id: upd, label: UPDATE, sub: old version dead}
+    - {id: dead, label: Dead rows, sub: space wasted}
+    - {id: av, label: Autovacuum, sub: marks reusable, accent: true}
+    - {id: old, label: Old transaction, sub: blocks cleanup}
+    edges:
+    - {from: upd, to: dead}
+    - {from: dead, to: av}
+    - {from: old, to: av, label: can hold back}
+
+analogy:
+  text: |-
+    When a catalogue page is replaced, the old page goes into a recycling bin. The librarian empties the bin only when no reader could still be holding that old page.
+
+    One reader who sits with an old page all night means the bin cannot be emptied, and it overflows.
+  breaks: Paper in a bin is gone for good. Vacuumed space stays in the same table file for reuse, so the file does not usually shrink. Only VACUUM FULL, which locks the table, hands space back to the operating system.
+
+example:
+  text: |-
+    Suppose a table has 100,000 live rows, and an app updates every row once a day. After one day there are 100,000 live and 100,000 dead versions.
+
+    Autovacuum's default trigger is 20 percent of the table, so it starts far earlier than that. If a transaction stays open all day, though, the dead versions cannot be reclaimed, and the table keeps growing.
+  figure:
+    kind: bars
+    unit: plain
+    caption: "Illustrative counts after one full update of every row, before vacuum can run."
+    alt: "Bar chart: 100000 live row versions and 100000 dead row versions after every row is updated once."
+    bars:
+    - label: live
+      value: 100000
+    - label: dead
+      value: 100000
+
+visual:
+  intro: One update of every row doubles the stored versions. The dead half is the bloat that vacuum clears, when it is allowed to.
+  figure:
+    kind: table
+    alt: "Vacuum vocabulary: VACUUM marks dead space reusable, autovacuum runs it automatically, VACUUM FULL rewrites the table and takes a strong lock, ANALYZE refreshes statistics."
+    caption: "Four commands and what they do."
+    tables:
+    - title: "maintenance commands"
+      columns: [command, what it does]
+      highlight: [what it does]
+      rows:
+      - cells: [VACUUM, "marks dead space reusable"]
+      - cells: [autovacuum, "runs VACUUM and ANALYZE for you"]
+      - cells: [VACUUM FULL, "rewrites the table, strong lock"]
+      - cells: [ANALYZE, "refreshes planner statistics"]
+  predict:
+  - prompt: "A transaction has been open for 6 hours. Meanwhile the table gets many updates. What happens to dead row versions created after that transaction began?"
+    choices:
+    - "They cannot be removed while that old transaction might still need to see older data"
+    - "They are removed at once"
+    - "They turn into live rows"
+    answer: 0
+    reveal: "Vacuum may only remove versions that no open transaction can see. The oldest open transaction sets that limit, so cleanup stalls and the table grows."
+  - prompt: "You run plain `VACUUM` on a bloated table. Does the file shrink on disk?"
+    choices:
+    - "Usually not: the space is reused by the table, but not returned to the operating system"
+    - "Yes, always to the smallest size"
+    - "The table is deleted"
+    answer: 0
+    reveal: "Plain VACUUM marks space reusable inside the same file. Returning space to the operating system needs a table rewrite, such as VACUUM FULL or a repack tool, which takes a strong lock."
+
+real_life:
+  use: |-
+    Leave **autovacuum on**. Watch for **long-running transactions** and for tables whose size grows while the live row count does not. `pg_stat_user_tables` shows live and dead row counts per table.
+
+    For a hot table, you can lower its autovacuum threshold so it runs sooner. Set it per table, not for the whole server.
+  story:
+    label: illustrative
+    text: |-
+      A jobs table was only a few thousand live rows, but it grew to several gigabytes. A reporting session had been left open in a notebook for days.
+
+      Closing it let autovacuum clean up. The team then added an alert for any transaction open longer than an hour.
+
+engineer_note: Say "MVCC leaves dead row versions, autovacuum reclaims them when no open transaction needs them, and I keep transactions short and watch dead rows to prevent bloat."
+
+# VERIFY: autovacuum_vacuum_scale_factor defaults to 0.2 (PostgreSQL docs, runtime-config-autovacuum); dead rows are only removable once no transaction can see them (routine-vacuuming); pg_stat_user_tables exposes n_live_tup and n_dead_tup
+checks:
+- prompt: "What do dead row versions come from?"
+  choices:
+  - "Updates and deletes, because MVCC keeps the old version"
+  - "Reads"
+  - "Index creation"
+  answer: 0
+  explanation: Reads feel harmless but never create versions. Each update writes a new version, and a delete only marks the old one, so both leave dead ones behind.
+- prompt: "A table keeps growing though autovacuum is on. What do you check first?"
+  choices:
+  - "Whether a very old transaction is still open"
+  - "Whether the table name is too long"
+  - "Whether the app uses SELECT"
+  answer: 0
+  explanation: Autovacuum being on is not the same as autovacuum being able to clean. An old open transaction stops it from removing versions it might still need to see.
+
+deck:
+- level: core
+  question: What is VACUUM and why does PostgreSQL need it?
+  weak: It cleans the database.
+  s15: "MVCC leaves dead row versions after updates and deletes. VACUUM marks their space reusable. Autovacuum runs it automatically."
+  s45: |-
+    Because updates write a new row version and deletes only mark the old one, dead versions pile up and take space. VACUUM removes the ones no transaction can see and frees their space for reuse inside the same file. Autovacuum triggers it automatically, by default when about 20 percent of a table's rows are dead. Without it, tables bloat and scans slow down.
+  followup:
+    question: What does VACUUM FULL do?
+    answer: It rewrites the whole table to a new file and returns space to the operating system, but it takes a strong lock and blocks reads and writes while it runs.
+- level: why
+  question: Why do long transactions cause bloat?
+  weak: They use memory.
+  s15: "Vacuum can only remove a dead version if no open transaction could still see it. The oldest open transaction sets that limit."
+  s45: |-
+    A transaction with an old snapshot may still need old row versions, so the database must keep them. Everything dead after that snapshot waits too. A forgotten session, a stuck job or a report left open can hold back cleanup for the whole table. Monitor the age of open transactions and time them out.
+  followup:
+    question: How do you find long transactions?
+    answer: Query pg_stat_activity and look at transaction start times, or set idle_in_transaction_session_timeout to cancel sessions that sit idle inside a transaction.
+
+resources:
+- title: PostgreSQL docs, "Routine Vacuuming"
+  url: https://www.postgresql.org/docs/current/routine-vacuuming.html
+  kind: docs
+  level: advanced
+  minutes: 20
+- title: PostgreSQL docs, "Autovacuum"
+  url: https://www.postgresql.org/docs/current/runtime-config-autovacuum.html
+  kind: docs
+  level: advanced
+  minutes: 10
