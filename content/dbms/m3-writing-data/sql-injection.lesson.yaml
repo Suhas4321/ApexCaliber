@@ -1,0 +1,155 @@
+id: dbms-m3-sql-injection
+track: dbms
+module: dbms-m3
+title: "SQL injection and parameterized queries"
+summary: SQL injection happens when user text is glued into a SQL string and gets run as SQL. A parameterized query sends the SQL and the values separately, so the values can never change the command.
+tier: B
+level: beginner
+fast_track: true
+position: 4
+minutes: 7
+prereqs: [dbms-m3-constraints]
+sources:
+- title: OWASP, "SQL Injection Prevention Cheat Sheet"
+  url: https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html
+- title: OWASP, "SQL Injection"
+  url: https://owasp.org/www-community/attacks/SQL_Injection
+
+question: "A login box takes the name x' OR '1'='1 and the page lists every user. The query code never had a logic bug. What did it do with the text you typed?"
+
+idea:
+  text: |-
+    **SQL injection** is when text from a user becomes part of the SQL command. If you build a query by joining strings, the user can type quotes and keywords that change what the query means.
+
+    The fix is a **parameterized query**. You send the SQL with placeholders, such as `?`, and send the values separately. The database treats each value as data, never as SQL.
+
+    Placeholders work for values, not for table or column names. For names, check the input against a fixed list of allowed names.
+  figure:
+    kind: code
+    lang: python
+    alt: "Python showing an unsafe query built by joining a name into the SQL, and a safe query that uses a question mark placeholder and passes the name as a separate value."
+    caption: "The driver's placeholder style differs: sqlite3 uses ?, and psycopg uses %s."
+    code: |-
+      # UNSAFE: the name becomes part of the SQL text
+      sql = "SELECT id, name FROM users WHERE name = '" + name + "'"
+      rows = db.execute(sql).fetchall()
+
+      # SAFE: SQL and value travel separately
+      rows = db.execute(
+          "SELECT id, name FROM users WHERE name = ?",
+          (name,),
+      ).fetchall()
+
+analogy:
+  text: |-
+    Compare a printed form with a blank line to a note you hand a stranger and let them rewrite.
+
+    A parameter is the blank line: whatever is written there is just a name. String joining lets the stranger change the sentence.
+  breaks: A form field is limited by its size. A joined string has no limit, so one long input can carry a whole new command.
+
+example:
+  text: |-
+    The table has three users: asha, ben and chen. The typed name is `x' OR '1'='1`. Joined into the query, it becomes `WHERE name = 'x' OR '1'='1'`, and `'1'='1'` is always true, so all three users come back.
+
+    As a parameter, the same text is just a name. No user has it, so zero rows come back. Typing `ben` as a parameter returns one row.
+  figure:
+    kind: table
+    alt: "The same typed text run two ways. Joined into the SQL string it returns all 3 users. Passed as a parameter it returns 0 rows. The plain name ben as a parameter returns 1 row."
+    caption: "Run with Python's sqlite3 on 11 Dec 2026, on a 3-user table."
+    tables:
+    - title: "same input, two builds"
+      columns: [how the query is built, input, rows]
+      highlight: [rows]
+      rows:
+      - cells: ["joined into the string", "x' OR '1'='1", "3"]
+        state: removed
+        note: injection worked
+      - cells: ["parameter", "x' OR '1'='1", "0"]
+      - cells: ["parameter", "ben", "1"]
+
+visual:
+  intro: "Follow the typed text. In the unsafe path it travels inside the SQL. In the safe path it travels beside it."
+  figure:
+    kind: flow
+    alt: "Typed input is joined into the SQL string, which the database runs as a command. In the safe path the input is a separate parameter and is only used as data."
+    caption: "Only the safe path keeps the input out of the command."
+    motion: draw
+    nodes:
+    - {id: input, label: Typed text, sub: "from a user"}
+    - {id: join, label: Joined string, sub: "input inside SQL"}
+    - {id: param, label: Parameter, sub: "input beside SQL", accent: true}
+    - {id: db, label: Database, sub: "runs the SQL"}
+    edges:
+    - {from: input, to: join, label: unsafe}
+    - {from: input, to: param, label: safe}
+    - {from: join, to: db}
+    - {from: param, to: db}
+  predict:
+  - prompt: "A query is built as `WHERE name = '` + name + `'` and the user types `x' OR '1'='1`. What does the `WHERE` become?"
+    choices:
+    - "Only rows named exactly x' OR '1'='1"
+    - "A condition that is true for every row"
+    - "A syntax error that stops the query"
+    answer: 1
+    reveal: "The quote closes the name early, and `OR '1'='1'` is always true. So every row passes the filter."
+  - prompt: "The same typed text is passed as a parameter, `WHERE name = ?`. How many users are returned from asha, ben and chen?"
+    choices:
+    - "3"
+    - "0"
+    - "1"
+    answer: 1
+    reveal: "The whole text is one value, compared with each name. No user has that name, so no row is returned."
+
+real_life:
+  use: |-
+    Use **parameters for every value** that comes from a user, a file or another service. This is the main rule for any code that builds SQL.
+
+    For a column name or sort direction chosen by the user, map the input to a fixed list in code. Never paste it into the SQL.
+  story:
+    label: illustrative
+    text: |-
+      A student project searched books by title with a joined string. A classmate typed a quote and a short condition, and the search returned every book, including hidden ones.
+
+      Switching to a placeholder closed the hole in one line.
+
+engineer_note: Say "every user-supplied value goes through a parameter, never string joining, and I allow-list any column or table name instead of passing it in."
+
+# VERIFY: parameterized queries are the primary defence; identifiers need an allow-list; OWASP SQL Injection Prevention Cheat Sheet
+checks:
+- prompt: "You wrap user input in quotes and replace each `'` with `''` yourself, then join it into the SQL. Is this the best fix?"
+  choices:
+  - "Yes, escaping makes joining safe"
+  - "No, parameters are the safer rule, because they keep the value out of the SQL entirely"
+  - "No, because quotes are the only risk"
+  answer: 1
+  explanation: Escaping by hand feels like enough. But one missed case reopens the hole, and rules differ between databases. A parameter removes the problem instead of patching it.
+- prompt: "A page lets the user pick the sort column, such as `price` or `title`. Can you pass it as a `?` parameter?"
+  choices:
+  - "Yes, parameters work for column names"
+  - "Yes, but only in PostgreSQL"
+  - "No. Map the choice to a fixed list of allowed names in code"
+  answer: 2
+  explanation: Placeholders carry values, not names. Pasting the choice into the SQL would be injection. Checking it against an allowed list keeps only safe names.
+
+deck:
+- level: core
+  question: What is SQL injection and how do you prevent it?
+  weak: Escape the quotes in user input.
+  s15: "Injection is user text being run as SQL because it was joined into the query string. Prevent it with parameterized queries, so values travel separately from the SQL."
+  s45: |-
+    If code builds SQL by joining strings, a user can type quotes and keywords that change the command, for example turning a name filter into "all rows". A parameterized query sends the SQL with placeholders and the values separately, so the database treats the values only as data. For column or table names, which cannot be parameters, check the input against a fixed allow-list.
+  followup:
+    question: Do ORMs protect you automatically?
+    answer: Mostly, because they use parameters for values. But raw SQL strings, or building a name or a sort order from user input, can still be injected.
+
+resources:
+- title: OWASP, "SQL Injection Prevention Cheat Sheet"
+  url: https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html
+  kind: docs
+  level: beginner
+  minutes: 15
+- title: OWASP, "SQL Injection"
+  url: https://owasp.org/www-community/attacks/SQL_Injection
+  kind: docs
+  level: beginner
+  minutes: 10
