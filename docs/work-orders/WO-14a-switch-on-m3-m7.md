@@ -31,12 +31,12 @@
 | # | File | Action |
 | :-: | :--- | :--- |
 | 1 | `content/dsa/track.yaml` | **New.** Modules `dsa-m3` … `dsa-m7` only. Positions: M3 = 4, M4 = 5, M5 = 6, M6 = 7, M7 = 8 (so M0–M2 can take 1–3 later; old `dsa-foundations` stays at 1 until then). `folder`, `title` exactly as in `plan.yaml`. Write `summary` (one sentence) and a `cue_card` per module in the house style: plain words, at most 3 pillars, 1 trade-off, 1 candidate trap, nothing a lesson in that module does not teach. |
-| 2 | `content/dsa/plan.yaml` | `status: done` for `dsa-m3` … `dsa-m7`. Nothing else. |
+| 2 | `content/dsa/plan.yaml` | `status: live` for `dsa-m3` … `dsa-m7`. Nothing else. (`live` = reviewed and switched on, owner signals may still be `TODO(owner)`; `done` = live **and** no `TODO(owner)` left, which D10 checks. Changed 11 Dec 2026: the first draft said `done`, which clashes with D10.) |
 | 3 | `content/learning_paths.yaml` | Fixes 2, 3, 4 above. Nothing else. |
 | 4 | `backend/app/services/learning_paths.py` | Fix 1 (with `curriculum.py` if the plan read belongs there). |
 | 5 | `backend/app/services/curriculum.py` | Only if fix 1 needs it. |
 | 6 | `backend/app/routers/learning.py` | Fix 5. |
-| 7 | `scripts/validate_dsa.py` | Replace the "track.yaml must not exist" rule with: every module in `content/dsa/track.yaml` has `status: done` in `plan.yaml`, its folder holds every plan lesson of that module, and no listed module has a lesson whose `legacy_ids` id is still a lesson in `learning_paths.yaml`. Name the new rule D26 in the rule list at the top. |
+| 7 | `scripts/validate_dsa.py` | Replace the "track.yaml must not exist" rule with: every module in `content/dsa/track.yaml` has `status: live` or `status: done` in `plan.yaml`, every module with either status is in `track.yaml`, its folder holds every plan lesson of that module, and no listed module has a lesson whose `legacy_ids` id is still a lesson in `learning_paths.yaml`. Name the new rule D26 in the rule list at the top. |
 | 8 | `backend/tests/test_dsa_switch.py` | **New.** Tests listed under Acceptance. |
 | 9 | `backend/tests/test_learning_paths.py` | Only tests that name the 7 removed old lessons or the old `contains-duplicate` gate: update them to the new ids, and say why in a one-line comment. |
 | 10 | `backend/tests/test_prep_sets.py` | Same rule as row 9. |
@@ -95,7 +95,7 @@ The dry run on a **copy** of the real DB. Paste the whole output. Claude's read-
 
 When Claude accepts a content order (WO-09 … WO-13):
 
-- **No `legacy_ids` in the module** (M1, M6–M10): Claude adds the module to `content/dsa/track.yaml` (next position), sets `status: done`, writes the cue card, runs validators and tests, merges. No dry run needed: no progress moves.
+- **No `legacy_ids` in the module** (M1, M6–M10): Claude adds the module to `content/dsa/track.yaml` (next position), sets `status: live` (`done` once its owner signals are written), writes the cue card, runs validators and tests, merges. No dry run needed: no progress moves.
 - **Has `legacy_ids`** (M0, M2 from WO-12): same, plus removing the replaced old lessons from `learning_paths.yaml` and the dry run → **STOP for owner** → restart. When `dsa-foundations` has no lessons left, delete its entry; the sync already deletes the emptied DB module.
 - The old WO-14 shrinks to the final check: `validate_dsa.py content/dsa --final` passes and no DSA lesson is left in `learning_paths.yaml`.
 
