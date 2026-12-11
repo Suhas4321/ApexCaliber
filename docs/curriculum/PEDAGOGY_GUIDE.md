@@ -57,7 +57,7 @@ tier: A                      # A | B | C
 position: 1
 owns: [race-condition, critical-section]
 prereqs: [os-m2-process-vs-thread]   # same track or earlier track only
-see_also: [dbms-m6-isolation-levels] # free direction, never required knowledge
+see_also: [dbms-m7-isolation-levels] # free direction, never required knowledge
 legacy_ids: [os-race]                # mirrored into content/aliases.yaml
 as_of: 2026-12                       # required when the lesson has version-sensitive claims
 sources:                             # at least 1 for A/B; primary sources preferred

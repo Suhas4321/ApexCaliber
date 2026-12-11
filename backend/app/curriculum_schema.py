@@ -14,7 +14,7 @@ import math
 import re
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 # ── Limits from the learner-psychology rules (01_GENAI § 2). Change them there first. ──
 MAX_SENTENCES_PER_PARAGRAPH = 3
@@ -265,7 +265,96 @@ class CommandFigure(Strict):
         return self
 
 
-Figure = Annotated[FlowFigure | VectorFigure | TokenFigure | BarsFigure | CodeFigure | CommandFigure, Field(discriminator="kind")]
+Cell = str | int | float | None  # None is shown as a NULL chip, never a blank
+
+
+class GridRow(Strict):
+    cells: list[Cell]
+    state: Literal["kept", "removed", "added"] = "kept"  # removed = struck through; added = marked "+"
+    group: int | None = Field(default=None, ge=1, le=6)  # rows of one GROUP BY group share a band and its number
+    note: str | None = Field(default=None, max_length=28)  # e.g. "no match: NULL"
+
+
+class Grid(Strict):
+    title: str = Field(min_length=1, max_length=40)  # a table name, or what the rows are ("after WHERE")
+    columns: list[str] = Field(min_length=1, max_length=5)
+    rows: list[GridRow] = Field(max_length=8)  # an empty result is allowed: it is a lesson too
+    highlight: list[str] = Field(default_factory=list)  # column names to mark
+
+    @model_validator(mode="after")
+    def _shape(self):
+        for i, r in enumerate(self.rows):
+            if len(r.cells) != len(self.columns):
+                raise ValueError(f"grid {self.title!r} row {i + 1} has {len(r.cells)} cells for {len(self.columns)} columns")
+        unknown = set(self.highlight) - set(self.columns)
+        if unknown:
+            raise ValueError(f"grid {self.title!r} highlights unknown column(s) {sorted(unknown)}")
+        return self
+
+
+class TableFigure(Strict):
+    """Rows you can check by eye: one small table, or input -> output with the step between them."""
+    kind: Literal["table"]
+    alt: str
+    caption: str | None = None
+    tables: list[Grid] = Field(min_length=1, max_length=2)
+    step: str | None = Field(default=None, max_length=48)  # what turns the first table into the second, e.g. "WHERE salary > 40000"
+
+    @model_validator(mode="after")
+    def _step(self):
+        if self.step and len(self.tables) != 2:
+            raise ValueError("table figure: a step needs two tables (before and after)")
+        return self
+
+
+class SchemaColumn(Strict):
+    name: str = Field(min_length=1, max_length=24)
+    type: str | None = Field(default=None, max_length=16)
+    key: Literal["PK", "FK", "PK FK", "UNIQUE"] | None = None
+    ref: str | None = None  # for FK: "table.column" it points at
+
+    @model_validator(mode="after")
+    def _fk(self):
+        if ("FK" in (self.key or "")) != bool(self.ref):
+            raise ValueError(f"schema column {self.name!r}: an FK needs ref 'table.column', and only an FK has one")
+        return self
+
+
+class SchemaTable(Strict):
+    name: str = Field(min_length=1, max_length=24)
+    columns: list[SchemaColumn] = Field(min_length=1, max_length=8)
+
+
+def _check_refs(tables: list[SchemaTable], where: str):
+    names = {t.name: {c.name for c in t.columns} for t in tables}
+    if len(names) != len(tables):
+        raise ValueError(f"schema {where}: duplicate table name")
+    for t in tables:
+        for c in t.columns:
+            if c.ref:
+                tbl, _, col = c.ref.partition(".")
+                if col not in names.get(tbl, set()):
+                    raise ValueError(f"schema {where}: {t.name}.{c.name} points at unknown {c.ref!r}")
+
+
+class SchemaFigure(Strict):
+    """Tables with their keys, and how they link (foreign key N : 1 primary key). `after` shows a redesign."""
+    kind: Literal["schema"]
+    alt: str
+    caption: str | None = None
+    tables: list[SchemaTable] = Field(min_length=1, max_length=5)
+    after: list[SchemaTable] | None = Field(default=None, min_length=1, max_length=5)
+
+    @model_validator(mode="after")
+    def _refs(self):
+        _check_refs(self.tables, "before" if self.after else "")
+        if self.after:
+            _check_refs(self.after, "after")
+        return self
+
+
+Figure = Annotated[FlowFigure | VectorFigure | TokenFigure | BarsFigure | CodeFigure | CommandFigure | TableFigure | SchemaFigure,
+                   Field(discriminator="kind")]
 
 
 class AttnToken(Strict):
@@ -458,10 +547,20 @@ class PageFaultConfig(Strict):
         return self
 
 
+class QueryPipelineConfig(Strict):
+    query: Literal["groups", "alias"]
+
+
+class WindowConfig(Strict):
+    fn: Literal["ROW_NUMBER", "RANK", "DENSE_RANK", "SUM", "LAG"] = "ROW_NUMBER"
+    partition: StrictBool = False
+
+
 class Simulator(Strict):
     component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator",
                        "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator", "PageFaultSimulator", "HolBlockingSimulator",
-                       "TlsHandshakeStepper", "UrlJourneySimulator", "TcpLifecycleSimulator"]
+                       "TlsHandshakeStepper", "UrlJourneySimulator", "TcpLifecycleSimulator",
+                       "QueryPipelineStepper", "JoinMatchSimulator", "WindowFunctionStepper"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -483,6 +582,10 @@ class Simulator(Strict):
             DeadlockConfig.model_validate(self.config)
         elif self.component == "PageFaultSimulator":
             PageFaultConfig.model_validate(self.config)
+        elif self.component == "QueryPipelineStepper":
+            QueryPipelineConfig.model_validate(self.config)
+        elif self.component == "WindowFunctionStepper":
+            WindowConfig.model_validate(self.config)
         return self
 
 

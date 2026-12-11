@@ -20,7 +20,7 @@ def sample() -> dict:
 
 def test_all_v3_content_is_valid():
     modules = read_curriculum(CONTENT)
-    assert modules and modules[0].module.id == "genai-m0"
+    assert {"genai-m0", "dbms-m0"} <= {item.module.id for item in modules}
     for item in modules:
         assert [lesson.position for lesson in item.lessons] == sorted(lesson.position for lesson in item.lessons)
 
@@ -220,3 +220,32 @@ def test_command_card_is_one_command_with_short_output():
         CommandFigure.model_validate({**ok, "output": "\n".join(["x"] * 13)})
     with pytest.raises(ValidationError, match="over 64"):
         CommandFigure.model_validate({**ok, "output": "x" * 65})
+
+
+def test_table_figure_rows_match_columns():
+    from app.curriculum_schema import TableFigure
+
+    grid = {"title": "employees", "columns": ["name", "dept"], "rows": [{"cells": ["Asha", 1]}, {"cells": ["Faye", None], "state": "removed"}]}
+    ok = {"kind": "table", "alt": "a", "tables": [grid]}
+    TableFigure.model_validate(ok)
+    TableFigure.model_validate({**ok, "tables": [grid, {**grid, "rows": []}], "step": "WHERE dept IS NOT NULL"})
+    with pytest.raises(ValidationError, match="2 cells for 1 columns"):
+        TableFigure.model_validate({**ok, "tables": [{**grid, "columns": ["name"]}]})
+    with pytest.raises(ValidationError, match="needs two tables"):
+        TableFigure.model_validate({**ok, "step": "WHERE x"})
+    with pytest.raises(ValidationError, match="unknown column"):
+        TableFigure.model_validate({**ok, "tables": [{**grid, "highlight": ["salary"]}]})
+
+
+def test_schema_figure_foreign_keys_point_at_real_columns():
+    from app.curriculum_schema import SchemaFigure
+
+    customers = {"name": "customers", "columns": [{"name": "id", "key": "PK"}, {"name": "email", "key": "UNIQUE"}]}
+    orders = {"name": "orders", "columns": [{"name": "id", "key": "PK"}, {"name": "customer_id", "key": "FK", "ref": "customers.id"}]}
+    ok = {"kind": "schema", "alt": "a", "tables": [customers, orders]}
+    SchemaFigure.model_validate(ok)
+    with pytest.raises(ValidationError, match="unknown 'customer.id'"):
+        bad = {**orders, "columns": [{"name": "customer_id", "key": "FK", "ref": "customer.id"}]}
+        SchemaFigure.model_validate({**ok, "tables": [customers, bad]})
+    with pytest.raises(ValidationError, match="needs ref"):
+        SchemaFigure.model_validate({**ok, "tables": [{"name": "t", "columns": [{"name": "x", "key": "FK"}]}]})
