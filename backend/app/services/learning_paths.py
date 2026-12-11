@@ -8,10 +8,33 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.lesson_schema import LearningPaths
-from app.services.curriculum import lesson_content, read_curriculum
+from app.services.curriculum import lesson_content, read_curriculum, unswitched_plan_lessons
 from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonPrerequisite, LessonProgress, Question
 
 log = logging.getLogger(__name__)
+
+
+def _resolve_v3_prereqs(
+    prereqs: list[str],
+    lesson_id: str,
+    loaded_lessons: set[str],
+    track_unswitched: set[str],
+    *,
+    log_skips: bool = False,
+) -> list[str]:
+    """Keep loaded prerequisites; skip ones planned in an unswitched module, reject all others."""
+    missing = set(prereqs) - loaded_lessons
+    still_missing = missing - track_unswitched
+    if still_missing:
+        raise ValueError(f"{lesson_id}: unknown prerequisites {sorted(still_missing)}")
+    kept: list[str] = []
+    for parent in prereqs:
+        if parent in track_unswitched and parent not in loaded_lessons:
+            if log_skips:
+                log.info("skipping prerequisite %s -> %s (module not yet in track.yaml)", lesson_id, parent)
+            continue
+        kept.append(parent)
+    return kept
 
 
 def read_learning_paths(path: Path) -> LearningPaths:
@@ -46,10 +69,13 @@ def read_learning_paths(path: Path) -> LearningPaths:
     for lesson_id, parents in v3_graph.items():
         if len(parents) != len(set(parents)):
             raise ValueError(f"{lesson_id}: duplicate lesson prerequisite")
-        missing = set(parents) - lessons
-        if missing:
-            raise ValueError(f"{lesson_id}: unknown prerequisites {sorted(missing)}")
-        graph[lesson_id] = parents
+    unswitched = unswitched_plan_lessons(path.parent)
+    for item in v3:
+        track_skip = unswitched.get(item.lessons[0].track, set())
+        for v3_lesson in item.lessons:
+            graph[v3_lesson.id] = _resolve_v3_prereqs(
+                v3_lesson.prereqs, v3_lesson.id, lessons, track_skip, log_skips=True
+            )
     seen: set[str] = set()
     visiting: set[str] = set()
 
@@ -124,9 +150,15 @@ def sync_learning_paths(session: Session, content_dir: Path) -> None:
         for item in definition.lessons:
             for parent in item.prerequisites:
                 session.add(LessonPrerequisite(lesson_id=item.id, prerequisite_id=parent))
+    loaded_lessons = (
+        {item.id for definition in data.modules for item in definition.lessons}
+        | {v3_lesson.id for item in v3 for v3_lesson in item.lessons}
+    )
+    unswitched = unswitched_plan_lessons(content_dir)
     for item in v3:
+        track_skip = unswitched.get(item.lessons[0].track, set())
         for v3_lesson in item.lessons:
-            for parent in v3_lesson.prereqs:
+            for parent in _resolve_v3_prereqs(v3_lesson.prereqs, v3_lesson.id, loaded_lessons, track_skip):
                 session.add(LessonPrerequisite(lesson_id=v3_lesson.id, prerequisite_id=parent))
     known_questions = set(session.scalars(select(Question.slug)))
     for definition in data.modules:
@@ -134,6 +166,12 @@ def sync_learning_paths(session: Session, content_dir: Path) -> None:
             for slug in item.content.practice:
                 if slug not in known_questions:
                     raise ValueError(f"unknown practice slug in lesson {item.id}: {slug}")
+    for item in v3:
+        for v3_lesson in item.lessons:
+            if v3_lesson.practice:
+                for slug in v3_lesson.practice.asked:
+                    if slug not in known_questions:
+                        raise ValueError(f"unknown practice slug in lesson {v3_lesson.id}: {slug}")
     for item in data.challenges:
         if item.slug not in known_questions:
             raise ValueError(f"unknown challenge slug in learning paths: {item.slug}")

@@ -53,6 +53,28 @@ def read_curriculum(content_dir: Path) -> list[ModuleContent]:
     return out
 
 
+def unswitched_plan_lessons(content_dir: Path) -> dict[str, set[str]]:
+    """Per-track lesson ids planned in plan.yaml whose module is not yet in track.yaml."""
+    out: dict[str, set[str]] = {}
+    for plan_path in sorted(content_dir.glob("*/plan.yaml")):
+        track_dir = plan_path.parent
+        track_path = track_dir / "track.yaml"
+        live_modules = (
+            {m.id for m in TrackFile.model_validate(yaml.safe_load(track_path.read_text())).modules}
+            if track_path.exists() else set()
+        )
+        plan = yaml.safe_load(plan_path.read_text()) or {}
+        pending = {
+            lesson["id"]
+            for module in plan.get("modules", [])
+            if module.get("id") not in live_modules
+            for lesson in module.get("lessons", [])
+        }
+        if pending:
+            out[track_dir.name] = pending
+    return out
+
+
 def lesson_content(lesson: LessonV3) -> dict:
     """The JSON stored in lessons.content. `checks` keeps the legacy shape so the check endpoint works unchanged."""
     body = lesson.model_dump(by_alias=True, exclude_none=True,
