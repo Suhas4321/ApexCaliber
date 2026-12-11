@@ -214,3 +214,29 @@ class InterviewOutcome(Base):
     result: Mapped[str | None] = mapped_column(String(16), nullable=True)  # offer | next_round | rejected | waiting
     note: Mapped[str] = mapped_column(String(280), default="")
     answered_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PatternGuess(Base):
+    """One "Which pattern is this?" answer in Mixed Review."""
+    __tablename__ = "student_pattern_guess"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(String(64), index=True)
+    question_slug: Mapped[str] = mapped_column(ForeignKey("questions.slug"))
+    pattern: Mapped[str] = mapped_column(String(32))      # the right answer (primary pattern) at guess time
+    guessed: Mapped[str] = mapped_column(String(32))      # a pattern id, or "not-sure"
+    correct: Mapped[bool] = mapped_column(Boolean)
+    timed: Mapped[bool] = mapped_column(Boolean, default=False)
+    elapsed_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class LearningEvent(Base):
+    """First-party product events. Names come from EVENT_NAMES only."""
+    __tablename__ = "learning_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str] = mapped_column(String(48), index=True)
+    props: Mapped[dict] = mapped_column(JSON, default=dict)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
