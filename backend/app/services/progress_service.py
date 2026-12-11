@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.models import Progress, Question, utcnow
 from app.auth import LOCAL_USER_ID
 from app.schemas import ProgressOut, QuestionSummary
+from app.services import patterns
 from app.services.spaced_repetition import rust_level
 
 
@@ -24,6 +25,10 @@ def get_or_create_progress(session: Session, slug: str, user_id: str = LOCAL_USE
         progress = Progress(user_id=user_id, question_slug=slug, drills_passed=[])
         session.add(progress)
     return progress
+
+
+def is_review_due(progress: Progress | None, now: datetime) -> bool:
+    return bool(progress and progress.next_review_at is not None and progress.next_review_at <= now)
 
 
 def progress_out(progress: Progress | None, now: datetime | None = None) -> ProgressOut:
@@ -59,6 +64,7 @@ def progress_out(progress: Progress | None, now: datetime | None = None) -> Prog
 
 
 def question_summary(question: Question, progress: Progress | None, now: datetime) -> QuestionSummary:
+    ptag = patterns.tag(question.citadel_id, question.slug)
     return QuestionSummary(
         slug=question.slug,
         lc=question.lc,
@@ -71,6 +77,8 @@ def question_summary(question: Question, progress: Progress | None, now: datetim
         runner_type=question.runner_type,
         visualizer=question.visualizer,
         patterns=question.patterns,
+        pattern=ptag.pattern if ptag else None,
+        also_patterns=list(ptag.also) if ptag else [],
         has_content=question.content is not None,
         leetcode_url=leetcode_url(question),
         progress=progress_out(progress, now),

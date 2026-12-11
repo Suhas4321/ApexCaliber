@@ -4,7 +4,11 @@ import { useEffect, useState, type CSSProperties } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { LearningPath } from '../api/learningTypes'
+import type { Patterns } from '../api/prepTypes'
 import type { QuestionSummary, World } from '../api/types'
+import PatternsView from '../components/prep/PatternsView'
+import SetsView from '../components/prep/SetsView'
+import { PathPicker, TRACK_VIEWS, TrackTabs, savePath, savedPath, type TrackView } from '../components/prep/TrackTabs'
 import { displayTitle } from '../components/learn/format'
 import { useTrackArt } from '../components/learn/useTrackArt'
 import { ErrorNote, Skeleton } from '../components/ui'
@@ -82,7 +86,7 @@ function nextStep(citadelId: string, track: TrackProgress, topics: Topic[]) {
 }
 
 function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: TrackProgress; topics: Topic[] }) {
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const navType = useNavigationType()
   const { key: locationKey } = useLocation()
   const navigate = useNavigate()
@@ -126,6 +130,25 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
       setSkipping(false)
     }
   }
+
+  // DSA has three ways in (UI-2): Roadmap, Interview sets, Patterns. The tab lives in ?view=.
+  const tabbed = citadel.id === 'dsa'
+  const askedView = params.get('view') as TrackView | null
+  const urlView = askedView && TRACK_VIEWS.includes(askedView) ? askedView : null
+  const anyProgress = track.lessonsDone + track.practiceSolved > 0
+  const view: TrackView | null = !tabbed ? 'roadmap' : urlView ?? (asked ? 'roadmap' : null) ?? savedPath(citadel.id) ?? (anyProgress ? 'roadmap' : null)
+  useEffect(() => { if (tabbed && urlView) savePath(citadel.id, urlView) }, [tabbed, urlView, citadel.id])
+  const pickPath = (v: TrackView) => { savePath(citadel.id, v); setParams({ view: v }, { replace: true }) }
+
+  const [patterns, setPatterns] = useState<Patterns | null>(null)
+  const [patternsError, setPatternsError] = useState<string | null>(null)
+  useEffect(() => {
+    if (!tabbed) return
+    let live = true
+    api.patterns(citadel.id).then((p) => live && setPatterns(p)).catch((e) => live && setPatternsError(e instanceof Error ? e.message : 'Could not load the patterns'))
+    return () => { live = false }
+  }, [tabbed, citadel.id])
+  const questions = new Map(topics.flatMap((t) => (t.kind === 'practice' ? t.world.questions.map((q) => [q.slug, q] as const) : [])))
 
   const studio = STUDIO_TRACKS.find((t) => t.id === citadel.id)
   const title = studio?.title ?? citadel.shortName
@@ -180,14 +203,19 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
         />
       </header>
 
+      {tabbed && view && <TrackTabs citadelId={citadel.id} view={view} />}
+      {tabbed && !view && <PathPicker onPick={pickPath} />}
+      {view === 'sets' && <SetsView patterns={patterns} />}
+      {view === 'patterns' && <PatternsView patterns={patterns} error={patternsError} questions={questions} />}
+
       {/* ── Roadmap: one line down the left with a node per topic; each topic opens its rows in place ── */}
-      <section className="mt-16 sm:mt-20" aria-labelledby="roadmap-heading">
+      {view === 'roadmap' && <section className={tabbed ? 'mt-10' : 'mt-16 sm:mt-20'} aria-labelledby="roadmap-heading">
         <h2 id="roadmap-heading" className="ds-display text-[24px] sm:text-[26px] font-[650] tracking-[-0.015em]">Roadmap</h2>
         <p className="mt-1 text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>{topics.length} topics, in order. Each one builds on the last.</p>
         <Accordion.Root type="multiple" value={open} onValueChange={setOpen} className="ds-roadmap mt-7">
           {topics.map((t, i) => <TopicItem key={t.key} topic={t} n={i + 1} citadelId={citadel.id} current={t.key === next?.topic} />)}
         </Accordion.Root>
-      </section>
+      </section>}
     </div>
   )
 }

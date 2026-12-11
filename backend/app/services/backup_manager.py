@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.auth import LOCAL_USER_ID
-from app.models import Draft, Lesson, LessonProgress, PitchNote, Progress, Question, Submission, utcnow
+from app.models import Draft, InterviewOutcome, Lesson, LessonProgress, PitchNote, PrepChoice, Progress, Question, Submission, utcnow
 from app.services.learning_paths import carried_progress, lesson_aliases
 
 log = logging.getLogger(__name__)
@@ -30,6 +30,8 @@ USER_TABLES = {
     "drafts": Draft,
     "submissions": Submission,
     "lesson_progress": LessonProgress,
+    "prep_choice": PrepChoice,
+    "interview_outcome": InterviewOutcome,
 }
 
 
@@ -113,8 +115,10 @@ def import_user_data(session: Session, data: dict) -> dict[str, int]:
     for name, model in USER_TABLES.items():
         if name == "lesson_progress":
             rows = [r for r in _with_new_lesson_ids(session, tables.get(name, [])) if r.get("lesson_id") in known_lessons]
-        else:
+        elif "question_slug" in model.__table__.columns:
             rows = [r for r in tables.get(name, []) if r.get("question_slug") in known_slugs]
+        else:
+            rows = list(tables.get(name, []))
         for r in rows:
             session.add(_dict_to_row(model, r))
         counts[name] = len(rows)

@@ -187,3 +187,30 @@ class SystemDesignCompletion(Base):
     user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     assignment_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     completed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PrepChoice(Base):
+    """The interview set a learner is working on, per track. Switching sets changes set_id only."""
+    __tablename__ = "student_prep_choice"
+
+    user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    track: Mapped[str] = mapped_column(String(32), primary_key=True)
+    set_id: Mapped[str] = mapped_column(String(32))
+    interview_window: Mapped[str] = mapped_column(String(8), default="none")   # 1w | 2w | 1m | 3m | none
+    hours_per_day: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    hide_hints: Mapped[bool] = mapped_column(Boolean, default=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class InterviewOutcome(Base):
+    """One answer per completed set to "Had an interview yet? How did it go?" (owner change 8)."""
+    __tablename__ = "student_interview_outcome"
+
+    user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    track: Mapped[str] = mapped_column(String(32), primary_key=True)
+    set_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    had_interview: Mapped[str] = mapped_column(String(8))        # yes | not_yet | skip
+    result: Mapped[str | None] = mapped_column(String(16), nullable=True)  # offer | next_round | rejected | waiting
+    note: Mapped[str] = mapped_column(String(280), default="")
+    answered_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

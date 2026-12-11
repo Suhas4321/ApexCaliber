@@ -1,0 +1,43 @@
+# Work-order queue (owner releases one at a time)
+
+Owner: Suhas. Architect/reviewer: Claude. Worker: Antigravity (W). Claude also builds the UI (C).
+A work order is written in full (like [WO-05](./WO-05-m3-linear.md)) only when it is released, so it reflects the code as it is then.
+Every branch is reviewed with [`REVIEW_PROTOCOL.md`](./REVIEW_PROTOCOL.md) (gate script first).
+Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids are already fixed in `content/dsa/plan.yaml`. Writing those orders is mostly hooks, analogies and figures.
+
+**Thin slice first** (decision 1): WO-01 → WO-03 and UI-1/UI-2 merge into `main` before any new lesson is visible. Lessons are written in parallel, but stay invisible until WO-14.
+
+**Release order:** WO-01 → WO-02 → WO-03 run one after another (each builds on the last). WO-05 (lessons) touches different files, so it can run beside them.
+
+| # | Who | What | Depends on | Status |
+| :-: | :-: | :--- | :--- | :--- |
+| WO-01 | W | [**Pattern tags in the API**](./WO-01-pattern-tags.md): read-only loader, `pattern` on every problem, `GET /api/patterns/{track}` with primary-only counts | — | **done** (accepted 11 Dec) |
+| WO-02 | W | [**Interview sets API**](./WO-02-prep-sets-api.md): sets with progress from `student_progress`, pattern hidden until solved, refresher links, set choice table, "Had an interview yet?" table | WO-01 | **done** (accepted 11 Dec) |
+| WO-03 | W | [**Mixed Review, mastery, review list, events**](./WO-03-mixed-review-mastery.md): 5-problem rounds with hidden pattern, 20-min timed mode, guesses table, 4 mastery levels, unrated solves due after 7 days (existing queue), events table | WO-01, WO-02 | **written** |
+| UI-1 | C | **Static HTML mockups** (1440 + 390, light + dark): path picker, roadmap with concept rows, concept lesson page, skip check (4 questions, pass at 3), set view (concepts collapsed, refresher links), Pattern Path, mastery grid, Mixed Review with timer, "Had an interview yet?" prompt | — | **approved 11 Dec 2026** ([mockups](../ui/mockups/prep/index.html)) |
+| UI-2 | C | **Three tabs + set view + Pattern Path + mastery grid + Mixed Review + review list**, on the existing 191 problems and 14 lessons | UI-1 picked, WO-03 | **part 1 built 11 Dec** (tabs, path picker, sets, outcome question, Pattern Path); mastery grid + Mixed Review wait for WO-03; owner sign-off pending |
+| WO-04 | C | Schema `practice` block + `scripts/validate_dsa.py` + `plan.yaml` + pattern index (with `starters`) + **set data** `content/prep_sets/dsa.yaml` + `scripts/validate_prep_sets.py` | — | **done** |
+| WO-05 | W | **M3 Linear data structures** (6 lessons) | WO-04 | **done** (accepted with fixes 11 Dec; owner signals pending: hash map, stack) |
+| WO-06 | W | M4 Patterns on linear data (9 lessons). Core pattern → `TODO(owner)`: two-pointers, sliding-window, prefix-sums, list-pointers, monotonic-stack, binary-search, intervals, design | WO-05 merged | queued |
+| WO-07 | W | M5 Recursion (2) + M6 Backtracking (2). Core: backtracking | WO-06 | queued |
+| WO-08 | W | M7 Trees and heaps (6). Core: tree-dfs, tree-bfs, heaps | WO-07 | queued |
+| WO-09 | W | M8 Graphs (5). Core: bfs-dfs; topological-sort is Important → TODO(owner) too | WO-08 | queued |
+| WO-10 | W | M9 Greedy and DP (4). Core: dp-line, dp-grid; greedy is Important → TODO(owner) | WO-09 | queued |
+| WO-11 | W | M10 Extras (2). No Core pattern: worker writes signals | WO-10 | queued |
+| WO-12 | W | M0 Start here (6) + M2 Complexity (2): rework of 7 old lessons into v3 + 1 new | WO-05 | queued |
+| WO-13 | W | M1 Coding-round basics (3 lessons) + **6 star-pattern problems** (pyramid, inverted pyramid, diamond, Floyd's triangle, number pyramid, hollow square; each returns `list[str]`, one line per row) | WO-12 | queued |
+| WO-14 | W then C | **The switch:** `content/dsa/track.yaml`; `migrate_lesson_aliases.py --dry-run` → **STOP for owner** → remove `dsa-foundations` from `learning_paths.yaml`; repoint `challenges`; `validate_dsa.py content/dsa --final` passes | WO-05…WO-13, all modules `status: done` | queued |
+| UI-3 | C | Concept rows on the roadmap, skip check, refresher link, 2-fail nudge, inline lesson offer in sets | WO-14 | queued |
+
+**Core / Important patterns** get `signals: TODO(owner)`; the owner writes those. A module can't be set to `status: done` in `plan.yaml` while any of its lessons has `TODO(owner)` (validator D10).
+
+## Campus 40 (fixed list, all Easy, all hosted)
+
+- **v1** (in `content/prep_sets/dsa.yaml` now), 40 problems:
+  - all 20 of world 43: `reverse-a-number palindrome-string nth-fibonacci factorial primes-up-to-n gcd-and-lcm armstrong-number sum-of-digits character-frequency first-unique-character second-largest remove-duplicates-keep-order decimal-to-binary binary-to-decimal compress-string reverse-words matrix-transpose matrix-multiplication right-triangle-pattern leap-year`
+  - plus 20 more: `contains-duplicate two-sum valid-anagram majority-element set-mismatch merge-sorted-array move-zeroes valid-palindrome longest-common-prefix find-the-index-of-the-first-occurrence-in-a-string best-time-to-buy-and-sell-stock maximum-average-subarray-i leaders-in-an-array binary-search search-insert-position missing-number plus-one pascals-triangle valid-parentheses bubble-sort`
+- **v2** (after WO-13): the 6 star-pattern problems replace `matrix-multiplication binary-to-decimal plus-one search-insert-position leaders-in-an-array set-mismatch`. It's still 40. Bump `version`.
+
+## Set audit (decision 8)
+
+All 120 Top N entries are slugs we host: 0 point at a LeetCode problem we don't have. 3 are our own free versions of LeetCode Premium problems: `encode-and-decode-strings`, `longest-subarray-with-sum-k` (GfG-style), `alien-dictionary`. The "recommended additions" list (Annex A § 2.8) is **not** in any set and never will be until a problem file exists.
