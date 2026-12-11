@@ -242,7 +242,8 @@ def test_dsa_foundations_ramp_and_experienced_fast_track(client, backup_dir):
     q_before = client.get("/api/questions/contains-duplicate").json()
     assert len(q_before["required_lessons"]) == 5
     assert all(not item["mastered"] for item in q_before["required_lessons"])
-    assert client.post("/api/questions/contains-duplicate/run", json={"code": "pass"}).status_code == 409
+    # Owner decision 11 Dec 2026: interview-set problems offer their lessons but never block on them.
+    assert client.post("/api/questions/contains-duplicate/run", json={"code": "pass"}).status_code == 200
 
     skipped = client.post("/api/learning-paths/dsa/fast-track")
     assert skipped.status_code == 200

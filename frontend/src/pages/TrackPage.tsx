@@ -4,7 +4,7 @@ import { useEffect, useState, type CSSProperties } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { LearningPath } from '../api/learningTypes'
-import type { Patterns } from '../api/prepTypes'
+import type { Patterns, PrepSets } from '../api/prepTypes'
 import type { QuestionSummary, World } from '../api/types'
 import PatternsView from '../components/prep/PatternsView'
 import SetsView from '../components/prep/SetsView'
@@ -142,10 +142,13 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
 
   const [patterns, setPatterns] = useState<Patterns | null>(null)
   const [patternsError, setPatternsError] = useState<string | null>(null)
+  const [prepSets, setPrepSets] = useState<PrepSets | null>(null)
+  const [prepError, setPrepError] = useState<string | null>(null)
   useEffect(() => {
     if (!tabbed) return
     let live = true
     api.patterns(citadel.id).then((p) => live && setPatterns(p)).catch((e) => live && setPatternsError(e instanceof Error ? e.message : 'Could not load the patterns'))
+    api.prepSets(citadel.id).then((d) => live && setPrepSets(d)).catch((e) => live && setPrepError(e instanceof Error ? e.message : 'Could not load the interview sets'))
     return () => { live = false }
   }, [tabbed, citadel.id])
   const questions = new Map(topics.flatMap((t) => (t.kind === 'practice' ? t.world.questions.map((q) => [q.slug, q] as const) : [])))
@@ -157,6 +160,14 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
   const total = track.lessonsTotal + track.practiceTotal
   const done = track.lessonsDone + track.practiceSolved
   const share = total ? done / total : 0
+  // Live one-liners for the mode cards; nothing here is hard-coded.
+  const chosenSet = prepSets?.choice ? prepSets.sets.find((s) => s.id === prepSets.choice!.set_id) : null
+  const corePatterns = patterns?.patterns.filter((p) => p.priority === 'core').length
+  const modeMeta: Partial<Record<TrackView, string>> = {
+    roadmap: `${topics.length} topics · ${done}/${total} done`,
+    sets: chosenSet ? `${chosenSet.title} · ${chosenSet.solved} of ${chosenSet.items.length} solved` : prepSets ? `${prepSets.sets.length} sets · ${Math.min(...prepSets.sets.map((s) => s.items.length))}–${Math.max(...prepSets.sets.map((s) => s.items.length))} problems` : undefined,
+    patterns: patterns ? `${corePatterns} core · ${patterns.patterns.length} in all` : undefined,
+  }
 
   return (
     <div className={`${shell} pb-20`}>
@@ -203,9 +214,9 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
         />
       </header>
 
-      {tabbed && view && <TrackTabs citadelId={citadel.id} view={view} />}
+      {tabbed && view && <TrackTabs citadelId={citadel.id} view={view} meta={modeMeta} />}
       {tabbed && !view && <PathPicker onPick={pickPath} />}
-      {view === 'sets' && <SetsView patterns={patterns} />}
+      {view === 'sets' && <SetsView data={prepSets} error={prepError} onData={setPrepSets} patterns={patterns} />}
       {view === 'patterns' && <PatternsView patterns={patterns} error={patternsError} questions={questions} />}
 
       {/* ── Roadmap: one line down the left with a node per topic; each topic opens its rows in place ── */}

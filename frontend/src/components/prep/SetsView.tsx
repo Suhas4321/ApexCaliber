@@ -1,5 +1,6 @@
 import { ArrowRight, BookOpen, Check, ChevronDown, EyeOff, History, X } from 'lucide-react'
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
+import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../../api/client'
 import type { InterviewWindow, OutcomeIn, Patterns, PrepChoiceIn, PrepSet, PrepSetItem, PrepSets } from '../../api/prepTypes'
@@ -9,19 +10,18 @@ import './prep.css'
 
 const TONE: Record<string, string> = { Easy: 'var(--ds-success)', Medium: 'var(--ds-warning)', Hard: 'var(--ds-danger)' }
 const TOP_N = ['top-30', 'top-50', 'top-75', 'top-100', 'top-120']
-const WINDOWS: { id: InterviewWindow; label: string; days: number | null }[] = [
-  { id: '1w', label: 'This week', days: 7 },
-  { id: '2w', label: 'In 2 weeks', days: 14 },
-  { id: '1m', label: 'In a month', days: 30 },
-  { id: '3m', label: 'In 3 months', days: 90 },
-  { id: 'none', label: 'No date yet', days: null },
+const WINDOWS: { id: InterviewWindow; label: string; span: string; days: number | null }[] = [
+  { id: '1w', label: 'This week', span: 'a week', days: 7 },
+  { id: '2w', label: 'In 2 weeks', span: '2 weeks', days: 14 },
+  { id: '1m', label: 'In a month', span: 'a month', days: 30 },
+  { id: '3m', label: 'In 3 months', span: '3 months', days: 90 },
+  { id: 'none', label: 'No date yet', span: '', days: null },
 ]
-const HOURS_A_DAY = [1, 2, 3, 4, 6]
+const HOURS_A_DAY = [1, 2, 3, 4]
 
 /** Rough study time: minutes per problem by difficulty, rounded to whole hours. Shown as "about". */
 const MINUTES = { Easy: 18, Medium: 42, Hard: 50 }
 const hours = (s: PrepSet) => Math.max(1, Math.round((s.counts.Easy * MINUTES.Easy + s.counts.Medium * MINUTES.Medium + s.counts.Hard * MINUTES.Hard) / 60))
-const mix = (s: PrepSet) => `${s.counts.Easy} Easy · ${s.counts.Medium} Medium · ${s.counts.Hard} Hard`
 const day = (d: Date) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 
 /** The largest Top N set that fits the time before the interview; Top 75 when there is no date. */
@@ -33,37 +33,30 @@ function suggest(sets: PrepSet[], window: InterviewWindow, perDay: number) {
   return fits[fits.length - 1] ?? tops[0]
 }
 
-export default function SetsView({ patterns }: { patterns: Patterns | null }) {
-  const [data, setData] = useState<PrepSets | null>(null)
+export default function SetsView({ data, error: loadError, onData, patterns }: { data: PrepSets | null; error: string | null; onData: (d: PrepSets) => void; patterns: Patterns | null }) {
   const [error, setError] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
-
-  useEffect(() => {
-    let live = true
-    api.prepSets('dsa').then((d) => live && setData(d)).catch((e) => live && setError(e instanceof Error ? e.message : 'Could not load the interview sets'))
-    return () => { live = false }
-  }, [])
 
   const save = async (body: PrepChoiceIn) => {
     setError(null)
     try {
-      setData(await api.choosePrepSet('dsa', body))
+      onData(await api.choosePrepSet('dsa', body))
       setPicking(false)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save your choice')
     }
   }
-  const answered = async () => setData(await api.prepSets('dsa'))
+  const answered = async () => onData(await api.prepSets('dsa'))
 
-  if (error && !data) return <div className="mt-8"><ErrorNote message={error} /></div>
+  if (loadError && !data) return <div className="mt-8"><ErrorNote message={loadError} /></div>
   if (!data) return <div className="mt-8 grid gap-3" role="status" aria-label="Loading interview sets">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-16 rounded-[var(--ds-radius-s)]" />)}</div>
 
   const chosen = data.choice && data.sets.find((s) => s.id === data.choice!.set_id)
   return (
-    <div className="mt-8">
+    <div className="mt-10">
       {error && <div className="mb-4"><ErrorNote message={error} /></div>}
       {!chosen || picking
-        ? <Picker data={data} onSave={save} onCancel={chosen ? () => setPicking(false) : undefined} />
+        ? <Picker data={data} patterns={patterns} onSave={save} onCancel={chosen ? () => setPicking(false) : undefined} />
         : chosen.complete
           ? <Complete data={data} set={chosen} onSave={save} onAnswered={answered} />
           : <Active data={data} set={chosen} patterns={patterns} onSave={save} onRepick={() => setPicking(true)} />}
@@ -88,73 +81,192 @@ function arrowKeys(e: React.KeyboardEvent<HTMLDivElement>) {
   to.focus()
 }
 
-function Picker({ data, onSave, onCancel }: { data: PrepSets; onSave: (b: PrepChoiceIn) => void; onCancel?: () => void }) {
+/** Hours left on a set: the same per-difficulty estimate, over the unsolved problems only. */
+const hoursLeft = (s: PrepSet) => Math.round(s.items.filter((i) => !i.solved).reduce((t, i) => t + MINUTES[i.difficulty], 0) / 60)
+
+/** One computed line on what a set adds over the one it extends (or covers, for the first). */
+function adds(s: PrepSet, sets: PrepSet[], patterns: Patterns | null) {
+  if (s.id === 'campus-40') return 'All Easy: coding-round basics, arrays, strings, hash maps'
+  const of = new Map<string, string>()
+  for (const p of patterns?.patterns ?? []) for (const slug of p.problems) of.set(slug, p.id)
+  const covered = (set: PrepSet) => new Set(set.items.map((i) => of.get(i.slug)).filter((x): x is string => !!x))
+  const core = (patterns?.patterns ?? []).filter((p) => p.priority === 'core')
+  const parent = s.extends ? sets.find((x) => x.id === s.extends) : null
+  if (!parent) {
+    const have = covered(s)
+    return core.length ? `Covers ${core.filter((p) => have.has(p.id)).length} of ${core.length} core patterns` : `${s.items.length} problems`
+  }
+  const before = covered(parent)
+  const fresh = [...covered(s)].filter((id) => !before.has(id) && id !== patterns?.non_pattern.id)
+  const extra = s.items.length - parent.items.length
+  const parts = [`+${extra} problems`]
+  if (fresh.length) parts.push(`new: ${fresh.slice(0, 3).map((id) => shortName(id)).join(', ')}${fresh.length > 3 ? ` +${fresh.length - 3}` : ''}`)
+  else if (s.counts.Hard > parent.counts.Hard) parts.push(`${s.counts.Hard - parent.counts.Hard} more Hard`)
+  return parts.join(' · ')
+}
+
+function DiffBar({ s }: { s: PrepSet }) {
+  const total = s.counts.Easy + s.counts.Medium + s.counts.Hard || 1
+  return (
+    <div className="prep-diff">
+      <div className="prep-diff__bar" aria-hidden>
+        {(['Easy', 'Medium', 'Hard'] as const).map((d) => s.counts[d] > 0 && <span key={d} style={{ width: `${(s.counts[d] / total) * 100}%`, background: TONE[d] }} />)}
+      </div>
+      <span className="prep-diff__nums ds-num">{s.counts.Easy} Easy · {s.counts.Medium} Medium · {s.counts.Hard} Hard</span>
+    </div>
+  )
+}
+
+function SetCard({ s, sets, patterns, suggested, current, busy, onStart, onView }: {
+  s: PrepSet; sets: PrepSet[]; patterns: Patterns | null; suggested: boolean; current: boolean; busy: boolean; onStart: () => void; onView: (el: HTMLElement) => void
+}) {
+  const n = s.items.length
+  const verb = current ? 'Back to' : s.solved > 0 ? 'Continue' : 'Start'
+  return (
+    <article className="prep-set" data-suggested={suggested} aria-labelledby={`set-${s.id}`}>
+      <div className="flex items-start justify-between gap-3">
+        <h3 id={`set-${s.id}`} className="prep-set__name">{s.title}</h3>
+        {current ? <span className="prep-badge prep-badge--acc">Current</span>
+          : suggested ? <span className="prep-badge prep-badge--acc">Suggested</span>
+            : s.id === 'campus-40' ? <span className="prep-badge prep-badge--plain">Campus tests</span> : null}
+      </div>
+      <p className="prep-small ds-num">{n} problems · about {hours(s)}{' '}h</p>
+      <p className="prep-set__adds">{adds(s, sets, patterns)}</p>
+      <DiffBar s={s} />
+      <div className="mt-auto pt-4">
+        <div className="ds-progress" role="progressbar" aria-label={`${s.title}: problems solved`} aria-valuemin={0} aria-valuemax={n} aria-valuenow={s.solved}>
+          <span style={{ transform: `scaleX(${n ? s.solved / n : 0})` }} />
+        </div>
+        <p className="prep-faint ds-num mt-1.5">{s.solved ? `${s.solved} of ${n} solved · about ${hoursLeft(s)} h left` : 'None solved yet'}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button type="button" className={`ds-btn ds-btn--s ${suggested || current ? 'ds-btn--primary' : 'ds-btn--secondary'}`} disabled={busy} onClick={onStart}>
+            {verb} {s.title} <ArrowRight size={15} aria-hidden />
+          </button>
+          <button type="button" className="ds-btn ds-btn--ghost ds-btn--s" onClick={(e) => onView(e.currentTarget)}>View problems</button>
+        </div>
+      </div>
+    </article>
+  )
+}
+
+function Picker({ data, patterns, onSave, onCancel }: { data: PrepSets; patterns: Patterns | null; onSave: (b: PrepChoiceIn) => void; onCancel?: () => void }) {
   const [when, setWhen] = useState<InterviewWindow>(data.choice?.interview_window ?? '2w')
   const [perDay, setPerDay] = useState(data.choice?.hours_per_day ?? 2)
+  const [busy, setBusy] = useState(false)
+  const [preview, setPreview] = useState<PrepSet | null>(null)
+  const opener = useRef<HTMLElement | null>(null)
   const suggested = suggest(data.sets, when, perDay)
-  const [picked, setPicked] = useState<string | null>(data.choice?.set_id ?? null)
-  const [saving, setSaving] = useState(false)
-  const sel = data.sets.find((s) => s.id === (picked ?? suggested?.id))
-  const campus = data.sets.find((s) => s.id === 'campus-40')
   const w = WINDOWS.find((x) => x.id === when)!
+  const ordered = [...TOP_N, 'campus-40'].map((id) => data.sets.find((s) => s.id === id)).filter((s): s is PrepSet => !!s)
 
   const start = async (setId: string) => {
-    setSaving(true)
+    setBusy(true)
     await onSave({ set_id: setId, interview_window: when, hours_per_day: perDay, hide_hints: data.choice?.hide_hints ?? true })
-    setSaving(false)
+    setBusy(false)
   }
 
+  const budget = w.days ? w.days * perDay : null
+  const fitLine = !suggested ? null
+    : budget === null ? `No date yet, so ${suggested.title} (about ${hours(suggested)} h) is a steady middle.`
+      : hours(suggested) <= budget ? `${suggested.title} (about ${hours(suggested)} h) fits, with about ${budget - hours(suggested)} h to spare.`
+        : `Even ${suggested.title} needs about ${hours(suggested)} h. Start it and do the Warm-up pass first.`
+
   return (
-    <section className="prep-card prep-stack" aria-labelledby="pick-h">
-      <div>
-        <h2 id="pick-h" className="prep-h2">Interview coming up?</h2>
-        <p className="prep-lede">Do a short set of the problems most often reported in 2025–26 interviews, instead of all 191. Problems you've already solved count straight away.</p>
-      </div>
-      <div className="flex flex-wrap items-end gap-x-8 gap-y-4">
+    <section aria-labelledby="pick-h">
+      <h2 id="pick-h" className="prep-h2">Interview coming up?</h2>
+      <p className="prep-lede">Pick a short set of the problems most often reported in 2025–26 interviews, instead of all 191. Problems you've already solved count straight away.</p>
+
+      <div className="prep-calib">
         <div>
-          <p id="when-h" className="text-[13px] font-[600] mb-2">When is your interview?</p>
+          <p id="when-h" className="prep-label mb-2">When is your interview?</p>
           <div role="radiogroup" aria-labelledby="when-h" className="prep-pills" onKeyDown={arrowKeys}>
-            {WINDOWS.map((x) => <Radio key={x.id} checked={when === x.id} className="prep-pill" onPick={() => { setWhen(x.id); setPicked(null) }}>{x.label}</Radio>)}
+            {WINDOWS.map((x) => <Radio key={x.id} checked={when === x.id} className="prep-pill" onPick={() => setWhen(x.id)}>{x.label}</Radio>)}
           </div>
         </div>
-        <label className="text-[13px] font-[600]">Hours a day
-          <select className="prep-select ml-2" value={perDay} onChange={(e) => { setPerDay(Number(e.target.value)); setPicked(null) }}>
-            {HOURS_A_DAY.map((h) => <option key={h} value={h}>{h}</option>)}
-          </select>
-        </label>
+        <div>
+          <p id="hours-h" className="prep-label mb-2">Hours a day</p>
+          <div role="radiogroup" aria-labelledby="hours-h" className="prep-pills" onKeyDown={arrowKeys}>
+            {HOURS_A_DAY.map((h) => <Radio key={h} checked={perDay === h} className="prep-pill" onPick={() => setPerDay(h)}>{h === 4 ? '4h+' : `${h}h`}</Radio>)}
+          </div>
+        </div>
       </div>
-      <div role="radiogroup" aria-label="Interview set" className="prep-setgrid" onKeyDown={arrowKeys}>
-        {TOP_N.map((id) => data.sets.find((s) => s.id === id)).filter((s): s is PrepSet => !!s).map((s) => (
-          <Radio key={s.id} checked={sel?.id === s.id} className="prep-setcard" onPick={() => setPicked(s.id)}>
-            {s.id === suggested?.id && <span className="prep-badge prep-badge--acc tag">Suggested</span>}
-            <span className="n">{s.title}</span>
-            <span className="prep-small block mt-0.5">{s.size} problems · about {hours(s)}{'\u00a0'}h{s.solved ? ` · ${s.solved} solved` : ''}</span>
-            <span className="prep-small block mt-2">{s.blurb}</span>
-            <span className="prep-mix block">{mix(s)}</span>
-          </Radio>
+      <p className="prep-budget ds-num" aria-live="polite">
+        {budget !== null && <><b>About {budget} h</b> over {w.span}. </>}{fitLine}
+      </p>
+
+      <div className="prep-setgrid mt-6">
+        {ordered.map((s) => (
+          <SetCard key={s.id} s={s} sets={data.sets} patterns={patterns} suggested={s.id === suggested?.id && data.choice?.set_id !== s.id}
+            current={data.choice?.set_id === s.id} busy={busy} onStart={() => start(s.id)} onView={(el) => { opener.current = el; setPreview(s) }} />
         ))}
       </div>
-      {campus && (
-        <div className="prep-well">
-          <BookOpen size={20} aria-hidden className="mt-0.5 shrink-0" style={{ color: 'var(--ds-text-2)' }} />
-          <div className="grow min-w-0">
-            <b className="text-[14px]">{campus.title}</b>
-            <p className="prep-small mt-0.5">{campus.blurb} {campus.size} Easy problems, about {hours(campus)}{'\u00a0'}h.</p>
-          </div>
-          <button type="button" className="ds-btn ds-btn--secondary ds-btn--s shrink-0" disabled={saving} onClick={() => start(campus.id)}>Choose</button>
-        </div>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <p className="prep-faint max-w-[56ch]">
-          {suggested && `Suggested for ${w.days ? w.label.toLowerCase() : 'no fixed date'} at about ${perDay} ${perDay === 1 ? 'hour' : 'hours'} a day. `}
-          Chosen from interview reports and popular prep lists; no list can promise what you'll be asked. Updated {day(new Date(data.last_reviewed))} {new Date(data.last_reviewed).getFullYear()}.
+
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+        <p className="prep-faint max-w-[64ch]">
+          Hours are estimates (about 18 min per Easy, 42 per Medium, 50 per Hard). Sets are chosen from interview reports and popular prep lists; no list can promise what you'll be asked. Updated {day(new Date(data.last_reviewed))} {new Date(data.last_reviewed).getFullYear()}.
         </p>
-        <div className="flex flex-wrap gap-2">
-          {onCancel && <button type="button" className="ds-btn ds-btn--ghost" onClick={onCancel}>Cancel</button>}
-          {sel && <button type="button" className="ds-btn ds-btn--primary" disabled={saving} aria-busy={saving} onClick={() => start(sel.id)}>Start {sel.title} <ArrowRight size={16} aria-hidden /></button>}
-        </div>
+        {onCancel && <button type="button" className="ds-btn ds-btn--ghost ds-btn--s" onClick={onCancel}>Keep my current set</button>}
       </div>
+
+      <ProblemsDrawer set={preview} passNames={data.pass_names} patterns={patterns} busy={busy} current={data.choice?.set_id === preview?.id}
+        onClose={() => setPreview(null)} onStart={() => preview && start(preview.id)} returnTo={opener} />
     </section>
+  )
+}
+
+/** Side drawer listing a set's problems by pass. Patterns stay hidden on unsolved problems (owner decision 6). */
+function ProblemsDrawer({ set, passNames, patterns, busy, current, onClose, onStart, returnTo }: {
+  set: PrepSet | null; passNames: PrepSets['pass_names']; patterns: Patterns | null; busy: boolean; current: boolean; onClose: () => void; onStart: () => void
+  returnTo: React.RefObject<HTMLElement | null>
+}) {
+  const name = (id: string) => shortName(id, patterns?.patterns.find((p) => p.id === id)?.name)
+  return (
+    <Dialog.Root open={!!set} onOpenChange={(o) => { if (!o) onClose() }}>
+      <Dialog.Portal container={document.querySelector<HTMLElement>('.app-shell')}>
+        <Dialog.Overlay className="prep-drawer-overlay" />
+        <Dialog.Content className="prep-drawer" aria-describedby="drawer-desc"
+          onCloseAutoFocus={(e) => { if (returnTo.current?.isConnected) { e.preventDefault(); returnTo.current.focus() } }}>
+          {set && <>
+            <header className="prep-drawer__head">
+              <div className="min-w-0">
+                <Dialog.Title className="prep-h2">{set.title}</Dialog.Title>
+                <p id="drawer-desc" className="prep-small ds-num">{set.items.length} problems · {set.solved} solved · patterns show once solved</p>
+              </div>
+              <Dialog.Close className="ds-btn ds-btn--ghost ds-btn--s !px-2" aria-label="Close"><X size={18} aria-hidden /></Dialog.Close>
+            </header>
+            <div className="prep-drawer__body ds-scroll-quiet">
+              {(['A', 'B', 'C'] as const).map((p) => {
+                const rows = set.items.filter((i) => i.pass === p)
+                if (!rows.length) return null
+                return (
+                  <section key={p} className="mb-5" aria-label={`Pass ${p}: ${passNames[p]}`}>
+                    <p className="prep-label mb-1">Pass {p} · {passNames[p]} · <span className="ds-num">{rows.filter((r) => r.solved).length}/{rows.length}</span></p>
+                    <ol>
+                      {rows.map((it) => (
+                        <li key={it.slug} className="prep-drow">
+                          <span className="prep-st" data-s={it.solved ? 'done' : undefined} aria-hidden>{it.solved && <Check size={13} strokeWidth={3} />}</span>
+                          <span className="min-w-0 grow">
+                            <Link to={`/practice/${it.slug}?via=prep`} className="font-[550] hover:underline">{it.title}</Link>
+                            <span className="sr-only">{it.solved ? ', solved' : ''}</span>
+                            {it.pattern && <span className="prep-faint ml-2">{name(it.pattern)}</span>}
+                          </span>
+                          <span className="text-[12.5px] shrink-0" style={{ color: TONE[it.difficulty] }}>{it.difficulty}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </section>
+                )
+              })}
+            </div>
+            <footer className="prep-drawer__foot">
+              <button type="button" className="ds-btn ds-btn--primary" disabled={busy} onClick={onStart}>
+                {current ? 'Back to' : set.solved ? 'Continue' : 'Start'} {set.title} <ArrowRight size={16} aria-hidden />
+              </button>
+            </footer>
+          </>}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   )
 }
 
@@ -194,7 +306,7 @@ function Active({ data, set, patterns, onSave, onRepick }: { data: PrepSets; set
             <p className="prep-small">{daysLeft > 0 ? `About ${Math.ceil(left / daysLeft)} a day finishes it by ${day(deadline)}.` : `Your planned date (${day(deadline)}) has passed. ${left} left.`}</p>
           )}
         </div>
-        {next && <Link to={`/practice/${next.slug}`} className="ds-btn ds-btn--primary max-w-full"><span className="truncate">Next: {next.title}</span> <ArrowRight size={16} aria-hidden className="shrink-0" /></Link>}
+        {next && <Link to={`/practice/${next.slug}?via=prep`} className="ds-btn ds-btn--primary max-w-full"><span className="truncate">Next: {next.title}</span> <ArrowRight size={16} aria-hidden className="shrink-0" /></Link>}
       </div>
 
       <div className="prep-tools">
@@ -217,7 +329,7 @@ function Active({ data, set, patterns, onSave, onRepick }: { data: PrepSets; set
       )}
 
       {due.length > 0 && (
-        <Link to={`/practice/${due[0].slug}`} className="prep-well">
+        <Link to={`/practice/${due[0].slug}?via=prep`} className="prep-well">
           <History size={18} aria-hidden className="shrink-0" style={{ color: 'var(--ds-warning)' }} />
           <span className="grow text-[14px]"><b>{due.length} {due.length === 1 ? 'problem' : 'problems'} due for review.</b> <span style={{ color: 'var(--ds-text-2)' }}>A quick re-solve keeps {due.length === 1 ? 'it' : 'them'} fresh.</span></span>
           <ArrowRight size={16} aria-hidden style={{ color: 'var(--ds-text-3)' }} />
@@ -271,7 +383,7 @@ function ItemRow({ it, isNext, patterns }: { it: PrepSetItem; isNext: boolean; p
     <li className="prep-item" data-next={isNext}>
       <span className="prep-st" data-s={state} aria-hidden>{state === 'done' && <Check size={13} strokeWidth={3} />}{state === 'due' && <History size={12} />}</span>
       <span className="min-w-0">
-        <Link to={`/practice/${it.slug}`} className="ttl">{it.title}</Link>
+        <Link to={`/practice/${it.slug}?via=prep`} className="ttl">{it.title}</Link>
         <span className="sr-only">{it.solved ? ', solved' : ', not solved'}{it.review_due ? ', due for review' : ''}</span>
         {it.review_due && <span className="prep-badge prep-badge--warn ml-2 align-middle">Due for review</span>}
         <span className="prep-meta-sm"><span style={{ color: TONE[it.difficulty] }}>{it.difficulty}</span> · {it.pattern ? name(it.pattern) : 'Pattern hidden'}</span>

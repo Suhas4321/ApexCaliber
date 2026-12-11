@@ -260,3 +260,18 @@ def test_backup_keeps_choice_and_outcome(client):
                 if row is not None:
                     db.delete(row)
             db.commit()
+
+
+def test_set_problem_runs_without_its_lesson(client):
+    """Owner decision 11 Dec 2026: lessons are offered, never required, for interview-set problems."""
+    from sqlalchemy import delete
+    from app.db import SessionLocal
+    from app.models import LessonProgress
+
+    with SessionLocal() as session:  # test database: start with the linked lessons not done
+        session.execute(delete(LessonProgress))
+        session.commit()
+    detail = client.get("/api/questions/contains-duplicate").json()
+    assert any(not lesson["mastered"] for lesson in detail["required_lessons"])  # the lesson is still listed
+    res = client.post("/api/questions/contains-duplicate/run", json={"code": "def x(): pass", "target": "main"})
+    assert res.status_code == 200, res.text

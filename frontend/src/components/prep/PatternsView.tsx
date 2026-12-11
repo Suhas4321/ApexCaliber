@@ -84,7 +84,7 @@ function PatternRow({ p, n, names, questions }: { p: PatternSummary; n: number; 
           return (
             <li key={s}>
               <span className="prep-st" data-s={solved ? 'done' : undefined} aria-hidden>{solved && <Check size={13} strokeWidth={3} />}</span>
-              <Link to={`/practice/${s}`} className="hover:underline">{q.title}{solved && <span className="sr-only">, solved</span>}</Link>
+              <Link to={`/practice/${s}?via=prep`} className="hover:underline">{q.title}{solved && <span className="sr-only">, solved</span>}</Link>
               {p.starters.includes(s) && <span className="prep-badge prep-badge--acc">Starter</span>}
               <span className="diff" style={{ color: TONE[q.difficulty] }}>{q.difficulty}</span>
             </li>

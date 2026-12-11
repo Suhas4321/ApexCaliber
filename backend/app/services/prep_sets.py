@@ -36,3 +36,8 @@ def resolved(track: str) -> dict[str, list[Entry]]:
         entries = _chain_entries(sets_by_id, s.id)
         out[s.id] = [entries[slug] for slug in resolve(sets_by_id, s.id)]
     return out
+
+
+def in_any_prep_set(track: str, slug: str) -> bool:
+    """True when the problem is in one of the track's interview sets (lessons are then offered, not required)."""
+    return any(e.slug == slug for entries in resolved(track).values() for e in entries)
