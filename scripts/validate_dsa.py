@@ -6,7 +6,7 @@ Usage (from the project root):
   backend/.venv/bin/python scripts/validate_dsa.py content/dsa --final               # whole track, release gate
 
 Exit code 0 = pass (lessons with TODO(owner) are listed as INCOMPLETE but still pass),
-         1 = at least one rule failed. Every failure names its rule code (D01…D24).
+         1 = at least one rule failed. Every failure names its rule code (D01…D25).
 
 What it checks, on top of the v3 teaching contract (backend/app/curriculum_schema.py):
   D01 v3 contract: schema, reading time, sentences per paragraph, code size, pictures per words
@@ -35,12 +35,14 @@ What it checks, on top of the v3 teaching contract (backend/app/curriculum_schem
   D23 every answer index points at a different choice position across the 4 questions
       (not all the same letter, so guessing "always B" fails)
   D24 --final only: all 47 plan lessons exist and all 14 legacy ids are claimed
+  D25 every Python code figure runs without an error (python -I, 5 s limit, no network needed)
 """
 from __future__ import annotations
 
 import argparse
 import json
 import re
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
@@ -263,6 +265,16 @@ def main() -> int:
             if not 1 <= len(lesson.resources) <= 2:
                 err("D21", "1-2 resources")
 
+        # D25 Python figures must run as written
+        for f in figures(raw):
+            if f.get("kind") == "code" and f.get("lang") == "python":
+                try:
+                    run = subprocess.run([sys.executable, "-I", "-c", f.get("code") or ""], capture_output=True, text=True, timeout=5)
+                    if run.returncode:
+                        last = (run.stderr.strip().splitlines() or ["?"])[-1]
+                        err("D25", f"a Python figure fails when run: {last}")
+                except subprocess.TimeoutExpired:
+                    err("D25", "a Python figure runs longer than 5 seconds")
         # D16 alt text
         for f in figures(raw):
             if len((f.get("alt") or "").strip()) < ALT_MIN:
