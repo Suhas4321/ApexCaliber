@@ -57,4 +57,12 @@ git diff --name-only feat/dsa-concept-first...HEAD
 - The second must print `OK`.
 - The third must list only files from your order.
 
+Then run the same gate the reviewer runs (it also checks your commit messages and file list), and paste its output:
+
+```bash
+backend/.venv/bin/python scripts/review_gate.py WO-<nn> <your branch>
+```
+
+How your work is judged, and what gets sent back: [`REVIEW_PROTOCOL.md`](./REVIEW_PROTOCOL.md).
+
 If any check fails and you can't fix it within the rules, stop and report the exact output. Do not weaken a check, and do not edit the validator or the plan.

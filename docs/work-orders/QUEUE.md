@@ -2,6 +2,7 @@
 
 Owner: Suhas. Architect/reviewer: Claude. Worker: Antigravity (W). Claude also builds the UI (C).
 A work order is written in full (like [WO-05](./WO-05-m3-linear.md)) only when it is released, so it reflects the code as it is then.
+Every branch is reviewed with [`REVIEW_PROTOCOL.md`](./REVIEW_PROTOCOL.md) (gate script first).
 Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids are already fixed in `content/dsa/plan.yaml`. Writing those orders is mostly hooks, analogies and figures.
 
 **Thin slice first** (decision 1): WO-01 → WO-03 and UI-1/UI-2 merge into `main` before any new lesson is visible. Lessons are written in parallel, but stay invisible until WO-14.
