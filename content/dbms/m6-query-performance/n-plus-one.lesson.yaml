@@ -1,0 +1,157 @@
+id: dbms-m6-n-plus-one
+track: dbms
+module: dbms-m6
+title: "The N+1 query problem"
+summary: N+1 means one query to load a list, then one more query per item to load its details. It looks fine in tests and crawls in production. The fix is one query with a join, or one query with IN.
+tier: B
+level: builder
+fast_track: true
+position: 3
+minutes: 7
+prereqs: [dbms-m6-explain]
+sources:
+- title: PostgreSQL docs, "Using EXPLAIN"
+  url: https://www.postgresql.org/docs/current/using-explain.html
+- title: PostgreSQL docs, "Table Expressions (joins)"
+  url: https://www.postgresql.org/docs/current/queries-table-expressions.html
+
+question: "A page lists authors with their books. It is instant with 10 authors, but takes seconds with 500, and every logged query looks fast. What is going wrong?"
+
+idea:
+  text: |-
+    The **N+1 problem** is one query to fetch a list, then **one more query for each row** in that list. For N authors that is N+1 queries.
+
+    Each query is quick, but each also pays a **round trip**: the trip from your app to the database and back. A few hundred small trips add up to a slow page.
+
+    The fix is to ask for everything at once. Use a `JOIN`, or one query with `WHERE author_id IN (...)`, and group the rows in code.
+  figure:
+    kind: flow
+    alt: "N+1: the app asks for authors, then asks for each author's books one at a time, ending in many round trips. The fix is one joined query."
+    caption: "Illustrative: 1 list query plus one query per author."
+    motion: dot
+    nodes:
+    - {id: app, label: App, sub: needs all books}
+    - {id: q1, label: Query 1, sub: list authors}
+    - {id: q2, label: Query 2, sub: books of author 1}
+    - {id: q3, label: Query 3, sub: books of author 2}
+    - {id: qn, label: Query N+1, sub: books of author N, accent: true}
+    edges:
+    - {from: app, to: q1}
+    - {from: q1, to: q2}
+    - {from: q2, to: q3}
+    - {from: q3, to: qn, label: and so on}
+
+analogy:
+  text: |-
+    You need ten books from the library. You walk there, borrow one, walk home, then repeat for the next nine.
+
+    The books are not heavy. The walking is the cost. One trip with a list gets all ten.
+  breaks: Real round trips are measured in milliseconds, not walks. The cost only becomes visible when you multiply it by hundreds of rows.
+
+example:
+  text: |-
+    This ran in SQLite with 10 authors and 50 books. The loop version sent 11 queries, one for the list and one per author.
+
+    A join and an `IN` query each returned the data in 1 query. SQLite sits inside your process, so the saving is small there. With a network between app and database, each query costs a full round trip.
+  figure:
+    kind: table
+    alt: "Queries sent to load 10 authors with their 50 books: loop version 11, join version 1, IN version 1."
+    caption: "Counted in a SQLite script on 11 Dec 2026."
+    tables:
+    - title: "queries sent"
+      columns: [approach, queries]
+      highlight: [queries]
+      rows:
+      - cells: ["loop per author (N+1)", "11"]
+      - cells: ["one JOIN", "1"]
+      - cells: ["one IN list", "1"]
+
+visual:
+  intro: The bars count queries sent for N authors. It is exact counting, and each query also costs a network round trip.
+  figure:
+    kind: bars
+    unit: plain
+    caption: "Queries sent to load N authors with their books."
+    alt: "Bar chart: for 10 authors the loop sends 11 queries and the join sends 1. For 500 authors the loop sends 501 and the join sends 1."
+    bars:
+    - label: loop, 10
+      value: 11
+    - label: join, 10
+      value: 1
+    - label: loop, 500
+      value: 501
+    - label: join, 500
+      value: 1
+  predict:
+  - prompt: "A page lists 200 orders and then loads each order's customer in a loop. How many queries does it send?"
+    choices:
+    - "201"
+    - "2"
+    - "200"
+    answer: 0
+    reveal: "One query for the 200 orders plus one per order is 1 + 200 = 201. A join on the customer table would need only 1."
+  - prompt: "Each query takes 2 ms on the database but the network round trip adds 1 ms. For 501 queries, what is the lower bound on the wait?"
+    choices:
+    - "About 1.5 seconds"
+    - "About 2 ms"
+    - "Zero, the queries are cached"
+    answer: 0
+    reveal: "501 queries times 3 ms is about 1.5 seconds. One joined query would take a few milliseconds in total, so the saving comes from sending fewer queries."
+
+real_life:
+  use: |-
+    N+1 hides inside ORM code. Reading `author.books` in a loop can silently send one query per author. Most ORMs have a way to **load related rows up front**, often called eager loading.
+
+    To catch it, log the queries for one request and count them. If the count grows with the list size, you have N+1.
+  story:
+    label: illustrative
+    text: |-
+      A dashboard showed 100 projects with their owners. The page took four seconds, and the slow-query log was empty.
+
+      Every query was fast. There were just 101 of them. One join on the owner table made it one query.
+
+engineer_note: Say "N+1 is one query for the list plus one per row, so I load related rows with a join or an IN query, and I count queries per request to catch it."
+
+# VERIFY: eager loading names differ by ORM (for example joinedload and selectinload in SQLAlchemy); see backend-m5-sqlalchemy-alembic
+checks:
+- prompt: "Your page runs 1 query for 50 rows and then 1 query per row. How many queries is that?"
+  choices:
+  - "51"
+  - "50"
+  - "2"
+  answer: 0
+  explanation: Fifty is tempting because there are 50 rows. But the first query that fetched the list also counts, so it is 50 plus 1.
+- prompt: "Each query in the log takes under 5 ms, yet the page takes 3 seconds. What do you check first?"
+  choices:
+  - "How many queries one page load sends"
+  - "Whether the database server is on"
+  - "The table's column names"
+  answer: 0
+  explanation: Fast queries look like proof the database is fine. Hundreds of fast queries plus a round trip each still add up, so count them.
+
+deck:
+- level: core
+  question: What is the N+1 query problem and how do you fix it?
+  weak: Too many queries.
+  s15: "One query loads a list, then one extra query loads details for each row. Fix it with a join, or one IN query for all the ids."
+  s45: |-
+    For N rows you send 1 + N queries, each with its own network round trip. It appears when code reads a related object inside a loop, often through an ORM that loads it lazily. The fix is to fetch related data in one go, using a `JOIN` or a `WHERE id IN (...)` query, or the ORM's eager loading. Count queries per request to catch it.
+  followup:
+    question: Is a JOIN always better than the loop?
+    answer: Usually, but a join that multiplies rows can return a lot of duplicate data. A second query with IN keeps results smaller, and is still only two queries in total.
+- level: tradeoff
+  question: "Join or IN query: how do you choose?"
+  weak: Use a join.
+  s15: "A join returns one wide result and needs code to group it. A second IN query returns narrower rows with no duplicates, at the cost of one more round trip."
+  s45: |-
+    With a join, each parent row repeats for each child, so a parent with many children is sent many times. With the IN approach you run one query for the parents and one for all their children, then group in code. That is 2 queries, not N+1. Choose the join for one-to-one links and small one-to-many, and the IN approach when children are numerous.
+  followup:
+    question: Can you cache your way out of N+1?
+    answer: A cache can hide it but not remove it. The cleaner fix is to send fewer queries.
+
+resources:
+- title: PostgreSQL docs, "Table Expressions"
+  url: https://www.postgresql.org/docs/current/queries-table-expressions.html
+  kind: docs
+  level: builder
+  minutes: 15

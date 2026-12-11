@@ -1,0 +1,161 @@
+id: dbms-m6-explain
+track: dbms
+module: dbms-m6
+title: "EXPLAIN ANALYZE: read the plan before you guess"
+summary: EXPLAIN shows the plan the database chose, as a tree of steps. EXPLAIN ANALYZE also runs the query and shows real row counts and times, so you can see where a slow query spends its effort.
+tier: B
+level: builder
+fast_track: true
+position: 1
+minutes: 8
+prereqs: [dbms-m5-clustered]
+sources:
+- title: PostgreSQL docs, "Using EXPLAIN"
+  url: https://www.postgresql.org/docs/current/using-explain.html
+- title: PostgreSQL docs, "EXPLAIN"
+  url: https://www.postgresql.org/docs/current/sql-explain.html
+
+question: "An endpoint got slow last week and three people each have a theory: missing index, too many joins, a busy server. How can the database tell you, in one command, what it actually did?"
+
+idea:
+  text: |-
+    Put `EXPLAIN` in front of a query and PostgreSQL prints its **plan**, a tree of steps. Each step is a **node**, such as `Seq Scan`, `Index Scan`, `Bitmap Heap Scan`, `Nested Loop` or `Hash Join`. Child nodes feed their parent, so read from the innermost line outwards.
+
+    Every node shows `cost` and `rows`, which are the planner's **estimates**. `EXPLAIN ANALYZE` also **runs the query** and adds `actual time` and the real `rows`. A big gap between estimated and actual rows is the clue that the planner's picture is wrong.
+
+    Because it really runs, wrap `INSERT`, `UPDATE` or `DELETE` in a transaction you roll back.
+  figure:
+    kind: flow
+    alt: "A plan tree: a Nested Loop joins a Bitmap Heap Scan fed by a Bitmap Index Scan on one side with an Index Scan on the other."
+    caption: "Plan from the PostgreSQL docs. Data flows up from the leaves to the top node."
+    nodes:
+    - {id: bi, label: Bitmap Index Scan, sub: tenk1_unique1}
+    - {id: bh, label: Bitmap Heap Scan, sub: tenk1 t1}
+    - {id: ix, label: Index Scan, sub: tenk2_unique2}
+    - {id: nl, label: Nested Loop, sub: join, accent: true}
+    edges:
+    - {from: bi, to: bh}
+    - {from: bh, to: nl}
+    - {from: ix, to: nl}
+
+analogy:
+  text: |-
+    A satnav plans a route before you leave. It guesses the distance and the time for each road.
+
+    `EXPLAIN` shows that plan. `EXPLAIN ANALYZE` is the trip you actually drove, with the real distance and time beside each guess.
+  breaks: A satnav never changes the roads by planning. `EXPLAIN ANALYZE` really executes the query, so it can take as long as the query and it really performs writes.
+
+example:
+  text: |-
+    This plan comes from the PostgreSQL documentation, which joins two test tables. Look at the `rows` estimate and the `actual rows` on each node.
+
+    They match on every node, so the planner's picture was right. The last node ran 10 times, once for each outer row, and each run returned 1 row.
+  figure:
+    kind: table
+    alt: "Estimated rows against actual rows for four plan nodes from the PostgreSQL docs: Nested Loop 10 and 10, Bitmap Heap Scan 10 and 10, Bitmap Index Scan 10 and 10, Index Scan 1 and 1 per loop with 10 loops."
+    caption: "From the EXPLAIN ANALYZE example in the PostgreSQL docs (as of the current docs, Dec 2026). Not run here."
+    tables:
+    - title: "estimate vs actual per node"
+      columns: [node, est rows, actual rows, loops]
+      highlight: [actual rows]
+      rows:
+      - cells: [Nested Loop, "10", "10", "1"]
+      - cells: [Bitmap Heap Scan, "10", "10", "1"]
+      - cells: [Bitmap Index Scan, "10", "10", "1"]
+      - cells: [Index Scan, "1", "1", "10"]
+
+visual:
+  intro: The plan tree above reads bottom-up. The main habit is to compare estimated and actual rows on each node, and to notice which node takes most of the time.
+  figure:
+    kind: table
+    alt: "Common plan nodes and what each does: Seq Scan reads every page, Index Scan walks an index, Bitmap Heap Scan fetches many rows by page order, Nested Loop, Hash Join and Merge Join combine two inputs."
+    caption: "The nodes you meet most often."
+    tables:
+    - title: "plan nodes"
+      columns: [node, what it does]
+      highlight: [what it does]
+      rows:
+      - cells: [Seq Scan, "reads every page of the table"]
+      - cells: [Index Scan, "walks an index, then fetches rows"]
+      - cells: [Bitmap Heap Scan, "gathers row locations, reads pages in order"]
+      - cells: [Nested Loop, "runs the inner side once per outer row"]
+      - cells: [Hash Join, "hashes one input, probes with the other"]
+      - cells: [Merge Join, "walks two sorted inputs together"]
+  predict:
+  - prompt: "A node shows `rows=1` as the estimate but `actual rows=50000`. What does that gap suggest?"
+    choices:
+    - "The planner's statistics are out of date or misleading, so its plan may be a poor choice"
+    - "The disk is slow"
+    - "The query has a syntax problem"
+    answer: 0
+    reveal: "The planner chose its plan believing about 1 row would come back. When 50,000 arrive instead, a plan built for tiny results, such as a nested loop, can be far too slow. The next lesson covers fixing the statistics."
+  - prompt: "You run `EXPLAIN ANALYZE DELETE FROM orders WHERE id < 100` on production. What happens?"
+    choices:
+    - "Nothing, EXPLAIN only shows a plan"
+    - "The rows are really deleted, because ANALYZE runs the statement"
+    - "It is refused"
+    answer: 1
+    reveal: "`EXPLAIN` alone does not execute. Adding `ANALYZE` does, so the delete really happens. Wrap it in `BEGIN` and `ROLLBACK` when you only want the plan."
+
+real_life:
+  use: |-
+    When an endpoint is slow, run `EXPLAIN (ANALYZE, BUFFERS)` on its query first. Look for `Seq Scan` on a big table, a large gap between estimated and actual rows, and the node with the biggest `actual time`.
+
+    Use a copy of production-like data. A plan on ten rows tells you little about a plan on ten million.
+  story:
+    label: illustrative
+    text: |-
+      A team argued for a day about whether to add a cache. Then someone ran `EXPLAIN ANALYZE` on the slow query.
+
+      It showed a sequential scan of a big table inside a loop. One index removed the scan and the cache was never needed.
+
+engineer_note: Say "I run EXPLAIN ANALYZE, read it from the innermost node outwards, and compare estimated and actual rows to see whether the planner was wrong or the query was just heavy."
+
+# VERIFY: EXPLAIN ANALYZE actually executes the statement (PostgreSQL docs, sql-explain); the BUFFERS option adds buffer usage per node
+checks:
+- prompt: "Which node in a plan is read first?"
+  choices:
+  - "The innermost, most indented nodes, because their output feeds their parents"
+  - "The top line only"
+  - "The last line printed"
+  answer: 0
+  explanation: The top line is the final result, which makes it feel like the start. Data flows upward from the leaves, so the indented leaf nodes run first.
+- prompt: "What does `EXPLAIN ANALYZE` add over plain `EXPLAIN`?"
+  choices:
+  - "It runs the query and shows actual time and actual rows"
+  - "It only prints cost estimates, in more detail"
+  - "It adds an index"
+  answer: 0
+  explanation: Both print a plan, so they look alike. Only ANALYZE executes the query, which is why it can show real numbers and why it can change data.
+
+deck:
+- level: core
+  question: What does EXPLAIN ANALYZE show and how do you read it?
+  weak: It shows how fast the query is.
+  s15: "The plan as a tree of nodes, with estimated and actual rows and times. Read from the innermost node out, and compare estimates with actuals."
+  s45: |-
+    `EXPLAIN` prints the planner's chosen steps with estimated cost and rows. `EXPLAIN ANALYZE` runs the query and adds actual time, actual rows and loops per node. Read from the most indented node outwards, since child output feeds the parent. Look for sequential scans on large tables, nodes with the largest time, and estimates far from actuals.
+  followup:
+    question: What do Seq Scan, Index Scan and Bitmap Heap Scan mean?
+    answer: Seq Scan reads every page. Index Scan walks the index and fetches rows one by one. Bitmap Heap Scan collects many matching row locations from an index first, then reads those table pages in order.
+- level: tradeoff
+  question: What are Nested Loop, Hash Join and Merge Join good for?
+  weak: Different ways to join.
+  s15: "Nested Loop suits few outer rows with an index on the inner side. Hash Join builds a hash table and suits large unsorted inputs. Merge Join suits inputs already sorted on the join key."
+  s45: |-
+    A Nested Loop runs the inner side once per outer row, so it is excellent when the outer side is small and the inner side is indexed, and terrible when the outer side is huge. A Hash Join builds an in-memory hash table of one input and probes it with the other, which suits big equality joins. A Merge Join walks two sorted inputs together. The planner picks by estimated row counts, so bad estimates lead to bad join choices.
+  followup:
+    question: Why can EXPLAIN ANALYZE time differ from your app's time?
+    answer: It measures only the database's execution. Network time, serialising rows and your application code are not included.
+
+resources:
+- title: PostgreSQL docs, "Using EXPLAIN"
+  url: https://www.postgresql.org/docs/current/using-explain.html
+  kind: docs
+  level: builder
+  minutes: 20
+- title: explain.dalibo.com (paste a plan and see the tree)
+  url: https://explain.dalibo.com/
+  kind: tool
+  level: builder
+  minutes: 5
