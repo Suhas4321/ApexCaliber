@@ -103,7 +103,7 @@ Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-m
 
 ### 4.4 Owner tasks (remind them; don't do them yourself)
 
-- **Write signals** (3–5 clue phrases each, replacing `signals: TODO(owner)`) for these 19 lessons: `dsa-m3-hash-map-set`, `dsa-m3-stack`, `dsa-m4-binary-search`, `dsa-m4-design`, `dsa-m4-intervals`, `dsa-m4-list-pointers`, `dsa-m4-monotonic-stack`, `dsa-m4-prefix-sums`, `dsa-m4-sliding-window`, `dsa-m4-two-pointers`, `dsa-m6-backtracking`, `dsa-m7-heaps`, `dsa-m7-tree-bfs`, `dsa-m7-tree-dfs`, `dsa-m8-bfs-dfs`, `dsa-m8-topological-sort`, `dsa-m9-dp-grid`, `dsa-m9-dp-line`, `dsa-m9-greedy`. When all lessons of a module have signals, set that module `status: done` in `plan.yaml`.
+- **Review the 19 signals** (Claude drafted all 19 on 11 Dec; edit any you disagree with, in each lesson's `practice.signals`). `validate_dsa.py content/dsa --final` now passes. When you are happy, set the modules to `status: done` in `plan.yaml` (and keep `track.yaml` in step, rule D26).
 - **Sign off UI-2** (not yet reviewed by the owner): mode bar (connected strip, design A), six interview-set cards with "View problems" drawer, soft "Quick idea first?" screen, Patterns tab levels, Mixed Review page `/mixed-review/dsa` with 20-min timer, "Due for review" box. Commits `b7a354f`, `4b2467a`.
 - **Decide when to merge `feat/dsa-concept-first` into `main` and push.** Nothing from 11 Dec is pushed.
 
@@ -180,3 +180,4 @@ Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-m
 - 11 Dec 2026 · Claude · Backend restarted (owner OK). Real DB synced, log matches dry run (20 rows, 14 lessons, 238 total). Browser check pending.
 - 11 Dec 2026 · Claude · WO-13 built by Claude (6 problems, 3 lessons) and merged into `feat`; M1 switched on; tests bumped to 47 lessons / 288 problems; 132 pass. Campus-40 v2 vs P07 open (owner decision).
 - 11 Dec 2026 · Claude · Campus-40 v2 done (owner chose A), P07 passes.
+- 11 Dec 2026 · Claude · Drafted the 19 TODO(owner) signals (4 each) at owner request; `validate_dsa --final` passes (47 checked, 0 incomplete). Owner review pending.
