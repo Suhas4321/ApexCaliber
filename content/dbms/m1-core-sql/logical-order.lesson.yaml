@@ -27,7 +27,7 @@ idea:
   figure:
     kind: flow
     alt: "Six stages of a SQL query in logical order: FROM and JOIN, then WHERE, then GROUP BY and HAVING, then SELECT, then ORDER BY, then LIMIT."
-    caption: Logical order from input tables to final rows. SELECT comes sixth, after WHERE and HAVING.
+    caption: Logical order from input tables to final rows. SELECT comes after WHERE, GROUP BY and HAVING.
     motion: draw
     nodes:
     - {id: fj, label: "1. FROM / JOIN", sub: gather rows}
@@ -97,13 +97,6 @@ visual:
     - COUNT(*) can only appear inside ORDER BY
     answer: 1
     reveal: "WHERE filters single rows before GROUP BY groups them. At the WHERE step, COUNT(*) doesn't exist yet. Move the group test to HAVING, which runs after GROUP BY."
-  - prompt: "In `SELECT name, salary * 12 AS yearly FROM employees WHERE yearly > 500000`, why does PostgreSQL fail with `column \"yearly\" does not exist`?"
-    choices:
-    - SELECT runs after WHERE, so yearly doesn't exist yet
-    - Aliases can never contain arithmetic
-    - WHERE only allows string columns
-    answer: 0
-    reveal: "SELECT runs after WHERE. Write the full expression `salary * 12 > 500000` in WHERE instead. You can still use `yearly` in ORDER BY, because ORDER BY runs after SELECT."
 
 real_life:
   use: |-
@@ -155,21 +148,21 @@ deck:
 - level: tradeoff
   question: When should a filter go in WHERE versus HAVING?
   weak: Always use HAVING because it handles everything.
-  s15: Put row-level filters in WHERE and aggregate filters in HAVING. Filtering rows early in WHERE shrinks the data before GROUP BY groups it.
+  s15: Tests on single rows go in WHERE; tests on aggregates go in HAVING. PostgreSQL won't even let HAVING test a raw column that isn't grouped.
   s45: |-
-    WHERE tests individual rows before grouping, while HAVING tests entire groups after GROUP BY. A condition on a raw column like `salary > 40000` belongs in WHERE, because dropping unwanted rows before grouping saves work and can also use an index. Putting a row filter in HAVING can even change the answer if an aggregate depends on which rows entered the group. Reserve HAVING for conditions on aggregates like `COUNT(*) >= 2` or `SUM(amount) > 500`.
+    WHERE tests individual rows before grouping, while HAVING tests whole groups after GROUP BY. A condition on a raw column like `salary > 40000` belongs in WHERE. In HAVING, PostgreSQL rejects it, because one group holds many salaries and "the" salary isn't defined (SQLite quietly picks one row's value). Dropping rows in WHERE also means less work for GROUP BY. Reserve HAVING for conditions on aggregates like `COUNT(*) >= 2` or `SUM(amount) > 500`.
   followup:
     question: Can a query have both WHERE and HAVING?
     answer: Yes. WHERE drops unwanted rows first, GROUP BY groups the survivors, and HAVING drops unwanted groups.
 - level: scale
-  question: Why does putting a filter in WHERE instead of HAVING matter on a million-row table?
+  question: A report groups 10 million orders by customer, then keeps one customer with `HAVING customer_id = 42`. What would you change?
   weak: HAVING is slower syntax.
-  s15: WHERE drops rows before grouping and lets the planner use an index on the column. HAVING runs only after every row has been grouped.
+  s15: Move the test to WHERE. It's about single rows, so the database can drop every other customer before grouping, often by jumping to them with an index.
   s45: |-
-    On a large table, grouping a million rows just to throw away 99% of them in HAVING wastes CPU and memory. Putting the condition in WHERE lets the database discard non-matching rows immediately, or jump straight to matching rows with a B-tree index on that column. Only conditions that truly depend on the grouped summary, like `COUNT(*) >= 2`, need to wait for HAVING.
+    `HAVING customer_id = 42` is legal because `customer_id` is the group key, but it reads as "group everyone, then throw away all but one group". Written as `WHERE customer_id = 42`, the database can discard the other rows first, or find customer 42's rows directly with an index on that column (module 5). Then GROUP BY only has one customer's orders to sum. Keep HAVING for tests that need the finished group, like `COUNT(*) >= 2`.
   followup:
-    question: Can PostgreSQL ever move a condition from HAVING back to WHERE for you?
-    answer: Sometimes, if the condition doesn't use an aggregate and matches the GROUP BY key. Still, writing row filters in WHERE keeps the intent clear.
+    question: Doesn't PostgreSQL fix this by itself?
+    answer: Often it does, by moving a HAVING test with no aggregate into WHERE. Write it in WHERE anyway, so the intent is clear to people and to every database.
 
 resources:
 - title: Julia Evans, "SQL queries don't start with SELECT"
