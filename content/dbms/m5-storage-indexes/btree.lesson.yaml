@@ -1,0 +1,168 @@
+id: dbms-m5-btree
+track: dbms
+module: dbms-m5
+title: "The B-tree index: a card catalogue that fits in three steps"
+summary: A B-tree index keeps keys sorted in a short, wide tree, so a lookup reads only a few pages. Leaves are linked in order, so a range scan finds the start once and then walks along.
+tier: A
+level: builder
+fast_track: true
+position: 2
+minutes: 8
+prereqs: [dbms-m5-pages-heap]
+legacy_ids: [db-index]
+sources:
+- title: PostgreSQL docs, "Index Types"
+  url: https://www.postgresql.org/docs/current/indexes-types.html
+- title: PostgreSQL docs, "B-Tree Indexes"
+  url: https://www.postgresql.org/docs/current/btree.html
+
+question: "A table has 100 million rows and the lookup `WHERE email = 'asha@example.com'` returns in a few milliseconds. How can the database find one row among 100 million after reading only a handful of pages?"
+
+idea:
+  text: |-
+    A **B-tree index** keeps keys in sorted pages arranged as a tree. The top page, the **root**, holds a few keys that say which child page to visit next. The bottom pages, the **leaves**, hold the keys and point to table rows.
+
+    Each page holds many keys, so the tree is very **short and wide**. Even for millions of rows, a lookup reads a few pages: one per level.
+
+    Real indexes are B+ trees. All the data keys sit in the leaves, and the leaves are **linked in order**. A range query finds the first key once, then follows the links.
+  figure:
+    kind: flow
+    alt: "A lookup goes from the root page to one inner page to one leaf page, then to the table row."
+    caption: "Illustrative: one page per level, then one jump to the table row."
+    motion: dot
+    nodes:
+    - {id: root, label: Root page, sub: picks a child}
+    - {id: inner, label: Inner page, sub: picks a child}
+    - {id: leaf, label: Leaf page, sub: key + pointer, accent: true}
+    - {id: row, label: Table row, sub: 1 heap page}
+    edges:
+    - {from: root, to: inner}
+    - {from: inner, to: leaf}
+    - {from: leaf, to: row}
+
+analogy:
+  text: |-
+    A library card catalogue is a drawer of cards sorted by title. A label on the front of the cabinet says "A to M" and "N to Z". Inside each drawer, a label narrows it again.
+
+    You find one card in a few steps, then walk to the shelf. Cards in a drawer sit in order, so "all titles from M to P" is just one stretch of cards.
+  breaks: A card catalogue is laid out on a desk by hand. A B-tree rebalances itself, splitting a full page in two, so it stays short as rows arrive.
+
+example:
+  text: |-
+    Below, each page holds at most 3 keys. Insert keys 1 to 10 in order and the tree grows to three levels. Page splits push a key upward: a full leaf splits into two, and one key is copied into the parent.
+
+    A lookup then reads one page per level. A range scan reads the path to the first leaf, then follows the leaf links.
+  figure:
+    kind: table
+    alt: "Tree after inserting keys 1 to 10 with at most 3 keys per page: root 7, inner pages 3 5 and 9, and five leaves."
+    caption: "Computed by the simulator logic. A lookup of key 8 reads 3 pages."
+    tables:
+    - title: "pages after inserting 1 to 10 in order"
+      columns: [level, pages]
+      highlight: [pages]
+      rows:
+      - cells: [Root, "[7]"]
+      - cells: [Inner, "[3 5]  [9]"]
+      - cells: [Leaves, "[1 2]  [3 4]  [5 6]  [7 8]  [9 10]"]
+
+visual:
+  intro: Insert keys one at a time and watch a full page split. Then look a key up, or scan a range, and read the page counts. The counts come from the real tree logic.
+  simulator:
+    component: BPlusTreeSimulator
+    alt: "Interactive B+ tree with at most 3 keys per page. Insert keys to see pages split, look up a key to see the pages read on the path from root to leaf, and run a range scan that follows the leaf links."
+    config: {}
+  predict:
+  - prompt: "A B-tree page holds at most 3 keys and already has the keys 1, 2 and 3 in one leaf. You insert key 4. What happens?"
+    choices:
+    - "The leaf grows to hold 4 keys"
+    - "The leaf splits in two and a key moves up into a new parent page"
+    - "The insert fails, because the page is full"
+    answer: 1
+    reveal: "A full page cannot grow, so it splits. Here [1 2 3 4] becomes [1 2] and [3 4], and key 3 goes up into a new root. That is how the tree gets taller, one level at a time."
+  - prompt: "A tree has 3 levels. How many index pages does a lookup of one key read?"
+    choices:
+    - "3, one per level"
+    - "All of them"
+    - "Half of them"
+    answer: 0
+    reveal: "A lookup follows one path from the root down to one leaf, so it reads one page per level. That is why the cost grows very slowly as the table gets bigger."
+
+real_life:
+  use: |-
+    A B-tree is the **default index** in PostgreSQL. `CREATE INDEX ON users (email)` builds one, and it helps `=`, `<`, `>`, `BETWEEN`, `ORDER BY` and a prefix `LIKE 'abc%'`.
+
+    A primary key or `UNIQUE` constraint builds a B-tree for you automatically.
+  story:
+    label: illustrative
+    text: |-
+      An internal tool listed orders for one customer. Each page load felt slow, and `EXPLAIN` showed a sequential scan of the orders table.
+
+      One `CREATE INDEX` on `customer_id` turned it into an index scan. The same page then loaded without a visible wait.
+
+engineer_note: Say "a B-tree is a short, wide sorted tree, so a lookup reads one page per level and a range scan seeks once and then follows linked leaves."
+
+checks:
+- prompt: "Which query can a B-tree index on `created_at` speed up?"
+  choices:
+  - "`WHERE created_at >= '2026-12-01'`"
+  - "`WHERE EXTRACT(month FROM created_at) = 12`"
+  - "Neither"
+  answer: 0
+  explanation: Both mention the column, which makes the second tempting. But the index is sorted by the raw value, so only the plain comparison can use it. The second needs an expression index.
+- prompt: "Why does a B-tree for 100 million keys stay only a few levels deep?"
+  choices:
+  - "Each page holds hundreds of keys, so every level multiplies the reach"
+  - "It stores only 1,000 keys"
+  - "Keys are compressed to one bit"
+  answer: 0
+  explanation: "Depth feels like it should grow with the row count, so a short tree is surprising. But with hundreds of keys per page, three or four levels cover hundreds of millions of keys."
+
+deck:
+- level: core
+  question: What is a B-tree index and how does a lookup use it?
+  weak: A tree that makes queries faster.
+  s15: "A sorted tree of pages. A lookup walks from the root to one leaf, reading one page per level, then jumps to the table row."
+  s45: |-
+    A B-tree index stores keys in sorted order across pages arranged as a tree. Each page holds many keys, so the tree is short and a lookup reads only a few pages. The leaf gives a pointer to the row in the table. Leaves are linked in order, so range queries and `ORDER BY` can walk along them.
+  followup:
+    question: What is the difference between a B-tree and a B+ tree?
+    answer: In a B+ tree all data keys are in the leaves and the leaves are linked. Most database indexes called B-trees are really B+ trees.
+- level: why
+  question: Why is a B-tree good for range queries?
+  weak: Because it is sorted.
+  s15: "Keys are in sorted order and leaves are linked. The index finds the first match once, then follows leaf links until the range ends."
+  s45: |-
+    A range such as `BETWEEN 10 AND 50` needs every key from 10 up to 50. The tree finds key 10 in a few page reads, and from there the leaves hold the next keys in order, so the database just walks along them. A hash index could not do this, because hashing scrambles the order.
+  followup:
+    question: Can the same index give sorted output?
+    answer: Yes. Because keys are already in order, a matching `ORDER BY` can skip the sort, and a backward scan handles `DESC`.
+- level: tradeoff
+  question: What does a B-tree cost?
+  weak: Disk space.
+  s15: "Extra space, and slower writes. Every insert must put its key in the right leaf and may split pages."
+  s45: |-
+    An index is a second copy of the key columns, so it takes space. Every insert, delete and key-changing update must also change the tree, and a full page splits. That is why you index the columns your queries use, not every column. The index lesson on costs covers this in detail.
+  followup:
+    question: Does a B-tree help with `WHERE email LIKE '%abc%'`?
+    answer: No. A pattern that starts with a wildcard cannot use sorted order. A prefix match like `'abc%'` can.
+- level: scale
+  question: How deep does a B-tree get on a huge table?
+  weak: Very deep.
+  s15: "Usually only a few levels. Each page holds hundreds of keys, so each level multiplies how many keys the tree can reach."
+  s45: |-
+    With hundreds of keys per page, three levels can reach millions of rows and four can reach billions, so a lookup stays at a handful of page reads. The top pages are read constantly, so they stay in memory, and the real disk reads are the last level or two. The exact numbers depend on key size, so say "a few levels" in an interview.
+  followup:
+    question: What happens when many rows are inserted?
+    answer: Full pages split, and now and then the root splits too, adding one level. The tree grows taller only very slowly.
+
+resources:
+- title: PostgreSQL docs, "Index Types"
+  url: https://www.postgresql.org/docs/current/indexes-types.html
+  kind: docs
+  level: builder
+  minutes: 10
+- title: PostgreSQL docs, "B-Tree Indexes"
+  url: https://www.postgresql.org/docs/current/btree.html
+  kind: docs
+  level: advanced
+  minutes: 20

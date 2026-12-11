@@ -1,0 +1,171 @@
+id: dbms-m4-views
+track: dbms
+module: dbms-m4
+title: "Views and materialized views"
+summary: A view is a saved query that runs again every time you read it. A materialized view stores the result, so reads are fast but can be stale until you REFRESH it. CONCURRENTLY refreshes without blocking readers.
+tier: B
+level: builder
+position: 5
+minutes: 7
+prereqs: [dbms-m4-denormalization]
+sources:
+- title: PostgreSQL docs, "CREATE VIEW"
+  url: https://www.postgresql.org/docs/current/sql-createview.html
+- title: PostgreSQL docs, "Materialized Views"
+  url: https://www.postgresql.org/docs/current/rules-materializedviews.html
+
+question: "Your dashboard shows each customer's total spend, and the query takes a long time to run on every page load. If you save the answer instead, how fresh will the numbers be, and who decides when they update?"
+
+idea:
+  text: |-
+    A **view** is a saved query with a name. The database stores the query, not its result, and runs it again each time you read the view. So a view is always up to date.
+
+    A **materialized view** stores the result like a table. Reads are fast, but the data is only as fresh as the last refresh. You refresh it with `REFRESH MATERIALIZED VIEW`, and you cannot update its rows directly.
+
+    `REFRESH MATERIALIZED VIEW CONCURRENTLY` rebuilds it without locking out readers. It needs at least one unique index on the view that covers all rows.
+  figure:
+    kind: code
+    lang: sql
+    alt: "SQL creating a view customer_totals and a materialized view customer_totals_mv over the same query, then refreshing the materialized view concurrently."
+    caption: "PostgreSQL syntax. SQLite has views but no materialized views."
+    code: |-
+      CREATE VIEW customer_totals AS
+        SELECT customer, SUM(amount) AS total
+        FROM orders GROUP BY customer;
+
+      CREATE MATERIALIZED VIEW customer_totals_mv AS
+        SELECT customer, SUM(amount) AS total
+        FROM orders GROUP BY customer;
+
+      REFRESH MATERIALIZED VIEW CONCURRENTLY customer_totals_mv;
+
+analogy:
+  text: |-
+    A view is a saved search at the library desk. Every time you use it, the librarian runs the search again.
+
+    A materialized view is a printed report left on the counter. It is quick to grab, but it shows the shelves as they were when it was printed.
+  breaks: A printed report ages with no one noticing. A materialized view only changes when you refresh it, so you decide how old is acceptable.
+
+example:
+  text: |-
+    The `orders` table has Asha with 150 and Ben with 150. A view and a stored snapshot are both created from it, and both show 150 for Ben.
+
+    Then Ben's new order of 200 is inserted. The view now shows 350 for Ben. The snapshot still shows 150, until it is rebuilt.
+  figure:
+    kind: table
+    alt: "After inserting a 200 order for Ben, the view shows Ben at 350, while the stored snapshot still shows Ben at 150."
+    caption: "Run in SQLite on 11 Dec 2026. SQLite has no materialized views, so a copied table stands in for one."
+    step: "INSERT an order of 200 for Ben"
+    tables:
+    - title: "view (always current)"
+      columns: [customer, total]
+      highlight: [total]
+      rows:
+      - cells: [Asha, 150]
+      - cells: [Ben, 350]
+        state: added
+        note: current
+    - title: "stored snapshot"
+      columns: [customer, total]
+      highlight: [total]
+      rows:
+      - cells: [Asha, 150]
+      - cells: [Ben, 150]
+        note: stale until refreshed
+
+visual:
+  intro: Both start from the same tables. They differ in when the query runs.
+  figure:
+    kind: flow
+    alt: "A query on a view runs the view's saved query against the tables each time. A query on a materialized view reads its stored result, and REFRESH recomputes it from the tables."
+    caption: "A view runs its query on every read. A materialized view runs it only on REFRESH."
+    motion: draw
+    nodes:
+    - {id: ask, label: Your query, sub: "reads the data"}
+    - {id: view, label: View, sub: "saved query"}
+    - {id: tables, label: Tables, sub: "the real rows"}
+    - {id: mview, label: Materialized, sub: "stored result", accent: true}
+    - {id: refresh, label: REFRESH, sub: "you run it"}
+    edges:
+    - {from: ask, to: view}
+    - {from: view, to: tables, label: every read}
+    - {from: ask, to: mview}
+    - {from: tables, to: refresh}
+    - {from: refresh, to: mview, label: recomputes}
+  predict:
+  - prompt: "A view is defined over `orders`. A new order is inserted. Does a query on the view include it?"
+    choices:
+    - "No, the view must be refreshed first"
+    - "Yes, because the view runs its query on every read"
+    - "Only after a restart"
+    answer: 1
+    reveal: "A view stores only its query. Each read runs that query on the current rows, so the new order is included."
+  - prompt: "A materialized view was created yesterday. New rows have been added since, and nobody has run REFRESH. What does a query on it show?"
+    choices:
+    - "The old stored result"
+    - "The current rows"
+    - "An error"
+    answer: 0
+    reveal: "A materialized view stores its result and only changes when refreshed. Until then it shows yesterday's data."
+
+real_life:
+  use: |-
+    Use **a view** to give a name to a query you repeat, or to hide a filter, such as `deleted_at IS NULL`. Use **a materialized view** for a heavy report that is read often and can be a little old.
+
+    Schedule the refresh, and use `CONCURRENTLY` when readers must not be blocked. Remember that it needs a unique index.
+  story:
+    label: illustrative
+    text: |-
+      A club dashboard summed a year of payments on every page load. It got slow as the data grew.
+
+      The team stored the totals in a materialized view and refreshed it every few minutes, which was fresh enough for a dashboard.
+
+engineer_note: Say "a view re-runs its query so it is always current, a materialized view stores the result so it is fast but stale until REFRESH, and CONCURRENTLY needs a unique index."
+
+checks:
+- prompt: "You create a materialized view, then insert new rows into the base table. A teammate expects the view to update automatically. What is true?"
+  choices:
+  - "It updates automatically on every insert"
+  - "It stays the same until you run REFRESH MATERIALIZED VIEW"
+  - "It is deleted, because the base table changed"
+  answer: 1
+  explanation: Automatic updates are tempting, because a view normally does reflect new rows. A materialized view stores a copy of the result and changes only when refreshed.
+- prompt: "A report is read a hundred times a minute, takes a long time to compute, and may be a few minutes old. Which fits best?"
+  choices:
+  - "A plain view"
+  - "A materialized view, refreshed on a schedule"
+  - "Run the full query on every read"
+  answer: 1
+  explanation: A plain view looks neat, but it still runs the heavy query on every read. A materialized view computes it once per refresh, and the readers only read the stored result.
+
+deck:
+- level: core
+  question: What is the difference between a view and a materialized view?
+  weak: A materialized view is faster.
+  s15: "A view stores a query and runs it on every read, so it is always current. A materialized view stores the result, so reads are fast but stale until `REFRESH`."
+  s45: |-
+    A view is a named query. Reading it runs the query on the current data. A materialized view stores the result like a table, so reads do not recompute. The price is freshness: the data is as old as the last refresh, and you cannot update its rows directly. `REFRESH MATERIALIZED VIEW CONCURRENTLY` lets readers keep reading during the refresh, but needs a unique index on the view.
+  followup:
+    question: When would you choose a plain view over a materialized one?
+    answer: When the data must always be current, or when the query is cheap. A view also hides a filter without storing anything.
+- level: tradeoff
+  question: What is the trade-off of REFRESH MATERIALIZED VIEW CONCURRENTLY?
+  weak: It is always better.
+  s15: "It does not block readers, but needs a unique index and may be slower for a large change. Without it, a refresh can block readers."
+  s45: |-
+    The plain refresh rebuilds the whole view and can block other connections that read it. With `CONCURRENTLY`, readers keep working during the refresh. It requires at least one unique index covering all rows, and it can be slower when many rows change, while it may be faster when only a few rows change. Pick it when readers must not wait.
+  followup:
+    question: How often should you refresh?
+    answer: As often as users need fresh data and the database can afford. Measure the refresh time before choosing a schedule.
+
+resources:
+- title: PostgreSQL docs, "CREATE VIEW"
+  url: https://www.postgresql.org/docs/current/sql-createview.html
+  kind: docs
+  level: builder
+  minutes: 10
+- title: PostgreSQL docs, "Materialized Views"
+  url: https://www.postgresql.org/docs/current/rules-materializedviews.html
+  kind: docs
+  level: builder
+  minutes: 8

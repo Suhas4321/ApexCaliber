@@ -1,0 +1,170 @@
+id: dbms-m7-isolation-levels
+track: dbms
+module: dbms-m7
+title: "Isolation levels: what two sessions can see"
+summary: Isolation levels decide how much two concurrent transactions can disturb each other. PostgreSQL's default is Read Committed. Repeatable Read stops most anomalies, and only Serializable stops write skew.
+tier: A
+level: builder
+fast_track: true
+position: 4
+minutes: 8
+prereqs: [dbms-m7-mvcc]
+legacy_ids: [db-isolation]
+sources:
+- title: PostgreSQL docs, "Transaction Isolation"
+  url: https://www.postgresql.org/docs/current/transaction-iso.html
+- title: Martin Kleppmann, Hermitage
+  url: https://github.com/ept/hermitage
+
+question: "A shop sells the last ticket to two buyers at the same moment, and both orders succeed. Each transaction looked correct on its own. Which setting decides whether that can happen?"
+
+idea:
+  text: |-
+    The **isolation level** is a setting per transaction that decides what it may see of other transactions' work. Lower levels are faster and allow more surprises. These surprises are called **anomalies**.
+
+    PostgreSQL offers three real levels. **Read Committed** is the default, and it takes a fresh snapshot for each statement. **Repeatable Read** keeps one snapshot for the whole transaction.
+
+    **Serializable** behaves as if transactions ran one after another. Read Uncommitted exists by name, but PostgreSQL treats it as Read Committed.
+
+    The anomalies you must know are dirty read, non-repeatable read, phantom, lost update and write skew.
+  figure:
+    kind: table
+    alt: "PostgreSQL outcomes per level: dirty read prevented at all levels; non-repeatable read and phantom happen at Read Committed only; lost update happens at Read Committed and aborts at Repeatable Read and Serializable; write skew happens at Read Committed and Repeatable Read and aborts at Serializable."
+    caption: "Produced by running the simulator below. It matches the PostgreSQL docs and the Hermitage tests."
+    tables:
+    - title: "anomaly by level"
+      columns: [anomaly, Read Committed, Repeatable Read, Serializable]
+      highlight: [Repeatable Read]
+      rows:
+      - cells: [Dirty read, prevented, prevented, prevented]
+      - cells: [Non-repeatable read, happens, prevented, prevented]
+      - cells: [Phantom, happens, prevented, prevented]
+      - cells: [Lost update, happens, aborted, aborted]
+      - cells: [Write skew, happens, happens, aborted]
+
+analogy:
+  text: |-
+    Two clerks edit the same paper ledger. If each rereads the page before every entry, they always see the latest line, but a total they copied earlier may now be wrong.
+
+    If each works from a photocopy taken at the start, their view is steady. Two clerks can still each check the same rule on their copies, and both break it together.
+  breaks: Clerks use one ledger. A database keeps row versions, so the "photocopy" is cheap, and a Serializable level can detect the clash and ask one clerk to redo the work.
+
+example:
+  text: |-
+    Look at the table above. In Read Committed, a transaction that reads a row twice can see two different values, because each statement takes a new snapshot.
+
+    In Repeatable Read both reads match, because the snapshot is fixed. Neither level stops **write skew**: two doctors each check "someone else is on call", both go off duty, and nobody is left.
+  figure:
+    kind: table
+    alt: "Write skew timeline: both sessions read that 2 doctors are on call, session 1 sets Alice off, session 2 sets Bob off, both commit, and 0 doctors are on call at Repeatable Read; at Serializable the second commit fails."
+    caption: "Computed by the simulator logic."
+    tables:
+    - title: "write skew, same script"
+      columns: [level, session 1 commit, session 2 commit, on call]
+      highlight: [on call]
+      rows:
+      - cells: [Repeatable Read, ok, ok, "0"]
+      - cells: [Serializable, ok, "ERROR 40001", "1"]
+
+visual:
+  intro: Pick a scenario and a level, then step through the two sessions. The row-versions table shows xmin and xmax, and which session can see each version. Outcomes come from running the steps.
+  simulator:
+    component: IsolationTimeline
+    alt: "Interactive two-session timeline with five anomaly scenarios and four isolation levels. Step through each line, watch row versions with xmin and xmax, and see whether the anomaly happens, is prevented or the transaction aborts."
+    config: {}
+  predict:
+  - prompt: "Read Committed: session 1 reads a row, session 2 updates it and commits, session 1 reads the row again. Is the value the same both times?"
+    choices:
+    - "No, each statement takes a new snapshot, so session 1 sees the committed change"
+    - "Yes, a transaction always sees one value"
+    - "No, because session 2 is blocked"
+    answer: 0
+    reveal: "Read Committed gives every statement its own snapshot, so the second read sees what session 2 committed. Repeatable Read would show the old value both times."
+  - prompt: "At Serializable, the second doctor's commit fails with a serialization error. What should the application do?"
+    choices:
+    - "Retry the whole transaction"
+    - "Ignore it, the data is fine"
+    - "Switch to Read Committed"
+    answer: 0
+    reveal: "The database refused the commit to keep the rule true. The application must run the transaction again from the start, which then sees the other doctor's change."
+
+real_life:
+  use: |-
+    Keep the default **Read Committed** for most work, and protect specific rules with row locks or constraints. Use **Repeatable Read** for reports that need one steady picture.
+
+    Use **Serializable** when a rule spans several rows, such as "at least one on call". Then your code must **retry** on serialization errors (SQLSTATE 40001).
+  story:
+    label: illustrative
+    text: |-
+      A booking site checked "seats left" and then inserted a booking in two separate statements. On a busy night two buyers took the last seat.
+
+      Moving the check into the same transaction at Serializable, with a retry on error, stopped the double sale.
+
+engineer_note: Say "PostgreSQL defaults to Read Committed, Repeatable Read is snapshot isolation with no phantoms, and only Serializable stops write skew, so I retry on serialization errors."
+
+# VERIFY: PostgreSQL docs 13.2: Read Committed is the default; Read Uncommitted behaves like Read Committed; Repeatable Read does not allow phantom reads; serialization failures use SQLSTATE 40001 and the application must be prepared to retry
+checks:
+- prompt: "Two transactions each read that 2 doctors are on call and each takes a different doctor off duty. Which level stops this?"
+  choices:
+  - "Serializable"
+  - "Repeatable Read"
+  - "Read Committed"
+  answer: 0
+  explanation: Repeatable Read feels strong enough, since snapshots are steady. But the two transactions write different rows, so it sees no conflict. Only Serializable notices the shared read.
+- prompt: "What does Read Uncommitted do in PostgreSQL?"
+  choices:
+  - "It behaves like Read Committed, so dirty reads never happen"
+  - "It shows uncommitted changes"
+  - "It disables transactions"
+  answer: 0
+  explanation: The name promises dirty reads, which is why the second choice tempts. PostgreSQL's design never exposes uncommitted rows, so it simply uses Read Committed.
+
+deck:
+- level: core
+  question: What does PostgreSQL do at each isolation level?
+  weak: Higher is safer.
+  s15: "Read Committed takes a snapshot per statement. Repeatable Read uses one snapshot per transaction. Serializable adds conflict detection so the result matches a one-at-a-time order."
+  s45: |-
+    Read Committed is the default and allows non-repeatable reads, phantoms, lost updates and write skew. Repeatable Read prevents the first two, aborts lost updates, but still allows write skew. Serializable prevents all of them by aborting a transaction when needed. Read Uncommitted is treated as Read Committed.
+  followup:
+    question: What must the application do at Repeatable Read or Serializable?
+    answer: Be ready to retry. The database can abort a transaction with a serialization error, SQLSTATE 40001, and the safe response is to run it again.
+- level: why
+  question: What is write skew and why do snapshots not stop it?
+  weak: Two writes at once.
+  s15: "Two transactions read the same data, then write different rows, so no row is written twice. Each is valid alone, but together they break a rule."
+  s45: |-
+    With snapshots, a conflict is only detected when two transactions write the same row. In write skew each transaction checks a rule across several rows, then updates a different row. Neither sees the other's change, and both commit. Serializable adds tracking of who read what, so it can spot the cycle and abort one.
+  followup:
+    question: How else can you prevent write skew?
+    answer: Lock the rows you read, with SELECT FOR UPDATE, or add a constraint that the database can check.
+- level: tradeoff
+  question: Why not use Serializable everywhere?
+  weak: It is slow.
+  s15: "It can abort transactions, so you need retry code, and it tracks more state. Use it where a rule spans rows."
+  s45: |-
+    Serializable gives the strongest guarantee, but some transactions fail with serialization errors under load, and every code path must retry. The tracking also uses some memory and time. Many teams keep Read Committed and use row locks or constraints for the few rules that need more.
+  followup:
+    question: Is a lost update possible at Read Committed?
+    answer: Yes, if the app reads a value, computes a new one in code, and writes it back. Use an atomic UPDATE, a row lock, or a version check instead.
+- level: scale
+  question: What changes in MySQL InnoDB?
+  weak: Nothing.
+  s15: "InnoDB's default level is Repeatable Read, and its locking behaviour differs from PostgreSQL's, so state which engine you mean."
+  s45: |-
+    InnoDB defaults to Repeatable Read and uses next-key locks to block some phantoms, while PostgreSQL defaults to Read Committed and uses snapshots. The names match but the guarantees and the errors you see differ. In an interview, say which database you are describing.
+  followup:
+    question: Where do you check the exact InnoDB behaviour?
+    answer: In the MySQL manual's InnoDB transaction model chapter. Verify by hand before quoting details.
+
+resources:
+- title: PostgreSQL docs, "Transaction Isolation"
+  url: https://www.postgresql.org/docs/current/transaction-iso.html
+  kind: docs
+  level: builder
+  minutes: 15
+- title: Martin Kleppmann, Hermitage
+  url: https://github.com/ept/hermitage
+  kind: tool
+  level: advanced
+  minutes: 15

@@ -1,0 +1,84 @@
+id: dbms-m8-backups
+track: dbms
+module: dbms-m8
+title: "Backups and point-in-time recovery (PITR)"
+summary: "pg_dump saves a logical snapshot, while continuous archiving pairs a physical base backup with archived WAL segments. Point-in-time recovery replays WAL to stop at any chosen second before a mistake."
+tier: C
+level: advanced
+position: 6
+minutes: 4
+prereqs: [dbms-m8-caching]
+sources:
+- title: PostgreSQL docs, "Continuous Archiving and Point-in-Time Recovery (PITR)"
+  url: https://www.postgresql.org/docs/current/continuous-archiving.html
+
+reference:
+  intro: "Replicas protect against a dead server, not a bad command: a `DROP TABLE` replicates immediately. Point-in-time recovery restores to 10:41, just before the bad migration ran."
+  table:
+    columns: [Tool or concept, What it does, "Can reach 10:41?"]
+    rows:
+    - [pg_dump, "Logical snapshot of one database", "No: restores only dump time"]
+    - [pg_basebackup, "Physical snapshot of whole cluster", "Starting point for WAL replay"]
+    - [WAL archive, "Copies filled 16 MB WAL segments offsite", "Supplies every change since base"]
+    - [recovery.signal, "Marks data dir to enter recovery mode", "Triggers restore_command replay"]
+    - [recovery_target_time, "Stops WAL replay at a chosen timestamp", "Yes: stops right before the error"]
+    - [Test restore, "Regular drill on a separate server", "Proves the backup actually works"]
+  figure:
+    kind: flow
+    alt: "Base backup plus archived WAL files feed into Recovery with recovery_target_time set to 10:41, producing a restored database just before the mistake."
+    caption: "Point-in-time recovery replays archived WAL onto a base backup and stops at the target time."
+    motion: dot
+    nodes:
+    - {id: base, label: Base backup, sub: pg_basebackup}
+    - {id: wal, label: WAL archive, sub: continuous segments}
+    - {id: rec, label: Recovery, sub: stop at 10:41, accent: true}
+    - {id: ok, label: Restored DB, sub: before mistake}
+    edges:
+    - {from: base, to: rec}
+    - {from: wal, to: rec, label: replay WAL}
+    - {from: rec, to: ok}
+
+engineer_note: Say "replication does not protect against human mistakes, so I pair a physical base backup with continuous WAL archiving for point-in-time recovery, and I test restores regularly."
+
+checks:
+- prompt: "A bad migration drops a table at 10:42. You have streaming replicas, nightly `pg_dump`, and continuous WAL archiving from a base backup. Which recovers the state at 10:41?"
+  choices:
+  - "Restoring the base backup and replaying the WAL archive with `recovery_target_time` set to 10:41"
+  - "Switching traffic to a streaming replica"
+  - "Running `pg_dump` from last night alone"
+  answer: 0
+  explanation: A streaming replica already replayed the `DROP TABLE`, and last night's `pg_dump` loses today's data. Base backup plus WAL archiving replays up to 10:41 and stops before 10:42.
+- prompt: "Why must `archive_command` refuse to overwrite an existing archived WAL file with different contents?"
+  choices:
+  - "Because PostgreSQL only uses the oldest WAL file"
+  - "To make `pg_dump` smaller"
+  - "To protect archive integrity if two servers mistakenly archive into the same directory"
+  answer: 2
+  explanation: Two servers writing into one archive directory can corrupt recovery history if files silently overwrite each other. Failing loudly keeps the archive intact.
+
+deck:
+- level: core
+  question: How does point-in-time recovery (PITR) work in PostgreSQL?
+  weak: You restore from the latest backup file.
+  s15: "You take a physical base backup with pg_basebackup and continuously archive WAL segments. To recover, restore the base backup and replay WAL up to `recovery_target_time`."
+  s45: |-
+    Replicas copy mistakes immediately, and `pg_dump` only restores the exact time the dump ran. With continuous archiving, you enable `wal_level = replica` and `archive_mode = on` so every filled WAL segment is copied offsite. After a mistake, you restore a `pg_basebackup`, add `recovery.signal`, set `restore_command` and `recovery_target_time`, and start PostgreSQL to replay changes right up to that second.
+  followup:
+    question: Can you use `pg_dump` with WAL archiving for PITR?
+    answer: No. `pg_dump` creates logical SQL or archive dumps of a database, not physical cluster pages, so WAL replay cannot apply to it.
+- level: tradeoff
+  question: What are the operational costs of PITR, and what is the most common backup failure?
+  weak: Backups take disk space.
+  s15: "WAL archiving needs steady offsite storage and a reliable archive command. The biggest failure is never testing a restore until an outage."
+  s45: |-
+    Busy databases generate large volumes of WAL segments that must stay safely archived until a newer base backup supersedes them. If `archive_command` fails silently or runs out of disk, `pg_wal` fills up and can stall the primary. Above all, an untested backup is only a hope: run automated restore drills onto a spare server so you know your base backup, WAL chain and recovery settings actually work.
+  followup:
+    question: What happens when PITR finishes replaying to the target time?
+    answer: PostgreSQL starts on a new timeline so recovered writes do not collide with future WAL from the old history.
+
+resources:
+- title: PostgreSQL docs, "Continuous Archiving and Point-in-Time Recovery (PITR)"
+  url: https://www.postgresql.org/docs/current/continuous-archiving.html
+  kind: docs
+  level: advanced
+  minutes: 25

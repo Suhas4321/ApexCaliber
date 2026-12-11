@@ -1,0 +1,176 @@
+id: dbms-m1-self-anti-semi
+track: dbms
+module: dbms-m1
+title: "Self joins, anti-joins and semi-joins"
+summary: A self join links a table to itself using two aliases. Anti-joins find rows with no match, while semi-joins keep matching rows once without duplicating them.
+tier: B
+level: builder
+fast_track: false
+position: 5
+minutes: 7
+prereqs: [dbms-m1-joins]
+sources:
+- title: Lukas Eder, "Say NO to Venn diagrams when explaining JOINs"
+  url: https://blog.jooq.org/say-no-to-venn-diagrams-when-explaining-joins/
+- title: PostgreSQL docs, "SELECT"
+  url: https://www.postgresql.org/docs/current/sql-select.html
+
+question: "Every manager in your company is also an employee in the same `employees` table. How do you list each person next to their manager's name, and how do you list customers who ordered without printing Ben twice?"
+
+idea:
+  text: |-
+    A **self join** pairs a table with itself. Give the table two aliases, such as `e` for employee and `m` for manager, so SQL knows which side is which.
+
+    An **anti-join** asks which rows have no match, using `LEFT JOIN ... WHERE right.id IS NULL` or `WHERE NOT EXISTS (...)`. Avoid `NOT IN` when the other column can be `NULL` (lesson 2).
+
+    A **semi-join** asks which rows have at least one match. `WHERE EXISTS (...)` stops on the first match, so Ben appears **once**, not twice.
+  figure:
+    kind: code
+    alt: "Three SQL patterns: self join with aliases e and m, anti-join with NOT EXISTS, and semi-join with EXISTS."
+    lang: sql
+    code: |-
+      -- Self join: employee and manager
+      SELECT e.name AS employee,
+             m.name AS manager
+      FROM employees e
+      LEFT JOIN employees m
+        ON e.manager_id = m.id;
+
+      -- Semi-join: who ordered (each once)
+      SELECT id, name FROM customers c
+      WHERE EXISTS (
+        SELECT 1 FROM orders o
+        WHERE o.customer_id = c.id
+      );
+
+analogy:
+  text: |-
+    Think of checking the guest list against who actually came to an event. To see who stayed home (anti-join), keep everyone on the list and look for blank sign-in lines.
+
+    To see who showed up (semi-join), put one tick next to their name on the guest list.
+  breaks: |-
+    A plain `JOIN` doesn't tick a name once; it copies a guest once for every coat they checked. Only `EXISTS` checks once per guest and keeps Ben to a single row.
+
+example:
+  text: |-
+    Add a `manager_id` column to `employees`: Asha (2), Ben (`NULL`), Chen (5), Dina (5), Eli (2) and Faye (2). Using `LEFT JOIN employees m ON e.manager_id = m.id` keeps Ben's row, with a `NULL` manager, instead of dropping it.
+
+    Now look at our four customers (Asha, Ben, Chen, Dina). Five orders exist: 10 for 1, 11 and 12 for 2, 13 `NULL`, and 14 for 4.
+
+    A plain `INNER JOIN` returns four rows: Asha, Ben, Ben, Dina. `WHERE EXISTS` returns three rows (Asha, Ben, Dina), while `WHERE NOT EXISTS` returns one row: Chen.
+  figure:
+    kind: table
+    alt: "Six employees joined to their managers: Asha to Ben, Ben to NULL, Chen and Dina to Eli, Eli and Faye to Ben."
+    caption: "A LEFT self join keeps Ben even though Ben's manager_id is NULL (top of the tree)."
+    tables:
+    - title: "employees e LEFT JOIN employees m"
+      columns: [employee, manager]
+      rows:
+      - cells: [Asha, Ben]
+      - cells: [Ben, null]
+        note: manager_id is NULL
+      - cells: [Chen, Eli]
+      - cells: [Dina, Eli]
+      - cells: [Eli, Ben]
+      - cells: [Faye, Ben]
+
+visual:
+  intro: "Compare a plain INNER JOIN with EXISTS on customers (1 Asha, 2 Ben, 3 Chen, 4 Dina) and orders (10: 1, 11: 2, 12: 2, 13: NULL, 14: 4)."
+  figure:
+    kind: table
+    alt: "Plain INNER JOIN returns 4 rows with Ben twice; semi-join with EXISTS returns 3 rows with Ben once."
+    caption: "INNER JOIN lists Ben twice (orders 11 and 12). EXISTS lists each customer who ordered once."
+    step: "JOIN vs EXISTS"
+    tables:
+    - title: "INNER JOIN (4 rows)"
+      columns: [id, name]
+      rows:
+      - cells: [1, Asha]
+      - cells: [2, Ben]
+      - cells: [2, Ben]
+        note: second order
+      - cells: [4, Dina]
+    - title: "WHERE EXISTS (3 rows)"
+      columns: [id, name]
+      rows:
+      - cells: [1, Asha]
+      - cells: [2, Ben]
+        note: listed once
+      - cells: [4, Dina]
+  predict:
+  - prompt: "Customers has 4 rows (`1 Asha, 2 Ben, 3 Chen, 4 Dina`). Orders has 5 rows: customer 1 has one order, customer 2 has two orders, customer 4 has one order, and order 13 has `customer_id = NULL`. The plain join returns 4 rows and EXISTS returns 3. Dina places a second order. Now how many rows does each return?"
+    choices:
+    - "Join 5, EXISTS 3"
+    - "Join 5, EXISTS 4"
+    - "Join 4, EXISTS 3"
+    answer: 0
+    reveal: "The join makes one row per matching pair, so Dina's new order adds a row: 5. EXISTS keeps each customer once, so it stays at 3 (Asha, Ben, Dina)."
+
+real_life:
+  use: |-
+    "Users who never ordered" and "orders that have at least one refund" are daily backend queries. Writing them with `NOT EXISTS` and `EXISTS` keeps duplicate rows out of user lists and stays safe when foreign keys allow `NULL`.
+  story:
+    label: illustrative
+    text: |-
+      An account-deletion job listed "inactive users with no orders" using `LEFT JOIN orders` and checked `WHERE orders.id IS NULL`, which worked. Later, someone changed it to `NOT IN (SELECT user_id FROM orders)`.
+
+      When the first guest order saved `user_id = NULL`, the query returned zero inactive users for weeks. Switching back to `NOT EXISTS` fixed the bug permanently.
+
+engineer_note: Use `EXISTS` and `NOT EXISTS` when you only care whether a matching row exists. You avoid accidental duplicates from `JOIN` and the `NULL` trap of `NOT IN`.
+
+checks:
+- prompt: "You run `SELECT e.name, m.name FROM employees e INNER JOIN employees m ON e.manager_id = m.id`. Ben's `manager_id` is `NULL`. What happens to Ben's row as an employee?"
+  choices:
+  - Ben appears with manager NULL
+  - Ben is dropped, because NULL matches nothing
+  - SQL raises an error about joining a table to itself
+  answer: 1
+  explanation: "Ben appears with NULL only under a LEFT JOIN. An INNER JOIN drops rows where `e.manager_id` is NULL because `NULL = m.id` is unknown."
+- prompt: "Why does `SELECT c.name FROM customers c WHERE EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id)` return Ben once even though Ben placed two orders?"
+  choices:
+  - EXISTS tests each customer row once and keeps it if any order matches
+  - SQL ignores the second order
+  - EXISTS runs DISTINCT on the whole result
+  answer: 0
+  explanation: "Running DISTINCT on a plain join can hide duplicates, but EXISTS doesn't multiply rows in the first place. It checks each row of `customers` and keeps it once a match exists."
+
+deck:
+- level: core
+  question: What are a self join, an anti-join and a semi-join?
+  weak: Special SQL JOIN keywords.
+  s15: A self join joins a table to itself with two aliases. An anti-join finds rows with no match (`NOT EXISTS` or `LEFT JOIN ... IS NULL`), and a semi-join finds rows with at least one match (`EXISTS`) without duplicating them.
+  s45: |-
+    None of the three has its own keyword; each is a pattern built from joins or `EXISTS`. A self join pairs two copies of one table using aliases (`employees e JOIN employees m`) for hierarchies like staff and managers. An anti-join finds left rows that match nothing on the right, such as customers with zero orders, using `NOT EXISTS` or `LEFT JOIN ... WHERE right.id IS NULL`. A semi-join returns left rows that match at least one right row using `EXISTS`, listing each parent once.
+  followup:
+    question: Why do you need two table aliases in a self join?
+    answer: Without two aliases (`e` and `m`), SQL can't tell whether `manager_id` or `id` belongs to the employee side or the manager side.
+- level: why
+  question: Why prefer `EXISTS` over `INNER JOIN ... DISTINCT` for "customers with at least one order"?
+  weak: EXISTS is shorter to type.
+  s15: "`EXISTS` states your intent clearly and never multiplies rows in the first place, whereas `JOIN` creates duplicates (like Ben twice) that `DISTINCT` then has to remove."
+  s45: |-
+    When you write `INNER JOIN orders`, SQL multiplies every customer by the number of orders they placed—listing Ben twice—and then `DISTINCT` has to deduplicate the result. That breaks if you actually want other columns or don't want duplicate names merged by mistake. `EXISTS` expresses the semi-join directly: keep each customer row if at least one matching order exists. It can also stop scanning orders for a customer on the first match.
+  followup:
+    question: For an anti-join ("never ordered"), why prefer `NOT EXISTS` over `NOT IN`?
+    answer: "`NOT IN` returns zero rows if the subquery yields even one `NULL` (lesson 2). Inside `NOT EXISTS`, a `NULL` simply never matches, so it can't empty the result. It also works cleanly on multi-column keys."
+- level: tradeoff
+  question: When finding unmatched rows, when would you write `NOT EXISTS` versus `LEFT JOIN ... WHERE right.id IS NULL`?
+  weak: Always use LEFT JOIN.
+  s15: Both return the same rows when the right column in `WHERE` is `NOT NULL` (like a primary key). `NOT EXISTS` reads as "keep rows with no match" directly and avoids confusing `ON` vs `WHERE` placement.
+  s45: |-
+    With `LEFT JOIN orders o ON c.id = o.customer_id WHERE o.id IS NULL`, you must pick a column that can never be `NULL` in `orders` (such as `o.id`, its primary key), otherwise a row with a `NULL` attribute could look unmatched. You also have to be careful not to put `o.id IS NULL` inside `ON`. `NOT EXISTS` states the anti-join directly without inventing `NULL` columns, and PostgreSQL usually plans both the same way, as an anti join.
+  followup:
+    question: In `SELECT 1 FROM orders o WHERE ...` inside `EXISTS`, does the `1` matter?
+    answer: No. `EXISTS` only checks whether the subquery yields at least one row; it ignores what columns or constants are in the subquery's `SELECT` list.
+
+resources:
+- title: Lukas Eder, "Say NO to Venn diagrams when explaining JOINs"
+  url: https://blog.jooq.org/say-no-to-venn-diagrams-when-explaining-joins/
+  kind: article
+  level: builder
+  minutes: 8
+- title: PostgreSQL docs, "SELECT"
+  url: https://www.postgresql.org/docs/current/sql-select.html
+  kind: docs
+  level: builder
+  minutes: 15

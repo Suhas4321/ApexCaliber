@@ -1,0 +1,190 @@
+id: dbms-m1-case-union
+track: dbms
+module: dbms-m1
+title: "CASE, conditional counts and UNION vs UNION ALL"
+summary: CASE labels rows inside a query and lets you pivot counts into columns. UNION, INTERSECT and EXCEPT combine query results like sets—the one place in SQL where Venn circles actually fit.
+tier: B
+level: builder
+fast_track: false
+position: 6
+minutes: 7
+prereqs: [dbms-m1-self-anti-semi]
+sources:
+- title: PostgreSQL docs, "Conditional Expressions (CASE, COALESCE, NULLIF)"
+  url: https://www.postgresql.org/docs/current/functions-conditional.html
+- title: PostgreSQL docs, "Combining Queries (UNION, INTERSECT, EXCEPT)"
+  url: https://www.postgresql.org/docs/current/queries-union.html
+
+question: "Your dashboard needs big orders and small orders counted side by side in one row, not two separate queries. And when you combine two id lists, when should you write `UNION ALL` instead of `UNION`?"
+
+idea:
+  text: |-
+    **`CASE`** is SQL's `if / else` expression. It picks a value per row, such as `'big'` when `amount >= 150` and `'small'` otherwise.
+
+    Put `CASE` inside `SUM(...)` to count two buckets in one scan: `SUM(CASE WHEN amount >= 150 THEN 1 ELSE 0 END)`. PostgreSQL also has a shorter form, `COUNT(*) FILTER (WHERE amount >= 150)`.
+
+    Set operators stack two `SELECT` results with matching columns. **`UNION`** removes duplicate rows; **`UNION ALL`** keeps them all and skips that extra step. **`INTERSECT`** keeps rows in both results, and **`EXCEPT`** keeps rows in the first but not the second.
+  figure:
+    kind: code
+    alt: "Conditional aggregation with SUM(CASE WHEN ...) and combining customer ids using UNION ALL vs EXCEPT."
+    lang: sql
+    code: |-
+      -- One row of counts using CASE
+      SELECT
+        SUM(CASE WHEN amount >= 150
+            THEN 1 ELSE 0 END) AS big_orders,
+        SUM(CASE WHEN amount < 150
+            THEN 1 ELSE 0 END) AS small_orders
+      FROM orders;
+
+      -- Never ordered (set difference)
+      SELECT id FROM customers
+      EXCEPT
+      SELECT customer_id FROM orders
+      WHERE customer_id IS NOT NULL;
+
+analogy:
+  text: |-
+    Think of sorting incoming mail into labelled trays (`CASE`). Then you stack two trays of letters together (`UNION`).
+
+    If you dump both trays into one box as-is, that is `UNION ALL`. If you check every envelope to throw out copies, that is `UNION`—and it takes extra work.
+  breaks: |-
+    On a desk, each letter belongs to one tray. In SQL, set operations compare entire rows from two results, and this is the one place a Venn diagram fits.
+
+example:
+  text: |-
+    Take our five orders: 10 (300), 11 (150), 12 (90), 13 (60) and 14 (200). `SUM(CASE WHEN amount >= 150 THEN 1 ELSE 0 END)` gives `3` big orders, and the `< 150` sum gives `2` small orders in one row.
+
+    Now stack `SELECT id FROM customers` (`1, 2, 3, 4`) with `SELECT customer_id FROM orders WHERE customer_id IS NOT NULL` (`1, 2, 2, 4`).
+
+    `UNION` removes repeats and returns four ids (`1, 2, 3, 4`). `UNION ALL` keeps all eight rows (`1, 2, 3, 4, 1, 2, 2, 4`). `INTERSECT` returns `1, 2, 4`, and `EXCEPT` returns `3` (Chen).
+  figure:
+    kind: table
+    alt: "Orders table summarized into one row with big_orders 3 and small_orders 2."
+    caption: "Conditional aggregation turns five order rows into two side-by-side counts in one row."
+    step: "SUM(CASE WHEN ...)"
+    tables:
+    - title: orders
+      columns: [id, customer_id, amount]
+      rows:
+      - cells: [10, 1, 300]
+      - cells: [11, 2, 150]
+      - cells: [12, 2, 90]
+      - cells: [13, null, 60]
+      - cells: [14, 4, 200]
+    - title: result
+      columns: [big_orders, small_orders]
+      rows:
+      - cells: [3, 2]
+
+visual:
+  intro: "Compare `UNION` and `UNION ALL` on `customers` (`1, 2, 3, 4`) and non-NULL `orders.customer_id` (`1, 2, 2, 4`)."
+  figure:
+    kind: table
+    alt: "UNION gives 4 distinct ids (1, 2, 3, 4); UNION ALL keeps all 8 rows including duplicates."
+    caption: "UNION removes duplicates (4 rows); UNION ALL skips deduplication and keeps all 8 rows."
+    step: "UNION vs UNION ALL"
+    tables:
+    - title: "UNION (4 rows)"
+      columns: [cust_id]
+      rows:
+      - cells: [1]
+      - cells: [2]
+      - cells: [3]
+      - cells: [4]
+    - title: "UNION ALL (8 rows)"
+      columns: [cust_id]
+      rows:
+      - cells: [1]
+      - cells: [2]
+      - cells: [3]
+      - cells: [4]
+      - cells: [1]
+        state: added
+        note: duplicate kept
+      - cells: [2]
+        state: added
+        note: duplicate kept
+      - cells: [2]
+        state: added
+        note: duplicate kept
+      - cells: [4]
+        state: added
+        note: duplicate kept
+  predict:
+  - prompt: "Query A returns `1, 2, 2` and Query B returns `2, 3`. How many rows does `Query A UNION Query B` return?"
+    choices:
+    - "5"
+    - "4"
+    - "3"
+    answer: 2
+    reveal: "UNION removes every repeat, including the two 2s that were both inside Query A. The result is 1, 2, 3. With UNION ALL you would get all 5 rows."
+
+real_life:
+  use: |-
+    Conditional aggregation powers status breakdowns in admin dashboards—paid, pending and failed counts in a single pass. `UNION ALL` combines disjoint streams, such as archived and active records, without wasting work sorting or hashing to remove repeats that don't exist.
+  story:
+    label: illustrative
+    text: |-
+      A reporting query combined twelve monthly partition tables with `UNION` instead of `UNION ALL`. Every row carried its month timestamp, so duplicates were impossible.
+
+      Even so, the database sorted and deduplicated millions of rows on every run. Changing `UNION` to `UNION ALL` removed the deduplication step cleanly.
+
+engineer_note: Default to `UNION ALL` whenever duplicates are impossible or wanted, and use `UNION` only when you need repeats removed. Write `SUM(CASE WHEN cond THEN 1 ELSE 0 END)` for portable pivots, or `COUNT(*) FILTER (WHERE cond)` on PostgreSQL.
+
+checks:
+- prompt: "Every order is under 1000. What does `SELECT SUM(CASE WHEN amount >= 1000 THEN 1 END) FROM orders` return? (Note: no ELSE.)"
+  choices:
+  - "0"
+  - "NULL"
+  - An error, because ELSE is missing
+  answer: 1
+  explanation: "0 feels right, since nothing matched. But a CASE with no ELSE gives NULL for every row, and SUM of only NULLs is NULL. Write `ELSE 0` to get 0."
+- prompt: "What does `SELECT id FROM customers EXCEPT SELECT customer_id FROM orders WHERE customer_id IS NOT NULL` return on our sample tables?"
+  choices:
+  - "1, 2, 3, 4"
+  - "1, 2, 4"
+  - "3 (Chen)"
+  answer: 2
+  explanation: "1, 2 and 4 appear in both results, which is what INTERSECT returns. EXCEPT keeps rows in the first query that aren't in the second, leaving Chen (3)."
+
+deck:
+- level: core
+  question: What is the difference between `UNION` and `UNION ALL`?
+  weak: UNION combines two tables and UNION ALL keeps everything.
+  s15: "`UNION` stacks two results and removes duplicate rows. `UNION ALL` stacks them without checking for duplicates, making it cheaper when you know there are no repeats or want to keep them."
+  s45: |-
+    Both `UNION` and `UNION ALL` combine the output of two `SELECT` statements that have the same number of columns and compatible types. `UNION` removes duplicate rows across the combined result, which forces the database to sort or hash the rows first. `UNION ALL` simply appends the second result to the first and skips deduplication. Because skipping that work avoids extra memory and CPU, prefer `UNION ALL` unless you actually need duplicate elimination.
+  followup:
+    question: What do `INTERSECT` and `EXCEPT` do?
+    answer: "`INTERSECT` returns distinct rows present in both queries; `EXCEPT` returns distinct rows in the first query that aren't in the second. Both fit Venn set intuition."
+- level: why
+  question: How does conditional aggregation with `CASE` avoid scanning a table multiple times?
+  weak: CASE is faster than WHERE.
+  s15: Putting `CASE WHEN ... THEN 1 ELSE 0 END` inside `SUM` lets SQL count multiple conditions as separate columns in one pass, instead of running one query per status.
+  s45: |-
+    If you filter with `WHERE status = 'paid'`, you only see paid rows and need another query for failed or pending rows. Moving the condition inside `SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END)` lets every row enter the query once and contribute `1` to its matching column and `0` to the others. On PostgreSQL, `COUNT(*) FILTER (WHERE status = 'paid')` expresses the same conditional count more concisely.
+  followup:
+    question: What happens in `CASE WHEN x = NULL THEN ...`?
+    answer: Because `x = NULL` is unknown (lesson 2), that branch never matches. Always write `CASE WHEN x IS NULL THEN ...`.
+- level: tradeoff
+  question: When should you use `SUM(CASE WHEN ... THEN 1 ELSE 0 END)` versus `COUNT(*) FILTER (WHERE ...)`?
+  weak: Always use FILTER.
+  s15: Use `SUM(CASE WHEN ...)` when your SQL must run across engines including MySQL; use `COUNT(*) FILTER (WHERE ...)` when targeting PostgreSQL for cleaner syntax.
+  s45: |-
+    Both compute the exact same conditional count in one pass. `COUNT(*) FILTER (WHERE ...)` is SQL-standard and works in PostgreSQL and modern SQLite, and reads cleanly especially with `AVG` or `SUM` (`SUM(amount) FILTER (WHERE ...)`). However, some engines like MySQL don't support `FILTER`, whereas `SUM(CASE WHEN ... THEN 1 ELSE 0 END)` works everywhere. Pick `FILTER` in PostgreSQL-first codebases and `CASE` when portability matters.
+  followup:
+    question: Where do `ORDER BY` and `LIMIT` apply in a `UNION` query?
+    answer: At the very end of the combined query, sorting the stacked output—unless you wrap an individual branch in parentheses with its own `ORDER BY` and `LIMIT`.
+
+resources:
+- title: PostgreSQL docs, "Conditional Expressions (CASE, COALESCE, NULLIF)"
+  url: https://www.postgresql.org/docs/current/functions-conditional.html
+  kind: docs
+  level: beginner
+  minutes: 8
+- title: PostgreSQL docs, "Combining Queries (UNION, INTERSECT, EXCEPT)"
+  url: https://www.postgresql.org/docs/current/queries-union.html
+  kind: docs
+  level: builder
+  minutes: 6

@@ -556,11 +556,20 @@ class WindowConfig(Strict):
     partition: StrictBool = False
 
 
+class BPlusTreeConfig(Strict):
+    mode: Literal["single", "composite"] = "single"
+
+
+class IsolationConfig(Strict):
+    scenario: Literal["dirty-read", "non-repeatable-read", "phantom", "lost-update", "write-skew"] = "non-repeatable-read"
+    level: Literal["read-uncommitted", "read-committed", "repeatable-read", "serializable"] = "read-committed"
+
+
 class Simulator(Strict):
     component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator",
                        "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator", "PageFaultSimulator", "HolBlockingSimulator",
                        "TlsHandshakeStepper", "UrlJourneySimulator", "TcpLifecycleSimulator",
-                       "QueryPipelineStepper", "JoinMatchSimulator", "WindowFunctionStepper"]
+                       "QueryPipelineStepper", "JoinMatchSimulator", "WindowFunctionStepper", "BPlusTreeSimulator", "IsolationTimeline"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -586,6 +595,10 @@ class Simulator(Strict):
             QueryPipelineConfig.model_validate(self.config)
         elif self.component == "WindowFunctionStepper":
             WindowConfig.model_validate(self.config)
+        elif self.component == "BPlusTreeSimulator":
+            BPlusTreeConfig.model_validate(self.config)
+        elif self.component == "IsolationTimeline":
+            IsolationConfig.model_validate(self.config)
         return self
 
 

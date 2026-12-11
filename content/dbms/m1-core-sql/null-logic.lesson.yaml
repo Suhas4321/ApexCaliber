@@ -1,0 +1,183 @@
+id: dbms-m1-null-logic
+track: dbms
+module: dbms-m1
+title: "NULL logic: three-valued truth, COALESCE, NULLIF and NOT IN"
+summary: NULL means unknown, so any comparison with it gives unknown, never true. That turns = NULL and NOT IN into silent bugs unless you use IS NULL, COALESCE, NULLIF and NOT EXISTS.
+tier: B
+level: beginner
+fast_track: true
+position: 2
+minutes: 7
+prereqs: [dbms-m1-logical-order]
+sources:
+- title: PostgreSQL docs, "Comparison Functions and Operators"
+  url: https://www.postgresql.org/docs/current/functions-comparison.html
+- title: PostgreSQL docs, "Conditional Expressions (CASE, COALESCE, NULLIF)"
+  url: https://www.postgresql.org/docs/current/functions-conditional.html
+
+question: "Order 13 was a guest checkout, so its `customer_id` is `NULL`. You run `SELECT name FROM customers WHERE id NOT IN (SELECT customer_id FROM orders)` to find customers with no orders. Chen never ordered, so why does the query return zero rows?"
+
+idea:
+  text: |-
+    In SQL, `NULL` means **"we don't know"**. It is not zero, and it is not empty text. Because `NULL` is unknown, SQL comparisons have three answers: **true**, **false** and **unknown**.
+
+    Is order 13's `customer_id` equal to `2`? We don't know, so the test is unknown. Even `NULL = NULL` is unknown, because two unknowns might differ.
+
+    `WHERE` keeps only rows where the test is **true**. To check for `NULL`, always write `IS NULL` or `IS NOT NULL`, never `= NULL` or `!= NULL`.
+  figure:
+    kind: table
+    alt: "The orders table with five rows; only order 13 has customer_id NULL and passes WHERE customer_id IS NULL."
+    caption: "WHERE customer_id = NULL returns zero rows. WHERE customer_id IS NULL finds order 13."
+    step: "WHERE customer_id IS NULL"
+    tables:
+    - title: orders
+      columns: [id, customer_id, amount]
+      highlight: [customer_id]
+      rows:
+      - cells: [10, 1, 300]
+        state: removed
+        note: "1 is not NULL"
+      - cells: [11, 2, 150]
+        state: removed
+        note: "2 is not NULL"
+      - cells: [12, 2, 90]
+        state: removed
+        note: "2 is not NULL"
+      - cells: [13, null, 60]
+      - cells: [14, 4, 200]
+        state: removed
+        note: "4 is not NULL"
+    - title: result
+      columns: [id, customer_id, amount]
+      rows:
+      - cells: [13, null, 60]
+
+analogy:
+  text: |-
+    Think of a blank box on a paper form. Leaving "Customer ID" blank means the clerk didn't know who placed the order, not that the customer's id is 0.
+
+    Ask "did two blank forms come from the same customer?" and the honest answer is "unknown".
+  breaks: |-
+    In Python, `None == None` is `True`. In SQL, `NULL = NULL` is unknown, so `WHERE` treats it as not true and drops the row.
+
+example:
+  text: |-
+    SQL gives you two handy guards for `NULL` and zero. **`COALESCE(a, b)`** returns the first non-`NULL` value, so `COALESCE(customer_id, 0)` turns order 13's `NULL` into `0`.
+
+    **`NULLIF(a, b)`** returns `NULL` when `a` equals `b`, and `a` otherwise. Wrapping a divisor in `NULLIF(views, 0)` turns `0` into `NULL`.
+
+    In PostgreSQL, dividing by `0` fails with an error, whereas dividing by `NULL` safely returns `NULL`. Combine both when you need a fallback, such as `COALESCE(clicks * 100 / NULLIF(views, 0), 0)`.
+  figure:
+    kind: code
+    alt: "SQL examples using IS NULL, COALESCE to replace NULL with 0, NULLIF to prevent division by zero, and NOT EXISTS instead of NOT IN."
+    lang: sql
+    code: |-
+      -- Replace NULL with a default
+      SELECT id, COALESCE(customer_id, 0) AS cust
+      FROM orders;
+
+      -- Guard against division by zero
+      SELECT id,
+        clicks * 100 / NULLIF(views, 0) AS rate
+      FROM pages;
+
+      -- Safe anti-join (returns Chen)
+      SELECT id, name FROM customers c
+      WHERE NOT EXISTS (
+        SELECT 1 FROM orders o
+        WHERE o.customer_id = c.id
+      );
+
+visual:
+  intro: "Look at why `NOT IN` breaks on the four customers (`1 Asha, 2 Ben, 3 Chen, 4 Dina`) and five orders (`customer_id`: `1, 2, 2, NULL, 4`)."
+  figure:
+    kind: table
+    alt: "Comparing NOT IN (0 rows because 3 != NULL is unknown) with NOT EXISTS (returns Chen, customer 3)."
+    caption: "NOT IN tests id != NULL for every customer, which is unknown. NOT EXISTS asks \"is there a matching order?\", and for Chen there isn't."
+    step: "NOT IN fails · NOT EXISTS finds Chen"
+    tables:
+    - title: "NOT IN result"
+      columns: [id, name]
+      rows: []
+    - title: "NOT EXISTS result"
+      columns: [id, name]
+      rows:
+      - cells: [3, Chen]
+        note: no matching order
+  predict:
+  - prompt: "Customers has ids `1, 2, 3, 4`. Orders has `customer_id` values `1, 2, 2, NULL, 4`, and `NOT IN` returns 0 rows. Someone deletes the guest order, the one with `NULL`. Now how many rows does `SELECT name FROM customers WHERE id NOT IN (SELECT customer_id FROM orders)` return?"
+    choices:
+    - "0, NOT IN is still broken"
+    - "1 (Chen)"
+    - "4"
+    answer: 1
+    reveal: "With no NULL left, Chen's test is `3 != 1 AND 3 != 2 AND 3 != 4`, which is true, so Chen comes back. NOT IN only breaks when the list holds a NULL. NOT EXISTS gives Chen either way, which is why it's the safer habit."
+
+real_life:
+  use: |-
+    Optional columns appear in almost every table: `deleted_at`, `cancelled_at`, `discount_code`, guest `customer_id`. Whenever you exclude rows with `NOT IN` against a nullable column, one `NULL` silently empties your report.
+  story:
+    label: illustrative
+    text: |-
+      A nightly job emailed reminder vouchers to users who had never placed an order using `WHERE user_id NOT IN (SELECT user_id FROM orders)`. For months it worked.
+
+      Then the team added guest checkout, which left `user_id` as `NULL` on one order. The next morning, zero reminders went out, with no error in the logs. Switching to `NOT EXISTS` brought the reminders back.
+
+engineer_note: Never compare to NULL with `=` or `!=`, and never use `NOT IN` on a subquery that might return NULL. Use `IS NULL`, `COALESCE`, `NULLIF`, and `NOT EXISTS` instead.
+
+checks:
+- prompt: "What does `SELECT 1 WHERE NULL = NULL` return?"
+  choices:
+  - One row with 1, because both sides are NULL
+  - Zero rows, because NULL = NULL is unknown
+  - An error, because NULL cannot be in WHERE
+  answer: 1
+  explanation: Two unknowns might not be equal, so SQL evaluates `NULL = NULL` to unknown rather than true. Because WHERE keeps only true rows, it returns zero rows. Use `IS NULL` instead.
+- prompt: "In PostgreSQL, `pages` has a row with `clicks = 0` and `views = 0`. What does `clicks * 100 / NULLIF(views, 0)` return for that row?"
+  choices:
+  - "0"
+  - "NULL, instead of a division-by-zero error"
+  - An error, because NULLIF rejects 0
+  answer: 1
+  explanation: "Dividing by zero looks like it might return 0, but PostgreSQL raises an error. `NULLIF(0, 0)` turns the 0 into NULL, and dividing by NULL safely returns NULL."
+
+deck:
+- level: core
+  question: How does NULL behave in SQL comparisons, and why does `WHERE col = NULL` fail?
+  weak: NULL is empty, so use IS NULL.
+  s15: NULL means "unknown", so any comparison with NULL (`=`, `!=`, `<`) evaluates to unknown, not true or false. Because WHERE keeps only true rows, `= NULL` matches nothing; always use `IS NULL` or `IS NOT NULL`.
+  s45: |-
+    SQL uses three-valued logic: true, false and unknown. Comparing any value—even another NULL—with `=`, `!=` or `<` against NULL produces unknown, because two unknown values aren't known to be equal. WHERE only keeps rows where the condition is true, so both `WHERE col = NULL` and `WHERE col != NULL` return zero rows. SQL gives you `IS NULL` and `IS NOT NULL` to ask specifically whether a value is missing, and `IS NOT DISTINCT FROM` when two NULLs should count as equal.
+  followup:
+    question: What does `COALESCE` do when a column is NULL?
+    answer: "`COALESCE(a, b, ...)` returns the first argument that isn't NULL, such as `COALESCE(customer_id, 0)` for display or arithmetic."
+- level: why
+  question: Why does `NOT IN (SELECT ...)` return zero rows when the subquery includes a NULL?
+  weak: Because NULL breaks subqueries.
+  s15: "`x NOT IN (1, NULL)` expands to `x != 1 AND x != NULL`. Since `x != NULL` is unknown, the whole AND can never be true, so every row is dropped."
+  s45: |-
+    `IN` and `NOT IN` are shorthand for comparisons combined with OR or AND. `id NOT IN (1, 2, NULL)` means `id != 1 AND id != 2 AND id != NULL`. Even when `id` is 3 (so `3 != 1` and `3 != 2` are true), `3 != NULL` is unknown. In three-valued logic, `TRUE AND UNKNOWN` is `UNKNOWN`, and `WHERE` drops unknown rows. That single NULL wipes out the entire result without raising an error.
+  followup:
+    question: How do you fix the `NOT IN` trap?
+    answer: Use `NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.id)`, or filter `WHERE customer_id IS NOT NULL` inside the subquery. `NOT EXISTS` is safer because a forgotten filter can't break it.
+- level: tradeoff
+  question: When should you guard division with `NULLIF(x, 0)` versus `COALESCE(..., 0)`?
+  weak: Always wrap everything in COALESCE.
+  s15: Use `NULLIF(divisor, 0)` to prevent a division-by-zero error by turning 0 into NULL. Wrap the result in `COALESCE(..., 0)` only when "0" makes sense for missing data instead of "unknown".
+  s45: |-
+    `NULLIF(views, 0)` turns a 0 divisor into NULL, so PostgreSQL returns NULL instead of crashing with division by zero. Leaving that result as NULL is often more honest than 0, because 0 views means the conversion rate is unknown, not 0%. Note that SQLite returns NULL for `1 / 0` already, while PostgreSQL raises an error, so `NULLIF` keeps your SQL portable. Wrap with `COALESCE(..., 0)` only if downstream code or a chart requires a number.
+  followup:
+    question: What does `COALESCE(a, b)` do differently from `IFNULL(a, b)`?
+    answer: "`COALESCE` is standard SQL, works in both PostgreSQL and SQLite, and takes two or more arguments. `IFNULL` is non-standard and fails on PostgreSQL."
+
+resources:
+- title: PostgreSQL docs, "Comparison Functions and Operators"
+  url: https://www.postgresql.org/docs/current/functions-comparison.html
+  kind: docs
+  level: beginner
+  minutes: 8
+- title: PostgreSQL docs, "Conditional Expressions (CASE, COALESCE, NULLIF)"
+  url: https://www.postgresql.org/docs/current/functions-conditional.html
+  kind: docs
+  level: beginner
+  minutes: 8

@@ -1,0 +1,157 @@
+id: dbms-m7-deadlocks
+track: dbms
+module: dbms-m7
+title: "Deadlocks: two sessions waiting for each other"
+summary: "A deadlock is a cycle: A holds a row and waits for B's, while B waits for A's. PostgreSQL checks after deadlock_timeout (1 s by default) and aborts one. Lock in one order, and retry."
+tier: B
+level: builder
+position: 6
+minutes: 6
+prereqs: [dbms-m7-locking]
+sources:
+- title: PostgreSQL docs, "Explicit Locking" (Deadlocks)
+  url: https://www.postgresql.org/docs/current/explicit-locking.html
+- title: PostgreSQL docs, "Lock Management"
+  url: https://www.postgresql.org/docs/current/runtime-config-locks.html
+
+question: "Your logs show random 'deadlock detected' errors a few times a day. Nothing is broken, and a retry works. Why do two perfectly valid requests sometimes kill each other?"
+
+idea:
+  text: |-
+    A **deadlock** happens when two sessions each hold a lock the other needs. A locks row 1 and wants row 2, while B locks row 2 and wants row 1. Neither can move.
+
+    PostgreSQL waits for `deadlock_timeout` (**1 second** by default) and then checks for a cycle. If it finds one, it **aborts one session** with `ERROR: deadlock detected`, and the other continues.
+
+    The cure is to take locks in a **consistent order**, so a cycle cannot form. Your code should also **retry** a transaction that was chosen as the victim.
+  figure:
+    kind: flow
+    alt: "Session A holds row 1 and waits for row 2. Session B holds row 2 and waits for row 1. The waits form a cycle."
+    caption: "Illustrative: each session waits for the lock the other one holds."
+    nodes:
+    - {id: a, label: Session A, sub: holds row 1}
+    - {id: r2, label: Row 2, sub: held by B, accent: true}
+    - {id: b, label: Session B, sub: holds row 2}
+    - {id: r1, label: Row 1, sub: held by A, accent: true}
+    edges:
+    - {from: a, to: r2, label: waits for}
+    - {from: r2, to: b}
+    - {from: b, to: r1, label: waits for}
+    - {from: r1, to: a}
+
+analogy:
+  text: |-
+    Two cars meet on a one-lane bridge, one from each side. Each needs the other to back up.
+
+    Neither will move first, so a traffic officer waves one car back. The officer is the database's deadlock check.
+  breaks: Drivers can see each other. Two sessions cannot, so the database only finds the stuck pair when it checks after the timeout.
+
+example:
+  text: |-
+    Two transfers run at once. Transfer 1 moves money from account 1 to account 2, so it locks 1 and then 2. Transfer 2 moves from 2 to 1, so it locks 2 and then 1.
+
+    If each gets its first lock before the other gets its second, they deadlock. If both always lock the **lower id first**, transfer 2 locks 1 first, waits for transfer 1 to finish, and there is no cycle.
+  figure:
+    kind: table
+    alt: "Lock order for two transfers: without ordering, transfer 1 locks 1 then 2 and transfer 2 locks 2 then 1 so they can deadlock; with lowest-id-first both lock 1 then 2 so one simply waits."
+    caption: "Illustrative lock orders."
+    tables:
+    - title: "lock order"
+      columns: [rule, transfer 1, transfer 2, result]
+      highlight: [result]
+      rows:
+      - cells: [as written, "1 then 2", "2 then 1", "can deadlock"]
+      - cells: [lowest id first, "1 then 2", "1 then 2", "one waits"]
+
+visual:
+  intro: The only difference between the two rows is the order of locks. Same work, no cycle.
+  figure:
+    kind: table
+    alt: "How to deal with deadlocks: lock in a fixed order, keep transactions short, retry the victim, and log deadlock errors."
+    caption: "A short checklist."
+    tables:
+    - title: "deadlock checklist"
+      columns: [action, why]
+      highlight: [why]
+      rows:
+      - cells: ["lock in one order", "no cycle can form"]
+      - cells: ["keep transactions short", "locks are held less long"]
+      - cells: ["retry the victim", "the abort is safe and expected"]
+      - cells: ["log every deadlock", "repeats show the bad code path"]
+  predict:
+  - prompt: "PostgreSQL detects a deadlock between two sessions. What does it do?"
+    choices:
+    - "Aborts one session with an error, and the other continues"
+    - "Aborts both"
+    - "Waits forever"
+    answer: 0
+    reveal: "One session is chosen as the victim and gets `deadlock detected`. Its locks are released, so the other can finish. The victim should simply retry."
+  - prompt: "Two sessions each lock rows 5 and 9, but session 1 locks 5 then 9 and session 2 locks 9 then 5. Which change removes the deadlock risk?"
+    choices:
+    - "Make both lock the lower id first"
+    - "Make the transactions longer"
+    - "Raise deadlock_timeout"
+    answer: 0
+    reveal: "A cycle needs opposite orders. If every session takes the lower id first, one just waits behind the other. A longer timeout only delays the check."
+
+real_life:
+  use: |-
+    Deadlocks are normal on busy systems, and they are not a database bug. The fix is in your code: sort the ids you will lock, update parent rows before child rows everywhere, and wrap the transaction in a **retry**.
+
+    Search the log for `deadlock detected`. PostgreSQL prints the two statements involved, which shows which code paths clash.
+  story:
+    label: illustrative
+    text: |-
+      A batch job updated orders in id order, while a web request updated the same orders in the order the user clicked them. A few times a day they deadlocked.
+
+      Sorting the ids in the web request removed the cycles. The retry stayed in as a safety net.
+
+engineer_note: Say "a deadlock is a cycle of lock waits; PostgreSQL aborts one session after deadlock_timeout, and I prevent it by locking in a consistent order and retrying the victim."
+
+# VERIFY: deadlock_timeout default is one second (PostgreSQL docs, runtime-config-locks); the deadlock error text is "deadlock detected"
+checks:
+- prompt: "What is the best long-term fix for frequent deadlocks?"
+  choices:
+  - "Take locks in the same order in every code path"
+  - "Increase deadlock_timeout to 10 minutes"
+  - "Disable locking"
+  answer: 0
+  explanation: A longer timeout feels like giving the system more room. It only makes stuck sessions wait longer. A fixed lock order stops the cycle from forming.
+- prompt: "A request fails with 'deadlock detected'. What should the application do?"
+  choices:
+  - "Retry the transaction"
+  - "Show the user a crash page and stop"
+  - "Commit what ran so far"
+  answer: 0
+  explanation: The error looks like a failure, but the aborted transaction left no changes. Running it again usually succeeds, because the other session has finished.
+
+deck:
+- level: core
+  question: What is a deadlock and how does PostgreSQL handle it?
+  weak: Two queries stuck.
+  s15: "Two or more sessions wait for each other's locks in a cycle. After deadlock_timeout (1 s by default) PostgreSQL aborts one and lets the rest continue."
+  s45: |-
+    Session A holds row 1 and waits for row 2, while session B holds row 2 and waits for row 1. Nobody can progress. PostgreSQL does not check on every wait, because the check costs time. After `deadlock_timeout` it looks for a cycle, and if there is one it aborts one transaction with `deadlock detected`.
+  followup:
+    question: Does the aborted transaction keep any changes?
+    answer: No. It is rolled back, so the application can safely run it again from the start.
+- level: tradeoff
+  question: How do you prevent deadlocks?
+  weak: Be careful.
+  s15: "Lock rows in a consistent order, keep transactions short, and retry if one is chosen as the victim."
+  s45: |-
+    A cycle needs sessions that take the same locks in opposite orders. If every code path sorts the ids it will touch, or always updates tables in one order, cycles cannot form. Short transactions hold locks briefly, so clashes are rarer. Even then, keep a retry, because rare deadlocks can still happen.
+  followup:
+    question: Should I raise deadlock_timeout?
+    answer: Rarely. The default of one second is a balance, and a higher value only makes deadlocked sessions wait longer before one is aborted.
+
+resources:
+- title: PostgreSQL docs, "Explicit Locking"
+  url: https://www.postgresql.org/docs/current/explicit-locking.html
+  kind: docs
+  level: builder
+  minutes: 15
+- title: PostgreSQL docs, "Lock Management"
+  url: https://www.postgresql.org/docs/current/runtime-config-locks.html
+  kind: docs
+  level: advanced
+  minutes: 8
