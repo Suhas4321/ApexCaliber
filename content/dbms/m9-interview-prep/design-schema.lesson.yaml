@@ -1,0 +1,179 @@
+id: dbms-m9-design-schema
+track: dbms
+module: dbms-m9
+title: "Schema capstone: design a booking database"
+summary: Design a small room-booking schema from real queries first. Pick exact integer or numeric types for money, guard overlaps and status rules with constraints, and defend each composite index.
+tier: B
+level: advanced
+position: 3
+minutes: 8
+prereqs: [dbms-m9-theory-map]
+sources:
+- title: PostgreSQL docs, "Constraints"
+  url: https://www.postgresql.org/docs/current/ddl-constraints.html
+- title: Use The Index, Luke, "Concatenated Keys"
+  url: https://use-the-index-luke.com/sql/where-clause/the-equals-operator/concatenated-keys
+
+question: "An interviewer asks: 'Design the tables, constraints and indexes for a small hotel room-booking app.' Where do you start, and how do you stop two guests from booking the same room for overlapping nights?"
+
+idea:
+  text: |-
+    Never draw tables before listing the **core queries and invariants**. For a booking app, users search available rooms by date, create bookings safely, view their upcoming stays, and record payments.
+
+    Keep money in exact integers (`nightly_cents`, `total_cents`) or `numeric`, never floats. Use foreign keys on `bookings` and `payments` so orphan records cannot exist.
+
+    Add `CHECK (end_date > start_date)` so zero-night or reversed stays fail at the database boundary.
+  figure:
+    kind: schema
+    alt: "Four tables: users with id PK and email UNIQUE; rooms with id PK and nightly_cents; bookings with id PK, user_id FK to users.id, room_id FK to rooms.id, start_date, end_date, status, total_cents; payments with id PK, booking_id FK to bookings.id, amount_cents, status."
+    caption: "Booking schema: foreign keys protect links, and money uses exact integer cents."
+    tables:
+    - name: users
+      columns:
+      - {name: id, type: integer, key: PK}
+      - {name: email, type: text, key: UNIQUE}
+    - name: rooms
+      columns:
+      - {name: id, type: integer, key: PK}
+      - {name: name, type: text}
+      - {name: nightly_cents, type: integer}
+    - name: bookings
+      columns:
+      - {name: id, type: integer, key: PK}
+      - {name: user_id, type: integer, key: FK, ref: users.id}
+      - {name: room_id, type: integer, key: FK, ref: rooms.id}
+      - {name: start_date, type: date}
+      - {name: end_date, type: date}
+      - {name: status, type: text}
+      - {name: total_cents, type: integer}
+    - name: payments
+      columns:
+      - {name: id, type: integer, key: PK}
+      - {name: booking_id, type: integer, key: FK, ref: bookings.id}
+      - {name: amount_cents, type: integer}
+      - {name: status, type: text}
+
+analogy:
+  text: |-
+    A hotel front desk keeps a ledger per room with check-in and check-out dates. A guest list sits in one binder, rooms in another, and receipts in a third, each linked by room or booking number.
+
+    Before handing over a key, the clerk checks that no confirmed stay overlaps the requested nights.
+  breaks: A paper ledger relies on one clerk not blinking. In a concurrent API, two requests check availability together, so only a database lock or exclusion constraint guarantees no double booking.
+
+example:
+  text: |-
+    Two intervals `[start, end)` overlap when `start_date < req_end AND end_date > req_start`. Cancelled bookings must be ignored (`status = 'confirmed'`).
+
+    This ran in SQLite on room 10 with confirmed booking 101 (`Dec 20` to `Dec 23`) and cancelled booking 102 (`Dec 24` to `Dec 26`). Checking `Dec 21` to `Dec 24` finds booking 101; checking `Dec 24` to `Dec 26` finds zero conflicts.
+  figure:
+    kind: table
+    alt: "Overlap checks run in SQLite on room 10: Dec 21 to Dec 24 hits confirmed booking 101; Dec 24 to Dec 26 returns 0 conflicts because booking 102 is cancelled."
+    caption: "Run in SQLite on 11 Dec 2026."
+    tables:
+    - title: "room 10 availability check"
+      columns: [requested dates, conflict found, status]
+      highlight: [conflict found]
+      rows:
+      - cells: ["2026-12-21 to 24", "booking 101", "blocked"]
+      - cells: ["2026-12-24 to 26", "none (102 cancelled)", "available"]
+
+visual:
+  intro: Defend every index by naming the exact query that uses it, and check the column order from equality filters to range filters.
+  figure:
+    kind: table
+    alt: "Three indexes for the booking schema: (user_id, status, start_date) for user trips; (room_id, start_date, end_date) for room overlap checks; (booking_id) for payment lookups."
+    caption: "In SQLite EXPLAIN QUERY PLAN, user bookings use SEARCH USING INDEX idx_bookings_user_status."
+    tables:
+    - title: "defended indexes"
+      columns: [index columns, query served, why this order]
+      highlight: [why this order]
+      rows:
+      - cells: ["bookings(user_id, status, start_date)", "user upcoming stays", "equality columns before sort"]
+      - cells: ["bookings(room_id, start_date, end_date)", "room overlap check", "room equality then date range"]
+      - cells: ["payments(booking_id)", "receipts per booking", "PostgreSQL skips FK indexes"]
+  predict:
+  - prompt: "Two guests click Book for room 10 on Dec 28 at the exact same millisecond. Both pass the `SELECT` availability check before either inserts. How does PostgreSQL prevent the double booking inside the database?"
+    choices:
+    - "An `EXCLUDE USING gist` constraint on `(room_id WITH =, daterange(start_date, end_date) WITH &&)` where `status = 'confirmed'`, or locking the `rooms` row with `FOR UPDATE`"
+    - "Adding an ordinary non-unique index on `start_date`"
+    - "Running `VACUUM` after every insert"
+    answer: 0
+    reveal: "A plain `SELECT` check has a race window. Either an exclusion constraint (using GiST and `btree_gist`) rejects overlapping confirmed rows directly, or locking the parent `rooms` row with `FOR UPDATE` serializes bookings for that room."
+  - prompt: "Why add an index on `payments(booking_id)` even though `booking_id` already has a `FOREIGN KEY` constraint?"
+    choices:
+    - "Foreign keys fail without an index on the child"
+    - "It converts `integer` to `numeric`"
+    - "PostgreSQL does not automatically create an index on a foreign-key column, so lookups and parent deletes would scan `payments`"
+    answer: 2
+    reveal: "PostgreSQL requires a unique index on the referenced parent primary key, yet creates no automatic index on the child foreign-key column. Indexing `payments(booking_id)` speeds joins and booking lookups."
+
+real_life:
+  use: |-
+    In a schema-design round, walk through four checkpoints aloud: **entities and relationships**, **types and constraints**, **concurrency safety**, and **indexes tied to real queries**.
+
+    Also keep `payments` in its own 1:N table rather than one column on `bookings`. That cleanly tracks failed attempts, partial refunds, and retries without rewriting the booking row.
+  story:
+    label: illustrative
+    text: |-
+      A booking API checked availability with a `SELECT`, waited on the payment gateway inside an open transaction, and then inserted the booking.
+
+      Moving the payment call outside the lock, adding a PostgreSQL exclusion constraint on confirmed date ranges, and indexing `(user_id, status, start_date)` made both checkout and trip pages fast and race-free.
+
+engineer_note: Say "I start from the core queries, use integer cents for money, enforce valid dates and non-overlapping stays in the database, and place equality columns before range columns in each index."
+
+checks:
+- prompt: "Your query runs `WHERE user_id = 1 AND status = 'confirmed' ORDER BY start_date DESC`. Which composite index fits best?"
+  choices:
+  - "`(status)` alone"
+  - "`(user_id, status, start_date)`"
+  - "`(start_date, status, user_id)`"
+  answer: 1
+  explanation: Putting `start_date` first seems useful because of `ORDER BY`, yet filtering equality columns `user_id` and `status` first narrows straight to one user's confirmed rows already sorted by `start_date`.
+- prompt: "Why keep `payments` as a separate table referencing `bookings.id` instead of putting `payment_status` on `bookings`?"
+  choices:
+  - "One booking can have failed attempts, retries or refunds, which is naturally one-to-many"
+  - "PostgreSQL limits tables to four columns"
+  - "Foreign keys cannot point to integers"
+  answer: 0
+  explanation: A single `payment_status` column feels simpler for the happy path. The moment a card declines and retries or a partial refund happens, a separate `payments` table preserves full history.
+
+deck:
+- level: core
+  question: How do you structure a database schema-design answer in an interview?
+  weak: List the tables and their columns.
+  s15: "Start with the key queries and invariants, normalize entities into tables with exact types and constraints, handle concurrency races, then add composite indexes matching query order."
+  s45: |-
+    First clarify the main read and write queries plus the rules that must never break, such as no overlapping confirmed bookings. Model entities in 3NF with exact types like integer cents for money and `timestamptz` for times. Put `CHECK`, `FOREIGN KEY` and overlap guards in the database so bugs cannot corrupt state. Finally, design one composite index per hot query with equality columns first.
+  followup:
+    question: How do you prevent double booking under concurrent requests?
+    answer: Either add a PostgreSQL `EXCLUDE USING gist` constraint on `(room_id WITH =, daterange(start_date, end_date) WITH &&)` for confirmed rows, or lock the `rooms` row with `FOR UPDATE` inside the transaction.
+- level: why
+  question: Why store `nightly_cents` and `total_cents` on `bookings` instead of looking up the room price later?
+  weak: It saves a join.
+  s15: "Room prices change over time. Storing `total_cents` on the booking preserves what the guest actually agreed to pay."
+  s45: |-
+    Rooms change rates across seasons and promotions. If `bookings` only pointed to `rooms.nightly_cents`, raising a room's price next month would rewrite past invoices and reports. Copying the agreed price onto `bookings` at booking time is an intentional snapshot of a historical fact, not accidental duplication.
+  followup:
+    question: What should `rooms` use for money instead of `float`?
+    answer: Use integer cents (or `numeric(10, 2)`), because floating point cannot represent base-10 decimals like 0.10 exactly and causes rounding drift.
+- level: tradeoff
+  question: Why shouldn't you hold a database transaction open while calling an external payment API?
+  weak: External APIs are slow.
+  s15: "Open transactions hold locks, consume pooled connections, and block `VACUUM` cleanup while waiting on slow network calls."
+  s45: |-
+    A payment gateway call can take hundreds of milliseconds or time out. Holding a row lock and a database connection open during that call stalls other users, risks hitting `max_connections`, and delays `VACUUM` if many transactions linger. Instead, create a `pending` booking briefly, call the payment gateway outside the transaction, and confirm or expire it afterwards.
+  followup:
+    question: What happens if a `pending` booking is never paid?
+    answer: Store an `expires_at` timestamp and either ignore expired pending holds in queries or clean them up with a background job.
+
+resources:
+- title: PostgreSQL docs, "Constraints"
+  url: https://www.postgresql.org/docs/current/ddl-constraints.html
+  kind: docs
+  level: builder
+  minutes: 15
+- title: Use The Index, Luke, "Concatenated Keys"
+  url: https://use-the-index-luke.com/sql/where-clause/the-equals-operator/concatenated-keys
+  kind: article
+  level: builder
+  minutes: 10
