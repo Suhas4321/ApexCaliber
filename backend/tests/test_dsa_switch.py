@@ -117,7 +117,8 @@ def test_v3_practice_questions_signals_and_legacy_redirects(client):
     assert len(arrays["practice_signals"]) == len(arrays_yaml["practice"]["signals"])
 
     stack = client.get("/api/lessons/dsa-m3-stack").json()
-    assert stack["practice_signals"] == []
+    # Signals were TODO(owner) (hidden) until Claude drafted them on 11 Dec; now they show.
+    assert len(stack["practice_signals"]) == 4
 
     assert client.get("/api/lessons/dsa-why-production").json()["id"] == "dsa-m0-why-dsa"
     assert client.get("/api/lessons/dsa-arrays-ram").json()["id"] == "dsa-m3-arrays"
