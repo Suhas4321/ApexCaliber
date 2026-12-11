@@ -1,6 +1,7 @@
 import type { ActivityEvent, CheatSheet, CoachReply, CoachStatus, Pitch, Progress, QuestionDetail, ReviewQueue, RunResult, StatsResponse, Trace, World } from './types'
 import type { ResumeDefenseData } from '../lib/resumeDefenseData'
 import type { CheckResult, LearningPath, LearningSummary, LessonDetail } from './learningTypes'
+import type { OutcomeIn, Patterns, PrepChoiceIn, PrepSets } from './prepTypes'
 import { accessToken } from '../lib/auth'
 
 export class ApiError extends Error {
@@ -53,6 +54,12 @@ export const api = {
   checkLesson: (lessonId: string, checkIndex: number, answer: number) =>
     request<CheckResult>(`/api/lessons/${lessonId}/checks/${checkIndex}`, { method: 'POST', body: json({ answer }) }),
   worlds: () => request<World[]>('/api/worlds'),
+  patterns: (track: string) => request<Patterns>(`/api/patterns/${track}`),
+  prepSets: (track: string) => request<PrepSets>(`/api/prep-sets/${track}`),
+  choosePrepSet: (track: string, body: PrepChoiceIn) =>
+    request<PrepSets>(`/api/prep-sets/${track}/choice`, { method: 'PUT', body: json(body) }),
+  prepOutcome: (track: string, body: OutcomeIn) =>
+    request<void>(`/api/prep-sets/${track}/outcome`, { method: 'POST', body: json(body) }),
   review: () => request<ReviewQueue>('/api/review'),
   question: (slug: string) => request<QuestionDetail>(`/api/questions/${slug}`),
   demoTrace: (slug: string) =>
