@@ -1,0 +1,150 @@
+id: dbms-m8-sql-nosql-cap
+track: dbms
+module: dbms-m8
+title: "SQL vs NoSQL, and CAP in plain words"
+summary: Choose SQL or NoSQL by your access patterns, not hype. CAP says that during a network split, a distributed store chooses between fresh data (consistency) and answering every request (availability).
+tier: B
+level: builder
+position: 4
+minutes: 7
+prereqs: [dbms-m8-sharding]
+sources:
+- title: Jepsen, "Consistency"
+  url: https://jepsen.io/consistency
+
+question: "You are starting a new service and someone asks, 'Should we use PostgreSQL or a NoSQL store?' What should actually drive that choice, and what does CAP really tell you?"
+
+idea:
+  text: |-
+    Pick a database by your **access patterns**, not by buzzwords. **SQL** stores normalised tables joined by keys, and handles ad-hoc queries and multi-row transactions well.
+
+    **NoSQL** covers key-value, document, wide-column and graph stores. They store related data together so one lookup by key is fast, and shard easily across servers.
+
+    In return, cross-record joins and flexible queries are harder. Most apps start on PostgreSQL, which also handles JSON via `jsonb`.
+  figure:
+    kind: table
+    alt: "SQL vs NoSQL comparison across data shape, best access pattern, joins and transactions, and horizontal write scaling."
+    caption: "Compare stores by access pattern and consistency needs."
+    tables:
+    - title: "SQL vs NoSQL by access pattern"
+      columns: [aspect, SQL (PostgreSQL), NoSQL (KV / document)]
+      highlight: [SQL (PostgreSQL)]
+      rows:
+      - cells: [Data shape, "normalised tables, strict schema", "documents or key-value items"]
+      - cells: [Queries, "joins, filters, ad-hoc reports", "fast lookups by primary key"]
+      - cells: [Transactions, "full ACID across tables", "often single-item or limited"]
+      - cells: [Write scaling, "one primary unless sharded", "built-in sharding across nodes"]
+
+analogy:
+  text: |-
+    A relational library stores books, authors and loans on separate shelves linked by call numbers. You can answer almost any question, though you check several shelves.
+
+    A NoSQL shelf keeps one thick folder per user with all their details inside. Grabbing one folder is instant. If the phone line between two branches breaks, each branch picks: pause updates, or keep working and merge later.
+  breaks: Real NoSQL engines vary widely. Many now support multi-document transactions, and PostgreSQL can store flexible documents inside `jsonb` columns, so the line is not rigid.
+
+example:
+  text: |-
+    The **CAP theorem** applies when nodes are separated by a **network partition** (messages between servers drop or stall). You cannot guarantee both **consistency** (every read sees the latest write, also called linearizability) and **availability** (every working node responds without error).
+
+    During a split, a **CP** store blocks or rejects writes on the isolated side to stay fresh. An **AP** store keeps answering from local copies and merges conflicts later.
+  figure:
+    kind: flow
+    alt: "A network split divides Node A and Node B. A CP system pauses writes on the isolated side; an AP system serves local reads and writes with stale risk."
+    caption: "Illustrative: during a network partition, nodes must pick C or A."
+    nodes:
+    - {id: split, label: Network split, sub: nodes cannot talk, accent: true}
+    - {id: cp, label: CP choice, sub: block isolated ops}
+    - {id: ap, label: AP choice, sub: answer locally}
+    - {id: res, label: Later merge, sub: reconcile conflicts}
+    edges:
+    - {from: split, to: cp, label: keep fresh}
+    - {from: split, to: ap, label: stay online}
+    - {from: ap, to: res}
+
+visual:
+  intro: CAP only describes what happens during a network split. In normal operation, the daily trade-off is latency vs consistency.
+  figure:
+    kind: table
+    alt: "CAP limits: C in CAP means linearizability rather than ACID constraints; network splits force C vs A so CA is not an option; normal operation trades latency against consistency."
+    caption: "Why CAP is often misread in interviews."
+    tables:
+    - title: "CAP limits in practice"
+      columns: [myth, reality]
+      highlight: [reality]
+      rows:
+      - cells: ["You can pick CA", "Networks fail, so P is not optional"]
+      - cells: ["C means ACID rules", "CAP C means latest-write freshness"]
+      - cells: ["CAP covers all trade-offs", "When healthy, latency vs consistency still applies"]
+  predict:
+  - prompt: "A network split cuts one replica off from the primary. To stay consistent (CP), what must that isolated replica do when a client asks to write?"
+    choices:
+    - "Refuse the write until it can reach a quorum or the primary"
+    - "Accept the write silently and hope it matches later"
+    - "Delete older rows to make room"
+    answer: 0
+    reveal: "If the isolated node accepted writes, two sides could diverge with conflicting values. Refusing the write preserves consistency at the cost of availability on that side."
+  - prompt: "Your service stores orders, payments and refunds that need strict balances across tables, plus unpredictable admin reports. Which store fits best first?"
+    choices:
+    - "An in-memory key-value cache alone"
+    - "A graph store with no schema"
+    - "A relational SQL database such as PostgreSQL"
+    answer: 2
+    reveal: "Relational databases excel at multi-table ACID transactions and ad-hoc joins. Reaching for NoSQL before your access pattern demands it gives up those guarantees early."
+
+real_life:
+  use: |-
+    Default to **PostgreSQL** when data has clear relationships, multi-row rules or evolving queries. Reach for a **key-value or document store** when lookups use one key, schemas vary, or writes need many nodes on day one.
+
+    Note CAP's limits. You cannot opt out of partitions. Even when healthy, you trade **latency** for **consistency**: sync waits, while async replies faster.
+  story:
+    label: illustrative
+    text: |-
+      A team picked a document store for an invoicing app because they wanted speed. Months later, every billing report had to pull thousands of documents and join them in app code.
+
+      Moving invoices to PostgreSQL turned hours of fragile scripts into simple SQL joins and safe transactions.
+
+engineer_note: Say "I choose SQL or NoSQL by access patterns and transaction needs, and CAP means during a network split you trade strict freshness for availability, while in healthy times you trade latency for consistency."
+
+# VERIFY: Jepsen consistency page covers linearizability and serializability definitions; CAP C vs ACID C and PACELC normal-time latency-vs-consistency framing are standard distributed-systems literature not directly on jepsen.io/consistency.
+checks:
+- prompt: "Why is 'choosing CA' not a real option for a multi-node database?"
+  choices:
+  - "Availability requires SQL"
+  - "Network partitions happen in real networks, so a distributed system must decide what to do when nodes cannot reach each other"
+  - "CAP forbids backups"
+  answer: 1
+  explanation: Two nodes look CA while the network works, which is why the label is tempting. Once a switch or cable drops packets, you are in a partition and must pick C or A.
+- prompt: "When does a NoSQL key-value or wide-column store usually beat PostgreSQL?"
+  choices:
+  - "High-throughput reads and writes by known primary key where cross-record joins are rare"
+  - "Complex reporting across ten joined tables"
+  - "Multi-table financial ledgers needing strict foreign keys"
+  answer: 0
+  explanation: Complex reports and ledgers rely on joins and multi-row ACID rules, where SQL shines. NoSQL shines when queries look up by key and write load must spread across many nodes.
+
+deck:
+- level: core
+  question: What does the CAP theorem actually say, and what are its limits?
+  weak: You can only pick two of Consistency, Availability and Partition tolerance.
+  s15: "In a distributed store, network partitions will happen. During a partition, you choose between linearizable consistency (rejecting stale ops) and availability (every live node responds)."
+  s45: |-
+    CAP says that when a network split separates nodes, you cannot keep both linearizable consistency—every read sees the latest write—and full availability. A CP store refuses requests on the isolated side; an AP store answers locally and reconciles later. Its limits matter too: CAP C is not ACID consistency, partitions are unavoidable so CA is unrealistic, and in healthy networks you still trade latency for consistency.
+  followup:
+    question: How does CAP's C differ from ACID's C?
+    answer: ACID C means database rules like foreign keys and CHECK constraints hold after every transaction. CAP C means linearizability, where every read reflects the latest completed write.
+- level: tradeoff
+  question: How do you decide between SQL and NoSQL for a new service?
+  weak: Use SQL for small apps and NoSQL for big apps.
+  s15: "Match the access patterns. Use SQL for relational data, joins and multi-table transactions; use NoSQL for key-based lookups, flexible shapes or built-in write sharding."
+  s45: |-
+    Size is rarely the real divider because PostgreSQL scales far with indexes, replicas and partitions. Choose SQL when entities relate closely, queries evolve over time, and you need multi-row ACID guarantees. Choose a NoSQL store when your workload is simple key lookups, event streams or high-volume writes across nodes where you can live without arbitrary joins.
+  followup:
+    question: What if most of the table is structured, but one field varies per item?
+    answer: Keep the core columns in PostgreSQL and store the flexible attributes in a `jsonb` column with a GIN index, instead of splitting into a separate database.
+
+resources:
+- title: Jepsen, "Consistency"
+  url: https://jepsen.io/consistency
+  kind: article
+  level: builder
+  minutes: 15
