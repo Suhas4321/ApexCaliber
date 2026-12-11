@@ -1,0 +1,169 @@
+id: dbms-m2-lag-lead-running
+track: dbms
+module: dbms-m2
+title: "LAG, LEAD and running totals"
+summary: LAG and LEAD read the previous or next row, and SUM OVER (ORDER BY ...) gives a running total. Tied rows share one total by default, so add a tie-breaker to the ORDER BY.
+tier: B
+level: builder
+fast_track: true
+position: 3
+minutes: 7
+prereqs: [dbms-m2-ranking]
+sources:
+- title: PostgreSQL docs, "Window Functions" (built-in list)
+  url: https://www.postgresql.org/docs/current/functions-window.html
+- title: PostgreSQL docs, "Value Expressions" (window function calls)
+  url: https://www.postgresql.org/docs/current/sql-expressions.html
+
+question: "A bank statement shows a running balance after each payment. Two payments share one date, and the balance after the first already includes the second. How can a total count a row that comes later?"
+
+idea:
+  text: |-
+    `LAG(col)` reads `col` from the **previous** row in the window's order. `LEAD(col)` reads it from the **next** row. The first row has no previous row, so `LAG` gives `NULL` there, and the last row gets `NULL` from `LEAD`.
+
+    A **running total** is `SUM(col) OVER (ORDER BY ...)`. Each row sums everything from the start up to itself. The set of rows a calculation sees is its **frame**.
+
+    That is where the trap hides. With `ORDER BY` and no frame written, the default frame also includes rows that **tie** with the current row.
+  figure:
+    kind: table
+    alt: "Daily revenue for four days with the previous day's revenue, the next day's revenue and the change. Day 1 has NULL for previous and for change, and day 4 has NULL for next."
+    caption: "LAG looks one row back and LEAD one row forward. The edges are NULL."
+    tables:
+    - title: "LAG and LEAD over day"
+      columns: [day, revenue, prev, next, change]
+      highlight: [prev, next, change]
+      rows:
+      - cells: [1, 100, null, 120, null]
+      - cells: [2, 120, 100, 90, 20]
+      - cells: [3, 90, 120, 150, -30]
+      - cells: [4, 150, 90, null, 60]
+
+analogy:
+  text: |-
+    A bank statement lists payments in order. The balance column adds each payment to the one before it.
+
+    `LAG` is glancing at the line above to see the old balance. `LEAD` is peeking at the line below.
+  breaks: A statement has one fixed order of lines. In SQL, two payments on the same date have no fixed order, so the default frame treats them as one step.
+
+example:
+  text: |-
+    Payments 2 and 3 are both on 2 December. `SUM(amount) OVER (ORDER BY paid_on)` gives **300** on both lines, because the frame includes every row tied with the current date.
+
+    Add a tie-breaker, `ORDER BY paid_on, id`, and the totals become 100, 250, 300 and 500. Each row now has its own place. Writing `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` does the same, but it should still be paired with a unique order.
+  figure:
+    kind: table
+    alt: "Running total of four payments. With ORDER BY paid_on only, payments 2 and 3 on the same date both show 300. With ORDER BY paid_on and id, they show 250 and 300."
+    caption: "Same payments, two orders. Adding id breaks the tie, so each row gets its own total."
+    step: "ORDER BY paid_on -> paid_on, id"
+    tables:
+    - title: "ORDER BY paid_on"
+      columns: [id, paid_on, amount, running]
+      highlight: [running]
+      rows:
+      - cells: [1, "2026-12-01", 100, 100]
+      - cells: [2, "2026-12-02", 150, 300]
+        group: 1
+      - cells: [3, "2026-12-02", 50, 300]
+        group: 1
+      - cells: [4, "2026-12-03", 200, 500]
+    - title: "ORDER BY paid_on, id"
+      columns: [id, paid_on, amount, running]
+      highlight: [running]
+      rows:
+      - cells: [1, "2026-12-01", 100, 100]
+      - cells: [2, "2026-12-02", 150, 250]
+        state: added
+        note: now 250
+      - cells: [3, "2026-12-02", 50, 300]
+      - cells: [4, "2026-12-03", 200, 500]
+
+visual:
+  intro: The same payment gets a different total depending on whether the order breaks the tie.
+  figure:
+    kind: bars
+    unit: plain
+    caption: "Running total shown on payment 2 (run in SQLite, 11 Dec 2026)."
+    alt: "Bar chart of payment 2's running total: 300 with ORDER BY paid_on only, and 250 with the id tie-breaker."
+    bars:
+    - label: paid_on only
+      value: 300
+    - label: paid_on, id
+      value: 250
+  predict:
+  - prompt: "Daily revenue is 100, 120, 90 and 150. What does `LAG(revenue) OVER (ORDER BY day)` give on day 3?"
+    choices:
+    - "90"
+    - "120"
+    - "150"
+    answer: 1
+    reveal: "`LAG` reads the previous row, which is day 2 with 120. `LEAD` would read day 4, which is 150."
+  - prompt: "Same table. What does `LAG(revenue) OVER (ORDER BY day)` give on day 1?"
+    choices:
+    - "NULL"
+    - "0"
+    - "100"
+    answer: 0
+    reveal: "Day 1 has no previous row, so the result is `NULL`, not 0. Give a default with `LAG(revenue, 1, 0)` if you need a number."
+
+real_life:
+  use: |-
+    Use **`LAG`** for day-over-day or month-over-month change, **`LEAD`** to look at what comes next, and **a running `SUM`** for balances and cumulative totals. Always give the `ORDER BY` a unique last column.
+
+    For a total that restarts per group, add `PARTITION BY`. For a plain total of everything, use `GROUP BY` instead.
+  story:
+    label: illustrative
+    text: |-
+      A wallet screen showed a running balance. Two top-ups on the same minute both showed the final balance of the minute.
+
+      A user thought the first top-up had been double-counted. Adding the transaction id to the `ORDER BY` fixed the screen.
+
+engineer_note: Say "LAG gives me the previous row's value with NULL at the edge, and a running SUM needs a unique ORDER BY because the default frame treats tied rows as one step."
+
+checks:
+- prompt: "Payments 2 and 3 both have `paid_on = 2026-12-02`. With `SUM(amount) OVER (ORDER BY paid_on)`, what total does payment 2 show, if its amount is 150 and the total before that date is 100?"
+  choices:
+  - "150"
+  - "250"
+  - "300"
+  answer: 2
+  explanation: "250 is the tempting answer, since it adds only payment 2 to 100. But the default frame also includes every row that ties with the current row, so payment 3 is already inside. Add `id` to the `ORDER BY` for 250."
+- prompt: "You need each day's revenue minus the previous day's revenue. Which fits best?"
+  choices:
+  - "`revenue - LAG(revenue) OVER (ORDER BY day)`"
+  - "`SUM(revenue) OVER (ORDER BY day)`"
+  - A GROUP BY on day
+  answer: 0
+  explanation: A running `SUM` is tempting because it also uses `ORDER BY`, but it adds up and does not compare. `GROUP BY` collapses the rows. `LAG` reads the previous row's value directly.
+
+deck:
+- level: core
+  question: What does LAG do, and what does it return for the first row?
+  weak: It looks at the row before.
+  s15: "`LAG(col)` returns `col` from the previous row in the window's order. The first row has no previous row, so it returns `NULL` unless you give a default."
+  s45: |-
+    `LAG(col, n, default)` reads `col` from the row `n` places before the current row, in the order given by `OVER (ORDER BY ...)`. The default for `n` is 1. If there is no such row, it returns `NULL`, or your default. `LEAD` does the same looking forward. Together with a subtraction they give day-over-day and month-over-month change in one pass.
+  followup:
+    question: How do you stop LAG from mixing two customers?
+    answer: Add `PARTITION BY customer_id`. The first row of each customer then gets `NULL`, because the window restarts for each customer.
+- level: tradeoff
+  question: Why can a running total show the same value on two rows?
+  weak: It is a bug.
+  s15: "With `ORDER BY` and no frame, the default frame includes all rows that tie with the current row. Tied rows get the same total. Add a unique tie-breaker to the `ORDER BY`."
+  s45: |-
+    The default frame for an ordered window runs from the first row up to the current row and also includes every row whose `ORDER BY` value ties with it. If two payments share a date, both see both payments in their total, so they show the same number. Adding a unique column, like `id`, to the `ORDER BY` gives each row its own place. You can also write the frame explicitly with `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`.
+  followup:
+    question: When is the same total on tied rows the right answer?
+    answer: When rows with the same date should count as one step, for example "total up to and including this date". Then the default is correct.
+
+# VERIFY: with ORDER BY and no frame, the default frame is RANGE UNBOUNDED PRECEDING to CURRENT ROW and includes peer rows; PostgreSQL docs, sql-expressions (window function calls)
+resources:
+- title: PostgreSQL docs, "Window Functions" (built-in list)
+  url: https://www.postgresql.org/docs/current/functions-window.html
+  kind: docs
+  level: builder
+  minutes: 10
+- title: PostgreSQL docs, "Value Expressions" (window function calls)
+  url: https://www.postgresql.org/docs/current/sql-expressions.html
+  kind: docs
+  level: builder
+  minutes: 10
