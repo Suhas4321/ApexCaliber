@@ -1,7 +1,8 @@
 """Pattern index for a track: content/patterns/<track>.yaml. Read-only, cached per process."""
 from functools import lru_cache
+import math
+from typing import Literal, Sequence
 from pydantic import BaseModel, ConfigDict
-from typing import Literal
 import yaml
 from app.config import settings
 
@@ -51,3 +52,37 @@ def load_index(track: str) -> PatternIndex | None:
 def tag(track: str, slug: str) -> ProblemTag | None:
     index = load_index(track)
     return index.problems.get(slug) if index else None
+
+
+def mastery(
+    pattern: PatternDef,
+    solved_slugs: set[str],
+    guesses_for_pattern: Sequence[object],
+    *,
+    problems: list[str] | None = None,
+) -> Literal["none", "started", "practised", "spotted", "strong"]:
+    """Compute mastery level for a pattern: none -> started -> practised -> spotted -> strong."""
+    primary_problems = problems if problems is not None else getattr(pattern, "problems", [])
+    solved_count = sum(1 for slug in primary_problems if slug in solved_slugs)
+    if solved_count < 1:
+        return "none"
+    level: Literal["none", "started", "practised", "spotted", "strong"] = "started"
+    if pattern.starters and all(slug in solved_slugs for slug in pattern.starters):
+        level = "practised"
+    else:
+        return level
+
+    last3 = list(guesses_for_pattern)[:3]
+    if len(last3) >= 3:
+        correct_count = sum(1 for g in last3 if (g.correct if hasattr(g, "correct") else bool(g)))
+        if correct_count >= 2:
+            level = "spotted"
+        else:
+            return level
+    else:
+        return level
+
+    total = len(primary_problems)
+    if total > 0 and solved_count >= math.ceil(0.6 * total):
+        level = "strong"
+    return level

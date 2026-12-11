@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.auth import LOCAL_USER_ID
-from app.models import Draft, InterviewOutcome, Lesson, LessonProgress, PitchNote, PrepChoice, Progress, Question, Submission, utcnow
+from app.models import Draft, InterviewOutcome, Lesson, LessonProgress, PatternGuess, PitchNote, PrepChoice, Progress, Question, Submission, utcnow
 from app.services.learning_paths import carried_progress, lesson_aliases
 
 log = logging.getLogger(__name__)
@@ -32,6 +32,7 @@ USER_TABLES = {
     "lesson_progress": LessonProgress,
     "prep_choice": PrepChoice,
     "interview_outcome": InterviewOutcome,
+    "pattern_guess": PatternGuess,
 }
 
 
