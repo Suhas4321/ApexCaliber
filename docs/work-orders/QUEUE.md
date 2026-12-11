@@ -26,8 +26,8 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 | WO-08 | W | M7 Trees and heaps (6). Core: tree-dfs, tree-bfs, heaps | WO-07 | **written 11 Dec** ([order](./WO-08-m7-trees-heaps.md)); branch cut from `wo/07-…` after WO-07 passes; not started |
 | WO-09 | W | M8 Graphs (5). Core: bfs-dfs; topological-sort is Important → TODO(owner) too | WO-08 | **written 11 Dec** ([order](./WO-09-m8-graphs.md)); numbers run by Claude; branch cut from `wo/08-…`; not started |
 | WO-10 | W | M9 Greedy and DP (4). Core: dp-line, dp-grid; greedy is Important → TODO(owner) | WO-09 | **written 11 Dec** ([order](./WO-10-m9-greedy-dp.md)); numbers run by Claude; branch cut from `wo/09-…`; not started |
-| WO-11 | W | M10 Extras (2). No Core pattern: worker writes signals | WO-10 | queued |
-| WO-12 | W | M0 Start here (6) + M2 Complexity (2): rework of 7 old lessons into v3 + 1 new | WO-05 | queued |
+| WO-11 | W | M10 Extras (2). No Core pattern: worker writes signals | WO-10 | **written 11 Dec** ([order](./WO-11-m10-extras.md)); branch from wo/10; not started |
+| WO-12 | W | M0 Start here (6) + M2 Complexity (2): rework of 7 old lessons into v3 + 1 new | WO-05 | **written 11 Dec** ([order](./WO-12-m0-m2-start-here.md)); branch from feat (independent of WO-07…11); not started |
 | WO-13 | W | M1 Coding-round basics (3 lessons) + **6 star-pattern problems** (pyramid, inverted pyramid, diamond, Floyd's triangle, number pyramid, hollow square; each returns `list[str]`, one line per row) | WO-12 | queued |
 | WO-14 | W then C | **The switch:** `content/dsa/track.yaml`; `migrate_lesson_aliases.py --dry-run` → **STOP for owner** → remove `dsa-foundations` from `learning_paths.yaml`; repoint `challenges`; `validate_dsa.py content/dsa --final` passes | WO-05…WO-13, all modules `status: done` | queued |
 | UI-3 | C | Concept rows on the roadmap, skip check, refresher link, 2-fail nudge, inline lesson offer in sets | WO-14 | queued |
