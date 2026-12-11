@@ -220,39 +220,31 @@ def test_authoring_graph_rejects_cycles_and_duplicate_challenge_mappings(tmp_pat
 def test_dsa_foundations_ramp_and_experienced_fast_track(client, backup_dir):
     path = client.get("/api/learning-paths/dsa")
     assert path.status_code == 200
-    lessons = path.json()["modules"][0]["lessons"]
-    assert [item["id"] for item in lessons] == [
-        "dsa-why-production",
-        "dsa-big-o",
-        "py-dsa-signature",
-        "dsa-arrays-ram",
-        "dsa-strings-immutability",
-        "dsa-hash-and-scale",
-        "py-dsa-loops",
-        "py-dsa-comprehensions",
-        "py-dsa-sorting",
-        "py-dsa-collections",
-        "dsa-python-references",
-        "py-dsa-numbers",
-        "py-dsa-recursion",
-        "py-dsa-classes",
+    modules = path.json()["modules"]
+    # WO-14a retired dsa-foundations and switched on v3 modules M0 and M2-M10 (44 lessons).
+    assert [m["id"] for m in modules] == [
+        "dsa-m0", "dsa-m2", "dsa-m3", "dsa-m4", "dsa-m5",
+        "dsa-m6", "dsa-m7", "dsa-m8", "dsa-m9", "dsa-m10",
     ]
+    lessons = modules[0]["lessons"]
+    assert lessons[0]["id"] == "dsa-m0-why-dsa"
     assert lessons[0]["ready"] and not lessons[1]["ready"]
 
     q_before = client.get("/api/questions/contains-duplicate").json()
-    assert len(q_before["required_lessons"]) == 5
+    # WO-14a moved contains-duplicate's prerequisite from dsa-hash-and-scale to dsa-m3-hash-map-set.
+    assert len(q_before["required_lessons"]) == 11
     assert all(not item["mastered"] for item in q_before["required_lessons"])
     # Owner decision 11 Dec 2026: interview-set problems offer their lessons but never block on them.
     assert client.post("/api/questions/contains-duplicate/run", json={"code": "pass"}).status_code == 200
 
     skipped = client.post("/api/learning-paths/dsa/fast-track")
     assert skipped.status_code == 200
-    assert skipped.json() == {"citadel_id": "dsa", "mastered_count": 14, "unlocked": True}
+    assert skipped.json() == {"citadel_id": "dsa", "mastered_count": 44, "unlocked": True}
 
     q_after = client.get("/api/questions/contains-duplicate").json()
     assert all(item["mastered"] for item in q_after["required_lessons"])
     saved = json.loads((backup_dir / "user_data.json").read_text())
-    assert any(row["lesson_id"] == "dsa-hash-and-scale" and row["mastered"] for row in saved["tables"]["lesson_progress"])
+    assert any(row["lesson_id"] == "dsa-m3-hash-map-set" and row["mastered"] for row in saved["tables"]["lesson_progress"])
 
     sol = "class Solution:\n    def containsDuplicate(self, nums):\n        return len(set(nums)) < len(nums)\n"
     run_res = client.post("/api/questions/contains-duplicate/run", json={"code": sol})
@@ -268,7 +260,8 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         for module in path.json()["modules"]:
             for step in module["lessons"]:
                 all_lesson_ids.append(step["id"])
-    assert len([i for i in all_lesson_ids if i in LESSON_CHECKS]) == 51  # old OS (10) and networking (5) lessons replaced by content/
+    # WO-14a retired the 14 old dsa-foundations lessons (51 - 14 = 37 legacy lessons left).
+    assert len([i for i in all_lesson_ids if i in LESSON_CHECKS]) == 37  # old OS (10), networking (5) and DSA (14) replaced by content/
     assert {
         "oop-encapsulation",
         "oop-abstraction",
@@ -336,10 +329,11 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
 
 
 def test_python_lessons_link_to_practice_without_locking(client):
-    lesson = client.get("/api/lessons/py-dsa-loops").json()
-    assert {q["slug"] for q in lesson["practice_questions"]} >= {"two-sum", "move-zeroes"}
+    # WO-14a replaced py-dsa-loops with dsa-m0-loops; both soft-link without gating move-zeroes.
+    lesson = client.get("/api/lessons/dsa-m0-loops").json()
+    assert {q["slug"] for q in lesson["practice_questions"]} >= {"two-sum", "best-time-to-buy-and-sell-stock"}
     assert "practice" not in lesson["content"]
     question = client.get("/api/questions/move-zeroes").json()
-    assert "py-dsa-loops" in {item["id"] for item in question["python_lessons"]}
+    assert "dsa-m0-signature" in {item["id"] for item in question["python_lessons"]}
     # A soft link: listing a question under a lesson never adds it to the lesson gate.
-    assert "py-dsa-loops" not in {item["id"] for item in question["required_lessons"]}
+    assert "dsa-m0-signature" not in {item["id"] for item in question["required_lessons"]}

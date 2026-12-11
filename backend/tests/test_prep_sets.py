@@ -188,7 +188,8 @@ def test_refresher_link(client):
     top30 = client.get("/api/prep-sets/dsa").json()["sets"][0]["items"]
     cd = next(it for it in top30 if it["slug"] == "contains-duplicate")
     assert cd["refresher"] is not None
-    assert cd["refresher"]["id"] == "dsa-hash-and-scale"
+    # WO-14a retired dsa-hash-and-scale into its v3 replacement dsa-m3-hash-map-set.
+    assert cd["refresher"]["id"] == "dsa-m3-hash-map-set"
 
 
 def test_backup_keeps_choice_and_outcome(client):
