@@ -22,8 +22,8 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 | WO-04 | C | Schema `practice` block + `scripts/validate_dsa.py` + `plan.yaml` + pattern index (with `starters`) + **set data** `content/prep_sets/dsa.yaml` + `scripts/validate_prep_sets.py` | — | **done** |
 | WO-05 | W | **M3 Linear data structures** (6 lessons) | WO-04 | **done** (accepted with fixes 11 Dec; owner signals pending: hash map, stack) |
 | WO-06 | W | [**M4 Patterns on linear data**](./WO-06-m4-linear-patterns.md) (9 lessons). Core pattern → `TODO(owner)`: two-pointers, sliding-window, prefix-sums, list-pointers, monotonic-stack, binary-search, intervals, design | WO-05 merged | **written 11 Dec** by Claude (plan rows for sorting and design fixed); ready for Antigravity |
-| WO-07 | W | M5 Recursion (2) + M6 Backtracking (2). Core: backtracking | WO-06 | queued |
-| WO-08 | W | M7 Trees and heaps (6). Core: tree-dfs, tree-bfs, heaps | WO-07 | queued |
+| WO-07 | W | M5 Recursion (2) + M6 Backtracking (2). Core: backtracking | WO-06 | **written 11 Dec** ([order](./WO-07-m5-m6-recursion-backtracking.md)); numbers run by Claude; given to Antigravity together with WO-08; not started |
+| WO-08 | W | M7 Trees and heaps (6). Core: tree-dfs, tree-bfs, heaps | WO-07 | **written 11 Dec** ([order](./WO-08-m7-trees-heaps.md)); branch cut from `wo/07-…` after WO-07 passes; not started |
 | WO-09 | W | M8 Graphs (5). Core: bfs-dfs; topological-sort is Important → TODO(owner) too | WO-08 | queued |
 | WO-10 | W | M9 Greedy and DP (4). Core: dp-line, dp-grid; greedy is Important → TODO(owner) | WO-09 | queued |
 | WO-11 | W | M10 Extras (2). No Core pattern: worker writes signals | WO-10 | queued |

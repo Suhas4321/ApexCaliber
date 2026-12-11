@@ -281,13 +281,12 @@ function Active({ data, set, patterns, onSave, onRepick }: { data: PrepSets; set
   const daysLeft = deadline ? Math.ceil((deadline.getTime() - Date.now()) / 86_400_000) : null
   const change = (patch: Partial<PrepChoiceIn>) => onSave({ set_id: choice.set_id, interview_window: choice.interview_window, hours_per_day: choice.hours_per_day, hide_hints: choice.hide_hints, ...patch })
 
-  // Core coverage: totals come from the pattern index, so hidden patterns stay hidden on the rows.
+  // Core coverage as one line (counts only, so hidden patterns stay hidden); the Patterns tab has the detail.
   const inSet = new Set(items.map((i) => i.slug))
   const solvedSlugs = new Set(items.filter((i) => i.solved).map((i) => i.slug))
-  const covered = (patterns?.patterns ?? []).filter((p) => p.priority === 'core').map((p) => {
-    const tot = p.problems.filter((s) => inSet.has(s))
-    return { id: p.id, name: shortName(p.id, p.name), done: tot.filter((s) => solvedSlugs.has(s)).length, total: tot.length }
-  }).filter((c) => c.total > 0)
+  const core = (patterns?.patterns ?? []).filter((p) => p.priority === 'core')
+  const coreIn = core.filter((p) => p.problems.some((s) => inSet.has(s)))
+  const coreStarted = coreIn.filter((p) => p.problems.some((s) => solvedSlugs.has(s))).length
 
   const concepts = [...new Map(items.flatMap((i) => (i.refresher ? [[i.refresher.id, i.refresher] as const] : []))).values()]
 
@@ -321,11 +320,11 @@ function Active({ data, set, patterns, onSave, onRepick }: { data: PrepSets; set
         <button type="button" className="ds-btn ds-btn--ghost ds-btn--s" onClick={onRepick}>Change date or set</button>
       </div>
 
-      {covered.length > 0 && (
-        <div>
-          <p className="prep-label mb-2">Core patterns covered</p>
-          <div className="prep-covered">{covered.map((c) => <span key={c.id} className="prep-chip ds-num" data-on={c.done > 0}>{c.name} {c.done}/{c.total}</span>)}</div>
-        </div>
+      {coreIn.length > 0 && (
+        <p className="prep-small ds-num">
+          Covers {coreIn.length} of {core.length} core patterns · you've started {coreStarted}.{' '}
+          <Link to="/tracks/dsa?view=patterns" className="font-[600] underline-offset-2 hover:underline" style={{ color: 'var(--ds-accent-text)' }}>See them in Patterns</Link>
+        </p>
       )}
 
       {due.length > 0 && (
