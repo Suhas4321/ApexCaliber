@@ -59,7 +59,9 @@ def _write_temp_switch_content(tmp_path: Path, *, unknown_prereq: str | None = N
 
     real_lp = yaml.safe_load((Path(__file__).resolve().parents[2] / "content/learning_paths.yaml").read_text())
     lp_path = tmp_path / "learning_paths.yaml"
-    lp_path.write_text(yaml.safe_dump({"modules": [real_lp["modules"][0]], "challenges": []}))
+    # python-foundations has no prerequisites outside itself, so it loads without the rest of the content.
+    self_contained = next(m for m in real_lp["modules"] if m["id"] == "python-foundations")
+    lp_path.write_text(yaml.safe_dump({"modules": [self_contained], "challenges": []}))
     return lp_path
 
 
