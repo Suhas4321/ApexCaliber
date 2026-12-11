@@ -7,6 +7,21 @@
 >
 > **Why:** the owner chose (11 Dec 2026) to show each module to learners as soon as Claude has reviewed it, instead of waiting for all 11 modules (old plan: WO-14 at the end). This order does the first switch (M3, M4, M5, M6, M7 = 25 lessons) and builds the rules so that later modules are a small, safe change.
 
+## Scope change (11 Dec 2026, second update): read this first, it overrides the rest
+
+WO-09, WO-10, WO-11 and WO-12 were reviewed and merged into `feat/dsa-concept-first` at `f4909de`. So this order now switches on **every reviewed module: M0, M2, M3, M4, M5, M6, M7, M8, M9, M10 (44 lessons)**. Only M1 waits (WO-13). One dry run and one owner stop instead of two.
+
+1. **Bring the branch up to date:** `git merge feat/dsa-concept-first` into `wo/14a-switch-m3-m7` (keep the branch name). Keep your commits `4d99992` and `0588ade`; amend their content with new commits as below.
+2. **`content/dsa/track.yaml`:** list `dsa-m0`, `dsa-m2` … `dsa-m10`. Position = module number + 1 (M0 = 1, M2 = 3, … M10 = 11); position 2 stays free for M1. A summary and cue card for each new module, same rules as row 1 below.
+3. **`content/dsa/plan.yaml`:** `status: live` for the same 10 modules. `dsa-m1` stays `draft`.
+4. **`content/learning_paths.yaml`:** all 14 old lessons are now replaced (Claude checked: every one is in some `legacy_ids`), so **delete the whole `dsa-foundations` module**. Fix 3 below is no longer needed; drop it. Fix 4 (`contains-duplicate` → `dsa-m3-hash-map-set`) stays.
+5. **Fix 1 (skip a prerequisite whose module is planned but not live)** is no longer needed by any lesson: no lesson needs an M1 lesson. Keep the code you wrote, but test it with a temporary content folder (a 2-module `plan.yaml` with one module in `track.yaml`), not with real lessons.
+6. **Tests** (`test_dsa_switch.py`) now check: 44 DSA v3 lessons in 10 modules and no `dsa-foundations`; a learner who mastered `dsa-big-o` has `dsa-m2-big-o` mastered after sync; `dsa-hash-and-scale` → `dsa-m3-hash-map-set` as before; old id `dsa-why-production` resolves to `dsa-m0-why-dsa`; the practice and signals checks as before.
+7. **Acceptance numbers:** `validate_dsa.py content/dsa` must end `44 checked · 0 failed · 19 incomplete (TODO(owner) signals)`. Dry run: Claude's read-only count is **20 progress rows on the 14 old lessons, all mastered**; each must show `-> <new id> (mastered)`, then `removed 14 old lessons and 1 emptied modules`.
+8. **Gate command:** `review_gate.py WO-14a wo/14a-switch-m3-m7` (base `feat/dsa-concept-first`, the default).
+9. **After the restart**, `/tracks/dsa` shows M0, M2 … M10 and no old "Start here" module.
+10. **Later:** only M1 is left. It has no `legacy_ids`, so Claude adds it to `track.yaml` when WO-13 is accepted. The final WO-14 check follows.
+
 ## How the switch works today (Claude checked the code on 11 Dec 2026)
 
 - `backend/app/services/curriculum.py::read_curriculum` loads a track's v3 lessons **only** from the modules listed in `content/<track>/track.yaml`. DSA has no `track.yaml` yet, so none of the 25 lessons is served.
