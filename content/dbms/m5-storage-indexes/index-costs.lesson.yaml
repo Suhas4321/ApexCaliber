@@ -1,0 +1,162 @@
+id: dbms-m5-index-costs
+track: dbms
+module: dbms-m5
+title: "Index costs: every index slows writes"
+summary: Each index is a second copy of some columns, kept sorted. It takes space and every insert, delete and key update must change it too, so add indexes for queries you run, not for luck.
+tier: B
+level: builder
+position: 5
+minutes: 7
+prereqs: [dbms-m5-composite-covering]
+sources:
+- title: PostgreSQL docs, "Indexes and ORDER BY"
+  url: https://www.postgresql.org/docs/current/indexes-ordering.html
+- title: PostgreSQL docs, "Partial Indexes"
+  url: https://www.postgresql.org/docs/current/indexes-partial.html
+
+question: "After a slow report, a teammate adds six indexes 'to be safe'. The report is fast, but now the order-checkout endpoint feels sluggish. What did the extra indexes cost?"
+
+idea:
+  text: |-
+    An index is not free. It is a **separate sorted structure** kept next to the table, and it must always agree with the table.
+
+    So every `INSERT` writes the row **and** one entry in each index. Every `DELETE` removes them. An `UPDATE` that changes an indexed column changes that index too.
+
+    Indexes also take **disk space and memory**, and the planner has more choices to weigh. An index that no query uses is pure cost.
+  figure:
+    kind: flow
+    alt: "One insert writes the table row and then one entry in each of three indexes."
+    caption: "Illustrative: one insert becomes four writes with three indexes."
+    motion: dot
+    nodes:
+    - {id: ins, label: INSERT, sub: one new row}
+    - {id: heap, label: Table, sub: write the row}
+    - {id: i1, label: Index 1, sub: write entry}
+    - {id: i2, label: Index 2, sub: write entry}
+    - {id: i3, label: Index 3, sub: write entry}
+    edges:
+    - {from: ins, to: heap}
+    - {from: heap, to: i1}
+    - {from: heap, to: i2}
+    - {from: heap, to: i3}
+
+analogy:
+  text: |-
+    Imagine a library with five catalogues: by title, author, subject, year and publisher. Each new book needs five new cards, filed in the right place in five drawers.
+
+    Searching got easier. Shelving got five times more work.
+  breaks: Cards are written by hand one after another. A database writes index entries in the same transaction and logs them, so the cost is also extra log volume, not only time.
+
+example:
+  text: |-
+    Count the structures one insert must write. With no index there is one: the table.
+
+    Add one index and it is two. Three indexes make four, and five make six.
+  figure:
+    kind: table
+    alt: "Structures written per insert: 0 indexes gives 1, 1 index gives 2, 3 indexes gives 4, 5 indexes gives 6."
+    caption: "Counted: one table write plus one write per index. Real time also depends on page splits and caching."
+    tables:
+    - title: "writes per insert"
+      columns: [indexes, structures written]
+      highlight: [structures written]
+      rows:
+      - cells: ["0", "1"]
+      - cells: ["1", "2"]
+      - cells: ["3", "4"]
+      - cells: ["5", "6"]
+
+visual:
+  intro: The bars count structures written for one insert. They are exact counts, not timings, and real slowdowns also depend on page splits and memory.
+  figure:
+    kind: bars
+    unit: plain
+    caption: "Structures written per insert."
+    alt: "Bar chart: with 0 indexes an insert writes 1 structure, with 1 index 2, with 3 indexes 4, with 5 indexes 6."
+    bars:
+    - label: 0 indexes
+      value: 1
+    - label: 1 index
+      value: 2
+    - label: 3 indexes
+      value: 4
+    - label: 5 indexes
+      value: 6
+  predict:
+  - prompt: "A table has 3 indexes. You insert one row. How many structures are written?"
+    choices:
+    - "1, only the table"
+    - "4, the table and each of the 3 indexes"
+    - "3, only the indexes"
+    answer: 1
+    reveal: "The row goes into the table, and each index needs its own entry. That is 1 plus 3, so 4 writes for one row."
+  - prompt: "A column has two values, 'yes' for 50 percent of rows and 'no' for the other 50 percent. Will an index on it speed up `WHERE flag = 'yes'`?"
+    choices:
+    - "Yes, indexes always help"
+    - "Usually not, because half the table matches and a scan is cheaper"
+    - "Yes, but only on weekdays"
+    answer: 1
+    reveal: "An index shines when it picks out a small share of rows. For half the table, jumping around through the index costs more than reading the pages in order."
+
+real_life:
+  use: |-
+    Add an index for a **query you have seen in a plan**, not on a guess. Check `pg_stat_user_indexes` for indexes whose `idx_scan` count stays at zero, which means nothing has used them since statistics were last reset.
+
+    Before dropping one, confirm it is not enforcing a `UNIQUE` or primary key constraint, and that no rare job such as month-end needs it.
+  story:
+    label: illustrative
+    text: |-
+      A team's bulk import took 40 minutes. A table had eleven indexes, added over two years for reports.
+
+      They found five that no plan used and dropped them in a quiet window. They also moved one report index to a read copy. The import became much shorter.
+
+engineer_note: Say "every index speeds some reads and slows every write that touches it, so I add one for a query I saw in a plan and I remove ones that stay unused."
+
+# VERIFY: pg_stat_user_indexes.idx_scan counts index scans since statistics were last reset (PostgreSQL docs, monitoring-stats)
+checks:
+- prompt: "Writes to a table got slower after someone added several indexes. What is the likely reason?"
+  choices:
+  - "Each write must also update every index on the changed columns"
+  - "The planner got confused"
+  - "The table was fragmented by SELECT queries"
+  answer: 0
+  explanation: Reads cannot slow writes, so the other choices only sound plausible. The indexes are extra structures that each insert, delete and key update must keep sorted.
+- prompt: "An index shows `idx_scan = 0` for months. What should you check first before dropping it?"
+  choices:
+  - "That it does not enforce a UNIQUE or primary key constraint, and no rare job needs it"
+  - "Nothing, drop it now"
+  - "That it has a short name"
+  answer: 0
+  explanation: Zero scans looks like proof it is useless. But constraints use their index to enforce rules, and month-end jobs may run rarely.
+
+deck:
+- level: core
+  question: Why not index every column?
+  weak: It uses too much space.
+  s15: "Each index takes space and must be updated on every insert, delete and key change. Indexes also give the planner more to weigh, and unused ones are pure cost."
+  s45: |-
+    An index is a sorted copy of some columns that must always match the table. Every insert writes an entry in each index, and updates to indexed columns change them. That slows writes and grows storage and memory use. Index the columns your real queries filter, join and sort on, and check unused ones with the statistics views.
+  followup:
+    question: Does an index help a column with only a few distinct values?
+    answer: Usually not. If a value matches a large share of rows, a scan is cheaper than the index. A partial index on the rare value can still help.
+- level: tradeoff
+  question: How do you decide whether an index is worth it?
+  weak: See if it makes the query faster.
+  s15: "Compare read gain to write cost. Check the plan uses it, and that the reads it helps happen often enough to pay for the slower writes."
+  s45: |-
+    Run `EXPLAIN` to see the plan use the index, and compare timings on realistic data. Then weigh how often the query runs against how often the table is written. A read-heavy table can carry many indexes. A write-heavy table, such as an event log, should carry few. Remove indexes that statistics show are never used.
+  followup:
+    question: What is selectivity?
+    answer: The share of rows a condition picks out. High selectivity means few rows, which is when an index pays off.
+
+resources:
+- title: PostgreSQL docs, "Indexes and ORDER BY"
+  url: https://www.postgresql.org/docs/current/indexes-ordering.html
+  kind: docs
+  level: builder
+  minutes: 8
+- title: PostgreSQL docs, "Partial Indexes"
+  url: https://www.postgresql.org/docs/current/indexes-partial.html
+  kind: docs
+  level: advanced
+  minutes: 8

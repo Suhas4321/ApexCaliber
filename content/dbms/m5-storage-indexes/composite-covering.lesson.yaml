@@ -1,0 +1,159 @@
+id: dbms-m5-composite-covering
+track: dbms
+module: dbms-m5
+title: "Composite and covering indexes: order matters"
+summary: A composite index is sorted by its first column, then the next. It helps queries that use the leading columns, and a covering index can answer a query without touching the table at all.
+tier: B
+level: builder
+position: 3
+minutes: 8
+prereqs: [dbms-m5-btree]
+sources:
+- title: PostgreSQL docs, "Multicolumn Indexes"
+  url: https://www.postgresql.org/docs/current/indexes-multicolumn.html
+- title: PostgreSQL docs, "Index-Only Scans and Covering Indexes"
+  url: https://www.postgresql.org/docs/current/indexes-index-only-scans.html
+
+question: "You add an index on `(city, age)`. The query `WHERE city = 'Mumbai' AND age > 30` flies, but `WHERE age = 30` is slow. Both use columns from the same index, so why does only one of them benefit?"
+
+idea:
+  text: |-
+    A **composite index** has more than one column, such as `(city, age)`. Its keys are sorted by `city` first, then by `age` inside each city.
+
+    That makes the **leftmost prefix** the key rule. A query that fixes `city`, or `city` and `age`, can seek straight to one stretch of the index. A query on `age` alone has no such stretch, because every city has its own ages.
+
+    A **covering index** holds every column a query needs. The database reads the answer from the index and skips the table. This is called an **index-only scan**.
+  figure:
+    kind: table
+    alt: "Sorted index entries for (city, age): Delhi 25, Delhi 31, Mumbai 24, Mumbai 28, Mumbai 30, Mumbai 35, Pune 22. Ages are in order only inside each city."
+    caption: "Ages are sorted inside each city, not across the whole index."
+    tables:
+    - title: "index on (city, age), in order"
+      columns: [city, age]
+      highlight: [age]
+      rows:
+      - cells: [Delhi, "25"]
+        group: 1
+      - cells: [Delhi, "31"]
+        group: 1
+      - cells: [Mumbai, "24"]
+        group: 2
+      - cells: [Mumbai, "28"]
+        group: 2
+      - cells: [Mumbai, "30"]
+        group: 2
+      - cells: [Mumbai, "35"]
+        group: 2
+      - cells: [Pune, "22"]
+        group: 3
+
+analogy:
+  text: |-
+    A phone book is sorted by last name, then by first name. Finding "Rao, Mira" is quick. So is "every Rao".
+
+    Finding every "Mira" is not. The Miras are scattered through the whole book, one per family name.
+  breaks: A phone book never lets you skip. Newer PostgreSQL (18 and later) can sometimes do a skip scan, which hops across the distinct leading values, but it only pays off when the leading column has few distinct values.
+
+example:
+  text: |-
+    This ran in SQLite on 1,000 rows with an index on `(city, age)`. A query on `city` and `age` seeks into the index. A query on `age` alone scans the table.
+
+    Asking only for `city` and `age` is answered from the index with no table visit. SQLite calls that a COVERING INDEX.
+  figure:
+    kind: table
+    alt: "SQLite plans: city and age query uses idx_ca with city and age conditions; age alone is a table SCAN; asking only for city and age uses a COVERING INDEX."
+    caption: "Run in SQLite on 11 Dec 2026. PostgreSQL's EXPLAIN words differ, but the idea is the same."
+    tables:
+    - title: "query plans, index on (city, age)"
+      columns: [query, plan]
+      highlight: [plan]
+      rows:
+      - cells: ["WHERE city = 'Mumbai' AND age > 30", "SEARCH USING INDEX idx_ca (city=? AND age>?)"]
+      - cells: ["WHERE age = 30", "SCAN users"]
+      - cells: ["SELECT city, age ... WHERE city = 'Mumbai'", "SEARCH USING COVERING INDEX idx_ca (city=?)"]
+
+visual:
+  intro: The same B+ tree, now with the index (city, age). Pick a query and read the pages it needs. Tick Covering to see table fetches drop to zero.
+  simulator:
+    component: BPlusTreeSimulator
+    alt: "Interactive B+ tree for an index on (city, age) over 14 rows. Choose one of three queries and a covering option to see index pages read and table rows fetched."
+    config:
+      mode: composite
+  predict:
+  - prompt: "You have an index on `(city, age)`. Can `WHERE age = 30` seek directly to the matching entries?"
+    choices:
+    - "Yes, any indexed column can be sought"
+    - "Not as a direct seek: entries are sorted by city first. PostgreSQL 18 and later may skip-scan when there are few distinct cities"
+    - "Never, the index is ignored in every version"
+    answer: 1
+    reveal: "Ages are only in order inside each city, so there is no single stretch to jump to. The database can scan the index or the table. A skip scan can hop city by city, which helps when there are only a few cities."
+  - prompt: "An index-only scan returns the rows without visiting the table. What decides if it can skip a table page in PostgreSQL?"
+    choices:
+    - "Whether the page is marked all-visible in the visibility map"
+    - "Whether the query has a LIMIT"
+    - "Whether the index has two columns"
+    answer: 0
+    reveal: "PostgreSQL must know the row is visible to your transaction. The visibility map says which pages are all-visible, and only for those pages can it skip the table."
+
+real_life:
+  use: |-
+    Index the **exact query an endpoint runs**. Put the columns you compare with `=` first, then the column you range or sort on.
+
+    To make a hot query index-only, add the extra columns it returns with `INCLUDE`, for example `CREATE INDEX ON orders (customer_id) INCLUDE (total)`. `INCLUDE` columns are stored in the leaf but are not part of the sort order. I did not run this one, since SQLite has no `INCLUDE`.
+  story:
+    label: illustrative
+    text: |-
+      A "my orders" page filtered by customer and sorted by date. The team had one index on `customer_id` and the sort still took time.
+
+      They changed it to `(customer_id, created_at)`. The index now delivered each customer's orders already in date order.
+
+engineer_note: Say "a composite index is sorted left to right, so I put equality columns first and the range or sort column last, and I add INCLUDE columns to make a hot query index-only."
+
+# VERIFY: PostgreSQL docs say equality on leading columns plus an inequality on the next column limit the scanned part of a B-tree; skip scan arrived in PostgreSQL 18
+checks:
+- prompt: "Index on `(a, b, c)`. Which query can seek on the leading columns?"
+  choices:
+  - "`WHERE a = 1 AND b = 2`"
+  - "`WHERE b = 2 AND c = 3`"
+  - "`WHERE c = 3`"
+  answer: 0
+  explanation: All three mention indexed columns, which is what makes the others tempting. Only the first fixes the leftmost columns, so only it limits the scan to one stretch.
+- prompt: "A query selects `city` and `age` only, and the index is `(city, age)`. What can PostgreSQL do?"
+  choices:
+  - "Use an index-only scan, subject to the visibility map"
+  - "It must always read the table"
+  - "It must rebuild the index"
+  answer: 0
+  explanation: "Reading the table looks necessary, since rows live there. But the index already holds both columns, so the table visit can be skipped for all-visible pages."
+
+deck:
+- level: core
+  question: What is the leftmost-prefix rule?
+  weak: Column order matters.
+  s15: "A composite index is sorted by its first column, then the second. It limits the scan only when the query uses the leading columns."
+  s45: |-
+    An index on `(city, age)` is sorted by city, and by age within each city. Equality on `city`, or on `city` plus a range on `age`, narrows the scan to one stretch. A condition on `age` alone does not, because ages repeat in every city. Put equality columns first and range or sort columns last.
+  followup:
+    question: Does PostgreSQL ever skip the leading column?
+    answer: From PostgreSQL 18 a B-tree skip scan can hop across distinct leading values. It helps mostly when the leading column has few distinct values.
+- level: tradeoff
+  question: What is a covering index?
+  weak: An index with many columns.
+  s15: "An index that holds every column a query needs, so the database reads only the index and skips the table. In PostgreSQL this is an index-only scan."
+  s45: |-
+    If the index has all the needed columns, the database can answer from the leaf pages. You can add extra columns with `INCLUDE`, which stores them in the leaf but does not sort by them. PostgreSQL still checks the visibility map, so the saving only applies to pages marked all-visible. The cost is a bigger index and slower writes.
+  followup:
+    question: Why does a recently changed table lose the benefit?
+    answer: Pages with recent changes are not marked all-visible, so the database must visit the table to check. VACUUM sets the marks again.
+
+resources:
+- title: PostgreSQL docs, "Multicolumn Indexes"
+  url: https://www.postgresql.org/docs/current/indexes-multicolumn.html
+  kind: docs
+  level: builder
+  minutes: 8
+- title: PostgreSQL docs, "Index-Only Scans and Covering Indexes"
+  url: https://www.postgresql.org/docs/current/indexes-index-only-scans.html
+  kind: docs
+  level: builder
+  minutes: 10

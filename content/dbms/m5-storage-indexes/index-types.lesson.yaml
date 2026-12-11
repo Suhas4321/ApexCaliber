@@ -1,0 +1,159 @@
+id: dbms-m5-index-types
+track: dbms
+module: dbms-m5
+title: "Beyond B-tree: hash, GIN, GiST, BRIN, partial and expression indexes"
+summary: B-tree fits most queries, but other index types fit special jobs. GIN searches inside arrays and text, BRIN suits huge ordered tables, and partial or expression indexes index only what a query needs.
+tier: B
+level: advanced
+position: 4
+minutes: 8
+prereqs: [dbms-m5-composite-covering]
+sources:
+- title: PostgreSQL docs, "Index Types"
+  url: https://www.postgresql.org/docs/current/indexes-types.html
+- title: PostgreSQL docs, "Partial Indexes"
+  url: https://www.postgresql.org/docs/current/indexes-partial.html
+- title: PostgreSQL docs, "Indexes on Expressions"
+  url: https://www.postgresql.org/docs/current/indexes-expressional.html
+
+question: "A tag filter asks for every post whose `tags` array contains 'postgres', and a log table with a billion rows is queried by date range. Would a plain B-tree be the right tool for both?"
+
+idea:
+  text: |-
+    A B-tree sorts single values. Some questions are not about sorted single values, so PostgreSQL ships other **index types**. You pick one with `USING`.
+
+    **GIN** indexes the items inside a value, such as array elements, `jsonb` keys or words in full text. **BRIN** stores a tiny summary for each block of pages, and suits huge tables where the column follows the physical order, such as a timestamp on an append-only log. **Hash** handles only equality.
+
+    Two tricks work on any type. A **partial index** covers only rows that match a condition. An **expression index** indexes a computed value such as `lower(email)`.
+  figure:
+    kind: table
+    alt: "Table of index types and what each is good for: B-tree, hash, GIN, GiST, BRIN."
+    caption: "Choose by the question the query asks."
+    tables:
+    - title: "index type, good for"
+      columns: [type, good for]
+      highlight: [good for]
+      rows:
+      - cells: [B-tree, "equality, ranges, sorting (the default)"]
+      - cells: [Hash, "equality only"]
+      - cells: [GIN, "arrays, jsonb, full text"]
+      - cells: [GiST, "shapes, ranges, nearest neighbour"]
+      - cells: [BRIN, "huge tables ordered by the column"]
+
+analogy:
+  text: |-
+    A library keeps more than one catalogue. One is sorted by title, and one by subject, so every book on rivers sits together.
+
+    A third is a short list per shelf block saying "dates 1990 to 1994 are here". Each catalogue answers a different question, and each costs a librarian to keep up to date.
+  breaks: A library picks a catalogue by hand. PostgreSQL's planner picks the index for each query, and it can still choose to ignore all of them.
+
+example:
+  text: |-
+    Case-insensitive search is a common trap. `WHERE lower(name) = 'n5'` cannot use a plain index on `name`, because the index holds the original text.
+
+    An expression index on `lower(name)` fixes it. This ran in SQLite, which supports the same idea.
+  figure:
+    kind: table
+    alt: "SQLite plans: before the expression index, lower(name) lookup is a SCAN; after, it is a SEARCH using idx_lname."
+    caption: "Run in SQLite on 11 Dec 2026, 1,000 rows."
+    tables:
+    - title: "WHERE lower(name) = 'n5'"
+      columns: [state, plan]
+      highlight: [plan]
+      rows:
+      - cells: ["no expression index", "SCAN users"]
+      - cells: ["after CREATE INDEX ON users(lower(name))", "SEARCH users USING INDEX idx_lname (<expr>=?)"]
+
+visual:
+  intro: The table maps each index type to the job it fits. Use it to match the question to the type.
+  figure:
+    kind: table
+    alt: "Index type matched to a typical query: GIN for tags @> array, BRIN for created_at range on a huge log, partial for status = 'open', expression for lower(email) = x."
+    caption: "Typical match of query to index. PostgreSQL syntax, not run here."
+    tables:
+    - title: "pick the index"
+      columns: [query, index]
+      highlight: [index]
+      rows:
+      - cells: ["tags contains 'postgres'", "GIN on tags"]
+      - cells: ["created_at in a date range, 1 billion rows", "BRIN on created_at"]
+      - cells: ["status = 'open' (2 percent of rows)", "partial index WHERE status = 'open'"]
+      - cells: ["lower(email) = 'a@example.com'", "expression index on lower(email)"]
+  predict:
+  - prompt: "A query filters `WHERE lower(email) = 'asha@example.com'`. A plain B-tree index on `email` exists. Is it used?"
+    choices:
+    - "Yes, the same column is indexed"
+    - "No, the index holds the raw value. Index `lower(email)` instead"
+    - "Only if you add a LIMIT"
+    answer: 1
+    reveal: "The index is sorted by the stored text, and `lower()` changes it. An expression index stores the lowered value, so the comparison can use it."
+  - prompt: "Only 2 percent of orders are 'open', and the app only ever queries open ones. What index fits best?"
+    choices:
+    - "A partial index `WHERE status = 'open'`"
+    - "A hash index on status"
+    - "No index can help"
+    answer: 0
+    reveal: "A partial index holds only the open rows, so it is tiny and cheap to maintain, while still serving the one query that matters."
+
+real_life:
+  use: |-
+    Start with **B-tree**. Reach for another type only when the query shape needs it: `GIN` for contains-style filters on arrays or `jsonb`, `BRIN` for huge append-only tables, partial indexes for a small hot subset.
+
+    Read the plan with `EXPLAIN` before and after. An index that the planner never uses is only cost.
+  story:
+    label: illustrative
+    text: |-
+      A blog filtered posts by tag with an array column. A B-tree on the array could only match whole arrays, so tag searches scanned the table.
+
+      A GIN index on the array let `tags @> ARRAY['postgres']` find posts directly.
+
+engineer_note: Say "B-tree is my default, and I choose GIN for contains-style searches, BRIN for huge naturally ordered tables, and partial or expression indexes to index only what the query asks."
+
+# VERIFY: hash indexes store a 32-bit hash code and only handle simple equality (PostgreSQL docs, indexes-types); BRIN is for very large tables whose column correlates with physical location (PostgreSQL docs, brin)
+checks:
+- prompt: "A 2-billion-row log table is append-only and always queried by a time range on `created_at`. Which index is a good fit?"
+  choices:
+  - "BRIN on `created_at`, which stores a small summary per block range"
+  - "A hash index on `created_at`"
+  - "A GIN index"
+  answer: 0
+  explanation: A B-tree would also work, and it is the usual first idea. But on a huge table it is large, while BRIN stays tiny when the column follows the physical order.
+- prompt: "Which query can a hash index help?"
+  choices:
+  - "`WHERE token = 'abc'`"
+  - "`WHERE token > 'abc'`"
+  - "`ORDER BY token`"
+  answer: 0
+  explanation: A hash looks fast for everything, which is why the others tempt. A hash scrambles order, so it can only answer equality.
+
+deck:
+- level: core
+  question: When would you use something other than a B-tree?
+  weak: For special cases.
+  s15: "GIN for items inside arrays, `jsonb` or full text, BRIN for huge naturally ordered tables, hash for equality only, GiST for shapes and ranges."
+  s45: |-
+    B-tree is the default and covers equality, ranges and sorting. GIN indexes the pieces inside a value, so `tags @> ARRAY['x']` and full-text search use it. BRIN keeps a summary per block range, so it is tiny and works on huge tables where the column follows the physical order. GiST handles geometric shapes, ranges and nearest-neighbour search.
+  followup:
+    question: Is a hash index better than a B-tree for equality?
+    answer: Rarely enough to matter. A B-tree handles equality well and also ranges, so most teams keep B-tree unless they measured a benefit.
+- level: tradeoff
+  question: What are partial and expression indexes for?
+  weak: Smaller indexes.
+  s15: "A partial index covers only rows matching a condition. An expression index stores a computed value like `lower(email)`. Both make the index fit the query."
+  s45: |-
+    A partial index is smaller and cheaper to write, because it skips rows the query never asks for. An expression index lets a query that calls a function still use an index, as long as it uses the exact same expression. The trade-off is that they serve only queries that match, so they are for one known hot query.
+  followup:
+    question: Why must the query repeat the exact expression?
+    answer: The index stores the computed result. The planner can use it only when the query's condition matches that expression.
+
+resources:
+- title: PostgreSQL docs, "Index Types"
+  url: https://www.postgresql.org/docs/current/indexes-types.html
+  kind: docs
+  level: advanced
+  minutes: 12
+- title: PostgreSQL docs, "Partial Indexes"
+  url: https://www.postgresql.org/docs/current/indexes-partial.html
+  kind: docs
+  level: advanced
+  minutes: 8
