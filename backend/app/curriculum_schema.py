@@ -556,11 +556,15 @@ class WindowConfig(Strict):
     partition: StrictBool = False
 
 
+class BPlusTreeConfig(Strict):
+    mode: Literal["single", "composite"] = "single"
+
+
 class Simulator(Strict):
     component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator",
                        "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator", "PageFaultSimulator", "HolBlockingSimulator",
                        "TlsHandshakeStepper", "UrlJourneySimulator", "TcpLifecycleSimulator",
-                       "QueryPipelineStepper", "JoinMatchSimulator", "WindowFunctionStepper"]
+                       "QueryPipelineStepper", "JoinMatchSimulator", "WindowFunctionStepper", "BPlusTreeSimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -586,6 +590,8 @@ class Simulator(Strict):
             QueryPipelineConfig.model_validate(self.config)
         elif self.component == "WindowFunctionStepper":
             WindowConfig.model_validate(self.config)
+        elif self.component == "BPlusTreeSimulator":
+            BPlusTreeConfig.model_validate(self.config)
         return self
 
 
