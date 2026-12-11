@@ -17,7 +17,7 @@ It checks the branch out into a temporary worktree, so the main checkout is neve
 | G3 | Only files from the order's "Files to create / change" table were touched |
 | G4 | `content/dsa/track.yaml` doesn't exist (except in WO-14) |
 | G5 | `validate_dsa.py` (rules D01–D25, including "every Python figure runs"), `validate_prep_sets.py` (P01–P10), `validate_curriculum.py` |
-| G6 | Backend tests, when `backend/` changed |
+| G6 | Backend tests, when `backend/` or `content/` changed |
 | G7 | `tsc --noEmit` and `npm run build`, when `frontend/` changed |
 
 **Any FAIL → reject at once** (see "Reject" below). Don't read further: the worker fixes it and re-sends.

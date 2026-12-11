@@ -13,7 +13,7 @@ Gates, in order (see docs/work-orders/REVIEW_PROTOCOL.md):
   G3 only files listed in the work order's "Files to create / change" table were touched
   G4 content/dsa/track.yaml does not exist (unless the order is WO-14, the switch)
   G5 content validators: validate_dsa.py on touched lesson folders, validate_prep_sets.py, validate_curriculum.py
-  G6 backend tests, when backend/ was touched
+  G6 backend tests, when backend/ or content/ was touched
   G7 frontend type check and build, when frontend/ was touched
 """
 from __future__ import annotations
@@ -101,7 +101,7 @@ def main() -> int:
         rc, out = sh([str(PY), "scripts/validate_curriculum.py"], cwd=wt)
         gate("G5 validate_curriculum", rc == 0, out.splitlines()[-1] + "\n" + out)
 
-        if any(f.startswith("backend/") for f in changed):
+        if any(f.startswith(("backend/", "content/")) for f in changed):  # content changes can break backend tests too
             env = {**os.environ, "DATABASE_URL": f"sqlite:///{tmp / 'gate.db'}"}
             run = subprocess.run([str(PY), "-m", "pytest", "-q", "-x"], cwd=wt / "backend", capture_output=True, text=True, env=env, timeout=900)
             out = (run.stdout + run.stderr).strip()

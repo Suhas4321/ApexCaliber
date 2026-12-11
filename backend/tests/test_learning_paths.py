@@ -77,7 +77,9 @@ def test_os_track_unlocks_in_order_and_backs_up_mastery(client, backup_dir):
     summary = client.get("/api/learning-paths/summary").json()
     assert summary["concepts_mastered"] >= 1
     # Derived from the files: legacy lessons plus curriculum v3 lessons (content/<track>/).
-    v3_lessons = len(list((Path(__file__).resolve().parents[2] / "content").glob("*/*/*.lesson.yaml")))
+    # Only tracks with a track.yaml are loaded; content/dsa stays hidden until its switch (WO-14).
+    content = Path(__file__).resolve().parents[2] / "content"
+    v3_lessons = sum(len(list(t.parent.glob("*/*.lesson.yaml"))) for t in content.glob("*/track.yaml"))
     assert summary["total_concepts"] == len(LESSON_CHECKS) + v3_lessons
     assert "challenges_solved" in summary
     saved = json.loads((backup_dir / "user_data.json").read_text())
