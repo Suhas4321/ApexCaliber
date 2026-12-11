@@ -97,9 +97,9 @@ WO-14a switches the reviewed DSA modules on for learners. **Status:** reviewed b
 
 Branch `wo/13-m1-basics` (5 commits) merged into `feat`; M1 switched on (`track.yaml` pos 2, plan `status: live`), tests updated for 47 lessons / 288 problems. `validate_dsa` 47 checked, 0 failed; backend 132 pass. Lessons were written and checked by the same agent (no second review); owner may want a read of the 3 M1 lessons. The real DB gets the 3 new lessons at the next backend restart (no legacy ids, so no progress moves).
 
-### 4.3 Open now: campus-40 set v2 (needs owner decision)
+### 4.3 Campus-40 set v2: done (11 Dec)
 
-World 43 now has 26 problems. `validate_prep_sets.py` rule P07 says campus-40 must contain **every** world-43 problem, so it fails (`P07 missing warm-up problems` x6). QUEUE's plan (6 new problems replace `matrix-multiplication binary-to-decimal plus-one search-insert-position leaders-in-an-array set-mismatch`) would also drop 2 world-43 problems, so it breaks P07 too. Options: (a) replace 6 non-world-43 problems instead (keeps P07), (b) change P07 to "all 6 star patterns + at least N of world 43", (c) follow QUEUE and move `matrix-multiplication` and `binary-to-decimal` out of world 43. Not done yet; `main`/`feat` prep-set validator is red until chosen.
+Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-mismatch leaders-in-an-array plus-one search-insert-position maximum-average-subarray-i find-the-index-of-the-first-occurrence-in-a-string`); `version: 2`; refreshers `dsa-m1-pattern-printing`. `validate_prep_sets.py` passes again.
 
 ### 4.4 Owner tasks (remind them; don't do them yourself)
 
@@ -179,3 +179,4 @@ World 43 now has 26 problems. `validate_prep_sets.py` rule P07 says campus-40 mu
 - 11 Dec 2026 · Claude · Owner said go: WO-14a merged into `feat` (`b6c8163`), DB backup made, dry run re-run clean. Real DB still unsynced until backend restart.
 - 11 Dec 2026 · Claude · Backend restarted (owner OK). Real DB synced, log matches dry run (20 rows, 14 lessons, 238 total). Browser check pending.
 - 11 Dec 2026 · Claude · WO-13 built by Claude (6 problems, 3 lessons) and merged into `feat`; M1 switched on; tests bumped to 47 lessons / 288 problems; 132 pass. Campus-40 v2 vs P07 open (owner decision).
+- 11 Dec 2026 · Claude · Campus-40 v2 done (owner chose A), P07 passes.
