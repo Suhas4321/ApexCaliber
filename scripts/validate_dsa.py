@@ -6,7 +6,7 @@ Usage (from the project root):
   backend/.venv/bin/python scripts/validate_dsa.py content/dsa --final               # whole track, release gate
 
 Exit code 0 = pass (lessons with TODO(owner) are listed as INCOMPLETE but still pass),
-         1 = at least one rule failed. Every failure names its rule code (D01…D25).
+         1 = at least one rule failed. Every failure names its rule code (D01…D26).
 
 What it checks, on top of the v3 teaching contract (backend/app/curriculum_schema.py):
   D01 v3 contract: schema, reading time, sentences per paragraph, code size, pictures per words
@@ -36,6 +36,9 @@ What it checks, on top of the v3 teaching contract (backend/app/curriculum_schem
       (not all the same letter, so guessing "always B" fails)
   D24 --final only: all 47 plan lessons exist and all 14 legacy ids are claimed
   D25 every Python code figure runs without an error (python -I, 5 s limit, no network needed)
+  D26 if content/dsa/track.yaml exists: every switched module has status "live" or "done" in plan.yaml,
+      every module with either status is in track.yaml, its folder holds every plan lesson of that
+      module, and none of their legacy_ids remain in content/learning_paths.yaml
 """
 from __future__ import annotations
 
@@ -57,6 +60,8 @@ from app.curriculum_schema import TODO_OWNER, LessonV3, words  # noqa: E402
 import prose_check  # noqa: E402
 
 PLAN = ROOT / "content/dsa/plan.yaml"
+TRACK = ROOT / "content/dsa/track.yaml"
+LEARNING_PATHS = ROOT / "content/learning_paths.yaml"
 PATTERNS = ROOT / "content/patterns/dsa.yaml"
 CURRICULUM = ROOT / "content/curriculum.json"
 OLD_IDS = {
@@ -123,8 +128,7 @@ def main() -> int:
     problems = {q["slug"]: q for w in cur["worlds"]
                 if w.get("citadel_id", "dsa") == "dsa" and w.get("status", "live") != "archived"
                 for q in w["questions"]}
-    # Module status lives in plan.yaml, not track.yaml: content/dsa/track.yaml must not exist before the switch
-    # (its presence makes the app load these lessons and migrate old lesson progress).
+    # Switched modules live in content/dsa/track.yaml; D26 checks status live/done and retired legacy_ids.
     done_modules = {m["id"] for m in plan["modules"] if m.get("status") == "done"}
 
     # Track-wide facts (D18 hooks, D22 legacy ids) look at every lesson in content/dsa, not just the ones named.
@@ -299,6 +303,45 @@ def main() -> int:
         for e in errs:
             print(f"           - {e}")
         failed += bool(errs)
+
+    if TRACK.exists():  # D26
+        track_doc = load_yaml(TRACK) or {}
+        lp_doc = load_yaml(LEARNING_PATHS) if LEARNING_PATHS.exists() else {}
+        lp_lessons = {l["id"] for m in lp_doc.get("modules", []) for l in m.get("lessons", [])}
+        plan_by_mod = {m["id"]: m for m in plan["modules"]}
+        d26_errs: list[str] = []
+        switched = track_doc.get("modules", [])
+        switched_ids = [tm.get("id") for tm in switched]
+        want_switched = {m["id"] for m in plan["modules"] if m.get("status") in ("live", "done")}
+        missing_from_track = sorted(want_switched - set(switched_ids))
+        if missing_from_track:
+            d26_errs.append(f"plan modules with status live/done missing from track.yaml: {missing_from_track}")
+        for tm in switched:
+            mid = tm.get("id")
+            pm = plan_by_mod.get(mid)
+            if pm is None:
+                d26_errs.append(f"switched module {mid!r} is not in content/dsa/plan.yaml")
+                continue
+            if pm.get("status") not in ("live", "done"):
+                d26_errs.append(f"switched module {mid!r} has status {pm.get('status')!r} in plan.yaml (must be 'live' or 'done')")
+            folder = ROOT / "content/dsa" / (tm.get("folder") or "")
+            folder_docs = [load_yaml(p) for p in sorted(folder.glob("*.lesson.yaml"))] if folder.is_dir() else []
+            have_ids = {d.get("id") for d in folder_docs if d}
+            want_ids = {l["id"] for l in pm.get("lessons", [])}
+            missing_ids = sorted(want_ids - have_ids)
+            if missing_ids:
+                d26_errs.append(f"module {mid} folder {folder.name}/ is missing plan lessons {missing_ids}")
+            for d in folder_docs:
+                for old in (d or {}).get("legacy_ids", []):
+                    if old in lp_lessons:
+                        d26_errs.append(f"lesson {d.get('id')} legacy id {old!r} is still in content/learning_paths.yaml")
+        if d26_errs:
+            print("FAIL       D26 content/dsa/track.yaml")
+            for e in d26_errs:
+                print(f"           - D26 {e}")
+            failed += 1
+        else:
+            print(f"ok         D26 content/dsa/track.yaml ({len(switched)} switched modules)")
 
     if args.final:  # D24
         have = {load_yaml(p).get("id") for p in track_files}
