@@ -663,6 +663,37 @@ class Reference(Strict):
         return self
 
 
+TODO_OWNER = "TODO(owner)"
+
+
+class Signal(Strict):
+    """One recognition clue: words in a problem statement -> the structure or pattern to think of."""
+    when: str = Field(min_length=8, max_length=90)   # the clue, quoted from how problems are worded
+    think: str = Field(min_length=3, max_length=60)  # the answer, a few words, no full sentence
+
+
+class Practice(Strict):
+    """Bridge from a concept lesson to practice (optional; any track may use it).
+
+    signals may be the literal placeholder "TODO(owner)": the owner writes them for the Core patterns.
+    Slug and pattern checks need the problem list and pattern index, so they live in scripts/validate_dsa.py.
+    """
+    signals: list[Signal] | Literal["TODO(owner)"]
+    patterns: list[str] = Field(min_length=1, max_length=4)   # pattern ids from content/patterns/<track>.yaml
+    asked: list[str] = Field(min_length=3, max_length=6)      # problem slugs, easiest first
+    first: str                                                # the problem opened right after the lesson
+
+    @model_validator(mode="after")
+    def _shape(self):
+        if isinstance(self.signals, list) and not 3 <= len(self.signals) <= 5:
+            raise ValueError(f"practice.signals needs 3-5 clues (or {TODO_OWNER!r}), got {len(self.signals)}")
+        if self.first not in self.asked:
+            raise ValueError(f"practice.first {self.first!r} must also be listed in practice.asked")
+        if len(set(self.asked)) != len(self.asked) or len(set(self.patterns)) != len(self.patterns):
+            raise ValueError("practice.asked / practice.patterns contain a duplicate")
+        return self
+
+
 class LessonV3(Strict):
     id: str = Field(pattern=r"^[a-z0-9]+-m\d+-[a-z0-9-]+$")
     track: str
@@ -695,6 +726,7 @@ class LessonV3(Strict):
     deck: list[Card] = Field(min_length=1, max_length=6)
     resources: list[Resource] = Field(min_length=1, max_length=MAX_RESOURCES)
     deeper: Deeper | None = None
+    practice: Practice | None = None  # concept → practice bridge (DSA concept lessons require it)
 
     def core_text(self) -> list[tuple[str, str]]:
         """(where, prose) for everything a learner reads in the core, in order."""
