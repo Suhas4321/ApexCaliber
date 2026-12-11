@@ -1,7 +1,7 @@
 import type { ActivityEvent, CheatSheet, CoachReply, CoachStatus, Pitch, Progress, QuestionDetail, ReviewQueue, RunResult, StatsResponse, Trace, World } from './types'
 import type { ResumeDefenseData } from '../lib/resumeDefenseData'
 import type { CheckResult, LearningPath, LearningSummary, LessonDetail } from './learningTypes'
-import type { OutcomeIn, Patterns, PrepChoiceIn, PrepSets } from './prepTypes'
+import type { GuessIn, GuessOut, MixedReview, OutcomeIn, Patterns, PrepChoiceIn, PrepSets } from './prepTypes'
 import { accessToken } from '../lib/auth'
 
 export class ApiError extends Error {
@@ -61,6 +61,14 @@ export const api = {
   prepOutcome: (track: string, body: OutcomeIn) =>
     request<void>(`/api/prep-sets/${track}/outcome`, { method: 'POST', body: json(body) }),
   review: () => request<ReviewQueue>('/api/review'),
+  mixedReview: (track: string, opts: { set?: string; timed?: boolean }) => {
+    const q = new URLSearchParams()
+    if (opts.set) q.set('set', opts.set)
+    if (opts.timed) q.set('timed', 'true')
+    return request<MixedReview>(`/api/mixed-review/${track}${q.size ? `?${q}` : ''}`)
+  },
+  guessPattern: (track: string, body: GuessIn) =>
+    request<GuessOut>(`/api/mixed-review/${track}/guess`, { method: 'POST', body: json(body) }),
   question: (slug: string) => request<QuestionDetail>(`/api/questions/${slug}`),
   demoTrace: (slug: string) =>
     request<{ slug: string; test_index: number; trace: Trace | null }>(`/api/questions/${slug}/demo-trace`),

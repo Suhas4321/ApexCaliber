@@ -18,6 +18,7 @@ import TrackPage from './pages/TrackPage'
 import PracticePage from './pages/PracticePage'
 import HomePage from './pages/HomePage'
 import PatternFinder from './pages/PatternFinder'
+import MixedReviewPage from './pages/MixedReviewPage'
 import NotFound from './pages/NotFound'
 import LessonPage from './pages/LessonPage'
 import { Spinner } from './components/ui'
@@ -68,6 +69,7 @@ const router = createBrowserRouter([
       { path: 'world/:id', element: <Moved to={(p) => topicPath(Number(p.id))} /> },
       { path: 'playground', element: hostedAuthEnabled ? <div className="shell py-16 text-chalk">The coding playground will return when its isolated runner is ready.</div> : withSpinner(<Playground />) },
       { path: 'finder', element: <PatternFinder /> },
+      { path: 'mixed-review/:track', element: <MixedReviewPage /> },
       { path: 'curriculum', element: withSpinner(<CurriculumTocPage />) },
       // Old addresses. /lesson/:id still renders; the page swaps in /tracks/:track/:lesson once it knows the track.
       { path: 'lesson/:lessonId', element: <LessonPage /> },

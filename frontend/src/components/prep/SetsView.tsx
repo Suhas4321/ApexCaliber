@@ -318,6 +318,7 @@ function Active({ data, set, patterns, onSave, onRepick }: { data: PrepSets; set
           <i aria-hidden />Hide patterns until solved
         </button>
         <button type="button" className="ds-btn ds-btn--ghost ds-btn--s" onClick={onRepick}>Change date or set</button>
+        <Link to={`/mixed-review/dsa?set=${set.id}&timed=1`} className="ds-btn ds-btn--secondary ds-btn--s no-underline">Mixed Review · 20 min</Link>
       </div>
 
       {coreIn.length > 0 && (

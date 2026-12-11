@@ -76,7 +76,27 @@ export interface PatternSummary {
   total: number
   solved: number
   starters_solved: number
+  /** Server-computed (WO-03): started = 1 solved, practised = starters solved, spotted = 2 of last 3 guesses right, strong = spotted + ≥60% solved. */
+  level: MasteryLevel
+  spotting: { last3_correct: number; last3_total: number }
 }
+
+export type MasteryLevel = 'none' | 'started' | 'practised' | 'spotted' | 'strong'
+
+export interface PatternChoice { id: string; name: string }
+
+export interface MixedReviewItem { slug: string; title: string; lc: number; difficulty: 'Easy' | 'Medium' | 'Hard'; choices: PatternChoice[] }
+
+export interface MixedReview {
+  ready: boolean
+  reason: string | null
+  timed: boolean
+  time_limit_seconds: number | null
+  items: MixedReviewItem[]
+}
+
+export interface GuessIn { slug: string; guessed: string; timed: boolean; elapsed_seconds?: number }
+export interface GuessOut { correct: boolean; pattern: PatternChoice; also_patterns: string[]; lessons: string[] }
 
 export interface Patterns {
   track: string
