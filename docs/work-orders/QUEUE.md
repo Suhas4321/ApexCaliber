@@ -6,14 +6,16 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 
 **Thin slice first** (decision 1): WO-01 → WO-03 and UI-1/UI-2 merge into `main` before any new lesson is visible. Lessons are written in parallel, but stay invisible until WO-14.
 
+**Release order:** WO-01 → WO-02 → WO-03 run one after another (each builds on the last). WO-05 (lessons) touches different files, so it can run beside them.
+
 | # | Who | What | Depends on | Status |
 | :-: | :-: | :--- | :--- | :--- |
-| WO-01 | W | **Pattern tags in the app:** the sync loads `content/patterns/dsa.yaml` into two new `questions` columns (`pattern`, `also`); the API returns them; tests | — | ready to write |
-| WO-02 | W (+C writes the set validator first) | **Set data:** `content/prep_sets/dsa.yaml` with Top 30/50/75/100/120 (Annex A tables) + **Campus 40** (below), `version`, `last_reviewed`. Validator: slugs exist, nesting, counts, every Core pattern in every Top N set | — | ready to write |
-| WO-03 | W | **APIs and tables:** sets + progress (from `student_progress.solved`); patterns + mastery levels; Mixed Review (5 problems, pattern hidden, `timed=20` for Easy/Medium only); **review queue reuses the existing `review_due` status** (no new table); sprint choice; guesses; outcome answer; first-party events table | WO-01, WO-02 | ready to write |
+| WO-01 | W | [**Pattern tags in the API**](./WO-01-pattern-tags.md): read-only loader, `pattern` on every problem, `GET /api/patterns/{track}` with primary-only counts | — | **written** |
+| WO-02 | W | [**Interview sets API**](./WO-02-prep-sets-api.md): sets with progress from `student_progress`, pattern hidden until solved, refresher links, set choice table, "Had an interview yet?" table | WO-01 | **written** |
+| WO-03 | W | [**Mixed Review, mastery, review list, events**](./WO-03-mixed-review-mastery.md): 5-problem rounds with hidden pattern, 20-min timed mode, guesses table, 4 mastery levels, unrated solves due after 7 days (existing queue), events table | WO-01, WO-02 | **written** |
 | UI-1 | C | **Static HTML mockups** (1440 + 390, light + dark): path picker, roadmap with concept rows, concept lesson page, skip check (4 questions, pass at 3), set view (concepts collapsed, refresher links), Pattern Path, mastery grid, Mixed Review with timer, "Had an interview yet?" prompt | — | after owner reads WO-05 |
 | UI-2 | C | **Three tabs + set view + Pattern Path + mastery grid + Mixed Review + review list**, on the existing 191 problems and 14 lessons | UI-1 picked, WO-03 | — |
-| WO-04 | C | Schema `practice` block + `scripts/validate_dsa.py` + `plan.yaml` + pattern index | — | **done** (this commit) |
+| WO-04 | C | Schema `practice` block + `scripts/validate_dsa.py` + `plan.yaml` + pattern index (with `starters`) + **set data** `content/prep_sets/dsa.yaml` + `scripts/validate_prep_sets.py` | — | **done** |
 | WO-05 | W | **M3 Linear data structures** (6 lessons) | WO-04 | **written** |
 | WO-06 | W | M4 Patterns on linear data (9 lessons). Core pattern → `TODO(owner)`: two-pointers, sliding-window, prefix-sums, list-pointers, monotonic-stack, binary-search, intervals, design | WO-05 merged | queued |
 | WO-07 | W | M5 Recursion (2) + M6 Backtracking (2). Core: backtracking | WO-06 | queued |
@@ -30,7 +32,7 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 
 ## Campus 40 (fixed list, all Easy, all hosted)
 
-- **v1** (ships with WO-02), 40 problems:
+- **v1** (in `content/prep_sets/dsa.yaml` now), 40 problems:
   - all 20 of world 43: `reverse-a-number palindrome-string nth-fibonacci factorial primes-up-to-n gcd-and-lcm armstrong-number sum-of-digits character-frequency first-unique-character second-largest remove-duplicates-keep-order decimal-to-binary binary-to-decimal compress-string reverse-words matrix-transpose matrix-multiplication right-triangle-pattern leap-year`
   - plus 20 more: `contains-duplicate two-sum valid-anagram majority-element set-mismatch merge-sorted-array move-zeroes valid-palindrome longest-common-prefix find-the-index-of-the-first-occurrence-in-a-string best-time-to-buy-and-sell-stock maximum-average-subarray-i leaders-in-an-array binary-search search-insert-position missing-number plus-one pascals-triangle valid-parentheses bubble-sort`
 - **v2** (after WO-13): the 6 star-pattern problems replace `matrix-multiplication binary-to-decimal plus-one search-insert-position leaders-in-an-array set-mismatch`. It's still 40. Bump `version`.
