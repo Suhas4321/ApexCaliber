@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ProgressOut(BaseModel):
@@ -219,3 +219,70 @@ class PatternsOut(BaseModel):
     last_reviewed: str
     non_pattern: NonPatternOut
     patterns: list[PatternOut]
+
+
+class PrepChoiceIn(BaseModel):
+    set_id: str
+    interview_window: Literal["1w", "2w", "1m", "3m", "none"] = "none"
+    hours_per_day: int | None = Field(default=None, ge=1, le=12)
+    hide_hints: bool = True
+
+
+class OutcomeIn(BaseModel):
+    set_id: str
+    had_interview: Literal["yes", "not_yet", "skip"]
+    result: Literal["offer", "next_round", "rejected", "waiting"] | None = None
+    note: str = Field(default="", max_length=280)
+
+
+class PrepChoiceOut(BaseModel):
+    set_id: str
+    interview_window: str
+    hours_per_day: int | None
+    hide_hints: bool
+    started_at: datetime
+
+
+class RefresherOut(BaseModel):
+    id: str
+    title: str
+    mastered: bool
+
+
+class PrepSetItemOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    position: int
+    slug: str
+    title: str
+    lc: int
+    difficulty: str
+    pass_: Literal["A", "B", "C"] = Field(alias="pass")
+    solved: bool
+    review_due: bool
+    pattern: str | None = None
+    also_patterns: list[str] | None = None
+    refresher: RefresherOut | None = None
+
+
+class PrepSetOut(BaseModel):
+    id: str
+    title: str
+    blurb: str
+    extends: str | None
+    size: int
+    counts: dict[str, int]
+    solved: int
+    review_due: int
+    complete: bool
+    items: list[PrepSetItemOut]
+
+
+class PrepSetsOut(BaseModel):
+    track: str
+    version: int
+    last_reviewed: str
+    pass_names: dict[Literal["A", "B", "C"], str]
+    choice: PrepChoiceOut | None
+    outcome_prompt: str | None
+    sets: list[PrepSetOut]
