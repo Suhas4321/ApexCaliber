@@ -7,7 +7,7 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 
 **Thin slice first** (decision 1): WO-01 → WO-03 and UI-1/UI-2 merge into `main` before any new lesson is visible. Lessons are written in parallel, but stay invisible until WO-14.
 
-**Where we are (11 Dec 2026):** WO-01, WO-02, WO-03, WO-04, WO-05 done and merged. UI-2 part 1 built (sign-off pending). Next: owner's UI-2 notes → UI-2 part 2; Claude writes WO-06; owner writes signals for hash map and stack.
+**Where we are (11 Dec 2026):** WO-01, WO-02, WO-03, WO-04, WO-05 done and merged. UI-2 part 1 built (sign-off pending). Next: owner's UI-2 notes → UI-2 part 2; Antigravity does WO-06 (written); owner writes signals for hash map and stack (and the 8 M4 patterns after WO-06).
 **How status is kept:** every step gets one line here the same day: *implemented (who, commit)* → *reviewed (verdict)* → *merged (commit)* → *owner signed off*. A new agent should never have to guess.
 
 **Release order:** WO-01 → WO-02 → WO-03 run one after another (each builds on the last). WO-05 (lessons) touches different files, so it can run beside them.
@@ -21,7 +21,7 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 | UI-2 | C | **Three tabs + set view + Pattern Path + mastery grid + Mixed Review + review list**, on the existing 191 problems and 14 lessons | UI-1 picked, WO-03 | **part 1 built 11 Dec** (tabs, path picker, sets, outcome question, Pattern Path), on `main`; **owner sign-off pending** (owner has UI changes to give). Part 2 next: mastery grid, Mixed Review screen + timer, review list (backend ready since WO-03) |
 | WO-04 | C | Schema `practice` block + `scripts/validate_dsa.py` + `plan.yaml` + pattern index (with `starters`) + **set data** `content/prep_sets/dsa.yaml` + `scripts/validate_prep_sets.py` | — | **done** |
 | WO-05 | W | **M3 Linear data structures** (6 lessons) | WO-04 | **done** (accepted with fixes 11 Dec; owner signals pending: hash map, stack) |
-| WO-06 | W | M4 Patterns on linear data (9 lessons). Core pattern → `TODO(owner)`: two-pointers, sliding-window, prefix-sums, list-pointers, monotonic-stack, binary-search, intervals, design | WO-05 merged | **not written yet** (Claude writes it next) |
+| WO-06 | W | [**M4 Patterns on linear data**](./WO-06-m4-linear-patterns.md) (9 lessons). Core pattern → `TODO(owner)`: two-pointers, sliding-window, prefix-sums, list-pointers, monotonic-stack, binary-search, intervals, design | WO-05 merged | **written 11 Dec** by Claude (plan rows for sorting and design fixed); ready for Antigravity |
 | WO-07 | W | M5 Recursion (2) + M6 Backtracking (2). Core: backtracking | WO-06 | queued |
 | WO-08 | W | M7 Trees and heaps (6). Core: tree-dfs, tree-bfs, heaps | WO-07 | queued |
 | WO-09 | W | M8 Graphs (5). Core: bfs-dfs; topological-sort is Important → TODO(owner) too | WO-08 | queued |
