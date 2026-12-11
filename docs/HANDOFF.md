@@ -156,7 +156,7 @@ Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-m
 | GenAI | M0–M11, 54 lessons, verified 10 Dec, merged to `main` | owner review; dry run of retiring old `ai-*` lessons |
 | OS & Linux | done 10 Dec, 54 lessons, 4 simulators | — |
 | Networking | done, 45 lessons, merged to `main` 11 Dec | — |
-| DBMS & SQL | in progress on `curriculum/sprint-4-dbms` (worktrees `DSA-dbms`, `DSA-dbms-worker` on `worker/dbms`): M0 (4) + M1 (7) = 11 of 55 lessons reviewed; simulators QueryPipelineStepper, JoinMatchSimulator, WindowFunctionStepper built; BPlusTree, IsolationTimeline left | **M2 window functions (6 lessons)** by Antigravity: write its prompt from `docs/curriculum/04_DBMS_AND_SQL.md` + `04_DBMS_WORKER_BRIEF.md` |
+| DBMS & SQL | in progress on `curriculum/sprint-4-dbms` (worktrees `DSA-dbms`, `DSA-dbms-worker` on `worker/dbms`): M0 (4) + M1 (7) reviewed + M2 (6) built by Claude 11 Dec (self-reviewed) = 17 of 55 lessons; simulators QueryPipelineStepper, JoinMatchSimulator, WindowFunctionStepper built; BPlusTree, IsolationTimeline left | **M3 writing data safely** (blueprint rows in `docs/curriculum/04_DBMS_AND_SQL.md` § 4; brief `04_DBMS_WORKER_BRIEF.md`). M2 lives on `worker/dbms` and `curriculum/sprint-4-dbms` (not on `feat`/`main`) |
 | Backend / FastAPI + Infra split | blueprint `05_FASTAPI_AND_INFRA.md` drafted | owner approval (incl. decision D6, Infra split) |
 | System Design content, Python & Data | still old syllabus, no blueprint | write blueprints when the owner asks |
 
@@ -181,3 +181,4 @@ Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-m
 - 11 Dec 2026 · Claude · WO-13 built by Claude (6 problems, 3 lessons) and merged into `feat`; M1 switched on; tests bumped to 47 lessons / 288 problems; 132 pass. Campus-40 v2 vs P07 open (owner decision).
 - 11 Dec 2026 · Claude · Campus-40 v2 done (owner chose A), P07 passes.
 - 11 Dec 2026 · Claude · Drafted the 19 TODO(owner) signals (4 each) at owner request; `validate_dsa --final` passes (47 checked, 0 incomplete). Owner review pending.
+- 11 Dec 2026 · Claude · DBMS M2 (6 window-function lessons) built by Claude because Antigravity is out of quota; every SQL run in SQLite; on `worker/dbms` + `curriculum/sprint-4-dbms` (tip `64b3649`). `recursive-cte` is Tier B (no simulator). Owner read pending.
