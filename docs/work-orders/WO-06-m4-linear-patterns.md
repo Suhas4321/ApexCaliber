@@ -7,7 +7,7 @@
 
 Every number, trace and predict answer below was run by Claude on 11 Dec 2026 (`python3 -I`). Use them exactly.
 
-## Files to create (nothing else)
+## Files to create / change (nothing else)
 
 | # | File | Action |
 | :-: | :--- | :--- |
