@@ -1,0 +1,167 @@
+id: dbms-m2-recursive-cte
+track: dbms
+module: dbms-m2
+title: "Recursive WITH: org charts and reply threads"
+summary: A recursive CTE starts from anchor rows, then repeatedly joins the previous step's rows to the table until no new rows appear. It walks trees of any depth, such as managers and reply threads, in one query.
+tier: B
+level: advanced
+position: 6
+minutes: 7
+prereqs: [dbms-m1-subqueries-ctes]
+sources:
+- title: PostgreSQL docs, "WITH Queries"
+  url: https://www.postgresql.org/docs/current/queries-with.html
+- title: PostgreSQL docs, "SELECT"
+  url: https://www.postgresql.org/docs/current/sql-select.html
+
+question: "A comment can have replies, and replies can have replies, to any depth. An ordinary join goes exactly one level down. How can one query follow the chain until it ends?"
+
+idea:
+  text: |-
+    A **recursive CTE** is a `WITH RECURSIVE` query that refers to itself. It has two parts joined by `UNION ALL`.
+
+    The **anchor** runs once and gives the starting rows, such as the boss with no manager. The **recursive step** joins the rows from the previous round to the table to find the next level. It repeats until a round returns no rows.
+
+    So the query follows a chain of any length, using only a short piece of SQL.
+  figure:
+    kind: table
+    alt: "An employees table with id, name and manager_id. Asha has NULL manager. Ben and Cara report to Asha. Dina and Eli report to Ben. Faye reports to Dina."
+    caption: "Each row points at its manager by id. Asha is the top, with no manager."
+    tables:
+    - title: "employees"
+      columns: [id, name, manager_id]
+      highlight: [manager_id]
+      rows:
+      - cells: [1, Asha, null]
+      - cells: [2, Ben, 1]
+      - cells: [3, Cara, 1]
+      - cells: [4, Dina, 2]
+      - cells: [5, Eli, 2]
+      - cells: [6, Faye, 4]
+
+analogy:
+  text: |-
+    Ask "who is your manager?", then ask that person the same question, and keep going until someone has no manager.
+
+    The anchor is the first person you ask. The recursive step is asking again.
+  breaks: A person stops when they reach the top. A query only stops when no new rows appear, so a loop in the data (A reports to B, B reports to A) can run forever.
+
+example:
+  text: |-
+    The query below starts at Asha at depth 0. Each round finds the people who report to the previous round and adds 1 to the depth. It returns all six people: Asha 0, Ben and Cara 1, Dina and Eli 2, and Faye 3.
+
+    Walking **up** works the same way. Start at Faye and keep joining to the manager row. That returns Faye, Dina, Ben and Asha.
+  figure:
+    kind: code
+    lang: sql
+    alt: "A recursive SQL query that starts from the employee with no manager at depth 0 and repeatedly joins employees to the previous round to add one to the depth."
+    code: |-
+      WITH RECURSIVE chain(id, name, depth) AS (
+        SELECT id, name, 0
+        FROM employees
+        WHERE manager_id IS NULL
+        UNION ALL
+        SELECT e.id, e.name, c.depth + 1
+        FROM employees e
+        JOIN chain c ON e.manager_id = c.id
+      )
+      SELECT id, name, depth FROM chain;
+
+visual:
+  intro: The org chart as a tree. Each line is one step of the recursion, going one level down.
+  figure:
+    kind: flow
+    alt: "A tree of six people. Asha is at the top and manages Ben and Cara. Ben manages Dina and Eli. Dina manages Faye."
+    caption: "Asha is depth 0, Ben and Cara are depth 1, Dina and Eli are depth 2, and Faye is depth 3."
+    motion: draw
+    nodes:
+    - {id: asha, label: Asha, sub: depth 0, accent: true}
+    - {id: ben, label: Ben, sub: depth 1}
+    - {id: cara, label: Cara, sub: depth 1}
+    - {id: dina, label: Dina, sub: depth 2}
+    - {id: eli, label: Eli, sub: depth 2}
+    - {id: faye, label: Faye, sub: depth 3}
+    edges:
+    - {from: asha, to: ben}
+    - {from: asha, to: cara}
+    - {from: ben, to: dina}
+    - {from: ben, to: eli}
+    - {from: dina, to: faye}
+  predict:
+  - prompt: "You start at Faye and keep joining to the manager (Faye, then Dina, then Ben, then Asha). How many rows does that walk-up query return?"
+    choices:
+    - "3"
+    - "4"
+    - "6"
+    answer: 1
+    reveal: "One row for Faye, then one for each manager above her: Dina, Ben and Asha. That makes 4. The walk stops because Asha has no manager, so the next round is empty."
+  - prompt: "What makes a recursive CTE stop?"
+    choices:
+    - "It runs out of new rows to join"
+    - "It stops after 10 rounds, always"
+    - "It never stops without a LIMIT"
+    answer: 0
+    reveal: "Each round joins the previous round's rows to the table. When a round finds nothing, the query ends. A loop in the data keeps finding rows, so it needs a guard."
+
+real_life:
+  use: |-
+    Use **`WITH RECURSIVE`** for trees of any depth: org charts, category trees, folder trees and reply threads. Add a depth column if you want to show indentation.
+
+    Guard against loops by limiting depth, or by using `UNION` instead of `UNION ALL` where your database allows it. For a fixed two or three levels, plain joins are simpler.
+  story:
+    label: illustrative
+    text: |-
+      A forum showed comment threads, but replies deeper than two levels disappeared. The query used two joins, so it only went two levels down.
+
+      A recursive CTE followed every reply, whatever the depth.
+
+engineer_note: Say "an anchor picks the start rows, the recursive step joins the previous round to the table, and it stops when a round is empty. I watch out for cycles in the data."
+
+# VERIFY: UNION ALL recursion can run forever if the data has a cycle; UNION discards duplicate rows and can stop it; PostgreSQL docs, queries-with ("Recursive Queries")
+checks:
+- prompt: "Your data has a loop: Ana reports to Raj, and Raj reports to Ana. What happens when you walk it with `UNION ALL`?"
+  choices:
+  - It stops after one loop
+  - It keeps finding the same rows, so it can run until you stop it
+  - The database rejects the query immediately
+  answer: 1
+  explanation: It is tempting to think the database detects loops. The recursive step just keeps finding rows, so it never gets an empty round. Limit the depth, or track visited ids.
+- prompt: "You want every reply under a comment, at any depth. Which fits best?"
+  choices:
+  - Three self-joins, one per level
+  - "`GROUP BY parent_id`"
+  - A recursive CTE
+  answer: 2
+  explanation: Self-joins are tempting, but each one covers exactly one level, so deeper replies are missed. `GROUP BY` collapses rows. A recursive CTE follows the chain to the end.
+
+deck:
+- level: core
+  question: How does a recursive CTE work?
+  weak: It calls itself.
+  s15: "It has an anchor query for the starting rows and a recursive query that joins the previous round to the table, combined with `UNION ALL`. It repeats until a round returns no rows."
+  s45: |-
+    The anchor runs once and produces the first set of rows. The recursive part then runs on the rows from the previous round, joined to the table, and its output is added to the result. This repeats until a round produces no rows. A depth column that adds 1 each round gives the level of each row. The final `SELECT` reads all the rows collected.
+  followup:
+    question: How do you stop a recursive CTE from looping forever?
+    answer: Limit the depth, for example `WHERE depth < 20`, or keep the ids already visited. In some databases, `UNION` instead of `UNION ALL` removes duplicate rows and can end the loop.
+- level: tradeoff
+  question: When is a recursive CTE better than adding a path column to the table?
+  weak: Always use a recursive CTE.
+  s15: "A recursive CTE needs no extra stored data and always follows the current parent links. A stored path is faster to read but you must keep it correct on every move."
+  s45: |-
+    A recursive CTE reads the live `manager_id` links, so the answer is always right. The cost is repeated joins, one per level. A stored path or a closure table makes reads cheap, but every move of a node has to update those extra columns or rows. For small or medium trees the CTE is usually enough. Measure before adding stored paths.
+  followup:
+    question: How would you show the tree indented?
+    answer: Select a `depth` column from the CTE and repeat spaces `depth` times before the name in the application or with a string function.
+
+resources:
+- title: PostgreSQL docs, "WITH Queries"
+  url: https://www.postgresql.org/docs/current/queries-with.html
+  kind: docs
+  level: builder
+  minutes: 15
+- title: PostgreSQL docs, "SELECT"
+  url: https://www.postgresql.org/docs/current/sql-select.html
+  kind: docs
+  level: builder
+  minutes: 15
