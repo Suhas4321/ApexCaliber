@@ -12,7 +12,7 @@ from app.auth import LOCAL_USER_ID, require_student, validate_hosted_settings
 from app.config import PROJECT_DIR, settings
 from app.db import Base, SessionLocal, engine
 from app.models import Draft, LessonProgress, PitchNote, Progress, Submission
-from app.routers import backup, learning, local_auth, playground, private, questions, stats, student, worlds
+from app.routers import backup, learning, local_auth, patterns, playground, private, questions, stats, student, worlds
 from app.services import backup_manager
 from app.services.content_loader import sync_content
 from app.services.learning_paths import sync_learning_paths
@@ -75,6 +75,7 @@ app.add_middleware(
 )
 app.include_router(worlds.router)
 app.include_router(learning.router)
+app.include_router(patterns.router)
 app.include_router(questions.router)
 app.include_router(stats.router)
 app.include_router(student.router)

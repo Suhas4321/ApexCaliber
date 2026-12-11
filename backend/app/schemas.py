@@ -35,6 +35,8 @@ class QuestionSummary(BaseModel):
     runner_type: str = "python_trace"
     visualizer: str
     patterns: list[str]
+    pattern: str | None = None          # canonical pattern id (content/patterns/<track>.yaml); None if the track has none
+    also_patterns: list[str] = Field(default_factory=list)
     has_content: bool
     leetcode_url: str
     progress: ProgressOut
@@ -187,3 +189,33 @@ class CheatSheetOut(BaseModel):
     triggers: list[str]
     patterns: list[CheatSheetPattern]
     solved: list[CheatSheetSolved]
+
+
+class NonPatternOut(BaseModel):
+    id: str
+    name: str
+    total: int
+    solved: int
+
+
+class PatternOut(BaseModel):
+    id: str
+    name: str
+    priority: Literal["core", "important", "advanced"]
+    order: int
+    requires: list[str]
+    lessons: list[str]
+    starters: list[str]
+    problems: list[str]
+    also_in: list[str]
+    total: int
+    solved: int
+    starters_solved: int
+
+
+class PatternsOut(BaseModel):
+    track: str
+    version: int
+    last_reviewed: str
+    non_pattern: NonPatternOut
+    patterns: list[PatternOut]
