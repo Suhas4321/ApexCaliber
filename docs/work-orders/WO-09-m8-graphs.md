@@ -96,7 +96,7 @@ One commit per lesson, in this order. `content/dsa/plan.yaml` is already correct
 
 ## Lesson 4: `dsa-m8-union-find`
 
-- **Hook (exact):** "Friend requests arrive one at a time in a hostel of 1,000 students. After each one, you must say whether two students are now in the same circle. Rebuilding every circle each time is slow. What could you update instead?"
+- **Hook (exact):** "Friend requests arrive one at a time in a hostel of 1,000 students, and after each one you must say whether two students now share a circle. Rebuilding every circle each time is slow. What could you update instead?" (Changed 11 Dec 2026: 3 sentences, so it passes D01.)
 - **The one idea:** keep a `parent` for every item; following parents up leads to the group's **root**. `find(x)` returns the root; `union(a, b)` joins the two roots. Two tricks keep it fast: **path compression** (point nodes straight at the root after a find) and **union by size** (attach the smaller group under the larger). Then each operation is almost O(1). If two ends of a new edge already share a root, that edge closes a cycle.
 - **Idea figure** (`kind: code`, `lang: text`): items 0–3; after `union(0, 1)`, `union(2, 3)`, `union(1, 3)` show the parent list and "all four share one root".
 - **Analogy (fixed):** every group picks a leader; to check two people, you ask each "who is your leader?"; to merge two groups, one leader starts reporting to the other. `breaks`: a person usually knows their leader at once; in code, `find` may climb several parents, which is why path compression points everyone at the leader directly.
