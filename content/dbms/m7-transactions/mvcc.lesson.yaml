@@ -1,0 +1,157 @@
+id: dbms-m7-mvcc
+track: dbms
+module: dbms-m7
+title: "MVCC: readers do not block writers"
+summary: An update never edits a row in place. It writes a new row version and marks the old one deleted. Each transaction reads the versions committed when its snapshot began, so readers and writers do not wait.
+tier: B
+level: builder
+fast_track: true
+position: 3
+minutes: 7
+prereqs: [dbms-m7-wal-recovery]
+sources:
+- title: "PostgreSQL docs, Concurrency Control: Introduction"
+  url: https://www.postgresql.org/docs/current/mvcc-intro.html
+- title: PostgreSQL docs, "System Columns"
+  url: https://www.postgresql.org/docs/current/ddl-system-columns.html
+
+question: "A long report is reading the accounts table while customers keep updating balances. The report does not freeze, and the customers do not wait for it. How can both touch the same rows at once?"
+
+idea:
+  text: |-
+    **MVCC** stands for multi-version concurrency control. The database keeps **several versions** of a row. An `UPDATE` writes a **new version** and leaves the old one in place.
+
+    Each version carries two stamps. **xmin** is the transaction that created it, and **xmax** is the transaction that deleted or replaced it. A transaction reads the versions that were **committed when its snapshot was taken**.
+
+    So a reader sees the old version, a writer creates the new one, and neither waits. The PostgreSQL docs put it as: reading never blocks writing, and writing never blocks reading.
+  figure:
+    kind: table
+    alt: "Two versions of one row: version 1 balance 100 created by transaction 101 and replaced by 102; version 2 balance 70 created by 102. A reader whose snapshot began before 102 committed sees only version 1."
+    caption: "Illustrative transaction numbers. After transaction 102 commits, new snapshots see version 2."
+    tables:
+    - title: "accounts, row 'asha'"
+      columns: [balance, xmin, xmax, old snapshot sees]
+      highlight: [xmax]
+      rows:
+      - cells: ["100", "101", "102", "yes"]
+        state: removed
+      - cells: ["70", "102", "empty", "no"]
+        state: added
+
+analogy:
+  text: |-
+    Imagine dated photocopies of a catalogue page. When a book is moved, the librarian does not erase the old page. They add a new dated page.
+
+    You read the copy from the day you walked in. Staff keep adding newer pages without disturbing your copy.
+  breaks: Photocopies pile up forever on a desk. In PostgreSQL the old versions are cleaned up later by `VACUUM`, which the last lesson of this module covers.
+
+example:
+  text: |-
+    A report starts at transaction 100 and sees Asha's balance as 100. Transaction 102 then updates it to 70 and commits.
+
+    The report still sees 100, because its snapshot began first. A report that starts after the commit sees 70.
+  figure:
+    kind: table
+    alt: "Which balance each reader sees: a snapshot taken before transaction 102 commits sees 100; a snapshot taken after sees 70."
+    caption: "Illustrative. The older version stays until no snapshot can need it."
+    tables:
+    - title: "what each snapshot sees"
+      columns: [snapshot taken, sees]
+      highlight: [sees]
+      rows:
+      - cells: ["before 102 commits", "100"]
+      - cells: ["after 102 commits", "70"]
+
+visual:
+  intro: The row-versions table is the same idea the simulator in the next lesson shows live, with xmin and xmax filling in as steps run.
+  figure:
+    kind: flow
+    alt: "An update creates a new row version; the old version stays for readers with an older snapshot until vacuum removes it."
+    caption: "Illustrative lifecycle of a row version."
+    nodes:
+    - {id: v1, label: Version 1, sub: balance 100}
+    - {id: up, label: UPDATE, sub: by txn 102, accent: true}
+    - {id: v2, label: Version 2, sub: balance 70}
+    - {id: vac, label: VACUUM, sub: removes old copy}
+    edges:
+    - {from: v1, to: up}
+    - {from: up, to: v2}
+    - {from: v2, to: vac, label: when unneeded}
+  predict:
+  - prompt: "A reader's snapshot began before transaction 102 committed an update to a row. What does the reader see for that row?"
+    choices:
+    - "The old version, because the update was not committed when its snapshot began"
+    - "The new version, because it is the latest"
+    - "An error"
+    answer: 0
+    reveal: "A snapshot only includes changes committed before it was taken. The reader keeps seeing the old version, even after 102 commits, for as long as its snapshot lasts."
+  - prompt: "An `UPDATE` changes one column of a row. What happens to the old row version?"
+    choices:
+    - "It stays as a dead version until VACUUM removes it"
+    - "It is overwritten immediately"
+    - "It is moved to a backup table"
+    answer: 0
+    reveal: "PostgreSQL writes a whole new row version and marks the old one with an xmax. The old one remains for older snapshots and is cleaned up later by vacuum."
+
+real_life:
+  use: |-
+    MVCC is why a **long report does not freeze your app**, and why a slow `SELECT` does not stop `UPDATE`s. It also explains **table bloat**: dead versions pile up until vacuum removes them.
+
+    You can see the stamps yourself. `SELECT xmin, xmax, * FROM accounts` shows each row's system columns. I did not run this on PostgreSQL here, since SQLite has no such columns.
+  story:
+    label: illustrative
+    text: |-
+      A nightly export read a big table for twenty minutes. Daytime customers kept writing to it the whole time, with no waits.
+
+      The cost showed up elsewhere: the table grew, because the export's old snapshot kept dead row versions from being cleaned up.
+
+engineer_note: Say "MVCC keeps several row versions stamped with xmin and xmax, and each transaction reads its own snapshot, so readers and writers do not block each other."
+
+# VERIFY: PostgreSQL docs, mvcc-intro: reading never blocks writing and writing never blocks reading; ddl-system-columns: xmin is the inserting transaction ID and xmax the deleting one
+checks:
+- prompt: "A transaction updates a row. What does PostgreSQL store?"
+  choices:
+  - "A new row version, with the old one marked deleted by this transaction"
+  - "The same row, edited in place"
+  - "Only the changed column, in a separate table"
+  answer: 0
+  explanation: Editing in place sounds natural, but it would break readers using older snapshots. A new version lets them keep reading the old one.
+- prompt: "What do xmin and xmax record on a row version?"
+  choices:
+  - "xmin is the transaction that created it, xmax the one that deleted or replaced it"
+  - "The smallest and largest values in the row"
+  - "The row's position in the table"
+  answer: 0
+  explanation: The names look like numeric min and max of data. They are transaction IDs that decide which snapshots can see the version.
+
+deck:
+- level: core
+  question: What is MVCC and what problem does it solve?
+  weak: A way to handle many users.
+  s15: "Multi-version concurrency control keeps several versions of a row, so readers use a snapshot and never block writers, and writers never block readers."
+  s45: |-
+    An update writes a new row version and marks the old one with the updating transaction as xmax. Each transaction reads the versions committed when its snapshot began, so a long read sees a steady picture while writes continue. The price is that old versions must be cleaned up later by vacuum, and long-open transactions delay that cleanup.
+  followup:
+    question: Do two writers to the same row still wait?
+    answer: Yes. MVCC removes read-write blocking, but two updates to the same row still queue, one after the other.
+- level: why
+  question: Why does MVCC lead to table bloat?
+  weak: It stores too much.
+  s15: "Every update leaves a dead old version behind. Until vacuum removes it, the table and its indexes carry extra data."
+  s45: |-
+    Because updates and deletes never remove the old version at once, dead versions accumulate. Vacuum reclaims them, but only once no running transaction could still need them. A transaction left open for hours holds that line back, so dead rows pile up and the table grows. Short transactions and healthy autovacuum keep bloat in check.
+  followup:
+    question: Is it the same in MySQL InnoDB?
+    answer: InnoDB also keeps old versions for snapshots, but it stores them in undo logs and keeps the latest version in the table. The details differ, so say which engine you mean.
+
+resources:
+- title: "PostgreSQL docs, Concurrency Control: Introduction"
+  url: https://www.postgresql.org/docs/current/mvcc-intro.html
+  kind: docs
+  level: builder
+  minutes: 5
+- title: "Phil Eaton, Implementing MVCC and major SQL isolation levels"
+  url: https://notes.eatonphil.com/2024-05-16-mvcc.html
+  kind: article
+  level: advanced
+  minutes: 20

@@ -27,6 +27,7 @@ from app.services.backup_manager import auto_dump
 from app.services.progress_service import get_or_create_progress, progress_out, question_summary
 from app.services.spaced_repetition import next_review_interval
 from app.routers.learning import practice_lessons, required_lessons
+from app.services.prep_sets import in_any_prep_set
 
 router = APIRouter(prefix="/api/questions", tags=["questions"])
 
@@ -97,7 +98,9 @@ def run_code(slug: str, body: RunIn, session: Session = Depends(get_session), us
     question = _question(session, slug, user_id)
     required = required_lessons(session, slug, user_id)
     old_progress = session.get(Progress, (user_id, slug))
-    if required and not all(item["mastered"] for item in required) and not (old_progress and old_progress.solved):
+    if required and not all(item["mastered"] for item in required) and not (old_progress and old_progress.solved) \
+            and not in_any_prep_set(question.citadel_id, slug):
+        # Owner decision (11 Dec 2026): lessons are offered, never required, for interview-set problems.
         raise HTTPException(409, "Complete the linked concept lessons before this challenge")
     content = _content(question)
     spec, tests, reference, default_trace = _target_spec(content, body.target)

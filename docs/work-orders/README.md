@@ -39,6 +39,10 @@ You are the implementation worker. You start with no memory of earlier conversat
   ```
 - Last commit of the order: delete any `*.lesson.draft.yaml` your order says to replace, with message `content(dsa-m3): remove replaced drafts`.
 
+## Status lines (everyone)
+
+When a work order is implemented, reviewed, merged or signed off, add one line to its header and its row in [`QUEUE.md`](./QUEUE.md) in the same commit. The worker writes "implemented"; the reviewer writes the verdict and "merged".
+
 ## Before you report "done"
 
 Run these from the project root, in order. Paste the full output of each into your report.

@@ -1,0 +1,154 @@
+id: dbms-m6-planner-stats
+track: dbms
+module: dbms-m6
+title: "Why the planner ignores your index"
+summary: The planner picks plans from statistics about your data. If they are stale, or a filter matches most rows, it may skip your index. ANALYZE refreshes the statistics and pg_stat_statements finds slow queries.
+tier: B
+level: advanced
+position: 2
+minutes: 7
+prereqs: [dbms-m6-explain]
+sources:
+- title: PostgreSQL docs, "Statistics Used by the Planner"
+  url: https://www.postgresql.org/docs/current/planner-stats.html
+- title: PostgreSQL docs, "pg_stat_statements"
+  url: https://www.postgresql.org/docs/current/pgstatstatements.html
+
+question: "You created the perfect index, yet EXPLAIN still shows a sequential scan. Is the planner broken, or is it making a choice you can explain?"
+
+idea:
+  text: |-
+    The planner does not look at your data when it plans. It reads **statistics**: a stored summary of each column, such as how many rows, how many distinct values and which values are common. It uses them to **estimate** how many rows a filter returns, which is its **selectivity**.
+
+    If the estimate says most rows match, a sequential scan really is cheaper than an index. If the estimate is wrong because the statistics are old, the plan can be wrong too.
+
+    `ANALYZE` recollects the statistics. Autovacuum runs it for you, but right after a bulk load or a big change you may need to run it yourself.
+  figure:
+    kind: flow
+    alt: "ANALYZE samples the table into statistics; the planner reads the statistics to estimate rows; the estimate decides the plan."
+    caption: "The planner never reads the table to plan. It reads the summary."
+    nodes:
+    - {id: tbl, label: Table, sub: the real rows}
+    - {id: st, label: Statistics, sub: ANALYZE writes}
+    - {id: pl, label: Planner, sub: estimates rows, accent: true}
+    - {id: plan, label: Plan, sub: scan or index}
+    edges:
+    - {from: tbl, to: st, label: sampled}
+    - {from: st, to: pl}
+    - {from: pl, to: plan}
+
+analogy:
+  text: |-
+    A satnav plans with its map. If the map is old, it routes you down a road that is now closed.
+
+    Refreshing the map fixes the route. `ANALYZE` is that refresh.
+  breaks: A satnav map changes without your table changing. Table statistics are a sample that can also be slightly off even when fresh, so a small gap is normal and only a big gap is a problem.
+
+example:
+  text: |-
+    Imagine a table just loaded with 50,000 rows for status `shipped`, while the statistics still say the table is nearly empty. The planner expects about 1 row and picks a plan built for that.
+
+    The query then returns 50,000. After `ANALYZE` the estimate is close to the truth and the planner picks a plan built for many rows.
+  figure:
+    kind: bars
+    unit: plain
+    caption: "Illustrative numbers: estimated rows against actual rows before ANALYZE."
+    alt: "Bar chart: the planner estimated 1 row but the query returned 50000."
+    bars:
+    - label: estimated
+      value: 1
+    - label: actual
+      value: 50000
+
+visual:
+  intro: A filter that matches most of the table makes an index slower than a plain scan. The planner knows this, if its statistics are fresh.
+  figure:
+    kind: table
+    alt: "Rule of thumb: a filter matching a tiny share of rows favours an index scan, a moderate share a bitmap scan, and most of the table a sequential scan."
+    caption: "A rule of thumb, not exact thresholds. The planner compares estimated costs."
+    tables:
+    - title: "share of rows matched, likely plan"
+      columns: [share matched, likely plan]
+      highlight: [likely plan]
+      rows:
+      - cells: ["a tiny share", "Index Scan"]
+      - cells: ["a moderate share", "Bitmap Heap Scan"]
+      - cells: ["most of the table", "Seq Scan"]
+  predict:
+  - prompt: "A column `status` is 'shipped' for 95 percent of rows. You run `WHERE status = 'shipped'` and the plan is a Seq Scan, though status has an index. Is the planner wrong?"
+    choices:
+    - "Probably not: when almost every row matches, reading the table once is cheaper"
+    - "Yes, it must always use an index"
+    - "Yes, the index is corrupt"
+    answer: 0
+    reveal: "An index finds a few rows fast, but each match is a jump to the table. For 95 percent of rows, a straight pass costs less, so the scan is the right choice."
+  - prompt: "You bulk-load a million rows, then your queries get slow plans. What is a good first step?"
+    choices:
+    - "Run `ANALYZE` on the table"
+    - "Restart the server"
+    - "Drop every index"
+    answer: 0
+    reveal: "After a big load the statistics describe the old table. `ANALYZE` refreshes them so row estimates, and therefore plans, match the new data."
+
+real_life:
+  use: |-
+    To find which queries to tune, enable the `pg_stat_statements` extension. It records, for each normalised query, the number of calls and the total and mean time, so you can sort by total time and fix the worst first.
+
+    To fix a bad estimate, run `ANALYZE`, then compare estimated and actual rows again. If they are still far apart, the cause may be correlated columns or a skewed value, which need deeper tools.
+  story:
+    label: illustrative
+    text: |-
+      A nightly job loaded a table and then ran a report that took an hour. The same report took a minute the next morning.
+
+      The cause was stale statistics right after the load. Adding an `ANALYZE` step after the load fixed the report.
+
+engineer_note: Say "the planner works from statistics, so I run ANALYZE after bulk changes, compare estimated and actual rows, and use pg_stat_statements to find which queries are worth tuning."
+
+# VERIFY: pg_stat_statements must be listed in shared_preload_libraries and created with CREATE EXTENSION; it records calls, total_exec_time and mean_exec_time per normalised query (PostgreSQL docs, pgstatstatements)
+checks:
+- prompt: "An index exists on `status`, and the plan is a Seq Scan on a filter that matches 90 percent of the rows. What is the best reading?"
+  choices:
+  - "The planner chose well: most rows match, so scanning is cheaper"
+  - "The index must be rebuilt"
+  - "The query needs a hint to force the index"
+  answer: 0
+  explanation: Forcing the index feels right because indexes are meant to be used. But for most rows each jump to the table costs extra, so the scan wins.
+- prompt: "Which tool tells you which queries use the most total time across the server?"
+  choices:
+  - "pg_stat_statements"
+  - "EXPLAIN on one query"
+  - "VACUUM FULL"
+  answer: 0
+  explanation: EXPLAIN looks at one query you already picked, which is why it is tempting. pg_stat_statements records every query's calls and time, so you can choose which to look at.
+
+deck:
+- level: core
+  question: Why might PostgreSQL ignore an index?
+  weak: The planner is dumb.
+  s15: "The filter matches too many rows, so a scan is cheaper, or the statistics are stale and the estimate is wrong. Check selectivity and run ANALYZE."
+  s45: |-
+    The planner estimates row counts from statistics and compares the cost of each plan. An index loses when a large share of the table matches, because each match is a jump into the table. It can also lose when statistics are out of date, so the estimate is far from the truth. Compare estimated and actual rows, run `ANALYZE`, and only then consider changing the index or query.
+  followup:
+    question: What is selectivity?
+    answer: The share of rows a condition keeps. High selectivity means few rows, which is when an index pays off.
+- level: tradeoff
+  question: How do you find which queries to tune?
+  weak: Look at the slow ones.
+  s15: "Use pg_stat_statements to list queries by total time, calls and mean time. Fix the biggest total first, then read its plan with EXPLAIN ANALYZE."
+  s45: |-
+    A query that takes 2 seconds once a day matters less than one that takes 5 milliseconds a million times. `pg_stat_statements` groups identical queries and sums their time, so you sort by total time to see the real cost. Then you read the plan of the worst few. It must be set in `shared_preload_libraries` and created as an extension first.
+  followup:
+    question: Does ANALYZE lock the table?
+    answer: It takes a light lock and reads a sample, so it is usually safe to run on a live table. Autovacuum already runs it when enough rows have changed.
+
+resources:
+- title: PostgreSQL docs, "Statistics Used by the Planner"
+  url: https://www.postgresql.org/docs/current/planner-stats.html
+  kind: docs
+  level: advanced
+  minutes: 12
+- title: PostgreSQL docs, "pg_stat_statements"
+  url: https://www.postgresql.org/docs/current/pgstatstatements.html
+  kind: docs
+  level: advanced
+  minutes: 12

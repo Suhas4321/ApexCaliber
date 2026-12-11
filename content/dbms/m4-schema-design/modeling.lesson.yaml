@@ -1,0 +1,172 @@
+id: dbms-m4-modeling
+track: dbms
+module: dbms-m4
+title: "Modelling relationships: 1:1, 1:N and M:N"
+summary: A relationship is one-to-one, one-to-many or many-to-many. One-to-many puts a foreign key on the many side, and many-to-many needs a third table. Soft delete and audit columns are two common extras.
+tier: B
+level: builder
+position: 4
+minutes: 7
+prereqs: [dbms-m4-normal-forms]
+sources:
+- title: PostgreSQL docs, "Constraints"
+  url: https://www.postgresql.org/docs/current/ddl-constraints.html
+- title: PostgreSQL docs, "CREATE TABLE"
+  url: https://www.postgresql.org/docs/current/sql-createtable.html
+
+question: "A blog has users, posts and tags. A user writes many posts, and a post can carry many tags, and a tag is on many posts. Which of these links needs a table of its own?"
+
+idea:
+  text: |-
+    A relationship has a shape.
+
+    - **One-to-one (1:1):** a user has one profile.
+    - **One-to-many (1:N):** a user has many posts.
+    - **Many-to-many (M:N):** a post has many tags and a tag is on many posts.
+
+    For 1:N, put a foreign key on the **many** side, so `posts.user_id` points at `users.id`. For 1:1, make that foreign key also the primary key, so a user can have only one profile. For M:N, add a **junction table**, such as `post_tags(post_id, tag_id)`, with both columns together as its key.
+  figure:
+    kind: schema
+    alt: "Five tables. profiles has user_id as both primary key and foreign key to users. posts has a user_id foreign key to users. post_tags has post_id and tag_id as a combined primary key, each a foreign key to posts and tags."
+    caption: "profiles is 1:1 with users, posts is 1:N, and post_tags links posts and tags as M:N."
+    tables:
+    - name: users
+      columns:
+      - {name: id, type: integer, key: PK}
+      - {name: email, type: text, key: UNIQUE}
+      - {name: deleted_at, type: timestamptz}
+    - name: profiles
+      columns:
+      - {name: user_id, type: integer, key: PK FK, ref: users.id}
+      - {name: bio, type: text}
+    - name: posts
+      columns:
+      - {name: id, type: integer, key: PK}
+      - {name: user_id, type: integer, key: FK, ref: users.id}
+      - {name: title, type: text}
+      - {name: created_at, type: timestamptz}
+    - name: tags
+      columns:
+      - {name: id, type: integer, key: PK}
+      - {name: name, type: text, key: UNIQUE}
+    - name: post_tags
+      columns:
+      - {name: post_id, type: integer, key: PK FK, ref: posts.id}
+      - {name: tag_id, type: integer, key: PK FK, ref: tags.id}
+
+analogy:
+  text: |-
+    Think of a school. A student has one ID card, so that is one-to-one. A teacher has many students, so that is one-to-many.
+
+    Students and clubs are many-to-many, so the school keeps a membership list that records each pair.
+  breaks: A school list is written by hand. In a database the junction table's combined key stops the same pair being listed twice.
+
+example:
+  text: |-
+    Two extras show up in almost every schema. **Soft delete** keeps the row and sets a `deleted_at` time instead of removing it. **Audit columns**, such as `created_at` and `updated_at`, record when a row was made and last changed.
+
+    Take three users where Ben is soft-deleted. `SELECT COUNT(*)` still sees 3 rows, but `WHERE deleted_at IS NULL` returns 2 users. Every query must add that filter, or deleted rows reappear.
+  figure:
+    kind: table
+    alt: "Three users. Ben has a deleted_at date and is soft-deleted. Asha and Chen have NULL deleted_at."
+    caption: "Run in SQLite on 11 Dec 2026. Ben is hidden by a filter, not removed."
+    tables:
+    - title: "users with soft delete"
+      columns: [id, name, deleted_at]
+      highlight: [deleted_at]
+      rows:
+      - cells: [1, Asha, null]
+      - cells: [2, Ben, "2026-12-11"]
+        state: removed
+        note: soft-deleted
+      - cells: [3, Chen, null]
+
+visual:
+  intro: Soft delete keeps the row, so a plain count and a filtered count disagree.
+  figure:
+    kind: bars
+    unit: plain
+    caption: "Rows in the users table above (run in SQLite, 11 Dec 2026)."
+    alt: "Bar chart: 3 rows are stored, and 2 rows are visible after filtering on deleted_at IS NULL."
+    bars:
+    - label: stored rows
+      value: 3
+    - label: not deleted
+      value: 2
+  predict:
+  - prompt: "A post can have many tags and a tag can be on many posts. How many tables do you need for posts, tags and their links?"
+    choices:
+    - "3"
+    - "2"
+    - "1"
+    answer: 0
+    reveal: "One table for posts, one for tags, and a junction table `post_tags` that holds each pair. Two tables cannot hold a many-to-many link without repeating data."
+  - prompt: "The users table has 3 rows and 1 of them has `deleted_at` set. What does `SELECT COUNT(*) FROM users` return?"
+    choices:
+    - "2"
+    - "3"
+    - "1"
+    answer: 1
+    reveal: "`COUNT(*)` counts every row, including the soft-deleted one. Only `WHERE deleted_at IS NULL` hides it."
+
+real_life:
+  use: |-
+    Use **a foreign key on the many side** for 1:N, and **a junction table** for M:N. Add `created_at` and `updated_at` to tables you will want to debug or audit.
+
+    Soft delete suits data you may need back or must keep for records. It adds a filter to every query, so many teams use it only where it earns its keep.
+  story:
+    label: illustrative
+    text: |-
+      A club app soft-deleted members who left. A report forgot the filter and counted them as active.
+
+      The team put the filter in a view that every report used.
+
+engineer_note: Say "1:N puts the foreign key on the many side, M:N needs a junction table, and soft delete means every query needs a deleted_at filter, so I hide it in a view."
+
+checks:
+- prompt: "Users have a UNIQUE email, and you use soft delete. Ben is soft-deleted, then signs up again with the same email. What happens?"
+  choices:
+  - "The new row is accepted, because the old one is deleted"
+  - "The database refuses it, because the soft-deleted row still holds that email"
+  - "The old row is removed automatically"
+  answer: 1
+  explanation: It is tempting to think a deleted user no longer counts. But soft delete keeps the row, so the UNIQUE rule still sees the old email. Plan for it, for example by freeing the email when you soft-delete.
+- prompt: "Students can join many clubs, and each club has many students. Where do you store which student is in which club?"
+  choices:
+  - "A club_id column on students"
+  - "A junction table with one row per student and club pair"
+  - "A text column of club names"
+  answer: 1
+  explanation: A column on students allows only one club, or a messy list. A junction table holds one row per pair, so a student can join any number of clubs.
+
+deck:
+- level: core
+  question: How do you model one-to-many and many-to-many relationships?
+  weak: With foreign keys.
+  s15: "One-to-many: put a foreign key on the many side. Many-to-many: add a junction table with a foreign key to each side, and make the pair its primary key."
+  s45: |-
+    For one-to-many, such as a user and their posts, the many side holds the foreign key: `posts.user_id`. For one-to-one, make the foreign key the primary key too, so there is at most one row. For many-to-many, such as posts and tags, you add a junction table `post_tags(post_id, tag_id)`. Its primary key is the pair, so the same link cannot be stored twice.
+  followup:
+    question: How would you store when each tag was added to a post?
+    answer: Add a column to the junction table, such as `added_at`. A junction table can carry facts about the link itself.
+- level: tradeoff
+  question: What are the costs of soft delete?
+  weak: There are no costs.
+  s15: "Every query must filter out deleted rows. UNIQUE rules still count deleted rows. Tables grow because rows are never removed."
+  s45: |-
+    Soft delete keeps a row and marks it with `deleted_at`. You can undo a delete and keep history. But every query needs `WHERE deleted_at IS NULL`, and forgetting it brings deleted rows back. A `UNIQUE` column still sees deleted rows. The table also keeps growing. A view that applies the filter, and a clear plan for unique columns, reduce those costs.
+  followup:
+    question: What is the alternative to soft delete?
+    answer: A hard delete, with the old row copied to an archive or audit table if you need history.
+
+resources:
+- title: PostgreSQL docs, "Constraints"
+  url: https://www.postgresql.org/docs/current/ddl-constraints.html
+  kind: docs
+  level: builder
+  minutes: 15
+- title: PostgreSQL docs, "CREATE TABLE"
+  url: https://www.postgresql.org/docs/current/sql-createtable.html
+  kind: docs
+  level: builder
+  minutes: 15

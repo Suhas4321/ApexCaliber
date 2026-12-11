@@ -1,0 +1,179 @@
+id: dbms-m1-aggregates
+track: dbms
+module: dbms-m1
+title: "Aggregates, GROUP BY and HAVING"
+summary: Aggregate functions turn many rows into one number per group. COUNT(*) counts every row, COUNT(col) skips NULL, and WHERE filters rows before GROUP BY while HAVING filters groups after.
+tier: B
+level: beginner
+fast_track: true
+position: 3
+minutes: 7
+prereqs: [dbms-m1-logical-order]
+sources:
+- title: PostgreSQL docs, "Aggregate Functions"
+  url: https://www.postgresql.org/docs/current/functions-aggregate.html
+- title: PostgreSQL docs, "SELECT"
+  url: https://www.postgresql.org/docs/current/sql-select.html
+
+question: "Your `orders` table has five rows, and order 13 has `customer_id = NULL`. Why does `SELECT COUNT(*) FROM orders` return `5`, while `SELECT COUNT(customer_id) FROM orders` returns `4`?"
+
+idea:
+  text: |-
+    An **aggregate function** combines many rows into one value: `COUNT`, `SUM`, `AVG`, `MIN` and `MAX`.
+
+    `COUNT(*)` counts **every row**, even if some columns are `NULL` (unknown). `COUNT(col)` skips rows where `col` is `NULL`, so `COUNT(customer_id)` counts only the four orders with a known customer.
+
+    `SUM` and `AVG` also ignore `NULL`. That matters for `AVG`: if one of four staff has a `NULL` bonus, `AVG(bonus)` divides the sum by **3**, not 4.
+  figure:
+    kind: table
+    alt: "Four bonus rows (Asha 1000, Ben 2000, Chen NULL, Dina 3000) summarized as COUNT(*) 4, COUNT(bonus) 3, SUM 6000 and AVG 2000."
+    caption: "COUNT(*) counts Chen's row; COUNT(bonus), SUM and AVG all skip Chen's NULL."
+    step: "COUNT(*), COUNT(bonus), SUM, AVG"
+    tables:
+    - title: bonuses
+      columns: [name, bonus]
+      highlight: [bonus]
+      rows:
+      - cells: [Asha, 1000]
+      - cells: [Ben, 2000]
+      - cells: [Chen, null]
+        note: skipped by col aggregates
+      - cells: [Dina, 3000]
+    - title: summary
+      columns: [count_all, count_bonus, total, avg_bonus]
+      rows:
+      - cells: [4, 3, 6000, 2000]
+
+analogy:
+  text: |-
+    Think of sorting library slips into piles—one pile per member—and counting each pile. `GROUP BY` builds the piles, and `COUNT` or `SUM` gives one summary card per pile.
+
+    If you discard damaged slips first (`WHERE`), then group the rest (`GROUP BY`), and finally keep only big piles (`HAVING`), each step happens in order.
+  breaks: |-
+    A person counting a pile counts every slip, blank or not. SQL does that only for `COUNT(*)`; `COUNT(col)`, `SUM` and `AVG` skip the blanks (`NULL`) without telling you.
+
+example:
+  text: |-
+    Suppose we want big spenders from `orders`: only orders of at least 100 count, and we only want customers whose total reaches 200.
+
+    `WHERE amount >= 100` runs first and drops orders 12 (90) and 13 (60). `GROUP BY customer_id` makes three groups: customer 1 (300), customer 2 (150) and customer 4 (200).
+
+    `HAVING SUM(amount) >= 200` runs after grouping, so it drops customer 2 (150) and keeps customers 1 and 4.
+  figure:
+    kind: code
+    alt: "SQL query filtering orders with WHERE amount >= 100, grouping by customer_id, and filtering groups with HAVING SUM(amount) >= 200."
+    lang: sql
+    code: |-
+      SELECT customer_id,
+             COUNT(*) AS orders,
+             SUM(amount) AS total
+      FROM orders
+      WHERE amount >= 100
+      GROUP BY customer_id
+      HAVING SUM(amount) >= 200
+      ORDER BY total DESC;
+
+visual:
+  intro: "Trace the five orders through `WHERE amount >= 100`, `GROUP BY customer_id` and `HAVING SUM(amount) >= 200`."
+  figure:
+    kind: table
+    alt: "Five orders reduced to two customer totals: customer 1 with 1 order totalling 300, and customer 4 with 1 order totalling 200."
+    caption: Orders 12 and 13 fail WHERE; customer 2 (150) fails HAVING; customers 1 and 4 remain.
+    step: "WHERE -> GROUP BY -> HAVING"
+    tables:
+    - title: orders
+      columns: [id, customer_id, amount]
+      rows:
+      - cells: [10, 1, 300]
+      - cells: [11, 2, 150]
+        state: removed
+        note: "HAVING: 150 < 200"
+      - cells: [12, 2, 90]
+        state: removed
+        note: "90 < 100 in WHERE"
+      - cells: [13, null, 60]
+        state: removed
+        note: "60 < 100 in WHERE"
+      - cells: [14, 4, 200]
+    - title: result
+      columns: [customer_id, orders, total]
+      rows:
+      - cells: [1, 1, 300]
+      - cells: [4, 1, 200]
+  predict:
+  - prompt: "The five orders have `customer_id` values `1, 2, 2, NULL, 4`. How many groups does `SELECT customer_id, COUNT(*) FROM orders GROUP BY customer_id` return?"
+    choices:
+    - "3, because NULL is skipped"
+    - "4, because the NULL rows form one group"
+    - "5, one per order"
+    answer: 1
+    reveal: "Customer 2's two orders form one group, so 1, 2 and 4 give three groups. Unlike `=`, GROUP BY puts all NULL keys together, so order 13 makes a fourth group. Add `WHERE customer_id IS NOT NULL` if you don't want it."
+
+real_life:
+  use: |-
+    Dashboards and billing summaries live on `GROUP BY`: orders per day, revenue per customer, errors per service. Knowing that `COUNT(col)` and `AVG(col)` ignore `NULL` prevents silent miscounts when optional fields appear.
+  story:
+    label: illustrative
+    text: |-
+      A support dashboard reported an average ticket rating of 4.8 out of 5 using `AVG(rating)`. Management assumed almost every customer was delighted.
+
+      In fact, 70% of tickets had no rating (`NULL`), and `AVG(rating)` silently skipped them. Switching to `COUNT(*)` alongside `COUNT(rating)` showed both the average and how few people answered.
+
+engineer_note: Use `WHERE` to drop rows before grouping and `HAVING` to drop groups after. `COUNT(col)`, `SUM`, `AVG`, `MIN` and `MAX` skip `NULL`; only `COUNT(*)` counts every row.
+
+checks:
+- prompt: "An `orders` table has 5 rows, and one row has `customer_id = NULL`. Which query returns `5`?"
+  choices:
+  - "SELECT COUNT(DISTINCT customer_id) FROM orders"
+  - "SELECT COUNT(customer_id) FROM orders"
+  - "SELECT COUNT(*) FROM orders"
+  answer: 2
+  explanation: "`COUNT(customer_id)` and `COUNT(DISTINCT customer_id)` look tempting, but both ignore NULLs and return 4 or 3. `COUNT(*)` counts rows regardless of NULLs, returning 5."
+- prompt: "Why can't you write `WHERE SUM(amount) >= 200`?"
+  choices:
+  - SUM cannot be compared with >=
+  - WHERE filters single rows before GROUP BY builds the groups
+  - SUM only works inside ORDER BY
+  answer: 1
+  explanation: WHERE runs before GROUP BY, so no groups or sums exist yet. Put conditions on aggregates in HAVING, which runs after GROUP BY.
+
+deck:
+- level: core
+  question: What is the difference between `COUNT(*)` and `COUNT(col)`?
+  weak: COUNT(*) is faster and counts everything.
+  s15: "`COUNT(*)` counts every row in the group, even if every column is NULL. `COUNT(col)` counts only rows where `col` is not NULL."
+  s45: |-
+    `COUNT(*)` asks how many rows reached the group, regardless of what values sit inside them. `COUNT(col)` checks the named column on each row and skips any row where that column is NULL. The same NULL-skipping rule applies to `SUM(col)`, `AVG(col)`, `MIN(col)` and `MAX(col)`. For `AVG`, skipping NULL means the denominator is `COUNT(col)`, not `COUNT(*)`, which changes the average whenever NULLs are present.
+  followup:
+    question: What does `AVG(col)` return if every row in the group is NULL?
+    answer: It returns NULL, not 0, because there are zero known values to average. Use `COALESCE(AVG(col), 0)` if you want 0.
+- level: why
+  question: How do `WHERE` and `HAVING` differ, and why do both exist?
+  weak: HAVING is like WHERE for aggregates.
+  s15: "`WHERE` filters individual rows before `GROUP BY` runs. `HAVING` filters the grouped rows after `GROUP BY` has computed aggregates like `COUNT(*)` or `SUM(amount)`."
+  s45: |-
+    In SQL's logical order, `WHERE` runs before `GROUP BY`. At that point, only individual rows exist, so `WHERE` can test raw columns (`amount >= 100`) and discard rows early, but it can't reference aggregates. `GROUP BY` then collapses rows with matching keys into one group each, and `HAVING` filters those finished groups (`SUM(amount) >= 200`). Having both lets you shrink the input rows first and then filter the summaries.
+  followup:
+    question: Can you select a column that isn't in `GROUP BY` and isn't inside an aggregate?
+    answer: No in PostgreSQL and standard SQL—PostgreSQL raises an error because the column could have different values in one group. (MySQL without `ONLY_FULL_GROUP_BY` or SQLite may pick an arbitrary row's value.)
+- level: tradeoff
+  question: When computing an average over optional values like ratings or bonuses, should you wrap the column in `COALESCE(col, 0)`?
+  weak: Yes, NULL is 0.
+  s15: Only if NULL actually means zero. Leave it as NULL when missing means "not answered" or "not recorded", because `AVG(COALESCE(col, 0))` pulls the average down by counting unanswered rows as zero.
+  s45: |-
+    Whether to treat NULL as 0 depends on the domain. For a customer satisfaction score, a skipped survey isn't a 0-star review, so `AVG(rating)` (paired with `COUNT(rating)` vs `COUNT(*)`) is honest. For an optional monthly sales bonus where no entry means zero payout, `AVG(COALESCE(bonus, 0))` gives the true average payout per employee. Decide before aggregating, because `AVG` silently ignores NULLs by default.
+  followup:
+    question: Does `GROUP BY` put all NULL keys into one group or separate groups?
+    answer: One group. Unlike `=` comparisons, `GROUP BY` treats all NULL values in the grouping column as belonging to the same group.
+
+resources:
+- title: PostgreSQL docs, "Aggregate Functions"
+  url: https://www.postgresql.org/docs/current/functions-aggregate.html
+  kind: docs
+  level: beginner
+  minutes: 10
+- title: PostgreSQL docs, "SELECT"
+  url: https://www.postgresql.org/docs/current/sql-select.html
+  kind: docs
+  level: builder
+  minutes: 15

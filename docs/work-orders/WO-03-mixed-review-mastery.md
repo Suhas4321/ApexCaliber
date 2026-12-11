@@ -1,7 +1,9 @@
 # WO-03: Mixed Review, pattern mastery, review list, events
 
 > Read [`README.md`](./README.md) and the "Backend rules" in [`WO-01`](./WO-01-pattern-tags.md#backend-rules-apply-to-wo-01-wo-02-wo-03).
-> Branch: `wo/03-mixed-review` from `feat/dsa-concept-first` **after WO-01 and WO-02 are merged into it**. Released by the owner on: ____
+> Branch: `wo/03-mixed-review` from `feat/dsa-concept-first` **after WO-01 and WO-02 are merged into it**. Released by the owner on: 11 Dec 2026
+>
+> **Review 11 Dec 2026 · gate 6/7 (G1 failed only because Claude's UI-2 commit landed on the base after the branch was cut) · ACCEPT.** Implemented by Antigravity (`9eab68f`, `f2eed12`), merged `aba7d58`. 2 queries for a Mixed Review round; items carry only slug/title/lc/difficulty/choices; timed = Easy/Medium, 1200 s. Breaking the 7-day rule or the spotted rule turns tests red. Fixes: none.
 
 ## Goal
 

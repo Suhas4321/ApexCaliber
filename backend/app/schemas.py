@@ -198,6 +198,11 @@ class NonPatternOut(BaseModel):
     solved: int
 
 
+class SpottingOut(BaseModel):
+    last3_correct: int
+    last3_total: int
+
+
 class PatternOut(BaseModel):
     id: str
     name: str
@@ -211,6 +216,8 @@ class PatternOut(BaseModel):
     total: int
     solved: int
     starters_solved: int
+    level: Literal["none", "started", "practised", "spotted", "strong"]
+    spotting: SpottingOut
 
 
 class PatternsOut(BaseModel):
@@ -286,3 +293,43 @@ class PrepSetsOut(BaseModel):
     choice: PrepChoiceOut | None
     outcome_prompt: str | None
     sets: list[PrepSetOut]
+
+
+class PatternChoiceOut(BaseModel):
+    id: str
+    name: str
+
+
+class MixedReviewItemOut(BaseModel):
+    slug: str
+    title: str
+    lc: int
+    difficulty: str
+    choices: list[PatternChoiceOut]
+
+
+class MixedReviewOut(BaseModel):
+    ready: bool
+    reason: str | None = None
+    timed: bool = False
+    time_limit_seconds: int | None = None
+    items: list[MixedReviewItemOut] = Field(default_factory=list)
+
+
+class GuessIn(BaseModel):
+    slug: str
+    guessed: str
+    timed: bool = False
+    elapsed_seconds: int | None = Field(default=None, ge=0, le=7200)
+
+
+class GuessOut(BaseModel):
+    correct: bool
+    pattern: PatternChoiceOut
+    also_patterns: list[str]
+    lessons: list[str]
+
+
+class EventIn(BaseModel):
+    name: str
+    props: dict[str, str | int | float | bool | None] = Field(default_factory=dict)

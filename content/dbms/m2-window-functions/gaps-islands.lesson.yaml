@@ -1,0 +1,166 @@
+id: dbms-m2-gaps-islands
+track: dbms
+module: dbms-m2
+title: "Gaps and islands: streaks in a column"
+summary: To find unbroken runs, subtract each row's position from its value. Rows in one run get the same difference, so GROUP BY that difference gives each streak's start, end and length.
+tier: B
+level: advanced
+position: 4
+minutes: 7
+prereqs: [dbms-m2-ranking]
+sources:
+- title: PostgreSQL docs, "Window Functions" (built-in list)
+  url: https://www.postgresql.org/docs/current/functions-window.html
+- title: PostgreSQL docs, "SELECT"
+  url: https://www.postgresql.org/docs/current/sql-select.html
+
+question: "A learner logged in on days 1, 2, 3, 5, 6 and 9. Your app must show the longest streak without counting loops in code. What single number, built from each row's position, marks which rows belong to one unbroken run?"
+
+idea:
+  text: |-
+    A **streak** is a run of values that go up by exactly 1. A **gap** is a missing value between two runs. The runs are called **islands**.
+
+    Number the rows with `ROW_NUMBER()` and subtract that number from each value. Inside one island both rise together, so the difference **stays the same**. At a gap the value jumps ahead, so the difference changes.
+
+    Then `GROUP BY` the difference. `MIN`, `MAX` and `COUNT` give each island's start, end and length.
+  figure:
+    kind: table
+    alt: "Six login days with their row numbers and the difference. Days 1, 2 and 3 have difference 0, days 5 and 6 have difference 1, and day 9 has difference 3."
+    caption: "day minus row number. The difference stays the same inside a streak and jumps at a gap."
+    tables:
+    - title: "logins"
+      columns: [day, row_number, grp]
+      highlight: [grp]
+      rows:
+      - cells: [1, 1, 0]
+        group: 1
+      - cells: [2, 2, 0]
+        group: 1
+      - cells: [3, 3, 0]
+        group: 1
+      - cells: [5, 4, 1]
+        group: 2
+      - cells: [6, 5, 1]
+        group: 2
+      - cells: [9, 6, 3]
+        group: 3
+
+analogy:
+  text: |-
+    Picture a row of dominoes numbered by day. Where a domino is missing, the line breaks.
+
+    Counting each unbroken run of standing dominoes tells you the longest streak.
+  breaks: Dominoes have a physical gap you can see. In SQL the gap only shows up as a jump in the difference, so duplicate days must be removed first.
+
+example:
+  text: |-
+    The query numbers the rows, takes `day - ROW_NUMBER()` as `grp`, and groups on it. It returns three islands: days 1 to 3 (streak of 3), days 5 to 6 (streak of 2) and day 9 alone (streak of 1).
+
+    To list the **gaps** instead, use `LAG(day)` to see the previous day. Wherever `day - prev_day > 1`, days `prev_day + 1` to `day - 1` are missing. Here that gives days 4, and 7 to 8.
+  figure:
+    kind: code
+    lang: sql
+    alt: "SQL that groups logins by day minus ROW_NUMBER and returns each streak's start day, end day and length."
+    code: |-
+      SELECT MIN(day) AS start_day,
+             MAX(day) AS end_day,
+             COUNT(*) AS streak
+      FROM (
+        SELECT day,
+               day - ROW_NUMBER() OVER (ORDER BY day) AS grp
+        FROM logins
+      ) AS t
+      GROUP BY grp
+      ORDER BY start_day;
+
+visual:
+  intro: The same six logins give three islands. The bars show how long each streak is.
+  figure:
+    kind: bars
+    unit: plain
+    caption: "Streak length for each island (run in SQLite, 11 Dec 2026)."
+    alt: "Bar chart of streak lengths: days 1 to 3 is 3, days 5 to 6 is 2, day 9 is 1."
+    bars:
+    - label: "days 1 to 3"
+      value: 3
+    - label: "days 5 to 6"
+      value: 2
+    - label: "day 9"
+      value: 1
+  predict:
+  - prompt: "Logins are on days 1, 2, 3, 5 and 6. What is `day - ROW_NUMBER() OVER (ORDER BY day)` for day 5?"
+    choices:
+    - "0"
+    - "1"
+    - "4"
+    answer: 1
+    reveal: "Day 5 is the 4th row, so `5 - 4 = 1`. Days 1 to 3 give 0, so day 5 starts a new island."
+  - prompt: "A learner logs in on days 7, 8, 9 and 10 only. How many islands does the trick find?"
+    choices:
+    - "4"
+    - "2"
+    - "1"
+    answer: 2
+    reveal: "The values 7, 8, 9 and 10 sit at row numbers 1, 2, 3 and 4. Each difference is 6, so there is one island."
+
+real_life:
+  use: |-
+    Use **row number subtraction** for login streaks, consecutive free seats and unbroken ranges of ids. Use **`LAG`** to list the gaps themselves.
+
+    The values must be unique and whole numbers or dates mapped to day numbers. With duplicates, remove them first with `SELECT DISTINCT` or a `GROUP BY`.
+  story:
+    label: illustrative
+    text: |-
+      A practice app showed "your longest streak" by looping over days in code. The loop was slow and wrong around month ends.
+
+      One query with the row-number trick replaced the loop and ran in the database.
+
+engineer_note: Say "I subtract ROW_NUMBER from the value, so each consecutive run shares one number, then I group on it for start, end and length."
+
+checks:
+- prompt: "Your logins table has two rows for day 3, then days 4 and 5. You apply `day - ROW_NUMBER()` without removing duplicates. What goes wrong?"
+  choices:
+  - Nothing, duplicates are ignored
+  - "The second day-3 row shifts the difference, so one streak splits into two"
+  - The database raises an error
+  answer: 1
+  explanation: It is tempting to think duplicates change nothing. But the extra row raises the row number, so the rows after it get a smaller difference. Remove duplicates before numbering.
+- prompt: "You only need the list of missing days between logins, not the streaks. Which fits best?"
+  choices:
+  - "`LAG(day)` and keep rows where `day - prev_day > 1`"
+  - Count rows per day with GROUP BY
+  - "`RANK()` over the days"
+  answer: 0
+  explanation: Grouping is tempting because streaks use it, but gaps are visible right away by comparing each day with the previous one. `LAG` gives that previous day, and a difference above 1 means days are missing.
+
+deck:
+- level: core
+  question: How do you find consecutive runs of values in SQL?
+  weak: Loop over the rows in code.
+  s15: "Number the rows, subtract the row number from the value, and `GROUP BY` the difference. Each group is one run, and `MIN`, `MAX` and `COUNT` give its start, end and length."
+  s45: |-
+    Inside a run of consecutive values, the value and the row number both rise by 1, so their difference stays constant. At a gap the value jumps ahead and the difference changes. Group by that difference and aggregate. The values must be unique, so deduplicate first. For dates, convert to a day number, or use a date minus a row-number interval where your database supports it.
+  followup:
+    question: How would you list the gaps instead of the runs?
+    answer: Use `LAG(day)` to get the previous day. Keep rows where `day - prev_day > 1`. The missing days are `prev_day + 1` to `day - 1`.
+- level: tradeoff
+  question: Why is the row-number trick better than a self-join for streaks?
+  weak: It looks shorter.
+  s15: "It sorts the table once and turns every run, of any length, into one group number. A self-join only compares a row with its neighbours, so it cannot follow a run of unknown length."
+  s45: |-
+    A self-join approach has to compare each row to a neighbour and cannot easily follow a run of unknown length. The row-number trick turns a run of any length into one group number, so a single `GROUP BY` finishes the job. It needs one sort for `ROW_NUMBER`. On a very large table, look at the query plan before assuming an index helps.
+  followup:
+    question: What breaks the trick?
+    answer: Duplicate values and values that are not evenly spaced. Remove duplicates first, and map dates to day numbers if needed.
+
+resources:
+- title: PostgreSQL docs, "Window Functions" (built-in list)
+  url: https://www.postgresql.org/docs/current/functions-window.html
+  kind: docs
+  level: builder
+  minutes: 10
+- title: PostgreSQL docs, "SELECT"
+  url: https://www.postgresql.org/docs/current/sql-select.html
+  kind: docs
+  level: builder
+  minutes: 15

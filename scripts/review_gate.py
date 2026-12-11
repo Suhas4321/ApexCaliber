@@ -11,7 +11,7 @@ Gates, in order (see docs/work-orders/REVIEW_PROTOCOL.md):
   G1 branch contains the base branch (it was cut from it, or rebased on it)
   G2 every commit message names the work order ("Work-Order: WO-xx")
   G3 only files listed in the work order's "Files to create / change" table were touched
-  G4 content/dsa/track.yaml does not exist (unless the order is WO-14, the switch)
+  G4 content/dsa/track.yaml unchanged (only WO-14* switch orders may change it)
   G5 content validators: validate_dsa.py on touched lesson folders, validate_prep_sets.py, validate_curriculum.py
   G6 backend tests, when backend/ or content/ was touched
   G7 frontend type check and build, when frontend/ was touched
@@ -88,8 +88,8 @@ def main() -> int:
     wt = tmp / "wt"
     sh(["git", "worktree", "add", "--detach", str(wt), a.branch])
     try:
-        if a.order != "WO-14":
-            gate("G4 content/dsa/track.yaml absent", not (wt / "content/dsa/track.yaml").exists())
+        if not a.order.startswith("WO-14"):  # only the switch orders may change which modules are live
+            gate("G4 content/dsa/track.yaml unchanged", "content/dsa/track.yaml" not in changed)
 
         folders = sorted({str(Path(f).parent) for f in changed if f.startswith("content/dsa/") and f.endswith(".lesson.yaml")
                           and (wt / f).exists()})

@@ -92,6 +92,9 @@ function QuestionWorkspace() {
   // Set by the lesson page so the top bar can offer the way back.
   const from = search.get('from')
   const fromLesson = from && /^[a-z0-9-]+$/.test(from) ? from : null
+  // Opened from Interview sets or Patterns: lessons are offered, never required (owner decision, 11 Dec 2026).
+  const viaPrep = search.get('via') === 'prep'
+  const [skipLessons, setSkipLessons] = useState(false)
 
   const [question, setQuestion] = useState<QuestionDetail | null>(null)
   const [progress, setProgress] = useState<Progress | null>(null)
@@ -525,7 +528,40 @@ function QuestionWorkspace() {
   }
 
   const prerequisiteLessons = question.required_lessons
-  const missingLessons = progress.solved ? [] : prerequisiteLessons.filter((lesson) => !lesson.mastered)
+  const missingLessons = progress.solved || skipLessons ? [] : prerequisiteLessons.filter((lesson) => !lesson.mastered)
+  if (missingLessons.length > 0 && viaPrep) {
+    const direct = missingLessons[missingLessons.length - 1] // prerequisites come in order; the last is the one this problem uses
+    return (
+      <div className="flex h-dvh w-full flex-col overflow-hidden">
+        <TopBar question={question} fromLesson={fromLesson} />
+        <div className="flex-1 overflow-y-auto">
+          <section className="mx-auto max-w-[720px] px-[var(--shell-px)] py-10 sm:py-14" aria-labelledby="idea-h">
+            <h2 id="idea-h" className="text-[26px] font-[650] leading-tight" style={{ fontFamily: 'var(--ds-font-display)' }}>Quick idea first?</h2>
+            <p className="mt-3 max-w-[60ch] text-[16px] leading-relaxed" style={{ color: 'var(--ds-text-2)' }}>
+              {question.title} uses the idea in <b style={{ color: 'var(--ds-text)' }}>{displayTitle(direct.title)}</b>. Read it first if the idea is new, or go straight to the problem. Nothing is locked.
+            </p>
+            <div className="mt-7 flex flex-wrap items-center gap-3">
+              <Link to={`/lesson/${direct.id}?practice=${encodeURIComponent(slug)}`} className="ds-btn ds-btn--primary no-underline">
+                Read: {displayTitle(direct.title)} <ArrowRight size={16} aria-hidden />
+              </Link>
+              <button type="button" className="ds-btn ds-btn--secondary" onClick={() => setSkipLessons(true)}>Skip to the problem</button>
+            </div>
+            {missingLessons.length > 1 && <>
+              <p className="mt-10 text-[13px] font-[600]" style={{ color: 'var(--ds-text-2)' }}>Starting from zero? It builds on these</p>
+              <ol className="ds-index ds-index--dense mt-2">
+                {missingLessons.slice(0, -1).map((lesson, index) => (
+                  <li key={lesson.id} data-state="next">
+                    <span className="ds-index-n" aria-hidden>{String(index + 1).padStart(2, '0')}</span>
+                    <Link to={`/lesson/${lesson.id}?practice=${encodeURIComponent(slug)}`} className="ds-index-title">{displayTitle(lesson.title)}</Link>
+                  </li>
+                ))}
+              </ol>
+            </>}
+          </section>
+        </div>
+      </div>
+    )
+  }
   if (missingLessons.length > 0) {
     const first = missingLessons[0]
     return (

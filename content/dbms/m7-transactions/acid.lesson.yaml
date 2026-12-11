@@ -1,0 +1,163 @@
+id: dbms-m7-acid
+track: dbms
+module: dbms-m7
+title: "Transactions and ACID: both halves happen, or neither"
+summary: "A transaction groups statements so they all take effect or none do. ACID has four promises: atomic, consistent, isolated and durable. BEGIN starts one, COMMIT keeps it, ROLLBACK undoes it."
+tier: B
+level: beginner
+fast_track: true
+position: 1
+minutes: 7
+prereqs: [dbms-m6-connection-pooling]
+legacy_ids: [db-transaction]
+sources:
+- title: PostgreSQL docs, "Transactions" (tutorial)
+  url: https://www.postgresql.org/docs/current/tutorial-transactions.html
+- title: PostgreSQL docs, "Transaction Isolation"
+  url: https://www.postgresql.org/docs/current/transaction-iso.html
+
+question: "A money transfer subtracts 70 from Asha and then adds 70 to Ben. The server crashes between the two statements. Where did the 70 go, and how does a database make sure it never disappears?"
+
+idea:
+  text: |-
+    A **transaction** bundles several statements into one unit. You open it with `BEGIN`, keep it with `COMMIT`, or cancel it with `ROLLBACK`. The PostgreSQL docs call it a single, all-or-nothing operation.
+
+    **ACID** lists what a transaction promises.
+    - **Atomic:** all steps happen, or none do.
+    - **Consistent:** the data obeys its rules before and after.
+    - **Isolated:** concurrent work does not interfere harmfully.
+    - **Durable:** a committed change survives a crash.
+
+    Without a transaction, each statement commits on its own, and a crash between two of them leaves a half-finished change.
+  figure:
+    kind: flow
+    alt: "BEGIN, subtract 70 from Asha, add 70 to Ben, then COMMIT. If anything fails before COMMIT, ROLLBACK undoes both."
+    caption: "Illustrative: the two updates succeed or fail as one."
+    motion: dot
+    nodes:
+    - {id: b, label: BEGIN, sub: open transaction}
+    - {id: d, label: Asha minus 70, sub: UPDATE}
+    - {id: c, label: Ben plus 70, sub: UPDATE}
+    - {id: k, label: COMMIT, sub: keep both, accent: true}
+    edges:
+    - {from: b, to: d}
+    - {from: d, to: c}
+    - {from: c, to: k}
+
+analogy:
+  text: |-
+    Swapping two library books means one goes out and one comes in. If the clerk is called away halfway, the shelf must not show one book missing.
+
+    The clerk uses a tray. Both books go on the tray, and only when the swap is complete does the tray go onto the shelf.
+  breaks: A tray is physical, so only one clerk can use it. A database lets many clerks work at once, and isolation is the rule that keeps their trays from clashing.
+
+example:
+  text: |-
+    This ran in SQLite with Asha at 100 and Ben at 50, and a rule that no balance goes below zero. The first transfer committed, so Asha has 30 and Ben has 120.
+
+    A second transaction took 20 from Ben, then tried to take 50 from Asha. That broke the rule, so the database refused it, and `ROLLBACK` put Ben's 20 back.
+  figure:
+    kind: table
+    alt: "Balances after each step in SQLite: after the first committed transfer Asha 30 and Ben 120; after a failed transfer and rollback still Asha 30 and Ben 120; with no transaction a crash after the first half leaves Ben at 100."
+    caption: "Run in SQLite on 11 Dec 2026."
+    tables:
+    - title: "balances after each case"
+      columns: [case, Asha, Ben]
+      highlight: [Ben]
+      rows:
+      - cells: ["transfer 70, committed", "30", "120"]
+      - cells: ["transfer failed, rolled back", "30", "120"]
+      - cells: ["no transaction, crash after half", "30", "100"]
+
+visual:
+  intro: The last row of the table is the danger. Without a transaction, 20 was taken from Ben and never given to anyone.
+  figure:
+    kind: table
+    alt: "The four ACID letters with a one-line meaning and the mechanism behind each: atomicity by rollback, consistency by constraints, isolation by MVCC and locks, durability by the write-ahead log."
+    caption: "What each promise means, and what delivers it."
+    tables:
+    - title: "ACID"
+      columns: [letter, promise, delivered by]
+      highlight: [delivered by]
+      rows:
+      - cells: [A, "all or nothing", "rollback and undo"]
+      - cells: [C, "rules always hold", "constraints"]
+      - cells: [I, "no harmful interference", "MVCC and locks"]
+      - cells: [D, "committed means kept", "write-ahead log"]
+  predict:
+  - prompt: "You run `BEGIN`, subtract 70 from Asha, then the connection drops before `COMMIT`. What is Asha's balance when you look later?"
+    choices:
+    - "Unchanged: the uncommitted transaction is rolled back"
+    - "Reduced by 70, because the statement ran"
+    - "Unknown, the row is locked forever"
+    answer: 0
+    reveal: "Nothing is kept until `COMMIT`. When the connection drops, the database rolls the transaction back, so Asha keeps her money."
+  - prompt: "A `CHECK (balance >= 0)` rule rejects the second update inside your transaction. What should your code do?"
+    choices:
+    - "Roll back the whole transaction, so the first update is also undone"
+    - "Commit anyway, the first update was fine"
+    - "Ignore the error"
+    answer: 0
+    reveal: "The transaction is one unit. If one step fails, you roll back so the earlier steps are undone too, instead of keeping half of the work."
+
+real_life:
+  use: |-
+    Wrap any change that touches **more than one row or table** in a transaction. Examples are a transfer, an order with its items, or a signup that creates a user and a profile. Keep transactions short, because they hold locks while open.
+
+    In application code, a database session usually does this for you. See `backend-m5-sqlalchemy-alembic` for how sessions commit and roll back.
+  story:
+    label: illustrative
+    text: |-
+      An order service saved the order row, then the item rows, in separate commits. A timeout between them left orders with no items.
+
+      Putting both inserts in one transaction removed the half-orders. A timeout then rolled the whole order back, and the customer simply retried.
+
+engineer_note: Say "a transaction makes several statements all-or-nothing, and ACID means atomic, consistent, isolated and durable; I keep transactions short and roll back on any error."
+
+checks:
+- prompt: "Which ACID letter means a committed change survives a crash?"
+  choices:
+  - "Durability"
+  - "Atomicity"
+  - "Consistency"
+  answer: 0
+  explanation: Atomicity sounds like "safe", which is why it tempts. It means all-or-nothing. Surviving a crash after commit is durability, which the write-ahead log provides.
+- prompt: "Two statements run without BEGIN and COMMIT, and the server crashes between them. What can the database look like afterwards?"
+  choices:
+  - "The first change is saved and the second is not"
+  - "Both changes are always undone"
+  - "Both changes are always saved"
+  answer: 0
+  explanation: Both-or-neither feels like a default, but it is not. Each statement commits alone, so a crash in between leaves only the first one.
+
+deck:
+- level: core
+  question: What is a transaction, and what does ACID stand for?
+  weak: A way to run SQL safely.
+  s15: "A transaction makes several statements all-or-nothing. ACID is Atomicity, Consistency, Isolation and Durability."
+  s45: |-
+    A transaction starts with `BEGIN` and ends with `COMMIT` to keep the changes or `ROLLBACK` to undo them. Atomic means all steps or none. Consistent means constraints hold before and after. Isolated means concurrent transactions do not interfere harmfully. Durable means a committed change survives a crash.
+  followup:
+    question: What happens to a transaction if the connection drops before COMMIT?
+    answer: The database rolls it back, so none of its changes are kept.
+- level: tradeoff
+  question: Why keep transactions short?
+  weak: They are slow.
+  s15: "An open transaction holds locks and keeps old row versions alive. A long one blocks others and makes vacuum less effective."
+  s45: |-
+    While a transaction is open, the rows it changed stay locked for writers, and the database cannot clean up row versions it might still need. A transaction left open while waiting on a user, an API call or a sleeping job is a common cause of blocked queries and table bloat. Do the slow work outside the transaction, and keep only the database steps inside.
+  followup:
+    question: Does each single SQL statement run in a transaction?
+    answer: Yes. Outside an explicit BEGIN, each statement is its own transaction and commits when it finishes.
+
+resources:
+- title: PostgreSQL docs, "Transactions" (tutorial)
+  url: https://www.postgresql.org/docs/current/tutorial-transactions.html
+  kind: docs
+  level: beginner
+  minutes: 8
+- title: PostgreSQL docs, "Transaction Isolation"
+  url: https://www.postgresql.org/docs/current/transaction-iso.html
+  kind: docs
+  level: builder
+  minutes: 15

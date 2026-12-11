@@ -1,0 +1,168 @@
+id: dbms-m4-denormalization
+track: dbms
+module: dbms-m4
+title: "Denormalisation: breaking the rules on purpose"
+summary: Denormalisation keeps a copy of a fact, such as a stored counter, so one read gets everything. Reads get cheaper, but every write must keep the copy fresh, or it goes stale.
+tier: B
+level: builder
+position: 3
+minutes: 7
+prereqs: [dbms-m4-normal-forms]
+sources:
+- title: PostgreSQL docs, "Materialized Views"
+  url: https://www.postgresql.org/docs/current/rules-materializedviews.html
+- title: PostgreSQL docs, "Constraints"
+  url: https://www.postgresql.org/docs/current/ddl-constraints.html
+
+question: "A news feed shows each post with its author's name and its comment count. Building one page joins three tables. When is it right to store a copy of those facts on the post, and what must you promise to do?"
+
+idea:
+  text: |-
+    **Denormalisation** means storing a fact in more than one place on purpose. A common case is a **cached counter**, such as `posts.comment_count`, which saves counting the comments on every read.
+
+    The price is that you now keep the copy correct. Every insert or delete of a comment must also update the counter, in the same transaction. If any code path forgets, the number goes stale.
+
+    Use it for a specific slow read that you have measured. Do not use it as a starting design.
+  figure:
+    kind: schema
+    alt: "Before: users, posts and comments in three tables. After: a single posts table that also stores author_name and comment_count, so the feed reads one table."
+    caption: "The after design reads one table. The price is that author_name and comment_count are copies."
+    tables:
+    - name: users
+      columns:
+      - {name: id, type: integer, key: PK}
+      - {name: name, type: text}
+    - name: posts
+      columns:
+      - {name: id, type: integer, key: PK}
+      - {name: user_id, type: integer, key: FK, ref: users.id}
+      - {name: title, type: text}
+    - name: comments
+      columns:
+      - {name: id, type: integer, key: PK}
+      - {name: post_id, type: integer, key: FK, ref: posts.id}
+      - {name: body, type: text}
+    after:
+    - name: posts
+      columns:
+      - {name: id, type: integer, key: PK}
+      - {name: title, type: text}
+      - {name: author_name, type: text}
+      - {name: comment_count, type: integer}
+
+analogy:
+  text: |-
+    A desk photocopy of a library record is quick to read. You do not walk to the shelf.
+
+    But if the original is corrected, your photocopy is wrong until someone replaces it.
+  breaks: A photocopy goes stale by itself over time. A database copy goes stale only when a write forgets to update it, so the fix is in your code.
+
+example:
+  text: |-
+    A post has two comments, and `comment_count` is set to 2. One comment is deleted by code that forgets to update the counter.
+
+    The page still shows 2, but counting the real rows gives 1. The copy and the truth have drifted apart.
+  figure:
+    kind: table
+    alt: "A post whose stored comment_count is 2 while counting the comments table gives 1, after a delete that forgot to update the counter."
+    caption: "Run in SQLite on 11 Dec 2026. The stored copy no longer matches the real rows."
+    tables:
+    - title: "post 1 after a forgotten update"
+      columns: [source, comment count]
+      highlight: [comment count]
+      rows:
+      - cells: ["posts.comment_count (copy)", "2"]
+        state: removed
+        note: stale
+      - cells: ["COUNT(*) from comments", "1"]
+
+visual:
+  intro: The gain is fewer tables to read for one page of the feed.
+  figure:
+    kind: bars
+    unit: plain
+    caption: "Tables read to build one feed row, counted from the two designs above."
+    alt: "Bar chart: the normalised design reads 3 tables per feed row and the denormalised design reads 1."
+    bars:
+    - label: normalised
+      value: 3
+    - label: denormalised
+      value: 1
+  predict:
+  - prompt: "`posts.comment_count` is 2. A comment is deleted by code that forgets to update the counter. What does the page show?"
+    choices:
+    - "1"
+    - "2"
+    - "0"
+    answer: 1
+    reveal: "The page reads the stored copy, which was never changed, so it still shows 2. The real count is 1."
+  - prompt: "A report reads 3 columns from 100 million rows to build charts. Which storage layout suits it better?"
+    choices:
+    - "A row store"
+    - "A column store"
+    - "Neither"
+    answer: 1
+    reveal: "A column store keeps each column together, so a query can read only the columns it needs. A row store keeps whole rows together, which suits many small reads and writes of single rows."
+
+real_life:
+  use: |-
+    Use **a cached counter or copied field** for one hot read that you have measured. Update it in the same transaction as the change it summarises. You can also rebuild it with a periodic job as a safety net.
+
+    For heavy reports, a **read model** is a separate table or database built for reading, such as an analytics copy.
+  story:
+    label: illustrative
+    text: |-
+      A forum showed comment counts by counting rows on every page view. It was slow on busy threads.
+
+      The team added a counter column and updated it in the same transaction as each comment, then compared it to real counts every night.
+
+engineer_note: Say "I normalise first and denormalise one measured slow read, and I keep the copy correct by updating it in the same transaction."
+
+# VERIFY: row stores keep whole rows together (suit OLTP); column stores keep each column together (suit analytics reads of few columns); standard definitions, no primary source linked yet
+checks:
+- prompt: "A new app has 50 users. A teammate wants to start with copied counters everywhere, for speed. What is the best advice?"
+  choices:
+  - "Start normalised, then add a copy for a specific slow read after measuring"
+  - "Copy everything, because joins are always slow"
+  - "Never copy anything, under any load"
+  answer: 0
+  explanation: Joins feel slow, so copying everywhere is tempting. At small sizes they are fast, and every copy is a place to go stale. Add a copy only for a read you have measured.
+- prompt: "You keep `comment_count` on the post. How do you keep it correct?"
+  choices:
+  - "Update it in the same transaction as each comment insert or delete"
+  - "Update it when a user next opens the page"
+  - "Trust that no code path ever forgets"
+  answer: 0
+  explanation: Updating it later or hoping is tempting because it is simpler. But a missed path leaves the number wrong. The same transaction makes the counter and the rows change together.
+
+deck:
+- level: core
+  question: What is denormalisation and what does it cost?
+  weak: Making the database faster.
+  s15: "Storing a copy of a fact to make one read cheaper. It costs you the job of keeping the copy in sync on every write, and stale copies are the risk."
+  s45: |-
+    Denormalisation keeps a fact in more than one place, such as a stored comment count or an author name copied onto a post. Reads get cheaper because they touch fewer tables. Writes get harder, because every change must update the copy, ideally in the same transaction. A missed update leaves stale data. Do it for a measured slow read, not as a starting design.
+  followup:
+    question: How can you check a stored counter is still right?
+    answer: Compare it with a real count in a periodic job and fix any difference. Some teams also rebuild it from the rows on a schedule.
+- level: tradeoff
+  question: What is the difference between OLTP and OLAP, and row and column stores?
+  weak: One is for big data.
+  s15: "OLTP is many small reads and writes of single rows, and suits a row store. OLAP is large scans of a few columns for reports, and suits a column store."
+  s45: |-
+    OLTP means online transaction processing, such as orders and sign-ups. It handles many small operations on single rows, and a row store keeps each row together to serve them. OLAP means online analytical processing, such as dashboards that scan millions of rows for a few columns. A column store keeps each column together so a scan reads only what it needs. Many teams keep a normalised OLTP database and copy data to an analytics store.
+  followup:
+    question: Where does a materialized view fit?
+    answer: It is a stored copy of a query's result, refreshed on demand. It is a controlled form of denormalisation for reads that can tolerate slightly old data.
+
+resources:
+- title: PostgreSQL docs, "Materialized Views"
+  url: https://www.postgresql.org/docs/current/rules-materializedviews.html
+  kind: docs
+  level: builder
+  minutes: 8
+- title: PostgreSQL docs, "Constraints"
+  url: https://www.postgresql.org/docs/current/ddl-constraints.html
+  kind: docs
+  level: beginner
+  minutes: 15

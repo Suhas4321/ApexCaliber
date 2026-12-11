@@ -1,0 +1,160 @@
+id: dbms-m3-data-types
+track: dbms
+module: dbms-m3
+title: "Choosing data types: money, time and ids"
+summary: Use numeric for money, because floating-point types are inexact. Store times with a time zone, give rows a uuid when ids must be made outside the database, and keep jsonb for loosely shaped extras.
+tier: B
+level: builder
+position: 3
+minutes: 7
+prereqs: [dbms-m3-writes]
+sources:
+- title: PostgreSQL docs, "Numeric Types"
+  url: https://www.postgresql.org/docs/current/datatype-numeric.html
+- title: PostgreSQL docs, "Date/Time Types"
+  url: https://www.postgresql.org/docs/current/datatype-datetime.html
+
+question: "An invoice adds three items of 10 paise each and shows a total of 0.30000000000000004 rupees. The code is correct. What did the column type do to the number?"
+
+idea:
+  text: |-
+    A column's **type** decides how a value is stored, and the wrong type quietly changes your data. Floating-point types such as `real` and `double precision` are **inexact**. They store a close binary value, so `0.1 + 0.2` is not exactly `0.3`.
+
+    For money, PostgreSQL's docs recommend `numeric`, which is exact. Another safe choice is a whole number of the smallest unit, such as paise or cents, stored as an integer.
+
+    For time, use `timestamptz`, which keeps one real instant. For an id that a program can make without asking the database, use `uuid`. Use `text` for words.
+  figure:
+    kind: table
+    alt: "A short guide: money uses numeric or integer cents and avoids floating point; moments in time use timestamptz; ids made outside the database use uuid; words use text; loosely shaped extras use jsonb."
+    caption: "A starting guide. Read the PostgreSQL docs before you use a type for something unusual."
+    tables:
+    - title: "pick a type"
+      columns: [data, use, avoid]
+      highlight: [use]
+      rows:
+      - cells: [money, "numeric or integer cents", "real, double precision"]
+      - cells: [a moment in time, timestamptz, "text"]
+      - cells: [an id made by the app, uuid, "a guessable counter"]
+      - cells: [words and names, text, "a guessed length limit"]
+      - cells: [extra fields that vary, jsonb, "30 mostly empty columns"]
+
+analogy:
+  text: |-
+    Think of weighing flour in a kitchen. A scale that shows grams is exact, and a cup measure is a guess.
+
+    Floating point is the cup. It is fine for rough sizes, but not for a bill.
+  breaks: A kitchen can tolerate a pinch of error. A bill that is off by a paisa fails an audit.
+
+example:
+  text: |-
+    In SQLite, `SELECT 0.1 + 0.2` returns `0.30000000000000004`, and `0.1 + 0.2 = 0.3` is false. Both use floating point.
+
+    Storing the three items as 10 paise each, as integers, and summing them gives exactly 30. PostgreSQL's `numeric(10,2)` also stays exact for decimals.
+  figure:
+    kind: table
+    alt: "Floating-point 0.1 plus 0.2 gives 0.30000000000000004 and is not equal to 0.3. Three items of 10 paise stored as integers sum to exactly 30."
+    caption: "Run in SQLite on 11 Dec 2026. Floating point is inexact; whole numbers of paise are exact."
+    tables:
+    - title: "float vs whole paise"
+      columns: [expression, result]
+      highlight: [result]
+      rows:
+      - cells: ["0.1 + 0.2", "0.30000000000000004"]
+        state: removed
+        note: inexact
+      - cells: ["0.1 + 0.2 = 0.3", "false (0)"]
+        state: removed
+      - cells: ["SUM of 10, 10, 10 paise", "30"]
+
+visual:
+  intro: A table definition shows the types in one place.
+  figure:
+    kind: code
+    lang: sql
+    alt: "A PostgreSQL CREATE TABLE for invoices with a uuid primary key, a numeric total with two decimal places, a timestamptz created_at and jsonb extras."
+    caption: "PostgreSQL syntax. This is not run in the SQLite runner."
+    code: |-
+      CREATE TABLE invoices (
+        id         uuid PRIMARY KEY,
+        total      numeric(10, 2) NOT NULL,
+        created_at timestamptz NOT NULL,
+        extras     jsonb
+      );
+  predict:
+  - prompt: "In SQLite, what does `SELECT 0.1 + 0.2 = 0.3` return?"
+    choices:
+    - "False (shown as 0)"
+    - "True (shown as 1)"
+    - "An error"
+    answer: 0
+    reveal: "The sum is `0.30000000000000004`, which is not equal to `0.3`. Floating point cannot store 0.1 or 0.2 exactly."
+  - prompt: "Which PostgreSQL type fits a price like 19.99?"
+    choices:
+    - "double precision"
+    - "text"
+    - "numeric(10, 2)"
+    answer: 2
+    reveal: "`numeric` is exact, and PostgreSQL's docs recommend it for monetary amounts. `double precision` is inexact."
+
+real_life:
+  use: |-
+    Use **`numeric`** or integer paise for any amount that is added up. Use **`timestamptz`** for event times, so the instant stays the same for every user.
+
+    Use **`jsonb`** only for loosely shaped extras. Put fields you filter or join on in real columns, where constraints can protect them.
+  story:
+    label: illustrative
+    text: |-
+      A small shop stored prices as floating-point numbers. At month end the totals were off by a few paise, and the accountant could not match them to the bank.
+
+      Changing the column to `numeric` made the totals match.
+
+engineer_note: Say "I store money as numeric or integer paise because floats are inexact, and I use timestamptz so a time means one instant everywhere."
+
+# VERIFY: timestamptz stores an instant (UTC internally) and displays it in the session time zone; PostgreSQL docs, datatype-datetime
+checks:
+- prompt: "You store invoice totals as `double precision` and add 1,000 of them. What is the risk?"
+  choices:
+  - "The sum can be off by a tiny amount that adds up"
+  - "The database refuses to add floats"
+  - "Nothing, because the database rounds for you"
+  answer: 0
+  explanation: Rounding by the database is tempting to assume. Floating point is inexact, so errors can build up as you add values. `numeric` or integer paise stays exact.
+- prompt: "Each product has extra fields that differ a lot between products, and you never filter on them. Which fits best?"
+  choices:
+  - "A `jsonb` column for the extras"
+  - "Thirty mostly empty columns"
+  - "One `text` column of comma-separated pairs"
+  answer: 0
+  explanation: Many empty columns are tempting because columns feel safe. They bloat the table for fields that vary. A `jsonb` column holds loose extras and can still be queried.
+
+deck:
+- level: core
+  question: What type should you use for money in PostgreSQL, and why?
+  weak: Float, because it has decimals.
+  s15: "`numeric`, or an integer count of the smallest unit. Floating-point types are inexact, so sums drift. `numeric` is exact."
+  s45: |-
+    PostgreSQL's docs say `numeric` is especially recommended for monetary amounts, because its calculations are exact where possible. `real` and `double precision` are inexact, so `0.1 + 0.2` is not exactly `0.3`. Another safe design is to store whole paise or cents in an integer and format them when showing. Never add up floats for a bill.
+  followup:
+    question: What does the number in numeric(10, 2) mean?
+    answer: "Up to 10 digits in total, with 2 after the decimal point. So 19.99 fits and 99999999.99 is the largest."
+- level: tradeoff
+  question: When should you use jsonb instead of normal columns?
+  weak: Always, because it is flexible.
+  s15: "Use `jsonb` for loosely shaped extras you rarely filter on. Use real columns for fields you filter, join or protect with constraints."
+  s45: |-
+    A `jsonb` column stores a JSON document and can be queried. It suits data whose shape varies per row. Real columns give you types, `NOT NULL`, `CHECK` and `FOREIGN KEY` rules, and simpler queries. Putting your core data in `jsonb` gives up those protections, so keep the fields your app depends on in columns.
+  followup:
+    question: Why is a time zone worth storing?
+    answer: A `timestamptz` value is one real instant, shown in each viewer's time zone. A timestamp without a zone is only a clock reading, which can mean different instants.
+
+resources:
+- title: PostgreSQL docs, "Numeric Types"
+  url: https://www.postgresql.org/docs/current/datatype-numeric.html
+  kind: docs
+  level: builder
+  minutes: 12
+- title: PostgreSQL docs, "Date/Time Types"
+  url: https://www.postgresql.org/docs/current/datatype-datetime.html
+  kind: docs
+  level: builder
+  minutes: 15

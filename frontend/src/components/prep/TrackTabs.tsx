@@ -6,19 +6,28 @@ import './prep.css'
 export type TrackView = 'roadmap' | 'sets' | 'patterns'
 export const TRACK_VIEWS: TrackView[] = ['roadmap', 'sets', 'patterns']
 
-const TABS: { id: TrackView; long: string; short: string; Icon: typeof Route }[] = [
-  { id: 'roadmap', long: 'Roadmap', short: 'Roadmap', Icon: Route },
-  { id: 'sets', long: 'Interview sets', short: 'Sets', Icon: ListChecks },
-  { id: 'patterns', long: 'Patterns', short: 'Patterns', Icon: Target },
+const TABS: { id: TrackView; title: string; purpose: string; Icon: typeof Route }[] = [
+  { id: 'roadmap', title: 'Roadmap', purpose: 'Every topic in order, lessons first', Icon: Route },
+  { id: 'sets', title: 'Interview sets', purpose: 'A short list for your interview date', Icon: ListChecks },
+  { id: 'patterns', title: 'Patterns', purpose: 'Learn by the idea behind problems', Icon: Target },
 ]
 
-/** Three ways to study one track. Each tab is a link (?view=), so Back, refresh and sharing keep it. */
-export function TrackTabs({ citadelId, view }: { citadelId: string; view: TrackView | null }) {
+/**
+ * Three ways to study one track, as one row of mode cards. Each card is a link (?view=), so Back, refresh and
+ * sharing keep it. `meta` is a live, honest one-liner per mode (counts from the API, never hard-coded).
+ */
+export function TrackTabs({ citadelId, view, meta }: { citadelId: string; view: TrackView | null; meta: Partial<Record<TrackView, string>> }) {
   return (
-    <nav className="prep-tabs" aria-label="Ways to study">
-      {TABS.map(({ id, long, short, Icon }) => (
-        <Link key={id} to={`/tracks/${citadelId}${id === 'roadmap' ? '?view=roadmap' : `?view=${id}`}`} className="prep-tab" aria-current={view === id ? 'page' : undefined} replace>
-          <Icon size={16} aria-hidden /><span className="long">{long}</span><span className="short">{short}</span>
+    <nav className="prep-modes" aria-label="Ways to study">
+      {TABS.map(({ id, title, purpose, Icon }) => (
+        <Link key={id} to={`/tracks/${citadelId}?view=${id}`} className="prep-mode" aria-current={view === id ? 'page' : undefined} replace>
+          <Icon size={18} aria-hidden className="prep-mode__icon" />
+          <span className="min-w-0">
+            <span className="prep-mode__title">{title}</span>
+            <span className="prep-mode__purpose">{purpose}</span>
+            {meta[id] && <span className="prep-mode__meta ds-num">{meta[id]}</span>}
+          </span>
+          <span className="prep-mode__dot" aria-hidden />
         </Link>
       ))}
     </nav>

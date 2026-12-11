@@ -37,6 +37,10 @@ function crumbsFor(pathname: string, state: unknown): Crumb[] {
     if (id) crumbs.push({ label: getCitadel(id).shortName, to: `/tracks/${id}` })
     crumbs.push({ label: 'Lesson' })
   } else {
+    if (pathname.startsWith('/mixed-review/')) {
+      const id = pathname.split('/')[2]
+      return [...crumbs, { label: getCitadel(id).shortName, to: `/tracks/${id}?view=patterns` }, { label: 'Mixed Review' }]
+    }
     const names: Record<string, string> = { '/private/resume': 'Resume Grill', '/finder': 'Pattern finder', '/playground': 'Playground', '/progress': 'Progress', '/curriculum': 'Table of contents' }
     const seg = pathname.replace(/^\//, '')
     crumbs.push({ label: names[pathname] ?? seg.charAt(0).toUpperCase() + seg.slice(1) })
