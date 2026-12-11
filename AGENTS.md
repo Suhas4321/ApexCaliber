@@ -2,6 +2,8 @@
 
 ApexCaliber (`/home/suhas/Desktop/DSA`) is an interactive engineering learning studio for DSA, Python, SQL, OS, Networking, Backend APIs, AI/Retrieval, and System Design.
 
+> **New session or new agent? Read [docs/HANDOFF.md](./docs/HANDOFF.md) first.** It says what is done, what is waiting for the owner, what to do next, and how to review. Update its § 4 and § 11 after every finished step.
+
 ## Stack & Architectural Owners
 
 - **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4 (`@tailwindcss/vite`), `motion` (`motion/react`), Lucide icons, installed Radix Dialog (`@radix-ui/react-dialog`), Monaco Editor (`@monaco-editor/react`), and self-hosted `@fontsource/{inter,sora,jetbrains-mono}`.

@@ -1,0 +1,186 @@
+# HANDOFF: read this first (new agent, new session)
+
+> **Written:** 11 Dec 2026 by Claude (Opus, Claude Code desktop) for the next agent, which runs on a different inference provider with **no chat history**. Everything you need is in files; this page tells you which ones, what is done, what is waiting, and how to work.
+> **Keep this file alive.** After every finished step, edit § 4 "Now / next" and add one line to § 11 "Update log" (date, what, commit). Also update the status line in `docs/work-orders/QUEUE.md` (DSA) or `docs/curriculum/MASTER_PLAN.md` (other tracks), in the **same commit** as the work.
+
+---
+
+## 0. Your first 10 minutes (do these in order, read nothing else yet)
+
+1. `git status` and `git log --oneline -8` in `/home/suhas/Desktop/DSA` (branch should be `feat/dsa-concept-first`). Only `.claude/launch.json` should show as modified; **never commit it**.
+2. Read this file to the end.
+3. Read `AGENTS.md` (project contract), then `docs/work-orders/QUEUE.md` (DSA status table), then `docs/work-orders/README.md` and `docs/work-orders/REVIEW_PROTOCOL.md`.
+4. Only then open the specific order or file your task needs. Do **not** read all work orders or the whole `content/` tree: it costs tokens and you do not need it.
+5. Ask the owner which item in § 4 to do, unless they already said.
+
+---
+
+## 1. Who is who and how the owner wants to work
+
+- **Owner:** Suhas, a job-seeking engineer in Bengaluru (SDE-1 interviews). Builds **ApexCaliber**, an interactive learning studio (DSA, Python, SQL, OS, Networking, Backend, AI, System Design) at `/home/suhas/Desktop/DSA`.
+- **Roles:**
+  - **Claude (you)** = architect, planner and reviewer. You write work orders (WO) and the ready-to-paste prompt for the worker, review the worker's branch, fix small things yourself, merge, and keep status lines.
+  - **Antigravity** (Google, free) = the worker. It implements lessons, backend and content from your work orders. It cannot see your chat; give it a short pasteable prompt that points at the order file.
+  - Claude also does **UI work** itself (owner preference), with the reference-first flow below.
+- **Reply style ("caveman"):** short, plain words, bullet points, explain any jargon in one line. The owner often dictates by voice. Think critically like a principal engineer; disagree when something is wrong, but say why simply.
+- **Don't keep the worker idle:** always have the next 1–2 work orders written before the worker finishes the current one. Give one prompt that covers them.
+- **UI changes:** reference links → owner picks → mockup images (desktop + phone, light + dark) → owner approves → build. Never jump from text plan to code. Never remove something the owner said they like.
+- **Status rule:** every step (written / implemented / reviewed / merged / owner signed off) gets one dated line in `QUEUE.md` or `MASTER_PLAN.md` the same day, so a new agent never has to guess.
+
+## 2. Hard rules (never break)
+
+- **No destructive commands** (`DROP`, `DELETE`, `rm -rf`, `git reset --hard`, force-push, branch delete) without the owner saying yes in chat.
+- **Never push and never merge into `main`** without the owner. All recent work is local on `feat/dsa-concept-first`.
+- **Never edit the real database by hand** (`backend/patternforge.db`). It is changed only by the app's startup sync, and only after a dry run on a copy + owner go. A scratch DB in your temp folder is fine.
+- **Lesson text lives in `content/**.yaml` only**, never in `.md` docs. The DB is generated from content by an idempotent seed.
+- **Honesty:** never invent numbers, timings, company incidents or testimonials. Every number in a lesson is run with `python3 -I` before it goes into an order. Stories are labelled `illustrative`.
+- **UI:** no violet; keep native `<select>`; modals and drawers use Radix Dialog; run `npx tsc --noEmit -p tsconfig.app.json` and `npm run build` in `frontend/` before finishing any UI change.
+- **Passwords:** never type the owner's passwords. Test users only on a localhost scratch server.
+- Commit trailer for your commits: `Co-Authored-By: <your model> <noreply@anthropic.com>` (or your provider's equivalent). Worker commits carry `Work-Order: WO-xx`.
+
+## 3. Map of the repo (only what you need)
+
+| What | Where |
+| :--- | :--- |
+| Project contract, stack, design invariants | `AGENTS.md`, `DESIGN.md`, `UX-CONTRACT.md`, `.agents/rules/` |
+| Product vocabulary and journey | `PRODUCT.md` |
+| **DSA work-order status (main tracker)** | `docs/work-orders/QUEUE.md` |
+| Worker rules, house style, review steps | `docs/work-orders/README.md`, `GOLDEN_REFERENCE.lesson.yaml`, `REVIEW_PROTOCOL.md` |
+| Each DSA order | `docs/work-orders/WO-*.md` |
+| All-tracks status (GenAI, OS, Networks, DBMS, Backend) | `docs/curriculum/MASTER_PLAN.md` |
+| Lesson schema, tiers, validator rules | `docs/curriculum/PEDAGOGY_GUIDE.md`, `backend/app/curriculum_schema.py` |
+| UI plan and phases | `docs/ui/UI_UX_PLAN.md` |
+| DSA lesson plan (every lesson's id, problems, prereqs, legacy ids, module status) | `content/dsa/plan.yaml` |
+| DSA live module list (what the app loads) | `content/dsa/track.yaml` (created by WO-14a) |
+| DSA lessons | `content/dsa/m0-start-here/` … `content/dsa/m10-extras/` |
+| Problems (191 DSA + other tracks) | `content/curriculum.json` (index) + `content/questions/<world>/<slug>.yaml` |
+| Pattern tags per problem | `content/patterns/dsa.yaml` |
+| Interview sets | `content/prep_sets/dsa.yaml` |
+| Old (pre-v3) lessons of all tracks | `content/learning_paths.yaml` |
+
+**Scripts you will use** (run from the repo root; Python is `backend/.venv/bin/python`):
+
+| Script | Checks |
+| :--- | :--- |
+| `scripts/review_gate.py WO-xx <branch> [--base X]` | The gate: G1 branch contains base · G2 `Work-Order:` trailer · G3 only files listed in the order's "Files to create / change" table · G4 `content/dsa/track.yaml` unchanged unless order is `WO-14*` · G5 validators · G6 backend tests · G7 tsc/build if frontend changed. Default base `feat/dsa-concept-first`. |
+| `scripts/validate_dsa.py <paths>` (`--final` at the very end) | DSA lesson rules D01–D26 (word counts, hooks ≤ 40 words with one "?", ≤ 3 sentences per paragraph, banned words, figures run, plan match, D10 `done` modules have no `TODO(owner)`, D26 track.yaml matches plan status). |
+| `scripts/validate_curriculum.py` | All v3 lessons of all tracks load. |
+| `scripts/validate_prep_sets.py` | Interview sets (P10: refreshers are real lesson ids). |
+| `scripts/validate_content.py [slugs]` | Problems: schema, reference + brute-force pass tests. Full run ≈ 3 min (last full run 11 Dec: 282 checked, 0 failed). |
+| `scripts/migrate_lesson_aliases.py --db backend/patternforge.db` | **Dry run** of the lesson switch on a temp copy. Never writes the real DB. |
+| `scripts/review_order_facts.py <order.md> <lesson folder>` | Claude's helper: hook exact? predicts present? every question with its marked answer, every python figure's output. |
+| Backend tests | `cd backend && .venv/bin/python -m pytest -q` (132 pass on the WO-14a branch, 128 on feat). |
+
+**Branches and worktrees:** each worker order has its own worktree, e.g. `/home/suhas/Desktop/DSA-wo14a` on `wo/14a-switch-m3-m7`. `git worktree list` shows them. Never edit inside a worker's worktree while the worker is writing there. `wo/01` … `wo/12` are merged; they can be cleaned up later **only with owner OK**.
+
+## 4. Now / next (keep this section current)
+
+### 4.1 Waiting for the owner RIGHT NOW: WO-14a "go"
+
+WO-14a switches the reviewed DSA modules on for learners. **Status:** reviewed by Claude, dry run clean, waiting for the owner to say go.
+
+- Branch `wo/14a-switch-m3-m7` (worktree `/home/suhas/Desktop/DSA-wo14a`), tip `472f747`. Gate: 6/6 pass, 132 tests.
+- What it does: `content/dsa/track.yaml` lists M0, M2–M10 (positions 1, 3–11; slot 2 kept for M1); `plan.yaml` marks them `status: live`; deletes the whole old `dsa-foundations` module (14 old lessons) from `learning_paths.yaml`; `contains-duplicate` lock → `dsa-m3-hash-map-set`; 160 set refreshers → v3 ids (Claude did this, `472f747`); backend: practice problems now show on v3 lessons (`practice.asked`), `practice_signals` hides `TODO(owner)`, prereqs to planned-but-not-live lessons are skipped.
+- Dry run (11 Dec, on a copy): 20 progress rows moved, all mastered (3 learners), 14 old lessons + 1 module removed, lessons 208 → 238, modules 43 → 52. Real DB md5 before and after: `77ebabfe7b2c183aff19a2ebe84e536f` (unchanged).
+
+**When the owner says go** (do exactly this, report each step):
+1. `git merge --no-ff wo/14a-switch-m3-m7` into `feat/dsa-concept-first` (message: `merge: WO-14a switch on M0, M2–M10 (reviewed, dry run clean)`).
+2. Back up the real DB: `cp backend/patternforge.db backend/patternforge.before-14a.db` (a copy, not a move).
+3. Re-run the dry run on `feat` and confirm it still says 20 rows / 14 lessons (the DB may have changed since).
+4. The owner restarts the backend (or you do, if they ask) and you read the `lesson migration:` log lines; they must match the dry run.
+5. Open `/tracks/dsa` in the browser: M0, M2 … M10 appear, no old "Start here" module; open one lesson and check practice problems are listed.
+6. Update QUEUE (WO-14a → done, merged `<commit>`) and § 11 below.
+
+### 4.2 Next for the worker: WO-13 (written, ready)
+
+`docs/work-orders/WO-13-m1-coding-round-basics.md`: M1 "Coding-round basics", 3 lessons + 6 new star-pattern problems (lc 9821–9826). Starts **after WO-14a is merged**. Prompt to give Antigravity:
+
+```
+Pull feat/dsa-concept-first. Do WO-13: docs/work-orders/WO-13-m1-coding-round-basics.md
+Branch wo/13-m1-basics from feat/dsa-concept-first. Order: 6 problems
+(one commit), then the plan.yaml edit, then 3 lessons (one commit each).
+Every Python figure prints its result. Do not touch content/dsa/track.yaml.
+If an order breaks a validator rule, stop and report; do not rewrite the order.
+Report: the acceptance outputs, the snippet outputs, git log --oneline of the branch.
+```
+
+### 4.3 After WO-13 is reviewed (Claude does this, no new order)
+
+- Merge WO-13. Add `dsa-m1` to `content/dsa/track.yaml` at position 2 with a summary + cue card (same style as the others), set `status: live` in `plan.yaml`. M1 has no `legacy_ids`, so **no dry run is needed**. Run validators + tests, commit with message `content(dsa): switch on M1`. (G4 allows this only in WO-14* orders; when Claude does it directly on feat there is no gate run, so run the validators by hand.)
+- Then **WO-14 (final check)**: `validate_dsa.py content/dsa --final` must pass. It will **fail until the owner writes the 19 signals** (§ 4.4). That is expected.
+
+### 4.4 Owner tasks (remind them; don't do them yourself)
+
+- **Write signals** (3–5 clue phrases each, replacing `signals: TODO(owner)`) for these 19 lessons: `dsa-m3-hash-map-set`, `dsa-m3-stack`, `dsa-m4-binary-search`, `dsa-m4-design`, `dsa-m4-intervals`, `dsa-m4-list-pointers`, `dsa-m4-monotonic-stack`, `dsa-m4-prefix-sums`, `dsa-m4-sliding-window`, `dsa-m4-two-pointers`, `dsa-m6-backtracking`, `dsa-m7-heaps`, `dsa-m7-tree-bfs`, `dsa-m7-tree-dfs`, `dsa-m8-bfs-dfs`, `dsa-m8-topological-sort`, `dsa-m9-dp-grid`, `dsa-m9-dp-line`, `dsa-m9-greedy`. When all lessons of a module have signals, set that module `status: done` in `plan.yaml`.
+- **Sign off UI-2** (not yet reviewed by the owner): mode bar (connected strip, design A), six interview-set cards with "View problems" drawer, soft "Quick idea first?" screen, Patterns tab levels, Mixed Review page `/mixed-review/dsa` with 20-min timer, "Due for review" box. Commits `b7a354f`, `4b2467a`.
+- **Decide when to merge `feat/dsa-concept-first` into `main` and push.** Nothing from 11 Dec is pushed.
+
+### 4.5 Later DSA work (plan, then order)
+
+- **UI-3** (Claude builds, reference-first flow): concept rows on the roadmap, a skip check (4 questions, pass at 3), refresher link, "2 fails → offer the lesson" nudge, inline lesson offer in sets, and **show `practice_signals` and `practice_questions` on the lesson page** (the API returns them since WO-14a; the frontend does not show them yet).
+- Retire merged worktrees/branches `wo/01`…`wo/12` (owner OK first).
+
+## 5. DSA concept-first: what is done (11 Dec 2026)
+
+| Piece | State |
+| :--- | :--- |
+| WO-01 pattern tags API, WO-02 interview sets API, WO-03 Mixed Review + mastery + review list API, WO-04 schema/validators/plan | done and merged into `feat`. `main` has WO-01, WO-02, WO-04, WO-05 and UI-2 part 1 (merge `ffca20b`); WO-03 and everything after are only on `feat` |
+| WO-05 M3 linear (6) · WO-06 M4 patterns (9) · WO-07 M5+M6 (4) · WO-08 M7 trees/heaps (6) · WO-09 M8 graphs (5) · WO-10 M9 greedy/DP (4) · WO-11 M10 extras (2) · WO-12 M0+M2 (8) | all reviewed and merged into `feat` (44 lessons, 0 failed, 19 waiting for owner signals) |
+| UI-2 part 1 + 1b + 2 | built by Claude, on `feat`, owner sign-off pending |
+| WO-14a switch | reviewed, waiting for owner go (§ 4.1) |
+| WO-13 M1 | written, not started |
+| WO-14 final, UI-3 | queued |
+
+**Owner decisions to respect** (all 11 Dec 2026):
+- Lessons are **offered, never required**, for interview-set problems (server skips the 409 for prep-set problems; page shows a skippable "Quick idea first?" screen with `?via=prep`).
+- **Per-module switch:** each module goes live once reviewed. `status: live` = switched on, owner signals may be pending; `status: done` = live and no `TODO(owner)` (validator D10).
+- Mode bar design A (connected strip). Interview-set cards show one coverage line ("Covers 12 of 12 core patterns · you've started N. See them in Patterns"), not chips.
+
+## 6. How to review a worker's branch (the routine that worked)
+
+1. Read the worker's report, but trust only what you re-run.
+2. Gate: `backend/.venv/bin/python scripts/review_gate.py WO-xx <branch> --base <base>`. The base is what the order says (stacked orders: WO-08 base `wo/07…`, etc.). **G1 fails falsely** when you committed to `feat` after the worker cut its branch; check `git log feat..branch` and rerun with `--base <the commit it was cut from>`.
+3. Facts: `python3 scripts/review_order_facts.py docs/work-orders/WO-xx.md <worktree>/content/dsa/<module>`. Check every marked answer by hand (run it in `python3 -I` if unsure), that hooks are EXACT, answer positions vary, figures print what the lesson claims.
+4. Grep for unmeasured claims: `grep -n -i "second\|faster\|measured\|ms\b" <files>`. Remove any number nobody ran.
+5. Read one lesson's prose in full for house style (short sentences, terms explained, illustrative story).
+6. Small fixes: commit them yourself **on the worker's branch** with the `Work-Order:` trailer. Bigger ones: send back with a precise note.
+7. Merge with `git merge --no-ff <branch>`, then on `feat` run `validate_dsa.py content/dsa`, `validate_curriculum.py`, `validate_prep_sets.py`, and the backend tests.
+8. Status line in QUEUE (accepted / merged commit / fixes) + § 11 here.
+
+**Mistakes the worker made before (watch for them):** old order versions (tell it to pull first); `simply`/em-dash (D19); hooks over 3 sentences (D01: check your own orders with a script before sending); figures that state results in comments but do not print; code that mutates its input by aliasing (`out = [intervals[0]]`); unverified speed claims.
+
+**Mistakes Claude made before (don't repeat):** an order said `status: done` for live modules (clashed with D10); a hook with 4 sentences; forgot that removing old lessons breaks set refreshers (P10). Before sending any order: run every number, check hooks with a script, run `review_gate.allowed_files('WO-xx')` to confirm the gate parses its file table, and think through which validators the change will touch.
+
+## 7. How to write a DSA lesson work order (pattern of WO-06 … WO-13)
+
+- Plan rows in `content/dsa/plan.yaml` already fix id, title, position, prereqs, legacy ids, first problem, asked list (≤ 6, Easy → Medium → Hard), patterns. The order adds: exact hook (≤ 40 words, exactly one "?", ≤ 3 sentences, unique first 6 words), the one idea, idea figure, fixed analogy + `breaks`, example figure (must print), visual bars with run numbers, 2 predicts (some exact), 2 checks (trap + task fit), when-not-to-use, illustrative story, deck card, deeper, 2 docs resources, signals (or `TODO(owner)` for Core/Important patterns).
+- Every number: run it with `python3 -I` and state "run by Claude on <date>" in the order.
+- Files table under `## Files to create / change` with backticked paths (the gate parses it). "Do not touch" section. Acceptance commands with exact expected output. "Report back" list.
+
+## 8. Other tracks (from `docs/curriculum/MASTER_PLAN.md`)
+
+| Track | State | Next |
+| :--- | :--- | :--- |
+| GenAI | M0–M11, 54 lessons, verified 10 Dec, merged to `main` | owner review; dry run of retiring old `ai-*` lessons |
+| OS & Linux | done 10 Dec, 54 lessons, 4 simulators | — |
+| Networking | done, 45 lessons, merged to `main` 11 Dec | — |
+| DBMS & SQL | in progress on `curriculum/sprint-4-dbms` (worktrees `DSA-dbms`, `DSA-dbms-worker` on `worker/dbms`): M0 (4) + M1 (7) = 11 of 55 lessons reviewed; simulators QueryPipelineStepper, JoinMatchSimulator, WindowFunctionStepper built; BPlusTree, IsolationTimeline left | **M2 window functions (6 lessons)** by Antigravity: write its prompt from `docs/curriculum/04_DBMS_AND_SQL.md` + `04_DBMS_WORKER_BRIEF.md` |
+| Backend / FastAPI + Infra split | blueprint `05_FASTAPI_AND_INFRA.md` drafted | owner approval (incl. decision D6, Infra split) |
+| System Design content, Python & Data | still old syllabus, no blueprint | write blueprints when the owner asks |
+
+## 9. Local dev and browser checks
+
+- `.claude/launch.json` (owner's file, uncommitted) has a `backend-scratch` config: serves `frontend/dist` on port 8011 with a scratch DB. Use it for UI checks; never point it at the real DB.
+- The test user on the scratch DB was created in-page with a random password; make a new one if needed (never type the owner's password).
+- After UI edits: `cd frontend && npx tsc --noEmit -p tsconfig.app.json && npm run build`, then check 1440 / 1024 / 768 / 375 px, light + dark, no sideways scroll, console clean.
+
+## 10. Token-saving tips for the next agent
+
+- Use `grep -n` and `sed -n 'a,bp'` instead of reading whole files; `content/learning_paths.yaml` is ~4,000 lines and `content/prep_sets/dsa.yaml` ~1,100.
+- The gate runs the whole backend suite (~1 min each). Run it once per branch, not per commit.
+- `validate_content.py` with no args takes ~3 minutes; pass slugs.
+- Don't re-review merged orders; QUEUE says what is accepted.
+
+## 11. Update log (newest last; one line per step)
+
+- 11 Dec 2026 · Claude · WO-06…WO-12 reviewed and merged into `feat` (2 small fixes by Claude). WO-13 and WO-14a written. WO-14a reviewed, refresher fix `472f747`, dry run clean (20 rows). Waiting for owner go. Handoff written.
