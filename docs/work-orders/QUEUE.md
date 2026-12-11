@@ -12,7 +12,7 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 | # | Who | What | Depends on | Status |
 | :-: | :-: | :--- | :--- | :--- |
 | WO-01 | W | [**Pattern tags in the API**](./WO-01-pattern-tags.md): read-only loader, `pattern` on every problem, `GET /api/patterns/{track}` with primary-only counts | — | **done** (accepted 11 Dec) |
-| WO-02 | W | [**Interview sets API**](./WO-02-prep-sets-api.md): sets with progress from `student_progress`, pattern hidden until solved, refresher links, set choice table, "Had an interview yet?" table | WO-01 | **written** |
+| WO-02 | W | [**Interview sets API**](./WO-02-prep-sets-api.md): sets with progress from `student_progress`, pattern hidden until solved, refresher links, set choice table, "Had an interview yet?" table | WO-01 | **done** (accepted 11 Dec) |
 | WO-03 | W | [**Mixed Review, mastery, review list, events**](./WO-03-mixed-review-mastery.md): 5-problem rounds with hidden pattern, 20-min timed mode, guesses table, 4 mastery levels, unrated solves due after 7 days (existing queue), events table | WO-01, WO-02 | **written** |
 | UI-1 | C | **Static HTML mockups** (1440 + 390, light + dark): path picker, roadmap with concept rows, concept lesson page, skip check (4 questions, pass at 3), set view (concepts collapsed, refresher links), Pattern Path, mastery grid, Mixed Review with timer, "Had an interview yet?" prompt | — | **approved 11 Dec 2026** ([mockups](../ui/mockups/prep/index.html)) |
 | UI-2 | C | **Three tabs + set view + Pattern Path + mastery grid + Mixed Review + review list**, on the existing 191 problems and 14 lessons | UI-1 picked, WO-03 | — |

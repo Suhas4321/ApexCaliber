@@ -4,6 +4,8 @@
 > Branch: `wo/02-prep-sets` from `feat/dsa-concept-first` **after WO-01 is merged into it**. Released by the owner on: 11 Dec 2026
 >
 > **Revised 11 Dec 2026** after the worker's questions: `progress_service.py` added to the file list (for `is_review_due`), and restore now keeps rows of tables without `question_slug` (+ test 10).
+>
+> **Review 11 Dec 2026 · gate 7/7 · ACCEPT.** Contract matches; 3 queries for the whole GET; pattern hidden on all unsolved items; all 160 refresher links resolve. Breaking hiding or restore turns tests 4 and 10 red. Fixes: none.
 
 ## Goal
 
