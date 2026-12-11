@@ -1,7 +1,9 @@
 # WO-02: Interview sets API (Top 30 … 120, Campus 40)
 
 > Read [`README.md`](./README.md) and the "Backend rules" in [`WO-01`](./WO-01-pattern-tags.md#backend-rules-apply-to-wo-01-wo-02-wo-03). They apply here.
-> Branch: `wo/02-prep-sets` from `feat/dsa-concept-first` **after WO-01 is merged into it**. Released by the owner on: ____
+> Branch: `wo/02-prep-sets` from `feat/dsa-concept-first` **after WO-01 is merged into it**. Released by the owner on: 11 Dec 2026
+>
+> **Revised 11 Dec 2026** after the worker's questions: `progress_service.py` added to the file list (for `is_review_due`), and restore now keeps rows of tables without `question_slug` (+ test 10).
 
 ## Goal
 
@@ -18,7 +20,8 @@ The set file and its schema already exist and pass their checker. **Don't edit t
 | `backend/app/routers/prep_sets.py` | **New** |
 | `backend/app/main.py` | `include_router(prep_sets.router)` after `patterns.router` |
 | `backend/app/schemas.py` | Add the request/response models below |
-| `backend/app/services/backup_manager.py` | Add the 2 tables to `USER_TABLES` and to the import |
+| `backend/app/services/progress_service.py` | Add `is_review_due()` (exact code in § 2) |
+| `backend/app/services/backup_manager.py` | Add the 2 tables to `USER_TABLES` and the import; keep their rows on restore (§ 1) |
 | `backend/tests/test_prep_sets.py` | **New** |
 
 ## Do not touch
@@ -55,7 +58,17 @@ class InterviewOutcome(Base):
     answered_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 ```
 
-In `backup_manager.py`: `"prep_choice": PrepChoice, "interview_outcome": InterviewOutcome` in `USER_TABLES`.
+In `backup_manager.py`:
+- Add `"prep_choice": PrepChoice, "interview_outcome": InterviewOutcome` to `USER_TABLES`.
+- In `import_user_data`, restore drops every row whose `question_slug` is unknown, and these two tables have no `question_slug`, so they would always be dropped. Change the row filter to exactly:
+  ```python
+        if name == "lesson_progress":
+            rows = [r for r in _with_new_lesson_ids(session, tables.get(name, [])) if r.get("lesson_id") in known_lessons]
+        elif "question_slug" in model.__table__.columns:
+            rows = [r for r in tables.get(name, []) if r.get("question_slug") in known_slugs]
+        else:
+            rows = list(tables.get(name, []))
+  ```
 
 ## 2. `services/prep_sets.py`
 
@@ -145,6 +158,7 @@ Use the `client` fixture. A helper `_solve(slug, value=True)` sets `Progress.sol
 7. `test_outcome_flow`: solve every Top 30 item, then PUT choice `top-30`. GET → `outcome_prompt == "top-30"`. POST outcome `{"set_id": "top-30", "had_interview": "not_yet"}` → 204. GET → `outcome_prompt is None`. Un-solve all 30.
 8. `test_outcome_rejects_bad_input`: `result` with `not_yet` → 422; an incomplete set → 409.
 9. `test_refresher_link`: the item `contains-duplicate` has `refresher.id == "dsa-hash-and-scale"` (no v3 replacement exists yet).
+10. `test_backup_keeps_choice_and_outcome`: with a choice and an outcome saved, `export_user_data` then `import_user_data` (as in `tests/test_api.py::test_backup_restore_roundtrip`) restores both rows unchanged.
 
 ## Acceptance (paste full output)
 
@@ -158,7 +172,7 @@ All pass.
 ```bash
 git diff --name-only feat/dsa-concept-first...HEAD
 ```
-Only the 7 files above.
+Only the 8 files above.
 
 ## Commits
 
