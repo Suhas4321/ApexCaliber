@@ -75,7 +75,9 @@
 
 ## 4. Now / next (keep this section current)
 
-### 4.1 Waiting for the owner RIGHT NOW: WO-14a "go"
+### 4.1 WO-14a merged (11 Dec); waiting for backend restart
+
+Done: merged into `feat` (`b6c8163`), DB copied to `backend/patternforge.before-14a.db` (md5 `77ebabfe…` same as real DB), dry run re-run: 20 rows / 14 lessons, matches. **Left:** owner restarts the backend; read the `lesson migration:` log lines (must match); open `/tracks/dsa` and one lesson. Then mark WO-14a fully done. Old instructions below kept for reference.
 
 WO-14a switches the reviewed DSA modules on for learners. **Status:** reviewed by Claude, dry run clean, waiting for the owner to say go.
 
@@ -184,3 +186,4 @@ Report: the acceptance outputs, the snippet outputs, git log --oneline of the br
 ## 11. Update log (newest last; one line per step)
 
 - 11 Dec 2026 · Claude · WO-06…WO-12 reviewed and merged into `feat` (2 small fixes by Claude). WO-13 and WO-14a written. WO-14a reviewed, refresher fix `472f747`, dry run clean (20 rows). Waiting for owner go. Handoff written.
+- 11 Dec 2026 · Claude · Owner said go: WO-14a merged into `feat` (`b6c8163`), DB backup made, dry run re-run clean. Real DB still unsynced until backend restart.
