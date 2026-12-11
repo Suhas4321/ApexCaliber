@@ -27,6 +27,10 @@ def get_or_create_progress(session: Session, slug: str, user_id: str = LOCAL_USE
     return progress
 
 
+def is_review_due(progress: Progress | None, now: datetime) -> bool:
+    return bool(progress and progress.next_review_at is not None and progress.next_review_at <= now)
+
+
 def progress_out(progress: Progress | None, now: datetime | None = None) -> ProgressOut:
     if progress is None:
         return ProgressOut()
