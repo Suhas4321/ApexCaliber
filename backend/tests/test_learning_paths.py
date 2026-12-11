@@ -221,9 +221,9 @@ def test_dsa_foundations_ramp_and_experienced_fast_track(client, backup_dir):
     path = client.get("/api/learning-paths/dsa")
     assert path.status_code == 200
     modules = path.json()["modules"]
-    # WO-14a retired dsa-foundations and switched on v3 modules M0 and M2-M10 (44 lessons).
+    # WO-14a retired dsa-foundations and switched on v3 modules M0 and M2-M10 (44 lessons); WO-13 added M1 (47 lessons).
     assert [m["id"] for m in modules] == [
-        "dsa-m0", "dsa-m2", "dsa-m3", "dsa-m4", "dsa-m5",
+        "dsa-m0", "dsa-m1", "dsa-m2", "dsa-m3", "dsa-m4", "dsa-m5",
         "dsa-m6", "dsa-m7", "dsa-m8", "dsa-m9", "dsa-m10",
     ]
     lessons = modules[0]["lessons"]
@@ -239,7 +239,7 @@ def test_dsa_foundations_ramp_and_experienced_fast_track(client, backup_dir):
 
     skipped = client.post("/api/learning-paths/dsa/fast-track")
     assert skipped.status_code == 200
-    assert skipped.json() == {"citadel_id": "dsa", "mastered_count": 44, "unlocked": True}
+    assert skipped.json() == {"citadel_id": "dsa", "mastered_count": 47, "unlocked": True}
 
     q_after = client.get("/api/questions/contains-duplicate").json()
     assert all(item["mastered"] for item in q_after["required_lessons"])
@@ -299,7 +299,7 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
     curriculum_path = Path(__file__).resolve().parents[2] / "content" / "curriculum.json"
     curriculum = json.loads(curriculum_path.read_text())
     all_slugs = [q["slug"] for world in curriculum["worlds"] for q in world["questions"]]
-    assert len(all_slugs) == 282
+    assert len(all_slugs) == 288
     assert {
         "structured-llm-output-validator",
         "mcp-jsonrpc-stdio-server",

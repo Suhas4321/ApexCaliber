@@ -93,23 +93,13 @@ WO-14a switches the reviewed DSA modules on for learners. **Status:** reviewed b
 5. Open `/tracks/dsa` in the browser: M0, M2 … M10 appear, no old "Start here" module; open one lesson and check practice problems are listed.
 6. Update QUEUE (WO-14a → done, merged `<commit>`) and § 11 below.
 
-### 4.2 Next for the worker: WO-13 (written, ready)
+### 4.2 WO-13 done (Claude built it, 11 Dec; Antigravity out of quota)
 
-`docs/work-orders/WO-13-m1-coding-round-basics.md`: M1 "Coding-round basics", 3 lessons + 6 new star-pattern problems (lc 9821–9826). Starts **after WO-14a is merged**. Prompt to give Antigravity:
+Branch `wo/13-m1-basics` (5 commits) merged into `feat`; M1 switched on (`track.yaml` pos 2, plan `status: live`), tests updated for 47 lessons / 288 problems. `validate_dsa` 47 checked, 0 failed; backend 132 pass. Lessons were written and checked by the same agent (no second review); owner may want a read of the 3 M1 lessons. The real DB gets the 3 new lessons at the next backend restart (no legacy ids, so no progress moves).
 
-```
-Pull feat/dsa-concept-first. Do WO-13: docs/work-orders/WO-13-m1-coding-round-basics.md
-Branch wo/13-m1-basics from feat/dsa-concept-first. Order: 6 problems
-(one commit), then the plan.yaml edit, then 3 lessons (one commit each).
-Every Python figure prints its result. Do not touch content/dsa/track.yaml.
-If an order breaks a validator rule, stop and report; do not rewrite the order.
-Report: the acceptance outputs, the snippet outputs, git log --oneline of the branch.
-```
+### 4.3 Open now: campus-40 set v2 (needs owner decision)
 
-### 4.3 After WO-13 is reviewed (Claude does this, no new order)
-
-- Merge WO-13. Add `dsa-m1` to `content/dsa/track.yaml` at position 2 with a summary + cue card (same style as the others), set `status: live` in `plan.yaml`. M1 has no `legacy_ids`, so **no dry run is needed**. Run validators + tests, commit with message `content(dsa): switch on M1`. (G4 allows this only in WO-14* orders; when Claude does it directly on feat there is no gate run, so run the validators by hand.)
-- Then **WO-14 (final check)**: `validate_dsa.py content/dsa --final` must pass. It will **fail until the owner writes the 19 signals** (§ 4.4). That is expected.
+World 43 now has 26 problems. `validate_prep_sets.py` rule P07 says campus-40 must contain **every** world-43 problem, so it fails (`P07 missing warm-up problems` x6). QUEUE's plan (6 new problems replace `matrix-multiplication binary-to-decimal plus-one search-insert-position leaders-in-an-array set-mismatch`) would also drop 2 world-43 problems, so it breaks P07 too. Options: (a) replace 6 non-world-43 problems instead (keeps P07), (b) change P07 to "all 6 star patterns + at least N of world 43", (c) follow QUEUE and move `matrix-multiplication` and `binary-to-decimal` out of world 43. Not done yet; `main`/`feat` prep-set validator is red until chosen.
 
 ### 4.4 Owner tasks (remind them; don't do them yourself)
 
@@ -188,3 +178,4 @@ Report: the acceptance outputs, the snippet outputs, git log --oneline of the br
 - 11 Dec 2026 · Claude · WO-06…WO-12 reviewed and merged into `feat` (2 small fixes by Claude). WO-13 and WO-14a written. WO-14a reviewed, refresher fix `472f747`, dry run clean (20 rows). Waiting for owner go. Handoff written.
 - 11 Dec 2026 · Claude · Owner said go: WO-14a merged into `feat` (`b6c8163`), DB backup made, dry run re-run clean. Real DB still unsynced until backend restart.
 - 11 Dec 2026 · Claude · Backend restarted (owner OK). Real DB synced, log matches dry run (20 rows, 14 lessons, 238 total). Browser check pending.
+- 11 Dec 2026 · Claude · WO-13 built by Claude (6 problems, 3 lessons) and merged into `feat`; M1 switched on; tests bumped to 47 lessons / 288 problems; 132 pass. Campus-40 v2 vs P07 open (owner decision).

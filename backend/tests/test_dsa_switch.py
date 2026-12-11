@@ -1,4 +1,4 @@
-"""Tests for switching DSA modules M0 and M2-M10 onto curriculum v3 (WO-14a)."""
+"""Tests for switching DSA modules M0-M10 onto curriculum v3 (WO-14a)."""
 
 import logging
 from pathlib import Path
@@ -63,16 +63,16 @@ def _write_temp_switch_content(tmp_path: Path, *, unknown_prereq: str | None = N
     return lp_path
 
 
-def test_dsa_switch_loads_44_v3_lessons_and_retires_dsa_foundations(client):
+def test_dsa_switch_loads_47_v3_lessons_and_retires_dsa_foundations(client):
     res = client.get("/api/learning-paths/dsa")
     assert res.status_code == 200
     modules = res.json()["modules"]
     assert [m["id"] for m in modules] == [
-        "dsa-m0", "dsa-m2", "dsa-m3", "dsa-m4", "dsa-m5",
+        "dsa-m0", "dsa-m1", "dsa-m2", "dsa-m3", "dsa-m4", "dsa-m5",
         "dsa-m6", "dsa-m7", "dsa-m8", "dsa-m9", "dsa-m10",
     ]
     assert "dsa-foundations" not in {m["id"] for m in modules}
-    assert sum(len(m["lessons"]) for m in modules) == 44
+    assert sum(len(m["lessons"]) for m in modules) == 47
 
 
 def test_unswitched_planned_prerequisite_is_skipped_and_unknown_still_fails(tmp_path, caplog):
