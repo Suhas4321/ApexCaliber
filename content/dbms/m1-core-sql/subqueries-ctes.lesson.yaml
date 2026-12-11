@@ -1,0 +1,183 @@
+id: dbms-m1-subqueries-ctes
+track: dbms
+module: dbms-m1
+title: "Subqueries and CTEs (WITH)"
+summary: Subqueries nest one query inside another, and CTEs name a sub-answer with WITH before the main query. In PostgreSQL 12+, a single-use CTE is folded in by default, so "a CTE is always slower" is a myth.
+tier: B
+level: builder
+fast_track: true
+position: 7
+minutes: 7
+prereqs: [dbms-m1-case-union]
+sources:
+- title: PostgreSQL docs, "WITH Queries (Common Table Expressions)"
+  url: https://www.postgresql.org/docs/current/queries-with.html
+- title: PostgreSQL docs, "SELECT"
+  url: https://www.postgresql.org/docs/current/sql-select.html
+
+question: "You want every employee earning more than their own department's average salary. You can write a query inside `WHERE` or name a `WITH` block at the top—but does `WITH` make PostgreSQL slower?"
+
+idea:
+  text: |-
+    A **subquery** is a query inside another query. A **scalar subquery** returns one value, like `WHERE salary > (SELECT AVG(salary) FROM employees)`.
+
+    An **`IN`** or **`EXISTS`** subquery checks membership. A **correlated subquery** refers to an outer column, so logically it runs once per outer row.
+
+    A **CTE** (`WITH name AS (...)`) names a sub-query at the top. In PostgreSQL 12+, a single-use, side-effect-free CTE is folded in by default, so "a CTE is always slower" is a myth.
+  figure:
+    kind: code
+    alt: "A correlated subquery and an equivalent WITH CTE finding employees paid above their department average."
+    lang: sql
+    code: |-
+      -- Correlated subquery (references e.dept_id)
+      SELECT e.name, e.dept_id, e.salary
+      FROM employees e
+      WHERE e.salary > (
+        SELECT AVG(e2.salary) FROM employees e2
+        WHERE e2.dept_id = e.dept_id
+      );
+      -- Same question with a CTE
+      WITH dept_avg AS (
+        SELECT dept_id, AVG(salary) AS avg_pay
+        FROM employees WHERE dept_id IS NOT NULL
+        GROUP BY dept_id
+      )
+      SELECT e.name, e.dept_id, e.salary
+      FROM employees e JOIN dept_avg d ON e.dept_id = d.dept_id
+      WHERE e.salary > d.avg_pay;
+
+analogy:
+  text: |-
+    Writing a CTE with `WITH` is like jotting a sub-answer on a sticky note first ("department averages"), then reading that note in the main query.
+  breaks: |-
+    A paper sticky note is always computed up front. In PostgreSQL 12+, if you read a `WITH` block once, the planner folds it into the main query unless you write `AS MATERIALIZED`.
+
+example:
+  text: |-
+    Take our six employees. Sales averages 56500 (`Asha 52000, Ben 61000`), Support averages 43333 (`Chen 38000, Dina 45000, Eli 47000`), and Faye (70000) has a `NULL` department.
+
+    The company average is about 52167. The scalar subquery `salary > (SELECT AVG(salary) FROM employees)` returns two rows: Ben (61000) and Faye (70000).
+
+    The correlated query and `dept_avg` CTE check each person against their own department. Both return Ben, Dina and Eli; Faye drops because `NULL` matches no department.
+  figure:
+    kind: table
+    alt: "Six employee rows compared to their department average: Ben, Dina and Eli are kept; Asha, Chen and Faye are removed."
+    caption: Both the correlated subquery and the dept_avg CTE return Ben, Dina and Eli.
+    step: "salary > dept average"
+    tables:
+    - title: employees
+      columns: [name, dept_id, salary]
+      rows:
+      - cells: [Asha, 1, 52000]
+        state: removed
+        note: "52000 <= 56500"
+      - cells: [Ben, 1, 61000]
+      - cells: [Chen, 2, 38000]
+        state: removed
+        note: "38000 <= 43333"
+      - cells: [Dina, 2, 45000]
+      - cells: [Eli, 2, 47000]
+      - cells: [Faye, null, 70000]
+        state: removed
+        note: "NULL dept_id"
+    - title: result
+      columns: [name, dept_id, salary]
+      rows:
+      - cells: [Ben, 1, 61000]
+      - cells: [Dina, 2, 45000]
+      - cells: [Eli, 2, 47000]
+
+visual:
+  intro: How a `WITH` CTE flows into the main query—and when PostgreSQL folds it in vs computes it once.
+  figure:
+    kind: flow
+    alt: "Query tree: WITH dept_avg feeds into the main SELECT, which joins employees to dept_avg; PostgreSQL folds single-use CTEs into one combined query."
+    caption: Referenced once, PostgreSQL 12+ folds dept_avg into the main query; referenced twice or marked MATERIALIZED, it computes once.
+    motion: dot
+    nodes:
+    - {id: emp, label: employees, sub: 6 rows}
+    - {id: cte, label: "WITH dept_avg", sub: avg per dept, accent: true}
+    - {id: main, label: Main SELECT, sub: join & filter}
+    - {id: out, label: Result, sub: "Ben, Dina, Eli"}
+    edges:
+    - {from: emp, to: cte}
+    - {from: emp, to: main}
+    - {from: cte, to: main, label: folded if used 1x}
+    - {from: main, to: out}
+  predict:
+  - prompt: "Using the six employees (`52000, 61000, 38000, 45000, 47000, 70000`, overall average ~52167), how many rows does `SELECT name FROM employees WHERE salary > (SELECT AVG(salary) FROM employees)` return?"
+    choices:
+    - "2 (Ben and Faye)"
+    - "3 (Asha, Ben and Faye)"
+    - "6"
+    answer: 0
+    reveal: "Asha earns 52000, which is just below the overall average of 52167. Only Ben (61000) and Faye (70000) are strictly above it, giving 2 rows."
+
+real_life:
+  use: |-
+    Backend engineers use `WITH` CTEs to break messy reports into named steps: compute totals first, then join and rank. You can also filter on an expression alias in a `WITH` block without repeating it (lesson 1).
+  story:
+    label: illustrative
+    text: |-
+      A developer avoided CTEs after reading an old blog post claiming "CTEs are optimization fences". Instead they nested four subqueries deep, making every code review painful.
+
+      On PostgreSQL 12+, single-use non-recursive CTEs are folded into the parent query automatically. Rewriting the report with named `WITH` blocks made it readable with the same execution plan.
+
+engineer_note: Use `WITH` CTEs to keep multi-step queries readable. In PostgreSQL 12+, a single-use, side-effect-free CTE is folded into the main query by default; add `MATERIALIZED` only when you want it computed once.
+
+checks:
+- prompt: "In PostgreSQL 12+, what happens by default to a non-recursive, side-effect-free CTE that the main query references once?"
+  choices:
+  - PostgreSQL rejects it unless you write MATERIALIZED
+  - PostgreSQL always writes it to a temporary table first
+  - PostgreSQL folds it into the main query
+  answer: 2
+  explanation: Older PostgreSQL versions (before 12) treated every CTE as a fence, which is why the myth lingers. Since PostgreSQL 12, a single-use side-effect-free CTE is folded in by default.
+- prompt: "What makes a subquery a *correlated* subquery?"
+  choices:
+  - It uses `UNION` inside `WHERE`
+  - It refers to a column from the outer query
+  - It always returns exactly one column
+  answer: 1
+  explanation: Returning one column describes a scalar subquery. A correlated subquery specifically references a column from the outer row (such as `e2.dept_id = e.dept_id`), so its value depends on which outer row is being checked.
+
+deck:
+- level: core
+  question: What are scalar, `IN`/`EXISTS` and correlated subqueries, and what is a CTE?
+  weak: A subquery is inside another query and a CTE uses WITH.
+  s15: A scalar subquery returns one value, `IN`/`EXISTS` tests membership, and a correlated subquery reads a column from the outer row. A CTE (`WITH name AS (...)`) gives a sub-query a name at the top.
+  s45: |-
+    A subquery is a `SELECT` nested inside another query. A scalar subquery returns at most one row and one column, so you can compare against it (`salary > (SELECT AVG(salary) ...)`). `IN` and `EXISTS` subqueries test whether a matching row exists. A correlated subquery references an outer column (`e2.dept_id = e.dept_id`), so logically it evaluates per outer row. A CTE (`WITH ...`) defines a named temporary result before the main query, turning nested subqueries into linear, readable steps.
+  followup:
+    question: What happens if a scalar subquery returns two rows?
+    answer: PostgreSQL raises a runtime error ("more than one row returned by a subquery used as an expression").
+- level: why
+  question: Why is "a CTE is always slower than a subquery" a myth in modern PostgreSQL?
+  weak: Because CTEs are cached.
+  s15: Since PostgreSQL 12, a non-recursive, side-effect-free CTE referenced once is folded into the main query by default, giving the planner the exact same freedom as an inline subquery.
+  s45: |-
+    Before PostgreSQL 12 (2019), every `WITH` block acted as an optimization fence: PostgreSQL computed it once and couldn't push outer `WHERE` filters inside. Since PostgreSQL 12, a non-recursive CTE without side effects that is referenced once is inlined into the parent query automatically. If it's referenced more than once, PostgreSQL computes it once by default so work isn't duplicated. You can override either choice explicitly with `AS MATERIALIZED` or `AS NOT MATERIALIZED`.
+  followup:
+    question: When would you write `AS MATERIALIZED` on purpose?
+    answer: When you want a CTE computed once and kept as a boundary—for instance, to avoid running an expensive function twice or to pin a plan step.
+- level: tradeoff
+  question: When would you choose a `WITH` CTE + join over a correlated subquery?
+  weak: Never use correlated subqueries because they are O(N²).
+  s15: Use a `WITH` CTE when you want to read or reuse intermediate columns (like `d.avg_pay` in `SELECT`), or break a multi-step query into clear named stages; the planner can rewrite correlated subqueries too.
+  s45: |-
+    A correlated subquery (`WHERE e.salary > (SELECT AVG(...) WHERE e2.dept_id = e.dept_id)`) is short when you only filter on the value and don't need it in the output, and planners can often turn it into a join automatically. A `WITH` CTE (`dept_avg`) lets you both filter by `d.avg_pay` and display it in `SELECT`, and keeps complex queries readable as top-to-bottom steps. Pick whichever reads clearest, and check `EXPLAIN` (module 6) if a real query is slow.
+  followup:
+    question: Can a CTE reference an earlier CTE in the same `WITH` clause?
+    answer: Yes. Separate them with commas (`WITH a AS (...), b AS (SELECT ... FROM a)`), and each CTE can read any earlier one.
+
+resources:
+- title: PostgreSQL docs, "WITH Queries (Common Table Expressions)"
+  url: https://www.postgresql.org/docs/current/queries-with.html
+  kind: docs
+  level: builder
+  minutes: 12
+- title: PostgreSQL docs, "SELECT"
+  url: https://www.postgresql.org/docs/current/sql-select.html
+  kind: docs
+  level: builder
+  minutes: 15
