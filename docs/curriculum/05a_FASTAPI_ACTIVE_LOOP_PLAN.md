@@ -207,3 +207,11 @@ Every step gets its status line in `QUEUE.md` / `MASTER_PLAN.md` and a line in `
 | (d) Monaco locked TODO regions | **Not run in a browser.** Monaco 0.57 has no public read-only-range API (no `setHiddenAreas` in the typings). Decision: use the **fallback** as the design: scaffold shown read-only above and below, small editor for the TODO block only, harness stitches the three parts, then AST checks run on the whole file. Robust on phones too |
 
 Still unmeasured: runner start-up cost per run and the AST allow-list for the lab (`fastapi`, `httpx`, `pydantic`, `sqlalchemy` imports must be allowed in `fastapi_lab` only). First thing in WO-B02.
+
+**Built 12 Dec 2026 on branch `wo/b01-fastapi-lab` (unmerged):** WO-B01 and WO-B02 as planned, with these differences from § 3 and § 4:
+- Fixture list is **`fake_redis` only** for now. The SQLite wallet fixture waits until a lab needs it; the runner's import allow-list has no `sqlite3` or `sqlalchemy` yet.
+- FakeRedis has `get/set/incr/incrby/decr/expire/ttl/delete/exists`, a few sorted-set commands and `pipeline()` (atomic on `execute`). `eval` (Lua) raises with a message; it is not simulated.
+- Requests: `body` (not `json`). A step is a request or `advance` (moves the fake clock). `concurrent`, `status_counts`, `min_heartbeat`, `redis`, `redis_ttl` live on the scenario. Rules: `blocking_call_in_async`, `cors_wildcard_credentials`.
+- `tests` of a lab question are made from its scenarios and rules, so routers and `validate_content.py` needed no special case. Review labs list `bugs[].fails` (a scenario or rule the broken PR must fail).
+- Stitching: slots are `# TODO-BEGIN id` / `# TODO-END id` comments; the front end will send the whole file (stitching is the UI's job; helpers `lab_slots`, `lab_scaffold`, `lab_with_slot` exist).
+- **Not done:** mastery-needs-transfer-lab rule, UI, pilot lessons, runner start-up measurement (each run is a fresh process; about 0.4 s per scenario-set in tests).
