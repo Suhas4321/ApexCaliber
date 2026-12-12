@@ -35,6 +35,20 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 
 **Core / Important patterns** get `signals: TODO(owner)`; the owner writes those. A module can't be set to `status: done` in `plan.yaml` while any of its lessons has `TODO(owner)` (validator D10).
 
+## Backend track: FastAPI labs (separate from DSA, 12 Dec 2026)
+
+Plan: [05a](../curriculum/05a_FASTAPI_ACTIVE_LOOP_PLAN.md) and [05b roadmap](../curriculum/05b_BACKEND_DDIA_MASTER_ROADMAP.md). Branch for B01/B02: `wo/b01-fastapi-lab` (worktree `../DSA-wob01`, cut from `main`, **not merged**). Owner decisions 12 Dec: local-only runner, M6 to M10 accepted, Infra separate (D6), archive 6 puzzles (D12), mastery needs the transfer lab, pilot of 3 then a review stop. **Implementation is paused by the owner (12 Dec): all remaining orders are written, none released.**
+
+| # | Who | What | Depends on | Status |
+| :-: | :-: | :--- | :--- | :--- |
+| WO-B01 | C | [Lab schema and validators](./WO-B01-lab-schema-validators.md) | none | **built 12 Dec** (`c2ac65d`), gate pending review, unmerged |
+| WO-B02 | C | [`fastapi_lab` runner + FakeRedis](./WO-B02-fastapi-lab-runner.md) | B01 | **built 12 Dec** (`137bd1a`), 158 backend tests pass, unmerged |
+| WO-B03 | W/C | [Lab UX, API additions, mastery gate](./WO-B03-lab-ux-and-mastery-gate.md) (3a backend, 3b UI) | B01, B02 merged; UI-B1 mockups approved for 3b | **written, not released** |
+| UI-B1 | C | References and mockups of the lab components (docs drawer, slot editor, result panel, PR review, lifecycle strip) | none | queued, owner picks first |
+| WO-B04 | W + C review | [Pilot: 3 lessons x (lesson + 2 labs)](./WO-B04-pilot-three-lessons.md) | B03a, B05a | **written, not released**; owner review stop after it |
+| WO-B05 | C | [Fixtures (faults, clock, LabDB) + legacy question archive](./WO-B05-sqlite-fixture-and-legacy-migration.md) (A, B, C) | B02 | **written, not released**; part C has a dry-run STOP |
+| WO-B06 to B15, UI-B2 | | Registry + validator + views, MVCC/replica fixtures, module content, simulators, legacy lesson migration (ladder in 05b § 8) | see 05b | **planned in 05b, orders not written** (write each when released) |
+
 ## Campus 40 (fixed list, all Easy, all hosted)
 
 - **v1** (in `content/prep_sets/dsa.yaml` now), 40 problems:
