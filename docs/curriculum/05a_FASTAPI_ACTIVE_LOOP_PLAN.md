@@ -214,4 +214,4 @@ Still unmeasured: runner start-up cost per run and the AST allow-list for the la
 - Requests: `body` (not `json`). A step is a request or `advance` (moves the fake clock). `concurrent`, `status_counts`, `min_heartbeat`, `redis`, `redis_ttl` live on the scenario. Rules: `blocking_call_in_async`, `cors_wildcard_credentials`.
 - `tests` of a lab question are made from its scenarios and rules, so routers and `validate_content.py` needed no special case. Review labs list `bugs[].fails` (a scenario or rule the broken PR must fail).
 - Stitching: slots are `# TODO-BEGIN id` / `# TODO-END id` comments; the front end will send the whole file (stitching is the UI's job; helpers `lab_slots`, `lab_scaffold`, `lab_with_slot` exist).
-- **Not done:** mastery-needs-transfer-lab rule, UI, pilot lessons, runner start-up measurement (each run is a fresh process; about 0.4 s per scenario-set in tests).
+- **Not done:** mastery-needs-transfer-lab rule, UI, pilot lessons, runner start-up measurement for heavy apps (each run is one fresh process: measured 12 Dec, about 0.5 s for 1 or 5 trivial scenarios, 3 runs each, so start-up dominates).
