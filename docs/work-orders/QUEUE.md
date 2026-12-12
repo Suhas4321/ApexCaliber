@@ -41,8 +41,8 @@ Plan: [05a](../curriculum/05a_FASTAPI_ACTIVE_LOOP_PLAN.md) and [05b roadmap](../
 
 | # | Who | What | Depends on | Status |
 | :-: | :-: | :--- | :--- | :--- |
-| WO-B01 | C | [Lab schema and validators](./WO-B01-lab-schema-validators.md) | none | **built 12 Dec** (`c2ac65d`), gate pending review, unmerged |
-| WO-B02 | C | [`fastapi_lab` runner + FakeRedis](./WO-B02-fastapi-lab-runner.md) | B01 | **built 12 Dec** (`137bd1a`), 158 backend tests pass, unmerged |
+| WO-B01 | C | [Lab schema and validators](./WO-B01-lab-schema-validators.md) | none | **built 12 Dec** (`c2ac65d`); `review_gate.py WO-B01 c2ac65d --base 87c14de`: **7/7 pass** (132 tests); unmerged |
+| WO-B02 | C | [`fastapi_lab` runner + FakeRedis](./WO-B02-fastapi-lab-runner.md) | B01 | **built 12 Dec** (`137bd1a`); `review_gate.py WO-B02 137bd1a --base c2ac65d`: **7/7 pass** (158 tests); unmerged |
 | WO-B03 | W/C | [Lab UX, API additions, mastery gate](./WO-B03-lab-ux-and-mastery-gate.md) (3a backend, 3b UI) | B01, B02 merged; UI-B1 mockups approved for 3b | **written, not released** |
 | UI-B1 | C | References and mockups of the lab components (docs drawer, slot editor, result panel, PR review, lifecycle strip) | none | queued, owner picks first |
 | WO-B04 | W + C review | [Pilot: 3 lessons x (lesson + 2 labs)](./WO-B04-pilot-three-lessons.md) | B03a, B05a | **written, not released**; owner review stop after it |
