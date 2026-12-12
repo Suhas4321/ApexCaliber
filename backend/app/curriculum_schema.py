@@ -685,6 +685,68 @@ class Signal(Strict):
     think: str = Field(min_length=3, max_length=60)  # the answer, a few words, no full sentence
 
 
+# ── Active-loop additions for backend lessons (docs/curriculum/05a_FASTAPI_ACTIVE_LOOP_PLAN.md § 2, § 4) ──
+MAX_ANNOTATED_LINES = 45
+DOCS_HOSTS = ("fastapi.tiangolo.com", "starlette.dev", "www.starlette.io", "docs.pydantic.dev", "docs.sqlalchemy.org",
+              "redis.readthedocs.io", "redis.io", "www.python-httpx.org", "docs.python.org", "developer.mozilla.org",
+              "www.rfc-editor.org", "datatracker.ietf.org", "anyio.readthedocs.io", "alembic.sqlalchemy.org")
+# One shared request pipeline; every backend lesson says which stage it lives in.
+LIFECYCLE_STAGES = ("server", "middleware", "routing", "dependencies", "validation", "handler", "transaction",
+                    "serialization")
+
+
+class AnnotatedLine(Strict):
+    code: str = Field(max_length=MAX_CODE_COLS)
+    note: str | None = Field(default=None, max_length=160)   # why this line exists
+
+
+class AnnotatedExample(Strict):
+    """Step 2: a complete worked example (domain A), read-only, with a note on the lines that need one."""
+    title: str
+    domain: str = Field(min_length=3, max_length=40)
+    lines: list[AnnotatedLine] = Field(min_length=8, max_length=MAX_ANNOTATED_LINES)
+
+    @model_validator(mode="after")
+    def _noted(self):
+        noted = sum(1 for ln in self.lines if ln.note)
+        if noted * 3 < len(self.lines):
+            raise ValueError(f"annotated_example: {noted} notes for {len(self.lines)} lines; need at least one per 3")
+        return self
+
+
+class DocsParam(Strict):
+    name: str
+    meaning: str = Field(max_length=120)
+
+
+class DocsEntry(Strict):
+    signature: str = Field(max_length=120)
+    params: list[DocsParam] = Field(default_factory=list, max_length=6)
+    gotcha: str | None = Field(default=None, max_length=160)
+    url: str = Field(pattern=r"^https://")
+
+    @field_validator("url")
+    @classmethod
+    def official(cls, v: str) -> str:
+        host = v.split("/")[2]
+        if host not in DOCS_HOSTS:
+            raise ValueError(f"docs url host {host!r} is not on the official-docs list")
+        return v
+
+
+class DocsCard(Strict):
+    """The Docs Drawer: exact signatures, so the learner reads the docs instead of asking a chatbot."""
+    title: str
+    as_of: str = Field(pattern=r"^\d{4}-\d{2}$")
+    entries: list[DocsEntry] = Field(min_length=1, max_length=6)
+
+
+class Labs(Strict):
+    """Practice labs of a backend lesson: transfer (build, other domain) and review (debug the PR)."""
+    transfer: str
+    review: str
+
+
 class Practice(Strict):
     """Bridge from a concept lesson to practice (optional; any track may use it).
 
@@ -695,6 +757,7 @@ class Practice(Strict):
     patterns: list[str] = Field(min_length=1, max_length=4)   # pattern ids from content/patterns/<track>.yaml
     asked: list[str] = Field(min_length=3, max_length=6)      # problem slugs, easiest first
     first: str                                                # the problem opened right after the lesson
+    labs: Labs | None = None   # backend active loop: mastery needs the transfer lab to pass
 
     @model_validator(mode="after")
     def _shape(self):
@@ -740,6 +803,11 @@ class LessonV3(Strict):
     resources: list[Resource] = Field(min_length=1, max_length=MAX_RESOURCES)
     deeper: Deeper | None = None
     practice: Practice | None = None  # concept → practice bridge (DSA concept lessons require it)
+    # Backend active loop (optional; old lessons unaffected). Steps 1-2 of the loop live here, 3-4 in `practice.labs`.
+    lifecycle: Literal["server", "middleware", "routing", "dependencies", "validation", "handler", "transaction",
+                       "serialization"] | None = None
+    annotated_example: AnnotatedExample | None = None
+    docs_card: DocsCard | None = None
 
     def core_text(self) -> list[tuple[str, str]]:
         """(where, prose) for everything a learner reads in the core, in order."""
@@ -816,6 +884,15 @@ class LessonV3(Strict):
             need = math.ceil(core_words / WORDS_PER_PICTURE)
             if self.pictures() < need:
                 raise ValueError(f"{self.id}: {self.pictures()} pictures for {core_words} words; need {need} (one per {WORDS_PER_PICTURE})")
+
+        if self.annotated_example or self.docs_card or (self.practice and self.practice.labs):
+            if self.track != "backend":
+                raise ValueError(f"{self.id}: annotated_example, docs_card and practice.labs are for the backend track")
+            loop = [self.lifecycle, self.annotated_example, self.docs_card, self.practice and self.practice.labs]
+            if not all(loop):
+                raise ValueError(f"{self.id}: a backend active-loop lesson needs lifecycle, annotated_example, docs_card and practice.labs together")
+            if self.tier == "C":
+                raise ValueError(f"{self.id}: the active loop is for tier A/B lessons")
 
         for value in _strings(self.model_dump()):
             if RASTER.search(value):

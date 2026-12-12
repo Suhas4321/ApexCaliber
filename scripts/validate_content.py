@@ -55,6 +55,34 @@ def check_solution(runner_type: str, content_dict: dict, label: str, code: str, 
     return problems
 
 
+def failed_checks(content: QuestionContent, content_dict: dict, code: str) -> set[str]:
+    """Names of the lab checks (scenarios and rules) that `code` fails."""
+    result = dispatch_run(runner_type="fastapi_lab", code=code, content=content_dict, spec={}, tests=[], visualize=False)
+    if result.get("compile_error") or result.get("fatal_error"):
+        return {"<does not run>"}
+    names = content.lab.check_names()
+    return {names[r["index"]] for r in result["results"] if not r["passed"]}
+
+
+def validate_lab(content: QuestionContent, runner_type: str, content_dict: dict, fn: dict) -> list[str]:
+    """Lab rules on top of the reference check: the stub or the broken PR must really fail."""
+    from app.content_schema import lab_slots, lab_with_slot
+    errors = []
+    if content.kind == "review":
+        failing = failed_checks(content, content_dict, content.starter_code)
+        for bug in content.bugs:
+            if bug.fails not in failing:
+                errors.append(f"broken PR does not fail {bug.fails!r} (bug at line {bug.line}: {bug.label})")
+        return errors
+    if not failed_checks(content, content_dict, content.starter_code):
+        errors.append("the starter code already passes every check")
+    stubs = lab_slots(content.starter_code)
+    for slot in stubs:  # each slot must matter: stubbing only that one must fail something
+        if not failed_checks(content, content_dict, lab_with_slot(content.solution.code, slot, stubs[slot])):
+            errors.append(f"slot {slot!r} is not needed: the reference passes with its stub")
+    return errors
+
+
 def validate(content: QuestionContent) -> tuple[list[str], list[str]]:
     errors, warnings = [], []
     runner_type = content.runner_type or "python_trace"
@@ -78,6 +106,9 @@ def validate(content: QuestionContent) -> tuple[list[str], list[str]]:
         )
         if starter.get("compile_error"):
             errors.append(f"starter_code does not compile: {starter['compile_error']}")
+
+    if content.lab is not None:
+        errors += validate_lab(content, runner_type, content_dict, fn)
 
     for i, drill in enumerate(content.drills):
         d_fn = drill.function.model_dump()

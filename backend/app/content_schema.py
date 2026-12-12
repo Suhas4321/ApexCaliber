@@ -4,6 +4,7 @@ Every content file is validated against these models when the backend loads cont
 scripts/validate_content.py, which additionally executes the reference solutions.
 """
 
+import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -257,6 +258,129 @@ class ComplexityStory(Strict):
     trigger: str | None = None
 
 
+# ── FastAPI lab (runner_type "fastapi_lab"; docs/curriculum/05a_FASTAPI_ACTIVE_LOOP_PLAN.md § 3) ──
+LAB_RULES = ("blocking_call_in_async", "cors_wildcard_credentials")
+SLOT_BEGIN = re.compile(r"^[ \t]*# TODO-BEGIN (?P<id>[a-z0-9_]+)[ \t]*$", re.M)
+SLOT_END = re.compile(r"^[ \t]*# TODO-END (?P<id>[a-z0-9_]+)[ \t]*$", re.M)
+SLOT_MIN_LINES, SLOT_MAX_LINES = 15, 30
+
+
+def lab_slots(code: str) -> dict[str, str]:
+    """slot id -> the lines between its TODO-BEGIN and TODO-END markers (markers excluded)."""
+    begins = {m["id"]: m for m in SLOT_BEGIN.finditer(code)}
+    ends = {m["id"]: m for m in SLOT_END.finditer(code)}
+    if begins.keys() != ends.keys() or len(begins) != len(SLOT_BEGIN.findall(code)):
+        raise ValueError("TODO-BEGIN / TODO-END markers do not pair up (ids must be unique)")
+    out = {}
+    for sid, b in begins.items():
+        e = ends[sid]
+        if e.start() < b.end():
+            raise ValueError(f"slot {sid}: END comes before BEGIN")
+        out[sid] = code[b.end():e.start()].strip("\n")
+    return out
+
+
+def lab_scaffold(code: str) -> str:
+    """The code with every slot body removed: what the learner may not change."""
+    for sid in lab_slots(code):
+        code = re.sub(rf"(# TODO-BEGIN {sid}[ \t]*\n).*?(\n[ \t]*# TODO-END {sid})", r"\1\2", code, flags=re.S)
+    return code
+
+
+def lab_with_slot(code: str, slot: str, body: str) -> str:
+    """`code` with one slot's body replaced (used to check that each slot is really needed)."""
+    return re.sub(rf"(# TODO-BEGIN {slot}[ \t]*\n).*?(\n[ \t]*# TODO-END {slot})",
+                  lambda m: m.group(1) + body.strip("\n") + m.group(2), code, flags=re.S)
+
+
+class LabRequest(Strict):
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"] = "GET"
+    path: str = Field(pattern=r"^/")
+    body: Any = None   # sent as JSON
+    headers: dict[str, str] = Field(default_factory=dict)
+    params: dict[str, str] = Field(default_factory=dict)
+
+
+class LabExpect(Strict):
+    status: int | None = None
+    json_subset: Any = None       # every key/value here must appear in the body (lists compared whole)
+    json_equals: Any = None
+    json_lacks: list[str] = Field(default_factory=list)   # keys that must appear nowhere in the body
+    headers: dict[str, str] = Field(default_factory=dict)  # case-insensitive names, exact values
+    header_absent: list[str] = Field(default_factory=list)
+
+
+class LabStep(Strict):
+    """Either one request with its expectations, or a jump of the fake clock (seconds)."""
+    request: LabRequest | None = None
+    expect: LabExpect | None = None
+    advance: int | None = Field(default=None, ge=1, le=86400)
+
+    @model_validator(mode="after")
+    def _one_kind(self):
+        if (self.advance is None) == (self.request is None):
+            raise ValueError("a step is either a request or an advance")
+        if self.request is not None and self.expect is None:
+            raise ValueError("a request step needs expect")
+        if self.advance is not None and self.expect is not None:
+            raise ValueError("an advance step has no expect")
+        return self
+
+
+class LabScenario(Strict):
+    name: str = Field(min_length=3, max_length=80)
+    steps: list[LabStep] = Field(min_length=1)
+    # Send the single request step this many times at once (asyncio.gather).
+    concurrent: int = Field(default=1, ge=1, le=50)
+    status_counts: dict[str, int] = Field(default_factory=dict)   # concurrent only: {"200": 3, "429": 7}
+    # The event loop must stay free: another task must get at least this many turns while the requests run.
+    min_heartbeat: int | None = Field(default=None, ge=1)
+    redis: dict[str, str] = Field(default_factory=dict)      # expected FakeRedis values after the steps
+    redis_ttl: dict[str, int] = Field(default_factory=dict)  # expected remaining TTL (seconds) after the steps
+
+    @model_validator(mode="after")
+    def _shape(self):
+        reqs = [s for s in self.steps if s.request is not None]
+        if self.concurrent > 1:
+            if len(self.steps) != 1 or len(reqs) != 1:
+                raise ValueError(f"{self.name}: a concurrent scenario has exactly one request step")
+        elif self.status_counts:
+            raise ValueError(f"{self.name}: status_counts needs concurrent > 1")
+        if self.min_heartbeat and not reqs:
+            raise ValueError(f"{self.name}: min_heartbeat needs a request")
+        checks = [s.expect for s in self.steps if s.expect and s.expect.model_dump(exclude_defaults=True)]
+        if not (checks or self.status_counts or self.min_heartbeat or self.redis or self.redis_ttl):
+            raise ValueError(f"{self.name}: a scenario needs at least one check")
+        return self
+
+
+class LabBug(Strict):
+    """Review labs: one planted defect. `fails` names the scenario or rule that the broken code must fail."""
+    line: int = Field(ge=1)
+    label: str
+    fails: str
+
+
+class Lab(Strict):
+    domain: str = Field(min_length=3, max_length=40)   # "e-commerce checkout", "fintech wallet"; A and B must differ
+    fixtures: list[Literal["fake_redis"]] = Field(default_factory=list)
+    scenarios: list[LabScenario] = Field(min_length=1)
+    rules: list[Literal["blocking_call_in_async", "cors_wildcard_credentials"]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _unique(self):
+        names = [s.name for s in self.scenarios]
+        if len(set(names)) != len(names):
+            raise ValueError("scenario names must be unique")
+        if len(set(self.rules)) != len(self.rules):
+            raise ValueError("duplicate rule")
+        return self
+
+    def check_names(self) -> list[str]:
+        """Names of the checks in run order: scenarios first, then rules. The auto-made `tests` use them."""
+        return [s.name for s in self.scenarios] + [f"rule: {r}" for r in self.rules]
+
+
 class QuestionContent(Strict):
     slug: str
     lc: int
@@ -269,7 +393,7 @@ class QuestionContent(Strict):
     pattern_quiz: Quiz
     function: FunctionSpec
     starter_code: str
-    tests: list[TestCase] = Field(min_length=3)
+    tests: list[TestCase] = Field(default_factory=list)  # min 3, or made from `lab` (see _lab)
     visualize_test: int = 0  # which test case the visualizer traces by default
     drills: list[Drill] = Field(default_factory=list, max_length=3)
     hints: list[str] = Field(min_length=3, max_length=3)
@@ -287,6 +411,55 @@ class QuestionContent(Strict):
     journey: list[JourneyStage] | None = None
     stories: list[StoryCase] = Field(default_factory=list)
     complexity_story: ComplexityStory | None = None
+    # FastAPI lab: `kind` build = fill the TODO slots; review = patch the broken PR in starter_code.
+    lab: Lab | None = None
+    kind: Literal["build", "review"] = "build"
+    bugs: list[LabBug] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _lab(self):
+        if self.lab is None:
+            if len(self.tests) < 3:
+                raise ValueError("tests needs at least 3 cases")
+            if self.kind != "build" or self.bugs:
+                raise ValueError("kind=review and bugs belong to lab questions only")
+            return self
+        if self.runner_type != "fastapi_lab":
+            raise ValueError("a question with `lab` must set runner_type: fastapi_lab")
+        names = self.lab.check_names()
+        if not self.tests:
+            # One test per check, so the router and validate_content need no special case.
+            self.tests = [TestCase(args=[n], expected=True) for n in names]
+        elif [t.args for t in self.tests] != [[n] for n in names]:
+            raise ValueError("for a lab, leave tests out (they are made from the scenarios and rules)")
+        if self.function.name != "app":
+            raise ValueError("a lab's function.name must be 'app'")
+        if self.kind == "review":
+            if not self.bugs:
+                raise ValueError("a review lab lists its planted bugs")
+            unknown = [b.fails for b in self.bugs if b.fails not in names]
+            if unknown:
+                raise ValueError(f"bugs.fails must name a scenario or rule; unknown: {unknown}")
+            if lab_slots(self.starter_code) or lab_slots(self.solution.code):
+                raise ValueError("a review lab has no TODO slots (the learner patches the whole file)")
+        else:
+            if self.bugs:
+                raise ValueError("bugs belong to review labs")
+            starter, ref = lab_slots(self.starter_code), lab_slots(self.solution.code)
+            if not ref:
+                raise ValueError("a build lab needs at least one TODO-BEGIN/TODO-END slot")
+            if starter.keys() != ref.keys():
+                raise ValueError("starter_code and solution.code must have the same slot ids")
+            for sid, body in starter.items():
+                if "TODO" not in body:
+                    raise ValueError(f"slot {sid}: starter body needs a TODO comment")
+            for sid, body in ref.items():
+                n = sum(1 for ln in body.splitlines() if ln.strip())
+                if not SLOT_MIN_LINES <= n <= SLOT_MAX_LINES:
+                    raise ValueError(f"slot {sid}: solution has {n} lines, want {SLOT_MIN_LINES}-{SLOT_MAX_LINES}")
+            if lab_scaffold(self.starter_code) != lab_scaffold(self.solution.code):
+                raise ValueError("starter_code and solution.code differ outside the TODO slots")
+        return self
 
     @model_validator(mode="after")
     def _visualize_test_in_range(self):
