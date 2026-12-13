@@ -12,7 +12,7 @@ Read-only endpoints that list the three paces, the six patterns and the chapter 
 
 | Path | Change |
 | :--- | :--- |
-| `backend/app/services/data_systems_service.py` | new: load registry (cached like other content loaders), build views, join `student_lesson_progress`, pattern mastery |
+| `backend/app/services/data_systems.py` | new: load registry (cached like other content loaders), build views, join `student_lesson_progress`, pattern mastery |
 | `backend/app/routers/data_systems.py` | new: endpoints below |
 | `backend/app/schemas.py` | response models (or a new `data_systems_models.py` if `schemas.py` is large) |
 | `backend/app/main.py` | include the router |
@@ -59,3 +59,4 @@ $PY scripts/validate_data_systems.py
 - **Pattern mastery** follows the owner-approved § 3.5 thresholds. Review labs do not exist yet, so `lab_pending` is always false and the highest level reachable today is `practised`; `spotted` and `strong` become reachable when WO-B03/B04 land (the function already takes the review count).
 - **Order:** fast7 and core30 are ordered by day, deep by pattern order; inside one day or pattern a prerequisite always comes first.
 - Not done here (not in scope): UI (WO-D08), any lesson or registry edit, any call to a write endpoint.
+- The service file is `services/data_systems.py` (same naming as `services/prep_sets.py` and `services/patterns.py`); the order first said `data_systems_service.py`. The file table was corrected after the gate's G3 check flagged it.
