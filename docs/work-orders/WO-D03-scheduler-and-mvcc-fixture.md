@@ -1,7 +1,7 @@
 # WO-D03: Deterministic scheduler and MVCC fixture (SPEC ONLY)
 
-> **Status: written 13 Dec 2026 by Claude; not released; not started.** Plan: [06](../curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) § 8. Implements the "WO-B06 preview" appendix of [WO-B05](./WO-B05-sqlite-fixture-and-legacy-migration.md). Depends on WO-B02 merged, WO-B05 § B (`labdb`) preferred first.
-> **Who:** Claude (design-heavy). **Branch:** `wo/d03-scheduler-mvcc`.
+> **Status: written 13 Dec 2026 by Claude; design section added 13 Dec; worker prompt ready ([prompt](./prompts/WO-D03-antigravity-prompt.md)); not started.** Plan: [06](../curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) § 8. Implements the "WO-B06 preview" appendix of [WO-B05](./WO-B05-sqlite-fixture-and-legacy-migration.md). Depends on WO-B02 merged (done). WO-B05 § B (`labdb`) is **not** needed: the `mvcc` model is pure Python and has its own `db` stub.
+> **Who:** Antigravity implements, Claude reviews (owner rule, 13 Dec). **Branch:** `wo/d03-scheduler-mvcc`, cut from `main`.
 > **Never touch** `backend/patternforge.db`.
 
 ## Goal
@@ -14,6 +14,10 @@ Make concurrency labs **deterministic and honest**: sessions are coroutines, eve
 | :--- | :--- |
 | `backend/app/runner/lab_sched.py` | new: `Scheduler` (fixed and `explore`), lock table, deadlock abort, no timers |
 | `backend/app/runner/lab_mvcc.py` | new: row versions, snapshots, `read_committed` / `snapshot` / `serializable`, `for_update`, serialization failure |
+| `backend/app/runner/fastapi_runner.py` | allow-list gains `mvcc`; passes the new scenario fields through |
+| `scripts/_isolation_export.mjs` | new: tiny Node helper that imports the TS model and prints the matrix JSON (Node 22 runs `.ts` directly) |
+| `backend/tests/test_lab_scenarios_e2e.py` | new: credit-limit baseline / `FOR UPDATE` fix / check-then-act PR through `dispatch_run` |
+| `backend/tests/test_fastapi_lab.py` | extend only if an existing test needs the new schema fields |
 | `backend/app/runner/lab_harness.py` | expose `mvcc` and `scheduler` to scenarios; scenario kinds `schedule: fixed|explore` |
 | `backend/app/content_schema.py` | `LabScenario.schedule`, `LabScenario.sessions`, `Lab.fixtures` literal gains `mvcc`, `scheduler` |
 | `backend/tests/fixtures/isolation_matrix.json` | new: the 5 scenarios x 4 levels outcome matrix exported from the TypeScript model |
@@ -22,6 +26,45 @@ Make concurrency labs **deterministic and honest**: sessions are coroutines, eve
 | `backend/tests/test_lab_mvcc.py` | new (includes the oracle test) |
 | `scripts/validate_content.py` | concurrency checks: baseline fails in ≥ 1 schedule, solution holds in all |
 | `docs/work-orders/QUEUE.md`, `docs/curriculum/MASTER_PLAN.md`, `docs/HANDOFF.md` | status lines |
+
+## Design decisions (fixed by Claude 13 Dec, so the worker does not invent them)
+
+**D3-1 What a "session" and a "step" are.** A session is one HTTP request sent to the learner's app, run as its own asyncio task. A **step** is one fixture call (`tx.get`, `tx.select`, `tx.put`, leaving the `async with db.begin()` block = commit, and every FakeRedis command when a scheduler is active). The session is *parked before* the call is applied; the scheduler decides who goes next. Code before a session's first step, and after its last step, runs without interruption. `db.begin()` itself is **not** a step (so a read-modify-write handler has 3 steps: get, put, commit; two such sessions give C(6,3) = **20** schedules).
+
+**D3-2 Learner-facing API** (a stub module `mvcc`, installed by the harness like the `redis` stub; add `mvcc` to `ALLOWED_IMPORTS`):
+
+```python
+from mvcc import db, SerializationFailure, DeadlockDetected
+
+async with db.begin("read_committed") as tx:      # or "snapshot" or "serializable"
+    row = await tx.get("accounts", "x", for_update=False)    # dict copy, or None
+    rows = await tx.select("doctors", lambda r: r["on_call"])  # list of dict copies
+    await tx.put("accounts", "x", {"balance": 120})           # merge columns into the row, or insert it
+# normal exit = COMMIT (a step; may raise SerializationFailure). An exception inside = ROLLBACK, then re-raised.
+```
+
+`db` is a proxy to the current scenario's database (fresh for every schedule). Isolation names map to the TypeScript levels: read uncommitted and read committed → `read_committed`; repeatable read → `snapshot`; serializable → `serializable`. The model takes its snapshot lazily at the first statement, exactly like `isolation.ts`.
+
+**D3-3 Scenario fields** (new, all optional; a scenario has either `steps` (today's shape) or `sessions`):
+
+| Field | Meaning |
+| :--- | :--- |
+| `seed` | `{table: {key: {column: value}}}` loaded into `mvcc` before every schedule |
+| `sessions` | list of `{id, request, allowed_status?}`; `id` is `A`, `B`, ... (declaration order = priority order); `request` is a `LabRequest` |
+| `schedule` | `fixed` or `explore` |
+| `order` | for `fixed`: the session ids, one per step, e.g. `[A, B, A, B, A, B]` (must use every step of every session exactly once, else a named error) |
+| `invariant` | a Python expression, see D3-5; for `explore` it is required |
+| `allowed_status` (per session) | status codes that count as fine (default `[200, 201, 204, 409, 429]`; a 5xx is a violation unless listed) |
+
+`Lab.fixtures` gains `mvcc` and `scheduler`. `sessions` requires `scheduler`; a handler that imports `mvcc` requires `mvcc`. FakeRedis commands are also steps when `scheduler` is on.
+
+**D3-4 Scheduler.** Cooperative, one asyncio loop, no timers, no threads, `asyncio.sleep(n>0)` is not supported inside a session (the 3 s alarm catches it). For `explore`, run the whole scenario **again from scratch for every schedule** (fresh database, fresh FakeRedis, learner code `exec`'d again), choosing among runnable sessions in declaration order, enumerating choice sequences like an odometer so the order is lexicographic. A session blocked on a lock is not runnable; when everyone alive is blocked → deadlock → abort the **youngest** transaction (highest xid) with `DeadlockDetected("deadlock detected")`. If the number of schedules would exceed **252**, stop and fail the scenario with the message `explore limit 252 reached: a session makes too many database calls` (never silently skip schedules). The result records the **first violating schedule** as a string such as `A B B A A B` plus each session's status and the invariant text.
+
+**D3-5 Invariant language.** A string compiled with `ast`, allowed nodes only: `Expression, BoolOp, BinOp, UnaryOp, Compare, IfExp, Constant, Name, Load, Subscript, List, Tuple, Dict, ListComp, GeneratorExp, comprehension, Call` (only these callee names: `sum len min max any all sorted abs round`), no `Attribute`, no names that start with `_`. Names available: `tables` (committed state, `{table: {key: row}}`), `responses` (`{session_id: {"status": int, "json": value}}`), `redis` (FakeRedis `d` dict). Example: `sum(r["amount"] for r in tables["disbursements"].values()) <= tables["limits"]["acme"]["limit"]`. Evaluated after every schedule with `{"__builtins__": {}}`. A bad expression fails at schema-validation time, not at run time.
+
+**D3-6 Oracle test shape.** `scripts/export_isolation_matrix.py` runs `node scripts/_isolation_export.mjs`, which imports `isolation.ts` and prints, for each scenario and level, the outcome and the list of read results from `runScenario`; the script also prints each scenario's step list (who, op kind, key, values, SQL text; predicates are not exported). `backend/tests/test_lab_mvcc.py` re-states the five scenarios as small Python session scripts (predicates written by hand, with a comment naming the TS scenario), drives `lab_mvcc` through the exported step order using the scheduler in `fixed` mode, classifies the outcome with the same rules as `isolation.ts` (`aborted` if any serialization error, else `anomaly` / `prevented` by the scenario's own test), and compares with the exported cell. `--check` re-runs Node and fails if the JSON on disk differs. Tests must not skip when Node is missing: the JSON is committed, Node is only needed to refresh it.
+
+**D3-7 Files must stay self-contained.** `lab_harness.py` runs under `python -I`, so `lab_sched.py` and `lab_mvcc.py` use the standard library only and no `app.*` imports and no relative imports. The harness inserts its own folder on `sys.path`, imports the two modules, and removes the entry again. The same files are imported as `app.runner.lab_sched` / `app.runner.lab_mvcc` by the tests.
 
 ## Spec
 
@@ -37,7 +80,7 @@ Make concurrency labs **deterministic and honest**: sessions are coroutines, eve
 - scheduler: counts 6/20/70/252; deterministic order; lock wait; deadlock abort; same input → same output twice;
 - mvcc: matrix oracle (20 cells); `for_update` blocks and re-reads under read committed; serialization failure under snapshot + changed row;
 - end-to-end scratch: a credit-limit baseline fails in ≥ 1 of 20 schedules, the `FOR UPDATE` fix passes all 20, the check-then-act PR fails with its named bug;
-- existing 158 backend tests still pass.
+- all existing backend tests still pass (205 on `main` at 13 Dec).
 
 ## Acceptance
 
