@@ -1,0 +1,284 @@
+"""WO-B01 (lab + backend-lesson schema) and WO-B02 (fastapi_lab runner).
+
+Runner tests execute real subprocesses (a few hundred ms each). Nothing here uses wall-clock thresholds:
+starvation is a heartbeat count, the Redis race is an event ordering.
+"""
+
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from app.content_schema import Lab, QuestionContent, lab_scaffold, lab_slots
+from app.curriculum_schema import LessonV3
+from app.runner.dispatcher import dispatch_run
+from app.runner.fastapi_runner import check_source, run_fastapi_lab
+
+CONTENT = Path(__file__).resolve().parents[2] / "content"
+
+
+def lab_of(scenarios, rules=()):
+    return Lab.model_validate({"domain": "fintech wallet", "scenarios": scenarios, "rules": list(rules),
+                               "fixtures": ["fake_redis"]}).model_dump()
+
+
+def scenario(name, steps, **extra):
+    return {"name": name, "steps": steps, **extra}
+
+
+def get(path, **expect):
+    return {"request": {"path": path}, "expect": expect}
+
+
+BASIC = '''
+from fastapi import FastAPI
+app = FastAPI()
+
+@app.get("/ping")
+async def ping():
+    return {"pong": True}
+'''
+
+
+def run(code, lab):
+    return run_fastapi_lab(code, lab)
+
+
+# ── runner ──
+def test_scenario_passes_and_fails_with_a_plain_message():
+    lab = lab_of([scenario("ping ok", [get("/ping", status=200, json_equals={"pong": True})]),
+                  scenario("wrong status", [get("/ping", status=201)])])
+    res = run(BASIC, lab)
+    assert [r["passed"] for r in res["results"]] == [True, False]
+    assert "expected status 201, got 200" in res["results"][1]["actual"]
+    assert res["results"][0]["http"][0]["status"] == 200
+
+
+def test_headers_json_lacks_and_missing_app():
+    code = BASIC.replace("return {\"pong\": True}", "return JSONResponse({'pong': True, 'password_hash': 'x'}, headers={'X-A': '1'})") \
+                .replace("from fastapi import FastAPI", "from fastapi import FastAPI\nfrom fastapi.responses import JSONResponse")
+    lab = lab_of([scenario("leak", [get("/ping", json_lacks=["password_hash"], headers={"x-a": "1"}, header_absent=["x-b"])])])
+    res = run(code, lab)["results"][0]
+    assert not res["passed"] and "password_hash" in res["actual"]
+    gone = run("x = 1", lab_of([scenario("no app", [get("/ping", status=200)])]))["results"][0]
+    assert not gone["passed"] and "called `app`" in gone["actual"]
+
+
+def test_server_error_is_a_500_not_a_crash():
+    code = BASIC.replace('return {"pong": True}', "raise RuntimeError('boom')")
+    res = run(code, lab_of([scenario("boom", [get("/ping", status=500)])]))
+    assert res["results"][0]["passed"]
+
+
+def test_blocking_call_starves_the_loop_and_async_does_not():
+    bad = "import time\n" + BASIC.replace('return {"pong": True}', 'time.sleep(0.05)\n    return {"pong": True}')
+    good = "import asyncio\n" + BASIC.replace('return {"pong": True}', 'await asyncio.sleep(0.05)\n    return {"pong": True}')
+    lab = lab_of([scenario("loop stays free", [get("/ping", status=200)], concurrent=3, min_heartbeat=100)],
+                 rules=["blocking_call_in_async"])
+    r_bad, r_good = run(bad, lab), run(good, lab)
+    assert not r_bad["results"][0]["passed"] and "blocked" in r_bad["results"][0]["actual"]
+    assert not r_bad["results"][1]["passed"] and "time.sleep" in r_bad["results"][1]["actual"]
+    assert [r["passed"] for r in r_good["results"]] == [True, True]
+
+
+RACE = '''
+import redis.asyncio as redis
+from fastapi import FastAPI, HTTPException
+app = FastAPI()
+r = redis.Redis(decode_responses=True)
+
+@app.get("/x")
+async def x():
+%s
+    return {"ok": True}
+'''
+NON_ATOMIC = '''    n = int(await r.get("c") or 0)
+    if n >= 3:
+        raise HTTPException(429)
+    await r.set("c", n + 1)'''
+ATOMIC = '''    n = await r.incr("c")
+    if n == 1:
+        await r.expire("c", 60)
+    if n > 3:
+        raise HTTPException(429)'''
+
+
+def test_redis_race_is_caught_deterministically_and_ttl_checked():
+    lab = lab_of([scenario("limit holds", [get("/x")], concurrent=10, status_counts={"200": 3, "429": 7},
+                           redis={"c": "10"}, redis_ttl={"c": 60})])
+    for _ in range(2):  # same answer every run
+        assert not run(RACE % NON_ATOMIC, lab)["results"][0]["passed"]
+        assert "status counts: expected {'200': 3, '429': 7}, got {'200': 10}" in run(RACE % NON_ATOMIC, lab)["results"][0]["actual"]
+        assert run(RACE % ATOMIC, lab)["results"][0]["passed"]
+
+
+def test_fake_clock_expires_keys():
+    code = RACE % '    await r.set("k", "v", ex=10)\n    return {"ok": bool(await r.get("k"))}'
+    lab = lab_of([scenario("ttl", [get("/x", json_equals={"ok": True}),
+                                   {"advance": 11},
+                                   get("/x", json_equals={"ok": True})])])
+    assert run(code, lab)["results"][0]["passed"]  # second call sets it again; proves advance runs without error
+    lab2 = lab_of([scenario("gone", [get("/x", status=200), {"advance": 11}], redis={})])
+    assert run(code, lab2)["results"][0]["passed"]
+
+
+def test_cors_rule_and_blocking_rule_detect_the_planted_bugs():
+    cors = '''
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+app = FastAPI()
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True)
+'''
+    fixed = cors.replace('["*"]', '["https://app.example.com"]')
+    lab = lab_of([scenario("starts", [get("/nope", status=404)])], rules=["cors_wildcard_credentials"])
+    assert not run(cors, lab)["results"][1]["passed"]
+    assert run(fixed, lab)["results"][1]["passed"]
+    ok = "import time\nfrom fastapi import FastAPI\napp = FastAPI()\n\n@app.get('/a')\nasync def a():\n    def work():\n        time.sleep(1)\n    return {}\n"
+    assert run(ok, lab_of([scenario("scn", [get("/a", status=200)])], rules=["blocking_call_in_async"]))["results"][1]["passed"]
+
+
+@pytest.mark.parametrize("snippet", [
+    "import os", "import socket", "import subprocess", "from http.client import HTTPConnection", "import sqlite3",
+    "from . import x", "open('/etc/passwd')", "eval('1')", "__import__('os')", "x = (1).__class__.__globals__",
+])
+def test_forbidden_code_never_runs(snippet):
+    assert check_source(BASIC + "\n" + snippet) is not None
+    res = run(BASIC + "\n" + snippet, lab_of([scenario("scn", [get("/ping", status=200)])]))
+    assert res["compile_error"]["type"] in ("SecurityError", "SyntaxError") and res["results"] == []
+
+
+def test_allowed_helpers_import():
+    assert check_source("from http import HTTPStatus\nimport hashlib, uuid, time, json\nfrom pydantic import BaseModel") is None
+
+
+def test_infinite_loop_is_cut_off():
+    code = BASIC + "\nwhile True:\n    pass\n"
+    res = run(code, lab_of([scenario("scn", [get("/ping", status=200)])]))
+    r = res["results"][0]
+    assert not r["passed"] and r["error"]["type"] == "TimeLimitExceeded"
+
+
+def test_dispatcher_routes_fastapi_lab():
+    lab = lab_of([scenario("ping ok", [get("/ping", status=200)])])
+    res = dispatch_run("fastapi_lab", BASIC, {"lab": lab}, {}, [])
+    assert res["results"][0]["passed"]
+
+
+# ── question schema (WO-B01) ──
+SLOT = "    # TODO-BEGIN core\n%s\n    # TODO-END core"
+SOLVED = "\n".join(f"    x{i} = {i}" for i in range(16))
+STUB = "    # TODO: write the logic here\n    pass"
+
+
+def question(**over):
+    base = {
+        "slug": "wallet-transfer", "lc": 9801, "citadel_id": "backend_apis", "runner_type": "fastapi_lab",
+        "concept": {"problem_it_solves": "a", "brute_force": "b", "brute_force_complexity": "c", "key_insight": "d", "real_world": "e"},
+        "statement": {"clean": "c", "oa_story": "o", "trigger_keywords": ["k"], "examples": [{"input": "i", "output": "o"}], "constraints": ["c"]},
+        "constraint_quiz": {"prompt": "p", "options": ["a", "b"], "answer": 0, "explanation": "e"},
+        "pattern_quiz": {"prompt": "p", "options": ["a", "b"], "answer": 0, "explanation": "e"},
+        "function": {"name": "app"},
+        "starter_code": "def f():\n" + SLOT % STUB + "\n",
+        "hints": ["1", "2", "3"],
+        "solution": {"code": "def f():\n" + SLOT % SOLVED + "\n", "explanation": "e", "time": "t", "space": "s"},
+        "pitch_script": "p", "twist": {"lc": 1, "title": "t", "why": "w"},
+        "lab": {"domain": "fintech wallet", "scenarios": [scenario("ping", [get("/ping", status=200)])],
+                "rules": ["blocking_call_in_async"]},
+    }
+    base.update(over)
+    return base
+
+
+def test_build_lab_is_valid_and_tests_are_made_from_the_checks():
+    q = QuestionContent.model_validate(question())
+    assert [t.args for t in q.tests] == [["ping"], ["rule: blocking_call_in_async"]]
+    assert set(lab_slots(q.starter_code)) == {"core"}
+    assert lab_scaffold(q.starter_code) == lab_scaffold(q.solution.code)
+
+
+def rejects(**over):
+    with pytest.raises(ValidationError) as err:
+        QuestionContent.model_validate(question(**over))
+    return str(err.value)
+
+
+def test_lab_rules_of_the_road():
+    assert "fastapi_lab" in rejects(runner_type="python_practical")
+    assert "want 15-30" in rejects(solution={"code": "def f():\n" + SLOT % "    x = 1" + "\n", "explanation": "e", "time": "t", "space": "s"})
+    assert "differ outside" in rejects(starter_code="def g():\n" + SLOT % STUB + "\n")
+    assert "TODO comment" in rejects(starter_code="def f():\n" + SLOT % "    pass" + "\n")
+    assert "at least one TODO-BEGIN" in rejects(starter_code="def f():\n    pass\n", solution={"code": "def f():\n    pass\n", "explanation": "e", "time": "t", "space": "s"})
+    assert "function.name" in rejects(function={"name": "solve"})
+    assert "bugs belong" in rejects(bugs=[{"line": 1, "label": "x", "fails": "ping"}])
+    assert "at least 3 cases" in str(pytest.raises(ValidationError, QuestionContent.model_validate, question(lab=None, runner_type="python_practical")).value)
+
+
+def test_review_lab_names_the_check_each_bug_must_fail():
+    review = dict(kind="review", starter_code="x = 1\n", solution={"code": "x = 2\n", "explanation": "e", "time": "t", "space": "s"},
+                  bugs=[{"line": 1, "label": "blocks the loop", "fails": "rule: blocking_call_in_async"}])
+    assert QuestionContent.model_validate(question(**review)).kind == "review"
+    review["bugs"] = [{"line": 1, "label": "x", "fails": "no such check"}]
+    with pytest.raises(ValidationError, match="unknown"):
+        QuestionContent.model_validate(question(**review))
+    with pytest.raises(ValidationError, match="lists its planted bugs"):
+        QuestionContent.model_validate(question(**{**review, "bugs": []}))
+
+
+def test_scenario_shapes():
+    with pytest.raises(ValidationError, match="exactly one request"):
+        lab_of([scenario("cnc", [get("/a", status=200), get("/b", status=200)], concurrent=2)])
+    with pytest.raises(ValidationError, match="concurrent > 1"):
+        lab_of([scenario("cnc", [get("/a", status=200)], status_counts={"200": 1})])
+    with pytest.raises(ValidationError, match="at least one check"):
+        lab_of([scenario("cnc", [{"request": {"path": "/a"}, "expect": {}}])])
+
+
+# ── lesson schema (WO-B01) ──
+LESSON = CONTENT / "networking" / "m4-http" / "http-wire.lesson.yaml"
+
+
+def lesson(**over):
+    d = deepcopy(yaml.safe_load(LESSON.read_text()))
+    d.update(track="backend", id=d["id"].replace(d["id"].split("-m")[0], "backend", 1), module="backend-" + d["module"].split("-", 1)[1])
+    d["id"] = d["module"] + "-" + d["id"].split("-", 2)[2]
+    d["tier"] = "B" if d["tier"] == "C" else d["tier"]
+    d.update(over)
+    return d
+
+
+LOOP = {
+    "lifecycle": "validation",
+    "annotated_example": {"title": "Checkout", "domain": "e-commerce checkout",
+                          "lines": [{"code": f"x{i} = {i}", "note": "why" if i % 2 == 0 else None} for i in range(10)]},
+    "docs_card": {"title": "Pydantic", "as_of": "2026-12",
+                  "entries": [{"signature": "Field(min_length=1)", "url": "https://docs.pydantic.dev/latest/api/fields/"}]},
+}
+
+
+PRACTICE = {"signals": "TODO(owner)", "patterns": ["a"], "asked": ["a", "b", "c"], "first": "a",
+            "labs": {"transfer": "t", "review": "r"}}
+
+
+def test_loop_fields_need_each_other_and_the_backend_track():
+    base = lesson()
+    LessonV3.model_validate({**base, **LOOP, "practice": PRACTICE})  # the full loop is accepted
+    with pytest.raises(ValidationError, match="together"):
+        LessonV3.model_validate({**base, "lifecycle": "validation", "docs_card": LOOP["docs_card"]})
+    with pytest.raises(ValidationError, match="backend track"):
+        LessonV3.model_validate({**base, "track": "networking", **LOOP, "practice": PRACTICE})
+    with pytest.raises(ValidationError):
+        LessonV3.model_validate({**base, **LOOP, "lifecycle": "nowhere", "practice": PRACTICE})
+
+
+def test_annotated_example_and_docs_card_limits():
+    from app.curriculum_schema import AnnotatedExample, DocsEntry
+    lines = [{"code": "x = 1", "note": None}] * 9
+    with pytest.raises(ValidationError, match="at least one per 3"):
+        AnnotatedExample(title="t", domain="some domain", lines=lines)
+    with pytest.raises(ValidationError, match="max_length|at most"):
+        AnnotatedExample(title="t", domain="some domain", lines=[{"code": "x" * 65, "note": "n"}] * 9)
+    with pytest.raises(ValidationError, match="official-docs"):
+        DocsEntry(signature="f()", url="https://stackoverflow.com/q/1")
+    DocsEntry(signature="f()", url="https://fastapi.tiangolo.com/tutorial/")
