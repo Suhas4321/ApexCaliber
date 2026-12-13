@@ -1,3 +1,4 @@
+import '@fontsource-variable/source-serif-4'
 import * as Dialog from '@radix-ui/react-dialog'
 import * as Tabs from '@radix-ui/react-tabs'
 import {
