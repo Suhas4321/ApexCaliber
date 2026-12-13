@@ -1,0 +1,209 @@
+slug: lab-response-model-wallet
+lc: 9827
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Separate inbound, stored, and outbound wallet schemas so secret fields like PIN hashes and internal flags never leak in HTTP responses."
+  brute_force: "Returning the stored wallet dictionary directly from each route handler."
+  brute_force_complexity: "Exposes pin_hash and internal_flags on every read or create response."
+  key_insight: "Define a secret-free WalletOut schema, attach response_model=WalletOut to both routes, return 201 with Location on creation, and validate negative opening balances with Field(ge=0)."
+  real_world: "Customer wallet APIs, banking account endpoints, and user profile services where stored records carry credential hashes and risk flags."
+statement:
+  clean: |-
+    Implement the schemas and route handlers inside the `core` slot of this fintech wallet FastAPI app:
+    - `WalletOut`: `id: int`, `owner: str`, `balance: int` (no `pin_hash` or `internal_flags`).
+    - `WalletCreate`: `owner: str`, `opening_balance: int = Field(ge=0)`, `pin: str = Field(pattern=r"^\d{4}$")`.
+    - `WalletInDB`: stored record carrying `id`, `owner`, `balance`, `pin_hash`, `internal_flags`.
+    - `POST /wallets` with `response_model=WalletOut` and `status_code=201`: hashes the PIN with `hash_pin`, stores a `WalletInDB` dict in `WALLETS`, sets `response.headers["Location"] = f"/wallets/{wid}"`, and returns the stored wallet.
+    - `GET /wallets/{wallet_id}` with `response_model=WalletOut`: returns the wallet or raises `HTTPException(404)` when missing.
+  oa_story: |-
+    Illustrative scenario: a fintech wallet service stored `pin_hash` and `internal_flags` alongside account balances in one record. A new mobile screen called `POST /wallets` and `GET /wallets/{id}` and received secret fields because the handlers returned raw dicts without a `response_model`.
+  trigger_keywords:
+  - response_model
+  - WalletOut
+  - WalletCreate
+  - WalletInDB
+  - Location
+  examples:
+  - input: 'POST /wallets {"owner": "Asha", "opening_balance": 500, "pin": "4821"}'
+    output: '201 Created, Location: /wallets/1, {"id": 1, "owner": "Asha", "balance": 500}'
+    explanation: Secret fields pin, pin_hash, and internal_flags are excluded by WalletOut.
+  - input: 'POST /wallets {"owner": "Asha", "opening_balance": -5, "pin": "4821"}'
+    output: '422 Unprocessable Entity'
+    explanation: Field(ge=0) rejects negative opening balances during request validation.
+  constraints:
+  - opening_balance must be >= 0
+  - pin must match ^\d{4}$
+  - Neither pin, pin_hash, nor internal_flags may appear in any response
+constraint_quiz:
+  prompt: Why must `WalletOut` exclude `pin_hash` and `internal_flags` even if you return a `WalletInDB` dict?
+  options:
+  - Because `response_model=WalletOut` filters out any field not declared on `WalletOut`
+  - Because FastAPI automatically strips fields containing the word hash
+  - Because `WalletInDB` cannot be serialized to JSON
+  answer: 0
+  explanation: FastAPI filters returned data to the fields declared on the route's `response_model`.
+pattern_quiz:
+  prompt: How should `POST /wallets` attach the `Location` header while still using `response_model=WalletOut`?
+  options:
+  - Return a raw `Response(headers=...)` directly
+  - "Inject `response: Response` as a parameter and set `response.headers['Location']`"
+  - Add `Location` as a field on `WalletCreate`
+  answer: 1
+  explanation: "Injecting `response: Response` lets you set headers while FastAPI still validates and filters your return value with `response_model`."
+function:
+  name: app
+starter_code: |
+  import hashlib
+  import itertools
+  from fastapi import FastAPI, HTTPException, Response
+  from pydantic import BaseModel, Field
+
+  app = FastAPI()
+  WALLETS: dict[int, dict] = {}
+  NEXT_ID = itertools.count(1)
+
+
+  def hash_pin(pin: str) -> str:
+      return hashlib.sha256(pin.encode()).hexdigest()
+
+
+  # TODO-BEGIN core
+  # TODO: Define WalletOut, WalletCreate, WalletInDB, and add response_model, 201, and Location.
+  @app.post("/wallets")
+  async def create_wallet(payload: dict):
+      wid = next(NEXT_ID)
+      WALLETS[wid] = {
+          "id": wid,
+          "owner": payload["owner"],
+          "balance": payload["opening_balance"],
+          "pin_hash": hash_pin(payload["pin"]),
+          "internal_flags": ["new"],
+      }
+      return WALLETS[wid]
+
+
+  @app.get("/wallets/{wallet_id}")
+  async def get_wallet(wallet_id: int):
+      row = WALLETS.get(wallet_id)
+      if row is None:
+          raise HTTPException(404, detail="Wallet not found")
+      return row
+  # TODO-END core
+hints:
+- "Create `WalletOut` with `id`, `owner`, and `balance` only, then derive `WalletInDB(WalletOut)` or define it separately so secrets never sit on `WalletOut`."
+- "Use `opening_balance: int = Field(ge=0)` and `pin: str = Field(pattern=r\"^\\d{4}$\")` on `WalletCreate` so invalid requests return 422 automatically."
+- "Decorate `@app.post(\"/wallets\", response_model=WalletOut, status_code=201)` and accept `response: Response` to set `response.headers[\"Location\"] = f\"/wallets/{wid}\"`."
+solution:
+  code: |
+    import hashlib
+    import itertools
+    from fastapi import FastAPI, HTTPException, Response
+    from pydantic import BaseModel, Field
+
+    app = FastAPI()
+    WALLETS: dict[int, dict] = {}
+    NEXT_ID = itertools.count(1)
+
+
+    def hash_pin(pin: str) -> str:
+        return hashlib.sha256(pin.encode()).hexdigest()
+
+
+    # TODO-BEGIN core
+    class WalletOut(BaseModel):
+        id: int
+        owner: str
+        balance: int
+    class WalletCreate(BaseModel):
+        owner: str
+        opening_balance: int = Field(ge=0)
+        pin: str = Field(pattern=r"^\d{4}$")
+    class WalletInDB(WalletOut):
+        pin_hash: str
+        internal_flags: list[str]
+    @app.post("/wallets", response_model=WalletOut, status_code=201)
+    async def create_wallet(body: WalletCreate, response: Response):
+        wid = next(NEXT_ID)
+        row = WalletInDB(id=wid, owner=body.owner, balance=body.opening_balance, pin_hash=hash_pin(body.pin), internal_flags=["new"])
+        WALLETS[wid] = row.model_dump()
+        response.headers["Location"] = f"/wallets/{wid}"
+        return WALLETS[wid]
+    @app.get("/wallets/{wallet_id}", response_model=WalletOut)
+    async def get_wallet(wallet_id: int):
+        row = WALLETS.get(wallet_id)
+        if row is None:
+            raise HTTPException(404, detail="Wallet not found")
+        return row
+    # TODO-END core
+  explanation: "`WalletCreate` validates inbound input, `WalletInDB` holds the stored dict including `pin_hash` and `internal_flags`, and `response_model=WalletOut` filters both endpoints before JSON serialization."
+  time: O(1)
+  space: O(1)
+pitch_script: "I split the wallet schema into `WalletCreate` for input validation, `WalletInDB` for stored credentials, and a secret-free `WalletOut` for responses. Both routes enforce `response_model=WalletOut`, while `POST` sets 201 and the `Location` header through an injected `Response`."
+twist:
+  lc: 9828
+  title: Review a clinic PR where an output model inherited secrets and a search route omitted `response_model`
+  why: Reviewing real diffs catches inheritance leaks before secret columns reach production.
+lab:
+  domain: fintech wallet
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: create returns 201 and Location
+    steps:
+    - request:
+        method: POST
+        path: /wallets
+        body: {owner: Asha, opening_balance: 500, pin: "4821"}
+      expect:
+        status: 201
+        headers: {Location: /wallets/1}
+        json_subset: {id: 1, owner: Asha, balance: 500}
+  - name: response never leaks secrets
+    steps:
+    - request:
+        method: POST
+        path: /wallets
+        body: {owner: Asha, opening_balance: 500, pin: "4821"}
+      expect:
+        status: 201
+        json_lacks: [pin, pin_hash, internal_flags]
+    - request:
+        method: GET
+        path: /wallets/1
+      expect:
+        status: 200
+        json_lacks: [pin, pin_hash, internal_flags]
+  - name: missing wallet is 404
+    steps:
+    - request:
+        method: GET
+        path: /wallets/99
+      expect:
+        status: 404
+  - name: negative opening balance is 422
+    steps:
+    - request:
+        method: POST
+        path: /wallets
+        body: {owner: Asha, opening_balance: -5, pin: "4821"}
+      expect:
+        status: 422
+  - name: second wallet gets id 2
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /wallets
+        body: {owner: Asha, opening_balance: 500, pin: "4821"}
+      expect:
+        status: 201
+    - request:
+        method: POST
+        path: /wallets
+        body: {owner: Ravi, opening_balance: 250, pin: "9102"}
+      expect:
+        status: 201
+        headers: {Location: /wallets/2}
+        json_subset: {id: 2}

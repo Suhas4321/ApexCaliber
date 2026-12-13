@@ -1,0 +1,324 @@
+slug: lab-response-model-pr-clinic
+lc: 9828
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Spot and fix three output-contract regressions in a PR: output model inheriting from InDB, a new search route omitting response_model, and a POST create route returning 200 instead of 201."
+  brute_force: "Reading only the endpoint names in a code review without checking base classes, response_model decorators, or status codes."
+  brute_force_complexity: "Leaks ssn and password_hash across profile and search endpoints."
+  key_insight: "Check every route decorator for response_model and status_code, and confirm every Out schema inherits from the secret-free Base rather than InDB."
+  real_world: "AI-assisted feature PRs on healthcare and clinic APIs that add a search route and refactor schemas in one commit."
+statement:
+  clean: |-
+    Review and patch this healthcare clinic PR (`starter_code`) that added `POST /patients/search` and broke three guarantees:
+    1. `PatientOut` inherits from `PatientInDB`, leaking `ssn` and `password_hash` on `GET /patients/{pid}`.
+    2. `POST /patients` omits `status_code=201`, returning `200` on create.
+    3. `POST /patients/search` omits `response_model=list[PatientOut]`, leaking `ssn` and `password_hash` in search results.
+  oa_story: |-
+    Illustrative PR review: an AI assistant added patient search to a healthcare clinic service, simplified `PatientOut` to subclass `PatientInDB`, and dropped `status_code=201` on patient creation. Catch all three defects.
+  trigger_keywords:
+  - PatientOut
+  - PatientInDB
+  - response_model
+  - status_code
+  examples:
+  - input: 'GET /patients/1'
+    output: '200 OK {"id": 1, "name": "Meera", "clinic_notes": "routine check"}'
+    explanation: PatientOut exposes safe fields only, never ssn or password_hash.
+  constraints:
+  - PatientOut must inherit PatientBase, not PatientInDB
+  - POST /patients must return 201
+  - POST /patients/search must filter each item with PatientOut
+constraint_quiz:
+  prompt: "Why does `class PatientOut(PatientInDB): pass` leak even with `response_model=PatientOut` set on the route?"
+  options:
+  - Because `PatientOut` copies `ssn` and `password_hash` from `PatientInDB`
+  - Because `pass` disables Pydantic validation
+  - Because `response_model` ignores subclasses
+  answer: 0
+  explanation: Subclassing `PatientInDB` places every secret attribute directly on `PatientOut`, so filtering with `PatientOut` preserves them.
+pattern_quiz:
+  prompt: What is missing when `@app.post("/patients/search")` returns a list of `PatientInDB` items without a `response_model`?
+  options:
+  - FastAPI validates inputs only, so list items serialize with every secret attribute intact
+  - FastAPI converts lists to empty dicts
+  - Starlette strips secrets automatically on POST routes
+  answer: 0
+  explanation: Without `response_model=list[PatientOut]` (or return annotation), FastAPI serializes every attribute on `PatientInDB`.
+function:
+  name: app
+starter_code: |
+  import hashlib
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+
+  app = FastAPI()
+
+
+  class PatientBase(BaseModel):
+      name: str
+      clinic_notes: str = ""
+
+
+  class PatientCreate(PatientBase):
+      ssn: str
+      password: str
+
+
+  class PatientInDB(PatientBase):
+      id: int
+      ssn: str
+      password_hash: str
+
+
+  class PatientOut(PatientInDB):
+      pass
+
+
+  class SearchQuery(BaseModel):
+      query: str
+
+
+  PATIENTS: dict[int, PatientInDB] = {
+      1: PatientInDB(
+          id=1,
+          name="Meera",
+          clinic_notes="routine check",
+          ssn="900-11-2222",
+          password_hash="seedhash",
+      )
+  }
+
+
+  @app.post("/patients", response_model=PatientOut)
+  async def create_patient(body: PatientCreate):
+      pid = len(PATIENTS) + 1
+      digest = hashlib.sha256(body.password.encode()).hexdigest()
+      row = PatientInDB(
+          id=pid,
+          name=body.name,
+          clinic_notes=body.clinic_notes,
+          ssn=body.ssn,
+          password_hash=digest,
+      )
+      PATIENTS[pid] = row
+      return row
+
+
+  @app.get("/patients/{pid}", response_model=PatientOut)
+  async def get_patient(pid: int):
+      row = PATIENTS.get(pid)
+      if not row:
+          raise HTTPException(404, detail="Patient not found")
+      return row
+
+
+  @app.post("/patients/search")
+  async def search_patients(body: SearchQuery):
+      q = body.query.lower()
+      return [p for p in PATIENTS.values() if q in p.name.lower()]
+hints:
+- "Change `PatientOut` to inherit `PatientBase` with `id: int` instead of subclassing `PatientInDB`."
+- "Restore `status_code=201` on `@app.post(\"/patients\", response_model=PatientOut, status_code=201)`."
+- "Add `response_model=list[PatientOut]` to `@app.post(\"/patients/search\", response_model=list[PatientOut])`."
+solution:
+  code: |
+    import hashlib
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+
+    app = FastAPI()
+
+
+    class PatientBase(BaseModel):
+        name: str
+        clinic_notes: str = ""
+
+
+    class PatientCreate(PatientBase):
+        ssn: str
+        password: str
+
+
+    class PatientInDB(PatientBase):
+        id: int
+        ssn: str
+        password_hash: str
+
+
+    class PatientOut(PatientBase):
+        id: int
+
+
+    class SearchQuery(BaseModel):
+        query: str
+
+
+    PATIENTS: dict[int, PatientInDB] = {
+        1: PatientInDB(
+            id=1,
+            name="Meera",
+            clinic_notes="routine check",
+            ssn="900-11-2222",
+            password_hash="seedhash",
+        )
+    }
+
+
+    @app.post("/patients", response_model=PatientOut, status_code=201)
+    async def create_patient(body: PatientCreate):
+        pid = len(PATIENTS) + 1
+        digest = hashlib.sha256(body.password.encode()).hexdigest()
+        row = PatientInDB(
+            id=pid,
+            name=body.name,
+            clinic_notes=body.clinic_notes,
+            ssn=body.ssn,
+            password_hash=digest,
+        )
+        PATIENTS[pid] = row
+        return row
+
+
+    @app.get("/patients/{pid}", response_model=PatientOut)
+    async def get_patient(pid: int):
+        row = PATIENTS.get(pid)
+        if not row:
+            raise HTTPException(404, detail="Patient not found")
+        return row
+
+
+    @app.post("/patients/search", response_model=list[PatientOut])
+    async def search_patients(body: SearchQuery):
+        q = body.query.lower()
+        return [p for p in PATIENTS.values() if q in p.name.lower()]
+  explanation: "Make `PatientOut` inherit `PatientBase` instead of `PatientInDB`, add `status_code=201` to patient creation, and declare `response_model=list[PatientOut]` on search."
+  time: O(n)
+  space: O(n)
+pitch_script: "First I checked the schema hierarchy and replaced `PatientOut(PatientInDB)` with `PatientOut(PatientBase)` so `ssn` and `password_hash` can never pass through. Then I restored `status_code=201` on `POST /patients` and `response_model=list[PatientOut]` on `POST /patients/search`."
+twist:
+  lc: 9827
+  title: Build a fintech wallet service using clean Create/InDB/Out schemas
+  why: Switching from reviewing a PR diff to writing a clean endpoint from scratch checks the same boundary rules.
+review:
+  base_code: |
+    import hashlib
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+
+    app = FastAPI()
+
+
+    class PatientBase(BaseModel):
+        name: str
+        clinic_notes: str = ""
+
+
+    class PatientCreate(PatientBase):
+        ssn: str
+        password: str
+
+
+    class PatientInDB(PatientBase):
+        id: int
+        ssn: str
+        password_hash: str
+
+
+    class PatientOut(PatientBase):
+        id: int
+
+
+    class SearchQuery(BaseModel):
+        query: str
+
+
+    PATIENTS: dict[int, PatientInDB] = {
+        1: PatientInDB(
+            id=1,
+            name="Meera",
+            clinic_notes="routine check",
+            ssn="900-11-2222",
+            password_hash="seedhash",
+        )
+    }
+
+
+    @app.post("/patients", response_model=PatientOut, status_code=201)
+    async def create_patient(body: PatientCreate):
+        pid = len(PATIENTS) + 1
+        digest = hashlib.sha256(body.password.encode()).hexdigest()
+        row = PatientInDB(
+            id=pid,
+            name=body.name,
+            clinic_notes=body.clinic_notes,
+            ssn=body.ssn,
+            password_hash=digest,
+        )
+        PATIENTS[pid] = row
+        return row
+
+
+    @app.get("/patients/{pid}", response_model=PatientOut)
+    async def get_patient(pid: int):
+        row = PATIENTS.get(pid)
+        if not row:
+            raise HTTPException(404, detail="Patient not found")
+        return row
+
+
+    @app.post("/patients/search", response_model=list[PatientOut])
+    async def search_patients(body: SearchQuery):
+        q = body.query.lower()
+        return [p for p in PATIENTS.values() if q in p.name.lower()]
+bugs:
+- line: 24
+  label: PatientOut inherits from PatientInDB and leaks secrets
+  fails: profile hides secrets
+- line: 43
+  label: POST /patients returns default 200 instead of 201
+  fails: create is 201
+- line: 66
+  label: POST /patients/search omits response_model
+  fails: search hides secrets
+lab:
+  domain: healthcare clinic
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: profile hides secrets
+    steps:
+    - request:
+        method: GET
+        path: /patients/1
+      expect:
+        status: 200
+        json_subset: {id: 1, name: Meera}
+        json_lacks: [ssn, password_hash]
+  - name: search hides secrets
+    steps:
+    - request:
+        method: POST
+        path: /patients/search
+        body: {query: Meera}
+      expect:
+        status: 200
+        json_lacks: [ssn, password_hash]
+  - name: create is 201
+    steps:
+    - request:
+        method: POST
+        path: /patients
+        body: {name: Arjun, ssn: "900-22-3333", password: clinicpassword}
+      expect:
+        status: 201
+        json_lacks: [ssn, password_hash]
+  - name: unknown patient is 404
+    hidden: true
+    steps:
+    - request:
+        method: GET
+        path: /patients/999
+      expect:
+        status: 404
