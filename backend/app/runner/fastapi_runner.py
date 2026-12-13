@@ -31,7 +31,7 @@ PER_SCENARIO_TIMEOUT = 3  # seconds, enforced inside the harness with an alarm
 ALLOWED_IMPORTS = frozenset({
     "__future__", "abc", "annotated_types", "anyio", "asyncio", "base64", "collections", "contextlib", "dataclasses",
     "datetime", "decimal", "enum", "fastapi", "functools", "hashlib", "hmac", "http", "httpx", "itertools",
-    "json", "logging", "math", "pydantic", "re", "redis", "requests", "secrets", "starlette", "time", "typing",
+    "json", "logging", "math", "mvcc", "pydantic", "re", "redis", "requests", "secrets", "starlette", "time", "typing",
     "typing_extensions", "uuid",
 })
 FORBIDDEN_SUBMODULES = frozenset({"http.client", "http.server", "http.cookiejar"})

@@ -55,27 +55,87 @@ def check_solution(runner_type: str, content_dict: dict, label: str, code: str, 
     return problems
 
 
+def _run_lab(content_dict: dict, code: str) -> dict:
+    return dispatch_run(runner_type="fastapi_lab", code=code, content=content_dict, spec={}, tests=[], visualize=False)
+
+
 def failed_checks(content: QuestionContent, content_dict: dict, code: str) -> set[str]:
     """Names of the lab checks (scenarios and rules) that `code` fails."""
-    result = dispatch_run(runner_type="fastapi_lab", code=code, content=content_dict, spec={}, tests=[], visualize=False)
+    result = _run_lab(content_dict, code)
     if result.get("compile_error") or result.get("fatal_error"):
         return {"<does not run>"}
     names = content.lab.check_names()
     return {names[r["index"]] for r in result["results"] if not r["passed"]}
 
 
+def _check_explore_result(content: QuestionContent, result: dict, *, role: str) -> tuple[list[str], list[str]]:
+    """Inspect `explore` scenarios in a runner result: return `(errors, schedule_notes)`."""
+    errors: list[str] = []
+    notes: list[str] = []
+    if result.get("compile_error") or result.get("fatal_error"):
+        return errors, notes
+    explore_indices = {
+        i: sc.name for i, sc in enumerate(content.lab.scenarios) if sc.schedule == "explore"
+    }
+    if not explore_indices:
+        return errors, notes
+
+    violated_any = False
+    for r in result["results"]:
+        idx = r["index"]
+        if idx not in explore_indices:
+            continue
+        sc_name = explore_indices[idx]
+        err = r.get("error") or {}
+        if err.get("type") == "ExploreLimitError":
+            errors.append(f"{role} {sc_name!r}: {err.get('message', 'explore limit reached')}")
+            continue
+        if err:
+            errors.append(f"{role} {sc_name!r}: {err.get('type')}: {err.get('message')}")
+            continue
+        sched_count = r.get("schedules")
+        if sched_count is not None:
+            notes.append(f"{sc_name}: {sched_count} schedules")
+        if not r["passed"]:
+            violated_any = True
+
+    if role == "starter" and not errors and not violated_any:
+        errors.append("the starter code does not violate the invariant in any explore schedule")
+    return errors, notes
+
+
 def validate_lab(content: QuestionContent, runner_type: str, content_dict: dict, fn: dict) -> list[str]:
     """Lab rules on top of the reference check: the stub or the broken PR must really fail."""
     from app.content_schema import lab_slots, lab_with_slot
     errors = []
+    has_explore = any(s.schedule == "explore" for s in content.lab.scenarios)
     if content.kind == "review":
-        failing = failed_checks(content, content_dict, content.starter_code)
+        starter_res = _run_lab(content_dict, content.starter_code)
+        if starter_res.get("compile_error") or starter_res.get("fatal_error"):
+            failing = {"<does not run>"}
+        else:
+            names = content.lab.check_names()
+            failing = {names[r["index"]] for r in starter_res["results"] if not r["passed"]}
+            if has_explore:
+                exp_errs, _ = _check_explore_result(content, starter_res, role="starter")
+                errors += exp_errs
         for bug in content.bugs:
             if bug.fails not in failing:
                 errors.append(f"broken PR does not fail {bug.fails!r} (bug at line {bug.line}: {bug.label})")
         return errors
-    if not failed_checks(content, content_dict, content.starter_code):
+
+    starter_res = _run_lab(content_dict, content.starter_code)
+    if starter_res.get("compile_error") or starter_res.get("fatal_error"):
+        failing = {"<does not run>"}
+    else:
+        names = content.lab.check_names()
+        failing = {names[r["index"]] for r in starter_res["results"] if not r["passed"]}
+        if has_explore:
+            exp_errs, _ = _check_explore_result(content, starter_res, role="starter")
+            errors += exp_errs
+    if not failing:
         errors.append("the starter code already passes every check")
+
     stubs = lab_slots(content.starter_code)
     for slot in stubs:  # each slot must matter: stubbing only that one must fail something
         if not failed_checks(content, content_dict, lab_with_slot(content.solution.code, slot, stubs[slot])):
@@ -108,6 +168,11 @@ def validate(content: QuestionContent) -> tuple[list[str], list[str]]:
             errors.append(f"starter_code does not compile: {starter['compile_error']}")
 
     if content.lab is not None:
+        if any(s.schedule == "explore" for s in content.lab.scenarios):
+            sol_res = _run_lab(content_dict, content.solution.code)
+            _, notes = _check_explore_result(content, sol_res, role="solution")
+            for note in notes:
+                print(f"    explore: {note}")
         errors += validate_lab(content, runner_type, content_dict, fn)
 
     for i, drill in enumerate(content.drills):
