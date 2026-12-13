@@ -238,12 +238,33 @@ def test_runner_security_guards_and_pragma_rejection():
         "import aiosqlite",
         "import os",
         "from sqlalchemy import create_engine\neng = create_engine('sqlite:///evil.db')",
+        "from sqlalchemy import create_engine as ce\neng = ce('sqlite://')",
+        "from sqlalchemy.ext.asyncio import create_async_engine as cae\neng = cae('sqlite+aiosqlite://')",
         "import sqlalchemy as sa\neng = sa.create_engine('sqlite://')",
+        "import sqlalchemy as sa\nfn = sa.create_engine",
+        "import sqlalchemy.ext.asyncio as sa_aio\nfn = sa_aio.create_async_engine",
         "sqlite3.connect('evil.db')",
+        "fn = sqlite3.connect",
+        "import sqlalchemy as sa\nfn = getattr(sa, 'create_engine')",
+        "import sqlalchemy.ext.asyncio as sa_aio\nfn = getattr(sa_aio, 'create_async_engine')",
     ):
         err = check_source(bad)
         assert err is not None and err["type"] == "SecurityError", bad
 
+    clean_learner_app = '''
+from fastapi import FastAPI
+from sqlalchemy import select, text
+from sqlalchemy.orm import selectinload
+import labdb, labclock
+
+app = FastAPI()
+
+@app.get("/health")
+async def health():
+    row = await labdb.fetchone("SELECT 1")
+    return {"ok": row[0] == 1, "ts": labclock.now()}
+'''
+    assert check_source(clean_learner_app) is None
     assert check_source("import labdb, labclock\nfrom sqlalchemy import text, select") is None
 
     # PRAGMA / ATTACH / load_extension blocked at execution time by statement guard
