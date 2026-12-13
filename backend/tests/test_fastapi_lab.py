@@ -282,3 +282,71 @@ def test_annotated_example_and_docs_card_limits():
     with pytest.raises(ValidationError, match="official-docs"):
         DocsEntry(signature="f()", url="https://stackoverflow.com/q/1")
     DocsEntry(signature="f()", url="https://fastapi.tiangolo.com/tutorial/")
+
+
+# ── WO-B05 § A1: FakeRedis flags, getdel, and redis.exceptions ──
+def test_fakeredis_expire_flags_getdel_set_options_and_exceptions():
+    code = '''
+import redis.asyncio as redis
+from redis.exceptions import RedisError, ConnectionError, TimeoutError, ResponseError
+from fastapi import FastAPI
+
+app = FastAPI()
+r = redis.Redis(decode_responses=True)
+
+@app.get("/a1")
+async def a1():
+    await r.set("k", "v1")
+    nx_ok = await r.expire("k", 10, nx=True)
+    nx_fail = await r.expire("k", 20, nx=True)
+    xx_ok = await r.expire("k", 15, xx=True)
+    await r.set("noexp", "x")
+    xx_fail = await r.expire("noexp", 10, xx=True)
+    gt_noexp = await r.expire("noexp", 10, gt=True)  # no expiry = infinite -> gt is False
+    lt_noexp = await r.expire("noexp", 10, lt=True)  # lt against infinite -> True
+    gt_ok = await r.expire("k", 30, gt=True)
+    gt_fail = await r.expire("k", 5, gt=True)
+    lt_ok = await r.expire("k", 12, lt=True)
+    lt_fail = await r.expire("k", 50, lt=True)
+    try:
+        await r.expire("k", 10, nx=True, xx=True)
+        conflict_err = False
+    except ValueError:
+        conflict_err = True
+
+    old = await r.set("k", "v2", get=True, keepttl=True)
+    ttl_kept = await r.ttl("k")
+    popped = await r.getdel("k")
+    popped_missing = await r.getdel("k")
+    gone = await r.get("k")
+    nx_get = await r.set("txt_k", "v_old")
+    nx_get_existing = await r.set("txt_k", "v_new", nx=True, get=True)
+
+    await r.set("txt", "abc")
+    try:
+        await r.incr("txt")
+        incr_err = ""
+    except ResponseError as exc:
+        incr_err = str(exc)
+
+    subclasses_ok = all(issubclass(c, RedisError) for c in (ConnectionError, TimeoutError, ResponseError))
+    return {
+        "nx_ok": nx_ok, "nx_fail": nx_fail, "xx_ok": xx_ok, "xx_fail": xx_fail,
+        "gt_noexp": gt_noexp, "lt_noexp": lt_noexp, "gt_ok": gt_ok, "gt_fail": gt_fail,
+        "lt_ok": lt_ok, "lt_fail": lt_fail, "conflict_err": conflict_err,
+        "old": old, "ttl_kept": ttl_kept, "popped": popped, "popped_missing": popped_missing,
+        "gone": gone, "nx_get": nx_get, "nx_get_existing": nx_get_existing,
+        "incr_err": incr_err, "subclasses_ok": subclasses_ok,
+    }
+'''
+    want = {
+        "nx_ok": True, "nx_fail": False, "xx_ok": True, "xx_fail": False,
+        "gt_noexp": False, "lt_noexp": True, "gt_ok": True, "gt_fail": False,
+        "lt_ok": True, "lt_fail": False, "conflict_err": True,
+        "old": "v1", "ttl_kept": 12, "popped": "v2", "popped_missing": None,
+        "gone": None, "nx_get": True, "nx_get_existing": "v_old",
+        "incr_err": "value is not an integer or out of range", "subclasses_ok": True,
+    }
+    res = run(code, lab_of([scenario("fakeredis-a1", [get("/a1", status=200, json_equals=want)])]))
+    assert res["results"][0]["passed"], res["results"][0]["actual"]
+

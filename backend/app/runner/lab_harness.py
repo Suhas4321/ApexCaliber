@@ -38,6 +38,22 @@ class ScenarioTimeout(BaseException):
     pass
 
 
+class RedisError(Exception):
+    pass
+
+
+class ConnectionError(RedisError):
+    pass
+
+
+class TimeoutError(RedisError):
+    pass
+
+
+class ResponseError(RedisError):
+    pass
+
+
 # ── In-memory Redis: every command is atomic, but yields to the event loop first (like a network hop). ──
 class FakeRedis:
     def __init__(self, *args, decode_responses=False, **kwargs):
@@ -66,24 +82,34 @@ class FakeRedis:
         self._live(k)
         return self._out(self.d.get(k))
 
-    def _set(self, k, v, ex=None, px=None, nx=False, xx=False):
+    def _set(self, k, v, ex=None, px=None, nx=False, xx=False, get=False, keepttl=False):
         self._live(k)
+        old = self._out(self.d.get(k))
         if (nx and k in self.d) or (xx and k not in self.d):
-            return None
+            return old if get else None
         self.d[k] = v.decode() if isinstance(v, bytes) else str(v)
+        if not keepttl:
+            self.exp.pop(k, None)
+            if ex is not None:
+                self.exp[k] = self.now + ex
+            elif px is not None:
+                self.exp[k] = self.now + px / 1000
+        return old if get else True
+
+    def _getdel(self, k):
+        self._live(k)
+        if k not in self.d:
+            return None
+        val = self._out(self.d.pop(k))
         self.exp.pop(k, None)
-        if ex is not None:
-            self.exp[k] = self.now + ex
-        elif px is not None:
-            self.exp[k] = self.now + px / 1000
-        return True
+        return val
 
     def _incrby(self, k, n=1):
         self._live(k)
         try:
             self.d[k] = str(int(self.d.get(k, "0")) + int(n))
         except ValueError:
-            raise ValueError("value is not an integer or out of range") from None
+            raise ResponseError("value is not an integer or out of range") from None
         return int(self.d[k])
 
     def _incr(self, k):
@@ -92,11 +118,23 @@ class FakeRedis:
     def _decr(self, k):
         return self._incrby(k, -1)
 
-    def _expire(self, k, seconds):
+    def _expire(self, k, seconds, nx=False, xx=False, gt=False, lt=False):
+        if sum(bool(f) for f in (nx, xx, gt, lt)) > 1:
+            raise ValueError("NX, XX, GT, and LT options are mutually exclusive")
         self._live(k)
         if k not in self.d and k not in self.z:
             return False
-        self.exp[k] = self.now + seconds
+        has_exp = k in self.exp
+        new_exp = self.now + seconds
+        if nx and has_exp:
+            return False
+        if xx and not has_exp:
+            return False
+        if gt and (not has_exp or new_exp <= self.exp[k]):
+            return False
+        if lt and has_exp and new_exp >= self.exp[k]:
+            return False
+        self.exp[k] = new_exp
         return True
 
     def _ttl(self, k):
@@ -173,7 +211,7 @@ def _make_async(name):
     return command
 
 
-COMMANDS = ["get", "set", "incr", "incrby", "decr", "expire", "ttl", "delete", "exists", "zadd", "zremrangebyscore", "zcard"]
+COMMANDS = ["get", "getdel", "set", "incr", "incrby", "decr", "expire", "ttl", "delete", "exists", "zadd", "zremrangebyscore", "zcard"]
 for _name in COMMANDS:
     setattr(FakeRedis, _name, _make_async(_name))
 
@@ -232,6 +270,11 @@ def install_stubs(fixtures=None):
 
     redis = types.ModuleType("redis")
     aio = types.ModuleType("redis.asyncio")
+    exc = types.ModuleType("redis.exceptions")
+    exc.RedisError = RedisError
+    exc.ConnectionError = ConnectionError
+    exc.TimeoutError = TimeoutError
+    exc.ResponseError = ResponseError
 
     def make(*args, decode_responses=False, **kwargs):
         CURRENT["redis"].decode = decode_responses
@@ -239,7 +282,10 @@ def install_stubs(fixtures=None):
     aio.Redis = aio.StrictRedis = make
     aio.from_url = lambda url, **kw: make(**kw)
     redis.asyncio = aio
-    sys.modules["redis"], sys.modules["redis.asyncio"] = redis, aio
+    redis.exceptions = exc
+    sys.modules["redis"] = redis
+    sys.modules["redis.asyncio"] = aio
+    sys.modules["redis.exceptions"] = exc
 
     if fixtures is not None and "mvcc" in fixtures:
         mvcc = types.ModuleType("mvcc")
