@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bug, Code2, Flag, GitPullRequest, Loader2, Play, X } from 'lucide-react';
-import { CodeEditor } from '../CodeEditor';
+import CodeEditor from '../CodeEditor';
 import { monaco } from '../../lib/monaco';
 import {
   PR_BUG_CLASSES,
@@ -331,7 +331,7 @@ export const PrReviewView: React.FC<PrReviewViewProps> = ({
               language="python"
               height="100%"
               onRun={unlocked && canRun && !running ? onRun : undefined}
-              highlightLine={highlightLine ?? undefined}
+              errorLine={highlightLine ?? null}
             />
           </div>
         </div>
