@@ -282,3 +282,320 @@ def test_annotated_example_and_docs_card_limits():
     with pytest.raises(ValidationError, match="official-docs"):
         DocsEntry(signature="f()", url="https://stackoverflow.com/q/1")
     DocsEntry(signature="f()", url="https://fastapi.tiangolo.com/tutorial/")
+
+
+# ── WO-B05 § A1: FakeRedis flags, getdel, and redis.exceptions ──
+def test_fakeredis_expire_flags_getdel_set_options_and_exceptions():
+    code = '''
+import redis.asyncio as redis
+from redis.exceptions import RedisError, ConnectionError, TimeoutError, ResponseError
+from fastapi import FastAPI
+
+app = FastAPI()
+r = redis.Redis(decode_responses=True)
+
+@app.get("/a1")
+async def a1():
+    await r.set("k", "v1")
+    nx_ok = await r.expire("k", 10, nx=True)
+    nx_fail = await r.expire("k", 20, nx=True)
+    xx_ok = await r.expire("k", 15, xx=True)
+    await r.set("noexp", "x")
+    xx_fail = await r.expire("noexp", 10, xx=True)
+    gt_noexp = await r.expire("noexp", 10, gt=True)  # no expiry = infinite -> gt is False
+    lt_noexp = await r.expire("noexp", 10, lt=True)  # lt against infinite -> True
+    gt_ok = await r.expire("k", 30, gt=True)
+    gt_fail = await r.expire("k", 5, gt=True)
+    lt_ok = await r.expire("k", 12, lt=True)
+    lt_fail = await r.expire("k", 50, lt=True)
+    try:
+        await r.expire("k", 10, nx=True, xx=True)
+        conflict_err = False
+    except ValueError:
+        conflict_err = True
+
+    old = await r.set("k", "v2", get=True, keepttl=True)
+    ttl_kept = await r.ttl("k")
+    popped = await r.getdel("k")
+    popped_missing = await r.getdel("k")
+    gone = await r.get("k")
+    nx_get = await r.set("txt_k", "v_old")
+    nx_get_existing = await r.set("txt_k", "v_new", nx=True, get=True)
+
+    await r.set("txt", "abc")
+    try:
+        await r.incr("txt")
+        incr_err = ""
+    except ResponseError as exc:
+        incr_err = str(exc)
+
+    subclasses_ok = all(issubclass(c, RedisError) for c in (ConnectionError, TimeoutError, ResponseError))
+    return {
+        "nx_ok": nx_ok, "nx_fail": nx_fail, "xx_ok": xx_ok, "xx_fail": xx_fail,
+        "gt_noexp": gt_noexp, "lt_noexp": lt_noexp, "gt_ok": gt_ok, "gt_fail": gt_fail,
+        "lt_ok": lt_ok, "lt_fail": lt_fail, "conflict_err": conflict_err,
+        "old": old, "ttl_kept": ttl_kept, "popped": popped, "popped_missing": popped_missing,
+        "gone": gone, "nx_get": nx_get, "nx_get_existing": nx_get_existing,
+        "incr_err": incr_err, "subclasses_ok": subclasses_ok,
+    }
+'''
+    want = {
+        "nx_ok": True, "nx_fail": False, "xx_ok": True, "xx_fail": False,
+        "gt_noexp": False, "lt_noexp": True, "gt_ok": True, "gt_fail": False,
+        "lt_ok": True, "lt_fail": False, "conflict_err": True,
+        "old": "v1", "ttl_kept": 12, "popped": "v2", "popped_missing": None,
+        "gone": None, "nx_get": True, "nx_get_existing": "v_old",
+        "incr_err": "value is not an integer or out of range", "subclasses_ok": True,
+    }
+    res = run(code, lab_of([scenario("fakeredis-a1", [get("/a1", status=200, json_equals=want)])]))
+    assert res["results"][0]["passed"], res["results"][0]["actual"]
+
+
+# ── WO-B05 § A2: Deterministic fault injection ──
+def test_fault_injection_drop_fail_after_pipeline_and_nth_times():
+    code = '''
+import redis.asyncio as redis
+from redis.exceptions import ConnectionError
+from fastapi import FastAPI
+
+app = FastAPI()
+r = redis.Redis(decode_responses=True)
+
+@app.post("/drop-retry")
+async def drop_retry():
+    n = await r.incr("c")
+    try:
+        await r.expire("c", 60)
+    except ConnectionError:
+        await r.expire("c", 60)
+    return {"n": n, "ttl": await r.ttl("c")}
+
+@app.post("/fail-after")
+async def fail_after():
+    try:
+        await r.incr("fa")
+        raised = False
+    except ConnectionError:
+        raised = True
+    return {"raised": raised, "val": await r.get("fa")}
+
+@app.post("/pipe-drop")
+async def pipe_drop():
+    try:
+        async with r.pipeline() as pipe:
+            pipe.incr("p")
+            pipe.expire("p", 30)
+            await pipe.execute()
+        raised = False
+    except ConnectionError:
+        raised = True
+    return {"raised": raised, "val": await r.get("p")}
+
+@app.post("/pipe-fail-after")
+async def pipe_fail_after():
+    try:
+        async with r.pipeline() as pipe:
+            pipe.incr("pf")
+            pipe.expire("pf", 30)
+            await pipe.execute()
+        raised = False
+    except ConnectionError:
+        raised = True
+    return {"raised": raised, "val": await r.get("pf"), "ttl": await r.ttl("pf")}
+
+@app.post("/window")
+async def window():
+    outcomes = []
+    for _ in range(4):
+        try:
+            outcomes.append(await r.incr("w"))
+        except ConnectionError:
+            outcomes.append("err")
+    return {"outcomes": outcomes}
+'''
+    lab = lab_of([
+        scenario(
+            "drop then retry",
+            [{"request": {"method": "POST", "path": "/drop-retry"},
+              "expect": {"status": 200, "json_equals": {"n": 1, "ttl": 60}}}],
+            faults=[{"command": "expire", "mode": "drop", "nth": 1, "times": 1}],
+            redis={"c": "1"},
+            redis_ttl={"c": 60},
+        ),
+        scenario(
+            "fail_after applies command",
+            [{"request": {"method": "POST", "path": "/fail-after"},
+              "expect": {"status": 200, "json_equals": {"raised": True, "val": "1"}}}],
+            faults=[{"command": "incr", "mode": "fail_after", "nth": 1, "times": 1}],
+            redis={"fa": "1"},
+        ),
+        scenario(
+            "pipeline drop applies nothing",
+            [{"request": {"method": "POST", "path": "/pipe-drop"},
+              "expect": {"status": 200, "json_equals": {"raised": True, "val": None}}}],
+            faults=[{"command": "expire", "mode": "drop", "nth": 1, "times": 1}],
+            redis={},
+        ),
+        scenario(
+            "pipeline fail_after applies all",
+            [{"request": {"method": "POST", "path": "/pipe-fail-after"},
+              "expect": {"status": 200, "json_equals": {"raised": True, "val": "1", "ttl": 30}}}],
+            faults=[{"command": "expire", "mode": "fail_after", "nth": 1, "times": 1}],
+            redis={"pf": "1"},
+            redis_ttl={"pf": 30},
+        ),
+        scenario(
+            "nth and times window",
+            [{"request": {"method": "POST", "path": "/window"},
+              "expect": {"status": 200, "json_equals": {"outcomes": [1, "err", "err", 2]}}}],
+            faults=[{"command": "incr", "mode": "drop", "nth": 2, "times": 2}],
+            redis={"w": "2"},
+        ),
+    ])
+    res = run(code, lab)
+    for r in res["results"]:
+        assert r["passed"], f"scenario {r['index']} failed: {r['actual']}"
+
+    # Validator rejects unknown command and >3 faults
+    with pytest.raises(ValidationError):
+        lab_of([scenario("bad cmd", [get("/a", status=200)], faults=[{"command": "eval", "mode": "drop"}])])
+    with pytest.raises(ValidationError):
+        lab_of([scenario("too many", [get("/a", status=200)], faults=[{"command": "get", "mode": "drop"}] * 4)])
+
+
+# ── WO-B05 § A3: labclock virtual clock ──
+def test_labclock_follows_advance_and_resets_between_scenarios():
+    code = '''
+import labclock
+import redis.asyncio as redis
+from fastapi import FastAPI
+
+app = FastAPI()
+r = redis.Redis(decode_responses=True)
+
+@app.get("/now")
+async def now():
+    await r.set("seen", str(labclock.now()), ex=10)
+    return {"t": labclock.now(), "ttl": await r.ttl("seen")}
+'''
+    lab = lab_of([
+        scenario("clock moves", [
+            get("/now", status=200, json_equals={"t": 0.0, "ttl": 10}),
+            {"advance": 5},
+            get("/now", status=200, json_equals={"t": 5.0, "ttl": 10}),
+            {"advance": 7},
+            get("/now", status=200, json_equals={"t": 12.0, "ttl": 10}),
+        ]),
+        scenario("clock resets", [
+            get("/now", status=200, json_equals={"t": 0.0, "ttl": 10}),
+        ]),
+    ])
+    res = run(code, lab)
+    assert [r["passed"] for r in res["results"]] == [True, True], res
+
+
+# ── WO-B05 § A4: status_in and headers_match ──
+def test_status_in_and_headers_match_expectations():
+    code = '''
+import secrets
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+
+app = FastAPI()
+
+@app.post("/login", status_code=201)
+async def login():
+    sid = secrets.token_hex(16)
+    return JSONResponse(
+        {"ok": True},
+        status_code=201,
+        headers={"Set-Cookie": f"sid={sid}; HttpOnly; Secure; SameSite=Lax; Max-Age=3600"},
+    )
+'''
+    pat = r"sid=[0-9a-f]{32}; HttpOnly; Secure; SameSite=Lax; Max-Age=3600"
+    ok_lab = lab_of([
+        scenario("cookie match", [
+            {"request": {"method": "POST", "path": "/login"},
+             "expect": {"status_in": [200, 201], "headers_match": {"set-cookie": pat}}},
+        ]),
+    ])
+    assert run(code, ok_lab)["results"][0]["passed"]
+
+    bad_status = lab_of([
+        scenario("wrong status_in", [
+            {"request": {"method": "POST", "path": "/login"},
+             "expect": {"status_in": [200, 204]}},
+        ]),
+    ])
+    res_st = run(code, bad_status)["results"][0]
+    assert not res_st["passed"] and "status in [200, 204]" in res_st["actual"]
+
+    # fullmatch rejects trailing garbage or wrong prefix
+    bad_hdr = lab_of([
+        scenario("partial regex fails", [
+            {"request": {"method": "POST", "path": "/login"},
+             "expect": {"headers_match": {"set-cookie": r"sid=[0-9a-f]{32}"}}},
+        ]),
+    ])
+    res_hdr = run(code, bad_hdr)["results"][0]
+    assert not res_hdr["passed"] and "matching" in res_hdr["actual"]
+
+    # Schema checks: status + status_in exclusive, empty status_in, bad regex, >120 chars
+    with pytest.raises(ValidationError, match="mutually exclusive"):
+        lab_of([scenario("both", [get("/a", status=200, status_in=[200])])])
+    with pytest.raises(ValidationError, match="must not be empty"):
+        lab_of([scenario("empty", [get("/a", status_in=[])])])
+    with pytest.raises(ValidationError, match="invalid regex"):
+        lab_of([scenario("badre", [get("/a", headers_match={"x-a": "[unclosed"})])])
+    with pytest.raises(ValidationError, match="120"):
+        lab_of([scenario("longre", [get("/a", headers_match={"x-a": "a" * 121})])])
+
+
+def test_b05a_set_clears_ttl_without_keepttl_and_faults_are_deterministic():
+    code = '''
+import redis.asyncio as redis
+from redis.exceptions import ConnectionError
+from fastapi import FastAPI
+
+app = FastAPI()
+r = redis.Redis(decode_responses=True)
+
+@app.post("/clear-ttl")
+async def clear_ttl():
+    await r.set("k", "1", ex=30)
+    old = await r.set("k", "2", get=True)  # no keepttl -> clears expiry
+    ttl_after = await r.ttl("k")
+    async with r.pipeline() as pipe:
+        pipe.set("pk", "pv")
+        pipe.getdel("pk")
+        pipe_res = await pipe.execute()
+    return {"old": old, "ttl_after": ttl_after, "pipe_res": pipe_res}
+
+@app.post("/faulty")
+async def faulty():
+    try:
+        await r.incr("fc")
+        return {"ok": True}
+    except ConnectionError:
+        return {"ok": False}
+'''
+    lab = lab_of([
+        scenario("clear ttl", [
+            {"request": {"method": "POST", "path": "/clear-ttl"},
+             "expect": {"status": 200, "json_equals": {"old": "1", "ttl_after": -1, "pipe_res": [True, "pv"]}}},
+        ]),
+        scenario("deterministic faults", [
+            {"request": {"method": "POST", "path": "/faulty"}, "expect": {"status": 200, "json_equals": {"ok": False}}},
+            {"request": {"method": "POST", "path": "/faulty"}, "expect": {"status": 200, "json_equals": {"ok": True}}},
+        ], faults=[{"command": "incr", "mode": "drop", "nth": 1, "times": 1}], redis={"fc": "1"}),
+    ])
+    r1 = run(code, lab)
+    r2 = run(code, lab)
+    assert [x["passed"] for x in r1["results"]] == [True, True]
+    for a, b in zip(r1["results"], r2["results"]):
+        a_cmp = {k: v for k, v in a.items() if k != "runtime_ms"}
+        b_cmp = {k: v for k, v in b.items() if k != "runtime_ms"}
+        assert a_cmp == b_cmp
+
+
+

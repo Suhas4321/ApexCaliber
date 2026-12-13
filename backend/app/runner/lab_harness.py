@@ -11,6 +11,7 @@ import io
 import json
 import math
 import os
+import re
 import signal
 import sys
 import time
@@ -38,17 +39,43 @@ class ScenarioTimeout(BaseException):
     pass
 
 
+class RedisError(Exception):
+    pass
+
+
+class ConnectionError(RedisError):
+    pass
+
+
+class TimeoutError(RedisError):
+    pass
+
+
+class ResponseError(RedisError):
+    pass
+
+
 # ── In-memory Redis: every command is atomic, but yields to the event loop first (like a network hop). ──
 class FakeRedis:
     def __init__(self, *args, decode_responses=False, **kwargs):
         self.decode = decode_responses
         self.reset()
 
-    def reset(self):
+    def reset(self, faults=None):
         self.now = 0.0
         self.d: dict[str, str] = {}
         self.z: dict[str, dict[str, float]] = {}
         self.exp: dict[str, float] = {}
+        self._faults: list[dict] = list(faults or [])
+        self._cmd_counts: dict[str, int] = {}
+
+    def _consume_fault(self, command_name: str):
+        n = self._cmd_counts.get(command_name, 0) + 1
+        self._cmd_counts[command_name] = n
+        for f in self._faults:
+            if f["command"] == command_name and f["nth"] <= n < f["nth"] + f["times"]:
+                return f["mode"]
+        return None
 
     def advance(self, seconds):
         self.now += seconds
@@ -66,24 +93,34 @@ class FakeRedis:
         self._live(k)
         return self._out(self.d.get(k))
 
-    def _set(self, k, v, ex=None, px=None, nx=False, xx=False):
+    def _set(self, k, v, ex=None, px=None, nx=False, xx=False, get=False, keepttl=False):
         self._live(k)
+        old = self._out(self.d.get(k))
         if (nx and k in self.d) or (xx and k not in self.d):
-            return None
+            return old if get else None
         self.d[k] = v.decode() if isinstance(v, bytes) else str(v)
+        if not keepttl:
+            self.exp.pop(k, None)
+            if ex is not None:
+                self.exp[k] = self.now + ex
+            elif px is not None:
+                self.exp[k] = self.now + px / 1000
+        return old if get else True
+
+    def _getdel(self, k):
+        self._live(k)
+        if k not in self.d:
+            return None
+        val = self._out(self.d.pop(k))
         self.exp.pop(k, None)
-        if ex is not None:
-            self.exp[k] = self.now + ex
-        elif px is not None:
-            self.exp[k] = self.now + px / 1000
-        return True
+        return val
 
     def _incrby(self, k, n=1):
         self._live(k)
         try:
             self.d[k] = str(int(self.d.get(k, "0")) + int(n))
         except ValueError:
-            raise ValueError("value is not an integer or out of range") from None
+            raise ResponseError("value is not an integer or out of range") from None
         return int(self.d[k])
 
     def _incr(self, k):
@@ -92,11 +129,23 @@ class FakeRedis:
     def _decr(self, k):
         return self._incrby(k, -1)
 
-    def _expire(self, k, seconds):
+    def _expire(self, k, seconds, nx=False, xx=False, gt=False, lt=False):
+        if sum(bool(f) for f in (nx, xx, gt, lt)) > 1:
+            raise ValueError("NX, XX, GT, and LT options are mutually exclusive")
         self._live(k)
         if k not in self.d and k not in self.z:
             return False
-        self.exp[k] = self.now + seconds
+        has_exp = k in self.exp
+        new_exp = self.now + seconds
+        if nx and has_exp:
+            return False
+        if xx and not has_exp:
+            return False
+        if gt and (not has_exp or new_exp <= self.exp[k]):
+            return False
+        if lt and has_exp and new_exp >= self.exp[k]:
+            return False
+        self.exp[k] = new_exp
         return True
 
     def _ttl(self, k):
@@ -141,6 +190,11 @@ class FakeRedis:
 
     async def ping(self):
         await _redis_yield()
+        mode = self._consume_fault("ping")
+        if mode == "drop":
+            raise ConnectionError("simulated connection drop on ping")
+        if mode == "fail_after":
+            raise ConnectionError("simulated failure after ping")
         return True
 
     async def eval(self, *a, **k):
@@ -168,12 +222,18 @@ def _make_async(name):
 
     async def command(self, *args, **kwargs):
         await _redis_yield()
-        return sync(self, *args, **kwargs)
+        mode = self._consume_fault(name)
+        if mode == "drop":
+            raise ConnectionError(f"simulated connection drop on {name}")
+        res = sync(self, *args, **kwargs)
+        if mode == "fail_after":
+            raise ConnectionError(f"simulated failure after {name}")
+        return res
     command.__name__ = name
     return command
 
 
-COMMANDS = ["get", "set", "incr", "incrby", "decr", "expire", "ttl", "delete", "exists", "zadd", "zremrangebyscore", "zcard"]
+COMMANDS = ["get", "getdel", "set", "incr", "incrby", "decr", "expire", "ttl", "delete", "exists", "zadd", "zremrangebyscore", "zcard"]
 for _name in COMMANDS:
     setattr(FakeRedis, _name, _make_async(_name))
 
@@ -195,8 +255,14 @@ class FakePipeline:
 
     async def execute(self):
         await _redis_yield()
-        out = [getattr(self.r, "_" + n)(*a, **k) for n, a, k in self.queue]
+        queue = self.queue
         self.queue = []
+        modes = [self.r._consume_fault(n) for n, _, _ in queue]
+        if "drop" in modes:
+            raise ConnectionError("simulated connection drop on pipeline")
+        out = [getattr(self.r, "_" + n)(*a, **k) for n, a, k in queue]
+        if "fail_after" in modes:
+            raise ConnectionError("simulated failure after pipeline")
         return out
 
     async def __aenter__(self):
@@ -232,6 +298,11 @@ def install_stubs(fixtures=None):
 
     redis = types.ModuleType("redis")
     aio = types.ModuleType("redis.asyncio")
+    exc = types.ModuleType("redis.exceptions")
+    exc.RedisError = RedisError
+    exc.ConnectionError = ConnectionError
+    exc.TimeoutError = TimeoutError
+    exc.ResponseError = ResponseError
 
     def make(*args, decode_responses=False, **kwargs):
         CURRENT["redis"].decode = decode_responses
@@ -239,7 +310,14 @@ def install_stubs(fixtures=None):
     aio.Redis = aio.StrictRedis = make
     aio.from_url = lambda url, **kw: make(**kw)
     redis.asyncio = aio
-    sys.modules["redis"], sys.modules["redis.asyncio"] = redis, aio
+    redis.exceptions = exc
+    sys.modules["redis"] = redis
+    sys.modules["redis.asyncio"] = aio
+    sys.modules["redis.exceptions"] = exc
+
+    labclock = types.ModuleType("labclock")
+    labclock.now = lambda: float(CURRENT["redis"].now)
+    sys.modules["labclock"] = labclock
 
     if fixtures is not None and "mvcc" in fixtures:
         mvcc = types.ModuleType("mvcc")
@@ -270,6 +348,8 @@ def check_response(resp, body, expect):
     problems = []
     if expect.get("status") is not None and resp.status_code != expect["status"]:
         problems.append(f"expected status {expect['status']}, got {resp.status_code}")
+    if expect.get("status_in") is not None and resp.status_code not in expect["status_in"]:
+        problems.append(f"expected status in {expect['status_in']}, got {resp.status_code}")
     if expect.get("json_equals") is not None and body != expect["json_equals"]:
         problems.append(f"expected body {json.dumps(expect['json_equals'])}, got {json.dumps(body)[:300]}")
     if expect.get("json_subset") is not None and not subset(body, expect["json_subset"]):
@@ -280,6 +360,10 @@ def check_response(resp, body, expect):
     for name, value in expect.get("headers", {}).items():
         if resp.headers.get(name) != value:
             problems.append(f"expected header {name}: {value}, got {resp.headers.get(name)!r}")
+    for name, pattern in expect.get("headers_match", {}).items():
+        val = resp.headers.get(name)
+        if val is None or re.fullmatch(pattern, val) is None:
+            problems.append(f"expected header {name} matching /{pattern}/, got {val!r}")
     for name in expect.get("header_absent", []):
         if name in resp.headers:
             problems.append(f"header {name} must not be present")
@@ -373,6 +457,7 @@ async def run_scheduled_sessions(compiled_code, scenario, fixtures):
 
     async def run_one(sched):
         fake = FakeRedis()
+        fake.reset(scenario.get("faults"))
         CURRENT["redis"] = fake
         CURRENT["scheduler"] = sched
         mvcc_db = lab_mvcc.MVCC(seed, scheduler=sched)
@@ -458,6 +543,7 @@ async def run_scheduled_sessions(compiled_code, scenario, fixtures):
 
 def run_scenario(code, scenario, timeout, index, fixtures=None):
     fake = FakeRedis()
+    fake.reset(scenario.get("faults"))
     CURRENT["redis"] = fake
     CURRENT["scheduler"] = None
     out, http_log, error, problems = io.StringIO(), [], None, []
