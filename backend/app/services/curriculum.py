@@ -8,8 +8,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.curriculum_schema import LessonV3, TrackFile, TrackModule
+from app.models import Lesson
 
 
 @dataclass
@@ -81,3 +84,29 @@ def lesson_content(lesson: LessonV3) -> dict:
                              exclude={"id", "track", "module", "title", "summary", "position", "prereqs"})
     body["format"] = "v3"
     return body
+
+
+def lab_index(session: Session) -> dict[str, list[Lesson]]:
+    """Map transfer lab slug -> lessons whose practice.labs.transfer names that slug."""
+    index: dict[str, list[Lesson]] = {}
+    for lesson in session.scalars(select(Lesson).order_by(Lesson.module_id, Lesson.position)):
+        practice = (lesson.content or {}).get("practice")
+        labs = practice.get("labs") if isinstance(practice, dict) else None
+        if isinstance(labs, dict) and labs.get("transfer"):
+            index.setdefault(labs["transfer"], []).append(lesson)
+    return index
+
+
+def lab_context_for(session: Session, slug: str) -> dict | None:
+    """Return `{lesson_id, role, docs_card}` for a transfer or review lab slug, or None."""
+    for lesson in session.scalars(select(Lesson).order_by(Lesson.module_id, Lesson.position)):
+        content = lesson.content or {}
+        practice = content.get("practice")
+        labs = practice.get("labs") if isinstance(practice, dict) else None
+        if not isinstance(labs, dict):
+            continue
+        if labs.get("transfer") == slug:
+            return {"lesson_id": lesson.id, "role": "transfer", "docs_card": content.get("docs_card")}
+        if labs.get("review") == slug:
+            return {"lesson_id": lesson.id, "role": "review", "docs_card": content.get("docs_card")}
+    return None

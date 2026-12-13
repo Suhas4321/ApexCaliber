@@ -712,4 +712,91 @@ def test_schema_hidden_review_typed_check_and_lab_practice_rules():
         LessonV3.model_validate({**base, "practice": {"signals": "TODO(owner)", "patterns": ["a"], "asked": ["a", "b"], "first": "a"}})
 
 
+# ── WO-B03 step 3: GET /api/questions/{slug} lab_view & lab_context ──
+def test_question_detail_lab_view_and_context_redacts_hidden_and_unsolved_bugs(client):
+    from app.db import SessionLocal
+    from app.models import LearningModule, Lesson, Progress, Question, Submission, Draft
+
+    q_slug = "test-b03a-review-lab"
+    l_id = "backend-m99-b03a-test"
+    m_id = "backend-m99"
+    base_code = "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/ok')\nasync def ok():\n    return {'ok': True}\n"
+    broken_code = base_code.replace("return {'ok': True}", "return {'ok': False}")
+    q_data = question(
+        slug=q_slug,
+        lc=9901,
+        kind="review",
+        starter_code=broken_code,
+        solution={"code": base_code, "explanation": "e", "time": "t", "space": "s"},
+        bugs=[{"line": 5, "label": "wrong boolean", "fails": "visible"}],
+        review={"base_code": base_code},
+        lab={
+            "domain": "fintech wallet",
+            "fixtures": ["fake_redis"],
+            "scenarios": [
+                scenario("visible", [get("/ok", status=200, json_equals={"ok": True})]),
+                scenario("secret edge", [get("/ok", status=200)], hidden=True),
+            ],
+            "rules": ["blocking_call_in_async"],
+        },
+    )
+    validated_q = QuestionContent.model_validate(q_data).model_dump()
+    docs_card = {"title": "FastAPI", "as_of": "2026-12", "entries": [{"signature": "@app.get('/')", "url": "https://fastapi.tiangolo.com/"}]}
+
+    with SessionLocal() as s:
+        s.add(LearningModule(id=m_id, citadel_id="backend", title="M99", summary="S", position=99, cue_card={}))
+        s.add(Lesson(
+            id=l_id, module_id=m_id, title="B03a Test", summary="S", position=1,
+            content={"format": "v3", "checks": [], "docs_card": docs_card,
+                     "practice": {"asked": ["other", q_slug], "first": "other", "labs": {"transfer": "other", "review": q_slug}}},
+        ))
+        s.add(Question(
+            slug=q_slug, lc=9901, title="Test B03a Review", difficulty="Medium",
+            world_id=1, position=999, citadel_id="backend_apis", brick_layer=1,
+            runner_type="fastapi_lab", visualizer="http", patterns=[], content=validated_q,
+        ))
+        s.commit()
+
+    try:
+        res = client.get(f"/api/questions/{q_slug}")
+        assert res.status_code == 200, res.text
+        body = res.json()
+        lv = body["lab_view"]
+        assert lv["kind"] == "review"
+        assert lv["bugs"] is None
+        assert lv["base_code"] == base_code
+        assert lv["scenarios"][0]["hidden"] is False and "steps" in lv["scenarios"][0]
+        assert lv["scenarios"][1] == {"name": "secret edge", "hidden": True}
+        assert "steps" not in lv["scenarios"][1]
+        # Content copy also must not leak bugs or hidden scenario steps before solve
+        assert "bugs" not in body["content"]
+        assert "steps" not in body["content"]["lab"]["scenarios"][1]
+        assert body["lab_context"] == {"lesson_id": l_id, "role": "review", "docs_card": docs_card}
+
+        # Run passing solution -> hidden scenario omits http details, bugs revealed on subsequent GET
+        run_res = client.post(f"/api/questions/{q_slug}/run", json={"code": base_code})
+        assert run_res.status_code == 200, run_res.text
+        run_body = run_res.json()
+        assert run_body["passed"] is True
+        assert run_body["results"][1]["http"] == []
+
+        after = client.get(f"/api/questions/{q_slug}").json()
+        assert after["lab_view"]["bugs"] == [{"line": 5, "label": "wrong boolean", "fails": "visible"}]
+    finally:
+        with SessionLocal() as s:
+            for model, filt in (
+                (Submission, {"question_slug": q_slug}),
+                (Draft, {"question_slug": q_slug}),
+                (Progress, {"question_slug": q_slug}),
+            ):
+                for row in s.query(model).filter_by(**filt):
+                    s.delete(row)
+            s.flush()
+            for model, pk in ((Question, q_slug), (Lesson, l_id), (LearningModule, m_id)):
+                row = s.get(model, pk)
+                if row:
+                    s.delete(row)
+            s.commit()
+
+
 

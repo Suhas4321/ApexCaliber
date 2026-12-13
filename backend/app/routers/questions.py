@@ -1,7 +1,10 @@
+from copy import deepcopy
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.content_schema import lab_slots
 from app.db import get_session
 from app.auth import optional_student, require_student
 from app.config import settings
@@ -24,6 +27,7 @@ from app.schemas import (
 )
 from app.services import ai_coach
 from app.services.backup_manager import auto_dump
+from app.services.curriculum import lab_context_for
 from app.services.progress_service import get_or_create_progress, progress_out, question_summary
 from app.services.spaced_repetition import next_review_interval
 from app.routers.learning import practice_lessons, required_lessons
@@ -46,6 +50,47 @@ def _content(question: Question) -> dict:
     return question.content
 
 
+def _build_lab_view(content: dict, solved: bool) -> dict | None:
+    lab = content.get("lab")
+    if not lab:
+        return None
+    kind = content.get("kind", "build")
+    scenarios = []
+    for sc in lab.get("scenarios", []):
+        if sc.get("hidden"):
+            scenarios.append({"name": sc["name"], "hidden": True})
+        else:
+            scenarios.append({**sc, "hidden": False})
+    slots = (
+        [{"id": sid, "index": idx} for idx, sid in enumerate(lab_slots(content.get("starter_code", "")))]
+        if kind == "build"
+        else []
+    )
+    view = {
+        "kind": kind,
+        "domain": lab["domain"],
+        "fixtures": list(lab.get("fixtures") or []),
+        "scenarios": scenarios,
+        "rules": list(lab.get("rules") or []),
+        "slots": slots,
+        "bugs": list(content.get("bugs") or []) if (kind == "review" and solved) else None,
+    }
+    if kind == "review" and content.get("review"):
+        view["base_code"] = content["review"]["base_code"]
+    return view
+
+
+def _sanitize_lab_content(content: dict | None, lab_view: dict | None, solved: bool) -> dict | None:
+    if content is None or lab_view is None:
+        return content
+    out = deepcopy(content)
+    if out.get("kind", "build") == "review" and not solved:
+        out.pop("bugs", None)
+    if "lab" in out:
+        out["lab"]["scenarios"] = lab_view["scenarios"]
+    return out
+
+
 @router.get("/{slug}", response_model=QuestionDetail)
 def get_question(slug: str, session: Session = Depends(get_session), user_id: str | None = Depends(optional_student)):
     question = _question(session, slug, user_id)
@@ -58,18 +103,26 @@ def get_question(slug: str, session: Session = Depends(get_session), user_id: st
     idx = ordered.index(slug)
     pitch = session.get(PitchNote, (user_id, slug)) if user_id else None
     drafts = {d.target: d.code for d in session.scalars(select(Draft).where(Draft.user_id == (user_id or ""), Draft.question_slug == slug))}
-    summary = question_summary(question, session.get(Progress, (user_id, slug)) if user_id else None, now)
+    progress = session.get(Progress, (user_id, slug)) if user_id else None
+    summary = question_summary(question, progress, now)
+    is_lab = (question.runner_type or (question.content or {}).get("runner_type")) == "fastapi_lab" and (question.content or {}).get("lab") is not None
+    solved = bool(progress and progress.solved)
+    lab_view = _build_lab_view(question.content, solved) if is_lab and question.content else None
+    lab_context = lab_context_for(session, slug) if is_lab else None
+    content_out = _sanitize_lab_content(question.content, lab_view, solved)
     return QuestionDetail(
         **summary.model_dump(),
         world_name=world.name,
         world_total=len(world.questions),
-        content=question.content,
+        content=content_out,
         pitch=PitchOut.model_validate(pitch, from_attributes=True) if pitch else PitchOut(),
         drafts=drafts,
         prev_slug=ordered[idx - 1] if idx > 0 else None,
         next_slug=ordered[idx + 1] if idx + 1 < len(ordered) else None,
         required_lessons=required_lessons(session, slug, user_id),
         python_lessons=practice_lessons(session, slug),
+        lab_view=lab_view,
+        lab_context=lab_context,
     )
 
 
@@ -141,6 +194,11 @@ def run_code(slug: str, body: RunIn, session: Session = Depends(get_session), us
                if content.get("scale") and body.target == "main" and body.custom_args is None else None),
     )
     results = result["results"]
+    if runner_type == "fastapi_lab" and content.get("lab"):
+        hidden_indices = {i for i, sc in enumerate(content["lab"].get("scenarios", [])) if sc.get("hidden")}
+        for r in results:
+            if r.get("index") in hidden_indices:
+                r["http"] = []
     passed_count = sum(r["passed"] for r in results)
     passed = result["compile_error"] is None and passed_count == len(results) and bool(results)
 

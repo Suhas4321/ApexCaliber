@@ -81,6 +81,8 @@ class QuestionDetail(QuestionSummary):
     next_slug: str | None
     required_lessons: list[dict[str, Any]] = Field(default_factory=list)
     python_lessons: list[dict[str, Any]] = Field(default_factory=list)
+    lab_view: dict[str, Any] | None = None
+    lab_context: dict[str, Any] | None = None
 
 
 class ProgressPatch(BaseModel):
@@ -121,6 +123,7 @@ class RunOut(BaseModel):
     progress: ProgressOut
     custom: bool = False
     scale: dict[str, Any] | None = None
+    unlocked_lessons: list[str] = Field(default_factory=list)
 
 
 class ReviewItem(BaseModel):
