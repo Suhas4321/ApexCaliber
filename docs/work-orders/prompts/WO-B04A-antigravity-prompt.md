@@ -35,7 +35,7 @@ WO-B03 parts a and b and WO-B05 (all merged to `main`: check `docs/work-orders/Q
 6. `QUEUE.md` row.
 
 ## Hard rules
-- **Honesty:** every number, status code and timing in prose is run (`python3 -I` or the lab runner) and the lesson says "illustrative" for stories. Never invent a number. Any measured value is written "measured by Claude on <date>" only after Claude re-ran it; leave it as `<<TO RUN>>` text-free: instead put the claim in the report and write the lesson without the number.
+- **Honesty:** every number, status code and timing in prose is run (`python3 -I` or the lab runner) and the lesson says "illustrative" for stories. Never invent a number. A measured value (timing, heartbeat count) is written only after you ran it, with the command in your report; Claude re-runs it before merge. If you cannot run it, write the lesson without the number and say so in the report.
 - **Docs card:** fetch each official page if you can; copy the signature as printed; set `as_of: 2026-12`. Anything you could not fetch is listed in your report as "not fetched".
 - **Lab quality bar:** the reference solution passes every scenario; the stub (`pass`) fails the named scenarios; each slot is needed; the broken PR fails exactly the checks the order names; the reference runs 5 times with identical results (no flakiness).
 - UI is not your job. No frontend, runner or schema edits. If a field you need does not exist in `content_schema.py`, stop and report.
