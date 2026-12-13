@@ -1,6 +1,6 @@
 # WO-D01: Data-systems registry, pattern file, validator, 05b relabel (SPEC ONLY)
 
-> **Status: written 13 Dec 2026 by Claude; not released; not started.** Plan: [06](../curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) § 3 to § 6. Rescopes **WO-B06** (05b § 8): the tag fields move here.
+> **Status: BUILT 13 Dec 2026 by Claude on `wo/d01-registry` (stacked on `wo/b01-fastapi-lab`; unmerged). Owner approved D1 to D12 the same day.** Result notes at the end. Plan: [06](../curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) § 3 to § 6. Rescopes **WO-B06** (05b § 8): the tag fields move here.
 > **Needs the owner's yes on** D1 (one registry), D2 (M10 to M12 in the DBMS track), D5 (six pattern names) before release.
 > **Who:** Claude. **Branch:** `wo/d01-registry` cut from `main` after WO-B01/B02 are merged (or from `wo/b01-fastapi-lab` if the owner prefers stacking).
 > **Never touch** `backend/patternforge.db`. This order changes **no lesson file, no question file, no API, no UI**.
@@ -19,7 +19,8 @@ One file that says, for each of the 85 lessons: its home track, tier, status, pa
 | `scripts/validate_data_systems.py` | new: rules DS01 to DS16 (plan § 3.4) |
 | `backend/tests/test_data_systems_registry.py` | new: valid file passes; one test per rule with a minimal bad file |
 | `docs/curriculum/05b_BACKEND_DDIA_MASTER_ROADMAP.md` | § 4 chapter labels corrected to 2E (plan Appendix B); § 5.1/5.2 point to the registry; § 6.3 pattern names replaced |
-| `docs/curriculum/06_DBMS_AND_DDIA_2E_PLAN.md` | status line only |
+| `docs/curriculum/06_DBMS_AND_DDIA_2E_PLAN.md` | status line; pattern and tier counts corrected after the validator found placement errors; Appendix A regenerated from the registry |
+| `docs/work-orders/WO-D01-registry-and-validator.md` | status line and result notes |
 | `docs/work-orders/QUEUE.md`, `docs/curriculum/MASTER_PLAN.md`, `docs/HANDOFF.md` | status lines (§ 4 and § 11 of HANDOFF) |
 
 ## Do not touch
@@ -55,3 +56,12 @@ $PY scripts/review_gate.py WO-D01 <commit> --base <base>
 
 1. Any lesson you want in or out of Tier 1 before the registry is cut?
 2. Keep `see_also` free-form across tracks, or restrict to ids that exist today?
+
+## Result notes (13 Dec 2026)
+
+- Built as specified: 85 rows, 6 patterns, schema, validator (DS00 to DS16), 32 tests. `assign_day30` was a throw-away script (not committed); the days are in the registry and the validator checks them.
+- `supported_fixtures` is a constant in the validator (`SUPPORTED_FIXTURES = {"fake_redis"}`), not a registry field: WO-D03/D04/B05 extend it when their fixtures land.
+- The first run of the validator found four placement mistakes in the plan, now fixed in registry and plan: `dbms-m9-theory-map` is Tier B (not C); `dbms-m6-connection-pooling` is a prerequisite of `dbms-m7-acid`, so it is in the storage view; `dbms-m7-wal-recovery` requires `dbms-m7-acid`, so it is in the transactions view; `dbms-m7-mvcc` moved before `dbms-m7-isolation-levels` in the 7-day plan.
+- Two DBMS lessons have no DDIA chapter (`m3-sql-injection`, `m3-sublanguages`): 2 warnings, by design (DS05).
+- Real-lesson prerequisites reach into DBMS M0 to M2, which are outside the registry; DS06 accepts them when the lesson is live.
+- Day-order check (DS09) only compares lessons that are both in the pace; a 7-day learner can still skip a registry-only prerequisite (for example `dbms-m5-pages-heap` before `m5-btree`). Accepted for a fast track; noted for the UI copy.

@@ -1,6 +1,6 @@
 # Backend and DDIA master roadmap (PLAN ONLY)
 
-> **Update 13 Dec 2026:** § 4 uses **first-edition** chapter numbers; the 2nd edition renumbers them (see [06](./06_DBMS_AND_DDIA_2E_PLAN.md) Appendix B). Tags (`tracks`, `day`, `patterns`, `ddia`) and the six pattern names move to the new registry ([06](./06_DBMS_AND_DDIA_2E_PLAN.md) § 3 and § 5) once the owner approves D1 and D5; WO-D01 makes the edit.
+> **Update 13 Dec 2026:** § 4 uses **first-edition** chapter numbers; the 2nd edition renumbers them (see [06](./06_DBMS_AND_DDIA_2E_PLAN.md) Appendix B). Tags (`tracks`, `day`, `patterns`, `ddia`) and the six pattern names moved to the new registry ([06](./06_DBMS_AND_DDIA_2E_PLAN.md) § 3 and § 5) (owner approved D1 and D5 on 13 Dec 2026; WO-D01 made the edit).
 
 > **Status:** written 12 Dec 2026 by Claude. **No content, code or UI exists for anything below** except what [05a](./05a_FASTAPI_ACTIVE_LOOP_PLAN.md) lists as built (schema + runner, branch `wo/b01-fastapi-lab`).
 > **Extends** [05a](./05a_FASTAPI_ACTIVE_LOOP_PLAN.md) (the 4-step loop and the `fastapi_lab` runner) and the blueprint [05_FASTAPI_AND_INFRA.md](./05_FASTAPI_AND_INFRA.md) (ids, Infra split D6, archive policy D12). Where this file and the blueprint disagree on lesson ids or module order, **this file wins** (owner approved the 10-module re-cut on 12 Dec 2026).
@@ -78,7 +78,7 @@ Pattern codes: **API** api-contracts-security, **ASY** async-event-loop, **STO**
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `backend-m4-def-vs-async-def` (pilot, Tier B now, A when the simulator exists) | A/B · handler | stock lookup: 4 variants | H: availability: `gather` + `to_thread` + timeout 504 | `requests.get` in `async def`; wildcard CORS with credentials; sequential awaits | | ASY · F3 |
 | `backend-m4-gather-timeouts-partial-failure` | B · handler | product page fan-out (price, stock, reviews) | G: ETA from three carriers: `gather(return_exceptions=True)` + per-call timeout, answer with `warnings` | one carrier failure fails the whole page; no timeout on an outbound call | **ch8** partial failures, timeouts | ASY; QFT · F3 |
-| `backend-m4-async-http-client` | B · handler | payment gateway call, shared `AsyncClient` | W: KYC provider call: timeout, retry only idempotent calls | new `AsyncClient()` per request, never closed; no timeout | ch8 | ASY · P |
+| `backend-m4-async-http-client` | B · handler | payment gateway call, shared `AsyncClient` | W: KYC provider call: timeout, retry only idempotent calls | new `AsyncClient()` per request, never closed; no timeout | ch9 | ASY · P |
 | `backend-m4-threadpool-limits` | C · handler | reference card: threadpool size, `to_thread`, CPU-bound work → worker (no labs) | | | | ASY · P |
 
 ### Module 5: Persistence, indexes, transactions (DDIA core)
@@ -87,12 +87,12 @@ Pattern codes: **API** api-contracts-security, **ASY** async-event-loop, **STO**
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `backend-m5-session-per-request` | B · transaction | E: orders with a SQLAlchemy session per request | H: appointments CRUD, commit boundary, `expire_on_commit` | shared session across requests; commit in a loop; no rollback | | STO · F4 | `labdb.engine` |
 | `backend-m5-indexes-btree-lsm` | B · transaction | E: `orders` by customer and date → composite index `(customer_id, created_at)` | G: shipments `(carrier, status, updated_at)`: leftmost prefix, covering index; assertion is the **query plan** | index on a low-cardinality column; function on the indexed column (`lower(email)`); `LIKE '%x'` | **ch3** B-tree vs LSM, write amplification (concept only; the number in the lesson is computed in Python) | STO · F4 | `labdb.engine`, `query_plan` |
-| `backend-m5-n-plus-one` | B · transaction | E: orders with items, `selectinload` | H: doctors with appointments, `max_queries` | lazy load inside the serializer loop | ch3 (access cost) | STO · F4 | `max_queries` |
+| `backend-m5-n-plus-one` | B · transaction | E: orders with items, `selectinload` | H: doctors with appointments, `max_queries` | lazy load inside the serializer loop | ch4 (access cost) | STO · F4 | `max_queries` |
 | `backend-m5-transactions-acid` | B · transaction | E: reserve stock + create order atomically | W: wallet transfer: debit and credit in **one** transaction, rollback on insufficient funds → 409 with no partial change | two separate commits (debit committed, credit fails) | **ch7** atomicity | TXN · F5 | `labdb.tx` |
 | `backend-m5-lost-update-locking` | B · transaction | E: last item oversold (two buyers, stock 1) | **L: Fintech Loan Disbursement and Credit-Limit**: limit 50,000, two concurrent disbursements of 30,000: exactly one 201, one 409; fix by atomic `UPDATE`, optimistic `version`, or `for_update` | read-modify-write across an `await`; `version` read but never checked | **ch7** lost update; pessimistic vs optimistic | TXN · F5 | `labdb.tx` |
 | `backend-m5-write-skew-isolation` | B · transaction | H: two on-call doctors both go off duty (rule: at least one on call) | **L: credit-line group**: two lines of one customer, rule "drawn across lines ≤ 50,000"; both requests read the sum, each writes its own line | check-then-insert without a lock; `READ COMMITTED` assumed to be enough | **ch7** write skew; read committed vs snapshot vs serializable | TXN · P | **MVCC (WO-B06)** |
 | `backend-m5-replication-read-your-writes` | B · transaction | E: address change then immediate read shows the old address | W: **KYC status**: submit → `pending`; the next read must show `pending`, not `none` | read always from the replica; no "min version" token | **ch5** leader/follower lag, read-your-writes, monotonic reads | STO; TXN · P | **replica (WO-B06)** |
-| `backend-m5-migrations-expand-contract` | C · transaction | reference card: Alembic, expand/contract, zero-downtime (no labs) | | | ch4 schema evolution in the database | STO · P | |
+| `backend-m5-migrations-expand-contract` | C · transaction | reference card: Alembic, expand/contract, zero-downtime (no labs) | | | ch5 schema evolution in the database | STO · P | |
 
 ### Module 6: Auth and security
 
@@ -107,7 +107,7 @@ Pattern codes: **API** api-contracts-security, **ASY** async-event-loop, **STO**
 
 | id | Tier · stage | A (E) | B (transfer) | Broken PR | DDIA | Pattern · tracks | needs |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `backend-m7-cache-aside` | B · handler | product page: read-through, TTL, invalidate on write | H: formulary lookup: second read does not touch the DB (counter), a write invalidates | no invalidation; caches 404s; key lacks the tenant (cross-tenant leak) | ch5 stale reads | CAC · F6 | `fake_redis` |
+| `backend-m7-cache-aside` | B · handler | product page: read-through, TTL, invalidate on write | H: formulary lookup: second read does not touch the DB (counter), a write invalidates | no invalidation; caches 404s; key lacks the tenant (cross-tenant leak) | ch6 stale reads | CAC · F6 | `fake_redis` |
 | `backend-m7-stampede-and-ttl` | B · handler | flash-sale product: 10 concurrent misses → 1 load | W: FX rate cache: single-flight with `SET NX` | no lock; identical TTLs expire together | | CAC · P | `fake_redis` |
 | `backend-m7-redis-data-model` | C · handler | reference card: types, atomic ops, eviction (no labs) | | | | CAC · P | |
 
@@ -116,7 +116,7 @@ Pattern codes: **API** api-contracts-security, **ASY** async-event-loop, **STO**
 | id | Tier · stage | A (E) | B (transfer) | Broken PR | DDIA | Pattern · tracks | needs |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | `backend-m8-rate-limit-algorithms` (A, `RateLimiterSimulator`) | A · middleware | E: fixed window per IP | W: token bucket per API key with burst, driven by `labclock` | window-edge double burst; real `time.time()` used | | CAC · F6 | `labclock` |
-| `backend-m8-redis-rate-limiter` (pilot) | B · middleware | E: `POST /checkout` 5 per minute, atomic pipeline | W: transfers 3 per minute, `Retry-After`, burst of 10 → exactly 3, a dropped `EXPIRE` must not lock the account | `get`/`set`; key without tenant; 429 without `Retry-After` | ch8 partial failure | CAC; QFT · F7 | faults |
+| `backend-m8-redis-rate-limiter` (pilot) | B · middleware | E: `POST /checkout` 5 per minute, atomic pipeline | W: transfers 3 per minute, `Retry-After`, burst of 10 → exactly 3, a dropped `EXPIRE` must not lock the account | `get`/`set`; key without tenant; 429 without `Retry-After` | ch9 partial failure | CAC; QFT · F7 | faults |
 | `backend-m8-idempotency-keys` | B · handler | E: checkout with `Idempotency-Key` | W: transfer: same key + same body → replay of the stored response; same key + other body → 422; **concurrent same key → one execution** | key checked after the side effect; response not stored; in-progress state missing | **ch8, ch11** duplicate requests, exactly-once effect | QFT; CAC · F7 | `fake_redis` |
 | `backend-m8-locks-leases-fencing` | B · handler | E: nightly stock job takes a lock | W: payout worker: lease expires while paused (`advance`), second worker takes over, **fencing token** makes the stale write fail | lock without TTL; release deletes someone else's lock | **ch8, ch9** unreliable clocks, fencing tokens | TXN; QFT · P | `fake_redis`, `labclock` |
 
@@ -139,18 +139,18 @@ Pattern codes: **API** api-contracts-security, **ASY** async-event-loop, **STO**
 
 ## 4. DDIA integration map
 
-**Edition note:** chapter numbers below are the **first edition** numbers the owner used (Ch 3, 4, 5, 7, 8, 9, 11). The second edition renumbers chapters; cite by **topic**, check the owner's edition before writing "Chapter N" anywhere learners see it. Lessons never quote the book; they teach the idea, name the topic, and link the book as a resource (resource limit: 2 per lesson).
+**Edition note (fixed 13 Dec 2026, WO-D01):** chapter numbers below are **second edition** numbers, checked against the printed table of contents of the 2nd edition (Feb 2026). Earlier drafts used first-edition numbers; the mapping is in [06](./06_DBMS_AND_DDIA_2E_PLAN.md) Appendix B. Cite by **topic**, check the owner's edition before writing "Chapter N" anywhere learners see it. Lessons never quote the book; they teach the idea, name the topic, and link the book as a resource (resource limit: 2 per lesson).
 
 | DDIA topic | Backend failure drill (what the learner reproduces or prevents) | Lessons | Fixture |
 | :--- | :--- | :--- | :--- |
-| **Ch 3 Storage and indexing:** B-tree vs LSM-tree, composite and covering indexes, write amplification | Query plan must show a covering index; function on an indexed column defeats it; `max_queries` catches **N+1**; keyset pagination vs offset | `m5-indexes-btree-lsm`, `m5-n-plus-one`, `m3-pagination-filtering` | `labdb.engine`, `query_plan`, `max_queries`. LSM and write amplification are **concept + computed example** (Python figure), not a lab: SQLite is a B-tree engine |
-| **Ch 4 Encoding and evolution:** backward and forward compatibility | v1 client sends the old field after a rename (must still work); a newer client sends an unknown field (must not break); response keeps the legacy field during a deprecation window | `m2-schema-evolution`, `m5-migrations-expand-contract` (reference) | none |
-| **Ch 5 Replication:** leader-follower, lag, read-your-writes, monotonic reads | After a KYC status write, the next read must not show the old value although the follower is N commits behind; reads go to the leader until the follower catches up (token) | `m5-replication-read-your-writes`, `m7-cache-aside` (stale cache = same bug class) | replica model (WO-B06) |
-| **Ch 7 Transactions:** ACID, Read Committed vs snapshot vs serializable, **lost update**, **write skew**, pessimistic vs optimistic locking | **Loan Disbursement and Credit-Limit** (limit 50,000; two concurrent requests of 30,000): lost update fixed three ways (atomic `UPDATE`, version column, `for_update`); **credit-line group** write skew (rule "sum ≤ 50,000" across two rows) fixed by locking a parent row or serializable mode | `m5-transactions-acid`, `m5-lost-update-locking`, `m5-write-skew-isolation` | `labdb.tx` (read committed + coarse locks); MVCC (WO-B06) for write skew |
-| **Ch 8 and 9 Distributed faults, timeouts, unreliable clocks, fencing, consistency limits** | Timeout ≠ failure (the effect may have happened); lease expires while the worker is paused → stale write rejected by a **fencing token**; a dropped `EXPIRE` must not lock an account forever | `m4-gather-timeouts-partial-failure`, `m8-redis-rate-limiter`, `m8-idempotency-keys`, `m8-locks-leases-fencing` | faults + `labclock` (WO-B05 § A) |
-| **Ch 11 Streams and messaging:** at-least-once, idempotent consumers, dead-letter queues, dual writes | Message delivered twice → one payout; 3 failures → DLQ; **transactional outbox** (row and event in one transaction) | `m9-retries-dlq-at-least-once`, `m9-transactional-outbox` | queue scaffold + `labdb.tx` |
+| **Ch 4 Storage and indexing:** B-tree vs LSM-tree, composite and covering indexes, write amplification | Query plan must show a covering index; function on an indexed column defeats it; `max_queries` catches **N+1**; keyset pagination vs offset | `m5-indexes-btree-lsm`, `m5-n-plus-one`, `m3-pagination-filtering` | `labdb.engine`, `query_plan`, `max_queries`. LSM and write amplification are **concept + computed example** (Python figure), not a lab: SQLite is a B-tree engine |
+| **Ch 5 Encoding and evolution:** backward and forward compatibility | v1 client sends the old field after a rename (must still work); a newer client sends an unknown field (must not break); response keeps the legacy field during a deprecation window | `m2-schema-evolution`, `m5-migrations-expand-contract` (reference) | none |
+| **Ch 6 Replication:** leader-follower, lag, read-your-writes, monotonic reads | After a KYC status write, the next read must not show the old value although the follower is N commits behind; reads go to the leader until the follower catches up (token) | `m5-replication-read-your-writes`, `m7-cache-aside` (stale cache = same bug class) | replica model (WO-B06) |
+| **Ch 8 Transactions:** ACID, Read Committed vs snapshot vs serializable, **lost update**, **write skew**, pessimistic vs optimistic locking | **Loan Disbursement and Credit-Limit** (limit 50,000; two concurrent requests of 30,000): lost update fixed three ways (atomic `UPDATE`, version column, `for_update`); **credit-line group** write skew (rule "sum ≤ 50,000" across two rows) fixed by locking a parent row or serializable mode | `m5-transactions-acid`, `m5-lost-update-locking`, `m5-write-skew-isolation` | `labdb.tx` (read committed + coarse locks); MVCC (WO-B06) for write skew |
+| **Ch 9 and 10 Distributed faults, timeouts, unreliable clocks, fencing, consistency limits** | Timeout ≠ failure (the effect may have happened); lease expires while the worker is paused → stale write rejected by a **fencing token**; a dropped `EXPIRE` must not lock an account forever | `m4-gather-timeouts-partial-failure`, `m8-redis-rate-limiter`, `m8-idempotency-keys`, `m8-locks-leases-fencing` | faults + `labclock` (WO-B05 § A) |
+| **Ch 12 and 13 Streams and messaging:** at-least-once, idempotent consumers, dead-letter queues, dual writes | Message delivered twice → one payout; 3 failures → DLQ; **transactional outbox** (row and event in one transaction) | `m9-retries-dlq-at-least-once`, `m9-transactional-outbox` | queue scaffold + `labdb.tx` |
 
-**Not covered here (and why):** data models and query languages (Ch 1 and 2), partitioning (Ch 6), batch processing (Ch 10): they belong to the DBMS, System Design and Infra tracks; lessons link with `see_also`. Consensus and linearizability are touched only through fencing tokens. Kafka internals live in the Infra track (D6).
+**Not covered here (and why):** data models and query languages (Ch 3), sharding (Ch 7), batch processing (Ch 11): they belong to the DBMS, System Design and Infra tracks; lessons link with `see_also`. Consensus and linearizability are touched only through fencing tokens. Kafka internals live in the Infra track (D6).
 
 **Lab honesty rule:** a lesson whose lab depends on a model (read-committed facade, replica lag) states in its `engineer_note` or `deeper` what real PostgreSQL does differently (e.g. `SELECT ... FOR UPDATE` row locks, snapshot isolation default in `REPEATABLE READ`), with the claim checked against the official docs on the day of writing.
 
@@ -167,6 +167,8 @@ Pattern codes: **API** api-contracts-security, **ASY** async-event-loop, **STO**
 | lesson files | the teaching content; only what the runtime needs (`practice.labs`, `practice.patterns`) | |
 
 `tracks`, `day` and `patterns` live **only** in `plan.yaml` / `backend.yaml` / `prep_sets`: changing pacing never edits a lesson file. The API merges them.
+
+> **Superseded 13 Dec 2026 (owner decision D1):** pace (`tracks`, `day7`, `day30`), pattern, DDIA chapter and prerequisite tags now live in **`content/data_systems/registry.yaml`** (one registry for DBMS and backend lessons, checked by `scripts/validate_data_systems.py`). `content/backend/plan.yaml` keeps structure only (position inside the module, `labs`, `domains`, `needs`). `content/patterns/backend.yaml` and `content/prep_sets/backend.yaml` are **not** created.
 
 ### 5.2 `plan.yaml` row
 
@@ -262,7 +264,7 @@ Covers the owner's list: core FastAPI, HTTP/CORS, Pydantic, asyncio, indexing, t
 
 ### 6.3 Pattern views (six)
 
-`API Contracts & Security` (16) · `Async & Event Loop` (5) · `Storage & Indexing` (4) · `Transactions & Concurrency` (5) · `Caching & Rate Limiting` (5) · `Queues & Fault Tolerance` (5). Each lists its lessons in dependency order, its labs, and **mastery levels** reusing the DSA mastery rules (WO-03: levels from first-try passes and review dates), applied to **labs** instead of problems. Pattern order and `requires` are in § 5.3.
+**Superseded 13 Dec 2026 (owner decision D5):** the six pattern views are now the ones in [06](./06_DBMS_AND_DDIA_2E_PLAN.md) § 5 and `content/data_systems/patterns.yaml` (Storage, Indexing & Query Execution; Transactions, Isolation & Concurrency Control; Replication, Sharding & Consistency; API Contracts, Encoding & Schema Evolution; Caching, Rate Limiting & Async Event Loop; Distributed Faults, Durable Execution & Queues). Old text kept for history: `API Contracts & Security` (16) · `Async & Event Loop` (5) · `Storage & Indexing` (4) · `Transactions & Concurrency` (5) · `Caching & Rate Limiting` (5) · `Queues & Fault Tolerance` (5). Each lists its lessons in dependency order, its labs, and **mastery levels** reusing the DSA mastery rules (WO-03: levels from first-try passes and review dates), applied to **labs** instead of problems. Pattern order and `requires` are in § 5.3.
 
 ### 6.4 API and UI (mirrors DSA; mockups first)
 

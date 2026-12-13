@@ -1,6 +1,6 @@
 # DBMS + DDIA 2E + Backend: one registry, three paces, six pattern views (PLAN ONLY)
 
-> **Status: written 13 Dec 2026 by Claude. PLAN ONLY: no application code, no React, no lesson or question YAML was created or changed.** Everything below is a proposal waiting for the owner's yes (§ 12). Branch: `wo/b01-fastapi-lab` (docs only). Nothing pushed, nothing merged.
+> **Status: owner approved all defaults D1 to D12 on 13 Dec 2026. WO-D01 (registry, patterns, validator) is built on `wo/d01-registry`; WO-D02 to D08 are written and not started.** Everything else below is still plan. Branch of the plan: `wo/b01-fastapi-lab`; nothing pushed, nothing merged.
 > **Inputs:** [`docs/knowledge/ddia-2e-digest.md`](../knowledge/ddia-2e-digest.md) (the book, in my words), [05b roadmap](./05b_BACKEND_DDIA_MASTER_ROADMAP.md) (40 backend lessons), [04 DBMS blueprint](./04_DBMS_AND_SQL.md) (55 live lessons), [WO-B01..B05](../work-orders/).
 > **Numbers:** every count in this file was computed by a script from the registry table in Appendix A (`python3 -I`). Time estimates are labelled *planning only, unmeasured*.
 > **Language rule:** stories (loan limits, KYC, webhooks) are labelled `illustrative`; no real company or regulation claims.
@@ -120,15 +120,15 @@ Compatibility: `LessonV3` and `QuestionContent` are **unchanged**. When a lesson
 | DS05 | `ddia_2e_chapters` ⊆ 1..14; an empty list is a **warning** (reported count), not an error |
 | DS06 | prerequisite graph is acyclic; a prerequisite's `home_track` is the same or earlier in the HANDOFF order |
 | DS07 | `fast7 ⊂ core30`; every row has `deep` (implied); counts: fast7 **20 to 25**, core30 **45 to 50**, deep **85 to 100** (your ranges) |
-| DS08 | `day7` present iff `fast7`, in 1..7, every day non-empty; `day30` present iff `core30`, in 1..30, no gaps larger than 2 days |
+| DS08 | `day7` present iff `fast7`, in 1..7, every day non-empty; `day30` present iff `core30`, in 1..30, every day non-empty **except** the declared `review_days30` (12, 27, 28, 29, 30), which hold no lesson |
 | DS09 | a prerequisite's day is ≤ the lesson's day, in every pace that contains both |
 | DS10 | every pattern's lessons are exactly the rows with that primary; pattern order respects `requires` |
 | DS11 | `see_also` ids exist in the registry or in any live track (any track allowed) |
 | DS12 | `needs` ⊆ fixtures the runner supports; a lesson with an unsupported fixture must not be `live` |
-| DS13 | `drill` exists in the drill table (`content/data_systems/drills.md` index or WO) and a Tier C row has `drill: null` |
+| DS13 | `drill` exists in the registry's `drills` list and a Tier C row has no drill |
 | DS14 | every 2E chapter 1 to 13 has ≥ 1 lesson (chapter 14 exempt) |
 | DS15 | every live DBMS lesson of M3 to M9 is in the registry, or in an explicit `excluded:` list with a reason (so nothing is silently dropped) |
-| DS16 | derived counts printed (`85 rows · 24 · 47 · 85`) and compared with `docs/HANDOFF.md` only as a **warning** |
+| DS16 | derived counts printed (`85 rows · fast7 24 · core30 47 · deep 85`); information only |
 
 ### 3.5 Progress sync and mastery (proposal)
 
@@ -154,12 +154,12 @@ Compatibility: `LessonV3` and `QuestionContent` are **unchanged**. When a lesson
 | Day | Pattern focus | Lessons (concept → drill) | N |
 | :-: | :--- | :--- | :-: |
 | 1 | Storage, indexing, query execution | D `m5-btree`, D `m5-composite-covering`, D `m6-explain`, B `m5-n-plus-one` | 4 |
-| 2 | Transactions I: ACID, isolation, lost update | D `m7-acid`, D `m7-isolation-levels`, B `m5-transactions-acid`, B `m5-lost-update-locking` | 4 |
-| 3 | Transactions II: MVCC, locks, write skew | D `m7-locking`, D `m7-mvcc`, B `m5-write-skew-isolation` | 3 |
+| 2 | Transactions I: ACID, MVCC, lost update | D `m7-acid`, D `m7-mvcc`, B `m5-transactions-acid`, B `m5-lost-update-locking` | 4 |
+| 3 | Transactions II: isolation levels, locks, write skew | D `m7-isolation-levels`, D `m7-locking`, B `m5-write-skew-isolation` | 3 |
 | 4 | Replication, sharding, consistency | D `m8-replication`, D `m8-sharding`, B `m5-replication-read-your-writes` | 3 |
 | 5 | Caching, rate limiting, event loop | B `m7-cache-aside`, B `m8-rate-limit-algorithms`, B `m8-redis-rate-limiter`, B `m4-def-vs-async-def` | 4 |
 | 6 | Contracts, idempotency, leases | B `m2-schema-evolution`, B `m8-idempotency-keys`, B `m8-locks-leases-fencing` | 3 |
-| 7 | Queues, outbox, theory map, **mock round** | B `m9-retries-dlq-at-least-once`, B `m9-transactional-outbox`, D `m9-theory-map` | 3 |
+| 7 | Queues, outbox, theory map, **mock round** | D `m9-theory-map`, B `m9-retries-dlq-at-least-once`, B `m9-transactional-outbox` | 3 |
 
 Split by home track: **10 DBMS (live today)** and **14 backend (planned)**. So the DBMS half of Tier 1 can be offered as soon as WO-D01 and D02 land ("Tier 1-lite", § 9).
 
@@ -170,20 +170,20 @@ The 47 are the 24 above plus 23 supporting lessons (marked `core30` in Appendix 
 | Days | Block | Lessons | N |
 | :-: | :--- | :--- | :-: |
 | 1 to 6 | Storage, indexing, query execution | 12 (2 a day) | 12 |
-| 7 to 11 | Transactions, isolation, concurrency | 10 | 10 |
+| 7 to 11 | Transactions, isolation, concurrency | 11 (3 on day 7, then 2 a day) | 11 |
 | 12 | **Review day 1** and mock (5 random review labs) | none new | 0 |
 | 13 to 15 | Replication, sharding, consistency | 6 | 6 |
 | 16 to 18 | API contracts, encoding, schema evolution | 3 | 3 |
-| 19 to 22 | Caching, rate limiting, async | 8 | 8 |
+| 19 to 22 | Caching, rate limiting, async | 7 | 7 |
 | 23 to 26 | Faults, durable execution, queues | 8 | 8 |
 | 27 to 29 | **Review days 2 to 4:** all review labs not yet first-try | none new | 0 |
 | 30 | Final mock round (10 labs, 40-minute budget; estimate, unmeasured) | none new | 0 |
 
-(12 + 10 + 6 + 3 + 8 + 8 = 47.) Exact `day30` values are assigned in WO-D01 by a script that sorts by pattern order and prerequisites; review days are schedule rows with no lesson.
+(12 + 11 + 6 + 3 + 7 + 8 = 47.) The `day30` values are in the registry (assigned by a script that sorts by pattern order and prerequisites); review days are listed in `review_days30` and hold no lesson.
 
 ### 4.3 Tier 3: Deep-Dive (85 lessons), module-by-module
 
-Deep-Dive is the registry. It is grouped for reading by **six pattern views** (§ 5) and, inside each, by DDIA chapter. The 85 split by source: **37 live DBMS** (M3 to M9; M0 to M2 are SQL basics and stay prerequisites outside this registry, DS15), **28 planned backend**, **20 new** (17 DBMS-hosted in new modules M10 to M12, 3 backend-hosted). Tier mix: **5 A, 66 B, 14 C**. The one live M3 to M9 DBMS lesson left out is `dbms-m9-sql-pattern-map` (SQL interview moves, not data systems); it goes in the `excluded:` list (DS15).
+Deep-Dive is the registry. It is grouped for reading by **six pattern views** (§ 5) and, inside each, by DDIA chapter. The 85 split by source: **37 live DBMS** (M3 to M9; M0 to M2 are SQL basics and stay prerequisites outside this registry, DS15), **28 planned backend**, **20 new** (17 DBMS-hosted in new modules M10 to M12, 3 backend-hosted). Tier mix: **5 A, 67 B, 13 C** (tiers of live lessons are read from the lesson files; `dbms-m9-theory-map` is Tier B). The one live M3 to M9 DBMS lesson left out is `dbms-m9-sql-pattern-map` (SQL interview moves, not data systems); it goes in the `excluded:` list (DS15).
 
 New DBMS modules (decision D2; home track `dbms`, concept-first, existing runners only, § 7.2):
 
@@ -202,13 +202,13 @@ These **replace** the six names in 05b § 6.3 (decision D5). Auth, CORS and DI l
 | # | Pattern id | Name | Requires | Lessons (deep) | in core30 | in fast7 |
 | :-: | :--- | :--- | :--- | :-: | :-: | :-: |
 | 1 | `storage-indexing-query` | Storage, Indexing & Query Execution | none | **29** | 12 | 4 |
-| 2 | `transactions-isolation-concurrency` | Transactions, Isolation & Concurrency Control | 1 | **13** | 10 | 8 |
+| 2 | `transactions-isolation-concurrency` | Transactions, Isolation & Concurrency Control | 1 | **14** | 11 | 8 |
 | 3 | `replication-sharding-consistency` | Replication, Sharding & Consistency | 2 | **12** | 6 | 3 |
 | 4 | `api-contracts-encoding-evolution` | API Contracts, Encoding & Schema Evolution | none | **7** | 3 | 1 |
-| 5 | `caching-ratelimit-async` | Caching, Rate Limiting & Async Event Loop | 4 | **11** | 8 | 4 |
+| 5 | `caching-ratelimit-async` | Caching, Rate Limiting & Async Event Loop | 4 | **10** | 7 | 4 |
 | 6 | `faults-durable-queues` | Distributed Faults, Durable Execution & Queues | 2, 3 | **13** | 8 | 4 |
 
-(29 + 13 + 12 + 7 + 11 + 13 = 85.) View 1 is large because DBMS M3 to M6 modelling and indexing lessons all land there; WO-D01 may move `m6-connection-pooling`-type lessons if the owner prefers a rebalanced split (decision D5).
+(29 + 14 + 12 + 7 + 10 + 13 = 85.) View 1 is large because DBMS M3 to M6 modelling and indexing lessons all land there. Two placements were forced by the real lesson prerequisites, which the validator checks (DS09): `dbms-m6-connection-pooling` is a prerequisite of `dbms-m7-acid`, so it sits in view 1; `dbms-m7-wal-recovery` needs `dbms-m7-acid` (durability is the D in ACID), so it sits in view 2.
 
 Each view lists lessons in **prerequisite order** (derived), shows its **drills** (labs) and its **mastery level** (§ 3.5). The API and UI mirror DSA's pattern page; UI changes follow the reference-first rule (WO-D08, mockups first).
 
@@ -290,10 +290,10 @@ Plan estimate (unmeasured): about **25 new practice questions** for these 17 les
 Source tag: **D** live DBMS, **B** planned backend, **N** new. `A→B` is the Domain A example then the Domain B transfer (drill number from § 7.2); lessons without a drill use existing in-lesson practice or are Tier C cards. The **full per-lesson table with tier, pace, chapter and day** is Appendix A (85 rows).
 
 **View 1: Storage, Indexing & Query Execution (29)** · Ch 3, 4
-D `m3-data-types`, `m3-sublanguages`(C) · D `m4-anomalies`, `m4-denormalization`, `m4-modeling`, `m4-normal-forms`, `m4-views` · D `m5-btree`(A), `m5-clustered`(C), `m5-composite-covering`, `m5-index-costs`, `m5-index-types`, `m5-pages-heap` · D `m6-explain`, `m6-n-plus-one`, `m6-pagination`, `m6-planner-stats` · D `m7-vacuum`, `m7-wal-recovery` · D `m9-design-schema` · B `m3-pagination-filtering`, `m5-session-per-request`, `m5-indexes-btree-lsm`, `m5-n-plus-one` (A→B: E orders → G shipments, drill 8) · N `m11-lsm-trees-sstables`, `m11-column-stores-olap`, `m11-event-sourcing-cqrs-ledger`, `m11-data-models-documents-graphs`(C), `m11-vector-and-fulltext-indexes`(C).
+D `m3-data-types`, `m3-sublanguages`(C) · D `m4-anomalies`, `m4-denormalization`, `m4-modeling`, `m4-normal-forms`, `m4-views` · D `m5-btree`(A), `m5-clustered`(C), `m5-composite-covering`, `m5-index-costs`, `m5-index-types`, `m5-pages-heap` · D `m6-explain`, `m6-n-plus-one`, `m6-pagination`, `m6-planner-stats` · D `m6-connection-pooling`, `m7-vacuum` · D `m9-design-schema` · B `m3-pagination-filtering`, `m5-session-per-request`, `m5-indexes-btree-lsm`, `m5-n-plus-one` (A→B: E orders → G shipments, drill 8) · N `m11-lsm-trees-sstables`, `m11-column-stores-olap`, `m11-event-sourcing-cqrs-ledger`, `m11-data-models-documents-graphs`(C), `m11-vector-and-fulltext-indexes`(C).
 
-**View 2: Transactions, Isolation & Concurrency Control (13)** · Ch 8
-D `m3-constraints`, `m3-writes`, `m4-triggers-procedures`(C), `m7-acid`, `m7-deadlocks`, `m7-isolation-levels`(A), `m7-locking`, `m7-mvcc`, `m9-theory-map`(C) · B `m5-transactions-acid` (E reserve stock → W wallet transfer), `m5-lost-update-locking` (E oversold → **L credit limit**, drill 1), `m5-write-skew-isolation` (H on-call → **L group limit**, drill 2) · N `m12-two-phase-commit-sagas`.
+**View 2: Transactions, Isolation & Concurrency Control (14)** · Ch 4, 8
+D `m3-constraints`, `m3-writes`, `m4-triggers-procedures`(C), `m7-acid`, `m7-deadlocks`, `m7-isolation-levels`(A), `m7-locking`, `m7-mvcc`, `m7-wal-recovery`, `m9-theory-map` · B `m5-transactions-acid` (E reserve stock → W wallet transfer), `m5-lost-update-locking` (E oversold → **L credit limit**, drill 1), `m5-write-skew-isolation` (H on-call → **L group limit**, drill 2) · N `m12-two-phase-commit-sagas`.
 
 **View 3: Replication, Sharding & Consistency (12)** · Ch 6, 7, 10
 D `m8-partitioning`, `m8-replication`, `m8-sharding`, `m8-sql-nosql-cap` · B `m5-replication-read-your-writes` (E address → **KYC status**, drill 4) · N `m10-replication-lag-guarantees`(A), `m10-failover-split-brain`, `m10-multi-leader-conflicts-crdt`, `m10-quorums-leaderless`, `m10-shard-keys-hot-spots` (drill 10), `m10-secondary-indexes-sharded`(C), `m12-linearizability-consensus`(C).
@@ -301,8 +301,8 @@ D `m8-partitioning`, `m8-replication`, `m8-sharding`, `m8-sql-nosql-cap` · B `m
 **View 4: API Contracts, Encoding & Schema Evolution (7)** · Ch 5
 D `m3-sql-injection` · B `m2-dto-separation`, `m2-response-model` (pilot), `m2-validators`, `m2-schema-evolution` (E rename → **loan application v1/v2**, drill 7), `m5-migrations-expand-contract`(C) · N `m2-encoding-formats-compat` (drill 7).
 
-**View 5: Caching, Rate Limiting & Async Event Loop (11)** · Ch 2, 4, 13
-D `m6-connection-pooling`, `m8-caching` · B `m4-def-vs-async-def` (A→B), `m4-async-http-client`, `m4-threadpool-limits`(C), `m7-cache-aside`, `m7-stampede-and-ttl`, `m7-redis-data-model`(C), `m8-rate-limit-algorithms`(A), `m8-redis-rate-limiter` (E checkout → W transfers, drill 9), `m10-observability-and-serving`(C).
+**View 5: Caching, Rate Limiting & Async Event Loop (10)** · Ch 2, 4, 13
+D `m8-caching` · B `m4-def-vs-async-def` (A→B), `m4-async-http-client`, `m4-threadpool-limits`(C), `m7-cache-aside`, `m7-stampede-and-ttl`, `m7-redis-data-model`(C), `m8-rate-limit-algorithms`(A), `m8-redis-rate-limiter` (E checkout → W transfers, drill 9), `m10-observability-and-serving`(C).
 
 **View 6: Distributed Faults, Durable Execution & Queues (13)** · Ch 2, 5, 9, 10, 11, 12, 13
 D `m8-backups`(C) · B `m4-gather-timeouts-partial-failure`, `m8-idempotency-keys` (E checkout → **L repayment webhook**, drill 3), `m8-locks-leases-fencing` (drill 5), `m9-background-tasks-202`, `m9-retries-dlq-at-least-once`, `m9-transactional-outbox` (drill 6) · N `m12-unreliable-networks-timeouts`, `m12-clocks-and-ordering`, `m12-cdc-and-change-streams`, `m12-batch-vs-stream-derived-data`(C), `m8-timeouts-retries-backoff` (drill 12), `m9-durable-execution` (drill 11).
@@ -396,101 +396,101 @@ Full table in the digest § 4. In one line each: **DBMS** gets chapter tags and 
 | D11 | The 12-concept "60 seconds" sheet goes to private interview prep, not into the repo | **yes** |
 | D12 | After approval, who builds D01/D02: Claude or Antigravity | **Claude for D01, Antigravity for D02** (D02 is routine API work) |
 
-**Stop.** Nothing above is built. On your yes (all defaults, or your edits), I release WO-D01 first.
+**Approved 13 Dec 2026 (all defaults).** WO-D01 released first; the other orders wait for their dependencies.
 
 ---
 
 ## Appendix A: registry table (85 rows, generated by script from the same data as the counts above)
 
-`tier` A/B/C; `status` live / planned / new; pattern codes: STO = storage-indexing-query, TXN = transactions-isolation-concurrency, RSC = replication-sharding-consistency, API = api-contracts-encoding-evolution, CAC = caching-ratelimit-async, FLT = faults-durable-queues. `fast7 day` is the Tier 1 day; `core30` = member of Tier 2 (Tier 1 lessons are always members). Exact `day30` values are assigned in WO-D01.
+`tier` A/B/C; `status` live / planned / new; pattern codes: STO = storage-indexing-query, TXN = transactions-isolation-concurrency, RSC = replication-sharding-consistency, API = api-contracts-encoding-evolution, CAC = caching-ratelimit-async, FLT = faults-durable-queues. `fast7 day` is the Tier 1 day; `core30 day` is the Tier 2 day (empty = not in Tier 2; Tier 1 lessons are always in Tier 2). This table is a copy of `content/data_systems/registry.yaml`; the registry wins.
 
-| # | id | tier | status | primary pattern | 2E ch | fast7 day | core30 |
+| # | id | tier | status | primary pattern | 2E ch | fast7 day | core30 day |
 | :-: | :--- | :-: | :--- | :--- | :--- | :-: | :-: |
-| 1 | `dbms-m3-constraints` | B | live | TXN | 8, 13 |  | yes |
+| 1 | `dbms-m3-constraints` | B | live | TXN | 8, 13 |  | 7 |
 | 2 | `dbms-m3-data-types` | B | live | STO | 3, 5 |  |  |
 | 3 | `dbms-m3-sql-injection` | B | live | API | - |  |  |
 | 4 | `dbms-m3-sublanguages` | C | live | STO | - |  |  |
 | 5 | `dbms-m3-writes` | B | live | TXN | 8 |  |  |
 | 6 | `dbms-m4-anomalies` | B | live | STO | 3 |  |  |
-| 7 | `dbms-m4-denormalization` | B | live | STO | 3 |  | yes |
+| 7 | `dbms-m4-denormalization` | B | live | STO | 3 |  | 1 |
 | 8 | `dbms-m4-modeling` | B | live | STO | 3 |  |  |
 | 9 | `dbms-m4-normal-forms` | B | live | STO | 3 |  |  |
 | 10 | `dbms-m4-triggers-procedures` | C | live | TXN | 8 |  |  |
 | 11 | `dbms-m4-views` | B | live | STO | 3, 4 |  |  |
-| 12 | `dbms-m5-btree` | A | live | STO | 4 | 1 | yes |
+| 12 | `dbms-m5-btree` | A | live | STO | 4 | 1 | 1 |
 | 13 | `dbms-m5-clustered` | C | live | STO | 4 |  |  |
-| 14 | `dbms-m5-composite-covering` | B | live | STO | 4 | 1 | yes |
-| 15 | `dbms-m5-index-costs` | B | live | STO | 4 |  | yes |
+| 14 | `dbms-m5-composite-covering` | B | live | STO | 4 | 1 | 2 |
+| 15 | `dbms-m5-index-costs` | B | live | STO | 4 |  | 2 |
 | 16 | `dbms-m5-index-types` | B | live | STO | 4 |  |  |
 | 17 | `dbms-m5-pages-heap` | B | live | STO | 4 |  |  |
-| 18 | `dbms-m6-connection-pooling` | B | live | CAC | 2 |  | yes |
-| 19 | `dbms-m6-explain` | B | live | STO | 4 | 1 | yes |
+| 18 | `dbms-m6-connection-pooling` | B | live | STO | 2 |  | 6 |
+| 19 | `dbms-m6-explain` | B | live | STO | 4 | 1 | 3 |
 | 20 | `dbms-m6-n-plus-one` | B | live | STO | 4 |  |  |
-| 21 | `dbms-m6-pagination` | B | live | STO | 4 |  | yes |
-| 22 | `dbms-m6-planner-stats` | B | live | STO | 4 |  | yes |
-| 23 | `dbms-m7-acid` | B | live | TXN | 8 | 2 | yes |
+| 21 | `dbms-m6-pagination` | B | live | STO | 4 |  | 3 |
+| 22 | `dbms-m6-planner-stats` | B | live | STO | 4 |  | 4 |
+| 23 | `dbms-m7-acid` | B | live | TXN | 8 | 2 | 7 |
 | 24 | `dbms-m7-deadlocks` | B | live | TXN | 8 |  |  |
-| 25 | `dbms-m7-isolation-levels` | A | live | TXN | 8 | 2 | yes |
-| 26 | `dbms-m7-locking` | B | live | TXN | 8 | 3 | yes |
-| 27 | `dbms-m7-mvcc` | B | live | TXN | 8 | 3 | yes |
+| 25 | `dbms-m7-isolation-levels` | A | live | TXN | 8 | 3 | 10 |
+| 26 | `dbms-m7-locking` | B | live | TXN | 8 | 3 | 11 |
+| 27 | `dbms-m7-mvcc` | B | live | TXN | 8 | 2 | 10 |
 | 28 | `dbms-m7-vacuum` | B | live | STO | 8 |  |  |
-| 29 | `dbms-m7-wal-recovery` | B | live | STO | 4, 8 |  | yes |
+| 29 | `dbms-m7-wal-recovery` | B | live | TXN | 4, 8 |  | 7 |
 | 30 | `dbms-m8-backups` | C | live | FLT | 2 |  |  |
-| 31 | `dbms-m8-caching` | B | live | CAC | 4, 13 |  | yes |
-| 32 | `dbms-m8-partitioning` | B | live | RSC | 7 |  | yes |
-| 33 | `dbms-m8-replication` | B | live | RSC | 6 | 4 | yes |
-| 34 | `dbms-m8-sharding` | B | live | RSC | 7 | 4 | yes |
+| 31 | `dbms-m8-caching` | B | live | CAC | 4, 13 |  | 19 |
+| 32 | `dbms-m8-partitioning` | B | live | RSC | 7 |  | 14 |
+| 33 | `dbms-m8-replication` | B | live | RSC | 6 | 4 | 13 |
+| 34 | `dbms-m8-sharding` | B | live | RSC | 7 | 4 | 15 |
 | 35 | `dbms-m8-sql-nosql-cap` | B | live | RSC | 3, 10 |  |  |
 | 36 | `dbms-m9-design-schema` | B | live | STO | 3 |  |  |
-| 37 | `dbms-m9-theory-map` | C | live | TXN | 8 | 7 | yes |
+| 37 | `dbms-m9-theory-map` | B | live | TXN | 8 | 7 | 8 |
 | 38 | `backend-m2-dto-separation` | B | planned | API | 5 |  |  |
 | 39 | `backend-m2-response-model` | B | planned | API | 5 |  |  |
 | 40 | `backend-m2-validators` | B | planned | API | 5 |  |  |
-| 41 | `backend-m2-schema-evolution` | B | planned | API | 5 | 6 | yes |
-| 42 | `backend-m3-pagination-filtering` | B | planned | STO | 4 |  | yes |
-| 43 | `backend-m4-def-vs-async-def` | A | planned | CAC | 2, 9 | 5 | yes |
-| 44 | `backend-m4-gather-timeouts-partial-failure` | B | planned | FLT | 9 |  | yes |
+| 41 | `backend-m2-schema-evolution` | B | planned | API | 5 | 6 | 16 |
+| 42 | `backend-m3-pagination-filtering` | B | planned | STO | 4 |  | 4 |
+| 43 | `backend-m4-def-vs-async-def` | A | planned | CAC | 2, 9 | 5 | 19 |
+| 44 | `backend-m4-gather-timeouts-partial-failure` | B | planned | FLT | 9 |  | 23 |
 | 45 | `backend-m4-async-http-client` | B | planned | CAC | 9 |  |  |
 | 46 | `backend-m4-threadpool-limits` | C | planned | CAC | 2 |  |  |
-| 47 | `backend-m5-session-per-request` | B | planned | STO | 8 |  | yes |
-| 48 | `backend-m5-indexes-btree-lsm` | B | planned | STO | 4 |  | yes |
-| 49 | `backend-m5-n-plus-one` | B | planned | STO | 4 | 1 | yes |
-| 50 | `backend-m5-transactions-acid` | B | planned | TXN | 8 | 2 | yes |
-| 51 | `backend-m5-lost-update-locking` | B | planned | TXN | 8 | 2 | yes |
-| 52 | `backend-m5-write-skew-isolation` | B | planned | TXN | 8 | 3 | yes |
-| 53 | `backend-m5-replication-read-your-writes` | B | planned | RSC | 6 | 4 | yes |
-| 54 | `backend-m5-migrations-expand-contract` | C | planned | API | 5 |  | yes |
-| 55 | `backend-m7-cache-aside` | B | planned | CAC | 4, 13 | 5 | yes |
-| 56 | `backend-m7-stampede-and-ttl` | B | planned | CAC | 2 |  | yes |
+| 47 | `backend-m5-session-per-request` | B | planned | STO | 8 |  | 6 |
+| 48 | `backend-m5-indexes-btree-lsm` | B | planned | STO | 4 |  | 5 |
+| 49 | `backend-m5-n-plus-one` | B | planned | STO | 4 | 1 | 5 |
+| 50 | `backend-m5-transactions-acid` | B | planned | TXN | 8 | 2 | 8 |
+| 51 | `backend-m5-lost-update-locking` | B | planned | TXN | 8 | 2 | 9 |
+| 52 | `backend-m5-write-skew-isolation` | B | planned | TXN | 8 | 3 | 11 |
+| 53 | `backend-m5-replication-read-your-writes` | B | planned | RSC | 6 | 4 | 13 |
+| 54 | `backend-m5-migrations-expand-contract` | C | planned | API | 5 |  | 17 |
+| 55 | `backend-m7-cache-aside` | B | planned | CAC | 4, 13 | 5 | 20 |
+| 56 | `backend-m7-stampede-and-ttl` | B | planned | CAC | 2 |  | 20 |
 | 57 | `backend-m7-redis-data-model` | C | planned | CAC | 4 |  |  |
-| 58 | `backend-m8-rate-limit-algorithms` | A | planned | CAC | 2 | 5 | yes |
-| 59 | `backend-m8-redis-rate-limiter` | B | planned | CAC | 2 | 5 | yes |
-| 60 | `backend-m8-idempotency-keys` | B | planned | FLT | 8, 13 | 6 | yes |
-| 61 | `backend-m8-locks-leases-fencing` | B | planned | FLT | 9, 10 | 6 | yes |
-| 62 | `backend-m9-background-tasks-202` | B | planned | FLT | 5, 12 |  | yes |
-| 63 | `backend-m9-retries-dlq-at-least-once` | B | planned | FLT | 12 | 7 | yes |
-| 64 | `backend-m9-transactional-outbox` | B | planned | FLT | 12, 13 | 7 | yes |
-| 65 | `backend-m10-observability-and-serving` | C | planned | CAC | 2 |  | yes |
-| 66 | `dbms-m10-replication-lag-guarantees` | A | new | RSC | 6 |  | yes |
+| 58 | `backend-m8-rate-limit-algorithms` | A | planned | CAC | 2 | 5 | 21 |
+| 59 | `backend-m8-redis-rate-limiter` | B | planned | CAC | 2 | 5 | 21 |
+| 60 | `backend-m8-idempotency-keys` | B | planned | FLT | 8, 13 | 6 | 23 |
+| 61 | `backend-m8-locks-leases-fencing` | B | planned | FLT | 9, 10 | 6 | 24 |
+| 62 | `backend-m9-background-tasks-202` | B | planned | FLT | 5, 12 |  | 24 |
+| 63 | `backend-m9-retries-dlq-at-least-once` | B | planned | FLT | 12 | 7 | 25 |
+| 64 | `backend-m9-transactional-outbox` | B | planned | FLT | 12, 13 | 7 | 25 |
+| 65 | `backend-m10-observability-and-serving` | C | planned | CAC | 2 |  | 22 |
+| 66 | `dbms-m10-replication-lag-guarantees` | A | new | RSC | 6 |  | 14 |
 | 67 | `dbms-m10-failover-split-brain` | B | new | RSC | 6, 9 |  |  |
 | 68 | `dbms-m10-multi-leader-conflicts-crdt` | B | new | RSC | 6 |  |  |
 | 69 | `dbms-m10-quorums-leaderless` | B | new | RSC | 6 |  |  |
-| 70 | `dbms-m10-shard-keys-hot-spots` | B | new | RSC | 7 |  | yes |
+| 70 | `dbms-m10-shard-keys-hot-spots` | B | new | RSC | 7 |  | 15 |
 | 71 | `dbms-m10-secondary-indexes-sharded` | C | new | RSC | 7 |  |  |
 | 72 | `dbms-m11-lsm-trees-sstables` | B | new | STO | 4 |  |  |
 | 73 | `dbms-m11-column-stores-olap` | B | new | STO | 1, 4 |  |  |
 | 74 | `dbms-m11-event-sourcing-cqrs-ledger` | B | new | STO | 3, 12 |  |  |
 | 75 | `dbms-m11-data-models-documents-graphs` | C | new | STO | 3 |  |  |
 | 76 | `dbms-m11-vector-and-fulltext-indexes` | C | new | STO | 4 |  |  |
-| 77 | `dbms-m12-unreliable-networks-timeouts` | B | new | FLT | 9 |  | yes |
+| 77 | `dbms-m12-unreliable-networks-timeouts` | B | new | FLT | 9 |  | 26 |
 | 78 | `dbms-m12-clocks-and-ordering` | B | new | FLT | 9, 10 |  |  |
 | 79 | `dbms-m12-linearizability-consensus` | C | new | RSC | 10 |  |  |
-| 80 | `dbms-m12-two-phase-commit-sagas` | B | new | TXN | 8, 13 |  | yes |
+| 80 | `dbms-m12-two-phase-commit-sagas` | B | new | TXN | 8, 13 |  | 9 |
 | 81 | `dbms-m12-cdc-and-change-streams` | B | new | FLT | 12 |  |  |
 | 82 | `dbms-m12-batch-vs-stream-derived-data` | C | new | FLT | 11, 12, 13 |  |  |
-| 83 | `backend-m2-encoding-formats-compat` | B | new | API | 5 |  | yes |
+| 83 | `backend-m2-encoding-formats-compat` | B | new | API | 5 |  | 18 |
 | 84 | `backend-m8-timeouts-retries-backoff` | B | new | FLT | 2, 9 |  |  |
-| 85 | `backend-m9-durable-execution` | B | new | FLT | 5 |  | yes |
+| 85 | `backend-m9-durable-execution` | B | new | FLT | 5 |  | 26 |
 
 ## Appendix B: relabel 05b § 4 from 1E to 2E chapter numbers (done in WO-D01)
 

@@ -48,7 +48,7 @@ Plan: [05a](../curriculum/05a_FASTAPI_ACTIVE_LOOP_PLAN.md) and [05b roadmap](../
 | WO-B04 | W + C review | [Pilot: 3 lessons x (lesson + 2 labs)](./WO-B04-pilot-three-lessons.md) | B03a, B05a | **written, not released**; owner review stop after it |
 | WO-B05 | C | [Fixtures (faults, clock, LabDB) + legacy question archive](./WO-B05-sqlite-fixture-and-legacy-migration.md) (A, B, C) | B02 | **written, not released**; part C has a dry-run STOP |
 | WO-B06 to B15, UI-B2 | | Registry + validator + views, MVCC/replica fixtures, module content, simulators, legacy lesson migration (ladder in 05b § 8) | see 05b | **planned in 05b, orders not written** (write each when released) |
-| WO-D01 | C | [Data-systems registry, patterns, validator](./WO-D01-registry-and-validator.md) (rescopes B06 tags) | owner yes D1, D2, D5 | **written 13 Dec, not released** |
+| WO-D01 | C | [Data-systems registry, patterns, validator](./WO-D01-registry-and-validator.md) (rescopes B06 tags) | owner yes D1 to D12 (13 Dec) | **built 13 Dec** on `wo/d01-registry` (stacked on `wo/b01-fastapi-lab`); unmerged; gate result below |
 | WO-D02 | W/C | [Views API, progress sync, pattern mastery](./WO-D02-views-api-and-progress-sync.md) | D01 | **written, not released** |
 | WO-D03 | C | [`scheduler` + `mvcc` fixtures, oracle test](./WO-D03-scheduler-and-mvcc-fixture.md) | B02, B05 § B | **written, not released** |
 | WO-D04 | C | [`replica` + `durable_log` fixtures](./WO-D04-replica-durable-log-fixtures.md) | B05 § A, D03 | **written, not released** |
