@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextvars
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from typing import Any, TypeVar
 
 T = TypeVar("T")
+
+_CURRENT_SESSION: contextvars.ContextVar[str | None] = contextvars.ContextVar("lab_sched_session", default=None)
 
 MAX_EXPLORE_SCHEDULES = 252
 EXPLORE_LIMIT_MESSAGE = "explore limit 252 reached: a session makes too many database calls"
@@ -265,6 +268,9 @@ class Scheduler:
     def set_xid(self, session_id: str, xid: int) -> None:
         self._xids[session_id] = xid
 
+    def current_session(self) -> str | None:
+        return _CURRENT_SESSION.get()
+
     def _ensure_xid(self, session_id: str) -> int:
         if session_id not in self._xids:
             self._next_xid += 1
@@ -343,8 +349,15 @@ class Scheduler:
         if set(coros.keys()) != set(self.session_ids):
             raise ValueError("coros keys must match session_ids")
 
+        async def _wrap(sid: str, coro: Coroutine[Any, Any, Any]) -> Any:
+            token = _CURRENT_SESSION.set(sid)
+            try:
+                return await coro
+            finally:
+                _CURRENT_SESSION.reset(token)
+
         tasks: dict[str, asyncio.Task[Any]] = {
-            sid: asyncio.create_task(coros[sid], name=f"sched-{sid}")
+            sid: asyncio.create_task(_wrap(sid, coros[sid]), name=f"sched-{sid}")
             for sid in self.session_ids
         }
         pos = 0
@@ -420,12 +433,12 @@ class Scheduler:
                 if not fut.done():
                     fut.set_result(None)
 
+            out = {sid: tasks[sid].result() for sid in self.session_ids}
             if self.mode == "fixed" and pos < len(self.order):
                 raise FixedScheduleError(
                     f"schedule order too long: {len(self.order) - pos} unused steps remaining ({self.order[pos:]})"
                 )
-
-            return {sid: tasks[sid].result() for sid in self.session_ids}
+            return out
         finally:
             self._active = False
             for t in tasks.values():
