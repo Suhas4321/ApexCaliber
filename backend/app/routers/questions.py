@@ -28,7 +28,7 @@ from app.schemas import (
 from app.services import ai_coach
 from app.services.backup_manager import auto_dump
 from app.services.curriculum import lab_context_for
-from app.services.progress_service import get_or_create_progress, progress_out, question_summary
+from app.services.progress_service import get_or_create_progress, progress_out, question_summary, refresh_lab_mastery
 from app.services.spaced_repetition import next_review_interval
 from app.routers.learning import practice_lessons, required_lessons
 from app.services.prep_sets import in_any_prep_set
@@ -204,6 +204,7 @@ def run_code(slug: str, body: RunIn, session: Session = Depends(get_session), us
 
     _save_draft(session, slug, body.target, body.code, user_id)
     progress = get_or_create_progress(session, slug, user_id)
+    unlocked_lessons: list[str] = []
     if body.custom_args is None:
         session.add(Submission(
             user_id=user_id, question_slug=slug, target=body.target, language=body.language, code=body.code,
@@ -215,10 +216,14 @@ def run_code(slug: str, body: RunIn, session: Session = Depends(get_session), us
             progress.attempts = (progress.attempts or 0) + 1
             if passed:
                 now = utcnow()
-                if not progress.solved:
+                first_solve = not progress.solved
+                if first_solve:
                     progress.solved_at = now
                 progress.solved = True
                 progress.last_practiced_at = now
+                if first_solve:
+                    session.flush()
+                    unlocked_lessons = refresh_lab_mastery(session, user_id, slug)
         elif passed:
             i = int(body.target.split(":")[1])
             progress.drills_passed = sorted(set(progress.drills_passed or []) | {i})
@@ -231,6 +236,7 @@ def run_code(slug: str, body: RunIn, session: Session = Depends(get_session), us
         results=results, trace=result["trace"], progress=progress_out(progress),
         custom=body.custom_args is not None,
         scale=result.get("scale"),
+        unlocked_lessons=unlocked_lessons,
     )
 
 
