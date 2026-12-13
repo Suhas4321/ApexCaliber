@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.db import get_session
 from app.auth import optional_student
 from app.models import LearningModule, Lesson, LessonProgress, Progress, Question, Submission, World, utcnow
+from app.services.content_loader import is_archived_question
 from app.services.spaced_repetition import rust_level
 
 router = APIRouter(prefix="/api/stats", tags=["stats"])
@@ -249,7 +250,7 @@ def get_stats(session: Session = Depends(get_session), user_id: str | None = Dep
     world_by_slug = {w.slug: w for w in worlds}
 
     # 2. Total solved, drills, lessons, and weighted XP calculations
-    total_questions = len(questions)
+    total_questions = sum(1 for q in questions if not is_archived_question(q))
     total_solved = 0
     total_drills = 0
     total_reviews = 0
@@ -287,7 +288,8 @@ def get_stats(session: Session = Depends(get_session), user_id: str | None = Dep
 
     for q in questions:
         c_id = q.citadel_id or "dsa"
-        total_per_citadel[c_id] += 1
+        if not is_archived_question(q):
+            total_per_citadel[c_id] += 1
         p = progress_by_slug.get(q.slug)
 
         if p and p.solved:
@@ -547,7 +549,7 @@ def get_stats(session: Session = Depends(get_session), user_id: str | None = Dep
     world_mastery = []
     for w in worlds:
         w_qs = questions_per_world.get(w.id, [])
-        w_total = len(w_qs)
+        w_total = sum(1 for q in w_qs if not is_archived_question(q))
         w_solved = sum(1 for q in w_qs if progress_by_slug.get(q.slug) and progress_by_slug[q.slug].solved)
         w_mastery = round((w_solved / w_total * 100), 1) if w_total > 0 else 0.0
         world_mastery.append({

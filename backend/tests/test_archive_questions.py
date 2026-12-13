@@ -109,6 +109,39 @@ def test_archived_progress_is_preserved_across_sync_and_stats(client):
     assert client.get(f"/api/questions/{slug}").json()["progress"]["solved"] is True
 
 
+def test_stats_totals_skip_archived_but_preserve_solved(client):
+    worlds = [w for w in client.get("/api/worlds").json() if w["status"] != "archived"]
+    expected_public_total = sum(w["total"] for w in worlds)
+    expected_backend_total = sum(w["total"] for w in worlds if w["citadel_id"] == "backend_apis")
+
+    stats_before = client.get("/api/stats").json()
+    peak_before = next(p for p in stats_before["peaks"] if p["id"] == "backend_apis")
+    seal_before = next(s for s in stats_before["seals"] if s["citadel_id"] == "backend_apis")
+    assert stats_before["total_questions"] == expected_public_total
+    assert peak_before["total"] == expected_backend_total
+    assert seal_before["total"] == expected_backend_total
+
+    # Solve a previously unsolved archived backend puzzle; solved must count while totals stay unchanged.
+    slug = "dependency-injection-resolver"
+    detail = client.get(f"/api/questions/{slug}").json()
+    assert detail["progress"]["solved"] is False
+    run_res = client.post(
+        f"/api/questions/{slug}/run",
+        json={"code": detail["content"]["solution"]["code"], "visualize": False},
+    )
+    assert run_res.status_code == 200 and run_res.json()["passed"] is True
+
+    stats_after = client.get("/api/stats").json()
+    peak_after = next(p for p in stats_after["peaks"] if p["id"] == "backend_apis")
+    seal_after = next(s for s in stats_after["seals"] if s["citadel_id"] == "backend_apis")
+    assert stats_after["total_questions"] == expected_public_total
+    assert peak_after["total"] == expected_backend_total
+    assert seal_after["total"] == expected_backend_total
+    assert stats_after["total_solved"] == stats_before["total_solved"] + 1
+    assert peak_after["solved"] == peak_before["solved"] + 1
+    assert seal_after["solved"] == seal_before["solved"] + 1
+
+
 def test_archived_schema_and_redirect_validation(tmp_path):
     valid_ids = validate_content.known_lesson_ids(ROOT)
     for target_lesson in ARCHIVED_TARGETS.values():
