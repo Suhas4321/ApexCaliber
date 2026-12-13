@@ -1,3 +1,8 @@
+import type { DocsCardView } from '../components/lab/DocsDrawer'
+import type { HttpEntry, LabScenarioView } from '../components/lab/HttpResultPanel'
+import type { RawProblem } from '../components/lab/labResult'
+import type { PrBugSpec } from '../components/lab/prReview'
+
 export type Difficulty = 'Easy' | 'Medium' | 'Hard'
 export type Rust = 'fresh' | 'dusty' | 'rusting' | 'rusted' | null
 export type Status = 'new' | 'in_progress' | 'solved' | 'review_due'
@@ -269,6 +274,23 @@ export interface Pitch {
   updated_at?: string | null
 }
 
+export interface LabView {
+  kind: 'build' | 'review'
+  domain: string
+  fixtures: string[]
+  scenarios: LabScenarioView[]
+  rules: string[]
+  slots: Array<{ id: string; index: number }>
+  bugs: PrBugSpec[] | null
+  base_code?: string | null
+}
+
+export interface LabContextView {
+  lesson_id: string
+  role: 'transfer' | 'review'
+  docs_card: DocsCardView | null
+}
+
 export interface QuestionDetail extends QuestionSummary {
   world_name: string
   world_total: number
@@ -280,6 +302,8 @@ export interface QuestionDetail extends QuestionSummary {
   required_lessons: Array<{ id: string; title: string; mastered: boolean }>
   /** Python lessons that list this question as practice. Optional reading, never a lock. */
   python_lessons?: Array<{ id: string; title: string }>
+  lab_view?: LabView | null
+  lab_context?: LabContextView | null
 }
 
 export interface RunError {
@@ -296,6 +320,9 @@ export interface TestResult {
   error: RunError | null
   stdout: string
   runtime_ms: number
+  problems?: RawProblem[]
+  heartbeat?: { ticks: number; needed: number } | null
+  http?: HttpEntry[]
 }
 
 // ---- Trace (see backend/app/runner/harness.py) ----
@@ -375,6 +402,7 @@ export interface RunResult {
   custom: boolean
   /** The big generated test and the estimated growth (only when every normal test passed). */
   scale?: ScaleResult | null
+  unlocked_lessons?: string[]
 }
 
 export interface ScaleResult {

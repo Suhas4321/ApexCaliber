@@ -21,6 +21,7 @@ import DifficultyTag from '../components/learn/DifficultyTag'
 import { displayTitle } from '../components/learn/format'
 import { ErrorNote, Skeleton } from '../components/ui'
 import VictoryModal from '../components/VictoryModal'
+import LabWorkspace from '../components/lab/LabWorkspace'
 import { usePlayback } from '../components/visualizers/stage/usePlayback'
 import InterviewAnswerPlaybook from '../components/workspace/InterviewAnswerPlaybook'
 import LeetCodeRightPanel from '../components/workspace/LeetCodeRightPanel'
@@ -308,6 +309,44 @@ function QuestionWorkspace() {
     },
     [loadReferenceWalkthrough],
   )
+
+  const runLabCode = async (codeOverride?: string): Promise<RunResult | null> => {
+    if (hostedAuthEnabled) {
+      setRunError('Running labs requires the local app.')
+      return null
+    }
+    if (!question?.content) return null
+    haptic('tap')
+    setRunning(true)
+    setRunError(null)
+    setHasAttemptedInSession(true)
+    try {
+      const r = await api.run(slug, {
+        code: codeOverride ?? code,
+        target: 'main',
+      })
+      setResult(r)
+      onProgress(r.progress)
+      haptic(r.passed ? 'success' : 'error')
+      return r
+    } catch (e) {
+      haptic('error')
+      setRunError((e as Error).message)
+      return null
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  const refreshQuestion = useCallback(() => {
+    api
+      .question(slug)
+      .then((q) => {
+        setQuestion(q)
+        onProgress(q.progress)
+      })
+      .catch(() => {})
+  }, [onProgress, slug])
 
   const runCode = async (customArgs?: unknown, explicitTraceIndex?: number) => {
     if (hostedAuthEnabled) {
@@ -603,11 +642,12 @@ function QuestionWorkspace() {
   }
 
   const content = question.content
+  const isFastApiLab = question.runner_type === 'fastapi_lab' && Boolean(question.lab_view)
   const freeAccess = Boolean(progress.solved || progress.quiz_passed || blind)
   const visibleSteps = getVisibleWorkspaceSteps(hasDrills)
   const insightUnlocked = Boolean(progress.concept_done || progress.solved || workspaceStep >= 3)
   const isBoss = question.position === question.world_total - 1
-  const canRunInHeader = studioMode === 'studio' && (workspaceStep === 2 || workspaceStep === 4)
+  const canRunInHeader = !isFastApiLab && studioMode === 'studio' && (workspaceStep === 2 || workspaceStep === 4)
 
   const steps = playback.steps
   const curStep = steps[stepIndex]
@@ -622,10 +662,12 @@ function QuestionWorkspace() {
   return (
     <div className="question-workspace flex h-dvh w-full flex-col overflow-hidden">
       <TopBar question={question} fromLesson={fromLesson}>
-        <div role="group" aria-label="Workspace mode" className="ds-seg">
-          <button type="button" aria-pressed={studioMode === 'studio'} onClick={() => setStudioMode('studio')}>Guided</button>
-          <button type="button" aria-pressed={studioMode === 'interview'} onClick={() => setStudioMode('interview')}>Interview</button>
-        </div>
+        {!isFastApiLab && (
+          <div role="group" aria-label="Workspace mode" className="ds-seg">
+            <button type="button" aria-pressed={studioMode === 'studio'} onClick={() => setStudioMode('studio')}>Guided</button>
+            <button type="button" aria-pressed={studioMode === 'interview'} onClick={() => setStudioMode('interview')}>Interview</button>
+          </div>
+        )}
         {canRunInHeader && (
           <button type="button" className="ds-btn ds-btn--primary ds-btn--s hidden md:inline-flex" onClick={() => runCode()} disabled={running || hostedAuthEnabled}>
             <Play size={13} aria-hidden /> {running ? 'Running…' : 'Run'}
@@ -633,23 +675,25 @@ function QuestionWorkspace() {
         )}
         <ToolsMenu>
           {(close) => <>
-            {studioMode === 'studio' && workspaceStep >= 2 && !compactLayout && (
+            {!isFastApiLab && studioMode === 'studio' && workspaceStep >= 2 && !compactLayout && (
               <button type="button" className={menuItem} onClick={() => { setLeftCollapsed((c) => !c); close() }}>
                 {leftCollapsed ? <PanelLeftOpen size={16} aria-hidden /> : <PanelLeftClose size={16} aria-hidden />}
                 {leftCollapsed ? 'Show problem panel' : 'Hide problem panel'}
               </button>
             )}
-            <button type="button" className={menuItem} onClick={() => { openGrimoire(question.world_id); close() }}>
-              <BookOpen size={16} aria-hidden /> Topic reference sheet
-            </button>
-            {(question.prev_slug || question.next_slug) && <span className="my-1 block h-px" style={{ background: 'var(--ds-line)' }} aria-hidden />}
+            {!isFastApiLab && (
+              <button type="button" className={menuItem} onClick={() => { openGrimoire(question.world_id); close() }}>
+                <BookOpen size={16} aria-hidden /> Topic reference sheet
+              </button>
+            )}
+            {!isFastApiLab && (question.prev_slug || question.next_slug) && <span className="my-1 block h-px" style={{ background: 'var(--ds-line)' }} aria-hidden />}
             {question.prev_slug && <Link to={`/practice/${question.prev_slug}`} className={menuItem} onClick={close}><ChevronLeft size={16} aria-hidden /> Previous question</Link>}
             {question.next_slug && <Link to={`/practice/${question.next_slug}`} className={menuItem} onClick={close}><ChevronRight size={16} aria-hidden /> Next question</Link>}
           </>}
         </ToolsMenu>
       </TopBar>
 
-      {hostedAuthEnabled && studioMode === 'studio' && workspaceStep >= 2 && (
+      {!isFastApiLab && hostedAuthEnabled && studioMode === 'studio' && workspaceStep >= 2 && (
         <p className="border-b px-4 py-2 text-[13px]" role="status" style={{ borderColor: 'var(--ds-line)', background: 'var(--ds-warning-soft)', color: 'var(--ds-warning)' }}>
           You can read and draft here. Running code is paused on the hosted site until a secure practice worker is ready.
         </p>
@@ -659,6 +703,20 @@ function QuestionWorkspace() {
         <div className="p-8">
           <ErrorNote message="This question's content is not yet available." />
         </div>
+      ) : isFastApiLab ? (
+        <LabWorkspace
+          question={question}
+          progress={progress}
+          code={code}
+          draftBeforeMount={question.drafts.main ?? null}
+          onChangeCode={handleChangeCode}
+          onRun={runLabCode}
+          running={running}
+          runError={runError}
+          result={result}
+          hostedAuthEnabled={hostedAuthEnabled}
+          onQuestionRefresh={refreshQuestion}
+        />
       ) : studioMode === 'interview' ? (
         <div className="flex-1 min-h-0 w-full overflow-y-auto bg-void">
           <InterviewAnswerPlaybook

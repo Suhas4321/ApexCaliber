@@ -1,4 +1,5 @@
 import type { StoryCase } from './types'
+import type { DocsCardView } from '../components/lab/DocsDrawer'
 
 export type LearningSummary = {
   concepts_mastered: number
@@ -39,6 +40,14 @@ export type LearningPath = {
   }>
 }
 
+export type LabRefView = {
+  slug: string
+  title: string
+  solved: boolean
+  attempted?: boolean
+  domain?: string
+}
+
 export type LessonDetail = LessonStep & {
   module_id: string
   citadel_id: string
@@ -46,6 +55,14 @@ export type LessonDetail = LessonStep & {
   content: LegacyLessonContent | LessonV3Content
   /** Practice questions that use this lesson (soft link, never locked). */
   practice_questions?: Array<{ slug: string; title: string; difficulty: string }>
+  labs?: {
+    transfer: LabRefView
+    review: LabRefView
+  } | null
+  mastery?: {
+    checks_done: boolean
+    lab_done: boolean
+  } | null
 }
 
 /** The original lesson body (content/learning_paths.yaml). */
@@ -91,6 +108,16 @@ export type InterviewCard = {
 }
 export type Resource = { title: string; url: string; kind: 'video' | 'article' | 'tool' | 'paper' | 'docs' | 'course'; level: Level; minutes: number }
 export type TextBlock = { text: string; figure?: LessonFigure }
+export type AnnotatedExampleView = {
+  title: string
+  domain: string
+  lines: Array<{ code: string; note?: string | null }>
+}
+
+export type LessonCheckItem =
+  | { prompt: string; choices: string[]; typed?: false }
+  | { prompt: string; typed: true; choices?: undefined }
+
 export type LessonV3Content = {
   format: 'v3'
   tier: 'A' | 'B' | 'C'
@@ -100,6 +127,10 @@ export type LessonV3Content = {
   as_of?: string
   sources: Array<{ title: string; url: string }>
   question?: string
+  lifecycle?: string | null
+  lifecycle_note?: string | null
+  annotated_example?: AnnotatedExampleView | null
+  docs_card?: DocsCardView | null
   idea?: TextBlock
   analogy?: TextBlock & { breaks: string }
   example?: TextBlock
@@ -107,7 +138,7 @@ export type LessonV3Content = {
   real_life?: { use: string; story: { label: 'illustrative' | 'cited'; text: string; source?: { title: string; url: string } }; figure?: LessonFigure }
   engineer_note?: string
   reference?: { intro?: string; bullets: string[]; table?: { columns: string[]; rows: string[][] }; figure?: LessonFigure }
-  checks: Array<{ prompt: string; choices: string[] }>
+  checks: LessonCheckItem[]
   deck: InterviewCard[]
   resources: Resource[]
   deeper?: { summary: string; minutes: number; text: string }
@@ -120,6 +151,8 @@ export type CheckResult = {
   explanation: string
   passed_checks: number[]
   mastered: boolean
+  checks_done?: boolean
+  lab_pending?: { slug: string; title: string } | null
 }
 
 export type LessonVisual = {

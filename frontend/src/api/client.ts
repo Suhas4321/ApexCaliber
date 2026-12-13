@@ -42,6 +42,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 const json = (body: unknown) => JSON.stringify(body)
 
+export type AnalyticsEventName = 'docs_opened' | 'lifecycle_predicted' | 'pr_marks' | 'ladder_rung'
+export type AnalyticsEventProps = Record<string, string | number | boolean | null>
+
 export const api = {
   learningSummary: () => request<LearningSummary>('/api/learning-paths/summary'),
   learningPath: (citadelId: string) => request<LearningPath>(`/api/learning-paths/${citadelId}`),
@@ -51,8 +54,21 @@ export const api = {
       { method: 'POST' },
     ),
   lesson: (lessonId: string) => request<LessonDetail>(`/api/lessons/${lessonId}`),
-  checkLesson: (lessonId: string, checkIndex: number, answer: number) =>
+  checkLesson: (lessonId: string, checkIndex: number, answer: number | string) =>
     request<CheckResult>(`/api/lessons/${lessonId}/checks/${checkIndex}`, { method: 'POST', body: json({ answer }) }),
+  event: async (name: AnalyticsEventName, props: AnalyticsEventProps = {}): Promise<void> => {
+    try {
+      const token = await accessToken()
+      await fetch('/api/events', {
+        method: 'POST',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: json({ name, props }),
+      })
+    } catch {
+      // Fire-and-forget: never surface errors to the learner or log to console.
+    }
+  },
   worlds: () => request<World[]>('/api/worlds'),
   patterns: (track: string) => request<Patterns>(`/api/patterns/${track}`),
   prepSets: (track: string) => request<PrepSets>(`/api/prep-sets/${track}`),
