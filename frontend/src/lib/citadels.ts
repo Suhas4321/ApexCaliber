@@ -22,6 +22,7 @@ const CITADEL_ICONS: Record<string, string> = {
   backend_apis: 'server',
   ai_resume: 'sparkles',
   computer_networking: 'globe',
+  interview_prep: 'compass',
 }
 
 interface RawCitadel {
@@ -44,6 +45,7 @@ export const PEAK_ACCENTS_DARK: Record<string, string> = {
   backend_apis: '#00FF88',
   ai_resume: '#00FF88',
   computer_networking: '#00FF88',
+  interview_prep: '#00FF88',
 }
 
 export const PEAK_ACCENTS_LIGHT: Record<string, string> = {
@@ -54,6 +56,7 @@ export const PEAK_ACCENTS_LIGHT: Record<string, string> = {
   backend_apis: '#047857',
   ai_resume: '#047857',
   computer_networking: '#047857',
+  interview_prep: '#047857',
 }
 
 export const PEAK_ACCENTS: Record<string, string> = PEAK_ACCENTS_DARK

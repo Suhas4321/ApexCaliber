@@ -21,6 +21,7 @@ const CITADEL_ICON_COMPONENTS = {
   ai_resume: BrainCircuit,
   computer_networking: Globe,
   system_design: Network,
+  interview_prep: Network,
   // Ids used by the /design specimen.
   python: Terminal,
   databases: Database,

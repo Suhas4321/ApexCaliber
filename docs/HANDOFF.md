@@ -75,6 +75,14 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.0 Resume & Interview track: all 8 modules built (36 lessons), waiting for owner review (14 Dec)
+
+Built: `content/resume/` with `track.yaml` (citadel `interview_prep`) and all 36 lessons (M0 to M7). The folder is git-excluded (public repo; personal-use). Gate: `validate_curriculum.py` OK (291 lessons), `prose_check.py` ok (2 length warnings), 132 backend tests pass, `tsc` clean, dry run on a DB copy shows no progress rows moved. The two planned simulators (`PrecisionRecallDrill`, `GepaLoopStepper`) were **not built**: `precision-recall` and `gepa-paper` are Tier B (blueprint § 6 allows this).
+
+Tracked edits: citadel `interview_prep` in `content/curriculum.json` and the frontend maps. Nothing committed yet.
+
+**Waiting for the owner:** read the track in the app and say what to fix. Later, with a separate yes: retire the W38 Resume Grill; build the two simulators. Keep a manual backup of `content/resume/`. Before any public deploy: delete `content/resume/` and the `interview_prep` citadel entry, then `grep -rn "from your work" content/`.
+
 ### 4.1 WO-14a merged (11 Dec); backend restarted, DB synced
 
 Done: merged into `feat` (`b6c8163`), DB copied to `backend/patternforge.before-14a.db` (md5 `77ebabfe…` same as real DB), dry run re-run: 20 rows / 14 lessons, matches. Backend restarted by Claude (owner OK): 20 migration lines, 14 lessons removed, 238 lessons, matches. Real DB is now changed; rollback copy is `backend/patternforge.before-14a.db`. **Left:** open `/tracks/dsa` and one lesson in the browser, then mark WO-14a fully done. Old instructions below kept for reference.
@@ -192,3 +200,6 @@ Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-m
 - 11 Dec 2026 · Claude · Merged `feat/dsa-concept-first` into `main` (no conflicts, trees identical) and pushed to `origin/main` (owner yes). Old branches NOT touched. Next: list stale branches for the owner; he decides.
 - 11 Dec 2026 · Claude · Branch cleanup (owner: delete what is not needed). Removed 19 clean worktrees and 30 local branches that were fully merged into `main` (wo/01 to wo/14a, worker/*, review/*, curriculum/sprint-1..4, ui/*, old feat/* and fix/*), plus `fix/dbms-legacy-ids` (duplicate of a fix already on `main`). Deleted 20 merged branches on GitHub; only `origin/main` is left there. Kept: `fix/review-followups` (unmerged work), `claude/*` session branches. Future DBMS or other worker orders start from a fresh branch off `main`; the `worker/dbms` name is gone.
 - 12 Dec 2026 · Claude · Backend plan `05a` written and approved by owner (local-only `fastapi_lab`, M6 to M10 accepted, D6, D12, mastery needs transfer lab). Spike in scratch dir: ASGI scenario works; starvation heartbeat 3 vs ~15,000; FakeRedis race 10 vs 3 pass, deterministic; Monaco locked ranges not available, fallback = editable TODO block only. No repo code changed. Next: WO-B01/B02, UI-B1.
+- 14 Dec 2026 · Claude · Resume & Interview track: blueprint `docs/curriculum/07_RESUME_AND_INTERVIEW.md` drafted (8 modules, 36 lessons, personal-use, `content/resume/` to be git-excluded). Nothing built. Waiting for owner approval of § 9 (Q1 to Q5). Private source notes are in `private/interview-prep/` (files 01 to 05, not in git).
+- 14 Dec 2026 · Claude · Resume & Interview blueprint approved. Built M0 and M1 (8 lessons) in git-excluded `content/resume/`, registered citadel `interview_prep`. Validators, 132 tests and `tsc` pass; dry run clean. Not committed. Waiting for owner review of M0 and M1.
+- 14 Dec 2026 · Claude · Resume & Interview: built M2 to M7 (28 lessons, all 36 now) in git-excluded `content/resume/`. Simulators skipped (two Tier A lessons demoted to B). Validators, 132 tests, `tsc` pass; dry run clean. Not committed. Waiting for owner review.

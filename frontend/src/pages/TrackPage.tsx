@@ -43,6 +43,7 @@ const TRACK_META: Record<string, { n: number; stage: string }> = {
   computer_networking: { n: 6, stage: 'Systems' },
   system_design: { n: 7, stage: 'Architecture' },
   ai_resume: { n: 8, stage: 'GenAI' },
+  interview_prep: { n: 9, stage: 'Interview' },
 }
 
 export default function TrackPage() {
