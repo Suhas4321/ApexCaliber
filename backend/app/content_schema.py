@@ -262,7 +262,11 @@ class ComplexityStory(Strict):
 
 
 # ── FastAPI lab (runner_type "fastapi_lab"; docs/curriculum/05a_FASTAPI_ACTIVE_LOOP_PLAN.md § 3) ──
-LAB_RULES = ("blocking_call_in_async", "cors_wildcard_credentials")
+LAB_RULES = (
+    "blocking_call_in_async",
+    "cors_wildcard_credentials",
+    "nondeterministic_call_in_workflow",
+)
 SLOT_BEGIN = re.compile(r"^[ \t]*# TODO-BEGIN (?P<id>[a-z0-9_]+)[ \t]*$", re.M)
 SLOT_END = re.compile(r"^[ \t]*# TODO-END (?P<id>[a-z0-9_]+)[ \t]*$", re.M)
 SLOT_MIN_LINES, SLOT_MAX_LINES = 15, 30
@@ -330,20 +334,37 @@ class LabExpect(Strict):
         return self
 
 
+class LabReplicateStep(Strict):
+    """Advance follower `follower` by up to `n` log entries."""
+
+    follower: str = Field(min_length=1)
+    n: int = Field(ge=0)
+
+
+class LabCrashStep(Strict):
+    """Arm a crash for `workflow` right after its `after_step`-th recorded step."""
+
+    workflow: str = Field(min_length=1)
+    after_step: int = Field(ge=1)
+
+
 class LabStep(Strict):
-    """Either one request with its expectations, or a jump of the fake clock (seconds)."""
+    """One scenario step: HTTP request+expect, clock advance, replica advance, or workflow crash."""
     request: LabRequest | None = None
     expect: LabExpect | None = None
     advance: int | None = Field(default=None, ge=1, le=86400)
+    replicate: LabReplicateStep | None = None
+    crash: LabCrashStep | None = None
 
     @model_validator(mode="after")
     def _one_kind(self):
-        if (self.advance is None) == (self.request is None):
-            raise ValueError("a step is either a request or an advance")
+        kinds = sum(x is not None for x in (self.request, self.advance, self.replicate, self.crash))
+        if kinds != 1:
+            raise ValueError("a step must define exactly one of request, advance, replicate, or crash")
         if self.request is not None and self.expect is None:
             raise ValueError("a request step needs expect")
-        if self.advance is not None and self.expect is not None:
-            raise ValueError("an advance step has no expect")
+        if self.request is None and self.expect is not None:
+            raise ValueError("non-request steps must not set expect")
         return self
 
 
@@ -370,6 +391,21 @@ class LabSession(Strict):
     allowed_status: list[int] = Field(default_factory=lambda: [200, 201, 204, 409, 429])
 
 
+class LabReplicaConfig(Strict):
+    """Initial topology and position-0 seed for `replica` scenarios (WO-D04)."""
+
+    followers: list[str] = Field(min_length=1)
+    seed: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _unique_followers(self):
+        if len(set(self.followers)) != len(self.followers):
+            raise ValueError("replica follower names must be unique")
+        if "leader" in self.followers:
+            raise ValueError("replica follower cannot be named 'leader'")
+        return self
+
+
 class LabScenario(Strict):
     name: str = Field(min_length=3, max_length=80)
     steps: list[LabStep] = Field(default_factory=list)
@@ -381,6 +417,10 @@ class LabScenario(Strict):
     redis: dict[str, str] = Field(default_factory=dict)      # expected FakeRedis values after the steps
     redis_ttl: dict[str, int] = Field(default_factory=dict)  # expected remaining TTL (seconds) after the steps
     faults: list[LabFault] = Field(default_factory=list, max_length=3)
+    # Replica and durable_log scenario fields (WO-D04).
+    replica: LabReplicaConfig | None = None
+    replica_state: dict[str, int] = Field(default_factory=dict)
+    activity_calls: dict[str, int] = Field(default_factory=dict)
     # Scheduled concurrency scenario fields (WO-D03).
     seed: dict[str, dict[str, dict[str, Any]]] = Field(default_factory=dict)
     sessions: list[LabSession] = Field(default_factory=list)
@@ -392,6 +432,15 @@ class LabScenario(Strict):
     def _shape(self):
         if bool(self.steps) == bool(self.sessions):
             raise ValueError(f"{self.name}: a scenario must define either steps or sessions (not both)")
+
+        if self.replica is not None:
+            known = set(self.replica.followers)
+            for s in self.steps:
+                if s.replicate is not None and s.replicate.follower not in known:
+                    raise ValueError(f"{self.name}: replicate references unknown follower {s.replicate.follower!r}")
+            for node in self.replica_state:
+                if node != "leader" and node not in known:
+                    raise ValueError(f"{self.name}: replica_state references unknown node {node!r}")
 
         if self.invariant is not None:
             try:
@@ -431,7 +480,7 @@ class LabScenario(Strict):
         if self.min_heartbeat and not reqs:
             raise ValueError(f"{self.name}: min_heartbeat needs a request")
         checks = [s.expect for s in self.steps if s.expect and s.expect.model_dump(exclude_defaults=True)]
-        if not (checks or self.status_counts or self.min_heartbeat or self.redis or self.redis_ttl):
+        if not (checks or self.status_counts or self.min_heartbeat or self.redis or self.redis_ttl or self.replica_state or self.activity_calls):
             raise ValueError(f"{self.name}: a scenario needs at least one check")
         return self
 
@@ -445,9 +494,9 @@ class LabBug(Strict):
 
 class Lab(Strict):
     domain: str = Field(min_length=3, max_length=40)   # "e-commerce checkout", "fintech wallet"; A and B must differ
-    fixtures: list[Literal["fake_redis", "mvcc", "scheduler"]] = Field(default_factory=list)
+    fixtures: list[Literal["fake_redis", "mvcc", "scheduler", "replica", "durable_log"]] = Field(default_factory=list)
     scenarios: list[LabScenario] = Field(min_length=1)
-    rules: list[Literal["blocking_call_in_async", "cors_wildcard_credentials"]] = Field(default_factory=list)
+    rules: list[Literal["blocking_call_in_async", "cors_wildcard_credentials", "nondeterministic_call_in_workflow"]] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _unique(self):
@@ -458,6 +507,10 @@ class Lab(Strict):
             raise ValueError("duplicate rule")
         if any(s.sessions for s in self.scenarios) and "scheduler" not in self.fixtures:
             raise ValueError("scenarios with `sessions` require `scheduler` in lab.fixtures")
+        if any(s.replica is not None or s.replica_state or any(st.replicate is not None for st in s.steps) for s in self.scenarios) and "replica" not in self.fixtures:
+            raise ValueError("replica scenarios require `replica` in lab.fixtures")
+        if any(s.activity_calls or any(st.crash is not None for st in s.steps) for s in self.scenarios) and "durable_log" not in self.fixtures:
+            raise ValueError("durable_log scenarios require `durable_log` in lab.fixtures")
         return self
 
     def check_names(self) -> list[str]:
@@ -518,17 +571,19 @@ class QuestionContent(Strict):
             raise ValueError("for a lab, leave tests out (they are made from the scenarios and rules)")
         if self.function.name != "app":
             raise ValueError("a lab's function.name must be 'app'")
-        if "mvcc" not in self.lab.fixtures:
+        for req_fixture in ("mvcc", "replica", "durable_log"):
+            if req_fixture in self.lab.fixtures:
+                continue
             for code_src in (self.starter_code, self.solution.code):
                 try:
                     tree = ast.parse(code_src)
                 except SyntaxError:
                     continue
                 for node in ast.walk(tree):
-                    if isinstance(node, ast.Import) and any(a.name.split(".")[0] == "mvcc" for a in node.names):
-                        raise ValueError("code imports `mvcc`, which requires `mvcc` in lab.fixtures")
-                    if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "mvcc":
-                        raise ValueError("code imports `mvcc`, which requires `mvcc` in lab.fixtures")
+                    if isinstance(node, ast.Import) and any(a.name.split(".")[0] == req_fixture for a in node.names):
+                        raise ValueError(f"code imports `{req_fixture}`, which requires `{req_fixture}` in lab.fixtures")
+                    if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == req_fixture:
+                        raise ValueError(f"code imports `{req_fixture}`, which requires `{req_fixture}` in lab.fixtures")
         if self.kind == "review":
             if not self.bugs:
                 raise ValueError("a review lab lists its planted bugs")

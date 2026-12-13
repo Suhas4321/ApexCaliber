@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import settings
+from app.runner.lab_durable import detect_nondeterminism
 from app.runner.practical_runner import PRACTICAL_FORBIDDEN_BUILTINS, PRACTICAL_FORBIDDEN_DUNDERS
 from app.runner.python_runner import _fatal, _kill_process_group, _limits
 
@@ -30,8 +31,8 @@ PER_SCENARIO_TIMEOUT = 3  # seconds, enforced inside the harness with an alarm
 # are stand-ins provided by the harness (blocking sleep / in-memory Redis), never the real packages.
 ALLOWED_IMPORTS = frozenset({
     "__future__", "abc", "annotated_types", "anyio", "asyncio", "base64", "collections", "contextlib", "dataclasses",
-    "datetime", "decimal", "enum", "fastapi", "functools", "hashlib", "hmac", "http", "httpx", "itertools",
-    "json", "labclock", "logging", "math", "mvcc", "pydantic", "re", "redis", "requests", "secrets", "starlette", "time", "typing",
+    "datetime", "decimal", "durable_log", "enum", "fastapi", "functools", "hashlib", "hmac", "http", "httpx", "itertools",
+    "json", "labclock", "logging", "math", "mvcc", "pydantic", "random", "re", "redis", "replica", "requests", "secrets", "starlette", "time", "typing",
     "typing_extensions", "uuid",
 })
 FORBIDDEN_SUBMODULES = frozenset({"http.client", "http.server", "http.cookiejar"})
@@ -119,7 +120,16 @@ def rule_cors_wildcard_credentials(tree: ast.AST) -> str | None:
     return None
 
 
-RULES = {"blocking_call_in_async": rule_blocking_call_in_async, "cors_wildcard_credentials": rule_cors_wildcard_credentials}
+def rule_nondeterministic_call_in_workflow(tree: ast.AST) -> str | None:
+    """Reject clock/sleep/random calls inside `async def wf(ctx, ...)` workflow bodies."""
+    return detect_nondeterminism(tree)
+
+
+RULES = {
+    "blocking_call_in_async": rule_blocking_call_in_async,
+    "cors_wildcard_credentials": rule_cors_wildcard_credentials,
+    "nondeterministic_call_in_workflow": rule_nondeterministic_call_in_workflow,
+}
 
 
 def run_rules(code: str, rules: list[str]) -> list[dict[str, Any]]:

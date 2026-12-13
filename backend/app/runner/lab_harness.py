@@ -23,9 +23,11 @@ def _load_runner_modules():
     here = os.path.dirname(os.path.abspath(__file__))
     sys.path.insert(0, here)
     try:
+        import lab_durable
         import lab_mvcc
+        import lab_replica
         import lab_sched
-        return lab_sched, lab_mvcc
+        return lab_sched, lab_mvcc, lab_replica, lab_durable
     finally:
         if sys.path and sys.path[0] == here:
             sys.path.pop(0)
@@ -33,7 +35,7 @@ def _load_runner_modules():
             sys.path.remove(here)
 
 
-lab_sched, lab_mvcc = _load_runner_modules()
+lab_sched, lab_mvcc, lab_replica, lab_durable = _load_runner_modules()
 
 class ScenarioTimeout(BaseException):
     pass
@@ -328,6 +330,22 @@ def install_stubs(fixtures=None):
     else:
         sys.modules.pop("mvcc", None)
 
+    if fixtures is not None and "replica" in fixtures:
+        replica = types.ModuleType("replica")
+        replica.cluster = lab_replica.cluster
+        sys.modules["replica"] = replica
+    else:
+        sys.modules.pop("replica", None)
+
+    if fixtures is not None and "durable_log" in fixtures:
+        durable_log = types.ModuleType("durable_log")
+        durable_log.durable = lab_durable.durable
+        durable_log.NonDeterminismError = lab_durable.NonDeterminismError
+        durable_log.WorkflowCrashed = lab_durable.WorkflowCrashed
+        sys.modules["durable_log"] = durable_log
+    else:
+        sys.modules.pop("durable_log", None)
+
 
 # ── Checking ──
 def subset(actual, expected):
@@ -375,11 +393,31 @@ def log_entry(req, resp, body):
             "headers": {k: v for k, v in resp.headers.items()}, "body": json.dumps(body)[:1500]}
 
 
+def _extract_workflow_crash(exc: BaseException):
+    if isinstance(exc, lab_durable.WorkflowCrashed):
+        return exc
+    if hasattr(exc, "exceptions"):
+        for sub in exc.exceptions:
+            found = _extract_workflow_crash(sub)
+            if found is not None:
+                return found
+    return None
+
+
 async def send(client, req):
+    import httpx
     kwargs = {"headers": req.get("headers") or {}, "params": req.get("params") or {}}
     if req.get("body") is not None:
         kwargs["json"] = req["body"]
-    resp = await client.request(req["method"], req["path"], **kwargs)
+    try:
+        resp = await client.request(req["method"], req["path"], **kwargs)
+    except BaseException as exc:
+        crashed = _extract_workflow_crash(exc)
+        if crashed is None:
+            raise
+        body = {"error": "WorkflowCrashed", "detail": str(crashed)}
+        resp = httpx.Response(500, json=body)
+        return resp, body
     try:
         body = resp.json()
     except ValueError:
@@ -398,6 +436,38 @@ def _check_redis_expectations(scenario, fake):
         if have != want:
             problems.append(f"Redis TTL of {key!r}: expected {want}, found {have}")
     return problems
+
+
+def _check_replica_and_durable(scenario):
+    problems = []
+    if scenario.get("replica_state"):
+        pos = lab_replica.cluster.positions()
+        for node, want in scenario["replica_state"].items():
+            have = pos.get(node)
+            if have != want:
+                problems.append(f"replica {node!r}: expected position {want}, found {have}")
+    if scenario.get("activity_calls"):
+        calls = lab_durable.durable.activity_calls
+        for step_name, want in scenario["activity_calls"].items():
+            have = calls.get(step_name, 0)
+            if have != want:
+                problems.append(f"activity_calls[{step_name!r}]: expected {want}, found {have}")
+    return problems
+
+
+def _bind_scenario_fixtures(scenario, fixtures, *, scheduler=None):
+    seed = scenario.get("seed") or {}
+    if scheduler is not None or (fixtures and "mvcc" in fixtures):
+        lab_mvcc.db.bind(lab_mvcc.MVCC(seed, scheduler=scheduler))
+    rep_cfg = scenario.get("replica") or {}
+    lab_replica.cluster.bind(
+        lab_replica.ReplicaCluster(
+            followers=rep_cfg.get("followers") or [],
+            seed=rep_cfg.get("seed") or {},
+            scheduler=scheduler,
+        )
+    )
+    lab_durable.durable.bind(lab_durable.DurableLog(scheduler=scheduler))
 
 
 async def run_steps(app, scenario, fake, http_log):
@@ -430,6 +500,14 @@ async def run_steps(app, scenario, fake, http_log):
                 if step.get("advance"):
                     fake.advance(step["advance"])
                     continue
+                if step.get("replicate"):
+                    rep = step["replicate"]
+                    lab_replica.cluster.replicate(rep["follower"], rep["n"])
+                    continue
+                if step.get("crash"):
+                    cr = step["crash"]
+                    lab_durable.durable.arm_crash(cr["workflow"], cr["after_step"])
+                    continue
                 resp, body = await send(client, step["request"])
                 http_log.append(log_entry(step["request"], resp, body))
                 problems += [f"step {n}: {p}" for p in check_response(resp, body, step["expect"])]
@@ -439,6 +517,7 @@ async def run_steps(app, scenario, fake, http_log):
         problems.append(f"the event loop was blocked: other tasks ran {counter[0]} times, need at least "
                         f"{scenario['min_heartbeat']} (a blocking call inside `async def`?)")
     problems += _check_redis_expectations(scenario, fake)
+    problems += _check_replica_and_durable(scenario)
     return problems
 
 
@@ -460,8 +539,7 @@ async def run_scheduled_sessions(compiled_code, scenario, fixtures):
         fake.reset(scenario.get("faults"))
         CURRENT["redis"] = fake
         CURRENT["scheduler"] = sched
-        mvcc_db = lab_mvcc.MVCC(seed, scheduler=sched)
-        lab_mvcc.db.bind(mvcc_db)
+        _bind_scenario_fixtures(scenario, fixtures, scheduler=sched)
 
         namespace = {"__name__": "lab_app"}
         exec(compiled_code, namespace)
@@ -474,7 +552,7 @@ async def run_scheduled_sessions(compiled_code, scenario, fixtures):
             pairs = await sched.run({s["id"]: send(client, s["request"]) for s in sessions})
 
         sched_str = " ".join(sched.trace)
-        tables = mvcc_db.snapshot_committed()
+        tables = lab_mvcc.db.snapshot_committed()
         responses = {
             s["id"]: {"status": pairs[s["id"]][0].status_code, "json": pairs[s["id"]][1]}
             for s in sessions
@@ -497,6 +575,7 @@ async def run_scheduled_sessions(compiled_code, scenario, fixtures):
                 if not inv_ok:
                     reasons.append(f"{invariant_expr} is False")
         reasons += _check_redis_expectations(scenario, fake)
+        reasons += _check_replica_and_durable(scenario)
         if reasons:
             msg = f"violated in schedule {sched_str}: {'; '.join(reasons)}; {status_summary}"
             return False, sched_str, msg, http_entries
@@ -560,8 +639,7 @@ def run_scenario(code, scenario, timeout, index, fixtures=None):
             if scenario.get("sessions"):
                 problems, http_log, extra = asyncio.run(run_scheduled_sessions(compiled_code, scenario, fixtures or []))
             else:
-                if fixtures and "mvcc" in fixtures:
-                    lab_mvcc.db.bind(lab_mvcc.MVCC(scenario.get("seed") or {}))
+                _bind_scenario_fixtures(scenario, fixtures)
                 namespace = {"__name__": "lab_app"}
                 exec(compiled_code, namespace)
                 app = namespace.get("app")

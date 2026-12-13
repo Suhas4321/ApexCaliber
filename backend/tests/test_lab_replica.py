@@ -4,7 +4,10 @@ import asyncio
 import random
 
 import pytest
+from pydantic import ValidationError
 
+from app.content_schema import Lab
+from app.runner.dispatcher import dispatch_run
 from app.runner.lab_replica import ReplicaCluster, promote
 from app.runner.lab_sched import Scheduler
 
@@ -143,3 +146,68 @@ def test_replica_yields_to_scheduler():
         return sched.trace
 
     assert asyncio.run(run()) == ["A", "B", "A", "B"]
+
+
+def test_replica_e2e_harness_and_schema_validation():
+    code = """
+from fastapi import FastAPI
+from replica import cluster
+
+app = FastAPI()
+
+@app.post("/kyc")
+async def update_kyc():
+    pos = await cluster.write("kyc:asha", {"status": "pending"})
+    return {"pos": pos}
+
+@app.get("/kyc")
+async def get_kyc(min_pos: int | None = None, fb: str = "none"):
+    return await cluster.read("kyc:asha", via="follower", follower="f1", min_position=min_pos, fallback=fb)
+"""
+    lab = Lab.model_validate({
+        "domain": "fintech kyc",
+        "fixtures": ["replica"],
+        "scenarios": [
+            {
+                "name": "kyc read your writes with replicate and replica_state",
+                "replica": {"followers": ["f1", "f2"], "seed": {"kyc:asha": {"status": "none"}}},
+                "steps": [
+                    {"request": {"method": "POST", "path": "/kyc"}, "expect": {"status": 200, "json_equals": {"pos": 1}}},
+                    {"request": {"method": "GET", "path": "/kyc"}, "expect": {"status": 200, "json_subset": {"node": "f1", "stale": True, "value": {"status": "none"}}}},
+                    {"request": {"method": "GET", "path": "/kyc", "params": {"min_pos": "1", "fb": "leader"}}, "expect": {"status": 200, "json_subset": {"node": "leader", "stale": False, "value": {"status": "pending"}}}},
+                    {"replicate": {"follower": "f1", "n": 1}},
+                    {"request": {"method": "GET", "path": "/kyc", "params": {"min_pos": "1", "fb": "leader"}}, "expect": {"status": 200, "json_subset": {"node": "f1", "stale": False, "value": {"status": "pending"}}}},
+                ],
+                "replica_state": {"leader": 1, "f1": 1, "f2": 0},
+            }
+        ],
+    }).model_dump()
+
+    res = dispatch_run("fastapi_lab", code, {"lab": lab}, {}, [])
+    assert res["compile_error"] is None
+    assert res["results"][0]["passed"] is True, res["results"][0]["actual"]
+
+    # Scenario referencing unknown follower or missing `replica` in fixtures must fail validation.
+    with pytest.raises(ValidationError, match="replica"):
+        Lab.model_validate({
+            "domain": "fintech kyc",
+            "fixtures": [],
+            "scenarios": [{
+                "name": "missing fixture",
+                "replica": {"followers": ["f1"]},
+                "steps": [{"replicate": {"follower": "f1", "n": 1}}],
+                "replica_state": {"f1": 0},
+            }],
+        })
+
+    with pytest.raises(ValidationError, match="unknown follower"):
+        Lab.model_validate({
+            "domain": "fintech kyc",
+            "fixtures": ["replica"],
+            "scenarios": [{
+                "name": "bad follower step",
+                "replica": {"followers": ["f1"]},
+                "steps": [{"replicate": {"follower": "f9", "n": 1}}],
+                "replica_state": {"f1": 0},
+            }],
+        })

@@ -3,7 +3,10 @@
 import asyncio
 
 import pytest
+from pydantic import ValidationError
 
+from app.content_schema import Lab
+from app.runner.dispatcher import dispatch_run
 from app.runner.lab_durable import (
     DurableLog,
     NonDeterminismError,
@@ -163,3 +166,72 @@ def test_durable_yields_to_scheduler():
         return sched.trace
 
     assert asyncio.run(run()) == ["A", "B", "A", "B"]
+
+
+def test_durable_e2e_crash_resume_and_static_rule():
+    good_code = """
+import random
+from fastapi import FastAPI
+from durable_log import durable
+
+app = FastAPI()
+rng = random.Random(7)
+
+def debit_account(amount):
+    return {"debited": amount}
+
+def credit_account(amount):
+    return {"credited": amount}
+
+async def pay(ctx, amount):
+    _ = rng.randint(1, 5)
+    d = await ctx.step("debit", debit_account, amount)
+    c = await ctx.step("credit", credit_account, amount)
+    return {"debit": d, "credit": c}
+
+@app.post("/pay")
+async def start_pay():
+    return await durable.run("wf-1", pay, 500)
+"""
+    lab = Lab.model_validate({
+        "domain": "fintech payout",
+        "fixtures": ["durable_log"],
+        "rules": ["nondeterministic_call_in_workflow"],
+        "scenarios": [
+            {
+                "name": "crash after debit then resume once",
+                "steps": [
+                    {"crash": {"workflow": "wf-1", "after_step": 1}},
+                    {"request": {"method": "POST", "path": "/pay"}, "expect": {"status": 500}},
+                    {"request": {"method": "POST", "path": "/pay"}, "expect": {"status": 200, "json_equals": {"debit": {"debited": 500}, "credit": {"credited": 500}}}},
+                ],
+                "activity_calls": {"debit": 1, "credit": 1},
+            }
+        ],
+    }).model_dump()
+
+    res_ok = dispatch_run("fastapi_lab", good_code, {"lab": lab}, {}, [])
+    assert res_ok["compile_error"] is None
+    assert [r["passed"] for r in res_ok["results"]] == [True, True], res_ok["results"]
+
+    # Bad code using datetime.now() inside `async def pay(ctx, ...)` fails the static rule.
+    bad_clock_code = good_code.replace(
+        "    _ = rng.randint(1, 5)",
+        "    from datetime import datetime\n    _ = datetime.now()",
+    )
+    res_bad = dispatch_run("fastapi_lab", bad_clock_code, {"lab": lab}, {}, [])
+    assert res_bad["results"][0]["passed"] is True
+    assert res_bad["results"][1]["passed"] is False
+    assert "not replayable inside a workflow" in res_bad["results"][1]["actual"]
+
+    # Schema requires `durable_log` in fixtures when crash or activity_calls is used.
+    with pytest.raises(ValidationError, match="durable_log"):
+        Lab.model_validate({
+            "domain": "fintech payout",
+            "fixtures": [],
+            "scenarios": [{
+                "name": "missing fixture",
+                "steps": [{"crash": {"workflow": "wf-1", "after_step": 1}}],
+                "activity_calls": {"debit": 1},
+            }],
+        })
