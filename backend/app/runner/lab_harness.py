@@ -842,7 +842,7 @@ async def run_steps(app, scenario, fake, http_log):
             counts: dict[str, int] = {}
             for n, (resp, body, ms) in enumerate(pairs, 1):
                 counts[str(resp.status_code)] = counts.get(str(resp.status_code), 0) + 1
-                http_log.append(log_entry(step["request"], resp, body, step=n, ms=0.0))
+                http_log.append(log_entry(step["request"], resp, body, step=n, ms=ms))
             want = scenario["status_counts"]
             if want and {k: v for k, v in counts.items()} != want:
                 problems.append(f"status counts: expected {want}, got {counts}")
@@ -866,7 +866,7 @@ async def run_steps(app, scenario, fake, http_log):
                     lab_durable.durable.arm_crash(cr["workflow"], cr["after_step"])
                     continue
                 resp, body, ms = await send(client, step["request"])
-                http_log.append(log_entry(step["request"], resp, body, step=n, ms=0.0))
+                http_log.append(log_entry(step["request"], resp, body, step=n, ms=ms))
                 p_list, s_list = check_response(resp, body, step["expect"], step=n)
                 problems += [f"step {n}: {p}" for p in p_list]
                 structured += s_list
@@ -924,8 +924,7 @@ async def run_scheduled_sessions(compiled_code, scenario, fixtures):
         }
         status_summary = ", ".join(f"{s['id']}: {responses[s['id']]['status']}" for s in sessions)
         http_entries = [
-            # Simulated scheduler runs stay byte-for-byte deterministic when runtime_ms is ignored.
-            log_entry(s["request"], pairs[s["id"]][0], pairs[s["id"]][1], step=idx, ms=0.0)
+            log_entry(s["request"], pairs[s["id"]][0], pairs[s["id"]][1], step=idx, ms=pairs[s["id"]][2])
             for idx, s in enumerate(sessions, 1)
         ]
 

@@ -595,6 +595,8 @@ async def faulty():
     for a, b in zip(r1["results"], r2["results"]):
         a_cmp = {k: v for k, v in a.items() if k != "runtime_ms"}
         b_cmp = {k: v for k, v in b.items() if k != "runtime_ms"}
+        a_cmp["http"] = [{k: v for k, v in h.items() if k != "ms"} for h in a_cmp.get("http", [])]
+        b_cmp["http"] = [{k: v for k, v in h.items() if k != "ms"} for h in b_cmp.get("http", [])]
         assert a_cmp == b_cmp
 
 
@@ -627,7 +629,7 @@ async def ping():
     kinds = {p["kind"] for p in r0["problems"]}
     assert kinds == {"status", "json_subset", "json_lacks", "header", "header_absent", "heartbeat", "redis", "redis_ttl"}
     assert r0["heartbeat"]["needed"] == 50 and r0["heartbeat"]["ticks"] < 50
-    assert r0["http"][0]["step"] == 1 and isinstance(r0["http"][0]["ms"], float)
+    assert r0["http"][0]["step"] == 1 and isinstance(r0["http"][0]["ms"], float) and r0["http"][0]["ms"] >= 0
     subset_p = next(p for p in r0["problems"] if p["kind"] == "json_subset")
     assert subset_p["missing"] == {"balance": 500}
     # Rule result carries structured rule problem
@@ -636,6 +638,28 @@ async def ping():
     assert r1["problems"] == [{"kind": "rule", "rule": "blocking_call_in_async", "line": 12,
                                "message": "`time.sleep()` blocks the event loop inside `async def ping`"}]
     assert r1["heartbeat"] is None
+
+
+def test_http_entries_report_non_negative_float_ms():
+    code = '''
+from fastapi import FastAPI
+app = FastAPI()
+
+@app.get("/ok")
+async def ok():
+    return {"ok": True}
+'''
+    lab = lab_of([
+        scenario("two sequential steps", [get("/ok", status=200), get("/ok", status=200)]),
+        scenario("two concurrent requests", [get("/ok", status=200)], concurrent=2, status_counts={"200": 2}),
+    ])
+    res = run(code, lab)["results"]
+    assert len(res[0]["http"]) == 2
+    assert len(res[1]["http"]) == 2
+    for r in res:
+        for idx, h in enumerate(r["http"], 1):
+            assert h["step"] == idx
+            assert isinstance(h["ms"], float) and h["ms"] >= 0.0
 
 
 # ── WO-B03 step 2: hidden scenarios, review.base_code, typed checks, lifecycle_note, Practice.asked ──
