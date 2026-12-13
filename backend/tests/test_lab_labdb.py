@@ -5,9 +5,12 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+from pydantic import ValidationError
 from sqlalchemy import ForeignKey, Integer, String, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, selectinload
 
+from app.content_schema import Lab
 from app.runner import lab_harness
 
 SCHEMA_CREDIT = """
@@ -152,3 +155,74 @@ def test_labdb_tx_lost_update_and_three_fixes_plus_rollback():
             db.close()
 
     assert asyncio.run(run_rollback()) == (0, 1)
+
+
+def test_sqlite_schema_and_scenario_validators():
+    valid = Lab.model_validate({
+        "domain": "fintech lending",
+        "fixtures": ["sqlite"],
+        "schema_sql": SCHEMA_CREDIT,
+        "seed_sql": SEED_CREDIT,
+        "scenarios": [{
+            "name": "check db",
+            "steps": [{"request": {"path": "/ping"}, "expect": {"status": 200}}],
+            "db_expect": [{"sql": "SELECT used FROM limits WHERE id = 'acme'", "rows": [[0]]}],
+            "max_queries": 3,
+            "query_plan": [{"sql": "SELECT used FROM limits WHERE id = 'acme'", "contains": "SEARCH"}],
+        }],
+    })
+    assert valid.fixtures == ["sqlite"]
+
+    # Missing schema_sql / seed_sql when sqlite fixture is enabled
+    with pytest.raises(ValidationError, match="schema_sql and seed_sql"):
+        Lab.model_validate({
+            "domain": "fintech",
+            "fixtures": ["sqlite"],
+            "scenarios": [{"name": "ok!", "steps": [{"request": {"path": "/x"}, "expect": {"status": 200}}]}],
+        })
+
+    # Disallowed statement in schema_sql / seed_sql (e.g. DROP TABLE or PRAGMA)
+    with pytest.raises(ValidationError, match="CREATE TABLE"):
+        Lab.model_validate({
+            "domain": "fintech",
+            "fixtures": ["sqlite"],
+            "schema_sql": "DROP TABLE IF EXISTS x;",
+            "seed_sql": "",
+            "scenarios": [{"name": "ok!", "steps": [{"request": {"path": "/x"}, "expect": {"status": 200}}]}],
+        })
+
+    # Bad SQL in schema_sql fails at validation time
+    with pytest.raises(ValidationError, match="failed on empty DB"):
+        Lab.model_validate({
+            "domain": "fintech",
+            "fixtures": ["sqlite"],
+            "schema_sql": "CREATE TABLE t (id INTEGER);",
+            "seed_sql": "INSERT INTO missing_tbl VALUES (1);",
+            "scenarios": [{"name": "ok!", "steps": [{"request": {"path": "/x"}, "expect": {"status": 200}}]}],
+        })
+
+    # db_expect must be a single SELECT
+    with pytest.raises(ValidationError, match="single SELECT"):
+        Lab.model_validate({
+            "domain": "fintech",
+            "fixtures": ["sqlite"],
+            "schema_sql": SCHEMA_CREDIT,
+            "seed_sql": SEED_CREDIT,
+            "scenarios": [{
+                "name": "bad sel",
+                "steps": [{"request": {"path": "/x"}, "expect": {"status": 200}}],
+                "db_expect": [{"sql": "DELETE FROM limits", "rows": []}],
+            }],
+        })
+
+    # db_expect / max_queries / query_plan without sqlite fixture rejected
+    with pytest.raises(ValidationError, match="sqlite"):
+        Lab.model_validate({
+            "domain": "fintech",
+            "fixtures": [],
+            "scenarios": [{
+                "name": "no sqlite",
+                "steps": [{"request": {"path": "/x"}, "expect": {"status": 200}}],
+                "max_queries": 2,
+            }],
+        })

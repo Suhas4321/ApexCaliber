@@ -6,6 +6,7 @@ scripts/validate_content.py, which additionally executes the reference solutions
 
 import ast
 import re
+import sqlite3
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -383,6 +384,90 @@ class LabFault(Strict):
     times: int = Field(default=1, ge=1)
 
 
+_DDL_DML_RE = re.compile(
+    r"^\s*(?:CREATE\s+(?:UNIQUE\s+)?INDEX\b|CREATE\s+TABLE\b|INSERT\b)",
+    re.IGNORECASE,
+)
+_SELECT_ONLY_RE = re.compile(r"^\s*SELECT\b", re.IGNORECASE)
+
+
+def _split_sql_statements(sql: str) -> list[str]:
+    """Split SQL into non-empty statements while respecting quoted literals and comments."""
+    stmts: list[str] = []
+    buf: list[str] = []
+    i, n = 0, len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "-" and i + 1 < n and sql[i + 1] == "-":
+            end = sql.find("\n", i)
+            i = n if end == -1 else end + 1
+            continue
+        if ch == "/" and i + 1 < n and sql[i + 1] == "*":
+            end = sql.find("*/", i + 2)
+            if end == -1:
+                raise ValueError("unterminated block comment in SQL")
+            i = end + 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            while i < n:
+                c = sql[i]
+                buf.append(c)
+                i += 1
+                if c == quote:
+                    if i < n and sql[i] == quote:
+                        buf.append(sql[i])
+                        i += 1
+                    else:
+                        break
+            continue
+        if ch == ";":
+            s = "".join(buf).strip()
+            if s:
+                stmts.append(s)
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        stmts.append(tail)
+    return stmts
+
+
+def _validate_single_select(sql: str, label: str) -> None:
+    stmts = _split_sql_statements(sql)
+    if len(stmts) != 1 or not _SELECT_ONLY_RE.match(stmts[0]):
+        raise ValueError(f"{label} must be a single SELECT statement")
+
+
+class LabDbExpect(Strict):
+    """Post-scenario SQL SELECT check (WO-B05 § B3)."""
+
+    sql: str = Field(min_length=1)
+    rows: list[list[Any]]
+
+    @model_validator(mode="after")
+    def _check_select(self):
+        _validate_single_select(self.sql, "db_expect.sql")
+        return self
+
+
+class LabQueryPlan(Strict):
+    """Post-scenario EXPLAIN QUERY PLAN substring check (WO-B05 § B3)."""
+
+    sql: str = Field(min_length=1)
+    contains: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _check_select(self):
+        _validate_single_select(self.sql, "query_plan.sql")
+        return self
+
+
 class LabSession(Strict):
     """One concurrent HTTP session in a scheduled concurrency scenario."""
 
@@ -421,6 +506,10 @@ class LabScenario(Strict):
     replica: LabReplicaConfig | None = None
     replica_state: dict[str, int] = Field(default_factory=dict)
     activity_calls: dict[str, int] = Field(default_factory=dict)
+    # SQLite / LabDB scenario checks (WO-B05 § B3).
+    db_expect: list[LabDbExpect] = Field(default_factory=list)
+    max_queries: int | None = Field(default=None, ge=1)
+    query_plan: list[LabQueryPlan] = Field(default_factory=list)
     # Scheduled concurrency scenario fields (WO-D03).
     seed: dict[str, dict[str, dict[str, Any]]] = Field(default_factory=dict)
     sessions: list[LabSession] = Field(default_factory=list)
@@ -480,7 +569,18 @@ class LabScenario(Strict):
         if self.min_heartbeat and not reqs:
             raise ValueError(f"{self.name}: min_heartbeat needs a request")
         checks = [s.expect for s in self.steps if s.expect and s.expect.model_dump(exclude_defaults=True)]
-        if not (checks or self.status_counts or self.min_heartbeat or self.redis or self.redis_ttl or self.replica_state or self.activity_calls):
+        if not (
+            checks
+            or self.status_counts
+            or self.min_heartbeat
+            or self.redis
+            or self.redis_ttl
+            or self.replica_state
+            or self.activity_calls
+            or self.db_expect
+            or self.max_queries is not None
+            or self.query_plan
+        ):
             raise ValueError(f"{self.name}: a scenario needs at least one check")
         return self
 
@@ -494,7 +594,9 @@ class LabBug(Strict):
 
 class Lab(Strict):
     domain: str = Field(min_length=3, max_length=40)   # "e-commerce checkout", "fintech wallet"; A and B must differ
-    fixtures: list[Literal["fake_redis", "mvcc", "scheduler", "replica", "durable_log"]] = Field(default_factory=list)
+    fixtures: list[Literal["fake_redis", "mvcc", "scheduler", "replica", "durable_log", "sqlite"]] = Field(default_factory=list)
+    schema_sql: str | None = None
+    seed_sql: str | None = None
     scenarios: list[LabScenario] = Field(min_length=1)
     rules: list[Literal["blocking_call_in_async", "cors_wildcard_credentials", "nondeterministic_call_in_workflow"]] = Field(default_factory=list)
 
@@ -511,6 +613,31 @@ class Lab(Strict):
             raise ValueError("replica scenarios require `replica` in lab.fixtures")
         if any(s.activity_calls or any(st.crash is not None for st in s.steps) for s in self.scenarios) and "durable_log" not in self.fixtures:
             raise ValueError("durable_log scenarios require `durable_log` in lab.fixtures")
+
+        uses_db_checks = any(
+            s.db_expect or s.max_queries is not None or s.query_plan
+            for s in self.scenarios
+        )
+        if "sqlite" in self.fixtures:
+            if not (self.schema_sql and self.schema_sql.strip()) or self.seed_sql is None:
+                raise ValueError("sqlite fixture requires schema_sql and seed_sql")
+            for label, sql_src in (("schema_sql", self.schema_sql), ("seed_sql", self.seed_sql)):
+                for stmt in _split_sql_statements(sql_src):
+                    if not _DDL_DML_RE.match(stmt):
+                        raise ValueError(
+                            f"{label} statements must be CREATE TABLE, CREATE INDEX, or INSERT (got {stmt[:40]!r})"
+                        )
+            conn = sqlite3.connect(":memory:")
+            try:
+                conn.executescript(self.schema_sql)
+                if self.seed_sql.strip():
+                    conn.executescript(self.seed_sql)
+            except sqlite3.Error as exc:
+                raise ValueError(f"sqlite schema_sql/seed_sql failed on empty DB: {exc}") from exc
+            finally:
+                conn.close()
+        elif self.schema_sql is not None or self.seed_sql is not None or uses_db_checks:
+            raise ValueError("schema_sql, seed_sql, db_expect, max_queries, and query_plan require 'sqlite' in lab.fixtures")
         return self
 
     def check_names(self) -> list[str]:
@@ -571,7 +698,8 @@ class QuestionContent(Strict):
             raise ValueError("for a lab, leave tests out (they are made from the scenarios and rules)")
         if self.function.name != "app":
             raise ValueError("a lab's function.name must be 'app'")
-        for req_fixture in ("mvcc", "replica", "durable_log"):
+        for req_fixture in ("mvcc", "replica", "durable_log", "sqlite"):
+            mod_name = "labdb" if req_fixture == "sqlite" else req_fixture
             if req_fixture in self.lab.fixtures:
                 continue
             for code_src in (self.starter_code, self.solution.code):
@@ -580,10 +708,10 @@ class QuestionContent(Strict):
                 except SyntaxError:
                     continue
                 for node in ast.walk(tree):
-                    if isinstance(node, ast.Import) and any(a.name.split(".")[0] == req_fixture for a in node.names):
-                        raise ValueError(f"code imports `{req_fixture}`, which requires `{req_fixture}` in lab.fixtures")
-                    if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == req_fixture:
-                        raise ValueError(f"code imports `{req_fixture}`, which requires `{req_fixture}` in lab.fixtures")
+                    if isinstance(node, ast.Import) and any(a.name.split(".")[0] == mod_name for a in node.names):
+                        raise ValueError(f"code imports `{mod_name}`, which requires `{req_fixture}` in lab.fixtures")
+                    if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == mod_name:
+                        raise ValueError(f"code imports `{mod_name}`, which requires `{req_fixture}` in lab.fixtures")
         if self.kind == "review":
             if not self.bugs:
                 raise ValueError("a review lab lists its planted bugs")
