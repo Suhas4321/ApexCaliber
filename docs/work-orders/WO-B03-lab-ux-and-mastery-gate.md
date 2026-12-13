@@ -29,7 +29,7 @@ Frontend (`wo/b03b-lab-ui`):
 
 | Path | Change |
 | :--- | :--- |
-| `frontend/src/components/lab/LifecycleStrip.tsx`, `lifecycle.ts` | new (§ 2) |
+| `frontend/src/components/lab/LifecycleStrip.tsx`, `frontend/src/components/lab/lifecycle.ts` | new (§ 2) |
 | `frontend/src/components/lab/DocsDrawer.tsx` | new (§ 3) |
 | `frontend/src/components/lab/SlotEditor.tsx`, `frontend/src/lib/labSlots.ts` | new (§ 4) |
 | `frontend/src/components/lab/HttpResultPanel.tsx` | new (§ 5) |
