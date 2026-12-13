@@ -924,7 +924,8 @@ async def run_scheduled_sessions(compiled_code, scenario, fixtures):
         }
         status_summary = ", ".join(f"{s['id']}: {responses[s['id']]['status']}" for s in sessions)
         http_entries = [
-            log_entry(s["request"], pairs[s["id"]][0], pairs[s["id"]][1], step=idx, ms=pairs[s["id"]][2])
+            # Simulated scheduler runs stay byte-for-byte deterministic when runtime_ms is ignored.
+            log_entry(s["request"], pairs[s["id"]][0], pairs[s["id"]][1], step=idx, ms=0.0)
             for idx, s in enumerate(sessions, 1)
         ]
 
