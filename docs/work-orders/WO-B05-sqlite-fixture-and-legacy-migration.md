@@ -24,6 +24,7 @@
 | `content/questions/32-fastapi-pydantic/dependency-injection-resolver.yaml` | § C: `archived` block |
 | `content/questions/32-fastapi-pydantic/sync-vs-async-handler-throughput.yaml` | § C: `archived` block |
 | `backend/app/routers/questions.py`, `backend/app/routers/worlds.py`, `backend/app/services/content_loader.py` | § C: list filtering, archived banner data |
+| `backend/app/routers/stats.py` | § C: `total_questions` and per-citadel totals skip archived questions (so `test_archived_world_never_counts` holds); progress already earned on an archived question still counts as solved |
 | `frontend/src/pages/QuestionPage.tsx`, `frontend/src/pages/PracticePage.tsx` | § C: archived banner, hide from lists (small, after mockup note) |
 | `docs/work-orders/QUEUE.md`, `docs/HANDOFF.md`, `docs/curriculum/MASTER_PLAN.md` | status |
 
