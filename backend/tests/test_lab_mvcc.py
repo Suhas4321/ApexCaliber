@@ -1,6 +1,8 @@
 """Tests for pure-Python MVCC mini-database (WO-D03 step 2 & step 3 oracle)."""
 
 import asyncio
+import json
+from pathlib import Path
 
 import pytest
 
@@ -10,7 +12,9 @@ from app.runner.lab_mvcc import (
     SerializationFailure,
     normalize_isolation,
 )
-from app.runner.lab_sched import Scheduler, run_fixed
+from app.runner.lab_sched import Scheduler
+
+MATRIX_PATH = Path(__file__).resolve().parent / "fixtures/isolation_matrix.json"
 
 
 def test_isolation_name_mapping_and_lazy_snapshot():
@@ -248,3 +252,137 @@ def test_mvcc_deadlock_aborts_youngest_and_releases_locks():
     out = asyncio.run(run())
     assert out["res"] == {"A": "committed", "B": "deadlock"}
     assert out["tables"]["accounts"]["y"]["by"] == "A"
+
+
+def _run_oracle_cell(scenario: dict, level: str) -> tuple[str, list[str], list[str]]:
+    """Run one (scenario, level) cell of the TS IsolationTimeline matrix on lab_mvcc."""
+    sc_id = scenario["id"]
+    table = scenario["table"]
+    seed = {table: scenario["initial"]}
+    cell = scenario["cells"][level]
+    skipped = set(cell["skipped_indices"])
+    order = [
+        f"S{st['who']}"
+        for idx, st in enumerate(scenario["steps"])
+        if st["kind"] != "begin" and idx not in skipped
+    ]
+
+    reads: list[str] = []
+    errors: list[str] = []
+    db: MVCC | None = None
+
+    async def sess_dirty_read(who: int) -> None:
+        # TS scenario: 'dirty-read'
+        if who == 1:
+            async with db.begin(level) as tx:
+                row = await tx.get(table, "x")
+                reads.append(f"balance = {row['balance'] if row else 'no row'}")
+        else:
+            tx = db.begin(level)
+            await tx.put(table, "x", {"balance": 500})
+            await tx.rollback()
+
+    async def sess_non_repeatable_read(who: int) -> None:
+        # TS scenario: 'non-repeatable-read'
+        if who == 1:
+            async with db.begin(level) as tx:
+                r1 = await tx.get(table, "x")
+                reads.append(f"balance = {r1['balance'] if r1 else 'no row'}")
+                r2 = await tx.get(table, "x")
+                reads.append(f"balance = {r2['balance'] if r2 else 'no row'}")
+        else:
+            async with db.begin(level) as tx:
+                await tx.put(table, "x", {"balance": 200})
+
+    async def sess_phantom(who: int) -> None:
+        # TS scenario: 'phantom'
+        pred = lambda r: r["project"] == 1  # noqa: E731
+        if who == 1:
+            async with db.begin(level) as tx:
+                c1 = await tx.select(table, pred)
+                reads.append(f"count = {len(c1)}")
+                c2 = await tx.select(table, pred)
+                reads.append(f"count = {len(c2)}")
+        else:
+            async with db.begin(level) as tx:
+                await tx.put(table, "t3", {"project": 1})
+
+    async def sess_lost_update(who: int) -> None:
+        # TS scenario: 'lost-update'
+        try:
+            async with db.begin(level) as tx:
+                row = await tx.get(table, "x")
+                if who == 1:
+                    reads.append(f"balance = {row['balance'] if row else 'no row'}")
+                    await tx.put(table, "x", {"balance": 130})
+                else:
+                    await tx.put(table, "x", {"balance": 120})
+        except SerializationFailure as exc:
+            errors.append(str(exc))
+
+    async def sess_write_skew(who: int) -> None:
+        # TS scenario: 'write-skew'
+        pred = lambda r: r["on_call"] is True  # noqa: E731
+        try:
+            async with db.begin(level) as tx:
+                rows = await tx.select(table, pred)
+                if who == 1:
+                    reads.append(f"count = {len(rows)}")
+                    await tx.put(table, "alice", {"on_call": False})
+                else:
+                    await tx.put(table, "bob", {"on_call": False})
+        except SerializationFailure as exc:
+            errors.append(str(exc))
+
+    runners = {
+        "dirty-read": sess_dirty_read,
+        "non-repeatable-read": sess_non_repeatable_read,
+        "phantom": sess_phantom,
+        "lost-update": sess_lost_update,
+        "write-skew": sess_write_skew,
+    }
+    fn = runners[sc_id]
+
+    async def run() -> dict[str, dict]:
+        nonlocal db
+        sched = Scheduler(["S1", "S2"], mode="fixed", order=order)
+        db = MVCC(seed, scheduler=sched)
+        await sched.run({"S1": fn(1), "S2": fn(2)})
+        return db.snapshot_committed()
+
+    tables = asyncio.run(run())
+    aborted = bool(errors)
+    anomaly = False
+    if sc_id == "dirty-read":
+        anomaly = reads[0] == "balance = 500"
+    elif sc_id == "non-repeatable-read":
+        anomaly = reads[0] != reads[1]
+    elif sc_id == "phantom":
+        anomaly = reads[0] != reads[1]
+    elif sc_id == "lost-update":
+        anomaly = not aborted and tables[table]["x"]["balance"] == 130
+    elif sc_id == "write-skew":
+        on_call = sum(1 for row in tables[table].values() if row["on_call"] is True)
+        anomaly = not aborted and on_call == 0
+
+    outcome = "aborted" if aborted else ("anomaly" if anomaly else "prevented")
+    return outcome, reads, errors
+
+
+def _oracle_cases() -> list[tuple[dict, str]]:
+    data = json.loads(MATRIX_PATH.read_text())
+    return [(sc, lv) for sc in data["scenarios"] for lv in data["levels"]]
+
+
+@pytest.mark.parametrize(
+    ("scenario", "level"),
+    _oracle_cases(),
+    ids=lambda v: v["id"] if isinstance(v, dict) else str(v),
+)
+def test_mvcc_oracle_matches_typescript_matrix(scenario: dict, level: str):
+    cell = scenario["cells"][level]
+    outcome, reads, errors = _run_oracle_cell(scenario, level)
+    assert outcome == cell["outcome"]
+    assert reads == cell["reads"]
+    assert errors == cell["errors"]
+
