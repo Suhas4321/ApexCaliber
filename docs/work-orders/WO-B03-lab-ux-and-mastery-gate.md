@@ -22,6 +22,7 @@ Backend (`wo/b03a-lab-api-and-gate`):
 | `backend/app/services/progress_service.py` | `refresh_lab_mastery(session, user_id, question_slug)` |
 | `backend/tests/test_lab_mastery.py` | new |
 | `backend/tests/test_fastapi_lab.py` | extend |
+| `backend/tests/test_lab_labdb.py`, `backend/tests/test_lab_scenarios_e2e.py` | only to make their determinism checks ignore `http[].ms` (real timings are display-only and never equal across runs) |
 | `docs/work-orders/QUEUE.md`, `docs/HANDOFF.md`, `docs/curriculum/MASTER_PLAN.md` | status |
 
 Frontend (`wo/b03b-lab-ui`):
