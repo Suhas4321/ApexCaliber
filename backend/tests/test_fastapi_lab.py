@@ -595,8 +595,6 @@ async def faulty():
     for a, b in zip(r1["results"], r2["results"]):
         a_cmp = {k: v for k, v in a.items() if k != "runtime_ms"}
         b_cmp = {k: v for k, v in b.items() if k != "runtime_ms"}
-        a_cmp["http"] = [{k: v for k, v in h.items() if k != "ms"} for h in a_cmp["http"]]
-        b_cmp["http"] = [{k: v for k, v in h.items() if k != "ms"} for h in b_cmp["http"]]
         assert a_cmp == b_cmp
 
 
