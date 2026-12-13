@@ -13,6 +13,7 @@ import math
 import os
 import re
 import signal
+import sqlite3
 import sys
 import time
 import traceback
@@ -274,7 +275,317 @@ class FakePipeline:
         return False
 
 
-CURRENT = {"redis": FakeRedis(), "scheduler": None}
+class LabDBStats:
+    """Query and transaction counters for the active scenario."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.queries = 0
+        self.reads = 0
+        self.writes = 0
+        self.commits = 0
+        self.rollbacks = 0
+
+    def __getitem__(self, key):
+        return getattr(self, key)
+
+    def to_dict(self):
+        return {
+            "queries": self.queries,
+            "reads": self.reads,
+            "writes": self.writes,
+            "commits": self.commits,
+            "rollbacks": self.rollbacks,
+        }
+
+
+_GUARD_SQL_RE = re.compile(r"\b(ATTACH|PRAGMA|LOAD_EXTENSION)\b", re.IGNORECASE)
+_SINGLE_QUOTED_RE = re.compile(r"'([^']|'')*'")
+_LINE_COMMENT_RE = re.compile(r"--[^\n]*")
+_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+_FROM_TABLE_RE = re.compile(r"\bFROM\s+[`\"\[\]]*([A-Za-z_][A-Za-z0-9_]*)", re.IGNORECASE)
+_WRITE_TABLE_RE = re.compile(
+    r"^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+[`\"\[\]]*([A-Za-z_][A-Za-z0-9_]*)",
+    re.IGNORECASE,
+)
+
+
+def _strip_sql_literals_and_comments(sql: str) -> str:
+    s = _BLOCK_COMMENT_RE.sub(" ", sql)
+    s = _LINE_COMMENT_RE.sub(" ", s)
+    return _SINGLE_QUOTED_RE.sub("''", s)
+
+
+def _guard_sql(sql: str) -> None:
+    cleaned = _strip_sql_literals_and_comments(sql)
+    m = _GUARD_SQL_RE.search(cleaned)
+    if m:
+        raise PermissionError(f"disallowed SQL keyword: {m.group(1).upper()}")
+
+
+def _sql_kind(sql: str) -> str:
+    cleaned = _strip_sql_literals_and_comments(sql).strip()
+    if not cleaned:
+        return "other"
+    word = cleaned.split(None, 1)[0].upper()
+    if word in ("SELECT", "WITH"):
+        return "read"
+    if word in ("INSERT", "UPDATE", "DELETE", "REPLACE"):
+        return "write"
+    if word in ("BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE"):
+        return "tx"
+    return "other"
+
+
+def _first_from_table(sql: str) -> str | None:
+    cleaned = _strip_sql_literals_and_comments(sql)
+    m = _FROM_TABLE_RE.search(cleaned)
+    return m.group(1).lower() if m else None
+
+
+def _write_table(sql: str) -> str:
+    cleaned = _strip_sql_literals_and_comments(sql)
+    m = _WRITE_TABLE_RE.search(cleaned)
+    return m.group(1).lower() if m else "__global__"
+
+
+class LabDBTransaction:
+    """Async read-committed transaction facade over the scenario SQLite DB.
+
+    Documented simplifications:
+    - Statements read against the latest committed state (Read Committed).
+    - Writes are buffered and applied atomically at commit; exceptions discard them.
+    - `for_update=True` and writes take table-level `asyncio.Lock`s (coarser than
+      PostgreSQL row locks, same shape). SQLite cannot simulate snapshot isolation
+      or write skew (see `mvcc` for those).
+    """
+
+    def __init__(self, db: "LabDB"):
+        self._db = db
+        self._writes: list[tuple[str, tuple]] = []
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._done = False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        if self._done:
+            return False
+        if exc_type is not None:
+            await self.rollback()
+            return False
+        await self.commit()
+        return False
+
+    async def _acquire_table_lock(self, table: str) -> None:
+        if table not in self._locks:
+            lock = self._db._table_lock(table)
+            await lock.acquire()
+            self._locks[table] = lock
+
+    def _release_locks(self) -> None:
+        for lock in self._locks.values():
+            if lock.locked():
+                lock.release()
+        self._locks.clear()
+
+    async def fetchone(self, sql: str, params=(), *, for_update: bool = False):
+        if self._done:
+            raise RuntimeError("transaction already finished")
+        _guard_sql(sql)
+        await asyncio.sleep(0)
+        if for_update:
+            tbl = _first_from_table(sql)
+            if tbl:
+                await self._acquire_table_lock(tbl)
+        return self._db._sync_fetchone(sql, params)
+
+    async def fetchall(self, sql: str, params=(), *, for_update: bool = False):
+        if self._done:
+            raise RuntimeError("transaction already finished")
+        _guard_sql(sql)
+        await asyncio.sleep(0)
+        if for_update:
+            tbl = _first_from_table(sql)
+            if tbl:
+                await self._acquire_table_lock(tbl)
+        return self._db._sync_fetchall(sql, params)
+
+    async def execute(self, sql: str, params=()) -> int:
+        if self._done:
+            raise RuntimeError("transaction already finished")
+        _guard_sql(sql)
+        await asyncio.sleep(0)
+        tbl = _write_table(sql)
+        await self._acquire_table_lock(tbl)
+        self._db._count_sql(sql)
+        rc = self._db._stage_write(self._writes, sql, params)
+        self._writes.append((sql, tuple(params)))
+        return rc
+
+    async def commit(self) -> None:
+        if self._done:
+            return
+        self._done = True
+        try:
+            if self._writes:
+                self._db._apply_writes(self._writes)
+            self._db.stats.commits += 1
+        finally:
+            self._writes.clear()
+            self._release_locks()
+
+    async def rollback(self) -> None:
+        if self._done:
+            return
+        self._done = True
+        self._writes.clear()
+        self._db.stats.rollbacks += 1
+        self._release_locks()
+
+
+class LabDB:
+    """Per-scenario in-memory SQLite database backing both SQLAlchemy and `labdb.tx`."""
+
+    def __init__(self, schema_sql: str = "", seed_sql: str = ""):
+        self.conn = sqlite3.connect(":memory:", check_same_thread=False)
+        if schema_sql:
+            self.conn.executescript(schema_sql)
+        if seed_sql:
+            self.conn.executescript(seed_sql)
+        self.conn.commit()
+        self.stats = LabDBStats()
+        self._counting = True
+        self._locks: dict[str, asyncio.Lock] = {}
+        self.engine = self._build_engine()
+        self.SessionLocal = self._build_sessionmaker()
+
+    def _build_engine(self):
+        from sqlalchemy import create_engine, event
+        from sqlalchemy.pool import StaticPool
+
+        eng = create_engine(
+            "sqlite://",
+            creator=lambda: self.conn,
+            poolclass=StaticPool,
+        )
+
+        @event.listens_for(eng, "before_cursor_execute")
+        def _before_execute(conn, cursor, statement, parameters, context, executemany):
+            if not self._counting:
+                return
+            _guard_sql(statement)
+            self._count_sql(statement)
+
+        @event.listens_for(eng, "commit")
+        def _after_commit(conn):
+            if self._counting:
+                self.stats.commits += 1
+
+        @event.listens_for(eng, "rollback")
+        def _after_rollback(conn):
+            if self._counting:
+                self.stats.rollbacks += 1
+
+        return eng
+
+    def _build_sessionmaker(self):
+        from sqlalchemy.orm import sessionmaker
+
+        return sessionmaker(bind=self.engine, autocommit=False, autoflush=False)
+
+    def _table_lock(self, table: str) -> asyncio.Lock:
+        if table not in self._locks:
+            self._locks[table] = asyncio.Lock()
+        return self._locks[table]
+
+    def _count_sql(self, sql: str) -> None:
+        kind = _sql_kind(sql)
+        if kind == "tx":
+            return
+        self.stats.queries += 1
+        if kind == "read":
+            self.stats.reads += 1
+        elif kind == "write":
+            self.stats.writes += 1
+
+    def _sync_fetchone(self, sql: str, params=()):
+        self._count_sql(sql)
+        cur = self.conn.execute(sql, tuple(params))
+        return cur.fetchone()
+
+    def _sync_fetchall(self, sql: str, params=()):
+        self._count_sql(sql)
+        cur = self.conn.execute(sql, tuple(params))
+        return cur.fetchall()
+
+    def _stage_write(self, prior_writes: list[tuple[str, tuple]], sql: str, params=()) -> int:
+        """Evaluate `sql` on a scratch copy of committed DB + prior writes to get exact rowcount / IntegrityError."""
+        shadow = sqlite3.connect(":memory:")
+        try:
+            self.conn.backup(shadow)
+            for psql, pparams in prior_writes:
+                shadow.execute(psql, pparams)
+            cur = shadow.execute(sql, tuple(params))
+            return cur.rowcount
+        finally:
+            shadow.close()
+
+    def _apply_writes(self, writes: list[tuple[str, tuple]]) -> None:
+        for sql, params in writes:
+            self.conn.execute(sql, params)
+        self.conn.commit()
+
+    async def fetchone(self, sql: str, params=()):
+        _guard_sql(sql)
+        await asyncio.sleep(0)
+        return self._sync_fetchone(sql, params)
+
+    async def fetchall(self, sql: str, params=()):
+        _guard_sql(sql)
+        await asyncio.sleep(0)
+        return self._sync_fetchall(sql, params)
+
+    async def execute(self, sql: str, params=()) -> int:
+        _guard_sql(sql)
+        await asyncio.sleep(0)
+        self._count_sql(sql)
+        cur = self.conn.execute(sql, tuple(params))
+        self.conn.commit()
+        return cur.rowcount
+
+    def transaction(self) -> LabDBTransaction:
+        return LabDBTransaction(self)
+
+    def query_rows(self, sql: str) -> list[list]:
+        prev = self._counting
+        self._counting = False
+        try:
+            cur = self.conn.execute(sql)
+            return [list(r) for r in cur.fetchall()]
+        finally:
+            self._counting = prev
+
+    def query_plan(self, sql: str) -> str:
+        prev = self._counting
+        self._counting = False
+        try:
+            cur = self.conn.execute(f"EXPLAIN QUERY PLAN {sql}")
+            return "\n".join(" | ".join(str(x) for x in row) for row in cur.fetchall())
+        finally:
+            self._counting = prev
+
+    def close(self) -> None:
+        try:
+            self.engine.dispose()
+        finally:
+            self.conn.close()
+
+
+CURRENT = {"redis": FakeRedis(), "scheduler": None, "labdb": None}
 
 
 def install_stubs(fixtures=None):
@@ -320,6 +631,26 @@ def install_stubs(fixtures=None):
     labclock = types.ModuleType("labclock")
     labclock.now = lambda: float(CURRENT["redis"].now)
     sys.modules["labclock"] = labclock
+
+    if fixtures is not None and "sqlite" in fixtures:
+        labdb = types.ModuleType("labdb")
+
+        class _Proxy:
+            def __getattr__(self, name):
+                target = CURRENT.get("labdb")
+                if target is None:
+                    raise RuntimeError("labdb is not initialized for this scenario")
+                return getattr(target, name)
+
+        proxy = _Proxy()
+        labdb.__getattr__ = lambda name: getattr(proxy, name)
+        labdb.fetchone = lambda sql, params=(): CURRENT["labdb"].fetchone(sql, params)
+        labdb.fetchall = lambda sql, params=(): CURRENT["labdb"].fetchall(sql, params)
+        labdb.execute = lambda sql, params=(): CURRENT["labdb"].execute(sql, params)
+        labdb.transaction = lambda: CURRENT["labdb"].transaction()
+        sys.modules["labdb"] = labdb
+    else:
+        sys.modules.pop("labdb", None)
 
     if fixtures is not None and "mvcc" in fixtures:
         mvcc = types.ModuleType("mvcc")
@@ -620,11 +951,23 @@ async def run_scheduled_sessions(compiled_code, scenario, fixtures):
         CURRENT["scheduler"] = None
 
 
-def run_scenario(code, scenario, timeout, index, fixtures=None):
+def run_scenario(code, scenario, timeout, index, fixtures=None, lab_meta=None):
     fake = FakeRedis()
     fake.reset(scenario.get("faults"))
     CURRENT["redis"] = fake
     CURRENT["scheduler"] = None
+    db_inst = None
+    if fixtures and "sqlite" in fixtures:
+        meta = lab_meta or {}
+        db_inst = LabDB(meta.get("schema_sql", ""), meta.get("seed_sql", ""))
+        CURRENT["labdb"] = db_inst
+        labdb_mod = sys.modules.get("labdb")
+        if labdb_mod is not None:
+            labdb_mod.engine = db_inst.engine
+            labdb_mod.SessionLocal = db_inst.SessionLocal
+            labdb_mod.stats = db_inst.stats
+    else:
+        CURRENT["labdb"] = None
     out, http_log, error, problems = io.StringIO(), [], None, []
     extra = {}
     started = time.perf_counter()
@@ -646,6 +989,15 @@ def run_scenario(code, scenario, timeout, index, fixtures=None):
                 if app is None:
                     raise AttributeError("your code must define a FastAPI object called `app`")
                 problems = asyncio.run(run_steps(app, scenario, fake, http_log))
+                if db_inst is not None:
+                    problems += _check_db_expectations(scenario, db_inst)
+                    if scenario.get("max_queries") is not None:
+                        extra["db_queries"] = db_inst.stats.queries
+                    if scenario.get("query_plan"):
+                        extra["query_plans"] = [
+                            {"sql": item["sql"], "contains": item["contains"], "plan": db_inst.query_plan(item["sql"])}
+                            for item in scenario["query_plan"]
+                        ]
     except ScenarioTimeout:
         error = {"type": "TimeLimitExceeded", "message": f"scenario took longer than {timeout}s (infinite loop?)"}
     except Exception as exc:
@@ -653,6 +1005,9 @@ def run_scenario(code, scenario, timeout, index, fixtures=None):
     finally:
         signal.alarm(0)
         CURRENT["scheduler"] = None
+        if db_inst is not None:
+            db_inst.close()
+            CURRENT["labdb"] = None
     passed = error is None and not problems
     actual = True if passed else ("; ".join(problems) if problems else f"{error['type']}: {error['message']}")
     res = {"index": index, "passed": passed, "expected": True, "actual": actual, "error": error,
@@ -661,12 +1016,29 @@ def run_scenario(code, scenario, timeout, index, fixtures=None):
     return res
 
 
+def _check_db_expectations(scenario, db_inst):
+    problems = []
+    for item in scenario.get("db_expect", []):
+        actual_rows = db_inst.query_rows(item["sql"])
+        if actual_rows != item["rows"]:
+            problems.append(f"db_expect {item['sql']!r}: expected {item['rows']!r}, got {actual_rows!r}")
+    max_q = scenario.get("max_queries")
+    if max_q is not None and db_inst.stats.queries > max_q:
+        problems.append(f"max_queries exceeded: limit {max_q}, actual {db_inst.stats.queries}")
+    for item in scenario.get("query_plan", []):
+        plan = db_inst.query_plan(item["sql"])
+        if item["contains"] not in plan:
+            problems.append(f"query_plan {item['sql']!r}: expected {item['contains']!r} in plan, got {plan!r}")
+    return problems
+
+
 def main(payload_path, result_path):
     payload = json.load(open(payload_path))
-    fixtures = payload["lab"].get("fixtures", [])
+    lab_meta = payload["lab"]
+    fixtures = lab_meta.get("fixtures", [])
     install_stubs(fixtures)
-    results = [run_scenario(payload["code"], sc, payload["scenario_timeout"], i, fixtures=fixtures)
-               for i, sc in enumerate(payload["lab"]["scenarios"])]
+    results = [run_scenario(payload["code"], sc, payload["scenario_timeout"], i, fixtures=fixtures, lab_meta=lab_meta)
+               for i, sc in enumerate(lab_meta["scenarios"])]
     json.dump({"compile_error": None, "fatal_error": None, "results": results, "trace": None}, open(result_path, "w"))
 
 

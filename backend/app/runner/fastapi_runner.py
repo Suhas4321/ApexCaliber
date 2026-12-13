@@ -32,8 +32,8 @@ PER_SCENARIO_TIMEOUT = 3  # seconds, enforced inside the harness with an alarm
 ALLOWED_IMPORTS = frozenset({
     "__future__", "abc", "annotated_types", "anyio", "asyncio", "base64", "collections", "contextlib", "dataclasses",
     "datetime", "decimal", "durable_log", "enum", "fastapi", "functools", "hashlib", "hmac", "http", "httpx", "itertools",
-    "json", "labclock", "logging", "math", "mvcc", "pydantic", "random", "re", "redis", "replica", "requests", "secrets", "starlette", "time", "typing",
-    "typing_extensions", "uuid",
+    "json", "labclock", "labdb", "logging", "math", "mvcc", "pydantic", "random", "re", "redis", "replica", "requests", "secrets", "sqlalchemy",
+    "starlette", "time", "typing", "typing_extensions", "uuid",
 })
 FORBIDDEN_SUBMODULES = frozenset({"http.client", "http.server", "http.cookiejar"})
 
@@ -58,15 +58,35 @@ def check_source(code: str) -> dict[str, Any] | None:
         elif isinstance(node, ast.ImportFrom):
             if node.level:
                 return _security_error("Relative imports are not allowed in the lab", node)
+            if any(a.name in ("create_engine", "create_async_engine") for a in node.names):
+                return _security_error("Direct database connection creation is not allowed; use `labdb.engine`", node)
             names = [node.module or ""]
         for name in names:
             if name.split(".")[0] not in ALLOWED_IMPORTS or any(name == f or name.startswith(f + ".") for f in FORBIDDEN_SUBMODULES):
                 return _security_error(f"Import of '{name}' is not allowed in the lab", node)
-        if isinstance(node, ast.Attribute) and node.attr in PRACTICAL_FORBIDDEN_DUNDERS:
-            return _security_error(f"Access to restricted attribute '{node.attr}' is not allowed", node)
+        if isinstance(node, ast.Attribute):
+            if node.attr in PRACTICAL_FORBIDDEN_DUNDERS:
+                return _security_error(f"Access to restricted attribute '{node.attr}' is not allowed", node)
+            dotted_attr = _dotted(node)
+            if (
+                node.attr in ("create_engine", "create_async_engine")
+                or dotted_attr == "sqlite3.connect"
+                or dotted_attr.endswith(".sqlite3.connect")
+            ):
+                return _security_error("Direct database connection creation is not allowed; use `labdb.engine`", node)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in ("create_engine", "create_async_engine"):
+            return _security_error("Direct database connection creation is not allowed; use `labdb.engine`", node)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and \
                 (node.func.id in PRACTICAL_FORBIDDEN_BUILTINS or node.func.id in ("__import__", "globals", "locals", "vars")):
             return _security_error(f"Call to restricted builtin '{node.func.id}()' is not allowed", node)
+        if isinstance(node, ast.Call):
+            called = _dotted(node.func)
+            if (
+                called in ("create_engine", "create_async_engine")
+                or called.endswith((".create_engine", ".create_async_engine"))
+                or called == "sqlite3.connect"
+            ):
+                return _security_error("Direct database connection creation is not allowed; use `labdb.engine`", node)
     return None
 
 
