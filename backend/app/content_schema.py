@@ -8,9 +8,10 @@ import ast
 import difflib
 import re
 import sqlite3
+from datetime import date
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.runner.lab_sched import InvariantError, compile_invariant
 
@@ -655,6 +656,27 @@ class Lab(Strict):
         return [s.name for s in self.scenarios] + [f"rule: {r}" for r in self.rules]
 
 
+class ArchivedInfo(Strict):
+    """Deprecation marker stored in content JSON when a legacy puzzle is archived (WO-B05 § C)."""
+
+    reason: str = Field(min_length=3, max_length=300)
+    redirect_lesson: str = Field(min_length=1, max_length=120)
+    since: str
+
+    @field_validator("since", mode="before")
+    @classmethod
+    def _valid_since_date(cls, value: date | str) -> str:
+        if isinstance(value, date):
+            return value.isoformat()
+        if not isinstance(value, str) or len(value) != 10:
+            raise ValueError("archived.since must be YYYY-MM-DD")
+        try:
+            date.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("archived.since must be YYYY-MM-DD") from exc
+        return value
+
+
 class QuestionContent(Strict):
     slug: str
     lc: int
@@ -690,6 +712,7 @@ class QuestionContent(Strict):
     kind: Literal["build", "review"] = "build"
     bugs: list[LabBug] = Field(default_factory=list)
     review: LabReview | None = None
+    archived: ArchivedInfo | None = None
 
     @model_validator(mode="after")
     def _lab(self):

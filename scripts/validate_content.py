@@ -15,8 +15,11 @@ Usage (from the project root):
 """
 
 import argparse
+import re
 import sys
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
@@ -26,6 +29,34 @@ from pydantic import ValidationError  # noqa: E402
 from app.content_schema import QuestionContent  # noqa: E402
 from app.runner.dispatcher import dispatch_run  # noqa: E402
 from app.services.content_loader import content_path, load_curriculum, read_question_content  # noqa: E402
+
+
+def known_lesson_ids(root: Path = ROOT) -> set[str]:
+    """Return every valid lesson id across live v3 tracks, the data-systems registry, and the 05b roadmap."""
+    ids: set[str] = set()
+    content_dir = root / "content"
+    for track_path in sorted(content_dir.glob("*/track.yaml")):
+        track_doc = yaml.safe_load(track_path.read_text()) or {}
+        for mod in track_doc.get("modules") or []:
+            folder = track_path.parent / mod["folder"]
+            if not folder.is_dir():
+                continue
+            for lesson_file in folder.glob("*.lesson.yaml"):
+                doc = yaml.safe_load(lesson_file.read_text()) or {}
+                if doc.get("id"):
+                    ids.add(doc["id"])
+    reg_path = content_dir / "data_systems" / "registry.yaml"
+    if reg_path.exists():
+        reg = yaml.safe_load(reg_path.read_text()) or {}
+        for row in reg.get("lessons") or []:
+            if isinstance(row, dict) and row.get("id"):
+                ids.add(row["id"])
+    roadmap_path = root / "docs" / "curriculum" / "05b_BACKEND_DDIA_MASTER_ROADMAP.md"
+    if roadmap_path.exists():
+        ids.update(
+            re.findall(r"^\|\s*`(backend-m\d+-[a-z0-9-]+)`", roadmap_path.read_text(), re.M)
+        )
+    return ids
 
 
 def check_solution(runner_type: str, content_dict: dict, label: str, code: str, function: dict, tests: list[dict], reference_code: str = "",
@@ -262,6 +293,13 @@ def validate(content: QuestionContent) -> tuple[list[str], list[str]]:
     for kw in content.statement.trigger_keywords:
         if kw.lower() not in clean:
             warnings.append(f"trigger keyword {kw!r} not found in clean statement")
+
+    if content.archived is not None:
+        valid_ids = known_lesson_ids(ROOT)
+        if content.archived.redirect_lesson not in valid_ids:
+            errors.append(
+                f"archived.redirect_lesson {content.archived.redirect_lesson!r} is not a live v3 lesson or plan registry id"
+            )
     return errors, warnings
 
 
@@ -291,6 +329,9 @@ def main() -> int:
                 print(f"FAIL {q['slug']}: schema\n  {exc}")
                 continue
             errors, warnings = validate(content)
+            expected_archived = content.archived.model_dump() if content.archived is not None else None
+            if q.get("archived") != expected_archived:
+                errors.append("curriculum.json archived block does not match question YAML")
             status = "FAIL" if errors else "ok  "
             failed += bool(errors)
             print(f"{status} W{w['id']:02d} #{q['lc']:<5} {q['slug']}")
