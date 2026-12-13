@@ -1,6 +1,6 @@
 # WO-D04: `replica` and `durable_log` fixtures, fault levers for the DDIA drills (SPEC ONLY)
 
-> **Status: written 13 Dec 2026 by Claude; design section D4-1..D4-6 added 13 Dec after the worker found gaps; not built.** Plan: [06](../curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) § 7.2 drills 4, 11, 12 and § 8. Depends on WO-B05 § A (faults, `labclock`) and WO-D03 (scheduler).
+> **Status: written 13 Dec 2026 by Claude; design section D4-1..D4-6 added 13 Dec after the worker found gaps; **built by Antigravity 13 Dec, reviewed by Claude, merged to `main` 13 Dec (local only, not pushed)**.** Plan: [06](../curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) § 7.2 drills 4, 11, 12 and § 8. Depends on WO-B05 § A (faults, `labclock`) and WO-D03 (scheduler).
 > **Who:** Antigravity implements, Claude reviews. **Branch:** `wo/d04-replica-durable`. **Never touch** `backend/patternforge.db`.
 
 ## Goal
@@ -83,3 +83,8 @@ $PY scripts/review_gate.py WO-D04 <commit> --base <base>
 ## Questions for the owner
 
 1. Is it acceptable that the durable-execution drill teaches the **idea** with a teaching model and does not run a real workflow engine? Default: yes (no new dependency, local only).
+
+## Result (13 Dec 2026)
+
+- Branch `wo/d04-replica-durable`, 4 commits (`6448849` to `48c9366`). Gate `review_gate.py WO-D04 wo/d04-replica-durable --base main`: **7/7 pass**, 270 backend tests (re-run by Claude). Worker measured with `python -I`: 1,000 replica write+replicate+read cycles in 2.49 ms; 1,000 crash+resume workflows in 10.64 ms; a full `dispatch_run` replica scenario about 674 ms and a durable scenario about 672 ms (about 422 ms of each inside the harness; the rest is process start-up).
+- Worker choices accepted: `stale` is also true when an older satisfied token is behind a later leader write to that key; `promote()` takes a cluster or a plain positions dict; the clock/random AST detector lives in `lab_durable.py` and is shared with the runner rule; `WorkflowCrashed` becomes an HTTP 500 in the harness.
