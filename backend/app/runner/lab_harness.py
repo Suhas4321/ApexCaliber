@@ -11,6 +11,7 @@ import io
 import json
 import math
 import os
+import re
 import signal
 import sys
 import time
@@ -347,6 +348,8 @@ def check_response(resp, body, expect):
     problems = []
     if expect.get("status") is not None and resp.status_code != expect["status"]:
         problems.append(f"expected status {expect['status']}, got {resp.status_code}")
+    if expect.get("status_in") is not None and resp.status_code not in expect["status_in"]:
+        problems.append(f"expected status in {expect['status_in']}, got {resp.status_code}")
     if expect.get("json_equals") is not None and body != expect["json_equals"]:
         problems.append(f"expected body {json.dumps(expect['json_equals'])}, got {json.dumps(body)[:300]}")
     if expect.get("json_subset") is not None and not subset(body, expect["json_subset"]):
@@ -357,6 +360,10 @@ def check_response(resp, body, expect):
     for name, value in expect.get("headers", {}).items():
         if resp.headers.get(name) != value:
             problems.append(f"expected header {name}: {value}, got {resp.headers.get(name)!r}")
+    for name, pattern in expect.get("headers_match", {}).items():
+        val = resp.headers.get(name)
+        if val is None or re.fullmatch(pattern, val) is None:
+            problems.append(f"expected header {name} matching /{pattern}/, got {val!r}")
     for name in expect.get("header_absent", []):
         if name in resp.headers:
             problems.append(f"header {name} must not be present")

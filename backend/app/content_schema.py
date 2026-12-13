@@ -306,11 +306,28 @@ class LabRequest(Strict):
 
 class LabExpect(Strict):
     status: int | None = None
+    status_in: list[int] | None = None
     json_subset: Any = None       # every key/value here must appear in the body (lists compared whole)
     json_equals: Any = None
     json_lacks: list[str] = Field(default_factory=list)   # keys that must appear nowhere in the body
     headers: dict[str, str] = Field(default_factory=dict)  # case-insensitive names, exact values
+    headers_match: dict[str, str] = Field(default_factory=dict)  # header name -> regex (re.fullmatch, <= 120 chars)
     header_absent: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_expect(self):
+        if self.status is not None and self.status_in is not None:
+            raise ValueError("status and status_in are mutually exclusive")
+        if self.status_in is not None and not self.status_in:
+            raise ValueError("status_in must not be empty")
+        for name, pattern in self.headers_match.items():
+            if len(pattern) > 120:
+                raise ValueError(f"headers_match[{name!r}] regex must be <= 120 chars")
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise ValueError(f"headers_match[{name!r}] invalid regex: {exc}") from exc
+        return self
 
 
 class LabStep(Strict):
