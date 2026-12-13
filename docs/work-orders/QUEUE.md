@@ -37,7 +37,9 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 
 ## Backend track: FastAPI labs (separate from DSA, 12 Dec 2026)
 
-Plan: [05a](../curriculum/05a_FASTAPI_ACTIVE_LOOP_PLAN.md) and [05b roadmap](../curriculum/05b_BACKEND_DDIA_MASTER_ROADMAP.md). Branch for B01/B02: `wo/b01-fastapi-lab` (worktree `../DSA-wob01`, cut from `main`, **not merged**). Owner decisions 12 Dec: local-only runner, M6 to M10 accepted, Infra separate (D6), archive 6 puzzles (D12), mastery needs the transfer lab, pilot of 3 then a review stop. **Implementation is paused by the owner (12 Dec): all remaining orders are written, none released.**
+Plan: [05a](../curriculum/05a_FASTAPI_ACTIVE_LOOP_PLAN.md) and [05b roadmap](../curriculum/05b_BACKEND_DDIA_MASTER_ROADMAP.md). **Antigravity queue (13 Dec):** paste [prompts/MASTER-antigravity-queue.md](./prompts/MASTER-antigravity-queue.md); it picks one ready order, stops, asks. Task prompts: `prompts/WO-*-antigravity-prompt.md` (D03, B05 A/B/C, B03a, D04).
+
+Branch for B01/B02: `wo/b01-fastapi-lab` (worktree `../DSA-wob01`, cut from `main`, **not merged**). Owner decisions 12 Dec: local-only runner, M6 to M10 accepted, Infra separate (D6), archive 6 puzzles (D12), mastery needs the transfer lab, pilot of 3 then a review stop. **Implementation is paused by the owner (12 Dec): all remaining orders are written, none released.**
 
 | # | Who | What | Depends on | Status |
 | :-: | :-: | :--- | :--- | :--- |
