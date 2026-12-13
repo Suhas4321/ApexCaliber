@@ -39,7 +39,8 @@ Frontend (`wo/b03b-lab-ui`):
 | `frontend/src/pages/LessonPage.tsx`, `frontend/src/components/curriculum/LessonV3Body.tsx` | lifecycle strip, annotated example, docs button, lab cards, typed check |
 | `frontend/src/api/learningTypes.ts`, `frontend/src/api/*` | types for the new fields |
 | `frontend/src/components/curriculum/curriculum.css` | styles from the approved mockups |
-| `frontend/src/lib/__tests__/labSlots.test.ts`, `frontend/src/components/lab/__tests__/*` | new |
+| `frontend/tests/labSlots.test.mjs`, `frontend/tests/lifecycle.test.mjs`, `frontend/tests/prReview.test.mjs`, `frontend/tests/labResult.test.mjs` | new: the repo has no vitest; logic tests are `node --test` files importing the `.ts` modules (Node 22 runs them), see `frontend/tests/isolation.test.mjs` |
+| `frontend/src/components/lab/labResult.ts`, `frontend/src/components/lab/prReview.ts` | new: pure logic (problem formatting, mark matching) so it is testable without a DOM |
 | `scripts/export_lab_slot_vectors.py` | new: writes the shared test vectors (§ 4) |
 
 ## Do not touch
@@ -47,6 +48,10 @@ Frontend (`wo/b03b-lab-ui`):
 `runner/python_runner.py`, `harness.py`, DSA workspace components (`LeetCode*Panel`, `StageArena`…), the real DB, `content/**` lessons (WO-B04).
 
 ---
+
+## 0a. Owner-approved design (13 Dec 2026) overrides the looks in § 2 to § 6
+
+Mockups approved: `docs/ui/mockups/lab/lab-D-*.png` with the HTML source next to each (the HTML holds the exact sizes, colours and spacing; map them onto `frontend/src/design/tokens.css` and `DESIGN.md` tokens, never copy hex values that a token already covers). Differences from the text below: **Docs are a tab in the left column** (Task | Docs | Hints) on desktop, not a drawer; on phone the left column becomes tabs Task | Code | Results, Docs and Results open as bottom sheets (Radix Dialog), and the bottom bar holds Docs, Hint, Run. The scaffold is locked with a lock note and folds on phone ("Show scaffold, N lines"); the learner's slot is one outlined box with a "Your code" chip (no side stripes). Failures are full-width rows with an icon and an "Expected / Got" pair. No text under 13 px; contrast 4.5:1 minimum. Phone and light versions of the docs tab, lifecycle strip and PR review view were not drawn: derive them from D's tokens and show screenshots in the report for review before merge.
 
 ## 0. How the pieces fit (one lab page)
 
