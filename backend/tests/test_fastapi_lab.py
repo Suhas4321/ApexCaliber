@@ -598,4 +598,44 @@ async def faulty():
         assert a_cmp == b_cmp
 
 
+# ── WO-B03 § 1.2: structured problems[], heartbeat, and http step/ms ──
+def test_structured_problems_heartbeat_rule_and_http_step_ms():
+    bad = '''
+import time
+import redis.asyncio as redis
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+
+app = FastAPI()
+r = redis.Redis(decode_responses=True)
+
+@app.get("/ping")
+async def ping():
+    time.sleep(0.05)
+    await r.set("c", "10")
+    return JSONResponse({"owner": "Asha", "password_hash": "secret"}, status_code=200, headers={"X-Debug": "1"})
+'''
+    lab = lab_of([
+        scenario("all diffs", [
+            get("/ping", status=201, json_subset={"owner": "Asha", "balance": 500},
+                json_lacks=["password_hash"], headers={"Location": "/wallets/1"}, header_absent=["X-Debug"]),
+        ], min_heartbeat=50, redis={"c": "3"}, redis_ttl={"c": 60}),
+    ], rules=["blocking_call_in_async"])
+    res = run(bad, lab)["results"]
+    r0 = res[0]
+    assert not r0["passed"]
+    kinds = {p["kind"] for p in r0["problems"]}
+    assert kinds == {"status", "json_subset", "json_lacks", "header", "header_absent", "heartbeat", "redis", "redis_ttl"}
+    assert r0["heartbeat"]["needed"] == 50 and r0["heartbeat"]["ticks"] < 50
+    assert r0["http"][0]["step"] == 1 and isinstance(r0["http"][0]["ms"], float)
+    subset_p = next(p for p in r0["problems"] if p["kind"] == "json_subset")
+    assert subset_p["missing"] == {"balance": 500}
+    # Rule result carries structured rule problem
+    r1 = res[1]
+    assert not r1["passed"]
+    assert r1["problems"] == [{"kind": "rule", "rule": "blocking_call_in_async", "line": 12,
+                               "message": "`time.sleep()` blocks the event loop inside `async def ping`"}]
+    assert r1["heartbeat"] is None
+
+
 

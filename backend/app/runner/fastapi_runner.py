@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import sys
 import tempfile
 import subprocess
@@ -204,8 +205,15 @@ def run_fastapi_lab(code: str, lab: dict[str, Any]) -> dict[str, Any]:
     if result.get("compile_error") or result.get("fatal_error"):
         return result
     for i, r in enumerate(run_rules(code, lab.get("rules", []))):
+        problems = []
+        if not r["passed"]:
+            m = re.match(r"^line (\d+): (.*)$", r["message"])
+            line_no = int(m.group(1)) if m else 1
+            msg = m.group(2) if m else r["message"]
+            problems = [{"kind": "rule", "rule": r["rule"], "line": line_no, "message": msg}]
         result["results"].append({
             "index": len(lab["scenarios"]) + i, "passed": r["passed"], "expected": True,
-            "actual": True if r["passed"] else r["message"], "error": None, "stdout": "", "runtime_ms": 0, "http": [],
+            "actual": True if r["passed"] else r["message"], "error": None,
+            "problems": problems, "heartbeat": None, "stdout": "", "runtime_ms": 0, "http": [],
         })
     return result
