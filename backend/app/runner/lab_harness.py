@@ -314,6 +314,10 @@ def install_stubs(fixtures=None):
     sys.modules["redis.asyncio"] = aio
     sys.modules["redis.exceptions"] = exc
 
+    labclock = types.ModuleType("labclock")
+    labclock.now = lambda: float(CURRENT["redis"].now)
+    sys.modules["labclock"] = labclock
+
     if fixtures is not None and "mvcc" in fixtures:
         mvcc = types.ModuleType("mvcc")
         mvcc.db = lab_mvcc.db

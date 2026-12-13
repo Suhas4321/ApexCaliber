@@ -463,3 +463,35 @@ async def window():
         lab_of([scenario("too many", [get("/a", status=200)], faults=[{"command": "get", "mode": "drop"}] * 4)])
 
 
+# ── WO-B05 § A3: labclock virtual clock ──
+def test_labclock_follows_advance_and_resets_between_scenarios():
+    code = '''
+import labclock
+import redis.asyncio as redis
+from fastapi import FastAPI
+
+app = FastAPI()
+r = redis.Redis(decode_responses=True)
+
+@app.get("/now")
+async def now():
+    await r.set("seen", str(labclock.now()), ex=10)
+    return {"t": labclock.now(), "ttl": await r.ttl("seen")}
+'''
+    lab = lab_of([
+        scenario("clock moves", [
+            get("/now", status=200, json_equals={"t": 0.0, "ttl": 10}),
+            {"advance": 5},
+            get("/now", status=200, json_equals={"t": 5.0, "ttl": 10}),
+            {"advance": 7},
+            get("/now", status=200, json_equals={"t": 12.0, "ttl": 10}),
+        ]),
+        scenario("clock resets", [
+            get("/now", status=200, json_equals={"t": 0.0, "ttl": 10}),
+        ]),
+    ])
+    res = run(code, lab)
+    assert [r["passed"] for r in res["results"]] == [True, True], res
+
+
+
