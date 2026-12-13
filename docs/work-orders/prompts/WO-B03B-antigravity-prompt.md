@@ -26,6 +26,11 @@ Never push, never merge, never touch `backend/patternforge.db`. Never commit `.c
 4. Code you extend or imitate: `frontend/src/pages/QuestionPage.tsx`, `frontend/src/components/CodeEditor.tsx`, `RunResults.tsx`, `frontend/src/pages/LessonPage.tsx`, `components/curriculum/LessonV3Body.tsx`, `frontend/src/api/types.ts`, `learningTypes.ts`, `frontend/src/design/tokens.css`, `frontend/tests/isolation.test.mjs` (how logic tests are written here).
 5. The API shapes you consume: `backend/app/routers/questions.py` (`lab_view`, `lab_context`, run result `problems[]`, `heartbeat`, `http[]`, `unlocked_lessons`) and `backend/app/routers/learning.py` (`lab_pending`, `checks_done`, `labs`, `mastery`, typed checks), plus `backend/tests/test_lab_mastery.py` for real example payloads.
 
+## Events (decided by Claude 13 Dec)
+`POST /api/events` now accepts `docs_opened`, `lifecycle_predicted`, `pr_marks` and `ladder_rung` (backend done on `main`, commit after `1b60056`; rebase first). Props are flat: `pr_marks` sends `lines` and `classes` as **comma-joined strings** (short ids, not labels, each value at most 120 chars); `lifecycle_predicted` sends `lesson_id`, `guess`, `correct`; `ladder_rung` sends `slug` and a numeric `rung`. Post events fire-and-forget: a failed post must never show an error to the learner or in the console.
+
+**Build it card:** title, domain and state only. The lab has no `est_minutes` field, so show no minutes.
+
 ## Rules specific to this order
 - **No violet. Native `<select>`. Radix Dialog / Tabs for sheets and tabs. Icons from `lucide-react` (one stroke weight), never ✓ ✕ characters.**
 - No side-stripe borders (a coloured bar down one side of a box), no gradient text, no eyebrow labels above headings, no nested cards, no text under 13 px, contrast at least 4.5:1, no `opacity` fading to dim text (use a real muted colour).

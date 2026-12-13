@@ -42,6 +42,7 @@ Frontend (`wo/b03b-lab-ui`):
 | `frontend/tests/labSlots.test.mjs`, `frontend/tests/lifecycle.test.mjs`, `frontend/tests/prReview.test.mjs`, `frontend/tests/labResult.test.mjs` | new: the repo has no vitest; logic tests are `node --test` files importing the `.ts` modules (Node 22 runs them), see `frontend/tests/isolation.test.mjs` |
 | `frontend/src/components/lab/labResult.ts`, `frontend/src/components/lab/prReview.ts` | new: pure logic (problem formatting, mark matching) so it is testable without a DOM |
 | `scripts/export_lab_slot_vectors.py` | new: writes the shared test vectors (§ 4) |
+| `frontend/src/lib/__fixtures__/lab-slots.json` | new: the vectors file that script writes (committed) |
 
 ## Do not touch
 

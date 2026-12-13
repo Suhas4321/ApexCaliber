@@ -21,6 +21,11 @@ EVENT_NAMES = {
     "mixed_review_finished",
     "pattern_hints_toggled",
     "skip_check_taken",
+    # WO-B03b lab UI (props are flat: lists are comma-joined strings, each value at most 120 chars)
+    "docs_opened",
+    "lifecycle_predicted",
+    "pr_marks",
+    "ladder_rung",
 }
 
 
