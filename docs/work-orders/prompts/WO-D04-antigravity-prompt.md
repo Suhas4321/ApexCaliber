@@ -25,7 +25,7 @@ Always use `backend/.venv/bin/python`. Never push, never merge, never touch `bac
 1. `lab_replica.py` + `test_lab_replica.py`: leader log, followers with applied position, `replicate(follower, n)`, read routing `{via, min_position}`, `stale` flag. Lag is in **log entries**, never time. Tests: stale read right after a write fixed by a position token; monotonic reads broken by random routing and fixed by sticky routing; consistent-prefix example. Also the failover function from spec item 2.
 2. `lab_durable.py` + `test_lab_durable.py`: step history, `crash` after step k, `resume` replays recorded results without calling the activity, detector for `datetime`/`time`/`random` inside the workflow body and for a changed step order; activity stubs count their calls ("debited once").
 3. Harness and schema glue: expose `replica` and `durable_log`; scenario step kinds `replicate`, `crash`, `resume`; `Lab.fixtures` literal gains both names.
-4. Timing note: measure and write into a `## Result` section of the order file (run, do not estimate).
+4. Timing note: measure and put the numbers in your report (run, do not estimate; Claude records them in the order).
 
 ## Rules for this order
 - Same self-contained rule as D03: standard library only, no `app.*` imports in the two new modules.
@@ -46,7 +46,7 @@ backend/.venv/bin/python scripts/review_gate.py WO-D04 wo/d04-replica-durable --
 ```bash
 git diff --name-only main...HEAD
 ```
-The last list must contain only files from the order's table. Then set the status in the order header and its `QUEUE.md` row to `implemented <date>, awaiting Claude review`. Do not edit `HANDOFF.md` or `MASTER_PLAN.md`.
+The last list must contain only files from the order's table. Then set **only** the order's row in `docs/work-orders/QUEUE.md` to `implemented <date>, awaiting Claude review`. Do **not** edit the order file itself, `HANDOFF.md` or `MASTER_PLAN.md`: Claude records the result and timing there after review (the order file is not in its own file table, so editing it fails gate G3).
 
 ## Report format (short, plain)
 1. One line per commit with hash. 2. Pasted output of every command in "Before you say done". 3. Anything not finished or any check that fails, named exactly. 4. Every choice the order did not decide, one line each. 5. Any number you quote must come from a command you ran (`python3 -I`); never estimate.

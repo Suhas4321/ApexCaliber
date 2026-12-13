@@ -37,7 +37,8 @@ Not in the queue on purpose (never pick these; they need the owner first): WO-B0
 
 - One worktree and branch per order, cut from **current `main`** (each prompt gives the commands). Never stack an order on another unmerged branch: several orders edit `lab_harness.py` and `content_schema.py`, so stacking causes conflicts.
 - Never push. Never merge. Never touch `backend/patternforge.db` (run `md5sum` before and after if you touch anything near it). Never commit `.claude/launch.json` or any `*.pdf`.
-- Touch only the files in the order's table. A needed file not in the table: stop and ask.
+- Touch only the files in the order's table. The order file itself, `HANDOFF.md` and `MASTER_PLAN.md` are Claude's: never edit them (only your row in `QUEUE.md`).
+- Queue order is a default, not a lock: if the first order is blocked, the next ready one may be picked, but say which you picked and why. A needed file not in the table: stop and ask.
 - Do not weaken a test or a validator to make it pass. If a check fails and you cannot fix it inside the rules, stop and paste the exact output.
 - Every number you report comes from a command you ran. Docs facts (signatures, engine behaviour) come from the official page fetched now, with the date; never from memory.
 - No UI work, no lesson YAML, unless the order's table lists it.
