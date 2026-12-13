@@ -991,6 +991,13 @@ def run_scenario(code, scenario, timeout, index, fixtures=None, lab_meta=None):
                 problems = asyncio.run(run_steps(app, scenario, fake, http_log))
                 if db_inst is not None:
                     problems += _check_db_expectations(scenario, db_inst)
+                    if scenario.get("max_queries") is not None:
+                        extra["db_queries"] = db_inst.stats.queries
+                    if scenario.get("query_plan"):
+                        extra["query_plans"] = [
+                            {"sql": item["sql"], "contains": item["contains"], "plan": db_inst.query_plan(item["sql"])}
+                            for item in scenario["query_plan"]
+                        ]
     except ScenarioTimeout:
         error = {"type": "TimeLimitExceeded", "message": f"scenario took longer than {timeout}s (infinite loop?)"}
     except Exception as exc:

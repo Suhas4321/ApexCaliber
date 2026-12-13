@@ -104,11 +104,41 @@ def _check_explore_result(content: QuestionContent, result: dict, *, role: str) 
     return errors, notes
 
 
+def _check_sqlite_result(content: QuestionContent, sol_res: dict, starter_res: dict) -> list[str]:
+    """Validate § B5 rules: query_plan is non-vacuous and max_queries separates starter from solution."""
+    errors: list[str] = []
+    if sol_res.get("compile_error") or sol_res.get("fatal_error"):
+        return errors
+    if starter_res.get("compile_error") or starter_res.get("fatal_error"):
+        return errors
+
+    for i, sc in enumerate(content.lab.scenarios):
+        sol_r = sol_res["results"][i]
+        st_r = starter_res["results"][i]
+        if sc.query_plan:
+            for qp, st_qp in zip(sc.query_plan, st_r.get("query_plans", [])):
+                if qp.contains in st_qp.get("plan", ""):
+                    errors.append(
+                        f"scenario {sc.name!r}: query_plan {qp.contains!r} already matches starter code (vacuous check)"
+                    )
+        if sc.max_queries is not None and not st_r.get("error"):
+            st_q = st_r.get("db_queries")
+            sol_q = sol_r.get("db_queries")
+            if sol_q is not None and sol_q > sc.max_queries:
+                errors.append(f"scenario {sc.name!r}: solution ran {sol_q} queries > max_queries={sc.max_queries}")
+            if content.kind == "review" and st_q is not None and st_q <= sc.max_queries:
+                errors.append(
+                    f"scenario {sc.name!r}: broken PR ran {st_q} queries <= max_queries={sc.max_queries}"
+                )
+    return errors
+
+
 def validate_lab(content: QuestionContent, runner_type: str, content_dict: dict, fn: dict) -> list[str]:
     """Lab rules on top of the reference check: the stub or the broken PR must really fail."""
     from app.content_schema import lab_slots, lab_with_slot
     errors = []
     has_explore = any(s.schedule == "explore" for s in content.lab.scenarios)
+    has_sqlite = "sqlite" in content.lab.fixtures
     if content.kind == "review":
         starter_res = _run_lab(content_dict, content.starter_code)
         if starter_res.get("compile_error") or starter_res.get("fatal_error"):
@@ -119,6 +149,9 @@ def validate_lab(content: QuestionContent, runner_type: str, content_dict: dict,
             if has_explore:
                 exp_errs, _ = _check_explore_result(content, starter_res, role="starter")
                 errors += exp_errs
+            if has_sqlite:
+                sol_res = _run_lab(content_dict, content.solution.code)
+                errors += _check_sqlite_result(content, sol_res, starter_res)
         for bug in content.bugs:
             if bug.fails not in failing:
                 errors.append(f"broken PR does not fail {bug.fails!r} (bug at line {bug.line}: {bug.label})")
@@ -133,6 +166,9 @@ def validate_lab(content: QuestionContent, runner_type: str, content_dict: dict,
         if has_explore:
             exp_errs, _ = _check_explore_result(content, starter_res, role="starter")
             errors += exp_errs
+        if has_sqlite:
+            sol_res = _run_lab(content_dict, content.solution.code)
+            errors += _check_sqlite_result(content, sol_res, starter_res)
     if not failing:
         errors.append("the starter code already passes every check")
 

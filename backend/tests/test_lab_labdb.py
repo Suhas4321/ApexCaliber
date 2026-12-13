@@ -10,9 +10,12 @@ from pydantic import ValidationError
 from sqlalchemy import ForeignKey, Integer, String, select
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, selectinload
 
-from app.content_schema import Lab
+from app.content_schema import Lab, QuestionContent
 from app.runner import lab_harness
+from app.runner.dispatcher import dispatch_run
 from app.runner.fastapi_runner import check_source, run_fastapi_lab
+
+ROOT = Path(__file__).resolve().parents[2]
 
 SCHEMA_CREDIT = """
 CREATE TABLE limits (
@@ -282,3 +285,284 @@ async def ext():
     for r in res["results"]:
         assert not r["passed"], r
         assert "got 500" in r["actual"], r
+
+
+def test_e2e_engine_isolation_n_plus_one_and_query_plan():
+    schema = """
+    CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE books (id INTEGER PRIMARY KEY, author_id INTEGER NOT NULL, title TEXT NOT NULL);
+    """
+    seed = """
+    INSERT INTO authors (id, name) VALUES (1, 'Asha'), (2, 'Ravi'), (3, 'Meera');
+    INSERT INTO books (id, author_id, title) VALUES
+      (1, 1, 'B1'), (2, 1, 'B2'), (3, 2, 'B3'), (4, 3, 'B4');
+    """
+    base_app = '''
+from fastapi import FastAPI
+from sqlalchemy import ForeignKey, Integer, String, select, text
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, selectinload
+import labdb
+
+app = FastAPI()
+
+class Base(DeclarativeBase):
+    pass
+
+class Author(Base):
+    __tablename__ = "authors"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    books: Mapped[list["Book"]] = relationship(back_populates="author")
+
+class Book(Base):
+    __tablename__ = "books"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    author_id: Mapped[int] = mapped_column(ForeignKey("authors.id"))
+    title: Mapped[str] = mapped_column(String)
+    author: Mapped[Author] = relationship(back_populates="books")
+
+@app.post("/authors")
+def add_author():
+    with labdb.SessionLocal() as s:
+        s.execute(text("INSERT INTO authors (id, name) VALUES (4, 'Kiran')"))
+        s.commit()
+    return {"added": True}
+
+@app.get("/authors")
+def list_authors():
+    with labdb.SessionLocal() as s:
+        authors = s.scalars(select(Author)%s).all()
+        return [{"name": a.name, "books": len(a.books)} for a in authors]
+'''
+    lazy_app = base_app % ""
+    eager_app = (
+        base_app % ".options(selectinload(Author.books))"
+    ).replace(
+        "app = FastAPI()",
+        "app = FastAPI()\nwith labdb.engine.begin() as _c:\n    _c.execute(text('CREATE INDEX idx_books_author ON books(author_id)'))",
+    )
+
+    lab = Lab.model_validate({
+        "domain": "library catalog",
+        "fixtures": ["sqlite"],
+        "schema_sql": schema,
+        "seed_sql": seed,
+        "scenarios": [
+            {
+                "name": "mutate db",
+                "steps": [{"request": {"method": "POST", "path": "/authors"}, "expect": {"status": 200}}],
+                "db_expect": [{"sql": "SELECT COUNT(*) FROM authors", "rows": [[4]]}],
+            },
+            {
+                "name": "isolated seed and no N+1",
+                "steps": [{"request": {"path": "/authors"}, "expect": {"status": 200}}],
+                "db_expect": [{"sql": "SELECT COUNT(*) FROM authors", "rows": [[3]]}],
+                "max_queries": 3,
+                "query_plan": [{"sql": "SELECT title FROM books WHERE author_id = 1", "contains": "USING INDEX idx_books_author"}],
+            },
+        ],
+    }).model_dump()
+
+    res_lazy = dispatch_run("fastapi_lab", lazy_app, {"lab": lab}, {}, [])
+    assert res_lazy["results"][0]["passed"] is True
+    assert res_lazy["results"][1]["passed"] is False
+    assert "max_queries exceeded: limit 3, actual 4" in res_lazy["results"][1]["actual"]
+    assert "USING INDEX idx_books_author" in res_lazy["results"][1]["actual"]
+
+    res_eager = dispatch_run("fastapi_lab", eager_app, {"lab": lab}, {}, [])
+    assert [r["passed"] for r in res_eager["results"]] == [True, True], res_eager
+
+
+def test_e2e_lost_update_three_fixes_rollback_and_five_repeats():
+    template = '''
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+import labdb
+
+app = FastAPI()
+
+class Req(BaseModel):
+    amount: int
+
+@app.post("/disburse", status_code=201)
+async def disburse(req: Req):
+    async with labdb.transaction() as tx:
+%s
+    return {"ok": True}
+
+@app.post("/fail-tx")
+async def fail_tx():
+    try:
+        async with labdb.transaction() as tx:
+            await tx.execute("UPDATE limits SET used = 99999 WHERE id = ?", ("acme",))
+            raise RuntimeError("boom")
+    except RuntimeError:
+        return {"rolled_back": True}
+'''
+    rmw_body = '''        row = await tx.fetchone("SELECT limit_amt, used FROM limits WHERE id = ?", ("acme",))
+        if row[1] + req.amount > row[0]:
+            raise HTTPException(409)
+        await tx.execute("UPDATE limits SET used = ? WHERE id = ?", (row[1] + req.amount, "acme"))'''
+
+    atomic_body = '''        rc = await tx.execute(
+            "UPDATE limits SET used = used + ? WHERE id = ? AND used + ? <= limit_amt",
+            (req.amount, "acme", req.amount),
+        )
+        if rc == 0:
+            raise HTTPException(409)'''
+
+    optimistic_body = '''        row = await tx.fetchone("SELECT limit_amt, used, version FROM limits WHERE id = ?", ("acme",))
+        if row[1] + req.amount > row[0]:
+            raise HTTPException(409)
+        rc = await tx.execute(
+            "UPDATE limits SET used = used + ?, version = version + 1 WHERE id = ? AND version = ?",
+            (req.amount, "acme", row[2]),
+        )
+        if rc == 0:
+            raise HTTPException(409)'''
+
+    for_update_body = '''        row = await tx.fetchone("SELECT limit_amt, used FROM limits WHERE id = ?", ("acme",), for_update=True)
+        if row[1] + req.amount > row[0]:
+            raise HTTPException(409)
+        await tx.execute("UPDATE limits SET used = ? WHERE id = ?", (row[1] + req.amount, "acme"))'''
+
+    lab = Lab.model_validate({
+        "domain": "fintech lending",
+        "fixtures": ["sqlite"],
+        "schema_sql": SCHEMA_CREDIT,
+        "seed_sql": SEED_CREDIT,
+        "scenarios": [
+            {
+                "name": "concurrent disburse",
+                "steps": [{"request": {"method": "POST", "path": "/disburse", "body": {"amount": 30000}}, "expect": {}}],
+                "concurrent": 2,
+                "status_counts": {"201": 1, "409": 1},
+                "db_expect": [{"sql": "SELECT used FROM limits WHERE id = 'acme'", "rows": [[30000]]}],
+            },
+            {
+                "name": "rollback discards writes",
+                "steps": [{"request": {"method": "POST", "path": "/fail-tx"}, "expect": {"status": 200}}],
+                "db_expect": [{"sql": "SELECT used FROM limits WHERE id = 'acme'", "rows": [[0]]}],
+            },
+        ],
+    }).model_dump()
+
+    res_rmw = dispatch_run("fastapi_lab", template % rmw_body, {"lab": lab}, {}, [])
+    assert res_rmw["results"][0]["passed"] is False
+    assert "expected {'201': 1, '409': 1}, got {'201': 2}" in res_rmw["results"][0]["actual"]
+    assert res_rmw["results"][1]["passed"] is True
+
+    for body in (atomic_body, optimistic_body, for_update_body):
+        res_fix = dispatch_run("fastapi_lab", template % body, {"lab": lab}, {}, [])
+        assert [r["passed"] for r in res_fix["results"]] == [True, True], res_fix
+
+    # 5 repeated runs identical (excluding runtime_ms)
+    runs = []
+    for _ in range(5):
+        r = dispatch_run("fastapi_lab", template % for_update_body, {"lab": lab}, {}, [])
+        runs.append([{k: v for k, v in item.items() if k != "runtime_ms"} for item in r["results"]])
+    assert all(x == runs[0] for x in runs[1:])
+
+
+def test_validate_content_sqlite_plan_and_max_queries_checks():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        import validate_content
+    finally:
+        sys.path.pop(0)
+
+    schema = """
+    CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE books (id INTEGER PRIMARY KEY, author_id INTEGER NOT NULL, title TEXT NOT NULL);
+    """
+    seed = """
+    INSERT INTO authors (id, name) VALUES (1, 'Asha'), (2, 'Ravi'), (3, 'Meera');
+    INSERT INTO books (id, author_id, title) VALUES (1, 1, 'B1'), (2, 2, 'B2'), (3, 3, 'B3');
+    """
+    broken_pr = '''
+from fastapi import FastAPI
+from sqlalchemy import ForeignKey, Integer, String, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+import labdb
+
+app = FastAPI()
+
+class Base(DeclarativeBase):
+    pass
+
+class Author(Base):
+    __tablename__ = "authors"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    books: Mapped[list["Book"]] = relationship(back_populates="author")
+
+class Book(Base):
+    __tablename__ = "books"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    author_id: Mapped[int] = mapped_column(ForeignKey("authors.id"))
+    title: Mapped[str] = mapped_column(String)
+    author: Mapped[Author] = relationship(back_populates="books")
+
+@app.get("/authors")
+def list_authors():
+    with labdb.SessionLocal() as s:
+        authors = s.scalars(select(Author)).all()
+        return [{"name": a.name, "books": len(a.books)} for a in authors]
+'''
+    fixed_pr = broken_pr.replace(
+        "from sqlalchemy import ForeignKey, Integer, String, select",
+        "from sqlalchemy import ForeignKey, Integer, String, select, text",
+    ).replace(
+        "from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship",
+        "from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, selectinload",
+    ).replace(
+        "app = FastAPI()",
+        "app = FastAPI()\nwith labdb.engine.begin() as _c:\n    _c.execute(text('CREATE INDEX idx_b ON books(author_id)'))",
+    ).replace(
+        "select(Author)",
+        "select(Author).options(selectinload(Author.books))",
+    )
+
+    def make_q(max_q: int, extra_schema: str = "") -> QuestionContent:
+        return QuestionContent.model_validate({
+            "slug": "n-plus-one-orm",
+            "lc": 9803,
+            "citadel_id": "backend_apis",
+            "runner_type": "fastapi_lab",
+            "concept": {"problem_it_solves": "a", "brute_force": "b", "brute_force_complexity": "c", "key_insight": "d", "real_world": "e"},
+            "statement": {"clean": "c", "oa_story": "o", "trigger_keywords": ["k"], "examples": [{"input": "i", "output": "o"}], "constraints": ["c"]},
+            "constraint_quiz": {"prompt": "p", "options": ["a", "b"], "answer": 0, "explanation": "e"},
+            "pattern_quiz": {"prompt": "p", "options": ["a", "b"], "answer": 0, "explanation": "e"},
+            "function": {"name": "app"},
+            "kind": "review",
+            "starter_code": broken_pr,
+            "hints": ["1", "2", "3"],
+            "solution": {"code": fixed_pr, "explanation": "e", "time": "t", "space": "s"},
+            "pitch_script": "p",
+            "twist": {"lc": 1, "title": "t", "why": "w"},
+            "bugs": [{"line": 27, "label": "N+1 lazy load", "fails": "no N+1"}],
+            "lab": {
+                "domain": "library catalog",
+                "fixtures": ["sqlite"],
+                "schema_sql": schema + extra_schema,
+                "seed_sql": seed,
+                "scenarios": [{
+                    "name": "no N+1",
+                    "steps": [{"request": {"path": "/authors"}, "expect": {"status": 200}}],
+                    "max_queries": max_q,
+                    "query_plan": [{"sql": "SELECT title FROM books WHERE author_id = 1", "contains": "USING INDEX idx_b"}],
+                }],
+            },
+        })
+
+    # Good: solution runs 3 <= 3 (1 CREATE INDEX + 2 selectinload) and creates idx_b; starter runs 4 > 3 and has no idx_b
+    errs_ok, _ = validate_content.validate(make_q(max_q=3))
+    assert errs_ok == [], errs_ok
+
+    # Vacuous query_plan: schema_sql already has idx_b, so starter already matches query_plan
+    errs_vac, _ = validate_content.validate(make_q(max_q=3, extra_schema="\nCREATE INDEX idx_b ON books(author_id);"))
+    assert any("vacuous" in e for e in errs_vac), errs_vac
+
+    # max_queries too high: starter runs 4 <= 5
+    errs_mq, _ = validate_content.validate(make_q(max_q=5))
+    assert any("broken PR ran 4 queries <= max_queries=5" in e for e in errs_mq), errs_mq
