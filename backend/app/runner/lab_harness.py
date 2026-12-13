@@ -10,11 +10,29 @@ import contextlib
 import io
 import json
 import math
+import os
 import signal
 import sys
 import time
 import traceback
 import types
+
+
+def _load_runner_modules():
+    here = os.path.dirname(os.path.abspath(__file__))
+    sys.path.insert(0, here)
+    try:
+        import lab_mvcc
+        import lab_sched
+        return lab_sched, lab_mvcc
+    finally:
+        if sys.path and sys.path[0] == here:
+            sys.path.pop(0)
+        elif here in sys.path:
+            sys.path.remove(here)
+
+
+lab_sched, lab_mvcc = _load_runner_modules()
 
 class ScenarioTimeout(BaseException):
     pass
@@ -122,7 +140,7 @@ class FakeRedis:
         return len(self.z.get(k, {}))
 
     async def ping(self):
-        await asyncio.sleep(0)
+        await _redis_yield()
         return True
 
     async def eval(self, *a, **k):
@@ -135,11 +153,21 @@ class FakeRedis:
         return None
 
 
+async def _redis_yield():
+    sched = CURRENT.get("scheduler")
+    if sched is not None:
+        sid = sched.current_session()
+        if sid is not None:
+            await sched.step(sid)
+            return
+    await asyncio.sleep(0)
+
+
 def _make_async(name):
     sync = getattr(FakeRedis, "_" + name)
 
     async def command(self, *args, **kwargs):
-        await asyncio.sleep(0)
+        await _redis_yield()
         return sync(self, *args, **kwargs)
     command.__name__ = name
     return command
@@ -166,7 +194,7 @@ class FakePipeline:
         return queue
 
     async def execute(self):
-        await asyncio.sleep(0)
+        await _redis_yield()
         out = [getattr(self.r, "_" + n)(*a, **k) for n, a, k in self.queue]
         self.queue = []
         return out
@@ -178,11 +206,11 @@ class FakePipeline:
         return False
 
 
-CURRENT = {"redis": FakeRedis()}
+CURRENT = {"redis": FakeRedis(), "scheduler": None}
 
 
-def install_stubs():
-    """`requests` blocks like the real one; `redis.asyncio` hands out the scenario's FakeRedis."""
+def install_stubs(fixtures=None):
+    """`requests` blocks like the real one; `redis.asyncio` hands out the scenario's FakeRedis; `mvcc` if enabled."""
     requests = types.ModuleType("requests")
 
     class Response:
@@ -212,6 +240,15 @@ def install_stubs():
     aio.from_url = lambda url, **kw: make(**kw)
     redis.asyncio = aio
     sys.modules["redis"], sys.modules["redis.asyncio"] = redis, aio
+
+    if fixtures is not None and "mvcc" in fixtures:
+        mvcc = types.ModuleType("mvcc")
+        mvcc.db = lab_mvcc.db
+        mvcc.SerializationFailure = lab_mvcc.SerializationFailure
+        mvcc.DeadlockDetected = lab_mvcc.DeadlockDetected
+        sys.modules["mvcc"] = mvcc
+    else:
+        sys.modules.pop("mvcc", None)
 
 
 # ── Checking ──
@@ -266,6 +303,19 @@ async def send(client, req):
     return resp, body
 
 
+def _check_redis_expectations(scenario, fake):
+    problems = []
+    for key, want in scenario.get("redis", {}).items():
+        have = fake.d.get(key)
+        if have != want:
+            problems.append(f"Redis key {key!r}: expected {want!r}, found {have!r}")
+    for key, want in scenario.get("redis_ttl", {}).items():
+        have = fake._ttl(key)
+        if have != want:
+            problems.append(f"Redis TTL of {key!r}: expected {want}, found {have}")
+    return problems
+
+
 async def run_steps(app, scenario, fake, http_log):
     import httpx
     problems = []
@@ -304,21 +354,114 @@ async def run_steps(app, scenario, fake, http_log):
     if scenario.get("min_heartbeat") and counter[0] < scenario["min_heartbeat"]:
         problems.append(f"the event loop was blocked: other tasks ran {counter[0]} times, need at least "
                         f"{scenario['min_heartbeat']} (a blocking call inside `async def`?)")
-    for key, want in scenario.get("redis", {}).items():
-        have = fake.d.get(key)
-        if have != want:
-            problems.append(f"Redis key {key!r}: expected {want!r}, found {have!r}")
-    for key, want in scenario.get("redis_ttl", {}).items():
-        have = fake._ttl(key)
-        if have != want:
-            problems.append(f"Redis TTL of {key!r}: expected {want}, found {have}")
+    problems += _check_redis_expectations(scenario, fake)
     return problems
 
 
-def run_scenario(code, scenario, timeout, index):
+async def run_scheduled_sessions(compiled_code, scenario, fixtures):
+    import httpx
+
+    sessions = scenario["sessions"]
+    session_ids = [s["id"] for s in sessions]
+    allowed_by_id = {
+        s["id"]: set(s.get("allowed_status") or [200, 201, 204, 409, 429])
+        for s in sessions
+    }
+    seed = scenario.get("seed") or {}
+    invariant_expr = scenario.get("invariant")
+    compiled_inv = lab_sched.compile_invariant(invariant_expr) if invariant_expr else None
+
+    async def run_one(sched):
+        fake = FakeRedis()
+        CURRENT["redis"] = fake
+        CURRENT["scheduler"] = sched
+        mvcc_db = lab_mvcc.MVCC(seed, scheduler=sched)
+        lab_mvcc.db.bind(mvcc_db)
+
+        namespace = {"__name__": "lab_app"}
+        exec(compiled_code, namespace)
+        app = namespace.get("app")
+        if app is None:
+            raise AttributeError("your code must define a FastAPI object called `app`")
+
+        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://lab") as client:
+            pairs = await sched.run({s["id"]: send(client, s["request"]) for s in sessions})
+
+        sched_str = " ".join(sched.trace)
+        tables = mvcc_db.snapshot_committed()
+        responses = {
+            s["id"]: {"status": pairs[s["id"]][0].status_code, "json": pairs[s["id"]][1]}
+            for s in sessions
+        }
+        status_summary = ", ".join(f"{s['id']}: {responses[s['id']]['status']}" for s in sessions)
+        http_entries = [log_entry(s["request"], pairs[s["id"]][0], pairs[s["id"]][1]) for s in sessions]
+
+        reasons = []
+        for s in sessions:
+            sid = s["id"]
+            st_code = responses[sid]["status"]
+            if st_code not in allowed_by_id[sid]:
+                reasons.append(f"session {sid} returned status {st_code} (allowed {sorted(allowed_by_id[sid])})")
+        if compiled_inv is not None:
+            try:
+                inv_ok = lab_sched.eval_invariant(compiled_inv, tables=tables, responses=responses, redis=dict(fake.d))
+            except Exception as exc:
+                reasons.append(f"{invariant_expr} raised {type(exc).__name__}: {exc}")
+            else:
+                if not inv_ok:
+                    reasons.append(f"{invariant_expr} is False")
+        reasons += _check_redis_expectations(scenario, fake)
+        if reasons:
+            msg = f"violated in schedule {sched_str}: {'; '.join(reasons)}; {status_summary}"
+            return False, sched_str, msg, http_entries
+        return True, sched_str, None, http_entries
+
+    try:
+        if scenario["schedule"] == "fixed":
+            sched = lab_sched.Scheduler(
+                session_ids,
+                mode="fixed",
+                order=scenario["order"],
+                deadlock_exc=lab_mvcc.DeadlockDetected,
+            )
+            ok, sched_str, msg, http_entries = await run_one(sched)
+            problems = [] if ok else [msg]
+            return problems, http_entries, {
+                "schedules": 1,
+                "violating_schedules": 0 if ok else 1,
+                "first_violation": None if ok else sched_str,
+            }
+
+        runs = await lab_sched.explore(
+            session_ids,
+            run_one,
+            deadlock_exc=lab_mvcc.DeadlockDetected,
+        )
+        violations = [(sched_str, msg, http_entries) for _, (ok, sched_str, msg, http_entries) in runs if not ok]
+        if violations:
+            first_sched, first_msg, first_http = violations[0]
+            return [first_msg], first_http, {
+                "schedules": len(runs),
+                "violating_schedules": len(violations),
+                "first_violation": first_sched,
+            }
+        first_http = runs[0][1][3] if runs else []
+        return [], first_http, {
+            "schedules": len(runs),
+            "violating_schedules": 0,
+            "first_violation": None,
+        }
+    finally:
+        CURRENT["scheduler"] = None
+
+
+def run_scenario(code, scenario, timeout, index, fixtures=None):
     fake = FakeRedis()
     CURRENT["redis"] = fake
+    CURRENT["scheduler"] = None
     out, http_log, error, problems = io.StringIO(), [], None, []
+    extra = {}
     started = time.perf_counter()
 
     def on_alarm(signum, frame):
@@ -327,28 +470,39 @@ def run_scenario(code, scenario, timeout, index):
     signal.alarm(timeout)
     try:
         with contextlib.redirect_stdout(out):
-            namespace = {"__name__": "lab_app"}
-            exec(compile(code, "<user_code>", "exec"), namespace)
-            app = namespace.get("app")
-            if app is None:
-                raise AttributeError("your code must define a FastAPI object called `app`")
-            problems = asyncio.run(run_steps(app, scenario, fake, http_log))
+            compiled_code = compile(code, "<user_code>", "exec")
+            if scenario.get("sessions"):
+                problems, http_log, extra = asyncio.run(run_scheduled_sessions(compiled_code, scenario, fixtures or []))
+            else:
+                if fixtures and "mvcc" in fixtures:
+                    lab_mvcc.db.bind(lab_mvcc.MVCC(scenario.get("seed") or {}))
+                namespace = {"__name__": "lab_app"}
+                exec(compiled_code, namespace)
+                app = namespace.get("app")
+                if app is None:
+                    raise AttributeError("your code must define a FastAPI object called `app`")
+                problems = asyncio.run(run_steps(app, scenario, fake, http_log))
     except ScenarioTimeout:
         error = {"type": "TimeLimitExceeded", "message": f"scenario took longer than {timeout}s (infinite loop?)"}
     except Exception as exc:
         error = {"type": type(exc).__name__, "message": str(exc), "traceback": traceback.format_exc()[-1500:]}
     finally:
         signal.alarm(0)
+        CURRENT["scheduler"] = None
     passed = error is None and not problems
     actual = True if passed else ("; ".join(problems) if problems else f"{error['type']}: {error['message']}")
-    return {"index": index, "passed": passed, "expected": True, "actual": actual, "error": error,
-            "stdout": out.getvalue()[-2000:], "runtime_ms": round((time.perf_counter() - started) * 1000, 2), "http": http_log}
+    res = {"index": index, "passed": passed, "expected": True, "actual": actual, "error": error,
+           "stdout": out.getvalue()[-2000:], "runtime_ms": round((time.perf_counter() - started) * 1000, 2), "http": http_log}
+    res.update(extra)
+    return res
 
 
 def main(payload_path, result_path):
     payload = json.load(open(payload_path))
-    install_stubs()
-    results = [run_scenario(payload["code"], sc, payload["scenario_timeout"], i) for i, sc in enumerate(payload["lab"]["scenarios"])]
+    fixtures = payload["lab"].get("fixtures", [])
+    install_stubs(fixtures)
+    results = [run_scenario(payload["code"], sc, payload["scenario_timeout"], i, fixtures=fixtures)
+               for i, sc in enumerate(payload["lab"]["scenarios"])]
     json.dump({"compile_error": None, "fatal_error": None, "results": results, "trace": None}, open(result_path, "w"))
 
 

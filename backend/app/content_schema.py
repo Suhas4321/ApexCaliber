@@ -4,10 +4,13 @@ Every content file is validated against these models when the backend loads cont
 scripts/validate_content.py, which additionally executes the reference solutions.
 """
 
+import ast
 import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.runner.lab_sched import InvariantError, compile_invariant
 
 # Argument / return types understood by the runner harness. "any" means plain JSON values.
 ValueType = Literal[
@@ -327,9 +330,17 @@ class LabStep(Strict):
         return self
 
 
+class LabSession(Strict):
+    """One concurrent HTTP session in a scheduled concurrency scenario."""
+
+    id: str = Field(min_length=1, max_length=16)
+    request: LabRequest
+    allowed_status: list[int] = Field(default_factory=lambda: [200, 201, 204, 409, 429])
+
+
 class LabScenario(Strict):
     name: str = Field(min_length=3, max_length=80)
-    steps: list[LabStep] = Field(min_length=1)
+    steps: list[LabStep] = Field(default_factory=list)
     # Send the single request step this many times at once (asyncio.gather).
     concurrent: int = Field(default=1, ge=1, le=50)
     status_counts: dict[str, int] = Field(default_factory=dict)   # concurrent only: {"200": 3, "429": 7}
@@ -337,9 +348,47 @@ class LabScenario(Strict):
     min_heartbeat: int | None = Field(default=None, ge=1)
     redis: dict[str, str] = Field(default_factory=dict)      # expected FakeRedis values after the steps
     redis_ttl: dict[str, int] = Field(default_factory=dict)  # expected remaining TTL (seconds) after the steps
+    # Scheduled concurrency scenario fields (WO-D03).
+    seed: dict[str, dict[str, dict[str, Any]]] = Field(default_factory=dict)
+    sessions: list[LabSession] = Field(default_factory=list)
+    schedule: Literal["fixed", "explore"] | None = None
+    order: list[str] = Field(default_factory=list)
+    invariant: str | None = None
 
     @model_validator(mode="after")
     def _shape(self):
+        if bool(self.steps) == bool(self.sessions):
+            raise ValueError(f"{self.name}: a scenario must define either steps or sessions (not both)")
+
+        if self.invariant is not None:
+            try:
+                compile_invariant(self.invariant)
+            except InvariantError as exc:
+                raise ValueError(f"{self.name}: invalid invariant: {exc}") from exc
+
+        if self.sessions:
+            if self.concurrent != 1 or self.status_counts or self.min_heartbeat is not None:
+                raise ValueError(f"{self.name}: sessions cannot be combined with concurrent, status_counts, or min_heartbeat")
+            ids = [s.id for s in self.sessions]
+            if len(set(ids)) != len(ids):
+                raise ValueError(f"{self.name}: session ids must be unique")
+            if self.schedule is None:
+                raise ValueError(f"{self.name}: a sessions scenario requires schedule ('fixed' or 'explore')")
+            if self.schedule == "fixed":
+                if not self.order:
+                    raise ValueError(f"{self.name}: schedule='fixed' requires a non-empty order")
+                unknown = [sid for sid in self.order if sid not in ids]
+                if unknown:
+                    raise ValueError(f"{self.name}: order references unknown session ids {unknown}")
+            else:
+                if self.order:
+                    raise ValueError(f"{self.name}: schedule='explore' must not set order")
+                if not self.invariant:
+                    raise ValueError(f"{self.name}: schedule='explore' requires an invariant")
+            return self
+
+        if self.schedule is not None or self.order or self.invariant is not None:
+            raise ValueError(f"{self.name}: schedule, order, and invariant require sessions")
         reqs = [s for s in self.steps if s.request is not None]
         if self.concurrent > 1:
             if len(self.steps) != 1 or len(reqs) != 1:
@@ -363,7 +412,7 @@ class LabBug(Strict):
 
 class Lab(Strict):
     domain: str = Field(min_length=3, max_length=40)   # "e-commerce checkout", "fintech wallet"; A and B must differ
-    fixtures: list[Literal["fake_redis"]] = Field(default_factory=list)
+    fixtures: list[Literal["fake_redis", "mvcc", "scheduler"]] = Field(default_factory=list)
     scenarios: list[LabScenario] = Field(min_length=1)
     rules: list[Literal["blocking_call_in_async", "cors_wildcard_credentials"]] = Field(default_factory=list)
 
@@ -374,6 +423,8 @@ class Lab(Strict):
             raise ValueError("scenario names must be unique")
         if len(set(self.rules)) != len(self.rules):
             raise ValueError("duplicate rule")
+        if any(s.sessions for s in self.scenarios) and "scheduler" not in self.fixtures:
+            raise ValueError("scenarios with `sessions` require `scheduler` in lab.fixtures")
         return self
 
     def check_names(self) -> list[str]:
@@ -434,6 +485,17 @@ class QuestionContent(Strict):
             raise ValueError("for a lab, leave tests out (they are made from the scenarios and rules)")
         if self.function.name != "app":
             raise ValueError("a lab's function.name must be 'app'")
+        if "mvcc" not in self.lab.fixtures:
+            for code_src in (self.starter_code, self.solution.code):
+                try:
+                    tree = ast.parse(code_src)
+                except SyntaxError:
+                    continue
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.Import) and any(a.name.split(".")[0] == "mvcc" for a in node.names):
+                        raise ValueError("code imports `mvcc`, which requires `mvcc` in lab.fixtures")
+                    if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "mvcc":
+                        raise ValueError("code imports `mvcc`, which requires `mvcc` in lab.fixtures")
         if self.kind == "review":
             if not self.bugs:
                 raise ValueError("a review lab lists its planted bugs")
