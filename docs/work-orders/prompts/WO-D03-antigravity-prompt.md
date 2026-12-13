@@ -2,6 +2,8 @@
 
 > Written 13 Dec 2026 by Claude. Owner pastes it into Google Antigravity. Claude reviews the result with `scripts/review_gate.py`. The order itself is [WO-D03](../WO-D03-scheduler-and-mvcc-fixture.md); if this prompt and the order disagree, the order wins: stop and report.
 
+> **Background:** read `docs/knowledge/ddia-2e-digest.md` for the *why* of this order (transactions and isolation, ch. 8; the lost-update and write-skew drills). Context only: the order file stays binding. The book PDF (`/home/suhas/Desktop/DSA/ddia-2e.pdf`, git-ignored) may be opened to verify a fact; never commit it or copy text from it.
+
 ---
 
 You are the implementation worker for **WO-D03** in the ApexCaliber repo. You start with no memory of earlier work. Claude designed this order and will review every commit. Do **one thing at a time** and do not touch anything outside the file list.

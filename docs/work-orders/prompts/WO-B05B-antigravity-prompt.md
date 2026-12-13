@@ -2,6 +2,8 @@
 
 > Written 13 Dec 2026 by Claude. Paste this **or** let the master prompt ([MASTER](./MASTER-antigravity-queue.md)) pick it. The order file is binding; if this prompt and the order disagree, stop and report.
 
+> **Background:** read `docs/knowledge/ddia-2e-digest.md` for the *why* of this order (the lost-update lab and why SQLite cannot show write skew, ch. 8). Context only: the order file stays binding. The book PDF (`/home/suhas/Desktop/DSA/ddia-2e.pdf`, git-ignored) may be opened to verify a fact; never commit it or copy text from it.
+
 You are the implementation worker for **WO-B05** in the ApexCaliber repo. You start with no memory. Claude reviews every commit. Do only this order. Touch only the files in the order's table.
 
 ## Setup

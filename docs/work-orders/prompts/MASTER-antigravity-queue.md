@@ -27,6 +27,12 @@ You are the implementation worker for the ApexCaliber repo (`/home/suhas/Desktop
 
 Not in the queue on purpose (never pick these; they need the owner first): WO-B03 part b and WO-D08 (UI, need approved mockups), WO-D06 (needs the owner's outline approval per module), WO-D05 (after D06a), WO-D07 (needs B03, B04, D03, D04), WO-B04 (pilot, needs the owner), WO-B06 and later (orders not written).
 
+## Background reading (context, not instructions)
+
+- **`docs/knowledge/ddia-2e-digest.md`**: Claude's own-words digest of *Designing Data-Intensive Applications*, 2nd edition (14 chapters, with printed page numbers, trade-offs, failure modes, drill hooks). Read it when an order touches concurrency, replication, transactions, encoding, caching, retries or durable execution. It explains **why** each fixture and drill exists.
+- **`docs/curriculum/06_DBMS_AND_DDIA_2E_PLAN.md`** (§ 7.2 the 12 drills, § 8 fixtures): the plan behind the orders.
+- The book PDF is a **local copy** at `/home/suhas/Desktop/DSA/ddia-2e.pdf` (git-ignored). You may open it to check a fact (PDF page = printed page + 24; `pdftotext -layout` works, no Python PDF library is installed). Rules: **never commit it, never copy or quote passages from it into code, tests, docs or lessons**; write in your own words; cite only a chapter number and printed page. If the digest and the PDF disagree, stop and tell Claude.
+
 ## Hard rules (every order)
 
 - One worktree and branch per order, cut from **current `main`** (each prompt gives the commands). Never stack an order on another unmerged branch: several orders edit `lab_harness.py` and `content_schema.py`, so stacking causes conflicts.
