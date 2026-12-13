@@ -1,6 +1,6 @@
 # WO-D02: Views API, progress sync, pattern mastery (SPEC ONLY)
 
-> **Status: written 13 Dec 2026 by Claude; not released; not started.** Plan: [06](../curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) § 3.5, § 4, § 5. Depends on WO-D01 merged. Backend only.
+> **Status: BUILT 13 Dec 2026 by Claude on `wo/d02-views-api` (cut from `main` after the B01+B02+D01 merge, owner yes). Unmerged.** Result notes at the end. Plan: [06](../curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) § 3.5, § 4, § 5. Depends on WO-D01 merged. Backend only.
 > **Who:** Antigravity drafts, Claude reviews (routine API work). **Branch:** `wo/d02-views-api`.
 > **Never touch** `backend/patternforge.db`; no new table (the real DB has no migration mechanism); tests use a scratch DB.
 
@@ -18,7 +18,8 @@ Read-only endpoints that list the three paces, the six patterns and the chapter 
 | `backend/app/main.py` | include the router |
 | `backend/tests/test_data_systems_api.py` | new |
 | `backend/tests/test_data_systems_progress_sync.py` | new |
-| `docs/work-orders/QUEUE.md`, `docs/curriculum/MASTER_PLAN.md`, `docs/HANDOFF.md` | status lines |
+| `docs/work-orders/WO-D02-views-api-and-progress-sync.md` | status line and result notes |
+| `docs/work-orders/QUEUE.md`, `docs/HANDOFF.md` | status lines |
 
 ## Spec
 
@@ -49,3 +50,12 @@ $PY scripts/validate_data_systems.py
 ## Questions for the owner
 
 1. Should planned (not yet built) lessons appear in the pace views greyed out, or be hidden until live? Default: shown greyed (honest about what is coming).
+
+## Result notes (13 Dec 2026)
+
+- Endpoints as specified: `/api/data-systems/paces`, `/paces/{id}`, `/patterns`, `/patterns/{id}`, `/chapters`. All read-only; no table, no migration, no write.
+- **Titles:** the registry has no titles. Live lessons use the lesson's title from the database; planned and new lessons get a placeholder made from the id (`title_is_placeholder: true`), so the UI can grey them out and must not show them as real titles.
+- **State:** `planned` (not built, or not in the database), `mastered`, `started` (a check passed), `available` (all database prerequisites mastered), `locked`. Locked/available reuse the existing `LessonPrerequisite` rows, the same rule the lesson endpoint's `ready` flag uses (a test compares them for all 37 live lessons).
+- **Pattern mastery** follows the owner-approved § 3.5 thresholds. Review labs do not exist yet, so `lab_pending` is always false and the highest level reachable today is `practised`; `spotted` and `strong` become reachable when WO-B03/B04 land (the function already takes the review count).
+- **Order:** fast7 and core30 are ordered by day, deep by pattern order; inside one day or pattern a prerequisite always comes first.
+- Not done here (not in scope): UI (WO-D08), any lesson or registry edit, any call to a write endpoint.

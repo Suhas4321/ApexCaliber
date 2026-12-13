@@ -333,3 +333,67 @@ class GuessOut(BaseModel):
 class EventIn(BaseModel):
     name: str
     props: dict[str, str | int | float | bool | None] = Field(default_factory=dict)
+
+
+# --- Data systems views (WO-D02): paces, patterns, DDIA 2E chapters over the registry ---
+
+class DsLessonOut(BaseModel):
+    id: str
+    title: str
+    title_is_placeholder: bool  # True when the lesson is not built yet and the title is made from its id
+    home_track: Literal["dbms", "backend"]
+    tier: Literal["A", "B", "C"]
+    status: Literal["planned", "live", "new"]
+    state: Literal["locked", "available", "started", "mastered", "planned"]
+    lab_pending: bool = False  # becomes real with the lab gate (WO-B03a); false until then
+    pattern: str
+    also_patterns: list[str] = []
+    chapters: list[int]
+    paces: list[str]
+    day: int | None = None  # the day in the pace being listed (fast7: 1..7, core30: 1..30)
+    drill: str | None = None
+    prerequisites: list[str]
+
+
+class DsDayOut(BaseModel):
+    day: int
+    review: bool
+    lessons: list[str]  # lesson ids, in order
+
+
+class DsPaceSummaryOut(BaseModel):
+    id: Literal["fast7", "core30", "deep"]
+    title: str
+    lesson_count: int
+    available_count: int  # lessons that exist today (status live)
+    mastered_count: int
+    days: int | None
+
+
+class DsPaceOut(DsPaceSummaryOut):
+    lessons: list[DsLessonOut]
+    schedule: list[DsDayOut] = []
+
+
+class DsPatternSummaryOut(BaseModel):
+    id: str
+    name: str
+    priority: Literal["core", "important"]
+    order: int
+    requires: list[str]
+    drills: list[str]
+    lesson_count: int
+    core30_count: int
+    mastered_count: int
+    mastery: Literal["none", "started", "practised", "spotted", "strong"]
+
+
+class DsPatternOut(DsPatternSummaryOut):
+    lessons: list[DsLessonOut]
+
+
+class DsChapterOut(BaseModel):
+    chapter: int
+    title: str
+    lesson_count: int
+    lessons: list[str]

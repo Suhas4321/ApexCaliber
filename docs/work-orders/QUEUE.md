@@ -41,15 +41,15 @@ Plan: [05a](../curriculum/05a_FASTAPI_ACTIVE_LOOP_PLAN.md) and [05b roadmap](../
 
 | # | Who | What | Depends on | Status |
 | :-: | :-: | :--- | :--- | :--- |
-| WO-B01 | C | [Lab schema and validators](./WO-B01-lab-schema-validators.md) | none | **built 12 Dec** (`c2ac65d`); `review_gate.py WO-B01 c2ac65d --base 87c14de`: **7/7 pass** (132 tests); unmerged |
-| WO-B02 | C | [`fastapi_lab` runner + FakeRedis](./WO-B02-fastapi-lab-runner.md) | B01 | **built 12 Dec** (`137bd1a`); `review_gate.py WO-B02 137bd1a --base c2ac65d`: **7/7 pass** (158 tests); unmerged |
+| WO-B01 | C | [Lab schema and validators](./WO-B01-lab-schema-validators.md) | none | **built 12 Dec** (`c2ac65d`); `review_gate.py WO-B01 c2ac65d --base 87c14de`: **7/7 pass** (132 tests); **merged to `main` 13 Dec** (`42ecb4e`) |
+| WO-B02 | C | [`fastapi_lab` runner + FakeRedis](./WO-B02-fastapi-lab-runner.md) | B01 | **built 12 Dec** (`137bd1a`); `review_gate.py WO-B02 137bd1a --base c2ac65d`: **7/7 pass** (158 tests); **merged to `main` 13 Dec** (`42ecb4e`) |
 | WO-B03 | W/C | [Lab UX, API additions, mastery gate](./WO-B03-lab-ux-and-mastery-gate.md) (3a backend, 3b UI) | B01, B02 merged; UI-B1 mockups approved for 3b | **written, not released** |
 | UI-B1 | C | References and mockups of the lab components (docs drawer, slot editor, result panel, PR review, lifecycle strip) | none | queued, owner picks first |
 | WO-B04 | W + C review | [Pilot: 3 lessons x (lesson + 2 labs)](./WO-B04-pilot-three-lessons.md) | B03a, B05a | **written, not released**; owner review stop after it |
 | WO-B05 | C | [Fixtures (faults, clock, LabDB) + legacy question archive](./WO-B05-sqlite-fixture-and-legacy-migration.md) (A, B, C) | B02 | **written, not released**; part C has a dry-run STOP |
 | WO-B06 to B15, UI-B2 | | Registry + validator + views, MVCC/replica fixtures, module content, simulators, legacy lesson migration (ladder in 05b § 8) | see 05b | **planned in 05b, orders not written** (write each when released) |
-| WO-D01 | C | [Data-systems registry, patterns, validator](./WO-D01-registry-and-validator.md) (rescopes B06 tags) | owner yes D1 to D12 (13 Dec) | **built 13 Dec** on `wo/d01-registry` (stacked on `wo/b01-fastapi-lab`); `review_gate.py WO-D01 ebe3e02 --base b57023e`: **7/7 pass** (190 tests); unmerged |
-| WO-D02 | W/C | [Views API, progress sync, pattern mastery](./WO-D02-views-api-and-progress-sync.md) | D01 | **written, not released** |
+| WO-D01 | C | [Data-systems registry, patterns, validator](./WO-D01-registry-and-validator.md) (rescopes B06 tags) | owner yes D1 to D12 (13 Dec) | **built 13 Dec**; `review_gate.py WO-D01 ebe3e02 --base b57023e`: **7/7 pass** (190 tests); **merged to `main` 13 Dec** (`42ecb4e`, owner yes, with B01 + B02) |
+| WO-D02 | W/C | [Views API, progress sync, pattern mastery](./WO-D02-views-api-and-progress-sync.md) | D01 (merged) | **built 13 Dec** on `wo/d02-views-api`; gate result in the HANDOFF log; unmerged |
 | WO-D03 | C | [`scheduler` + `mvcc` fixtures, oracle test](./WO-D03-scheduler-and-mvcc-fixture.md) | B02, B05 § B | **written, not released** |
 | WO-D04 | C | [`replica` + `durable_log` fixtures](./WO-D04-replica-durable-log-fixtures.md) | B05 § A, D03 | **written, not released** |
 | WO-D05 | W/C | [Existing DBMS lessons: edges, labels](./WO-D05-dbms-extension-and-edges.md) | D01 (after D06a) | **written, not released** |
