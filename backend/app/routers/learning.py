@@ -1,21 +1,32 @@
 """Concept lessons and their prerequisite-aware mastery checks."""
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, field_validator
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
+from app.curriculum_schema import grade_typed_check
 from app.db import get_session
 from app.auth import LOCAL_USER_ID, optional_student, require_student
 from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonPrerequisite, LessonProgress, Progress, Question, World, utcnow
 from app.services.backup_manager import auto_dump
 from app.services.learning_paths import lesson_aliases
+from app.services.progress_service import lab_gate_open, lesson_labs
 
 router = APIRouter(prefix="/api", tags=["learning"])
 
 
 class CheckAnswer(BaseModel):
-    answer: int = Field(ge=0)
+    answer: int | str
+
+    @field_validator("answer")
+    @classmethod
+    def _non_negative_if_int(cls, v: int | str) -> int | str:
+        if isinstance(v, bool):
+            raise ValueError("answer cannot be a boolean")
+        if isinstance(v, int) and v < 0:
+            raise ValueError("answer index must be >= 0")
+        return v
 
 
 def _mastered(session: Session, user_id: str | None = LOCAL_USER_ID) -> set[str]:
@@ -140,7 +151,10 @@ def lesson_detail(lesson_id: str, session: Session = Depends(get_session), user_
     mastered = _mastered(session, user_id)
     progress = session.get(LessonProgress, (user_id, lesson_id)) if user_id else None
     content = dict(lesson.content)
-    content["checks"] = [{"prompt": item["prompt"], "choices": item["choices"]} for item in content["checks"]]
+    content["checks"] = [
+        {"prompt": item["prompt"], "typed": True} if "typed" in item else {"prompt": item["prompt"], "choices": item["choices"]}
+        for item in content["checks"]
+    ]
     module = session.get(LearningModule, lesson.module_id)
     raw_practice = content.pop("practice", None)
     if isinstance(raw_practice, dict):
@@ -153,13 +167,28 @@ def lesson_detail(lesson_id: str, session: Session = Depends(get_session), user_
     practice_rows = {q.slug: q for q in session.scalars(select(Question).where(Question.slug.in_(practice_slugs)))} if practice_slugs else {}
     practice_questions = [{"slug": s, "title": practice_rows[s].title, "difficulty": practice_rows[s].difficulty}
                           for s in practice_slugs if s in practice_rows]
+    labs_cfg = lesson_labs(lesson)
+    if labs_cfg:
+        t_slug, r_slug = labs_cfg["transfer"], labs_cfg["review"]
+        t_q, r_q = session.get(Question, t_slug), session.get(Question, r_slug)
+        t_prog = session.get(Progress, (user_id, t_slug)) if user_id else None
+        r_prog = session.get(Progress, (user_id, r_slug)) if user_id else None
+        labs_out = {
+            "transfer": {"slug": t_slug, "title": t_q.title if t_q else t_slug, "solved": bool(t_prog and t_prog.solved)},
+            "review": {"slug": r_slug, "title": r_q.title if r_q else r_slug, "solved": bool(r_prog and r_prog.solved)},
+        }
+    else:
+        labs_out = None
+    checks_done = len(set(progress.passed_checks or []) if progress else set()) == len(lesson.content.get("checks") or [])
+    lab_done = lab_gate_open(session, user_id, lesson)
     return {"id": lesson.id, "module_id": lesson.module_id, "citadel_id": module.citadel_id, "title": lesson.title,
             "summary": lesson.summary, "position": lesson.position, "content": content,
             "prerequisites": list(parents),
             "prerequisite_details": [{"id": parent, "title": prerequisite_titles[parent], "mastered": parent in mastered} for parent in prerequisite_chain],
             "ready": all(parent in mastered for parent in parents),
             "passed_checks": progress.passed_checks if progress else [], "mastered": bool(progress and progress.mastered),
-            "practice_questions": practice_questions, "practice_signals": practice_signals}
+            "practice_questions": practice_questions, "practice_signals": practice_signals,
+            "labs": labs_out, "mastery": {"checks_done": checks_done, "lab_done": lab_done}}
 
 
 def practice_lessons(session: Session, slug: str) -> list[dict]:
@@ -187,22 +216,38 @@ def check_lesson(lesson_id: str, check_index: int, body: CheckAnswer, session: S
     if not 0 <= check_index < len(checks):
         raise HTTPException(404, "Unknown check")
     check = checks[check_index]
-    if body.answer >= len(check["choices"]):
-        raise HTTPException(422, "Answer is outside the choices")
-    correct = body.answer == check["answer"]
+    if "typed" in check:
+        if not isinstance(body.answer, str):
+            raise HTTPException(422, "Typed check requires a text answer")
+        correct = grade_typed_check(check["typed"], body.answer)
+    else:
+        if not isinstance(body.answer, int):
+            raise HTTPException(422, "Multiple-choice check requires an integer index")
+        if body.answer >= len(check["choices"]):
+            raise HTTPException(422, "Answer is outside the choices")
+        correct = body.answer == check["answer"]
     progress = session.get(LessonProgress, (user_id, lesson_id)) or LessonProgress(user_id=user_id, lesson_id=lesson_id, passed_checks=[])
     passed = set(progress.passed_checks or [])
     if correct:
         passed.add(check_index)
     progress.passed_checks = sorted(passed)
-    progress.mastered = len(passed) == len(checks)
+    checks_done = len(passed) == len(checks)
+    gate_open = lab_gate_open(session, user_id, lesson)
+    progress.mastered = bool(progress.mastered) or (checks_done and gate_open)
     if progress.mastered and progress.mastered_at is None:
         progress.mastered_at = utcnow()
     session.add(progress)
     session.commit()
     auto_dump(session)
+    labs_cfg = lesson_labs(lesson)
+    lab_pending = None
+    if labs_cfg and not gate_open and not progress.mastered:
+        t_slug = labs_cfg["transfer"]
+        t_q = session.get(Question, t_slug)
+        lab_pending = {"slug": t_slug, "title": t_q.title if t_q else t_slug}
     return {"correct": correct, "explanation": check["explanation"],
-            "passed_checks": progress.passed_checks, "mastered": progress.mastered}
+            "passed_checks": progress.passed_checks, "mastered": progress.mastered,
+            "checks_done": checks_done, "lab_pending": lab_pending}
 
 
 @router.post("/learning-paths/{citadel_id}/fast-track")

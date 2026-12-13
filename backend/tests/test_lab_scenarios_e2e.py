@@ -89,11 +89,13 @@ def test_e2e_credit_limit_rmw_fails_deterministically_and_for_update_passes_all(
     res_bad_1 = dispatch_run("fastapi_lab", BASELINE_RMW, {"lab": lab}, {}, [])
     res_bad_2 = dispatch_run("fastapi_lab", BASELINE_RMW, {"lab": lab}, {}, [])
 
-    # Byte-for-byte deterministic across runs (ignoring runtime_ms).
+    # Byte-for-byte deterministic across runs (ignoring runtime_ms and display-only http[].ms).
     r1 = dict(res_bad_1["results"][0])
     r2 = dict(res_bad_2["results"][0])
     r1.pop("runtime_ms", None)
     r2.pop("runtime_ms", None)
+    r1["http"] = [{k: v for k, v in h.items() if k != "ms"} for h in r1.get("http", [])]
+    r2["http"] = [{k: v for k, v in h.items() if k != "ms"} for h in r2.get("http", [])]
     assert r1 == r2
 
     assert r1["passed"] is False

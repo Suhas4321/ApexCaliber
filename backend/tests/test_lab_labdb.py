@@ -477,11 +477,19 @@ async def fail_tx():
         res_fix = dispatch_run("fastapi_lab", template % body, {"lab": lab}, {}, [])
         assert [r["passed"] for r in res_fix["results"]] == [True, True], res_fix
 
-    # 5 repeated runs identical (excluding runtime_ms)
+    # 5 repeated runs identical (excluding runtime_ms and display-only http[].ms)
+    def _strip_timings(res_list):
+        out = []
+        for item in res_list:
+            clean = {k: v for k, v in item.items() if k != "runtime_ms"}
+            clean["http"] = [{k: v for k, v in h.items() if k != "ms"} for h in clean.get("http", [])]
+            out.append(clean)
+        return out
+
     runs = []
     for _ in range(5):
         r = dispatch_run("fastapi_lab", template % for_update_body, {"lab": lab}, {}, [])
-        runs.append([{k: v for k, v in item.items() if k != "runtime_ms"} for item in r["results"]])
+        runs.append(_strip_timings(r["results"]))
     assert all(x == runs[0] for x in runs[1:])
 
 

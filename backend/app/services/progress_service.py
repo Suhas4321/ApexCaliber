@@ -2,10 +2,12 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from app.models import Progress, Question, utcnow
+from app.config import settings
+from app.models import Lesson, LessonProgress, Progress, Question, utcnow
 from app.auth import LOCAL_USER_ID
 from app.schemas import ProgressOut, QuestionSummary
 from app.services import patterns
+from app.services.curriculum import lab_index
 from app.services.spaced_repetition import rust_level
 
 
@@ -90,3 +92,59 @@ def question_summary(question: Question, progress: Progress | None, now: datetim
         leetcode_url=leetcode_url(question),
         progress=progress_out(progress, now),
     )
+
+
+def lesson_labs(lesson: Lesson) -> dict | None:
+    """Return `lesson.content['practice']['labs']` (`{transfer, review}`) or None."""
+    practice = (lesson.content or {}).get("practice")
+    labs = practice.get("labs") if isinstance(practice, dict) else None
+    if isinstance(labs, dict) and labs.get("transfer") and labs.get("review"):
+        return labs
+    return None
+
+
+def transfer_solved(session: Session, user_id: str | None, lesson: Lesson) -> bool:
+    """True if `user_id` has `solved=True` on this lesson's transfer lab."""
+    labs = lesson_labs(lesson)
+    if not labs or not user_id:
+        return False
+    prog = session.get(Progress, (user_id, labs["transfer"]))
+    return bool(prog and prog.solved)
+
+
+def lab_gate_open(session: Session, user_id: str | None, lesson: Lesson) -> bool:
+    """True if the lesson has no labs, app_mode is 'hosted' (runs disabled), or transfer lab is solved.
+
+    In hosted mode code execution is disabled, so the lab gate stays open and lesson mastery
+    depends only on checks.
+    """
+    if lesson_labs(lesson) is None:
+        return True
+    if settings.app_mode == "hosted":
+        return True
+    return transfer_solved(session, user_id, lesson)
+
+
+def refresh_lab_mastery(session: Session, user_id: str, question_slug: str) -> list[str]:
+    """Master any lessons whose transfer lab is `question_slug` once checks are done and gate is open.
+
+    Never un-masters an existing mastered row. Returns newly mastered lesson ids.
+    """
+    unlocked: list[str] = []
+    now = utcnow()
+    for lesson in lab_index(session).get(question_slug, []):
+        checks = (lesson.content or {}).get("checks") or []
+        lp = session.get(LessonProgress, (user_id, lesson.id))
+        if lp is None:
+            continue
+        if len(set(lp.passed_checks or [])) != len(checks):
+            continue
+        if not lab_gate_open(session, user_id, lesson):
+            continue
+        if not lp.mastered:
+            lp.mastered = True
+            if lp.mastered_at is None:
+                lp.mastered_at = now
+            session.add(lp)
+            unlocked.append(lesson.id)
+    return unlocked

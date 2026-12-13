@@ -257,7 +257,7 @@ LOOP = {
 }
 
 
-PRACTICE = {"signals": "TODO(owner)", "patterns": ["a"], "asked": ["a", "b", "c"], "first": "a",
+PRACTICE = {"signals": "TODO(owner)", "patterns": ["a"], "asked": ["t", "r"], "first": "t",
             "labs": {"transfer": "t", "review": "r"}}
 
 
@@ -595,7 +595,230 @@ async def faulty():
     for a, b in zip(r1["results"], r2["results"]):
         a_cmp = {k: v for k, v in a.items() if k != "runtime_ms"}
         b_cmp = {k: v for k, v in b.items() if k != "runtime_ms"}
+        a_cmp["http"] = [{k: v for k, v in h.items() if k != "ms"} for h in a_cmp.get("http", [])]
+        b_cmp["http"] = [{k: v for k, v in h.items() if k != "ms"} for h in b_cmp.get("http", [])]
         assert a_cmp == b_cmp
+
+
+# ── WO-B03 § 1.2: structured problems[], heartbeat, and http step/ms ──
+def test_structured_problems_heartbeat_rule_and_http_step_ms():
+    bad = '''
+import time
+import redis.asyncio as redis
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+
+app = FastAPI()
+r = redis.Redis(decode_responses=True)
+
+@app.get("/ping")
+async def ping():
+    time.sleep(0.05)
+    await r.set("c", "10")
+    return JSONResponse({"owner": "Asha", "password_hash": "secret"}, status_code=200, headers={"X-Debug": "1"})
+'''
+    lab = lab_of([
+        scenario("all diffs", [
+            get("/ping", status=201, json_subset={"owner": "Asha", "balance": 500},
+                json_lacks=["password_hash"], headers={"Location": "/wallets/1"}, header_absent=["X-Debug"]),
+        ], min_heartbeat=50, redis={"c": "3"}, redis_ttl={"c": 60}),
+    ], rules=["blocking_call_in_async"])
+    res = run(bad, lab)["results"]
+    r0 = res[0]
+    assert not r0["passed"]
+    kinds = {p["kind"] for p in r0["problems"]}
+    assert kinds == {"status", "json_subset", "json_lacks", "header", "header_absent", "heartbeat", "redis", "redis_ttl"}
+    assert r0["heartbeat"]["needed"] == 50 and r0["heartbeat"]["ticks"] < 50
+    assert r0["http"][0]["step"] == 1 and isinstance(r0["http"][0]["ms"], float) and r0["http"][0]["ms"] >= 0
+    subset_p = next(p for p in r0["problems"] if p["kind"] == "json_subset")
+    assert subset_p["missing"] == {"balance": 500}
+    # Rule result carries structured rule problem
+    r1 = res[1]
+    assert not r1["passed"]
+    assert r1["problems"] == [{"kind": "rule", "rule": "blocking_call_in_async", "line": 12,
+                               "message": "`time.sleep()` blocks the event loop inside `async def ping`"}]
+    assert r1["heartbeat"] is None
+
+
+def test_http_entries_report_non_negative_float_ms():
+    code = '''
+from fastapi import FastAPI
+app = FastAPI()
+
+@app.get("/ok")
+async def ok():
+    return {"ok": True}
+'''
+    lab = lab_of([
+        scenario("two sequential steps", [get("/ok", status=200), get("/ok", status=200)]),
+        scenario("two concurrent requests", [get("/ok", status=200)], concurrent=2, status_counts={"200": 2}),
+    ])
+    res = run(code, lab)["results"]
+    assert len(res[0]["http"]) == 2
+    assert len(res[1]["http"]) == 2
+    for r in res:
+        for idx, h in enumerate(r["http"], 1):
+            assert h["step"] == idx
+            assert isinstance(h["ms"], float) and h["ms"] >= 0.0
+
+
+# ── WO-B03 step 2: hidden scenarios, review.base_code, typed checks, lifecycle_note, Practice.asked ──
+def test_schema_hidden_review_typed_check_and_lab_practice_rules():
+    # Hidden scenarios: <= half hidden and >= 1 visible
+    Lab.model_validate({
+        "domain": "fintech wallet",
+        "scenarios": [scenario("vis", [get("/a", status=200)]), scenario("hid", [get("/b", status=200)], hidden=True)],
+    })
+    with pytest.raises(ValidationError, match="half"):
+        Lab.model_validate({
+            "domain": "fintech wallet",
+            "scenarios": [scenario("only hidden", [get("/a", status=200)], hidden=True)],
+        })
+    with pytest.raises(ValidationError, match="half"):
+        Lab.model_validate({
+            "domain": "fintech wallet",
+            "scenarios": [
+                scenario("vis", [get("/a", status=200)]),
+                scenario("hid1", [get("/b", status=200)], hidden=True),
+                scenario("hid2", [get("/c", status=200)], hidden=True),
+            ],
+        })
+
+    # review.base_code: bug line must differ from base_code
+    base_ok = "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/a')\nasync def a():\n    return {'ok': True}\n"
+    broken = base_ok.replace("return {'ok': True}", "import time\n    time.sleep(0.05)\n    return {'ok': True}")
+    q_rev = QuestionContent.model_validate(question(
+        kind="review",
+        starter_code=broken,
+        solution={"code": base_ok, "explanation": "e", "time": "t", "space": "s"},
+        bugs=[{"line": 5, "label": "blocking", "fails": "ping"}],
+        review={"base_code": base_ok},
+    ))
+    assert q_rev.review.base_code == base_ok
+
+    with pytest.raises(ValidationError, match="does not differ"):
+        QuestionContent.model_validate(question(
+            kind="review",
+            starter_code=broken,
+            solution={"code": base_ok, "explanation": "e", "time": "t", "space": "s"},
+            bugs=[{"line": 1, "label": "unchanged line", "fails": "ping"}],
+            review={"base_code": base_ok},
+        ))
+
+    # Lesson schema: lifecycle_note <= 25 words, typed check, Practice.asked == [transfer, review]
+    from app.curriculum_schema import Check, grade_typed_check
+    base = lesson()
+    typed_chk = {"prompt": "Header?", "typed": {"accept": [r"retry-after"], "show": "Retry-After"}, "explanation": "ex"}
+    LessonV3.model_validate({
+        **base,
+        **LOOP,
+        "lifecycle_note": "Runs right before the handler.",
+        "checks": [base["checks"][0], typed_chk],
+        "practice": PRACTICE,
+    })
+    assert grade_typed_check(typed_chk["typed"], "  RETRY-AFTER  ") is True
+    assert grade_typed_check(typed_chk["typed"], "x-other") is False
+
+    # Typed show must match accept
+    with pytest.raises(ValidationError, match="typed.show"):
+        Check.model_validate({"prompt": "Header?", "typed": {"accept": [r"retry-after"], "show": "Cache-Control"}, "explanation": "ex"})
+
+    # At most one typed check per lesson
+    with pytest.raises(ValidationError, match="at most one typed check"):
+        LessonV3.model_validate({**base, **LOOP, "checks": [typed_chk, typed_chk], "practice": PRACTICE})
+
+    # Practice.asked without labs needs 3..6; with labs needs [transfer, review]
+    with pytest.raises(ValidationError, match=r"\[labs\.transfer, labs\.review\]"):
+        LessonV3.model_validate({**base, **LOOP, "practice": {**PRACTICE, "asked": ["t", "r", "extra"]}})
+    with pytest.raises(ValidationError, match="3-6"):
+        LessonV3.model_validate({**base, "practice": {"signals": "TODO(owner)", "patterns": ["a"], "asked": ["a", "b"], "first": "a"}})
+
+
+# ── WO-B03 step 3: GET /api/questions/{slug} lab_view & lab_context ──
+def test_question_detail_lab_view_and_context_redacts_hidden_and_unsolved_bugs(client):
+    from app.db import SessionLocal
+    from app.models import LearningModule, Lesson, Progress, Question, Submission, Draft
+
+    q_slug = "test-b03a-review-lab"
+    l_id = "backend-m99-b03a-test"
+    m_id = "backend-m99"
+    base_code = "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/ok')\nasync def ok():\n    return {'ok': True}\n"
+    broken_code = base_code.replace("return {'ok': True}", "return {'ok': False}")
+    q_data = question(
+        slug=q_slug,
+        lc=9901,
+        kind="review",
+        starter_code=broken_code,
+        solution={"code": base_code, "explanation": "e", "time": "t", "space": "s"},
+        bugs=[{"line": 5, "label": "wrong boolean", "fails": "visible"}],
+        review={"base_code": base_code},
+        lab={
+            "domain": "fintech wallet",
+            "fixtures": ["fake_redis"],
+            "scenarios": [
+                scenario("visible", [get("/ok", status=200, json_equals={"ok": True})]),
+                scenario("secret edge", [get("/ok", status=200)], hidden=True),
+            ],
+            "rules": ["blocking_call_in_async"],
+        },
+    )
+    validated_q = QuestionContent.model_validate(q_data).model_dump()
+    docs_card = {"title": "FastAPI", "as_of": "2026-12", "entries": [{"signature": "@app.get('/')", "url": "https://fastapi.tiangolo.com/"}]}
+
+    with SessionLocal() as s:
+        s.add(LearningModule(id=m_id, citadel_id="backend", title="M99", summary="S", position=99, cue_card={}))
+        s.add(Lesson(
+            id=l_id, module_id=m_id, title="B03a Test", summary="S", position=1,
+            content={"format": "v3", "checks": [], "docs_card": docs_card,
+                     "practice": {"asked": ["other", q_slug], "first": "other", "labs": {"transfer": "other", "review": q_slug}}},
+        ))
+        s.add(Question(
+            slug=q_slug, lc=9901, title="Test B03a Review", difficulty="Medium",
+            world_id=1, position=999, citadel_id="backend_apis", brick_layer=1,
+            runner_type="fastapi_lab", visualizer="http", patterns=[], content=validated_q,
+        ))
+        s.commit()
+
+    try:
+        res = client.get(f"/api/questions/{q_slug}")
+        assert res.status_code == 200, res.text
+        body = res.json()
+        lv = body["lab_view"]
+        assert lv["kind"] == "review"
+        assert lv["bugs"] is None
+        assert lv["base_code"] == base_code
+        assert lv["scenarios"][0]["hidden"] is False and "steps" in lv["scenarios"][0]
+        assert lv["scenarios"][1] == {"name": "secret edge", "hidden": True}
+        assert "steps" not in lv["scenarios"][1]
+        # Content copy also must not leak bugs or hidden scenario steps before solve
+        assert "bugs" not in body["content"]
+        assert "steps" not in body["content"]["lab"]["scenarios"][1]
+        assert body["lab_context"] == {"lesson_id": l_id, "role": "review", "docs_card": docs_card}
+
+        # Run passing solution -> hidden scenario omits http details, bugs revealed on subsequent GET
+        run_res = client.post(f"/api/questions/{q_slug}/run", json={"code": base_code})
+        assert run_res.status_code == 200, run_res.text
+        run_body = run_res.json()
+        assert run_body["passed"] is True
+        assert run_body["results"][1]["http"] == []
+
+        after = client.get(f"/api/questions/{q_slug}").json()
+        assert after["lab_view"]["bugs"] == [{"line": 5, "label": "wrong boolean", "fails": "visible"}]
+    finally:
+        with SessionLocal() as s:
+            for model, filt in (
+                (Submission, {"question_slug": q_slug}),
+                (Draft, {"question_slug": q_slug}),
+                (Progress, {"question_slug": q_slug}),
+            ):
+                for row in s.query(model).filter_by(**filt):
+                    s.delete(row)
+            s.flush()
+            for model, pk in ((Question, q_slug), (Lesson, l_id), (LearningModule, m_id)):
+                row = s.get(model, pk)
+                if row:
+                    s.delete(row)
+            s.commit()
 
 
 

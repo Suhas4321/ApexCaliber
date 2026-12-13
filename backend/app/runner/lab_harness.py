@@ -693,35 +693,51 @@ def has_key(node, key):
     return False
 
 
-def check_response(resp, body, expect):
+def _missing_subset(actual, expected):
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        return {k: v for k, v in expected.items() if k not in actual or not subset(actual[k], v)}
+    return expected
+
+
+def check_response(resp, body, expect, step=1):
     problems = []
+    structured = []
     if expect.get("status") is not None and resp.status_code != expect["status"]:
         problems.append(f"expected status {expect['status']}, got {resp.status_code}")
+        structured.append({"kind": "status", "step": step, "expected": expect["status"], "actual": resp.status_code})
     if expect.get("status_in") is not None and resp.status_code not in expect["status_in"]:
         problems.append(f"expected status in {expect['status_in']}, got {resp.status_code}")
+        structured.append({"kind": "status_in", "step": step, "expected": expect["status_in"], "actual": resp.status_code})
     if expect.get("json_equals") is not None and body != expect["json_equals"]:
         problems.append(f"expected body {json.dumps(expect['json_equals'])}, got {json.dumps(body)[:300]}")
+        structured.append({"kind": "json_equals", "step": step, "expected": expect["json_equals"], "actual": body})
     if expect.get("json_subset") is not None and not subset(body, expect["json_subset"]):
         problems.append(f"body {json.dumps(body)[:300]} does not contain {json.dumps(expect['json_subset'])}")
+        structured.append({"kind": "json_subset", "step": step, "missing": _missing_subset(body, expect["json_subset"]), "body": body})
     for key in expect.get("json_lacks", []):
         if has_key(body, key):
             problems.append(f"body must not contain the field '{key}'")
+            structured.append({"kind": "json_lacks", "step": step, "field": key})
     for name, value in expect.get("headers", {}).items():
-        if resp.headers.get(name) != value:
-            problems.append(f"expected header {name}: {value}, got {resp.headers.get(name)!r}")
+        actual_hdr = resp.headers.get(name)
+        if actual_hdr != value:
+            problems.append(f"expected header {name}: {value}, got {actual_hdr!r}")
+            structured.append({"kind": "header", "step": step, "name": name, "expected": value, "actual": actual_hdr})
     for name, pattern in expect.get("headers_match", {}).items():
         val = resp.headers.get(name)
         if val is None or re.fullmatch(pattern, val) is None:
             problems.append(f"expected header {name} matching /{pattern}/, got {val!r}")
+            structured.append({"kind": "header_match", "step": step, "name": name, "pattern": pattern, "actual": val})
     for name in expect.get("header_absent", []):
         if name in resp.headers:
             problems.append(f"header {name} must not be present")
-    return problems
+            structured.append({"kind": "header_absent", "step": step, "name": name})
+    return problems, structured
 
 
-def log_entry(req, resp, body):
-    return {"method": req["method"], "path": req["path"], "status": resp.status_code,
-            "headers": {k: v for k, v in resp.headers.items()}, "body": json.dumps(body)[:1500]}
+def log_entry(req, resp, body, *, step=1, ms=0.0):
+    return {"step": step, "method": req["method"], "path": req["path"], "status": resp.status_code,
+            "headers": {k: v for k, v in resp.headers.items()}, "body": json.dumps(body)[:1500], "ms": ms}
 
 
 def _extract_workflow_crash(exc: BaseException):
@@ -740,33 +756,39 @@ async def send(client, req):
     kwargs = {"headers": req.get("headers") or {}, "params": req.get("params") or {}}
     if req.get("body") is not None:
         kwargs["json"] = req["body"]
+    started = time.perf_counter()
     try:
         resp = await client.request(req["method"], req["path"], **kwargs)
     except BaseException as exc:
         crashed = _extract_workflow_crash(exc)
         if crashed is None:
             raise
+        ms = round((time.perf_counter() - started) * 1000, 2)
         body = {"error": "WorkflowCrashed", "detail": str(crashed)}
         resp = httpx.Response(500, json=body)
-        return resp, body
+        return resp, body, ms
+    ms = round((time.perf_counter() - started) * 1000, 2)
     try:
         body = resp.json()
     except ValueError:
         body = resp.text
-    return resp, body
+    return resp, body, ms
 
 
 def _check_redis_expectations(scenario, fake):
     problems = []
+    structured = []
     for key, want in scenario.get("redis", {}).items():
         have = fake.d.get(key)
         if have != want:
             problems.append(f"Redis key {key!r}: expected {want!r}, found {have!r}")
+            structured.append({"kind": "redis", "key": key, "expected": want, "actual": have})
     for key, want in scenario.get("redis_ttl", {}).items():
         have = fake._ttl(key)
         if have != want:
             problems.append(f"Redis TTL of {key!r}: expected {want}, found {have}")
-    return problems
+            structured.append({"kind": "redis_ttl", "key": key, "expected": want, "actual": have})
+    return problems, structured
 
 
 def _check_replica_and_durable(scenario):
@@ -804,6 +826,7 @@ def _bind_scenario_fixtures(scenario, fixtures, *, scheduler=None):
 async def run_steps(app, scenario, fake, http_log):
     import httpx
     problems = []
+    structured = []
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     counter, stop = [0], asyncio.Event()
 
@@ -817,15 +840,18 @@ async def run_steps(app, scenario, fake, http_log):
             step = scenario["steps"][0]
             pairs = await asyncio.gather(*[send(client, step["request"]) for _ in range(scenario["concurrent"])])
             counts: dict[str, int] = {}
-            for resp, body in pairs:
+            for n, (resp, body, ms) in enumerate(pairs, 1):
                 counts[str(resp.status_code)] = counts.get(str(resp.status_code), 0) + 1
-                http_log.append(log_entry(step["request"], resp, body))
+                http_log.append(log_entry(step["request"], resp, body, step=n, ms=ms))
             want = scenario["status_counts"]
             if want and {k: v for k, v in counts.items()} != want:
                 problems.append(f"status counts: expected {want}, got {counts}")
+                structured.append({"kind": "status_counts", "expected": want, "actual": counts})
             if step.get("expect"):
-                for n, (resp, body) in enumerate(pairs, 1):
-                    problems += [f"request {n}: {p}" for p in check_response(resp, body, step["expect"])]
+                for n, (resp, body, _ms) in enumerate(pairs, 1):
+                    p_list, s_list = check_response(resp, body, step["expect"], step=n)
+                    problems += [f"request {n}: {p}" for p in p_list]
+                    structured += s_list
         else:
             for n, step in enumerate(scenario["steps"], 1):
                 if step.get("advance"):
@@ -839,17 +865,25 @@ async def run_steps(app, scenario, fake, http_log):
                     cr = step["crash"]
                     lab_durable.durable.arm_crash(cr["workflow"], cr["after_step"])
                     continue
-                resp, body = await send(client, step["request"])
-                http_log.append(log_entry(step["request"], resp, body))
-                problems += [f"step {n}: {p}" for p in check_response(resp, body, step["expect"])]
+                resp, body, ms = await send(client, step["request"])
+                http_log.append(log_entry(step["request"], resp, body, step=n, ms=ms))
+                p_list, s_list = check_response(resp, body, step["expect"], step=n)
+                problems += [f"step {n}: {p}" for p in p_list]
+                structured += s_list
     stop.set()
     await hb
-    if scenario.get("min_heartbeat") and counter[0] < scenario["min_heartbeat"]:
-        problems.append(f"the event loop was blocked: other tasks ran {counter[0]} times, need at least "
-                        f"{scenario['min_heartbeat']} (a blocking call inside `async def`?)")
-    problems += _check_redis_expectations(scenario, fake)
+    heartbeat_info = None
+    if scenario.get("min_heartbeat"):
+        heartbeat_info = {"ticks": counter[0], "needed": scenario["min_heartbeat"]}
+        if counter[0] < scenario["min_heartbeat"]:
+            problems.append(f"the event loop was blocked: other tasks ran {counter[0]} times, need at least "
+                            f"{scenario['min_heartbeat']} (a blocking call inside `async def`?)")
+            structured.append({"kind": "heartbeat", "ticks": counter[0], "needed": scenario["min_heartbeat"]})
+    r_probs, r_struct = _check_redis_expectations(scenario, fake)
+    problems += r_probs
+    structured += r_struct
     problems += _check_replica_and_durable(scenario)
-    return problems
+    return problems, structured, heartbeat_info
 
 
 async def run_scheduled_sessions(compiled_code, scenario, fixtures):
@@ -889,28 +923,37 @@ async def run_scheduled_sessions(compiled_code, scenario, fixtures):
             for s in sessions
         }
         status_summary = ", ".join(f"{s['id']}: {responses[s['id']]['status']}" for s in sessions)
-        http_entries = [log_entry(s["request"], pairs[s["id"]][0], pairs[s["id"]][1]) for s in sessions]
+        http_entries = [
+            log_entry(s["request"], pairs[s["id"]][0], pairs[s["id"]][1], step=idx, ms=pairs[s["id"]][2])
+            for idx, s in enumerate(sessions, 1)
+        ]
 
         reasons = []
+        s_struct = []
         for s in sessions:
             sid = s["id"]
             st_code = responses[sid]["status"]
             if st_code not in allowed_by_id[sid]:
                 reasons.append(f"session {sid} returned status {st_code} (allowed {sorted(allowed_by_id[sid])})")
+                s_struct.append({"kind": "status_in", "session": sid, "expected": sorted(allowed_by_id[sid]), "actual": st_code})
         if compiled_inv is not None:
             try:
                 inv_ok = lab_sched.eval_invariant(compiled_inv, tables=tables, responses=responses, redis=dict(fake.d))
             except Exception as exc:
                 reasons.append(f"{invariant_expr} raised {type(exc).__name__}: {exc}")
+                s_struct.append({"kind": "error", "type": type(exc).__name__, "message": str(exc)})
             else:
                 if not inv_ok:
                     reasons.append(f"{invariant_expr} is False")
-        reasons += _check_redis_expectations(scenario, fake)
+                    s_struct.append({"kind": "invariant", "schedule": sched_str, "invariant": invariant_expr})
+        r_probs, r_struct = _check_redis_expectations(scenario, fake)
+        reasons += r_probs
+        s_struct += r_struct
         reasons += _check_replica_and_durable(scenario)
         if reasons:
             msg = f"violated in schedule {sched_str}: {'; '.join(reasons)}; {status_summary}"
-            return False, sched_str, msg, http_entries
-        return True, sched_str, None, http_entries
+            return False, sched_str, msg, http_entries, s_struct
+        return True, sched_str, None, http_entries, []
 
     try:
         if scenario["schedule"] == "fixed":
@@ -920,9 +963,9 @@ async def run_scheduled_sessions(compiled_code, scenario, fixtures):
                 order=scenario["order"],
                 deadlock_exc=lab_mvcc.DeadlockDetected,
             )
-            ok, sched_str, msg, http_entries = await run_one(sched)
+            ok, sched_str, msg, http_entries, s_struct = await run_one(sched)
             problems = [] if ok else [msg]
-            return problems, http_entries, {
+            return problems, s_struct, http_entries, {
                 "schedules": 1,
                 "violating_schedules": 0 if ok else 1,
                 "first_violation": None if ok else sched_str,
@@ -933,16 +976,16 @@ async def run_scheduled_sessions(compiled_code, scenario, fixtures):
             run_one,
             deadlock_exc=lab_mvcc.DeadlockDetected,
         )
-        violations = [(sched_str, msg, http_entries) for _, (ok, sched_str, msg, http_entries) in runs if not ok]
+        violations = [(sched_str, msg, http_entries, s_struct) for _, (ok, sched_str, msg, http_entries, s_struct) in runs if not ok]
         if violations:
-            first_sched, first_msg, first_http = violations[0]
-            return [first_msg], first_http, {
+            first_sched, first_msg, first_http, first_struct = violations[0]
+            return [first_msg], first_struct, first_http, {
                 "schedules": len(runs),
                 "violating_schedules": len(violations),
                 "first_violation": first_sched,
             }
         first_http = runs[0][1][3] if runs else []
-        return [], first_http, {
+        return [], [], first_http, {
             "schedules": len(runs),
             "violating_schedules": 0,
             "first_violation": None,
@@ -968,7 +1011,8 @@ def run_scenario(code, scenario, timeout, index, fixtures=None, lab_meta=None):
             labdb_mod.stats = db_inst.stats
     else:
         CURRENT["labdb"] = None
-    out, http_log, error, problems = io.StringIO(), [], None, []
+    out, http_log, error, problems, structured = io.StringIO(), [], None, [], []
+    heartbeat_info = None
     extra = {}
     started = time.perf_counter()
 
@@ -980,7 +1024,7 @@ def run_scenario(code, scenario, timeout, index, fixtures=None, lab_meta=None):
         with contextlib.redirect_stdout(out):
             compiled_code = compile(code, "<user_code>", "exec")
             if scenario.get("sessions"):
-                problems, http_log, extra = asyncio.run(run_scheduled_sessions(compiled_code, scenario, fixtures or []))
+                problems, structured, http_log, extra = asyncio.run(run_scheduled_sessions(compiled_code, scenario, fixtures or []))
             else:
                 _bind_scenario_fixtures(scenario, fixtures)
                 namespace = {"__name__": "lab_app"}
@@ -988,7 +1032,7 @@ def run_scenario(code, scenario, timeout, index, fixtures=None, lab_meta=None):
                 app = namespace.get("app")
                 if app is None:
                     raise AttributeError("your code must define a FastAPI object called `app`")
-                problems = asyncio.run(run_steps(app, scenario, fake, http_log))
+                problems, structured, heartbeat_info = asyncio.run(run_steps(app, scenario, fake, http_log))
                 if db_inst is not None:
                     problems += _check_db_expectations(scenario, db_inst)
                     if scenario.get("max_queries") is not None:
@@ -1000,8 +1044,10 @@ def run_scenario(code, scenario, timeout, index, fixtures=None, lab_meta=None):
                         ]
     except ScenarioTimeout:
         error = {"type": "TimeLimitExceeded", "message": f"scenario took longer than {timeout}s (infinite loop?)"}
+        structured = [{"kind": "error", "type": error["type"], "message": error["message"]}]
     except Exception as exc:
         error = {"type": type(exc).__name__, "message": str(exc), "traceback": traceback.format_exc()[-1500:]}
+        structured = [{"kind": "error", "type": error["type"], "message": error["message"]}]
     finally:
         signal.alarm(0)
         CURRENT["scheduler"] = None
@@ -1011,6 +1057,7 @@ def run_scenario(code, scenario, timeout, index, fixtures=None, lab_meta=None):
     passed = error is None and not problems
     actual = True if passed else ("; ".join(problems) if problems else f"{error['type']}: {error['message']}")
     res = {"index": index, "passed": passed, "expected": True, "actual": actual, "error": error,
+           "problems": structured, "heartbeat": heartbeat_info,
            "stdout": out.getvalue()[-2000:], "runtime_ms": round((time.perf_counter() - started) * 1000, 2), "http": http_log}
     res.update(extra)
     return res
