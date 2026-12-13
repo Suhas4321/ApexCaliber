@@ -112,17 +112,49 @@ class Card(Strict):
         return self
 
 
+class TypedCheck(Strict):
+    accept: list[str] = Field(min_length=1, max_length=6)
+    show: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _valid_patterns(self):
+        compiled = []
+        for pat in self.accept:
+            if len(pat) > 80:
+                raise ValueError("typed check pattern must be <= 80 chars")
+            try:
+                compiled.append(re.compile(pat, re.IGNORECASE))
+            except re.error as exc:
+                raise ValueError(f"typed check invalid regex {pat!r}: {exc}") from exc
+        norm = " ".join(self.show.strip().split())
+        if not any(rx.fullmatch(norm) for rx in compiled):
+            raise ValueError("typed.show must match at least one pattern in typed.accept")
+        return self
+
+
+def grade_typed_check(typed: dict, raw_answer: str) -> bool:
+    """Normalize (strip, collapse spaces, case-insensitive) and fullmatch against typed['accept']."""
+    norm = " ".join((raw_answer or "").strip().split())
+    return any(re.fullmatch(pat, norm, re.IGNORECASE) is not None for pat in typed["accept"])
+
+
 class Check(Strict):
     prompt: str
-    choices: list[str] = Field(min_length=2, max_length=4)
-    answer: int
+    choices: list[str] | None = Field(default=None, min_length=2, max_length=4)
+    answer: int | None = None
+    typed: TypedCheck | None = None
     # Kind feedback: say why the tempting wrong option was tempting, then why the right one is right.
     explanation: str
 
     @model_validator(mode="after")
     def valid_answer(self):
-        if not 0 <= self.answer < len(self.choices):
-            raise ValueError("check answer is outside the choices")
+        if (self.choices is None) == (self.typed is None):
+            raise ValueError("check needs exactly one of choices or typed")
+        if self.choices is not None:
+            if self.answer is None or not 0 <= self.answer < len(self.choices):
+                raise ValueError("check answer is outside the choices")
+        elif self.answer is not None:
+            raise ValueError("typed check must not set answer")
         return self
 
 
@@ -755,7 +787,7 @@ class Practice(Strict):
     """
     signals: list[Signal] | Literal["TODO(owner)"]
     patterns: list[str] = Field(min_length=1, max_length=4)   # pattern ids from content/patterns/<track>.yaml
-    asked: list[str] = Field(min_length=3, max_length=6)      # problem slugs, easiest first
+    asked: list[str] = Field(min_length=2, max_length=6)      # problem slugs, easiest first (or [transfer, review] with labs)
     first: str                                                # the problem opened right after the lesson
     labs: Labs | None = None   # backend active loop: mastery needs the transfer lab to pass
 
@@ -763,6 +795,15 @@ class Practice(Strict):
     def _shape(self):
         if isinstance(self.signals, list) and not 3 <= len(self.signals) <= 5:
             raise ValueError(f"practice.signals needs 3-5 clues (or {TODO_OWNER!r}), got {len(self.signals)}")
+        if self.labs is not None:
+            if self.labs.transfer == self.labs.review:
+                raise ValueError("practice.labs.transfer and review must differ")
+            if self.asked != [self.labs.transfer, self.labs.review]:
+                raise ValueError("practice.asked for a lab lesson must be [labs.transfer, labs.review]")
+            if self.first != self.labs.transfer:
+                raise ValueError("practice.first for a lab lesson must equal labs.transfer")
+        elif not 3 <= len(self.asked) <= 6:
+            raise ValueError(f"practice.asked needs 3-6 slugs, got {len(self.asked)}")
         if self.first not in self.asked:
             raise ValueError(f"practice.first {self.first!r} must also be listed in practice.asked")
         if len(set(self.asked)) != len(self.asked) or len(set(self.patterns)) != len(self.patterns):
@@ -806,6 +847,7 @@ class LessonV3(Strict):
     # Backend active loop (optional; old lessons unaffected). Steps 1-2 of the loop live here, 3-4 in `practice.labs`.
     lifecycle: Literal["server", "middleware", "routing", "dependencies", "validation", "handler", "transaction",
                        "serialization"] | None = None
+    lifecycle_note: str | None = None
     annotated_example: AnnotatedExample | None = None
     docs_card: DocsCard | None = None
 
@@ -884,6 +926,15 @@ class LessonV3(Strict):
             need = math.ceil(core_words / WORDS_PER_PICTURE)
             if self.pictures() < need:
                 raise ValueError(f"{self.id}: {self.pictures()} pictures for {core_words} words; need {need} (one per {WORDS_PER_PICTURE})")
+
+        if self.lifecycle_note is not None:
+            if not self.lifecycle:
+                raise ValueError(f"{self.id}: lifecycle_note requires lifecycle")
+            if words(self.lifecycle_note) > 25:
+                raise ValueError(f"{self.id}: lifecycle_note has {words(self.lifecycle_note)} words (max 25)")
+
+        if sum(1 for c in self.checks if c.typed is not None) > 1:
+            raise ValueError(f"{self.id}: at most one typed check is allowed per lesson")
 
         if self.annotated_example or self.docs_card or (self.practice and self.practice.labs):
             if self.track != "backend":

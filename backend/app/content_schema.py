@@ -5,6 +5,7 @@ scripts/validate_content.py, which additionally executes the reference solutions
 """
 
 import ast
+import difflib
 import re
 import sqlite3
 from typing import Any, Literal
@@ -516,6 +517,7 @@ class LabScenario(Strict):
     schedule: Literal["fixed", "explore"] | None = None
     order: list[str] = Field(default_factory=list)
     invariant: str | None = None
+    hidden: bool = False
 
     @model_validator(mode="after")
     def _shape(self):
@@ -592,6 +594,11 @@ class LabBug(Strict):
     fails: str
 
 
+class LabReview(Strict):
+    """Optional working baseline for review labs so the UI can render `starter_code` as a PR diff."""
+    base_code: str
+
+
 class Lab(Strict):
     domain: str = Field(min_length=3, max_length=40)   # "e-commerce checkout", "fintech wallet"; A and B must differ
     fixtures: list[Literal["fake_redis", "mvcc", "scheduler", "replica", "durable_log", "sqlite"]] = Field(default_factory=list)
@@ -607,6 +614,9 @@ class Lab(Strict):
             raise ValueError("scenario names must be unique")
         if len(set(self.rules)) != len(self.rules):
             raise ValueError("duplicate rule")
+        hidden_count = sum(1 for s in self.scenarios if s.hidden)
+        if hidden_count * 2 > len(self.scenarios) or hidden_count == len(self.scenarios):
+            raise ValueError("at most half of a lab's scenarios may be hidden, and at least one must be visible")
         if any(s.sessions for s in self.scenarios) and "scheduler" not in self.fixtures:
             raise ValueError("scenarios with `sessions` require `scheduler` in lab.fixtures")
         if any(s.replica is not None or s.replica_state or any(st.replicate is not None for st in s.steps) for s in self.scenarios) and "replica" not in self.fixtures:
@@ -679,14 +689,15 @@ class QuestionContent(Strict):
     lab: Lab | None = None
     kind: Literal["build", "review"] = "build"
     bugs: list[LabBug] = Field(default_factory=list)
+    review: LabReview | None = None
 
     @model_validator(mode="after")
     def _lab(self):
         if self.lab is None:
             if len(self.tests) < 3:
                 raise ValueError("tests needs at least 3 cases")
-            if self.kind != "build" or self.bugs:
-                raise ValueError("kind=review and bugs belong to lab questions only")
+            if self.kind != "build" or self.bugs or self.review is not None:
+                raise ValueError("kind=review, bugs, and review belong to lab questions only")
             return self
         if self.runner_type != "fastapi_lab":
             raise ValueError("a question with `lab` must set runner_type: fastapi_lab")
@@ -720,9 +731,33 @@ class QuestionContent(Strict):
                 raise ValueError(f"bugs.fails must name a scenario or rule; unknown: {unknown}")
             if lab_slots(self.starter_code) or lab_slots(self.solution.code):
                 raise ValueError("a review lab has no TODO slots (the learner patches the whole file)")
+            if self.review is not None:
+                from app.runner.fastapi_runner import check_source, run_rules
+                src_err = check_source(self.review.base_code)
+                if src_err is not None:
+                    raise ValueError(f"review.base_code invalid: {src_err['message']}")
+                for r in run_rules(self.review.base_code, self.lab.rules):
+                    if not r["passed"]:
+                        raise ValueError(f"review.base_code failed rule {r['rule']}: {r['message']}")
+                base_lines = self.review.base_code.splitlines()
+                starter_lines = self.starter_code.splitlines()
+                sm = difflib.SequenceMatcher(None, base_lines, starter_lines)
+                changed = {
+                    ln
+                    for tag, _, _, j1, j2 in sm.get_opcodes()
+                    if tag != "equal"
+                    for ln in range(j1 + 1, j2 + 1)
+                }
+                for b in self.bugs:
+                    if not 1 <= b.line <= len(starter_lines):
+                        raise ValueError(f"bug line {b.line} is outside starter_code (1..{len(starter_lines)})")
+                    if b.line not in changed:
+                        raise ValueError(f"bug line {b.line} does not differ from review.base_code")
         else:
             if self.bugs:
                 raise ValueError("bugs belong to review labs")
+            if self.review is not None:
+                raise ValueError("review belongs to review labs")
             starter, ref = lab_slots(self.starter_code), lab_slots(self.solution.code)
             if not ref:
                 raise ValueError("a build lab needs at least one TODO-BEGIN/TODO-END slot")

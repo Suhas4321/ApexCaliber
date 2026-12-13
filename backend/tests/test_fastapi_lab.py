@@ -257,7 +257,7 @@ LOOP = {
 }
 
 
-PRACTICE = {"signals": "TODO(owner)", "patterns": ["a"], "asked": ["a", "b", "c"], "first": "a",
+PRACTICE = {"signals": "TODO(owner)", "patterns": ["a"], "asked": ["t", "r"], "first": "t",
             "labs": {"transfer": "t", "review": "r"}}
 
 
@@ -595,6 +595,8 @@ async def faulty():
     for a, b in zip(r1["results"], r2["results"]):
         a_cmp = {k: v for k, v in a.items() if k != "runtime_ms"}
         b_cmp = {k: v for k, v in b.items() if k != "runtime_ms"}
+        a_cmp["http"] = [{k: v for k, v in h.items() if k != "ms"} for h in a_cmp["http"]]
+        b_cmp["http"] = [{k: v for k, v in h.items() if k != "ms"} for h in b_cmp["http"]]
         assert a_cmp == b_cmp
 
 
@@ -636,6 +638,78 @@ async def ping():
     assert r1["problems"] == [{"kind": "rule", "rule": "blocking_call_in_async", "line": 12,
                                "message": "`time.sleep()` blocks the event loop inside `async def ping`"}]
     assert r1["heartbeat"] is None
+
+
+# ── WO-B03 step 2: hidden scenarios, review.base_code, typed checks, lifecycle_note, Practice.asked ──
+def test_schema_hidden_review_typed_check_and_lab_practice_rules():
+    # Hidden scenarios: <= half hidden and >= 1 visible
+    Lab.model_validate({
+        "domain": "fintech wallet",
+        "scenarios": [scenario("vis", [get("/a", status=200)]), scenario("hid", [get("/b", status=200)], hidden=True)],
+    })
+    with pytest.raises(ValidationError, match="half"):
+        Lab.model_validate({
+            "domain": "fintech wallet",
+            "scenarios": [scenario("only hidden", [get("/a", status=200)], hidden=True)],
+        })
+    with pytest.raises(ValidationError, match="half"):
+        Lab.model_validate({
+            "domain": "fintech wallet",
+            "scenarios": [
+                scenario("vis", [get("/a", status=200)]),
+                scenario("hid1", [get("/b", status=200)], hidden=True),
+                scenario("hid2", [get("/c", status=200)], hidden=True),
+            ],
+        })
+
+    # review.base_code: bug line must differ from base_code
+    base_ok = "from fastapi import FastAPI\napp = FastAPI()\n@app.get('/a')\nasync def a():\n    return {'ok': True}\n"
+    broken = base_ok.replace("return {'ok': True}", "import time\n    time.sleep(0.05)\n    return {'ok': True}")
+    q_rev = QuestionContent.model_validate(question(
+        kind="review",
+        starter_code=broken,
+        solution={"code": base_ok, "explanation": "e", "time": "t", "space": "s"},
+        bugs=[{"line": 5, "label": "blocking", "fails": "ping"}],
+        review={"base_code": base_ok},
+    ))
+    assert q_rev.review.base_code == base_ok
+
+    with pytest.raises(ValidationError, match="does not differ"):
+        QuestionContent.model_validate(question(
+            kind="review",
+            starter_code=broken,
+            solution={"code": base_ok, "explanation": "e", "time": "t", "space": "s"},
+            bugs=[{"line": 1, "label": "unchanged line", "fails": "ping"}],
+            review={"base_code": base_ok},
+        ))
+
+    # Lesson schema: lifecycle_note <= 25 words, typed check, Practice.asked == [transfer, review]
+    from app.curriculum_schema import Check, grade_typed_check
+    base = lesson()
+    typed_chk = {"prompt": "Header?", "typed": {"accept": [r"retry-after"], "show": "Retry-After"}, "explanation": "ex"}
+    LessonV3.model_validate({
+        **base,
+        **LOOP,
+        "lifecycle_note": "Runs right before the handler.",
+        "checks": [base["checks"][0], typed_chk],
+        "practice": PRACTICE,
+    })
+    assert grade_typed_check(typed_chk["typed"], "  RETRY-AFTER  ") is True
+    assert grade_typed_check(typed_chk["typed"], "x-other") is False
+
+    # Typed show must match accept
+    with pytest.raises(ValidationError, match="typed.show"):
+        Check.model_validate({"prompt": "Header?", "typed": {"accept": [r"retry-after"], "show": "Cache-Control"}, "explanation": "ex"})
+
+    # At most one typed check per lesson
+    with pytest.raises(ValidationError, match="at most one typed check"):
+        LessonV3.model_validate({**base, **LOOP, "checks": [typed_chk, typed_chk], "practice": PRACTICE})
+
+    # Practice.asked without labs needs 3..6; with labs needs [transfer, review]
+    with pytest.raises(ValidationError, match=r"\[labs\.transfer, labs\.review\]"):
+        LessonV3.model_validate({**base, **LOOP, "practice": {**PRACTICE, "asked": ["t", "r", "extra"]}})
+    with pytest.raises(ValidationError, match="3-6"):
+        LessonV3.model_validate({**base, "practice": {"signals": "TODO(owner)", "patterns": ["a"], "asked": ["a", "b"], "first": "a"}})
 
 
 
