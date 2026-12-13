@@ -330,6 +330,21 @@ class LabStep(Strict):
         return self
 
 
+FAKEREDIS_COMMANDS = Literal[
+    "get", "getdel", "set", "incr", "incrby", "decr", "expire", "ttl",
+    "delete", "exists", "zadd", "zremrangebyscore", "zcard", "ping",
+]
+
+
+class LabFault(Strict):
+    """Deterministic Redis fault rule (WO-B05 § A2)."""
+
+    command: FAKEREDIS_COMMANDS
+    mode: Literal["drop", "fail_after"]
+    nth: int = Field(default=1, ge=1)
+    times: int = Field(default=1, ge=1)
+
+
 class LabSession(Strict):
     """One concurrent HTTP session in a scheduled concurrency scenario."""
 
@@ -348,6 +363,7 @@ class LabScenario(Strict):
     min_heartbeat: int | None = Field(default=None, ge=1)
     redis: dict[str, str] = Field(default_factory=dict)      # expected FakeRedis values after the steps
     redis_ttl: dict[str, int] = Field(default_factory=dict)  # expected remaining TTL (seconds) after the steps
+    faults: list[LabFault] = Field(default_factory=list, max_length=3)
     # Scheduled concurrency scenario fields (WO-D03).
     seed: dict[str, dict[str, dict[str, Any]]] = Field(default_factory=dict)
     sessions: list[LabSession] = Field(default_factory=list)

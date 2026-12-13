@@ -60,11 +60,21 @@ class FakeRedis:
         self.decode = decode_responses
         self.reset()
 
-    def reset(self):
+    def reset(self, faults=None):
         self.now = 0.0
         self.d: dict[str, str] = {}
         self.z: dict[str, dict[str, float]] = {}
         self.exp: dict[str, float] = {}
+        self._faults: list[dict] = list(faults or [])
+        self._cmd_counts: dict[str, int] = {}
+
+    def _consume_fault(self, command_name: str):
+        n = self._cmd_counts.get(command_name, 0) + 1
+        self._cmd_counts[command_name] = n
+        for f in self._faults:
+            if f["command"] == command_name and f["nth"] <= n < f["nth"] + f["times"]:
+                return f["mode"]
+        return None
 
     def advance(self, seconds):
         self.now += seconds
@@ -179,6 +189,11 @@ class FakeRedis:
 
     async def ping(self):
         await _redis_yield()
+        mode = self._consume_fault("ping")
+        if mode == "drop":
+            raise ConnectionError("simulated connection drop on ping")
+        if mode == "fail_after":
+            raise ConnectionError("simulated failure after ping")
         return True
 
     async def eval(self, *a, **k):
@@ -206,7 +221,13 @@ def _make_async(name):
 
     async def command(self, *args, **kwargs):
         await _redis_yield()
-        return sync(self, *args, **kwargs)
+        mode = self._consume_fault(name)
+        if mode == "drop":
+            raise ConnectionError(f"simulated connection drop on {name}")
+        res = sync(self, *args, **kwargs)
+        if mode == "fail_after":
+            raise ConnectionError(f"simulated failure after {name}")
+        return res
     command.__name__ = name
     return command
 
@@ -233,8 +254,14 @@ class FakePipeline:
 
     async def execute(self):
         await _redis_yield()
-        out = [getattr(self.r, "_" + n)(*a, **k) for n, a, k in self.queue]
+        queue = self.queue
         self.queue = []
+        modes = [self.r._consume_fault(n) for n, _, _ in queue]
+        if "drop" in modes:
+            raise ConnectionError("simulated connection drop on pipeline")
+        out = [getattr(self.r, "_" + n)(*a, **k) for n, a, k in queue]
+        if "fail_after" in modes:
+            raise ConnectionError("simulated failure after pipeline")
         return out
 
     async def __aenter__(self):
@@ -419,6 +446,7 @@ async def run_scheduled_sessions(compiled_code, scenario, fixtures):
 
     async def run_one(sched):
         fake = FakeRedis()
+        fake.reset(scenario.get("faults"))
         CURRENT["redis"] = fake
         CURRENT["scheduler"] = sched
         mvcc_db = lab_mvcc.MVCC(seed, scheduler=sched)
@@ -504,6 +532,7 @@ async def run_scheduled_sessions(compiled_code, scenario, fixtures):
 
 def run_scenario(code, scenario, timeout, index, fixtures=None):
     fake = FakeRedis()
+    fake.reset(scenario.get("faults"))
     CURRENT["redis"] = fake
     CURRENT["scheduler"] = None
     out, http_log, error, problems = io.StringIO(), [], None, []

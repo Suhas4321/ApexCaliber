@@ -350,3 +350,116 @@ async def a1():
     res = run(code, lab_of([scenario("fakeredis-a1", [get("/a1", status=200, json_equals=want)])]))
     assert res["results"][0]["passed"], res["results"][0]["actual"]
 
+
+# ── WO-B05 § A2: Deterministic fault injection ──
+def test_fault_injection_drop_fail_after_pipeline_and_nth_times():
+    code = '''
+import redis.asyncio as redis
+from redis.exceptions import ConnectionError
+from fastapi import FastAPI
+
+app = FastAPI()
+r = redis.Redis(decode_responses=True)
+
+@app.post("/drop-retry")
+async def drop_retry():
+    n = await r.incr("c")
+    try:
+        await r.expire("c", 60)
+    except ConnectionError:
+        await r.expire("c", 60)
+    return {"n": n, "ttl": await r.ttl("c")}
+
+@app.post("/fail-after")
+async def fail_after():
+    try:
+        await r.incr("fa")
+        raised = False
+    except ConnectionError:
+        raised = True
+    return {"raised": raised, "val": await r.get("fa")}
+
+@app.post("/pipe-drop")
+async def pipe_drop():
+    try:
+        async with r.pipeline() as pipe:
+            pipe.incr("p")
+            pipe.expire("p", 30)
+            await pipe.execute()
+        raised = False
+    except ConnectionError:
+        raised = True
+    return {"raised": raised, "val": await r.get("p")}
+
+@app.post("/pipe-fail-after")
+async def pipe_fail_after():
+    try:
+        async with r.pipeline() as pipe:
+            pipe.incr("pf")
+            pipe.expire("pf", 30)
+            await pipe.execute()
+        raised = False
+    except ConnectionError:
+        raised = True
+    return {"raised": raised, "val": await r.get("pf"), "ttl": await r.ttl("pf")}
+
+@app.post("/window")
+async def window():
+    outcomes = []
+    for _ in range(4):
+        try:
+            outcomes.append(await r.incr("w"))
+        except ConnectionError:
+            outcomes.append("err")
+    return {"outcomes": outcomes}
+'''
+    lab = lab_of([
+        scenario(
+            "drop then retry",
+            [{"request": {"method": "POST", "path": "/drop-retry"},
+              "expect": {"status": 200, "json_equals": {"n": 1, "ttl": 60}}}],
+            faults=[{"command": "expire", "mode": "drop", "nth": 1, "times": 1}],
+            redis={"c": "1"},
+            redis_ttl={"c": 60},
+        ),
+        scenario(
+            "fail_after applies command",
+            [{"request": {"method": "POST", "path": "/fail-after"},
+              "expect": {"status": 200, "json_equals": {"raised": True, "val": "1"}}}],
+            faults=[{"command": "incr", "mode": "fail_after", "nth": 1, "times": 1}],
+            redis={"fa": "1"},
+        ),
+        scenario(
+            "pipeline drop applies nothing",
+            [{"request": {"method": "POST", "path": "/pipe-drop"},
+              "expect": {"status": 200, "json_equals": {"raised": True, "val": None}}}],
+            faults=[{"command": "expire", "mode": "drop", "nth": 1, "times": 1}],
+            redis={},
+        ),
+        scenario(
+            "pipeline fail_after applies all",
+            [{"request": {"method": "POST", "path": "/pipe-fail-after"},
+              "expect": {"status": 200, "json_equals": {"raised": True, "val": "1", "ttl": 30}}}],
+            faults=[{"command": "expire", "mode": "fail_after", "nth": 1, "times": 1}],
+            redis={"pf": "1"},
+            redis_ttl={"pf": 30},
+        ),
+        scenario(
+            "nth and times window",
+            [{"request": {"method": "POST", "path": "/window"},
+              "expect": {"status": 200, "json_equals": {"outcomes": [1, "err", "err", 2]}}}],
+            faults=[{"command": "incr", "mode": "drop", "nth": 2, "times": 2}],
+            redis={"w": "2"},
+        ),
+    ])
+    res = run(code, lab)
+    for r in res["results"]:
+        assert r["passed"], f"scenario {r['index']} failed: {r['actual']}"
+
+    # Validator rejects unknown command and >3 faults
+    with pytest.raises(ValidationError):
+        lab_of([scenario("bad cmd", [get("/a", status=200)], faults=[{"command": "eval", "mode": "drop"}])])
+    with pytest.raises(ValidationError):
+        lab_of([scenario("too many", [get("/a", status=200)], faults=[{"command": "get", "mode": "drop"}] * 4)])
+
+
