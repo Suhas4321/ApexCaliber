@@ -1,6 +1,6 @@
 # WO-D03: Deterministic scheduler and MVCC fixture (SPEC ONLY)
 
-> **Status: written 13 Dec 2026 by Claude; design section added 13 Dec; worker prompt ready ([prompt](./prompts/WO-D03-antigravity-prompt.md)); not started.** Plan: [06](../curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) § 8. Implements the "WO-B06 preview" appendix of [WO-B05](./WO-B05-sqlite-fixture-and-legacy-migration.md). Depends on WO-B02 merged (done). WO-B05 § B (`labdb`) is **not** needed: the `mvcc` model is pure Python and has its own `db` stub.
+> **Status: written 13 Dec 2026 by Claude; design section added 13 Dec; worker prompt ready ([prompt](./prompts/WO-D03-antigravity-prompt.md)); **built by Antigravity 13 Dec, reviewed by Claude, merged to `main` 13 Dec (`04afd8d`, local only, not pushed)**.** Plan: [06](../curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) § 8. Implements the "WO-B06 preview" appendix of [WO-B05](./WO-B05-sqlite-fixture-and-legacy-migration.md). Depends on WO-B02 merged (done). WO-B05 § B (`labdb`) is **not** needed: the `mvcc` model is pure Python and has its own `db` stub.
 > **Who:** Antigravity implements, Claude reviews (owner rule, 13 Dec). **Branch:** `wo/d03-scheduler-mvcc`, cut from `main`.
 > **Never touch** `backend/patternforge.db`.
 
@@ -93,3 +93,10 @@ $PY scripts/review_gate.py WO-D03 <commit> --base <base>
 ## Questions for the owner
 
 1. If the model cannot reproduce a cell of the matrix cheaply, ship the levels that pass and mark the others `needs: mvcc.<level>` (lesson `planned`)? Default: yes.
+
+## Result (13 Dec 2026)
+
+- Branch `wo/d03-scheduler-mvcc`, 6 commits (`1ccc90f` to `55cfa62`). Gate `review_gate.py WO-D03 wo/d03-scheduler-mvcc --base main`: **7/7 pass**, 245 backend tests (re-run by Claude). Oracle: 20 of 20 matrix cells match `isolation.ts`; `export_isolation_matrix.py --check` OK.
+- Measured by the worker with `python -I` through the harness (two sessions, `explore`): **3 steps = 20 schedules, 612.83 ms total, 30.64 ms per schedule; 5 steps = 252 schedules, 1832.53 ms total, 7.27 ms per schedule** (limit per scenario is 3 s). Per-schedule cost falls with size because process start-up is paid once. Margin for 5 steps is about 1.2 s on this machine: keep labs at 4 steps or fewer where possible.
+- Credit-limit end-to-end: the read-modify-write handler fails with first violating schedule `A A B A B B`; the `for_update` fix holds in all 20.
+- Not done by the worker: this Result section (the order file was not in its own file table). Written here by Claude.
