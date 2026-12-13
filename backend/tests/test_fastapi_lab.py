@@ -494,4 +494,108 @@ async def now():
     assert [r["passed"] for r in res["results"]] == [True, True], res
 
 
+# ── WO-B05 § A4: status_in and headers_match ──
+def test_status_in_and_headers_match_expectations():
+    code = '''
+import secrets
+from fastapi import FastAPI
+from fastapi.responses import JSONResponse
+
+app = FastAPI()
+
+@app.post("/login", status_code=201)
+async def login():
+    sid = secrets.token_hex(16)
+    return JSONResponse(
+        {"ok": True},
+        status_code=201,
+        headers={"Set-Cookie": f"sid={sid}; HttpOnly; Secure; SameSite=Lax; Max-Age=3600"},
+    )
+'''
+    pat = r"sid=[0-9a-f]{32}; HttpOnly; Secure; SameSite=Lax; Max-Age=3600"
+    ok_lab = lab_of([
+        scenario("cookie match", [
+            {"request": {"method": "POST", "path": "/login"},
+             "expect": {"status_in": [200, 201], "headers_match": {"set-cookie": pat}}},
+        ]),
+    ])
+    assert run(code, ok_lab)["results"][0]["passed"]
+
+    bad_status = lab_of([
+        scenario("wrong status_in", [
+            {"request": {"method": "POST", "path": "/login"},
+             "expect": {"status_in": [200, 204]}},
+        ]),
+    ])
+    res_st = run(code, bad_status)["results"][0]
+    assert not res_st["passed"] and "status in [200, 204]" in res_st["actual"]
+
+    # fullmatch rejects trailing garbage or wrong prefix
+    bad_hdr = lab_of([
+        scenario("partial regex fails", [
+            {"request": {"method": "POST", "path": "/login"},
+             "expect": {"headers_match": {"set-cookie": r"sid=[0-9a-f]{32}"}}},
+        ]),
+    ])
+    res_hdr = run(code, bad_hdr)["results"][0]
+    assert not res_hdr["passed"] and "matching" in res_hdr["actual"]
+
+    # Schema checks: status + status_in exclusive, empty status_in, bad regex, >120 chars
+    with pytest.raises(ValidationError, match="mutually exclusive"):
+        lab_of([scenario("both", [get("/a", status=200, status_in=[200])])])
+    with pytest.raises(ValidationError, match="must not be empty"):
+        lab_of([scenario("empty", [get("/a", status_in=[])])])
+    with pytest.raises(ValidationError, match="invalid regex"):
+        lab_of([scenario("badre", [get("/a", headers_match={"x-a": "[unclosed"})])])
+    with pytest.raises(ValidationError, match="120"):
+        lab_of([scenario("longre", [get("/a", headers_match={"x-a": "a" * 121})])])
+
+
+def test_b05a_set_clears_ttl_without_keepttl_and_faults_are_deterministic():
+    code = '''
+import redis.asyncio as redis
+from redis.exceptions import ConnectionError
+from fastapi import FastAPI
+
+app = FastAPI()
+r = redis.Redis(decode_responses=True)
+
+@app.post("/clear-ttl")
+async def clear_ttl():
+    await r.set("k", "1", ex=30)
+    old = await r.set("k", "2", get=True)  # no keepttl -> clears expiry
+    ttl_after = await r.ttl("k")
+    async with r.pipeline() as pipe:
+        pipe.set("pk", "pv")
+        pipe.getdel("pk")
+        pipe_res = await pipe.execute()
+    return {"old": old, "ttl_after": ttl_after, "pipe_res": pipe_res}
+
+@app.post("/faulty")
+async def faulty():
+    try:
+        await r.incr("fc")
+        return {"ok": True}
+    except ConnectionError:
+        return {"ok": False}
+'''
+    lab = lab_of([
+        scenario("clear ttl", [
+            {"request": {"method": "POST", "path": "/clear-ttl"},
+             "expect": {"status": 200, "json_equals": {"old": "1", "ttl_after": -1, "pipe_res": [True, "pv"]}}},
+        ]),
+        scenario("deterministic faults", [
+            {"request": {"method": "POST", "path": "/faulty"}, "expect": {"status": 200, "json_equals": {"ok": False}}},
+            {"request": {"method": "POST", "path": "/faulty"}, "expect": {"status": 200, "json_equals": {"ok": True}}},
+        ], faults=[{"command": "incr", "mode": "drop", "nth": 1, "times": 1}], redis={"fc": "1"}),
+    ])
+    r1 = run(code, lab)
+    r2 = run(code, lab)
+    assert [x["passed"] for x in r1["results"]] == [True, True]
+    for a, b in zip(r1["results"], r2["results"]):
+        a_cmp = {k: v for k, v in a.items() if k != "runtime_ms"}
+        b_cmp = {k: v for k, v in b.items() if k != "runtime_ms"}
+        assert a_cmp == b_cmp
+
+
 
