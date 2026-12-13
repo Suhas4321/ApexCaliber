@@ -15,7 +15,9 @@ import * as Accordion from '@radix-ui/react-accordion'
 import * as Tabs from '@radix-ui/react-tabs'
 import { BookOpen, ChevronDown, ExternalLink, Lightbulb, PlayCircle, Star, Wrench } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import type { InterviewCard, LessonFigure, LessonV3Content, Predict, Resource } from '../../api/learningTypes'
+import type { AnnotatedExampleView, InterviewCard, LessonFigure, LessonV3Content, Predict, Resource } from '../../api/learningTypes'
+import DocsDrawer from '../lab/DocsDrawer'
+import { LifecycleStrip } from '../lab/LifecycleStrip'
 import ChoiceGroup from '../learn/ChoiceGroup'
 import InlineCodeText from '../ui/InlineCodeText'
 import { Figure } from './Figures'
@@ -42,7 +44,19 @@ import './curriculum.css'
 
 const LEVEL = { beginner: 'Beginner', builder: 'Builder', advanced: 'Advanced' } as const
 
-export default function LessonV3Body({ c, checks }: { c: LessonV3Content; checks: ReactNode }) {
+export default function LessonV3Body({
+  c,
+  checks,
+  lessonId = '',
+  onLifecyclePredicted,
+  onDocsOpened,
+}: {
+  c: LessonV3Content
+  checks: ReactNode
+  lessonId?: string
+  onLifecyclePredicted?: (props: { lesson_id: string; guess: string; correct: boolean }) => void
+  onDocsOpened?: () => void
+}) {
   const steps = v3Sections(c)
 
   return (
@@ -56,11 +70,21 @@ export default function LessonV3Body({ c, checks }: { c: LessonV3Content; checks
 
       {c.tier === 'C' && c.reference ? (
         <Step steps={steps} id="essentials">
+          {c.lifecycle && (
+            <LifecycleStrip
+              lessonId={lessonId}
+              stage={c.lifecycle}
+              note={c.lifecycle_note}
+              question={c.question}
+              onPredicted={onLifecyclePredicted}
+            />
+          )}
           <Split figure={c.reference.figure}>
             {c.reference.intro && <Rich text={c.reference.intro} />}
             {c.reference.bullets.length > 0 && <ul className="cv-bullets">{c.reference.bullets.map((b) => <li key={b}><InlineCodeText text={b} /></li>)}</ul>}
           </Split>
           {c.reference.table && <RefTable table={c.reference.table} />}
+          {c.annotated_example && <AnnotatedExample example={c.annotated_example} docsCard={c.docs_card} onDocsOpened={onDocsOpened} />}
           {c.engineer_note && <MustKnow text={c.engineer_note} />}
         </Step>
       ) : <>
@@ -75,7 +99,27 @@ export default function LessonV3Body({ c, checks }: { c: LessonV3Content; checks
             </div>
           </Split>
         </Step>
-        <Step steps={steps} id="example"><Split figure={c.example!.figure}><Rich text={c.example!.text} /></Split></Step>
+        {c.lifecycle && (
+          <div className="cv-lifecycle-wrap">
+            <LifecycleStrip
+              lessonId={lessonId}
+              stage={c.lifecycle}
+              note={c.lifecycle_note}
+              question={c.question}
+              onPredicted={onLifecyclePredicted}
+            />
+          </div>
+        )}
+        <Step steps={steps} id="example">
+          <Split figure={c.example!.figure}><Rich text={c.example!.text} /></Split>
+          {c.annotated_example ? (
+            <AnnotatedExample example={c.annotated_example} docsCard={c.docs_card} onDocsOpened={onDocsOpened} />
+          ) : c.docs_card ? (
+            <div className="mt-4">
+              <DocsDrawer card={c.docs_card} onOpened={onDocsOpened} />
+            </div>
+          ) : null}
+        </Step>
         <Step steps={steps} id="see-it"><SeeIt c={c} /></Step>
         <Step steps={steps} id="real-life">
           <Split figure={c.real_life!.figure}>
@@ -142,6 +186,37 @@ function Split({ figure, children }: { figure?: LessonFigure; children: ReactNod
     <div className="cv-split">
       <div className="cv-text">{children}</div>
       <div className="cv-split__fig"><Figure fig={figure} compact /></div>
+    </div>
+  )
+}
+
+function AnnotatedExample({
+  example,
+  docsCard,
+  onDocsOpened,
+}: {
+  example: AnnotatedExampleView
+  docsCard?: LessonV3Content['docs_card']
+  onDocsOpened?: () => void
+}) {
+  return (
+    <div className="la-card">
+      <div className="la-head">
+        <div>
+          <h3 className="la-title">{example.title}</h3>
+          <span className="lab-chip">{example.domain} · illustrative</span>
+        </div>
+        {docsCard ? <DocsDrawer card={docsCard} onOpened={onDocsOpened} /> : null}
+      </div>
+      <div className="la-code" data-zone="night">
+        {example.lines.map((row, idx) => (
+          <div key={idx} className={`la-row${row.note ? ' has-note' : ''}`}>
+            <span className="la-ln">{idx + 1}</span>
+            <code className="la-src">{row.code || ' '}</code>
+            {row.note ? <span className="la-note">{row.note}</span> : null}
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
