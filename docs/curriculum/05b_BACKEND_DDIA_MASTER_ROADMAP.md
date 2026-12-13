@@ -1,5 +1,7 @@
 # Backend and DDIA master roadmap (PLAN ONLY)
 
+> **Update 13 Dec 2026:** § 4 uses **first-edition** chapter numbers; the 2nd edition renumbers them (see [06](./06_DBMS_AND_DDIA_2E_PLAN.md) Appendix B). Tags (`tracks`, `day`, `patterns`, `ddia`) and the six pattern names move to the new registry ([06](./06_DBMS_AND_DDIA_2E_PLAN.md) § 3 and § 5) once the owner approves D1 and D5; WO-D01 makes the edit.
+
 > **Status:** written 12 Dec 2026 by Claude. **No content, code or UI exists for anything below** except what [05a](./05a_FASTAPI_ACTIVE_LOOP_PLAN.md) lists as built (schema + runner, branch `wo/b01-fastapi-lab`).
 > **Extends** [05a](./05a_FASTAPI_ACTIVE_LOOP_PLAN.md) (the 4-step loop and the `fastapi_lab` runner) and the blueprint [05_FASTAPI_AND_INFRA.md](./05_FASTAPI_AND_INFRA.md) (ids, Infra split D6, archive policy D12). Where this file and the blueprint disagree on lesson ids or module order, **this file wins** (owner approved the 10-module re-cut on 12 Dec 2026).
 > **Work orders that implement it:** [WO-B03](../work-orders/WO-B03-lab-ux-and-mastery-gate.md), [WO-B04](../work-orders/WO-B04-pilot-three-lessons.md), [WO-B05](../work-orders/WO-B05-sqlite-fixture-and-legacy-migration.md), and the ladder in § 8.
