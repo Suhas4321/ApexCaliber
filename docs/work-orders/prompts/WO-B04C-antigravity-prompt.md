@@ -26,7 +26,7 @@ Pilots A and B merged to `main`. WO-B05 part A merged (faults `drop`, `EXPIRE` f
 5. `backend/app/runner/lab_harness.py` FakeRedis (`expire` flags, `ttl`, pipelines, `drop` faults) and `backend/tests/test_fastapi_lab.py` B05a tests: your scenarios must match how the harness really behaves (a dropped pipeline applies none of its commands).
 
 ## Do, in this order (one commit each; message `feat(content): <what>` then a blank line then `Work-Order: WO-B04`)
-1. The lesson `content/backend/m8-rate-limiting/redis-rate-limiter.lesson.yaml`, the module entry if missing, and the registry flip for `backend-m8-redis-rate-limiter`.
+1. The lesson `content/backend/m8-rate-limiting/redis-rate-limiter.lesson.yaml`, the module entry for `backend-m8` (folder `m8-rate-limiting`) in `content/backend/track.yaml`, and the registry flip for `backend-m8-redis-rate-limiter`.
 2. Lab `lab-rate-limit-transfers` (build) + `curriculum.json` entry. Before you freeze the scenarios, run the **three alternative correct bodies and two wrong ones** from the order; the correct ones must pass every scenario and the wrong ones must fail the named ones. If a scenario cannot tell them apart in the real harness, stop and report which.
 3. Lab `lab-rate-limit-pr-saas` (review) + `curriculum.json` entry.
 4. Append the pilot-3 tests to `backend/tests/test_backend_pilot.py`, including the five alternative bodies.

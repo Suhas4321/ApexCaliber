@@ -16,7 +16,7 @@ ln -s /home/suhas/Desktop/DSA/backend/.venv backend/.venv
 Always use `backend/.venv/bin/python`. Never push, never merge, never touch `backend/patternforge.db`. Never edit the order file, `HANDOFF.md` or `MASTER_PLAN.md`; edit only your row in `docs/work-orders/QUEUE.md`.
 
 ## Needs
-Pilot A merged to `main` (the backend track and world 35 exist). WO-B05 and WO-B03 merged.
+Pilot A merged (backend track, world 47) to `main` (the backend track and world 47 exist). WO-B05 and WO-B03 merged.
 
 ## Read first
 1. `docs/work-orders/README.md`, `REVIEW_PROTOCOL.md`, `UX-CONTRACT.md`, `GOLDEN_REFERENCE.lesson.yaml` (the shape of a lesson), `docs/curriculum/PEDAGOGY_GUIDE.md`, `docs/HANDOFF.md` § 2 (hard rules) and § 6 (review routine).
@@ -26,7 +26,7 @@ Pilot A merged to `main` (the backend track and world 35 exist). WO-B05 and WO-B
 5. The runner: `backend/app/runner/lab_harness.py` heartbeat and `concurrent` handling (`min_heartbeat`, `status_counts`), so the numbers you quote exist. The scaffold stats route and counter (`max_in_flight`) are plain scaffold code, no clock.
 
 ## Do, in this order (one commit each; message `feat(content): <what>` then a blank line then `Work-Order: WO-B04`)
-1. The lesson `content/backend/m4-asyncio/def-vs-async-def.lesson.yaml`, the module entry if missing, and the registry flip for `backend-m4-def-vs-async-def` (set the row `tier: B`).
+1. The lesson `content/backend/m4-asyncio/def-vs-async-def.lesson.yaml`, the module entry for `backend-m4` (folder `m4-asyncio`) in `content/backend/track.yaml`, and the registry flip for `backend-m4-def-vs-async-def` (set the row `tier: B`).
 2. Lab `lab-async-availability-clinic` (build) + `curriculum.json` entry.
 3. Lab `lab-async-pr-courier` (review) + `curriculum.json` entry.
 4. Append the pilot-2 tests to `backend/tests/test_backend_pilot.py` (§ 4: reference passes, stub fails, each slot needed, broken PR fails named checks, 5-run determinism, heartbeat below 100 for the blocking variant).

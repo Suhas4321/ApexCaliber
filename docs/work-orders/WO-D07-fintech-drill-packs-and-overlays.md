@@ -16,7 +16,7 @@ Ship the 12 drills of plan § 7.2 as labs of the backend lessons they belong to,
 | `content/backend/m8-rate-limit-idempotency/*.lesson.yaml` | `idempotency-keys`, `locks-leases-fencing`, `timeouts-retries-backoff` (folder name per 05b § 2; WO-B04 spells it `m8-rate-limiting`, reconcile at release) |
 | `content/backend/m9-background-queues/*.lesson.yaml` | `transactional-outbox`, `durable-execution` |
 | `content/backend/m2-schemas/*.lesson.yaml` | `schema-evolution`, `encoding-formats-compat` |
-| `content/questions/35-fastapi-labs/*.yaml` | two labs per lesson (transfer, review): about 22 files |
+| `content/questions/47-fastapi-labs/*.yaml` | two labs per lesson (transfer, review): about 22 files |
 | `content/curriculum.json` | entries for the new labs |
 | `content/data_systems/overlay.yaml` | new: read-only `ddia_2e_chapters` tags on DSA problems and System Design topic ids (no DSA or TypeScript file edited) |
 | `content/data_systems/registry.yaml` | flip rows to `live` per lesson |

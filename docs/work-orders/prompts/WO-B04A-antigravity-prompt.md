@@ -16,7 +16,7 @@ ln -s /home/suhas/Desktop/DSA/backend/.venv backend/.venv
 Always use `backend/.venv/bin/python`. Never push, never merge, never touch `backend/patternforge.db`. Never edit the order file, `HANDOFF.md` or `MASTER_PLAN.md`; edit only your row in `docs/work-orders/QUEUE.md`.
 
 ## Needs
-WO-B03 parts a and b and WO-B05 (all merged to `main`: check `docs/work-orders/QUEUE.md`). This is the **first** pilot: it also creates `content/backend/track.yaml` and the world `35 fastapi-labs` in `content/curriculum.json` (order § 0b.3, § 0b.4).
+WO-B03 parts a and b and WO-B05 (all merged to `main`: check `docs/work-orders/QUEUE.md`). This is the **first** pilot: it also creates `content/backend/track.yaml` and the world `47 fastapi-labs` in `content/curriculum.json` (order § 0b.3, § 0b.4).
 
 ## Read first
 1. `docs/work-orders/README.md`, `REVIEW_PROTOCOL.md`, `UX-CONTRACT.md`, `GOLDEN_REFERENCE.lesson.yaml` (the shape of a lesson), `docs/curriculum/PEDAGOGY_GUIDE.md`, `docs/HANDOFF.md` § 2 (hard rules) and § 6 (review routine).
@@ -27,7 +27,7 @@ WO-B03 parts a and b and WO-B05 (all merged to `main`: check `docs/work-orders/Q
 6. `backend/app/services/curriculum.py` (how tracks and missing modules load) and `scripts/validate_curriculum.py` before you write the track file.
 
 ## Do, in this order (one commit each; message `feat(content): <what>` then a blank line then `Work-Order: WO-B04`)
-1. `content/backend/track.yaml` (modules m2, m4, m8 as § 0b.3) and the world 35 entry. Run `validate_curriculum.py` and `validate_data_systems.py`; if either fails because the backend track is incomplete, **stop and report** with the exact message.
+1. Do **not** create the track first. Write the lesson file (step 2) and **then** `content/backend/track.yaml` listing **only** `backend-m2` (folder `m2-schemas`), plus the world 47 entry (world 35 is taken; the new world is `47 fastapi-labs`, folder `content/questions/47-fastapi-labs/`). Run `validate_curriculum.py` and `validate_data_systems.py`; if either still fails, **stop and report** with the exact message. Use `prereqs: []` and registry `prerequisites: []` as § 0b.2 now says. This replaces the old step 1; the lesson commit comes first.
 2. The lesson `content/backend/m2-schemas/response-model.lesson.yaml` and the registry flip for `backend-m2-response-model`.
 3. Lab `lab-response-model-wallet` (build) + entry in `curriculum.json`.
 4. Lab `lab-response-model-pr-clinic` (review) + entry in `curriculum.json`.

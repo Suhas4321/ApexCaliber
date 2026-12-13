@@ -20,7 +20,7 @@
 
 ## 2. Modules (10) and folders
 
-Track id `backend`, lesson ids `backend-mN-<slug>`, files `content/backend/<folder>/<slug>.lesson.yaml`, lab questions `content/questions/35-fastapi-labs/<slug>.yaml`.
+Track id `backend`, lesson ids `backend-mN-<slug>`, files `content/backend/<folder>/<slug>.lesson.yaml`, lab questions `content/questions/47-fastapi-labs/<slug>.yaml`.
 
 | # | Module | Folder | Lessons | Lifecycle stages covered | Fixtures needed |
 | :-: | :--- | :--- | :-: | :--- | :--- |
@@ -223,7 +223,7 @@ patterns:
 | BK09 | `ddia` tags from a fixed list (`storage-indexing`, `encoding-evolution`, `replication`, `transactions-lost-update`, `transactions-write-skew`, `faults-timeouts`, `fencing`, `messaging-delivery`) |
 | BK10 | `stage` ∈ `LIFECYCLE_STAGES`; Tier A ≤ 4 in the track |
 | BK11 | a `live` module with `done` status has no `TODO(owner)` in its lessons (D10 analogue) |
-| BK12 | every lab slug in the plan exists under `content/questions/35-fastapi-labs/` and appears in `curriculum.json` |
+| BK12 | every lab slug in the plan exists under `content/questions/47-fastapi-labs/` and appears in `curriculum.json` |
 
 ### 5.5 Progress sync
 
