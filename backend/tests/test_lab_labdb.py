@@ -1,0 +1,154 @@
+"""Tests for WO-B05 § B (`labdb` SQLite fixtures, query counts, plans, and security guards)."""
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+from sqlalchemy import ForeignKey, Integer, String, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, selectinload
+
+from app.runner import lab_harness
+
+SCHEMA_CREDIT = """
+CREATE TABLE limits (
+    id TEXT PRIMARY KEY,
+    limit_amt INTEGER NOT NULL,
+    used INTEGER NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1
+);
+"""
+SEED_CREDIT = "INSERT INTO limits (id, limit_amt, used, version) VALUES ('acme', 50000, 0, 1);"
+
+
+def test_labdb_engine_isolation_and_seed_applied():
+    db1 = lab_harness.LabDB(SCHEMA_CREDIT, SEED_CREDIT)
+    try:
+        asyncio.run(db1.execute("UPDATE limits SET used = 10000 WHERE id = ?", ("acme",)))
+        assert db1.query_rows("SELECT used FROM limits WHERE id = 'acme'") == [[10000]]
+    finally:
+        db1.close()
+
+    db2 = lab_harness.LabDB(SCHEMA_CREDIT, SEED_CREDIT)
+    try:
+        assert db2.query_rows("SELECT used FROM limits WHERE id = 'acme'") == [[0]]
+    finally:
+        db2.close()
+
+
+def test_labdb_orm_n_plus_one_counted_vs_selectinload():
+    schema = """
+    CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE books (id INTEGER PRIMARY KEY, author_id INTEGER NOT NULL REFERENCES authors(id), title TEXT NOT NULL);
+    """
+    seed = """
+    INSERT INTO authors (id, name) VALUES (1, 'Asha'), (2, 'Ravi'), (3, 'Meera');
+    INSERT INTO books (id, author_id, title) VALUES
+      (1, 1, 'B1'), (2, 1, 'B2'), (3, 2, 'B3'), (4, 3, 'B4');
+    """
+
+    class Base(DeclarativeBase):
+        pass
+
+    class Author(Base):
+        __tablename__ = "authors"
+        id: Mapped[int] = mapped_column(Integer, primary_key=True)
+        name: Mapped[str] = mapped_column(String)
+        books: Mapped[list["Book"]] = relationship(back_populates="author")
+
+    class Book(Base):
+        __tablename__ = "books"
+        id: Mapped[int] = mapped_column(Integer, primary_key=True)
+        author_id: Mapped[int] = mapped_column(ForeignKey("authors.id"))
+        title: Mapped[str] = mapped_column(String)
+        author: Mapped[Author] = relationship(back_populates="books")
+
+    # Lazy loading: 1 query for authors + N=3 queries for books = 4 queries
+    db_lazy = lab_harness.LabDB(schema, seed)
+    try:
+        with db_lazy.SessionLocal() as s:
+            authors = s.scalars(select(Author)).all()
+            counts = [len(a.books) for a in authors]
+        assert counts == [2, 1, 1]
+        assert db_lazy.stats.queries == 1 + len(authors)
+    finally:
+        db_lazy.close()
+
+    # Eager selectinload: 1 query for authors + 1 IN query for books = 2 queries
+    db_eager = lab_harness.LabDB(schema, seed)
+    try:
+        with db_eager.SessionLocal() as s:
+            authors = s.scalars(select(Author).options(selectinload(Author.books))).all()
+            counts = [len(a.books) for a in authors]
+        assert counts == [2, 1, 1]
+        assert db_eager.stats.queries == 2
+    finally:
+        db_eager.close()
+
+
+def test_labdb_tx_lost_update_and_three_fixes_plus_rollback():
+    async def run_pair(mode: str) -> tuple[list[int], int]:
+        db = lab_harness.LabDB(SCHEMA_CREDIT, SEED_CREDIT)
+        try:
+            async def req() -> int:
+                try:
+                    async with db.transaction() as tx:
+                        if mode == "rmw":
+                            row = await tx.fetchone("SELECT limit_amt, used FROM limits WHERE id = ?", ("acme",))
+                            if row[1] + 30000 > row[0]:
+                                return 409
+                            await tx.execute("UPDATE limits SET used = ? WHERE id = ?", (row[1] + 30000, "acme"))
+                            return 201
+                        if mode == "atomic":
+                            rc = await tx.execute(
+                                "UPDATE limits SET used = used + ? WHERE id = ? AND used + ? <= limit_amt",
+                                (30000, "acme", 30000),
+                            )
+                            return 201 if rc == 1 else 409
+                        if mode == "optimistic":
+                            row = await tx.fetchone("SELECT limit_amt, used, version FROM limits WHERE id = ?", ("acme",))
+                            if row[1] + 30000 > row[0]:
+                                return 409
+                            rc = await tx.execute(
+                                "UPDATE limits SET used = used + ?, version = version + 1 WHERE id = ? AND version = ?",
+                                (30000, "acme", row[2]),
+                            )
+                            return 201 if rc == 1 else 409
+                        if mode == "for_update":
+                            row = await tx.fetchone(
+                                "SELECT limit_amt, used FROM limits WHERE id = ?", ("acme",), for_update=True
+                            )
+                            if row[1] + 30000 > row[0]:
+                                return 409
+                            await tx.execute("UPDATE limits SET used = ? WHERE id = ?", (row[1] + 30000, "acme"))
+                            return 201
+                        raise ValueError(mode)
+                except Exception:
+                    return 500
+
+            statuses = sorted(await asyncio.gather(req(), req()))
+            used = db.query_rows("SELECT used FROM limits WHERE id = 'acme'")[0][0]
+            return statuses, used
+        finally:
+            db.close()
+
+    assert asyncio.run(run_pair("rmw")) == ([201, 201], 30000)
+    for fix in ("atomic", "optimistic", "for_update"):
+        assert asyncio.run(run_pair(fix)) == ([201, 409], 30000)
+
+    # Rollback discards buffered writes
+    async def run_rollback() -> tuple[int, int]:
+        db = lab_harness.LabDB(SCHEMA_CREDIT, SEED_CREDIT)
+        try:
+            try:
+                async with db.transaction() as tx:
+                    await tx.execute("UPDATE limits SET used = 12345 WHERE id = ?", ("acme",))
+                    raise RuntimeError("boom")
+            except RuntimeError:
+                pass
+            used = db.query_rows("SELECT used FROM limits WHERE id = 'acme'")[0][0]
+            return used, db.stats.rollbacks
+        finally:
+            db.close()
+
+    assert asyncio.run(run_rollback()) == (0, 1)
