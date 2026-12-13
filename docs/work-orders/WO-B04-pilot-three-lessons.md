@@ -1,10 +1,25 @@
 # WO-B04: Pilot, three backend lessons with the full 4-step loop (SPEC ONLY)
 
-> **Status: written 12 Dec 2026 by Claude; not released; not started.** No lesson YAML exists yet; every block below is a specification, not content.
+> **Status: written 12 Dec 2026; updated 14 Dec 2026 (§ 0b, owner said plan B04). Ready to release as three branches, one after the other.** No lesson YAML exists yet; every block below is a specification, not content. **§ 0b overrides any line below it that disagrees.**
 > **Blocked by:** WO-B03a (hidden scenarios, `problems[]`, `status_in`, typed check, relaxed `practice.asked`), WO-B05 § A (FakeRedis `expire` flags, fault injection; needed by pilot 3 only), approved UI-B1 mockups (only for the browser check). Pilots 1 and 2 need nothing from WO-B05.
 > **Who:** Antigravity drafts from this order; **Claude reviews every number, every docs signature and every scenario** (HANDOFF § 6 routine). If Antigravity is out of quota, Claude writes them.
 > **Branches:** one per pilot, cut from `main` after B01/B02/B03a are merged: `wo/b04a-response-model`, `wo/b04b-def-vs-async`, `wo/b04c-redis-limiter`.
 > **Stop after the pilot:** owner reads all three (lesson + both labs) before any further module is written. This is the owner's review stop from plan 05a § 6 (P6).
+
+## 0b. Update 14 Dec 2026 (after WO-D01, D02, B03, B05 merged): overrides
+
+The order was written before the data-systems registry and before the lab UI. These points change:
+
+1. **Patterns and paces come from the registry, not from `content/patterns/backend.yaml`.** That file does not exist and is **not** created here. The pilot rows already sit in `content/data_systems/registry.yaml` as `status: planned`. The six pattern ids are those in the registry's `pattern_order`: `storage-indexing-query`, `transactions-isolation-concurrency`, `replication-sharding-consistency`, `api-contracts-encoding-evolution`, `caching-ratelimit-async`, `faults-durable-queues`. Mapping: pilot 1 `api-contracts-encoding-evolution`, pilot 2 and 3 `caching-ratelimit-async` (the old names `api-contracts-security`, `async-event-loop`, `caching-rate-limiting` in the tables below are void). Lesson files carry **no** pace or pattern tags (registry header rule); `practice.patterns` in the lesson, if the schema still requires it, uses the registry's ids; if the schema rejects that, stop and report.
+2. **Registry flip.** Each pilot flips its row in `content/data_systems/registry.yaml` from `planned` to `live` in the same commit as the lesson file (rule DS02). **DS03:** `tier` and `prerequisites` in the registry must equal the lesson file's `tier` and `prereqs`. Pilot 2's row says `tier: A`: set the row to `B` (see § 0.2) and keep the paces. Prerequisites that are `planned` (`backend-m2-dto-separation`, `backend-m8-rate-limit-algorithms`) stay in both places only if `validate_curriculum.py` accepts a planned prereq; if it does not, stop and report instead of removing them.
+3. **A backend track does not exist yet.** The first pilot (a) creates `content/backend/track.yaml` (`track: backend`, `citadel_id: backend_apis`, module entries `backend-m2` folder `m2-schemas`, `backend-m4` folder `m4-asyncio`, `backend-m8` folder `m8-rate-limiting`, each with `title`, `summary`, `position`, and a `cue_card` in the same shape as `content/dbms/track.yaml`). Pilots b and c each add their own module entry only if the file does not have it. **Check first** how `backend/app/services/curriculum.py` and `validate_curriculum.py` treat a track with only 3 of its 12 modules; if a rule fails because modules are missing, stop and report. `content/backend/plan.yaml` is **not** created (superseded by the registry).
+4. **Worlds:** the new world `35 fastapi-labs` is created by pilot (a) in `content/curriculum.json` (follow world 20 for the shape, `citadel_id: backend_apis`); (b) and (c) add their question entries only. Next free `lc` numbers start at **9827** (checked 14 Dec against `curriculum.json`; re-check).
+5. **Fixtures that exist:** `redis.asyncio` (FakeRedis with `expire` nx/xx/gt/lt, `set` get/keepttl, pipelines that apply none of their commands on a dropped pipeline), faults `drop` and `fail_after`, `labclock`, `labdb`, `mvcc`, `replica`, `durable_log`. Imports must be in the runner's allow-list (`httpx`, `requests`, `redis`, `hashlib`, `itertools`, `asyncio` are). `fake_redis` is **not** an importable name: scaffolds use `import redis.asyncio as redis`.
+6. **Archive redirects:** WO-B05 part C archived six old questions with redirects. Only `backend-m4-def-vs-async-def` (this pilot 2) becomes a real lesson here; the other five redirect targets stay unbuilt until their modules are written. Pilot (b) must not change them.
+7. **Files table additions:** `content/backend/track.yaml` (new, pilot a), `content/data_systems/registry.yaml` (flip three rows, one per pilot), `scripts/validate_data_systems.py` must pass (`OK ... 85 rows`). `content/patterns/backend.yaml` and `content/backend/plan.yaml` are removed from the table.
+8. **Order of work:** (a) `wo/b04a-response-model` first, merged, then (b), then (c). (a) is the longest because it carries the track, the world and the first docs card. The owner reads all nine artefacts after (c); this stop is unchanged.
+9. **Docs signatures:** the worker fetches each official page if it can reach it, and writes the signature from the page. Where it cannot fetch, it writes the entry from the order, marks it in its report as "not fetched", and Claude fetches it during review. Never invent a parameter.
+10. **Who writes what:** Antigravity drafts lessons and labs from this order; Claude reviews every scenario number, every signature and the honesty grep (§ 4). Claude re-runs every number quoted in a lesson with `python3 -I` or the lab runner.
 
 ## 0. Rules that apply to all three
 
@@ -35,7 +50,8 @@
 | `content/questions/35-fastapi-labs/lab-rate-limit-transfers.yaml` | P3 transfer (build) |
 | `content/questions/35-fastapi-labs/lab-rate-limit-pr-saas.yaml` | P3 review |
 | `content/curriculum.json` | new world 35 + 6 question entries |
-| `content/patterns/backend.yaml` | only if not yet created by WO-B06 (the 3 pilot pattern rows) |
+| `content/backend/track.yaml` | new in pilot (a): backend track with modules m2, m4, m8 (§ 0b.3) |
+| `content/data_systems/registry.yaml` | flip the three pilot rows `planned` -> `live` (§ 0b.2), one row per pilot branch |
 | `backend/tests/test_backend_pilot.py` | content-level tests (§ 4) |
 | `docs/work-orders/QUEUE.md`, `docs/HANDOFF.md`, `docs/curriculum/MASTER_PLAN.md` | status |
 

@@ -25,6 +25,9 @@ You are the implementation worker for the ApexCaliber repo (`/home/suhas/Desktop
 | 5 | WO-D04 replica + durable log | data | WO-D03 and WO-B05 part A | [WO-D04-antigravity-prompt.md](./WO-D04-antigravity-prompt.md) |
 | 6 | WO-B03 part b lab UI (frontend) | backend | WO-B03 part a (done), UI-B1 approved (done) | [WO-B03B-antigravity-prompt.md](./WO-B03B-antigravity-prompt.md) |
 | 7 | WO-B05 part C archive legacy | backend | WO-B05 parts A and B | [WO-B05C-antigravity-prompt.md](./WO-B05C-antigravity-prompt.md) (stops at the dry run) |
+| 8 | WO-B04 pilot A (response_model) | backend | WO-B03 and WO-B05 (done) | [WO-B04A-antigravity-prompt.md](./WO-B04A-antigravity-prompt.md) |
+| 9 | WO-B04 pilot B (def vs async def) | backend | pilot A | [WO-B04B-antigravity-prompt.md](./WO-B04B-antigravity-prompt.md) |
+| 10 | WO-B04 pilot C (Redis rate limiter) | backend | pilots A and B | [WO-B04C-antigravity-prompt.md](./WO-B04C-antigravity-prompt.md) |
 
 Not in the queue on purpose (never pick these; they need the owner first): WO-D08 (UI, needs approved mockups), WO-D06 (needs the owner's outline approval per module), WO-D05 (after D06a), WO-D07 (needs B03, B04, D03, D04), WO-B04 (pilot, needs the owner), WO-B06 and later (orders not written).
 
