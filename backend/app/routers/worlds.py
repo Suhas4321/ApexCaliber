@@ -19,6 +19,7 @@ from app.schemas import (
     WorldOut,
 )
 from app.services import ai_coach
+from app.services.content_loader import is_archived_question
 from app.services.progress_service import UNRATED_REVIEW_AFTER, question_summary
 from app.services.spaced_repetition import rust_level
 
@@ -38,10 +39,11 @@ def list_worlds(citadel_id: str | None = None, session: Session = Depends(get_se
 
     out = []
     for w in worlds:
-        summaries = [question_summary(q, progress.get(q.slug), now) for q in w.questions]
+        visible_questions = [q for q in w.questions if not is_archived_question(q)]
+        summaries = [question_summary(q, progress.get(q.slug), now) for q in visible_questions]
         practiced = [
             progress[q.slug].last_practiced_at
-            for q in w.questions
+            for q in visible_questions
             if q.slug in progress and progress[q.slug].solved and progress[q.slug].last_practiced_at
         ]
         last = max(practiced) if practiced else None
@@ -125,11 +127,12 @@ def world_cheatsheet(world_id: int, session: Session = Depends(get_session), use
         if q.content is None:
             continue
         c = q.content
-        patterns.append(CheatSheetPattern(
-            slug=q.slug, lc=q.lc, title=q.title, difficulty=q.difficulty, patterns=q.patterns,
-            trigger_keywords=c["statement"]["trigger_keywords"], key_insight=c["concept"]["key_insight"],
-            time=c["solution"]["time"], space=c["solution"]["space"],
-        ))
+        if not c.get("archived"):
+            patterns.append(CheatSheetPattern(
+                slug=q.slug, lc=q.lc, title=q.title, difficulty=q.difficulty, patterns=q.patterns,
+                trigger_keywords=c["statement"]["trigger_keywords"], key_insight=c["concept"]["key_insight"],
+                time=c["solution"]["time"], space=c["solution"]["space"],
+            ))
         progress = session.get(Progress, (user_id, q.slug)) if user_id else None
         if not progress or not (progress.solved or progress.studied_solution):
             continue

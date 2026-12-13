@@ -20,6 +20,11 @@ from app.models import Question, World
 log = logging.getLogger(__name__)
 
 
+def is_archived_question(question: Question) -> bool:
+    """True when the question carries an archived marker inside its content JSON."""
+    return isinstance(question.content, dict) and bool(question.content.get("archived"))
+
+
 def world_dir_name(world_id: int, world_slug: str) -> str:
     return f"{world_id:02d}-{world_slug}"
 

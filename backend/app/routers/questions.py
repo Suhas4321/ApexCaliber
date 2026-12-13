@@ -1,4 +1,5 @@
 from copy import deepcopy
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -27,6 +28,7 @@ from app.schemas import (
 )
 from app.services import ai_coach
 from app.services.backup_manager import auto_dump
+from app.services.content_loader import is_archived_question
 from app.services.curriculum import lab_context_for
 from app.services.progress_service import get_or_create_progress, progress_out, question_summary, refresh_lab_mastery
 from app.services.spaced_repetition import next_review_interval
@@ -91,16 +93,28 @@ def _sanitize_lab_content(content: dict | None, lab_view: dict | None, solved: b
     return out
 
 
-@router.get("/{slug}", response_model=QuestionDetail)
+class _QuestionDetailOut(QuestionDetail):
+    archived: dict[str, Any] | None = None
+
+
+@router.get("/{slug}", response_model=_QuestionDetailOut)
 def get_question(slug: str, session: Session = Depends(get_session), user_id: str | None = Depends(optional_student)):
     question = _question(session, slug, user_id)
     world = session.get(World, question.world_id)
     now = utcnow()
-    visible = select(Question.slug).join(World, World.id == Question.world_id)
+    visible = select(Question).join(World, World.id == Question.world_id)
     if not is_owner(session, user_id):
         visible = visible.where(World.status != "archived")
-    ordered = session.scalars(visible.order_by(Question.world_id, Question.position)).all()
-    idx = ordered.index(slug)
+    visible_rows = session.scalars(visible.order_by(Question.world_id, Question.position)).all()
+    ordered = [q.slug for q in visible_rows if not is_archived_question(q)]
+    archived_info = deepcopy(question.content.get("archived")) if isinstance(question.content, dict) and question.content.get("archived") else None
+    if archived_info is not None:
+        prev_slug = None
+        next_slug = None
+    else:
+        idx = ordered.index(slug)
+        prev_slug = ordered[idx - 1] if idx > 0 else None
+        next_slug = ordered[idx + 1] if idx + 1 < len(ordered) else None
     pitch = session.get(PitchNote, (user_id, slug)) if user_id else None
     drafts = {d.target: d.code for d in session.scalars(select(Draft).where(Draft.user_id == (user_id or ""), Draft.question_slug == slug))}
     progress = session.get(Progress, (user_id, slug)) if user_id else None
@@ -110,19 +124,21 @@ def get_question(slug: str, session: Session = Depends(get_session), user_id: st
     lab_view = _build_lab_view(question.content, solved) if is_lab and question.content else None
     lab_context = lab_context_for(session, slug) if is_lab else None
     content_out = _sanitize_lab_content(question.content, lab_view, solved)
-    return QuestionDetail(
+    world_total = sum(1 for q in world.questions if not is_archived_question(q))
+    return _QuestionDetailOut(
         **summary.model_dump(),
         world_name=world.name,
-        world_total=len(world.questions),
+        world_total=world_total,
         content=content_out,
         pitch=PitchOut.model_validate(pitch, from_attributes=True) if pitch else PitchOut(),
         drafts=drafts,
-        prev_slug=ordered[idx - 1] if idx > 0 else None,
-        next_slug=ordered[idx + 1] if idx + 1 < len(ordered) else None,
+        prev_slug=prev_slug,
+        next_slug=next_slug,
         required_lessons=required_lessons(session, slug, user_id),
         python_lessons=practice_lessons(session, slug),
         lab_view=lab_view,
         lab_context=lab_context,
+        archived=archived_info,
     )
 
 
