@@ -20,6 +20,7 @@ import type { Progress, QuestionDetail, RunResult } from '../../api/types'
 import { mergeDraftWithStarter } from '../../lib/labSlots'
 import DocsDrawer, { DocsCardBody } from './DocsDrawer'
 import HttpResultPanel from './HttpResultPanel'
+import InlineCodeText from '../ui/InlineCodeText'
 import { PrReviewMarksList, PrReviewView } from './PrReviewView'
 import {
   buildPrMarksEventProps,
@@ -264,7 +265,9 @@ export default function LabWorkspace({
           <h2 className="lab-task-title">
             {isReview ? 'Review this pull request' : question.title}
           </h2>
-          <p className="lab-task-lede">{content.statement.clean}</p>
+          <p className="lab-task-lede">
+            <InlineCodeText text={content.statement.clean} />
+          </p>
 
           {isReview ? (
             <>
@@ -315,7 +318,9 @@ export default function LabWorkspace({
                   <h3 className="lab-subhead">What must be true</h3>
                   <ul className="lab-constraints">
                     {content.statement.constraints.map((c, idx) => (
-                      <li key={idx}>{c}</li>
+                      <li key={idx}>
+                        <InlineCodeText text={c} />
+                      </li>
                     ))}
                   </ul>
                 </>
