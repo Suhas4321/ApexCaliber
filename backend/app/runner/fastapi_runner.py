@@ -32,8 +32,8 @@ PER_SCENARIO_TIMEOUT = 3  # seconds, enforced inside the harness with an alarm
 ALLOWED_IMPORTS = frozenset({
     "__future__", "abc", "annotated_types", "anyio", "asyncio", "base64", "collections", "contextlib", "dataclasses",
     "datetime", "decimal", "durable_log", "enum", "fastapi", "functools", "hashlib", "hmac", "http", "httpx", "itertools",
-    "json", "labclock", "logging", "math", "mvcc", "pydantic", "random", "re", "redis", "replica", "requests", "secrets", "starlette", "time", "typing",
-    "typing_extensions", "uuid",
+    "json", "labclock", "labdb", "logging", "math", "mvcc", "pydantic", "random", "re", "redis", "replica", "requests", "secrets", "sqlalchemy",
+    "starlette", "time", "typing", "typing_extensions", "uuid",
 })
 FORBIDDEN_SUBMODULES = frozenset({"http.client", "http.server", "http.cookiejar"})
 
@@ -67,6 +67,16 @@ def check_source(code: str) -> dict[str, Any] | None:
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and \
                 (node.func.id in PRACTICAL_FORBIDDEN_BUILTINS or node.func.id in ("__import__", "globals", "locals", "vars")):
             return _security_error(f"Call to restricted builtin '{node.func.id}()' is not allowed", node)
+        if isinstance(node, ast.Call):
+            called = _dotted(node.func)
+            if (
+                called == "create_engine"
+                or called.endswith(".create_engine")
+                or called == "create_async_engine"
+                or called.endswith(".create_async_engine")
+                or called == "sqlite3.connect"
+            ):
+                return _security_error("Direct database connection creation is not allowed; use `labdb.engine`", node)
     return None
 
 

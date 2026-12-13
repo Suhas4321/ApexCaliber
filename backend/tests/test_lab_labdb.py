@@ -12,6 +12,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship,
 
 from app.content_schema import Lab
 from app.runner import lab_harness
+from app.runner.fastapi_runner import check_source, run_fastapi_lab
 
 SCHEMA_CREDIT = """
 CREATE TABLE limits (
@@ -226,3 +227,58 @@ def test_sqlite_schema_and_scenario_validators():
                 "max_queries": 2,
             }],
         })
+
+
+def test_runner_security_guards_and_pragma_rejection():
+    for bad in (
+        "import sqlite3",
+        "import aiosqlite",
+        "import os",
+        "from sqlalchemy import create_engine\neng = create_engine('sqlite:///evil.db')",
+        "import sqlalchemy as sa\neng = sa.create_engine('sqlite://')",
+        "sqlite3.connect('evil.db')",
+    ):
+        err = check_source(bad)
+        assert err is not None and err["type"] == "SecurityError", bad
+
+    assert check_source("import labdb, labclock\nfrom sqlalchemy import text, select") is None
+
+    # PRAGMA / ATTACH / load_extension blocked at execution time by statement guard
+    bad_sql_app = '''
+from fastapi import FastAPI
+from sqlalchemy import text
+import labdb
+
+app = FastAPI()
+
+@app.get("/pragma")
+def pragma():
+    with labdb.SessionLocal() as s:
+        s.execute(text("PRAGMA table_info(limits)"))
+    return {"ok": True}
+
+@app.get("/attach")
+async def attach():
+    await labdb.execute("ATTACH DATABASE ':memory:' AS x")
+    return {"ok": True}
+
+@app.get("/ext")
+async def ext():
+    await labdb.fetchone("SELECT load_extension('evil')")
+    return {"ok": True}
+'''
+    lab = Lab.model_validate({
+        "domain": "fintech",
+        "fixtures": ["sqlite"],
+        "schema_sql": SCHEMA_CREDIT,
+        "seed_sql": SEED_CREDIT,
+        "scenarios": [
+            {"name": "pragma blocked", "steps": [{"request": {"path": "/pragma"}, "expect": {"status": 200}}]},
+            {"name": "attach blocked", "steps": [{"request": {"path": "/attach"}, "expect": {"status": 200}}]},
+            {"name": "load_extension blocked", "steps": [{"request": {"path": "/ext"}, "expect": {"status": 200}}]},
+        ],
+    }).model_dump()
+    res = run_fastapi_lab(bad_sql_app, lab)
+    for r in res["results"]:
+        assert not r["passed"], r
+        assert "got 500" in r["actual"], r
