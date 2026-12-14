@@ -1,0 +1,230 @@
+slug: lab-httpclient-pr-customs
+lc: 9858
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch two outbound HTTP client defects in a logistics customs PR: allocating an unclosed AsyncClient on every request, and disabling timeouts with timeout=None."
+  brute_force: "Checking only that one GET /customs/clear/SHP-1 returns 200 when the customs server is fast."
+  brute_force_complexity: "Leaks one open client pool per request and hangs indefinitely when the customs server stalls."
+  key_insight: "Create one shared httpx.AsyncClient with an explicit timeout (0.25s) via make_client(timeout=0.25) instead of opening an unclosed client with timeout=None inside every request."
+  real_world: "Logistics customs-clearance APIs making frequent outbound calls to external border gateways."
+statement:
+  clean: |-
+    An AI-assisted pull request calls an external customs gateway on every shipment clearance check (illustrative). Read the diff, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: a customs clearance endpoint leaked connection pools on every call and hung workers whenever the customs gateway stalled.
+  trigger_keywords:
+  - "customs gateway"
+  - "risky"
+  examples:
+  - input: 'GET /customs/clear/SHP-1 (called 3 times)'
+    output: '200 OK {"shipment_id": "SHP-1", "cleared": true} (/_stats: clients_created == 1)'
+    explanation: Reusing one shared client keeps clients_created at 1 across all requests and bounds slow replies with 504.
+  constraints:
+  - "Three clearance checks in a row reuse one shared HTTP client (/_stats shows clients_created == 1)"
+  - "A slow customs gateway response times out cleanly and answers 504 instead of hanging"
+  - "Fast clearance checks return 200 with shipment_id and cleared: true"
+constraint_quiz:
+  prompt: Why did `/_stats` show `clients_created == 3` after three `GET /customs/clear/...` requests?
+  options:
+  - "Because the route called `make_client()` inside the request handler instead of sharing one client instance"
+  - "Because `httpx.AsyncClient` recreates itself after every `200 OK`"
+  - "Because `MockTransport` resets on each request"
+  answer: 0
+  explanation: "Constructing a new `AsyncClient` inside the route handler creates and leaks a fresh pool on every request."
+pattern_quiz:
+  prompt: Why did `slow=true` hang instead of returning `504`?
+  options:
+  - "Because `make_client(timeout=None)` disabled HTTPX's timeout and the handler did not catch `httpx.TimeoutException`"
+  - "Because `await client.get(...)` runs synchronously"
+  - "Because HTTPX ignores timeouts on `MockTransport`"
+  answer: 0
+  explanation: "Passing `timeout=None` disables all timeouts in HTTPX; setting a finite `timeout=0.25` and catching `httpx.TimeoutException` returns `504` promptly."
+function:
+  name: app
+starter_code: |
+  import asyncio
+  import httpx
+  from fastapi import FastAPI, HTTPException
+
+  app = FastAPI()
+  _stats = {"clients_created": 0}
+
+
+  async def _customs_handler(request: httpx.Request) -> httpx.Response:
+      if request.url.params.get("slow") == "1":
+          read_t = (request.extensions.get("timeout") or {}).get("read")
+          if read_t is None or read_t >= 4.0:
+              await asyncio.sleep(5.0)
+          else:
+              await asyncio.sleep(read_t)
+              raise httpx.ReadTimeout("customs timed out", request=request)
+      return httpx.Response(200, json={"cleared": True})
+
+
+  _transport = httpx.MockTransport(_customs_handler)
+
+
+  def make_client(**kwargs) -> httpx.AsyncClient:
+      _stats["clients_created"] += 1
+      return httpx.AsyncClient(transport=_transport, **kwargs)
+
+
+  @app.get("/_stats")
+  async def get_stats():
+      return dict(_stats)
+
+
+  @app.get("/customs/clear/{shipment_id}")
+  async def clear_shipment(shipment_id: str, slow: bool = False):
+      client = make_client(timeout=None)
+      params = {"slow": "1"} if slow else {}
+      resp = await client.get(f"https://customs.example/{shipment_id}", params=params)
+      return {"shipment_id": shipment_id, **resp.json()}
+hints:
+- "Check `/_stats` after three requests and test `slow=true` against the constraints."
+- "Read the HTTPX Async Support and Timeouts entries in the Docs tab."
+- "Create one shared `CLIENT = make_client(timeout=0.25)` at module level instead of calling `make_client(timeout=None)` inside `clear_shipment`, and catch `httpx.TimeoutException` to raise `HTTPException(504)`."
+solution:
+  code: |
+    import asyncio
+    import httpx
+    from fastapi import FastAPI, HTTPException
+
+    app = FastAPI()
+    _stats = {"clients_created": 0}
+
+
+    async def _customs_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("slow") == "1":
+            read_t = (request.extensions.get("timeout") or {}).get("read")
+            if read_t is None or read_t >= 4.0:
+                await asyncio.sleep(5.0)
+            else:
+                await asyncio.sleep(read_t)
+                raise httpx.ReadTimeout("customs timed out", request=request)
+        return httpx.Response(200, json={"cleared": True})
+
+
+    _transport = httpx.MockTransport(_customs_handler)
+
+
+    def make_client(**kwargs) -> httpx.AsyncClient:
+        _stats["clients_created"] += 1
+        return httpx.AsyncClient(transport=_transport, **kwargs)
+
+
+    CLIENT = make_client(timeout=0.25)
+
+
+    @app.get("/_stats")
+    async def get_stats():
+        return dict(_stats)
+
+
+    @app.get("/customs/clear/{shipment_id}")
+    async def clear_shipment(shipment_id: str, slow: bool = False):
+        params = {"slow": "1"} if slow else {}
+        try:
+            resp = await CLIENT.get(f"https://customs.example/{shipment_id}", params=params)
+        except httpx.TimeoutException as exc:
+            raise HTTPException(504, detail="customs timeout") from exc
+        return {"shipment_id": shipment_id, **resp.json()}
+  explanation: "Sharing one `CLIENT` built with `timeout=0.25` keeps `clients_created` at `1` across requests and translates `httpx.TimeoutException` into HTTP `504`."
+  time: O(1)
+  space: O(1)
+pitch_script: "I fixed two HTTPX client bugs in the customs PR: moved `make_client` to module level so one shared client serves all requests instead of leaking a new unclosed client per call, and replaced `timeout=None` with `timeout=0.25` mapping `TimeoutException` to 504."
+twist:
+  lc: 9857
+  title: Build a fintech wallet KYC client with timeout and idempotent-only retries
+  why: Combining shared client setup with method-aware retry logic rounds out outbound HTTP skills.
+review:
+  base_code: |
+    import asyncio
+    import httpx
+    from fastapi import FastAPI, HTTPException
+
+    app = FastAPI()
+    _stats = {"clients_created": 0}
+
+
+    async def _customs_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params.get("slow") == "1":
+            read_t = (request.extensions.get("timeout") or {}).get("read")
+            if read_t is None or read_t >= 4.0:
+                await asyncio.sleep(5.0)
+            else:
+                await asyncio.sleep(read_t)
+                raise httpx.ReadTimeout("customs timed out", request=request)
+        return httpx.Response(200, json={"cleared": True})
+
+
+    _transport = httpx.MockTransport(_customs_handler)
+
+
+    def make_client(**kwargs) -> httpx.AsyncClient:
+        _stats["clients_created"] += 1
+        return httpx.AsyncClient(transport=_transport, **kwargs)
+
+
+    CLIENT = make_client(timeout=0.25)
+
+
+    @app.get("/_stats")
+    async def get_stats():
+        return dict(_stats)
+
+
+    @app.get("/customs/clear/{shipment_id}")
+    async def clear_shipment(shipment_id: str, slow: bool = False):
+        params = {"slow": "1"} if slow else {}
+        try:
+            resp = await CLIENT.get(f"https://customs.example/{shipment_id}", params=params)
+        except httpx.TimeoutException as exc:
+            raise HTTPException(504, detail="customs timeout") from exc
+        return {"shipment_id": shipment_id, **resp.json()}
+bugs:
+- line: 35
+  label: New unclosed AsyncClient allocated inside every request instead of shared pool
+  fails: three requests share one client
+- line: 37
+  label: timeout=None disables timeouts and lacks TimeoutException handling
+  fails: slow customs call answers 504
+lab:
+  domain: logistics customs
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: three requests share one client
+    steps:
+    - request:
+        method: GET
+        path: /customs/clear/SHP-1
+      expect:
+        status: 200
+        json_equals: {shipment_id: SHP-1, cleared: true}
+    - request:
+        method: GET
+        path: /customs/clear/SHP-2
+      expect:
+        status: 200
+    - request:
+        method: GET
+        path: /customs/clear/SHP-3
+      expect:
+        status: 200
+    - request:
+        method: GET
+        path: /_stats
+      expect:
+        status: 200
+        json_equals: {clients_created: 1}
+  - name: slow customs call answers 504
+    steps:
+    - request:
+        method: GET
+        path: /customs/clear/SHP-9
+        params: {slow: "true"}
+      expect:
+        status: 504
