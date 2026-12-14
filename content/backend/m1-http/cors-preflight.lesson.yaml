@@ -1,0 +1,230 @@
+id: backend-m1-cors-preflight
+track: backend
+module: backend-m1
+title: "CORS and preflight: origins, credentials, and exposed headers"
+summary: "Browsers enforce Same-Origin checks before JS reads cross-origin replies. Send OPTIONS preflight with explicit origins, custom headers, expose_headers, and max_age instead of wildcard credentials."
+tier: B
+level: builder
+fast_track: true
+position: 3
+minutes: 7
+prereqs: [backend-m1-status-codes]
+as_of: "2026-12"
+sources:
+- title: FastAPI docs, "CORS (Cross-Origin Resource Sharing)"
+  url: https://fastapi.tiangolo.com/tutorial/cors/
+- title: MDN docs, "Cross-Origin Resource Sharing (CORS)"
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS
+
+lifecycle: middleware
+lifecycle_note: CORSMiddleware intercepts OPTIONS preflight requests and decorates responses before routes run.
+
+question: "Your browser SPA calls an API on another domain with cookies, and requests fail before your handler even runs. Why?"
+
+idea:
+  text: |-
+    Browsers block JavaScript on one origin (`https://shop.example.com`) from reading responses from another (`https://api.example.com`) unless the server returns **CORS headers** permitting it. Server-to-server tools like `curl` ignore CORS; it is strictly a browser check.
+
+    For requests with cookies (`credentials: 'include'`), custom headers (`X-CSRF-Token`), or JSON `POST`s, the browser sends an **`OPTIONS` preflight** first carrying `Origin` and `Access-Control-Request-Method`. The server replies with allowed origins, methods, headers, and how many seconds (`max_age`) to cache that answer.
+
+    Two traps break apps: combining `allow_origins=["*"]` with `allow_credentials=True` violates browser rules (browsers reject wildcard credentials), and forgetting `expose_headers` hides custom response headers like `X-Total-Count` from frontend code.
+  figure:
+    kind: table
+    alt: "CORSMiddleware options: allow_origins lists explicit trusted origins when credentials are enabled, allow_headers permits custom request headers, expose_headers lets JS read response headers, and max_age caches preflight checks."
+    caption: "Key Starlette CORSMiddleware settings and browser effects."
+    tables:
+    - title: "CORS middleware settings"
+      columns: [parameter, controls, trap to avoid]
+      highlight: [trap to avoid]
+      rows:
+      - cells: ["allow_origins", "which origins read replies", "do not pair '*' with credentials"]
+      - cells: ["allow_headers", "custom request headers", "missing X-Token fails OPTIONS"]
+      - cells: ["expose_headers", "response headers JS sees", "X-Total-Count hidden by default"]
+      - cells: ["max_age", "preflight cache seconds", "0 forces OPTIONS every call"]
+
+analogy:
+  text: |-
+    Think of a delivery gatehouse in front of an office campus. Before a courier carrying a sealed envelope (`Authorization` or cookies) walks into the building, the browser asks the gatehouse (`OPTIONS` preflight) if that sender is on the guest list.
+
+    The gatehouse checks its explicit list, approves the pass for `max_age` seconds so the courier does not re-verify on every trip, and stamps which receipt lines (`expose_headers`) the courier may read back.
+  breaks: A physical gatehouse blocks intruders at the door; CORS only protects browsers from unauthorized cross-site reads, so backend routes must still authenticate every request.
+
+example:
+  text: |-
+    In an e-commerce storefront SPA (`https://shop.example.com`), frontend requests carry session cookies and an `X-CSRF-Token` header, and pagination reads `X-Total-Count` from the reply.
+
+    Configuring `CORSMiddleware` with explicit `allow_origins`, `allow_credentials=True`, `allow_headers=["Content-Type", "X-CSRF-Token"]`, `expose_headers=["X-Total-Count"]`, and `max_age=600` makes both preflight `OPTIONS` (status `200`) and `GET` calls succeed cleanly while returning `400` to unlisted origins.
+
+annotated_example:
+  title: Storefront SPA CORS configuration
+  domain: e-commerce storefront
+  lines:
+  - code: "from fastapi import FastAPI, Response"
+  - code: "from fastapi.middleware.cors import CORSMiddleware"
+  - code: "app = FastAPI()"
+  - code: "app.add_middleware("
+    note: Registers CORSMiddleware outermost around all routes.
+  - code: "    CORSMiddleware,"
+  - code: "    allow_origins=[\"https://shop.example.com\"],"
+    note: Explicit origin required whenever credentials are True.
+  - code: "    allow_credentials=True,"
+    note: Allows cookies and Authorization headers from browser.
+  - code: "    allow_methods=[\"GET\", \"POST\", \"OPTIONS\"],"
+  - code: "    allow_headers=[\"Content-Type\", \"X-CSRF-Token\"],"
+    note: Preflight allows Content-Type and custom X-CSRF-Token.
+  - code: "    expose_headers=[\"X-Total-Count\"],"
+    note: Lets browser JS read X-Total-Count via response.headers.
+  - code: "    max_age=600,"
+    note: Caches preflight approval in the browser for 600s.
+  - code: ")"
+  - code: "@app.get(\"/items\")"
+  - code: "async def list_items(response: Response):"
+  - code: "    response.headers[\"X-Total-Count\"] = \"2\""
+    note: Exposed header becomes readable to cross-origin SPA code.
+  - code: "    return [{\"id\": 1}, {\"id\": 2}]"
+  - code: "@app.post(\"/cart\")"
+  - code: "async def add_to_cart():"
+    note: Triggered after OPTIONS preflight succeeds with 200.
+  - code: "    return {\"added\": True}"
+
+visual:
+  intro: Follow the browser's two-step preflight and actual request exchange when an unlisted origin or disallowed header is sent.
+  figure:
+    kind: flow
+    alt: "Browser sends OPTIONS with Origin and Access-Control-Request-Method. CORSMiddleware rejects unknown origins with 400 and no allow-origin header, or replies 200 with allow headers and max-age so the browser proceeds to the GET or POST."
+    caption: "Preflight OPTIONS runs before your route handler is called."
+    motion: dot
+    nodes:
+    - {id: opt, label: OPTIONS preflight, sub: "Origin + Req-Method"}
+    - {id: cors, label: CORSMiddleware, sub: check lists, accent: true}
+    - {id: rej, label: Unknown origin, sub: "400, blocked"}
+    - {id: ok, label: Trusted origin, sub: "200, then GET"}
+    edges:
+    - {from: opt, to: cors}
+    - {from: cors, to: rej, label: not listed}
+    - {from: cors, to: ok, label: allowed}
+  predict:
+  - prompt: "A server sets `allow_origins=[\"https://shop.example.com\"]`, `allow_headers=[\"Content-Type\"]`, and `allow_credentials=True`. A browser sends `OPTIONS /cart` from `https://shop.example.com` with `Access-Control-Request-Method: POST` and `Access-Control-Request-Headers: X-CSRF-Token`. What status does Starlette's `CORSMiddleware` return?"
+    choices:
+    - "`400`, because `X-CSRF-Token` is missing from `allow_headers`"
+    - "`200`, because `https://shop.example.com` is in `allow_origins`"
+    - "`403`, because `allow_credentials` forbids custom headers"
+    answer: 0
+    reveal: "Verified with Starlette's `CORSMiddleware` in FastAPI: when a preflight asks for a header not listed in `allow_headers`, `CORSMiddleware` returns `400` and blocks the follow-up `POST`."
+
+real_life:
+  use: |-
+    Whenever `allow_credentials=True` is enabled for cookies or bearer headers, **list explicit `allow_origins`** rather than `["*"]`. Always check custom request headers (`allow_headers`), pagination headers (`expose_headers`), and preflight caching (`max_age`).
+
+    CORS is not authentication or CSRF protection by itself: direct HTTP clients never send or honor CORS checks, so routes must still verify session tokens and CSRF tokens server-side.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative launch incident, a team moved an API to `api.clinic.example` and left `allow_origins=["*"]` with `allow_credentials=True` during testing. Every cookie-authenticated browser login worked in `curl` yet failed in Chrome and Firefox with a CORS credentials error.
+
+      Replacing `"*"` with explicit frontend origins and exposing `X-Total-Count` fixed both login and paginated table totals in one deploy.
+
+engineer_note: 'Pair `allow_credentials=True` only with explicit `allow_origins`, and include every custom request header in `allow_headers` and readable response header in `expose_headers`.'
+
+checks:
+- prompt: "A team configures `CORSMiddleware(allow_origins=['*'], allow_credentials=True)` to fix CORS errors quickly. Why does this break in browsers?"
+  choices:
+  - "The CORS spec forbids wildcard `*` origins when `allow_credentials=True`, so browsers block the response"
+  - "Starlette raises an exception at server startup if `*` is passed"
+  - "Wildcards only work for HTTP `GET`, never `POST`"
+  answer: 0
+  explanation: "Wildcard `*` sounds convenient, which makes it a common AI-generated bug, yet browsers explicitly forbid `*` alongside credentials and reject the cross-origin call."
+- prompt: "Name the `CORSMiddleware` parameter that controls which custom response headers (like `X-Total-Count`) browser JavaScript can read."
+  typed:
+    accept: ["^expose_headers$"]
+    show: "expose_headers"
+  explanation: "`allow_headers` controls incoming request headers during preflight, whereas `expose_headers` whitelists outgoing response headers visible to browser JavaScript."
+
+deck:
+- level: core
+  question: What is a CORS preflight request, and when does a browser send it?
+  weak: It is an authentication check before API calls.
+  s15: "An `OPTIONS` request sent automatically by the browser with `Origin` and `Access-Control-Request-Method` before non-simple requests (JSON POST, custom headers, or credentials)."
+  s45: |-
+    Browsers enforce the Same-Origin Policy on cross-origin requests. Simple requests (`GET`, `HEAD`, form `POST` without custom headers) skip preflight, while custom headers, `application/json`, `PUT`/`PATCH`/`DELETE`, or credentialed requests first send an `OPTIONS` preflight carrying `Origin` and `Access-Control-Request-Method`. The server must answer `200` with matching `Access-Control-Allow-*` headers before the browser sends the real request.
+  followup:
+    question: How does `max_age` improve latency for CORS APIs?
+    answer: "`max_age` sets `Access-Control-Max-Age` so the browser caches preflight approval for that many seconds instead of sending `OPTIONS` before every request."
+- level: why
+  question: Why does combining `allow_origins=['*']` with `allow_credentials=True` fail?
+  weak: Because `*` matches too many headers.
+  s15: "Allowing any origin (`*`) to make credentialed requests would let any random website read a user's private data using their cookies, so browsers reject `*` with credentials."
+  s45: |-
+    If any origin could send cookies and read responses, any malicious site a user visited could silently read authenticated endpoints. The Fetch/CORS standard therefore rejects `Access-Control-Allow-Origin: *` whenever `Access-Control-Allow-Credentials: true` is present. List explicit trusted origins (or an explicit `allow_origin_regex`) when credentials are needed.
+  followup:
+    question: Can `curl` or Python `httpx` reproduce a browser's Same-Origin Policy block by itself?
+    answer: Not automatically—non-browser HTTP clients do not enforce CORS, though they can inspect the `Access-Control-*` response headers that browsers require.
+- level: tradeoff
+  question: What is the trade-off of setting a large `max_age` (such as 86400 seconds) on preflight caching?
+  weak: Larger numbers make the header longer.
+  s15: "Higher `max_age` cuts extra `OPTIONS` round-trips, yet browsers keep stale CORS permissions cached if you tighten allowed origins or headers later."
+  s45: |-
+    Preflight caching removes an entire network round-trip on repeated cross-origin calls. Setting `max_age=600` or higher avoids repeated `OPTIONS` chatter, though if you revoke a previously allowed custom header or origin, browsers with cached preflight results keep honoring the old policy until `max_age` expires (capped by each browser's internal maximum).
+  followup:
+    question: What is the difference between `allow_headers` and `expose_headers`?
+    answer: "`allow_headers` lists headers the client may send in requests; `expose_headers` lists response headers browser JS may read back."
+
+docs_card:
+  title: Starlette & FastAPI CORSMiddleware
+  as_of: "2026-12"
+  entries:
+  - signature: "CORSMiddleware(app, allow_origins=(), allow_methods=('GET',), allow_headers=(), expose_headers=(), max_age=600)"
+    params:
+    - name: allow_origins
+      meaning: List of permitted `Origin` strings; list explicit origins when `allow_credentials=True`.
+    - name: allow_headers
+      meaning: Request headers accepted in `Access-Control-Request-Headers` during preflight.
+    - name: expose_headers
+      meaning: Response headers readable by browser JavaScript (for example `X-Total-Count`).
+    - name: max_age
+      meaning: Preflight cache lifetime in seconds sent as `Access-Control-Max-Age`.
+    gotcha: "Default `allow_methods` is only `('GET',)` and `allow_credentials` is `False`; never mix `allow_origins=['*']` with `allow_credentials=True`."
+    url: https://fastapi.tiangolo.com/tutorial/cors/
+  - signature: "OPTIONS preflight: Origin + Access-Control-Request-Method + Access-Control-Request-Headers"
+    params:
+    - name: Origin
+      meaning: Browser scheme+host+port sending the cross-origin call.
+    gotcha: "CORS is a browser check only; always enforce authentication and CSRF server-side."
+    url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS
+
+resources:
+- title: FastAPI docs, "CORS (Cross-Origin Resource Sharing)"
+  url: https://fastapi.tiangolo.com/tutorial/cors/
+  kind: docs
+  level: beginner
+  minutes: 8
+- title: MDN docs, "Cross-Origin Resource Sharing (CORS)"
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS
+  kind: docs
+  level: builder
+  minutes: 15
+
+deeper:
+  summary: 'Browser `max_age` caps, `Vary: Origin` caching, and `allow_origin_regex`.'
+  minutes: 2
+  text: |-
+    **Vary header.** When echoing a specific `Origin`, `CORSMiddleware` attaches `Vary: Origin` so intermediate caches do not accidentally serve one origin's CORS headers to another origin.
+
+    **Subdomain wildcards.** Avoid regexes that match `https://evil-shop.example.com` by anchoring both start and end (`^https://[a-z0-9-]+\.example\.com$`) whenever you use `allow_origin_regex`.
+
+practice:
+  signals:
+  - when: '`allow_origins=["*"]` paired with `allow_credentials=True`'
+    think: wildcard credentials rejected by browsers
+  - when: 'browser `OPTIONS` preflight fails with 400 on custom header'
+    think: missing header in allow_headers
+  - when: 'JS cannot read `X-Total-Count` or `X-Request-Id` cross-origin'
+    think: missing header in expose_headers
+  - when: 'untrusted origin receives `Access-Control-Allow-Origin`'
+    think: lock down allow_origins list
+  patterns: [api-contracts-encoding-evolution]
+  asked: [lab-cors-patient-portal, lab-cors-pr-dispatch]
+  first: lab-cors-patient-portal
+  labs:
+    transfer: lab-cors-patient-portal
+    review: lab-cors-pr-dispatch
