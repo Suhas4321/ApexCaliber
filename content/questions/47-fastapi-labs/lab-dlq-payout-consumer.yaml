@@ -1,0 +1,188 @@
+slug: lab-dlq-payout-consumer
+lc: 9893
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Process payout queue deliveries idempotently inside a single SQL transaction, acking strictly after commit and parking poison messages in a DLQ after 3 failed attempts."
+  brute_force: "Applying payouts without msg_id deduplication, acking before checking target account existence, or retrying broken deliveries forever."
+  brute_force_complexity: "Double-pays accounts on duplicate broker deliveries, silently loses failed messages if marked done first, and loops broken messages indefinitely."
+  key_insight: "Inside `labdb.transaction()`, `INSERT OR IGNORE INTO processed_msgs` and update `accounts` (`rc == 0` rolls back dedupe mark cleanly!). Track failures in `msg_attempts` and move attempt `>= 3` into `dlq`."
+  real_world: "Disbursement and settlement queue workers handling redeliveries and toxic payloads cleanly."
+statement:
+  clean: |-
+    A fintech payout consumer (illustrative) handles redelivered queue messages stored in SQLite (`accounts`, `processed_msgs`, `msg_attempts`, `dlq`). Fill in the `core` slot to implement `POST /worker/payouts` and `GET /dlq` so duplicate message IDs pay once, failures roll back dedupe marks and retry cleanly up to `3` attempts before parking in `dlq`, and `GET /dlq` lists parked entries.
+  oa_story: |-
+    Illustrative incident: a worker crashed after crediting a bank account yet before acking SQS—the redelivered message double-paid the customer, while a malformed missing-account item looped endlessly.
+  trigger_keywords:
+  - "payout consumer"
+  - "redelivered"
+  examples:
+  - input: 'Two POST /worker/payouts {"msg_id": "m-1", "account": "alice", "amount": 200}'
+    output: 'First returns 200 {"status": "acked"}; second returns 200 {"status": "duplicate_ack"}; alice credited 200 once'
+    explanation: Deduplicating inside the same transaction ensures at-least-once redeliveries pay only once.
+  - input: 'Three POST /worker/payouts {"msg_id": "bad-1", "account": "missing", "amount": 50}'
+    output: 'Attempts 1 & 2 return 503; attempt 3 returns 200 {"status": "dlq"} and records bad-1 in dlq'
+    explanation: Failing deliveries roll back the processed mark, retry up to 3 attempts, then route cleanly to DLQ.
+  constraints:
+  - "Valid payout messages credit accounts inside one transaction together with recording msg_id in processed_msgs, returning 200 status='acked'"
+  - "Duplicate deliveries of an already-committed msg_id return 200 status='duplicate_ack' without modifying balances"
+  - "Failed deliveries (missing account or amount <= 0) roll back the processed_msgs entry so attempts 1 and 2 return 503, and attempt 3 inserts into dlq and returns 200 status='dlq'"
+  - "GET /dlq returns 200 with list of parked {msg_id, reason} items ordered by id"
+constraint_quiz:
+  prompt: Why must inserting `msg_id` into `processed_msgs` share the same `labdb.transaction()` as crediting `accounts`?
+  options:
+  - "So if updating `accounts` fails, rollback discards the `processed_msgs` insert too—keeping retries enabled instead of falsely treating a failed message as processed"
+  - "Because SQLite rejects two transactions per database"
+  - "Because `GET /dlq` reads `processed_msgs`"
+  answer: 0
+  explanation: "Coupling dedupe recording with the side effect prevents ack-before-processing silent drops."
+pattern_quiz:
+  prompt: Why record failed delivery counts in `msg_attempts` outside the rolled-back payout transaction?
+  options:
+  - "Because keeping attempt increments inside a rolled-back transaction would erase the failure count every time, staying stuck at attempt 1 forever"
+  - "Because `msg_attempts` forbids primary keys inside transactions"
+  - "Because SQLite locks `dlq` unless two errors occur first"
+  answer: 0
+  explanation: "Retry tracking must survive transaction rollback so the consumer actually reaches attempt `3` and routes to `dlq`."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+  import labdb
+
+  app = FastAPI()
+  MAX_ATTEMPTS = 3
+
+
+  class PayoutMsg(BaseModel):
+      msg_id: str
+      account: str
+      amount: int
+
+
+  # TODO-BEGIN core
+  # TODO: Implement POST /worker/payouts and GET /dlq:
+  #       inside labdb.transaction() deduplicate via processed_msgs (duplicate_ack if seen) and credit accounts;
+  #       if amount <= 0 or recipient missing, leave transaction rolled back, track msg_attempts,
+  #       return 503 for tries < 3, or move to dlq on tries >= 3 returning 200 {"status": "dlq", "msg_id": ...}.
+  pass
+  # TODO-END core
+hints:
+- "Test three flows: duplicate valid `msg_id` (balance grows once), failing `msg_id` on attempt 1 (`503` and NOT marked processed!), and reaching attempt 3 (`dlq` table contains 1 row)."
+- "Keep deduplication and balance updates inside one atomic transaction so failures erase the processed mark cleanly, and track attempt counts separately to route poison items after the ceiling; see the Docs tab."
+- "Use an explicit `ok` boolean inside `async with labdb.transaction() as tx:`: return early with `duplicate_ack` if `INSERT OR IGNORE INTO processed_msgs` gives `rc == 0`; if `body.amount > 0` run `UPDATE accounts SET balance = balance + ? WHERE id = ?`; if `rc == 0` (or `amount <= 0`), raise an internal sentinel/exception or explicit `await tx.rollback()` so `processed_msgs` discards! Then increment `msg_attempts` and insert into `dlq` if `tries >= MAX_ATTEMPTS` else raise `503`."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+    MAX_ATTEMPTS = 3
+
+
+    class PayoutMsg(BaseModel):
+        msg_id: str
+        account: str
+        amount: int
+
+
+    # TODO-BEGIN core
+    @app.post("/worker/payouts")
+    async def consume_payout(body: PayoutMsg):
+        async with labdb.transaction() as tx:
+            rc = await tx.execute("INSERT OR IGNORE INTO processed_msgs (msg_id) VALUES (?)", (body.msg_id,))
+            if rc == 0:
+                return {"status": "duplicate_ack", "msg_id": body.msg_id}
+            updated = 0
+            if body.amount > 0:
+                updated = await tx.execute("UPDATE accounts SET balance = balance + ? WHERE id = ?", (body.amount, body.account))
+            if updated == 0:
+                await tx.rollback()
+            else:
+                return {"status": "acked", "msg_id": body.msg_id}
+        async with labdb.transaction() as tx:
+            row = await tx.fetchone("SELECT tries FROM msg_attempts WHERE msg_id = ?", (body.msg_id,))
+            tries = (row[0] + 1) if row else 1
+            await tx.execute("INSERT INTO msg_attempts (msg_id, tries) VALUES (?, ?) ON CONFLICT(msg_id) DO UPDATE SET tries = ?", (body.msg_id, tries, tries))
+            if tries >= MAX_ATTEMPTS:
+                await tx.execute("INSERT INTO dlq (msg_id, reason) VALUES (?, ?)", (body.msg_id, "invalid payout"))
+                return {"status": "dlq", "msg_id": body.msg_id}
+        raise HTTPException(503, detail="retry later")
+
+
+    @app.get("/dlq")
+    async def list_dlq():
+        rows = await labdb.fetchall("SELECT msg_id, reason FROM dlq ORDER BY id")
+        return [{"msg_id": r[0], "reason": r[1]} for r in rows]
+    # TODO-END core
+  explanation: "Coupling `processed_msgs` insertion with the account credit inside one `labdb.transaction()` rolls back dedupe state on failure, while a separate `msg_attempts` tracker parks poison items in `dlq` at attempt `3`."
+  time: O(1)
+  space: O(1)
+pitch_script: "I built an idempotent payout consumer by pairing `INSERT OR IGNORE INTO processed_msgs` and `UPDATE accounts` inside one `labdb.transaction()` (rolling back cleanly on missing account or bad amount so retries never falsely ack), incrementing `msg_attempts`, returning `503` twice, and moving attempt `3` to `dlq`."
+twist:
+  lc: 9894
+  title: Review a webhook consumer PR with ack-before-work, missing dedupe, and endless retry loops
+  why: Spotting premature acknowledgments and unbounded retry loops in PRs prevents silent data loss and queue stalls.
+lab:
+  domain: fintech payout consumer
+  fixtures: [sqlite]
+  schema_sql: |
+    CREATE TABLE accounts (
+        id TEXT PRIMARY KEY,
+        balance INTEGER NOT NULL
+    );
+    CREATE TABLE processed_msgs (
+        msg_id TEXT PRIMARY KEY
+    );
+    CREATE TABLE msg_attempts (
+        msg_id TEXT PRIMARY KEY,
+        tries INTEGER NOT NULL
+    );
+    CREATE TABLE dlq (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        msg_id TEXT NOT NULL,
+        reason TEXT NOT NULL
+    );
+  seed_sql: |
+    INSERT INTO accounts (id, balance) VALUES ('alice', 0);
+  rules: []
+  scenarios:
+  - name: redelivered valid message pays alice exactly once
+    steps:
+    - request: {method: POST, path: /worker/payouts, body: {msg_id: m-1, account: alice, amount: 200}}
+      expect: {status: 200, json_equals: {status: acked, msg_id: m-1}}
+    - request: {method: POST, path: /worker/payouts, body: {msg_id: m-1, account: alice, amount: 200}}
+      expect: {status: 200, json_equals: {status: duplicate_ack, msg_id: m-1}}
+    db_expect:
+    - sql: SELECT balance FROM accounts WHERE id = 'alice'
+      rows: [[200]]
+  - name: failing poison message retries twice then lands in dlq
+    steps:
+    - request: {method: POST, path: /worker/payouts, body: {msg_id: bad-1, account: ghost, amount: 50}}
+      expect: {status: 503}
+    - request: {method: POST, path: /worker/payouts, body: {msg_id: bad-1, account: ghost, amount: 50}}
+      expect: {status: 503}
+    - request: {method: POST, path: /worker/payouts, body: {msg_id: bad-1, account: ghost, amount: 50}}
+      expect: {status: 200, json_equals: {status: dlq, msg_id: bad-1}}
+    - request: {method: GET, path: /dlq}
+      expect: {status: 200, json_equals: [{msg_id: bad-1, reason: invalid payout}]}
+    db_expect:
+    - sql: SELECT COUNT(*) FROM processed_msgs
+      rows: [[0]]
+    - sql: SELECT COUNT(*) FROM dlq
+      rows: [[1]]
+  - name: invalid non-positive amount also routes cleanly to dlq after 3 tries
+    hidden: true
+    steps:
+    - request: {method: POST, path: /worker/payouts, body: {msg_id: bad-amt, account: alice, amount: -5}}
+      expect: {status: 503}
+    - request: {method: POST, path: /worker/payouts, body: {msg_id: bad-amt, account: alice, amount: -5}}
+      expect: {status: 503}
+    - request: {method: POST, path: /worker/payouts, body: {msg_id: bad-amt, account: alice, amount: -5}}
+      expect: {status: 200, json_equals: {status: dlq, msg_id: bad-amt}}
+    db_expect:
+    - sql: SELECT balance FROM accounts WHERE id = 'alice'
+      rows: [[0]]
