@@ -1,0 +1,177 @@
+id: dbms-m11-event-sourcing-cqrs-ledger
+track: dbms
+module: dbms-m11
+title: "Event sourcing: the balance is a sum of what happened"
+summary: Instead of overwriting a balance column, store every change as an event in an append-only log. The current state is a fold over the events, and a read model can be rebuilt by replaying them.
+tier: B
+level: advanced
+position: 3
+minutes: 7
+prereqs: [dbms-m4-views]
+as_of: 2026-12
+sources:
+- title: Martin Fowler, "Event Sourcing"
+  url: https://martinfowler.com/eaaDev/EventSourcing.html
+- title: Martin Fowler, "CQRS"
+  url: https://martinfowler.com/bliki/CQRS.html
+
+question: "A support agent asks why a customer's balance is 550 and not 800. The table holds only the current number. How do you answer, and how would you have known, if every change had been kept?"
+
+idea:
+  text: |-
+    **Event sourcing** stores facts, not totals. Each change is a row in an append-only **event log**: "deposited 1000", "withdrawn 200". Rows are never updated or deleted.
+
+    The balance is not stored as the truth. It is a **fold**: add up the events in order. You can fold up to any point to see the balance at that time.
+
+    A **CQRS** design (command query responsibility segregation) goes one step further. Writes append events, and a separate read table, kept up to date from the log, serves queries. If it is wrong, drop it and rebuild it by replaying the log.
+  figure:
+    kind: flow
+    alt: "A command appends an event to the event log. A projector reads the log and updates a balance table. Queries read the balance table. The balance table can be rebuilt by replaying the log."
+    caption: "Write side appends events. Read side is a table derived from them."
+    motion: dot
+    nodes:
+    - {id: cmd, label: Command, sub: "deposit, withdraw"}
+    - {id: log, label: Event log, sub: append only, accent: true}
+    - {id: proj, label: Projector, sub: folds events}
+    - {id: view, label: Balance table, sub: read model}
+    edges:
+    - {from: cmd, to: log, label: append}
+    - {from: log, to: proj, label: replay}
+    - {from: proj, to: view}
+
+analogy:
+  text: |-
+    A bank passbook lists every deposit and withdrawal, one line each. The closing balance is the sum of the lines.
+
+    If a clerk notices a mistake, a new correcting line is added. The old lines stay, so anyone can see what happened and when.
+  breaks: A passbook is for one account and is added to by hand. A system has many writers, so it must also decide the order of events and what to do if one is added twice.
+
+example:
+  text: |-
+    This table holds seven events for two accounts. The query below folds them: deposits add, withdrawals subtract.
+
+    With `id <= 5` it gives the balances as they were after event 5. With `id <= 7` it gives today's.
+  figure:
+    kind: code
+    lang: sql
+    alt: "SQL folds an events table into balances per account, limited to events up to a chosen id."
+    caption: "Run in SQLite for this lesson: id <= 5 gives A 850 and B 400, id <= 7 gives A 550 and B 1100."
+    code: |-
+      SELECT account,
+             SUM(CASE kind WHEN 'deposited' THEN amount
+                           ELSE -amount END) AS balance
+      FROM events
+      WHERE id <= 5
+      GROUP BY account
+      ORDER BY account;
+
+visual:
+  intro: The events and the two folds side by side. The balance at event 5 is a question a balance column cannot answer.
+  figure:
+    kind: table
+    alt: "Seven events for accounts A and B with the running result after event 5 and after event 7."
+    caption: "Run in SQLite. Events 6 and 7 change A from 850 to 550 and B from 400 to 1100."
+    tables:
+    - title: "events"
+      columns: [id, account, kind, amount]
+      highlight: [kind]
+      rows:
+      - cells: ["1", "A", "deposited", "1000"]
+      - cells: ["2", "B", "deposited", "500"]
+      - cells: ["3", "A", "withdrawn", "200"]
+      - cells: ["4", "A", "deposited", "50"]
+      - cells: ["5", "B", "withdrawn", "100"]
+      - cells: ["6", "A", "withdrawn", "300"]
+      - cells: ["7", "B", "deposited", "700"]
+    - title: "balances"
+      columns: [as of, A, B]
+      highlight: [as of]
+      rows:
+      - cells: ["event 5", "850", "400"]
+      - cells: ["event 7", "550", "1100"]
+  predict:
+  - prompt: "A bug adds a wrong event 8 and it is noticed. You delete event 8 from the log. What did you break?"
+    choices:
+    - "The log is no longer a record of what happened. The fix should be a new correcting event"
+    - "Nothing, deletes are normal in an event log"
+    - "The balance table"
+    answer: 0
+    reveal: "An event log is evidence. Deleting from it hides what the system did. A correction is a new event (for example a reversal) so the history stays honest."
+  - prompt: "The balance table is lost. What do you do?"
+    choices:
+    - "Replay the log from event 1 and rebuild it"
+    - "Restore from a guess"
+    - "Nothing can be done"
+    answer: 0
+    reveal: "The log is the source of truth and the table is derived, so a replay gives the same table. Real systems add snapshots so replays do not start from event 1 every time."
+
+real_life:
+  use: |-
+    Ledgers, order histories and audit trails fit this shape, because the history is the product. Git is another example: the commits are the log and the checkout is a read model.
+
+    Event sourcing is costly when the history is not needed. Events must be versioned as they change, replays must be fast, and the read side lags a little behind the log.
+  story:
+    label: illustrative
+    text: |-
+      A wallet app kept only a balance column. A customer disputed a charge, and the team could not show the order of changes.
+
+      The rebuilt design appended every credit and debit to a log and kept a balance table for reads. The dispute was answered by folding the log to the time of the charge.
+
+engineer_note: Say "I store facts as append-only events, derive balances by folding them, and keep a read model I can rebuild by replay; I fix mistakes with new events, not edits." Real event stores also need per-stream ordering, snapshots and event versioning, which this model skips.
+
+checks:
+- prompt: "Two events for the same account are written at the same moment. Why does their order matter?"
+  choices:
+  - "The fold may depend on it, for example a withdrawal checked against the balance at that time"
+  - "It does not, addition is commutative"
+  - "Only the timestamp column matters"
+  answer: 0
+  explanation: Sums look order-free, so "it does not" is tempting. Rules such as "no overdraft" depend on the state when each event was accepted, so the log needs one agreed order.
+- prompt: "You want the balance as it was last Tuesday. In a balance-column design versus an event log, what is different?"
+  choices:
+  - "With a log you fold events up to that time. With a single column the old value is gone"
+  - "Both designs can answer, with the same effort"
+  - "Neither can answer"
+  answer: 0
+  explanation: Both can feel normal until you need history. Overwriting a column throws the old value away, and an append-only log keeps it.
+
+deck:
+- level: core
+  question: What is event sourcing?
+  weak: Saving events in a queue.
+  s15: "Store every change as an append-only event. Current state is derived by folding the events."
+  s45: |-
+    Instead of updating a row to its new value, the system appends an event describing what happened. The current state, such as a balance, is computed by applying the events in order. Because nothing is overwritten, you can see state at any past time, audit changes, and rebuild derived tables by replaying the log.
+  followup:
+    question: How do you correct a mistake?
+    answer: Append a correcting event, such as a reversal. You do not edit or delete history.
+- level: why
+  question: What is CQRS and why pair it with event sourcing?
+  weak: Separate databases for reads and writes.
+  s15: "Writes append events, reads use a separate table built from them. It lets each side be shaped for its job."
+  s45: |-
+    Command query responsibility segregation splits the model that accepts changes from the model that answers queries. With an event log on the write side, a projector builds query-friendly tables from the log. Each read model can be rebuilt or added later by replaying events. The cost is that the read side is eventually consistent with the log.
+  followup:
+    question: What does the user see right after a write?
+    answer: Possibly the old value, until the projector catches up. Apps either wait, show the write optimistically or read from the log.
+- level: tradeoff
+  question: When is event sourcing a bad fit?
+  weak: Never, it is always better.
+  s15: "When you only need current state, or when the team cannot afford the extra moving parts."
+  s45: |-
+    Event sourcing adds event versioning, replay time, snapshots and eventual consistency on the read side. A simple CRUD screen with no need for history does not repay that. It pays off when audit, undo, time travel or several read models are real requirements, as in ledgers.
+  followup:
+    question: What is a lighter way to keep history?
+    answer: An audit table or a history table written by a trigger, while the main table keeps current state.
+
+resources:
+- title: Martin Fowler, "Event Sourcing"
+  url: https://martinfowler.com/eaaDev/EventSourcing.html
+  kind: article
+  level: builder
+  minutes: 15
+- title: Martin Fowler, "CQRS"
+  url: https://martinfowler.com/bliki/CQRS.html
+  kind: article
+  level: builder
+  minutes: 10

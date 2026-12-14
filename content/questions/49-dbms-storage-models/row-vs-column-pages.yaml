@@ -1,0 +1,184 @@
+slug: row-vs-column-pages
+lc: 9954
+citadel_id: sql_dbms
+brick_layer: 1
+runner_type: python_practical
+concept:
+  problem_it_solves: A report adds up a few columns of a very wide table. The team wants to compare how
+    many pages a scan reads when the table is stored by rows and when it is stored by columns.
+  brute_force: Build both layouts as lists of pages and count them. It gives the right answer, but it
+    allocates the whole table to answer a question about counts.
+  brute_force_complexity: O(rows x columns) time and memory.
+  key_insight: The page count is arithmetic. A row layout is one run of rows x columns values, and any
+    scan reads all of it. A column layout is one run of rows values per column, and a scan reads only
+    the columns it needs. Round up each run to whole pages.
+  real_world: This is why reports on wide tables run faster on column stores such as Parquet files, and
+    why point lookups stay on row stores.
+statement:
+  clean: |
+    Compare two storage layouts: `pages_read(layout: str, n_rows: int, n_cols: int, cols_needed: int, values_per_page: int) -> int`.
+
+    A table has `n_rows` rows and `n_cols` columns. Every value takes one slot, and a page holds `values_per_page` slots. A report scans the whole table but needs only `cols_needed` of the columns.
+
+    - `layout == "row"`: values are stored row by row in one run. Return the number of pages in that run.
+    - `layout == "column"`: each column is stored as its own run. Return the number of pages needed to read the `cols_needed` columns the report uses.
+
+    A run that does not fill its last page still takes a whole page. A column with 0 rows takes 0 pages.
+  oa_story: |
+    **Analytics ticket: should we copy to a column store?**
+
+    A 40-column table is slow to report on. Before anyone builds a copy, estimate how many pages one report reads in each layout.
+  trigger_keywords:
+  - pages_read
+  - layout
+  - cols_needed
+  examples:
+  - input: layout = 'row', n_rows = 1000000, n_cols = 10, cols_needed = 3, values_per_page = 1000
+    output: '10000'
+    explanation: 10,000,000 values at 1,000 per page.
+  - input: layout = 'column', same table
+    output: '3000'
+    explanation: Each column is 1,000 pages, and the report reads 3 columns.
+  constraints:
+  - 0 <= n_rows <= 10**9
+  - 1 <= cols_needed <= n_cols <= 1000
+  - values_per_page >= 1
+constraint_quiz:
+  prompt: A row layout holds 4,200 values and a page holds 100. How many pages does a full scan read?
+  options:
+  - '42'
+  - '41'
+  - '43'
+  - 4,200
+  answer: 0
+  explanation: 4,200 divided by 100 is exactly 42. Round up only when the last page is partly full.
+pattern_quiz:
+  prompt: In the column layout, 1,050 rows and 100 values per page. How many pages does one column take?
+  options:
+  - '11'
+  - '10'
+  - 1,050
+  - '105'
+  answer: 0
+  explanation: 1,050 / 100 is 10.5, and the half page still has to be read, so 11.
+function:
+  name: pages_read
+  params:
+  - name: layout
+  - name: n_rows
+  - name: n_cols
+  - name: cols_needed
+  - name: values_per_page
+starter_code: |
+  class Solution:
+      def pages_read(self, layout: str, n_rows: int, n_cols: int, cols_needed: int, values_per_page: int) -> int:
+          # Return the number of pages a full scan reads.
+          pass
+tests:
+- args:
+  - row
+  - 1000000
+  - 10
+  - 3
+  - 1000
+  expected: 10000
+- args:
+  - column
+  - 1000000
+  - 10
+  - 3
+  - 1000
+  expected: 3000
+- args:
+  - column
+  - 1050
+  - 4
+  - 2
+  - 100
+  expected: 22
+- args:
+  - row
+  - 1050
+  - 4
+  - 2
+  - 100
+  expected: 42
+- args:
+  - column
+  - 0
+  - 5
+  - 2
+  - 100
+  expected: 0
+- args:
+  - row
+  - 7
+  - 3
+  - 1
+  - 10
+  expected: 3
+visualize_test: 0
+hints:
+- The row layout does not depend on which columns the report needs.
+- Round up each run to whole pages. Integer division rounds down.
+- Round up with `(a + b - 1) // b`.
+solution:
+  code: |
+    class Solution:
+        def pages_read(self, layout: str, n_rows: int, n_cols: int, cols_needed: int, values_per_page: int) -> int:
+            if layout == "row":
+                return (n_rows * n_cols + values_per_page - 1) // values_per_page
+            per_column = (n_rows + values_per_page - 1) // values_per_page
+            return cols_needed * per_column
+  explanation: A row layout is a single run of `n_rows * n_cols` values, so every scan reads `ceil(n_rows
+    * n_cols / values_per_page)` pages. A column layout is one run of `n_rows` values per column, so the
+    scan reads `cols_needed` of them, each rounded up to whole pages.
+  time: O(1)
+  space: O(1)
+pitch_script: |
+  **(Clarify)** "Same table, two layouts, a scan that needs some of the columns, counted in pages."
+
+  **(Basement Insight)** "A row store reads the whole table. A column store reads only the columns the report uses."
+
+  **(Solution)** "Round up each run to whole pages: one big run for rows, one run per needed column."
+
+  **(Complexity)** "O(1)."
+twist:
+  lc: 9955
+  title: Pages with a Compression Ratio
+  why: Column runs compress. The twist divides each column run by a compression ratio before rounding
+    up.
+viz:
+  title: Row vs column page cost
+stories:
+- id: pages-bug
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: A Monthly Report Slowed The App Database
+  context: A report summed three columns of a very wide table in the app's row store.
+  trap: The database read the pages of every column, so the report competed with customer traffic.
+  resolution: The team ran the report on a column copy of the data.
+  takeaway: Wide tables punish column scans in a row store.
+- id: pages-wrong
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: Using A Column Store For Single-Row Updates
+  context: A team moved their main customer table to a column store because reports were fast.
+  trap: Each update wrote into every column, and point reads touched every column too.
+  resolution: The app went back to a row store and kept the column copy for reports.
+  takeaway: Match the layout to the access pattern.
+- id: pages-win
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: Reading Three Columns Instead Of Forty
+  context: An analytics table stored each column together.
+  trap: A query on three columns no longer read the other thirty-seven.
+  resolution: Pages read dropped in proportion to the columns skipped.
+  takeaway: Column layouts pay off when queries touch few columns.
+complexity_story:
+  trigger: values_per_page >= 1
+  title: Why pages read depend on layout
+  summary: A row layout is one run of `rows x columns` values and a column layout is one run of `rows`
+    values per column, so a scan of `c` needed columns reads `c x ceil(rows / page)` pages instead of
+    the whole table.
+  rule: Round each run up to whole pages and count only the runs the query must read.

@@ -1,0 +1,286 @@
+slug: lsm-read-path
+lc: 9952
+citadel_id: sql_dbms
+brick_layer: 1
+runner_type: python_practical
+concept:
+  problem_it_solves: After a burst of writes, a store holds a memtable and several immutable tables. A
+    read must return the newest value for a key, including when it was deleted, and the team wants to
+    know how many tables each read had to open.
+  brute_force: Merge every table into one before each read. It returns the right value but throws away
+    the point of keeping tables separate, and it costs a full merge per read.
+  brute_force_complexity: O(N) per read for N stored entries.
+  key_insight: Check the memtable first, then the tables from newest to oldest, and stop at the first
+    one that mentions the key. A deletion marker found first means not found. A key that was never written
+    has to be looked for in every table.
+  real_world: This is the read path of LSM-tree stores such as Cassandra and RocksDB, which add bloom
+    filters to skip tables.
+statement:
+  clean: |
+    Simulate a small log-structured store: `replay_lsm(ops: list, memtable_limit: int) -> list`.
+
+    The store has a **memtable** (a dictionary in memory) and a list of **tables** on disk, newest first. Process `ops` in order. Each op is one of:
+    - `["put", key, value]`: set the key in the memtable;
+    - `["delete", key]`: set the key to a deletion marker (`None`) in the memtable;
+    - `["get", key]`: look the key up.
+
+    After every `put` or `delete`, if the memtable holds `memtable_limit` or more distinct keys, copy it to the front of the table list as a new table and start an empty memtable.
+
+    A `get` looks in the memtable first (this costs 0 tables), then in the tables from newest to oldest, counting each table it opens. It stops at the first place that holds the key. A deletion marker means the key is not found.
+
+    Return a list with one `[value, tables_checked]` pair per `get`, where `value` is `null` if the key is not found.
+  oa_story: |
+    **Storage team ticket: read path audit**
+
+    A support engineer says some reads are slow. Build a replay tool that, for a log of writes and reads, shows how many tables each read had to open.
+  trigger_keywords:
+  - replay_lsm
+  - memtable
+  - tables_checked
+  examples:
+  - input: ops = [['put','a',1],['put','b',2],['put','c',3],['put','b',20],['delete','a'],['put','d',4],['get','b'],['get','c'],['get','a'],['get','z']],
+      memtable_limit = 3
+    output: '[[20, 1], [3, 2], [None, 1], [None, 2]]'
+    explanation: Two flushes make two tables. b is in the newest, c only in the oldest, a is a deletion
+      marker in the newest, and z is in neither.
+  constraints:
+  - 0 <= len(ops) <= 1,000
+  - memtable_limit >= 1
+  - keys are strings, values are integers
+constraint_quiz:
+  prompt: A key was never written. How many tables does a get open?
+  options:
+  - Every table
+  - None
+  - One
+  - Half of them
+  answer: 0
+  explanation: Without a filter, a store cannot know a key is missing until it has checked every table.
+pattern_quiz:
+  prompt: The newest table holds a deletion marker for a key, and an older table holds a value. What does
+    a get return?
+  options:
+  - Not found
+  - The older value
+  - An error
+  - Both
+  answer: 0
+  explanation: The search stops at the newest mention of the key. The marker hides the older value.
+function:
+  name: replay_lsm
+  params:
+  - name: ops
+  - name: memtable_limit
+starter_code: |
+  class Solution:
+      def replay_lsm(self, ops: list, memtable_limit: int) -> list:
+          # Return one [value, tables_checked] pair for every get.
+          pass
+tests:
+- args:
+  - - - put
+      - a
+      - 1
+    - - put
+      - b
+      - 2
+    - - put
+      - c
+      - 3
+    - - put
+      - b
+      - 20
+    - - delete
+      - a
+    - - put
+      - d
+      - 4
+    - - get
+      - b
+    - - get
+      - c
+    - - get
+      - a
+    - - get
+      - z
+  - 3
+  expected:
+  - - 20
+    - 1
+  - - 3
+    - 2
+  - - null
+    - 1
+  - - null
+    - 2
+- args:
+  - - - put
+      - x
+      - 1
+    - - put
+      - x
+      - 2
+    - - put
+      - x
+      - 3
+    - - get
+      - x
+    - - get
+      - y
+  - 2
+  expected:
+  - - 3
+    - 0
+  - - null
+    - 0
+- args:
+  - &id001
+    - - put
+      - a
+      - 1
+    - - put
+      - b
+      - 2
+    - - get
+      - a
+    - - delete
+      - a
+    - - get
+      - a
+    - - get
+      - b
+  - 1
+  expected:
+  - - 1
+    - 2
+  - - null
+    - 1
+  - - 2
+    - 2
+- args:
+  - - - put
+      - p
+      - 1
+    - - put
+      - q
+      - 2
+    - - put
+      - p
+      - 5
+    - - put
+      - r
+      - 3
+    - - get
+      - p
+    - - get
+      - q
+    - - get
+      - r
+    - - get
+      - s
+  - 2
+  expected:
+  - - 5
+    - 1
+  - - 2
+    - 2
+  - - 3
+    - 1
+  - - null
+    - 2
+- args:
+  - *id001
+  - 10
+  expected:
+  - - 1
+    - 0
+  - - null
+    - 0
+  - - 2
+    - 0
+visualize_test: 0
+hints:
+- A put of a key that is already in the memtable does not add a new distinct key.
+- Keep the memtable and the table list as separate variables. A flush empties the memtable and puts the
+  new table first.
+- Inside a get, count a table before you check whether it holds the key.
+solution:
+  code: |
+    class Solution:
+        def replay_lsm(self, ops: list, memtable_limit: int) -> list:
+            memtable = {}
+            tables = []  # newest first
+            answers = []
+            for op in ops:
+                if op[0] == "get":
+                    key = op[1]
+                    if key in memtable:
+                        answers.append([memtable[key], 0])
+                        continue
+                    checked = 0
+                    value = None
+                    for table in tables:
+                        checked += 1
+                        if key in table:
+                            value = table[key]
+                            break
+                    answers.append([value, checked])
+                else:
+                    memtable[op[1]] = op[2] if op[0] == "put" else None
+                    if len(memtable) >= memtable_limit:
+                        tables.insert(0, dict(memtable))
+                        memtable = {}
+            return answers
+  explanation: Writes go to the memtable, and a flush copies it to the front of the table list. A get
+    checks the memtable at no cost, then walks the tables newest first, counting each one it opens, and
+    stops at the first mention of the key. A stored `None` is a deletion marker, so it is returned as
+    not found.
+  time: O(T) per get for T tables
+  space: O(N) for N stored entries
+pitch_script: |
+  **(Clarify)** "Memtable first at no cost, tables newest first, stop at the first mention, and a deletion marker means not found."
+
+  **(Basement Insight)** "Newest data sits in the first places I look, so recent keys are cheap and missing keys are the most expensive."
+
+  **(Solution)** "Two structures: a dict and a list of dicts. A flush moves the dict to the front of the list."
+
+  **(Complexity)** "O(T) per get."
+twist:
+  lc: 9953
+  title: Skipping Tables with a Filter
+  why: A bloom filter per table says a key is definitely absent, so a read opens fewer tables. The twist
+    counts only the tables whose filter says maybe.
+viz:
+  title: LSM read path
+stories:
+- id: read-bug
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: Missing Keys Were The Slowest Reads
+  context: A service checked whether an ID existed before creating it.
+  trap: Every check for a new ID opened every table, because only a full search proves a key is absent.
+  resolution: A bloom filter per table let most of those checks skip the files.
+  takeaway: A negative lookup is the most expensive read in an LSM store.
+- id: read-wrong
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: Deleting A Key By Removing It From The Memtable
+  context: A developer removed the key from the in-memory table and assumed it was gone.
+  trap: An older file still held the value, so the next read returned it.
+  resolution: The delete was written as a deletion marker that hides older values.
+  takeaway: Immutable files need a deletion marker, not an edit.
+- id: read-win
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: Recent Keys Stayed Cheap
+  context: A write-heavy feed read mostly recent keys.
+  trap: Those keys sat in the memtable or the newest tables.
+  resolution: Reads stopped at the first table that held the key, so most opened one table or none.
+  takeaway: Newest-first search makes recent data the cheapest to read.
+complexity_story:
+  trigger: len(ops) <= 1,000
+  title: Why a read costs one lookup per table
+  summary: A get checks the memtable and then each table from newest to oldest, so a read costs up to
+    `T` table lookups for `T` tables, and a missing key always costs `T`.
+  rule: Stop at the first mention of the key, treat a deletion marker as not found, and keep the table
+    count low with compaction.

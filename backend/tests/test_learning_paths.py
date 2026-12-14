@@ -143,8 +143,9 @@ def test_db_path_starts_with_tables_not_joins(client):
         "dbms-m0-why-database", "dbms-m0-tables-rows", "dbms-m0-relations", "dbms-m0-first-query"]
     # The migration (blueprint 04 section 10.2) retired db-foundations, db-queries-and-storage and
     # db-data-correctness-and-storage: the path is now only the 10 v3 modules, 55 lessons.
-    assert [m["id"] for m in path["modules"]] == [f"dbms-m{i}" for i in range(10)]
-    assert sum(len(m["lessons"]) for m in path["modules"]) == 55
+    # Later modules (M10 and up, the data-systems modules) are added after the first ten; do not pin their count.
+    assert [m["id"] for m in path["modules"]][:10] == [f"dbms-m{i}" for i in range(10)]
+    assert sum(len(m["lessons"]) for m in path["modules"][:10]) == 55
     assert first["lessons"][0]["ready"] and not first["lessons"][2]["ready"]
     # Old lesson URLs open their replacement (legacy_ids).
     for old, new in [("db-table", "dbms-m0-tables-rows"), ("db-join", "dbms-m1-joins"), ("db-index", "dbms-m5-btree"),
@@ -195,7 +196,8 @@ def test_extended_paths_begin_with_foundations_and_gate_advanced_challenges(clie
 def test_coordination_and_storage_lessons_gate_matching_practice(client):
     # The v3 DBMS lessons replaced db-isolation and db-pages; practice problems now require them.
     db_modules = client.get("/api/learning-paths/sql_dbms").json()["modules"]
-    assert [lesson["id"] for lesson in db_modules[-1]["lessons"]] == [
+    m9 = next(m for m in db_modules if m["id"] == "dbms-m9")
+    assert [lesson["id"] for lesson in m9["lessons"]] == [
         "dbms-m9-sql-pattern-map", "dbms-m9-theory-map", "dbms-m9-design-schema"]
     lost_update = client.get("/api/questions/sql-lost-update-optimistic-lock").json()["required_lessons"]
     assert lost_update[-1]["id"] == "dbms-m7-isolation-levels"
