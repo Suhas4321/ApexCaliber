@@ -1,0 +1,200 @@
+slug: lab-ratelimit-pr-iot
+lc: 9886
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch two rate-limiter flaws in an IoT telemetry PR: reading wall-clock time.time() instead of labclock.now(), and using an edge-bursting fixed window reset instead of a smooth token bucket."
+  brute_force: "Sending 4 sequential calls at t=0 without testing window edges or clock advances."
+  brute_force_complexity: "Permits 2x boundary bursts across fixed 10s edges and never refills cleanly across virtual time."
+  key_insight: "Switch `time.time()` to monotonic `labclock.now()` and replace fixed-window counting with a per-device token bucket (`CAPACITY=3`, `REFILL_RATE=0.5/s`)."
+  real_world: "IoT sensor ingestion gateways protecting downstream queues from coordinated edge bursts."
+statement:
+  clean: |-
+    An AI-assisted pull request throttles incoming packets for an IoT telemetry endpoint (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: firmware timers on thousands of IoT gateways flushed telemetry right at `:59` and `:01`, slipping past a fixed-window limiter at double the intended rate while simulated clock tests stalled completely.
+  trigger_keywords:
+  - "IoT telemetry"
+  - "throttles"
+  examples:
+  - input: '3 calls at t=9s, advance 2s (t=11s), 2 more calls on X-Device: dev-1'
+    output: '4th succeeds (1 token refilled); 5th returns 429 with Retry-After: 2'
+    explanation: Token bucket prevents edge resets from granting a fresh 3-call burst right after t=10s.
+  constraints:
+  - "Requests straddling a 10-second boundary (t=9s then t=11s) never burst past capacity plus steady 0.5/sec refill"
+  - "Advancing virtual time refills tokens smoothly without relying on wall-clock sleep"
+  - "Over-limit responses return 429 with Retry-After seconds"
+constraint_quiz:
+  prompt: Why did `3` calls at `t=9s` followed by `3` calls at `t=11s` all return `200` in the broken PR?
+  options:
+  - "Because dividing timestamps by `10` reset the window counter at `t=10s`, allowing another full burst immediately"
+  - "Because `X-Device` headers reset counters"
+  - "Because Python floats round down to zero"
+  answer: 0
+  explanation: "Fixed windows permit up to `2x` allowed traffic across adjacent window boundaries."
+pattern_quiz:
+  prompt: Why did calling `time.time()` instead of `labclock.now()` fail virtual clock advance checks?
+  options:
+  - "`time.time()` reads real host wall-clock time instead of advancing with simulated `labclock` steps"
+  - "`time.time()` ignores `X-Device` headers"
+  - "`time.time()` caps requests at `0` permanently"
+  answer: 0
+  explanation: "Refill math must query the monotonic/virtual clock (`labclock.now()`) rather than host wall clock time."
+function:
+  name: app
+starter_code: |
+  import math
+  import time
+  import labclock
+  from fastapi import Depends, FastAPI, Header, HTTPException
+
+  app = FastAPI()
+  CAPACITY = 3.0
+  REFILL_RATE = 0.5
+  COUNTERS: dict[str, tuple[int, int]] = {}
+  BUCKETS: dict[str, list[float]] = {}
+
+
+  def device_limit(x_device: str = Header(..., alias="X-Device")) -> int:
+      now = time.time()
+      win = int(now) // 10
+      prev_win, count = COUNTERS.get(x_device, (win, 0))
+      if win != prev_win:
+          count = 0
+      if count >= int(CAPACITY):
+          raise HTTPException(
+              429,
+              detail="device rate limit exceeded",
+              headers={"Retry-After": "10"},
+          )
+      COUNTERS[x_device] = (win, count + 1)
+      return int(CAPACITY) - (count + 1)
+
+
+  @app.post("/telemetry")
+  def ingest(remaining: int = Depends(device_limit)):
+      return {"accepted": True, "remaining": remaining}
+hints:
+- "Run both the `t=9s -> t=11s` boundary check and the 2-second refill recovery check."
+- "Check which clock source drives elapsed time and swap the boundary-resetting window algorithm for smooth refill capacity math; read the Docs tab."
+- "Read `now = labclock.now()` instead of `time.time()`, and replace `COUNTERS` fixed-window resets with `BUCKETS` lazy refill `tokens = min(CAPACITY, tokens + max(0.0, now - last) * REFILL_RATE)` returning `429` with `Retry-After` ceil wait when `tokens < 1.0`."
+solution:
+  code: |
+    import math
+    import time
+    import labclock
+    from fastapi import Depends, FastAPI, Header, HTTPException
+
+    app = FastAPI()
+    CAPACITY = 3.0
+    REFILL_RATE = 0.5
+    COUNTERS: dict[str, tuple[int, int]] = {}
+    BUCKETS: dict[str, list[float]] = {}
+
+
+    def device_limit(x_device: str = Header(..., alias="X-Device")) -> int:
+        now = labclock.now()
+        tokens, last = BUCKETS.get(x_device, [CAPACITY, now])
+        tokens = min(CAPACITY, tokens + max(0.0, now - last) * REFILL_RATE)
+        if tokens < 1.0:
+            BUCKETS[x_device] = [tokens, now]
+            wait_s = max(1, math.ceil((1.0 - tokens) / REFILL_RATE))
+            raise HTTPException(
+                429,
+                detail="device rate limit exceeded",
+                headers={"Retry-After": str(wait_s)},
+            )
+        BUCKETS[x_device] = [tokens - 1.0, now]
+        return int(tokens - 1.0)
+
+
+    @app.post("/telemetry")
+    def ingest(remaining: int = Depends(device_limit)):
+        return {"accepted": True, "remaining": remaining}
+  explanation: "Switching to `labclock.now()` and lazy token-bucket refill stops window-boundary `2x` bursts and passes virtual-clock refill tests."
+  time: O(1)
+  space: O(1)
+pitch_script: "I caught two rate-limit bugs in the IoT telemetry PR: replaced wall-clock `time.time()` with monotonic `labclock.now()`, and replaced the edge-bursting fixed 10s window counter with a per-device token bucket (`CAPACITY=3`, `REFILL_RATE=0.5/s`)."
+twist:
+  lc: 9885
+  title: Implement developer API key token-bucket throttling from scratch
+  why: Building the token bucket from blank confirms every refill, cap, and `Retry-After` boundary.
+review:
+  base_code: |
+    import math
+    import time
+    import labclock
+    from fastapi import Depends, FastAPI, Header, HTTPException
+
+    app = FastAPI()
+    CAPACITY = 3.0
+    REFILL_RATE = 0.5
+    COUNTERS: dict[str, tuple[int, int]] = {}
+    BUCKETS: dict[str, list[float]] = {}
+
+
+    def device_limit(x_device: str = Header(..., alias="X-Device")) -> int:
+        now = labclock.now()
+        tokens, last = BUCKETS.get(x_device, [CAPACITY, now])
+        tokens = min(CAPACITY, tokens + max(0.0, now - last) * REFILL_RATE)
+        if tokens < 1.0:
+            BUCKETS[x_device] = [tokens, now]
+            wait_s = max(1, math.ceil((1.0 - tokens) / REFILL_RATE))
+            raise HTTPException(
+                429,
+                detail="device rate limit exceeded",
+                headers={"Retry-After": str(wait_s)},
+            )
+        BUCKETS[x_device] = [tokens - 1.0, now]
+        return int(tokens - 1.0)
+
+
+    @app.post("/telemetry")
+    def ingest(remaining: int = Depends(device_limit)):
+        return {"accepted": True, "remaining": remaining}
+bugs:
+- line: 14
+  label: Uses wall-clock time.time() instead of labclock.now()
+  fails: refills tokens gradually via virtual clock advance
+- line: 15
+  label: Fixed-window division resets budget on 10s boundary allowing 2x burst
+  fails: blocks window-edge double burst across t=9s and t=11s
+lab:
+  domain: iot telemetry
+  fixtures: []
+  scenarios:
+  - name: blocks window-edge double burst across t=9s and t=11s
+    steps:
+    - advance: 9
+    - request: {method: POST, path: /telemetry, headers: {X-Device: dev-edge}}
+      expect: {status: 200}
+    - request: {method: POST, path: /telemetry, headers: {X-Device: dev-edge}}
+      expect: {status: 200}
+    - request: {method: POST, path: /telemetry, headers: {X-Device: dev-edge}}
+      expect: {status: 200}
+    - advance: 2
+    - request: {method: POST, path: /telemetry, headers: {X-Device: dev-edge}}
+      expect: {status: 200}
+    - request: {method: POST, path: /telemetry, headers: {X-Device: dev-edge}}
+      expect:
+        status: 429
+        headers: {Retry-After: "2"}
+  - name: refills tokens gradually via virtual clock advance
+    steps:
+    - request: {method: POST, path: /telemetry, headers: {X-Device: dev-1}}
+      expect: {status: 200}
+    - request: {method: POST, path: /telemetry, headers: {X-Device: dev-1}}
+      expect: {status: 200}
+    - request: {method: POST, path: /telemetry, headers: {X-Device: dev-1}}
+      expect: {status: 200}
+    - request: {method: POST, path: /telemetry, headers: {X-Device: dev-1}}
+      expect: {status: 429}
+    - advance: 2
+    - request: {method: POST, path: /telemetry, headers: {X-Device: dev-1}}
+      expect: {status: 200}
+  - name: missing device header returns 422
+    hidden: true
+    steps:
+    - request: {method: POST, path: /telemetry}
+      expect: {status: 422}

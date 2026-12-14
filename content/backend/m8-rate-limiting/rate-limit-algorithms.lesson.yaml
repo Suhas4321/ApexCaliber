@@ -1,0 +1,240 @@
+id: backend-m8-rate-limit-algorithms
+track: backend
+module: backend-m8
+title: "Rate limiters: fixed window, token bucket, and sliding window"
+summary: "Naive fixed-window counters permit 2x traffic bursts across minute boundaries. Compare fixed windows, token buckets, and sliding-window logs, and drive deterministic refill tests with a monotonic virtual clock."
+tier: B
+level: builder
+fast_track: true
+position: 1
+minutes: 8
+prereqs: []
+as_of: "2026-12"
+sources:
+- title: Redis docs, "ZADD"
+  url: https://redis.io/docs/latest/commands/zadd/
+- title: Redis docs, "ZREMRANGEBYSCORE"
+  url: https://redis.io/docs/latest/commands/zremrangebyscore/
+- title: MDN Web Docs, "Retry-After"
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After
+
+lifecycle: middleware
+lifecycle_note: Rate-limit middleware picks the window algorithm and monotonic clock before requests enter route handlers, bounding boundary bursts cleanly.
+
+question: "Your API allows 3 requests per 10 seconds using a fixed clock window. A client sends 3 requests at t=9s and 3 more at t=11s—6 requests pass inside 2 seconds! How does token bucket or sliding window fix that?"
+
+idea:
+  text: |-
+    **Fixed-window** counters reset cleanly on clock boundaries (`t // window`), which lets callers double the limit (`2x`) right across an edge (`3` at `t=9s`, `3` at `t=11s` = `6` in 2s).
+
+    A **token bucket** fixes edge bursts smoothly: each key holds up to `capacity` tokens (allowing short controlled bursts), spends `1` token per request, and refills gradually at `rate` tokens per elapsed second (`min(capacity, tokens + elapsed * rate)`).
+
+    A **sliding-window log** (`ZSET` pruned via `ZREMRANGEBYSCORE` + `ZCARD`) enforces a strict exact ceiling over *any* rolling `W`-second slice without boundary spikes—and always read **monotonic** time (`labclock.now()` / `time.monotonic()`) rather than wall-clock `time.time()`.
+  figure:
+    kind: table
+    alt: "Comparison of fixed window, token bucket, and sliding window log: fixed window takes O(1) memory yet permits 2x boundary bursts; token bucket takes O(1) memory, caps sustained rate smoothly, and allows bounded burst up to capacity; sliding-window log prevents all boundary bursts at O(K) timestamps per key."
+    caption: "Choose between O(1) smoothed token bucket and strict sliding-window log."
+    tables:
+    - title: "rate-limiting algorithms"
+      columns: [algorithm, memory per key, t=9s + t=11s burst (cap 3 / 10s)]
+      highlight: [t=9s + t=11s burst (cap 3 / 10s)]
+      rows:
+      - cells: ["fixed window", "O(1) counter", "6 pass (2x edge spike)"]
+      - cells: ["token bucket", "O(1) tokens + last_ts", "3 + steady refill (smooth)"]
+      - cells: ["sliding window log", "O(K) ZSET entries", "3 max inside any rolling window"]
+
+analogy:
+  text: |-
+    Think of a highway toll booth granting 3 passes per 10-second clock tick. If three cars cross at 12:00:09 and three cross at 12:00:11, six cars squeeze past in two seconds (`fixed window` edge surge).
+
+    A **token bucket** is a dispenser that drips tokens steadily into a 3-slot tray at one token every two seconds: even across midnight, you can only spend tokens already earned.
+  breaks: Physical trays drip continuously; in software, you compute `(now - last_ts) * refill_rate` lazily on each incoming request with no background timer threads required.
+
+example:
+  text: |-
+    In an e-commerce checkout limiter with `capacity = 3`, `refill_rate = 0.5` tokens/sec (`1` token every `2s`), a client exhausts `3` tokens at `t = 9s` (`200, 200, 200`), then advances `2s` to `t = 11s`.
+
+    Using `labclock.now()`, elapsed `2.0 * 0.5 = 1.0` token refills (`tokens = 1.0`), so request 4 succeeds (`200`, `tokens -> 0.0`) and request 5 fails `429` with `Retry-After: 2`, blocking the `2x` edge spike cleanly.
+  figure:
+    kind: flow
+    alt: "At t=9s burst of 3 drains capacity=3 to 0. Advancing 2s to t=11s refills 1 token via (now-last)*rate. Fourth request spends 1 token (200) and fifth returns 429 with Retry-After=2."
+    caption: "Lazy refill computes elapsed * rate cleanly on request arrival without timers."
+    motion: dot
+    nodes:
+    - {id: br, label: t=9s spend 3, sub: "tokens 3 -> 0"}
+    - {id: adv, label: advance 2s (t=11), sub: "2s * 0.5 = +1.0"}
+    - {id: ok, label: 4th call passes, sub: "200 (tokens=0)"}
+    - {id: rej, label: 5th call hits 429, sub: "Retry-After: 2s", accent: true}
+    edges:
+    - {from: br, to: adv}
+    - {from: adv, to: ok, label: +1 token}
+    - {from: ok, to: rej, label: empty bucket}
+
+annotated_example:
+  title: Token-bucket rate limiter driven by monotonic clock
+  domain: e-commerce checkout
+  lines:
+  - code: "import math"
+    note: Rounds remaining wait seconds upward for clean Retry-After headers.
+  - code: "import labclock"
+    note: Monotonic test clock advances cleanly without wall-clock sleep.
+  - code: "from fastapi import Depends, FastAPI, Header, HTTPException"
+  - code: "app = FastAPI()"
+  - code: "CAP = 3.0"
+  - code: "RATE = 0.5"
+  - code: "BUCKETS: dict[str, list[float]] = {}"
+    note: Stores [tokens, last_ts] per caller key in O(1) memory.
+  - code: "def limit_bucket(x_ip: str = Header(...)) -> float:"
+  - code: "    now = labclock.now()"
+    note: Always use monotonic clock rather than wall-clock time.time().
+  - code: "    tokens, last = BUCKETS.get(x_ip, [CAP, now])"
+  - code: "    elapsed = max(0.0, now - last)"
+  - code: "    tokens = min(CAP, tokens + elapsed * RATE)"
+    note: Caps refilled balance at bucket capacity to bound burst size.
+  - code: "    if tokens < 1.0:"
+    note: Rejects when under 1 whole token without losing partial refill.
+  - code: "        BUCKETS[x_ip] = [tokens, now]"
+  - code: "        wait_s = max(1, math.ceil((1.0 - tokens) / RATE))"
+  - code: "        raise HTTPException("
+  - code: "            429,"
+  - code: "            detail=\"rate limit exceeded\","
+  - code: "            headers={\"Retry-After\": str(wait_s)},"
+    note: Computes exact seconds until next whole token refills.
+  - code: "        )"
+  - code: "    BUCKETS[x_ip] = [tokens - 1.0, now]"
+    note: Consumes 1 token and updates timestamp cleanly.
+  - code: "    return tokens - 1.0"
+  - code: "@app.post(\"/checkout\", status_code=201)"
+  - code: "def checkout(_: float = Depends(limit_bucket)):"
+  - code: "    return {\"status\": \"accepted\"}"
+    note: Proceeds to handler only when 1 token was deducted cleanly.
+
+visual:
+  intro: "Requests accepted in the `t=9s` then `t=11s` boundary test (`3` calls at `t=9s`, `3` calls at `t=11s`) under fixed 10s window vs token bucket (`capacity=3, rate=0.5/s`)."
+  figure:
+    kind: bars
+    alt: "Requests allowed across a 2-second boundary (3 at t=9s and 3 at t=11s): fixed window allows 6 requests due to boundary reset, whereas token bucket refills only 1 token in 2s and limits total to 4."
+    caption: "Requests allowed across t=9s + t=11s edge (capacity=3, rate=0.5/s)."
+    unit: plain
+    bars:
+    - {label: "fixed 10s window", value: 6}
+    - {label: "token bucket", value: 4}
+  predict:
+  - prompt: "A token bucket (`CAP = 3`, `RATE = 0.5/s`) uses `time.time()` instead of `labclock.now()` (or `time.monotonic()`). A test sends 3 requests, pauses the simulated clock for `6s`, and checks `tokens`. Even ignoring wall-clock skew in production, why is `time.time()` unsafe for elapsed math?"
+    choices:
+    - "NTP or OS wall-clock jumps backward can turn `now - last` negative, freezing refills, and tests cannot advance `time.time()` deterministically"
+    - "`time.time()` returns integers that crash `math.ceil`"
+    - "`time.time()` deletes FastAPI headers"
+    answer: 0
+    reveal: "Wall-clock time can jump backward or forward arbitrarily; monotonic clocks increase strictly for elapsed duration math (and `labclock.now()` makes virtual time advance cleanly)."
+
+real_life:
+  use: |-
+    Pick **token bucket** when callers need occasional controlled bursts (`capacity`) capped to a steady average rate (`rate`) in O(1) memory, and pick **sliding-window log** (`ZSET` with `ZREMRANGEBYSCORE`) when zero burst above `N` in any rolling window is mandatory (DDIA Ch 2).
+
+    Never implement elapsed-time token refills against wall-clock `time.time()`, and remember **rate limiters per key** must scope to API keys/accounts rather than one global bucket.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative IoT telemetry endpoint review, an engineer used fixed 10-second windows keyed on `int(time.time()) // 10`. Devices bursting at `:09` and `:11` sent double traffic in two seconds, and advancing virtual time in tests refilled nothing because real clock time barely moved.
+
+      Switching to token-bucket math driven by `labclock.now()` capped bursts smoothly and eliminated clock-jump failures.
+
+engineer_note: 'Replace edge-prone fixed windows with lazy token-bucket refill (`min(CAP, tokens + elapsed * RATE)`) or rolling sliding-window logs, using monotonic timestamps rather than wall-clock `time.time()`.'
+
+checks:
+- prompt: "Why does a fixed-window rate limiter (`3 req / 10s`) let 6 requests slip through inside 2 seconds?"
+  choices:
+  - "3 requests hit at the end of window `0` (`t=9s`) and the counter resets cleanly at `t=10s`, letting 3 more pass at `t=11s`"
+  - "Fixed windows disable Redis after 3 hits"
+  - "HTTP clients double every `POST` body"
+  answer: 0
+  explanation: "Fixed windows reset at grid boundaries (`t=10s`), allowing `2x` bursts straddling any window edge."
+- prompt: "In lazy token-bucket refill, why save `[tokens - 1.0, now]` *after* computing `min(CAP, tokens + (now - last) * RATE)` rather than resetting `tokens = CAP` on elapsed time?"
+  choices:
+  - "Resetting directly to `CAP` would restore a full burst immediately after any gap instead of throttling recovery smoothly by `elapsed * RATE`"
+  - "`min(CAP, ...)` lowers Python floats to integers"
+  - "`elapsed` becomes negative when `tokens` is saved"
+  answer: 0
+  explanation: "Gradual proportional refill (`elapsed * RATE`) enforces the sustained steady rate while keeping `CAP` as the ceiling."
+
+deck:
+- level: core
+  question: How do fixed-window, token-bucket, and sliding-window rate limiters compare?
+  weak: Token bucket stores a list of every timestamp ever received.
+  s15: "Fixed windows use O(1) state yet allow `2x` boundary bursts; token buckets use O(1) state with `tokens + elapsed * rate` capped at `capacity`; sliding-window logs store O(K) timestamps in a ZSET for strict rolling limits."
+  s45: |-
+    Each rate limiter trades off burst smoothing against per-key memory. Fixed windows (`t // W`) store a single counter per window, at the cost of `2x` spikes whenever traffic clusters just before and after a window reset. Token buckets track `[tokens, last_ts]` in O(1) memory, permit bursts up to `capacity`, and smoothly refill at `rate` per second. Sliding-window logs prune old timestamps (`ZREMRANGEBYSCORE`) and enforce zero bursts past `limit` inside any rolling window while storing O(limit) entries per active caller.
+  followup:
+    question: Does a token bucket need a background cron loop refilling tokens every second?
+    answer: No—compute `tokens = min(CAP, tokens + (now - last) * RATE)` lazily when each request arrives.
+- level: why
+  question: Why use monotonic time (or `labclock.now()` in tests) instead of `time.time()` for rate-limiter refill elapsed intervals?
+  weak: "`time.time()` returns strings instead of floats."
+  s15: "Wall clocks jump during NTP adjustments (`now - last < 0`), breaking refill math, whereas monotonic clocks advance strictly forward—and `labclock.now()` keeps tests fast and deterministic."
+  s45: |-
+    Elapsed-interval math assumes time never runs backward and ticks steadily. System wall clocks (`time.time()`) can step backward or leap forward on NTP syncs or VM resume, corrupting `(now - last) * rate`. Monotonic clocks (`time.monotonic()` in single-process Python, or Redis server `TIME` across workers, and `labclock.now()` in lab scenarios) measure elapsed intervals cleanly without wall-clock anomalies or real `sleep()` waits.
+  followup:
+    question: When a request fails `429` due to `tokens < 1.0`, should you overwrite `last` without updating `tokens`?
+    answer: Save the freshly refilled fractional `[tokens, now]` (or leave `[old_tokens, old_last]` untouched) so fractional progress isn't doubled or erased on the next retry.
+- level: tradeoff
+  question: What is the trade-off between token bucket and sliding-window log (`ZSET`) in Redis?
+  weak: Sliding-window logs use less memory than token buckets.
+  s15: "Token buckets stay O(1) memory per client even at high limits, while sliding-window logs cost O(limit) memory per caller to prevent every burst completely."
+  s45: |-
+    If an endpoint caps callers at `10,000` requests/hour, storing `10,000` timestamps in a Redis `ZSET` per active client eats gigabytes quickly; an O(1) token bucket needs only two numbers (`tokens`, `last_ts`) per key. Reserve sliding-window `ZSET` logs for smaller strict windows (like 10–100 sensitive OTP/login calls) where zero boundary burst tolerance justifies storing individual timestamps.
+  followup:
+    question: What should `Retry-After` report on a rejected `429` from a token bucket?
+    answer: Round up `(1.0 - tokens) / rate` (`math.ceil`) with a floor of `1` so retrying after `Retry-After` seconds succeeds cleanly.
+
+docs_card:
+  title: Sliding Window ZSETs & Retry-After
+  as_of: "2026-12"
+  entries:
+  - signature: "await r.zremrangebyscore(key, '-inf', min_ts) / await r.zadd(key, {member: now}) / await r.zcard(key)"
+    params:
+    - name: key, score
+      meaning: Prunes expired timestamps cleanly before counting remaining entries in a sliding-window ZSET.
+    gotcha: "Still attach `expire(key, window)` on ZSET keys so idle callers do not leak memory."
+    url: https://redis.io/docs/latest/commands/zremrangebyscore/
+  - signature: "headers={'Retry-After': str(wait_seconds)}"
+    params:
+    - name: Retry-After
+      meaning: Tells callers how many integer seconds to wait before sending the next request (`HTTP 429`).
+    gotcha: "Round fractional wait times up (`math.ceil`) to whole seconds >= 1."
+    url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After
+
+resources:
+- title: Redis docs, "ZREMRANGEBYSCORE"
+  url: https://redis.io/docs/latest/commands/zremrangebyscore/
+  kind: docs
+  level: builder
+  minutes: 8
+- title: MDN Web Docs, "Retry-After"
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After
+  kind: docs
+  level: beginner
+  minutes: 5
+
+deeper:
+  summary: Tier B model scope ahead of `RateLimiterSimulator`, plus distributed multi-worker Redis token buckets.
+  minutes: 2
+  text: |-
+    **Distributed workers.** Across multiple worker processes, store `(tokens, last_ts)` in Redis updated atomically (e.g. via Redis Lua scripts in production, or a Redis `ZSET` pipeline) instead of a per-process Python dict `BUCKETS`.
+
+    **Interactive simulator note.** This lesson currently ships at Tier B ahead of the planned `RateLimiterSimulator`.
+
+practice:
+  signals:
+  - when: 'fixed window counter resets on clock boundaries permitting 2x spikes'
+    think: edge burst; switch to token bucket or sliding-window ZSET
+  - when: 'bucket refill uses wall-clock time.time() instead of labclock.now()'
+    think: clock skew / test failure; read monotonic labclock.now()
+  - when: 'bucket rejects < 1.0 without Retry-After header'
+    think: missing backoff signal; return 429 with ceil wait seconds
+  patterns: [caching-ratelimit-async]
+  asked: [lab-ratelimit-algos-apikey, lab-ratelimit-pr-iot]
+  first: lab-ratelimit-algos-apikey
+  labs:
+    transfer: lab-ratelimit-algos-apikey
+    review: lab-ratelimit-pr-iot
