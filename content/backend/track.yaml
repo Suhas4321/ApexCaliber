@@ -120,3 +120,17 @@ modules:
     tradeoffs:
     - Fixed-window counters are O(1) memory in Redis but permit bursts across window edges; sliding-window or token-bucket limiters remove edge bursts at the cost of extra per-key state or commands.
     candidate_trap: Calling `await r.incr(key)` followed by `await r.expire(key, 60)` without `NX` or a pipeline—either resetting the window on every hit or leaving a TTL-less key on network drops.
+- id: backend-m9
+  folder: m9-background-queues
+  title: Background jobs, queues, and delivery guarantees
+  summary: Return 202 Accepted with pollable Location resources for long work, build idempotent at-least-once consumers bounded by Dead-Letter Queues, and write business rows and outbox events atomically in one database transaction.
+  position: 9
+  cue_card:
+    elevator_pitch: Keep HTTP handlers fast by queuing heavy jobs behind 202 Accepted + Location, pair at-least-once delivery with idempotent deduplication and DLQs, and never split DB commits from event publishing.
+    pillars:
+    - Enqueue slow exports or emails behind durable state transitions (`pending` -> `done`), returning `202 Accepted` and a `Location` status resource rather than blocking HTTP workers.
+    - "Treat message delivery as at-least-once: acknowledge messages strictly *after* side effects commit, deduplicate deliveries cleanly, and route poison messages after bounded retries to a Dead-Letter Queue (DLQ)."
+    - Write the domain mutation and its `outbox` event row inside the **same** database transaction (`transactional outbox`), letting a separate relay mark events `"sent"` only after broker publishing succeeds.
+    tradeoffs:
+    - Transactional outbox adds an extra table and relay loop yet eliminates dual-write split-brain between SQL and message brokers without requiring distributed two-phase commit.
+    candidate_trap: Returning 200 OK synchronously after long work, acknowledging queue messages before processing, retrying poison messages endlessly without a DLQ, or publishing broker events outside SQL before/after committing without an outbox.

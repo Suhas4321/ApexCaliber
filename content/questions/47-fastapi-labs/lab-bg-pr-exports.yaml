@@ -1,0 +1,226 @@
+slug: lab-bg-pr-exports
+lc: 9892
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch three async-job PR flaws in a data export service: running slow rendering synchronously inside POST, returning 200 OK instead of 202 Accepted without Location, and leaving the status resource broken/missing."
+  brute_force: "Checking only that POST /exports returns HTTP 2xx with a body."
+  brute_force_complexity: "Holds HTTP connections open through heavy exports, breaks proxy timeouts, and prevents clients from polling job status cleanly."
+  key_insight: "Persist `pending` job, push onto `PENDING_QUEUE`, return `202` with `Location: /exports/{jid}` immediately, and expose `GET /exports/{jid}`."
+  real_world: "SaaS CSV/archive bulk export services."
+statement:
+  clean: |-
+    An AI-assisted pull request adds bulk CSV export handling to a data export service (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: enterprise bulk exports blocked API pods, answered `200 OK` without a `Location` header, and left polling clients hitting dead endpoints.
+  trigger_keywords:
+  - "data export"
+  - "bulk CSV"
+  examples:
+  - input: 'POST /exports {"dataset": "users"} -> GET /exports/exp-1 -> POST /_test/drain -> GET /exports/exp-1'
+    output: 'POST returns 202 + Location: /exports/exp-1 (status: pending); GET tracks pending -> done cleanly'
+    explanation: Async queue + 202 + Location keeps exports non-blocking and pollable.
+  constraints:
+  - "POST /exports returns 202 immediately with status 'pending' and a Location header pointing to /exports/{job_id}"
+  - "GET /exports/{job_id} reports 'pending' before drain and 'done' after /_test/drain completes"
+  - "Unknown export jobs return 404 cleanly"
+constraint_quiz:
+  prompt: Why was running `render_csv(jid)` inside `POST /exports` wrong even when `/exports` returned valid data?
+  options:
+  - "Running slow CPU/I/O work inline inside the handler blocks the request worker, hits proxy timeouts, and cannot report incremental `pending` progress"
+  - "Because Python forbids calling functions inside `POST` handlers"
+  - "Because `PENDING_QUEUE` rejects lists of strings"
+  answer: 0
+  explanation: "Work that exceeds HTTP response budgets must enqueue to background workers instead of stalling the API worker."
+pattern_quiz:
+  prompt: Why must `POST /exports` return status `202` and a `Location` header?
+  options:
+  - "`202 Accepted` tells the client the job was queued cleanly and `Location` points straight to the pollable status endpoint"
+  - "Because browsers fail to parse JSON unless `202` is sent"
+  - "Because `GET` routes cannot return `200` without `Location`"
+  answer: 0
+  explanation: "Standard async job APIs pair `202 Accepted` with `Location` so clients poll status cleanly."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException, Response
+  from pydantic import BaseModel
+
+  app = FastAPI()
+  EXPORTS: dict[str, dict] = {}
+  PENDING_QUEUE: list[str] = []
+
+
+  class ExportIn(BaseModel):
+      dataset: str
+
+
+  def render_csv(jid: str) -> None:
+      job = EXPORTS[jid]
+      job["status"] = "done"
+      job["file"] = f"/downloads/{jid}.csv"
+
+
+  @app.post("/_test/drain")
+  def drain_queue():
+      processed = 0
+      while PENDING_QUEUE:
+          jid = PENDING_QUEUE.pop(0)
+          render_csv(jid)
+          processed += 1
+      return {"processed": processed}
+
+
+  @app.post("/exports", status_code=200)
+  def start_export(body: ExportIn, response: Response):
+      jid = f"exp-{len(EXPORTS) + 1}"
+      EXPORTS[jid] = {"job_id": jid, "dataset": body.dataset, "status": "pending"}
+      render_csv(jid)
+      return dict(EXPORTS[jid])
+
+
+  @app.get("/exports/{jid}")
+  def get_export(jid: str):
+      raise HTTPException(404, detail="status polling disabled")
+hints:
+- "Test queuing a new export: inspect the HTTP status, `Location` header, and pre-drain vs post-drain status."
+- "Decouple HTTP response creation from job execution using the background queue and expose the status polling route; check the Docs tab."
+- "Change `@app.post(\"/exports\", status_code=202)`, push `jid` to `PENDING_QUEUE` instead of calling `render_csv(jid)` inline, set `response.headers[\"Location\"] = f\"/exports/{jid}\"`, and return `EXPORTS.get(jid)` (raising `404` if missing) in `get_export`."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException, Response
+    from pydantic import BaseModel
+
+    app = FastAPI()
+    EXPORTS: dict[str, dict] = {}
+    PENDING_QUEUE: list[str] = []
+
+
+    class ExportIn(BaseModel):
+        dataset: str
+
+
+    def render_csv(jid: str) -> None:
+        job = EXPORTS[jid]
+        job["status"] = "done"
+        job["file"] = f"/downloads/{jid}.csv"
+
+
+    @app.post("/_test/drain")
+    def drain_queue():
+        processed = 0
+        while PENDING_QUEUE:
+            jid = PENDING_QUEUE.pop(0)
+            render_csv(jid)
+            processed += 1
+        return {"processed": processed}
+
+
+    @app.post("/exports", status_code=202)
+    def start_export(body: ExportIn, response: Response):
+        jid = f"exp-{len(EXPORTS) + 1}"
+        EXPORTS[jid] = {"job_id": jid, "dataset": body.dataset, "status": "pending"}
+        PENDING_QUEUE.append(jid)
+        response.headers["Location"] = f"/exports/{jid}"
+        return dict(EXPORTS[jid])
+
+
+    @app.get("/exports/{jid}")
+    def get_export(jid: str):
+        job = EXPORTS.get(jid)
+        if not job:
+            raise HTTPException(404, detail="export job not found")
+        return dict(job)
+  explanation: "Returning `202` + `Location` after queueing `jid` to `PENDING_QUEUE` and enabling `GET /exports/{jid}` moves export rendering off the HTTP worker cleanly."
+  time: O(1)
+  space: O(1)
+pitch_script: "I caught three async-job flaws in the data export PR: replaced synchronous inline `render_csv(jid)` with queueing to `PENDING_QUEUE`, changed status `200` to `202` with `Location: /exports/{jid}`, and implemented `GET /exports/{jid}` status lookup."
+twist:
+  lc: 9891
+  title: Implement analytics reporting `202 Accepted` enqueueing and polling from scratch
+  why: Writing the enqueue, header, and status polling contract yourself reinforces async API ergonomics.
+review:
+  base_code: |
+    from fastapi import FastAPI, HTTPException, Response
+    from pydantic import BaseModel
+
+    app = FastAPI()
+    EXPORTS: dict[str, dict] = {}
+    PENDING_QUEUE: list[str] = []
+
+
+    class ExportIn(BaseModel):
+        dataset: str
+
+
+    def render_csv(jid: str) -> None:
+        job = EXPORTS[jid]
+        job["status"] = "done"
+        job["file"] = f"/downloads/{jid}.csv"
+
+
+    @app.post("/_test/drain")
+    def drain_queue():
+        processed = 0
+        while PENDING_QUEUE:
+            jid = PENDING_QUEUE.pop(0)
+            render_csv(jid)
+            processed += 1
+        return {"processed": processed}
+
+
+    @app.post("/exports", status_code=202)
+    def start_export(body: ExportIn, response: Response):
+        jid = f"exp-{len(EXPORTS) + 1}"
+        EXPORTS[jid] = {"job_id": jid, "dataset": body.dataset, "status": "pending"}
+        PENDING_QUEUE.append(jid)
+        response.headers["Location"] = f"/exports/{jid}"
+        return dict(EXPORTS[jid])
+
+
+    @app.get("/exports/{jid}")
+    def get_export(jid: str):
+        job = EXPORTS.get(jid)
+        if not job:
+            raise HTTPException(404, detail="export job not found")
+        return dict(job)
+bugs:
+- line: 29
+  label: POST /exports returns HTTP 200 instead of 202 Accepted and omits Location header
+  fails: queued export returns 202 + Location and transitions on drain
+- line: 33
+  label: Export executes render_csv inline synchronously inside request instead of queuing
+  fails: queued export returns 202 + Location and transitions on drain
+- line: 39
+  label: Status endpoint hardcodes 404 instead of looking up EXPORTS
+  fails: queued export returns 202 + Location and transitions on drain
+lab:
+  domain: data export
+  fixtures: []
+  scenarios:
+  - name: queued export returns 202 + Location and transitions on drain
+    steps:
+    - request: {method: POST, path: /exports, body: {dataset: users}}
+      expect:
+        status: 202
+        json_equals: {job_id: exp-1, dataset: users, status: pending}
+        headers:
+          location: /exports/exp-1
+    - request: {method: GET, path: /exports/exp-1}
+      expect:
+        status: 200
+        json_equals: {job_id: exp-1, dataset: users, status: pending}
+    - request: {method: POST, path: /_test/drain}
+      expect:
+        status: 200
+        json_equals: {processed: 1}
+    - request: {method: GET, path: /exports/exp-1}
+      expect:
+        status: 200
+        json_equals: {job_id: exp-1, dataset: users, status: done, file: /downloads/exp-1.csv}
+  - name: unknown export returns 404
+    hidden: true
+    steps:
+    - request: {method: GET, path: /exports/exp-999}
+      expect: {status: 404}

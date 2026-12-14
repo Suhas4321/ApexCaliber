@@ -1,0 +1,244 @@
+id: backend-m9-background-tasks-202
+track: backend
+module: backend-m9
+title: "Background jobs, HTTP 202 Accepted, and status polling"
+summary: "Running slow PDF generation or report exports inside a request blocks worker threads and times out clients. Return HTTP 202 Accepted with a Location status URL, enqueue work durably, and let clients poll until done."
+tier: B
+level: builder
+fast_track: false
+position: 1
+minutes: 7
+prereqs: [backend-m4-def-vs-async-def]
+as_of: "2026-12"
+sources:
+- title: FastAPI docs, "Background Tasks"
+  url: https://fastapi.tiangolo.com/tutorial/background-tasks/
+- title: MDN Web Docs, "202 Accepted"
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/202
+
+lifecycle: handler
+lifecycle_note: Slow jobs transition handlers from synchronous 200 responses to fast 202 Accepted enqueues exposing a pollable status resource at Location.
+
+question: "A customer triggers a heavy annual PDF export and your endpoint takes 45 seconds before returning HTTP 200—tripping reverse-proxy timeouts and pinning workers. How do you answer in milliseconds while finishing the export safely?"
+
+idea:
+  text: |-
+    Requests performing heavy PDF rendering, multi-table aggregations, or batch exports violate web timeout budgets if executed inline inside the request-response cycle (`200 OK`).
+
+    Switch slow operations to an **asynchronous job pattern**: `POST` inserts a `"pending"` job record into a persistent queue or task table, returns **`202 Accepted`** immediately with a **`Location: /jobs/{id}`** header, and lets clients poll `GET /jobs/{id}` from `"pending"` to `"done"`.
+
+    Compare FastAPI's built-in **`BackgroundTasks`** (great for tiny non-critical tasks like metrics or fire-and-forget emails after small handlers, though lost if the worker crashes) against a **durable broker/DB queue** for critical work (DDIA Ch 12).
+  figure:
+    kind: table
+    alt: "Comparison of synchronous 200 handler, FastAPI BackgroundTasks, and durable queue + 202 polling: synchronous blocks connections and hits gateway timeouts; BackgroundTasks returns quickly yet loses in-flight jobs if the process restarts; durable queue + 202 + Location supports safe worker retries and status polling."
+    caption: "Return 202 Accepted + Location immediately and separate durable execution from HTTP."
+    tables:
+    - title: "background execution options"
+      columns: [approach, HTTP status, crash survival]
+      highlight: [crash survival]
+      rows:
+      - cells: ["inline in route", "200 (blocks caller)", "caller hangs or proxy hits 504"]
+      - cells: ["FastAPI BackgroundTasks", "200/202 (in-process)", "lost if worker process restarts"]
+      - cells: ["durable queue + poll", "202 + Location: /jobs/id", "survives restarts; poll pending -> done"]
+
+analogy:
+  text: |-
+    Ordering custom framing at a print shop does not lock you at the checkout counter for 40 minutes while they cut glass. The cashier writes your order onto a job ticket (`202 Accepted`), hands you a claim stub (`/jobs/42` in `Location`), and lets you check the pickup board (`pending` -> `done`).
+
+    FastAPI `BackgroundTasks` is asking the cashier to frame it right behind the register as soon as you step aside—fine for stamping a receipt, risky if the shop locks up for fire drills.
+  breaks: Paper claim stubs assume one counter; distributed queues persist tickets into Redis or PostgreSQL so any background worker process picks up work even if the API pod restarts.
+
+example:
+  text: |-
+    In an e-commerce invoice generator, `POST /invoices/{iid}/export` inserts `{"job_id": "job-1", "status": "pending"}`, queues the job ID, and returns `202 Accepted` with `Location: /exports/job-1`.
+
+    `GET /exports/job-1` immediately reports `{"status": "pending"}` while the worker runs, then switches to `{"status": "done", "url": ...}` once the worker completes the job.
+  figure:
+    kind: flow
+    alt: "Client POSTs export job; handler persists pending state, enqueues job, and immediately responds 202 with Location header. Client polls GET status receiving pending, worker drains queue to done, and next GET returns done."
+    caption: "Decoupling HTTP 202 enqueue from background worker execution keeps latency fast."
+    motion: dot
+    nodes:
+    - {id: pst, label: POST enqueue job, sub: "insert pending"}
+    - {id: acc, label: return 202, sub: "Location: /jobs/1", accent: true}
+    - {id: wrk, label: worker drains, sub: "pending -> done"}
+    - {id: pol, label: GET /jobs/1 polls, sub: "200 OK status=done"}
+    edges:
+    - {from: pst, to: acc}
+    - {from: acc, to: wrk, label: async worker}
+    - {from: wrk, to: pol, label: status updated}
+
+annotated_example:
+  title: Async 202 Accepted invoice job enqueue and status resource
+  domain: e-commerce invoices
+  lines:
+  - code: "from fastapi import FastAPI, HTTPException, Response"
+  - code: "from pydantic import BaseModel"
+  - code: "app = FastAPI()"
+  - code: "JOBS: dict[str, dict] = {}"
+    note: Tracks job lifecycle from pending to done for status polling.
+  - code: "QUEUE: list[str] = []"
+    note: In-memory queue stand-in (production uses Redis/SQL/broker).
+  - code: "class ExportIn(BaseModel):"
+  - code: "    invoice_id: str"
+  - code: "@app.post(\"/exports\", status_code=202)"
+    note: Always respond 202 Accepted rather than blocking for 200 OK.
+  - code: "def create_export(body: ExportIn, response: Response):"
+  - code: "    jid = f\"exp-{len(JOBS) + 1}\""
+  - code: "    JOBS[jid] = {"
+    note: Records initial pending state before queuing so GET never 404s.
+  - code: "        \"job_id\": jid, \"invoice_id\": body.invoice_id,"
+  - code: "        \"status\": \"pending\","
+  - code: "    }"
+  - code: "    QUEUE.append(jid)"
+    note: Pushes ID to worker queue only after initial state is recorded.
+  - code: "    response.headers[\"Location\"] = f\"/exports/{jid}\""
+    note: Tells clients the exact status resource URL to poll.
+  - code: "    return dict(JOBS[jid])"
+  - code: "@app.get(\"/exports/{jid}\")"
+  - code: "def get_export(jid: str):"
+    note: Polling endpoint returns current state cleanly until done.
+  - code: "    job = JOBS.get(jid)"
+  - code: "    if not job:"
+  - code: "        raise HTTPException(404, detail=\"job not found\")"
+  - code: "    return job"
+  - code: "def process_one(jid: str) -> None:"
+    note: Background worker marks job done when heavy rendering finishes.
+  - code: "    JOBS[jid][\"status\"] = \"done\""
+  - code: "    JOBS[jid][\"download\"] = f\"/files/{jid}.pdf\""
+    note: Polling returns download path once status reaches done.
+
+visual:
+  intro: "Status progression of `POST /reports` -> `GET /reports/rep-1` -> `POST /_test/drain` -> `GET /reports/rep-1` vs running inline inside a slow blocking handler."
+  figure:
+    kind: table
+    alt: "Lifecycle steps of async 202 job vs synchronous handler: POST returns 202 + Location immediately (pending); initial GET reports pending; background drain finishes job; second GET reports done cleanly."
+    caption: "Fast 202 response decouples client wait from background work duration."
+    tables:
+    - title: "async 202 polling sequence"
+      columns: [request step, inline blocking handler, queued 202 + status resource]
+      highlight: [queued 202 + status resource]
+      rows:
+      - cells: ["POST /reports", "200 after slow stall (timeout risk)", "202 Accepted + Location immediately"]
+      - cells: ["GET /reports/rep-1 (pre-drain)", "(not applicable)", "200 {status: pending}"]
+      - cells: ["worker drains queue", "(already blocked HTTP worker)", "200 drained -> status transitions to done"]
+      - cells: ["GET /reports/rep-1 (post-drain)", "(no status tracking)", "200 {status: done, ...}"]
+  predict:
+  - prompt: "A developer puts a 30-second report export directly inside `POST /reports`, returns `200 OK`, and leaves out `Location` and `GET /reports/{id}`. What breaks in production?"
+    choices:
+    - "Reverse proxies or clients drop the connection (`504`), ties up web workers per slow report, and retrying submits duplicate slow exports"
+    - "FastAPI rejects HTTP 200 from `POST` routes"
+    - "`Location` headers automatically delete jobs from Redis"
+    answer: 0
+    reveal: "Long synchronous HTTP requests hit proxy timeouts, exhaust worker pools, and give clients no status URL to poll cleanly."
+
+real_life:
+  use: |-
+    Reserve FastAPI's `BackgroundTasks` for lightweight, non-critical post-response tasks inside the same process (such as emitting an internal metric) where crashing once during a deploy is harmless.
+
+    For PDF exports, webhooks, billing reports, or AI jobs that must survive restarts and take more than ~1 second, insert a `"pending"` job record into a durable DB/queue, return **`202 Accepted`** with **`Location: /jobs/{id}`**, and expose a `GET` status resource (DDIA Ch 12).
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative analytics export PR review, the route ran heavy CSV building inline in the handler, answered `200 OK` without a `Location` header, and provided no status endpoint for clients to poll.
+
+      Switching to queued `"pending"` jobs, returning `202` + `Location`, and polling `GET /exports/{job_id}` fixed gateway timeouts completely.
+
+engineer_note: 'Keep HTTP handlers under sub-second budgets: return `202 Accepted` with a `Location` header right after enqueueing, and expose `GET /jobs/{id}` transitioning `pending -> done`.'
+
+checks:
+- prompt: "Why should `POST /reports` return `202 Accepted` with a `Location` header instead of waiting for report rendering and returning `200 OK`?"
+  choices:
+  - "`202 Accepted` frees web workers immediately, avoids gateway timeouts, and `Location` points callers to the pollable status endpoint"
+  - "`202` makes the browser save the PDF automatically"
+  - "`200` disables background workers in FastAPI"
+  answer: 0
+  explanation: "HTTP `202` explicitly signals that the request was accepted for asynchronous processing and pairs naturally with `Location` polling."
+- prompt: "When does FastAPI's built-in `BackgroundTasks` fall short compared to a durable Redis/SQL job queue?"
+  choices:
+  - "Queued `BackgroundTasks` live solely in Python process memory, so a pod crash or restart silently drops unfinished jobs"
+  - "`BackgroundTasks` cannot accept Python strings as arguments"
+  - "`BackgroundTasks` blocks the HTTP response until tasks complete"
+  answer: 0
+  explanation: "In-process `BackgroundTasks` executes in the same worker memory after sending the response—zero durability across process restarts."
+
+deck:
+- level: core
+  question: How does an HTTP `202 Accepted` async job workflow work from enqueue to completion?
+  weak: "`202 Accepted` returns the completed file immediately in the first response."
+  s15: "`POST` validates input, saves a `'pending'` record and enqueues the task, returning `202` with `Location: /jobs/{id}`; workers advance status to `'done'` while clients poll `GET /jobs/{id}`."
+  s45: |-
+    When work takes seconds or depends on external systems, blocking the client connection wastes server workers and risks reverse-proxy `504` timeouts. The handler first validates inputs, creates a job resource in `"pending"` state, pushes a job message onto a queue, and returns `202 Accepted` with `Location: /jobs/{id}` in milliseconds. Separate background workers pull jobs, build the output, and update the status resource to `"done"` (or `"failed"`) so callers polling `Location` observe progress cleanly.
+  followup:
+    question: Why should you record `"pending"` in `JOBS` *before* pushing to the worker queue?
+    answer: So if a worker picks up and finishes fast—or if the client immediately polls `Location` 1ms later—`GET /jobs/{id}` never gets a spurious `404`.
+- level: why
+  question: Why does running heavy `BackgroundTasks` inside the web process still hurt multi-core or Kubernetes deployments?
+  weak: "`BackgroundTasks` runs on external broker containers."
+  s15: "`BackgroundTasks` steals CPU/memory from the live API worker handling HTTP traffic, cannot scale workers independently, and drops queued tasks during pod restarts."
+  s45: |-
+    FastAPI's `BackgroundTasks` attaches functions to run on the same ASGI worker process after the response finishes. Heavy PDF/CSV generation competes for CPU, memory, and threadpool tokens with incoming interactive API requests, and a rolling deploy `SIGTERM` or OOM kill destroys any unfinished in-memory tasks silently. Dedicated worker pools reading a persistent broker decouple scale and survive crashes.
+  followup:
+    question: What HTTP header should tell a polling client how often to check `GET /jobs/{id}`?
+    answer: "`Retry-After` (in seconds) alongside `202` or `'pending'` status responses prevents tight polling loops from flooding the API."
+- level: tradeoff
+  question: When is FastAPI `BackgroundTasks` actually appropriate vs setting up a full worker queue?
+  weak: Never use `BackgroundTasks` for any task under any condition.
+  s15: "Use `BackgroundTasks` for tiny fire-and-forget side effects (non-critical log/metric pings); use a persistent broker + `202 Location` polling whenever work is slow or loss is unacceptable."
+  s45: |-
+    Every extra queue worker introduces operational surface (broker, worker deploy, dead-letter handling). For trivial sub-100ms best-effort work like writing an analytics breadcrumb, `BackgroundTasks` avoids unnecessary infrastructure cleanly. For invoices, emails that must arrive, video transcodes, or heavy reports, durable queue persistence + `202 Accepted` status endpoints are mandatory.
+  followup:
+    question: What happens if two identical `POST /reports` requests carry the same `Idempotency-Key`?
+    answer: "Return the exact same `202 Accepted` + `Location: /exports/{id}` job stub rather than starting a second redundant report build!"
+
+docs_card:
+  title: FastAPI BackgroundTasks & 202 Polling
+  as_of: "2026-12"
+  entries:
+  - signature: "background_tasks.add_task(func, *args, **kwargs)"
+    params:
+    - name: func
+      meaning: Callable (`def` or `async def`) scheduled on the same worker after HTTP response finishes.
+    gotcha: "In-process tasks vanish on crash/restart; use durable queues for critical jobs."
+    url: https://fastapi.tiangolo.com/tutorial/background-tasks/
+  - signature: "status_code=202 + response.headers['Location'] = f'/jobs/{jid}'"
+    params:
+    - name: 202 Accepted
+      meaning: Signals async acceptance for non-instant work while directing polling to `Location`.
+    gotcha: "Persist `pending` job state before responding so immediate `GET Location` calls succeed cleanly."
+    url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/202
+
+resources:
+- title: FastAPI docs, "Background Tasks"
+  url: https://fastapi.tiangolo.com/tutorial/background-tasks/
+  kind: docs
+  level: beginner
+  minutes: 8
+- title: MDN Web Docs, "202 Accepted"
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/202
+  kind: docs
+  level: builder
+  minutes: 5
+
+deeper:
+  summary: Status polling vs webhooks/SSE, and `/_test/drain` determinism in tests.
+  minutes: 2
+  text: |-
+    **Why tests use `/_test/drain`.** Running background tasks inline during unit tests makes asserting the intermediate `"pending"` state racy. Exposing an explicit deterministic queue drain helper lets tests check `POST -> 202 pending`, inspect `GET -> pending`, trigger drain, and verify `GET -> done` deterministically.
+
+    **Pushing updates.** Once jobs grow long, pair `202` polling with signed webhooks or Server-Sent Events (SSE) so clients don't poll unnecessarily.
+
+practice:
+  signals:
+  - when: 'slow export runs inline and returns 200 synchronously'
+    think: blocks worker + timeout risk; queue job and return 202
+  - when: '202 response omits Location header pointing to job URL'
+    think: client cannot discover status endpoint; set Location
+  - when: 'no GET status resource tracks pending -> done transitions'
+    think: opaque job lifecycle; expose pollable status route
+  patterns: [faults-durable-queues]
+  asked: [lab-bg-reports-202, lab-bg-pr-exports]
+  first: lab-bg-reports-202
+  labs:
+    transfer: lab-bg-reports-202
+    review: lab-bg-pr-exports
