@@ -57,7 +57,7 @@ Branch for B01/B02: `wo/b01-fastapi-lab` (worktree `../DSA-wob01`, cut from `mai
 | WO-D04 | C | [`replica` + `durable_log` fixtures](./WO-D04-replica-durable-log-fixtures.md) | B05 § A, D03 | **built by Antigravity 13 Dec, reviewed**: gate 7/7 (270 tests); **merged to `main` 13 Dec** (local only) |
 | WO-D05 | W/C | [Existing DBMS lessons: edges, labels](./WO-D05-dbms-extension-and-edges.md) | D01 (after D06a) | **written, not released** |
 | WO-D06 | W/C | [New DBMS modules M10 to M12, 17 lessons](./WO-D06-dbms-m10-m12-new-modules.md) | D01, owner blueprint yes per module | **D06a (M10, 6 lessons) outline written 15 Dec: [WO-D06a-m10-outline.md](./WO-D06a-m10-outline.md), **approved by owner 15 Dec; Antigravity prompt written** ([prompt](./prompts/WO-D06a-antigravity-prompt.md)), queue row 16, runs after D07 part 1.** D06b, D06c not outlined |
-| WO-D07 | W/C | [12 drill labs + overlays](./WO-D07-fintech-drill-packs-and-overlays.md) | B03a, B04 go, D03, D04 | **re-scoped 14 Dec: most drills built by B06; part 1 = 3 lessons + 6 labs (drills 7, 11, 12) released**, prompt `WO-D07-antigravity-prompt.md`; drill 10 -> D06; overlay later |
+| WO-D07 | W/C | [12 drill labs + overlays](./WO-D07-fintech-drill-packs-and-overlays.md) | B03a, B04 go, D03, D04 | **part 1 (3 lessons + 6 labs, drills 7, 11, 12; lc 9897 to 9902) built by Antigravity 14 Dec, reviewed 15 Dec (gate 7/7, 379 tests; Claude fixed hints of 3 review labs and one TODO comment), merged into `main` 15 Dec (local only).** Drill 10 -> D06; overlay later |
 | WO-D08 | C | [Paces and patterns UI](./WO-D08-paces-and-patterns-ui.md) | D02, mockups approved | **written, not released** |
 
 ## Campus 40 (fixed list, all Easy, all hosted)

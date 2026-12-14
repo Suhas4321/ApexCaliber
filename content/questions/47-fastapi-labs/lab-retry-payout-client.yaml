@@ -1,0 +1,225 @@
+slug: lab-retry-payout-client
+lc: 9897
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Build a fault-tolerant payout gateway client that bounds hung calls with timeouts, fails fast on 4xx client errors, applies seeded full-jitter backoff up to 3 attempts, and enforces a Redis + labclock retry budget."
+  brute_force: "Retrying every non-200 error blindly 5+ times in a tight loop with no timeout and no shared budget."
+  brute_force_complexity: "Hangs workers indefinitely on slow gateways, wastes attempts on deterministic 4xx failures, and overwhelms recovering partners with synchronized retry waves."
+  key_insight: "Wrap the partner call in `asyncio.wait_for(..., timeout=CALL_TIMEOUT)`, exit immediately on non-429 `4xx`, track per-minute retry budget in Redis keyed by `int(labclock.now() // 60)`, and compute seeded `random.Random(7)` jitter up to `MAX_ATTEMPTS = 3`."
+  real_world: "Disbursement and card-network clients connecting FastAPI APIs to flaky external banking rails."
+statement:
+  clean: |-
+    A fintech payout service (illustrative) dispatches funds through an external partner gateway (`call_partner` is already provided in starter code). Fill in the `core` slot to guard calls against hung responses, stop immediately on permanent client errors, schedule deterministic jittered retries up to 3 total attempts, and enforce a per-minute retry budget (`4` retries per 60s window).
+  oa_story: |-
+    Illustrative incident: when a clearing partner slowed down and returned occasional `503` errors, the payout client retried hung calls and `400` validation rejections relentlessly without backoff or a retry budget, turning a brief blip into an outage.
+  trigger_keywords:
+  - "payout service"
+  - "retry budget"
+  examples:
+  - input: 'POST /payouts/send?mode=flaky503 (partner fails twice then succeeds)'
+    output: '200 OK {"attempts": 3, "delays": [...], "status": "sent"}'
+    explanation: Bounded retries with seeded jitter recover cleanly on attempt 3.
+  - input: 'POST /payouts/send?mode=bad400'
+    output: '400 Bad Request (with detail naming attempts=1 via header X-Attempts: 1)'
+    explanation: Client errors fail fast after 1 attempt without burning the retry budget.
+  constraints:
+  - "Transient failures (socket drops or 503) retry up to 3 total attempts and return 200 if attempt 2 or 3 succeeds, recording seeded jitter delays > 0"
+  - "Slow hanging calls are cancelled cleanly via timeout and retried up to the 3-attempt ceiling, returning 504 if all attempts time out"
+  - "Permanent 4xx responses (excluding 429) stop after exactly 1 attempt with X-Attempts: 1 and consume 0 retry budget"
+  - "Exhausting the 4-retry per-60s window budget returns 503 early until virtual time advances into the next minute window"
+constraint_quiz:
+  prompt: Why must the client inspect HTTP status codes and abort after `1` attempt on `400` or `422`?
+  options:
+  - "Because `4xx` responses indicate deterministic request mistakes that fail identically on every retry and would waste scarce retry budget"
+  - "Because `asyncio.wait_for` treats `400` as a socket drop"
+  - "Because Redis blocks keys whenever HTTP `400` occurs"
+  answer: 0
+  explanation: "Failing fast on non-transient `4xx` responses preserves worker slots and keeps the retry budget available for genuine `503`/timeout recovery."
+pattern_quiz:
+  prompt: What protects the external partner from a cascading retry storm when failures affect most incoming payout traffic?
+  options:
+  - "Pairing bounded attempts and random jitter with a Redis-backed shared retry budget per time bucket"
+  - "Sleeping `0` seconds inside an infinite `while True` retry loop"
+  - "Disabling request timeouts during peak hours"
+  answer: 0
+  explanation: "Jitter prevents synchronized retry waves, and a shared retry budget cuts total retry volume automatically during widespread outages."
+function:
+  name: app
+starter_code: |
+  import asyncio
+  import random
+  import redis.asyncio as redis
+  from redis.exceptions import RedisError
+  from fastapi import FastAPI, HTTPException, Response
+  import labclock
+
+  app = FastAPI()
+  r = redis.Redis(decode_responses=True)
+
+  MAX_ATTEMPTS = 3
+  RETRY_BUDGET = 4
+  BASE_DELAY = 0.25
+  MAX_BACKOFF = 2.0
+  CALL_TIMEOUT = 0.02
+
+  _flaky_seen = 0
+
+
+  async def call_partner(mode: str, attempt: int) -> tuple[int, str]:
+      """Provided gateway stub: tests transient Redis faults, slow hangs, 4xx, and flaky 503."""
+      global _flaky_seen
+      await r.ping()
+      if mode == "hang":
+          await asyncio.sleep(0.08)
+          return (200, "late")
+      if mode == "bad400":
+          return (400, "invalid account")
+      if mode == "flaky503":
+          _flaky_seen += 1
+          if _flaky_seen < 3:
+              return (503, "temporarily busy")
+          return (200, "sent")
+      return (200, "sent")
+
+
+  # TODO-BEGIN core
+  # TODO: Implement POST /payouts/send so it gives up on hung calls, retries transient failures a
+  #       bounded number of times, stops on permanent client errors, and shares one per-minute retry limit.
+  pass
+  # TODO-END core
+hints:
+- "Trace every exit path carefully: healthy or recovered calls return `200`, client errors stop at `1` attempt without touching budget, hangs count as timeouts, and too many failed rounds trip the window retry budget."
+- "Maintain a shared per-minute retry counter via the virtual clock and Redis, bound each gateway await with an async timeout helper, fail fast on client errors, and record deterministic jittered delays up to three tries; check the Docs tab."
+- "Write `spend_retry_budget()` keying `rb:payout:{int(labclock.now() // 60)}` with `pipe.incr(key)` + `pipe.expire(key, 60, nx=True)`. Inside `/payouts/send`, loop up to `MAX_ATTEMPTS`, wrap `call_partner(mode, attempt)` in `asyncio.wait_for(..., timeout=CALL_TIMEOUT)` catching `(TimeoutError, ConnectionError)`, fail immediately on non-429 `4xx` with `headers={'X-Attempts': str(attempt)}`, check `spend_retry_budget()` before appending `round(rng.uniform(0.0, cap), 3)` (`rng = random.Random(7)`), and return `504` if last failure was timeout else `503`."
+solution:
+  code: |
+    import asyncio
+    import random
+    import redis.asyncio as redis
+    from redis.exceptions import RedisError
+    from fastapi import FastAPI, HTTPException, Response
+    import labclock
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+
+    MAX_ATTEMPTS = 3
+    RETRY_BUDGET = 4
+    BASE_DELAY = 0.25
+    MAX_BACKOFF = 2.0
+    CALL_TIMEOUT = 0.02
+
+    _flaky_seen = 0
+
+
+    async def call_partner(mode: str, attempt: int) -> tuple[int, str]:
+        """Provided gateway stub: tests transient Redis faults, slow hangs, 4xx, and flaky 503."""
+        global _flaky_seen
+        await r.ping()
+        if mode == "hang":
+            await asyncio.sleep(0.08)
+            return (200, "late")
+        if mode == "bad400":
+            return (400, "invalid account")
+        if mode == "flaky503":
+            _flaky_seen += 1
+            if _flaky_seen < 3:
+                return (503, "temporarily busy")
+            return (200, "sent")
+        return (200, "sent")
+
+
+    # TODO-BEGIN core
+    async def spend_retry_budget() -> bool:
+        key = f"rb:payout:{int(labclock.now() // 60)}"
+        async with r.pipeline(transaction=True) as pipe:
+            pipe.incr(key)
+            pipe.expire(key, 60, nx=True)
+            used, _ = await pipe.execute()
+        return used <= RETRY_BUDGET
+
+
+    @app.post("/payouts/send")
+    async def send_payout(response: Response, mode: str = "ok"):
+        rng, delays, timed_out = random.Random(7), [], False
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            try:
+                status, msg = await asyncio.wait_for(call_partner(mode, attempt), timeout=CALL_TIMEOUT)
+                if status == 200:
+                    response.headers["X-Attempts"] = str(attempt)
+                    return {"status": msg, "attempts": attempt, "delays": delays}
+                if 400 <= status < 500 and status != 429:
+                    raise HTTPException(status, detail=msg, headers={"X-Attempts": str(attempt)})
+                timed_out = False
+            except (TimeoutError, RedisError, OSError) as exc:
+                timed_out = isinstance(exc, TimeoutError)
+            if attempt == MAX_ATTEMPTS:
+                break
+            if not await spend_retry_budget():
+                raise HTTPException(503, detail="retry budget exhausted", headers={"X-Attempts": str(attempt)})
+            cap = min(MAX_BACKOFF, BASE_DELAY * (2 ** (attempt - 1)))
+            delays.append(round(rng.uniform(0.0, cap), 3))
+        code, detail = (504, "timeout") if timed_out else (503, "unavailable")
+        raise HTTPException(code, detail=detail, headers={"X-Attempts": str(MAX_ATTEMPTS)})
+    # TODO-END core
+  explanation: "Combining `asyncio.wait_for` per call, non-429 `4xx` fail-fast, seeded `random.Random(7)` jitter up to `3` attempts, and a Redis/`labclock` retry budget stops hung workers, redundant 4xx traffic, and retry storms cleanly."
+  time: O(MAX_ATTEMPTS)
+  space: O(MAX_ATTEMPTS)
+pitch_script: "I wrapped `call_partner` in `asyncio.wait_for(..., timeout=0.02)`, aborted after 1 attempt on `400` errors, used `random.Random(7)` full-jitter backoff up to `MAX_ATTEMPTS = 3`, and gated retries behind a Redis + `labclock` 60-second retry budget."
+twist:
+  lc: 9898
+  title: Review an insurance claims gateway PR that omits timeouts, retries 4xx, and loops unboundedly
+  why: Identifying missing timeouts and storm-inducing retry loops in PRs prevents downstream outages before merge.
+lab:
+  domain: fintech payout client
+  fixtures: [fake_redis]
+  rules: []
+  scenarios:
+  - name: transient fault drops twice then recovers cleanly on attempt 3
+    faults:
+    - {command: ping, mode: drop, nth: 1, times: 2}
+    steps:
+    - request: {method: POST, path: /payouts/send, params: {mode: ok}}
+      expect:
+        status: 200
+        headers: {X-Attempts: "3"}
+        json_subset: {status: sent, attempts: 3}
+  - name: permanent 400 fails fast in 1 attempt with zero retry budget spent
+    steps:
+    - request: {method: POST, path: /payouts/send, params: {mode: bad400}}
+      expect:
+        status: 400
+        headers: {X-Attempts: "1"}
+  - name: hung gateway cancels via timeout and fails 504 after 3 attempts
+    steps:
+    - request: {method: POST, path: /payouts/send, params: {mode: hang}}
+      expect:
+        status: 504
+        headers: {X-Attempts: "3"}
+  - name: retry budget caps total retries in window until virtual clock advances
+    steps:
+    - request: {method: POST, path: /payouts/send, params: {mode: hang}}
+      expect: {status: 504, headers: {X-Attempts: "3"}}
+    - request: {method: POST, path: /payouts/send, params: {mode: hang}}
+      expect: {status: 504, headers: {X-Attempts: "3"}}
+    - request: {method: POST, path: /payouts/send, params: {mode: hang}}
+      expect:
+        status: 503
+        headers: {X-Attempts: "1"}
+        json_subset: {detail: retry budget exhausted}
+    - advance: 61
+    - request: {method: POST, path: /payouts/send, params: {mode: flaky503}}
+      expect: {status: 200, json_subset: {status: sent, attempts: 3}}
+  - name: transient 503 flaky endpoint succeeds cleanly with seeded jitter delays
+    hidden: true
+    steps:
+    - request: {method: POST, path: /payouts/send, params: {mode: flaky503}}
+      expect:
+        status: 200
+        headers: {X-Attempts: "3"}
+        json_equals:
+          status: sent
+          attempts: 3
+          delays: [0.081, 0.075]

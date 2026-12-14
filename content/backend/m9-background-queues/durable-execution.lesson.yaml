@@ -1,0 +1,251 @@
+id: backend-m9-durable-execution
+track: backend
+module: backend-m9
+title: "Durable execution: deterministic replay without double side effects"
+summary: "Record every external step result in an append-only workflow log so crash recovery replays prior steps from history without re-running debits, while keeping workflow bodies deterministic."
+tier: B
+level: builder
+fast_track: false
+position: 4
+minutes: 8
+prereqs: [backend-m9-retries-dlq-at-least-once, backend-m8-timeouts-retries-backoff]
+as_of: "2026-12"
+sources:
+- title: Python docs, "Coroutines and Tasks"
+  url: https://docs.python.org/3/library/asyncio-task.html
+- title: Python docs, "random — Generate pseudo-random numbers"
+  url: https://docs.python.org/3/library/random.html
+
+lifecycle: handler
+lifecycle_note: Durable workflows wrap external side effects in named ctx.step calls recorded to history, replaying finished steps on crash recovery without repeating work.
+
+question: "A multi-step checkout workflow runs fraud check, debits the buyer's account, and crashes before crediting the merchant. If you simply restart from line 1, the debit runs a second time—how does replay recover without charging twice?"
+
+idea:
+  text: |-
+    **Durable execution** persists the outcome of every side-effecting step in an append-only **event history** as a workflow progresses (DDIA 2E Ch 5). When a process crashes mid-flight and restarts on another worker, the runtime re-executes the workflow function from the top in **replay mode**.
+
+    Each `await ctx.step("name", fn, ...)` checks the next entry in recorded history first: if step `i` already finished before the crash, `ctx.step` verifies the step name matches (`"name" == recorded_name`) and returns the saved output immediately without invoking `fn` again.
+
+    Because replay re-runs code between steps, **workflow bodies must stay strictly deterministic**: never call `datetime.now()`, `time.time()`, or unseeded `random.*` directly inside the workflow body, never branch on volatile global state to reorder steps, and wrap every non-deterministic call or external write inside a recorded `ctx.step`.
+  figure:
+    kind: table
+    alt: "Durable execution guarantees vs bugs: wrapping side effects in ctx.step replays completed debits from history on crash recovery; direct clock or unseeded random calls inside workflows violate determinism; reordering steps across replays triggers NonDeterminismError."
+    caption: "Step-level history replay and strict workflow determinism rules."
+    tables:
+    - title: "durable execution invariants"
+      columns: [pattern, on crash + resume, verdict]
+      highlight: [verdict]
+      rows:
+      - cells: ["plain restart without log", "re-runs step 1 and step 2 (double debit)", "unsafe duplicate write"]
+      - cells: ["await ctx.step('debit', ...)", "replays saved result; debit runs once total", "safe deterministic replay"]
+      - cells: ["datetime.now() inside workflow", "differs across restarts and worker clocks", "blocked by determinism rule"]
+      - cells: ["step order changed on replay", "recorded name != code's step name at index", "raises NonDeterminismError"]
+
+analogy:
+  text: |-
+    Think of filming a stunt scene with a clapperboard and a script log (`history`): after Scene 1 ("verify") and Scene 2 ("debit") are cleanly in the can, a power outage hits before Scene 3 ("ship"). When power returns, the director reads down the exact numbered shot list—reusing the recorded footage for Scenes 1 and 2 instead of crashing a second car—and rolls cameras only when reaching unfilmed Scene 3.
+
+    If an editor silently splices Scene 3 ahead of Scene 1 (`step order mismatch`), or checks the wall clock between takes to change the dialogue (`datetime.now()`), continuity breaks immediately (`NonDeterminismError`).
+  breaks: Film scripts rely on people noticing edits; a durable execution runtime compares every `ctx.step` name deterministically against recorded history index by index and rejects divergence on replay.
+
+example:
+  text: |-
+    In an e-commerce fulfillment workflow (`POST /orders/fulfill`), `fulfill_wf(ctx, order_id, cents)` runs three durable steps in fixed order: `reserve_stock`, `charge_card`, and `create_label`.
+
+    When a crash fires right after step `2` (`charge_card`), HTTP returns `500 WorkflowCrashed`. On resume (`POST /orders/fulfill` for the same `order_id`), `durable.run` replays `reserve_stock` and `charge_card` from history (`activity_calls["charge_card"] == 1`) and executes `create_label` once to return `200`.
+  figure:
+    kind: flow
+    alt: "Workflow runs step 1 reserve_stock and step 2 charge_card then crashes cleanly (500). Resume starts from history: step 1 and step 2 return cached outcomes (0 extra activity calls), and step 3 create_label executes once."
+    caption: "Crash after step 2 followed by deterministic history replay."
+    motion: dot
+    nodes:
+    - {id: s1, label: 1. reserve_stock, sub: "run -> logged"}
+    - {id: s2, label: 2. charge_card, sub: "logged -> crash 500", accent: true}
+    - {id: rpl, label: replay 1 & 2, sub: "cached (0 calls)"}
+    - {id: s3, label: 3. create_label, sub: "run once -> 200 ok"}
+    edges:
+    - {from: s1, to: s2}
+    - {from: s2, to: rpl, label: resume worker}
+    - {from: rpl, to: s3, label: history caught up}
+
+annotated_example:
+  title: Order fulfillment workflow with durable step replay
+  domain: order fulfillment
+  lines:
+  - code: "import random"
+    note: Imports random module for an external seeded RNG outside workflow body.
+  - code: "from fastapi import FastAPI, HTTPException"
+  - code: "from durable_log import durable, NonDeterminismError"
+    note: Binds local durable execution history log and replay error type.
+  - code: "app = FastAPI()"
+  - code: "rng = random.Random(11)"
+    note: Explicit seeded Random instance external to async workflow body.
+  - code: "def reserve_stock(order_id: str) -> dict:"
+    note: Activity function wraps external inventory reservation call.
+  - code: "    return {\"order_id\": order_id, \"reserved\": True}"
+  - code: "def charge_card(order_id: str, cents: int) -> dict:"
+    note: Side-effecting payment activity runs at most once per step entry.
+  - code: "    return {\"charged_cents\": cents, \"ref\": f\"ch-{order_id}\"}"
+  - code: "def create_label(order_id: str) -> dict:"
+  - code: "    return {\"label\": f\"lbl-{order_id}\"}"
+  - code: "async def fulfill_wf(ctx, oid: str, cents: int):"
+    note: Workflow functions take ctx first and keep exact deterministic order.
+  - code: "    _trace = rng.randint(100, 999)"
+    note: Uses pre-seeded external RNG instead of unseeded random/clock calls.
+  - code: "    r = await ctx.step(\"reserve_stock\", reserve_stock, oid)"
+    note: Replays recorded outcome on restart instead of reserving twice.
+  - code: "    c = await ctx.step(\"charge_card\", charge_card, oid, cents)"
+    note: Recorded right before crash; skipped cleanly on subsequent resume.
+  - code: "    l = await ctx.step(\"create_label\", create_label, oid)"
+    note: Executes once history replay passes previously completed steps.
+  - code: "    return {\"reserve\": r, \"charge\": c, \"label\": l}"
+  - code: "@app.post(\"/orders/{oid}/fulfill\")"
+  - code: "async def run_fulfill(oid: str, cents: int = 2500):"
+  - code: "    try:"
+    note: Invokes durable.run which persists/replays history by order id.
+  - code: "        return await durable.run(oid, fulfill_wf, oid, cents)"
+  - code: "    except NonDeterminismError as exc:"
+    note: Surfaces step-order divergence explicitly instead of corrupting state.
+  - code: "        raise HTTPException(409, detail=str(exc))"
+
+visual:
+  intro: "Activity invocation counts across an order run that crashes cleanly right after `charge_card` (`step 2`) and is immediately resumed by a recovery worker."
+  figure:
+    kind: bars
+    alt: "Activity call counts across crash after step 2 plus resume: reserve_stock runs 1 time, charge_card runs 1 time, create_label runs 1 time—zero duplicate charges."
+    caption: "Recorded execution counts for each step after mid-workflow crash and resume."
+    unit: plain
+    bars:
+    - {label: "reserve_stock", value: 1}
+    - {label: "charge_card", value: 1}
+    - {label: "create_label", value: 1}
+  predict:
+  - prompt: "A workflow completed `fraud_check` and `debit` before crashing. While deploying a hotfix before workers resume in-flight runs, a developer inserts a new `await ctx.step(\"log_audit\", ...)` *before* `debit`. What happens when the in-flight workflow resumes?"
+    choices:
+    - "Replay sees code calling `'log_audit'` at step 2 where history recorded `'debit'`, raising `NonDeterminismError`"
+    - "The workflow engine silently re-runs `debit` a third time"
+    - "SQLite rolls back `fraud_check` automatically"
+    answer: 0
+    reveal: "Replay validates step names strictly against recorded history index by index. Changing step order or inserting earlier steps breaks running workflows unless gated behind explicit workflow versioning."
+
+real_life:
+  use: |-
+    Reach for durable execution (DDIA 2E Ch 5) on multi-step sagas spanning external APIs—payouts, onboarding, order fulfillment—where crashes between remote calls would leave half-finished state or require brittle custom state machines.
+
+    Keep workflows purely deterministic orchestrators: isolate clocks, UUID generation, random numbers, and all HTTP/SQL I/O inside named `ctx.step` activities, and make activities themselves idempotent with external providers in case a crash hits *after* an activity commits remotely but *before* the workflow log records its return value.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative loan-origination incident, engineers called `datetime.now()` inside the main workflow function, left the final bank transfer outside any recorded workflow step, and branched step order based on an in-memory retry flag. Whenever a worker restarted mid-loan, replays either crashed with `NonDeterminismError` or wired funds twice.
+
+      Moving timestamps into a step, fixing deterministic step order, and wrapping disbursement inside `ctx.step` eliminated duplicate wires completely.
+
+engineer_note: "Wrap every external side effect and non-deterministic call in `await ctx.step(...)`, keep workflow control flow strictly deterministic, and preserve step ordering for in-flight histories."
+
+checks:
+- prompt: "Why do durable workflow engines forbid calling `datetime.now()` or unseeded `random.randint()` directly inside the workflow body?"
+  choices:
+  - "Because replay re-runs the workflow function from line 1 on restart; a fresh timestamp or random branch can alter execution path and trigger `NonDeterminismError`"
+  - "Because Python cannot serialize integers into JSON"
+  - "Because `datetime.now()` raises `HTTPException(409)` automatically"
+  answer: 0
+  explanation: "Everything outside recorded `ctx.step` results is re-computed during replay, so non-deterministic branches diverge from the recorded history."
+- prompt: "A workflow runs `await ctx.step(\"debit\", ...)` cleanly, then crashes *right before* reaching step 3 (`deposit`). When the recovery worker calls `durable.run` again, how many times has `debit` executed?"
+  choices:
+  - "Once total—step 2 finds `'debit'` in recorded history and returns the cached result without re-calling `debit`"
+  - "Twice—every restart re-runs all previous steps"
+  - "Zero—a crash erases step history completely"
+  answer: 0
+  explanation: "Recorded steps replay from the durable history log, skipping duplicate activity execution on restart."
+
+deck:
+- level: core
+  question: How does deterministic replay in durable execution prevent double debits after a mid-workflow crash?
+  weak: It locks the entire database inside a single 10-minute SQL transaction.
+  s15: "Each completed `ctx.step` saves its step name and serialized result in durable history; on recovery, replay returns saved outputs for completed steps without re-invoking them."
+  s45: |-
+    Instead of holding long-lived database locks across network calls or building ad-hoc polling cron tables for every state transition, durable execution runs ordinary linear async code while checkpointing each `await ctx.step(name, fn)` result into an append-only event history. After a process crash, the worker re-runs the workflow from the start: completed steps read cached outputs from history in order (never re-calling external gateways), and normal execution resumes cleanly at the first unrecorded step.
+  followup:
+    question: What happens if a worker crashes *inside* `debit()` right after the remote bank transfer succeeded, before `ctx.step` appends the result to history?
+    answer: Because the step never finished recording in history, replay will re-invoke `debit()`, which is why remote activities still pair durable workflows with an external `Idempotency-Key`.
+- level: why
+  question: Why does editing an existing workflow function to reorder steps break in-flight workflows that started before the deploy?
+  weak: Because Python refuses to compile functions whose parameters changed.
+  s15: "In-flight workflows resume with an already-recorded step history; if updated code calls a different step name at index `k`, replay aborts with `NonDeterminismError`."
+  s45: |-
+    During replay, the workflow engine walks recorded history position `0, 1, 2...` in lockstep with `ctx.step(...)` calls. If version 1 recorded `verify` at step 1 and crashed, and version 2 deploys code calling `reserve` at step 1 (or reorders steps dynamically on replay), the history entry name fails verification against the new step name and immediately raises `NonDeterminismError` to halt unsafe corruption. Production engines use explicit version gates or run old workflows to completion on pinned workers.
+  followup:
+    question: Can `ctx.step` modify local dicts returned from earlier steps during replay without mutating history?
+    answer: "`durable_log` deep-copies values stored in and returned from history, though workflows should treat step outputs as immutable to avoid fragile bugs."
+- level: tradeoff
+  question: When should you choose durable execution over a simpler transactional outbox + cron relay?
+  weak: Always use durable execution even for a single `INSERT` + one notification.
+  s15: "Use an outbox + idempotent consumer for single request-to-event handoffs, and choose durable execution when multi-step orchestration needs linear code, waits/timers, and crash-safe state across 3+ steps."
+  s45: |-
+    For emitting one domain event reliably after a SQL commit, a transactional outbox row plus an idempotent consumer is far simpler and needs no workflow engine or replay constraints. Once business flows span multiple sequential external partners, compensating sagas (DDIA Ch 12), long pauses, or multi-stage failure recovery, managing state transitions by hand becomes bug-prone—and durable execution pays off despite its strict determinism rules.
+  followup:
+    question: Why does `durable_log` raise `WorkflowCrashed` as a `BaseException` rather than `Exception`?
+    answer: So accidental `except Exception:` blocks inside application code cannot swallow a simulated process crash; it acts like a real process `SIGKILL`/restart boundary.
+
+docs_card:
+  title: Durable Workflow Replay & Determinism Rules
+  as_of: "2026-12"
+  entries:
+  - signature: "await durable.run(workflow_id, workflow_fn, *args, **kwargs)"
+    params:
+    - name: workflow_id
+      meaning: Unique workflow execution key isolating append-only step history.
+    - name: workflow_fn
+      meaning: "`async def fn(ctx, ...)` deterministic workflow orchestrator."
+    gotcha: "Workspace teaching model (`durable_log`); first arg must be `ctx` for static determinism checks."
+    url: https://docs.python.org/3/library/asyncio-task.html
+  - signature: "await ctx.step(name, fn, *args, **kwargs)"
+    params:
+    - name: name
+      meaning: Stable deterministic step name compared against recorded history index.
+    - name: fn
+      meaning: Activity callable (`sync` or `async`) invoked only on unrecorded steps.
+    gotcha: "Mismatch between recorded step name and replay code raises `NonDeterminismError`."
+    url: https://docs.python.org/3/library/asyncio-task.html
+  - signature: "rng = random.Random(seed)"
+    params:
+    - name: seed
+      meaning: Fixed deterministic seed instantiated outside the workflow function.
+    gotcha: "Never call unseeded `random.*` or `datetime.now()` directly inside `async def wf(ctx, ...)`."
+    url: https://docs.python.org/3/library/random.html
+
+resources:
+- title: Python docs, "Coroutines and Tasks"
+  url: https://docs.python.org/3/library/asyncio-task.html
+  kind: docs
+  level: builder
+  minutes: 8
+- title: Python docs, "random module"
+  url: https://docs.python.org/3/library/random.html
+  kind: docs
+  level: beginner
+  minutes: 5
+
+deeper:
+  summary: Local `durable_log` teaching model scope vs production workflow engines (Temporal/Restate).
+  minutes: 2
+  text: |-
+    **Model scope note.** The workspace uses an in-memory Python teaching model (`durable_log`, local to this runner—no external engine server required) that implements `durable.run(wf_id, wf, ...)`, `await ctx.step(name, fn, ...)`, `durable.history(wf_id)`, `durable.activity_calls`, and an AST determinism checker enforcing clock/random restrictions inside `ctx`-first `async def` workflows.
+
+    **Activity idempotency still matters.** Even with a durable log, always attach an `Idempotency-Key` when calling third-party payment rails inside `ctx.step` so rare crashes *between* external commit and log persistence remain safe.
+
+practice:
+  signals:
+  - when: 'workflow calls datetime.now() or unseeded random directly inside async def wf(ctx)'
+    think: nondeterministic replay drift; move inside ctx.step
+  - when: 'side effect like debit runs outside ctx.step in workflow body'
+    think: crash + resume double-executes work; wrap in ctx.step
+  - when: 'code reorders or skips step names across replay runs'
+    think: triggers NonDeterminismError on in-flight history
+  patterns: [faults-durable-queues]
+  asked: [lab-durable-payout-workflow, lab-durable-pr-loan]
+  first: lab-durable-payout-workflow
+  labs:
+    transfer: lab-durable-payout-workflow
+    review: lab-durable-pr-loan
