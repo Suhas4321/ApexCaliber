@@ -143,8 +143,9 @@ def test_db_path_starts_with_tables_not_joins(client):
         "dbms-m0-why-database", "dbms-m0-tables-rows", "dbms-m0-relations", "dbms-m0-first-query"]
     # The migration (blueprint 04 section 10.2) retired db-foundations, db-queries-and-storage and
     # db-data-correctness-and-storage: the path is now only the 10 v3 modules, 55 lessons.
-    assert [m["id"] for m in path["modules"]] == [f"dbms-m{i}" for i in range(10)]
-    assert sum(len(m["lessons"]) for m in path["modules"]) == 55
+    # Later modules (M10 and up, the data-systems modules) are added after the first ten; do not pin their count.
+    assert [m["id"] for m in path["modules"]][:10] == [f"dbms-m{i}" for i in range(10)]
+    assert sum(len(m["lessons"]) for m in path["modules"][:10]) == 55
     assert first["lessons"][0]["ready"] and not first["lessons"][2]["ready"]
     # Old lesson URLs open their replacement (legacy_ids).
     for old, new in [("db-table", "dbms-m0-tables-rows"), ("db-join", "dbms-m1-joins"), ("db-index", "dbms-m5-btree"),

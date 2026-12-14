@@ -25,6 +25,7 @@ Honest limits sit in each `engineer_note` (no WAL, bloom filters or levels in th
 | `content/questions/49-dbms-storage-models/*.yaml` | 5 new questions |
 | `content/curriculum.json` | world 49 |
 | `content/data_systems/registry.yaml` | 5 rows `new` to `live` |
+| `backend/tests/test_learning_paths.py` | pin only the first ten modules and their 55 lessons (the gate found `dbms-m11` breaking a hard-coded module list) |
 | `docs/work-orders/WO-D06b-m11-outline.md` | this file |
 | `docs/work-orders/QUEUE.md`, `docs/HANDOFF.md` | status lines |
 
