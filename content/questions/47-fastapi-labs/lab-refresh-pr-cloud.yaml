@@ -1,0 +1,296 @@
+slug: lab-refresh-pr-cloud
+lc: 9878
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch two refresh-token security flaws in a cloud CLI PR: reusing/non-atomically reading the old token without rotating via GETDEL, and failing to revoke the login family when a spent token is replayed."
+  brute_force: "Checking only that POST /login returns tokens and one POST /refresh returns 200."
+  brute_force_complexity: "Leaves stolen refresh tokens valid forever or leaves the attacker's rotated descendant token working after replay detection."
+  key_insight: "Consume live tokens atomically with `await r.getdel`, mint a brand-new refresh token on each exchange, and delete `fam:{fid}` whenever `rt_seen` hits on a spent token."
+  real_world: "Cloud developer CLI OAuth/session refresh endpoints preventing silent credential cloning."
+statement:
+  clean: |-
+    An AI-assisted pull request adds refresh token renewal to a cloud CLI service (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: penetration testing found the cloud CLI returned the exact same refresh token on renewal, and later failed to revoke the stolen token family when an old token replayed.
+  trigger_keywords:
+  - "cloud CLI"
+  - "refresh token"
+  examples:
+  - input: 'POST /login -> POST /refresh (rt-1) -> POST /refresh (rt-1 replay) -> POST /refresh (rt-2)'
+    output: 'First refresh yields rt-2; replay returns 401; descendant rt-2 also returns 401'
+    explanation: Both rotation and whole-family revocation must work together to lock out stolen token chains.
+  constraints:
+  - "Valid refresh exchanges consume the presented token and return a new replacement token"
+  - "Replaying a spent token returns 401 and invalidates newer tokens from the same login family too"
+  - "Unknown or expired refresh tokens return 401"
+constraint_quiz:
+  prompt: Why did `POST /refresh` keep returning `"rt-1"` in the starter PR instead of rotating cleanly?
+  options:
+  - "Because it used non-consuming `r.get` and returned the old `body.refresh_token` instead of consuming with `getdel` and issuing `new_rt`"
+  - "Because Redis forces keys to reuse strings"
+  - "Because FastAPI caches JSON bodies by path"
+  answer: 0
+  explanation: "Not deleting the old token and reusing `body.refresh_token` leaves the exact same credential live indefinitely."
+pattern_quiz:
+  prompt: Why did `POST /refresh` with `rt-2` still succeed (`200 OK`) after `rt-1` had already been flagged as replayed?
+  options:
+  - "Because the `live is None` branch omitted deleting `fam:{fid}` when `rt_seen:{tok}` matched"
+  - "Because `rt-2` ignores family status checks"
+  - "Because `r.expire` turns revocation off"
+  answer: 0
+  explanation: "Detecting reuse without deleting the shared family key leaves whichever party holds `rt-2` silently authorized."
+function:
+  name: app
+starter_code: |
+  import redis.asyncio as redis
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+
+  app = FastAPI()
+  r = redis.Redis(decode_responses=True)
+  REFRESH_TTL = 3600
+  USERS = {"cli_ada": "cli-pw"}
+  _counts = {"at": 0, "rt": 0, "fam": 0}
+
+
+  def issue_token(kind: str) -> str:
+      _counts[kind] = _counts.get(kind, 0) + 1
+      return f"{kind}-{_counts[kind]}"
+
+
+  class LoginIn(BaseModel):
+      username: str
+      password: str
+
+
+  class RefreshIn(BaseModel):
+      refresh_token: str
+
+
+  @app.post("/login")
+  async def login(body: LoginIn):
+      if USERS.get(body.username) != body.password:
+          raise HTTPException(401, detail="invalid credentials")
+      fid = issue_token("fam")
+      at = issue_token("at")
+      rt = issue_token("rt")
+      await r.set(f"fam:{fid}", body.username, ex=REFRESH_TTL)
+      await r.set(f"rt_live:{rt}", f"{fid}:{body.username}", ex=REFRESH_TTL)
+      await r.set(f"rt_seen:{rt}", fid, ex=REFRESH_TTL)
+      return {"access_token": at, "refresh_token": rt}
+
+
+  @app.post("/refresh")
+  async def refresh(body: RefreshIn):
+      tok = body.refresh_token
+      live = await r.get(f"rt_live:{tok}")
+      if live is None:
+          fam = await r.get(f"rt_seen:{tok}")
+          if fam:
+              pass
+          raise HTTPException(401, detail="invalid refresh token")
+      fid, user = live.split(":", 1)
+      if not await r.get(f"fam:{fid}"):
+          raise HTTPException(401, detail="token family revoked")
+      new_at = issue_token("at")
+      new_rt = tok
+      await r.set(f"rt_live:{new_rt}", f"{fid}:{user}", ex=REFRESH_TTL)
+      await r.set(f"rt_seen:{new_rt}", fid, ex=REFRESH_TTL)
+      await r.expire(f"fam:{fid}", REFRESH_TTL)
+      return {"access_token": new_at, "refresh_token": new_rt}
+hints:
+- "Run both the rotation scenario (`rt-1` -> `rt-2`) and the replay-attack scenario (`rt-1` replayed -> `rt-2` invalid)."
+- "Check how tokens are consumed, how replacements are minted, and what happens to the login family when an already-seen token returns; read the Docs tab."
+- "Switch `await r.get(f\"rt_live:{tok}\")` to `await r.getdel(f\"rt_live:{tok}\")`, delete `fam:{fam}` when `rt_seen:{tok}` hits, and mint `new_rt = issue_token(\"rt\")` instead of reusing `tok`."
+solution:
+  code: |
+    import redis.asyncio as redis
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    REFRESH_TTL = 3600
+    USERS = {"cli_ada": "cli-pw"}
+    _counts = {"at": 0, "rt": 0, "fam": 0}
+
+
+    def issue_token(kind: str) -> str:
+        _counts[kind] = _counts.get(kind, 0) + 1
+        return f"{kind}-{_counts[kind]}"
+
+
+    class LoginIn(BaseModel):
+        username: str
+        password: str
+
+
+    class RefreshIn(BaseModel):
+        refresh_token: str
+
+
+    @app.post("/login")
+    async def login(body: LoginIn):
+        if USERS.get(body.username) != body.password:
+            raise HTTPException(401, detail="invalid credentials")
+        fid = issue_token("fam")
+        at = issue_token("at")
+        rt = issue_token("rt")
+        await r.set(f"fam:{fid}", body.username, ex=REFRESH_TTL)
+        await r.set(f"rt_live:{rt}", f"{fid}:{body.username}", ex=REFRESH_TTL)
+        await r.set(f"rt_seen:{rt}", fid, ex=REFRESH_TTL)
+        return {"access_token": at, "refresh_token": rt}
+
+
+    @app.post("/refresh")
+    async def refresh(body: RefreshIn):
+        tok = body.refresh_token
+        live = await r.getdel(f"rt_live:{tok}")
+        if live is None:
+            fam = await r.get(f"rt_seen:{tok}")
+            if fam:
+                await r.delete(f"fam:{fam}")
+            raise HTTPException(401, detail="invalid refresh token")
+        fid, user = live.split(":", 1)
+        if not await r.get(f"fam:{fid}"):
+            raise HTTPException(401, detail="token family revoked")
+        new_at = issue_token("at")
+        new_rt = issue_token("rt")
+        await r.set(f"rt_live:{new_rt}", f"{fid}:{user}", ex=REFRESH_TTL)
+        await r.set(f"rt_seen:{new_rt}", fid, ex=REFRESH_TTL)
+        await r.expire(f"fam:{fid}", REFRESH_TTL)
+        return {"access_token": new_at, "refresh_token": new_rt}
+  explanation: "Consuming live tokens atomically via `getdel`, issuing `issue_token('rt')` replacements, and deleting `fam:{fid}` on spent-token replay closes both flaws."
+  time: O(1)
+  space: O(1)
+pitch_script: "I caught three token-lifecycle flaws in the cloud CLI PR: replaced `r.get` with atomic `r.getdel` so live tokens are single-use, swapped `new_rt = tok` for `issue_token('rt')` rotation, and deleted `fam:{fam}` when `rt_seen` hits so replays revoke the entire family."
+twist:
+  lc: 9877
+  title: Implement mobile wallet login and refresh rotation with atomic GETDEL and family revocation
+  why: Writing the full state machine from scratch reinforces how live keys, seen history, and family keys interact.
+review:
+  base_code: |
+    import redis.asyncio as redis
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    REFRESH_TTL = 3600
+    USERS = {"cli_ada": "cli-pw"}
+    _counts = {"at": 0, "rt": 0, "fam": 0}
+
+
+    def issue_token(kind: str) -> str:
+        _counts[kind] = _counts.get(kind, 0) + 1
+        return f"{kind}-{_counts[kind]}"
+
+
+    class LoginIn(BaseModel):
+        username: str
+        password: str
+
+
+    class RefreshIn(BaseModel):
+        refresh_token: str
+
+
+    @app.post("/login")
+    async def login(body: LoginIn):
+        if USERS.get(body.username) != body.password:
+            raise HTTPException(401, detail="invalid credentials")
+        fid = issue_token("fam")
+        at = issue_token("at")
+        rt = issue_token("rt")
+        await r.set(f"fam:{fid}", body.username, ex=REFRESH_TTL)
+        await r.set(f"rt_live:{rt}", f"{fid}:{body.username}", ex=REFRESH_TTL)
+        await r.set(f"rt_seen:{rt}", fid, ex=REFRESH_TTL)
+        return {"access_token": at, "refresh_token": rt}
+
+
+    @app.post("/refresh")
+    async def refresh(body: RefreshIn):
+        tok = body.refresh_token
+        live = await r.getdel(f"rt_live:{tok}")
+        if live is None:
+            fam = await r.get(f"rt_seen:{tok}")
+            if fam:
+                await r.delete(f"fam:{fam}")
+            raise HTTPException(401, detail="invalid refresh token")
+        fid, user = live.split(":", 1)
+        if not await r.get(f"fam:{fid}"):
+            raise HTTPException(401, detail="token family revoked")
+        new_at = issue_token("at")
+        new_rt = issue_token("rt")
+        await r.set(f"rt_live:{new_rt}", f"{fid}:{user}", ex=REFRESH_TTL)
+        await r.set(f"rt_seen:{new_rt}", fid, ex=REFRESH_TTL)
+        await r.expire(f"fam:{fid}", REFRESH_TTL)
+        return {"access_token": new_at, "refresh_token": new_rt}
+bugs:
+- line: 42
+  label: Non-atomic r.get leaves the old live refresh token unconsumed
+  fails: refresh rotates to a new token and replays revoke family
+- line: 46
+  label: Replay of seen refresh token skips deleting fam:{fam}, leaving newest descendant active
+  fails: refresh rotates to a new token and replays revoke family
+- line: 52
+  label: Static assignment new_rt = tok fails to rotate the refresh token
+  fails: refresh rotates to a new token and replays revoke family
+lab:
+  domain: cloud cli
+  fixtures: [fake_redis]
+  scenarios:
+  - name: refresh rotates to a new token and replays revoke family
+    steps:
+    - request:
+        method: POST
+        path: /login
+        body: {username: cli_ada, password: cli-pw}
+      expect:
+        status: 200
+        json_equals: {access_token: at-1, refresh_token: rt-1}
+    - request:
+        method: POST
+        path: /refresh
+        body: {refresh_token: rt-1}
+      expect:
+        status: 200
+        json_equals: {access_token: at-2, refresh_token: rt-2}
+    - request:
+        method: POST
+        path: /refresh
+        body: {refresh_token: rt-1}
+      expect:
+        status: 401
+    - request:
+        method: POST
+        path: /refresh
+        body: {refresh_token: rt-2}
+      expect:
+        status: 401
+  - name: unknown refresh token returns 401
+    steps:
+    - request:
+        method: POST
+        path: /refresh
+        body: {refresh_token: missing}
+      expect:
+        status: 401
+  - name: expired refresh token fails after 3600s
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /login
+        body: {username: cli_ada, password: cli-pw}
+      expect:
+        status: 200
+    - advance: 3605
+    - request:
+        method: POST
+        path: /refresh
+        body: {refresh_token: rt-1}
+      expect:
+        status: 401
