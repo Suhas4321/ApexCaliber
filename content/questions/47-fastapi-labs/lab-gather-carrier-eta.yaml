@@ -1,0 +1,203 @@
+slug: lab-gather-carrier-eta
+lc: 9855
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Aggregate three async carrier ETA calls concurrently with per-call timeouts and partial-failure warnings so one failing or stalled carrier does not crash or stall the whole endpoint."
+  brute_force: "Awaiting each carrier sequentially or calling asyncio.gather without return_exceptions=True or per-call timeouts."
+  brute_force_complexity: "Triples latency across carriers, crashes with 500 on one error, and hangs when one carrier stalls."
+  key_insight: "Wrap each fetch_carrier call in asyncio.timeout(0.25), run all three with asyncio.gather(..., return_exceptions=True), collect successes and warnings, and return 503 only if all fail."
+  real_world: "Logistics tracking pages combining live ETA quotes from multiple shipping carriers."
+statement:
+  clean: |-
+    A logistics tracking service (illustrative) queries three carriers (`fast`, `air`, `rail`) for a shipment ETA. Fill in the `core` slot to run all three lookups together, cap how long each carrier may take, return healthy estimates with a `warnings` list when one carrier fails or stalls, and answer `503` if every carrier fails.
+  oa_story: |-
+    Illustrative incident: a shipment tracking page waited sequentially on three carrier APIs without per-call timeouts, so a stall on one regional carrier broke ETA lookups for every customer.
+  trigger_keywords:
+  - "three carriers"
+  - "warnings"
+  examples:
+  - input: 'GET /shipments/SHP-9/eta'
+    output: '200 OK {"tracking_id": "SHP-9", "estimates": {"fast": 18, "air": 12, "rail": 30}, "warnings": []}'
+    explanation: All three carriers run concurrently (/_stats max_in_flight == 3) and succeed.
+  - input: 'GET /shipments/SHP-9/eta?fail_air=true&slow_rail=true'
+    output: '200 OK {"tracking_id": "SHP-9", "estimates": {"fast": 18}, "warnings": ["air: ...", "rail: ..."]}'
+    explanation: Failed or timed-out carriers become warning entries while fast still returns 200.
+  constraints:
+  - "All three carrier lookups run at the same time (/_stats shows max_in_flight == 3) and never block the event loop"
+  - "If one carrier raises an error (fail_air=true), the route still returns 200 with the remaining estimates and a non-empty warnings list"
+  - "If one carrier stalls (slow_rail=true), its per-call 0.25s budget cancels that call and the route still answers 200 with the other estimates and a warning"
+  - "If all three carriers fail, the route answers 503"
+constraint_quiz:
+  prompt: Why must each carrier call have its own `asyncio.timeout(0.25)` rather than one outer timeout around `asyncio.gather`?
+  options:
+  - "So a slow `rail` call cancels only `rail` and lets `fast` and `air` return their estimates"
+  - "Because `asyncio.gather` cannot run inside `asyncio.timeout`"
+  - "Because `asyncio.timeout` only cancels synchronous functions"
+  answer: 0
+  explanation: "An outer timeout aborts the whole `gather` block on timeout, whereas a per-call timeout lets healthy branches finish and degrade with warnings."
+pattern_quiz:
+  prompt: What happens if you omit `return_exceptions=True` when `air` raises `RuntimeError`?
+  options:
+  - "`asyncio.gather` propagates `RuntimeError` immediately, returning 500 instead of partial estimates and warnings"
+  - "`asyncio.gather` returns `None` for `air`"
+  - "FastAPI catches `RuntimeError` and inserts `warnings` automatically"
+  answer: 0
+  explanation: "With default `return_exceptions=False`, any single failing branch aborts the whole `gather` call."
+function:
+  name: app
+starter_code: |
+  import asyncio
+  from fastapi import FastAPI, HTTPException
+
+  app = FastAPI()
+  CARRIERS = ("fast", "air", "rail")
+  _stats = {"in_flight": 0, "max_in_flight": 0}
+
+
+  async def fetch_carrier(carrier: str, slow_rail: bool = False, fail_air: bool = False, fail_all: bool = False) -> int:
+      _stats["in_flight"] += 1
+      if _stats["in_flight"] > _stats["max_in_flight"]:
+          _stats["max_in_flight"] = _stats["in_flight"]
+      try:
+          if fail_all or (fail_air and carrier == "air"):
+              await asyncio.sleep(0.02)
+              raise RuntimeError(f"{carrier} unavailable")
+          delay = 5.0 if (slow_rail and carrier == "rail") else 0.04
+          await asyncio.sleep(delay)
+          return {"fast": 18, "air": 12, "rail": 30}[carrier]
+      finally:
+          _stats["in_flight"] -= 1
+
+
+  @app.get("/_stats")
+  async def get_stats():
+      return dict(_stats)
+
+
+  # TODO-BEGIN core
+  # TODO: Wrap each fetch_carrier call in a 0.25s timeout, gather all three with
+  #       return_exceptions=True, return {"tracking_id", "estimates", "warnings"} (or 503 if all fail).
+  pass
+  # TODO-END core
+hints:
+- "Think about how to isolate a slow or failing carrier so `asyncio.gather` still hands back the results of the healthy carriers."
+- "Use a per-call timeout inside an async helper and pass `return_exceptions=True` to `gather`; check the Docs tab on `asyncio.gather` and `asyncio.timeout`."
+- "Write `async def _bounded_fetch(...)` using `async with asyncio.timeout(0.25): return await fetch_carrier(...)`, await `asyncio.gather(*(...), return_exceptions=True)`, split values into `estimates` and `BaseException` items into `warnings`, and raise `HTTPException(503)` when `estimates` is empty."
+solution:
+  code: |
+    import asyncio
+    from fastapi import FastAPI, HTTPException
+
+    app = FastAPI()
+    CARRIERS = ("fast", "air", "rail")
+    _stats = {"in_flight": 0, "max_in_flight": 0}
+
+
+    async def fetch_carrier(carrier: str, slow_rail: bool = False, fail_air: bool = False, fail_all: bool = False) -> int:
+        _stats["in_flight"] += 1
+        if _stats["in_flight"] > _stats["max_in_flight"]:
+            _stats["max_in_flight"] = _stats["in_flight"]
+        try:
+            if fail_all or (fail_air and carrier == "air"):
+                await asyncio.sleep(0.02)
+                raise RuntimeError(f"{carrier} unavailable")
+            delay = 5.0 if (slow_rail and carrier == "rail") else 0.04
+            await asyncio.sleep(delay)
+            return {"fast": 18, "air": 12, "rail": 30}[carrier]
+        finally:
+            _stats["in_flight"] -= 1
+
+
+    @app.get("/_stats")
+    async def get_stats():
+        return dict(_stats)
+
+
+    # TODO-BEGIN core
+    async def _bounded_fetch(carrier: str, slow_rail: bool, fail_air: bool, fail_all: bool) -> int:
+        async with asyncio.timeout(0.25):
+            return await fetch_carrier(carrier, slow_rail=slow_rail, fail_air=fail_air, fail_all=fail_all)
+
+
+    @app.get("/shipments/{tracking_id}/eta")
+    async def get_eta(tracking_id: str, slow_rail: bool = False, fail_air: bool = False, fail_all: bool = False):
+        results = await asyncio.gather(
+            *(_bounded_fetch(c, slow_rail, fail_air, fail_all) for c in CARRIERS),
+            return_exceptions=True,
+        )
+        estimates, warnings = {}, []
+        for carrier, res in zip(CARRIERS, results):
+            if isinstance(res, BaseException):
+                warnings.append(f"{carrier}: {type(res).__name__}")
+            else:
+                estimates[carrier] = res
+        if not estimates:
+            raise HTTPException(503, detail="all carriers failed")
+        return {"tracking_id": tracking_id, "estimates": estimates, "warnings": warnings}
+    # TODO-END core
+  explanation: "Per-call `asyncio.timeout(0.25)` bounds slow carriers individually, `asyncio.gather(..., return_exceptions=True)` runs all three concurrently while returning errors as values, and `if not estimates:` raises `503` only on total failure."
+  time: O(1)
+  space: O(1)
+pitch_script: "I wrapped each carrier call in `asyncio.timeout(0.25)`, fanned them out concurrently with `asyncio.gather(..., return_exceptions=True)`, turned failed or timed-out branches into `warnings` while returning partial `estimates`, and raised `503` only if all three failed."
+twist:
+  lc: 9856
+  title: Review a healthcare clinic PR where one failed source crashes the summary and a slow call has no timeout
+  why: Reviewing broken fan-out code builds the reflex to check both return_exceptions and per-call timeouts.
+lab:
+  domain: logistics carriers
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: all three carriers run together
+    steps:
+    - request:
+        method: GET
+        path: /shipments/SHP-9/eta
+      expect:
+        status: 200
+        json_equals: {tracking_id: SHP-9, estimates: {fast: 18, air: 12, rail: 30}, warnings: []}
+    - request:
+        method: GET
+        path: /_stats
+      expect:
+        status: 200
+        json_subset: {max_in_flight: 3}
+  - name: loop stays free under load
+    concurrent: 5
+    status_counts: {"200": 5}
+    min_heartbeat: 100
+    steps:
+    - request:
+        method: GET
+        path: /shipments/SHP-9/eta
+      expect:
+        status: 200
+  - name: failed carrier degrades with warning
+    steps:
+    - request:
+        method: GET
+        path: /shipments/SHP-9/eta
+        params: {fail_air: "true"}
+      expect:
+        status: 200
+        json_subset: {tracking_id: SHP-9, estimates: {fast: 18, rail: 30}}
+  - name: slow carrier times out with warning
+    steps:
+    - request:
+        method: GET
+        path: /shipments/SHP-9/eta
+        params: {slow_rail: "true"}
+      expect:
+        status: 200
+        json_subset: {tracking_id: SHP-9, estimates: {fast: 18, air: 12}}
+  - name: all failing carriers answer 503
+    hidden: true
+    steps:
+    - request:
+        method: GET
+        path: /shipments/SHP-9/eta
+        params: {fail_all: "true"}
+      expect:
+        status: 503
