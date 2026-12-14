@@ -74,7 +74,7 @@ def test_one_tick_shows_in_every_view(client):
 def test_locked_and_available_agree_with_the_lesson_endpoint(client):
     """The views reuse the existing unlock rule: locked <=> the lesson endpoint says not ready."""
     live = [x for x in client.get("/api/data-systems/paces/deep").json()["lessons"] if x["status"] == "live"]
-    assert len(live) == 37
+    assert len(live) >= 37  # grows as backend lessons go live
     seen = set()
     for x in live:
         ready = client.get(f"/api/lessons/{x['id']}").json()["ready"]

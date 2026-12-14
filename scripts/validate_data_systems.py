@@ -39,8 +39,9 @@ sys.path.insert(0, str(ROOT / "backend"))
 from app.data_systems_schema import PatternFile, RegistryFile  # noqa: E402
 
 TRACK_ORDER = ["foundation", "genai", "os", "networking", "dbms", "backend", "infra", "dsa"]  # HANDOFF § 2
-# Fixtures the runner supports today. WO-D03 / D04 / B05 extend this list when they land.
-SUPPORTED_FIXTURES = {"fake_redis"}
+# Fixtures the runner supports today (merged: B05 a/b, D03, D04): FakeRedis, labclock, fault injection, LabDB engine and tx,
+# the schedule explorer, the MVCC model, the replica model and the durable log.
+SUPPORTED_FIXTURES = {"fake_redis", "labclock", "faults", "labdb.engine", "labdb.tx", "scheduler.explore", "mvcc", "replica", "durable_log"}
 RANGES = {"fast7": (20, 25), "core30": (45, 50), "deep": (85, 100)}
 CHAPTERS_REQUIRED = range(1, 14)  # 14 is an interview talking point (plan § 6)
 SCOPE_MODULES = range(3, 10)  # DS15: dbms M3..M9

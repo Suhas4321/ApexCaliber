@@ -32,8 +32,11 @@ def test_pace_counts_equal_the_validator(client):
 
 def test_available_count_is_the_live_part(client):
     paces = {p["id"]: p for p in client.get("/api/data-systems/paces").json()}
-    assert paces["fast7"]["available_count"] == 10  # the DBMS half of the 7-day plan exists today
-    assert paces["deep"]["available_count"] == 37
+    assert paces["fast7"]["available_count"] >= 10  # the DBMS half of the 7-day plan exists today; backend pilots add more
+    for pid in ("fast7", "deep"):  # available_count is exactly the number of live lessons in that pace
+        lessons = client.get(f"/api/data-systems/paces/{pid}").json()["lessons"]
+        assert paces[pid]["available_count"] == sum(1 for x in lessons if x["status"] == "live")
+    assert paces["deep"]["available_count"] >= 37
 
 
 def test_pace_detail_is_ordered_and_complete(client):

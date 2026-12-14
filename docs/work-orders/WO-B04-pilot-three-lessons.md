@@ -52,6 +52,8 @@ The order was written before the data-systems registry and before the lab UI. Th
 | `content/curriculum.json` | new world 47 + 6 question entries |
 | `content/backend/track.yaml` | new in pilot (a): backend track with modules m2, m4, m8 (§ 0b.3) |
 | `content/data_systems/registry.yaml` | flip the three pilot rows `planned` -> `live` (§ 0b.2), one row per pilot branch |
+| `scripts/validate_data_systems.py` | SUPPORTED_FIXTURES lists every merged fixture (so pilot C can go live under DS12); done by Claude 14 Dec |
+| `backend/tests/test_data_systems_api.py`, `backend/tests/test_data_systems_progress_sync.py`, `backend/tests/test_learning_paths.py` | hard-coded counts (37 live lessons, 288 questions) relaxed so new live lessons and world 47 labs do not break them; done by Claude 14 Dec |
 | `backend/tests/test_backend_pilot.py` | content-level tests (§ 4) |
 | `docs/work-orders/QUEUE.md`, `docs/HANDOFF.md`, `docs/curriculum/MASTER_PLAN.md` | status |
 

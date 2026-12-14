@@ -296,7 +296,7 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
     curriculum_path = Path(__file__).resolve().parents[2] / "content" / "curriculum.json"
     curriculum = json.loads(curriculum_path.read_text())
     all_slugs = [q["slug"] for world in curriculum["worlds"] for q in world["questions"]]
-    assert len(all_slugs) == 288
+    assert len(all_slugs) >= 288  # 288 classic questions; fastapi labs (world 47) are added on top
     assert {
         "structured-llm-output-validator",
         "mcp-jsonrpc-stdio-server",
@@ -313,6 +313,8 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
     public_slugs = [q["slug"] for world in curriculum["worlds"] if world.get("status") != "archived" for q in world["questions"]]
     for slug in public_slugs:
         q = client.get(f"/api/questions/{slug}").json()
+        if q.get("runner_type") == "fastapi_lab":
+            continue  # labs carry a `lab` block, not field stories or a complexity story
         content = q["content"]
         # The Warm-up world (43) is short beginner drills: no field stories, by design.
         if q["world_id"] != 43:
