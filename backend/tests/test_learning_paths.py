@@ -196,7 +196,8 @@ def test_extended_paths_begin_with_foundations_and_gate_advanced_challenges(clie
 def test_coordination_and_storage_lessons_gate_matching_practice(client):
     # The v3 DBMS lessons replaced db-isolation and db-pages; practice problems now require them.
     db_modules = client.get("/api/learning-paths/sql_dbms").json()["modules"]
-    assert [lesson["id"] for lesson in db_modules[-1]["lessons"]] == [
+    m9 = next(m for m in db_modules if m["id"] == "dbms-m9")
+    assert [lesson["id"] for lesson in m9["lessons"]] == [
         "dbms-m9-sql-pattern-map", "dbms-m9-theory-map", "dbms-m9-design-schema"]
     lost_update = client.get("/api/questions/sql-lost-update-optimistic-lock").json()["required_lessons"]
     assert lost_update[-1]["id"] == "dbms-m7-isolation-levels"
