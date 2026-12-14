@@ -31,6 +31,7 @@ Order of work: A, B, C, D, E, F (each needs the earlier ones merged because they
 | `content/data_systems/registry.yaml` | flip rows `planned` -> `live`, tier A rows to B, restore prerequisite edges |
 | `backend/tests/test_backend_labs.py` | new in batch A: one data-driven test over all world-47 labs |
 | `docs/work-orders/QUEUE.md` | the batch's status row |
+| `backend/tests/test_data_systems_api.py`, `backend/tests/test_data_systems_registry.py` | only to stop a test assuming a specific lesson is still `planned` (Claude does this at review) |
 
 ## Do not touch
 
