@@ -1,0 +1,212 @@
+slug: lab-validators-pr-bookings
+lc: 9844
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Identify and fix three validation regressions in a clinic bookings PR: raising HTTPException inside a validator, accepting stringified booleans via lax coercion, and missing positive duration bounds."
+  brute_force: "Testing only well-typed valid JSON payloads in local smoke tests."
+  brute_force_complexity: "Breaks uniform 422 error envelopes, quietly treats 'false'/'true' strings as truthy booleans, and lets negative durations pass."
+  key_insight: "Raise ValueError in @model_validator so RequestValidationError handles errors uniformly, enforce StrictBool / Field(gt=0), and validate cross-field hours cleanly."
+  real_world: "Healthcare appointment scheduling APIs enforcing slot windows and strict boolean flags."
+statement:
+  clean: |-
+    An AI-assisted pull request added validation and custom error formatting to a healthcare bookings endpoint (illustrative). Review the code, flag the risky lines, and patch the file so every validation check passes.
+  oa_story: |-
+    Illustrative PR review: an AI assistant wrote a booking validator that bypassed the service's custom validation envelope, quietly accepted string values on a boolean flag, and missed numeric bounds.
+  trigger_keywords:
+  - "bookings endpoint"
+  - "risky"
+  examples:
+  - input: 'POST /bookings {"patient": "Asha", "start_hour": 10, "end_hour": 11, "urgent": false}'
+    output: '201 Created {"patient": "Asha", "start_hour": 10, "end_hour": 11, "urgent": false}'
+    explanation: 'Valid strict types and start < end pass; invalid payloads emit {"error": "validation_failed"}.'
+  constraints:
+  - "Every validation rejection answers 422 with {'error': 'validation_failed', 'issues': [...]} and no 'detail' key"
+  - "Sending a string like 'true' for urgent is rejected with 422"
+  - "A booking where start_hour >= end_hour returns the custom 422 envelope"
+  - "Hours outside 0..23 are rejected with 422"
+constraint_quiz:
+  prompt: 'Why did invalid time windows return `{"detail": "..."}` instead of `{"error": "validation_failed"}` in the broken PR?'
+  options:
+  - Because the `@model_validator` raised `HTTPException`, bypassing `RequestValidationError`
+  - Because `JSONResponse` drops the `error` key
+  - Because `@model_validator` does not run on `POST` routes
+  answer: 0
+  explanation: Raising `HTTPException` jumps straight to FastAPI's HTTP error handler instead of `RequestValidationError`.
+pattern_quiz:
+  prompt: 'Why did sending `{"urgent": "true"}` succeed with `urgent: true` instead of `422`?'
+  options:
+  - Because Pydantic's default lax `bool` coerces strings like `"true"` into booleans unless strict typing is used
+  - Because JSON strings automatically convert to booleans in FastAPI
+  - Because `@model_validator` runs before field types
+  answer: 0
+  explanation: Using `StrictBool` (or `strict=True`) refuses `"true"` strings with `422`.
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException
+  from fastapi.exceptions import RequestValidationError
+  from fastapi.responses import JSONResponse
+  from pydantic import BaseModel, Field, StrictBool, model_validator
+
+  app = FastAPI()
+
+
+  @app.exception_handler(RequestValidationError)
+  async def custom_422(_request, exc: RequestValidationError):
+      return JSONResponse(
+          status_code=422,
+          content={"error": "validation_failed", "issues": [e["msg"] for e in exc.errors()]},
+      )
+
+
+  class BookingCreate(BaseModel):
+      patient: str = Field(min_length=2)
+      start_hour: int
+      end_hour: int
+      urgent: bool = False
+
+      @model_validator(mode="after")
+      def check_hours(self):
+          if self.start_hour >= self.end_hour:
+              raise HTTPException(422, detail="start_hour must precede end_hour")
+          return self
+
+
+  @app.post("/bookings", status_code=201)
+  async def create_booking(body: BookingCreate):
+      return body
+hints:
+- "Inspect how hours are bounded, how `urgent` rejects non-boolean JSON values, and what `check_hours` raises."
+- "Read the Validators and Strict Mode entries in the Docs tab."
+- "Use `Field(ge=0, le=23)` on hours, `StrictBool` on `urgent`, and raise `ValueError` instead of `HTTPException` inside `check_hours`."
+solution:
+  code: |
+    from fastapi import FastAPI
+    from fastapi.exceptions import RequestValidationError
+    from fastapi.responses import JSONResponse
+    from pydantic import BaseModel, Field, StrictBool, model_validator
+
+    app = FastAPI()
+
+
+    @app.exception_handler(RequestValidationError)
+    async def custom_422(_request, exc: RequestValidationError):
+        return JSONResponse(
+            status_code=422,
+            content={"error": "validation_failed", "issues": [e["msg"] for e in exc.errors()]},
+        )
+
+
+    class BookingCreate(BaseModel):
+        patient: str = Field(min_length=2)
+        start_hour: int = Field(ge=0, le=23)
+        end_hour: int = Field(ge=0, le=23)
+        urgent: StrictBool = False
+
+        @model_validator(mode="after")
+        def check_hours(self):
+            if self.start_hour >= self.end_hour:
+                raise ValueError("start_hour must precede end_hour")
+            return self
+
+
+    @app.post("/bookings", status_code=201)
+    async def create_booking(body: BookingCreate):
+        return body
+  explanation: "Added `ge=0, le=23` bounds on hour fields, switched `urgent` to `StrictBool`, and raised `ValueError` inside `check_hours` so `RequestValidationError` formats every failure uniformly."
+  time: O(1)
+  space: O(1)
+pitch_script: "I fixed three validation flaws in the bookings PR: switched `check_hours` from `HTTPException` to `ValueError` so custom `422` formatting applies everywhere, made `urgent` a `StrictBool` so `'true'` strings fail loudly, and added `0..23` hour bounds."
+twist:
+  lc: 9843
+  title: Build a fintech loan calculator with strict types, conditional term limits, and a custom 422 handler
+  why: Writing strict cross-field validators and custom validation handlers reinforces clean boundary enforcement.
+review:
+  base_code: |
+    from fastapi import FastAPI
+    from fastapi.exceptions import RequestValidationError
+    from fastapi.responses import JSONResponse
+    from pydantic import BaseModel, Field, StrictBool, model_validator
+
+    app = FastAPI()
+
+
+    @app.exception_handler(RequestValidationError)
+    async def custom_422(_request, exc: RequestValidationError):
+        return JSONResponse(
+            status_code=422,
+            content={"error": "validation_failed", "issues": [e["msg"] for e in exc.errors()]},
+        )
+
+
+    class BookingCreate(BaseModel):
+        patient: str = Field(min_length=2)
+        start_hour: int = Field(ge=0, le=23)
+        end_hour: int = Field(ge=0, le=23)
+        urgent: StrictBool = False
+
+        @model_validator(mode="after")
+        def check_hours(self):
+            if self.start_hour >= self.end_hour:
+                raise ValueError("start_hour must precede end_hour")
+            return self
+
+
+    @app.post("/bookings", status_code=201)
+    async def create_booking(body: BookingCreate):
+        return body
+bugs:
+- line: 19
+  label: Hour fields lack 0..23 range constraints
+  fails: out of range hour returns custom 422
+- line: 21
+  label: Non-strict bool silently accepts string 'true'
+  fails: string boolean is rejected with 422
+- line: 26
+  label: Model validator raises HTTPException instead of ValueError, bypassing custom 422 envelope
+  fails: bad time window returns custom 422
+lab:
+  domain: healthcare appointments
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: valid booking succeeds
+    steps:
+    - request:
+        method: POST
+        path: /bookings
+        body: {patient: Asha, start_hour: 10, end_hour: 11, urgent: false}
+      expect:
+        status: 201
+        json_subset: {patient: Asha, urgent: false}
+  - name: bad time window returns custom 422
+    steps:
+    - request:
+        method: POST
+        path: /bookings
+        body: {patient: Asha, start_hour: 14, end_hour: 12, urgent: false}
+      expect:
+        status: 422
+        json_subset: {error: validation_failed}
+        json_lacks: [detail]
+  - name: string boolean is rejected with 422
+    steps:
+    - request:
+        method: POST
+        path: /bookings
+        body: {patient: Asha, start_hour: 10, end_hour: 11, urgent: "true"}
+      expect:
+        status: 422
+        json_subset: {error: validation_failed}
+  - name: out of range hour returns custom 422
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /bookings
+        body: {patient: Asha, start_hour: 10, end_hour: 27, urgent: false}
+      expect:
+        status: 422
+        json_subset: {error: validation_failed}

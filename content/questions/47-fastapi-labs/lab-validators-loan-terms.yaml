@@ -1,0 +1,157 @@
+slug: lab-validators-loan-terms
+lc: 9843
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Enforce cross-field loan term limits tied to loan amount, reject coerced string numbers, and format all validation errors into one custom 422 response body."
+  brute_force: "Checking term_months bounds in route code and letting FastAPI emit the default detail validation structure."
+  brute_force_complexity: "Duplicates business rules across handlers, accepts string numbers silently, and exposes inconsistent 422 payloads."
+  key_insight: "Use StrictInt fields, enforce conditional term limits in @model_validator(mode='after') via ValueError, and register a RequestValidationError exception handler returning custom 422 JSON."
+  real_world: "Consumer lending calculators and credit underwriting quote endpoints."
+statement:
+  clean: |-
+    A fintech lending calculator (illustrative) quotes repayments from a loan `amount` and `term_months`. Fill in the `core` slot to enforce strict numeric input types, tie allowed `term_months` limits to the loan `amount`, and wrap all validation errors in a unified custom `422` response format.
+  oa_story: |-
+    Illustrative scenario: a loan quote service accepted stringified numbers from an old mobile client, permitted 60-month terms on tiny loans, and exposed raw framework error arrays to users.
+  trigger_keywords:
+  - "lending calculator"
+  - "term_months"
+  examples:
+  - input: 'POST /loans/quote {"amount": 50000, "term_months": 36}'
+    output: '422 Unprocessable Content {"error": "validation_failed", "issues": [...]}'
+    explanation: Loans under 100000 cannot exceed 24 months and return the custom 422 envelope without a detail key.
+  constraints:
+  - "amount must be a strict positive integer and term_months must be a strict integer between 6 and 60"
+  - "Loans under 100000 allow at most 24 months; loans of 100000 or more require at least 12 months"
+  - "Invalid inputs return 422 with {'error': 'validation_failed', 'issues': [...]} and no 'detail' key"
+  - "Valid quotes return 200 with {'amount': ..., 'term_months': ..., 'monthly_estimate': amount // term_months}"
+constraint_quiz:
+  prompt: Why should `amount` and `term_months` use strict integer validation on this JSON endpoint?
+  options:
+  - So stringified values like `"50000"` or booleans like `true` fail with `422` instead of coercing silently
+  - Because `//` integer division fails on integers
+  - Because custom `422` handlers only fire on strict fields
+  answer: 0
+  explanation: Lax mode parses `"50000"` into `50000`; strict integer validation rejects wrong JSON types loudly.
+pattern_quiz:
+  prompt: Why must the cross-field check between `amount` and `term_months` raise `ValueError` rather than `HTTPException`?
+  options:
+  - Raising `ValueError` routes the failure through `RequestValidationError` so the custom `422` JSON shape always runs
+  - Raising `HTTPException` causes Python syntax errors inside classes
+  - "`ValueError` returns HTTP `200`"
+  answer: 0
+  explanation: Only `ValueError`/`AssertionError` inside validators become `RequestValidationError` handled by your global 422 formatter.
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI
+  from fastapi.exceptions import RequestValidationError
+  from fastapi.responses import JSONResponse
+  from pydantic import BaseModel, Field, StrictInt, model_validator
+
+  app = FastAPI()
+
+
+  # TODO-BEGIN core
+  # TODO: Add a custom 422 RequestValidationError handler, strict LoanQuoteIn with
+  #       conditional term_months limits, and POST /loans/quote.
+  pass
+  # TODO-END core
+hints:
+- "Think about how Pydantic rejects `'50000'`, where cross-field `amount` vs `term_months` checks belong, and how to override the `422` JSON body globally."
+- "Read the Validators, Strict Mode, and `RequestValidationError` entries in the Docs tab."
+- "Register an exception handler for `RequestValidationError` returning `JSONResponse(422, {'error': 'validation_failed', 'issues': ...})`, define `LoanQuoteIn` with `StrictInt` and a `model_validator(mode='after')` raising `ValueError`, and wire `POST /loans/quote`."
+solution:
+  code: |
+    from fastapi import FastAPI
+    from fastapi.exceptions import RequestValidationError
+    from fastapi.responses import JSONResponse
+    from pydantic import BaseModel, Field, StrictInt, model_validator
+
+    app = FastAPI()
+
+
+    # TODO-BEGIN core
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(_request, exc: RequestValidationError):
+        issues = [err["msg"] for err in exc.errors()]
+        return JSONResponse(status_code=422, content={"error": "validation_failed", "issues": issues})
+    class LoanQuoteIn(BaseModel):
+        amount: StrictInt = Field(gt=0)
+        term_months: StrictInt = Field(ge=6, le=60)
+        @model_validator(mode="after")
+        def check_term_for_amount(self):
+            if self.amount < 100000 and self.term_months > 24:
+                raise ValueError("loans below 100000 allow at most 24 months")
+            if self.amount >= 100000 and self.term_months < 12:
+                raise ValueError("loans from 100000 require at least 12 months")
+            return self
+    @app.post("/loans/quote")
+    async def quote_loan(body: LoanQuoteIn):
+        return {
+            "amount": body.amount,
+            "term_months": body.term_months,
+            "monthly_estimate": body.amount // body.term_months,
+        }
+    # TODO-END core
+  explanation: "`StrictInt` blocks string/boolean coercion, `check_term_for_amount` enforces conditional `term_months` caps via `ValueError`, and `@app.exception_handler(RequestValidationError)` formats every validation error into `{'error': 'validation_failed', 'issues': ...}`."
+  time: O(1)
+  space: O(1)
+pitch_script: "I used `StrictInt` so JSON callers cannot sneak stringified numbers past validation, enforced the `amount`-dependent `term_months` rule inside `@model_validator(mode='after')` raising `ValueError`, and registered a `RequestValidationError` handler to emit a consistent `422` envelope."
+twist:
+  lc: 9844
+  title: Review a clinic appointments PR where a validator raises HTTPException and bool coerces strings silently
+  why: Catching validation anti-patterns in PRs keeps API error contracts uniform across endpoints.
+lab:
+  domain: fintech loans and credit
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: valid small and large quotes pass
+    steps:
+    - request:
+        method: POST
+        path: /loans/quote
+        body: {amount: 50000, term_months: 12}
+      expect:
+        status: 200
+        json_subset: {amount: 50000, term_months: 12, monthly_estimate: 4166}
+    - request:
+        method: POST
+        path: /loans/quote
+        body: {amount: 200000, term_months: 36}
+      expect:
+        status: 200
+        json_subset: {amount: 200000, term_months: 36}
+  - name: small loan over 24 months returns custom 422
+    steps:
+    - request:
+        method: POST
+        path: /loans/quote
+        body: {amount: 50000, term_months: 36}
+      expect:
+        status: 422
+        json_subset: {error: validation_failed}
+        json_lacks: [detail]
+  - name: string amount returns custom 422
+    steps:
+    - request:
+        method: POST
+        path: /loans/quote
+        body: {amount: "50000", term_months: 12}
+      expect:
+        status: 422
+        json_subset: {error: validation_failed}
+        json_lacks: [detail]
+  - name: large loan under 12 months is 422
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /loans/quote
+        body: {amount: 200000, term_months: 6}
+      expect:
+        status: 422
+        json_subset: {error: validation_failed}
+        json_lacks: [detail]
