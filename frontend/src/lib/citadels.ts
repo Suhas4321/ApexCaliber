@@ -154,6 +154,12 @@ const STUDIO_TRACK_DEFINITIONS: Array<{ id: string; title?: string; to?: string;
     tag: 'RAG & Agents',
     blurb: 'Embedding retrieval, vector RAG pipelines, and agent state graphs.',
   },
+  {
+    id: 'interview_prep',
+    title: 'Resume & Interview',
+    tag: 'Answers · Papers · HR',
+    blurb: 'How interviews dig, how to introduce yourself, and defend databases, queues, RAG and papers.',
+  },
 ]
 
 /** Unified list of all 8 engineering tracks shared across Studio sidebar and /app grid. */
