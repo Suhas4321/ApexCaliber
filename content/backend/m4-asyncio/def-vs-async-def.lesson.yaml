@@ -1,0 +1,260 @@
+id: backend-m4-def-vs-async-def
+track: backend
+module: backend-m4
+title: "def vs async def: never block the event loop"
+summary: "FastAPI runs async def handlers directly on the single-threaded event loop and runs plain def handlers in a worker threadpool. A synchronous blocking call inside async def stalls every concurrent request."
+tier: B
+level: builder
+fast_track: true
+position: 1
+minutes: 7
+prereqs: []
+see_also: [os-m7-asyncio-event-loop]
+as_of: "2026-12"
+sources:
+- title: FastAPI docs, "Concurrency and async / await"
+  url: https://fastapi.tiangolo.com/async/
+- title: Python docs, "Coroutines and Tasks"
+  url: https://docs.python.org/3/library/asyncio-task.html
+
+lifecycle: handler
+lifecycle_note: Your handler runs inside the event loop unless it is a plain def.
+
+question: "Two routes call the same slow function. One freezes the whole server. Which?"
+
+idea:
+  text: |-
+    An **event loop** runs many concurrent requests on **one thread**, switching between tasks whenever a coroutine reaches `await`. While one request waits on a network socket or timer, another makes progress.
+
+    FastAPI handles a plain `def` route differently: Starlette runs it off the event loop in an AnyIO worker **threadpool** (default capacity: **40** worker threads). Blocking there pauses only that worker thread, not the loop.
+
+    Calling a blocking function directly inside `async def` freezes the whole event loop. Fix it by using an async library, wrapping the sync call in `await asyncio.to_thread(...)`, or declaring the route with plain `def`.
+  figure:
+    kind: table
+    alt: "Comparison of three FastAPI handler patterns: async def with await yields to other requests; plain def runs blocking work in the AnyIO threadpool; async def calling blocking code directly freezes the event loop."
+    caption: "Where each route runs when a slow call executes."
+    tables:
+    - title: "handler execution paths"
+      columns: [route style, runs on, concurrent impact]
+      highlight: [concurrent impact]
+      rows:
+      - cells: ["async def + await", "event loop", "yields cleanly at await"]
+      - cells: ["def + time.sleep", "threadpool (40 max)", "other requests keep running"]
+      - cells: ["async def + time.sleep", "event loop (blocked)", "freezes every request"]
+
+analogy:
+  text: |-
+    Picture one waiter serving ten café tables. Taking an order and passing the ticket to the kitchen lets the waiter serve other tables while food cooks—that is `await`.
+
+    If the waiter stands motionless at table 1 waiting for bread to bake, all other tables starve. Marking a route `def` hires a helper from the kitchen staff to stand at table 1 instead.
+  breaks: Worker threads are capped (40 by default in AnyIO) and share process memory, so too many slow `def` handlers still exhaust the pool under a burst.
+
+example:
+  text: |-
+    In an e-commerce inventory API (`GET /stock/{sku}`), `legacy_price_client.fetch` calls synchronous `time.sleep(0.05)`. Calling it inside `async def stock_blocked` stops all other requests for those 50 ms.
+
+    Switching to `await asyncio.sleep(0.05)`, moving the route to `def stock_threaded`, or offloading with `await asyncio.to_thread` keeps the loop free. When checking two independent services, `asyncio.gather` runs both waits at once.
+
+annotated_example:
+  title: Inventory stock check, four ways
+  domain: e-commerce inventory
+  lines:
+  - code: "import asyncio"
+  - code: "import time"
+  - code: "from fastapi import FastAPI"
+  - code: "app = FastAPI()"
+  - code: "class LegacyClient:"
+    note: Stand-in for a synchronous SDK or DB driver.
+  - code: "    def fetch(self, sku: str) -> int:"
+  - code: "        time.sleep(0.05)"
+    note: Synchronous sleep blocks whichever thread calls it.
+  - code: "        return 12"
+  - code: "legacy_price_client = LegacyClient()"
+  - code: "@app.get(\"/stock-async/{sku}\")"
+  - code: "async def stock_async(sku: str):"
+    note: Async I/O suspends at await so other requests run.
+  - code: "    await asyncio.sleep(0.05)"
+    note: Yields control back to the event loop during the wait.
+  - code: "    return {\"sku\": sku, \"qty\": 12}"
+  - code: "@app.get(\"/stock-def/{sku}\")"
+    note: Plain def tells FastAPI to run on a worker thread.
+  - code: "def stock_threaded(sku: str):"
+    note: FastAPI offloads plain def routes to AnyIO's threadpool.
+  - code: "    qty = legacy_price_client.fetch(sku)"
+  - code: "    return {\"sku\": sku, \"qty\": qty}"
+  - code: "@app.get(\"/stock-blocked/{sku}\")"
+  - code: "async def stock_blocked(sku: str):"
+    note: Marks the route async def without changing its sync call.
+  - code: "    qty = legacy_price_client.fetch(sku)"
+    note: "✗ Blocks the event loop; freezes every concurrent task."
+  - code: "    return {\"sku\": sku, \"qty\": qty}"
+  - code: "@app.get(\"/stock-safe/{sku}\")"
+    note: Preferred fix when adding async work alongside sync SDKs.
+  - code: "async def stock_safe(sku: str):"
+  - code: "    price, promo = await asyncio.gather("
+    note: Runs the offloaded sync lookup alongside an async call.
+  - code: "        asyncio.to_thread(legacy_price_client.fetch, sku),"
+    note: Runs legacy fetch in the default threadpool safely.
+  - code: "        asyncio.sleep(0.05, result=\"none\"),"
+  - code: "    )"
+  - code: "    return {\"sku\": sku, \"qty\": price, \"promo\": promo}"
+
+visual:
+  intro: "In the lab runner on 14 Dec 2026 under five concurrent requests (`concurrent: 5`), a background heartbeat coroutine ran 16,831 times for `stock_async` and 18,844 times for `stock_threaded`, versus only 3 times for `stock_blocked`."
+  figure:
+    kind: flow
+    alt: "Five concurrent requests enter FastAPI: async def with await asyncio.sleep records 16,831 heartbeat ticks, plain def with time.sleep records 18,844 ticks in the threadpool, and async def calling time.sleep blocks the loop at 3 ticks."
+    caption: "Measured in the lab runner on 14 Dec 2026 (5 concurrent requests)."
+    motion: dot
+    nodes:
+    - {id: reqs, label: 5 requests, sub: concurrent load}
+    - {id: asy, label: async + await, sub: "16,831 ticks"}
+    - {id: thd, label: def threadpool, sub: "18,844 ticks"}
+    - {id: blk, label: async + sleep, sub: "3 ticks (blocked)", accent: true}
+    edges:
+    - {from: reqs, to: asy, label: yields at await}
+    - {from: reqs, to: thd, label: worker thread}
+    - {from: reqs, to: blk, label: stalls loop}
+  predict:
+  - prompt: "Under five concurrent requests, `stock_async` uses `await asyncio.sleep(0.05)`, `stock_threaded` uses plain `def` + `time.sleep(0.05)`, and `stock_blocked` uses `async def` + `time.sleep(0.05)`. Which route stops request B from finishing while request A is sleeping?"
+    choices:
+    - "`stock_blocked` (`async def` + `time.sleep(0.05)`)"
+    - "`stock_threaded` (plain `def` + `time.sleep(0.05)`)"
+    - "`stock_async` (`async def` + `await asyncio.sleep(0.05)`)"
+    answer: 0
+    reveal: "In `stock_blocked`, `time.sleep(0.05)` blocks the single event-loop thread directly, starving every other request (measured at just 3 heartbeat ticks vs 16,831 for `stock_async` and 18,844 for `stock_threaded` on 14 Dec 2026)."
+
+real_life:
+  use: |-
+    Use **`async def`** when your handler calls `await` on async libraries (`httpx.AsyncClient`, `redis.asyncio`, `asyncpg`). Wrap unavoidable synchronous SDKs in `await asyncio.to_thread(...)`, or declare the route with plain `def` when you are unsure.
+
+    Keep outbound calls inside `asyncio.timeout(...)` so a hung downstream server cannot tie up sockets or threadpool workers forever. Note that CPU-heavy loops still contend on Python's GIL in threads; move heavy CPU work to separate worker processes.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative incident, a PDF export handler called `requests.get` inside an `async def` route to fetch invoice logos. While a slow downstream server took time to reply, concurrent exports pinned the event loop.
+
+      Because the event loop could not run any other coroutine, the `/health` probe timed out and the orchestrator killed and restarted the pod under peak traffic.
+
+engineer_note: 'Keep every call inside `async def` non-blocking—use async drivers or `asyncio.to_thread`, and use plain `def` if the handler only runs synchronous I/O.'
+
+checks:
+- prompt: "Which FastAPI route blocks the entire event loop while waiting?"
+  choices:
+  - "`@app.get('/x') def h(): time.sleep(0.1)`"
+  - "`@app.get('/x') async def h(): await asyncio.sleep(0.1)`"
+  - "`@app.get('/x') async def h(): time.sleep(0.1)`"
+  answer: 2
+  explanation: "A plain `def` route looks synchronous, which tempts people to blame it, yet FastAPI automatically runs it in a worker threadpool. Putting blocking `time.sleep` directly inside `async def` runs it on the event-loop thread itself and freezes all concurrent tasks."
+- prompt: "Which `asyncio` call runs a synchronous blocking function in a worker thread?"
+  typed:
+    accept: ["^(asyncio\\.)?to_thread(\\(\\))?$"]
+    show: "asyncio.to_thread"
+  explanation: "`asyncio.to_thread(func, *args)` dispatches a blocking function to the default executor threadpool and returns an awaitable so the event loop keeps serving other requests."
+
+deck:
+- level: core
+  question: What is the difference between `def` and `async def` path operations in FastAPI?
+  weak: "`async def` is always faster than `def`."
+  s15: "FastAPI runs `async def` directly on the event loop, while plain `def` routes run in an external AnyIO worker threadpool so synchronous blocking stays off the loop."
+  s45: |-
+    `async def` handlers run directly on the single-threaded ASGI event loop and rely on `await` to yield control during I/O waits. Plain `def` handlers are dispatched to Starlette's AnyIO threadpool—40 worker threads by default—so a blocking call inside `def` only occupies one worker thread. The trap is putting blocking code like `time.sleep` or `requests.get` inside `async def`, which stalls the entire event loop.
+  followup:
+    question: What does the FastAPI documentation advise if you do not know whether your code is async?
+    answer: Use normal `def`; FastAPI runs it in the threadpool instead of risking event-loop blocking inside `async def`.
+- level: why
+  question: Why does calling `requests.get` inside `async def` stall even unrelated routes like `/health`?
+  weak: Because Python HTTP requests wait on the network.
+  s15: "One event-loop thread runs every coroutine in the worker. Blocking it stops `/health` and every other route from getting a turn until the call finishes."
+  s45: |-
+    Unlike a thread-per-request server, an ASGI worker serves all active requests on one event-loop thread. FastAPI only switches tasks when the current coroutine hits `await`. Because `requests.get` blocks synchronously without yielding to the loop, even fast routes like `/health` sit queued behind it until the blocking call returns.
+  followup:
+    question: Does `await asyncio.sleep(0)` after `requests.get` fix the stall?
+    answer: No. The event loop stays frozen during the entire `requests.get` call before execution ever reaches `asyncio.sleep(0)`.
+- level: tradeoff
+  question: What are the limits of `def` routes and `asyncio.to_thread`, and why pair `gather` with `timeout`?
+  weak: Threads use more memory and `gather` runs things together.
+  s15: "AnyIO defaults to 40 threadpool tokens; once 40 slow `def` calls run at once, new ones queue. Wrapping `asyncio.gather` in `asyncio.timeout` prevents a stuck dependency from stalling callers."
+  s45: |-
+    Offloading synchronous I/O via `def` or `asyncio.to_thread` shares AnyIO's default 40-thread pool, so hundreds of hanging blocking calls will queue waiting for a free worker thread. For independent async calls, sequential `await` lines multiply total wait time, while `asyncio.gather` overlaps them and `asyncio.timeout` bounds total wait by raising `TimeoutError` and cancelling inner tasks.
+  followup:
+    question: What happens in `asyncio.gather` if one task raises an exception by default?
+    answer: "`gather(..., return_exceptions=False)` propagates the first exception immediately while leaving sibling tasks running unless cancelled."
+
+docs_card:
+  title: Asyncio, Threadpool & FastAPI Concurrency
+  as_of: "2026-12"
+  entries:
+  - signature: "asyncio.gather(*coros_or_futures, return_exceptions=False)"
+    params:
+    - name: return_exceptions
+      meaning: When True, returns exceptions in the results list instead of raising on the first failure.
+    gotcha: "Default `return_exceptions=False` raises on first error and does not cancel remaining tasks."
+    url: https://docs.python.org/3/library/asyncio-task.html
+  - signature: "asyncio.timeout(delay)"
+    params:
+    - name: delay
+      meaning: Maximum seconds allowed inside the `async with` block before raising TimeoutError.
+    gotcha: "Cancels inner awaits on expiry and raises `TimeoutError` (Python 3.11+)."
+    url: https://docs.python.org/3/library/asyncio-task.html
+  - signature: "asyncio.to_thread(func, /, *args, **kwargs)"
+    params:
+    - name: func
+      meaning: Synchronous blocking function to execute in a separate worker thread.
+    gotcha: "Runs in the default executor threadpool; ensure shared data touched by `func` is thread-safe."
+    url: https://docs.python.org/3/library/asyncio-task.html
+  - signature: "starlette.concurrency.run_in_threadpool(func, *args, **kwargs)"
+    params:
+    - name: func
+      meaning: Sync callable Starlette runs on an AnyIO worker thread (used under the hood for `def` routes).
+    gotcha: "Backed by AnyIO's default thread limiter (40 worker threads by default)."
+    url: https://starlette.dev/threadpool/
+  - signature: "asyncio.sleep(delay, result=None)"
+    params:
+    - name: delay
+      meaning: Seconds to suspend the current coroutine while letting other event-loop tasks run.
+    gotcha: "`time.sleep` blocks the whole event loop thread; `asyncio.sleep` yields cleanly."
+    url: https://docs.python.org/3/library/asyncio-task.html
+  - signature: "FastAPI Concurrency: async def (awaitable I/O) vs def (threadpool)"
+    params:
+    - name: async def / def
+      meaning: FastAPI runs `async def` on the event loop and `def` in the threadpool.
+    gotcha: "FastAPI docs recommend normal `def` whenever you do not need `await` or are unsure."
+    url: https://fastapi.tiangolo.com/async/
+
+resources:
+- title: FastAPI docs, "Concurrency and async / await"
+  url: https://fastapi.tiangolo.com/async/
+  kind: docs
+  level: beginner
+  minutes: 12
+- title: AnyIO docs, "Working with threads"
+  url: https://anyio.readthedocs.io/en/stable/threads.html
+  kind: docs
+  level: builder
+  minutes: 8
+
+deeper:
+  summary: Threadpool capacity limits, `gather` cancellation, and GIL limits on CPU work.
+  minutes: 3
+  text: |-
+    **Threadpool saturation.** AnyIO's default `CapacityLimiter` allows 40 concurrent worker threads across `run_in_threadpool` and `to_thread.run_sync`. If every thread is blocked on an un-timed downstream call, plain `def` routes queue behind them just like a full pool.
+
+    **Partial failure in `gather`.** When two of three calls must degrade gracefully if one breaks, pass `return_exceptions=True` to `asyncio.gather` (covered in the next lesson) instead of letting one slow or broken dependency fail the response.
+
+practice:
+  signals:
+  - when: '`requests.get` or sync SDK inside `async def`'
+    think: blocks the event loop
+  - when: '`time.sleep` inside `async def`'
+    think: stalls every concurrent task
+  - when: 'independent `await` calls inside a `for` loop'
+    think: serialize latency; use asyncio.gather
+  - when: 'outbound network call without `asyncio.timeout`'
+    think: request can hang indefinitely
+  patterns: [caching-ratelimit-async]
+  asked: [lab-async-availability-clinic, lab-async-pr-courier]
+  first: lab-async-availability-clinic
+  labs:
+    transfer: lab-async-availability-clinic
+    review: lab-async-pr-courier
