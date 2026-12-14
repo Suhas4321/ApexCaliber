@@ -1,0 +1,266 @@
+slug: lab-depends-pr-clinic
+lc: 9848
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Spot and fix three dependency-injection defects in a clinic PR: a module-level shared session, use_cache=False on a shared lookup, and calling a dependency factory eagerly."
+  brute_force: "Checking only that a single POST /visits/note returns 200 OK."
+  brute_force_complexity: "Leaks patient notes across separate requests, runs the clinic lookup twice per request, and ignores the X-Clinic-ID header."
+  key_insight: "Create a fresh session inside get_session per request, leave use_cache=True on shared sub-dependencies, and pass the dependency callable rather than calling it."
+  real_world: "Healthcare clinic APIs where request-scoped patient notes must never leak across callers."
+statement:
+  clean: |-
+    An AI-assisted pull request wires clinic visit tracking using dependency injection (illustrative). Read the diff, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: a clinic service added request dependencies for patient visit notes, yet follow-up requests saw earlier callers' notes and clinic headers were ignored.
+  trigger_keywords:
+  - "visit tracking"
+  - "risky"
+  examples:
+  - input: 'POST /visits/note?note=fever with X-Clinic-ID: c2'
+    output: '200 OK {"notes": ["fever"], "room": "South Clinic / Desk", "audit": "audit:South Clinic", "context_calls": 1}'
+    explanation: Each request has an isolated session, resolves clinic c2 from the header, and computes context_calls == 1.
+  constraints:
+  - "Two consecutive requests never share visit notes from an earlier request"
+  - "A single request runs the clinic context lookup once (context_calls == 1)"
+  - "Sending X-Clinic-ID: c2 resolves room to South Clinic / Desk"
+constraint_quiz:
+  prompt: Why did the second `POST /visits/note` request return notes from the first request?
+  options:
+  - "Because `get_session` returned one module-level `ClinicSession` object shared across all requests"
+  - "Because FastAPI caches `Depends` results forever across separate HTTP calls"
+  - "Because `POST` routes always reuse request bodies"
+  answer: 0
+  explanation: "A global instance lives for the whole worker lifetime; `get_session` must construct a fresh `ClinicSession()` per request."
+pattern_quiz:
+  prompt: What caused `context_calls` to equal `2` on a single request?
+  options:
+  - "Passing `use_cache=False` forced `get_clinic` to run again instead of reusing the request's cached value"
+  - "FastAPI always runs header dependencies twice"
+  - "Returning a string from a dependency disables caching"
+  answer: 0
+  explanation: "By default `use_cache=True` reuses the dependency value within one request; `use_cache=False` turns that off."
+function:
+  name: app
+starter_code: |
+  from fastapi import Depends, FastAPI, Header, HTTPException
+
+  app = FastAPI()
+  CLINICS = {"c1": "North Clinic", "c2": "South Clinic"}
+  _counts = {"context": 0}
+
+
+  class ClinicSession:
+      def __init__(self):
+          self.notes: list[str] = []
+
+
+  _SHARED_SESSION = ClinicSession()
+
+
+  def get_session() -> ClinicSession:
+      return _SHARED_SESSION
+
+
+  def get_clinic(x_clinic_id: str = Header(default="c1")) -> str:
+      _counts["context"] += 1
+      name = CLINICS.get(x_clinic_id)
+      if not name:
+          raise HTTPException(404, detail="clinic not found")
+      return name
+
+
+  def make_room_lookup():
+      return lambda: "North Clinic / Desk"
+
+
+  def get_room_label(room: str = Depends(make_room_lookup())) -> str:
+      return room
+
+
+  def get_audit_tag(clinic: str = Depends(get_clinic, use_cache=False)) -> str:
+      return f"audit:{clinic}"
+
+
+  @app.post("/visits/note")
+  async def add_note(
+      note: str,
+      session: ClinicSession = Depends(get_session),
+      clinic: str = Depends(get_clinic),
+      room: str = Depends(get_room_label),
+      audit: str = Depends(get_audit_tag),
+  ):
+      session.notes.append(note)
+      return {
+          "notes": list(session.notes),
+          "room": room,
+          "clinic": clinic,
+          "audit": audit,
+          "context_calls": _counts["context"],
+      }
+hints:
+- "Send two requests in a row and check the notes list, the room label for `c2`, and `context_calls` against the constraints."
+- "Read the FastAPI Dependencies and Sub-dependencies pages in the Docs tab on per-request isolation and caching."
+- "Return a fresh `ClinicSession()` inside `get_session`, pass `Depends(get_clinic)` into `get_room_label` instead of calling a stub factory, and drop `use_cache=False` on `get_audit_tag`."
+solution:
+  code: |
+    from fastapi import Depends, FastAPI, Header, HTTPException
+
+    app = FastAPI()
+    CLINICS = {"c1": "North Clinic", "c2": "South Clinic"}
+    _counts = {"context": 0}
+
+
+    class ClinicSession:
+        def __init__(self):
+            self.notes: list[str] = []
+
+
+    def get_session() -> ClinicSession:
+        return ClinicSession()
+
+
+    def get_clinic(x_clinic_id: str = Header(default="c1")) -> str:
+        _counts["context"] += 1
+        name = CLINICS.get(x_clinic_id)
+        if not name:
+            raise HTTPException(404, detail="clinic not found")
+        return name
+
+
+    def get_room_label(clinic: str = Depends(get_clinic)) -> str:
+        return f"{clinic} / Desk"
+
+
+    def get_audit_tag(clinic: str = Depends(get_clinic)) -> str:
+        return f"audit:{clinic}"
+
+
+    @app.post("/visits/note")
+    async def add_note(
+        note: str,
+        session: ClinicSession = Depends(get_session),
+        clinic: str = Depends(get_clinic),
+        room: str = Depends(get_room_label),
+        audit: str = Depends(get_audit_tag),
+    ):
+        session.notes.append(note)
+        return {
+            "notes": list(session.notes),
+            "room": room,
+            "clinic": clinic,
+            "audit": audit,
+            "context_calls": _counts["context"],
+        }
+  explanation: "Returning a fresh `ClinicSession()` per request stops cross-request leaks, wiring `get_room_label` to `Depends(get_clinic)` resolves the active clinic header, and removing `use_cache=False` restores single-run caching per request."
+  time: O(1)
+  space: O(1)
+pitch_script: "I fixed three DI issues in the clinic PR: replaced the module-level shared session with a per-request `ClinicSession()`, replaced the eagerly called lookup factory with `Depends(get_clinic)`, and removed `use_cache=False` so `get_clinic` runs once per request."
+twist:
+  lc: 9847
+  title: Build a multi-tenant SaaS dependency tree with shared leaf caching
+  why: Writing a clean sub-dependency graph from scratch reinforces per-request scopes and caching.
+review:
+  base_code: |
+    from fastapi import Depends, FastAPI, Header, HTTPException
+
+    app = FastAPI()
+    CLINICS = {"c1": "North Clinic", "c2": "South Clinic"}
+    _counts = {"context": 0}
+
+
+    class ClinicSession:
+        def __init__(self):
+            self.notes: list[str] = []
+
+
+    def get_session() -> ClinicSession:
+        return ClinicSession()
+
+
+    def get_clinic(x_clinic_id: str = Header(default="c1")) -> str:
+        _counts["context"] += 1
+        name = CLINICS.get(x_clinic_id)
+        if not name:
+            raise HTTPException(404, detail="clinic not found")
+        return name
+
+
+    def get_room_label(clinic: str = Depends(get_clinic)) -> str:
+        return f"{clinic} / Desk"
+
+
+    def get_audit_tag(clinic: str = Depends(get_clinic)) -> str:
+        return f"audit:{clinic}"
+
+
+    @app.post("/visits/note")
+    async def add_note(
+        note: str,
+        session: ClinicSession = Depends(get_session),
+        clinic: str = Depends(get_clinic),
+        room: str = Depends(get_room_label),
+        audit: str = Depends(get_audit_tag),
+    ):
+        session.notes.append(note)
+        return {
+            "notes": list(session.notes),
+            "room": room,
+            "clinic": clinic,
+            "audit": audit,
+            "context_calls": _counts["context"],
+        }
+bugs:
+- line: 17
+  label: Global _SHARED_SESSION returned by get_session leaks notes across requests
+  fails: requests keep isolated sessions
+- line: 32
+  label: Eager call Depends(make_room_lookup()) ignores X-Clinic-ID header
+  fails: clinic header resolves room label
+- line: 36
+  label: use_cache=False forces get_clinic to run twice in one request
+  fails: shared lookup runs once per request
+lab:
+  domain: healthcare clinic
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: requests keep isolated sessions
+    steps:
+    - request:
+        method: POST
+        path: /visits/note
+        params: {note: fever}
+        headers: {X-Clinic-ID: c1}
+      expect:
+        status: 200
+        json_subset: {notes: [fever]}
+    - request:
+        method: POST
+        path: /visits/note
+        params: {note: cough}
+        headers: {X-Clinic-ID: c1}
+      expect:
+        status: 200
+        json_equals: {notes: [cough], room: "North Clinic / Desk", clinic: "North Clinic", audit: "audit:North Clinic", context_calls: 2}
+  - name: clinic header resolves room label
+    steps:
+    - request:
+        method: POST
+        path: /visits/note
+        params: {note: checkup}
+        headers: {X-Clinic-ID: c2}
+      expect:
+        status: 200
+        json_subset: {room: "South Clinic / Desk", clinic: "South Clinic", audit: "audit:South Clinic"}
+  - name: shared lookup runs once per request
+    steps:
+    - request:
+        method: POST
+        path: /visits/note
+        params: {note: triage}
+        headers: {X-Clinic-ID: c2}
+      expect:
+        status: 200
+        json_subset: {context_calls: 1}
