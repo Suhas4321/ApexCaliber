@@ -1,0 +1,85 @@
+id: backend-m5-migrations-expand-contract
+track: backend
+module: backend-m5
+title: "Zero-downtime migrations: expand, backfill, contract"
+summary: "Rolling deploys run old and new code together, so destructive column drops or renames break traffic. Expand nullable columns, dual-write, backfill in batches, then drop old fields once old code drains."
+tier: C
+level: builder
+fast_track: false
+position: 6
+minutes: 4
+prereqs: [backend-m2-schema-evolution]
+as_of: "2026-12"
+sources:
+- title: Alembic docs, "Tutorial"
+  url: https://alembic.sqlalchemy.org/en/latest/tutorial.html
+- title: SQLAlchemy docs, "Customizing DDL"
+  url: https://docs.sqlalchemy.org/en/20/core/ddl.html
+
+reference:
+  intro: Rolling deployments keep two application versions querying the same database simultaneously, so breaking DDL must split into backward- and forward-compatible steps (DDIA Ch 5).
+  table:
+    columns: [phase, database DDL, running code behavior, why safe under rolling deploy]
+    rows:
+    - ["1. Expand", "ADD COLUMN new_col NULL", "reads old_col; writes old_col", "old workers ignore nullable column"]
+    - ["2. Dual-write & backfill", "batched UPDATE NULL -> value", "writes both old_col & new_col; reads coalesce", "both old and new rows stay consistent"]
+    - ["3. Validate & switch", "ADD CHECK ... NOT VALID then VALIDATE", "reads new_col only; stops writing old_col", "skips full table rewrite lock during check"]
+    - ["4. Contract", "DROP COLUMN old_col (later deploy)", "knows only new_col", "zero old workers remain referencing old_col"]
+
+engineer_note: 'Never run `RENAME COLUMN`, `DROP COLUMN`, or blocking full-table `NOT NULL` updates during a deploy while old containers are still serving traffic; split every incompatible change into expand, dual-write/backfill, and contract.'
+
+checks:
+- prompt: "During a rolling deployment, why does renaming `full_name` to `display_name` in one Alembic migration cause 500 errors?"
+  choices:
+  - "Old application containers still in rotation query `full_name`, which immediately disappears the instant DDL commits"
+  - "Alembic forbids renaming string columns in migrations"
+  - "HTTP load balancers cache SQL column names"
+  answer: 0
+  explanation: "Database migrations run once globally while old and new app instances overlap. Dropping or renaming an active column breaks every running instance of the previous build."
+- prompt: "How should you add a `NOT NULL` constraint to an active multi-million-row table without holding a long `ACCESS EXCLUSIVE` lock while scanning every row?"
+  choices:
+  - "Add `CHECK (col IS NOT NULL) NOT VALID`, then run `VALIDATE CONSTRAINT` in a separate step that allows concurrent reads and writes"
+  - "Run `ALTER TABLE ... ALTER COLUMN col SET NOT NULL` directly during peak traffic"
+  - "Drop and recreate the entire table inside one request"
+  answer: 0
+  explanation: "A `NOT VALID` constraint skips scanning existing rows under an exclusive lock, and `VALIDATE CONSTRAINT` verifies existing rows under a lighter lock that permits normal reads and writes."
+
+deck:
+- level: core
+  question: What are the phases of an expand-and-contract schema migration, and why is each separate deployment required?
+  weak: Expand adds a column and contract deletes it in the same Alembic script.
+  s15: "Phase 1 expands with a nullable column, Phase 2 deploys dual-writing code and backfills historical rows in batches, Phase 3 switches reads and validates constraints, and Phase 4 drops the old column in a final deploy."
+  s45: |-
+    In DDIA Ch 5, rolling upgrades require both forward and backward compatibility during overlap windows. Running all steps in one deploy breaks whichever worker version disagrees with the database at that moment. Splitting deploys guarantees the schema always supports both the currently running code and the code rolling out next: first add the nullable target, next ship code that writes both columns while a throttled background job backfills historical rows, then switch reads and enforce constraints, and finally drop the legacy column only after zero instances still select or insert it.
+  followup:
+    question: Why run backfills in small throttled batches instead of one giant `UPDATE tbl SET new_col = old_col`?
+    answer: One unbounded `UPDATE` holds locks, bloats WAL and dead tuples, and can starve concurrent user writes; small keyed batches keep replication lag and lock durations bounded.
+- level: tradeoff
+  question: Why keep `old_col` nullable when transitioning away from it during dual-write?
+  weak: Because PostgreSQL forbids `DROP` on `NOT NULL` columns.
+  s15: "Once the switch-over deploy stops writing `old_col`, any old `NOT NULL` constraint would cause new inserts to fail unless you drop `NOT NULL` first or provide a default."
+  s45: |-
+    Before contracting, newer instances stop populating `old_col` while older instances may still expect it during rollout—or vice versa if you flip read/write order. Relaxing `NOT NULL` (or supplying a safe default) before deploying code that omits the legacy column ensures inserts from either release succeed until you safely drop `old_col`.
+  followup:
+    question: When is it safe to omit the contract step for a few days?
+    answer: Always wait until telemetry and deployment status confirm the previous build cannot be rolled back to—otherwise rollback hits the dropped column immediately.
+
+resources:
+- title: Alembic docs, "Tutorial"
+  url: https://alembic.sqlalchemy.org/en/latest/tutorial.html
+  kind: docs
+  level: beginner
+  minutes: 8
+- title: SQLAlchemy docs, "Customizing DDL"
+  url: https://docs.sqlalchemy.org/en/20/core/ddl.html
+  kind: docs
+  level: builder
+  minutes: 8
+
+deeper:
+  summary: Backward-compatible defaults, lock timeouts (`lock_timeout`), and downgrade safety.
+  minutes: 2
+  text: |-
+    **Guarding `lock_timeout`.** Even instant metadata-only DDL (like `ADD COLUMN ... NULL`) briefly requests an `ACCESS EXCLUSIVE` lock, which waits behind any long-running analytical `SELECT` and queues every subsequent query behind it. Setting a short `lock_timeout` in Alembic migration scripts lets a blocked migration fail fast and retry instead of stalling production traffic.
+
+    **`alembic downgrade` caveat.** Expand-contract favors rolling forward with reversible dual-write deployments because a destructive contract step cannot easily recreate dropped column history on rollback.
