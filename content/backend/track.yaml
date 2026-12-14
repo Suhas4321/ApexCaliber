@@ -31,3 +31,17 @@ modules:
     tradeoffs:
     - Offloading sync I/O to `def` routes or `asyncio.to_thread` avoids stalling the loop, but still shares AnyIO's default 40-thread pool, which can saturate under slow un-timed external calls.
     candidate_trap: Marking a handler `async def` without switching its HTTP or database client from a sync library like `requests`, freezing `/health` and every concurrent request behind it.
+- id: backend-m8
+  folder: m8-rate-limiting
+  title: Rate limiting and idempotency
+  summary: Guard endpoints against concurrent bursts and partial failures using atomic Redis counters, bounded TTLs, Retry-After headers, and safe per-tenant keys.
+  position: 8
+  cue_card:
+    elevator_pitch: Never read-then-write a counter or split INCR and EXPIRE across separate awaits. Pair increment and expiration atomically in Redis and return HTTP 429 with Retry-After when over quota.
+    pillars:
+    - Bundle `INCR` and `EXPIRE ... NX` in one `pipeline(transaction=True)` or start with `SET ... EX NX` before `INCR` so concurrent bursts cannot slip past the cap.
+    - Attach TTL atomically with key creation so a dropped `EXPIRE` never leaves an immortal lockout key.
+    - Scope rate-limit keys per tenant or account and return HTTP 429 with `Retry-After` computed from `TTL`.
+    tradeoffs:
+    - Fixed-window counters are O(1) memory in Redis but permit bursts across window edges; sliding-window or token-bucket limiters remove edge bursts at the cost of extra per-key state or commands.
+    candidate_trap: Calling `await r.incr(key)` followed by `await r.expire(key, 60)` without `NX` or a pipeline—either resetting the window on every hit or leaving a TTL-less key on network drops.
