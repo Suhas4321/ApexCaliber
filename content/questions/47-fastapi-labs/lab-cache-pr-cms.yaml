@@ -1,0 +1,299 @@
+slug: lab-cache-pr-cms
+lc: 9882
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch three cache-aside defects in a SaaS CMS PR: missing tenant scope in Redis keys, caching 404 misses permanently, and missing invalidation after writes."
+  brute_force: "Testing only single-tenant GET calls on existing articles."
+  brute_force_complexity: "Leaks private articles between tenants, traps newly created articles behind cached 404s, and serves stale titles after updates."
+  key_insight: "Prefix keys by `x_tenant`, return `404` without storing negative sentinels, and call `await r.delete(key)` right after SQL updates."
+  real_world: "Multi-tenant SaaS knowledge bases and CMS publishing pipelines."
+statement:
+  clean: |-
+    An AI-assisted pull request adds Redis caching to a multi-tenant SaaS CMS service (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: customers reported newly published help articles returning `404`, edited titles failing to update, and one workspace briefly seeing another workspace's private article.
+  trigger_keywords:
+  - "SaaS CMS"
+  - "caching"
+  examples:
+  - input: 'GET /articles/a-1 as tenant_a then GET /articles/a-1 as tenant_b'
+    output: 'tenant_a -> 200; tenant_b -> 404 (not tenant_a data)'
+    explanation: Tenant-scoped Redis keys prevent cross-tenant cache hits.
+  constraints:
+  - "Caching an article for one tenant never exposes it to another tenant"
+  - "Publishing a new article via PUT succeeds immediately on subsequent GET even if that ID returned 404 earlier"
+  - "Updating an existing article immediately reflects the new title on follow-up GETs"
+constraint_quiz:
+  prompt: Why did `tenant_b` receive `tenant_a`'s article title when calling `GET /articles/a-1`?
+  options:
+  - "Because the Redis cache key omitted `x_tenant` (`art:{aid}`), letting `tenant_b` hit `tenant_a`'s cached entry before SQL checked `WHERE tenant = ?`"
+  - "Because SQLite shares primary keys across tenants automatically"
+  - "Because `json.loads` swaps tenant headers"
+  answer: 0
+  explanation: "Omitting the tenant identifier in the Redis key causes any tenant requesting the same article ID to share the same cached payload."
+pattern_quiz:
+  prompt: Why did publishing a new article return `404` on `GET /articles/a-new` after a prior lookup returned `404`?
+  options:
+  - "Because the miss path cached `'MISSING'` in Redis and `PUT` never cleared it"
+  - "Because `INSERT` rolls back if `SELECT` ran first"
+  - "Because `ex=60` deletes SQL rows"
+  answer: 0
+  explanation: "Caching negative `404` sentinels blocks newly created articles from becoming visible until expiry."
+function:
+  name: app
+starter_code: |
+  import json
+  import redis.asyncio as redis
+  from fastapi import FastAPI, Header, HTTPException
+  from pydantic import BaseModel
+  import labdb
+
+  app = FastAPI()
+  r = redis.Redis(decode_responses=True)
+  CACHE_TTL = 300
+
+
+  class ArticleUpsert(BaseModel):
+      title: str
+
+
+  @app.get("/articles/{aid}")
+  async def get_article(aid: str, x_tenant: str = Header(..., alias="X-Tenant")):
+      key = f"art:{aid}"
+      cached = await r.get(key)
+      if cached == "MISSING":
+          raise HTTPException(404, detail="article not found")
+      if cached is not None:
+          return json.loads(cached)
+      row = await labdb.fetchone(
+          "SELECT id, title FROM articles WHERE tenant = ? AND id = ?",
+          (x_tenant, aid),
+      )
+      if row is None:
+          await r.set(key, "MISSING", ex=60)
+          raise HTTPException(404, detail="article not found")
+      payload = {"id": row[0], "title": row[1]}
+      await r.set(key, json.dumps(payload), ex=CACHE_TTL)
+      return payload
+
+
+  @app.put("/articles/{aid}")
+  async def put_article(
+      aid: str,
+      body: ArticleUpsert,
+      x_tenant: str = Header(..., alias="X-Tenant"),
+  ):
+      await labdb.execute(
+          "INSERT INTO articles (tenant, id, title) VALUES (?, ?, ?) "
+          "ON CONFLICT(tenant, id) DO UPDATE SET title = excluded.title",
+          (x_tenant, aid, body.title),
+      )
+      await r.delete(f"art:stale:{aid}")
+      return {"id": aid, "title": body.title}
+hints:
+- "Test cross-tenant reads, missing read followed by PUT creation, and updating an already-cached article title."
+- "Check three aspects of cache safety: key isolation between tenants, whether missing rows belong in the cache, and what happens to stale entries on writes; read the Docs tab."
+- "Change `key` to `f\"art:{x_tenant}:{aid}\"`, remove caching of `\"MISSING\"` on `404`, and call `await r.delete(f\"art:{x_tenant}:{aid}\")` at the end of `put_article`."
+solution:
+  code: |
+    import json
+    import redis.asyncio as redis
+    from fastapi import FastAPI, Header, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    CACHE_TTL = 300
+
+
+    class ArticleUpsert(BaseModel):
+        title: str
+
+
+    @app.get("/articles/{aid}")
+    async def get_article(aid: str, x_tenant: str = Header(..., alias="X-Tenant")):
+        key = f"art:{x_tenant}:{aid}"
+        cached = await r.get(key)
+        if cached is not None:
+            return json.loads(cached)
+        row = await labdb.fetchone(
+            "SELECT id, title FROM articles WHERE tenant = ? AND id = ?",
+            (x_tenant, aid),
+        )
+        if row is None:
+            raise HTTPException(404, detail="article not found")
+        payload = {"id": row[0], "title": row[1]}
+        await r.set(key, json.dumps(payload), ex=CACHE_TTL)
+        return payload
+
+
+    @app.put("/articles/{aid}")
+    async def put_article(
+        aid: str,
+        body: ArticleUpsert,
+        x_tenant: str = Header(..., alias="X-Tenant"),
+    ):
+        await labdb.execute(
+            "INSERT INTO articles (tenant, id, title) VALUES (?, ?, ?) "
+            "ON CONFLICT(tenant, id) DO UPDATE SET title = excluded.title",
+            (x_tenant, aid, body.title),
+        )
+        await r.delete(f"art:{x_tenant}:{aid}")
+        return {"id": aid, "title": body.title}
+  explanation: "Scoping the key to `x_tenant`, removing 404 sentinel caching, and invalidating via `r.delete` on `PUT` resolves all three cache bugs."
+  time: O(1)
+  space: O(1)
+pitch_script: "I caught three cache-aside bugs in the CMS PR: added `x_tenant` to the Redis key to prevent cross-tenant leaks, removed negative caching of `404` misses so newly published articles resolve immediately, and added `r.delete` invalidation to `PUT /articles/{aid}`."
+twist:
+  lc: 9881
+  title: Build healthcare formulary cache-aside endpoints from scratch with query-count verification
+  why: Implementing cache hits, tenant keys, and write invalidation from scratch verifies every edge case.
+review:
+  base_code: |
+    import json
+    import redis.asyncio as redis
+    from fastapi import FastAPI, Header, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    CACHE_TTL = 300
+
+
+    class ArticleUpsert(BaseModel):
+        title: str
+
+
+    @app.get("/articles/{aid}")
+    async def get_article(aid: str, x_tenant: str = Header(..., alias="X-Tenant")):
+        key = f"art:{x_tenant}:{aid}"
+        cached = await r.get(key)
+        if cached is not None:
+            return json.loads(cached)
+        row = await labdb.fetchone(
+            "SELECT id, title FROM articles WHERE tenant = ? AND id = ?",
+            (x_tenant, aid),
+        )
+        if row is None:
+            raise HTTPException(404, detail="article not found")
+        payload = {"id": row[0], "title": row[1]}
+        await r.set(key, json.dumps(payload), ex=CACHE_TTL)
+        return payload
+
+
+    @app.put("/articles/{aid}")
+    async def put_article(
+        aid: str,
+        body: ArticleUpsert,
+        x_tenant: str = Header(..., alias="X-Tenant"),
+    ):
+        await labdb.execute(
+            "INSERT INTO articles (tenant, id, title) VALUES (?, ?, ?) "
+            "ON CONFLICT(tenant, id) DO UPDATE SET title = excluded.title",
+            (x_tenant, aid, body.title),
+        )
+        await r.delete(f"art:{x_tenant}:{aid}")
+        return {"id": aid, "title": body.title}
+bugs:
+- line: 18
+  label: Redis key omits x_tenant, leaking cached articles across tenants
+  fails: cross-tenant lookup returns 404
+- line: 29
+  label: Caching MISSING sentinel causes newly inserted articles to stay 404
+  fails: missing article created via PUT appears immediately
+- line: 47
+  label: PUT invalidates unscoped art:{aid} key instead of art:{x_tenant}:{aid}
+  fails: updating article invalidates stale title
+lab:
+  domain: saas cms
+  fixtures: [fake_redis, sqlite]
+  schema_sql: |
+    CREATE TABLE articles (
+        tenant TEXT NOT NULL,
+        id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        PRIMARY KEY (tenant, id)
+    );
+  seed_sql: |
+    INSERT INTO articles (tenant, id, title) VALUES ('tenant_a', 'a-1', 'Alpha Secret');
+  rules: []
+  scenarios:
+  - name: cross-tenant lookup returns 404
+    steps:
+    - request:
+        method: GET
+        path: /articles/a-1
+        headers: {X-Tenant: tenant_a}
+      expect:
+        status: 200
+        json_equals: {id: a-1, title: Alpha Secret}
+    - request:
+        method: GET
+        path: /articles/a-1
+        headers: {X-Tenant: tenant_b}
+      expect:
+        status: 404
+  - name: missing article created via PUT appears immediately
+    steps:
+    - request:
+        method: GET
+        path: /articles/a-new
+        headers: {X-Tenant: tenant_a}
+      expect:
+        status: 404
+    - request:
+        method: PUT
+        path: /articles/a-new
+        headers: {X-Tenant: tenant_a}
+        body: {title: New Guide}
+      expect:
+        status: 200
+    - request:
+        method: GET
+        path: /articles/a-new
+        headers: {X-Tenant: tenant_a}
+      expect:
+        status: 200
+        json_equals: {id: a-new, title: New Guide}
+  - name: updating article invalidates stale title
+    steps:
+    - request:
+        method: GET
+        path: /articles/a-1
+        headers: {X-Tenant: tenant_a}
+      expect:
+        status: 200
+        json_subset: {title: Alpha Secret}
+    - request:
+        method: PUT
+        path: /articles/a-1
+        headers: {X-Tenant: tenant_a}
+        body: {title: Alpha V2}
+      expect:
+        status: 200
+    - request:
+        method: GET
+        path: /articles/a-1
+        headers: {X-Tenant: tenant_a}
+      expect:
+        status: 200
+        json_equals: {id: a-1, title: Alpha V2}
+  - name: cache hit skips extra SQLite queries
+    hidden: true
+    steps:
+    - request:
+        method: GET
+        path: /articles/a-1
+        headers: {X-Tenant: tenant_a}
+      expect:
+        status: 200
+    - request:
+        method: GET
+        path: /articles/a-1
+        headers: {X-Tenant: tenant_a}
+      expect:
+        status: 200

@@ -1,0 +1,234 @@
+slug: lab-cache-formulary-aside
+lc: 9881
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Serve multi-tenant healthcare formulary lookups through tenant-scoped Redis cache-aside with TTL expiry, write invalidation, and zero cached 404s."
+  brute_force: "Querying SQLite on every lookup without Redis, using a global unscoped key, skipping invalidation on updates, or caching 404 misses."
+  brute_force_complexity: "Hammers the database on repeat reads, leaks drug tiers between tenants, or serves stale data and phantom 404s after updates."
+  key_insight: "Read `r.get(f'drug:{x_tenant}:{drug_id}')` first, cache SQL hits with `ex=300` (never caching `None`/404s), and `await r.delete(...)` after SQL updates."
+  real_world: "Hospital and insurer formulary services offloading read-heavy tier lookups without stale pricing or cross-tenant leaks."
+statement:
+  clean: |-
+    A healthcare formulary API (illustrative) looks up tenant-specific drug tiers in SQLite via `labdb` (`drugs` table) and caches entries in Redis. Fill in the `core` slot to implement `GET /drugs/{drug_id}` and `PUT /drugs/{drug_id}` so repeat reads hit cache without hitting SQLite, tenants stay isolated, updates invalidate old cache entries, and missing rows stay uncached.
+  oa_story: |-
+    Illustrative incident: a hospital pharmacy API hammered PostgreSQL on every medication check, and a hasty Redis cache forgot both tenant isolation and invalidation after formulary updates.
+  trigger_keywords:
+  - "healthcare formulary"
+  - "caches entries"
+  examples:
+  - input: 'Two GET /drugs/d-1 requests with header X-Tenant: clinic_a'
+    output: 'Both return 200 OK; total SQLite queries == 1'
+    explanation: First miss loads from SQLite once and caches with ex=300; second read hits Redis.
+  - input: 'PUT /drugs/d-1 {"name": "Amox", "tier": 1} followed by GET /drugs/d-1'
+    output: 'PUT returns 200; GET reflects updated tier 1 immediately'
+    explanation: Updating or inserting a drug deletes any cached key so fresh state loads cleanly.
+  constraints:
+  - "GET /drugs/{drug_id} requires X-Tenant, serves hits from Redis with zero SQL queries, and returns 404 if absent for that tenant"
+  - "Repeated GET /drugs/{drug_id} within the 300s window touches SQLite at most once total"
+  - "Tenants stay isolated: caching a drug ID for one tenant never exposes it to another tenant"
+  - "PUT /drugs/{drug_id} upserts (name, tier) in SQLite and invalidates cache so subsequent GET returns the new data immediately, even if that ID previously returned 404"
+constraint_quiz:
+  prompt: Why must `GET /drugs/{drug_id}` avoid writing a placeholder to Redis when SQL returns `None` (`404`)?
+  options:
+  - "If the row is later created via `PUT`, subsequent `GET` requests would keep hitting the cached placeholder and returning `404`"
+  - "Redis forbids keys whose value is shorter than 10 bytes"
+  - "SQLite locks `SELECT` queries unless `404` is uncached"
+  answer: 0
+  explanation: "Not caching `404`s (or invalidating on create) prevents newly created records from appearing missing."
+pattern_quiz:
+  prompt: Why must `X-Tenant` appear inside the Redis key alongside `drug_id`?
+  options:
+  - "So one tenant's cached formulary record is never returned to a different tenant requesting the same `drug_id`"
+  - "Because Redis deletes keys without colons automatically"
+  - "Because FastAPI rejects headers that are not repeated in Redis keys"
+  answer: 0
+  explanation: "Cache lookups run before SQL tenant filters, so tenant isolation must be part of the cache key."
+function:
+  name: app
+starter_code: |
+  import json
+  import redis.asyncio as redis
+  from fastapi import FastAPI, Header, HTTPException
+  from pydantic import BaseModel
+  import labdb
+
+  app = FastAPI()
+  r = redis.Redis(decode_responses=True)
+  CACHE_TTL = 300
+
+
+  class DrugUpsert(BaseModel):
+      name: str
+      tier: int
+
+
+  # TODO-BEGIN core
+  # TODO: Implement GET /drugs/{drug_id} and PUT /drugs/{drug_id} using X-Tenant header:
+  #       cache-aside read with tenant-scoped key and ex=CACHE_TTL (skip caching 404),
+  #       and SQLite upsert + Redis invalidation on PUT.
+  pass
+  # TODO-END core
+hints:
+- "Trace four situations: two sequential GETs (DB read count must stay 1), a GET across two tenants, a missing GET followed by PUT upsert, and TTL expiry past 300 seconds."
+- "Keep the cache key scoped to tenant and item ID, set an explicit TTL only when SQL finds a row, and delete the cache key on writes; see the Redis Cache-Aside Commands entries in the Docs tab."
+- "Build `key = f\"drug:{x_tenant}:{drug_id}\"`. In `GET`, return `json.loads(cached)` if `await r.get(key)` exists; else query `labdb.fetchone`, raise `404` if `None`, and store `json.dumps(...)` with `ex=CACHE_TTL`. In `PUT`, run `INSERT ... ON CONFLICT(tenant, id) DO UPDATE SET name = excluded.name, tier = excluded.tier` inside `labdb.execute` and `await r.delete(key)`."
+solution:
+  code: |
+    import json
+    import redis.asyncio as redis
+    from fastapi import FastAPI, Header, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    CACHE_TTL = 300
+
+
+    class DrugUpsert(BaseModel):
+        name: str
+        tier: int
+
+
+    # TODO-BEGIN core
+    @app.get("/drugs/{drug_id}")
+    async def get_drug(drug_id: str, x_tenant: str = Header(..., alias="X-Tenant")):
+        key = f"drug:{x_tenant}:{drug_id}"
+        cached = await r.get(key)
+        if cached is not None:
+            return json.loads(cached)
+        row = await labdb.fetchone(
+            "SELECT id, name, tier FROM drugs WHERE tenant = ? AND id = ?",
+            (x_tenant, drug_id),
+        )
+        if row is None:
+            raise HTTPException(404, detail="drug not found")
+        payload = {"id": row[0], "name": row[1], "tier": row[2]}
+        await r.set(key, json.dumps(payload), ex=CACHE_TTL)
+        return payload
+
+
+    @app.put("/drugs/{drug_id}")
+    async def upsert_drug(
+        drug_id: str,
+        body: DrugUpsert,
+        x_tenant: str = Header(..., alias="X-Tenant"),
+    ):
+        await labdb.execute(
+            "INSERT INTO drugs (tenant, id, name, tier) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(tenant, id) DO UPDATE SET name = excluded.name, tier = excluded.tier",
+            (x_tenant, drug_id, body.name, body.tier),
+        )
+        await r.delete(f"drug:{x_tenant}:{drug_id}")
+        return {"id": drug_id, "name": body.name, "tier": body.tier}
+    # TODO-END core
+  explanation: "Tenant-scoped Redis cache keys stop cross-tenant leaks, explicit `ex=300` bounds staleness, skipping negative caching lets newly upserted rows resolve cleanly, and `r.delete` invalidates stale entries immediately after SQL writes."
+  time: O(1)
+  space: O(1)
+pitch_script: "I built tenant-scoped cache-aside in `drug:{x_tenant}:{drug_id}` with a 300s TTL so repeat reads return from Redis with zero SQL queries, omitted caching `404`s so newly created drugs resolve immediately, and deleted the cache key on `PUT` upserts."
+twist:
+  lc: 9882
+  title: Review a SaaS CMS PR with unscoped keys, cached 404 sentinels, and missing write invalidation
+  why: Spotting silent cross-tenant cache leaks and stale read bugs in existing code keeps multi-tenant caches safe.
+lab:
+  domain: healthcare formulary
+  fixtures: [fake_redis, sqlite]
+  schema_sql: |
+    CREATE TABLE drugs (
+        tenant TEXT NOT NULL,
+        id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        tier INTEGER NOT NULL,
+        PRIMARY KEY (tenant, id)
+    );
+  seed_sql: |
+    INSERT INTO drugs (tenant, id, name, tier) VALUES ('clinic_a', 'd-1', 'Amoxicillin', 2);
+  rules: []
+  scenarios:
+  - name: repeat GET hits Redis with only 1 SQLite query
+    max_queries: 1
+    steps:
+    - request:
+        method: GET
+        path: /drugs/d-1
+        headers: {X-Tenant: clinic_a}
+      expect:
+        status: 200
+        json_equals: {id: d-1, name: Amoxicillin, tier: 2}
+    - request:
+        method: GET
+        path: /drugs/d-1
+        headers: {X-Tenant: clinic_a}
+      expect:
+        status: 200
+        json_equals: {id: d-1, name: Amoxicillin, tier: 2}
+  - name: tenant isolation keeps clinic_b isolated and avoids caching 404
+    steps:
+    - request:
+        method: GET
+        path: /drugs/d-1
+        headers: {X-Tenant: clinic_a}
+      expect:
+        status: 200
+    - request:
+        method: GET
+        path: /drugs/d-1
+        headers: {X-Tenant: clinic_b}
+      expect:
+        status: 404
+    - request:
+        method: PUT
+        path: /drugs/d-1
+        headers: {X-Tenant: clinic_b}
+        body: {name: Ibuprofen, tier: 1}
+      expect:
+        status: 200
+    - request:
+        method: GET
+        path: /drugs/d-1
+        headers: {X-Tenant: clinic_b}
+      expect:
+        status: 200
+        json_equals: {id: d-1, name: Ibuprofen, tier: 1}
+  - name: PUT invalidates cached tier immediately
+    steps:
+    - request:
+        method: GET
+        path: /drugs/d-1
+        headers: {X-Tenant: clinic_a}
+      expect:
+        status: 200
+        json_subset: {tier: 2}
+    - request:
+        method: PUT
+        path: /drugs/d-1
+        headers: {X-Tenant: clinic_a}
+        body: {name: Amoxicillin, tier: 1}
+      expect:
+        status: 200
+    - request:
+        method: GET
+        path: /drugs/d-1
+        headers: {X-Tenant: clinic_a}
+      expect:
+        status: 200
+        json_equals: {id: d-1, name: Amoxicillin, tier: 1}
+  - name: cache entry expires after 300 seconds
+    hidden: true
+    max_queries: 2
+    steps:
+    - request:
+        method: GET
+        path: /drugs/d-1
+        headers: {X-Tenant: clinic_a}
+      expect:
+        status: 200
+    - advance: 305
+    - request:
+        method: GET
+        path: /drugs/d-1
+        headers: {X-Tenant: clinic_a}
+      expect:
+        status: 200
