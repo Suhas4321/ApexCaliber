@@ -1,0 +1,249 @@
+id: backend-m5-indexes-btree-lsm
+track: backend
+module: backend-m5
+title: "Indexes, covering plans, and B-trees vs LSM-trees"
+summary: "Order composite indexes by equality then range columns for leftmost-prefix and covering scans. Avoid functions or leading wildcards on indexed columns, and compare B-tree write amplification with LSM-trees."
+tier: B
+level: builder
+fast_track: false
+position: 2
+minutes: 7
+prereqs: [dbms-m5-composite-covering]
+see_also: [dbms-m11-lsm-trees-sstables]
+as_of: "2026-12"
+sources:
+- title: SQLAlchemy docs, "Defining Constraints and Indexes"
+  url: https://docs.sqlalchemy.org/en/20/core/constraints.html
+- title: SQLAlchemy docs, "Customizing DDL"
+  url: https://docs.sqlalchemy.org/en/20/core/ddl.html
+
+lifecycle: transaction
+lifecycle_note: Index column order and query predicates decide whether SQLite or Postgres seeks an index or scans the table.
+
+question: "You added an index on `orders(customer_id, created_at)` and an index on `users(email)`. Why does querying `created_at` alone or `WHERE lower(email) = ...` still scan the whole table?"
+
+idea:
+  text: |-
+    A **composite index** on `(customer_id, created_at)` sorts rows by `customer_id` first, then `created_at` inside each customer. Queries filtering `customer_id` (the **leftmost prefix**) seek straight into the B-tree, whereas filtering only `created_at` skips the leading column and forces a table scan.
+
+    A **covering index** includes every column your `SELECT` reads, so the engine answers from the index alone (`USING COVERING INDEX`) without reading heap pages. Wrapping an indexed column in a function (`lower(email)`) or starting a pattern with a wildcard (`LIKE '%@corp.com'`) hides the sorted key and defeats index seeking.
+
+    Storage engines balance reads against writes differently (DDIA Ch 4). **B-trees** update fixed-size pages in place for fast point reads, whereas **LSM-trees** append sorted runs sequentially for high write throughput and merge them in the background.
+  figure:
+    kind: table
+    alt: "Index rules and storage engines: leftmost prefix (a, b) seeks on a or (a, b) but scans on b alone; lower(col) and leading % wildcard defeat B-tree seeks; B-trees optimize reads with page write amplification while LSM-trees append sequentially."
+    caption: "Composite index rules and the B-tree vs LSM-tree trade-off."
+    tables:
+    - title: "when an index works vs fails"
+      columns: [query or engine, plan or behaviour, why]
+      highlight: [plan or behaviour]
+      rows:
+      - cells: ["(cust, dt) on cust + dt", "SEARCH USING INDEX", "matches leftmost prefix"]
+      - cells: ["SELECT cust, dt", "USING COVERING INDEX", "all columns in index"]
+      - cells: ["WHERE lower(email) = ?", "SCAN (no seek)", "function hides raw key"]
+      - cells: ["B-tree vs LSM-tree", "read-fast vs write-fast", "in-place page vs append log"]
+
+analogy:
+  text: |-
+    Think of a multi-city clinic directory sorted by city, then patient name. Looking up `"Pune"` plus `"Asha"` jumps right to the page (`SEARCH`), and if you only need city and name, you never open the thick patient folder (`COVERING INDEX`).
+
+    Asking for `"anyone whose reversed surname ends in rao"` (`LIKE '%rao'`) or `"everyone named Asha across all cities"` forces you to read every line from top to bottom (`SCAN`).
+  breaks: A printed directory stays fixed once bound; a B-tree database rewrites whole disk pages on random updates (write amplification), while an LSM-tree appends changes to a log and compacts sorted files later.
+
+example:
+  text: |-
+    In an e-commerce service, `CREATE INDEX idx_orders_cust_date ON orders (customer_id, created_at)` makes `WHERE customer_id = 5 AND created_at >= '2026-01-10'` run in SQLite as `SEARCH orders USING INDEX idx_orders_cust_date`, and selecting only `(customer_id, created_at)` upgrades it to `SEARCH orders USING COVERING INDEX`.
+
+    Computed in Python (`4,096`-byte B-tree pages): `1,000` random `100`-byte updates each rewriting one `4 KiB` page write `4,096,000` bytes (`4,000 KiB`) versus `100,000` bytes for sequential appends—a `40.96x` page-rewrite ratio before compaction.
+  figure:
+    kind: flow
+    alt: "Query on (customer_id, created_at) hits idx_orders_cust_date: equality then range seeks fast; selecting only indexed columns uses COVERING INDEX; lower(email) or leading wildcard falls back to SCAN."
+    caption: "Verified with SQLite EXPLAIN QUERY PLAN on 1,000 rows."
+    motion: dot
+    nodes:
+    - {id: q, label: Query arrives, sub: checks predicates}
+    - {id: cov, label: Covering index, sub: "no table lookup", accent: true}
+    - {id: idx, label: Index seek, sub: "prefix match"}
+    - {id: scn, label: Full scan, sub: "lower(col) or '%x'"}
+    edges:
+    - {from: q, to: cov, label: indexed cols}
+    - {from: q, to: idx, label: extra cols}
+    - {from: q, to: scn, label: breaks order}
+
+annotated_example:
+  title: Composite covering index and query plan checks
+  domain: e-commerce orders
+  lines:
+  - code: "from fastapi import FastAPI"
+  - code: "from sqlalchemy import text"
+  - code: "import labdb"
+    note: Exposes SQLite labdb.engine and labdb.SessionLocal.
+  - code: "app = FastAPI()"
+  - code: "with labdb.engine.begin() as conn:"
+    note: Creates the composite index matching equality + range order.
+  - code: "    conn.execute(text("
+  - code: "        \"CREATE INDEX IF NOT EXISTS idx_orders_cust_date \""
+  - code: "        \"ON orders (customer_id, created_at)\"))"
+    note: Composite index sorts by customer_id then created_at.
+  - code: "@app.get(\"/customers/{cid}/order-dates\")"
+    note: Selects only indexed columns so SQLite skips table heap reads.
+  - code: "def order_dates(cid: int, since: str = \"2026-01-01\"):"
+  - code: "    sql = ("
+  - code: "        \"SELECT customer_id, created_at FROM orders \""
+  - code: "        \"WHERE customer_id = :cid AND created_at >= :since \""
+    note: Matches leftmost prefix cleanly without wrapping columns.
+  - code: "        \"ORDER BY created_at\""
+  - code: "    )"
+  - code: "    with labdb.SessionLocal() as s:"
+    note: Reads covering rows without touching main table pages.
+  - code: "        args = {\"cid\": cid, \"since\": since}"
+  - code: "        rows = s.execute(text(sql), args)"
+  - code: "        return [{\"cid\": r[0], \"dt\": r[1]} for r in rows]"
+    note: Returns matching order dates directly from index entries.
+  - code: "@app.get(\"/customers/{cid}/totals\")"
+    note: Reads non-indexed total column, so engine uses index then heap.
+  - code: "def order_totals(cid: int, since: str = \"2026-01-01\"):"
+  - code: "    sql = ("
+  - code: "        \"SELECT id, total FROM orders \""
+  - code: "        \"WHERE customer_id = :cid AND created_at >= :since\""
+    note: Seeks idx_orders_cust_date then fetches total from table heap.
+  - code: "    )"
+  - code: "    with labdb.SessionLocal() as s:"
+  - code: "        args = {\"cid\": cid, \"since\": since}"
+  - code: "        rows = s.execute(text(sql), args)"
+  - code: "        return [{\"id\": r[0], \"total\": r[1]} for r in rows]"
+    note: Fetches total from heap after seeking on idx_orders_cust_date.
+
+visual:
+  intro: "Computed in Python (`1,000` random `100`-byte row updates): compare bytes written if each update rewrites a `4,096`-byte B-tree page versus appending `100` bytes sequentially to an LSM write-ahead log (before background compaction)."
+  figure:
+    kind: bars
+    alt: "Write size for 1,000 100-byte updates: sequential append writes 100 KiB (100,000 B), while rewriting one 4 KiB B-tree page per random update writes 4,000 KiB (4,096,000 B)."
+    caption: "Computed page-rewrite ratio (4,096 B vs 100 B) before LSM compaction."
+    unit: plain
+    bars:
+    - {label: "seq append (KiB)", value: 100}
+    - {label: "4K B-tree (KiB)", value: 4000}
+  predict:
+  - prompt: "You create `CREATE INDEX idx_ship ON shipments (carrier, status, updated_at)`. Which `EXPLAIN QUERY PLAN` result does SQLite print for `SELECT carrier, status, updated_at FROM shipments WHERE carrier = 'fast' AND status = 'in_transit' ORDER BY updated_at`?"
+    choices:
+    - "`SEARCH shipments USING COVERING INDEX idx_ship` (no table visit or temp sort)"
+    - "`SCAN shipments` plus `USE TEMP B-TREE FOR ORDER BY`"
+    - "`SCAN shipments USING INDEX idx_ship`"
+    answer: 0
+    reveal: "Because `carrier` and `status` satisfy the leftmost equality prefix, `updated_at` is already sorted next in the index, and all three selected columns sit inside the index, SQLite answers with `USING COVERING INDEX` and skips both heap lookups and sorting."
+
+real_life:
+  use: |-
+    Order composite index columns **equality first, sort/range next, covering columns last** (`(tenant_id, status, updated_at)`). Normalize emails on write (`email = raw.strip().lower()`) instead of querying `WHERE lower(email) = ...`, and replace leading-wildcard `LIKE '%x'` with prefix bounds or full-text search.
+
+    Remember SQLite uses a B-tree engine (not an LSM-tree) and that **over-indexing** slows every `INSERT`, `UPDATE`, and `DELETE` because every index must also be maintained on writes.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative SaaS login endpoint, the team added `CREATE INDEX idx_users_active ON users (active)` and queried `WHERE lower(email) = :email`. Under growing signups, `EXPLAIN` revealed full table scans because `active` had almost no selectivity and `lower(email)` bypassed the email index.
+
+      Normalizing `email` to lowercase before saving and indexing `(tenant_id, email)` turned multi-second scans into single-index seeks.
+
+engineer_note: 'Design composite indexes around leftmost equality-then-range prefixes, normalize values before storing instead of calling `lower(col)` in `WHERE`, and inspect `EXPLAIN QUERY PLAN` rather than guessing.'
+
+checks:
+- prompt: "Why does `WHERE lower(email) = 'asha@example.com'` ignore a normal index on `users(email)`?"
+  choices:
+  - "The index stores raw `email` strings sorted as written, so wrapping `email` in `lower(...)` prevents seeking unless an expression index exists"
+  - "SQLite refuses to index text columns"
+  - "Indexes only accelerate `JOIN` queries, not `WHERE` filters"
+  answer: 0
+  explanation: "Adding an index on `email` makes it feel covered, yet applying a function to the column hides the sorted key values. Normalize to lowercase on write or use a functional/case-insensitive index."
+- prompt: "Which column order best serves `SELECT id, updated_at FROM shipments WHERE carrier = ? AND status = ? ORDER BY updated_at` as a covering index?"
+  choices:
+  - "`(carrier, status, updated_at)`"
+  - "`(updated_at, carrier, status)`"
+  - "`(status, updated_at)`"
+  answer: 0
+  explanation: "Putting equality filters (`carrier, status`) first and the sort column (`updated_at`) last lets the engine seek directly to matching rows already sorted by `updated_at` without touching table pages (`id` is the SQLite rowid)."
+
+deck:
+- level: core
+  question: What are leftmost-prefix and covering rules for composite B-tree indexes?
+  weak: A composite index speeds up any query that mentions any of its columns.
+  s15: "An index on `(a, b, c)` sorts by `a`, then `b`, then `c`. Queries can seek only when leading columns (`a`, `a+b`, `a+b+c`) are constrained, and it becomes covering when every selected column lives inside the index."
+  s45: |-
+    Because keys in `(a, b, c)` are lexicographically ordered starting from `a`, filtering on `b` alone scatters matches across every `a` subtree, forcing a scan. Put high-selectivity equality columns first, range or `ORDER BY` columns after them, and avoid extra columns unless reads truly need index-only covering scans—since each extra column widens the index and adds write cost.
+  followup:
+    question: Why does an index on a boolean column like `active` rarely help on its own?
+    answer: Low cardinality (half the rows match `active = 1`) means reading half the table via random index-to-heap jumps can cost more than one sequential table scan.
+- level: why
+  question: Why do B-trees and LSM-trees make opposite trade-offs on reads vs write amplification (DDIA Ch 4)?
+  weak: LSM-trees are newer so they are always faster.
+  s15: "B-trees update fixed 4–16 KiB pages in place for predictable fast reads at the cost of page write amplification; LSM-trees append writes sequentially to memtables/SSTables for fast writes at the cost of checking multiple runs on reads."
+  s45: |-
+    In a B-tree, changing one small row marks a whole 4–16 KiB page dirty and often updates a write-ahead log too, amplifying random write bytes and splitting full pages. An LSM-tree buffers writes in a sorted in-memory memtable and flushes immutable SSTables sequentially, maximizing disk write throughput, then runs background compaction to merge files—meaning point reads may check a Bloom filter and several SSTable levels unless compacted.
+  followup:
+    question: Does SQLite use an LSM-tree or a B-tree engine?
+    answer: SQLite uses B-trees (update-in-place fixed pages); LSM-trees power write-heavy stores like RocksDB, Cassandra, and LevelDB.
+- level: tradeoff
+  question: What is the cost of adding many covering indexes to a hot OLTP table?
+  weak: Indexes only use a little extra disk space.
+  s15: "Every extra index slows down `INSERT`, `UPDATE`, and `DELETE` because the database must keep every index B-tree synchronized inside the write transaction, increasing write amplification and lock contention."
+  s45: |-
+    Adding covering indexes speeds up read endpoints by eliminating heap fetches, yet every write touching an indexed column must locate and update each secondary B-tree page plus WAL entries. On write-heavy tables, maintaining five wide indexes multiplies write latency and disk I/O, so add composite covering indexes intentionally for measured hot queries verified with `EXPLAIN`.
+  followup:
+    question: How do you check whether a query uses a covering index in SQLite vs PostgreSQL?
+    answer: SQLite prints `USING COVERING INDEX` in `EXPLAIN QUERY PLAN`, whereas PostgreSQL prints `Index Only Scan` in `EXPLAIN` (skipping heap fetches when the visibility map says pages are all-visible).
+
+docs_card:
+  title: SQLAlchemy Indexes, DDL & Query Plans
+  as_of: "2026-12"
+  entries:
+  - signature: "Index(name, *columns, unique=False, ...)"
+    params:
+    - name: columns
+      meaning: Ordered list of columns; equality columns first, range/sort columns after.
+    - name: unique
+      meaning: When True, enforces uniqueness alongside fast index lookup.
+    gotcha: "Never index low-cardinality booleans alone; verify real query plans with `EXPLAIN QUERY PLAN`."
+    url: https://docs.sqlalchemy.org/en/20/core/constraints.html
+  - signature: "text('CREATE INDEX IF NOT EXISTS idx_name ON tbl (col1, col2)')"
+    params:
+    - name: ddl
+      meaning: SQL DDL statement executed on `engine` or managed via migrations.
+    gotcha: "Functions like `lower(col)` or leading `%` in `LIKE` defeat standard B-tree index seeks."
+    url: https://docs.sqlalchemy.org/en/20/core/ddl.html
+
+resources:
+- title: SQLAlchemy docs, "Defining Constraints and Indexes"
+  url: https://docs.sqlalchemy.org/en/20/core/constraints.html
+  kind: docs
+  level: builder
+  minutes: 10
+- title: SQLAlchemy docs, "Customizing DDL"
+  url: https://docs.sqlalchemy.org/en/20/core/ddl.html
+  kind: docs
+  level: builder
+  minutes: 8
+
+deeper:
+  summary: Write amplification math, `LIKE` prefix bounds, and expression indexes.
+  minutes: 3
+  text: |-
+    **Prefix search without `LIKE '%x'`.** In SQLite, default `LIKE` is case-insensitive (`COLLATE BINARY` indexes skip seeks for `LIKE` unless `PRAGMA case_sensitive_like` or `COLLATE NOCASE` is used). Using `col >= :lo AND col < :hi` seeks cleanly on standard B-tree indexes.
+
+    **Expression indexes.** When you truly cannot normalize values on write, both PostgreSQL and SQLite support indexes on expressions like `(lower(email))`—though normalizing on write keeps queries simpler.
+
+practice:
+  signals:
+  - when: 'query filters `b` on index `(a, b)` without `a`'
+    think: violates leftmost prefix; causes scan
+  - when: '`WHERE lower(col) = ...` or `LIKE ''%term''`'
+    think: defeats index seek; normalize or bound prefix
+  - when: 'secondary index added on boolean `active` column'
+    think: low cardinality; planner scans instead
+  - when: 'hot query reads only 2–3 columns yet visits heap'
+    think: add covering composite index
+  patterns: [storage-indexing-query]
+  asked: [lab-indexes-shipments-plan, lab-indexes-pr-saas]
+  first: lab-indexes-shipments-plan
+  labs:
+    transfer: lab-indexes-shipments-plan
+    review: lab-indexes-pr-saas
