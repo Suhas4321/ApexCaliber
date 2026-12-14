@@ -1,0 +1,162 @@
+slug: failover-lost-writes-counter
+lc: 9905
+citadel_id: sql_dbms
+brick_layer: 2
+runner_type: python_practical
+concept:
+  problem_it_solves: >-
+    Measure how many committed transactions are lost when an async follower lags during failover, and enforce
+    monotonic epoch fencing so a recovered old leader cannot commit stale writes after promotion.
+  brute_force: >-
+    Returning 0 lost commits whenever failover finishes, or accepting post-failover writes regardless of epoch token.
+  brute_force_complexity: "O(1) bug: under-reports data loss and admits split-brain writes from stale leaders."
+  key_insight: >-
+    Any committed entry in `leader_log` with `lsn > promoted_applied_lsn` was absent on the standby and is lost,
+    and any post-failover write with `fence_token < current_epoch` must be rejected by storage.
+  real_world: >-
+    Failover audit checks, DR RPO loss accounting, and storage fencing layers in replicated clusters.
+statement:
+  clean: |
+    Implement a failover reconciliation evaluator:
+    `reconcile_failover(leader_log: list[dict], promoted_applied_lsn: int, current_epoch: int, post_failover_writes: list[dict]) -> dict`.
+
+    Inputs:
+    - `leader_log`: ordered list of confirmed commits on the failed async primary (`{"lsn": int, "tx_id": str}`)
+    - `promoted_applied_lsn`: highest WAL LSN already replayed by the promoted standby before promotion
+    - `current_epoch`: positive integer epoch of leadership assigned to the newly promoted primary
+    - `post_failover_writes`: candidate writes arriving after promotion (`{"tx_id": str, "fence_token": int}`)
+
+    Compute and return a dictionary with:
+    - `"lost_commit_count"`: integer count of entries in `leader_log` missing on the promoted standby
+    - `"lost_tx_ids"`: ordered list of `"tx_id"` values for those missing entries
+    - `"accepted_tx_ids"`: ordered list of `"tx_id"` values from `post_failover_writes` valid under `current_epoch`
+    - `"rejected_stale_count"`: integer count of `post_failover_writes` refused due to an outdated token
+  oa_story: |
+    Illustrative post-incident review: an async standby promoted after a primary stall lost recent unshipped commits,
+    while the revived old primary tried replaying queued requests with its old leadership epoch.
+
+    Build `reconcile_failover` to quantify the missing commits and filter out every stale post-failover write.
+  trigger_keywords: ["reconcile_failover", "promoted_applied_lsn", "post_failover_writes"]
+  examples:
+    - input: 'leader_log=[{"lsn": 101, "tx_id": "t1"}, {"lsn": 102, "tx_id": "t2"}, {"lsn": 103, "tx_id": "t3"}, {"lsn": 104, "tx_id": "t4"}], promoted_applied_lsn=102, current_epoch=2, post_failover_writes=[{"tx_id": "t5", "fence_token": 1}, {"tx_id": "t6", "fence_token": 2}]'
+      output: '{"lost_commit_count": 2, "lost_tx_ids": ["t3", "t4"], "accepted_tx_ids": ["t6"], "rejected_stale_count": 1}'
+      explanation: LSNs 103 and 104 exceeded 102 and were lost; token 1 is stale under epoch 2 while token 2 succeeds.
+  constraints:
+    - "An entry at lsn == promoted_applied_lsn is already safely replicated and NOT lost"
+    - "A post-failover write is valid only when fence_token >= current_epoch"
+    - "Preserve original order in lost_tx_ids and accepted_tx_ids"
+constraint_quiz:
+  prompt: Why is an entry with `lsn == promoted_applied_lsn` NOT counted as lost on promotion?
+  options:
+    - "Because `promoted_applied_lsn` is the highest WAL entry already received and applied on that standby"
+    - "Because primary crashes never erase even LSN numbers"
+    - "Because WAL starts indexing from `promoted_applied_lsn + 1`"
+  answer: 0
+  explanation: Only LSNs strictly greater than `promoted_applied_lsn` never reached the standby before it took over.
+pattern_quiz:
+  prompt: Why must storage check `fence_token >= current_epoch` even after an old leader restarts cleanly?
+  options:
+    - "Because an old leader may still hold in-flight requests or un-revoked local beliefs from epoch 1 after epoch 2 started"
+    - "Because Python loses `lsn` attributes on reboot"
+    - "Because storage merges `tx_id` strings alphabetically"
+  answer: 0
+  explanation: Epoch comparison at the storage boundary makes stale-leader rejection deterministic regardless of pauses or restarts.
+function:
+  name: reconcile_failover
+  params:
+    - {name: leader_log}
+    - {name: promoted_applied_lsn}
+    - {name: current_epoch}
+    - {name: post_failover_writes}
+starter_code: |
+  class Solution:
+      def reconcile_failover(
+          self,
+          leader_log: list[dict],
+          promoted_applied_lsn: int,
+          current_epoch: int,
+          post_failover_writes: list[dict],
+      ) -> dict:
+          # TODO: Identify leader commits missing beyond promoted_applied_lsn and filter
+          #       post_failover_writes against current_epoch to block stale leaders.
+          pass
+hints:
+  - "Compare each leader commit's LSN against the promoted standby's applied offset, and check each incoming write's token against the active epoch."
+  - "Commits strictly ahead of the standby position did not arrive before failover, and writes carrying tokens strictly smaller than the current leadership epoch are stale."
+  - "Compute `lost = [e['tx_id'] for e in leader_log if e['lsn'] > promoted_applied_lsn]` and split `post_failover_writes` into `fence_token >= current_epoch` (accepted) vs `< current_epoch` (rejected)."
+solution:
+  code: |
+    class Solution:
+        def reconcile_failover(
+            self,
+            leader_log: list[dict],
+            promoted_applied_lsn: int,
+            current_epoch: int,
+            post_failover_writes: list[dict],
+        ) -> dict:
+            lost = [entry["tx_id"] for entry in leader_log if entry["lsn"] > promoted_applied_lsn]
+            accepted = [w["tx_id"] for w in post_failover_writes if w["fence_token"] >= current_epoch]
+            rejected = len(post_failover_writes) - len(accepted)
+            return {
+                "lost_commit_count": len(lost),
+                "lost_tx_ids": lost,
+                "accepted_tx_ids": accepted,
+                "rejected_stale_count": rejected,
+            }
+  explanation: >-
+    Commits with `lsn > promoted_applied_lsn` never reached the async standby and are lost on failover,
+    while fencing rejects any incoming write carrying `fence_token < current_epoch`.
+  time: O(L + W)
+  space: O(L + W)
+pitch_script: >-
+  I walked the failed primary log to collect transactions with LSNs strictly greater than promoted_applied_lsn
+  as lost commits, and checked every post-failover write against current_epoch so stale zombie writes are rejected.
+twist:
+  lc: 9904
+  title: Pick the safest caught-up follower before promoting or routing reads
+  why: Tracking replica log positions helps choose an up-to-date standby to avoid losing recent commits on failover.
+tests:
+  - args:
+      - [{"lsn": 101, "tx_id": "t1"}, {"lsn": 102, "tx_id": "t2"}, {"lsn": 103, "tx_id": "t3"}, {"lsn": 104, "tx_id": "t4"}]
+      - 102
+      - 2
+      - [{"tx_id": "t5", "fence_token": 1}, {"tx_id": "t6", "fence_token": 2}]
+    expected:
+      lost_commit_count: 2
+      lost_tx_ids: ["t3", "t4"]
+      accepted_tx_ids: ["t6"]
+      rejected_stale_count: 1
+    note: visible example
+  - args:
+      - [{"lsn": 50, "tx_id": "a"}, {"lsn": 51, "tx_id": "b"}, {"lsn": 52, "tx_id": "c"}]
+      - 50
+      - 4
+      - [{"tx_id": "z1", "fence_token": 3}, {"tx_id": "z2", "fence_token": 2}, {"tx_id": "ok1", "fence_token": 4}]
+    expected:
+      lost_commit_count: 2
+      lost_tx_ids: ["b", "c"]
+      accepted_tx_ids: ["ok1"]
+      rejected_stale_count: 2
+    note: hidden rejects off-by-one >= promoted_applied_lsn and accepting stale tokens
+  - args:
+      - [{"lsn": 10, "tx_id": "x1"}]
+      - 10
+      - 2
+      - []
+    expected:
+      lost_commit_count: 0
+      lost_tx_ids: []
+      accepted_tx_ids: []
+      rejected_stale_count: 0
+    note: hidden zero-lag promotion loses zero commits
+  - args:
+      - [{"lsn": 1, "tx_id": "a"}, {"lsn": 2, "tx_id": "b"}]
+      - 0
+      - 3
+      - [{"tx_id": "old", "fence_token": 1}]
+    expected:
+      lost_commit_count: 2
+      lost_tx_ids: ["a", "b"]
+      accepted_tx_ids: []
+      rejected_stale_count: 1
+    note: hidden empty standby at pos 0 and all writes rejected
