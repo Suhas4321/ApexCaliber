@@ -1,0 +1,200 @@
+slug: lab-stampede-fx-singleflight
+lc: 9883
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Coalesce 10 concurrent cold cache misses on FX currency quotes into 1 upstream fetch using Redis SET NX EX single-flight locking."
+  brute_force: "Letting every concurrent cache miss call fetch_fx_rate() independently before setting Redis."
+  brute_force_complexity: "Sends 10 redundant expensive upstream/DB FX lookups per burst instead of 1."
+  key_insight: "Guard misses with `await r.set(f'lock:fx:{pair}', '1', nx=True, ex=10)`: the single lock winner runs `fetch_fx_rate(pair)` once, stores the JSON with jittered TTL, and deletes the lock in `finally:`, while waiters yield and read from Redis."
+  real_world: "Foreign-exchange quoting APIs protecting rate providers from burst thundering herds."
+statement:
+  clean: |-
+    A fintech FX quoting service (illustrative) calls the upstream `fetch_fx_rate(pair)` helper on misses and caches rates in Redis. Fill in the `core` slot to implement `GET /rates/{pair}` so ten concurrent cold misses trigger only one upstream fetch while every caller returns `200`, and cached quotes expire cleanly with jitter.
+  oa_story: |-
+    Illustrative incident: at market open, every FX rate cache expired while ten checkout pods asked for `EURUSD` concurrently—triggering ten upstream provider calls per pair and hitting external quotas.
+  trigger_keywords:
+  - "FX quoting"
+  - "concurrent cold misses"
+  examples:
+  - input: '10 concurrent GET /rates/EURUSD on cold Redis'
+    output: 'All 10 return 200 OK {"pair": "EURUSD", "rate": "1.0850"}; metrics:fetches:EURUSD == 1'
+    explanation: Single-flight lock elects 1 loader while 9 waiters read the newly populated Redis entry.
+  - input: 'GET /rates/EURUSD after 100s elapsed'
+    output: '200 OK; fresh reload after TTL expiration'
+    explanation: Cached quote expires cleanly within the bounded jittered TTL window.
+  constraints:
+  - "Concurrent burst of 10 cold GET /rates/{pair} calls invokes fetch_fx_rate at most once (metrics:fetches:{pair} == 1) and returns 200 to all 10"
+  - "Missing pairs return 404 without staying locked on retries"
+  - "Repeat sequential GET within TTL skips fetch_fx_rate completely"
+  - "Cached entries use TTL >= 60s via ttl_for(pair) and expire after 95s"
+constraint_quiz:
+  prompt: Why do losers of `await r.set(lock_key, "1", nx=True, ex=10)` loop briefly calling `await asyncio.sleep(0)` and `await r.get(cache_key)`?
+  options:
+  - "So the event loop lets the lock winner finish fetching and writing the cached FX quote, then every waiter serves that single result"
+  - "Because `asyncio.sleep(0)` deletes expired Redis keys"
+  - "Because Redis locks crash unless polled 50 times"
+  answer: 0
+  explanation: "Yielding control to the event loop lets the single winner populate Redis so waiters read the cached payload without hitting upstream."
+pattern_quiz:
+  prompt: Why must `r.delete(lock_key)` live inside a `finally:` block in the lock winner?
+  options:
+  - "So an exception such as `404` on an unknown pair always releases the single-flight lock cleanly right away"
+  - "Because Python forbids `r.delete` outside `finally`"
+  - "To keep the old cache entry alive longer"
+  answer: 0
+  explanation: "Releasing the lock in `finally:` ensures transient errors or 404s never leave concurrent or follow-up callers blocked waiting on a stale lock."
+function:
+  name: app
+starter_code: |
+  import asyncio
+  import json
+  import redis.asyncio as redis
+  from fastapi import FastAPI, HTTPException
+
+  app = FastAPI()
+  r = redis.Redis(decode_responses=True)
+  UPSTREAM_RATES = {"EURUSD": "1.0850", "GBPUSD": "1.2710", "USDJPY": "151.20"}
+
+
+  def ttl_for(pair: str) -> int:
+      return 60 + (sum(ord(c) for c in pair) % 30)
+
+
+  async def fetch_fx_rate(pair: str) -> dict:
+      await r.incr(f"metrics:fetches:{pair}")
+      await asyncio.sleep(0)
+      if pair not in UPSTREAM_RATES:
+          raise HTTPException(404, detail="currency pair not found")
+      return {"pair": pair, "rate": UPSTREAM_RATES[pair]}
+
+
+  # TODO-BEGIN core
+  # TODO: Implement GET /rates/{pair} with single-flight coalescing:
+  #       check fx:{pair} first; on miss acquire lock:fx:{pair} with nx=True and ex=10;
+  #       winner calls fetch_fx_rate(pair), stores JSON with ex=ttl_for(pair), releases lock in finally;
+  #       waiters yield with asyncio.sleep(0) and read fx:{pair} (or 503 on timeout / 404 if absent).
+  pass
+  # TODO-END core
+hints:
+- "Test 10 concurrent misses on cold `EURUSD` and check the `metrics:fetches:EURUSD` counter in Redis."
+- "Use one atomic single-flight lock key with mutual exclusion and a short TTL so only one loader runs `fetch_fx_rate`, and always clear the lock in `finally`; check the Docs tab."
+- "Waiters lose `await r.set(lock_k, \"1\", nx=True, ex=10)` (`not got_lock`) and loop `for _ in range(30): await asyncio.sleep(0); hit = await r.get(cache_k)`. Remember if `pair not in UPSTREAM_RATES` waiters won't see `cache_k` written either—check or fall back once lock frees or raise `404` cleanly."
+solution:
+  code: |
+    import asyncio
+    import json
+    import redis.asyncio as redis
+    from fastapi import FastAPI, HTTPException
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    UPSTREAM_RATES = {"EURUSD": "1.0850", "GBPUSD": "1.2710", "USDJPY": "151.20"}
+
+
+    def ttl_for(pair: str) -> int:
+        return 60 + (sum(ord(c) for c in pair) % 30)
+
+
+    async def fetch_fx_rate(pair: str) -> dict:
+        await r.incr(f"metrics:fetches:{pair}")
+        await asyncio.sleep(0)
+        if pair not in UPSTREAM_RATES:
+            raise HTTPException(404, detail="currency pair not found")
+        return {"pair": pair, "rate": UPSTREAM_RATES[pair]}
+
+
+    # TODO-BEGIN core
+    @app.get("/rates/{pair}")
+    async def get_rate(pair: str):
+        cache_k = f"fx:{pair}"
+        cached = await r.get(cache_k)
+        if cached is not None:
+            return json.loads(cached)
+        lock_k = f"lock:fx:{pair}"
+        for _ in range(30):
+            if await r.set(lock_k, "1", nx=True, ex=10):
+                try:
+                    cached = await r.get(cache_k)
+                    if cached is not None:
+                        return json.loads(cached)
+                    payload = await fetch_fx_rate(pair)
+                    await r.set(cache_k, json.dumps(payload), ex=ttl_for(pair))
+                    return payload
+                finally:
+                    await r.delete(lock_k)
+            await asyncio.sleep(0)
+            cached = await r.get(cache_k)
+            if cached is not None:
+                return json.loads(cached)
+        raise HTTPException(503, detail="rate warmup timeout")
+    # TODO-END core
+  explanation: "Electing one lock holder via `r.set(lock_k, '1', nx=True, ex=10)` and releasing in `finally:` limits 10 concurrent cold misses to 1 upstream fetch while `ttl_for(pair)` avoids lockstep expirations."
+  time: O(1)
+  space: O(1)
+pitch_script: "I coalesced concurrent cold FX quote misses with a Redis `SET lock:fx:{pair} 1 NX EX 10` single-flight loop so all 10 parallel callers share a single `fetch_fx_rate` call (`metrics:fetches == 1`), released the lock in `finally:` for 404 safety, and applied `ttl_for(pair)` jitter."
+twist:
+  lc: 9884
+  title: Review a gaming leaderboard PR with concurrent cache stampede and synchronized fixed TTLs
+  why: Reviewing a stampede-prone endpoint reveals missing single-flight locks and zero-jitter herd expiry bugs.
+lab:
+  domain: fx exchange rates
+  fixtures: [fake_redis]
+  scenarios:
+  - name: ten concurrent cold misses trigger only one upstream fetch
+    concurrent: 10
+    steps:
+    - request:
+        method: GET
+        path: /rates/EURUSD
+      expect:
+        status: 200
+        json_equals: {pair: EURUSD, rate: "1.0850"}
+    status_counts:
+      "200": 10
+    redis:
+      "metrics:fetches:EURUSD": "1"
+  - name: sequential repeat read stays cached
+    steps:
+    - request:
+        method: GET
+        path: /rates/GBPUSD
+      expect:
+        status: 200
+    - request:
+        method: GET
+        path: /rates/GBPUSD
+      expect:
+        status: 200
+    redis:
+      "metrics:fetches:GBPUSD": "1"
+  - name: missing pair returns 404 without hanging subsequent request
+    steps:
+    - request:
+        method: GET
+        path: /rates/NOPE
+      expect:
+        status: 404
+    - request:
+        method: GET
+        path: /rates/EURUSD
+      expect:
+        status: 200
+        json_equals: {pair: EURUSD, rate: "1.0850"}
+  - name: quote refreshes cleanly after ttl_for window
+    hidden: true
+    steps:
+    - request:
+        method: GET
+        path: /rates/USDJPY
+      expect:
+        status: 200
+    - advance: 95
+    - request:
+        method: GET
+        path: /rates/USDJPY
+      expect:
+        status: 200
+    redis:
+      "metrics:fetches:USDJPY": "2"

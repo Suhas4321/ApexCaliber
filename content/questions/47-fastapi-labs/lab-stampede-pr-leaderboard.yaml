@@ -1,0 +1,250 @@
+slug: lab-stampede-pr-leaderboard
+lc: 9884
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch two stampede bugs in a gaming leaderboard PR: missing single-flight lock on concurrent cold misses and missing TTL jitter causing simultaneous key expiry."
+  brute_force: "Testing only one sequential GET /leaderboards/chess request."
+  brute_force_complexity: "Fires 10 duplicate expensive leaderboard loads under bursts and expires every warm game board on the exact same second."
+  key_insight: "Guard misses with `r.set(lock_k, '1', nx=True, ex=10)` so only 1 caller executes `load_board`, and pass `ttl_for(game)` jittered expiry instead of fixed `BASE_TTL`."
+  real_world: "Multiplayer gaming leaderboards refreshing high-read rankings without cascading DB overloads."
+statement:
+  clean: |-
+    An AI-assisted pull request caches rankings for a gaming leaderboard service (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: after warming several game boards together, all boards expired on the exact same second while concurrent player refreshes hammered the ranking query ten times per miss.
+  trigger_keywords:
+  - "gaming leaderboard"
+  - "rankings"
+  examples:
+  - input: '10 concurrent GET /leaderboards/chess requests'
+    output: 'All 10 return 200 OK; metrics:loads:chess == 1'
+    explanation: Single-flight locking collapses parallel misses into one ranking computation.
+  constraints:
+  - "Ten concurrent cold GET /leaderboards/{game} calls trigger only 1 load_board execution"
+  - "Warm leaderboards use staggered TTLs via ttl_for(game) so not all games expire together right after 62s"
+  - "Missing games still return 404 cleanly"
+constraint_quiz:
+  prompt: "Why did `metrics:loads:chess` equal `10` under `concurrent: 10` in the broken PR?"
+  options:
+  - "Because all 10 coroutines read `None` from Redis before any finished loading and lacked a `SET NX` single-flight lock"
+  - "Because Redis runs `load_board` inside `r.get`"
+  - "Because FastAPI repeats `GET` handlers 10 times"
+  answer: 0
+  explanation: "Without a mutual-exclusion single-flight lock, concurrent cold misses all run the backend load in parallel."
+pattern_quiz:
+  prompt: Why did both `"chess"` and `"go"` expire together at `62s` in the broken PR despite `ttl_for` existing?
+  options:
+  - "Because `r.set` used constant `ex=BASE_TTL` (60s) instead of staggered `ex=ttl_for(game)`"
+  - "Because `r.set` deletes keys every 60ms"
+  - "Because JSON payloads halve TTL values"
+  answer: 0
+  explanation: "Fixed TTLs synchronize expiration across batched writes; `ttl_for` staggers expiry over time."
+function:
+  name: app
+starter_code: |
+  import asyncio
+  import json
+  import redis.asyncio as redis
+  from fastapi import FastAPI, HTTPException
+
+  app = FastAPI()
+  r = redis.Redis(decode_responses=True)
+  BASE_TTL = 60
+  BOARDS = {
+      "chess": [{"player": "ada", "elo": 2100}],
+      "go": [{"player": "ravi", "elo": 1950}],
+      "poker": [{"player": "meera", "elo": 1800}],
+  }
+
+
+  def ttl_for(game: str) -> int:
+      return BASE_TTL + 1 + (sum(ord(c) for c in game) % 30)
+
+
+  async def load_board(game: str) -> dict:
+      await r.incr(f"metrics:loads:{game}")
+      await asyncio.sleep(0)
+      if game not in BOARDS:
+          raise HTTPException(404, detail="game not found")
+      return {"game": game, "top": BOARDS[game]}
+
+
+  @app.get("/leaderboards/{game}")
+  async def get_board(game: str):
+      cache_k = f"lb:{game}"
+      cached = await r.get(cache_k)
+      if cached is not None:
+          return json.loads(cached)
+      payload = await load_board(game)
+      await r.set(cache_k, json.dumps(payload), ex=BASE_TTL)
+      return payload
+hints:
+- "Test 10 concurrent misses on cold `chess`, and warm `chess` + `go` together then advance `62` seconds to see whether all expire together."
+- "Coalesce concurrent misses so only one worker queries `load_board` while others read the populated cache, and vary cache lifetimes with the provided helper; see the Docs tab."
+- "Wrap misses with a loop acquiring `await r.set(f\"lock:lb:{game}\", \"1\", nx=True, ex=10)` (deleting it in `finally:`) and waiters polling `r.get(cache_k)` after `asyncio.sleep(0)`, and swap `ex=BASE_TTL` for `ex=ttl_for(game)`."
+solution:
+  code: |
+    import asyncio
+    import json
+    import redis.asyncio as redis
+    from fastapi import FastAPI, HTTPException
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    BASE_TTL = 60
+    BOARDS = {
+        "chess": [{"player": "ada", "elo": 2100}],
+        "go": [{"player": "ravi", "elo": 1950}],
+        "poker": [{"player": "meera", "elo": 1800}],
+    }
+
+
+    def ttl_for(game: str) -> int:
+        return BASE_TTL + 1 + (sum(ord(c) for c in game) % 30)
+
+
+    async def load_board(game: str) -> dict:
+        await r.incr(f"metrics:loads:{game}")
+        await asyncio.sleep(0)
+        if game not in BOARDS:
+            raise HTTPException(404, detail="game not found")
+        return {"game": game, "top": BOARDS[game]}
+
+
+    @app.get("/leaderboards/{game}")
+    async def get_board(game: str):
+        cache_k = f"lb:{game}"
+        cached = await r.get(cache_k)
+        if cached is not None:
+            return json.loads(cached)
+        lock_k = f"lock:lb:{game}"
+        for _ in range(30):
+            if await r.set(lock_k, "1", nx=True, ex=10):
+                try:
+                    cached = await r.get(cache_k)
+                    if cached is not None:
+                        return json.loads(cached)
+                    payload = await load_board(game)
+                    await r.set(cache_k, json.dumps(payload), ex=ttl_for(game))
+                    return payload
+                finally:
+                    await r.delete(lock_k)
+            await asyncio.sleep(0)
+            cached = await r.get(cache_k)
+            if cached is not None:
+                return json.loads(cached)
+        raise HTTPException(503, detail="leaderboard warmup timeout")
+  explanation: "Adding a `SET NX EX` single-flight loop reduces concurrent miss loads from 10 to 1, and passing `ex=ttl_for(game)` avoids herd expiration."
+  time: O(1)
+  space: O(1)
+pitch_script: "I caught two cache-stampede flaws in the leaderboard PR: wrapped `load_board` in a `SET NX EX` single-flight lock so 10 concurrent misses fire 1 load instead of 10, and replaced fixed `ex=BASE_TTL` with `ex=ttl_for(game)` so boards stagger expiration cleanly."
+twist:
+  lc: 9883
+  title: Implement fintech FX quoting single-flight cache protection from scratch
+  why: Building the lock winner, waiter poll, and `finally` release yourself solidifies single-flight patterns.
+review:
+  base_code: |
+    import asyncio
+    import json
+    import redis.asyncio as redis
+    from fastapi import FastAPI, HTTPException
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    BASE_TTL = 60
+    BOARDS = {
+        "chess": [{"player": "ada", "elo": 2100}],
+        "go": [{"player": "ravi", "elo": 1950}],
+        "poker": [{"player": "meera", "elo": 1800}],
+    }
+
+
+    def ttl_for(game: str) -> int:
+        return BASE_TTL + 1 + (sum(ord(c) for c in game) % 30)
+
+
+    async def load_board(game: str) -> dict:
+        await r.incr(f"metrics:loads:{game}")
+        await asyncio.sleep(0)
+        if game not in BOARDS:
+            raise HTTPException(404, detail="game not found")
+        return {"game": game, "top": BOARDS[game]}
+
+
+    @app.get("/leaderboards/{game}")
+    async def get_board(game: str):
+        cache_k = f"lb:{game}"
+        cached = await r.get(cache_k)
+        if cached is not None:
+            return json.loads(cached)
+        lock_k = f"lock:lb:{game}"
+        for _ in range(30):
+            if await r.set(lock_k, "1", nx=True, ex=10):
+                try:
+                    cached = await r.get(cache_k)
+                    if cached is not None:
+                        return json.loads(cached)
+                    payload = await load_board(game)
+                    await r.set(cache_k, json.dumps(payload), ex=ttl_for(game))
+                    return payload
+                finally:
+                    await r.delete(lock_k)
+            await asyncio.sleep(0)
+            cached = await r.get(cache_k)
+            if cached is not None:
+                return json.loads(cached)
+        raise HTTPException(503, detail="leaderboard warmup timeout")
+bugs:
+- line: 34
+  label: Cold cache miss runs load_board without SET NX EX single-flight lock
+  fails: ten concurrent misses load chess board once
+- line: 35
+  label: Constant ex=BASE_TTL expires all warmed game leaderboards simultaneously
+  fails: staggered TTL avoids simultaneous expiration after 62s
+lab:
+  domain: gaming leaderboard
+  fixtures: [fake_redis]
+  scenarios:
+  - name: ten concurrent misses load chess board once
+    concurrent: 10
+    steps:
+    - request:
+        method: GET
+        path: /leaderboards/chess
+      expect:
+        status: 200
+        json_subset: {game: chess}
+    status_counts:
+      "200": 10
+    redis:
+      "metrics:loads:chess": "1"
+  - name: staggered TTL avoids simultaneous expiration after 62s
+    steps:
+    - request:
+        method: GET
+        path: /leaderboards/chess
+      expect:
+        status: 200
+    - request:
+        method: GET
+        path: /leaderboards/go
+      expect:
+        status: 200
+    - advance: 62
+    - request:
+        method: GET
+        path: /leaderboards/go
+      expect:
+        status: 200
+    redis:
+      "metrics:loads:go": "1"
+  - name: unknown game returns 404
+    hidden: true
+    steps:
+    - request:
+        method: GET
+        path: /leaderboards/nope
+      expect:
+        status: 404
