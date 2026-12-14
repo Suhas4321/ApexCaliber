@@ -1,0 +1,163 @@
+id: dbms-m10-multi-leader-conflicts-crdt
+track: dbms
+module: dbms-m10
+title: "Multi-leader conflicts and merge rules"
+summary: Multi-leader replication accepts writes in multiple locations at once, creating concurrent conflicts. Choose an explicit merge rule (LWW, set union, per-node counters, or human prompt) instead of silent overwrites.
+tier: B
+level: builder
+fast_track: false
+position: 3
+minutes: 7
+prereqs: [dbms-m10-replication-lag-guarantees]
+as_of: "2026-12"
+sources:
+- title: PostgreSQL docs, "Logical Replication"
+  url: https://www.postgresql.org/docs/current/logical-replication.html
+- title: Redis docs, "Replication"
+  url: https://redis.io/docs/latest/operate/oss_and_system_admins/replication/
+
+question: "Two users offline on separate continents add different tags and increment counters on the same note before syncing. When both leaders swap logs later, which update survives without dropping the other?"
+
+idea:
+  text: |-
+    Multi-leader setups accept writes across regions or offline devices. Two leaders can change the same item before updates arrive. That creates a **write conflict**.
+
+    Instead of crashing or dropping edits randomly, choose an explicit merge rule. **Last-write-wins (LWW)** picks the higher timestamp and silently deletes the loser.
+
+    **CRDT** structures avoid losing edits cleanly. **Set union** keeps both tag additions, **per-node counters** merge via element-wise `max`, and manual sibling retention asks a human to resolve.
+  figure:
+    kind: table
+    alt: "One concurrent write conflict across four merge strategies: LWW drops the older edit; set union merges both sets; per-node G-counter sums element-wise max counts; sibling resolution keeps both versions for human selection."
+    caption: "Four intentional merge rules for the same concurrent conflict."
+    tables:
+    - title: "four conflict merge rules"
+      columns: [merge rule, concurrent inputs (A vs B), merged result]
+      highlight: [merged result]
+      rows:
+      - cells: ["last-write-wins", "title='v1'@10 vs 'v2'@12", "'v2' kept ('v1' lost)"]
+      - cells: ["set union (OR/G-Set)", "{milk} vs {eggs}", "{eggs, milk}"]
+      - cells: ["per-node counter", "{a:3, b:1} vs {a:2, b:4}", "{a:3, b:4} -> total 7"]
+      - cells: ["human siblings", "'blue' vs 'green'", "keep both and prompt user"]
+
+analogy:
+  text: |-
+    Imagine two branch libraries letting editors mark up separate copies of one book offline. When both logbooks return, one page shows conflicting notes from Tuesday morning.
+
+    Tearing out the earlier page is last-write-wins. Stapling both new tags onto the back sheet matches set union, while keeping separate branch tick columns matches a CRDT counter.
+  breaks: Human editors debate messy phrasing slowly. Mathematical CRDT merges stay commutative and associative, so replicas reach the exact same final state regardless of message arrival order.
+
+example:
+  text: |-
+    Suppose Region A has counts `{"us": 3, "eu": 1}` and Region B has `{"us": 2, "eu": 4}`. Both replicas exchange snapshots across an unreliable link.
+
+    Taking the sum per key (`5 + 5 = 10`) double-counts duplicate updates. Taking element-wise `max` (`{"us": 3, "eu": 4}`) converges to total `7` no matter how often messages replay.
+  figure:
+    kind: bars
+    alt: "Merged counter total across two snapshots {us: 3, eu: 1} and {us: 2, eu: 4}: naive addition inflates to 10 across replays, while element-wise max CRDT converges stably to 7."
+    caption: "Naive sum double-counts replayed states, whereas per-node max stays idempotent at 7."
+    unit: plain
+    bars:
+    - {label: "CRDT max merge", value: 7}
+    - {label: "Naive sum replay", value: 10}
+
+visual:
+  intro: Merging out-of-order multi-leader snapshots `{A, B, C}` must yield identical outputs under any arrival order or replay.
+  figure:
+    kind: table
+    alt: "Order independence across sync orders: A then B then C yields the same union {b, c, x}, counter total 9, and LWW winner 'c' as C then A then B."
+    caption: "Commutative, associative, and idempotent merges converge regardless of delivery order."
+    tables:
+    - title: "convergence across arrival order"
+      columns: [sync order, merged tags, counter total]
+      highlight: [merged tags]
+      rows:
+      - cells: ["A -> B -> C", "[b, c, x]", "9"]
+      - cells: ["C -> B -> A", "[b, c, x]", "9"]
+      - cells: ["A -> A -> C -> B", "[b, c, x]", "9"]
+  predict:
+  - prompt: "Two offline tablets update shared tag sets and per-device counters. Tablet 1 syncs before Tablet 2 on Laptop X, while Laptop Y receives Tablet 2 first. Why do both laptops reach the exact same state?"
+    choices:
+    - "Because set union and element-wise `max` are commutative, associative, and idempotent"
+    - "Because TCP guarantees global ordering across unrelated laptops"
+    - "Because last-write-wins drops Tablet 1's counter automatically"
+    answer: 0
+    reveal: "When merge operations obey commutativity, associativity, and idempotency, delivery order and duplicate deliveries cannot change the converged state."
+
+real_life:
+  use: |-
+    Keep single-leader writes whenever one region can handle writes. Add multi-leader replication only when offline edits or multi-datacenter write latency demand it.
+
+    When you must support multi-leader writes, pick conflict-free types per field rather than applying blanket last-write-wins everywhere. Document which fields can lose updates under clock skew.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative warehouse inventory app, two tablets added stock adjustments offline into one plain integer `qty` field with LWW sync. Syncing later overwrote earlier pallet counts silently whenever a clock sat seconds behind.
+
+      Splitting `qty` into per-tablet monotonic counters merged by `max` preserved every warehouse scan across retries and partitions cleanly.
+
+engineer_note: "Real-world note: PostgreSQL logical replication leaves conflict resolution to custom triggers or extensions, whereas production CRDTs handling *deletes* (like OR-Sets with tombstones or observed-remove tags) add metadata beyond plain grow-only set unions."
+
+checks:
+- prompt: "Why can last-write-wins (LWW) silently drop valid user data even when wall clocks are synced within milliseconds?"
+  choices:
+  - "Concurrent edits within that millisecond window still collide, and LWW permanently discards the smaller timestamp's write without warning"
+  - "LWW refuses to replicate rows carrying timestamps"
+  - "LWW blocks both writes on every primary forever"
+  answer: 0
+  explanation: "By definition, LWW chooses only one winner between concurrent modifications, silently overwriting the losing mutation."
+- prompt: "Two nodes track page likes in a shared dict `{\"n1\": count1, \"n2\": count2}`. Why does merging snapshots by adding counts instead of taking `max` fail in production?"
+  choices:
+  - "Network retries re-delivering the same snapshot keep adding the same increments repeatedly (`double counting`)"
+  - "Because Python dictionaries cannot add integers across JSON"
+  - "Because `max` only merges timestamps, never integers"
+  answer: 0
+  explanation: "Addition is not idempotent (`a + a != a`), whereas `max(a, a) == a` handles duplicate sync messages safely."
+
+deck:
+- level: core
+  question: What causes write conflicts in multi-leader databases, and what are the four main ways to merge them?
+  weak: Write conflicts happen when SQL locks time out across tables.
+  s15: "Two leaders accepting concurrent edits to the same record create a conflict. Pick LWW, CRDT set union, per-node max counters, or human sibling resolution explicitly."
+  s45: |-
+    In multi-leader topologies, two datacenters or offline clients accept writes locally before replication delivers changes across nodes. When both modify the same item concurrently, replicas diverge. Teams resolve conflicts using last-write-wins (dropping losers by timestamp), CRDT structures like set unions and per-node counters that converge mathematically, or by preserving competing versions for users to merge manually.
+  followup:
+    question: How do you break ties deterministically in LWW when two writers share the exact same timestamp?
+    answer: Compare the pair `(timestamp, writer_id)` lexicographically so every replica always picks the exact same deterministic winner.
+- level: why
+  question: What three mathematical properties let a CRDT merge reach identical state regardless of message order or duplicates?
+  weak: Sequential locking, primary election, and TCP retries.
+  s15: "Commutativity (`a+b == b+a`), associativity (`(a+b)+c == a+(b+c)`), and idempotency (`a+a == a`) guarantee order-independent convergence."
+  s45: |-
+    Because asynchronous replication and offline syncing deliver updates out of order and often repeat messages after network drops, a safe merge function cannot depend on arrival sequence. Commutativity and associativity make grouping and reordering harmless, while idempotency ensures reapplying an already-seen snapshot leaves the merged state completely unchanged.
+  followup:
+    question: Can a grow-only counter support decrements directly using only `max`?
+    answer: Not cleanly with a single positive dict; a PN-Counter tracks two per-node maps (`increments` and `decrements`), merging each by `max` and taking `sum(inc) - sum(dec)`.
+- level: tradeoff
+  question: What is the main trade-off between last-write-wins and CRDT / human-resolved conflicts?
+  weak: LWW is faster because it skips replication across followers entirely.
+  s15: "LWW keeps schemas small and simple at the price of silent data loss, while CRDTs and siblings preserve concurrent edits at higher storage and metadata cost."
+  s45: |-
+    Last-write-wins needs only one extra timestamp column and works across any scalar data type, making storage compact when eventual overwrites are tolerable (such as ephemeral status flags). CRDTs eliminate silent data loss across concurrent edits, yet constrain data structures to monotonic operations or extra tombstones for deletes and per-writer vectors for counters.
+  followup:
+    question: When is manual sibling resolution better than an automated CRDT?
+    answer: On free-form documents, profile settings, or shared code edits where no automatic mathematical merge guarantees user intent.
+
+resources:
+- title: PostgreSQL docs, "Logical Replication"
+  url: https://www.postgresql.org/docs/current/logical-replication.html
+  kind: docs
+  level: builder
+  minutes: 15
+- title: Redis docs, "Replication"
+  url: https://redis.io/docs/latest/operate/oss_and_system_admins/replication/
+  kind: docs
+  level: builder
+  minutes: 12
+
+deeper:
+  summary: Book reading on multi-leader topologies and automatic conflict resolution.
+  minutes: 2
+  text: |-
+    Read *Designing Data-Intensive Applications* (2nd ed., Chapter 6) from your own copy for full coverage of multi-leader setups, local-first sync engines, and operational transformation vs CRDTs.
+
+    Even when CRDT state merges converge, remember deleted items require tombstones or causal dot contexts (`OR-Set`) if items can be removed and re-added concurrently.

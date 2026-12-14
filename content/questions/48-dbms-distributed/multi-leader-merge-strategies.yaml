@@ -1,0 +1,126 @@
+slug: multi-leader-merge-strategies
+lc: 9906
+citadel_id: sql_dbms
+brick_layer: 2
+runner_type: python_practical
+concept:
+  problem_it_solves: >-
+    Implement three concrete multi-leader conflict merge functions: deterministic last-write-wins (with
+    writer tie-breaking), set union for concurrent tags, and idempotent per-node max merging for counters.
+  brute_force: >-
+    Always overwriting replica A with replica B, or adding counter maps directly (`a[k] + b[k]`).
+  brute_force_complexity: "O(1) bug: loses concurrent writes and double-counts repeated syncs."
+  key_insight: >-
+    Pick explicit per-type merges: LWW compares `(ts, writer)`, set union returns sorted union of items, and
+    grow-only counter merges each writer slot via `max`.
+  real_world: >-
+    Multi-region user preferences, shopping cart tags, and distributed analytics counters.
+statement:
+  clean: |
+    Implement a multi-leader conflict merger:
+    `merge_replicas(rule: str, rep_a: dict, rep_b: dict) -> dict`.
+
+    Depending on `rule`:
+    1. `"lww"`: each input has `{"val": any, "ts": int, "writer": str}`.
+       Return `{"value": winning_val, "dropped_writer": losing_writer}` using the larger `(ts, writer)` pair to choose the winner.
+    2. `"set_union"`: each input has `{"items": list[str]}`.
+       Return `{"items": sorted_unique_items}` combining all entries from both replicas without losing either side's additions.
+    3. `"counter"`: each input has `{"counts": dict[str, int]}`.
+       Return `{"counts": merged_dict, "total": sum_of_merged}` combining every node counter so duplicate sync deliveries never double-count.
+  oa_story: |
+    Illustrative multi-region outage: two regional leaders merged shopping-cart item counts by adding maps directly, inflating quantities after every network retry while overwriting concurrent titles arbitrarily.
+
+    Implement all three merge functions cleanly.
+  trigger_keywords: ["merge_replicas", "rep_a", "rep_b"]
+  examples:
+    - input: 'rule="lww", rep_a={"val": "v1", "ts": 10, "writer": "us"}, rep_b={"val": "v2", "ts": 12, "writer": "eu"}'
+      output: '{"value": "v2", "dropped_writer": "us"}'
+      explanation: Timestamp 12 beats 10 cleanly, dropping writer us.
+    - input: 'rule="counter", rep_a={"counts": {"us": 3, "eu": 1}}, rep_b={"counts": {"us": 2, "eu": 4}}'
+      output: '{"counts": {"us": 3, "eu": 4}, "total": 7}'
+      explanation: Per-node max avoids double counting and converges to 7.
+  constraints:
+    - "Break equal-ts LWW ties strictly by comparing writer strings alphabetically (larger writer wins)"
+    - "Return sorted unique strings for set_union items"
+    - "Include all keys appearing in either counts map cleanly"
+constraint_quiz:
+  prompt: Why does `merge_replicas("lww", a, b)` compare `(ts, writer)` instead of keeping whichever argument came second (`rep_b`) on ties?
+  options:
+    - "Because two replicas swapping logs arrive in opposite orders (`(a, b)` vs `(b, a)`); a deterministic tie-break guarantees both converge to the exact same winner"
+    - "Because Python rejects comparing integers when timestamps tie"
+    - "Because `rep_b` always has older data"
+  answer: 0
+  explanation: Order-dependent tie breaking would leave Replica A keeping `a` while Replica B keeps `b`, causing permanent divergence.
+pattern_quiz:
+  prompt: For `"counter"`, why is merging per-node counts by summing (`a[node] + b[node]`) wrong during repeated syncs?
+  options:
+    - "Because resending the same state twice doubles already-counted increments instead of staying idempotent"
+    - "Because Python `dict` cannot hold negative counts"
+    - "Because `sum()` ignores dictionary keys"
+  answer: 0
+  explanation: Grow-only CRDT counters store cumulative per-writer totals and take `max` per writer key so repeated merges stay idempotent.
+function:
+  name: merge_replicas
+  params:
+    - {name: rule}
+    - {name: rep_a}
+    - {name: rep_b}
+starter_code: |
+  class Solution:
+      def merge_replicas(self, rule: str, rep_a: dict, rep_b: dict) -> dict:
+          # TODO: Implement "lww", "set_union", and "counter" merge strategies so
+          #       merges remain deterministic and free of duplicate-sync inflation.
+          pass
+hints:
+  - "Test equal timestamps in LWW, reverse argument order `(rep_b, rep_a)`, and merging two partial overlapping counter dictionaries."
+  - "LWW picks one side deterministically using timestamp and writer identity; set union collects every string once sorted; counters merge per writer key using the highest value observed per node."
+  - "For `'lww'`, compare `(rep_a['ts'], rep_a['writer']) >= (rep_b['ts'], rep_b['writer'])`; for `'set_union'`, return `{'items': sorted(set(rep_a['items']) | set(rep_b['items']))}`; for `'counter'`, build `{k: max(ca.get(k, 0), cb.get(k, 0)) for k in set(ca) | set(cb)}`."
+solution:
+  code: |
+    class Solution:
+        def merge_replicas(self, rule: str, rep_a: dict, rep_b: dict) -> dict:
+            if rule == "lww":
+                a_key = (rep_a["ts"], rep_a["writer"])
+                b_key = (rep_b["ts"], rep_b["writer"])
+                winner, loser = (rep_a, rep_b) if a_key >= b_key else (rep_b, rep_a)
+                return {"value": winner["val"], "dropped_writer": loser["writer"]}
+            if rule == "set_union":
+                items = sorted(set(rep_a.get("items", [])) | set(rep_b.get("items", [])))
+                return {"items": items}
+            if rule == "counter":
+                ca = rep_a.get("counts", {})
+                cb = rep_b.get("counts", {})
+                merged = {k: max(ca.get(k, 0), cb.get(k, 0)) for k in sorted(set(ca) | set(cb))}
+                return {"counts": merged, "total": sum(merged.values())}
+            return {}
+  explanation: >-
+    Tuple comparison `(ts, writer)` makes LWW deterministic across sync orders, `set` union keeps all concurrent
+    additions, and element-wise `max` merges grow-only counters idempotently.
+  time: O(N log N)
+  space: O(N)
+tests:
+  - args: ["lww", {"val": "v1", "ts": 10, "writer": "us"}, {"val": "v2", "ts": 12, "writer": "eu"}]
+    expected: {"value": "v2", "dropped_writer": "us"}
+    note: visible example 1
+  - args: ["counter", {"counts": {"us": 3, "eu": 1}}, {"counts": {"us": 2, "eu": 4}}]
+    expected: {"counts": {"eu": 4, "us": 3}, "total": 7}
+    note: visible example 2 (rejects naive counter sum 10)
+  - args: ["set_union", {"items": ["milk", "eggs"]}, {"items": ["milk", "bread"]}]
+    expected: {"items": ["bread", "eggs", "milk"]}
+    note: set union preserves concurrent additions
+  - args: ["lww", {"val": "alpha", "ts": 20, "writer": "a"}, {"val": "beta", "ts": 20, "writer": "z"}]
+    expected: {"value": "beta", "dropped_writer": "a"}
+    note: hidden equal-ts tie breaks deterministically by writer
+  - args: ["lww", {"val": "beta", "ts": 20, "writer": "z"}, {"val": "alpha", "ts": 20, "writer": "a"}]
+    expected: {"value": "beta", "dropped_writer": "a"}
+    note: hidden reversed order produces identical winner
+  - args: ["counter", {"counts": {"us": 5}}, {"counts": {"eu": 2}}]
+    expected: {"counts": {"eu": 2, "us": 5}, "total": 7}
+    note: hidden disjoint node keys merge cleanly
+pitch_script: >-
+  I implemented deterministic tuple comparison `(ts, writer)` for last-write-wins, sorted set union for tags,
+  and element-wise max across all keys for per-node counters so reversed or duplicated syncs never inflate totals.
+twist:
+  lc: 9907
+  title: Verify multi-snapshot convergence across arbitrary out-of-order deliveries
+  why: Replaying multiple out-of-order and duplicated snapshots tests full CRDT commutativity and idempotency.

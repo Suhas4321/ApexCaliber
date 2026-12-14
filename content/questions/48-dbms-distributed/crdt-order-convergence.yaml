@@ -1,0 +1,128 @@
+slug: crdt-order-convergence
+lc: 9907
+citadel_id: sql_dbms
+brick_layer: 2
+runner_type: python_practical
+concept:
+  problem_it_solves: >-
+    Verify and enforce state convergence when multiple out-of-order and duplicated multi-leader snapshots
+    arrive across unstable networks.
+  brute_force: >-
+    Replacing local state directly with the last snapshot in the list, or summing per-node counters across replays.
+  brute_force_complexity: "O(N) bug: arrival order changes final results and duplicate deliveries double-count."
+  key_insight: >-
+    Compose commutative, associative, and idempotent state joins across all incoming snapshots so any order
+    or duplication yields identical `"tags"`, `"counts"`, `"total"`, and `"latest_val"`.
+  real_world: >-
+    Local-first mobile notes, edge IoT state replication, and CRDT gossip synchronization protocols.
+statement:
+  clean: |
+    Implement a state-convergence accumulator:
+    `converge_states(snapshots: list[dict]) -> dict`.
+
+    Each entry in `snapshots` represents a replica state containing:
+    - `"tags"`: list of string tags present on that replica
+    - `"counts"`: dictionary mapping writer node IDs to cumulative integer counts
+    - `"latest"`: `{"val": str, "ts": int, "writer": str}` tracking a scalar status
+
+    Merge every snapshot into one converged dictionary:
+    - `"tags"`: sorted list of all unique tags across all snapshots
+    - `"counts"`: merged dictionary keeping each node's non-lossy cumulative count without double-counting duplicate snapshots
+    - `"total"`: integer sum of all merged counts
+    - `"latest_val"`: `"val"` chosen deterministically by largest `(ts, writer)` (or `""` if `snapshots` is empty)
+  oa_story: |
+    Illustrative local-first sync failure: two laptops received the same three offline edits in opposite orders
+    and ended up displaying different tag lists and inflated view totals.
+
+    Write `converge_states` so any permutation or duplicate replay of snapshots converges identically.
+  trigger_keywords: ["converge_states", "snapshots", "latest_val"]
+  examples:
+    - input: 'snapshots=[{"tags": ["b"], "counts": {"n1": 4, "n2": 1}, "latest": {"val": "draft", "ts": 10, "writer": "n1"}}, {"tags": ["c", "x"], "counts": {"n1": 2, "n2": 5}, "latest": {"val": "live", "ts": 15, "writer": "n2"}}]'
+      output: '{"tags": ["b", "c", "x"], "counts": {"n1": 4, "n2": 5}, "total": 9, "latest_val": "live"}'
+      explanation: Union combines all tags, element-wise max stabilizes counts at 9, and ts 15 wins status.
+  constraints:
+    - "Permuting or duplicating entries in snapshots must return the exact same result"
+    - "Empty snapshots input returns {'tags': [], 'counts': {}, 'total': 0, 'latest_val': ''}"
+constraint_quiz:
+  prompt: What fails if `converge_states` picks the scalar `"latest_val"` from `snapshots[-1]` instead of comparing `(ts, writer)`?
+  options:
+    - "Reversing `snapshots` changes `latest_val`, violating order-independent convergence"
+    - "Python refuses indexing lists with `-1`"
+    - "`tags` becomes unsorted"
+  answer: 0
+  explanation: Order-independent convergence requires choosing the deterministic maximum `(ts, writer)` rather than relying on list arrival position.
+pattern_quiz:
+  prompt: Why do duplicated snapshots `[A, A, B]` produce the exact same result as `[B, A]`?
+  options:
+    - "Because set union, element-wise `max`, and maximum `(ts, writer)` are all commutative and idempotent"
+    - "Because Python dictionaries drop duplicate list elements before iteration"
+    - "Because `total` always counts unique snapshots only"
+  answer: 0
+  explanation: Applying an idempotent, commutative join (`S v S = S` and `A v B = B v A`) guarantees replicas reach identical state regardless of message order or retries.
+function:
+  name: converge_states
+  params:
+    - {name: snapshots}
+starter_code: |
+  class Solution:
+      def converge_states(self, snapshots: list[dict]) -> dict:
+          # TODO: Merge all incoming snapshots into one order-independent, duplicate-safe
+          #       state holding tags, counts, total, and deterministic latest_val.
+          pass
+hints:
+  - "Test feeding the exact same two or three snapshots in forward order, reversed order, and with duplicate entries repeated."
+  - "Combine tags via set union, accumulate per-node counts without addition across snapshots, and track the single best status entry across the whole batch."
+  - "Accumulate `tags_set.update(s['tags'])`, `counts[k] = max(counts.get(k, 0), v)`, and track `best_key = (ts, writer)` to pick `latest_val` cleanly."
+solution:
+  code: |
+    class Solution:
+        def converge_states(self, snapshots: list[dict]) -> dict:
+            tags: set[str] = set()
+            counts: dict[str, int] = {}
+            best_key: tuple[int, str] | None = None
+            latest_val = ""
+            for snap in snapshots:
+                tags.update(snap.get("tags", []))
+                for node, val in snap.get("counts", {}).items():
+                    if node not in counts or val > counts[node]:
+                        counts[node] = val
+                lat = snap.get("latest")
+                if lat is not None:
+                    cand = (lat["ts"], lat["writer"])
+                    if best_key is None or cand > best_key:
+                        best_key = cand
+                        latest_val = lat["val"]
+            return {
+                "tags": sorted(tags),
+                "counts": dict(sorted(counts.items())),
+                "total": sum(counts.values()),
+                "latest_val": latest_val,
+            }
+  explanation: >-
+    Folding tags by union, counts by element-wise `max`, and scalar state by `(ts, writer)` yields an
+    associative, commutative, and idempotent join that converges cleanly under any delivery order.
+  time: O(S * K + T log T)
+  space: O(T + N)
+tests:
+  - args: [[{"tags": ["b"], "counts": {"n1": 4, "n2": 1}, "latest": {"val": "draft", "ts": 10, "writer": "n1"}}, {"tags": ["c", "x"], "counts": {"n1": 2, "n2": 5}, "latest": {"val": "live", "ts": 15, "writer": "n2"}}]]
+    expected: {"tags": ["b", "c", "x"], "counts": {"n1": 4, "n2": 5}, "total": 9, "latest_val": "live"}
+    note: visible order A then B
+  - args: [[{"tags": ["c", "x"], "counts": {"n1": 2, "n2": 5}, "latest": {"val": "live", "ts": 15, "writer": "n2"}}, {"tags": ["b"], "counts": {"n1": 4, "n2": 1}, "latest": {"val": "draft", "ts": 10, "writer": "n1"}}]]
+    expected: {"tags": ["b", "c", "x"], "counts": {"n1": 4, "n2": 5}, "total": 9, "latest_val": "live"}
+    note: hidden reversed order B then A converges identically (rejects last-snapshot wins)
+  - args: [[{"tags": ["b"], "counts": {"n1": 4, "n2": 1}, "latest": {"val": "draft", "ts": 10, "writer": "n1"}}, {"tags": ["b"], "counts": {"n1": 4, "n2": 1}, "latest": {"val": "draft", "ts": 10, "writer": "n1"}}, {"tags": ["c", "x"], "counts": {"n1": 2, "n2": 5}, "latest": {"val": "live", "ts": 15, "writer": "n2"}}]]
+    expected: {"tags": ["b", "c", "x"], "counts": {"n1": 4, "n2": 5}, "total": 9, "latest_val": "live"}
+    note: hidden duplicate snapshot replay converges identically (rejects naive summation)
+  - args: [[{"tags": ["z"], "counts": {"b": 3}, "latest": {"val": "v1", "ts": 5, "writer": "a"}}, {"tags": ["a"], "counts": {"b": 1}, "latest": {"val": "v2", "ts": 5, "writer": "b"}}]]
+    expected: {"tags": ["a", "z"], "counts": {"b": 3}, "total": 3, "latest_val": "v2"}
+    note: hidden timestamp tie breaks deterministically by writer
+  - args: [[]]
+    expected: {"tags": [], "counts": {}, "total": 0, "latest_val": ""}
+    note: hidden empty snapshot batch
+pitch_script: >-
+  I merged each snapshot using set union for tags, element-wise max for per-node counts, and `(ts, writer)`
+  comparison for status, guaranteeing identical convergence regardless of arrival order or repeated replays.
+twist:
+  lc: 9906
+  title: Implement single-pair LWW, set union, and counter merge functions
+  why: Comparing individual conflict rules highlights why LWW drops concurrent data while CRDT joins preserve it.
