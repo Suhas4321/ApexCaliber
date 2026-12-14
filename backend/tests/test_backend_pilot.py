@@ -96,3 +96,98 @@ def test_pilot1_labs_reference_stub_and_determinism(slug: str, expected_starter_
         for _ in range(5)
     ]
     assert all(r == runs[0] for r in runs[1:])
+
+
+def test_pilot2_lesson_loads_and_labs_pass_validation():
+    modules = read_curriculum(CONTENT)
+    assert check_labs(modules, CONTENT) == []
+
+    lesson_path = CONTENT / "backend" / "m4-asyncio" / "def-vs-async-def.lesson.yaml"
+    lesson = LessonV3.model_validate(yaml.safe_load(lesson_path.read_text()))
+    assert lesson.id == "backend-m4-def-vs-async-def"
+    assert lesson.lifecycle == "handler"
+    assert lesson.tier == "B"
+    assert lesson.docs_card is not None
+    for entry in lesson.docs_card.entries:
+        assert entry.url.split("/")[2] in DOCS_HOSTS
+
+    curriculum = load_curriculum(CONTENT)
+    world_slugs = {q["slug"] for w in curriculum["worlds"] for q in w["questions"]}
+    assert lesson.practice is not None and lesson.practice.labs is not None
+    assert lesson.practice.labs.transfer in world_slugs
+    assert lesson.practice.labs.review in world_slugs
+
+
+@pytest.mark.parametrize(
+    "slug,expected_starter_failures",
+    [
+        (
+            "lab-async-availability-clinic",
+            {
+                "availability merges three sources",
+                "sources run at the same time",
+                "slow clinic times out as 504",
+                "bad doctor id is 404",
+            },
+        ),
+        (
+            "lab-async-pr-courier",
+            {
+                "loop stays free",
+                "carriers run at the same time",
+                "rule: blocking_call_in_async",
+                "rule: cors_wildcard_credentials",
+            },
+        ),
+    ],
+)
+def test_pilot2_labs_reference_stub_and_determinism(slug: str, expected_starter_failures: set[str]):
+    model, content_dict = _load_lab(slug)
+    errors, _ = validate_content.validate(model)
+    assert errors == []
+
+    failing = validate_content.failed_checks(model, content_dict, model.starter_code)
+    assert expected_starter_failures <= failing
+
+    runs = [
+        _strip_timing(
+            dispatch_run(
+                runner_type="fastapi_lab",
+                code=model.solution.code,
+                content=content_dict,
+                spec={},
+                tests=[],
+                visualize=False,
+            )
+        )
+        for _ in range(5)
+    ]
+    # Keep deterministic structural fields while allowing heartbeat tick count jitter above min_heartbeat.
+    def _without_ticks(run):
+        out = dict(run)
+        res = []
+        for item in run.get("results", []):
+            entry = dict(item)
+            if isinstance(entry.get("heartbeat"), dict):
+                entry["heartbeat"] = {k: v for k, v in entry["heartbeat"].items() if k != "ticks"}
+            res.append(entry)
+        out["results"] = res
+        return out
+
+    base = _without_ticks(runs[0])
+    assert all(_without_ticks(r) == base for r in runs[1:])
+
+
+def test_pilot2_heartbeat_orders_of_magnitude():
+    from app.runner.fastapi_runner import run_fastapi_lab
+
+    clinic_model, _ = _load_lab("lab-async-availability-clinic")
+    clinic_res = run_fastapi_lab(clinic_model.solution.code, clinic_model.lab.model_dump())
+    assert clinic_res["results"][1]["heartbeat"]["ticks"] >= 100
+
+    courier_model, _ = _load_lab("lab-async-pr-courier")
+    courier_lab = courier_model.lab.model_dump()
+    async_res = run_fastapi_lab(courier_model.solution.code, courier_lab)
+    blocking_res = run_fastapi_lab(courier_model.starter_code, courier_lab)
+    assert async_res["results"][1]["heartbeat"]["ticks"] >= 100
+    assert blocking_res["results"][1]["heartbeat"]["ticks"] < 100
