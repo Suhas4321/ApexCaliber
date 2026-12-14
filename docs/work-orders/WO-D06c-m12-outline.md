@@ -1,6 +1,6 @@
 # WO-D06c outline: DBMS M12 "Faults, consensus, transactions across services, derived data" (6 lessons)
 
-> **Status: outline written 15 Dec 2026 by Claude. NOT approved. Nothing built.** Reference-first rule: the owner approves this outline before any prompt is written. Parent order: [WO-D06](./WO-D06-dbms-m10-m12-new-modules.md). Plan: [06](../curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) § 4.3, § 7.3. Book notes: [digest](../knowledge/ddia-2e-digest.md) Ch 8 to 13 (read from the learner's own copy; no book text is copied).
+> **Status: outline APPROVED by the owner 15 Dec 2026** (answers: queue after D06a, world 50 with 7 questions, scope as § 1; builder not named by the owner, so the default is Antigravity). Prompt: [WO-D06c-antigravity-prompt.md](./prompts/WO-D06c-antigravity-prompt.md). **Starts only after D06a is merged.** Parent order: [WO-D06](./WO-D06-dbms-m10-m12-new-modules.md). Plan: [06](../curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) § 4.3, § 7.3. Book notes: [digest](../knowledge/ddia-2e-digest.md) Ch 8 to 13 (read from the learner's own copy; no book text is copied).
 > **Depends on:** D06a merged (lesson 3 needs `dbms-m10-failover-split-brain` live: the validator rejects prerequisites that are not live) and D06b merged (done 15 Dec: `dbms-m11-event-sourcing-cqrs-ledger`). Branch when released: `wo/d06c-m12-faults-derived`. Folder: `content/dbms/m12-faults-derived/`.
 
 ## 0. Where M12 sits
@@ -25,7 +25,7 @@ Hooks are written by the builder (≤ 40 words, one "?", ≤ 3 sentences, unique
 
 Registry tiers already match this table (B, B, C, B, B, C). Registry prerequisites are the lesson `prereqs`.
 
-## 2. Questions for the owner (answer before release)
+## 2. Owner decisions (15 Dec: approve; defaults for what was not answered)
 
 1. **Order.** D06c waits for D06a to merge (lesson 3 needs M10 live). OK to queue D06c after D06a, or do you want lesson 3 to drop its M10 prerequisite and start now?
 2. **World.** New world `50 dbms-distributed-faults` in citadel `sql_dbms`, **7 questions** (L1 1, L2 2, L4 2, L5 1, plus 1 spare for L4). OK, or fewer?

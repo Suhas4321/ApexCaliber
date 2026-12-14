@@ -27,6 +27,11 @@ One commit per lesson **with its questions**; message `feat(content): <lesson id
 - Registry: flip each of the 6 rows `status: new` to `live` in the same commit as its lesson file.
 - `see_also` to drill labs: `grep -rn "stale-replica-kyc\|lease-fencing-payout\|shard-key-hot-spot" content/questions` first. If no lab exists, point `see_also` only at an existing backend lesson id from the registry, never at a missing id.
 
+## Also required (found in the D06b review)
+- Every non-lab question needs **3 field `stories`** and a `complexity_story` (`trigger` must be a substring of one of its `constraints`), or `test_vertical_slice_stories_and_complexity_metadata` fails. Copy the shape from `content/questions/49-dbms-storage-models/*.yaml` (merged). Stories are illustrative, with no invented numbers.
+- Never commit `backend/.venv` (use `git add` with explicit paths). Run the backend suite once and alone (about 15 min).
+- `content/dbms/track.yaml`: `dbms-m10` goes at position 11 (before `dbms-m11`); world 48.
+
 ## Hard rules (the three mistakes reviews keep finding)
 1. Task text never names the answer: question statement, constraints, hint 1 and 2, the `# TODO` comment in starter code (behaviour words only) and titles (topic names, never the trick, e.g. `Choosing a Replica`, not `Read From Leader After Write`). Only hint 3 may show code.
 2. No hard-coded counts in tests. Do not edit existing tests; if one breaks because it assumes a lesson or question count, **stop on that lesson, skip it, list the test name in the report** (Claude fixes it).
