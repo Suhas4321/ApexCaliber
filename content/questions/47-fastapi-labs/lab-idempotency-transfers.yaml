@@ -1,0 +1,242 @@
+slug: lab-idempotency-transfers
+lc: 9887
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Prevent double transfers under client retries and parallel duplicate requests using atomic Idempotency-Key claims, stored response replay, and payload mismatch checks."
+  brute_force: "Checking Redis after SQL execution or calling r.get without an upfront SET NX in_progress lock."
+  brute_force_complexity: "Double-debits accounts on parallel clicks and fails to reject altered bodies reusing an old key."
+  key_insight: "Atomically claim `idem:{key}` with `SET ... NX EX` holding `in_progress` and `sha256(body)`, execute SQL once, save `done` + serialized response, replay exact body on matching retry, and raise `422` on payload mismatch."
+  real_world: "Payment and wire transfer endpoints preventing double charges on shaky mobile networks."
+statement:
+  clean: |-
+    A fintech transfers API (illustrative) credits accounts in SQLite (`accounts` and `transfers` tables) and tracks client retries in Redis via the `Idempotency-Key` header. Fill in the `core` slot to implement `POST /transfers` so matching retries replay the original response without duplicating SQL writes, altered bodies return `422`, and parallel duplicate requests transfer money only once.
+  oa_story: |-
+    Illustrative incident: mobile users double-tapping Transfer Pay and retrying timed-out requests created duplicate wire entries because `/transfers` ran SQL unconditionally and checked Redis only after committing.
+  trigger_keywords:
+  - "fintech transfers"
+  - "Idempotency-Key"
+  examples:
+  - input: 'Two POST /transfers with Idempotency-Key: k-1 and {"to": "bob", "amount": 250}'
+    output: 'Both return 201 with identical JSON body; SQLite transfers count == 1, bob balance == 250'
+    explanation: Matching retries replay the stored response directly with zero extra DB transfers.
+  - input: 'POST /transfers with Idempotency-Key: k-1 and {"to": "bob", "amount": 900}'
+    output: '422 Unprocessable Entity'
+    explanation: Reusing an active idempotency key with a different payload is rejected cleanly.
+  constraints:
+  - "POST /transfers requires Idempotency-Key header (422 if missing) and positive amount (422 if <= 0)"
+  - "Matching retry with the same Idempotency-Key replays the exact saved response JSON without running another SQL transfer"
+  - "Reusing an Idempotency-Key with a different payload returns 422 without modifying SQL state"
+  - "Concurrent duplicate calls sharing one Idempotency-Key execute the SQL transfer only once"
+constraint_quiz:
+  prompt: Why must `POST /transfers` run `SET ... NX EX` *before* executing SQL instead of checking `r.get(key)` and calling `r.set` afterward?
+  options:
+  - "Because two simultaneous retries would both see `None` on `r.get` and execute two transfers before either saved to Redis"
+  - "Because Redis blocks `INSERT` statements unless `NX` ran first"
+  - "Because SQLite rolls back after `r.get`"
+  answer: 0
+  explanation: "An upfront atomic `SET NX EX` claim elects a single execution winner when duplicate requests arrive together."
+pattern_quiz:
+  prompt: "What protects callers when a client accidentally reuses `Idempotency-Key: k-1` for a different `amount`?"
+  options:
+  - "Storing a canonical SHA-256 hash of the first request body and returning `422` whenever a duplicate key arrives with a mismatched hash"
+  - "Silently overwriting the earlier transfer in SQLite"
+  - "Returning `201` with the new amount"
+  answer: 0
+  explanation: "Comparing canonical body hashes prevents silent data loss or unintentional reuse across distinct operations."
+function:
+  name: app
+starter_code: |
+  import asyncio
+  import hashlib
+  import json
+  import redis.asyncio as redis
+  from fastapi import FastAPI, Header, HTTPException
+  from pydantic import BaseModel
+  import labdb
+
+  app = FastAPI()
+  r = redis.Redis(decode_responses=True)
+  IDEMP_TTL = 600
+
+
+  class TransferIn(BaseModel):
+      to: str
+      amount: int
+
+
+  def hash_body(body: TransferIn) -> str:
+      return hashlib.sha256(json.dumps(body.model_dump(), sort_keys=True).encode()).hexdigest()
+
+
+  # TODO-BEGIN core
+  # TODO: Implement POST /transfers (status_code=201) requiring header Idempotency-Key:
+  #       validate body.amount > 0 (422), claim idem:{key} atomically via r.set(..., nx=True, ex=IDEMP_TTL),
+  #       run SQL credit+insert inside labdb.transaction(), store done + hash + response body,
+  #       replay stored JSON on matching retries, return 422 on hash mismatch,
+  #       and handle in_progress concurrent calls without double execution.
+  pass
+  # TODO-END core
+hints:
+- "Test four cases: missing/invalid header or amount, repeat same key + same body (1 SQL row total), repeat same key + different body (`422`), and two concurrent requests sharing one key (1 SQL row total)."
+- "Claim the key atomically as in-progress with the canonical request hash before modifying SQLite, persist the complete serialized response once done, and let concurrent waiters poll briefly or detect hash mismatches; see the Atomic Claims & Payload Hashing entries in the Docs tab."
+- "Use `claim = json.dumps({\"state\": \"in_progress\", \"hash\": h})` with `await r.set(k, claim, nx=True, ex=IDEMP_TTL)`. On win, inside `async with labdb.transaction() as tx:` update `accounts` (`rc == 0 -> 404`) and insert into `transfers`, save `{\"state\": \"done\", \"hash\": h, \"body\": res}`, deleting `k` inside `except:` before re-raising. On lose, poll `r.get(k)` up to 30 `asyncio.sleep(0)` steps checking hash (`422`) and `state == \"done\"` (`409` timeout)."
+solution:
+  code: |
+    import asyncio
+    import hashlib
+    import json
+    import redis.asyncio as redis
+    from fastapi import FastAPI, Header, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    IDEMP_TTL = 600
+
+
+    class TransferIn(BaseModel):
+        to: str
+        amount: int
+
+
+    def hash_body(body: TransferIn) -> str:
+        return hashlib.sha256(json.dumps(body.model_dump(), sort_keys=True).encode()).hexdigest()
+
+
+    # TODO-BEGIN core
+    @app.post("/transfers", status_code=201)
+    async def create_transfer(body: TransferIn, idemp: str = Header(..., alias="Idempotency-Key")):
+        if body.amount <= 0 or not idemp.strip():
+            raise HTTPException(422, detail="invalid transfer request")
+        k, h = f"idem:{idemp}", hash_body(body)
+        if await r.set(k, json.dumps({"state": "in_progress", "hash": h}), nx=True, ex=IDEMP_TTL):
+            try:
+                async with labdb.transaction() as tx:
+                    rc = await tx.execute("UPDATE accounts SET balance = balance + ? WHERE id = ?", (body.amount, body.to))
+                    if rc == 0:
+                        raise HTTPException(404, detail="recipient not found")
+                    await tx.execute("INSERT INTO transfers (idemp_key, recipient, amount) VALUES (?, ?, ?)", (idemp, body.to, body.amount))
+                res = {"idempotency_key": idemp, "to": body.to, "amount": body.amount, "status": "ok"}
+                await r.set(k, json.dumps({"state": "done", "hash": h, "body": res}), ex=IDEMP_TTL)
+                return res
+            except Exception:
+                await r.delete(k)
+                raise
+        for _ in range(30):
+            rec = json.loads(await r.get(k) or "{}")
+            if rec.get("hash") and rec.get("hash") != h:
+                raise HTTPException(422, detail="idempotency payload mismatch")
+            if rec.get("state") == "done":
+                return rec["body"]
+            await asyncio.sleep(0)
+        raise HTTPException(409, detail="request in progress")
+    # TODO-END core
+  explanation: "Atomic `SET NX EX` upfront locking + SHA-256 request hashing + full JSON caching ensures retries and concurrent duplicates execute SQL at most once while rejecting altered payloads with `422`."
+  time: O(1)
+  space: O(1)
+pitch_script: "I implemented `POST /transfers` with an atomic `SET NX EX` `in_progress` claim storing `hash_body(body)`, ran the SQL credit and ledger insert inside `labdb.transaction()`, saved the serialized response JSON for exact replays, rejected altered payloads with `422`, and cleared the claim key in `except:` on errors."
+twist:
+  lc: 9888
+  title: Review a SaaS billing charge PR with post-effect checks, missing body hash, and uncached response
+  why: Identifying post-effect idempotency flaws in PRs prevents subtle duplicate billing incidents.
+lab:
+  domain: fintech transfers
+  fixtures: [fake_redis, sqlite]
+  schema_sql: |
+    CREATE TABLE accounts (
+        id TEXT PRIMARY KEY,
+        balance INTEGER NOT NULL
+    );
+    CREATE TABLE transfers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        idemp_key TEXT NOT NULL,
+        recipient TEXT NOT NULL,
+        amount INTEGER NOT NULL
+    );
+  seed_sql: |
+    INSERT INTO accounts (id, balance) VALUES ('bob', 0);
+  rules: []
+  scenarios:
+  - name: matching retry replays exact response with single SQL transfer
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        headers: {Idempotency-Key: k-1}
+        body: {to: bob, amount: 250}
+      expect:
+        status: 201
+        json_equals: {idempotency_key: k-1, to: bob, amount: 250, status: ok}
+    - request:
+        method: POST
+        path: /transfers
+        headers: {Idempotency-Key: k-1}
+        body: {to: bob, amount: 250}
+      expect:
+        status: 201
+        json_equals: {idempotency_key: k-1, to: bob, amount: 250, status: ok}
+    db_expect:
+    - sql: SELECT COUNT(*) FROM transfers
+      rows: [[1]]
+    - sql: SELECT balance FROM accounts WHERE id = 'bob'
+      rows: [[250]]
+  - name: same key with different payload returns 422 without extra transfer
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        headers: {Idempotency-Key: k-2}
+        body: {to: bob, amount: 100}
+      expect:
+        status: 201
+    - request:
+        method: POST
+        path: /transfers
+        headers: {Idempotency-Key: k-2}
+        body: {to: bob, amount: 900}
+      expect:
+        status: 422
+    db_expect:
+    - sql: SELECT balance FROM accounts WHERE id = 'bob'
+      rows: [[100]]
+  - name: concurrent duplicate requests with same key transfer only once
+    concurrent: 2
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        headers: {Idempotency-Key: k-conc}
+        body: {to: bob, amount: 400}
+      expect:
+        status_in: [201, 409]
+    status_counts:
+      "201": 2
+    db_expect:
+    - sql: SELECT COUNT(*) FROM transfers
+      rows: [[1]]
+    - sql: SELECT balance FROM accounts WHERE id = 'bob'
+      rows: [[400]]
+  - name: key expires after 600 seconds
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        headers: {Idempotency-Key: k-exp}
+        body: {to: bob, amount: 50}
+      expect:
+        status: 201
+    - advance: 605
+    - request:
+        method: POST
+        path: /transfers
+        headers: {Idempotency-Key: k-exp}
+        body: {to: bob, amount: 50}
+      expect:
+        status: 201
+    db_expect:
+    - sql: SELECT COUNT(*) FROM transfers
+      rows: [[2]]
