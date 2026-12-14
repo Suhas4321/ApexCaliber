@@ -76,6 +76,36 @@ modules:
     tradeoffs:
     - Pessimistic row locks (`FOR UPDATE`) serialize contenders cleanly under high conflict, while optimistic `version` checks avoid holding locks during reads at the cost of caller retries on `409`.
     candidate_trap: Committing inside a loop or sharing one session across requests, wrapping an indexed column in `lower(col)` so the planner falls back to a scan, or checking a balance in Python before updating without a lock.
+- id: backend-m6
+  folder: m6-auth-security
+  title: Auth and security
+  summary: Issue opaque Redis-backed session cookies with HttpOnly, Secure, and SameSite flags, enforce tenant ownership and RBAC rules, rotate refresh tokens with reuse detection, and protect cookie endpoints against CSRF.
+  position: 6
+  cue_card:
+    elevator_pitch: Store opaque server sessions in Redis instead of trusting unsigned client payloads, lock cookies down with HttpOnly/Secure/SameSite, authorize every resource by authenticated identity and tenant, rotate refresh tokens on each use, and verify CSRF tokens in constant time.
+    pillars:
+    - Generate session and refresh IDs with `secrets.token_urlsafe`, store state in Redis with an explicit TTL (`ex`), and set `HttpOnly; Secure; SameSite; Max-Age` on cookies without leaking tokens in URLs or JSON bodies.
+    - Authorize every route from server-verified identity (`user_id`, `tenant_id`, `role`), never from request-body `role` or `owner_id`, and return `403` vs `404` intentionally to avoid cross-tenant enumeration.
+    - Rotate one-time refresh tokens atomically and revoke the entire token family if a previously spent token is replayed.
+    - Require a matching CSRF token checked with `hmac.compare_digest` on cookie-authenticated state changes, never mutating on `GET`.
+    tradeoffs:
+    - Opaque Redis sessions allow instant server-side logout and family revocation at the cost of a Redis lookup per request, whereas stateless JWTs avoid lookup hops until revocation needs a blocklist anyway.
+    candidate_trap: Putting session tokens in query parameters or JSON responses, omitting `HttpOnly` or `EX` expiry, reading `role` from request JSON, or comparing CSRF tokens with `==`.
+- id: backend-m7
+  folder: m7-caching
+  title: Caching and Redis
+  summary: Implement tenant-scoped cache-aside reads with bounded TTLs and write invalidation, collapse concurrent cache-miss stampedes using single-flight SET NX locks and TTL jitter, and choose the right Redis data structures and eviction modes.
+  position: 7
+  cue_card:
+    elevator_pitch: Always scope cache keys by tenant, bound every entry with an explicit TTL (plus jitter on shared hot keys), invalidate or update cache on writes, skip caching blind 404s, and coalesce concurrent misses so DB spikes stay O(1).
+    pillars:
+    - Include `tenant` and version in every cache key (`res:{tenant}:{id}`), set an explicit `ex` TTL, and delete the key when the underlying row mutates.
+    - Avoid blindly caching `404` results permanently or letting one tenant's cached payload leak to another tenant.
+    - Protect hot keys against expiration stampedes with `SET ... NX EX` single-flight locks and randomized TTL jitter so caches do not expire simultaneously.
+    - Match Redis commands (`GET`/`SET`/`DEL`/`INCR`/`ZADD`) to access patterns and treat Redis eviction (`allkeys-lru`) as a lossy cache rather than durable storage.
+    tradeoffs:
+    - Deleting cached entries on write (`cache-aside invalidate`) is simple and avoids racing serialized payloads from out-of-order writers, at the cost of one cache miss on the next read.
+    candidate_trap: Omitting the tenant ID from cache keys (cross-tenant data leak), forgetting `DEL` on `PUT`/`PATCH`, caching `None`/404 hits permanently, or letting 10 concurrent misses all stampede SQL simultaneously.
 - id: backend-m8
   folder: m8-rate-limiting
   title: Rate limiting and idempotency
@@ -90,3 +120,31 @@ modules:
     tradeoffs:
     - Fixed-window counters are O(1) memory in Redis but permit bursts across window edges; sliding-window or token-bucket limiters remove edge bursts at the cost of extra per-key state or commands.
     candidate_trap: Calling `await r.incr(key)` followed by `await r.expire(key, 60)` without `NX` or a pipeline—either resetting the window on every hit or leaving a TTL-less key on network drops.
+- id: backend-m9
+  folder: m9-background-queues
+  title: Background jobs, queues, and delivery guarantees
+  summary: Return 202 Accepted with pollable Location resources for long work, build idempotent at-least-once consumers bounded by Dead-Letter Queues, and write business rows and outbox events atomically in one database transaction.
+  position: 9
+  cue_card:
+    elevator_pitch: Keep HTTP handlers fast by queuing heavy jobs behind 202 Accepted + Location, pair at-least-once delivery with idempotent deduplication and DLQs, and never split DB commits from event publishing.
+    pillars:
+    - Enqueue slow exports or emails behind durable state transitions (`pending` -> `done`), returning `202 Accepted` and a `Location` status resource rather than blocking HTTP workers.
+    - "Treat message delivery as at-least-once: acknowledge messages strictly *after* side effects commit, deduplicate deliveries cleanly, and route poison messages after bounded retries to a Dead-Letter Queue (DLQ)."
+    - Write the domain mutation and its `outbox` event row inside the **same** database transaction (`transactional outbox`), letting a separate relay mark events `"sent"` only after broker publishing succeeds.
+    tradeoffs:
+    - Transactional outbox adds an extra table and relay loop yet eliminates dual-write split-brain between SQL and message brokers without requiring distributed two-phase commit.
+    candidate_trap: Returning 200 OK synchronously after long work, acknowledging queue messages before processing, retrying poison messages endlessly without a DLQ, or publishing broker events outside SQL before/after committing without an outbox.
+- id: backend-m10
+  folder: m10-testing-serving
+  title: Testing, dependency overrides, observability, and production serving
+  summary: Isolate FastAPI tests with dependency_overrides and clean per-test stores, emit structured request logs and p95/p99 latency signals, separate liveness from readiness probes, and run multi-worker servers with graceful shutdown.
+  position: 10
+  cue_card:
+    elevator_pitch: Test routes fast against isolated fakes using dependency_overrides + cleanup, observe real production behavior via structured request logs and tail-latency percentiles, and serve behind health probes and multi-worker graceful shutdown.
+    pillars:
+    - Override databases, clocks, and third-party gateways cleanly via `app.dependency_overrides` (clearing them in fixture teardown) instead of monkeypatching globals.
+    - Emit structured JSON logs carrying `X-Request-ID`, route, status, and duration alongside golden latency metrics (`p50`/`p95`/`p99`) so tail latency never hides behind averages.
+    - Keep `/healthz` shallow for process liveness, check critical dependencies in `/readyz` readiness probes, scale across CPU cores via `--workers`, and release pools inside `lifespan` shutdown.
+    tradeoffs:
+    - Running in-process mocks or `TestClient` makes suites sub-second, though migration and transaction-isolation tests still need a real engine suite.
+    candidate_trap: Leaking `app.dependency_overrides` across pytest tests, alerting only on mean latency instead of p99, putting heavy DB queries inside `/healthz` liveness, or skipping lifespan cleanup on SIGTERM.

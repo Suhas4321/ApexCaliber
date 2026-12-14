@@ -1,0 +1,219 @@
+slug: lab-csrf-pr-banking
+lc: 9880
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch three CSRF and header security flaws in an online banking PR: mutating state on GET, skipping session binding on CSRF token validation, and omitting protective HTTP response headers."
+  brute_force: "Testing only a happy transfer with valid headers without testing GET mutations, forged CSRF pairs, or response headers."
+  brute_force_complexity: "Lets cross-site images/links trigger transfers on GET, allows forged unbound CSRF tokens, and drops anti-clickjacking headers."
+  key_insight: "Restrict state changes to `POST`, compare CSRF header and cookie against `SESSIONS[session_id]['csrf']` using `hmac.compare_digest`, and attach `X-Content-Type-Options: nosniff` + `X-Frame-Options: DENY`."
+  real_world: "Consumer online banking portals protecting transfers against CSRF and iframe clickjacking."
+statement:
+  clean: |-
+    An AI-assisted pull request implements a quick transfer endpoint for an online banking portal (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: security audit caught an online banking transfer action mounted on `GET`, naive header-vs-cookie matching bypassing session checks, and missing `nosniff` / frame protection headers.
+  trigger_keywords:
+  - "online banking"
+  - "quick transfer"
+  examples:
+  - input: 'GET /transfers/quick?amount=50 (authenticated cookie)'
+    output: '405 Method Not Allowed'
+    explanation: State-changing transfers must never run on GET.
+  constraints:
+  - "GET requests to the quick transfer endpoint are rejected with 405 without transferring funds"
+  - "POST requests with unbound forged tokens or missing CSRF headers fail with 403"
+  - "Responses always carry X-Content-Type-Options: nosniff and X-Frame-Options: DENY"
+constraint_quiz:
+  prompt: Why is mounting `/transfers/quick` on `@app.get` dangerous even if query checks exist?
+  options:
+  - "External pages can trigger `GET` requests automatically via `<img>` tags, links, or prefetches—and `SameSite=Lax` allows cross-site top-level `GET` navigations"
+  - "HTTP forbids returning JSON from `POST`"
+  - "`GET` routes disable Pydantic body parsing"
+  answer: 0
+  explanation: "Safe HTTP verbs (`GET`, `HEAD`) must never mutate state because browsers issue them automatically across origins."
+pattern_quiz:
+  prompt: "Why did sending `Cookie: session_id=s-ada; csrf_token=forged` and `X-CSRF-Token: forged` succeed in the starter PR?"
+  options:
+  - "Because `x_csrf_token != csrf_cookie` checked only that header and cookie matched each other instead of comparing against `SESSIONS[session_id]['csrf']`"
+  - "Because `Cookie` overrides `X-CSRF-Token` in FastAPI"
+  - "Because `403` exceptions are ignored on `GET` requests"
+  answer: 0
+  explanation: "Unbound double-submit validation trusts attacker-chosen tokens; always compare against server session state with `hmac.compare_digest`."
+function:
+  name: app
+starter_code: |
+  import hmac
+  from fastapi import Cookie, FastAPI, Header, HTTPException, Request
+
+  app = FastAPI()
+
+  SESSIONS = {"s-ada": {"user": "ada", "csrf": "csrf-ada-9", "balance": 1000}}
+
+
+  @app.middleware("http")
+  async def security_headers(request: Request, call_next):
+      resp = await call_next(request)
+      resp.headers["X-Frame-Options"] = "SAMEORIGIN"
+      return resp
+
+
+  @app.get("/transfers/quick", status_code=200)
+  def quick_transfer(
+      amount: int = 50,
+      session_id: str | None = Cookie(default=None),
+      csrf_token: str | None = Cookie(default=None),
+      x_csrf_token: str | None = Header(default=None, alias="X-CSRF-Token"),
+  ):
+      sess = SESSIONS.get(session_id or "")
+      if not sess:
+          raise HTTPException(401, detail="unauthorized")
+      if not csrf_token or not x_csrf_token or x_csrf_token != csrf_token:
+          raise HTTPException(403, detail="invalid csrf token")
+      sess["balance"] -= amount
+      return {"user": sess["user"], "balance": sess["balance"]}
+hints:
+- "Act as the browser and as an attacker for each constraint: what is sent, and what comes back?"
+- "Check HTTP verb safety for state mutations, server-session binding with constant-time comparison, and framing/MIME response headers in the Docs tab."
+- "Add `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY` inside `security_headers`, change `@app.get` to `@app.post(\"/transfers/quick\")`, and verify `x_csrf_token` and `csrf_token` against `sess[\"csrf\"]` with `hmac.compare_digest`."
+solution:
+  code: |
+    import hmac
+    from fastapi import Cookie, FastAPI, Header, HTTPException, Request
+
+    app = FastAPI()
+
+    SESSIONS = {"s-ada": {"user": "ada", "csrf": "csrf-ada-9", "balance": 1000}}
+
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        resp = await call_next(request)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        return resp
+
+
+    @app.post("/transfers/quick", status_code=200)
+    def quick_transfer(
+        amount: int = 50,
+        session_id: str | None = Cookie(default=None),
+        csrf_token: str | None = Cookie(default=None),
+        x_csrf_token: str | None = Header(default=None, alias="X-CSRF-Token"),
+    ):
+        sess = SESSIONS.get(session_id or "")
+        if not sess:
+            raise HTTPException(401, detail="unauthorized")
+        if not csrf_token or not x_csrf_token:
+            raise HTTPException(403, detail="invalid csrf token")
+        ok_hdr = hmac.compare_digest(x_csrf_token, sess["csrf"])
+        ok_ck = hmac.compare_digest(csrf_token, sess["csrf"])
+        if not (ok_hdr and ok_ck):
+            raise HTTPException(403, detail="invalid csrf token")
+        sess["balance"] -= amount
+        return {"user": sess["user"], "balance": sess["balance"]}
+  explanation: "Switching to `POST`, binding CSRF verification to `sess['csrf']` via `hmac.compare_digest`, and adding `nosniff` + `DENY` headers closes all three security flaws."
+  time: O(1)
+  space: O(1)
+pitch_script: "I caught three security defects in the online banking PR: moved the state-changing transfer off `GET` onto `POST`, replaced unbound `!=` checking with `hmac.compare_digest` tied to `sess['csrf']`, and added `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY` in middleware."
+twist:
+  lc: 9879
+  title: Implement healthcare patient portal CSRF middleware and route validation from scratch
+  why: Building the session-bound CSRF validation and header middleware yourself reinforces every safeguard.
+review:
+  base_code: |
+    import hmac
+    from fastapi import Cookie, FastAPI, Header, HTTPException, Request
+
+    app = FastAPI()
+
+    SESSIONS = {"s-ada": {"user": "ada", "csrf": "csrf-ada-9", "balance": 1000}}
+
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        resp = await call_next(request)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        return resp
+
+
+    @app.post("/transfers/quick", status_code=200)
+    def quick_transfer(
+        amount: int = 50,
+        session_id: str | None = Cookie(default=None),
+        csrf_token: str | None = Cookie(default=None),
+        x_csrf_token: str | None = Header(default=None, alias="X-CSRF-Token"),
+    ):
+        sess = SESSIONS.get(session_id or "")
+        if not sess:
+            raise HTTPException(401, detail="unauthorized")
+        if not csrf_token or not x_csrf_token:
+            raise HTTPException(403, detail="invalid csrf token")
+        ok_hdr = hmac.compare_digest(x_csrf_token, sess["csrf"])
+        ok_ck = hmac.compare_digest(csrf_token, sess["csrf"])
+        if not (ok_hdr and ok_ck):
+            raise HTTPException(403, detail="invalid csrf token")
+        sess["balance"] -= amount
+        return {"user": sess["user"], "balance": sess["balance"]}
+bugs:
+- line: 12
+  label: Middleware returns response without X-Content-Type-Options nosniff and X-Frame-Options DENY
+  fails: valid POST transfer succeeds with security headers
+- line: 16
+  label: State-changing quick transfer exposed on GET verb
+  fails: GET transfer attempt is rejected with 405
+- line: 26
+  label: Unbound != compare accepts forged matching CSRF token pair without consulting server session
+  fails: unbound forged CSRF token fails with 403
+lab:
+  domain: online banking
+  fixtures: []
+  scenarios:
+  - name: GET transfer attempt is rejected with 405
+    steps:
+    - request:
+        method: GET
+        path: /transfers/quick
+        params: {amount: "50"}
+        headers:
+          Cookie: "session_id=s-ada; csrf_token=csrf-ada-9"
+          X-CSRF-Token: csrf-ada-9
+      expect:
+        status: 405
+  - name: valid POST transfer succeeds with security headers
+    steps:
+    - request:
+        method: POST
+        path: /transfers/quick
+        params: {amount: "50"}
+        headers:
+          Cookie: "session_id=s-ada; csrf_token=csrf-ada-9"
+          X-CSRF-Token: csrf-ada-9
+      expect:
+        status: 200
+        json_equals: {user: ada, balance: 950}
+        headers:
+          x-content-type-options: nosniff
+          x-frame-options: DENY
+  - name: unbound forged CSRF token fails with 403
+    steps:
+    - request:
+        method: POST
+        path: /transfers/quick
+        params: {amount: "50"}
+        headers:
+          Cookie: "session_id=s-ada; csrf_token=forged-1"
+          X-CSRF-Token: forged-1
+      expect:
+        status: 403
+  - name: unauthenticated POST returns 401
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /transfers/quick
+        params: {amount: "50"}
+      expect:
+        status: 401

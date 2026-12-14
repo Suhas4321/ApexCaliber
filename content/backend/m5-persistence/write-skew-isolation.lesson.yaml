@@ -1,0 +1,232 @@
+id: backend-m5-write-skew-isolation
+track: backend
+module: backend-m5
+title: "Write skew and isolation: read committed, snapshot, serializable"
+summary: "Under snapshot isolation, two transactions can read the same multi-row invariant and mutate disjoint rows cleanly. Prevent write skew with serializable isolation or explicit parent-row locking."
+tier: B
+level: builder
+fast_track: true
+position: 7
+minutes: 8
+prereqs: [backend-m5-lost-update-locking, dbms-m7-isolation-levels]
+as_of: "2026-12"
+sources:
+- title: SQLAlchemy docs, "Transactions and Connection Management"
+  url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+- title: SQLAlchemy docs, "Session Basics"
+  url: https://docs.sqlalchemy.org/en/20/orm/session_basics.html
+
+lifecycle: transaction
+lifecycle_note: Snapshot isolation misses disjoint-row write skew unless you run serializable retries or lock a shared parent row.
+
+question: "Two doctors are on call today, and hospital policy requires at least one doctor on duty. Both doctors click Go Off Duty at the same moment—each handler checks count >= 2 and updates only its own row. Why did Repeatable Read let both go off call?"
+
+idea:
+  text: |-
+    **Write skew** happens when two concurrent transactions read a shared set of rows to validate a multi-row rule, pass the check on their isolated snapshots, and then mutate **different** rows so neither triggers a first-committer-wins write-write conflict (DDIA Ch 8).
+
+    Neither `read_committed` nor `snapshot` (PostgreSQL `REPEATABLE READ`) stops write skew automatically, and plain row locks (`SELECT ... FOR UPDATE`) on only the caller's single row miss edits on sibling rows.
+
+    Stop write skew either by running under `serializable` isolation (retrying when the engine aborts on `SerializationFailure`) or by **materializing the conflict** on one shared lock target (such as `for_update=True` on a parent group row).
+  figure:
+    kind: table
+    alt: "Isolation levels against disjoint-row write skew: read committed allows skew; snapshot prevents same-key write collisions yet allows disjoint-key write skew; serializable with conflict retry or shared parent lock enforces the multi-row invariant."
+    caption: "Multi-row invariants fail under snapshot isolation when writers touch disjoint keys."
+    tables:
+    - title: "write skew across isolation levels"
+      columns: [isolation / pattern, disjoint-key writes, outcome for 2 doctors off call]
+      highlight: [outcome for 2 doctors off call]
+      rows:
+      - cells: ["read_committed", "reads latest commits at each query", "skew possible (0 on call)"]
+      - cells: ["snapshot (REPEATABLE READ)", "same consistent begin snapshot; no key overlap", "skew still occurs (0 on call)"]
+      - cells: ["serializable + retry", "detects read-write cycle at commit and aborts one", "safe (1 remains on call)"]
+      - cells: ["parent row for_update=True", "serializes both writers on one shared lock row", "safe (1 remains on call)"]
+
+analogy:
+  text: |-
+    Two roommates check the shared fridge at 6:00 PM, both see one spare carton of milk left, and each crosses a different sticky note off the shopping list—Alice crosses "buy almond milk" while Bob crosses "buy oat milk"—assuming the other kept one. Because they touched separate sticky notes, nobody noticed both cleared the same rule.
+
+    Only reviewing all notes under a mutual turn (serializable check) or grabbing the single shared clip on the fridge (materialized lock) forces the second person to pause and re-check.
+  breaks: Roommates argue slowly; database `serializable` checks track read-write dependency edges cleanly and abort the conflicting transaction with a retryable error in microseconds.
+
+example:
+  text: |-
+    In a healthcare on-call roster (`doctors`: `alice` and `bob`, both `on_call = True`), Alice's request checks `sum(on_call) >= 2` and writes `alice.on_call = False`, while Bob's concurrent request reads the same snapshot (`2` on call) and writes `bob.on_call = False`.
+
+    Running `async with db.begin("serializable") as tx:` tracks both snapshot reads (`select`) against concurrent commits; the second transaction raises `SerializationFailure` at commit, retries once cleanly, reads `1` on call, and returns `409 Conflict`.
+  figure:
+    kind: flow
+    alt: "Transactions A and B start under serializable isolation reading 2 active doctors, update disjoint doctor rows alice and bob, commit A cleanly, and abort B on read-write dependency check so retry sees 1 active doctor and returns 409."
+    caption: "Serializable isolation detects read-write dependency cycles across disjoint rows."
+    motion: dot
+    nodes:
+    - {id: snap, label: "A & B select all", sub: "both read count=2"}
+    - {id: upd, label: "write disjoint key", sub: "A->alice, B->bob"}
+    - {id: abrt, label: "B commit aborts", sub: "rw-conflict abort", accent: true}
+    - {id: ret, label: "B retries clean", sub: "sees count=1 -> 409"}
+    edges:
+    - {from: snap, to: upd}
+    - {from: upd, to: abrt, label: rw-antidependency}
+    - {from: abrt, to: ret, label: retry tx}
+
+annotated_example:
+  title: Guarding the on-call roster with serializable retries
+  domain: healthcare on-call roster
+  lines:
+  - code: "from fastapi import FastAPI, HTTPException"
+  - code: "from mvcc import db, SerializationFailure"
+    note: Exposes MVCC isolation levels and conflict exception.
+  - code: "app = FastAPI()"
+  - code: "@app.post(\"/doctors/{doc_id}/off-call\")"
+    note: Preserves at least one on-call doctor across concurrent calls.
+  - code: "async def go_off_call(doc_id: str):"
+  - code: "    for _ in range(3):"
+    note: Bound retries when serializable aborts a transaction cleanly.
+  - code: "        try:"
+  - code: "            async with db.begin(\"serializable\") as tx:"
+    note: Tracks read-set dependencies against concurrent commits.
+  - code: "                doc = await tx.get(\"doctors\", doc_id)"
+    note: Confirms caller row exists before checking group state.
+  - code: "                if doc is None:"
+  - code: "                    raise HTTPException(404, \"not found\")"
+  - code: "                on_duty = await tx.select("
+    note: Reads full active set; recorded as dependency predicate.
+  - code: "                    \"doctors\", lambda r: r[\"on_call\"]"
+  - code: "                )"
+  - code: "                if doc[\"on_call\"] and len(on_duty) <= 1:"
+    note: Blocks leaving zero doctors on call once only 1 remains.
+  - code: "                    raise HTTPException(409, \"last on call\")"
+  - code: "                await tx.put("
+  - code: "                    \"doctors\", doc_id, {\"on_call\": False}"
+  - code: "                )"
+  - code: "            return {\"id\": doc_id, \"on_call\": False}"
+    note: Normal exit commits under serializable validation.
+  - code: "        except SerializationFailure:"
+    note: Retry automatically when concurrent writer conflicts at commit.
+  - code: "            continue"
+  - code: "    raise HTTPException(409, \"concurrency conflict\")"
+
+visual:
+  intro: "Schedule exploration across 2 concurrent off-call requests (`alice` and `bob`, both initially `on_call=True`) under `snapshot` isolation vs `serializable` + retry."
+  figure:
+    kind: bars
+    alt: "Minimum doctors remaining on call after concurrent off-call requests across all schedules: snapshot drops to 0 on-call doctors due to write skew, whereas serializable preserves at least 1 doctor."
+    caption: "Doctors still on call after concurrent off-call requests (must stay >= 1)."
+    unit: plain
+    bars:
+    - {label: "snapshot isol.", value: 0}
+    - {label: "serializable", value: 1}
+  predict:
+  - prompt: "Under `snapshot` isolation, `alice` and `bob` concurrently select active doctors (both count 2), and each executes `tx.put` on their own doctor row (`alice` vs `bob`). Does snapshot's first-committer-wins check abort `bob`?"
+    choices:
+    - "No—snapshot isolation checks only write-write conflicts on the exact same row key, so disjoint updates both commit and drop active count to 0"
+    - "Yes—snapshot isolation locks the whole `doctors` table during `select`"
+    - "Yes—FastAPI rolls back the second coroutine automatically"
+    answer: 0
+    reveal: "First-committer-wins compares modified row keys (`alice` vs `bob`). Because the write sets are disjoint, snapshot commits both and breaks the group rule."
+
+real_life:
+  use: |-
+    Whenever a rule spans **multiple rows** (a sum across child rows, minimum active members, non-overlapping room bookings, unique claim checks before insert), never assume `REPEATABLE READ` (snapshot isolation) enforces it. Either enable `SERIALIZABLE` with a small retry loop on serialization errors (`40001`), or lock a shared parent row with `FOR UPDATE`.
+
+    Remember that even `SELECT ... FOR UPDATE` cannot lock nonexistent rows against `INSERT` phantoms unless you lock a pre-existing parent entity or enforce a SQL constraint (DDIA Ch 8).
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative business credit-line service, each customer had two independent credit lines (`line_a`, `line_b`) with a combined cap of `50,000`. Under snapshot isolation, parallel `30,000` draws against `line_a` and `line_b` read `0` drawn across sibling lines, updated separate keys, and both committed (`60,000` total drawn).
+
+      Switching the endpoint to `serializable` with retry—or locking the shared parent `customer` row (`for_update=True`)—stopped every multi-line overrun cleanly.
+
+engineer_note: 'Multi-row invariants fail silently under snapshot isolation when writers touch disjoint keys; reach for serializable retries or an explicit parent-row lock.'
+
+checks:
+- prompt: "Why does `SELECT ... FOR UPDATE` on a doctor's own row (`WHERE id = :doc_id`) still allow write skew when two doctors leave duty together?"
+  choices:
+  - "Each transaction locks only its own row, leaving the sibling row unlocked and letting both pass the aggregate count check before either commits"
+  - "`FOR UPDATE` unlocks rows immediately after `SELECT`"
+  - "`FOR UPDATE` converts `snapshot` into `read_committed`"
+  answer: 0
+  explanation: "Locking different rows provides zero mutual exclusion between two transactions reading the whole roster and mutating disjoint keys."
+- prompt: "What must application code always do when running transactions at `SERIALIZABLE` isolation?"
+  choices:
+  - "Catch `SerializationFailure` (SQLSTATE `40001`) and retry the whole transaction from `begin()` cleanly"
+  - "Ignore `SerializationFailure` and commit anyway"
+  - "Run each SQL query in autocommit mode outside a transaction"
+  answer: 0
+  explanation: "Serializable Snapshot Isolation guarantees safety by aborting conflicting transactions at runtime, expecting callers to retry idempotently."
+
+deck:
+- level: core
+  question: What is write skew, and how does it differ from a lost update?
+  weak: Write skew only happens on single-row integer increments.
+  s15: "In a lost update, two transactions update the same row; in write skew, they read an overlapping set of rows, check a shared invariant, and update disjoint rows."
+  s45: |-
+    In DDIA Ch 8, lost update occurs when two concurrent writers read and overwrite the exact same row/key. Write skew is subtler: two transactions query the same condition (for example, how many credit lines are drawn or which doctors are on call), verify the group invariant holds, and then mutate completely different rows. Because write sets do not intersect, Snapshot Isolation's first-committer-wins rule sees no conflict and commits both, breaking the cross-row invariant.
+  followup:
+    question: Does snapshot isolation stop same-key lost updates?
+    answer: Yes in first-committer-wins MVCC engines (such as PostgreSQL `REPEATABLE READ`), yet snapshot still allows disjoint-key write skew unless upgraded to `SERIALIZABLE`.
+- level: why
+  question: Why does locking the parent `customer` or `cluster` row with `FOR UPDATE` stop write skew even under Read Committed or Snapshot?
+  weak: Because locking the parent automatically enables `SERIALIZABLE`.
+  s15: "Taking `FOR UPDATE` on a single pre-existing parent row introduces an artificial shared write lock conflict, serializing concurrent child writes one after another."
+  s45: |-
+    Write skew slips through because transactions touch disjoint child rows. By requiring every child mutation to first lock a single pre-existing parent row (known as materializing the conflict), the second transaction must block until the first commits (or abort on snapshot stale read). Once serialized, the second transaction observes all child changes committed by the first and evaluates the multi-row sum accurately.
+  followup:
+    question: Why can locking child rows with `SELECT ... FOR UPDATE` fail if transactions `INSERT` new child rows (phantoms)?
+    answer: "Row locks only guard rows that already exist at scan time; newly inserted phantom rows cannot be locked beforehand unless you lock a parent row or run `SERIALIZABLE`."
+- level: tradeoff
+  question: What is the trade-off between `SERIALIZABLE` isolation and materializing a parent lock row?
+  weak: "`SERIALIZABLE` requires zero retries and never aborts."
+  s15: "`SERIALIZABLE` protects arbitrary cross-table invariants cleanly at the cost of handling conflict aborts and retries; parent-row `FOR UPDATE` avoids conflict aborts under contention by queueing waiters."
+  s45: |-
+    Running at `SERIALIZABLE` keeps application queries concise without designing synthetic lock tables, yet every caller must wrap transactions in safe retry loops because SSI aborts conflicting transactions cleanly. Locking a shared parent row queues contending requests cleanly in lock order with predictable latency when contention hits one specific parent, provided you avoid multi-parent deadlock cycles and keep lock scopes tiny.
+  followup:
+    question: How does `lab_mvcc.py` differ from PostgreSQL SSI (`SERIALIZABLE`)?
+    answer: "`lab_mvcc` uses a simplified commit-time read/write dependency check ported from `IsolationTimeline`, whereas PostgreSQL uses full SIREAD predicate locks across heap/index pages and SQLSTATE `40001`."
+
+docs_card:
+  title: Isolation Levels & Conflict Handling
+  as_of: "2026-12"
+  entries:
+  - signature: "async with db.begin(\"serializable\") as tx: ... except SerializationFailure:"
+    params:
+    - name: isolation
+      meaning: Supports `"read_committed"`, `"snapshot"` (repeatable read), and `"serializable"`.
+    gotcha: "`serializable` may raise `SerializationFailure` at commit; retry the whole transaction block."
+    url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+  - signature: "Session.connection(execution_options={\"isolation_level\": \"SERIALIZABLE\"})"
+    params:
+    - name: isolation_level
+      meaning: SQLAlchemy per-transaction execution option selecting PostgreSQL/engine isolation mode.
+    gotcha: "Set `isolation_level` before executing the first statement in the session."
+    url: https://docs.sqlalchemy.org/en/20/orm/session_basics.html
+
+resources:
+- title: SQLAlchemy docs, "Transactions and Connection Management"
+  url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+  kind: docs
+  level: builder
+  minutes: 10
+
+deeper:
+  summary: Write-skew materialized locks, phantoms, and `mvcc` simulator simplifications.
+  minutes: 2
+  text: |-
+    **Simulator honesty note.** `lab_mvcc` checks disjoint read/write dependencies at commit time (`serializable`) and does not simulate page-level gap locks or lock timeouts beyond deadlock detection on blocked sessions. Real PostgreSQL `SERIALIZABLE` implements Serializable Snapshot Isolation (SSI) using non-blocking `SIREAD` locks.
+
+    **Idempotency inside retry loops.** Only retry transactions whose side effects stay purely inside the rolled-back DB transaction—never place non-idempotent HTTP or payment calls inside a `SerializationFailure` retry loop.
+
+practice:
+  signals:
+  - when: 'snapshot/read_committed sums sibling rows then mutates disjoint keys'
+    think: write skew; use serializable+retry or parent for_update
+  - when: 'serializable tx leaves SerializationFailure unhandled'
+    think: 500 on rw conflict; wrap tx in bounded retry loop
+  - when: 'range check uses off-by-one boundary against total'
+    think: check inclusive ceiling <= limit across all sibling rows
+  patterns: [transactions-isolation-concurrency]
+  asked: [lab-write-skew-credit-group, lab-write-skew-pr-cluster]
+  first: lab-write-skew-credit-group
+  labs:
+    transfer: lab-write-skew-credit-group
+    review: lab-write-skew-pr-cluster

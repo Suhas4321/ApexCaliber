@@ -1,0 +1,231 @@
+slug: lab-outbox-transfers
+lc: 9895
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Eliminate phantom events and lost notifications across transfer + outbox + relay + downstream consumer steps using one atomic DB transaction, post-publish outbox updates, and consumer event_id deduplication."
+  brute_force: "Publishing to downstream directly or saving the outbox row outside the debit transaction, marking sent before publish, and skipping consumer deduplication."
+  brute_force_complexity: "Emits phantom events when debits fail with 409, loses pending events during broker errors, and applies duplicate notices on replay."
+  key_insight: "Debit `wallets`, insert `transfers`, and insert `outbox (status='pending')` in one `labdb.transaction()`; relay marks `sent` only after delivery succeeds; consumer deduplicates via `INSERT OR IGNORE INTO consumer_seen`."
+  real_world: "Ledger and payment pipelines publishing transfer-completed events to downstream billing/analytics safely."
+statement:
+  clean: |-
+    A fintech transfer service (illustrative) tracks balances (`wallets`), `transfers`, an `outbox` table, and a downstream event log (`consumer_seen`, `consumer_notices`). Fill in the `core` slot to implement `POST /transfers`, `POST /outbox/relay`, and `POST /consumer/events` so failed transfers emit zero events, relay retries survive broker outages without losing events, and duplicate event deliveries apply only once.
+  oa_story: |-
+    Illustrative incident: failed overdraft transfers still notified downstream reward systems due to split commits, while a brief broker outage caused the relay to lose queued events marked `"sent"` early.
+  trigger_keywords:
+  - "fintech transfer"
+  - "outbox"
+  examples:
+  - input: 'POST /transfers {"ref": "t-1", "account_id": "alice", "amount": 300} then POST /outbox/relay'
+    output: 'POST /transfers returns 201; relay sends 1 event and moves outbox to sent; consumer_notices count == 1'
+    explanation: Domain write and outbox insert commit atomically and relay once cleanly.
+  - input: 'POST /transfers {"ref": "t-fail", "account_id": "alice", "amount": 9999}'
+    output: '409 Conflict; outbox count == 0'
+    explanation: Rolling back the failed debit automatically discards the outbox row too.
+  constraints:
+  - "POST /transfers debits wallets (WHERE balance >= amount, 409 on failure), inserts transfers, and inserts outbox (status='pending') inside one single transaction"
+  - "Failed transfers leave zero rows in transfers and zero rows in outbox"
+  - "POST /outbox/relay?fail_broker=true raises 502 while leaving pending outbox rows intact so a later relay succeeds cleanly"
+  - "POST /consumer/events deduplicates by event_id so replaying an event inserts into consumer_notices at most once"
+constraint_quiz:
+  prompt: Why must `POST /transfers` insert the `outbox` event inside the exact same `labdb.transaction()` block as debiting `wallets`?
+  options:
+  - "So an insufficient-funds `409` or crash rolls back both the transfer and the `outbox` insert together, emitting zero phantom events"
+  - "Because SQLite forbids inserting into `outbox` outside `wallets` triggers"
+  - "Because `POST /outbox/relay` deletes failed `409` rows"
+  answer: 0
+  explanation: "Sharing one transaction boundary guarantees events exist if and only if the transfer committed."
+pattern_quiz:
+  prompt: When `POST /outbox/relay?fail_broker=true` fails with `502`, what must happen to the `outbox` row's `status`?
+  options:
+  - "It must remain `'pending'` so the next relay retry picks it up cleanly instead of losing the event forever"
+  - "It must transition to `'sent'` before attempting delivery"
+  - "It must be deleted immediately"
+  answer: 0
+  explanation: "Never mark an outbox row `'sent'` until delivery to the downstream consumer/broker succeeds."
+function:
+  name: app
+starter_code: |
+  import json
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+  import labdb
+
+  app = FastAPI()
+
+
+  class TransferIn(BaseModel):
+      ref: str
+      account_id: str
+      amount: int
+
+
+  class EventIn(BaseModel):
+      event_id: str
+      account_id: str
+      amount: int
+
+
+  async def apply_consumer_event(event_id: str, account_id: str, amount: int) -> bool:
+      async with labdb.transaction() as tx:
+          rc = await tx.execute("INSERT OR IGNORE INTO consumer_seen (event_id) VALUES (?)", (event_id,))
+          if rc == 0:
+              return False
+          await tx.execute("INSERT INTO consumer_notices (event_id, account_id, amount) VALUES (?, ?, ?)", (event_id, account_id, amount))
+          return True
+
+
+  # TODO-BEGIN core
+  # TODO: Implement POST /transfers (201), POST /outbox/relay (query param fail_broker: bool = False) and POST /consumer/events
+  #       so no transfer event is lost or applied twice, even when the broker fails.
+  pass
+  # TODO-END core
+hints:
+- "Check three invariants: failed `409` transfer leaves `outbox` empty, failed `relay?fail_broker=true` preserves `'pending'` for retry, and calling `/consumer/events` twice inserts only once."
+- "Keep the domain write and outbox row inside one atomic commit boundary, publish downstream before updating outbox status, and deduplicate by event ID downstream; check the Docs tab."
+- "Inside `async with labdb.transaction() as tx:` run conditional `UPDATE wallets`, `INSERT INTO transfers`, and `INSERT INTO outbox (event_id, payload, status) VALUES (?, ?, 'pending')`. In `relay`, fetch pending rows, raise `502` if `fail_broker`, call `await apply_consumer_event(...)`, and `UPDATE outbox SET status = 'sent'` afterward."
+solution:
+  code: |
+    import json
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+
+
+    class TransferIn(BaseModel):
+        ref: str
+        account_id: str
+        amount: int
+
+
+    class EventIn(BaseModel):
+        event_id: str
+        account_id: str
+        amount: int
+
+
+    async def apply_consumer_event(event_id: str, account_id: str, amount: int) -> bool:
+        async with labdb.transaction() as tx:
+            rc = await tx.execute("INSERT OR IGNORE INTO consumer_seen (event_id) VALUES (?)", (event_id,))
+            if rc == 0:
+                return False
+            await tx.execute("INSERT INTO consumer_notices (event_id, account_id, amount) VALUES (?, ?, ?)", (event_id, account_id, amount))
+            return True
+
+
+    # TODO-BEGIN core
+    @app.post("/transfers", status_code=201)
+    async def create_transfer(body: TransferIn):
+        if body.amount <= 0:
+            raise HTTPException(422, detail="amount must be positive")
+        eid = f"evt-{body.ref}"
+        payload = json.dumps({"account_id": body.account_id, "amount": body.amount})
+        async with labdb.transaction() as tx:
+            rc = await tx.execute("UPDATE wallets SET balance = balance - ? WHERE id = ? AND balance >= ?", (body.amount, body.account_id, body.amount))
+            if rc == 0:
+                raise HTTPException(409, detail="insufficient balance")
+            await tx.execute("INSERT INTO transfers (ref, account_id, amount) VALUES (?, ?, ?)", (body.ref, body.account_id, body.amount))
+            await tx.execute("INSERT INTO outbox (event_id, payload, status) VALUES (?, ?, 'pending')", (eid, payload))
+        return {"ref": body.ref, "event_id": eid, "status": "queued"}
+
+
+    @app.post("/outbox/relay")
+    async def relay_outbox(fail_broker: bool = False):
+        rows = await labdb.fetchall("SELECT id, event_id, payload FROM outbox WHERE status = 'pending' ORDER BY id")
+        sent = 0
+        for oid, eid, raw in rows:
+            if fail_broker:
+                raise HTTPException(502, detail="broker unavailable")
+            data = json.loads(raw)
+            await apply_consumer_event(eid, data["account_id"], data["amount"])
+            await labdb.execute("UPDATE outbox SET status = 'sent' WHERE id = ?", (oid,))
+            sent += 1
+        return {"sent": sent}
+
+
+    @app.post("/consumer/events")
+    async def consume_event(body: EventIn):
+        applied = await apply_consumer_event(body.event_id, body.account_id, body.amount)
+        return {"event_id": body.event_id, "status": "applied" if applied else "duplicate"}
+    # TODO-END core
+  explanation: "Coupling the transfer debit and pending outbox insert inside one `labdb.transaction()`, marking `sent` strictly after downstream publish succeeds, and deduplicating `event_id` in `consumer_seen` ends dual-write anomalies."
+  time: O(K)
+  space: O(K)
+pitch_script: "I eliminated dual-write drift by inserting both the transfer and its `pending` outbox event inside one `labdb.transaction()`, delaying the `UPDATE outbox SET status = 'sent'` until downstream publish succeeds so `502` broker drops recover cleanly, and deduplicating downstream events by `event_id`."
+twist:
+  lc: 9896
+  title: Review a retail loyalty PR with autocommit phantom outbox, premature sent marking, and missing event dedupe
+  why: Identifying outbox transaction boundaries and relay order bugs in existing PRs catches silent distributed corruption.
+lab:
+  domain: fintech transfer
+  fixtures: [sqlite]
+  schema_sql: |
+    CREATE TABLE wallets (
+        id TEXT PRIMARY KEY,
+        balance INTEGER NOT NULL CHECK (balance >= 0)
+    );
+    CREATE TABLE transfers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ref TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        amount INTEGER NOT NULL
+    );
+    CREATE TABLE outbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+    );
+    CREATE TABLE consumer_seen (
+        event_id TEXT PRIMARY KEY
+    );
+    CREATE TABLE consumer_notices (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        amount INTEGER NOT NULL
+    );
+  seed_sql: |
+    INSERT INTO wallets (id, balance) VALUES ('alice', 500);
+  rules: []
+  scenarios:
+  - name: failed transfer emits zero phantom outbox rows
+    steps:
+    - request: {method: POST, path: /transfers, body: {ref: t-over, account_id: alice, amount: 999}}
+      expect: {status: 409}
+    db_expect:
+    - sql: SELECT balance FROM wallets WHERE id = 'alice'
+      rows: [[500]]
+    - sql: SELECT COUNT(*) FROM outbox
+      rows: [[0]]
+  - name: broker failure during relay keeps outbox pending for retry
+    steps:
+    - request: {method: POST, path: /transfers, body: {ref: t-1, account_id: alice, amount: 200}}
+      expect: {status: 201, json_equals: {ref: t-1, event_id: evt-t-1, status: queued}}
+    - request: {method: POST, path: /outbox/relay, params: {fail_broker: "true"}}
+      expect: {status: 502}
+    - request: {method: POST, path: /outbox/relay}
+      expect: {status: 200, json_equals: {sent: 1}}
+    db_expect:
+    - sql: SELECT status FROM outbox WHERE event_id = 'evt-t-1'
+      rows: [[sent]]
+    - sql: SELECT COUNT(*) FROM consumer_notices WHERE event_id = 'evt-t-1'
+      rows: [[1]]
+  - name: duplicate consumer delivery is deduplicated by event_id
+    steps:
+    - request: {method: POST, path: /consumer/events, body: {event_id: evt-dup, account_id: alice, amount: 50}}
+      expect: {status: 200, json_equals: {event_id: evt-dup, status: applied}}
+    - request: {method: POST, path: /consumer/events, body: {event_id: evt-dup, account_id: alice, amount: 50}}
+      expect: {status: 200, json_equals: {event_id: evt-dup, status: duplicate}}
+    db_expect:
+    - sql: SELECT COUNT(*) FROM consumer_notices WHERE event_id = 'evt-dup'
+      rows: [[1]]
+  - name: non-positive transfer returns 422
+    hidden: true
+    steps:
+    - request: {method: POST, path: /transfers, body: {ref: t-0, account_id: alice, amount: 0}}
+      expect: {status: 422}

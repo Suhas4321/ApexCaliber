@@ -1,0 +1,242 @@
+id: backend-m6-refresh-rotation
+track: backend
+module: backend-m6
+title: "Refresh token rotation and reuse detection"
+summary: "Long-lived sessions pair short-lived access tokens with rotating single-use refresh tokens tied to a token family. Replaying an already-spent refresh token triggers immediate revocation of the entire family."
+tier: B
+level: builder
+fast_track: true
+position: 3
+minutes: 8
+prereqs: [backend-m6-sessions-and-tokens]
+as_of: "2026-12"
+sources:
+- title: Redis docs, "GETDEL"
+  url: https://redis.io/docs/latest/commands/getdel/
+- title: Redis docs, "SET command"
+  url: https://redis.io/docs/latest/commands/set/
+- title: FastAPI docs, "Security - First Steps"
+  url: https://fastapi.tiangolo.com/tutorial/security/first-steps/
+
+lifecycle: middleware
+lifecycle_note: Refresh endpoints atomically consume one-time refresh tokens via GETDEL, rotate a replacement, and delete the shared family key whenever a spent token is replayed.
+
+question: "A mobile app issues a 30-day refresh token and never swaps it on `/refresh`. Someone lifts that string from an old backup—why can't the server tell whether the attacker or the real phone is holding it?"
+
+idea:
+  text: |-
+    Short-lived **access tokens** minimize exposure window, while longer-lived **refresh tokens** keep mobile users logged in silently. Without **refresh token rotation**, a leaked refresh token remains valid until expiry alongside legitimate renewals.
+
+    With **single-use rotation**, every `POST /refresh` consumes the presented refresh token (`tok1`) atomically (`GETDEL`) and issues a fresh replacement (`tok2`) inside the same **token family** (`fam:{fid}`).
+
+    If `tok1` is ever presented **twice**—either stolen before or replayed after `tok2` was minted—the server cannot know which client holds the stolen copy, so **reuse detection** immediately deletes `fam:{fid}`, forcing both sessions to re-authenticate.
+  figure:
+    kind: table
+    alt: "Comparison of static refresh tokens, rotation without family revocation, and rotation with reuse detection: static lets stolen tokens mint access tokens forever; rotation without family revocation stops stale reuse only while letting attackers race or keep newer tokens; full reuse detection revokes the entire token family on duplicate use."
+    caption: "Atomic single-use rotation paired with family revocation turns token theft into an immediate logout."
+    tables:
+    - title: "refresh token security models"
+      columns: [design, old token after refresh, stolen token replayed later]
+      highlight: [stolen token replayed later]
+      rows:
+      - cells: ["static refresh token", "stays valid forever", "attacker keeps renewing silently"]
+      - cells: ["rotate only (no family)", "old token fails 401", "legit token or winner survives silently"]
+      - cells: ["rotate + GETDEL + family revoke", "single-use consumed", "entire family revoked -> both get 401"]
+
+analogy:
+  text: |-
+    Imagine tearing the top check from a numbered checkbook: each time you cash Check #1 at the bank, the teller shreds Check #1 and hands you Check #2 cleanly.
+
+    If someone later walks up with a photocopy of Check #1, the teller knows a thief copied your checkbook—and immediately freezes the entire account (`fam:{fid}`) so neither Check #1 nor Check #2 can be cashed until you show ID in person.
+  breaks: Paper checkbooks require a clerk; Redis `GETDEL` consumes the active token key atomically in one step so two concurrent `/refresh` calls race cleanly and only one ever mints the successor.
+
+example:
+  text: |-
+    In an e-commerce mobile API, `POST /login` creates family `fam:{fid}`, mints `rt-1`, stores `rt_live:rt-1` and `rt_seen:rt-1` in Redis with `TTL = 3600`. On `POST /refresh`, `await r.getdel(f"rt_live:{tok}")` claims `rt-1` atomically and rotates to `rt-2`.
+
+    If an attacker replays spent `rt-1` later, `getdel` returns `None`, `await r.get(f"rt_seen:{tok}")` finds `fid`, and `await r.delete(f"fam:{fid}")` invalidates `rt-2` on the spot so the very next refresh fails with `401`.
+  figure:
+    kind: flow
+    alt: "Login creates family fam-1 and token rt-1. Normal refresh consumes rt-1 via GETDEL and issues rt-2. Replaying spent rt-1 sees rt_seen=fam-1, deletes fam-1, causing future rt-2 refreshes to return 401."
+    caption: "Consuming rt_live with GETDEL while remembering rt_seen enables family-wide revocation on replay."
+    motion: dot
+    nodes:
+    - {id: log, label: POST /login, sub: "rt-1 in fam-1"}
+    - {id: ref, label: rotate rt-1->rt-2, sub: "GETDEL claims rt-1"}
+    - {id: rep, label: replay old rt-1, sub: "rt_seen hits fam-1", accent: true}
+    - {id: rev, label: DEL fam-1, sub: "rt-2 now gets 401"}
+    edges:
+    - {from: log, to: ref}
+    - {from: ref, to: rep, label: thief replays rt-1}
+    - {from: rep, to: rev, label: revoke family}
+
+annotated_example:
+  title: Single-use refresh rotation and family revocation in Redis
+  domain: e-commerce mobile app
+  lines:
+  - code: "import secrets"
+    note: Generates high-entropy opaque tokens per refresh cycle.
+  - code: "import redis.asyncio as redis"
+  - code: "from fastapi import FastAPI, HTTPException"
+  - code: "app = FastAPI()"
+  - code: "r = redis.Redis(decode_responses=True)"
+  - code: "TTL = 3600"
+  - code: "@app.post(\"/refresh\")"
+  - code: "async def refresh(refresh_token: str):"
+    note: Claims active token atomically so only one caller can spend it.
+  - code: "    live = await r.getdel(f\"rt_live:{refresh_token}\")"
+  - code: "    if live is None:"
+    note: Absent live key is either invalid or already-rotated replay.
+  - code: "        fam = await r.get(f\"rt_seen:{refresh_token}\")"
+  - code: "        if fam:"
+    note: Previously used token replayed -> revoke entire token family.
+  - code: "            await r.delete(f\"fam:{fam}\")"
+  - code: "        raise HTTPException(401, detail=\"invalid refresh token\")"
+  - code: "    fam, user = live.split(\":\", 1)"
+  - code: "    if not await r.get(f\"fam:{fam}\"):"
+    note: Reject even a current token if its family was already revoked.
+  - code: "        raise HTTPException(401, detail=\"family revoked\")"
+  - code: "    new_rt = secrets.token_urlsafe(32)"
+    note: Rotates to a brand-new refresh token on every exchange.
+  - code: "    new_at = secrets.token_urlsafe(24)"
+  - code: "    await r.set(f\"rt_live:{new_rt}\", f\"{fam}:{user}\", ex=TTL)"
+  - code: "    await r.set(f\"rt_seen:{new_rt}\", fam, ex=TTL)"
+    note: Tracks new token in rt_seen for future reuse detection.
+  - code: "    await r.expire(f\"fam:{fam}\", TTL)"
+  - code: "    return {\"access_token\": new_at, \"refresh_token\": new_rt}"
+    note: Client updates its stored refresh token to new_rt for next renewal.
+
+visual:
+  intro: "Token state sequence across login, valid rotation, and replay attack when tracking `rt_live:{tok}`, `rt_seen:{tok}`, and `fam:{fid}` in Redis."
+  figure:
+    kind: table
+    alt: "Step-by-step Redis state across login, rotation, replay attack, and victim check: step 1 creates rt-1 and fam-1 (200); step 2 GETDELs rt-1 and sets rt-2 (200); step 3 replays rt-1 hitting rt_seen so fam-1 is deleted (401); step 4 presents rt-2 finding fam-1 missing (401)."
+    caption: "Every token exchange advances the chain once; any replay collapses the chain."
+    tables:
+    - title: "refresh chain state"
+      columns: [step, request token, family state, HTTP response]
+      highlight: [HTTP response]
+      rows:
+      - cells: ["1. login", "(issues rt-1)", "active", "200 (rt-1)"]
+      - cells: ["2. rotate", "rt-1 (GETDEL ok)", "active", "200 (rt-2)"]
+      - cells: ["3. replay", "rt-1 (seen in fam)", "deleted (revoked)", "401 Unauthorized"]
+      - cells: ["4. victim retry", "rt-2 (fam missing)", "deleted", "401 Unauthorized"]
+  predict:
+  - prompt: "A mobile user refreshes `rt-1` cleanly and receives `rt-2`. Two minutes later, an attacker sends the stolen `rt-1` to `POST /refresh`. Next, the mobile user calls `POST /refresh` with `rt-2`. What status codes do the attacker and the legitimate user receive?"
+    choices:
+    - "Attacker gets `401`, and the legitimate user's `rt-2` also gets `401` because the replay deleted `fam:{fid}`"
+    - "Attacker gets `401`, while `rt-2` continues succeeding forever"
+    - "Attacker succeeds with `200` because `rt-1` had `TTL = 3600`"
+    answer: 0
+    reveal: "Detecting reuse of `rt-1` proves token theft happened in that device family, so deleting `fam:{fid}` immediately locks out both copies (`401`)."
+
+real_life:
+  use: |-
+    Always consume refresh tokens with an atomic one-shot operation (`GETDEL` or `DELETE` returning count inside a pipeline/transaction) rather than `GET` followed by `SET`/`DEL` so concurrent refresh retries cannot both mint active successors.
+
+    In multi-tab or flaky mobile networks, give real users a safe grace window only if documented and carefully bounded—never leave spent tokens un-rotated or omit family revocation on unexpected reuse.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative cloud CLI auth outage, a refresh endpoint returned the same static refresh token on every exchange and only rejected missing keys without deleting `fam:{fid}` on replay. Captured tokens kept minting new access tokens unchecked.
+
+      Switching to single-use rotation via `GETDEL` plus deleting `fam:{fid}` on `rt_seen` hits ended silent token cloning cleanly.
+
+engineer_note: 'Make refresh tokens single-use with atomic `GETDEL`, issue a fresh successor each time, and revoke the whole token family (`fam:{fid}`) if a spent token reappears.'
+
+checks:
+- prompt: "Why use `await r.getdel(f\"rt_live:{tok}\")` instead of `await r.get(...)` followed later by `await r.delete(...)`?"
+  choices:
+  - "`GETDEL` reads and removes the live token in one atomic Redis command so two concurrent requests with `tok` cannot both mint successors"
+  - "`GETDEL` preserves the key in Redis without deleting it"
+  - "`GETDEL` disables TTL checks"
+  answer: 0
+  explanation: "Separate `get` and `delete` yields between awaits, allowing parallel refresh calls with the same token to both succeed."
+- prompt: "After detecting reuse of a previously rotated refresh token, why revoke the entire token family instead of returning `401` only for the old token?"
+  choices:
+  - "Because either the thief already rotated first and holds the newest token, or the thief still holds a sibling—revoking the family shuts down the stolen chain too"
+  - "Because Redis deletes all users in the database unless you revoke the family"
+  - "Because `401` requires resetting Redis"
+  answer: 0
+  explanation: "You cannot tell whether the thief or the legitimate app holds the latest token in the chain, so killing the shared family stops ongoing abuse."
+
+deck:
+- level: core
+  question: How do refresh token rotation and reuse detection protect long-lived user sessions?
+  weak: Rotation just refreshes the same token string's TTL.
+  s15: "Each `/refresh` atomically invalidates the old refresh token and issues a new one in the same family; if an already-used token reappears, the server revokes the entire family immediately."
+  s45: |-
+    Long-lived refresh tokens make theft dangerous if one leaked string can mint access tokens for weeks. Single-use rotation consumes the old refresh token atomically on each use (`GETDEL`) and rotates to a new token linked to the same family (`fam:{fid}`), keeping seen token fingerprints in `rt_seen`. If anyone replays a spent token, reuse detection proves the family was cloned and deletes `fam:{fid}` so even the newest child token immediately fails with `401`.
+  followup:
+    question: What happens to a single user logged in on both a laptop and a phone if their phone's token family is revoked?
+    answer: Only the compromised device's login family (`fam:{fid}`) is revoked; their separate laptop login has its own `fam` key and remains unaffected.
+- level: why
+  question: Why store `rt_seen:{tok}` even after `rt_live:{tok}` has been consumed by `GETDEL`?
+  weak: To reuse `tok` again later on logout.
+  s15: "Without `rt_seen:{tok}`, a replayed spent token looks identical to a typo or unknown token, making family-wide theft revocation impossible."
+  s45: |-
+    Deleting `rt_live:{tok}` alone stops the old token from succeeding, yet leaves zero trace of *which family* that token once belonged to. Keeping `rt_seen:{tok} -> fid` for the family's lifetime lets the server tell the difference between a random/expired unknown string (just return `401`) and replay of a legitimate previously-rotated token (delete `fam:{fid}` and return `401`).
+  followup:
+    question: Why bind `rt_seen:{tok}` with the same TTL as the family?
+    answer: Once the refresh window naturally expires anyway, `rt_seen` keys can auto-expire without filling Redis forever.
+- level: tradeoff
+  question: What is the trade-off of strict single-use rotation on flaky mobile networks?
+  weak: Single-use rotation has zero operational downsides.
+  s15: "If a mobile app sends `/refresh` and drops connection before saving the response's new `rt-2`, retrying with `rt-1` trips reuse detection and logs the user out cleanly."
+  s45: |-
+    Strict single-use `GETDEL` prioritizes immediate theft containment over convenience: if a cellular network drops between server commit and client persistence, the client's retry with `rt-1` triggers false-positive family revocation and prompts a fresh login. Some apps add a narrow grace window for idempotent retries over bad mobile networks while still treating delayed replays as family compromise.
+  followup:
+    question: Does stateless JWT verification alone (without Redis) support refresh reuse detection?
+    answer: No—stateless JWT signatures cannot track whether a single-use refresh token was already consumed; reuse detection always needs shared server state (`Redis` or DB).
+
+docs_card:
+  title: Atomic Redis Rotation & Token State
+  as_of: "2026-12"
+  entries:
+  - signature: "await r.getdel(key)"
+    params:
+    - name: key
+      meaning: Atomically fetches the value at `key` and removes `key` so only one caller succeeds.
+    gotcha: "Pair consumed live tokens with `rt_seen:{tok}` pointing to family id for replay detection."
+    url: https://redis.io/docs/latest/commands/getdel/
+  - signature: "await r.set(key, value, ex=seconds) / await r.delete(key)"
+    params:
+    - name: ex
+      meaning: Binds token and family entries in Redis to an explicit TTL in seconds.
+    gotcha: "On reuse hit (`rt_seen`), call `await r.delete(f'fam:{fam}')` before returning `401`."
+    url: https://redis.io/docs/latest/commands/set/
+
+resources:
+- title: Redis docs, "GETDEL"
+  url: https://redis.io/docs/latest/commands/getdel/
+  kind: docs
+  level: builder
+  minutes: 5
+- title: FastAPI docs, "Security - First Steps"
+  url: https://fastapi.tiangolo.com/tutorial/security/first-steps/
+  kind: docs
+  level: beginner
+  minutes: 8
+
+deeper:
+  summary: Tier B model scope (`issue_token` scaffold vs `secrets.token_urlsafe`), plus concurrent retry nuances.
+  minutes: 2
+  text: |-
+    **Lab scaffold note.** Production code generates tokens with `secrets.token_urlsafe(32)`. Because declarative scenario tests replay concrete tokens across HTTP steps, this lesson's labs provide an `issue_token(kind)` scaffold standing in for `secrets.token_urlsafe`.
+
+    **Interactive simulator note.** This lesson currently ships at Tier B ahead of the planned `TokenRotationSimulator`.
+
+practice:
+  signals:
+  - when: 'refresh returns the same refresh token without rotating'
+    think: static token; rotate replacement and consume old
+  - when: 'refresh checks r.get without deleting old token atomically'
+    think: concurrent reuse race; claim live token via await r.getdel
+  - when: 'replay of spent token returns 401 without deleting fam:{fid}'
+    think: missing family revocation; delete fam key on rt_seen match
+  patterns: [api-contracts-encoding-evolution]
+  asked: [lab-refresh-wallet-mobile, lab-refresh-pr-cloud]
+  first: lab-refresh-wallet-mobile
+  labs:
+    transfer: lab-refresh-wallet-mobile
+    review: lab-refresh-pr-cloud

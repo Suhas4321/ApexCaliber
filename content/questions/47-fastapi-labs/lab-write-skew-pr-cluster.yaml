@@ -1,0 +1,192 @@
+slug: lab-write-skew-pr-cluster
+lc: 9870
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch a snapshot-isolation write skew defect and an off-by-one active-count threshold in a cloud node maintenance PR."
+  brute_force: "Testing only draining one node in a 3-node cluster without checking 2 concurrent drains or draining the final healthy node."
+  brute_force_complexity: "Drops active primary capacity to zero when two nodes drain concurrently or when the final node drains."
+  key_insight: "Run the maintenance transition under `serializable` isolation (with bounded retry) and reject whenever `len(active) <= 1` for an active target node."
+  real_world: "Cloud control planes draining worker/primary nodes during rolling upgrades without causing cluster blackouts."
+statement:
+  clean: |-
+    An AI-assisted pull request drains nodes from a cloud infrastructure cluster (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: rolling maintenance allowed two engineers to drain the last two active nodes simultaneously, knocking the production cluster offline with zero primaries.
+  trigger_keywords:
+  - "cloud infrastructure"
+  - "drains"
+  examples:
+  - input: 'Concurrent POST /nodes/n1/drain and POST /nodes/n2/drain (both active in prod)'
+    output: 'At least one active node remains; second request returns 409'
+    explanation: Serializable isolation prevents concurrent disjoint drains from emptying the cluster.
+  constraints:
+  - "Concurrent drains across different nodes in a cluster always leave at least one node active"
+  - "Attempting to drain the last remaining active node returns 409 without mutating state"
+  - "Draining an unknown node returns 404"
+constraint_quiz:
+  prompt: Why did concurrent `POST /nodes/n1/drain` and `POST /nodes/n2/drain` leave zero active nodes in the starter PR?
+  options:
+  - "Under `snapshot` isolation, both read `active == 2` and each updated a different node row (`n1` vs `n2`), committing without conflict"
+  - "Because `POST` requests always drain every node in the table"
+  - "Because `mvcc` ignores HTTP 409 responses"
+  answer: 0
+  explanation: "Disjoint key updates under snapshot isolation do not trigger write-write conflict errors, creating write skew."
+pattern_quiz:
+  prompt: Why did draining the single remaining active node (`len(active) == 1`) succeed instead of returning `409`?
+  options:
+  - "Because `< 1` only rejects when zero nodes are active, whereas `<= 1` blocks taking down the last active node"
+  - "Because `node_id` skipped validation"
+  - "Because FastAPI converts `< 1` to `> 1`"
+  answer: 0
+  explanation: "Before removing one active node, at least `2` must be active (`len(active) <= 1` must reject)."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException
+  from mvcc import db, SerializationFailure
+
+  app = FastAPI()
+
+
+  @app.post("/nodes/{node_id}/drain")
+  async def drain_node(node_id: str):
+      for _ in range(3):
+          try:
+              async with db.begin("snapshot") as tx:
+                  node = await tx.get("nodes", node_id, for_update=True)
+                  if node is None:
+                      raise HTTPException(404, detail="node not found")
+                  active = await tx.select(
+                      "nodes", lambda r: r["cluster"] == node["cluster"] and r["active"]
+                  )
+                  if node["active"] and len(active) < 1:
+                      raise HTTPException(409, detail="at least one node must stay active")
+                  await tx.put("nodes", node_id, {"active": False})
+              return {"node_id": node_id, "active": False}
+          except SerializationFailure:
+              continue
+      raise HTTPException(409, detail="concurrency conflict")
+hints:
+- "Test what happens both when two active nodes drain concurrently and when only one active node remains."
+- "Consider which isolation mode detects disjoint-key read-write dependencies and how many active nodes must remain before removing one; check the Isolation Levels & Conflict Handling section in the Docs tab."
+- "Change the transaction isolation to `\"serializable\"` and change the guard threshold from `< 1` to `<= 1`."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException
+    from mvcc import db, SerializationFailure
+
+    app = FastAPI()
+
+
+    @app.post("/nodes/{node_id}/drain")
+    async def drain_node(node_id: str):
+        for _ in range(3):
+            try:
+                async with db.begin("serializable") as tx:
+                    node = await tx.get("nodes", node_id, for_update=True)
+                    if node is None:
+                        raise HTTPException(404, detail="node not found")
+                    active = await tx.select(
+                        "nodes", lambda r: r["cluster"] == node["cluster"] and r["active"]
+                    )
+                    if node["active"] and len(active) <= 1:
+                        raise HTTPException(409, detail="at least one node must stay active")
+                    await tx.put("nodes", node_id, {"active": False})
+                return {"node_id": node_id, "active": False}
+            except SerializationFailure:
+                continue
+        raise HTTPException(409, detail="concurrency conflict")
+  explanation: "Switching from `snapshot` to `serializable` catches cross-row read-write cycles across disjoint nodes, and `len(active) <= 1` blocks draining the final active node."
+  time: O(N)
+  space: O(N)
+pitch_script: "I fixed two bugs in the cluster drain PR: upgraded isolation from `snapshot` to `serializable` (preserving the retry loop) to eliminate disjoint-node write skew, and fixed `< 1` to `<= 1` so draining the last active node returns `409`."
+twist:
+  lc: 9869
+  title: Implement fintech sibling credit-line draws safe against multi-line write skew
+  why: Switching between `for_update` parent locks and `serializable` retries deepens isolation intuition.
+review:
+  base_code: |
+    from fastapi import FastAPI, HTTPException
+    from mvcc import db, SerializationFailure
+
+    app = FastAPI()
+
+
+    @app.post("/nodes/{node_id}/drain")
+    async def drain_node(node_id: str):
+        for _ in range(3):
+            try:
+                async with db.begin("serializable") as tx:
+                    node = await tx.get("nodes", node_id, for_update=True)
+                    if node is None:
+                        raise HTTPException(404, detail="node not found")
+                    active = await tx.select(
+                        "nodes", lambda r: r["cluster"] == node["cluster"] and r["active"]
+                    )
+                    if node["active"] and len(active) <= 1:
+                        raise HTTPException(409, detail="at least one node must stay active")
+                    await tx.put("nodes", node_id, {"active": False})
+                return {"node_id": node_id, "active": False}
+            except SerializationFailure:
+                continue
+        raise HTTPException(409, detail="concurrency conflict")
+bugs:
+- line: 11
+  label: Snapshot isolation permits concurrent disjoint-node drains to leave zero active nodes
+  fails: concurrent drains keep at least one node active
+- line: 18
+  label: Active check < 1 lets the final remaining active node drain to zero
+  fails: last active node cannot drain
+lab:
+  domain: cloud infrastructure
+  fixtures: [mvcc, scheduler]
+  scenarios:
+  - name: concurrent drains keep at least one node active
+    seed:
+      nodes:
+        n1: {cluster: prod, active: true}
+        n2: {cluster: prod, active: true}
+    sessions:
+    - id: A
+      request:
+        method: POST
+        path: /nodes/n1/drain
+      allowed_status: [200, 409]
+    - id: B
+      request:
+        method: POST
+        path: /nodes/n2/drain
+      allowed_status: [200, 409]
+    schedule: explore
+    invariant: >-
+      (1 if tables["nodes"]["n1"]["active"] else 0) + (1 if tables["nodes"]["n2"]["active"] else 0) >= 1
+  - name: last active node cannot drain
+    seed:
+      nodes:
+        n1: {cluster: prod, active: true}
+        n2: {cluster: prod, active: false}
+    sessions:
+    - id: A
+      request:
+        method: POST
+        path: /nodes/n1/drain
+      allowed_status: [409]
+    schedule: explore
+    invariant: >-
+      responses["A"]["status"] == 409 and tables["nodes"]["n1"]["active"] == True
+  - name: unknown node returns 404
+    hidden: true
+    seed:
+      nodes:
+        n1: {cluster: prod, active: true}
+    sessions:
+    - id: A
+      request:
+        method: POST
+        path: /nodes/n99/drain
+      allowed_status: [404]
+    schedule: explore
+    invariant: >-
+      responses["A"]["status"] == 404 and tables["nodes"]["n1"]["active"] == True

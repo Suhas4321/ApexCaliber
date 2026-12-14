@@ -1,0 +1,312 @@
+slug: lab-outbox-pr-loyalty
+lc: 9896
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch three transactional-outbox defects in a retail loyalty PR: dual-writing outbox outside the SQL rollback boundary, marking rows 'sent' before broker delivery, and omitting event_id deduplication in the consumer."
+  brute_force: "Testing only a happy purchase followed by an immediate clean relay once."
+  brute_force_complexity: "Emits phantom loyalty events on failed checkouts, permanently drops pending events when relay hits 502, and double-credits points on event replay."
+  key_insight: "Insert `outbox` inside the same `labdb.transaction()` as the order write, mark `'sent'` strictly after publish succeeds, and deduplicate downstream events with `INSERT OR IGNORE INTO partner_seen`."
+  real_world: "Retail loyalty and reward synchronization pipelines fed from checkout databases."
+statement:
+  clean: |-
+    An AI-assisted pull request wires transactional outbox publishing for a retail loyalty rewards service (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: declined checkouts (`409`) still generated phantom loyalty points, a 5-second broker hiccup dropped pending events forever, and replayed deliveries awarded points twice.
+  trigger_keywords:
+  - "retail loyalty"
+  - "transactional outbox"
+  examples:
+  - input: 'POST /checkouts (409 invalid coupon) followed by check of outbox table'
+    output: 'outbox row count == 0'
+    explanation: Keeping checkout insert and outbox insert in one transaction discards both on 409 rollback.
+  constraints:
+  - "Rejected checkouts (409) leave zero rows in outbox"
+  - "Relay failures (fail_broker=true -> 502) leave outbox rows pending so a subsequent retry succeeds and grants rewards once"
+  - "Replaying an identical event_id to /partner/events applies the points grant only once"
+constraint_quiz:
+  prompt: Why did `outbox` still contain an event row after `POST /checkouts` failed with `409`?
+  options:
+  - "Because `INSERT INTO outbox` executed via autocommit `labdb.execute` outside the rolled-back `labdb.transaction()` block"
+  - "Because SQLite commits `outbox` tables automatically on `409`"
+  - "Because `relay_outbox` inserted it early"
+  answer: 0
+  explanation: "Splitting the business write and outbox write across separate commit boundaries creates dual-write drift on rollback."
+pattern_quiz:
+  prompt: "Why did retrying `POST /outbox/relay` after a `502` broker outage return `sent: 0` with zero rewards recorded?"
+  options:
+  - "Because the relay ran `UPDATE outbox SET status = 'sent'` *before* publishing to the partner consumer, hiding the failed row permanently"
+  - "Because `502` triggers deleted the `outbox` table"
+  - "Because `partner_seen` expired after 1 second"
+  answer: 0
+  explanation: "Only mark outbox rows `'sent'` after downstream publish completes without errors."
+function:
+  name: app
+starter_code: |
+  import json
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+  import labdb
+
+  app = FastAPI()
+
+
+  class CheckoutIn(BaseModel):
+      ref: str
+      member_id: str
+      points: int
+
+
+  class RewardEvent(BaseModel):
+      event_id: str
+      member_id: str
+      points: int
+
+
+  async def grant_partner(event_id: str, member_id: str, points: int) -> bool:
+      await labdb.execute("INSERT INTO partner_grants (event_id, member_id, points) VALUES (?, ?, ?)", (event_id, member_id, points))
+      return True
+
+
+  @app.post("/checkouts", status_code=201)
+  async def record_checkout(body: CheckoutIn):
+      eid = f"loy-{body.ref}"
+      payload = json.dumps({"member_id": body.member_id, "points": body.points})
+      await labdb.execute("INSERT INTO outbox (event_id, payload, status) VALUES (?, ?, 'pending')", (eid, payload))
+      async with labdb.transaction() as tx:
+          rc = await tx.execute("UPDATE stock SET qty = qty - 1 WHERE id = 'sku-1' AND qty >= 1")
+          if rc == 0:
+              raise HTTPException(409, detail="out of stock")
+          await tx.execute("INSERT INTO checkouts (ref, member_id, points) VALUES (?, ?, ?)", (body.ref, body.member_id, body.points))
+      return {"ref": body.ref, "event_id": eid}
+
+
+  @app.post("/outbox/relay")
+  async def relay_outbox(fail_broker: bool = False):
+      rows = await labdb.fetchall("SELECT id, event_id, payload FROM outbox WHERE status = 'pending' ORDER BY id")
+      sent = 0
+      for oid, eid, raw in rows:
+          await labdb.execute("UPDATE outbox SET status = 'sent' WHERE id = ?", (oid,))
+          if fail_broker:
+              raise HTTPException(502, detail="broker down")
+          data = json.loads(raw)
+          await grant_partner(eid, data["member_id"], data["points"])
+          sent += 1
+      return {"sent": sent}
+
+
+  @app.post("/partner/events")
+  async def partner_webhook(body: RewardEvent):
+      applied = await grant_partner(body.event_id, body.member_id, body.points)
+      return {"event_id": body.event_id, "status": "applied" if applied else "duplicate"}
+hints:
+- "Walk each constraint through the diff and see where an event could be lost or repeated."
+- "Place the outbox write inside the single checkout transaction, delay marking rows sent until after delivery succeeds, and track processed event IDs on the consumer side; check the Docs tab."
+- "Move `INSERT INTO outbox` inside `async with labdb.transaction() as tx:` after the stock check passes, move `UPDATE outbox SET status = 'sent'` *after* `await grant_partner(...)` in `relay_outbox`, and insert `INSERT OR IGNORE INTO partner_seen (event_id)` returning `False` on `rc == 0` inside `grant_partner`."
+solution:
+  code: |
+    import json
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+
+
+    class CheckoutIn(BaseModel):
+        ref: str
+        member_id: str
+        points: int
+
+
+    class RewardEvent(BaseModel):
+        event_id: str
+        member_id: str
+        points: int
+
+
+    async def grant_partner(event_id: str, member_id: str, points: int) -> bool:
+        async with labdb.transaction() as tx:
+            rc = await tx.execute("INSERT OR IGNORE INTO partner_seen (event_id) VALUES (?)", (event_id,))
+            if rc == 0:
+                return False
+            await tx.execute("INSERT INTO partner_grants (event_id, member_id, points) VALUES (?, ?, ?)", (event_id, member_id, points))
+        return True
+
+
+    @app.post("/checkouts", status_code=201)
+    async def record_checkout(body: CheckoutIn):
+        eid = f"loy-{body.ref}"
+        payload = json.dumps({"member_id": body.member_id, "points": body.points})
+        async with labdb.transaction() as tx:
+            rc = await tx.execute("UPDATE stock SET qty = qty - 1 WHERE id = 'sku-1' AND qty >= 1")
+            if rc == 0:
+                raise HTTPException(409, detail="out of stock")
+            await tx.execute("INSERT INTO checkouts (ref, member_id, points) VALUES (?, ?, ?)", (body.ref, body.member_id, body.points))
+            await tx.execute("INSERT INTO outbox (event_id, payload, status) VALUES (?, ?, 'pending')", (eid, payload))
+        return {"ref": body.ref, "event_id": eid}
+
+
+    @app.post("/outbox/relay")
+    async def relay_outbox(fail_broker: bool = False):
+        rows = await labdb.fetchall("SELECT id, event_id, payload FROM outbox WHERE status = 'pending' ORDER BY id")
+        sent = 0
+        for oid, eid, raw in rows:
+            if fail_broker:
+                raise HTTPException(502, detail="broker down")
+            data = json.loads(raw)
+            await grant_partner(eid, data["member_id"], data["points"])
+            await labdb.execute("UPDATE outbox SET status = 'sent' WHERE id = ?", (oid,))
+            sent += 1
+        return {"sent": sent}
+
+
+    @app.post("/partner/events")
+    async def partner_webhook(body: RewardEvent):
+        applied = await grant_partner(body.event_id, body.member_id, body.points)
+        return {"event_id": body.event_id, "status": "applied" if applied else "duplicate"}
+  explanation: "Coupling checkout + outbox inside one SQL transaction stops phantom events, marking `'sent'` after `grant_partner` stops dropped events on `502`, and `INSERT OR IGNORE INTO partner_seen` deduplicates consumer replays."
+  time: O(K)
+  space: O(K)
+pitch_script: "I fixed three transactional-outbox bugs in the loyalty PR: moved the outbox insert inside `labdb.transaction()` after the stock check so `409` emits zero phantom events, moved `UPDATE outbox SET status = 'sent'` after `grant_partner` so `502` retries recover, and added `partner_seen` deduplication in `grant_partner`."
+twist:
+  lc: 9895
+  title: Build fintech transfer transactional outbox, relay recovery, and consumer dedupe from scratch
+  why: Implementing the full producer-relay-consumer trio reinforces every delivery invariant.
+review:
+  base_code: |
+    import json
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+
+
+    class CheckoutIn(BaseModel):
+        ref: str
+        member_id: str
+        points: int
+
+
+    class RewardEvent(BaseModel):
+        event_id: str
+        member_id: str
+        points: int
+
+
+    async def grant_partner(event_id: str, member_id: str, points: int) -> bool:
+        async with labdb.transaction() as tx:
+            rc = await tx.execute("INSERT OR IGNORE INTO partner_seen (event_id) VALUES (?)", (event_id,))
+            if rc == 0:
+                return False
+            await tx.execute("INSERT INTO partner_grants (event_id, member_id, points) VALUES (?, ?, ?)", (event_id, member_id, points))
+        return True
+
+
+    @app.post("/checkouts", status_code=201)
+    async def record_checkout(body: CheckoutIn):
+        eid = f"loy-{body.ref}"
+        payload = json.dumps({"member_id": body.member_id, "points": body.points})
+        async with labdb.transaction() as tx:
+            rc = await tx.execute("UPDATE stock SET qty = qty - 1 WHERE id = 'sku-1' AND qty >= 1")
+            if rc == 0:
+                raise HTTPException(409, detail="out of stock")
+            await tx.execute("INSERT INTO checkouts (ref, member_id, points) VALUES (?, ?, ?)", (body.ref, body.member_id, body.points))
+            await tx.execute("INSERT INTO outbox (event_id, payload, status) VALUES (?, ?, 'pending')", (eid, payload))
+        return {"ref": body.ref, "event_id": eid}
+
+
+    @app.post("/outbox/relay")
+    async def relay_outbox(fail_broker: bool = False):
+        rows = await labdb.fetchall("SELECT id, event_id, payload FROM outbox WHERE status = 'pending' ORDER BY id")
+        sent = 0
+        for oid, eid, raw in rows:
+            if fail_broker:
+                raise HTTPException(502, detail="broker down")
+            data = json.loads(raw)
+            await grant_partner(eid, data["member_id"], data["points"])
+            await labdb.execute("UPDATE outbox SET status = 'sent' WHERE id = ?", (oid,))
+            sent += 1
+        return {"sent": sent}
+
+
+    @app.post("/partner/events")
+    async def partner_webhook(body: RewardEvent):
+        applied = await grant_partner(body.event_id, body.member_id, body.points)
+        return {"event_id": body.event_id, "status": "applied" if applied else "duplicate"}
+bugs:
+- line: 22
+  label: grant_partner inserts rewards without checking partner_seen event_id deduplication
+  fails: duplicate partner event grants points once
+- line: 30
+  label: Checkout autocommits outbox row outside the rolled-back SQL transaction
+  fails: failed checkout emits zero phantom outbox rows
+- line: 44
+  label: Relay marks outbox sent before calling broker/consumer, losing events on 502
+  fails: broker outage keeps outbox pending so retry recovers
+lab:
+  domain: retail loyalty
+  fixtures: [sqlite]
+  schema_sql: |
+    CREATE TABLE stock (
+        id TEXT PRIMARY KEY,
+        qty INTEGER NOT NULL
+    );
+    CREATE TABLE checkouts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ref TEXT NOT NULL,
+        member_id TEXT NOT NULL,
+        points INTEGER NOT NULL
+    );
+    CREATE TABLE outbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending'
+    );
+    CREATE TABLE partner_seen (
+        event_id TEXT PRIMARY KEY
+    );
+    CREATE TABLE partner_grants (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL,
+        member_id TEXT NOT NULL,
+        points INTEGER NOT NULL
+    );
+  seed_sql: |
+    INSERT INTO stock (id, qty) VALUES ('sku-1', 1);
+  rules: []
+  scenarios:
+  - name: failed checkout emits zero phantom outbox rows
+    steps:
+    - request: {method: POST, path: /checkouts, body: {ref: c-ok, member_id: m1, points: 50}}
+      expect: {status: 201}
+    - request: {method: POST, path: /checkouts, body: {ref: c-fail, member_id: m1, points: 50}}
+      expect: {status: 409}
+    db_expect:
+    - sql: SELECT event_id FROM outbox ORDER BY id
+      rows: [[loy-c-ok]]
+  - name: broker outage keeps outbox pending so retry recovers
+    steps:
+    - request: {method: POST, path: /checkouts, body: {ref: c-1, member_id: m1, points: 100}}
+      expect: {status: 201}
+    - request: {method: POST, path: /outbox/relay, params: {fail_broker: "true"}}
+      expect: {status: 502}
+    - request: {method: POST, path: /outbox/relay}
+      expect: {status: 200, json_equals: {sent: 1}}
+    db_expect:
+    - sql: SELECT status FROM outbox WHERE event_id = 'loy-c-1'
+      rows: [[sent]]
+    - sql: SELECT COUNT(*) FROM partner_grants WHERE event_id = 'loy-c-1'
+      rows: [[1]]
+  - name: duplicate partner event grants points once
+    steps:
+    - request: {method: POST, path: /partner/events, body: {event_id: loy-dup, member_id: m1, points: 30}}
+      expect: {status: 200, json_equals: {event_id: loy-dup, status: applied}}
+    - request: {method: POST, path: /partner/events, body: {event_id: loy-dup, member_id: m1, points: 30}}
+      expect: {status: 200, json_equals: {event_id: loy-dup, status: duplicate}}
+    db_expect:
+    - sql: SELECT COUNT(*) FROM partner_grants WHERE event_id = 'loy-dup'
+      rows: [[1]]

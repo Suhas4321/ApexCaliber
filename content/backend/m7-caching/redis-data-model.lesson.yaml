@@ -1,0 +1,85 @@
+id: backend-m7-redis-data-model
+track: backend
+module: backend-m7
+title: "Redis data model: types, atomic ops, and eviction"
+summary: "Redis runs single-threaded atomic operations over in-memory strings, counters, hashes, sorted sets, and lists. Choose the native primitive that matches your access pattern and pair TTLs with safe eviction policies."
+tier: C
+level: builder
+fast_track: false
+position: 3
+minutes: 4
+prereqs: [backend-m7-cache-aside]
+as_of: "2026-12"
+sources:
+- title: Redis docs, "Data types"
+  url: https://redis.io/docs/latest/develop/data-types/
+- title: Redis docs, "SET command"
+  url: https://redis.io/docs/latest/commands/set/
+
+reference:
+  intro: Redis stores typed values keyed in memory and executes single commands atomically without locks, while eviction policies decide what drops when `maxmemory` fills.
+  table:
+    columns: [data type / op, primary operations, backend use case, pitfall]
+    rows:
+    - ["String + TTL", "GET, SET NX EX, GETDEL, INCR", "cache JSON blobs, counters, leases, single-use tokens", "INCR then EXPIRE non-atomically leaves immortal keys"]
+    - ["Sorted Set (ZSET)", "ZADD, ZREMRANGEBYSCORE, ZCARD", "sliding-window rate limits, time-ordered leaderboards", "forgetting to prune stale scores lets ZSET grow unbounded"]
+    - ["Pipeline (MULTI/EXEC)", "pipe.incr() + pipe.expire(nx=True)", "bundling 2+ commands into 1 atomic round-trip", "reading intermediate values mid-pipeline before execute()"]
+    - ["Eviction (allkeys-lru)", "maxmemory-policy config", "pure cache-aside workloads safe to rebuild from SQL", "storing durable queues/sessions on allkeys-lru evicts state"]
+
+engineer_note: 'Treat Redis as single-threaded atomic memory per command: bundle multi-step updates in pipelines or `SET NX EX`/`GETDEL`, and never mix durable queues with `allkeys-lru` eviction on the same instance.'
+
+checks:
+- prompt: "A cache-only Redis instance hits `maxmemory` using `allkeys-lru`, while another instance holds user sessions and rate-limit leases. Why should you separate cache from durable/session state or configure `volatile-lru` carefully?"
+  choices:
+  - "Under `allkeys-lru`, Redis can evict active session or distributed lock keys even if they still have valid TTLs"
+  - "`allkeys-lru` forces Redis to freeze writes until all keys expire"
+  - "`volatile-lru` writes keys to SQLite automatically"
+  answer: 0
+  explanation: "`allkeys-lru` evicts any least-recently-used key when memory fills; placing sessions, idempotency records, or locks on an evicting cache risks silently losing state mid-window."
+- prompt: "Which native Redis command claims and deletes a one-time reset token atomically in one step?"
+  choices:
+  - "`GETDEL key`—returns the value and removes the key without giving a second caller a window to read it"
+  - "`GET key` followed by a second `await r.delete(key)`"
+  - "`EXPIRE key 0` inside a client loop"
+  answer: 0
+  explanation: "`GETDEL` runs atomically on the Redis server thread, preventing concurrent callers from reading the same single-use token."
+
+deck:
+- level: tradeoff
+  question: When should you separate caching Redis instances from session, lock, and queue instances?
+  weak: Never—one Redis process always handles every workload cleanly.
+  s15: "Cache instances need `allkeys-lru` eviction so misses degrade gracefully to SQL, whereas locks, queues, and idempotency records need persistence/no-eviction (`noeviction`) so active keys are never dropped under memory pressure."
+  s45: |-
+    Putting high-volume cache blobs alongside distributed locks, sessions, or Bull/Celery queues in one shared Redis instance creates conflicting memory policies: `allkeys-lru` can evict a live lock or unconsumed job when cache payloads swell, while `noeviction` stops cache writes with OOM errors when the cache fills. Splitting cache Redis (eviction enabled, ephemeral) from state/queue Redis (`noeviction` + persistence) keeps workloads isolated safely.
+  followup:
+    question: What happens inside `noeviction` when `maxmemory` fills?
+    answer: Read commands continue serving existing keys while write commands (`SET`, `LPUSH`, `INCR`) immediately return memory errors instead of dropping live data.
+- level: why
+  question: Why does Redis execute `INCR` and `ZREMRANGEBYSCORE` atomically without mutexes, yet still need pipelines or `SET NX` across two steps?
+  weak: Redis runs 16 threads per key concurrently.
+  s15: "Redis executes each single command atomically on its main command loop, yet other clients' commands interleave freely between any two separate awaits from your FastAPI coroutine."
+  s45: |-
+    Because Redis processes commands sequentially on a single command-execution thread, two concurrent `INCR` requests never collide inside the command itself. However, if your coroutine executes `await r.get(k)` and then `await r.set(k, v)`, Redis runs arbitrary other clients' requests during that network round-trip—requiring either atomic single commands (`INCR`, `GETDEL`, `SET NX EX`) or `MULTI/EXEC` pipelines to preserve invariants.
+  followup:
+    question: Why do large `KEYS *` or huge unbounded `ZSET` / `HGETALL` scans hurt every caller in Redis?
+    answer: Because the main thread executes one command at a time, an O(N) scan over millions of keys stalls every single client's sub-millisecond reads while it runs.
+
+resources:
+- title: Redis docs, "Data types"
+  url: https://redis.io/docs/latest/develop/data-types/
+  kind: docs
+  level: beginner
+  minutes: 8
+- title: Redis docs, "SET command"
+  url: https://redis.io/docs/latest/commands/set/
+  kind: docs
+  level: beginner
+  minutes: 8
+
+deeper:
+  summary: Hot keys, large values, and `FakeRedis` command scope in this workspace.
+  minutes: 2
+  text: |-
+    **Model scope note.** The lab `FakeRedis` implements `get`, `getdel`, `set`, `incr`, `incrby`, `decr`, `expire`, `ttl`, `delete`, `exists`, `zadd`, `zremrangebyscore`, `zcard`, and `pipeline(transaction=True)`. Lua scripts (`eval`) are intentionally disabled in labs so learners compose atomic built-in primitives cleanly.
+
+    **Watch payload sizes.** Avoid caching multi-megabyte JSON lists under one key; large serialization and single-thread network writes stall unrelated callers on the same Redis shard.

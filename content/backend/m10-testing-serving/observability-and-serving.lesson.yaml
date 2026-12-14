@@ -1,0 +1,87 @@
+id: backend-m10-observability-and-serving
+track: backend
+module: backend-m10
+title: "Observability, health probes, and multi-worker serving"
+summary: "Emit structured JSON request logs with X-Request-ID, track p95/p99 tail latency instead of averages, separate /healthz liveness from /readyz readiness, and run multi-worker servers with clean lifespan shutdown."
+tier: C
+level: builder
+fast_track: false
+position: 2
+minutes: 5
+prereqs: [backend-m7-cache-aside]
+as_of: "2026-12"
+sources:
+- title: FastAPI docs, "Server Workers - Uvicorn with Workers"
+  url: https://fastapi.tiangolo.com/deployment/server-workers/
+- title: FastAPI docs, "Lifespan Events"
+  url: https://fastapi.tiangolo.com/advanced/events/
+- title: Python docs, "logging — Logging facility for Python"
+  url: https://docs.python.org/3/library/logging.html
+
+reference:
+  intro: Production FastAPI services expose four runtime layers—correlated structured logs, percentile metrics, split liveness/readiness probes, and multi-worker graceful shutdown via `lifespan`.
+  table:
+    columns: [signal / control, what to measure or expose, clean pattern, failure mode if misused]
+    rows:
+    - ["Structured JSON logs", "ts, level, `X-Request-ID`, route, status, `ms`", "log one JSON line per completed HTTP request cleanly", "free-form `print()` lines uncorrelatable across concurrent tasks"]
+    - ["Golden signals + percentiles", "latency `p50`/`p95`/`p99`, traffic, 5xx errors", "measure histogram quantiles (DDIA Ch 2 tail amplification)", "alerting only on mean hides severe 1-in-100 customer stalls"]
+    - ["`/healthz` vs `/readyz`", "process alive vs DB/cache dependencies ready", "`/healthz` returns 200 fast; `/readyz` checks pool + drain flag", "DB ping inside `/healthz` triggers cascading pod restart storms"]
+    - ["Multi-worker + `SIGTERM`", "`fastapi run --workers N` / `uvicorn --workers N` + `lifespan`", "run one worker per core (or container) and close pools after `yield`", "keeping in-memory state per worker splits caches across processes"]
+
+engineer_note: "Alert on `p95`/`p99` latency rather than averages (DDIA Ch 2), keep `/healthz` free of external network calls so transient DB hiccups do not restart healthy workers, and release DB/HTTP pools after `yield` inside `lifespan`."
+
+checks:
+- prompt: "A team wires `/healthz` (the orchestrator's liveness probe) to run `SELECT 1` against PostgreSQL. During a 20-second database primary failover, what happens?"
+  choices:
+  - "Every API container fails `/healthz` and gets killed and restarted simultaneously, compounding the outage once PostgreSQL returns"
+  - "Kubernetes automatically upgrades PostgreSQL replicas"
+  - "Uvicorn switches every endpoint to read-only cache automatically"
+  answer: 0
+  explanation: "Use `/readyz` to pull busy or DB-disconnected pods out of the load balancer temporarily, and keep `/healthz` focused on whether the worker process itself is alive."
+- prompt: "Why do `99.9`% and `p95` request latencies matter much more than average (`mean`) latency in backend services (DDIA Ch 2)?"
+  choices:
+  - "Mean latency smooths away rare slow spikes, whereas parallel fan-out requests across backends wait on the slowest (`p99`) tail call"
+  - "`mean` only counts HTTP `200` responses while `p99` ignores `500` errors"
+  - "Python `logging` drops requests above `p95` automatically"
+  answer: 0
+  explanation: "A single page calling multiple downstream services hits tail amplification: if any sub-call lands in the slow 1%, the user waits for the `p99` tail."
+
+deck:
+- level: tradeoff
+  question: When should you scale FastAPI with `uvicorn --workers N` versus running 1 Uvicorn process per container?
+  weak: Always spawn 64 Uvicorn workers inside every container regardless of CPU limits.
+  s15: "Spawn `--workers` matching CPU cores when running directly on a VM host, whereas inside Kubernetes/containers running one Uvicorn process per container lets the orchestrator scale pods cleanly without per-process memory surprises."
+  s45: |-
+    One async Uvicorn process already multiplexes thousands of concurrent I/O requests on its event loop, yet Python's GIL limits it to one CPU core for request parsing and serialization. On a dedicated 4-vCPU host, `fastapi run main.py --workers 4` saturates all cores; under container orchestrators like Kubernetes, running one process per smaller container keeps health checks, memory limits, and horizontal autoscaling predictable—and remember that multi-worker setups never share Python globals across processes.
+  followup:
+    question: What happens to an un-shared Python `dict` cache when you switch from `--workers 1` to `--workers 4`?
+    answer: Each worker process holds its own isolated memory space, so cached entries or in-memory rate counters diverge across the four processes unless stored externally in Redis or SQL.
+- level: why
+  question: How does FastAPI's `@asynccontextmanager async def lifespan(app)` cooperate with graceful `SIGTERM` shutdown?
+  weak: It drops all in-flight TCP sockets immediately upon receiving `SIGTERM`.
+  s15: "When the server receives `SIGTERM`, it stops accepting new requests, finishes in-flight handlers within its shutdown window, and then resumes `lifespan` after `yield` to close DB pools and HTTP clients cleanly."
+  s45: |-
+    During normal startup, code before `yield` inside `lifespan` creates connection pools and HTTP clients (preferred over deprecated `@app.on_event` hooks). On shutdown (`SIGTERM`), `/readyz` flips to unready so the load balancer drains traffic while Uvicorn finishes active coroutines; afterward execution resumes past `yield` inside `lifespan` to close database engines, flush metrics/logs, and dispose `httpx.AsyncClient` handles cleanly.
+  followup:
+    question: Why do `/healthz` and `/readyz` return different signals during rolling deployments?
+    answer: Immediately after `SIGTERM`, `/readyz` returns `503` so the load balancer stops sending new traffic while `/healthz` stays `200` long enough for in-flight requests to drain cleanly.
+
+resources:
+- title: FastAPI docs, "Server Workers - Uvicorn with Workers"
+  url: https://fastapi.tiangolo.com/deployment/server-workers/
+  kind: docs
+  level: beginner
+  minutes: 8
+- title: FastAPI docs, "Lifespan Events"
+  url: https://fastapi.tiangolo.com/advanced/events/
+  kind: docs
+  level: beginner
+  minutes: 8
+
+deeper:
+  summary: Correlation IDs, DDIA Chapter 2 latency percentiles, and container shutdown timing.
+  minutes: 2
+  text: |-
+    **Tail amplification (DDIA Ch 2).** When a user request fans out to `N` downstream APIs or shards in parallel, overall response time tracks the *slowest* dependency, multiplying `p99` exposure across every fan-out step.
+
+    **Correlating across async tasks.** Attach an `X-Request-ID` middleware header early (via `contextvars` or request state) so every structured log line emitted by dependencies or background handlers ties back to one trace cleanly.

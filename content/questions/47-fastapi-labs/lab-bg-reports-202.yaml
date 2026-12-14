@@ -1,0 +1,188 @@
+slug: lab-bg-reports-202
+lc: 9891
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Decouple long-running analytics report generation from HTTP request handling using 202 Accepted enqueueing, Location status URLs, and background draining."
+  brute_force: "Rendering reports synchronously inside POST /reports and returning 200 OK without a pollable status resource."
+  brute_force_complexity: "Ties up web workers per slow report, trips proxy timeouts, and gives clients no way to track pending -> done progress."
+  key_insight: "Record initial `pending` state in `JOBS`, append to `PENDING_QUEUE`, return `202` with `Location: /reports/{job_id}`, and expose `GET /reports/{job_id}` updating to `done` once `/_test/drain` runs."
+  real_world: "SaaS analytics dashboards and financial report generators running async export pipelines."
+statement:
+  clean: |-
+    An analytics reporting service (illustrative) provides `PENDING_QUEUE`, `JOBS`, and a worker drain helper `/_test/drain`. Fill in the `core` slot to implement `POST /reports` and `GET /reports/{job_id}` so report requests queue as `pending` with `202 Accepted` and a `Location` header, and transition cleanly to `done` once drained.
+  oa_story: |-
+    Illustrative incident: customers generating quarterly revenue exports kept hitting 504 gateway timeouts because the API built reports synchronously before answering.
+  trigger_keywords:
+  - "analytics reporting"
+  - "Location"
+  examples:
+  - input: 'POST /reports {"kind": "revenue"} -> GET /reports/rep-1 -> POST /_test/drain -> GET /reports/rep-1'
+    output: 'POST returns 202 + Location: /reports/rep-1 (status: pending); post-drain GET returns 200 (status: done)'
+    explanation: Decouples HTTP response latency from report rendering work.
+  - input: 'GET /reports/missing'
+    output: '404 Not Found'
+    explanation: Unknown job IDs reject cleanly instead of returning empty objects.
+  constraints:
+  - "POST /reports validates non-blank kind (422 if blank), creates job status 'pending', enqueues into PENDING_QUEUE, sets Location: /reports/{job_id}, and returns 202"
+  - "GET /reports/{job_id} returns 200 with job details (pending before drain, done with result after /_test/drain)"
+  - "GET /reports/{job_id} returns 404 when job_id does not exist"
+constraint_quiz:
+  prompt: Why must `POST /reports` record `"pending"` in `JOBS` and push onto `PENDING_QUEUE` instead of rendering inline and returning `200`?
+  options:
+  - "So the HTTP handler finishes immediately with `202 Accepted` while background workers handle slow rendering asynchronously"
+  - "Because FastAPI forbids returning dicts with HTTP `200`"
+  - "Because `GET` routes cannot read `JOBS`"
+  answer: 0
+  explanation: "Separating enqueue (`202`) from background processing keeps API responsiveness high and avoids proxy timeouts."
+pattern_quiz:
+  prompt: "Why attach `Location: /reports/{job_id}` on a `202 Accepted` response?"
+  options:
+  - "To direct clients to the exact status URL where they can poll `pending` -> `done` progress"
+  - "To automatically download a PDF over HTTP POST"
+  - "To skip running `/_test/drain`"
+  answer: 0
+  explanation: "A `Location` header decouples clients from hardcoding job URLs when polling asynchronous tasks."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException, Response
+  from pydantic import BaseModel
+
+  app = FastAPI()
+  JOBS: dict[str, dict] = {}
+  PENDING_QUEUE: list[str] = []
+
+
+  class ReportIn(BaseModel):
+      kind: str
+
+
+  @app.post("/_test/drain")
+  def drain_queue():
+      processed = 0
+      while PENDING_QUEUE:
+          jid = PENDING_QUEUE.pop(0)
+          job = JOBS[jid]
+          job["status"] = "done"
+          job["result"] = f"{job['kind']}-ready"
+          processed += 1
+      return {"processed": processed}
+
+
+  # TODO-BEGIN core
+  # TODO: Implement POST /reports and GET /reports/{job_id} so a request is accepted quickly,
+  #       answers with the status and pointer the constraints describe, and the work is picked up afterwards.
+  pass
+  # TODO-END core
+hints:
+- "Trace every step in order: enqueue (`202` + `Location` header + `'pending'`), status check before drain (`'pending'`), trigger drain, and status check after drain (`'done'`)."
+- "Create the job record in pending state before queuing background work, return an accepted status with the resource location header, and serve job lookups by ID; check the Docs tab."
+- "Use `jid = f\"rep-{len(JOBS) + 1}\"`, save `JOBS[jid] = {\"job_id\": jid, \"kind\": body.kind, \"status\": \"pending\"}`, `PENDING_QUEUE.append(jid)`, set `response.headers[\"Location\"] = f\"/reports/{jid}\"`, and add `@app.get(\"/reports/{job_id}\")` raising `404` when absent."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException, Response
+    from pydantic import BaseModel
+
+    app = FastAPI()
+    JOBS: dict[str, dict] = {}
+    PENDING_QUEUE: list[str] = []
+
+
+    class ReportIn(BaseModel):
+        kind: str
+
+
+    @app.post("/_test/drain")
+    def drain_queue():
+        processed = 0
+        while PENDING_QUEUE:
+            jid = PENDING_QUEUE.pop(0)
+            job = JOBS[jid]
+            job["status"] = "done"
+            job["result"] = f"{job['kind']}-ready"
+            processed += 1
+        return {"processed": processed}
+
+
+    # TODO-BEGIN core
+    @app.post("/reports", status_code=202)
+    def enqueue_report(body: ReportIn, response: Response):
+        if not body.kind.strip():
+            raise HTTPException(422, detail="kind must not be blank")
+        jid = f"rep-{len(JOBS) + 1}"
+        job = {"job_id": jid, "kind": body.kind, "status": "pending"}
+        JOBS[jid] = job
+        PENDING_QUEUE.append(jid)
+        response.headers["Location"] = f"/reports/{jid}"
+        return dict(job)
+
+
+    @app.get("/reports/{job_id}")
+    def get_report(job_id: str):
+        job = JOBS.get(job_id)
+        if not job:
+            raise HTTPException(404, detail="report job not found")
+        return dict(job)
+    # TODO-END core
+  explanation: "Storing `'pending'`, appending `jid` to `PENDING_QUEUE`, returning `202` + `Location`, and serving `GET /reports/{job_id}` cleanly separates HTTP enqueue from background execution."
+  time: O(1)
+  space: O(1)
+pitch_script: "I decoupled report generation by recording `'pending'` jobs in `JOBS`, enqueueing onto `PENDING_QUEUE`, returning HTTP `202` with `Location: /reports/{job_id}`, and serving `GET /reports/{job_id}` so status advances cleanly from `'pending'` to `'done'` on drain."
+twist:
+  lc: 9892
+  title: Review a data export PR running work inline with HTTP 200 and omitting Location + status endpoint
+  why: Reviewing blocking handlers trains instant detection of synchronous request-thread bottlenecks.
+lab:
+  domain: analytics reporting
+  fixtures: []
+  scenarios:
+  - name: enqueue returns 202 pending and transitions to done on drain
+    steps:
+    - request:
+        method: POST
+        path: /reports
+        body: {kind: revenue}
+      expect:
+        status: 202
+        json_equals: {job_id: rep-1, kind: revenue, status: pending}
+        headers:
+          location: /reports/rep-1
+    - request:
+        method: GET
+        path: /reports/rep-1
+      expect:
+        status: 200
+        json_equals: {job_id: rep-1, kind: revenue, status: pending}
+    - request:
+        method: POST
+        path: /_test/drain
+      expect:
+        status: 200
+        json_equals: {processed: 1}
+    - request:
+        method: GET
+        path: /reports/rep-1
+      expect:
+        status: 200
+        json_equals: {job_id: rep-1, kind: revenue, status: done, result: revenue-ready}
+  - name: multiple enqueued reports assign distinct job ids and drain cleanly
+    steps:
+    - request: {method: POST, path: /reports, body: {kind: tax}}
+      expect: {status: 202, json_subset: {job_id: rep-1, status: pending}}
+    - request: {method: POST, path: /reports, body: {kind: churn}}
+      expect: {status: 202, json_subset: {job_id: rep-2, status: pending}}
+    - request: {method: POST, path: /_test/drain}
+      expect: {status: 200, json_equals: {processed: 2}}
+    - request: {method: GET, path: /reports/rep-2}
+      expect: {status: 200, json_subset: {status: done, result: churn-ready}}
+  - name: unknown job returns 404
+    steps:
+    - request: {method: GET, path: /reports/rep-99}
+      expect: {status: 404}
+  - name: blank kind returns 422
+    hidden: true
+    steps:
+    - request: {method: POST, path: /reports, body: {kind: "   "}}
+      expect: {status: 422}

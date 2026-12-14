@@ -1,0 +1,254 @@
+id: backend-m6-sessions-and-tokens
+track: backend
+module: backend-m6
+title: "Sessions, cookies, and tokens: opaque state vs JWT"
+summary: "Server-side sessions pair a high-entropy opaque cookie with Redis state so logout and revocation take effect immediately. Set HttpOnly, Secure, SameSite, and Max-Age on cookies and never place session IDs in URLs."
+tier: B
+level: builder
+fast_track: true
+position: 1
+minutes: 7
+prereqs: [backend-m1-http-semantics, backend-m3-depends-tree]
+as_of: "2026-12"
+sources:
+- title: FastAPI docs, "Response Cookies"
+  url: https://fastapi.tiangolo.com/advanced/response-cookies/
+- title: MDN Web Docs, "Set-Cookie"
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie
+- title: Python docs, "secrets — Generate secure random numbers"
+  url: https://docs.python.org/3/library/secrets.html
+- title: Redis docs, "SET command"
+  url: https://redis.io/docs/latest/commands/set/
+
+lifecycle: dependencies
+lifecycle_note: Login issues an opaque cookie backed by a TTL-bounded Redis entry; session dependencies validate that key on each request and logout deletes it.
+
+question: "Your subscription app stores session IDs in a readable query parameter or plain JS cookie without expiry. An XSS snippet reads it once and uses it forever—how do opaque Redis sessions and cookie flags shut that down?"
+
+idea:
+  text: |-
+    Browser authentication relies on **opaque session IDs** stored in `Set-Cookie` headers and mapped server-side in Redis (`sess:{sid}` with an explicit TTL `ex`), or on **signed JWTs** carried by non-browser API clients.
+
+    Cookie transport security depends on four flags: `HttpOnly` (blocks JavaScript `document.cookie` theft), `Secure` (HTTPS only), `SameSite=Lax` (withholds cookies on cross-site subrequests), and `Max-Age` (bounded lifetime matching Redis `ex`).
+
+    Unlike stateless JWTs—which cannot be invalidated before expiration without keeping a revocation store anyway—deleting `sess:{sid}` in Redis logs a user out instantaneously across every worker.
+  figure:
+    kind: table
+    alt: "Comparison of opaque Redis cookie sessions vs stateless JWT tokens: opaque cookies support instant server logout and hide claims inside Redis, while stateless JWTs require an additional blocklist to revoke early and expose Base64 claims to clients."
+    caption: "Opaque server sessions give instant revocation and small unguessable cookies."
+    tables:
+    - title: "opaque Redis session vs JWT"
+      columns: [property, opaque Redis cookie, stateless JWT]
+      highlight: [opaque Redis cookie]
+      rows:
+      - cells: ["token payload", "random unguessable ID (secrets.token_urlsafe)", "signed claims JSON (visible if unencrypted)"]
+      - cells: ["logout / compromise", "instant DEL key in Redis", "valid until exp unless tracked in revocation list"]
+      - cells: ["browser transport", "HttpOnly; Secure; SameSite=Lax cookie", "Authorization: Bearer or HttpOnly cookie"]
+
+analogy:
+  text: |-
+    Think of checking your coat at a theater counter: the attendant hands you a blank numbered plastic ticket (`sid`) and hangs your coat (user ID, roles, expiry) behind the counter in Redis. Anyone peeking at your ticket learns nothing, and if you report it stolen, the attendant removes your tag from the rack immediately.
+
+    An unsigned note or stateless pass you wrote yourself would stay valid at the door until closing time even after you canceled it.
+  breaks: Paper coat tickets can be forged if numbers are sequential (`101, 102`); always generate `sid` with cryptographic randomness (`secrets.token_urlsafe(32)`), never integers or timestamps.
+
+example:
+  text: |-
+    In a streaming learning portal, `POST /login` verifies credentials, generates `sid = secrets.token_urlsafe(32)`, stores `await r.set(f"sess:{sid}", username, ex=1800)`, and sets `Set-Cookie` with `httponly=True`, `secure=True`, `samesite="lax"`, `max_age=1800`—never returning `sid` in JSON or URLs.
+
+    On `POST /logout`, deleting **both** the Redis key (`await r.delete(f"sess:{sid}")`) and clearing the browser cookie (`response.delete_cookie("session_id")`) guarantees a replayed cookie header fails `401` immediately.
+  figure:
+    kind: flow
+    alt: "Login writes sess:{sid} with TTL 1800s in Redis and sets HttpOnly Secure SameSite=Lax cookie; /me resolves Cookie against Redis; logout deletes Redis key and clears cookie so subsequent /me returns 401."
+    caption: "Server-side Redis state backs the cookie so logout revokes old cookies immediately."
+    motion: dot
+    nodes:
+    - {id: in, label: POST /login, sub: "SET sid EX 1800"}
+    - {id: ck, label: Set-Cookie flags, sub: "HttpOnly Secure Lax"}
+    - {id: me, label: GET /me, sub: "GET sess:sid -> 200"}
+    - {id: out, label: POST /logout, sub: "DEL sess:sid -> 401", accent: true}
+    edges:
+    - {from: in, to: ck}
+    - {from: ck, to: me, label: Cookie header}
+    - {from: me, to: out, label: revoke}
+
+annotated_example:
+  title: Opaque Redis cookie login, lookup, and logout
+  domain: streaming subscription portal
+  lines:
+  - code: "import secrets"
+    note: Generates cryptographically random unguessable session tokens.
+  - code: "import redis.asyncio as redis"
+  - code: "from fastapi import Cookie, FastAPI, HTTPException, Response"
+  - code: "app = FastAPI()"
+  - code: "r = redis.Redis(decode_responses=True)"
+  - code: "TTL = 1800"
+  - code: "USERS = {\"asha\": \"s3cr3t\"}"
+  - code: "@app.post(\"/login\")"
+  - code: "async def login(user: str, pw: str, response: Response):"
+  - code: "    if USERS.get(user) != pw:"
+    note: Reject invalid credentials with 401 before touching Redis.
+  - code: "        raise HTTPException(401, detail=\"bad credentials\")"
+  - code: "    sid = secrets.token_urlsafe(32)"
+    note: 256-bit random token prevents brute-force session guessing.
+  - code: "    await r.set(f\"sess:{sid}\", user, ex=TTL)"
+    note: Always bind session key to an explicit Redis TTL in seconds.
+  - code: "    response.set_cookie("
+    note: Sends token strictly inside hardened cookie flags, not body/URL.
+  - code: "        key=\"session_id\","
+  - code: "        value=sid,"
+  - code: "        httponly=True,"
+    note: Blocks document.cookie reads from malicious JavaScript.
+  - code: "        secure=True,"
+    note: Withholds cookie from unencrypted plain HTTP requests.
+  - code: "        samesite=\"lax\","
+  - code: "        max_age=TTL,"
+    note: Aligns client browser expiry with server Redis TTL.
+  - code: "    )"
+  - code: "    return {\"user\": user}"
+  - code: "@app.get(\"/me\")"
+  - code: "async def me(session_id: str | None = Cookie(default=None)):"
+    note: Extracts opaque session_id automatically from Cookie header.
+  - code: "    if not session_id:"
+  - code: "        raise HTTPException(401, detail=\"not logged in\")"
+  - code: "    user = await r.get(f\"sess:{session_id}\")"
+    note: Redis lookup fails with None after logout or TTL expiration.
+  - code: "    if not user:"
+  - code: "        raise HTTPException(401, detail=\"session expired\")"
+  - code: "    return {\"user\": user}"
+
+visual:
+  intro: "FastAPI `Response.set_cookie(..., httponly=True, secure=True, samesite='lax', max_age=1800)` output checked with `python -I`: sets `HttpOnly; Max-Age=1800; Path=/; SameSite=lax; Secure`."
+  figure:
+    kind: table
+    alt: "Cookie header attribute table verifying HttpOnly prevents script access, Secure enforces TLS, SameSite=Lax protects cross-site requests, and Max-Age=1800 pairs with Redis EX=1800."
+    caption: "All four cookie attributes verified against FastAPI 0.143.1 `Response.set_cookie`."
+    tables:
+    - title: "Set-Cookie attributes on login"
+      columns: [attribute, value / flag, security role]
+      highlight: [security role]
+      rows:
+      - cells: ["HttpOnly", "flag present", "blocks JS document.cookie access"]
+      - cells: ["Secure", "flag present", "never transmitted over plain HTTP"]
+      - cells: ["SameSite", "lax", "blocks cross-site form/AJAX cookies"]
+      - cells: ["Max-Age", "1800", "expires cookie matching Redis EX"]
+
+  predict:
+  - prompt: "A developer writes `POST /logout` calling only `response.delete_cookie(\"session_id\")`, skipping `await r.delete(f\"sess:{session_id}\")`. An attacker already copied the `Cookie: session_id=...` header before logout and replays it 10 seconds later. What happens on `GET /me`?"
+    choices:
+    - "`200 OK`—because `r.get(f\"sess:{session_id}\")` still finds the active session key in Redis even though the client browser deleted its cookie"
+    - "`401 Unauthorized`—FastAPI tracks deleted browser cookies automatically"
+    - "`404 Not Found`—Redis removes keys when `delete_cookie` runs"
+    answer: 0
+    reveal: "`delete_cookie` only tells a compliant browser to drop its stored header. Server-side revocation requires deleting `sess:{session_id}` in Redis so stolen or replayed cookies become useless immediately."
+
+real_life:
+  use: |-
+    Keep session identifiers purely opaque (`secrets.token_urlsafe(32)`), send them solely in `Set-Cookie` headers with `HttpOnly`, `Secure`, `SameSite=Lax`, and `Max-Age`, and **never** put session IDs in query strings (`/?sid=...`) where proxies and referrer logs record them.
+
+    Notice that if an app uses **JWTs** for service-to-service APIs instead of browser sessions, never roll your own HMAC/signature verification (`==` or unsigned `alg=none`)—rely on audited standard libraries and verify issuer, audience, and expiry.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative storefront outage, a login PR passed `session_id` in JSON and `?sid=` query parameters, left `httponly=False`, skipped `ex=` on `r.set`, and forgot `r.delete` on logout. Replayed tokens stayed accepted even after logout and never expired.
+
+      Moving `session_id` exclusively into hardened `Set-Cookie` headers, binding Redis `ex=TTL`, and deleting the Redis key on logout closed all three holes cleanly.
+
+engineer_note: 'Opaque session cookies need both browser flags (`HttpOnly; Secure; SameSite=Lax; Max-Age`) and server-side Redis `EX` + `DEL` revocation.'
+
+checks:
+- prompt: "Why should a browser login handler store `secrets.token_urlsafe(32)` in Redis and put only that random ID in `Set-Cookie` rather than returning it in a `?sid=` redirect URL?"
+  choices:
+  - "URL query strings leak into browser history, server access logs, and `Referer` headers, whereas an `HttpOnly` cookie stays hidden from page scripts and URLs"
+  - "Query strings reject alphanumeric characters"
+  - "Redis keys cannot exceed 8 bytes"
+  answer: 0
+  explanation: "Putting session tokens in URLs or JSON responses exposes bearer credentials to logs, scripts, and caches."
+- prompt: "Why must a Redis session key always include `ex=TTL` at creation time?"
+  choices:
+  - "So abandoned sessions expire automatically in Redis instead of leaking memory and staying valid forever"
+  - "Because Redis deletes keys after 1 second without `ex`"
+  - "Because `Set-Cookie` `Max-Age` automatically deletes Redis keys"
+  answer: 0
+  explanation: "Browser `Max-Age` is enforced only on the client side; Redis still needs an explicit `ex` TTL so replayed tokens expire server-side."
+
+deck:
+- level: core
+  question: What four cookie attributes protect browser session cookies, and what does each defend against?
+  weak: Cookies only need a name and value to stay secure.
+  s15: "`HttpOnly` blocks JavaScript (`XSS`) from reading cookies, `Secure` restricts cookies to HTTPS, `SameSite=Lax` curbs `CSRF`, and `Max-Age` bounds cookie lifetime."
+  s45: |-
+    Browser cookies carry ambient credentials automatically, so leaving flags unset widens multiple attack surfaces. Setting `HttpOnly` stops injected scripts from reading `document.cookie`. Setting `Secure` prevents plaintext HTTP sniffing. Setting `SameSite=Lax` withholds cookies on third-party subrequests (`POST` forms, fetches) while keeping top-level link navigation intact. Pairing `Max-Age` with a matching Redis `ex` ensures browsers and the session store agree on expiry.
+  followup:
+    question: Why does `response.delete_cookie(...)` alone fail to stop a stolen session cookie?
+    answer: It only instructs the user's browser to clear its cookie jar; the server must also delete `sess:{sid}` in Redis so replayed raw HTTP `Cookie` headers fail with 401.
+- level: why
+  question: Why choose opaque Redis-backed sessions over stateless signed JWTs for browser web apps?
+  weak: JWTs cannot hold JSON user IDs.
+  s15: "Opaque Redis sessions let you log out users, kick compromised devices, and revoke permissions immediately with one `DEL`, whereas stateless JWTs stay valid until expiration."
+  s45: |-
+    Because stateless JWTs carry signed claims verified without hitting a store, revoking a stolen JWT or ending all user sessions requires maintaining a Redis revocation list on every request—reintroducing the exact server lookup an opaque session had, while adding Base64 header overhead. Keeping a small random `sid` in an `HttpOnly` cookie and storing session metadata in Redis keeps payloads tiny, hides attributes from clients, and supports instant revocation.
+  followup:
+    question: When are JWTs a good fit?
+    answer: Short-lived server-to-server tokens or OIDC ID tokens handed across decoupled services that verify public keys (JWKS) from a central identity provider without hand-rolling crypto.
+- level: tradeoff
+  question: What is the trade-off between `SameSite=Lax` and `SameSite=Strict` on a session cookie?
+  weak: "`SameSite=Strict` breaks login forms on your own domain."
+  s15: "`SameSite=Strict` maximizes CSRF protection yet drops the cookie when clicking inbound links from emails or external sites; `SameSite=Lax` sends it on safe top-level GET navigations while blocking cross-site POSTs."
+  s45: |-
+    With `SameSite=Strict`, a user who clicks a notification link in their email arrives at your site looking logged out even with a valid session. Using `SameSite=Lax` allows safe top-level link navigation while withholding cookies on cross-site `POST`, image, and iframe subrequests—and pairing cookies with explicit CSRF tokens handles cross-site mutation defense in depth.
+  followup:
+    question: Can `FakeRedis` + `httpx.AsyncClient` test `Secure` cookies over `http://lab` directly across requests?
+    answer: "`httpx` withholds `Secure` cookies on plain `http://` URLs; labs can assert `Secure` via `X-Forwarded-Proto: https` on login and verify session lookup/expiry over `http://lab`."
+
+docs_card:
+  title: Response Cookies & Redis Sessions
+  as_of: "2026-12"
+  entries:
+  - signature: "response.set_cookie(key, value='', max_age=None, path='/', secure=False, httponly=False, samesite='lax')"
+    params:
+    - name: httponly, secure, samesite, max_age
+      meaning: Hardens cookies against XSS (HttpOnly), plaintext HTTP (Secure), CSRF (SameSite), and stale lifetime.
+    gotcha: "Pair `delete_cookie(key)` with Redis `await r.delete(...)` on logout so replayed cookies fail."
+    url: https://fastapi.tiangolo.com/advanced/response-cookies/
+  - signature: "await r.set(name, value, ex=seconds) / await r.delete(name)"
+    params:
+    - name: ex
+      meaning: Server-side expiry in seconds so abandoned sessions expire in Redis too.
+    gotcha: "Generate IDs via `secrets.token_urlsafe(32)`, never predictable counters, and omit tokens from JSON/URLs."
+    url: https://redis.io/docs/latest/commands/set/
+
+resources:
+- title: FastAPI docs, "Response Cookies"
+  url: https://fastapi.tiangolo.com/advanced/response-cookies/
+  kind: docs
+  level: builder
+  minutes: 8
+- title: MDN Web Docs, "Set-Cookie"
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie
+  kind: docs
+  level: beginner
+  minutes: 8
+
+deeper:
+  summary: Local HTTP vs HTTPS proxy cookies and why hand-rolled JWT parsing is risky.
+  minutes: 2
+  text: |-
+    **TLS termination behind proxies.** Production services sit behind an HTTPS reverse proxy (`X-Forwarded-Proto: https`). Because Python `httpx` tests over `http://lab` withhold `Secure` cookies on subsequent requests, reading `cookie_is_secure(request)` verifies `Secure` emission under HTTPS proxies cleanly while allowing cookie-jar multi-step tests locally.
+
+    **Never hand-roll token crypto.** Prefer audited libraries (such as `PyJWT` / `Authlib` in real apps) over manual string splitting or weak HMAC helpers when issuing signed JWTs.
+
+practice:
+  signals:
+  - when: 'login returns session_id in JSON body or query string'
+    think: token leak; pass opaque sid strictly via Set-Cookie
+  - when: 'set_cookie omits httponly=True, samesite, or max_age'
+    think: exposed browser session; enforce all cookie security flags
+  - when: 'Redis r.set omits ex=TTL or logout skips r.delete'
+    think: immortal or unrevoked session; bind EX and DEL on logout
+  patterns: [api-contracts-encoding-evolution]
+  asked: [lab-sessions-saas-login, lab-sessions-pr-storefront]
+  first: lab-sessions-saas-login
+  labs:
+    transfer: lab-sessions-saas-login
+    review: lab-sessions-pr-storefront
