@@ -1,0 +1,113 @@
+slug: replica-selection-with-token
+lc: 9904
+citadel_id: sql_dbms
+brick_layer: 2
+runner_type: python_practical
+concept:
+  problem_it_solves: >-
+    Prevent read-your-writes bugs cleanly by selecting a healthy follower that has already replayed at least
+    the client's write token, falling back to the primary only when no follower qualifies.
+  brute_force: >-
+    Always routing reads to the first follower in the list (`followers[0]['id']`) or sending every read directly
+    to `"primary"`.
+  brute_force_complexity: "O(1) bug: stale reads when follower 0 lags, or lost read scalability if always hitting primary."
+  key_insight: >-
+    Filter followers to healthy nodes whose `applied_pos >= write_token`, pick the freshest qualifying node
+    (highest `applied_pos`, breaking ties by input order), and return `"primary"` when none qualify.
+  real_world: >-
+    Token-aware database proxies, LSN-gated read pools, and DynamoDB/PostgreSQL read-after-write routing layers.
+statement:
+  clean: |
+    Implement a replica router:
+    `choose_replica(write_token: int, followers: list[dict]) -> str`.
+
+    Given a non-negative integer `write_token` representing a client's minimum required WAL position, and a list of follower descriptors `{"id": str, "applied_pos": int, "healthy": bool}`:
+    - A follower is eligible only if it is healthy and has replayed at least `write_token`.
+    - Return the `"id"` of the eligible follower that is furthest ahead (`applied_pos` largest); if two eligible followers tie for highest `applied_pos`, return the one appearing earlier in `followers`.
+    - If no follower qualifies (or `followers` is empty), return `"primary"`.
+  oa_story: |
+    Illustrative production bug: a hard-coded router kept sending profile refreshes to the first configured standby, ignoring both health flags and replication lag, causing users to see outdated records right after saving.
+  trigger_keywords: ["replica router", "choose_replica", "write_token"]
+  examples:
+    - input: 'write_token=105, followers=[{"id": "f1", "applied_pos": 108, "healthy": False}, {"id": "f2", "applied_pos": 102, "healthy": True}, {"id": "f3", "applied_pos": 106, "healthy": True}]'
+      output: '"f3"'
+      explanation: f1 is unhealthy, f2 lags below 105, so f3 is the only eligible replica.
+    - input: 'write_token=200, followers=[{"id": "f1", "applied_pos": 195, "healthy": True}, {"id": "f2", "applied_pos": 199, "healthy": True}]'
+      output: '"primary"'
+      explanation: Every healthy follower lags behind token 200, so reads fall back safely to primary.
+  constraints:
+    - "Return a follower id string or 'primary'"
+    - "Unhealthy followers are never eligible regardless of applied_pos"
+    - "Break ties in highest applied_pos by preferring the earlier entry in followers"
+constraint_quiz:
+  prompt: Why must `choose_replica` return `"primary"` when all healthy followers sit below `write_token` instead of returning the closest lagging follower?
+  options:
+    - "Because reading any follower behind `write_token` breaks read-your-writes by hiding the client's confirmed commit"
+    - "Because PostgreSQL deletes rows whenever a follower lags"
+    - "Because primary connections ignore SQL queries"
+  answer: 0
+  explanation: "Only the leader guarantees containing every confirmed write at or past `write_token` when all followers lag behind it."
+pattern_quiz:
+  prompt: Why do production proxies require checking `healthy` *and* `applied_pos` together?
+  options:
+    - "An unhealthy or stalled standby may report an outdated cached position or fail mid-query even if its last known position seemed high"
+    - "Healthy nodes reset `applied_pos` to 0 automatically"
+    - "Python sorts booleans ahead of strings"
+  answer: 0
+  explanation: Health checks prevent routing traffic onto failing or partitioned nodes alongside freshness checks.
+function:
+  name: choose_replica
+  params:
+    - {name: write_token}
+    - {name: followers}
+starter_code: |
+  class Solution:
+      def choose_replica(self, write_token: int, followers: list[dict]) -> str:
+          # TODO: Select the freshest healthy follower caught up to write_token,
+          #       breaking ties by input order, or fall back to "primary".
+          pass
+hints:
+  - "Test what happens when the very first follower is either unhealthy or lagging behind the requested position while later followers qualify."
+  - "Exclude unhealthy and lagging candidates first, then select the remaining candidate with the highest applied log position while keeping earlier list items ahead on ties."
+  - "Filter `[f for f in followers if f['healthy'] and f['applied_pos'] >= write_token]`; if empty return `'primary'`, otherwise return `max(eligible, key=lambda f: f['applied_pos'])['id']`."
+solution:
+  code: |
+    class Solution:
+        def choose_replica(self, write_token: int, followers: list[dict]) -> str:
+            eligible = [
+                f for f in followers if f.get("healthy") and f.get("applied_pos", -1) >= write_token
+            ]
+            if not eligible:
+                return "primary"
+            return max(eligible, key=lambda f: f["applied_pos"])["id"]
+  explanation: >-
+    Filtering out unhealthy and lagging standbys before taking `max(..., key=applied_pos)` selects the
+    freshest safe follower (preserving earlier order on ties in Python's `max`) or falls back to `"primary"`.
+  time: O(F)
+  space: O(F)
+pitch_script: >-
+  I filtered out unhealthy followers and standbys lagging behind write_token, then picked the remaining follower
+  with the highest applied_pos (falling back to primary if none qualify) so read-your-writes always holds.
+twist:
+  lc: 9903
+  title: Classify replication-lag anomalies from a read trace
+  why: Routing around lag works best when you can also pinpoint which guarantee an existing read trace broke.
+tests:
+  - args: [105, [{"id": "f1", "applied_pos": 108, "healthy": false}, {"id": "f2", "applied_pos": 102, "healthy": true}, {"id": "f3", "applied_pos": 106, "healthy": true}]]
+    expected: "f3"
+    note: visible example 1
+  - args: [200, [{"id": "f1", "applied_pos": 195, "healthy": true}, {"id": "f2", "applied_pos": 199, "healthy": true}]]
+    expected: "primary"
+    note: visible example 2
+  - args: [50, [{"id": "f1", "applied_pos": 45, "healthy": true}, {"id": "f2", "applied_pos": 60, "healthy": true}, {"id": "f3", "applied_pos": 75, "healthy": true}]]
+    expected: "f3"
+    note: hidden rejects naive always returning followers[0] or first eligible instead of highest
+  - args: [100, [{"id": "f1", "applied_pos": 110, "healthy": true}, {"id": "f2", "applied_pos": 110, "healthy": true}]]
+    expected: "f1"
+    note: hidden tie-breaker returns earliest follower on equal applied_pos
+  - args: [0, []]
+    expected: "primary"
+    note: hidden empty follower list edge case
+  - args: [10, [{"id": "f1", "applied_pos": 99, "healthy": false}]]
+    expected: "primary"
+    note: hidden all followers unhealthy edge case
