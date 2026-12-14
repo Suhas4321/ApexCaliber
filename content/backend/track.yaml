@@ -1,0 +1,47 @@
+# Backend Engineering track, curriculum v3 (docs/curriculum/05b_BACKEND_DDIA_MASTER_ROADMAP.md).
+# Only modules that have at least one authored .lesson.yaml are listed here (WO-B04 § 0b.3).
+track: backend
+citadel_id: backend_apis
+modules:
+- id: backend-m2
+  folder: m2-schemas
+  title: Schemas and validation
+  summary: Validate inputs at the API boundary, separate storage schemas from response schemas, and filter secrets before JSON leaves the server.
+  position: 2
+  cue_card:
+    elevator_pitch: Never return your internal storage model straight to clients. Validate incoming writes with a Create schema, store an InDB schema, and filter outgoing JSON through a secret-free Out schema on every route.
+    pillars:
+    - Declare `response_model` (or a strict output model) on every route so FastAPI validates types and strips unlisted attributes before sending JSON.
+    - Separate input (`Create`, `Update`), storage (`InDB`), and output (`Out`) schemas under a secret-free `Base` class.
+    - Return HTTP 201 with a `Location` header on resource creation, and keep `HTTPException` details free of internal storage hints.
+    tradeoffs:
+    - Maintaining separate schema classes adds boilerplate per resource, and returning an already-constructed `Out` model with `response_model` validates twice; returning `InDB` or a dict avoids double validation while keeping leaks impossible.
+    candidate_trap: Inheriting `UserOut` from `UserInDB` to save lines of code. Any secret column on `UserInDB` (`password_hash`, `pin_hash`, internal notes) is inherited by `UserOut` and leaks in every response.
+- id: backend-m4
+  folder: m4-asyncio
+  title: Asyncio and concurrency
+  summary: Keep FastAPI's single event-loop thread unblocked by matching async def with non-blocking await calls, running sync I/O via plain def or asyncio.to_thread, and bounding concurrent fan-outs with gather and timeouts.
+  position: 4
+  cue_card:
+    elevator_pitch: "`async def` handlers run on the event-loop thread and yield only at `await`, while plain `def` routes run on AnyIO's 40-thread pool. Calling synchronous blocking I/O inside `async def` stalls every request in the worker."
+    pillars:
+    - Never run blocking calls (`time.sleep`, `requests.get`, sync DB clients) inside `async def`; use async clients, `await asyncio.to_thread`, or plain `def`.
+    - Run independent async calls together with `asyncio.gather` instead of awaiting them sequentially in a loop.
+    - Guard every outbound fan-out with `asyncio.timeout` so slow downstreams return 504 instead of tying up connections or threadpool workers.
+    tradeoffs:
+    - Offloading sync I/O to `def` routes or `asyncio.to_thread` avoids stalling the loop, but still shares AnyIO's default 40-thread pool, which can saturate under slow un-timed external calls.
+    candidate_trap: Marking a handler `async def` without switching its HTTP or database client from a sync library like `requests`, freezing `/health` and every concurrent request behind it.
+- id: backend-m8
+  folder: m8-rate-limiting
+  title: Rate limiting and idempotency
+  summary: Guard endpoints against concurrent bursts and partial failures using atomic Redis counters, bounded TTLs, Retry-After headers, and safe per-tenant keys.
+  position: 8
+  cue_card:
+    elevator_pitch: Never read-then-write a counter or split INCR and EXPIRE across separate awaits. Pair increment and expiration atomically in Redis and return HTTP 429 with Retry-After when over quota.
+    pillars:
+    - Bundle `INCR` and `EXPIRE ... NX` in one `pipeline(transaction=True)` or start with `SET ... EX NX` before `INCR` so concurrent bursts cannot slip past the cap.
+    - Attach TTL atomically with key creation so a dropped `EXPIRE` never leaves an immortal lockout key.
+    - Scope rate-limit keys per tenant or account and return HTTP 429 with `Retry-After` computed from `TTL`.
+    tradeoffs:
+    - Fixed-window counters are O(1) memory in Redis but permit bursts across window edges; sliding-window or token-bucket limiters remove edge bursts at the cost of extra per-key state or commands.
+    candidate_trap: Calling `await r.incr(key)` followed by `await r.expire(key, 60)` without `NX` or a pipeline—either resetting the window on every hit or leaving a TTL-less key on network drops.

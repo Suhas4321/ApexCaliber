@@ -1,0 +1,269 @@
+slug: lab-rate-limit-transfers
+lc: 9831
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Enforce an atomic per-account fixed-window rate limit in Redis so concurrent bursts cannot slip past the cap and a dropped EXPIRE never creates an immortal key."
+  brute_force: "Reading the counter with GET, checking LIMIT in Python, and writing back with SET (or calling INCR and EXPIRE in two separate awaits)."
+  brute_force_complexity: "Under a burst of 10 concurrent requests, GET-then-SET lets all 10 through; separate INCR and EXPIRE can leave a key with no TTL if EXPIRE fails."
+  key_insight: "Combine key creation/increment and expiry atomically—for example `pipe.incr(key)` + `pipe.expire(key, WINDOW, nx=True)` inside `r.pipeline(transaction=True)`, or `SET key 0 EX WINDOW NX` followed by `INCR`—and return HTTP 429 with `Retry-After`."
+  real_world: "Money transfer APIs, OTP senders, and public SaaS write endpoints guarded by Redis rate limiters."
+statement:
+  clean: |-
+    A fintech wallet (illustrative) lets an account send transfers. Add a limit of 3 transfers per 60 seconds per account, counted in Redis. Fill in the `core` slot with the `rate_limit` dependency; the route already uses it.
+  oa_story: |-
+    Illustrative incident: a fintech wallet endpoint guarded transfers with a separate `GET` then `SET` counter check. A concurrent 10-request burst bypassed the 3-per-minute cap completely, and an earlier `INCR`/`EXPIRE` split left an account key without a TTL after a Redis glitch.
+  trigger_keywords:
+  - "60 seconds"
+  - "counted in Redis"
+  examples:
+  - input: 'Four sequential POST /transfers requests with header X-Account: acct-1'
+    output: 'First three return 201; fourth returns 429 with Retry-After: 60'
+    explanation: After 61 simulated seconds, the key expires and transfers succeed again.
+  - input: '10 concurrent POST /transfers requests with X-Account: acct-1'
+    output: '3 return 201, 7 return 429, TTL(rl:acct-1) == 60'
+    explanation: Atomic counting prevents parallel requests from reading the same stale count.
+  constraints:
+  - "Each account gets 3 transfers per 60-second window; the fourth answers 429"
+  - "The 429 carries a Retry-After header with the seconds left in the window"
+  - "A burst of 10 requests at once lets exactly 3 through"
+  - "A dropped expiry command must not lock an account forever"
+  - "After the window ends the account can send again"
+constraint_quiz:
+  prompt: Why can separate `await r.incr(key)` followed by `await r.expire(key, 60)` break an account permanently?
+  options:
+  - If the `expire` call drops or fails after `incr` ran, the counter stays in Redis with no TTL (`ttl == -1`)
+  - "`incr` blocks Redis until `expire` finishes"
+  - "`expire` resets the counter to zero every time it runs"
+  answer: 0
+  explanation: Two separate network calls create a window where `incr` persisted the key without an expiry if `expire` is lost or times out.
+pattern_quiz:
+  prompt: Why does `await r.get(key)` followed by `await r.set(key, count + 1)` fail under a 10-request concurrent burst?
+  options:
+  - Multiple coroutines yield on `await r.get`, read the same stale count, and overwrite each other's increments
+  - "`r.get` automatically deletes TTL keys"
+  - "`r.set` ignores numeric values"
+  answer: 0
+  explanation: Read-then-write is not atomic; concurrent requests all see `count < 3` before any request writes back.
+function:
+  name: app
+starter_code: |
+  import redis.asyncio as redis
+  from fastapi import Depends, FastAPI, Header, HTTPException
+
+  app = FastAPI()
+  r = redis.Redis(decode_responses=True)
+  LIMIT = 3
+  WINDOW = 60
+
+
+  def rl_key(account: str) -> str:
+      return f"rl:{account}"
+
+
+  # TODO-BEGIN core
+  async def rate_limit(x_account: str = Header(..., alias="X-Account")) -> int:
+      # TODO: Atomically increment and ensure expiry for rl_key(account),
+      #       and raise 429 with Retry-After header when count > LIMIT.
+      pass
+  # TODO-END core
+
+
+  @app.post("/transfers", status_code=201)
+  async def create_transfer(_: int = Depends(rate_limit)):
+      return {"status": "accepted"}
+hints:
+- "Two things must happen to the counter: it must grow, and its window must end. What goes wrong if a crash splits them, or if ten requests read the count at once?"
+- "Redis runs each command atomically; to keep two commands together use a pipeline, or one command that sets the key only when it is absent. The Docs tab lists the options on expire."
+- "After counting, compare with the limit. When over it, read the key's remaining time to live and send it back as the Retry-After header."
+solution:
+  code: |
+    import redis.asyncio as redis
+    from fastapi import Depends, FastAPI, Header, HTTPException
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    LIMIT = 3
+    WINDOW = 60
+
+
+    def rl_key(account: str) -> str:
+        return f"rl:{account}"
+
+
+    # TODO-BEGIN core
+    async def rate_limit(x_account: str = Header(..., alias="X-Account")) -> int:
+        account = x_account.strip()
+        if not account:
+            raise HTTPException(status_code=400, detail="missing X-Account")
+        key = rl_key(account)
+        async with r.pipeline(transaction=True) as pipe:
+            pipe.incr(key)
+            pipe.expire(key, WINDOW, nx=True)
+            count, _ = await pipe.execute()
+        if count > LIMIT:
+            ttl = await r.ttl(key)
+            retry_after = ttl if ttl > 0 else WINDOW
+            raise HTTPException(
+                status_code=429,
+                detail="rate limit exceeded",
+                headers={"Retry-After": str(retry_after)},
+            )
+        return count
+    # TODO-END core
+
+
+    @app.post("/transfers", status_code=201)
+    async def create_transfer(_: int = Depends(rate_limit)):
+        return {"status": "accepted"}
+  explanation: "Bundling `incr` and `expire(..., nx=True)` in a single `pipeline(transaction=True)` keeps concurrent increments exact and prevents an orphaned TTL if `expire` drops, while returning 429 with `Retry-After` from `r.ttl(key)`."
+  time: O(1)
+  space: O(1)
+pitch_script: "I placed `INCR` and `EXPIRE ... NX` inside one Redis pipeline so concurrent bursts increment atomically without resetting the window, and a dropped `EXPIRE` rolls back before leaving an immortal key. Over-limit calls return HTTP 429 with `Retry-After` set to the remaining TTL."
+twist:
+  lc: 9832
+  title: Review a multi-tenant SaaS PR with a `GET`/`SET` race, shared path key, and missing `Retry-After`
+  why: Switching from writing a rate limiter to spotting three subtle bugs in an AI-generated PR tests the exact failure modes.
+lab:
+  domain: fintech wallet
+  fixtures:
+  - fake_redis
+  rules: []
+  scenarios:
+  - name: first three transfers pass
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 201}
+  - name: fourth is 429 with Retry-After
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect:
+        status: 429
+        headers: {Retry-After: "60"}
+  - name: limit resets after the window
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 429}
+    - advance: 61
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 201}
+  - name: burst lets exactly three through
+    concurrent: 10
+    status_counts: {"201": 3, "429": 7}
+    redis_ttl: {"rl:acct-1": 60}
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect:
+        status_in: [201, 429]
+  - name: a dropped EXPIRE does not lock the account
+    faults:
+    - command: expire
+      mode: drop
+      times: 1
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect:
+        status_in: [201, 500, 503]
+    - advance: 61
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 201}
+  - name: accounts are independent
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-1}
+      expect: {status: 429}
+    - request:
+        method: POST
+        path: /transfers
+        headers: {X-Account: acct-2}
+      expect: {status: 201}

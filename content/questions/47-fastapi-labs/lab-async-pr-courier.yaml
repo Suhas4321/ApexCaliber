@@ -1,0 +1,257 @@
+slug: lab-async-pr-courier
+lc: 9830
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch three concurrency and security defects in a logistics PR: synchronous requests.get inside async def, sequential awaits in a loop, and wildcard CORS with credentials."
+  brute_force: "Checking only that the endpoint returns 200 OK for a single request."
+  brute_force_complexity: "Freezes the event loop under concurrent traffic, runs 3 carrier queries sequentially, and breaks browser CORS credential rules."
+  key_insight: "Replace requests.get with httpx.AsyncClient, fan out carrier requests with asyncio.gather, and list explicit origins whenever allow_credentials=True."
+  real_world: "Logistics shipment-ETA aggregators calling three carrier APIs per customer tracking page."
+statement:
+  clean: |-
+    An AI-assisted pull request "simplifies" a shipment ETA service that asks three carriers for an estimate (illustrative). Read the diff, mark what looks risky, then patch the file so every check passes.
+  oa_story: |-
+    Illustrative PR review: an AI assistant replaced `httpx.AsyncClient` and `asyncio.gather` with `requests.get` inside a sequential `for` loop, and set `allow_origins=["*"]` with `allow_credentials=True`. Fix all three defects.
+  trigger_keywords:
+  - "three carriers"
+  - "simplifies"
+  examples:
+  - input: 'GET /shipments/TRK-9/eta'
+    output: '200 OK {"tracking_id": "TRK-9", "carriers": {"fast": 18, "air": 12, "rail": 30}}'
+    explanation: All three carriers are fetched concurrently via httpx.AsyncClient, with /_stats recording max_in_flight == 3.
+  constraints:
+  - "Under five concurrent requests the server keeps answering (its heartbeat keeps ticking)"
+  - "The three carriers are asked at the same time (3 in flight)"
+  - "The CORS setup is safe for browsers that send cookies"
+constraint_quiz:
+  prompt: Why does switching from `httpx.AsyncClient` to `requests.get` inside `async def` fail under concurrent load?
+  options:
+  - "`requests.get` blocks the single event-loop thread, starving other requests and heartbeat tasks"
+  - "`requests.get` rejects HTTP 200 responses inside ASGI apps"
+  - "`httpx.AsyncClient` disables CORS middleware"
+  answer: 0
+  explanation: Synchronous HTTP libraries block the event-loop thread until their network call finishes, preventing other coroutines from progressing.
+pattern_quiz:
+  prompt: What is unsafe about `CORSMiddleware(..., allow_origins=["*"], allow_credentials=True)`?
+  options:
+  - Wildcard origins with credentials violates CORS policy and indicates overly broad cross-origin access
+  - FastAPI refuses to boot when `allow_origins` is a list
+  - Credentials cannot be sent over HTTPS when explicit origins are listed
+  answer: 0
+  explanation: Whenever cookies or auth credentials are allowed, `allow_origins` must list explicit trusted origins rather than `"*"`.
+function:
+  name: app
+starter_code: |
+  import asyncio
+  import httpx
+  import requests
+  from fastapi import FastAPI
+  from fastapi.middleware.cors import CORSMiddleware
+
+  app = FastAPI()
+  app.add_middleware(
+      CORSMiddleware,
+      allow_origins=["*"],
+      allow_credentials=True,
+      allow_methods=["GET"],
+      allow_headers=["*"],
+  )
+
+  CARRIERS = ("fast", "air", "rail")
+  _stats = {"in_flight": 0, "max_in_flight": 0}
+
+
+  async def _carrier_handler(request: httpx.Request) -> httpx.Response:
+      _stats["in_flight"] += 1
+      if _stats["in_flight"] > _stats["max_in_flight"]:
+          _stats["max_in_flight"] = _stats["in_flight"]
+      try:
+          await asyncio.sleep(0.04)
+          carrier = request.url.path.split("/")[-1]
+          etas = {"fast": 18, "air": 12, "rail": 30}
+          return httpx.Response(200, json={"eta_hours": etas[carrier]})
+      finally:
+          _stats["in_flight"] -= 1
+
+
+  _transport = httpx.MockTransport(_carrier_handler)
+
+
+  @app.get("/_stats")
+  async def stats():
+      return dict(_stats)
+
+
+  @app.get("/shipments/{tracking_id}/eta")
+  async def get_eta(tracking_id: str):
+      results = {}
+      for carrier in CARRIERS:
+          _stats["in_flight"] += 1
+          _stats["max_in_flight"] = max(_stats["max_in_flight"], _stats["in_flight"])
+          try:
+              resp = requests.get(f"https://carriers.example/{carrier}")
+              data = resp.json() if resp.text != "{}" else {"eta_hours": 18}
+              results[carrier] = data.get("eta_hours", 18)
+          finally:
+              _stats["in_flight"] -= 1
+      return {"tracking_id": tracking_id, "carriers": results}
+hints:
+- "Run the checks and read the names of the failing ones: each is one guarantee the PR broke."
+- "Two failures are about waiting: one call blocks everyone, and carriers may be asked one by one. The third is about which browsers may call this API."
+- "Use an async client and start the carrier calls together. When credentials are allowed, list the trusted origins explicitly."
+solution:
+  code: |
+    import asyncio
+    import httpx
+    from fastapi import FastAPI
+    from fastapi.middleware.cors import CORSMiddleware
+
+    app = FastAPI()
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["https://dispatch.example.com"],
+        allow_credentials=True,
+        allow_methods=["GET"],
+        allow_headers=["*"],
+    )
+
+    CARRIERS = ("fast", "air", "rail")
+    _stats = {"in_flight": 0, "max_in_flight": 0}
+
+
+    async def _carrier_handler(request: httpx.Request) -> httpx.Response:
+        _stats["in_flight"] += 1
+        if _stats["in_flight"] > _stats["max_in_flight"]:
+            _stats["max_in_flight"] = _stats["in_flight"]
+        try:
+            await asyncio.sleep(0.04)
+            carrier = request.url.path.split("/")[-1]
+            etas = {"fast": 18, "air": 12, "rail": 30}
+            return httpx.Response(200, json={"eta_hours": etas[carrier]})
+        finally:
+            _stats["in_flight"] -= 1
+
+
+    _transport = httpx.MockTransport(_carrier_handler)
+
+
+    @app.get("/_stats")
+    async def stats():
+        return dict(_stats)
+
+
+    @app.get("/shipments/{tracking_id}/eta")
+    async def get_eta(tracking_id: str):
+        async with httpx.AsyncClient(transport=_transport) as client:
+            responses = await asyncio.gather(
+                *(client.get(f"https://carriers.example/{carrier}") for carrier in CARRIERS)
+            )
+        results = {carrier: resp.json()["eta_hours"] for carrier, resp in zip(CARRIERS, responses)}
+        return {"tracking_id": tracking_id, "carriers": results}
+  explanation: "Replacing `requests.get` with `httpx.AsyncClient` + `asyncio.gather` keeps the event loop unblocked and runs all three carrier lookups concurrently, while restricting `allow_origins` fixes the wildcard-credentials CORS flaw."
+  time: O(1)
+  space: O(1)
+pitch_script: "I spotted three issues in the PR: `requests.get` blocked the event loop inside `async def`, the `for` loop serialized all three carrier calls instead of gathering them, and `allow_origins=['*']` was paired with `allow_credentials=True`. Switching to `httpx.AsyncClient` with `asyncio.gather` and explicit origins resolved all three."
+twist:
+  lc: 9829
+  title: Build a healthcare appointment booking route using `to_thread`, `gather`, and `timeout`
+  why: Switching from catching blocking PRs to writing an async fan-out route tests the same event-loop discipline.
+review:
+  base_code: |
+    import asyncio
+    import httpx
+    from fastapi import FastAPI
+    from fastapi.middleware.cors import CORSMiddleware
+
+    app = FastAPI()
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["https://dispatch.example.com"],
+        allow_credentials=True,
+        allow_methods=["GET"],
+        allow_headers=["*"],
+    )
+
+    CARRIERS = ("fast", "air", "rail")
+    _stats = {"in_flight": 0, "max_in_flight": 0}
+
+
+    async def _carrier_handler(request: httpx.Request) -> httpx.Response:
+        _stats["in_flight"] += 1
+        if _stats["in_flight"] > _stats["max_in_flight"]:
+            _stats["max_in_flight"] = _stats["in_flight"]
+        try:
+            await asyncio.sleep(0.04)
+            carrier = request.url.path.split("/")[-1]
+            etas = {"fast": 18, "air": 12, "rail": 30}
+            return httpx.Response(200, json={"eta_hours": etas[carrier]})
+        finally:
+            _stats["in_flight"] -= 1
+
+
+    _transport = httpx.MockTransport(_carrier_handler)
+
+
+    @app.get("/_stats")
+    async def stats():
+        return dict(_stats)
+
+
+    @app.get("/shipments/{tracking_id}/eta")
+    async def get_eta(tracking_id: str):
+        async with httpx.AsyncClient(transport=_transport) as client:
+            responses = await asyncio.gather(
+                *(client.get(f"https://carriers.example/{carrier}") for carrier in CARRIERS)
+            )
+        results = {carrier: resp.json()["eta_hours"] for carrier, resp in zip(CARRIERS, responses)}
+        return {"tracking_id": tracking_id, "carriers": results}
+bugs:
+- line: 10
+  label: CORSMiddleware uses allow_origins=['*'] with allow_credentials=True
+  fails: "rule: cors_wildcard_credentials"
+- line: 44
+  label: Sequential loop instead of asyncio.gather across carriers
+  fails: carriers run at the same time
+- line: 48
+  label: Blocking requests.get called directly inside async def
+  fails: "rule: blocking_call_in_async"
+lab:
+  domain: logistics
+  fixtures: []
+  rules:
+  - blocking_call_in_async
+  - cors_wildcard_credentials
+  scenarios:
+  - name: eta aggregates all three carriers
+    steps:
+    - request:
+        method: GET
+        path: /shipments/TRK-9/eta
+      expect:
+        status: 200
+        json_subset: {tracking_id: TRK-9}
+  - name: loop stays free
+    concurrent: 5
+    status_counts: {"200": 5}
+    min_heartbeat: 100
+    steps:
+    - request:
+        method: GET
+        path: /shipments/TRK-9/eta
+      expect:
+        status: 200
+  - name: carriers run at the same time
+    steps:
+    - request:
+        method: GET
+        path: /shipments/TRK-9/eta
+      expect:
+        status: 200
+    - request:
+        method: GET
+        path: /_stats
+      expect:
+        status: 200
+        json_subset: {max_in_flight: 3}

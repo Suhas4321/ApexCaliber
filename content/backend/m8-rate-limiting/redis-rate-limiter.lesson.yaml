@@ -1,0 +1,252 @@
+id: backend-m8-redis-rate-limiter
+track: backend
+module: backend-m8
+title: "Atomic rate limiting in Redis"
+summary: "A rate limiter's counter increment and TTL expiration must happen together without races or lost expiry. Bundling INCR and EXPIRE NX inside a Redis pipeline stops burst bypasses and immortal keys."
+tier: B
+level: builder
+fast_track: true
+position: 1
+minutes: 7
+prereqs: []
+as_of: "2026-12"
+sources:
+- title: Redis docs, "EXPIRE"
+  url: https://redis.io/docs/latest/commands/expire/
+- title: redis-py docs, "Pipeline examples"
+  url: https://redis.readthedocs.io/en/stable/examples/pipeline_examples.html
+
+lifecycle: middleware
+lifecycle_note: Rate limiting runs early before routing and body validation.
+
+question: "Ten requests arrive at once; the limit is three. How many get through?"
+
+idea:
+  text: |-
+    A **fixed-window** limiter tracks one Redis counter key per client per time window. It increments the key with `INCR`, ensures the window expiration (`TTL`) is set once, and rejects requests past the cap with HTTP `429` plus a `Retry-After` header.
+
+    Reading with `GET` and writing back with `SET` breaks under concurrency. Ten parallel requests read the same count before any request writes back, so all ten slip past the limit.
+
+    Calling `INCR` and `EXPIRE` as two separate awaits also breaks on failure: if the process drops right after `INCR`, the key stays in Redis forever without a TTL. Instead, bundle `INCR` and `EXPIRE` with `NX` (added in Redis 7.0) inside one pipeline transaction, or initialize atomically with `SET` using `NX` and `EX` before `INCR`.
+  figure:
+    kind: table
+    alt: "Comparison of three Redis rate-limit implementations: GET then SET fails concurrent bursts; separate INCR then EXPIRE leaves an immortal key if EXPIRE drops; pipelined INCR with EXPIRE NX stays atomic under bursts and faults."
+    caption: "Why counter updates and TTL expiration must be paired atomically."
+    tables:
+    - title: "rate limiter failure modes"
+      columns: [pattern, burst of 10 (limit 3), dropped expire]
+      highlight: [dropped expire]
+      rows:
+      - cells: ["GET then SET", "10 pass (race)", "resets TTL each hit"]
+      - cells: ["INCR, await EXPIRE", "3 pass", "key stays without TTL"]
+      - cells: ["pipeline(INCR, EXPIRE NX)", "3 pass", "safe (no immortal key)"]
+
+analogy:
+  text: |-
+    Imagine a club turnstile guarded by two staff members sharing a clipboard. If ten guests arrive together and both staff look at the clipboard at once, both read "2 of 3" and wave guests past the limit.
+
+    A mechanical turnstile lets only one click happen at a time, giving each person an exact sequence number (`1, 2, 3, 4...`).
+  breaks: Redis runs single commands like `INCR` atomically like that mechanical turnstile, yet combining two commands (`INCR` and setting the `TTL` for the first time) still requires a pipeline or `SET ... NX EX` so no crash splits them.
+
+example:
+  text: |-
+    In an e-commerce checkout service, `POST /checkout` limits each IP to `5` requests per `60`-second window. The `rate_limit` dependency pipelines `INCR` and `EXPIRE(..., nx=True)` in one round-trip so the TTL is attached on the first hit and never pushed out on later hits.
+
+    When the returned count exceeds `5`, it reads `TTL` and raises `HTTPException(429)` with `Retry-After`. Keeping `429` distinct from `403` lets well-behaved clients back off instead of treating the throttle as a permission error.
+
+annotated_example:
+  title: Rate-limited checkout endpoint
+  domain: e-commerce checkout
+  lines:
+  - code: "import redis.asyncio as redis"
+  - code: "from fastapi import Depends, FastAPI, HTTPException, Request"
+  - code: "app = FastAPI()"
+  - code: "r = redis.Redis(decode_responses=True)"
+  - code: "LIMIT = 5"
+  - code: "WINDOW = 60"
+  - code: "async def rate_limit(request: Request) -> int:"
+    note: Dependency runs before the checkout handler body.
+  - code: "    ip = request.client.host if request.client else \"anon\""
+    note: Do not blindly trust X-Forwarded-For unless proxies are verified.
+  - code: "    key = f\"rl:{ip}\""
+  - code: "    async with r.pipeline(transaction=True) as pipe:"
+    note: Queues commands into one atomic MULTI/EXEC round-trip.
+  - code: "        pipe.incr(key)"
+    note: Atomic counter increment; creates key at 1 on first hit.
+  - code: "        pipe.expire(key, WINDOW, nx=True)"
+    note: "Sets TTL only if none exists (NX prevents extending window)."
+  - code: "        count, _ = await pipe.execute()"
+    note: Executes both commands together; partial drop will not persist key.
+  - code: "    if count > LIMIT:"
+  - code: "        ttl = await r.ttl(key)"
+  - code: "        wait_s = ttl if ttl > 0 else WINDOW"
+  - code: "        raise HTTPException("
+    note: "Returns 429 Too Many Requests, not 403 Forbidden."
+  - code: "            status_code=429,"
+  - code: "            detail=\"too many checkouts\","
+  - code: "            headers={\"Retry-After\": str(wait_s)},"
+    note: Tells clients how many seconds to wait before retrying.
+  - code: "        )"
+  - code: "    return count"
+  - code: "@app.post(\"/checkout\", status_code=201)"
+    note: Attaches limiter cleanly across routes via Depends.
+  - code: "async def checkout(_: int = Depends(rate_limit)):"
+  - code: "    return {\"status\": \"ok\"}"
+
+visual:
+  intro: "Measured in the lab runner on 14 Dec 2026 under ten concurrent requests (`concurrent: 10`) against `LIMIT = 3`: non-atomic `GET`/`SET` passed all 10 requests with HTTP 201, while the atomic `INCR` pipeline passed 3 and returned 429 for 7."
+  figure:
+    kind: flow
+    alt: "Ten concurrent requests arrive at a limit-of-3 endpoint: GET then SET passes all 10 requests due to lost updates, whereas an atomic INCR plus EXPIRE NX pipeline lets 3 pass and rejects 7 with HTTP 429."
+    caption: "Measured in the lab runner on 14 Dec 2026 (10 concurrent requests, limit 3)."
+    motion: dot
+    nodes:
+    - {id: burst, label: 10 concurrent, sub: limit is 3}
+    - {id: gs, label: GET then SET, sub: "10 pass (race)", accent: true}
+    - {id: inc, label: INCR pipeline, sub: "3 pass, 7 get 429"}
+    edges:
+    - {from: burst, to: gs, label: stale reads}
+    - {from: burst, to: inc, label: atomic count}
+  predict:
+  - prompt: "Ten concurrent requests arrive at once against a limit of 3. Endpoint A uses `await r.get(key)` followed by `await r.set(key, count + 1)`, while Endpoint B uses `INCR` and `EXPIRE NX` inside a single Redis pipeline. How many requests receive 201 under Endpoint A and under Endpoint B?"
+    choices:
+    - "Endpoint A: 10 pass; Endpoint B: 3 pass"
+    - "Endpoint A: 3 pass; Endpoint B: 3 pass"
+    - "Endpoint A: 1 pass; Endpoint B: 10 pass"
+    answer: 0
+    reveal: "In Endpoint A, every coroutine suspends on `await r.get` and sees the same count (`0`), so all 10 succeed (confirmed in the lab runner on 14 Dec 2026: 10 x 201). In Endpoint B, `INCR` serializes increments atomically so counts 1, 2, 3 succeed and 4–10 get 429."
+
+real_life:
+  use: |-
+    Always make counter initialization and expiration **atomic**—using a pipeline (`INCR` + `EXPIRE ... NX`), `SET key 0 EX window NX` followed by `INCR`, or a server-side Lua script. Key by tenant or user ID rather than only route path so one noisy caller cannot starve everyone else.
+
+    Fixed-window counters allow a boundary burst (for example 3 calls at `0:59` and 3 more at `1:01`) and fail-open vs fail-closed trade-offs if Redis itself is unreachable. Sliding logs or token buckets tighten boundary accuracy when needed.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative incident, a rate limiter called `await r.incr(key)` and then `await r.expire(key, 60)` as two separate commands. A brief network drop cancelled the `EXPIRE` command right after `INCR` created the counter key.
+
+      Once that counter hit the limit, the key remained in Redis with `TTL == -1` forever, returning `429` to that customer until an engineer manually deleted the stuck key.
+
+engineer_note: 'Never split `INCR` and `EXPIRE` across separate unprotected awaits—pair them atomically so bursts cannot bypass the cap and failed expiries cannot lock out accounts forever.'
+
+checks:
+- prompt: "Which Redis sequence can leave a rate-limiter key with no expiry (`TTL == -1`) after a network drop?"
+  choices:
+  - "`SET key 0 EX 60 NX` followed by `INCR key`"
+  - "`await r.incr(key)` followed separately by `await r.expire(key, 60)`"
+  - "`pipe.incr(key)` and `pipe.expire(key, 60, nx=True)` sent in one pipeline transaction"
+  answer: 1
+  explanation: "`SET ... EX 60 NX` sounds longer, which tempts learners, yet it attaches the TTL inside the creation command itself. Splitting `INCR` and `EXPIRE` into two separate awaits leaves an immortal key if the connection drops between them."
+- prompt: "Which HTTP response header tells a rate-limited client how many seconds to wait before retrying?"
+  typed:
+    accept: ["^retry-after$"]
+    show: "Retry-After"
+  explanation: "Return `Retry-After` on HTTP 429 responses using the key's remaining `TTL` so callers back off cleanly instead of retrying in a tight loop."
+
+deck:
+- level: core
+  question: Why must a Redis rate limiter make counter updates and TTL expiration atomic?
+  weak: To make Redis run faster.
+  s15: "Non-atomic GET/SET lets concurrent requests read stale counts and exceed the limit, while separate INCR and EXPIRE calls can leave a key without any TTL if EXPIRE fails."
+  s45: |-
+    Rate limiters fail in two classic ways when commands are split. First, `GET` followed by `SET` has a read-modify-write race where concurrent bursts read the same count and slip past the cap. Second, running `INCR` then `EXPIRE` in two awaits leaves a window where a dropped `EXPIRE` creates an immortal counter key with `TTL == -1`, permanently locking out that account once its cap is reached. Using `pipeline(transaction=True)` with `INCR` + `EXPIRE NX` or `SET ... EX NX` + `INCR` prevents both bugs.
+  followup:
+    question: What happens if you call `EXPIRE key 60` without `NX` on every request?
+    answer: Each request resets the 60-second timer back to full, locking out a caller who retries even slower than the limit unless you pass `NX`.
+- level: why
+  question: Why does `INCR` + `EXPIRE(..., nx=True)` inside a pipeline prevent immortal keys when an `EXPIRE` fault occurs?
+  weak: Because pipelines retry failed commands automatically.
+  s15: "A transactional pipeline buffers both commands and runs them together (or aborts together on a dropped connection), so `INCR` does not commit alone without `EXPIRE`."
+  s45: |-
+    When `pipe.incr(key)` and `pipe.expire(key, WINDOW, nx=True)` are sent inside one transactional pipeline, `INCR` is not executed separately ahead of `EXPIRE`. If the request fails before execution completes, the key is never persisted without a TTL; if it executes, `NX` ensures the expiry is written only when the key has none, preserving the original window end.
+  followup:
+    question: What does `TTL key` return if a key exists with no expiration vs if it does not exist?
+    answer: "`-1` when the key exists without an expiry, and `-2` when the key does not exist."
+- level: tradeoff
+  question: What are the trade-offs between `pipeline(INCR, EXPIRE NX)`, `SET ... NX EX` + `INCR`, and fixed-window counting?
+  weak: Fixed windows use less Redis memory.
+  s15: "`EXPIRE NX` requires Redis 7.0+, while `SET key 0 EX win NX` + `INCR` works on older Redis at the cost of two calls; fixed windows also allow 2x boundary bursts."
+  s45: |-
+    `EXPIRE ... NX` cleanly pairs with `INCR` in one pipeline round-trip, though `NX` on `EXPIRE` was introduced in Redis 7.0. `SET key 0 EX window NX` followed by `INCR` works on older Redis versions and still guarantees no key exists without a TTL. Any fixed-window key lets a caller send up to twice the limit across a window boundary, which token-bucket or sliding-window limiters solve with extra state.
+  followup:
+    question: Why return HTTP 429 rather than HTTP 403 when a rate limit trips?
+    answer: "403 means forbidden permissions that retrying will not fix, whereas 429 signals temporary throttling paired with `Retry-After`."
+
+docs_card:
+  title: Redis Atomic Counters & FastAPI 429s
+  as_of: "2026-12"
+  entries:
+  - signature: "INCR key"
+    params:
+    - name: key
+      meaning: Counter key; initialized to `"0"` before incrementing if absent.
+    gotcha: "Atomic integer increment returning the new count; raises an error if the value is not an integer."
+    url: https://redis.io/docs/latest/commands/incr/
+  - signature: "EXPIRE key seconds [NX | XX | GT | LT]"
+    params:
+    - name: NX
+      meaning: Set expiration only when the key has no existing expiry.
+    gotcha: "The `NX | XX | GT | LT` modifiers were added in Redis 7.0.0."
+    url: https://redis.io/docs/latest/commands/expire/
+  - signature: "TTL key"
+    params:
+    - name: key
+      meaning: Key whose remaining time-to-live (in seconds) is queried.
+    gotcha: "Returns `-1` if the key has no expiry (immortal) and `-2` if the key does not exist."
+    url: https://redis.io/docs/latest/commands/ttl/
+  - signature: "SET key value [NX | XX] [GET] [EX seconds | PX milliseconds | KEEPTTL]"
+    params:
+    - name: NX / EX
+      meaning: Set only if key is absent (`NX`) and attach expiration seconds (`EX`) atomically.
+    gotcha: "`SET key 0 EX window NX` avoids creating a key without a TTL even on Redis versions before 7.0."
+    url: https://redis.io/docs/latest/commands/set/
+  - signature: "async with r.pipeline(transaction=True) as pipe: ... await pipe.execute()"
+    params:
+    - name: transaction
+      meaning: Buffers commands locally (un-awaited) and sends them together inside MULTI/EXEC on `execute()`.
+    gotcha: "Do not `await` individual `pipe.incr(...)` or `pipe.expire(...)` calls before `await pipe.execute()`."
+    url: https://redis.readthedocs.io/en/stable/examples/pipeline_examples.html
+  - signature: "HTTPException(status_code=429, detail=..., headers={'Retry-After': ...})"
+    params:
+    - name: headers
+      meaning: Optional response headers dict sent alongside the HTTP error payload.
+    gotcha: "Always attach `Retry-After` on 429 responses so clients know when the window resets."
+    url: https://fastapi.tiangolo.com/tutorial/handling-errors/
+
+resources:
+- title: Redis docs, "EXPIRE command"
+  url: https://redis.io/docs/latest/commands/expire/
+  kind: docs
+  level: builder
+  minutes: 8
+- title: redis-py docs, "Pipeline examples"
+  url: https://redis.readthedocs.io/en/stable/examples/pipeline_examples.html
+  kind: docs
+  level: builder
+  minutes: 8
+
+deeper:
+  summary: Fixed-window boundary bursts, fail-open vs fail-closed, and proxy IP headers.
+  minutes: 3
+  text: |-
+    **Boundary bursts.** Fixed windows allow double the limit right around a window edge (`LIMIT` requests at `0:59` and `LIMIT` more at `1:00`). Sliding-window logs (`ZADD` + `ZREMRANGEBYSCORE` + `ZCARD`) smooth that edge at the cost of storing one member per request.
+
+    **Untrusted `X-Forwarded-For`.** Attackers can spoof `X-Forwarded-For` unless your app strips headers from untrusted clients or only parses trusted reverse-proxy hops. Prefer an authenticated tenant or account ID whenever callers are logged in.
+
+practice:
+  signals:
+  - when: '`await r.get(...)` then `await r.set(...)` on a counter'
+    think: read-modify-write race under bursts
+  - when: '`await r.incr(...)` then `await r.expire(...)` in two awaits'
+    think: key can lose TTL and stay forever
+  - when: '429 response returned without `Retry-After`'
+    think: client has no backoff signal
+  - when: 'rate-limit key built from route path or unverified header only'
+    think: cross-tenant lockout or trivial bypass
+  patterns: [caching-ratelimit-async]
+  asked: [lab-rate-limit-transfers, lab-rate-limit-pr-saas]
+  first: lab-rate-limit-transfers
+  labs:
+    transfer: lab-rate-limit-transfers
+    review: lab-rate-limit-pr-saas
