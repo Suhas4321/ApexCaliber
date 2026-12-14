@@ -1,0 +1,85 @@
+id: backend-m4-threadpool-limits
+track: backend
+module: backend-m4
+title: "Threadpool limits, to_thread, and CPU-bound work"
+summary: "Starlette runs plain def routes and asyncio.to_thread calls on AnyIO's 40-thread worker pool. Slow sync I/O saturates those 40 tokens, and CPU-heavy loops contend on the GIL unless offloaded to worker processes."
+tier: C
+level: builder
+fast_track: false
+position: 4
+minutes: 3
+prereqs: [backend-m4-def-vs-async-def]
+as_of: "2026-12"
+sources:
+- title: AnyIO docs, "Working with threads"
+  url: https://anyio.readthedocs.io/en/stable/threads.html
+- title: Starlette docs, "Threadpool"
+  url: https://starlette.dev/threadpool/
+
+reference:
+  intro: Plain `def` routes and `asyncio.to_thread` offload blocking calls away from the event loop, yet still share finite worker threads and Python's GIL.
+  table:
+    columns: [workload, where it runs, capacity limit, better fix]
+    rows:
+    - [Async network I/O, "async def on event loop", "thousands of open sockets", "httpx.AsyncClient + asyncio.timeout"]
+    - [Sync blocking I/O, "def or asyncio.to_thread", "40 AnyIO worker threads by default", "switch to async driver or raise limiter carefully"]
+    - [CPU-heavy Python, "GIL-bound inside process", "1 CPU core executes bytecode at once", "offload to worker process or queue"]
+    - [Un-timed sync calls, "pinned threadpool slots", "all 40 threads stall and queue callers", "enforce socket timeout on sync SDK"]
+
+engineer_note: 'Remember that `def` routes and `asyncio.to_thread` share AnyIO''s default 40-thread limiter—slow synchronous calls exhaust the pool, and CPU loops still hit the GIL until moved to worker processes.'
+
+checks:
+- prompt: "What happens if 50 concurrent requests hit a plain `def` FastAPI route whose synchronous SDK call hangs for 10 seconds with no timeout?"
+  choices:
+  - "AnyIO's 40 default worker threads fill up immediately and requests 41–50 queue waiting for a free thread"
+  - "FastAPI spawns 50 new OS processes automatically"
+  - "The event loop ignores the 40-thread limit and runs all 50 in parallel on one thread"
+  answer: 0
+  explanation: "A plain `def` route keeps the event loop unblocked, which tempts teams to skip timeouts, yet Starlette dispatches `def` handlers onto AnyIO's default 40-thread pool. Once 40 threads are occupied, extra requests wait in line."
+- prompt: "A route compresses large PDFs in pure Python bytecode for several hundred milliseconds per request. Why does moving it to `asyncio.to_thread` not scale across 8 CPU cores?"
+  choices:
+  - "Python's Global Interpreter Lock (GIL) lets only one thread run Python bytecode at a time per process, so CPU work needs separate worker processes"
+  - "`asyncio.to_thread` raises `RuntimeError` on CPU loops"
+  - "AnyIO limits threads to 1 token for math functions"
+  answer: 0
+  explanation: "Threads release the GIL while waiting on C/OS I/O, not during tight Python CPU loops. Move heavy CPU computation to a process pool or background worker process."
+
+deck:
+- level: tradeoff
+  question: When should blocking work use `def` / `asyncio.to_thread` vs async drivers vs separate worker processes?
+  weak: Always use `async def` because threads are slow.
+  s15: "Use native async libraries for I/O concurrency, `def` or `asyncio.to_thread` for occasional short sync I/O (bounded by AnyIO's 40-thread pool), and separate worker processes for CPU-heavy work."
+  s45: |-
+    Native async drivers (`httpx.AsyncClient`, `asyncpg`) handle many waiting sockets on one thread without spending OS thread stacks or hitting AnyIO's 40-thread default limiter. For synchronous libraries you cannot swap, plain `def` or `await asyncio.to_thread` prevents freezing the event loop, provided every call enforces a timeout so 40 slow calls cannot exhaust the pool. CPU-bound Python work contends on the GIL in threads, so move it to a separate worker queue or process pool.
+  followup:
+    question: How can you adjust AnyIO's threadpool capacity if a service genuinely needs more than 40 concurrent sync threads?
+    answer: Tune `anyio.to_thread.current_default_thread_limiter().total_tokens` at startup (or pass a custom `CapacityLimiter`), remembering each OS thread adds memory and context-switch overhead.
+- level: why
+  question: Why can an un-timed synchronous database call inside a plain `def` route still take down `/health`?
+  weak: Because `def` routes run on the event loop.
+  s15: "While `/health` as `async def` stays on the loop, any `def` `/health` route (or `def` middleware/dependency) queues behind the 40 saturated worker threads."
+  s45: |-
+    If `/health` is declared as a plain `def` route or depends on a sync `def` dependency, FastAPI must acquire one of AnyIO's 40 worker threads before running it. When 40 slow synchronous handlers block every worker thread on hung sockets, even a trivial `def health(): return {"ok": True}` sits queued until a thread frees up. Keeping `/health` `async def` with no threadpool dependencies avoids sharing fate with slow sync pools.
+  followup:
+    question: Which Python standard-library call runs a sync function in the default executor from an `async def` coroutine?
+    answer: "`await asyncio.to_thread(func, *args, **kwargs)` (Python 3.9+), which wraps `loop.run_in_executor(None, ...)` cleanly."
+
+resources:
+- title: AnyIO docs, "Working with threads"
+  url: https://anyio.readthedocs.io/en/stable/threads.html
+  kind: docs
+  level: builder
+  minutes: 8
+- title: Starlette docs, "Threadpool"
+  url: https://starlette.dev/threadpool/
+  kind: docs
+  level: beginner
+  minutes: 5
+
+deeper:
+  summary: Comparing `asyncio.to_thread` vs `anyio.to_thread.run_sync` and thread-safety of shared state.
+  minutes: 2
+  text: |-
+    **Starlette and AnyIO under the hood.** FastAPI uses Starlette, which calls `anyio.to_thread.run_sync` for plain `def` routes and `def` dependencies. Both `asyncio.to_thread` and AnyIO's `run_sync` require any shared Python dicts or counters touched inside the worker thread to be protected or kept request-local.
+
+    **Separate processes for CPU.** Heavy image resizing, PDF rendering, or ML inference should return HTTP `202` and run in a dedicated worker process rather than blocking web-worker threads.

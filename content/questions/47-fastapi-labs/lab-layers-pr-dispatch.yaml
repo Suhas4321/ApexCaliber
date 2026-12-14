@@ -1,0 +1,320 @@
+slug: lab-layers-pr-dispatch
+lc: 9852
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Identify and fix layer-boundary violations in a logistics PR: raw SQL and pricing rules inside the route handler, and HTTPException raised inside the repository."
+  brute_force: "Checking only that POST /dispatches returns 200 for a happy shipment."
+  brute_force_complexity: "Crashes non-HTTP service callers with HTTPException and skips overweight surcharges when SQL bypasses the service."
+  key_insight: "Raise ShipmentNotFound in ShipmentRepo, keep overweight surcharge rules inside DispatchService, and delegate HTTP route handling to the service."
+  real_world: "Logistics dispatch APIs where shipment routing rules are shared between REST handlers and async dispatch workers."
+statement:
+  clean: |-
+    An AI-assisted pull request adds shipment dispatch quoting to a logistics service (illustrative). Review the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: a dispatch service passed single-route tests yet failed internal worker checks and dropped overweight surcharges on public requests.
+  trigger_keywords:
+  - "logistics service"
+  - "risky"
+  examples:
+  - input: 'POST /dispatches?shipment_id=SHP-2&weight_kg=25'
+    output: '200 OK {"shipment_id": "SHP-2", "total_cost": 1500, "status": "dispatched"}'
+    explanation: Overweight shipments (> 20 kg) add the 500 surcharge computed in DispatchService.
+  constraints:
+  - "Internal callers using DispatchService directly catch ShipmentNotFound (never an HTTP error) when a shipment is missing"
+  - "Shipments heavier than 20 kg include a 500 surcharge on both the HTTP route and the internal service check"
+  - "Missing shipments on POST /dispatches answer 404"
+constraint_quiz:
+  prompt: 'Why did `/_service-missing` fail with an unhandled `500` instead of reporting `{"caught": "domain_error"}`?'
+  options:
+  - "Because `ShipmentRepo.get` raised `HTTPException(404)`, bypassing the caller's `except ShipmentNotFound` block"
+  - "Because SQLite throws `HTTPException` on empty `SELECT` queries"
+  - "Because `DispatchService` cannot catch exceptions"
+  answer: 0
+  explanation: "Repositories must stay transport-independent and raise domain exceptions (`ShipmentNotFound`), not FastAPI's `HTTPException`."
+pattern_quiz:
+  prompt: "Why did `POST /dispatches?shipment_id=SHP-2&weight_kg=25` return `total_cost: 1000` instead of `1500`?"
+  options:
+  - "Because the route ran inline SQL directly and skipped `DispatchService.dispatch`, missing the overweight surcharge rule"
+  - "Because `weight_kg=25` exceeds SQLite integer limits"
+  - "Because `Depends` caches `1000` across requests"
+  answer: 0
+  explanation: "Duplicating queries and rules directly inside the route caused the route and service to diverge."
+function:
+  name: app
+starter_code: |
+  from fastapi import Depends, FastAPI, HTTPException
+  from sqlalchemy import text
+  import labdb
+
+  app = FastAPI()
+
+
+  class ShipmentNotFound(Exception):
+      pass
+
+
+  class ShipmentRepo:
+      def __init__(self, session):
+          self.session = session
+
+      def get_or_raise(self, sid: str) -> dict:
+          row = self.session.execute(
+              text("SELECT id, base_cost, status FROM shipments WHERE id = :id"),
+              {"id": sid},
+          ).mappings().first()
+          if row is None:
+              raise HTTPException(404, detail="shipment not found")
+          return dict(row)
+
+      def mark_dispatched(self, sid: str) -> None:
+          self.session.execute(
+              text("UPDATE shipments SET status = 'dispatched' WHERE id = :id"),
+              {"id": sid},
+          )
+          self.session.commit()
+
+
+  class DispatchService:
+      def __init__(self, repo: ShipmentRepo):
+          self.repo = repo
+
+      def dispatch(self, sid: str, weight_kg: int) -> dict:
+          row = self.repo.get_or_raise(sid)
+          surcharge = 500 if weight_kg > 20 else 0
+          self.repo.mark_dispatched(sid)
+          return {"shipment_id": sid, "total_cost": row["base_cost"] + surcharge, "status": "dispatched"}
+
+
+  def get_session():
+      with labdb.SessionLocal() as s:
+          yield s
+
+
+  def get_service(s=Depends(get_session)) -> DispatchService:
+      return DispatchService(ShipmentRepo(s))
+
+
+  @app.post("/dispatches")
+  async def create_dispatch(shipment_id: str, weight_kg: int, s=Depends(get_session)):
+      row = s.execute(
+          text("SELECT id, base_cost FROM shipments WHERE id = :id"),
+          {"id": shipment_id},
+      ).mappings().first()
+      if row is None:
+          raise HTTPException(404, detail="shipment not found")
+      s.execute(
+          text("UPDATE shipments SET status = 'dispatched' WHERE id = :id"),
+          {"id": shipment_id},
+      )
+      s.commit()
+      return {"shipment_id": shipment_id, "total_cost": row["base_cost"], "status": "dispatched"}
+
+
+  @app.get("/_service-missing")
+  async def service_missing():
+      with labdb.SessionLocal() as s:
+          svc = DispatchService(ShipmentRepo(s))
+          try:
+              svc.dispatch("MISSING", 10)
+          except ShipmentNotFound:
+              return {"caught": "domain_error"}
+          return {"caught": "none"}
+hints:
+- "Check `/_service-missing` and an overweight dispatch (> 20 kg) against the constraints to see which layer breaks each guarantee."
+- "Read the Layers lesson and the Docs tab: repositories should stay free of HTTP exceptions, and routes should call the service instead of running SQL."
+- "Change `ShipmentRepo.get_or_raise` to raise `ShipmentNotFound`, inject `svc: DispatchService = Depends(get_service)` into `POST /dispatches`, call `svc.dispatch(shipment_id, weight_kg)`, and catch `ShipmentNotFound` to raise `HTTPException(404)`."
+solution:
+  code: |
+    from fastapi import Depends, FastAPI, HTTPException
+    from sqlalchemy import text
+    import labdb
+
+    app = FastAPI()
+
+
+    class ShipmentNotFound(Exception):
+        pass
+
+
+    class ShipmentRepo:
+        def __init__(self, session):
+            self.session = session
+
+        def get_or_raise(self, sid: str) -> dict:
+            row = self.session.execute(
+                text("SELECT id, base_cost, status FROM shipments WHERE id = :id"),
+                {"id": sid},
+            ).mappings().first()
+            if row is None:
+                raise ShipmentNotFound(sid)
+            return dict(row)
+
+        def mark_dispatched(self, sid: str) -> None:
+            self.session.execute(
+                text("UPDATE shipments SET status = 'dispatched' WHERE id = :id"),
+                {"id": sid},
+            )
+            self.session.commit()
+
+
+    class DispatchService:
+        def __init__(self, repo: ShipmentRepo):
+            self.repo = repo
+
+        def dispatch(self, sid: str, weight_kg: int) -> dict:
+            row = self.repo.get_or_raise(sid)
+            surcharge = 500 if weight_kg > 20 else 0
+            self.repo.mark_dispatched(sid)
+            return {"shipment_id": sid, "total_cost": row["base_cost"] + surcharge, "status": "dispatched"}
+
+
+    def get_session():
+        with labdb.SessionLocal() as s:
+            yield s
+
+
+    def get_service(s=Depends(get_session)) -> DispatchService:
+        return DispatchService(ShipmentRepo(s))
+
+
+    @app.post("/dispatches")
+    async def create_dispatch(shipment_id: str, weight_kg: int, svc: DispatchService = Depends(get_service)):
+        try:
+            return svc.dispatch(shipment_id, weight_kg)
+        except ShipmentNotFound as exc:
+            raise HTTPException(404, detail="shipment not found") from exc
+
+
+    @app.get("/_service-missing")
+    async def service_missing():
+        with labdb.SessionLocal() as s:
+            svc = DispatchService(ShipmentRepo(s))
+            try:
+                svc.dispatch("MISSING", 10)
+            except ShipmentNotFound:
+                return {"caught": "domain_error"}
+            return {"caught": "none"}
+  explanation: "Raising `ShipmentNotFound` in `ShipmentRepo` keeps the service usable by non-HTTP callers, and delegating `POST /dispatches` to `DispatchService` applies the overweight surcharge consistently while keeping SQL out of the router."
+  time: O(1)
+  space: O(1)
+pitch_script: "I fixed two layer violations in the dispatch PR: switched `ShipmentRepo.get_or_raise` from `HTTPException` to the domain exception `ShipmentNotFound`, and removed raw SQL from `POST /dispatches` so it delegates to `DispatchService` and catches `ShipmentNotFound` as HTTP 404."
+twist:
+  lc: 9851
+  title: Build a fintech wallet service with separated router, service, and repository layers
+  why: Building the clean three-layer split from scratch reinforces domain error boundaries.
+review:
+  base_code: |
+    from fastapi import Depends, FastAPI, HTTPException
+    from sqlalchemy import text
+    import labdb
+
+    app = FastAPI()
+
+
+    class ShipmentNotFound(Exception):
+        pass
+
+
+    class ShipmentRepo:
+        def __init__(self, session):
+            self.session = session
+
+        def get_or_raise(self, sid: str) -> dict:
+            row = self.session.execute(
+                text("SELECT id, base_cost, status FROM shipments WHERE id = :id"),
+                {"id": sid},
+            ).mappings().first()
+            if row is None:
+                raise ShipmentNotFound(sid)
+            return dict(row)
+
+        def mark_dispatched(self, sid: str) -> None:
+            self.session.execute(
+                text("UPDATE shipments SET status = 'dispatched' WHERE id = :id"),
+                {"id": sid},
+            )
+            self.session.commit()
+
+
+    class DispatchService:
+        def __init__(self, repo: ShipmentRepo):
+            self.repo = repo
+
+        def dispatch(self, sid: str, weight_kg: int) -> dict:
+            row = self.repo.get_or_raise(sid)
+            surcharge = 500 if weight_kg > 20 else 0
+            self.repo.mark_dispatched(sid)
+            return {"shipment_id": sid, "total_cost": row["base_cost"] + surcharge, "status": "dispatched"}
+
+
+    def get_session():
+        with labdb.SessionLocal() as s:
+            yield s
+
+
+    def get_service(s=Depends(get_session)) -> DispatchService:
+        return DispatchService(ShipmentRepo(s))
+
+
+    @app.post("/dispatches")
+    async def create_dispatch(shipment_id: str, weight_kg: int, svc: DispatchService = Depends(get_service)):
+        try:
+            return svc.dispatch(shipment_id, weight_kg)
+        except ShipmentNotFound as exc:
+            raise HTTPException(404, detail="shipment not found") from exc
+
+
+    @app.get("/_service-missing")
+    async def service_missing():
+        with labdb.SessionLocal() as s:
+            svc = DispatchService(ShipmentRepo(s))
+            try:
+                svc.dispatch("MISSING", 10)
+            except ShipmentNotFound:
+                return {"caught": "domain_error"}
+            return {"caught": "none"}
+bugs:
+- line: 22
+  label: Repository raises HTTPException(404) instead of domain exception ShipmentNotFound
+  fails: internal service catches domain error
+- line: 54
+  label: Route executes raw SQL inline and skips DispatchService surcharge rule
+  fails: overweight dispatch adds surcharge
+lab:
+  domain: logistics dispatch
+  fixtures: [sqlite]
+  schema_sql: |
+    CREATE TABLE shipments (
+        id TEXT PRIMARY KEY,
+        base_cost INTEGER NOT NULL,
+        status TEXT NOT NULL
+    );
+  seed_sql: |
+    INSERT INTO shipments (id, base_cost, status) VALUES ('SHP-1', 1000, 'ready'), ('SHP-2', 1000, 'ready');
+  rules: []
+  scenarios:
+  - name: internal service catches domain error
+    steps:
+    - request:
+        method: GET
+        path: /_service-missing
+      expect:
+        status: 200
+        json_equals: {caught: domain_error}
+  - name: overweight dispatch adds surcharge
+    steps:
+    - request:
+        method: POST
+        path: /dispatches
+        params: {shipment_id: SHP-2, weight_kg: "25"}
+      expect:
+        status: 200
+        json_equals: {shipment_id: SHP-2, total_cost: 1500, status: dispatched}
+    - request:
+        method: POST
+        path: /dispatches
+        params: {shipment_id: MISSING, weight_kg: "10"}
+      expect:
+        status: 404

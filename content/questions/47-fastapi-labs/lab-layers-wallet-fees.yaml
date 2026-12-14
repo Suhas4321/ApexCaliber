@@ -1,0 +1,231 @@
+slug: lab-layers-wallet-fees
+lc: 9851
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Separate HTTP routing from business fee rules and repository persistence so both HTTP requests and direct service callers share one fee calculation."
+  brute_force: "Computing fees and mutating WALLETS directly inside the FastAPI route handler."
+  brute_force_complexity: "Duplicates fee logic across endpoints/workers and forces unit tests through HTTP."
+  key_insight: "Implement fee calculation and transfer orchestration inside WalletService(repo), raise domain errors on invalid state, and map them to 404/409/422 in the router."
+  real_world: "Fintech wallet APIs where transfer fees must stay identical across HTTP endpoints, scheduled payouts, and unit tests."
+statement:
+  clean: |-
+    A fintech wallet service (illustrative) exposes an internal check route `/_service-check` that calls `WalletService` directly without HTTP, alongside a public `POST /transfers` endpoint. Fill in the `core` slot to implement the service layer, its dependency provider, and the transfer route so fees live in the service and errors map cleanly at the HTTP edge.
+  oa_story: |-
+    Illustrative scenario: a wallet team calculated transfer fees inside the HTTP route handler, so a background payout job imported a stale copy of the formula and undercharged fees.
+  trigger_keywords:
+  - "public"
+  - "fees live in the service"
+  examples:
+  - input: 'POST /transfers {"src": "w1", "dst": "w2", "amount": 1000}'
+    output: '200 OK {"src": "w1", "dst": "w2", "amount": 1000, "fee": 20, "total_debit": 1020, "src_balance": 3980}'
+    explanation: WalletService computes a 2% fee (minimum 1) and debits amount + fee atomically via WalletRepo.
+  - input: 'GET /_service-check'
+    output: '200 OK {"fee": 20, "total_debit": 1020}'
+    explanation: Non-HTTP callers invoke WalletService directly without FastAPI Request or HTTPException.
+  constraints:
+  - "The service calculates a 2% fee (integer floor amount * 2 // 100, minimum 1) and debits amount + fee from src while crediting amount to dst"
+  - "Calling WalletService directly via /_service-check works without HTTP parameters and reports fee == 20 and total_debit == 1020 for amount 1000"
+  - "An unknown wallet answers 404; insufficient balance answers 409; non-positive amount answers 422"
+constraint_quiz:
+  prompt: Why does `/_service-check` instantiate `WalletService(WalletRepo())` directly rather than calling the FastAPI route?
+  options:
+  - "To verify that fee calculation and transfer rules live inside `WalletService` with no HTTP coupling"
+  - "Because `WalletRepo` cannot run inside `async def` routes"
+  - "Because FastAPI routes forbid returning dictionaries"
+  answer: 0
+  explanation: "Keeping business logic in `WalletService` lets workers and unit tests invoke it directly without HTTP plumbing."
+pattern_quiz:
+  prompt: What should `WalletService.transfer` raise when `src` lacks enough balance for `amount + fee`?
+  options:
+  - "The domain exception `InsufficientFunds`, which the router catches and converts to HTTP `409`"
+  - "`HTTPException(status_code=409)` directly inside `WalletRepo`"
+  - "`return {'error': 'insufficient'}` with HTTP 200"
+  answer: 0
+  explanation: "Raising a domain exception in the service keeps the service transport-independent while letting the router map it to HTTP 409."
+function:
+  name: app
+starter_code: |
+  from fastapi import Depends, FastAPI, HTTPException
+  from pydantic import BaseModel
+
+  app = FastAPI()
+  WALLETS = {"w1": 5000, "w2": 1000}
+
+
+  class WalletNotFound(Exception):
+      pass
+
+
+  class InsufficientFunds(Exception):
+      pass
+
+
+  class InvalidAmount(Exception):
+      pass
+
+
+  class WalletRepo:
+      def get_balance(self, wid: str) -> int | None:
+          return WALLETS.get(wid)
+
+      def set_balance(self, wid: str, balance: int) -> None:
+          WALLETS[wid] = balance
+
+
+  class TransferIn(BaseModel):
+      src: str
+      dst: str
+      amount: int
+
+
+  # TODO-BEGIN core
+  # TODO: Define WalletService(repo) with calculate_fee(amount) and transfer(src, dst, amount),
+  #       get_wallet_service(), and @app.post("/transfers") mapping domain errors to 404/409/422.
+  pass
+  # TODO-END core
+
+
+  @app.get("/_service-check")
+  async def service_check():
+      svc = WalletService(WalletRepo())
+      return svc.transfer("w1", "w2", 1000)
+hints:
+- "Which class does `/_service-check` instantiate directly, and which domain exceptions are already defined in the scaffold?"
+- "Keep arithmetic and `WalletRepo` calls inside `WalletService`, and keep `HTTPException` only in the router; check the Docs tab on Dependencies."
+- "In `WalletService`, compute `max(1, (amount * 2) // 100)` inside `calculate_fee(amount)`, validate positive amount (`InvalidAmount`), check both wallets exist (`WalletNotFound`), check `src_bal >= amount + fee` (`InsufficientFunds`), update balances via `self.repo`, and map those three exceptions to 422, 404, and 409 in `POST /transfers`."
+solution:
+  code: |
+    from fastapi import Depends, FastAPI, HTTPException
+    from pydantic import BaseModel
+
+    app = FastAPI()
+    WALLETS = {"w1": 5000, "w2": 1000}
+
+
+    class WalletNotFound(Exception):
+        pass
+
+
+    class InsufficientFunds(Exception):
+        pass
+
+
+    class InvalidAmount(Exception):
+        pass
+
+
+    class WalletRepo:
+        def get_balance(self, wid: str) -> int | None:
+            return WALLETS.get(wid)
+
+        def set_balance(self, wid: str, balance: int) -> None:
+            WALLETS[wid] = balance
+
+
+    class TransferIn(BaseModel):
+        src: str
+        dst: str
+        amount: int
+
+
+    # TODO-BEGIN core
+    class WalletService:
+        def __init__(self, repo: WalletRepo):
+            self.repo = repo
+
+        def calculate_fee(self, amount: int) -> int:
+            return max(1, (amount * 2) // 100)
+
+        def transfer(self, src: str, dst: str, amount: int) -> dict:
+            if amount <= 0:
+                raise InvalidAmount("amount must be positive")
+            s_bal, d_bal = self.repo.get_balance(src), self.repo.get_balance(dst)
+            if s_bal is None or d_bal is None:
+                raise WalletNotFound("wallet not found")
+            fee = self.calculate_fee(amount)
+            if s_bal < amount + fee:
+                raise InsufficientFunds("insufficient balance")
+            self.repo.set_balance(src, s_bal - amount - fee)
+            self.repo.set_balance(dst, d_bal + amount)
+            return {"src": src, "dst": dst, "amount": amount, "fee": fee, "total_debit": amount + fee, "src_balance": s_bal - amount - fee}
+
+
+    def get_wallet_service() -> WalletService:
+        return WalletService(WalletRepo())
+
+
+    @app.post("/transfers")
+    async def post_transfer(body: TransferIn, svc: WalletService = Depends(get_wallet_service)):
+        try:
+            return svc.transfer(body.src, body.dst, body.amount)
+        except InvalidAmount as exc:
+            raise HTTPException(422, detail=str(exc)) from exc
+        except WalletNotFound as exc:
+            raise HTTPException(404, detail=str(exc)) from exc
+        except InsufficientFunds as exc:
+            raise HTTPException(409, detail=str(exc)) from exc
+    # TODO-END core
+
+
+    @app.get("/_service-check")
+    async def service_check():
+        svc = WalletService(WalletRepo())
+        return svc.transfer("w1", "w2", 1000)
+  explanation: "Putting `calculate_fee` and `transfer` in `WalletService` decouples domain rules from HTTP, while the router injects the service with `Depends` and translates domain exceptions to `422`, `404`, and `409`."
+  time: O(1)
+  space: O(1)
+pitch_script: "I placed the 2% fee calculation and balance checks inside `WalletService`, kept `WalletRepo` focused purely on storage reads/writes, and wired `POST /transfers` as a thin router mapping domain errors to 422, 404, and 409."
+twist:
+  lc: 9852
+  title: Review a logistics dispatch PR with inline route SQL and HTTPException inside the repository
+  why: Spotting layer violations in an existing PR reinforces where HTTP, business rules, and SQL each belong.
+lab:
+  domain: fintech wallet
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: service runs without HTTP
+    steps:
+    - request:
+        method: GET
+        path: /_service-check
+      expect:
+        status: 200
+        json_subset: {fee: 20, total_debit: 1020, src_balance: 3980}
+  - name: transfer debits amount plus fee
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        body: {src: w1, dst: w2, amount: 1000}
+      expect:
+        status: 200
+        json_equals: {src: w1, dst: w2, amount: 1000, fee: 20, total_debit: 1020, src_balance: 3980}
+  - name: insufficient funds answers 409
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        body: {src: w1, dst: w2, amount: 5000}
+      expect:
+        status: 409
+  - name: unknown wallet answers 404
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        body: {src: missing, dst: w2, amount: 100}
+      expect:
+        status: 404
+  - name: non-positive amount answers 422
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        body: {src: w1, dst: w2, amount: 0}
+      expect:
+        status: 422

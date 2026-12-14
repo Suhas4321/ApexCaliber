@@ -1,0 +1,245 @@
+id: backend-m5-transactions-acid
+track: backend
+module: backend-m5
+title: "ACID transactions: all-or-nothing writes and rollback"
+summary: "Multi-step database writes must share one transaction boundary so either every update commits together or an error rolls back all partial changes cleanly."
+tier: B
+level: builder
+fast_track: true
+position: 4
+minutes: 7
+prereqs: [dbms-m7-acid]
+as_of: "2026-12"
+sources:
+- title: SQLAlchemy docs, "Transactions and Connection Management"
+  url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+- title: SQLAlchemy docs, "Session Basics"
+  url: https://docs.sqlalchemy.org/en/20/orm/session_basics.html
+
+lifecycle: transaction
+lifecycle_note: Multi-statement writes execute inside one transaction boundary and commit together on success.
+
+question: "Your transfer route debits Alice's wallet, commits, and then crashes trying to credit Bob's missing wallet. Alice lost money and Bob got nothing—how do you make both steps fail or succeed together?"
+
+idea:
+  text: |-
+    **Atomicity** (the "A" in ACID) guarantees all-or-nothing execution across multiple statements: either every write in the unit succeeds together, or **rollback** erases the partial work as if nothing happened.
+
+    The classic mistake is **splitting commits** (or relying on autocommit) between Step 1 and Step 2. When Step 2 raises `404 Not Found`, `409 Conflict`, or a constraint violation, Step 1 is already permanent in the database.
+
+    In `labdb.transaction()` (and SQLAlchemy `Session.begin()`), wrap every related read and write inside **one** `async with labdb.transaction() as tx:` block. Raising `HTTPException` or any error inside that block automatically discards all staged writes.
+  figure:
+    kind: table
+    alt: "Comparison of single vs split transactions: split commits leave debit persisted when credit fails with 404; single transaction rolls back debit cleanly so balances stay unchanged."
+    caption: "Split commits leak partial state; one transaction keeps invariants intact."
+    tables:
+    - title: "atomic debit + credit"
+      columns: [design, if credit fails, final balances]
+      highlight: [final balances]
+      rows:
+      - cells: ["two commits / autocommit", "debit already saved", "broken (money vanished)"]
+      - cells: ["one transaction block", "rollback discards debit", "unchanged (404/409)"]
+
+analogy:
+  text: |-
+    Think of an escrow clerk handing over house keys only when the signed deed and cleared cheque sit side by side on the desk. If the cheque bounces at the second step, the clerk slides the deed back into the folder—nobody walks out half-paid.
+
+    Autocommit is handing over the keys before checking whether the buyer even brought a pen.
+  breaks: A physical clerk can still drop papers on the floor; a relational transaction engine guarantees crash-safe atomicity via a write-ahead log (WAL) and undo buffers even on sudden power loss.
+
+example:
+  text: |-
+    In an e-commerce checkout route, reserving inventory and inserting an order row must share one `async with labdb.transaction() as tx:` block. First `UPDATE stock SET qty = qty - :n WHERE sku = :sku AND qty >= :n` checks `rowcount == 1`; if `0`, it raises `HTTPException(409)`.
+
+    Then `INSERT INTO orders ...` records the order. If inserting the order fails validation or a foreign key check, rolling back the transaction restores `stock.qty` automatically.
+  figure:
+    kind: flow
+    alt: "Transaction starts, deducts stock atomically (rowcount=1), inserts order row. If order insert fails, rollback restores stock; if both succeed, single commit writes both atomically."
+    caption: "Both stock deduction and order insert commit or roll back together."
+    motion: dot
+    nodes:
+    - {id: bg, label: begin tx, sub: "async with tx"}
+    - {id: st, label: Deduct stock, sub: "rc=1 else 409"}
+    - {id: ins, label: Insert order, sub: "fails -> rollback", accent: true}
+    - {id: cmt, label: Commit once, sub: both saved}
+    edges:
+    - {from: bg, to: st}
+    - {from: st, to: ins, label: rc == 1}
+    - {from: ins, to: cmt, label: both ok}
+
+annotated_example:
+  title: Atomic stock reservation and order creation
+  domain: e-commerce checkout
+  lines:
+  - code: "from fastapi import FastAPI, HTTPException"
+  - code: "from pydantic import BaseModel"
+  - code: "import labdb"
+    note: Provides async read-committed transaction facade labdb.transaction().
+  - code: "app = FastAPI()"
+  - code: "class OrderIn(BaseModel):"
+    note: Typed request schema keeps order fields validated before running SQL.
+  - code: "    sku: str"
+  - code: "    qty: int"
+  - code: "    customer_id: int"
+  - code: "@app.post(\"/orders\", status_code=201)"
+    note: Wraps stock check, decrement, and order insert in one tx.
+  - code: "async def place_order(body: OrderIn):"
+  - code: "    if body.qty <= 0:"
+    note: Validates positive quantity before opening a transaction.
+    note: Fail early on non-positive quantity before starting a transaction.
+  - code: "        raise HTTPException(422, detail=\"qty must be > 0\")"
+  - code: "    async with labdb.transaction() as tx:"
+    note: Stages writes until block exits cleanly; rolls back on error.
+  - code: "        rc = await tx.execute("
+    note: Conditional subtraction checks qty >= requested amount in one step.
+  - code: "            \"UPDATE stock SET qty = qty - ? \""
+  - code: "            \"WHERE sku = ? AND qty >= ?\","
+  - code: "            (body.qty, body.sku, body.qty),"
+  - code: "        )"
+    note: Conditional UPDATE returns affected rowcount (0 or 1).
+  - code: "        if rc == 0:"
+    note: Reject immediately when rowcount is 0; tx rolls back automatically.
+  - code: "            raise HTTPException(409, detail=\"no stock\")"
+  - code: "        cust = await tx.fetchone("
+  - code: "            \"SELECT id FROM customers WHERE id = ?\","
+  - code: "            (body.customer_id,),"
+  - code: "        )"
+  - code: "        if cust is None:"
+    note: Raising 404 rolls back the stock deduction above cleanly.
+  - code: "            raise HTTPException(404, detail=\"no customer\")"
+  - code: "        await tx.execute("
+    note: Inserts order row only after stock decrement and customer check pass.
+  - code: "            \"INSERT INTO orders (sku, qty, customer_id) \""
+  - code: "            \"VALUES (?, ?, ?)\","
+  - code: "            (body.sku, body.qty, body.customer_id),"
+  - code: "        )"
+  - code: "    return {\"sku\": body.sku, \"qty\": body.qty}"
+    note: Returns 201 only after the single transaction commits.
+
+visual:
+  intro: "Trace `POST /orders` when `sku = 'mug'` has `qty = 5` and `customer_id = 999` (missing), under split autocommit vs one `labdb.transaction()` block."
+  figure:
+    kind: bars
+    alt: "Remaining stock of mug after failed order (missing customer): under split autocommit stock drops from 5 to 3 (corrupted), while under one transaction rollback restores stock to 5."
+    caption: "Stock quantity after credit/order failure (started at 5, ordered 2)."
+    unit: plain
+    bars:
+    - {label: "start stock", value: 5}
+    - {label: "split commit", value: 3}
+    - {label: "single tx", value: 5}
+  predict:
+  - prompt: "A route opens `async with labdb.transaction() as tx:`, deducts `300` from wallet `A` (`tx.execute(...)`), then checks wallet `B` and finds it does not exist, so it raises `HTTPException(404)`. What is wallet `A`'s balance afterward if `A` started with `1000`?"
+    choices:
+    - "`1000`—raising `HTTPException` inside `async with` triggers `tx.rollback()` and discards the debit"
+    - "`700`—because `tx.execute` already ran before the `404`"
+    - "`0`—SQLite clears the row on rollback"
+    answer: 0
+    reveal: "Any exception leaving `async with labdb.transaction() as tx:` causes `__aexit__` to call `tx.rollback()`, discarding all buffered writes so wallet `A` remains untouched at `1000`."
+
+real_life:
+  use: |-
+    Always keep multi-row state changes (debits + credits, stock reserve + order insert, row + outbox event) inside **one** database transaction block, and never commit partway through before later validations can fail.
+
+    Check `rowcount` on conditional updates (`WHERE balance >= ?`) and remember that database atomicity ("ACID") protects **within one database**, whereas calling external HTTP APIs mid-transaction can leave remote side effects uncommitted or un-rolled-back (DDIA Ch 8).
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative wallet service bug, the transfer handler called `await labdb.execute(...)` (autocommit) to debit the sender before validating whether the recipient account was frozen. Frozen recipients rejected with `409`, yet the sender's balance stayed debited.
+
+      Moving both `UPDATE` statements inside one `async with labdb.transaction() as tx:` block rolled back the sender's debit automatically whenever the recipient check failed.
+
+engineer_note: 'Put all coupled writes inside one transaction block so any `404`, `409`, or unexpected error rolls back the entire unit cleanly with zero partial changes.'
+
+checks:
+- prompt: "Why does calling `await labdb.execute(...)` twice instead of `async with labdb.transaction() as tx:` break wallet transfers?"
+  choices:
+  - "Each standalone `labdb.execute` autocommits immediately, so a failure on the credit leaves the sender's debit permanent"
+  - "`labdb.execute` only allows `SELECT` statements"
+  - "Autocommit automatically reverses earlier writes if the route returns 409"
+  answer: 0
+  explanation: "Two separate autocommit statements look sequential in code, which tempts developers, yet the first commits before the second runs. Wrapping both in one `transaction()` block makes them atomic."
+- prompt: "In `async with labdb.transaction() as tx:`, what happens when the handler raises `HTTPException(409)` after executing an `UPDATE`?"
+  choices:
+  - "The context manager rolls back the `UPDATE` and re-raises `HTTPException(409)` to FastAPI"
+  - "The context manager commits the `UPDATE` first, then raises `409`"
+  - "FastAPI swallows `409` and retries the transaction"
+  answer: 0
+  explanation: "Exiting `async with` with any exception invokes `rollback()`, discarding uncommitted writes before FastAPI formats the `409` error response."
+
+deck:
+- level: core
+  question: What does Atomicity in ACID mean, and how do you guarantee it in FastAPI endpoints?
+  weak: Atomicity means queries run faster without locks.
+  s15: "Atomicity means all writes in a transaction succeed together or none take effect. Wrap every related read and write in one `transaction()` / `session.begin()` block so any error triggers `rollback()`."
+  s45: |-
+    In DDIA Ch 8, atomicity describes the ability to abort a transaction on error and discard all writes made so far (all-or-nothing), protecting the database from half-finished updates. In application code, splitting two `UPDATE`s across autocommit calls or two `commit()` blocks breaks atomicity if the second step fails. Wrapping the full sequence inside one transaction context ensures any raised `HTTPException` or crash invokes `rollback()` automatically.
+  followup:
+    question: Does database ACID atomicity roll back an external `httpx.post(...)` call made inside the transaction?
+    answer: No—external HTTP calls have already left the database boundary; keep external network calls outside DB transactions or use an outbox/saga pattern.
+- level: why
+  question: Why does DDIA note that the "C" (Consistency) in ACID belongs mostly to the application?
+  weak: Because databases cannot store integers.
+  s15: "Databases enforce low-level invariants (foreign keys, `UNIQUE`, `CHECK`), while business invariants like 'sum of debits equals credits' depend on application code grouping the right writes into one atomic transaction."
+  s45: |-
+    Atomicity, Isolation, and Durability are properties of the database engine, whereas application-level consistency—such as conservation of money across two accounts—requires the application developer to put both debit and credit into one transaction and avoid bugs like split commits. If your code commits a debit without its matching credit, the database faithfully executes what you asked and still breaks your business invariant.
+  followup:
+    question: What happens inside `labdb.transaction()` if you execute an `UPDATE` and read `rc = await tx.execute(...)` before committing?
+    answer: "`labdb` evaluates the staged write on a shadow snapshot of committed state + prior writes in the transaction to return the exact `rowcount`, while buffering the actual commit until clean block exit."
+- level: tradeoff
+  question: Why keep transactions as short as possible rather than wrapping entire request lifecycles including external API calls?
+  weak: Long transactions use more Python strings.
+  s15: "Holding a transaction open across slow network calls pins database locks and pool connections, risking lock contention, timeouts, and pool exhaustion."
+  s45: |-
+    While a transaction remains open, row/table locks and MVCC snapshots stay active, blocking concurrent writers and preventing vacuuming or connection reuse. Perform input parsing and slow external HTTP calls *before* opening `transaction()` (or record an outbox row and send HTTP asynchronously afterward) so the database transaction finishes in milliseconds.
+  followup:
+    question: Why does `UPDATE wallets SET balance = balance - ? WHERE id = ? AND balance >= ?` also protect against concurrent overdrafts?
+    answer: Putting `balance >= ?` inside the atomic `UPDATE` checks and subtracts in one database step rather than reading in Python and updating separately.
+
+docs_card:
+  title: SQLAlchemy & LabDB Atomic Transactions
+  as_of: "2026-12"
+  entries:
+  - signature: "async with labdb.transaction() as tx: await tx.fetchone(...) / await tx.execute(...)"
+    params:
+    - name: tx.execute
+      meaning: Stages write inside the transaction and returns affected `rowcount`; applied atomically on exit.
+    gotcha: "Any exception raised inside the `async with` block discards all staged writes via `rollback()`."
+    url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+  - signature: "with SessionLocal.begin() as session:"
+    params:
+    - name: begin
+      meaning: Starts a transaction block that commits on normal exit and calls `rollback()` on any exception.
+    gotcha: "Never split coupled writes across two separate `begin()` blocks or autocommit calls."
+    url: https://docs.sqlalchemy.org/en/20/orm/session_basics.html
+
+resources:
+- title: SQLAlchemy docs, "Transactions and Connection Management"
+  url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+  kind: docs
+  level: builder
+  minutes: 10
+
+deeper:
+  summary: Savepoints (`begin_nested`), `IntegrityError` handling, and why `labdb.tx` buffers writes.
+  minutes: 2
+  text: |-
+    **LabDB model note.** `labdb.transaction()` models Read Committed statement reads with atomic buffered commit and table-level locks (`for_update=True`). Real PostgreSQL uses row-level locks (`FOR UPDATE`) and MVCC snapshots.
+
+    **`CHECK` constraints as defense in depth.** Adding `CHECK (balance >= 0)` in SQL schema catches negative-balance bugs at the engine layer even if application logic omits `AND balance >= ?`.
+
+practice:
+  signals:
+  - when: 'debit and credit run in two separate `transaction()` blocks or `commit()` calls'
+    think: split commits; partial write survives error
+  - when: 'standalone `await labdb.execute(...)` used for multi-step transfer'
+    think: autocommit breaks atomicity
+  - when: '`HTTPException` raised after first `UPDATE` outside a single tx'
+    think: first update is never rolled back
+  - when: 'external `httpx` call placed inside an open DB transaction'
+    think: pins DB locks across network stalls
+  patterns: [transactions-isolation-concurrency]
+  asked: [lab-transactions-wallet-transfer, lab-transactions-pr-depots]
+  first: lab-transactions-wallet-transfer
+  labs:
+    transfer: lab-transactions-wallet-transfer
+    review: lab-transactions-pr-depots

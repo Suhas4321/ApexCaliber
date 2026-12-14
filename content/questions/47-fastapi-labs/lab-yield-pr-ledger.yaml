@@ -1,0 +1,293 @@
+slug: lab-yield-pr-ledger
+lc: 9850
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch three session-lifecycle defects in a fintech ledger PR: import-time shared session, premature commit before failure, and missing finally cleanup."
+  brute_force: "Testing only one happy transfer without checking /_stats across multiple calls or error paths."
+  brute_force_complexity: "Reuses a single session across requests, persists rejected transfers, and leaks unclosed sessions on errors."
+  key_insight: "Create a fresh LedgerSession inside get_session per request, commit after yield in try, rollback in except, and close in finally."
+  real_world: "Fintech ledger services where failed entries must never commit partially or leak database connections."
+statement:
+  clean: |-
+    An AI-assisted pull request wires session management for a fintech ledger API (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: a ledger service passed happy-path tests yet failed under two requests and persisted invalid entries when validation rejected them.
+  trigger_keywords:
+  - "ledger API"
+  - "risky"
+  examples:
+  - input: 'POST /entries?amount=500'
+    output: '201 Created {"amount": 500} (/_stats: opened=1, committed=1, rolled_back=0, closed=1)'
+    explanation: Each request gets a fresh session that commits once and closes once.
+  constraints:
+  - "Two consecutive requests open two distinct sessions (opened == 2, closed == 2)"
+  - "A rejected entry (amount <= 0, returning 400) leaves LEDGER empty with committed == 0, rolled_back == 1, and closed == 1"
+  - "An unexpected error path closes and rolls back without committing"
+constraint_quiz:
+  prompt: Why did `POST /entries?amount=-10` still persist an entry into `LEDGER` even though the handler returned `400`?
+  options:
+  - "Because the handler committed before checking the validation rule"
+  - "Because FastAPI ignores HTTP 400 exceptions"
+  - "Because `LEDGER` is a Python list"
+  answer: 0
+  explanation: "Once `sess.commit()` runs before the guard raises `400`, the staged entry is already committed and cannot be rolled back."
+pattern_quiz:
+  prompt: Why did `closed` stay `0` after the failing `400` request?
+  options:
+  - "Because `sess.close()` sat after `yield` with no `try/finally`, so the raised exception skipped it"
+  - "Because `HTTPException` deletes generator functions"
+  - "Because `LedgerSession` disables closing on POST routes"
+  answer: 0
+  explanation: "Without `finally`, any exception thrown back into `yield` exits the generator immediately and skips `sess.close()`."
+function:
+  name: app
+starter_code: |
+  from fastapi import Depends, FastAPI, HTTPException
+
+  app = FastAPI()
+  LEDGER: list[dict] = []
+  _stats = {"opened": 0, "committed": 0, "rolled_back": 0, "closed": 0}
+
+
+  class LedgerSession:
+      def __init__(self):
+          _stats["opened"] += 1
+          self.pending: list[dict] = []
+
+      def add(self, entry: dict) -> None:
+          self.pending.append(entry)
+
+      def commit(self) -> None:
+          _stats["committed"] += 1
+          LEDGER.extend(self.pending)
+          self.pending.clear()
+
+      def rollback(self) -> None:
+          _stats["rolled_back"] += 1
+          self.pending.clear()
+
+      def close(self) -> None:
+          _stats["closed"] += 1
+
+
+  _IMPORT_TIME_SESSION = LedgerSession()
+
+
+  def get_session():
+      sess = _IMPORT_TIME_SESSION
+      yield sess
+      sess.close()
+
+
+  @app.get("/_stats")
+  async def get_stats():
+      return {"stats": dict(_stats), "entries": len(LEDGER)}
+
+
+  @app.post("/entries", status_code=201)
+  async def record_entry(amount: int, sess: LedgerSession = Depends(get_session)):
+      sess.add({"amount": amount})
+      sess.commit()
+      if amount <= 0:
+          raise HTTPException(400, detail="amount must be positive")
+      return {"amount": amount}
+
+
+  @app.post("/entries/fail")
+  async def fail_entry(sess: LedgerSession = Depends(get_session)):
+      sess.add({"amount": 100})
+      raise RuntimeError("ledger downstream error")
+hints:
+- "Run the checks and watch `opened`, `committed`, `rolled_back`, and `closed` in `/_stats` across two normal calls and one failing call."
+- "Read the FastAPI Dependencies with yield guide in the Docs tab on per-request creation and `try/except/finally`."
+- "Construct `LedgerSession()` inside `get_session` on every call, move `sess.commit()` after `yield` inside `try`, add `except Exception: sess.rollback(); raise`, and put `sess.close()` in `finally`."
+solution:
+  code: |
+    from fastapi import Depends, FastAPI, HTTPException
+
+    app = FastAPI()
+    LEDGER: list[dict] = []
+    _stats = {"opened": 0, "committed": 0, "rolled_back": 0, "closed": 0}
+
+
+    class LedgerSession:
+        def __init__(self):
+            _stats["opened"] += 1
+            self.pending: list[dict] = []
+
+        def add(self, entry: dict) -> None:
+            self.pending.append(entry)
+
+        def commit(self) -> None:
+            _stats["committed"] += 1
+            LEDGER.extend(self.pending)
+            self.pending.clear()
+
+        def rollback(self) -> None:
+            _stats["rolled_back"] += 1
+            self.pending.clear()
+
+        def close(self) -> None:
+            _stats["closed"] += 1
+
+
+    def get_session():
+        sess = LedgerSession()
+        try:
+            yield sess
+            sess.commit()
+        except Exception:
+            sess.rollback()
+            raise
+        finally:
+            sess.close()
+
+
+    @app.get("/_stats")
+    async def get_stats():
+        return {"stats": dict(_stats), "entries": len(LEDGER)}
+
+
+    @app.post("/entries", status_code=201)
+    async def record_entry(amount: int, sess: LedgerSession = Depends(get_session)):
+        sess.add({"amount": amount})
+        if amount <= 0:
+            raise HTTPException(400, detail="amount must be positive")
+        return {"amount": amount}
+
+
+    @app.post("/entries/fail")
+    async def fail_entry(sess: LedgerSession = Depends(get_session)):
+        sess.add({"amount": 100})
+        raise RuntimeError("ledger downstream error")
+  explanation: "Creating `LedgerSession()` inside `get_session` gives every request its own session, committing after `yield` inside `try` stops rejected entries from persisting, and `except`/`finally` handle rollback and close."
+  time: O(1)
+  space: O(1)
+pitch_script: "I fixed three lifecycle bugs in the ledger PR: moved `LedgerSession()` creation inside `get_session` per request, removed the premature `sess.commit()` before validation, and wrapped `yield` in `try/except/finally` so errors roll back and always close."
+twist:
+  lc: 9849
+  title: Build a clinic unit-of-work yield dependency from scratch
+  why: Writing the full setup/commit/rollback/close cycle yourself cements the pattern.
+review:
+  base_code: |
+    from fastapi import Depends, FastAPI, HTTPException
+
+    app = FastAPI()
+    LEDGER: list[dict] = []
+    _stats = {"opened": 0, "committed": 0, "rolled_back": 0, "closed": 0}
+
+
+    class LedgerSession:
+        def __init__(self):
+            _stats["opened"] += 1
+            self.pending: list[dict] = []
+
+        def add(self, entry: dict) -> None:
+            self.pending.append(entry)
+
+        def commit(self) -> None:
+            _stats["committed"] += 1
+            LEDGER.extend(self.pending)
+            self.pending.clear()
+
+        def rollback(self) -> None:
+            _stats["rolled_back"] += 1
+            self.pending.clear()
+
+        def close(self) -> None:
+            _stats["closed"] += 1
+
+
+    def get_session():
+        sess = LedgerSession()
+        try:
+            yield sess
+            sess.commit()
+        except Exception:
+            sess.rollback()
+            raise
+        finally:
+            sess.close()
+
+
+    @app.get("/_stats")
+    async def get_stats():
+        return {"stats": dict(_stats), "entries": len(LEDGER)}
+
+
+    @app.post("/entries", status_code=201)
+    async def record_entry(amount: int, sess: LedgerSession = Depends(get_session)):
+        sess.add({"amount": amount})
+        if amount <= 0:
+            raise HTTPException(400, detail="amount must be positive")
+        return {"amount": amount}
+
+
+    @app.post("/entries/fail")
+    async def fail_entry(sess: LedgerSession = Depends(get_session)):
+        sess.add({"amount": 100})
+        raise RuntimeError("ledger downstream error")
+bugs:
+- line: 29
+  label: Session instantiated once at import time instead of per request
+  fails: two requests open two sessions
+- line: 46
+  label: Premature sess.commit() runs before amount validation check
+  fails: rejected entry does not commit
+- line: 34
+  label: Missing try/except/finally skips rollback and close on exception
+  fails: unexpected failure rolls back and closes
+lab:
+  domain: fintech ledger
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: two requests open two sessions
+    steps:
+    - request:
+        method: POST
+        path: /entries
+        params: {amount: "100"}
+      expect:
+        status: 201
+    - request:
+        method: POST
+        path: /entries
+        params: {amount: "200"}
+      expect:
+        status: 201
+    - request:
+        method: GET
+        path: /_stats
+      expect:
+        status: 200
+        json_equals: {stats: {opened: 2, committed: 2, rolled_back: 0, closed: 2}, entries: 2}
+  - name: rejected entry does not commit
+    steps:
+    - request:
+        method: POST
+        path: /entries
+        params: {amount: "-5"}
+      expect:
+        status: 400
+    - request:
+        method: GET
+        path: /_stats
+      expect:
+        status: 200
+        json_equals: {stats: {opened: 1, committed: 0, rolled_back: 1, closed: 1}, entries: 0}
+  - name: unexpected failure rolls back and closes
+    steps:
+    - request:
+        method: POST
+        path: /entries/fail
+      expect:
+        status: 500
+    - request:
+        method: GET
+        path: /_stats
+      expect:
+        status: 200
+        json_equals: {stats: {opened: 1, committed: 0, rolled_back: 1, closed: 1}, entries: 0}

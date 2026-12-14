@@ -78,7 +78,13 @@ def test_ds01_prefix_mismatch(tmp_path):
 
 
 def test_ds02_live_without_file(tmp_path):
-    errs, _, _ = run(tmp_path, lambda r: row(r, "backend-m5-n-plus-one").update(status="live"))
+    def flip(r):
+        planned = [x for x in r["lessons"] if x["status"] == "planned"]
+        if not planned:
+            pytest.skip("every row is live")
+        planned[0]["status"] = "live"
+
+    errs, _, _ = run(tmp_path, flip)
     assert "DS02" in codes(errs)
 
 
