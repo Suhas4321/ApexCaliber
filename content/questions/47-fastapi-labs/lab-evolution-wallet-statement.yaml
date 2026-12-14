@@ -1,0 +1,139 @@
+slug: lab-evolution-wallet-statement
+lc: 9845
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Evolve a wallet statement endpoint from v1 (`amount`) to v2 (`amount_minor`, `fees_minor`) without breaking older clients or future clients sending additive fields."
+  brute_force: "Renaming amount straight to amount_minor, making fees_minor required, and setting extra='forbid'."
+  brute_force_complexity: "Rejects every un-upgraded v1 client with 422 and fails when newer clients include extra fields."
+  key_insight: "Use validation_alias=AliasChoices('amount_minor', 'amount') with populate_by_name=True, default fees_minor to 0, and keep extra='ignore'."
+  real_world: "Rolling upgrades on fintech billing, ledger, and statement APIs."
+statement:
+  clean: |-
+    A fintech wallet service (illustrative) is upgrading its statement endpoint from v1 (`amount`) to v2 (`amount_minor` plus optional `fees_minor`). Fill in the `core` slot so older v1 callers, current v2 callers, and newer callers sending extra unknown fields all succeed and produce consistent normalized totals.
+  oa_story: |-
+    Illustrative scenario: a wallet team renamed `amount` to `amount_minor` and added `fees_minor`, immediately breaking half the mobile fleet during a rolling upgrade.
+  trigger_keywords:
+  - "wallet service"
+  - "statement endpoint"
+  examples:
+  - input: 'POST /statements {"account": "acct-1", "amount": 5000}'
+    output: '201 Created {"account": "acct-1", "amount_minor": 5000, "fees_minor": 0, "total_minor": 5000}'
+    explanation: Older v1 callers using amount and omitting fees_minor succeed with normalized defaults.
+  - input: 'POST /statements {"account": "acct-1", "amount_minor": 5000, "fees_minor": 250, "tax_tag": "gst"}'
+    output: '201 Created {"account": "acct-1", "amount_minor": 5000, "fees_minor": 250, "total_minor": 5250}'
+    explanation: Newer callers sending extra unrecognized fields are tolerated cleanly.
+  constraints:
+  - "Legacy v1 payloads sending amount and omitting fees_minor return 201 with fees_minor=0 and total_minor=amount_minor"
+  - "Current v2 payloads sending amount_minor and fees_minor return 201 with total_minor = amount_minor + fees_minor"
+  - "Future payloads carrying unrecognized extra keys still succeed with 201"
+  - "Invalid non-positive amounts or negative fees_minor are rejected with 422"
+constraint_quiz:
+  prompt: Why must `fees_minor` have a default (`0`) instead of being required?
+  options:
+  - Because older v1 callers do not send `fees_minor`, so making it required breaks backward compatibility with `422`
+  - Because FastAPI cannot sum two required integers
+  - Because optional fields skip validation bounds
+  answer: 0
+  explanation: Adding a required field breaks existing callers immediately; giving it a safe default preserves backward compatibility.
+pattern_quiz:
+  prompt: 'What ensures a newer client sending an unknown extra key like `"tax_tag": "gst"` does not get rejected with `422`?'
+  options:
+  - Keeping Pydantic's `extra='ignore'` behavior rather than setting `extra='forbid'`
+  - Disabling Pydantic validation altogether
+  - Adding `tax_tag` as a required field
+  answer: 0
+  explanation: Ignoring unrecognized fields lets older servers accept requests from newer callers cleanly during rolling updates.
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI
+  from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+  app = FastAPI()
+
+
+  # TODO-BEGIN core
+  # TODO: Define the statement input schema supporting both v1 (amount) and v2 (amount_minor, fees_minor)
+  #       plus unknown extra keys, and wire POST /statements returning 201.
+  pass
+  # TODO-END core
+hints:
+- "Consider all three client shapes: missing `fees_minor` (`v1`), legacy key `'amount'` (`v1`), and unfamiliar extra keys (`v3`)."
+- "Read the Alias and Configuration entries in the Docs tab."
+- "Use `ConfigDict(extra='ignore', populate_by_name=True)`, map `amount_minor` via `AliasChoices('amount_minor', 'amount')`, default `fees_minor: int = Field(default=0, ge=0)`, and return the normalized statement dict on `POST /statements` (`201`)."
+solution:
+  code: |
+    from fastapi import FastAPI
+    from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+    app = FastAPI()
+
+
+    # TODO-BEGIN core
+    class StatementIn(BaseModel):
+        model_config = ConfigDict(extra="ignore", populate_by_name=True)
+        account: str = Field(min_length=1)
+        amount_minor: int = Field(
+            gt=0,
+            validation_alias=AliasChoices("amount_minor", "amount"),
+        )
+        fees_minor: int = Field(default=0, ge=0)
+    @app.post("/statements", status_code=201)
+    async def create_statement(body: StatementIn):
+        return {
+            "account": body.account,
+            "amount_minor": body.amount_minor,
+            "fees_minor": body.fees_minor,
+            "total_minor": body.amount_minor + body.fees_minor,
+        }
+    # TODO-END core
+  explanation: "`AliasChoices('amount_minor', 'amount')` parses both v1 and v2 amount keys, `fees_minor=0` defaults legacy requests, and `extra='ignore'` tolerates future fields without rejecting callers."
+  time: O(1)
+  space: O(1)
+pitch_script: "I configured `StatementIn` with `AliasChoices('amount_minor', 'amount')` and a `0` default for `fees_minor` so v1 and v2 callers both succeed, while `extra='ignore'` keeps the endpoint forward-compatible when newer clients add keys."
+twist:
+  lc: 9846
+  title: Review a logistics quotes PR that dropped legacy aliases, removed a default, and added extra='forbid'
+  why: Auditing real schema PR diffs stops breaking rolling upgrades before they reach production.
+lab:
+  domain: fintech wallet
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: v1 client with amount and no fees succeeds
+    steps:
+    - request:
+        method: POST
+        path: /statements
+        body: {account: acct-1, amount: 5000}
+      expect:
+        status: 201
+        json_equals: {account: acct-1, amount_minor: 5000, fees_minor: 0, total_minor: 5000}
+  - name: v2 client with amount_minor and fees succeeds
+    steps:
+    - request:
+        method: POST
+        path: /statements
+        body: {account: acct-1, amount_minor: 5000, fees_minor: 250}
+      expect:
+        status: 201
+        json_equals: {account: acct-1, amount_minor: 5000, fees_minor: 250, total_minor: 5250}
+  - name: future client with unknown extra key succeeds
+    steps:
+    - request:
+        method: POST
+        path: /statements
+        body: {account: acct-1, amount_minor: 5000, fees_minor: 250, tax_tag: gst}
+      expect:
+        status: 201
+        json_equals: {account: acct-1, amount_minor: 5000, fees_minor: 250, total_minor: 5250}
+  - name: negative fees is 422
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /statements
+        body: {account: acct-1, amount_minor: 5000, fees_minor: -10}
+      expect: {status: 422}
