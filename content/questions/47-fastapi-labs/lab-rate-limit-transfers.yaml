@@ -11,18 +11,12 @@ concept:
   real_world: "Money transfer APIs, OTP senders, and public SaaS write endpoints guarded by Redis rate limiters."
 statement:
   clean: |-
-    Implement the `rate_limit` dependency inside the `core` slot for `POST /transfers`:
-    - Key the counter by `rl_key(x_account.strip())` (raising `400` if `X-Account` is blank).
-    - Update the counter and ensure its `WINDOW` (60s) TTL atomically (for instance using a Redis `pipeline` with `INCR` and `EXPIRE`) so concurrent bursts let only `LIMIT` (3) requests pass and a dropped `expire` fault cannot leave a key without expiry.
-    - When `count > LIMIT`, raise `HTTPException(status_code=429, detail="rate limit exceeded", headers={"Retry-After": str(retry_after)})` where `retry_after` comes from `await r.ttl(key)` (falling back to `WINDOW` if `<= 0`).
+    A fintech wallet (illustrative) lets an account send transfers. Add a limit of 3 transfers per 60 seconds per account, counted in Redis. Fill in the `core` slot with the `rate_limit` dependency; the route already uses it.
   oa_story: |-
     Illustrative incident: a fintech wallet endpoint guarded transfers with a separate `GET` then `SET` counter check. A concurrent 10-request burst bypassed the 3-per-minute cap completely, and an earlier `INCR`/`EXPIRE` split left an account key without a TTL after a Redis glitch.
   trigger_keywords:
-  - rate_limit
-  - Retry-After
-  - EXPIRE
-  - INCR
-  - pipeline
+  - "60 seconds"
+  - "counted in Redis"
   examples:
   - input: 'Four sequential POST /transfers requests with header X-Account: acct-1'
     output: 'First three return 201; fourth returns 429 with Retry-After: 60'
@@ -31,10 +25,11 @@ statement:
     output: '3 return 201, 7 return 429, TTL(rl:acct-1) == 60'
     explanation: Atomic counting prevents parallel requests from reading the same stale count.
   constraints:
-  - LIMIT = 3 requests per 60-second window per account
-  - HTTP 429 must include Retry-After equal to remaining TTL
-  - Concurrent burst of 10 must accept exactly 3
-  - Dropped EXPIRE fault must not lock the account after window expiry
+  - "Each account gets 3 transfers per 60-second window; the fourth answers 429"
+  - "The 429 carries a Retry-After header with the seconds left in the window"
+  - "A burst of 10 requests at once lets exactly 3 through"
+  - "A dropped expiry command must not lock an account forever"
+  - "After the window ends the account can send again"
 constraint_quiz:
   prompt: Why can separate `await r.incr(key)` followed by `await r.expire(key, 60)` break an account permanently?
   options:
@@ -79,9 +74,9 @@ starter_code: |
   async def create_transfer(_: int = Depends(rate_limit)):
       return {"status": "accepted"}
 hints:
-- "Build the key with `rl_key(x_account.strip())` and run `pipe.incr(key)` + `pipe.expire(key, WINDOW, nx=True)` inside `async with r.pipeline(transaction=True) as pipe:`."
-- "Wait on `count, _ = await pipe.execute()`, or alternatively initialize atomically with `await r.set(key, 0, ex=WINDOW, nx=True)` before `await r.incr(key)`."
-- "When `count > LIMIT`, read `ttl = await r.ttl(key)` and raise `HTTPException(status_code=429, detail=\"rate limit exceeded\", headers={\"Retry-After\": str(ttl if ttl > 0 else WINDOW)})`."
+- "Two things must happen to the counter: it must grow, and its window must end. What goes wrong if a crash splits them, or if ten requests read the count at once?"
+- "Redis runs each command atomically; to keep two commands together use a pipeline, or one command that sets the key only when it is absent. The Docs tab lists the options on expire."
+- "After counting, compare with the limit. When over it, read the key's remaining time to live and send it back as the Retry-After header."
 solution:
   code: |
     import redis.asyncio as redis
