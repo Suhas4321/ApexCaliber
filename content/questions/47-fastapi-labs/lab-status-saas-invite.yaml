@@ -1,0 +1,168 @@
+slug: lab-status-saas-invite
+lc: 9835
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Return accurate HTTP status codes and Location headers across permission checks, resource lookups, duplicate membership conflicts, and input validation."
+  brute_force: "Accepting raw dicts, letting KeyError become 500, or returning 200 with an error message."
+  brute_force_complexity: "Misleads callers and triggers 5xx alerts on routine domain rejections."
+  key_insight: "Validate email format with Pydantic (422), verify org existence (404), check caller admin role (403), reject existing members (409), and answer 201 with Location on creation."
+  real_world: "Multi-tenant SaaS team invitation endpoints."
+statement:
+  clean: |-
+    A multi-tenant SaaS team service (illustrative) lets organization admins invite new members by email. Fill in the `core` slot so each invitation attempt returns the proper HTTP status code and header for success, missing orgs, wrong caller roles, duplicate members, and malformed emails.
+  oa_story: |-
+    Illustrative scenario: a SaaS onboarding service answered 500 on duplicate invites and 200 on rejected emails, confusing the dashboard client and paging on-call engineers.
+  trigger_keywords:
+  - "organization admins"
+  - "invite new members"
+  examples:
+  - input: 'POST /orgs/org-1/invites with X-Actor: asha@acme.example {"email": "ravi@acme.example"}'
+    output: '201 Created, Location: /orgs/org-1/invites/1, {"id": 1, "org_id": "org-1", "email": "ravi@acme.example", "role": "member"}'
+    explanation: Valid admin invites create an invitation and expose its Location header.
+  - input: 'POST /orgs/org-1/invites with X-Actor: asha@acme.example {"email": "asha@acme.example"}'
+    output: '409 Conflict'
+    explanation: Inviting an address already in MEMBERS conflicts with current organization state.
+  constraints:
+  - "An admin inviting a new valid email gets 201 and a Location header pointing to /orgs/{org_id}/invites/{id}"
+  - "Inviting an email already listed in that organization's members is refused with 409"
+  - "A caller whose X-Actor header is not an admin of that organization is refused with 403"
+  - "A malformed email address is rejected with 422; an unknown organization id answers 404"
+constraint_quiz:
+  prompt: Why should inviting someone who is already a member return `409` instead of `422` or `500`?
+  options:
+  - Because the payload is well-formed, yet it conflicts with the organization's existing membership state
+  - Because Pydantic raises `409` automatically on duplicate strings
+  - Because `422` only applies to GET requests
+  answer: 0
+  explanation: "`422` means invalid input shape; `409 Conflict` means valid input conflicts with current server state."
+pattern_quiz:
+  prompt: When `X-Actor` identifies an existing non-admin user trying to invite someone, which code applies?
+  options:
+  - "`403` Forbidden"
+  - "`404` Not Found"
+  - "`204` No Content"
+  answer: 0
+  explanation: The caller's identity is known, but they lack the admin role required for the action, which is `403 Forbidden`.
+function:
+  name: app
+starter_code: |
+  import itertools
+  from fastapi import FastAPI, Header, HTTPException, Response
+  from pydantic import BaseModel, Field
+
+  app = FastAPI()
+
+  MEMBERS: dict[str, dict[str, str]] = {
+      "org-1": {"asha@acme.example": "admin", "dev@acme.example": "member"},
+  }
+  INVITES: dict[int, dict] = {}
+  NEXT_ID = itertools.count(1)
+
+
+  # TODO-BEGIN core
+  # TODO: Define the invite input model and POST /orgs/{org_id}/invites handler
+  #       with 201 + Location, 404, 403, 409, and 422 behaviour.
+  pass
+  # TODO-END core
+hints:
+- "Check the order of checks: input format first, then whether the organization exists, whether the caller has the admin role, and whether the email is already in `MEMBERS[org_id]`."
+- "Read the Status Codes and Handling Errors cards in the Docs tab for raising domain errors cleanly and setting headers on creation."
+- "Use a Pydantic schema with `Field(pattern=...)` on `email` for automatic `422`, read `x_actor: str = Header('', alias='X-Actor')`, return `404`/`403`/`409` explicitly, and return `201` with `response.headers['Location']`."
+solution:
+  code: |
+    import itertools
+    from fastapi import FastAPI, Header, HTTPException, Response
+    from pydantic import BaseModel, Field
+
+    app = FastAPI()
+
+    MEMBERS: dict[str, dict[str, str]] = {
+        "org-1": {"asha@acme.example": "admin", "dev@acme.example": "member"},
+    }
+    INVITES: dict[int, dict] = {}
+    NEXT_ID = itertools.count(1)
+
+
+    # TODO-BEGIN core
+    class InviteCreate(BaseModel):
+        email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+        role: str = "member"
+    @app.post("/orgs/{org_id}/invites", status_code=201)
+    async def create_invite(
+        org_id: str,
+        body: InviteCreate,
+        response: Response,
+        x_actor: str = Header("", alias="X-Actor"),
+    ):
+        org = MEMBERS.get(org_id)
+        if org is None:
+            raise HTTPException(404, detail="organization not found")
+        if org.get(x_actor) != "admin":
+            raise HTTPException(403, detail="admin role required")
+        if body.email in org:
+            raise HTTPException(409, detail="already a member")
+        iid = next(NEXT_ID)
+        row = {"id": iid, "org_id": org_id, "email": body.email, "role": body.role}
+        INVITES[iid] = row
+        response.headers["Location"] = f"/orgs/{org_id}/invites/{iid}"
+        return row
+    # TODO-END core
+  explanation: "Pydantic's `Field(pattern=...)` rejects malformed emails with `422`, the handler raises `404`/`403`/`409` explicitly via `HTTPException`, and valid invites return `201` with the `Location` header."
+  time: O(1)
+  space: O(1)
+pitch_script: "I placed structural email validation on the input model so bad addresses yield 422 before hitting business logic. Inside the handler, I check org existence for 404, admin role for 403, and duplicate membership for 409 before answering 201 with a `Location` header."
+twist:
+  lc: 9836
+  title: Review a fintech billing PR hiding errors behind HTTP 200 and raising unhandled exceptions as 500
+  why: Reviewing status-code regressions builds the habit of spotting disguised 200 errors and unmapped 500 crashes in real code.
+lab:
+  domain: multi-tenant SaaS API
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: admin invite returns 201 and Location
+    steps:
+    - request:
+        method: POST
+        path: /orgs/org-1/invites
+        headers: {X-Actor: asha@acme.example}
+        body: {email: ravi@acme.example}
+      expect:
+        status: 201
+        headers: {Location: /orgs/org-1/invites/1}
+        json_subset: {id: 1, org_id: org-1, email: ravi@acme.example}
+  - name: duplicate member is 409
+    steps:
+    - request:
+        method: POST
+        path: /orgs/org-1/invites
+        headers: {X-Actor: asha@acme.example}
+        body: {email: dev@acme.example}
+      expect: {status: 409}
+  - name: non-admin caller is 403
+    steps:
+    - request:
+        method: POST
+        path: /orgs/org-1/invites
+        headers: {X-Actor: dev@acme.example}
+        body: {email: kiran@acme.example}
+      expect: {status: 403}
+  - name: malformed email is 422
+    steps:
+    - request:
+        method: POST
+        path: /orgs/org-1/invites
+        headers: {X-Actor: asha@acme.example}
+        body: {email: not-an-email}
+      expect: {status: 422}
+  - name: unknown org is 404
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /orgs/nope/invites
+        headers: {X-Actor: asha@acme.example}
+        body: {email: kiran@acme.example}
+      expect: {status: 404}

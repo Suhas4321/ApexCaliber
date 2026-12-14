@@ -1,0 +1,271 @@
+slug: lab-dto-pr-catalog
+lc: 9842
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Identify and fix three DTO boundary bugs in a catalog PR: Update inheriting required fields from Create, Create accepting id from clients, and Out exposing supplier_cost_paise."
+  brute_force: "Sending full objects with hardcoded ids during manual testing."
+  brute_force_complexity: "Breaks single-field PATCH updates, allows client id collisions, and leaks internal supplier cost."
+  key_insight: "Define Update with optional fields independent of Create, omit id from Create so the server assigns it, and keep supplier_cost_paise off ProductOut."
+  real_world: "E-commerce product catalog APIs consumed by storefronts and merchant dashboards."
+statement:
+  clean: |-
+    An AI-assisted pull request added a catalog update endpoint and refactored the product schemas in an e-commerce catalog service (illustrative). Review the code, flag the risky lines, and patch the file so every check passes.
+  oa_story: |-
+    Illustrative PR review: an AI assistant merged product schemas together, breaking single-field price edits, trusting client-sent ids on creation, and leaking wholesale supplier costs in API responses.
+  trigger_keywords:
+  - "product schemas"
+  - "risky"
+  examples:
+  - input: 'POST /products {"name": "Kettle", "price_paise": 1200}'
+    output: '201 Created {"id": 2, "name": "Kettle", "price_paise": 1200}'
+    explanation: Server generates id and omits internal supplier_cost_paise.
+  constraints:
+  - "Creating a product works without sending an id, generates the next server id, and ignores forged ids"
+  - "Partially updating only price_paise succeeds without re-sending name"
+  - "No product response exposes supplier_cost_paise"
+constraint_quiz:
+  prompt: 'Why did `PATCH /products/1` with `{"price_paise": 1500}` return `422` when `ProductUpdate` subclassed `ProductCreate`?'
+  options:
+  - Because `ProductUpdate` inherited required fields (`name` and `id`) with no defaults
+  - Because `PATCH` forbids `ProductOut`
+  - Because Pydantic blocks integer fields inside subclasses
+  answer: 0
+  explanation: Inheriting required fields from `Create` forces `PATCH` callers to send every field, breaking partial updates.
+pattern_quiz:
+  prompt: 'Why should `ProductCreate` never declare `id: int`?'
+  options:
+  - Because the server owns primary keys; letting callers send `id` enables overwriting existing records or failing valid creates
+  - Because `id` is a reserved Python keyword
+  - Because `POST` responses cannot include numbers
+  answer: 0
+  explanation: Clients do not choose database primary keys on creation; keeping `id` on `InDB` and `Out` only prevents id tampering.
+function:
+  name: app
+starter_code: |
+  import itertools
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel, Field
+
+  app = FastAPI()
+  NEXT_ID = itertools.count(2)
+
+
+  class ProductBase(BaseModel):
+      name: str
+      price_paise: int = Field(gt=0)
+
+
+  class ProductCreate(ProductBase):
+      id: int
+
+
+  class ProductUpdate(ProductCreate):
+      pass
+
+
+  class ProductOut(ProductBase):
+      id: int
+      supplier_cost_paise: int
+
+
+  PRODUCTS: dict[int, dict] = {
+      1: {"id": 1, "name": "Mug", "price_paise": 800, "supplier_cost_paise": 300},
+  }
+
+
+  @app.post("/products", response_model=ProductOut, status_code=201)
+  async def create_product(body: ProductCreate):
+      row = {"id": body.id, "name": body.name, "price_paise": body.price_paise, "supplier_cost_paise": 400}
+      PRODUCTS[body.id] = row
+      return row
+
+
+  @app.patch("/products/{pid}", response_model=ProductOut)
+  async def update_product(pid: int, body: ProductUpdate):
+      row = PRODUCTS.get(pid)
+      if row is None:
+          raise HTTPException(404, detail="product not found")
+      row.update(body.model_dump(exclude_unset=True))
+      return row
+
+
+  @app.get("/products/{pid}", response_model=ProductOut)
+  async def get_product(pid: int):
+      row = PRODUCTS.get(pid)
+      if row is None:
+          raise HTTPException(404, detail="product not found")
+      return row
+hints:
+- "For each constraint, find the schema the request or response passes through and read its fields."
+- "Read the Extra Models guide in the Docs tab."
+- "Keep `id` off `ProductCreate` (generate it with `next(NEXT_ID)`), define `ProductUpdate(BaseModel)` with optional fields, and omit `supplier_cost_paise` from `ProductOut`."
+solution:
+  code: |
+    import itertools
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel, Field
+
+    app = FastAPI()
+    NEXT_ID = itertools.count(2)
+
+
+    class ProductBase(BaseModel):
+        name: str
+        price_paise: int = Field(gt=0)
+
+
+    class ProductCreate(ProductBase):
+        pass
+
+
+    class ProductUpdate(BaseModel):
+        name: str | None = None
+        price_paise: int | None = Field(default=None, gt=0)
+
+
+    class ProductOut(ProductBase):
+        id: int
+
+
+    PRODUCTS: dict[int, dict] = {
+        1: {"id": 1, "name": "Mug", "price_paise": 800, "supplier_cost_paise": 300},
+    }
+
+
+    @app.post("/products", response_model=ProductOut, status_code=201)
+    async def create_product(body: ProductCreate):
+        pid = next(NEXT_ID)
+        row = {"id": pid, "name": body.name, "price_paise": body.price_paise, "supplier_cost_paise": 400}
+        PRODUCTS[pid] = row
+        return row
+
+
+    @app.patch("/products/{pid}", response_model=ProductOut)
+    async def update_product(pid: int, body: ProductUpdate):
+        row = PRODUCTS.get(pid)
+        if row is None:
+            raise HTTPException(404, detail="product not found")
+        row.update(body.model_dump(exclude_unset=True))
+        return row
+
+
+    @app.get("/products/{pid}", response_model=ProductOut)
+    async def get_product(pid: int):
+        row = PRODUCTS.get(pid)
+        if row is None:
+            raise HTTPException(404, detail="product not found")
+        return row
+  explanation: "Removed `id` from `ProductCreate` so `create_product` generates server ids via `NEXT_ID`, gave `ProductUpdate` optional defaults for partial patches, and removed `supplier_cost_paise` from `ProductOut`."
+  time: O(1)
+  space: O(1)
+pitch_script: "I fixed three DTO boundary defects in the PR: removed `id` from `ProductCreate` so the server generates primary keys, made `ProductUpdate` independent with optional defaults so single-field `PATCH` works, and removed `supplier_cost_paise` from `ProductOut`."
+twist:
+  lc: 9841
+  title: Build a fintech loan application API with separate Create, Update, InDB, and Out DTOs
+  why: Designing the four-model split from scratch cements mass-assignment protection and partial updates.
+review:
+  base_code: |
+    import itertools
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel, Field
+
+    app = FastAPI()
+    NEXT_ID = itertools.count(2)
+
+
+    class ProductBase(BaseModel):
+        name: str
+        price_paise: int = Field(gt=0)
+
+
+    class ProductCreate(ProductBase):
+        pass
+
+
+    class ProductUpdate(BaseModel):
+        name: str | None = None
+        price_paise: int | None = Field(default=None, gt=0)
+
+
+    class ProductOut(ProductBase):
+        id: int
+
+
+    PRODUCTS: dict[int, dict] = {
+        1: {"id": 1, "name": "Mug", "price_paise": 800, "supplier_cost_paise": 300},
+    }
+
+
+    @app.post("/products", response_model=ProductOut, status_code=201)
+    async def create_product(body: ProductCreate):
+        pid = next(NEXT_ID)
+        row = {"id": pid, "name": body.name, "price_paise": body.price_paise, "supplier_cost_paise": 400}
+        PRODUCTS[pid] = row
+        return row
+
+
+    @app.patch("/products/{pid}", response_model=ProductOut)
+    async def update_product(pid: int, body: ProductUpdate):
+        row = PRODUCTS.get(pid)
+        if row is None:
+            raise HTTPException(404, detail="product not found")
+        row.update(body.model_dump(exclude_unset=True))
+        return row
+
+
+    @app.get("/products/{pid}", response_model=ProductOut)
+    async def get_product(pid: int):
+        row = PRODUCTS.get(pid)
+        if row is None:
+            raise HTTPException(404, detail="product not found")
+        return row
+bugs:
+- line: 15
+  label: ProductCreate accepts id from caller instead of server generating it
+  fails: server assigns id on create
+- line: 18
+  label: ProductUpdate inherits ProductCreate and requires every field on PATCH
+  fails: partial edit succeeds with one field
+- line: 24
+  label: ProductOut exposes internal supplier_cost_paise
+  fails: catalog hides supplier cost
+lab:
+  domain: retail inventory
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: server assigns id on create
+    steps:
+    - request:
+        method: POST
+        path: /products
+        body: {name: Kettle, price_paise: 1200}
+      expect:
+        status: 201
+        json_subset: {id: 2, name: Kettle, price_paise: 1200}
+  - name: partial edit succeeds with one field
+    steps:
+    - request:
+        method: PATCH
+        path: /products/1
+        body: {price_paise: 950}
+      expect:
+        status: 200
+        json_subset: {id: 1, name: Mug, price_paise: 950}
+  - name: catalog hides supplier cost
+    steps:
+    - request:
+        method: GET
+        path: /products/1
+      expect:
+        status: 200
+        json_lacks: [supplier_cost_paise]
+  - name: missing product is 404
+    hidden: true
+    steps:
+    - request:
+        method: GET
+        path: /products/99
+      expect: {status: 404}

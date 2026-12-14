@@ -1,0 +1,195 @@
+slug: lab-asgi-shipment-middleware
+lc: 9839
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Attach a validated X-Request-ID and Server-Timing header across every HTTP response path, including 404 lookups and unhandled 500 exceptions."
+  brute_force: "Calling await call_next(request) directly without validating the incoming header or catching handler crashes."
+  brute_force_complexity: "Drops correlation headers on 500 crashes and echoes unsafe caller strings."
+  key_insight: "Validate incoming X-Request-ID with VALID_ID_RE (minting uuid4().hex when absent or invalid), wrap call_next in try/except returning JSONResponse(500), and set X-Request-ID and Server-Timing on exit."
+  real_world: "Logistics APIs correlating requests across tracking webhooks, carrier gateways, and error logs."
+statement:
+  clean: |-
+    A logistics shipment service (illustrative) exposes tracking, missing-item, and failure-simulation routes. Fill in the `core` slot to add request-tracing and timing behaviour across the app so every reply carries a safe request id and backend timing metric, even when a handler crashes.
+  oa_story: |-
+    Illustrative scenario: a logistics tracking API dropped correlation headers whenever an endpoint raised an unexpected runtime error, making production 500 incidents impossible to trace.
+  trigger_keywords:
+  - "request id"
+  - "handler crashes"
+  examples:
+  - input: 'GET /shipments/SHP-1 with X-Request-ID: req-abc-123'
+    output: '200 OK with X-Request-ID: req-abc-123 and Server-Timing: app;dur=...'
+    explanation: Valid incoming request ids matching 4..64 safe characters are preserved.
+  - input: 'GET /shipments/boom with X-Request-ID: trace-500'
+    output: '500 Internal Server Error with X-Request-ID: trace-500'
+    explanation: Unhandled exceptions still preserve X-Request-ID on the response.
+  constraints:
+  - "A valid incoming X-Request-ID (matching VALID_ID_RE) is echoed back unchanged; missing or invalid values are replaced with a fresh 32-char hex id"
+  - "Every response—including 200, 404, and unhandled 500 crashes—carries X-Request-ID"
+  - "Every response includes a Server-Timing header formatted as app;dur=<duration>"
+constraint_quiz:
+  prompt: Why must request-id middleware catch exceptions around `await call_next(request)`?
+  options:
+  - Because unhandled Python exceptions unwind out of `call_next`, skipping header attachment unless caught inside the middleware
+  - Because FastAPI discards all response headers whenever status is 404 or 500
+  - Because `uuid.uuid4()` only runs inside `except` blocks
+  answer: 0
+  explanation: Starlette handles `HTTPException` (`404`) inside `call_next`, whereas unhandled crashes unwind right past middleware lines after `call_next`.
+pattern_quiz:
+  prompt: Why validate incoming `X-Request-ID` with `VALID_ID_RE` before copying it onto the response and logs?
+  options:
+  - To prevent attackers from sending huge values or control characters for log forging or header abuse
+  - Because Starlette crashes on lowercase strings
+  - To convert hex digits to integers
+  answer: 0
+  explanation: Untrusted clients can pass arbitrary strings; checking format and length ensures safe trace ids or replaces them cleanly.
+function:
+  name: app
+starter_code: |
+  import re
+  import time
+  import uuid
+  from fastapi import FastAPI, HTTPException, Request
+  from fastapi.responses import JSONResponse
+
+  app = FastAPI()
+  VALID_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
+  SHIPMENTS = {"SHP-1": "in_transit"}
+
+
+  # TODO-BEGIN core
+  # TODO: Add HTTP middleware that validates or generates X-Request-ID, times the handler,
+  #       and ensures X-Request-ID and Server-Timing appear on 200, 404, and 500 responses.
+  pass
+  # TODO-END core
+
+
+  @app.get("/shipments/boom")
+  async def boom():
+      raise RuntimeError("carrier gateway crash")
+
+
+  @app.get("/shipments/{sid}")
+  async def get_shipment(sid: str):
+      state = SHIPMENTS.get(sid)
+      if state is None:
+          raise HTTPException(404, detail="shipment not found")
+      return {"id": sid, "state": state}
+hints:
+- "Think about what happens to lines written *after* `call_next` when a route like `/shipments/boom` raises `RuntimeError`."
+- "Read the Middleware and Server-Timing entries in the Docs tab."
+- "Use `@app.middleware('http')`, validate `X-Request-ID` with `VALID_ID_RE` (falling back to `uuid.uuid4().hex`), wrap `await call_next(request)` in `try/except Exception` returning `JSONResponse(status_code=500)`, and set both headers before returning."
+solution:
+  code: |
+    import re
+    import time
+    import uuid
+    from fastapi import FastAPI, HTTPException, Request
+    from fastapi.responses import JSONResponse
+
+    app = FastAPI()
+    VALID_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
+    SHIPMENTS = {"SHP-1": "in_transit"}
+
+
+    # TODO-BEGIN core
+    @app.middleware("http")
+    async def request_trace_middleware(request: Request, call_next):
+        incoming = request.headers.get("X-Request-ID", "")
+        rid = incoming if VALID_ID_RE.fullmatch(incoming) else uuid.uuid4().hex
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            response = JSONResponse(
+                {"detail": "internal server error"},
+                status_code=500,
+            )
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        response.headers["X-Request-ID"] = rid
+        response.headers["Server-Timing"] = f"app;dur={elapsed_ms:.2f}"
+        return response
+    # TODO-END core
+
+
+    @app.get("/shipments/boom")
+    async def boom():
+        raise RuntimeError("carrier gateway crash")
+
+
+    @app.get("/shipments/{sid}")
+    async def get_shipment(sid: str):
+        state = SHIPMENTS.get(sid)
+        if state is None:
+            raise HTTPException(404, detail="shipment not found")
+        return {"id": sid, "state": state}
+  explanation: "Checking `VALID_ID_RE` safely preserves valid caller trace ids, `try/except Exception` around `await call_next(request)` turns unhandled errors into a `500` `JSONResponse`, and both `X-Request-ID` and `Server-Timing` attach on every exit path."
+  time: O(1)
+  space: O(1)
+pitch_script: "I added HTTP middleware that validates incoming `X-Request-ID` headers against `VALID_ID_RE` or mints a new UUID hex id, wraps `call_next` in `try/except` so unhandled crashes become a `500` `JSONResponse` without skipping exit logic, and attaches `X-Request-ID` and `Server-Timing` before returning."
+twist:
+  lc: 9840
+  title: Review a fintech payments PR where middleware shortcuts a path early and loses trace headers on 500s
+  why: Reviewing middleware control flow exposes silent early returns and uncovered exception paths.
+lab:
+  domain: logistics
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: valid incoming request id is preserved
+    steps:
+    - request:
+        method: GET
+        path: /shipments/SHP-1
+        headers: {X-Request-ID: req-abc-123}
+      expect:
+        status: 200
+        headers: {X-Request-ID: req-abc-123}
+        headers_match:
+          Server-Timing: "app;dur=\\d+(\\.\\d+)?"
+  - name: missing or invalid request id generates a new one
+    steps:
+    - request:
+        method: GET
+        path: /shipments/SHP-1
+      expect:
+        status: 200
+        headers_match:
+          X-Request-ID: "[0-9a-f]{32}"
+    - request:
+        method: GET
+        path: /shipments/SHP-1
+        headers: {X-Request-ID: "bad id!"}
+      expect:
+        status: 200
+        headers_match:
+          X-Request-ID: "[0-9a-f]{32}"
+  - name: request id echoes on 404 and 500 errors
+    steps:
+    - request:
+        method: GET
+        path: /shipments/missing
+        headers: {X-Request-ID: trace-404}
+      expect:
+        status: 404
+        headers: {X-Request-ID: trace-404}
+    - request:
+        method: GET
+        path: /shipments/boom
+        headers: {X-Request-ID: trace-500}
+      expect:
+        status: 500
+        headers: {X-Request-ID: trace-500}
+  - name: server timing present on error
+    hidden: true
+    steps:
+    - request:
+        method: GET
+        path: /shipments/boom
+        headers: {X-Request-ID: trace-hidden}
+      expect:
+        status: 500
+        headers: {X-Request-ID: trace-hidden}
+        headers_match:
+          Server-Timing: "app;dur=\\d+(\\.\\d+)?"

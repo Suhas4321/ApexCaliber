@@ -1,0 +1,220 @@
+slug: lab-status-pr-billing
+lc: 9836
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Spot and fix status-code regressions where missing records answer 200 with an error key, conflicts crash as 500, and new invoices omit 201."
+  brute_force: "Checking only that endpoints reply with JSON containing a message string."
+  brute_force_complexity: "Breaks client status checks, triggers server-error alerts on duplicates, and hides creation semantics."
+  key_insight: "Raise HTTPException with 404/409/422 instead of returning 200 error dicts or letting ValueError become 500, and declare status_code=201 on creation."
+  real_world: "Fintech invoicing and payment APIs consumed by retry-aware web clients and alerting pipelines."
+statement:
+  clean: |-
+    An AI-assisted pull request rewrote error handling in a fintech billing service (illustrative) that manages and pays invoices. Read the diff, find the risky lines, and patch the handlers so every check passes.
+  oa_story: |-
+    Illustrative PR review: an AI assistant replaced explicit HTTP status handling with error dictionaries and plain Python exceptions, breaking invoice lookups, duplicate-payment detection, and invoice creation.
+  trigger_keywords:
+  - "billing service"
+  - "risky"
+  examples:
+  - input: 'POST /invoices {"amount_paise": 1500}'
+    output: '201 Created {"id": 2, "amount_paise": 1500, "paid": false}'
+    explanation: Invoice creation returns 201 and domain errors map to 404/409/422.
+  constraints:
+  - "Creating an invoice returns 201, and invalid non-positive amounts return 422"
+  - "Looking up an unknown invoice returns 404 rather than 200"
+  - "Paying an invoice that is already paid returns 409 rather than crashing as 500"
+constraint_quiz:
+  prompt: 'Why is returning `{"error": "invoice not found"}` with status `200` broken?'
+  options:
+  - Because HTTP clients, caches, and monitoring treat `200` as success before inspecting body keys
+  - Because FastAPI strips keys named `"error"`
+  - Because browsers block JSON responses on status `200`
+  answer: 0
+  explanation: Infrastructure and client code branch on the numeric status code first; missing records must return `404`.
+pattern_quiz:
+  prompt: What happens when a FastAPI route raises `ValueError("already paid")` without catching it?
+  options:
+  - Starlette turns the unhandled exception into HTTP `500 Internal Server Error`
+  - FastAPI maps `ValueError` to `409 Conflict`
+  - FastAPI converts `ValueError` into `422`
+  answer: 0
+  explanation: Unhandled exceptions always produce HTTP `500`, which wrongly indicates a server crash instead of a `409` state conflict.
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel, Field
+
+  app = FastAPI()
+
+  INVOICES: dict[int, dict] = {
+      1: {"id": 1, "amount_paise": 5000, "paid": True},
+  }
+
+
+  class InvoiceCreate(BaseModel):
+      amount_paise: int = Field(gt=0)
+
+
+  @app.get("/invoices/{iid}")
+  async def get_invoice(iid: int):
+      row = INVOICES.get(iid)
+      if row is None:
+          return {"error": "invoice not found"}
+      return row
+
+
+  @app.post("/invoices")
+  async def create_invoice(body: InvoiceCreate):
+      iid = len(INVOICES) + 1
+      INVOICES[iid] = {"id": iid, "amount_paise": body.amount_paise, "paid": False}
+      return INVOICES[iid]
+
+
+  @app.post("/invoices/{iid}/pay")
+  async def pay_invoice(iid: int):
+      row = INVOICES.get(iid)
+      if row is None:
+          raise HTTPException(404, detail="invoice not found")
+      if row["paid"]:
+          raise ValueError("already paid")
+      row["paid"] = True
+      return row
+hints:
+- "Walk each constraint through its handler and read which status it would really send."
+- "Read the Handling Errors and Response Status Code cards in the Docs tab."
+- "Raise explicit `404` and `409` HTTP exceptions instead of returning an error dict or `ValueError`, and set the creation code to `201`."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel, Field
+
+    app = FastAPI()
+
+    INVOICES: dict[int, dict] = {
+        1: {"id": 1, "amount_paise": 5000, "paid": True},
+    }
+
+
+    class InvoiceCreate(BaseModel):
+        amount_paise: int = Field(gt=0)
+
+
+    @app.get("/invoices/{iid}")
+    async def get_invoice(iid: int):
+        row = INVOICES.get(iid)
+        if row is None:
+            raise HTTPException(404, detail="invoice not found")
+        return row
+
+
+    @app.post("/invoices", status_code=201)
+    async def create_invoice(body: InvoiceCreate):
+        iid = len(INVOICES) + 1
+        INVOICES[iid] = {"id": iid, "amount_paise": body.amount_paise, "paid": False}
+        return INVOICES[iid]
+
+
+    @app.post("/invoices/{iid}/pay")
+    async def pay_invoice(iid: int):
+        row = INVOICES.get(iid)
+        if row is None:
+            raise HTTPException(404, detail="invoice not found")
+        if row["paid"]:
+            raise HTTPException(409, detail="already paid")
+        row["paid"] = True
+        return row
+  explanation: "Replaced `return {'error': ...}` with `HTTPException(404)`, added `status_code=201` on `POST /invoices`, and changed `ValueError` to `HTTPException(409)`."
+  time: O(1)
+  space: O(1)
+pitch_script: "I fixed three status-code bugs in the billing PR: replaced the 200 error payload on missing invoices with 404, restored 201 on invoice creation, and converted the unhandled `ValueError` on duplicate payments to a clean 409 conflict."
+twist:
+  lc: 9835
+  title: Build a multi-tenant SaaS invite route returning 201, 403, 404, 409, and 422
+  why: Authoring all five status codes from scratch reinforces clean separation between validation, permission, lookup, and state errors.
+review:
+  base_code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel, Field
+
+    app = FastAPI()
+
+    INVOICES: dict[int, dict] = {
+        1: {"id": 1, "amount_paise": 5000, "paid": True},
+    }
+
+
+    class InvoiceCreate(BaseModel):
+        amount_paise: int = Field(gt=0)
+
+
+    @app.get("/invoices/{iid}")
+    async def get_invoice(iid: int):
+        row = INVOICES.get(iid)
+        if row is None:
+            raise HTTPException(404, detail="invoice not found")
+        return row
+
+
+    @app.post("/invoices", status_code=201)
+    async def create_invoice(body: InvoiceCreate):
+        iid = len(INVOICES) + 1
+        INVOICES[iid] = {"id": iid, "amount_paise": body.amount_paise, "paid": False}
+        return INVOICES[iid]
+
+
+    @app.post("/invoices/{iid}/pay")
+    async def pay_invoice(iid: int):
+        row = INVOICES.get(iid)
+        if row is None:
+            raise HTTPException(404, detail="invoice not found")
+        if row["paid"]:
+            raise HTTPException(409, detail="already paid")
+        row["paid"] = True
+        return row
+bugs:
+- line: 19
+  label: Missing invoice returns 200 with error key instead of 404
+  fails: missing invoice is 404
+- line: 23
+  label: Invoice creation returns 200 instead of 201
+  fails: create invoice is 201
+- line: 36
+  label: Duplicate payment raises ValueError (500) instead of 409
+  fails: already paid is 409
+lab:
+  domain: fintech billing
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: create invoice is 201
+    steps:
+    - request:
+        method: POST
+        path: /invoices
+        body: {amount_paise: 1500}
+      expect:
+        status: 201
+        json_subset: {id: 2, amount_paise: 1500, paid: false}
+  - name: missing invoice is 404
+    steps:
+    - request:
+        method: GET
+        path: /invoices/99
+      expect: {status: 404}
+  - name: already paid is 409
+    steps:
+    - request:
+        method: POST
+        path: /invoices/1/pay
+      expect: {status: 409}
+  - name: bad amount is 422
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /invoices
+        body: {amount_paise: 0}
+      expect: {status: 422}
