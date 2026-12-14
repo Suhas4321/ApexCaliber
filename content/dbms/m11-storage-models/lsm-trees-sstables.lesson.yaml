@@ -1,0 +1,177 @@
+id: dbms-m11-lsm-trees-sstables
+track: dbms
+module: dbms-m11
+title: "LSM trees and SSTables: writes that only append"
+summary: A log-structured merge tree buffers writes in a sorted memtable, flushes it as an immutable sorted file, and merges files in the background. Writes stay fast, and reads check newest files first.
+tier: B
+level: advanced
+position: 1
+minutes: 8
+prereqs: [dbms-m5-btree]
+as_of: 2026-12
+sources:
+- title: Apache Cassandra docs, "Storage Engine"
+  url: https://cassandra.apache.org/doc/latest/cassandra/architecture/storage-engine.html
+- title: RocksDB wiki, "Compaction"
+  url: https://github.com/facebook/rocksdb/wiki/Compaction
+
+question: "A B-tree changes a page in place for every write, so a burst of random writes means a burst of random disk seeks. Which design turns that burst into one sequential write?"
+
+idea:
+  text: |-
+    A **log-structured merge tree** (LSM tree) never edits a file in place. Each write goes to a **memtable**: a sorted structure in memory.
+
+    When the memtable is full, it is flushed to disk as an **SSTable** (sorted string table): a sorted file that is never changed again. A delete is just another write, a marker called a **tombstone**.
+
+    A background job called **compaction** merges SSTables, keeps the newest value for each key and drops old ones. A real engine also logs each write first, so a crash does not lose the memtable.
+  figure:
+    kind: flow
+    alt: "A write goes into the memtable. A full memtable is flushed to a new SSTable on disk. Compaction merges SSTables into one."
+    caption: "LSM write path: memtable in memory, immutable SSTables on disk, compaction in the background."
+    motion: dot
+    nodes:
+    - {id: w, label: Write, sub: put or delete}
+    - {id: m, label: Memtable, sub: "sorted, in memory", accent: true}
+    - {id: s1, label: SSTable 2, sub: newer file}
+    - {id: s0, label: SSTable 1, sub: older file}
+    - {id: c, label: Compaction, sub: "merge, keep newest"}
+    edges:
+    - {from: w, to: m}
+    - {from: m, to: s1, label: flush}
+    - {from: s1, to: c}
+    - {from: s0, to: c}
+
+analogy:
+  text: |-
+    A clerk keeps a notepad for today's changes to a price list. When the pad is full, it is filed in a drawer as a sorted sheet that nobody edits.
+
+    To find a price, the clerk checks the pad, then the newest sheet, then older sheets. Once a week, the clerk merges old sheets into one clean sheet and throws the rest away.
+  breaks: A clerk can see all sheets at once. A database reads one file at a time, so every extra file a read must check costs a disk read.
+
+example:
+  text: |-
+    This model runs on plain Python lists. The memtable flushes after 3 distinct keys, and a delete is a write of `None`.
+
+    Six writes make two flushes. Reads then start at the newest file and stop at the first file that mentions the key. The run prints `[(20, 1), (3, 2), (None, 1), (None, 2)]`: each pair is the answer and the number of SSTables checked.
+  figure:
+    kind: code
+    lang: python
+    alt: "Python code: put and get on a memtable and a list of sorted tables, then six writes and reads of b, c, a and z."
+    caption: "Run for this lesson (Python 3). Each read prints its answer and the tables it checked."
+    code: |-
+      mem, tables = {}, []
+      def put(k, v):  # v = None is a tombstone
+          mem[k] = v
+          if len(mem) == 3:  # full: flush as a sorted table
+              tables.insert(0, dict(sorted(mem.items())))
+              mem.clear()
+      def get(k):
+          if k in mem: return mem[k], 0
+          for n, t in enumerate(tables, 1):
+              if k in t: return t[k], n
+          return None, len(tables)
+      W = [("a",1), ("b",2), ("c",3), ("b",20), ("a",None), ("d",4)]
+      for k, v in W: put(k, v)
+      print([get(k) for k in "bcaz"])
+
+visual:
+  intro: The three reads tell the whole story of the read path.
+  figure:
+    kind: table
+    alt: "Reads against two SSTables: b is found in the newest table after 1 check, c needs 2 checks, a finds a tombstone after 1 check, and z is missing after 2 checks."
+    caption: "From the run above. A tombstone stops the search and hides the older value."
+    tables:
+    - title: "reads in the example"
+      columns: [key, answer, SSTables checked, why]
+      highlight: [SSTables checked]
+      rows:
+      - cells: [b, "20", "1", "newest table holds the new value"]
+      - cells: [c, "3", "2", "only the older table has it"]
+      - cells: [a, "missing", "1", "newest table holds a tombstone"]
+      - cells: [z, "missing", "2", "no table has it, so every table is checked"]
+  predict:
+  - prompt: "You delete a key by removing its entry from the memtable only. An older SSTable still holds the key. A later read for it returns what?"
+    choices:
+    - "The old value comes back, because nothing hides it"
+    - "Nothing, the delete reached every file"
+    - "An error"
+    answer: 0
+    reveal: "Files are never edited, so the old value is still on disk. A delete must be written as a tombstone that sits in a newer file and hides the old one until compaction removes both."
+  - prompt: "Compaction merges the two tables above and drops tombstones. What does the merged file hold?"
+    choices:
+    - "b=20, c=3, d=4"
+    - "a=1, b=2, c=3, d=4"
+    - "a=tombstone, b=20, c=3, d=4"
+    answer: 0
+    reveal: "For each key the newest entry wins. The tombstone for a beats the old a=1, and with nothing older left to hide, the tombstone itself can go."
+
+real_life:
+  use: |-
+    LSM trees power write-heavy stores such as Cassandra and RocksDB (and engines built on it). They trade work: writes are cheap and sequential, while reads may check several files and compaction rewrites data in the background.
+
+    That extra rewriting is called **write amplification**. Real engines also add **bloom filters** (a small structure that says "definitely not in this file") to skip files, and arrange files in levels. This lesson's model has none of that.
+  story:
+    label: illustrative
+    text: |-
+      A payments team stored device heartbeats in an LSM-based store. Writes arrived in bursts of thousands per second and stayed fast.
+
+      Reads of a key that had never been written were slower than expected, because every file had to be checked. Adding bloom filters let most of those reads skip the files.
+
+engineer_note: Say "an LSM tree buffers writes in a memtable, flushes sorted immutable SSTables, and compacts them in the background, so writes are sequential and cheap while reads and compaction pay for it; a delete is a tombstone." The model here leaves out the write-ahead log, bloom filters and levels that real engines use.
+
+checks:
+- prompt: "Your LSM store has 20 SSTables and no bloom filters. Which read is slowest?"
+  choices:
+  - "A key that was never written, because every table is checked"
+  - "A key written a moment ago, because it is in the newest table"
+  - "A key that is still in the memtable"
+  answer: 0
+  explanation: Recent keys feel risky because they are brand new, but they sit in the first place the read looks. A missing key can only be proven missing by checking every file.
+- prompt: "A table is full of tombstones after a mass delete, but disk use has not dropped. Why?"
+  choices:
+  - "Tombstones are new writes, and the old data stays until compaction merges them"
+  - "The delete failed"
+  - "SSTables cannot be read twice"
+  answer: 0
+  explanation: A delete feels like it should free space at once. In an LSM tree it adds data first, and space comes back only when compaction removes both the old values and the tombstones.
+
+deck:
+- level: core
+  question: How does an LSM tree store and find data?
+  weak: It is a kind of tree on disk like a B-tree.
+  s15: "Writes go to a sorted memtable that is flushed as immutable sorted files. Reads check the memtable, then files from newest to oldest."
+  s45: |-
+    An LSM tree buffers writes in a sorted in-memory table. When it fills, it is written out as an immutable sorted file called an SSTable. Reads check the memtable, then SSTables from newest to oldest, and stop at the first hit. Background compaction merges files, keeps the newest value per key and removes old data, which keeps the number of files a read must check small.
+  followup:
+    question: Why is a write cheap in an LSM tree?
+    answer: It is a memory insert plus, at flush time, one sequential file write. There is no random page edit.
+- level: why
+  question: How is a delete handled, and why?
+  weak: The row is removed from the file.
+  s15: "A delete writes a tombstone. Files are immutable, so the marker hides older values until compaction drops both."
+  s45: |-
+    Because SSTables are never edited, a delete cannot reach into older files. The store writes a tombstone, which is a normal entry marked as deleted. A read that meets the tombstone first stops and returns not found. Compaction removes the tombstone once it has merged away every older value that it hides.
+  followup:
+    question: What goes wrong if compaction drops a tombstone too early?
+    answer: An older file that still holds the key can bring the deleted value back. Real engines keep tombstones for a grace period for this reason.
+- level: tradeoff
+  question: When would you choose an LSM tree over a B-tree?
+  weak: LSM is always faster.
+  s15: "Pick an LSM tree for heavy writes. Pick a B-tree when reads and range scans dominate and you want predictable read cost."
+  s45: |-
+    An LSM tree turns random writes into sequential ones, so it suits ingest-heavy workloads such as logs and event streams. The cost is read amplification (several files per read), write amplification (compaction rewrites data) and space overhead until compaction runs. A B-tree updates pages in place, which gives steady read cost and cheap range scans, but each write touches a random page.
+  followup:
+    question: How do real LSM engines cut read cost?
+    answer: Bloom filters skip files that cannot hold the key, and levelled compaction keeps files per level from overlapping.
+
+resources:
+- title: Apache Cassandra docs, "Storage Engine"
+  url: https://cassandra.apache.org/doc/latest/cassandra/architecture/storage-engine.html
+  kind: docs
+  level: advanced
+  minutes: 15
+- title: RocksDB wiki, "Compaction"
+  url: https://github.com/facebook/rocksdb/wiki/Compaction
+  kind: docs
+  level: advanced
+  minutes: 15

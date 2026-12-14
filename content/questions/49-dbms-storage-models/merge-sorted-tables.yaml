@@ -1,0 +1,232 @@
+slug: merge-sorted-tables
+lc: 9950
+citadel_id: sql_dbms
+brick_layer: 1
+runner_type: python_practical
+concept:
+  problem_it_solves: A write-heavy store keeps writing small sorted files. After a while a read must check
+    dozens of files, and old values and deleted keys still take space. The store has to combine files
+    into fewer, larger ones without losing the newest value of any key.
+  brute_force: Load every entry of every file into one dictionary, newest file last, then sort the keys.
+    It works, but it needs all the data in memory at once.
+  brute_force_complexity: O(N log N) time and O(N) extra memory for N entries.
+  key_insight: Each file is already sorted, so a k-way merge walks all files together in key order and
+    holds only one entry per file. When the same key appears in several files, the newest file's entry
+    is the one that counts.
+  real_world: Compaction in LSM-tree stores such as Cassandra and RocksDB merges sorted files this way.
+statement:
+  clean: |
+    Implement a compaction step for a log-structured store:
+    `merge_sstables(tables: list, drop_tombstones: bool) -> list`.
+
+    `tables` is a list of sorted tables, **newest first**. Each table is a list of `[key, value]` pairs sorted by key, with no repeated key inside one table. A value of `null` (`None`) marks a deleted key.
+
+    Return one merged table:
+    - sorted by key, with one entry per key;
+    - for a key that appears in several tables, the entry from the newest table is the one kept;
+    - if `drop_tombstones` is `true`, a key whose kept entry is `null` is left out of the result. If it is `false`, that entry stays.
+  oa_story: |
+    **Storage team ticket: compact the event store**
+
+    The store keeps its writes as sorted files. A nightly job must merge them into one file, keep the newest value for each key and, on the last pass only, forget keys that were deleted.
+
+    Write the merge step.
+  trigger_keywords:
+  - merge_sstables
+  - newest first
+  - drop_tombstones
+  examples:
+  - input: tables = [[['a', None], ['b', 20], ['d', 4]], [['a', 1], ['b', 2], ['c', 3]]], drop_tombstones
+      = True
+    output: '[[''b'', 20], [''c'', 3], [''d'', 4]]'
+    explanation: The newest table deletes a and rewrites b. Older c stays, d is new.
+  - input: the same tables, drop_tombstones = False
+    output: '[[''a'', None], [''b'', 20], [''c'', 3], [''d'', 4]]'
+    explanation: The deletion marker for a is kept.
+  constraints:
+  - 0 <= len(tables) <= 20
+  - each table has at most 1,000 entries
+  - keys are strings, values are integers or null
+constraint_quiz:
+  prompt: There are 20 tables of 1,000 entries each. About how much memory does the k-way merge need for
+    its working set, apart from the output?
+  options:
+  - One entry per table, about 20 entries
+  - All 20,000 entries
+  - One entry in total
+  - A copy of the newest table
+  answer: 0
+  explanation: A k-way merge keeps the next unread entry of each sorted table, so its working set grows
+    with the number of tables, not the number of entries.
+pattern_quiz:
+  prompt: Two tables hold the same key. Which entry should the merged table keep?
+  options:
+  - The one from the newest table
+  - The one from the oldest table
+  - The larger value
+  - Both entries
+  answer: 0
+  explanation: Newer writes replace older ones. The newest-first order of the input tells you which is
+    which.
+function:
+  name: merge_sstables
+  params:
+  - name: tables
+  - name: drop_tombstones
+starter_code: |
+  class Solution:
+      def merge_sstables(self, tables: list, drop_tombstones: bool) -> list:
+          # Return the merged table as a list of [key, value] pairs.
+          pass
+tests:
+- args:
+  - - - - a
+        - null
+      - - b
+        - 20
+      - - d
+        - 4
+    - - - a
+        - 1
+      - - b
+        - 2
+      - - c
+        - 3
+  - true
+  expected:
+  - - b
+    - 20
+  - - c
+    - 3
+  - - d
+    - 4
+- args:
+  - - - - a
+        - null
+      - - b
+        - 20
+      - - d
+        - 4
+    - - - a
+        - 1
+      - - b
+        - 2
+      - - c
+        - 3
+  - false
+  expected:
+  - - a
+    - null
+  - - b
+    - 20
+  - - c
+    - 3
+  - - d
+    - 4
+- args:
+  - []
+  - true
+  expected: []
+- args:
+  - - - - k
+        - 3
+    - - - k
+        - 2
+      - - m
+        - 1
+    - - - j
+        - 0
+      - - k
+        - 1
+  - false
+  expected:
+  - - j
+    - 0
+  - - k
+    - 3
+  - - m
+    - 1
+- args:
+  - - - - x
+        - null
+  - true
+  expected: []
+- args:
+  - - - - b
+        - 5
+    - - - a
+        - 1
+      - - c
+        - 2
+    - - - b
+        - 9
+      - - c
+        - 8
+      - - d
+        - 7
+  - true
+  expected:
+  - - a
+    - 1
+  - - b
+    - 5
+  - - c
+    - 2
+  - - d
+    - 7
+visualize_test: 0
+hints:
+- Handle the case with no tables first.
+- Walk all tables together in key order. When a key shows up again, ignore the later (older) copy.
+- 'One way: tag each entry with its table number, merge with `heapq.merge`, and skip an entry if its key
+  equals the previous key.'
+solution:
+  code: |
+    import heapq
+
+
+    class Solution:
+        def merge_sstables(self, tables: list, drop_tombstones: bool) -> list:
+            def tagged(table, age):
+                for key, value in table:
+                    yield (key, age, value)
+
+            merged = []
+            last_key = object()
+            for key, age, value in heapq.merge(*[tagged(t, i) for i, t in enumerate(tables)]):
+                if key == last_key:
+                    continue
+                last_key = key
+                if value is None and drop_tombstones:
+                    continue
+                merged.append([key, value])
+            return merged
+  explanation: Each table is tagged with its age (0 is newest). `heapq.merge` yields entries in key order,
+    and for equal keys the smaller age comes first. The first entry seen for a key is the newest, so later
+    copies are skipped. A deletion marker is dropped only when `drop_tombstones` is true.
+  time: O(N log k) for N entries and k tables
+  space: O(k) working memory plus the output
+  brute_force_code: |
+    class Solution:
+        def merge_sstables(self, tables: list, drop_tombstones: bool) -> list:
+            winner = {}
+            for table in reversed(tables):
+                for key, value in table:
+                    winner[key] = value
+            return [[k, winner[k]] for k in sorted(winner)
+                    if not (drop_tombstones and winner[k] is None)]
+pitch_script: |
+  **(Clarify)** "Tables are sorted and newest first, a null value is a deletion marker, and I return one entry per key."
+
+  **(Basement Insight)** "Because every table is already sorted, I can merge them like k sorted lists. For a repeated key the newest table wins."
+
+  **(Solution)** "Tag entries with their table's age, merge by key, keep the first entry for each key, and drop deletion markers only when asked."
+
+  **(Complexity)** "O(N log k) time, O(k) working space."
+twist:
+  lc: 9951
+  title: Merging with a Grace Period
+  why: Real stores keep deletion markers for a while so a stale replica cannot bring a key back. The merge
+    then drops only markers older than a given time.
+viz:
+  title: Compaction merge

@@ -1,0 +1,133 @@
+slug: replay-ledger-balances
+lc: 9958
+citadel_id: sql_dbms
+brick_layer: 1
+runner_type: sql_sqlite
+schema_sql: |-
+  CREATE TABLE ledger_events (
+      event_id INTEGER PRIMARY KEY,
+      wallet TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      amount INTEGER NOT NULL
+  );
+seed_sql: |-
+  INSERT INTO ledger_events VALUES
+      (1, 'asha', 'credited', 900),
+      (2, 'ben', 'credited', 400),
+      (3, 'asha', 'debited', 250),
+      (4, 'chen', 'credited', 150),
+      (5, 'ben', 'debited', 100),
+      (6, 'asha', 'credited', 75),
+      (7, 'chen', 'debited', 150),
+      (8, 'ben', 'credited', 60),
+      (9, 'asha', 'debited', 500);
+concept:
+  problem_it_solves: A wallet service stores every credit and debit as an event and never edits them.
+    To answer 'what was the balance at that moment?', it has to fold the events up to a chosen point.
+  brute_force: Keep a balance column and overwrite it on every change. It answers 'now', but the old values
+    are gone.
+  brute_force_complexity: O(1) to read now, and history is lost.
+  key_insight: The balance is the sum of the signed amounts of the events up to the chosen event. Credits
+    add and debits subtract, so a CASE inside SUM does the fold, and GROUP BY gives one balance per wallet.
+  real_world: Ledgers and audit trails are built on append-only events, with balances derived from them.
+statement:
+  clean: |
+    Table `ledger_events(event_id, wallet, kind, amount)` is an append-only log. `kind` is `credited` (adds `amount`) or `debited` (subtracts `amount`).
+
+    Write one query that returns the balance of every wallet after replaying the events with `event_id <= 7`.
+
+    Return columns `wallet` and `balance`, ordered by `wallet`. Wallets whose balance is 0 must be included.
+  oa_story: |
+    **Support ticket: balance at the time of the dispute**
+
+    A customer disputes a charge that happened at event 7. Show every wallet's balance as it was right after that event.
+  trigger_keywords:
+  - ledger_events
+  - event_id
+  - balance
+  examples:
+  - input: 'events: (1, asha, credited, 100), (2, asha, debited, 30); replay up to event 2'
+    output: asha | 70
+    explanation: 100 - 30.
+  constraints:
+  - Use one SELECT
+  - Only the events up to event 7 count
+constraint_quiz:
+  prompt: A wallet has a credit of 150 and a debit of 150 in the first 7 events. Should it appear in the
+    result?
+  options:
+  - Yes, with balance 0
+  - No, zero balances are left out
+  - Only if it has no events
+  - Only if it has a credit
+  answer: 0
+  explanation: The question asks for every wallet that has events in the replay. A balance of 0 is a real
+    result.
+pattern_quiz:
+  prompt: Why does the query filter on event_id instead of keeping a balance column?
+  options:
+  - The log keeps history, so any past balance can be rebuilt by folding events
+  - It is shorter
+  - A balance column cannot be summed
+  - SQLite requires it
+  answer: 0
+  explanation: An overwritten balance has no past. The event log lets you replay to any point.
+function:
+  name: execute_sql
+  params: []
+starter_code: |
+  -- Fold the events up to the chosen event into one balance per wallet
+  SELECT wallet,
+         0 AS balance
+  FROM ledger_events
+  GROUP BY wallet
+  ORDER BY wallet;
+tests:
+- args: []
+  expected:
+  - - asha
+    - 725
+  - - ben
+    - 300
+  - - chen
+    - 0
+  note: Balances after event 7
+- args: []
+  expected: null
+  note: Reference verification
+- args: []
+  expected: null
+  note: Consistency check
+visualize_test: 0
+hints:
+- Think about what each kind of event does to a balance.
+- Filter the events first, then group them by wallet.
+- '`SUM(CASE kind WHEN ''credited'' THEN amount ELSE -amount END)` gives the signed total.'
+solution:
+  code: |
+    SELECT wallet,
+           SUM(CASE kind WHEN 'credited' THEN amount ELSE -amount END) AS balance
+    FROM ledger_events
+    WHERE event_id <= 7
+    GROUP BY wallet
+    ORDER BY wallet;
+  explanation: '`WHERE event_id <= 7` selects the part of the log to replay. Inside `SUM`, a `CASE` turns
+    a debit into a negative amount, and `GROUP BY wallet` folds each wallet''s events into one balance.
+    Wallets with a total of 0 stay because the filter is on events, not on the result.'
+  time: O(N) over the events
+  space: O(W) for W wallets
+pitch_script: |
+  **(Clarify)** "Replay the log up to event 7 and return one signed total per wallet, zeros included."
+
+  **(Basement Insight)** "The balance is a fold over events, so any point in time is a WHERE on the log."
+
+  **(Solution)** "Filter by event id, SUM a CASE that flips the sign of debits, GROUP BY wallet."
+
+  **(Complexity)** "One pass over the log."
+twist:
+  lc: 9959
+  title: Balance History per Event
+  why: A running total with a window function gives the balance after every event, not only at one point.
+viz:
+  title: Event log fold
+  type: sql_pipeline
