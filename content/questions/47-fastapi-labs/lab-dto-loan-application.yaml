@@ -1,0 +1,181 @@
+slug: lab-dto-loan-application
+lc: 9841
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Prevent mass assignment on a loan application API while supporting partial edits and hiding internal underwriting risk scores from clients."
+  brute_force: "Accepting an untyped payload dict on POST and PATCH and returning the stored loan dict straight back."
+  brute_force_complexity: "Lets callers forge status='approved' or approved_amount on submission and leaks internal risk_score."
+  key_insight: "Split LoanCreate, LoanUpdate, LoanInDB, and LoanOut so server-owned fields (id, status, approved_amount, risk_score) never accept client input and risk_score never appears in LoanOut."
+  real_world: "Lending intake services, credit-line application flows, and account onboarding APIs."
+statement:
+  clean: |-
+    A fintech loan service (illustrative) accepts applications, lets applicants edit their purpose or requested amount before review, and returns application status. Fill in the `core` slot to define separate schemas and routes for creating, updating, and reading applications so callers cannot set `status` or `approved_amount` and internal `risk_score` never leaks.
+  oa_story: |-
+    Illustrative scenario: a loan intake service let callers pass extra JSON attributes directly into stored loan records, allowing applicants to set their own `status` to `"approved"` and read confidential risk scores.
+  trigger_keywords:
+  - "loan service"
+  - "risk_score"
+  examples:
+  - input: 'POST /loans {"applicant": "Asha", "requested_amount": 50000, "purpose": "machinery", "status": "approved", "approved_amount": 50000}'
+    output: '201 Created {"id": 1, "applicant": "Asha", "requested_amount": 50000, "purpose": "machinery", "status": "pending", "approved_amount": 0}'
+    explanation: Server-owned status and approved_amount remain at server defaults regardless of forged keys in the request body.
+  constraints:
+  - "POST /loans answers 201, assigns sequential id starting at 1, sets status to pending and approved_amount to 0, and ignores any client-supplied id, status, or approved_amount"
+  - "PATCH /loans/{lid} updates only requested_amount or purpose (and never changes status or approved_amount); unknown ids return 404"
+  - "GET /loans/{lid} returns the public application fields (or 404) and no response ever includes risk_score"
+  - "Non-positive requested_amount is rejected with 422"
+constraint_quiz:
+  prompt: Why must `status` and `approved_amount` stay off `LoanCreate` and `LoanUpdate`?
+  options:
+  - 'So callers cannot inject `"status": "approved"` or raise their own `approved_amount` via JSON'
+  - Because Pydantic forbids string fields named `status`
+  - Because `PATCH` routes ignore integer columns
+  answer: 0
+  explanation: Keeping server-owned attributes out of inbound DTOs prevents mass-assignment tampering at the schema boundary.
+pattern_quiz:
+  prompt: How should `LoanUpdate` differ from `LoanCreate` so a caller can change only `purpose`?
+  options:
+  - Every editable field on `LoanUpdate` defaults to `None` so single-field patches pass validation
+  - "`LoanUpdate` inherits `LoanCreate` unchanged"
+  - "`LoanUpdate` drops all field types"
+  answer: 0
+  explanation: Making update fields optional lets `PATCH` modify one field at a time without requiring every creation field.
+function:
+  name: app
+starter_code: |
+  import itertools
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel, Field
+
+  app = FastAPI()
+  LOANS: dict[int, dict] = {}
+  NEXT_ID = itertools.count(1)
+
+
+  def _loan_or_404(lid: int) -> dict:
+      row = LOANS.get(lid)
+      if row is None:
+          raise HTTPException(404, detail="loan not found")
+      return row
+
+
+  # TODO-BEGIN core
+  # TODO: Define LoanCreate, LoanUpdate, LoanInDB, and LoanOut, plus
+  #       POST /loans (201), PATCH /loans/{lid}, and GET /loans/{lid}.
+  pass
+  # TODO-END core
+hints:
+- "List which fields belong strictly to the caller (`applicant`, `requested_amount`, `purpose`), which belong to internal storage (`risk_score`), and which the server owns (`id`, `status`, `approved_amount`)."
+- "Read the Extra Models and Models cards in the Docs tab for separating inbound, storage, and response shapes."
+- "Create four Pydantic models (`LoanCreate`, `LoanUpdate` with `None` defaults, `LoanInDB`, and `LoanOut` omitting `risk_score`), store with `next(NEXT_ID)` and `'pending'`/`0`, and update with `exclude_unset=True`."
+solution:
+  code: |
+    import itertools
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel, Field
+
+    app = FastAPI()
+    LOANS: dict[int, dict] = {}
+    NEXT_ID = itertools.count(1)
+
+
+    def _loan_or_404(lid: int) -> dict:
+        row = LOANS.get(lid)
+        if row is None:
+            raise HTTPException(404, detail="loan not found")
+        return row
+
+
+    # TODO-BEGIN core
+    class LoanCreate(BaseModel):
+        applicant: str
+        requested_amount: int = Field(gt=0)
+        purpose: str
+    class LoanUpdate(BaseModel):
+        requested_amount: int | None = Field(default=None, gt=0)
+        purpose: str | None = None
+    class LoanOut(LoanCreate):
+        id: int
+        status: str = "pending"
+        approved_amount: int = 0
+    class LoanInDB(LoanOut):
+        risk_score: int = 42
+    @app.post("/loans", response_model=LoanOut, status_code=201)
+    async def create_loan(body: LoanCreate):
+        lid = next(NEXT_ID)
+        LOANS[lid] = LoanInDB(id=lid, **body.model_dump()).model_dump()
+        return LOANS[lid]
+    @app.patch("/loans/{lid}", response_model=LoanOut)
+    async def update_loan(lid: int, body: LoanUpdate):
+        row = _loan_or_404(lid)
+        row.update(body.model_dump(exclude_unset=True))
+        return row
+    @app.get("/loans/{lid}", response_model=LoanOut)
+    async def get_loan(lid: int):
+        return _loan_or_404(lid)
+    # TODO-END core
+  explanation: "`LoanCreate` and `LoanUpdate` accept only applicant-editable fields (ignoring forged `status`, `approved_amount`, or `id`), `LoanInDB` holds `risk_score`, and `LoanOut` strips `risk_score` on every response."
+  time: O(1)
+  space: O(1)
+pitch_script: "I split the loan API into `LoanCreate`, `LoanUpdate`, `LoanInDB`, and `LoanOut` so callers can never submit `id`, `status`, or `approved_amount`, `PATCH` stays partial with `exclude_unset=True`, and `risk_score` never leaves the server."
+twist:
+  lc: 9842
+  title: Review an e-commerce catalog PR where Update reuses Create and Create accepts client ids
+  why: Reviewing DTO diffs catches mass-assignment holes and broken PATCH schemas fast.
+lab:
+  domain: fintech loans and credit
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: create loan ignores forged server fields
+    steps:
+    - request:
+        method: POST
+        path: /loans
+        body: {applicant: Asha, requested_amount: 50000, purpose: equipment, status: approved, approved_amount: 50000, id: 99}
+      expect:
+        status: 201
+        json_subset: {id: 1, applicant: Asha, status: pending, approved_amount: 0}
+        json_lacks: [risk_score]
+  - name: partial patch updates one field only
+    steps:
+    - request:
+        method: POST
+        path: /loans
+        body: {applicant: Asha, requested_amount: 50000, purpose: equipment}
+      expect: {status: 201}
+    - request:
+        method: PATCH
+        path: /loans/1
+        body: {purpose: working capital, status: approved}
+      expect:
+        status: 200
+        json_subset: {id: 1, requested_amount: 50000, purpose: working capital, status: pending, approved_amount: 0}
+        json_lacks: [risk_score]
+  - name: get hides internal risk score
+    steps:
+    - request:
+        method: POST
+        path: /loans
+        body: {applicant: Ravi, requested_amount: 20000, purpose: clinic}
+      expect: {status: 201}
+    - request:
+        method: GET
+        path: /loans/1
+      expect:
+        status: 200
+        json_lacks: [risk_score]
+  - name: bad amount is 422 and missing is 404
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /loans
+        body: {applicant: Ravi, requested_amount: 0, purpose: clinic}
+      expect: {status: 422}
+    - request:
+        method: GET
+        path: /loans/99
+      expect: {status: 404}
