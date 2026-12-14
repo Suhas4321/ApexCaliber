@@ -1,0 +1,251 @@
+id: backend-m6-csrf-and-secure-headers
+track: backend
+module: backend-m6
+title: "CSRF protection and HTTP security headers"
+summary: "Cookie-authenticated APIs are vulnerable to forged cross-site requests unless mutations avoid GET, enforce a session-bound CSRF token compared in constant time, and attach response security headers."
+tier: B
+level: builder
+fast_track: false
+position: 4
+minutes: 7
+prereqs: [backend-m6-sessions-and-tokens]
+as_of: "2026-12"
+sources:
+- title: Python docs, "hmac — Keyed-Hashing for Message Authentication"
+  url: https://docs.python.org/3/library/hmac.html
+- title: MDN Web Docs, "Cross-Site Request Forgery (CSRF)"
+  url: https://developer.mozilla.org/en-US/docs/Glossary/CSRF
+- title: MDN Web Docs, "Strict-Transport-Security"
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security
+
+lifecycle: middleware
+lifecycle_note: Browser cookie mutations must reject GET requests, verify a session-bound CSRF header with hmac.compare_digest, and emit clickjacking and MIME-sniffing response headers.
+
+question: "A signed-in shopper visits another site that submits a hidden POST form to `/checkout`. The browser sends their session cookie automatically—why did `SameSite=Lax` not block every browser or why do you still bind a CSRF header?"
+
+idea:
+  text: |-
+    Browsers automatically attach `Cookie` headers whenever any page submits a request to your origin. **Cross-Site Request Forgery (CSRF)** exploits that ambient credential to run unintended state changes while the victim stays logged in.
+
+    Three defenses layer cleanly together: **never mutate state on `GET`**, require an unpredictable **session-bound CSRF token** copied into a custom header (`X-CSRF-Token`) that third-party sites cannot read or set across origins, and verify it using **`hmac.compare_digest`** (constant-time equality).
+
+    Finish with baseline security response headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Strict-Transport-Security` over HTTPS) so browsers block MIME confusion and clickjacking frames.
+  figure:
+    kind: table
+    alt: "CSRF and security headers defense layers: never use GET for state changes; verify X-CSRF-Token against server session state using hmac.compare_digest; emit X-Content-Type-Options nosniff, X-Frame-Options DENY, and Strict-Transport-Security."
+    caption: "Layer HTTP verb safety, session-bound CSRF tokens, and security headers."
+    tables:
+    - title: "CSRF and browser defense layers"
+      columns: [layer, broken pattern, safe standard]
+      highlight: [safe standard]
+      rows:
+      - cells: ["HTTP verb", "state mutation via GET", "mutations solely via POST/PUT/PATCH/DELETE"]
+      - cells: ["CSRF verification", "unbound token or == check", "session-bound token via hmac.compare_digest"]
+      - cells: ["Response headers", "omits framing/MIME guards", "X-Content-Type-Options: nosniff, X-Frame-Options: DENY"]
+
+analogy:
+  text: |-
+    Suppose a bank teller knows your face (`Cookie`) and processes withdrawal slips dropped into a mail slot. Even if an imposter tricks you into carrying an unsigned envelope (`<form>`), the teller should demand that you also write a secret code copied from inside your personal passbook (`X-CSRF-Token`) that outsiders cannot read.
+
+    Comparing two plain strings un-bound to your account is like letting someone forge their own secret word on both the envelope and a blank postcard.
+  breaks: Attackers cannot force custom HTTP headers (`X-CSRF-Token`) on simple cross-origin forms; binding the token to the server session also stops subdomain cookie-injection bypasses.
+
+example:
+  text: |-
+    In an e-commerce checkout API, `GET` handlers stay strictly read-only, while `POST /checkout` verifies `session_id` (`401`), compares both `X-CSRF-Token` header and `csrf_token` cookie against `SESSIONS[session_id]["csrf"]` using `hmac.compare_digest` (`403` on mismatch), and middleware attaches `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`.
+
+    Because the server matches the token against the caller's active session (`SESSIONS[session_id]["csrf"]`), submitting a matching cookie + header stolen from another session fails `403`.
+  figure:
+    kind: flow
+    alt: "Cookie-authenticated POST request goes through HTTP verb check (non-GET), session resolution (401), constant-time hmac.compare_digest CSRF token validation tied to session (403), and middleware attaching nosniff and DENY response headers."
+    caption: "Check verb, session, constant-time bound CSRF match, and response headers."
+    motion: dot
+    nodes:
+    - {id: verb, label: reject GET write, sub: "405 on GET mutator"}
+    - {id: sess, label: check session, sub: "401 if missing"}
+    - {id: csrf, label: verify CSRF, sub: "bound -> 403", accent: true}
+    - {id: hdrs, label: add sec headers, sub: "nosniff + DENY"}
+    edges:
+    - {from: verb, to: sess}
+    - {from: sess, to: csrf}
+    - {from: csrf, to: hdrs, label: valid token}
+
+annotated_example:
+  title: Session-bound CSRF check and response security headers
+  domain: e-commerce checkout
+  lines:
+  - code: "import hmac"
+    note: Provides constant-time string comparison preventing timing leaks.
+  - code: "from fastapi import ("
+  - code: "    Cookie, FastAPI, Header, HTTPException, Request"
+  - code: ")"
+  - code: "app = FastAPI()"
+  - code: "SESSIONS = {\"s1\": {\"user\": \"ada\", \"csrf\": \"c-secret-1\"}}"
+    note: Binds expected CSRF token to the caller's server session record.
+  - code: "@app.middleware(\"http\")"
+    note: Attaches defensive security headers on every response path.
+  - code: "async def security_headers(request: Request, call_next):"
+  - code: "    resp = await call_next(request)"
+  - code: "    resp.headers[\"X-Content-Type-Options\"] = \"nosniff\""
+    note: Stops browsers from sniffing JSON or text uploads as HTML/JS.
+  - code: "    resp.headers[\"X-Frame-Options\"] = \"DENY\""
+    note: Prevents iframe clickjacking and MIME type sniffing in browsers.
+  - code: "    return resp"
+  - code: "@app.post(\"/checkout\", status_code=201)"
+    note: Never expose state changes via GET routes.
+  - code: "def checkout("
+  - code: "    session_id: str | None = Cookie(default=None),"
+  - code: "    csrf_token: str | None = Cookie(default=None),"
+  - code: "    x_csrf: str | None = Header("
+  - code: "        default=None, alias=\"X-CSRF-Token\""
+  - code: "    ),"
+  - code: "):"
+  - code: "    sess = SESSIONS.get(session_id or \"\")"
+  - code: "    if not sess:"
+    note: Unauthenticated request fails 401 before CSRF checks.
+  - code: "        raise HTTPException(401, detail=\"unauthorized\")"
+  - code: "    if not csrf_token or not x_csrf:"
+    note: Require both cookie and custom header for double-submit defense.
+  - code: "        raise HTTPException(403, detail=\"missing csrf token\")"
+  - code: "    ok_hdr = hmac.compare_digest(x_csrf, sess[\"csrf\"])"
+    note: Constant-time check binds token directly to server session state.
+  - code: "    ok_ck = hmac.compare_digest(csrf_token, sess[\"csrf\"])"
+  - code: "    if not (ok_hdr and ok_ck):"
+  - code: "        raise HTTPException(403, detail=\"invalid csrf token\")"
+  - code: "    return {\"status\": \"checked_out\", \"user\": sess[\"user\"]}"
+    note: Executes mutation only after session and bound CSRF checks pass.
+
+visual:
+  intro: "Request validation outcomes for four `POST /checkout` attempts carrying cookie `session_id=s1` (expected server CSRF token `c-secret-1`)."
+  figure:
+    kind: table
+    alt: "Four CSRF test cases: valid matching cookie and header returns 201; missing X-CSRF-Token returns 403; unbound attacker-forged pair x-csrf=evil and cookie=evil returns 403 because neither matches session s1; wrong session csrf pair also returns 403."
+    caption: "Binding CSRF checks to server session state blocks forged pairs too."
+    tables:
+    - title: "CSRF enforcement checks"
+      columns: [cookie csrf_token, X-CSRF-Token header, response]
+      highlight: [response]
+      rows:
+      - cells: ["c-secret-1", "c-secret-1", "201 Created"]
+      - cells: ["c-secret-1", "(missing)", "403 Forbidden"]
+      - cells: ["evil-tok", "evil-tok", "403 Forbidden (unbound)"]
+      - cells: ["other-user-tok", "other-user-tok", "403 Forbidden (wrong session)"]
+  predict:
+  - prompt: "A naive double-submit CSRF check tests only `if x_csrf_token != csrf_cookie:` without comparing against `SESSIONS[session_id][\"csrf\"]`. An attacker able to plant any cookie `csrf_token=evil` on a sibling subdomain submits a request with `Cookie: session_id=s1; csrf_token=evil` and `X-CSRF-Token: evil`. What happens?"
+    choices:
+    - "`200`/`201` succeeds—the attacker's forged header and cookie match each other even though neither matches session `s1`"
+    - "FastAPI rejects mismatched subdomains automatically"
+    - "`hmac.compare_digest` raises an exception on unknown tokens"
+    answer: 0
+    reveal: "Unbound double-submit cookies fail against cookie-injection on sibling subdomains or mixed HTTP paths. Checking against `SESSIONS[session_id]['csrf']` stops any forged or cross-user token pair."
+
+real_life:
+  use: |-
+    Always verify state-changing cookie-authenticated endpoints (`POST`, `PUT`, `PATCH`, `DELETE`) with a **session-bound** CSRF token checked via `hmac.compare_digest`, reject `GET` mutations, and emit defensive HTTP response headers globally in middleware.
+
+    Notice that purely stateless `Authorization: Bearer <token>` mobile APIs that never read cookies are immune to ambient browser cookie CSRF, yet web apps using session cookies should keep `SameSite=Lax` and explicit CSRF validation together.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative online banking PR review, engineers exposed a "quick transfer" helper on `GET`, compared `X-CSRF-Token` with `==` directly against the client's `csrf_token` cookie without checking server session state, and omitted `X-Content-Type-Options` / `X-Frame-Options` headers.
+
+      Moving the route to `POST`, verifying the token against `SESSIONS[sid]["csrf"]` with `hmac.compare_digest`, and adding the security header middleware closed all three gaps cleanly.
+
+engineer_note: 'Compare X-CSRF-Token against server session state using hmac.compare_digest, never expose mutations on GET, and attach security headers globally.'
+
+checks:
+- prompt: "Why use `hmac.compare_digest(a, b)` instead of `a == b` when verifying CSRF tokens?"
+  choices:
+  - "Standard `==` stops at the first differing byte (timing side channel), whereas `hmac.compare_digest` inspects tokens in constant time"
+  - "`==` raises `TypeError` on ASCII tokens"
+  - "`hmac.compare_digest` automatically hashes the token with Redis"
+  answer: 0
+  explanation: "Constant-time comparison prevents byte-by-byte timing measurement attacks against secret tokens."
+- prompt: "Why does checking `x_csrf_token == csrf_cookie` without verifying against the caller's server session allow CSRF bypasses?"
+  choices:
+  - "Anyone who injects an arbitrary `csrf_token` cookie (for example from an insecure sibling subdomain) or replays another session's token passes equality unless the token is tied to the victim's session"
+  - "Cookies cannot carry strings longer than 4 characters"
+  - "Browsers automatically strip matching `X-CSRF-Token` headers"
+  answer: 0
+  explanation: "Binding the CSRF token to the active server session guarantees a caller cannot satisfy the check by inventing their own matching cookie+header pair."
+
+deck:
+- level: core
+  question: How does a session-bound CSRF defense work with `SameSite` cookies and HTTP security headers?
+  weak: Adding CORS headers prevents CSRF completely.
+  s15: "`SameSite=Lax` withholds cookies on third-party cross-origin fetches, session-bound `X-CSRF-Token` (checked via `hmac.compare_digest`) validates same-origin scripts intentionally, and `X-Frame-Options: DENY` blocks clickjacking overlays."
+  s45: |-
+    CORS protects responses from being read cross-origin, not cross-origin `POST` forms from executing state changes when browsers send session cookies automatically. Layering defenses handles every angle cleanly: keep mutations off `GET`, set `SameSite=Lax` on cookies, require a custom `X-CSRF-Token` header tied to the victim's server session and verified with `hmac.compare_digest`, and add `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and `Strict-Transport-Security` to responses.
+  followup:
+    question: Does `CORS allow_origins` alone block a malicious HTML `<form method="POST">` on another domain?
+    answer: No—HTML `<form>` submissions do not run CORS preflight when using `application/x-www-form-urlencoded`, so cookies arrive at your server unless blocked by `SameSite` and CSRF checks.
+- level: why
+  question: "Why does `X-Content-Type-Options: nosniff` matter alongside `X-Frame-Options: DENY`?"
+  weak: It compresses JSON payloads automatically.
+  s15: "`nosniff` stops browsers from reinterpreting plain JSON/text uploads as executable HTML/JS, and `DENY` blocks attackers from embedding your authenticated UI in hidden iframes (clickjacking)."
+  s45: |-
+    Even with strict API authentication, browsers historically guessed MIME types or allowed hidden `<iframe>` overlays tricks where users thought they clicked a harmless button while actually clicking "Delete Account" inside a framed portal. Setting `X-Content-Type-Options: nosniff` disables dangerous MIME sniffing, and `X-Frame-Options: DENY` (or CSP `frame-ancestors 'none'`) forbids third-party framing.
+  followup:
+    question: What header tells browsers to upgrade future `http://` visits to HTTPS automatically?
+    answer: "`Strict-Transport-Security` (HSTS), typically served on HTTPS responses with `max-age` (e.g. `max-age=63072000; includeSubDomains`)."
+- level: tradeoff
+  question: When can an API safely omit CSRF tokens completely without exposing users?
+  weak: Any endpoint that uses `POST` never needs CSRF protection.
+  s15: "Endpoints authenticated purely by explicit `Authorization: Bearer` headers (never reading `Cookie` auth) avoid CSRF because third-party sites cannot send ambient Bearer headers automatically."
+  s45: |-
+    CSRF exists strictly because browsers attach `Cookie` headers implicitly without explicit JS action. Native mobile apps or SPAs sending non-cookie `Authorization: Bearer` tokens explicitly from memory avoid ambient credential injection, provided the server refuses falling back to cookies on those routes. As soon as any endpoint authenticates from cookies, full CSRF validation is mandatory.
+  followup:
+    question: What should `hmac.compare_digest` verify if one argument could be `None`?
+    answer: "Check non-empty strings first (`if not a or not b` -> `403`) because `hmac.compare_digest` requires `str` or `bytes` of matching types, not `None`."
+
+docs_card:
+  title: Constant-Time Comparison & Browser Defenses
+  as_of: "2026-12"
+  entries:
+  - signature: "hmac.compare_digest(a, b)"
+    params:
+    - name: a, b
+      meaning: Both strings (`str`) or byte buffers (`bytes`) compared in constant time without early exit.
+    gotcha: "Ensure both arguments are verified non-`None` strings tied to server session state before comparing."
+    url: https://docs.python.org/3/library/hmac.html
+  - signature: "resp.headers['X-Content-Type-Options'] = 'nosniff' / resp.headers['X-Frame-Options'] = 'DENY'"
+    params:
+    - name: response headers
+      meaning: Blocks browser MIME sniffing (`nosniff`) and clickjacking embeds (`DENY`).
+    gotcha: "Set `Strict-Transport-Security` on HTTPS responses so browsers enforce TLS downgrades."
+    url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Strict-Transport-Security
+
+resources:
+- title: MDN Web Docs, "Cross-Site Request Forgery (CSRF)"
+  url: https://developer.mozilla.org/en-US/docs/Glossary/CSRF
+  kind: docs
+  level: beginner
+  minutes: 8
+- title: Python docs, "hmac"
+  url: https://docs.python.org/3/library/hmac.html
+  kind: docs
+  level: builder
+  minutes: 5
+
+deeper:
+  summary: Synchronizer token pattern vs session-bound double-submit, plus CSP `frame-ancestors`.
+  minutes: 2
+  text: |-
+    **Defense in depth.** Modern browsers support `Content-Security-Policy: frame-ancestors 'none'` alongside `X-Frame-Options: DENY` for clickjacking protection.
+
+    **No mutations on GET.** Always reserve `GET` and `HEAD` for safe read-only lookups so link prefetchers, `<img>` tags, and top-level `SameSite=Lax` navigations can never change server state.
+
+practice:
+  signals:
+  - when: 'route compares CSRF tokens with == or != instead of hmac.compare_digest'
+    think: timing side-channel; switch to hmac.compare_digest
+  - when: 'handler checks header == cookie without comparing against server session'
+    think: unbound double-submit; tie token to session
+  - when: 'state mutation exposed on GET route or response lacks nosniff/DENY headers'
+    think: CSRF vector; use POST and add security headers
+  patterns: [api-contracts-encoding-evolution]
+  asked: [lab-csrf-patient-portal, lab-csrf-pr-banking]
+  first: lab-csrf-patient-portal
+  labs:
+    transfer: lab-csrf-patient-portal
+    review: lab-csrf-pr-banking
