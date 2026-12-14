@@ -129,3 +129,34 @@ twist:
   lc: 9910
   title: Compare how many keys relocate when growing from 4 to 5 shards under `% N` vs a consistent hash ring
   why: Even good hash spread suffers massive churn when `N` changes unless keys map onto a ring or fixed slots.
+complexity_story:
+  title: Why Range Keys Pile Up & Python hash() Breaks Multi-Worker Sharding
+  summary: >-
+    Sequential keys concentrate load onto one range shard, while Python built-in `hash()` scrambles routes
+    differently in every restarted process.
+  rule: Route keys across shards with a deterministic hash such as SHA-256 rather than range buckets or `hash()`.
+stories:
+- id: shd-range-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Sequential Invoice IDs Left Three of Four Database Shards Idle
+  context: An illustrative billing pipeline sharded tables by numeric ID ranges across four database nodes.
+  trap: Every new invoice landed on the newest range bucket, saturating one disk at 100 percent CPU.
+  resolution: Hashing `invoice_id` with SHA-256 distributed new writes across all four shards evenly.
+  takeaway: Deterministic hashing eliminates write hot spots on sequential identifiers.
+- id: shd-pyhash-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Using Built-In `hash()` Broke Key Lookups After Container Restarts
+  context: An illustrative cache router mapped customer keys via `hash(key) % 4` without noticing per-process seeds.
+  trap: Every restarted API container mapped existing keys onto different shards, triggering cache misses.
+  resolution: Switching to `hashlib.sha256` kept every process aligned on identical shard assignments.
+  takeaway: Built-in `hash()` is randomized per process and unsafe for persistent sharding.
+- id: shd-compound-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Deterministic Tenant Hashing Plus Local Sort Kept Write Spread Balanced
+  context: An illustrative SaaS store hashed `tenant_id` via SHA-256 while sorting rows locally by timestamp.
+  trap: Pure date range sharding jammed one server daily.
+  resolution: Hash routing leveled cluster write load while preserving fast per-tenant date scans locally.
+  takeaway: Pair deterministic hash keys with local sort keys for balanced multi-tenant writes.

@@ -115,6 +115,37 @@ twist:
   lc: 9904
   title: Pick the safest caught-up follower before promoting or routing reads
   why: Tracking replica log positions helps choose an up-to-date standby to avoid losing recent commits on failover.
+complexity_story:
+  title: Why Blind Promotion Plus Missing Epoch Checks Corrupts Failover
+  summary: >-
+    Async standby promotion silently drops unshipped WAL entries above `applied_lsn`, while un-fenced old leaders
+    cause split-brain overwrites on recovery.
+  rule: Count entries strictly above `promoted_applied_lsn` as failover loss and reject all writes below `current_epoch`.
+stories:
+- id: fail-rpo-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Promoting a Stale Async Standby Dropped Confirmed Ledger Rows
+  context: An illustrative payment cluster promoted standby 2 right after a network drop while two LSNs waited unsent.
+  trap: Clients received commit success before failover yet could not find the orders afterward.
+  resolution: Selecting the highest-LSN standby and auditing `lsn > applied_lsn` quantified gaps cleanly.
+  takeaway: Async promotion always risks losing unshipped tail commits.
+- id: fail-zombie-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Relying on Local Heartbeat Leases Without Storage Fencing Allowed Split Brain
+  context: An illustrative primary froze during GC and resumed writing using its old epoch after standby promotion.
+  trap: Both leaders appended conflicting rows before alerts fired.
+  resolution: Enforcing `fence_token >= current_epoch` at storage rejected stale writes immediately.
+  takeaway: Storage fencing stops zombie primaries that pause past lease deadlines.
+- id: fail-rewind-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Fencing Tokens Plus Timeline Rewinds Restored Clean Cluster Convergence
+  context: An illustrative database team paired epoch tokens with automated WAL rewinding before restarting old primaries.
+  trap: Naive restarts previously conflicted on divergent WAL segments.
+  resolution: Old primaries fenced at storage cleanly rewound and rejoined as standbys under the new epoch.
+  takeaway: Safe failover pairs monotonic epoch fencing with clean timeline resync.
 tests:
   - args:
       - [{"lsn": 101, "tx_id": "t1"}, {"lsn": 102, "tx_id": "t2"}, {"lsn": 103, "tx_id": "t3"}, {"lsn": 104, "tx_id": "t4"}]

@@ -92,6 +92,37 @@ twist:
   lc: 9903
   title: Classify replication-lag anomalies from a read trace
   why: Routing around lag works best when you can also pinpoint which guarantee an existing read trace broke.
+complexity_story:
+  title: Why Static First-Follower Routing Breaks Under Real Lag
+  summary: >-
+    Checking only whether a replica exists ignores both lag and health flags, serving stale commits whenever
+    standby 0 stalls or restarts.
+  rule: Filter out unhealthy and lagging standbys before selecting the freshest candidate or falling back to primary.
+stories:
+- id: sel-stale-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Always Reading Follower 0 Served Outdated Balances After Transfers
+  context: An illustrative checkout proxy hard-coded reads to the first configured standby without checking WAL position.
+  trap: When follower 0 paused behind the primary, buyers saw zero updated credits after paying.
+  resolution: Comparing `applied_pos >= write_token` switched lagged requests to fresher peers or the primary.
+  takeaway: Never route token-bearing reads without inspecting applied WAL progress.
+- id: sel-health-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Ignoring Health Checks Routed Traffic to a Wedged Standby
+  context: An illustrative router sorted standbys by their last reported offset even after health checks went red.
+  trap: Requests hung on a partitioned replica with a frozen offset.
+  resolution: Filtering healthy nodes first skipped the failing server cleanly.
+  takeaway: Freshness offsets without active health checks fail on stalled nodes.
+- id: sel-fallback-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Falling Back to Primary Only Under Lag Scaled Read Pools Safely
+  context: An illustrative read proxy gated token reads via `choose_replica` across three standbys.
+  trap: Putting all reads on primary overloaded writes, while blind follower reads went stale.
+  resolution: Token filtering kept routine reads on standbys and sent only lagging write sessions to primary.
+  takeaway: Conditional primary fallback balances consistency and replica capacity.
 tests:
   - args: [105, [{"id": "f1", "applied_pos": 108, "healthy": false}, {"id": "f2", "applied_pos": 102, "healthy": true}, {"id": "f3", "applied_pos": 106, "healthy": true}]]
     expected: "f3"
