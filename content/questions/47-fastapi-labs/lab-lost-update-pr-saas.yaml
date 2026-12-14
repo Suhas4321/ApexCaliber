@@ -1,0 +1,231 @@
+slug: lab-lost-update-pr-saas
+lc: 9868
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch a missing optimistic version guard and missing quota-sum check in a multi-tenant SaaS seat allocation PR."
+  brute_force: "Running a sequential smoke test against version=1 without testing stale versions, quota ceilings, or concurrent updates."
+  brute_force_complexity: "Lets stale retries overwrite concurrent seat additions and lets requests blow past tenant quotas."
+  key_insight: "Enforce both `AND version = ?` and `AND seats_used + ? <= quota` atomically inside one `UPDATE`, mapping `rowcount == 0` on an existing tenant to `409 Conflict`."
+  real_world: "Multi-tenant B2B SaaS seat management where two workspace admins modify license counts concurrently."
+statement:
+  clean: |-
+    An AI-assisted pull request implements license seat updates for multi-tenant SaaS accounts (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: two workspace admins bumped seats from version 1 at the same time—both succeeded, blowing past the tenant quota instead of rejecting the stale write.
+  trigger_keywords:
+  - "seat"
+  - "risky"
+  examples:
+  - input: '2 concurrent PATCH /tenants/acme/seats {"add_seats": 2, "expected_version": 1} (seats_used=8, quota=10)'
+    output: 'One 200 OK, one 409 Conflict; final seats_used == 10, version == 2'
+    explanation: Optimistic CAS rejects the second concurrent caller once version bumps from 1 to 2.
+  constraints:
+  - "Concurrent updates carrying the same expected_version produce one 200 and one 409 without exceeding quota"
+  - "Requests with a stale expected_version return 409 without changing seats_used or version"
+  - "Updates that would push seats_used past quota return 409 cleanly, and missing tenants return 404"
+constraint_quiz:
+  prompt: "Why did two concurrent `PATCH /tenants/acme/seats` requests with `expected_version: 1` both succeed in the starter PR?"
+  options:
+  - "Because the `UPDATE` filtered only by `WHERE id = ?` without `AND version = ?`, so both incremented `seats_used` even after `version` changed"
+  - "Because HTTP `PATCH` disables SQLite transactions"
+  - "Because Pydantic resets `expected_version` to `0`"
+  answer: 0
+  explanation: "Checking `version` only after an unlocked read—or omitting `AND version = ?` in the `UPDATE`—allows concurrent writers to both pass and lose/corrupt state."
+pattern_quiz:
+  prompt: Why did adding `5` seats when `seats_used = 8` and `quota = 10` crash with HTTP 500 (`IntegrityError`) instead of returning `409`?
+  options:
+  - "Because `if row[0] >= row[1]:` checked only current usage instead of `row[0] + add_seats > row[1]`, letting the `UPDATE` hit the SQLite `CHECK (seats_used <= quota)` constraint"
+  - "Because SQLite allows negative seats only"
+  - "Because FastAPI maps every `409` to `500`"
+  answer: 0
+  explanation: "Comparing `seats_used` without adding `add_seats` lets an oversized delta slip past the Python check and trigger a database constraint violation."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+  import labdb
+
+  app = FastAPI()
+
+
+  class SeatPatch(BaseModel):
+      add_seats: int
+      expected_version: int
+
+
+  @app.patch("/tenants/{tid}/seats")
+  async def add_seats(tid: str, body: SeatPatch):
+      if body.add_seats <= 0:
+          raise HTTPException(422, detail="add_seats must be positive")
+      async with labdb.transaction() as tx:
+          row = await tx.fetchone(
+              "SELECT seats_used, quota, version FROM tenants WHERE id = ?",
+              (tid,),
+          )
+          if row is None:
+              raise HTTPException(404, detail="tenant not found")
+          if row[0] >= row[1]:
+              raise HTTPException(409, detail="quota reached")
+          if row[2] != body.expected_version:
+              raise HTTPException(409, detail="stale version")
+          await tx.execute(
+              "UPDATE tenants SET seats_used = seats_used + ?, version = version + 1 WHERE id = ?",
+              (body.add_seats, tid),
+          )
+      return {"id": tid, "seats_used": row[0] + body.add_seats, "version": row[2] + 1}
+hints:
+- "Test two concurrent `PATCH` calls with `expected_version: 1` and a request pushing `seats_used + add_seats` over `quota`."
+- "Read the Optimistic Version CAS and Locking entries in the Docs tab."
+- "Use one atomic `UPDATE tenants SET seats_used = seats_used + ?, version = version + 1 WHERE id = ? AND version = ? AND seats_used + ? <= quota` and return `409` if `rc == 0`."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+
+
+    class SeatPatch(BaseModel):
+        add_seats: int
+        expected_version: int
+
+
+    @app.patch("/tenants/{tid}/seats")
+    async def add_seats(tid: str, body: SeatPatch):
+        if body.add_seats <= 0:
+            raise HTTPException(422, detail="add_seats must be positive")
+        async with labdb.transaction() as tx:
+            row = await tx.fetchone(
+                "SELECT id FROM tenants WHERE id = ?",
+                (tid,),
+            )
+            if row is None:
+                raise HTTPException(404, detail="tenant not found")
+            rc = await tx.execute(
+                "UPDATE tenants SET seats_used = seats_used + ?, version = version + 1 "
+                "WHERE id = ? AND version = ? AND seats_used + ? <= quota",
+                (body.add_seats, tid, body.expected_version, body.add_seats),
+            )
+            if rc == 0:
+                raise HTTPException(409, detail="stale version or quota exceeded")
+            updated = await tx.fetchone(
+                "SELECT seats_used, version FROM tenants WHERE id = ?",
+                (tid,),
+            )
+        return {"id": tid, "seats_used": updated[0], "version": updated[1]}
+  explanation: "Putting `version = ?` and `seats_used + ? <= quota` directly inside the atomic `UPDATE` removes the unlocked read race and enforces the quota before hitting database constraints."
+  time: O(1)
+  space: O(1)
+pitch_script: "I caught two lost-update/quota bugs in the SaaS PR: checking `seats_used >= quota` omitted `add_seats` (causing 500s on over-quota deltas), and running `UPDATE` without `AND version = ?` after an unlocked `fetchone` let concurrent requests bypass optimistic versioning."
+twist:
+  lc: 9867
+  title: Implement fintech loan credit disbursements safe under every coroutine interleaving
+  why: Switching between optimistic CAS (SaaS) and pessimistic `for_update=True` (fintech loans) sharpens judgment on which defense fits which contention profile.
+review:
+  base_code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+
+
+    class SeatPatch(BaseModel):
+        add_seats: int
+        expected_version: int
+
+
+    @app.patch("/tenants/{tid}/seats")
+    async def add_seats(tid: str, body: SeatPatch):
+        if body.add_seats <= 0:
+            raise HTTPException(422, detail="add_seats must be positive")
+        async with labdb.transaction() as tx:
+            row = await tx.fetchone(
+                "SELECT id FROM tenants WHERE id = ?",
+                (tid,),
+            )
+            if row is None:
+                raise HTTPException(404, detail="tenant not found")
+            rc = await tx.execute(
+                "UPDATE tenants SET seats_used = seats_used + ?, version = version + 1 "
+                "WHERE id = ? AND version = ? AND seats_used + ? <= quota",
+                (body.add_seats, tid, body.expected_version, body.add_seats),
+            )
+            if rc == 0:
+                raise HTTPException(409, detail="stale version or quota exceeded")
+            updated = await tx.fetchone(
+                "SELECT seats_used, version FROM tenants WHERE id = ?",
+                (tid,),
+            )
+        return {"id": tid, "seats_used": updated[0], "version": updated[1]}
+bugs:
+- line: 24
+  label: Quota check omits add_seats (row[0] >= row[1]), crashing over-quota updates with 500
+  fails: over-quota update returns 409
+- line: 28
+  label: UPDATE omits WHERE version = ? and quota guard after unlocked read, letting concurrent writes race
+  fails: concurrent CAS returns one 200 and one 409
+lab:
+  domain: multi-tenant saas
+  fixtures: [sqlite]
+  schema_sql: |
+    CREATE TABLE tenants (
+        id TEXT PRIMARY KEY,
+        seats_used INTEGER NOT NULL CHECK (seats_used >= 0),
+        quota INTEGER NOT NULL CHECK (quota >= seats_used),
+        version INTEGER NOT NULL
+    );
+  seed_sql: |
+    INSERT INTO tenants (id, seats_used, quota, version) VALUES ('acme', 8, 10, 1);
+  rules: []
+  scenarios:
+  - name: concurrent CAS returns one 200 and one 409
+    concurrent: 2
+    steps:
+    - request:
+        method: PATCH
+        path: /tenants/acme/seats
+        body: {add_seats: 2, expected_version: 1}
+      expect:
+        status_in: [200, 409]
+    status_counts:
+      "200": 1
+      "409": 1
+    db_expect:
+    - sql: SELECT seats_used, version FROM tenants WHERE id = 'acme'
+      rows: [[10, 2]]
+  - name: over-quota update returns 409
+    steps:
+    - request:
+        method: PATCH
+        path: /tenants/acme/seats
+        body: {add_seats: 5, expected_version: 1}
+      expect:
+        status: 409
+    db_expect:
+    - sql: SELECT seats_used, version FROM tenants WHERE id = 'acme'
+      rows: [[8, 1]]
+  - name: stale version returns 409
+    steps:
+    - request:
+        method: PATCH
+        path: /tenants/acme/seats
+        body: {add_seats: 1, expected_version: 0}
+      expect:
+        status: 409
+    db_expect:
+    - sql: SELECT seats_used, version FROM tenants WHERE id = 'acme'
+      rows: [[8, 1]]
+  - name: missing tenant returns 404
+    hidden: true
+    steps:
+    - request:
+        method: PATCH
+        path: /tenants/missing/seats
+        body: {add_seats: 1, expected_version: 1}
+      expect:
+        status: 404
