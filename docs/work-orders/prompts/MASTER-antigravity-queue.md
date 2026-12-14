@@ -28,6 +28,7 @@ You are the implementation worker for the ApexCaliber repo (`/home/suhas/Desktop
 | 8 | WO-B04 pilots A+B+C in one branch | backend | WO-B03 and WO-B05 (done) | [WO-B04-ALL-antigravity-prompt.md](./WO-B04-ALL-antigravity-prompt.md) (replaces the three separate prompts) |
 | 9 | WO-B06 batch A (Module 1) | backend | WO-B04 (done) | [WO-B06A-antigravity-prompt.md](./WO-B06A-antigravity-prompt.md) |
 | 10 | WO-B06 batch B (Module 3) | backend | batch A | [WO-B06B-antigravity-prompt.md](./WO-B06B-antigravity-prompt.md) |
+| 10b | WO-B06 batches B+C in one run | backend | batch A (done) | [WO-B06BC-antigravity-prompt.md](./WO-B06BC-antigravity-prompt.md) |
 | 11 | WO-B06 batch C (Module 5 first part) | backend | batch B | [WO-B06C-antigravity-prompt.md](./WO-B06C-antigravity-prompt.md) |
 | 12 | WO-B06 batch D (Module 5 rest) | backend | batch C | [WO-B06D-antigravity-prompt.md](./WO-B06D-antigravity-prompt.md) |
 | 13 | WO-B06 batch E (Module 7) | backend | batch D | [WO-B06E-antigravity-prompt.md](./WO-B06E-antigravity-prompt.md) |
