@@ -201,7 +201,7 @@ def test_ds11_see_also_missing(tmp_path):
 
 
 def test_ds12_live_row_needs_unsupported_fixture(tmp_path):
-    errs, _, _ = run(tmp_path, lambda r: row(r, "dbms-m5-btree").update(needs=["mvcc"]))
+    errs, _, _ = run(tmp_path, lambda r: row(r, "dbms-m5-btree").update(needs=["not_a_real_fixture"]))
     assert "DS12" in codes(errs)
 
 
