@@ -26,6 +26,12 @@ You are the implementation worker for the ApexCaliber repo (`/home/suhas/Desktop
 | 6 | WO-B03 part b lab UI (frontend) | backend | WO-B03 part a (done), UI-B1 approved (done) | [WO-B03B-antigravity-prompt.md](./WO-B03B-antigravity-prompt.md) |
 | 7 | WO-B05 part C archive legacy | backend | WO-B05 parts A and B | [WO-B05C-antigravity-prompt.md](./WO-B05C-antigravity-prompt.md) (stops at the dry run) |
 | 8 | WO-B04 pilots A+B+C in one branch | backend | WO-B03 and WO-B05 (done) | [WO-B04-ALL-antigravity-prompt.md](./WO-B04-ALL-antigravity-prompt.md) (replaces the three separate prompts) |
+| 9 | WO-B06 batch A (Module 1) | backend | WO-B04 (done) | [WO-B06A-antigravity-prompt.md](./WO-B06A-antigravity-prompt.md) |
+| 10 | WO-B06 batch B (Module 3) | backend | batch A | [WO-B06B-antigravity-prompt.md](./WO-B06B-antigravity-prompt.md) |
+| 11 | WO-B06 batch C (Module 5 first part) | backend | batch B | [WO-B06C-antigravity-prompt.md](./WO-B06C-antigravity-prompt.md) |
+| 12 | WO-B06 batch D (Module 5 rest) | backend | batch C | [WO-B06D-antigravity-prompt.md](./WO-B06D-antigravity-prompt.md) |
+| 13 | WO-B06 batch E (Module 7) | backend | batch D | [WO-B06E-antigravity-prompt.md](./WO-B06E-antigravity-prompt.md) |
+| 14 | WO-B06 batch F (Module 9) | backend | batch E | [WO-B06F-antigravity-prompt.md](./WO-B06F-antigravity-prompt.md) |
 
 Not in the queue on purpose (never pick these; they need the owner first): WO-D08 (UI, needs approved mockups), WO-D06 (needs the owner's outline approval per module), WO-D05 (after D06a), WO-D07 (needs B03, B04, D03, D04), WO-B04 (pilot, needs the owner), WO-B06 and later (orders not written).
 
