@@ -1,0 +1,244 @@
+id: backend-m3-pagination-filtering
+track: backend
+module: backend-m3
+title: "Pagination and filtering: bounded limits and keyset cursors"
+summary: "Shared query dependencies bound page sizes with Query(ge=1, le=50) and filter cleanly. For deep feeds or logs, keyset cursor pagination on (created_at, id) stays fast where OFFSET scans discarded rows."
+tier: B
+level: builder
+fast_track: false
+position: 4
+minutes: 7
+prereqs: [dbms-m6-pagination]
+as_of: "2026-12"
+sources:
+- title: FastAPI docs, "Query Parameters and String Validations"
+  url: https://fastapi.tiangolo.com/tutorial/query-params-str-validations/
+- title: FastAPI docs, "Dependencies - Classes as dependencies"
+  url: https://fastapi.tiangolo.com/tutorial/dependencies/classes-as-dependencies/
+
+lifecycle: dependencies
+lifecycle_note: Query dependencies validate limit, cursor, and filters before the handler runs.
+
+question: "Your `GET /orders?limit=999999` endpoint lets any caller dump the whole table—and `OFFSET 4000` still scans 4,000 rows to return 10. How do you bound and speed up both?"
+
+idea:
+  text: |-
+    Putting pagination parameters directly inside a FastAPI dependency class or helper (`limit: int = Query(default=20, ge=1, le=50)`) enforces safe bounds across every list route automatically. Any caller asking for `limit=5000` or `limit=0` gets `422` before your query runs.
+
+    Every paginated query must declare a **deterministic `ORDER BY`**, usually ending with a unique tie-breaker like `(created_at, id)`. Without `ORDER BY`, page 1 and page 2 can skip or repeat rows whenever rows move on disk.
+
+    **OFFSET** skips `N` rows by reading and discarding them. **Keyset (cursor) pagination** sends the last row's `(created_at, id)` back in the query (`WHERE (created_at, id) > (:after_ts, :after_id)`) so an index seeks straight to the next page.
+  figure:
+    kind: table
+    alt: "Comparison of pagination strategies: unbounded offset risks memory blowups and duplicates on unordered rows; bounded offset caps limit via Query(le=50) and orders by (created_at, id); keyset cursor seeks via composite index."
+    caption: "Bound page sizes in dependencies and choose offset vs keyset intentionally."
+    tables:
+    - title: "pagination choices"
+      columns: [pattern, page 100 cost, risks]
+      highlight: [risks]
+      rows:
+      - cells: ["unbounded offset", "scans 100 pages", "OOM on limit=100000"]
+      - cells: ["bounded offset + ORDER BY", "scans 100 pages", "slow on deep pages"]
+      - cells: ["keyset cursor (ts, id)", "seeks 1 page via index", "no arbitrary page jump"]
+
+analogy:
+  text: |-
+    Think of reading a thick register of parcel receipts. Saying "skip the first 4,000 lines and copy the next 10" forces the clerk to count past 4,000 lines every single time.
+
+    Saying "open straight to `2026-01-10`, receipt `#42`, and copy the next 10" lets the clerk flip directly to that entry, and capping each request at 50 lines stops anyone from ordering the entire shelf copied at once.
+  breaks: A paper register cannot reject an out-of-range page size before the clerk looks; FastAPI's `Query(ge=1, le=50)` rejects invalid limits at validation time before your database query even runs.
+
+example:
+  text: |-
+    In an e-commerce product catalog, a `CatalogPage` dependency validates `limit` (`1..50`) and `offset` (`>= 0`) plus an optional `category` filter. The query orders deterministically by `(created_at, id)` so pages stay stable.
+
+    Run in SQLite over `1,000` indexed rows on `(customer_id, created_at)`: `EXPLAIN QUERY PLAN` for `WHERE customer_id = 5 AND (created_at, id) > (?, ?)` reports `SEARCH orders USING INDEX idx_orders_cust_date (customer_id=? AND created_at>?)`.
+  figure:
+    kind: bars
+    alt: "Rows read per 10-item page in SQLite: offset=0 reads 10 rows, offset=40 reads 50 rows, offset=400 reads 410 rows, while keyset cursor reads 10 rows at every depth."
+    caption: "Rows touched to return 10 items across page depths."
+    unit: plain
+    bars:
+    - {label: "offset 0", value: 10}
+    - {label: "offset 40", value: 50}
+    - {label: "offset 400", value: 410}
+    - {label: "keyset any depth", value: 10}
+
+annotated_example:
+  title: Bounded pagination dependency and keyset query
+  domain: e-commerce catalog
+  lines:
+  - code: "from fastapi import Depends, FastAPI, Query"
+  - code: "app = FastAPI()"
+  - code: "PRODUCTS = ["
+    note: Sample sorted catalog items by (created_at, id).
+  - code: "    {\"id\": 1, \"cat\": \"tea\", \"created_at\": \"2026-01-01\"},"
+  - code: "    {\"id\": 2, \"cat\": \"tea\", \"created_at\": \"2026-01-01\"},"
+  - code: "    {\"id\": 3, \"cat\": \"mug\", \"created_at\": \"2026-01-02\"},"
+  - code: "]"
+  - code: "class PageParams:"
+    note: Class dependency parses and bounds query arguments.
+  - code: "    def __init__("
+  - code: "        self,"
+  - code: "        limit: int = Query(default=20, ge=1, le=50),"
+    note: Rejects limit < 1 or limit > 50 with HTTP 422.
+  - code: "        offset: int = Query(default=0, ge=0),"
+    note: Rejects negative offsets automatically.
+  - code: "        category: str | None = None,"
+  - code: "    ):"
+  - code: "        self.limit = limit"
+  - code: "        self.offset = offset"
+  - code: "        self.category = category"
+  - code: "@app.get(\"/products\")"
+    note: Route injects bounded pagination and filter params cleanly.
+  - code: "async def list_products(p: PageParams = Depends()):"
+    note: Depends() infers PageParams from the type annotation.
+  - code: "    rows = sorted(PRODUCTS,"
+  - code: "        key=lambda r: (r[\"created_at\"], r[\"id\"]))"
+    note: Total order with unique id tie-breaker prevents drift.
+  - code: "    if p.category is not None:"
+    note: Applies optional filtering before slicing the page.
+  - code: "        rows = [r for r in rows if r[\"cat\"] == p.category]"
+  - code: "    page = rows[p.offset : p.offset + p.limit]"
+  - code: "    return {\"items\": page, \"limit\": p.limit, \"offset\": p.offset}"
+    note: Returns slice metadata alongside the filtered page.
+
+visual:
+  intro: "Trace what happens when two rows share `created_at = '2026-01-10'` (`id=2` and `id=3`) and a client paginates with `limit=1`."
+  figure:
+    kind: flow
+    alt: "Page 1 returns row (2026-01-10, id=2) and sets cursor (2026-01-10, 2). Next request seeks WHERE (created_at, id) > ('2026-01-10', 2), landing on (2026-01-10, id=3) without skipping or duplicating tied timestamps."
+    caption: "Composite cursor (created_at, id) breaks timestamp ties deterministically."
+    motion: dot
+    nodes:
+    - {id: p1, label: Page 1 (limit 1), sub: "returns id=2"}
+    - {id: cur, label: next_cursor, sub: "2026-01-10, id=2", accent: true}
+    - {id: seek, label: Keyset filter, sub: "(ts, id) > cur"}
+    - {id: p2, label: Page 2 (limit 1), sub: "returns id=3"}
+    edges:
+    - {from: p1, to: cur}
+    - {from: cur, to: seek}
+    - {from: seek, to: p2}
+  predict:
+  - prompt: "Two rows share `created_at = '2026-01-10'` with `id = 2` and `id = 3`. A naive cursor filters only `WHERE created_at > :after_ts` using `after_ts = '2026-01-10'` after returning `id = 2`. What happens on the next page?"
+    choices:
+    - "Row `id = 3` is skipped permanently because its `created_at` is equal to, not greater than, `'2026-01-10'`"
+    - "Row `id = 2` is returned twice"
+    - "SQLite raises a syntax error"
+    answer: 0
+    reveal: "Filtering strictly by `created_at > '2026-01-10'` jumps past every other row sharing that timestamp. Including a unique tie-breaker `(created_at, id) > (:after_ts, :after_id)` keeps tied rows in order with zero skips."
+
+real_life:
+  use: |-
+    Always cap `limit` in a shared dependency (`Query(default=20, ge=1, le=50)` or `le=100`) and pair every paginated query with a deterministic `ORDER BY ..., id`.
+
+    Use **keyset cursors** `(created_at, id)` for infinite feeds, shipments, or audit logs where rows grow large or arrive continuously; reserve `OFFSET` for small bounded admin tables where users jump to numbered pages.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative SaaS audit-log export bug, a list endpoint defaulted `limit=20` with no upper bound and omitted `ORDER BY`. When a customer script asked for `?limit=100000`, the API loaded the entire table into memory and crashed the worker.
+
+      Adding `Query(default=20, ge=1, le=100)` and switching the feed to keyset pagination `(created_at, id)` stabilized memory and kept every page read constant.
+
+engineer_note: 'Always cap `limit` in a `Query` dependency, include a unique tie-breaker like `id` in `ORDER BY`, and use `(created_at, id)` keyset cursors for deep feeds.'
+
+checks:
+- prompt: "Why does `SELECT * FROM shipments LIMIT 20 OFFSET 40` without an `ORDER BY` clause cause bugs?"
+  choices:
+  - "Databases do not guarantee row order without `ORDER BY`, so consecutive pages can skip or repeat rows"
+  - "SQLite rejects `OFFSET` queries that omit `ORDER BY`"
+  - "`OFFSET` returns rows in reverse primary-key order automatically"
+  answer: 0
+  explanation: "It may look ordered on a freshly seeded table, which fools tests, yet updates or storage changes reorder unordered scans. Always add a deterministic `ORDER BY` ending in a unique column."
+- prompt: "Which FastAPI query parameter validator rejects `limit=500` with `422` when you want a maximum page size of 50?"
+  choices:
+  - "`Query(default=20, ge=1, le=50)`"
+  - "`Query(default=20, max_length=50)`"
+  - "`Depends(limit=50)`"
+  answer: 0
+  explanation: "`max_length` validates string length, not integers. Numeric upper bounds use `le=50` (less than or equal to 50) inside `Query(...)` or `Field(...)`."
+
+deck:
+- level: core
+  question: How do `OFFSET` pagination and keyset (cursor) pagination differ?
+  weak: Keyset uses strings and offset uses numbers.
+  s15: "`OFFSET N` scans and discards `N` rows before returning a page, slowing on deep pages and drifting on inserts. Keyset pagination filters `(sort_col, id) > last_seen` so an index seeks directly to the next page."
+  s45: |-
+    With `LIMIT 20 OFFSET 4000`, the database still fetches or walks the first 4,000 matching rows to throw them away, making page 200 far slower than page 1. In addition, if a new row inserts earlier in the order while the user scrolls, `OFFSET` shifts rows and shows duplicates. Keyset pagination carries the last seen `(created_at, id)` tuple as a cursor and seeks straight to the next slice via a composite index, keeping every page O(page size).
+  followup:
+    question: Why must a keyset cursor include a unique column like `id` as a tie-breaker?
+    answer: Without a unique tie-breaker, rows sharing the same `created_at` cannot be split cleanly across pages—`>` skips tied rows while `>=` duplicates them.
+- level: why
+  question: Why put `limit` bounds (`ge=1, le=50`) inside a FastAPI dependency?
+  weak: So the Swagger UI looks cleaner.
+  s15: "Unbounded `limit` lets clients request millions of rows at once, exhausting DB I/O and worker memory; centralizing bounds in `Depends` protects every list route uniformly."
+  s45: |-
+    If every endpoint accepts an unconstrained `limit: int = 20`, a single `?limit=1000000` request forces the database and Pydantic serializer to materialize huge payloads, risking timeouts or out-of-memory kills. Putting `Query(default=20, ge=1, le=50)` in one shared dependency guarantees every list route returns HTTP `422` at validation time before touching the database.
+  followup:
+    question: What happens when a client passes only half of a composite cursor (e.g., `after_ts` without `after_id`)?
+    answer: Validate that either both cursor fields are present or both are omitted, raising HTTP `422` when only one is supplied.
+- level: tradeoff
+  question: When is `OFFSET` still an acceptable choice over keyset pagination?
+  weak: Never—OFFSET is always deprecated.
+  s15: "`OFFSET` works well for small, bounded admin lists where users need numbered page jumps ('page 4 of 9') and total depth is capped."
+  s45: |-
+    Keyset pagination cannot jump straight to 'page 17' without reading pages 1 through 16 first, and building bidirectional or multi-column dynamic sorts adds complexity. When a dataset is small or an admin screen caps total offset depth and genuinely needs numbered page links, bounded `OFFSET` with a deterministic `ORDER BY` is simpler and fine.
+  followup:
+    question: How do you check whether there is a next page without issuing a separate `SELECT COUNT(*)` query?
+    answer: Fetch `limit + 1` rows; if you receive `limit + 1` items, slice to `limit` and build `next_cursor` from the last returned item, otherwise set `next_cursor` to `None`.
+
+docs_card:
+  title: FastAPI Query Validation & Class Dependencies
+  as_of: "2026-12"
+  entries:
+  - signature: "Query(default=..., *, ge=None, le=None, gt=None, lt=None, alias=None)"
+    params:
+    - name: ge / le
+      meaning: Inclusive lower and upper numeric bounds enforced before the handler executes.
+    - name: default
+      meaning: Value used when the query parameter is omitted from the URL.
+    gotcha: "Never leave `limit` unbounded on list routes; enforce `ge=1, le=...`."
+    url: https://fastapi.tiangolo.com/tutorial/query-params-str-validations/
+  - signature: "class PageParams: def __init__(self, limit: int = Query(20, ge=1, le=50), ...)"
+    params:
+    - name: Depends()
+      meaning: When parameter type is a class, `Depends()` without arguments resolves its `__init__` parameters.
+    gotcha: "Remember `Depends()` with empty parens calls `Depends(PageParams)` via type annotation, not `PageParams()`."
+    url: https://fastapi.tiangolo.com/tutorial/dependencies/classes-as-dependencies/
+
+resources:
+- title: FastAPI docs, "Classes as dependencies"
+  url: https://fastapi.tiangolo.com/tutorial/dependencies/classes-as-dependencies/
+  kind: docs
+  level: builder
+  minutes: 8
+- title: FastAPI docs, "Query Parameters and String Validations"
+  url: https://fastapi.tiangolo.com/tutorial/query-params-str-validations/
+  kind: docs
+  level: beginner
+  minutes: 8
+
+deeper:
+  summary: The `limit + 1` trick for `has_more`, opaque cursor encoding, and tuple comparison in SQL.
+  minutes: 3
+  text: |-
+    **The `limit + 1` trick.** Requesting `LIMIT :limit + 1` avoids running a slow `COUNT(*)` on every page. If `len(rows) > limit`, keep `rows[:limit]` and emit `next_cursor` from `rows[limit - 1]`.
+
+    **Tuple comparison in SQL.** Both PostgreSQL and SQLite support `(created_at, id) > (?, ?)` directly and use a composite `(created_at, id)` index to seek cleanly.
+
+practice:
+  signals:
+  - when: 'list route has `limit: int = 20` with no `le=` cap'
+    think: unbounded page size; add Query(ge=1, le=50)
+  - when: 'paginated SQL query has `LIMIT ... OFFSET ...` without `ORDER BY`'
+    think: unstable pages; add deterministic ORDER BY ..., id
+  - when: 'deep feed or log endpoint uses `OFFSET`'
+    think: O(N) discarded rows; switch to keyset cursor
+  - when: 'cursor filters only `created_at > ?` without `id`'
+    think: skips tied timestamps; use (created_at, id) tuple
+  patterns: [storage-indexing-query]
+  asked: [lab-pagination-shipments-cursor, lab-pagination-pr-audit]
+  first: lab-pagination-shipments-cursor
+  labs:
+    transfer: lab-pagination-shipments-cursor
+    review: lab-pagination-pr-audit

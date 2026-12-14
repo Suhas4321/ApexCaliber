@@ -1,0 +1,177 @@
+slug: lab-pagination-pr-audit
+lc: 9854
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch two pagination defects in a multi-tenant SaaS audit-log PR: unbounded limit allowing giant responses and OFFSET paging on an unordered query."
+  brute_force: "Checking only that GET /audit-logs returns 200 with default parameters."
+  brute_force_complexity: "Allows limit=5000 full-table dumps and returns unsorted/inconsistent pages."
+  key_insight: "Bound limit with Query(ge=1, le=50) and add a deterministic ORDER BY created_at, id before LIMIT/OFFSET."
+  real_world: "Multi-tenant SaaS audit log endpoints where large exports or unstable page ordering break security compliance tools."
+statement:
+  clean: |-
+    An AI-assisted pull request adds paginated audit log listing to a multi-tenant SaaS API (illustrative). Read the diff, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: an AI assistant added an audit-log list route that allowed huge page sizes and returned rows out of chronological order across pages.
+  trigger_keywords:
+  - "audit log"
+  - "risky"
+  examples:
+  - input: 'GET /audit-logs?limit=2&offset=0'
+    output: '200 OK {"items": [...2 items sorted by created_at, id...]}'
+    explanation: Pages return deterministically in chronological order and reject limit > 50 with 422.
+  constraints:
+  - "Requesting limit above 50 or below 1 answers 422"
+  - "Audit log items are returned in deterministic (created_at, id) order across pages"
+  - "Negative offset answers 422"
+constraint_quiz:
+  prompt: Why did `GET /audit-logs?limit=5000` return HTTP `200` in the PR?
+  options:
+  - "Because `limit` was typed as plain `int = 20` with no `Query(..., ge=1, le=50)` upper bound"
+  - "Because SQLite caps `LIMIT` silently at 50"
+  - "Because FastAPI ignores query integers over 100"
+  answer: 0
+  explanation: "Without `Query(ge=1, le=50)`, FastAPI accepts arbitrarily large integers and passes them straight to SQL."
+pattern_quiz:
+  prompt: Why did page 1 return rows in insertion order `(id=10, id=11)` instead of chronological `(created_at, id)` order?
+  options:
+  - "Because the SQL query ran `LIMIT :lim OFFSET :off` without an `ORDER BY created_at, id` clause"
+  - "Because `OFFSET 0` disables sorting in SQLite"
+  - "Because `mappings().all()` reverses rows"
+  answer: 0
+  explanation: "Without an explicit `ORDER BY`, SQLite scans rows in storage order rather than chronological `(created_at, id)` order."
+function:
+  name: app
+starter_code: |
+  from fastapi import Depends, FastAPI, Query
+  from sqlalchemy import text
+  import labdb
+
+  app = FastAPI()
+
+
+  def page_params(limit: int = 20, offset: int = 0):
+      return {"limit": limit, "offset": offset}
+
+
+  @app.get("/audit-logs")
+  def list_audit_logs(p: dict = Depends(page_params)):
+      sql = "SELECT id, action, created_at FROM audit_logs LIMIT :limit OFFSET :offset"
+      with labdb.SessionLocal() as s:
+          rows = [dict(r) for r in s.execute(text(sql), p).mappings().all()]
+      return {"items": rows}
+hints:
+- "Test a huge `limit`, a negative `offset`, and page 1 + page 2 ordering against the constraints."
+- "Read the FastAPI Query Parameters docs in the Docs tab on numeric bounds (`ge`/`le`) and deterministic sorting."
+- "Add `Query(default=20, ge=1, le=50)` for `limit` and `Query(default=0, ge=0)` for `offset` inside `page_params`, and add `ORDER BY created_at, id` before `LIMIT :limit OFFSET :offset`."
+solution:
+  code: |
+    from fastapi import Depends, FastAPI, Query
+    from sqlalchemy import text
+    import labdb
+
+    app = FastAPI()
+
+
+    def page_params(
+        limit: int = Query(default=20, ge=1, le=50),
+        offset: int = Query(default=0, ge=0),
+    ):
+        return {"limit": limit, "offset": offset}
+
+
+    @app.get("/audit-logs")
+    def list_audit_logs(p: dict = Depends(page_params)):
+        sql = "SELECT id, action, created_at FROM audit_logs ORDER BY created_at, id LIMIT :limit OFFSET :offset"
+        with labdb.SessionLocal() as s:
+            rows = [dict(r) for r in s.execute(text(sql), p).mappings().all()]
+        return {"items": rows}
+  explanation: "Adding `Query(ge=1, le=50)` and `Query(ge=0)` bounds inputs at the dependency boundary, and adding `ORDER BY created_at, id` makes `LIMIT`/`OFFSET` pages deterministic."
+  time: O(1)
+  space: O(limit)
+pitch_script: "I caught two pagination defects in the audit-log PR: unbounded `limit`/`offset` allowing full-table scans (`limit=5000`), and `LIMIT/OFFSET` without `ORDER BY`. Adding `Query(ge=1, le=50)` bounds and `ORDER BY created_at, id` fixed both."
+twist:
+  lc: 9853
+  title: Build keyset cursor pagination for logistics shipments on (created_at, id)
+  why: Moving from bounded offset fixes to keyset cursors gives constant-time deep paging.
+review:
+  base_code: |
+    from fastapi import Depends, FastAPI, Query
+    from sqlalchemy import text
+    import labdb
+
+    app = FastAPI()
+
+
+    def page_params(
+        limit: int = Query(default=20, ge=1, le=50),
+        offset: int = Query(default=0, ge=0),
+    ):
+        return {"limit": limit, "offset": offset}
+
+
+    @app.get("/audit-logs")
+    def list_audit_logs(p: dict = Depends(page_params)):
+        sql = "SELECT id, action, created_at FROM audit_logs ORDER BY created_at, id LIMIT :limit OFFSET :offset"
+        with labdb.SessionLocal() as s:
+            rows = [dict(r) for r in s.execute(text(sql), p).mappings().all()]
+        return {"items": rows}
+bugs:
+- line: 8
+  label: Unbounded limit and offset parameters allow limit=5000 and negative offsets
+  fails: out of range limit or offset returns 422
+- line: 14
+  label: Missing ORDER BY before LIMIT OFFSET produces non-deterministic page order
+  fails: pages are ordered by created_at and id
+lab:
+  domain: multi-tenant saas
+  fixtures: [sqlite]
+  schema_sql: |
+    CREATE TABLE audit_logs (
+        id INTEGER PRIMARY KEY,
+        action TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+  seed_sql: |
+    INSERT INTO audit_logs (id, action, created_at) VALUES
+      (10, 'export', '2026-01-03'),
+      (11, 'login',  '2026-01-01'),
+      (12, 'invite', '2026-01-02');
+  rules: []
+  scenarios:
+  - name: pages are ordered by created_at and id
+    steps:
+    - request:
+        method: GET
+        path: /audit-logs
+        params: {limit: "2", offset: "0"}
+      expect:
+        status: 200
+        json_equals:
+          items:
+          - {id: 11, action: login, created_at: "2026-01-01"}
+          - {id: 12, action: invite, created_at: "2026-01-02"}
+    - request:
+        method: GET
+        path: /audit-logs
+        params: {limit: "2", offset: "2"}
+      expect:
+        status: 200
+        json_equals:
+          items:
+          - {id: 10, action: export, created_at: "2026-01-03"}
+  - name: out of range limit or offset returns 422
+    steps:
+    - request:
+        method: GET
+        path: /audit-logs
+        params: {limit: "5000"}
+      expect:
+        status: 422
+    - request:
+        method: GET
+        path: /audit-logs
+        params: {offset: "-1"}
+      expect:
+        status: 422
