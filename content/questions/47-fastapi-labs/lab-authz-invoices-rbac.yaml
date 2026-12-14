@@ -1,0 +1,212 @@
+slug: lab-authz-invoices-rbac
+lc: 9875
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Enforce multi-tenant isolation (404), resource ownership (403), and server-side RBAC roles on billing invoice routes without trusting client body fields."
+  brute_force: "Looking up invoices purely by ID after login, or trusting a `role` field passed inside the POST body."
+  brute_force_complexity: "Exposes sibling users' and other tenants' invoices (IDOR) and lets members escalate themselves to admin via JSON."
+  key_insight: "Resolve caller `tenant` and `role` solely from server-side identity, return `404` on missing or foreign-tenant invoices, and allow non-owner reads or void mutations only for same-tenant admins (`403` otherwise)."
+  real_world: "Multi-tenant B2B billing APIs isolating organization invoices and restricting destructive actions to admins."
+statement:
+  clean: |-
+    A multi-tenant billing API (illustrative) stores invoices in memory keyed by invoice ID. Fill in the `core` slot to implement identity resolution, `GET /invoices/{inv_id}`, and `POST /invoices/{inv_id}/void` so tenants stay isolated, non-owners cannot read peers' invoices, and only admins of the matching tenant can void invoices.
+  oa_story: |-
+    Illustrative incident: a billing bug let any signed-in tenant member fetch competitors' PDF invoice metadata by guessing IDs (`inv-3`) and void invoices by adding `"role": "admin"` to the request payload.
+  trigger_keywords:
+  - "multi-tenant billing"
+  - "invoices"
+  examples:
+  - input: 'GET /invoices/inv-1 as bob (t1, member) vs alice (t1, owner) vs carol (t2, admin)'
+    output: 'alice -> 200; bob -> 403; carol -> 404'
+    explanation: Foreign tenants receive 404 to hide existence while same-tenant non-owners get 403.
+  - input: 'POST /invoices/inv-1/void {"role": "admin"} as bob (t1, member) vs dina (t1, admin)'
+    output: 'bob -> 403; dina -> 200 {"id": "inv-1", "status": "void"}'
+    explanation: Client body role fields are ignored; only server-verified same-tenant admins may void.
+  constraints:
+  - "Missing or unknown caller identity returns 401"
+  - "Missing invoices or invoices belonging to another tenant always return 404 (even for admins of another tenant)"
+  - "GET /invoices/{inv_id} allows only the invoice owner or a same-tenant admin (200), returning 403 for other same-tenant members"
+  - "POST /invoices/{inv_id}/void requires a same-tenant server role of admin (200) regardless of any role claimed in the JSON body, returning 403 for non-admins"
+constraint_quiz:
+  prompt: Why should `carol` (an `admin` in tenant `t2`) receive `404` instead of `403` when requesting `GET /invoices/inv-1` (tenant `t1`)?
+  options:
+  - "Because returning `403` confirms that `inv-1` exists in another organization, whereas `404` prevents cross-tenant ID enumeration"
+  - "Because `403` is only valid on `POST` routes"
+  - "Because `carol` has invalid credentials"
+  answer: 0
+  explanation: "Cross-tenant lookups must return `404` so callers learn nothing about another tenant's records."
+pattern_quiz:
+  prompt: Why must `POST /invoices/{inv_id}/void` ignore `"role"` inside the JSON request body?
+  options:
+  - "Because any client can forge JSON fields; roles must come strictly from server-verified user records"
+  - "Because FastAPI rejects booleans inside JSON"
+  - "Because `role` automatically resets Redis sessions"
+  answer: 0
+  explanation: "Server-side authorization must never trust privilege claims sent by the client."
+function:
+  name: app
+starter_code: |
+  from fastapi import Depends, FastAPI, Header, HTTPException
+  from pydantic import BaseModel
+
+  app = FastAPI()
+
+  USERS = {
+      "alice": {"tenant": "t1", "role": "member"},
+      "bob": {"tenant": "t1", "role": "member"},
+      "dina": {"tenant": "t1", "role": "admin"},
+      "carol": {"tenant": "t2", "role": "admin"},
+  }
+
+  INVOICES = {
+      "inv-1": {"tenant": "t1", "owner": "alice", "amount": 500, "status": "open"},
+      "inv-2": {"tenant": "t1", "owner": "bob", "amount": 800, "status": "open"},
+      "inv-3": {"tenant": "t2", "owner": "carol", "amount": 1200, "status": "open"},
+  }
+
+
+  class VoidBody(BaseModel):
+      reason: str = "correction"
+      role: str | None = None
+
+
+  # TODO-BEGIN core
+  # TODO: Implement get_current_user (from X-User header, 401 if unknown/missing),
+  #       GET /invoices/{inv_id}, and POST /invoices/{inv_id}/void.
+  #       Enforce tenant isolation (404 cross-tenant), owner/admin read (403), and server admin void (403).
+  pass
+  # TODO-END core
+hints:
+- "Trace what happens across three boundaries: missing caller, same-tenant coworker vs admin, and cross-tenant admin."
+- "Verify identity from the server directory first, isolate tenants before checking privileges so cross-tenant reads never leak existence, and read roles strictly from server user data; check the Docs tab."
+- "Write `get_current_user(x_user: str | None = Header(default=None))` raising `401`, check `not inv or inv[\"tenant\"] != user[\"tenant\"]` for `404`, check `inv[\"owner\"] != user[\"id\"] and user[\"role\"] != \"admin\"` on GET (`403`), and check `user[\"role\"] != \"admin\"` on `/void` (`403`)."
+solution:
+  code: |
+    from fastapi import Depends, FastAPI, Header, HTTPException
+    from pydantic import BaseModel
+
+    app = FastAPI()
+
+    USERS = {
+        "alice": {"tenant": "t1", "role": "member"},
+        "bob": {"tenant": "t1", "role": "member"},
+        "dina": {"tenant": "t1", "role": "admin"},
+        "carol": {"tenant": "t2", "role": "admin"},
+    }
+
+    INVOICES = {
+        "inv-1": {"tenant": "t1", "owner": "alice", "amount": 500, "status": "open"},
+        "inv-2": {"tenant": "t1", "owner": "bob", "amount": 800, "status": "open"},
+        "inv-3": {"tenant": "t2", "owner": "carol", "amount": 1200, "status": "open"},
+    }
+
+
+    class VoidBody(BaseModel):
+        reason: str = "correction"
+        role: str | None = None
+
+
+    # TODO-BEGIN core
+    def get_current_user(x_user: str | None = Header(default=None)):
+        user = USERS.get(x_user or "")
+        if not user:
+            raise HTTPException(401, detail="unauthorized")
+        return {"id": x_user, **user}
+
+
+    @app.get("/invoices/{inv_id}")
+    def read_invoice(inv_id: str, user=Depends(get_current_user)):
+        inv = INVOICES.get(inv_id)
+        if not inv or inv["tenant"] != user["tenant"]:
+            raise HTTPException(404, detail="invoice not found")
+        if inv["owner"] != user["id"] and user["role"] != "admin":
+            raise HTTPException(403, detail="forbidden")
+        return {"id": inv_id, **inv}
+
+
+    @app.post("/invoices/{inv_id}/void")
+    def void_invoice(inv_id: str, body: VoidBody, user=Depends(get_current_user)):
+        inv = INVOICES.get(inv_id)
+        if not inv or inv["tenant"] != user["tenant"]:
+            raise HTTPException(404, detail="invoice not found")
+        if user["role"] != "admin":
+            raise HTTPException(403, detail="admin role required")
+        inv["status"] = "void"
+        return {"id": inv_id, **inv}
+    # TODO-END core
+  explanation: "Checking tenant isolation (`404`) before owner/RBAC privileges (`403`) stops cross-tenant enumeration and same-tenant IDOR while ignoring untrusted body `role` fields."
+  time: O(1)
+  space: O(1)
+pitch_script: "I built multi-tenant invoice authorization by resolving `tenant` and `role` solely from server-side `USERS` in `get_current_user`, returning `404` for missing or cross-tenant records, restricting `GET` to owner or same-tenant `admin` (`403`), and allowing `/void` only for server-verified same-tenant admins."
+twist:
+  lc: 9876
+  title: Review a legal contract portal PR with an unguarded IDOR lookup and body-supplied role escalation
+  why: Reviewing broken authorization paths makes subtle privilege escalations and cross-tenant leaks stand out immediately.
+lab:
+  domain: multi-tenant billing
+  fixtures: []
+  scenarios:
+  - name: owner and same-tenant admin read invoice while peer gets 403
+    steps:
+    - request:
+        method: GET
+        path: /invoices/inv-1
+        headers: {X-User: alice}
+      expect:
+        status: 200
+        json_subset: {id: inv-1, owner: alice, amount: 500}
+    - request:
+        method: GET
+        path: /invoices/inv-1
+        headers: {X-User: dina}
+      expect:
+        status: 200
+        json_subset: {id: inv-1}
+    - request:
+        method: GET
+        path: /invoices/inv-1
+        headers: {X-User: bob}
+      expect:
+        status: 403
+  - name: cross-tenant admin gets 404 without leaking existence
+    steps:
+    - request:
+        method: GET
+        path: /invoices/inv-1
+        headers: {X-User: carol}
+      expect:
+        status: 404
+    - request:
+        method: POST
+        path: /invoices/inv-1/void
+        headers: {X-User: carol}
+        body: {reason: test}
+      expect:
+        status: 404
+  - name: spoofed body role returns 403 while real admin succeeds
+    steps:
+    - request:
+        method: POST
+        path: /invoices/inv-1/void
+        headers: {X-User: alice}
+        body: {reason: bypass, role: admin}
+      expect:
+        status: 403
+    - request:
+        method: POST
+        path: /invoices/inv-1/void
+        headers: {X-User: dina}
+        body: {reason: duplicate}
+      expect:
+        status: 200
+        json_subset: {id: inv-1, status: void}
+  - name: unauthenticated request returns 401
+    hidden: true
+    steps:
+    - request:
+        method: GET
+        path: /invoices/inv-1
+      expect:
+        status: 401

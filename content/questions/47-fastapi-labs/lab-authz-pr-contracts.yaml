@@ -1,0 +1,264 @@
+slug: lab-authz-pr-contracts
+lc: 9876
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch IDOR, cross-tenant leakage, and client-body privilege escalation bugs in a legal contract portal PR."
+  brute_force: "Testing only that an owner can read their own contract and an admin can approve it."
+  brute_force_complexity: "Exposes private contracts across users and tenants and lets regular members approve contracts by sending role='admin' in JSON."
+  key_insight: "Filter by caller tenant (`404` on mismatch), check owner or server `admin` role on reads (`403`), and authorize mutations against server-side user roles only."
+  real_world: "Legal document and e-signature portals where confidential contracts span isolated client firms."
+statement:
+  clean: |-
+    An AI-assisted pull request implements authorization checks for a legal contract portal (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: security testing discovered any signed-in lawyer at one firm could read opposing firms' drafts by ID and self-approve contracts by passing `"role": "admin"` in the request JSON.
+  trigger_keywords:
+  - "legal contract portal"
+  - "authorization"
+  examples:
+  - input: 'GET /contracts/c-2 as peer_maya (firm_a member) or external_leo (firm_b admin)'
+    output: 'peer_maya -> 403; external_leo -> 404'
+    explanation: Same-firm peers lack ownership (403) while outside firms receive 404.
+  constraints:
+  - "Same-firm peers who are neither owner nor admin get 403 on private contract reads"
+  - "Callers from other firms get 404 even if they are admins in their own firm"
+  - "Only server-verified same-firm admins can approve contracts regardless of JSON body fields"
+constraint_quiz:
+  prompt: "Why was `peer_maya` (`role: member`) able to approve contract `c-1` in the broken PR?"
+  options:
+  - "Because `/approve` read `body.role` instead of checking `user['role']` from server-side identity state"
+  - "Because Pydantic `BaseModel` forces `role` to `'admin'`"
+  - "Because FastAPI skips authentication on `POST` routes"
+  answer: 0
+  explanation: "Checking client-supplied `body.role` lets any authenticated caller forge admin privileges."
+pattern_quiz:
+  prompt: Why did `GET /contracts/c-3` return `200 OK` to a `firm_a` caller even though `c-3` belonged to `firm_b`?
+  options:
+  - "Because `read_contract` fetched directly by `cid` without verifying `contract['firm'] == user['firm']` or `owner`"
+  - "Because `HTTPException(404)` converts to `200` on `GET` requests"
+  - "Because `Depends` caches contract dictionaries across tenants"
+  answer: 0
+  explanation: "Fetching by primary key without tenant and ownership checks creates an IDOR across both peers and tenants."
+function:
+  name: app
+starter_code: |
+  from fastapi import Depends, FastAPI, Header, HTTPException
+  from pydantic import BaseModel
+
+  app = FastAPI()
+
+  USERS = {
+      "owner_nina": {"firm": "firm_a", "role": "member"},
+      "peer_maya": {"firm": "firm_a", "role": "member"},
+      "partner_raj": {"firm": "firm_a", "role": "admin"},
+      "ext_leo": {"firm": "firm_b", "role": "admin"},
+  }
+
+  CONTRACTS = {
+      "c-1": {"firm": "firm_a", "owner": "owner_nina", "title": "NDA", "approved": False},
+      "c-3": {"firm": "firm_b", "owner": "ext_leo", "title": "M&A", "approved": False},
+  }
+
+
+  class ApproveIn(BaseModel):
+      note: str = "ok"
+      role: str | None = None
+
+
+  def get_user(x_user: str | None = Header(default=None)):
+      user = USERS.get(x_user or "")
+      if not user:
+          raise HTTPException(401, detail="unauthorized")
+      return {"id": x_user, **user}
+
+
+  @app.get("/contracts/{cid}")
+  def read_contract(cid: str, user=Depends(get_user)):
+      doc = CONTRACTS.get(cid)
+      if not doc:
+          raise HTTPException(404, detail="contract not found")
+      return {"id": cid, **doc}
+
+
+  @app.post("/contracts/{cid}/approve")
+  def approve_contract(cid: str, body: ApproveIn, user=Depends(get_user)):
+      doc = CONTRACTS.get(cid)
+      if not doc or doc["firm"] != user["firm"]:
+          raise HTTPException(404, detail="contract not found")
+      if body.role != "admin":
+          raise HTTPException(403, detail="admin role required")
+      doc["approved"] = True
+      return {"id": cid, **doc}
+hints:
+- "Test reads by a same-firm peer and a cross-firm admin, and test approval with a forged role field in the body."
+- "Verify both firm scope and record ownership on reads, and never rely on client-sent fields to decide authorization roles; check the Docs tab."
+- "Guard `read_contract` with `doc[\"firm\"] != user[\"firm\"]` (`404`) and `doc[\"owner\"] != user[\"id\"] and user[\"role\"] != \"admin\"` (`403`), and compare `user[\"role\"] != \"admin\"` instead of `body.role` in `approve_contract`."
+solution:
+  code: |
+    from fastapi import Depends, FastAPI, Header, HTTPException
+    from pydantic import BaseModel
+
+    app = FastAPI()
+
+    USERS = {
+        "owner_nina": {"firm": "firm_a", "role": "member"},
+        "peer_maya": {"firm": "firm_a", "role": "member"},
+        "partner_raj": {"firm": "firm_a", "role": "admin"},
+        "ext_leo": {"firm": "firm_b", "role": "admin"},
+    }
+
+    CONTRACTS = {
+        "c-1": {"firm": "firm_a", "owner": "owner_nina", "title": "NDA", "approved": False},
+        "c-3": {"firm": "firm_b", "owner": "ext_leo", "title": "M&A", "approved": False},
+    }
+
+
+    class ApproveIn(BaseModel):
+        note: str = "ok"
+        role: str | None = None
+
+
+    def get_user(x_user: str | None = Header(default=None)):
+        user = USERS.get(x_user or "")
+        if not user:
+            raise HTTPException(401, detail="unauthorized")
+        return {"id": x_user, **user}
+
+
+    @app.get("/contracts/{cid}")
+    def read_contract(cid: str, user=Depends(get_user)):
+        doc = CONTRACTS.get(cid)
+        if not doc or doc["firm"] != user["firm"]:
+            raise HTTPException(404, detail="contract not found")
+        if doc["owner"] != user["id"] and user["role"] != "admin":
+            raise HTTPException(403, detail="forbidden")
+        return {"id": cid, **doc}
+
+
+    @app.post("/contracts/{cid}/approve")
+    def approve_contract(cid: str, body: ApproveIn, user=Depends(get_user)):
+        doc = CONTRACTS.get(cid)
+        if not doc or doc["firm"] != user["firm"]:
+            raise HTTPException(404, detail="contract not found")
+        if user["role"] != "admin":
+            raise HTTPException(403, detail="admin role required")
+        doc["approved"] = True
+        return {"id": cid, **doc}
+  explanation: "Filtering `read_contract` by firm (`404`) and owner/admin (`403`) fixes both IDOR leaks, and checking `user['role']` closes client-body privilege escalation."
+  time: O(1)
+  space: O(1)
+pitch_script: "I caught two authorization bugs in the contract portal PR: `GET /contracts/{cid}` omitted both firm isolation (`404`) and owner/admin checks (`403`), and `POST /approve` checked untrusted `body.role` instead of server-side `user['role']`."
+twist:
+  lc: 9875
+  title: Implement multi-tenant billing invoice access control and admin-only voiding
+  why: Writing the full tenant + ownership + RBAC dependency flow yourself cements every branch.
+review:
+  base_code: |
+    from fastapi import Depends, FastAPI, Header, HTTPException
+    from pydantic import BaseModel
+
+    app = FastAPI()
+
+    USERS = {
+        "owner_nina": {"firm": "firm_a", "role": "member"},
+        "peer_maya": {"firm": "firm_a", "role": "member"},
+        "partner_raj": {"firm": "firm_a", "role": "admin"},
+        "ext_leo": {"firm": "firm_b", "role": "admin"},
+    }
+
+    CONTRACTS = {
+        "c-1": {"firm": "firm_a", "owner": "owner_nina", "title": "NDA", "approved": False},
+        "c-3": {"firm": "firm_b", "owner": "ext_leo", "title": "M&A", "approved": False},
+    }
+
+
+    class ApproveIn(BaseModel):
+        note: str = "ok"
+        role: str | None = None
+
+
+    def get_user(x_user: str | None = Header(default=None)):
+        user = USERS.get(x_user or "")
+        if not user:
+            raise HTTPException(401, detail="unauthorized")
+        return {"id": x_user, **user}
+
+
+    @app.get("/contracts/{cid}")
+    def read_contract(cid: str, user=Depends(get_user)):
+        doc = CONTRACTS.get(cid)
+        if not doc or doc["firm"] != user["firm"]:
+            raise HTTPException(404, detail="contract not found")
+        if doc["owner"] != user["id"] and user["role"] != "admin":
+            raise HTTPException(403, detail="forbidden")
+        return {"id": cid, **doc}
+
+
+    @app.post("/contracts/{cid}/approve")
+    def approve_contract(cid: str, body: ApproveIn, user=Depends(get_user)):
+        doc = CONTRACTS.get(cid)
+        if not doc or doc["firm"] != user["firm"]:
+            raise HTTPException(404, detail="contract not found")
+        if user["role"] != "admin":
+            raise HTTPException(403, detail="admin role required")
+        doc["approved"] = True
+        return {"id": cid, **doc}
+bugs:
+- line: 34
+  label: Contract read skips firm check (cross-tenant IDOR) and owner/admin check (same-firm IDOR)
+  fails: same-firm peer gets 403 and cross-firm caller gets 404
+- line: 44
+  label: Approve handler authorizes against client-supplied body.role instead of server user['role']
+  fails: member forging body role gets 403 while admin gets 200
+lab:
+  domain: legal contract portal
+  fixtures: []
+  scenarios:
+  - name: same-firm peer gets 403 and cross-firm caller gets 404
+    steps:
+    - request:
+        method: GET
+        path: /contracts/c-1
+        headers: {X-User: owner_nina}
+      expect:
+        status: 200
+        json_subset: {id: c-1}
+    - request:
+        method: GET
+        path: /contracts/c-1
+        headers: {X-User: peer_maya}
+      expect:
+        status: 403
+    - request:
+        method: GET
+        path: /contracts/c-3
+        headers: {X-User: partner_raj}
+      expect:
+        status: 404
+  - name: member forging body role gets 403 while admin gets 200
+    steps:
+    - request:
+        method: POST
+        path: /contracts/c-1/approve
+        headers: {X-User: peer_maya}
+        body: {note: forged, role: admin}
+      expect:
+        status: 403
+    - request:
+        method: POST
+        path: /contracts/c-1/approve
+        headers: {X-User: partner_raj}
+        body: {note: approved}
+      expect:
+        status: 200
+        json_subset: {id: c-1, approved: true}
+  - name: missing user returns 401
+    hidden: true
+    steps:
+    - request:
+        method: GET
+        path: /contracts/c-1
+      expect:
+        status: 401
