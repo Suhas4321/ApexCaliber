@@ -1,0 +1,242 @@
+id: backend-m2-encoding-formats-compat
+track: backend
+module: backend-m2
+title: "Encoding formats and rolling compatibility"
+summary: "During rolling deployments, old and new versions share the wire simultaneously. Keep API models backward- and forward-compatible using defaults, AliasChoices, extra='ignore', and safe numeric encoding."
+tier: B
+level: builder
+fast_track: false
+position: 5
+minutes: 7
+prereqs: [backend-m2-schema-evolution]
+as_of: "2026-12"
+sources:
+- title: Pydantic docs, "Aliases"
+  url: https://docs.pydantic.dev/latest/concepts/alias/
+- title: Pydantic docs, "Configuration"
+  url: https://docs.pydantic.dev/latest/concepts/config/
+
+lifecycle: validation
+lifecycle_note: Serialization and Pydantic validation translate wire JSON to typed models without breaking old callers or rejecting newer extra keys.
+
+question: "Half your servers deploy v2 while half still serve v1—and mobile clients resend server responses back on updates. Why does strict validation (`extra='forbid'`) crash rolling upgrades immediately?"
+
+idea:
+  text: |-
+    In-memory objects must be encoded into bytes (JSON strings or binary tag-numbered schemas like Protobuf/Avro) before crossing the network or hitting disk (DDIA 2E Ch 5).
+
+    Because services roll out node by node, older and newer code run concurrently: **backward compatibility** lets new v2 servers accept legacy v1 payloads (missing new optional fields or still carrying old field names), while **forward compatibility** lets older servers tolerate extra unrecognized fields emitted by newer v2/v3 peers.
+
+    Never place `extra="forbid"` on schemas that clients echo back across versions (`PUT`/`POST` updates or webhook retries): when a newer endpoint adds a field to a response, strict `extra="forbid"` rejects echoed requests with `422` immediately. Avoid `float` precision traps in JSON money by using integer minor units or `Decimal`.
+  figure:
+    kind: table
+    alt: "Compatibility matrix across rolling deploys: defaults handle omitted new fields; AliasChoices accepts old and new field names together; extra='ignore' prevents echoed or future fields from triggering 422 rejections."
+    caption: "Preserving backward and forward compatibility during rolling API upgrades."
+    tables:
+    - title: "encoding evolution safeguards"
+      columns: [wire scenario, breaks when..., safe rule]
+      highlight: [safe rule]
+      rows:
+      - cells: ["old client omits new field", "new field has no default value", "provide default (e.g. incoterm='FOB')"]
+      - cells: ["old client sends renamed key", "model only reads new field name", "validation_alias=AliasChoices(new, old)"]
+      - cells: ["new client echoes new field", "receiver uses extra='forbid'", "keep ConfigDict(extra='ignore')"]
+      - cells: ["money crosses JSON boundary", "encoded as binary float", "encode exact integer minor units"]
+
+analogy:
+  text: |-
+    Think of an airport customs slip printed in two consecutive editions during a terminal changeover. Older travelers hand in last month's card still labeled `Mass` (`old key`) and lacking a new `Port Code` line (`missing new field`); the desk converts both smoothly without turning travelers away.
+
+    Meanwhile, travelers arriving from a newer wing hand back a slip already stamped with an extra `Gate Tier` field (`echoed future field`): the clerk ignores the unfamiliar stamp cleanly instead of ripping up the form (`extra='ignore'`).
+  breaks: Airport clerks read handwriting fuzzily; strict JSON validators (`extra='forbid'` or missing aliases) reject mismatched keys mechanically with HTTP `422`.
+
+example:
+  text: |-
+    In a freight booking API (`POST /shipments/book`), v1 clients send `weight` (grams) and omit `incoterm`, while v2 clients send `weight_grams` plus `incoterm`, and echoed confirmation payloads also include a newer `carbon_class` field.
+
+    With `ConfigDict(extra="ignore", populate_by_name=True)`, `AliasChoices("weight_grams", "weight")`, and `incoterm: str = "FOB"`, all three payloads normalize cleanly to `201` with zero `422` drift.
+  figure:
+    kind: flow
+    alt: "Three payloads reach POST /shipments/book: v1 sends weight without incoterm, v2 sends weight_grams + incoterm, echoed response adds unknown carbon_class. AliasChoices + defaults + extra='ignore' normalize every payload to 201."
+    caption: "Tolerant schema evolution accepting v1, v2, and echoed newer fields."
+    motion: dot
+    nodes:
+    - {id: v1, label: v1 legacy payload, sub: "old key, no new"}
+    - {id: v2, label: v2 + echoed key, sub: "new + unknown field"}
+    - {id: dto, label: Alias + ignore, sub: "populate_by_name", accent: true}
+    - {id: ok, label: normalized 201, sub: "consistent output"}
+    edges:
+    - {from: v1, to: dto}
+    - {from: v2, to: dto}
+    - {from: dto, to: ok}
+
+annotated_example:
+  title: Freight booking endpoint tolerant across rolling payload versions
+  domain: freight bookings
+  lines:
+  - code: "from fastapi import FastAPI"
+    note: Builds version-tolerant freight booking endpoint.
+  - code: "from pydantic import AliasChoices, BaseModel, ConfigDict, Field"
+  - code: "app = FastAPI()"
+  - code: "class BookingIn(BaseModel):"
+  - code: "    model_config = ConfigDict("
+    note: Drops unknown fields safely and allows Python field names.
+  - code: "        extra=\"ignore\", populate_by_name=True"
+  - code: "    )"
+  - code: "    ref: str = Field(min_length=1)"
+  - code: "    weight_grams: int = Field("
+    note: Accepts both canonical v2 key and legacy v1 key seamlessly.
+  - code: "        gt=0,"
+  - code: "        validation_alias=AliasChoices(\"weight_grams\", \"weight\"),"
+    note: Checks new weight_grams first, then falls back to legacy weight.
+  - code: "    )"
+  - code: "    incoterm: str = Field(default=\"FOB\", min_length=3)"
+    note: Defaults newly added fields so v1 payloads remain valid.
+  - code: "@app.post(\"/shipments/book\", status_code=201)"
+    note: Emits one canonical v2 response shape regardless of version.
+  - code: "async def book_shipment(body: BookingIn):"
+  - code: "    return {"
+    note: Always normalizes legacy and v2 inputs into canonical fields.
+  - code: "        \"ref\": body.ref,"
+  - code: "        \"weight_grams\": body.weight_grams,"
+  - code: "        \"incoterm\": body.incoterm,"
+  - code: "    }"
+
+visual:
+  intro: "Response status across rolling deploy traffic when using `extra='forbid'` without aliases vs tolerant compatibility rules (`AliasChoices` + default + `extra='ignore'`)."
+  figure:
+    kind: bars
+    alt: "Compatible payload classes succeeding out of 3 client types (v1 legacy, v2 standard, v3/echoed extra fields): strict extra='forbid' passes 1 of 3 while tolerant compatibility passes all 3 of 3."
+    caption: "Payload versions accepted (out of v1, v2, and echoed extra) by strategy."
+    unit: plain
+    bars:
+    - {label: "forbid / strict", value: 1}
+    - {label: "tolerant v1+v2+ext", value: 3}
+  predict:
+  - prompt: "During a rolling deploy, v2 servers add a new field `audit_tier: \"standard\"` to `GET /profiles` responses. Clients later `POST` that received JSON object back to `PUT /profiles`—hitting a `v1` server whose `ProfileUpdate` DTO sets `ConfigDict(extra=\"forbid\")`. What happens?"
+    choices:
+    - "Every `v1` server rejects the echoed payload with `422 Extra inputs are not permitted` because `audit_tier` is unknown to `v1`"
+    - "`ProfileUpdate` silently converts `audit_tier` into an integer"
+    - "Pydantic falls back to `AliasChoices` automatically"
+    answer: 0
+    reveal: "Using `extra='forbid'` breaks forward compatibility whenever newer callers or echoed response objects carry added fields."
+
+real_life:
+  use: |-
+    Never deploy breaking field renames, new required inputs, or `extra="forbid"` in one release during rolling upgrades (DDIA 2E Ch 5). Introduce new fields with defaults first, support old names via `AliasChoices` during a deprecation window, and preserve `extra="ignore"` on request and round-trip DTOs.
+
+    Be cautious with JSON numbers: parse or transmit large 64-bit IDs as strings (`"9007199254740993"`) when JS browsers read them, and store money in exact integer minor units rather than IEEE-754 floats.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative SaaS billing rollout, engineers added `tax_region` to a subscription quote response while an older update model still enforced `ConfigDict(extra="forbid")` and dropped its legacy alias. Half the fleet failed with `422` whenever customers clicked Confirm.
+
+      Restoring `extra="ignore"`, keeping `AliasChoices` for legacy keys, and defaulting newly introduced fields resolved the `422` spike cleanly across rolling deploys.
+
+engineer_note: "Default newly added request fields, keep legacy keys alive via `AliasChoices`, never set `extra='forbid'` on evolving or echoed payloads, and avoid JSON floating-point money."
+
+checks:
+- prompt: "Why does `ConfigDict(extra=\"forbid\")` on a webhook or client round-trip DTO break forward compatibility during rolling deploys?"
+  choices:
+  - "Newer emitters add extra fields that older nodes do not recognize yet, causing `extra='forbid'` to fail valid requests with `422`"
+  - "`extra='forbid'` strips all fields matching `AliasChoices`"
+  - "`extra='forbid'` disables JSON serialization in FastAPI"
+  answer: 0
+  explanation: "Forward compatibility requires older receivers to tolerate unrecognized extra fields rather than rejecting them."
+- prompt: "How does `populate_by_name=True` help when pairing `validation_alias=AliasChoices(\"principal_minor\", \"requested_amount\")`?"
+  choices:
+  - "Wait-free parsing accepts payloads keyed by either Python attribute names or declared aliases during validation cleanly"
+  - "It deletes legacy columns from SQLite automatically"
+  - "It converts floats into base64 binary encoding"
+  answer: 0
+  explanation: "`populate_by_name=True` ensures both the Python field name and any alias key validate reliably."
+
+deck:
+- level: core
+  question: What are backward compatibility and forward compatibility during a rolling deployment, and how do Pydantic settings preserve both?
+  weak: Always deploy all servers and all mobile apps at the exact same millisecond.
+  s15: "Backward compatibility lets new servers read old clients (defaults + `AliasChoices`); forward compatibility lets old servers ignore newer unknown fields (`extra='ignore'`)."
+  s45: |-
+    Rolling upgrades always leave mixed versions talking simultaneously (DDIA 2E Ch 5). Backward compatibility means newer code reads older clients' data smoothly—by defaulting new optional fields and supporting old field names via `validation_alias=AliasChoices(new_key, old_key)` + `populate_by_name=True`. Forward compatibility means older code ignores unrecognized fields sent by newer emitters rather than failing—achieved by leaving Pydantic's `extra='ignore'` intact instead of `extra='forbid'`.
+  followup:
+    question: What happens when an older v1 server reads a record containing a new v2 field and writes the whole object back to storage?
+    answer: With `extra='ignore'`, the v1 code drops the unknown field on rewrite unless preserved explicitly (`extra='allow'` or partial updates)—a classic DDIA Ch 5 caveat.
+- level: why
+  question: Why does setting `extra="forbid"` on a model that clients receive and send back cause outages right after adding a new response field?
+  weak: Because HTTP forbids JSON objects with more than 5 keys.
+  s15: "Clients echo fields returned by upgraded v2 servers back into endpoints still running v1 validation, triggering `422 extra_forbidden` on the newly added key."
+  s45: |-
+    Many frontend forms and partner webhooks fetch a JSON resource (`GET`) and post that updated JSON back (`POST`/`PUT`). The moment one server canary emits a new optional field (say `"tax_tag": "gst"`), echoed submissions hitting older instances (or strict sibling endpoints) carry that extra key. With `extra="forbid"`, validation immediately rejects legitimate customer submissions with `422` until rolled back.
+  followup:
+    question: Can `json.loads(..., parse_int=...)` help inspect or safely transform JSON integers when custom precision is needed?
+    answer: Yes—passing `parse_int=Decimal` or a custom parser overrides Python's default `int()` conversion per integer token (`json.loads`), while binary integers/strings keep exact precision across JS boundaries.
+- level: tradeoff
+  question: When might binary schema formats like Protocol Buffers or Avro outperform plain JSON, and when is JSON + Pydantic preferable?
+  weak: JSON is always slower by 1000x and never works for public HTTP APIs.
+  s15: "Protobuf/Avro shrink payloads and enforce explicit field tags/schemas on internal RPCs, while JSON + Pydantic offers human readability and friction-free public REST integration."
+  s45: |-
+    Schema-driven binary formats (Protobuf numbered field tags, Avro writer/reader schemas in DDIA 2E Ch 5) avoid repeating field key strings per message and enforce strict type compatibility rules via schema registries, making them ideal for high-volume internal streams or gRPC. For public REST APIs and browser payloads, JSON backed by tolerant Pydantic DTOs trades a bit of bandwidth for universal tooling, easy inspection, and smooth incremental evolution.
+  followup:
+    question: Why do Protobuf/Thrift forbid changing existing numeric field tags?
+    answer: Because binary payloads identify fields strictly by tag number on the wire, reassigning an existing tag corrupts older readers' decoding silently.
+
+docs_card:
+  title: Pydantic Aliases, Extra Handling & JSON Parsing
+  as_of: "2026-12"
+  entries:
+  - signature: "AliasChoices(first_choice, *choices)"
+    params:
+    - name: first_choice / *choices
+      meaning: Ordered candidate key names or paths inspected during validation; picks the first key found.
+    gotcha: "Pair with `ConfigDict(populate_by_name=True)` and defaults for new fields during migrations."
+    url: https://docs.pydantic.dev/latest/concepts/alias/
+  - signature: "ConfigDict(extra='ignore' | 'forbid' | 'allow', populate_by_name=...)"
+    params:
+    - name: extra
+      meaning: Controls handling of unrecognized keys (`'ignore'` preserves forward compatibility; `'forbid'` rejects `422`).
+    - name: populate_by_name
+      meaning: Allows validating via Python attribute names in addition to field aliases.
+    gotcha: "Avoid `extra='forbid'` on models across rolling deploys or echoed response round-trips."
+    url: https://docs.pydantic.dev/latest/concepts/config/
+  - signature: "json.loads(s, *, parse_int=None, ...)"
+    params:
+    - name: s
+      meaning: JSON `str`, `bytes`, or `bytearray` to decode.
+    - name: parse_int
+      meaning: Optional callable receiving each integer literal string cleanly.
+    gotcha: "JSON makes no distinction between floats and arbitrary integers across languages unless using strings or minor units."
+    url: https://docs.python.org/3/library/json.html
+
+resources:
+- title: Pydantic docs, "Aliases"
+  url: https://docs.pydantic.dev/latest/concepts/alias/
+  kind: docs
+  level: beginner
+  minutes: 8
+- title: Pydantic docs, "Configuration"
+  url: https://docs.pydantic.dev/latest/concepts/config/
+  kind: docs
+  level: beginner
+  minutes: 8
+
+deeper:
+  summary: JSON number traps across JavaScript clients and deprecation windows.
+  minutes: 2
+  text: |-
+    **64-bit integer trap.** JavaScript `Number` loses precision past `2^53 - 1`, so encode snowflake IDs as strings and store financial quantities as bounded integer minor units (like paise/cents) rather than floating point.
+
+    **Two-step field renames.** Deploy the server accepting *both* old and new keys (`AliasChoices`) first, migrate all producers/clients to the new key, and only retire the old alias once traffic logs confirm zero v1 callers remain.
+
+practice:
+  signals:
+  - when: 'rolling upgrade breaks older v1 callers because a field was renamed or lacked a default'
+    think: add default value + AliasChoices(new, old)
+  - when: 'model enforces extra="forbid" on echoed or newer-version payloads'
+    think: 422 on unknown keys; switch to extra="ignore"
+  - when: 'money serialized as float loses fractional cents in JSON'
+    think: switch to integer minor units cleanly
+  patterns: [api-contracts-encoding-evolution]
+  asked: [lab-compat-loan-application, lab-compat-pr-subscriptions]
+  first: lab-compat-loan-application
+  labs:
+    transfer: lab-compat-loan-application
+    review: lab-compat-pr-subscriptions

@@ -1,0 +1,226 @@
+slug: lab-compat-pr-subscriptions
+lc: 9902
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch three rolling-compatibility defects in a SaaS subscriptions PR: enforcing extra='forbid' on a model clients echo back from server responses, dropping legacy plan alias support, and omitting a default on a newly added field."
+  brute_force: "Testing only a fresh v2 client submitting minimal hand-written fields."
+  brute_force_complexity: "Breaks echoed quote/snapshot payloads carrying newer response keys, rejects un-upgraded v1 plan keys, and fails legacy requests omitting currency."
+  key_insight: "Replace `extra='forbid'` with `ConfigDict(extra='ignore', populate_by_name=True)`, pair `plan_code` with `AliasChoices('plan_code', 'plan')`, and give `currency` default `'USD'`."
+  real_world: "Multi-tenant SaaS subscription portals where clients fetch plan state and send edited snapshots back."
+statement:
+  clean: |-
+    An AI-assisted pull request implements subscription snapshot fetch and renewal endpoints for a SaaS billing portal (illustrative). Clients read current snapshot data and echo it back when renewing. Read the code, spot the risky contract settings, and patch the file so all checks pass.
+  oa_story: |-
+    Illustrative PR review: once upgraded canary nodes emitted an extra metadata key on snapshot responses, older clients and echoed customer renewals started failing with `422`.
+  trigger_keywords:
+  - "SaaS billing portal"
+  - "echo it back"
+  examples:
+  - input: 'GET /subscriptions/sub-1 then POST /subscriptions/renew with the returned payload'
+    output: '200 OK {"sub_id": "sub-1", "plan_code": "team", "seats": 5, "currency": "USD"}'
+    explanation: Echoed server responses containing newer fields must renew without 422 rejections.
+  - input: 'POST /subscriptions/renew {"sub_id": "sub-2", "plan": "starter", "seats": 3}'
+    output: '200 OK {"sub_id": "sub-2", "plan_code": "starter", "seats": 3, "currency": "USD"}'
+    explanation: Legacy v1 payloads omitting currency and using old key names stay valid.
+  constraints:
+  - "Clients fetching a subscription snapshot carrying extra server fields and posting that payload back to renew succeed cleanly"
+  - "Legacy v1 clients sending the older plan field name continue succeeding"
+  - "Callers omitting currency succeed cleanly with default USD while seats <= 0 still reject with 422"
+constraint_quiz:
+  prompt: Why did posting the `GET /subscriptions/sub-1` JSON response straight back to `POST /subscriptions/renew` fail with `422`?
+  options:
+  - "Because `GET` emits a newer key (`tax_region`) that `extra='forbid'` on `RenewalIn` rejects when echoed back"
+  - "Because FastAPI rejects `POST` calls following `GET` calls automatically"
+  - "Because `Field(gt=0)` forbids positive integers"
+  answer: 0
+  explanation: "`extra='forbid'` breaks round-trip echo patterns whenever a newer emitter adds fields to responses."
+pattern_quiz:
+  prompt: "Why did older v1 requests like `{'sub_id': 'sub-2', 'plan': 'starter', 'seats': 3}` also fail `422` in the starter PR?"
+  options:
+  - "Both because `'plan'` had no fallback alias to `plan_code` and because `currency` lacked a default value"
+  - "Because `'starter'` is shorter than 8 characters"
+  - "Because `populate_by_name=True` bans nested dicts"
+  answer: 0
+  explanation: "Backward compatibility requires preserving legacy key names via aliases and giving newly added fields defaults."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI
+  from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+  app = FastAPI()
+
+
+  class RenewalIn(BaseModel):
+      model_config = ConfigDict(extra="forbid")
+      sub_id: str = Field(min_length=1)
+      plan_code: str = Field(min_length=1)
+      seats: int = Field(gt=0)
+      currency: str
+
+
+  @app.get("/subscriptions/{sub_id}")
+  async def fetch_snapshot(sub_id: str):
+      return {
+          "sub_id": sub_id,
+          "plan_code": "team",
+          "seats": 5,
+          "currency": "USD",
+          "tax_region": "eu-west",
+      }
+
+
+  @app.post("/subscriptions/renew")
+  async def renew_subscription(body: RenewalIn):
+      return {
+          "sub_id": body.sub_id,
+          "plan_code": body.plan_code,
+          "seats": body.seats,
+          "currency": body.currency,
+      }
+hints:
+- "Test three client flows cleanly: echoing back the response returned by `GET`, sending the older field name without `currency`, and omitting `currency` on a newer payload."
+- "Review extra-field handling for forward compatibility on echoed models, add a fallback input alias for legacy field names, and give newly introduced fields a default value; check the Docs tab."
+- "Change `ConfigDict(extra='forbid')` to `ConfigDict(extra='ignore', populate_by_name=True)`, define `plan_code: str = Field(min_length=1, validation_alias=AliasChoices('plan_code', 'plan'))`, and default `currency: str = Field(default='USD', min_length=3)`."
+solution:
+  code: |
+    from fastapi import FastAPI
+    from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+    app = FastAPI()
+
+
+    class RenewalIn(BaseModel):
+        model_config = ConfigDict(extra="ignore", populate_by_name=True)
+        sub_id: str = Field(min_length=1)
+        plan_code: str = Field(
+            min_length=1,
+            validation_alias=AliasChoices("plan_code", "plan"),
+        )
+        seats: int = Field(gt=0)
+        currency: str = Field(default="USD", min_length=3)
+
+
+    @app.get("/subscriptions/{sub_id}")
+    async def fetch_snapshot(sub_id: str):
+        return {
+            "sub_id": sub_id,
+            "plan_code": "team",
+            "seats": 5,
+            "currency": "USD",
+            "tax_region": "eu-west",
+        }
+
+
+    @app.post("/subscriptions/renew")
+    async def renew_subscription(body: RenewalIn):
+        return {
+            "sub_id": body.sub_id,
+            "plan_code": body.plan_code,
+            "seats": body.seats,
+            "currency": body.currency,
+        }
+  explanation: "Switching `extra='forbid'` to `extra='ignore'`, adding `AliasChoices('plan_code', 'plan')`, and defaulting `currency='USD'` preserves backward and forward compatibility for both legacy callers and echoed responses."
+  time: O(1)
+  space: O(1)
+pitch_script: "I fixed three schema compatibility defects in the SaaS subscriptions PR: switched `extra='forbid'` to `extra='ignore'` so echoed response fields succeed, added `AliasChoices('plan_code', 'plan')` for legacy callers, and gave `currency` a `'USD'` default."
+twist:
+  lc: 9901
+  title: Build a loan application v1/v2 endpoint supporting legacy keys, defaults, and extra fields from scratch
+  why: Implementing tolerant DTOs from scratch strengthens instincts against accidental rolling-deploy breakages.
+review:
+  base_code: |
+    from fastapi import FastAPI
+    from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+    app = FastAPI()
+
+
+    class RenewalIn(BaseModel):
+        model_config = ConfigDict(extra="ignore", populate_by_name=True)
+        sub_id: str = Field(min_length=1)
+        plan_code: str = Field(
+            min_length=1,
+            validation_alias=AliasChoices("plan_code", "plan"),
+        )
+        seats: int = Field(gt=0)
+        currency: str = Field(default="USD", min_length=3)
+
+
+    @app.get("/subscriptions/{sub_id}")
+    async def fetch_snapshot(sub_id: str):
+        return {
+            "sub_id": sub_id,
+            "plan_code": "team",
+            "seats": 5,
+            "currency": "USD",
+            "tax_region": "eu-west",
+        }
+
+
+    @app.post("/subscriptions/renew")
+    async def renew_subscription(body: RenewalIn):
+        return {
+            "sub_id": body.sub_id,
+            "plan_code": body.plan_code,
+            "seats": body.seats,
+            "currency": body.currency,
+        }
+bugs:
+- line: 8
+  label: extra='forbid' rejects echoed server response fields like tax_region with 422
+  fails: echoed server snapshot containing newer fields renews cleanly
+- line: 10
+  label: Missing AliasChoices on plan_code breaks legacy v1 payloads sending plan
+  fails: legacy v1 payload using old plan key succeeds cleanly
+- line: 12
+  label: Required currency field without default rejects older requests omitting currency
+  fails: caller omitting currency defaults cleanly to USD
+lab:
+  domain: saas subscriptions
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: echoed server snapshot containing newer fields renews cleanly
+    steps:
+    - request:
+        method: GET
+        path: /subscriptions/sub-1
+      expect:
+        status: 200
+        json_subset: {sub_id: sub-1, tax_region: eu-west}
+    - request:
+        method: POST
+        path: /subscriptions/renew
+        body: {sub_id: sub-1, plan_code: team, seats: 5, currency: USD, tax_region: eu-west}
+      expect:
+        status: 200
+        json_subset: {sub_id: sub-1, plan_code: team, seats: 5, currency: USD}
+  - name: legacy v1 payload using old plan key succeeds cleanly
+    steps:
+    - request:
+        method: POST
+        path: /subscriptions/renew
+        body: {sub_id: sub-2, plan: starter, seats: 3, currency: EUR}
+      expect:
+        status: 200
+        json_subset: {sub_id: sub-2, plan_code: starter, seats: 3, currency: EUR}
+  - name: caller omitting currency defaults cleanly to USD
+    steps:
+    - request:
+        method: POST
+        path: /subscriptions/renew
+        body: {sub_id: sub-3, plan_code: growth, seats: 8}
+      expect:
+        status: 200
+        json_subset: {sub_id: sub-3, plan_code: growth, seats: 8, currency: USD}
+  - name: non-positive seats rejects with 422
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /subscriptions/renew
+        body: {sub_id: sub-4, plan_code: team, seats: 0}
+      expect: {status: 422}
