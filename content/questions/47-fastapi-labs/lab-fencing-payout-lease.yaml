@@ -1,0 +1,211 @@
+slug: lab-fencing-payout-lease
+lc: 9889
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Prevent wedged payout worker locks, lock theft on release, and stalled zombie double-payouts using TTL leases, monotonic fencing tokens, and owner-checked lock deletion."
+  brute_force: "Taking a Redis lock without `ex`, blindly calling `r.delete(lease_key)` on release, and updating SQL without comparing a fencing token."
+  brute_force_complexity: "Crashed workers lock payouts forever, slow workers steal active peers' locks, and zombie commits double-pay batches."
+  key_insight: "Acquire `lease:payout` atomically with `nx=True, ex=30` storing `{worker}:{fence}` (`r.incr`), enforce `WHERE id = 'payout' AND last_fence < ?` inside `labdb.transaction()`, and check exact `{worker}:{fence}` equality before deleting `lease:payout`."
+  real_world: "Scheduled disbursement workers requiring single-writer mutual exclusion and crash/pause safety."
+statement:
+  clean: |-
+    A fintech payout coordinator (illustrative) uses Redis (`lease:payout`, `fence:payout`) for worker leases and SQLite (`payout_state`) for committed totals. Fill in the `core` slot to implement lease acquire, fenced payout commit, and owner-checked lease release so expired holders cannot commit stale writes or delete another worker's active lock.
+  oa_story: |-
+    Illustrative incident: a payout worker paused for garbage collection past its lease TTL; a backup worker ran the batch cleanly, yet the paused worker woke up and committed a second payout with zero storage rejection.
+  trigger_keywords:
+  - "payout coordinator"
+  - "leases"
+  examples:
+  - input: 'Worker A acquires lease (fence 1), advance 35s, Worker B acquires (fence 2) and commits 100, then stale Worker A sends commit (fence 1)'
+    output: 'B commits 200 OK (total_paid=100); stale A receives 409 Conflict (total_paid remains 100)'
+    explanation: Storage validates last_fence < incoming fence_token atomically, blocking stale writes from zombie workers.
+  - input: 'Worker A calls release (fence 1) while Worker B holds lease (fence 2)'
+    output: '409 Conflict; Worker B keeps exclusive hold of the lease'
+    explanation: Owner-checked release refuses deleting another worker's active lock.
+  constraints:
+  - "POST /locks/payout/acquire sets a 30s TTL lease with a monotonically increasing integer fence_token, returning 201 or 409 if currently held"
+  - "After 30s elapses without release, a second worker can acquire a higher fence_token cleanly"
+  - "POST /payouts/commit updates total_paid only if incoming fence_token > last_fence stored in payout_state, returning 409 on stale tokens"
+  - "POST /locks/payout/release removes lease:payout only when stored holder matches {worker}:{fence_token}, returning 409 otherwise"
+constraint_quiz:
+  prompt: "Why must `POST /payouts/commit` reject `fence_token: 1` after `fence_token: 2` already committed even if `lease:payout` expired?"
+  options:
+  - "Because storage enforces monotonically increasing `last_fence` (`WHERE last_fence < ?`), guaranteeing paused old leaseholders cannot corrupt committed state"
+  - "Because Redis blocks `POST` requests carrying odd numbers"
+  - "Because SQLite forgets `total_paid` on commit"
+  answer: 0
+  explanation: "Fencing tokens make correctness depend on an un-forgeable monotonic sequence checked by storage, rather than local worker wall clocks."
+pattern_quiz:
+  prompt: Why should `POST /locks/payout/release` check `await r.get("lease:payout") == f"{worker}:{fence_token}"` before deleting?
+  options:
+  - "So an expired worker waking up late never deletes a newer worker's live lease"
+  - "Because `r.delete` clears all keys in Redis unless checked first"
+  - "Because `r.get` renews the lease TTL automatically"
+  answer: 0
+  explanation: "Verifying the unique holder token prevents accidental lock removal across lease handoffs."
+function:
+  name: app
+starter_code: |
+  import redis.asyncio as redis
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+  import labdb
+
+  app = FastAPI()
+  r = redis.Redis(decode_responses=True)
+  LEASE_TTL = 30
+
+
+  class AcquireIn(BaseModel):
+      worker: str
+
+
+  class CommitIn(BaseModel):
+      worker: str
+      fence_token: int
+      amount: int
+
+
+  class ReleaseIn(BaseModel):
+      worker: str
+      fence_token: int
+
+
+  # TODO-BEGIN core
+  # TODO: Implement POST /locks/payout/acquire (status_code=201, returns worker & fence_token; 409 if held),
+  #       POST /payouts/commit (200 updates payout_state iff last_fence < fence_token; 409 if stale),
+  #       and POST /locks/payout/release (200 deletes lease iff stored value == f"{worker}:{fence_token}"; 409 else).
+  pass
+  # TODO-END core
+hints:
+- "Test what happens when Worker A stalls past 30s, Worker B acquires token 2 and commits, and then stale Worker A tries both commit and release with token 1."
+- "Keep lease acquisition atomic with bounded TTL and an increasing token counter, validate monotonicity at storage write time, and compare the holder value before releasing; see the Docs tab."
+- "In acquire, fail `409` if `await r.exists(\"lease:payout\")`, get `fence = await r.incr(\"fence:payout\")`, and acquire `await r.set(\"lease:payout\", f\"{body.worker}:{fence}\", nx=True, ex=LEASE_TTL)` (`409` if lost). In commit, execute `UPDATE payout_state SET last_fence = ?, total_paid = total_paid + ? WHERE id = 'payout' AND last_fence < ?` (`409` if `rc == 0`)."
+solution:
+  code: |
+    import redis.asyncio as redis
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    LEASE_TTL = 30
+
+
+    class AcquireIn(BaseModel):
+        worker: str
+
+
+    class CommitIn(BaseModel):
+        worker: str
+        fence_token: int
+        amount: int
+
+
+    class ReleaseIn(BaseModel):
+        worker: str
+        fence_token: int
+
+
+    # TODO-BEGIN core
+    @app.post("/locks/payout/acquire", status_code=201)
+    async def acquire_lease(body: AcquireIn):
+        if await r.exists("lease:payout"):
+            raise HTTPException(409, detail="lease currently held")
+        fence = await r.incr("fence:payout")
+        holder = f"{body.worker}:{fence}"
+        if not await r.set("lease:payout", holder, nx=True, ex=LEASE_TTL):
+            raise HTTPException(409, detail="lease contention")
+        return {"worker": body.worker, "fence_token": fence}
+
+
+    @app.post("/payouts/commit")
+    async def commit_payout(body: CommitIn):
+        async with labdb.transaction() as tx:
+            rc = await tx.execute(
+                "UPDATE payout_state SET last_fence = ?, total_paid = total_paid + ? WHERE id = 'payout' AND last_fence < ?",
+                (body.fence_token, body.amount, body.fence_token),
+            )
+            if rc == 0:
+                raise HTTPException(409, detail="stale fencing token")
+        return {"committed": True, "fence_token": body.fence_token}
+
+
+    @app.post("/locks/payout/release")
+    async def release_lease(body: ReleaseIn):
+        cur = await r.get("lease:payout")
+        if cur != f"{body.worker}:{body.fence_token}":
+            raise HTTPException(409, detail="lease not held by caller token")
+        await r.delete("lease:payout")
+        return {"released": True}
+    # TODO-END core
+  explanation: "Combining TTL leases (`ex=30`), monotonic `fence:payout` increments enforced atomically in SQL (`WHERE last_fence < ?`), and owner-checked lock deletion stops wedged locks, zombie writes, and accidental lock theft."
+  time: O(1)
+  space: O(1)
+pitch_script: "I implemented `acquire`, `commit`, and `release` with TTL-bounded Redis leases (`ex=30`), storage-enforced monotonic fencing checks (`WHERE id = 'payout' AND last_fence < ?` returning `409` for stale zombies), and exact `{worker}:{fence_token}` comparisons before `r.delete`."
+twist:
+  lc: 9890
+  title: Review a warehouse inventory PR with immortal locks, missing storage fencing, and blind delete release
+  why: Spotting lock-without-TTL and missing-fencing bugs in PRs prevents silent double mutations under worker stalls.
+lab:
+  domain: fintech payout worker
+  fixtures: [fake_redis, sqlite]
+  schema_sql: |
+    CREATE TABLE payout_state (
+        id TEXT PRIMARY KEY,
+        last_fence INTEGER NOT NULL,
+        total_paid INTEGER NOT NULL
+    );
+  seed_sql: |
+    INSERT INTO payout_state (id, last_fence, total_paid) VALUES ('payout', 0, 0);
+  rules: []
+  scenarios:
+  - name: paused worker zombie commit and stale release fail after B acquires
+    steps:
+    - request: {method: POST, path: /locks/payout/acquire, body: {worker: A}}
+      expect: {status: 201, json_equals: {worker: A, fence_token: 1}}
+    - advance: 35
+    - request: {method: POST, path: /locks/payout/acquire, body: {worker: B}}
+      expect: {status: 201, json_equals: {worker: B, fence_token: 2}}
+    - request: {method: POST, path: /payouts/commit, body: {worker: B, fence_token: 2, amount: 100}}
+      expect: {status: 200}
+    - request: {method: POST, path: /payouts/commit, body: {worker: A, fence_token: 1, amount: 100}}
+      expect: {status: 409}
+    - request: {method: POST, path: /locks/payout/release, body: {worker: A, fence_token: 1}}
+      expect: {status: 409}
+    - request: {method: POST, path: /locks/payout/acquire, body: {worker: C}}
+      expect: {status: 409}
+    db_expect:
+    - sql: SELECT last_fence, total_paid FROM payout_state WHERE id = 'payout'
+      rows: [[2, 100]]
+  - name: concurrent acquire elects single winner cleanly
+    concurrent: 2
+    steps:
+    - request: {method: POST, path: /locks/payout/acquire, body: {worker: race}}
+      expect: {status_in: [201, 409]}
+    status_counts:
+      "201": 1
+      "409": 1
+  - name: owner release unlocks immediately for next worker
+    steps:
+    - request: {method: POST, path: /locks/payout/acquire, body: {worker: A}}
+      expect: {status: 201, json_equals: {worker: A, fence_token: 1}}
+    - request: {method: POST, path: /locks/payout/release, body: {worker: A, fence_token: 1}}
+      expect: {status: 200}
+    - request: {method: POST, path: /locks/payout/acquire, body: {worker: B}}
+      expect: {status: 201, json_equals: {worker: B, fence_token: 2}}
+  - name: replaying same fence_token twice is rejected by storage
+    hidden: true
+    steps:
+    - request: {method: POST, path: /locks/payout/acquire, body: {worker: A}}
+      expect: {status: 201}
+    - request: {method: POST, path: /payouts/commit, body: {worker: A, fence_token: 1, amount: 50}}
+      expect: {status: 200}
+    - request: {method: POST, path: /payouts/commit, body: {worker: A, fence_token: 1, amount: 50}}
+      expect: {status: 409}
+    db_expect:
+    - sql: SELECT total_paid FROM payout_state WHERE id = 'payout'
+      rows: [[50]]
