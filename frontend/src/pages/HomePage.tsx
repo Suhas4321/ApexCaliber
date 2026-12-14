@@ -19,7 +19,7 @@ import { useServerStatsState } from '../lib/useServerStats'
 import { useTrackProgress, type TrackProgress } from '../lib/useTrackProgress'
 
 /** Grid order: foundations first, then systems, backend, architecture and GenAI. */
-const TRACK_ORDER = ['dsa', 'python_data', 'sql_dbms', 'os_concurrency', 'backend_apis', 'computer_networking', 'system_design', 'ai_resume']
+const TRACK_ORDER = ['dsa', 'python_data', 'sql_dbms', 'os_concurrency', 'backend_apis', 'computer_networking', 'system_design', 'ai_resume', 'interview_prep']
 
 export default function HomePage() {
   const { session } = useAuth()
