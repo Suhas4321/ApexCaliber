@@ -1,0 +1,182 @@
+slug: lab-http-appointments
+lc: 9833
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Implement distinct full-replace, partial-update, and deletion semantics on an appointment endpoint so omitted fields behave correctly for each verb."
+  brute_force: "Using a single update handler that calls model_dump() blindly for both PUT and PATCH."
+  brute_force_complexity: "Partial edits overwrite untouched fields with defaults, or full replacements fail to reset omitted fields."
+  key_insight: "Require a complete replacement payload for PUT, use optional fields plus exclude_unset=True for PATCH, and return 204 with no body (or 404 when absent) on DELETE."
+  real_world: "Clinic scheduling backends, booking calendars, and profile update APIs."
+statement:
+  clean: |-
+    A healthcare appointment service (illustrative) stores scheduled visits with a doctor name, time slot, and optional notes. Fill in the `core` slot to implement looking up, replacing, rescheduling, and cancelling an appointment by id. Full replacement must reset omitted notes, while a partial reschedule must leave untouched fields intact.
+  oa_story: |-
+    Illustrative scenario: a clinic booking team reused one update handler for both full replacements and quick slot reschedules, accidentally wiping patient notes whenever someone changed only the time slot.
+  trigger_keywords:
+  - "full replacement"
+  - "partial reschedule"
+  examples:
+  - input: 'PATCH /appointments/1 {"slot": "15:30"}'
+    output: '200 OK {"id": 1, "doctor": "Dr. Meera", "slot": "15:30", "notes": "fasting"}'
+    explanation: Partial edits keep doctor and notes untouched.
+  - input: 'PUT /appointments/1 {"doctor": "Dr. Rao", "slot": "14:00"}'
+    output: '200 OK {"id": 1, "doctor": "Dr. Rao", "slot": "14:00", "notes": ""}'
+    explanation: Full replacement resets omitted optional notes back to "".
+  constraints:
+  - "GET /appointments/{aid} returns the appointment or 404 when missing"
+  - "PUT /appointments/{aid} replaces the entire record and resets omitted notes to empty string"
+  - "PATCH /appointments/{aid} updates only the fields present in the JSON body"
+  - "DELETE /appointments/{aid} removes the appointment with 204, or returns 404 if missing"
+constraint_quiz:
+  prompt: 'Why does `PUT /appointments/1` with `{"doctor": "Dr. Rao", "slot": "14:00"}` clear existing `notes`?'
+  options:
+  - Because `PUT` replaces the whole representation, so omitted fields take their model defaults
+  - Because `PUT` automatically deletes the resource first
+  - Because FastAPI forbids optional strings on `PUT`
+  answer: 0
+  explanation: By HTTP contract `PUT` sets the complete new state of the resource, resetting omitted fields to defaults.
+pattern_quiz:
+  prompt: What must a partial reschedule endpoint do so existing `doctor` and `notes` remain intact when only `slot` is sent?
+  options:
+  - Apply only fields explicitly included in the request body instead of dumping all defaulted `None` values
+  - Convert the request to a `GET` query
+  - Reject any request that omits `doctor`
+  answer: 0
+  explanation: Dumping only fields set in the incoming payload prevents omitted `None` defaults from overwriting stored attributes.
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+
+  app = FastAPI()
+
+  APPOINTMENTS: dict[int, dict] = {
+      1: {"id": 1, "doctor": "Dr. Meera", "slot": "10:00", "notes": "fasting"},
+  }
+
+
+  class AppointmentReplace(BaseModel):
+      doctor: str
+      slot: str
+      notes: str = ""
+
+
+  class AppointmentPatch(BaseModel):
+      doctor: str | None = None
+      slot: str | None = None
+      notes: str | None = None
+
+
+  # TODO-BEGIN core
+  # TODO: Add GET, PUT (full replace), PATCH (partial edit), and DELETE (204) routes for /appointments/{aid}.
+  pass
+  # TODO-END core
+hints:
+- "Check which HTTP verbs handle reading, full replacement, partial modification, and removal by id."
+- "Compare `AppointmentReplace` and `AppointmentPatch`: think about how Pydantic's `model_dump` handles omitted fields (see the Docs tab)."
+- "Implement four routes on `/appointments/{aid}` (`get`, `put`, `patch`, `delete` with `204`), raising `404` when `aid` is missing from `APPOINTMENTS` and updating only supplied keys on partial edits."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+
+    app = FastAPI()
+
+    APPOINTMENTS: dict[int, dict] = {
+        1: {"id": 1, "doctor": "Dr. Meera", "slot": "10:00", "notes": "fasting"},
+    }
+
+
+    class AppointmentReplace(BaseModel):
+        doctor: str
+        slot: str
+        notes: str = ""
+
+
+    class AppointmentPatch(BaseModel):
+        doctor: str | None = None
+        slot: str | None = None
+        notes: str | None = None
+
+
+    # TODO-BEGIN core
+    @app.get("/appointments/{aid}")
+    async def get_appointment(aid: int):
+        row = APPOINTMENTS.get(aid)
+        if row is None:
+            raise HTTPException(404, detail="appointment not found")
+        return row
+    @app.put("/appointments/{aid}")
+    async def replace_appointment(aid: int, body: AppointmentReplace):
+        if aid not in APPOINTMENTS:
+            raise HTTPException(404, detail="appointment not found")
+        APPOINTMENTS[aid] = {"id": aid, **body.model_dump()}
+        return APPOINTMENTS[aid]
+    @app.patch("/appointments/{aid}")
+    async def reschedule_appointment(aid: int, body: AppointmentPatch):
+        if aid not in APPOINTMENTS:
+            raise HTTPException(404, detail="appointment not found")
+        APPOINTMENTS[aid].update(body.model_dump(exclude_unset=True))
+        return APPOINTMENTS[aid]
+    @app.delete("/appointments/{aid}", status_code=204)
+    async def cancel_appointment(aid: int):
+        if APPOINTMENTS.pop(aid, None) is None:
+            raise HTTPException(404, detail="appointment not found")
+    # TODO-END core
+  explanation: "`PUT` stores the complete `AppointmentReplace` payload (resetting `notes` to `\"\"` when omitted), `PATCH` applies `body.model_dump(exclude_unset=True)` to merge only sent fields, and `DELETE` returns `204` or `404`."
+  time: O(1)
+  space: O(1)
+pitch_script: "I implemented `PUT` with a complete replacement model so omitted fields reset cleanly, and `PATCH` using `exclude_unset=True` so rescheduling a slot preserves existing notes and doctor fields. `DELETE` removes the entry with status `204`, and every verb returns `404` for unknown ids."
+twist:
+  lc: 9834
+  title: Review an e-commerce orders PR that hides cancellation behind GET and drops partial edits
+  why: Reviewing real HTTP verb misuse catches link-prefetch mutations and accidental data wipes before deploy.
+lab:
+  domain: healthcare appointment booking
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: PATCH changes only sent fields
+    steps:
+    - request:
+        method: PATCH
+        path: /appointments/1
+        body: {slot: "15:30"}
+      expect:
+        status: 200
+        json_equals: {id: 1, doctor: Dr. Meera, slot: "15:30", notes: fasting}
+  - name: PUT replaces the whole appointment
+    steps:
+    - request:
+        method: PUT
+        path: /appointments/1
+        body: {doctor: Dr. Rao, slot: "14:00"}
+      expect:
+        status: 200
+        json_equals: {id: 1, doctor: Dr. Rao, slot: "14:00", notes: ""}
+  - name: DELETE returns 204 then 404
+    steps:
+    - request:
+        method: DELETE
+        path: /appointments/1
+      expect: {status: 204}
+    - request:
+        method: GET
+        path: /appointments/1
+      expect: {status: 404}
+  - name: missing appointment is 404
+    hidden: true
+    steps:
+    - request:
+        method: PUT
+        path: /appointments/99
+        body: {doctor: Dr. Rao, slot: "14:00"}
+      expect: {status: 404}
+    - request:
+        method: PATCH
+        path: /appointments/99
+        body: {slot: "16:00"}
+      expect: {status: 404}

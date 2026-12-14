@@ -1,0 +1,277 @@
+slug: lab-http-pr-orders
+lc: 9834
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Identify and fix three HTTP-verb bugs in an orders PR: state mutation behind GET, a POST creation route returning 200 instead of 201, and a PATCH handler wiping omitted fields."
+  brute_force: "Checking only that endpoints return 200 when manually called once."
+  brute_force_complexity: "Allows email scanners or caches hitting GET URLs to cancel orders and lets partial updates erase existing notes."
+  key_insight: "Disallow GET for state-changing cancellations, return 201 on POST creation, and dump partial edit payloads with exclude_unset=True."
+  real_world: "E-commerce order management APIs where confirmation links and admin edit screens share endpoints."
+statement:
+  clean: |-
+    An AI-assisted pull request updated an e-commerce order service (illustrative) with create, edit, and cancellation routes. Review the diff, mark the lines that look risky, and patch the code so every check passes.
+  oa_story: |-
+    Illustrative PR review: an AI assistant refactored an order API so link scanners hitting cancel links triggered cancellations, new orders returned the wrong creation code, and quick edits cleared customer notes.
+  trigger_keywords:
+  - "order service"
+  - "risky"
+  examples:
+  - input: 'POST /orders {"item": "mug", "qty": 2, "note": "fragile"}'
+    output: '201 Created {"id": 2, "item": "mug", "qty": 2, "note": "fragile", "status": "pending"}'
+    explanation: Order creation returns 201 and keeps GET cancellation links non-mutating.
+  constraints:
+  - "Creating an order returns 201"
+  - "A GET request to the cancel path is refused and never cancels the order; POST cancels it"
+  - "Partial edits keep omitted fields intact"
+  - "Unknown order ids return 404"
+constraint_quiz:
+  prompt: Why must order cancellation be refused on a `GET` request?
+  options:
+  - Because `GET` is defined as safe and read-only, so browsers, caches, and link scanners may request `GET` URLs automatically
+  - Because `GET` requests cannot read path parameters
+  - Because FastAPI blocks dictionaries from changing inside `GET` handlers
+  answer: 0
+  explanation: Any mutation behind `GET` can be triggered without user intent by automated link prefetchers and retry proxies.
+pattern_quiz:
+  prompt: Why do partial order updates need `exclude_unset=True` when updating stored dictionaries?
+  options:
+  - To skip fields omitted by the client instead of overwriting stored values with `None`
+  - To reject empty JSON bodies with 422
+  - To convert `POST` into `PUT`
+  answer: 0
+  explanation: Omitting a field in JSON sets its Pydantic attribute to its default (`None`); `exclude_unset=True` keeps defaults out of the update dict.
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel, Field
+
+  app = FastAPI()
+
+  ORDERS: dict[int, dict] = {
+      1: {"id": 1, "item": "keyboard", "qty": 1, "note": "gift wrap", "status": "pending"},
+  }
+
+
+  class OrderCreate(BaseModel):
+      item: str
+      qty: int = Field(ge=1)
+      note: str = ""
+
+
+  class OrderPatch(BaseModel):
+      qty: int | None = Field(default=None, ge=1)
+      note: str | None = None
+
+
+  @app.get("/orders/{oid}")
+  async def get_order(oid: int):
+      row = ORDERS.get(oid)
+      if row is None:
+          raise HTTPException(404, detail="order not found")
+      return row
+
+
+  @app.post("/orders")
+  async def create_order(body: OrderCreate):
+      oid = len(ORDERS) + 1
+      ORDERS[oid] = {"id": oid, **body.model_dump(), "status": "pending"}
+      return ORDERS[oid]
+
+
+  @app.patch("/orders/{oid}")
+  async def edit_order(oid: int, body: OrderPatch):
+      row = ORDERS.get(oid)
+      if row is None:
+          raise HTTPException(404, detail="order not found")
+      row.update(body.model_dump())
+      return row
+
+
+  @app.get("/orders/{oid}/cancel")
+  async def cancel_order(oid: int):
+      row = ORDERS.get(oid)
+      if row is None:
+          raise HTTPException(404, detail="order not found")
+      row["status"] = "cancelled"
+      return row
+hints:
+- "Check HTTP verbs, creation status codes, and how partial edits merge dictionaries."
+- "Review the HTTP Methods and Body Updates entries in the Docs tab."
+- "Fix creation to return `201`, change the cancel route to `POST` instead of `GET`, and exclude unset fields during partial edits."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel, Field
+
+    app = FastAPI()
+
+    ORDERS: dict[int, dict] = {
+        1: {"id": 1, "item": "keyboard", "qty": 1, "note": "gift wrap", "status": "pending"},
+    }
+
+
+    class OrderCreate(BaseModel):
+        item: str
+        qty: int = Field(ge=1)
+        note: str = ""
+
+
+    class OrderPatch(BaseModel):
+        qty: int | None = Field(default=None, ge=1)
+        note: str | None = None
+
+
+    @app.get("/orders/{oid}")
+    async def get_order(oid: int):
+        row = ORDERS.get(oid)
+        if row is None:
+            raise HTTPException(404, detail="order not found")
+        return row
+
+
+    @app.post("/orders", status_code=201)
+    async def create_order(body: OrderCreate):
+        oid = len(ORDERS) + 1
+        ORDERS[oid] = {"id": oid, **body.model_dump(), "status": "pending"}
+        return ORDERS[oid]
+
+
+    @app.patch("/orders/{oid}")
+    async def edit_order(oid: int, body: OrderPatch):
+        row = ORDERS.get(oid)
+        if row is None:
+            raise HTTPException(404, detail="order not found")
+        row.update(body.model_dump(exclude_unset=True))
+        return row
+
+
+    @app.post("/orders/{oid}/cancel")
+    async def cancel_order(oid: int):
+        row = ORDERS.get(oid)
+        if row is None:
+            raise HTTPException(404, detail="order not found")
+        row["status"] = "cancelled"
+        return row
+  explanation: "Moved order cancellation from `GET` to `POST`, restored `status_code=201` on `POST /orders`, and passed `exclude_unset=True` in `edit_order`."
+  time: O(1)
+  space: O(1)
+pitch_script: "I caught three HTTP contract bugs in the PR: moved order cancellation off `GET` onto `POST` so link scanners cannot cancel orders, added `status_code=201` on creation, and added `exclude_unset=True` so partial updates keep untouched notes intact."
+twist:
+  lc: 9833
+  title: Build a healthcare appointment endpoint implementing GET, PUT, PATCH, and DELETE
+  why: Switching from reviewing verb bugs to authoring all four methods cements the HTTP method contract.
+review:
+  base_code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel, Field
+
+    app = FastAPI()
+
+    ORDERS: dict[int, dict] = {
+        1: {"id": 1, "item": "keyboard", "qty": 1, "note": "gift wrap", "status": "pending"},
+    }
+
+
+    class OrderCreate(BaseModel):
+        item: str
+        qty: int = Field(ge=1)
+        note: str = ""
+
+
+    class OrderPatch(BaseModel):
+        qty: int | None = Field(default=None, ge=1)
+        note: str | None = None
+
+
+    @app.get("/orders/{oid}")
+    async def get_order(oid: int):
+        row = ORDERS.get(oid)
+        if row is None:
+            raise HTTPException(404, detail="order not found")
+        return row
+
+
+    @app.post("/orders", status_code=201)
+    async def create_order(body: OrderCreate):
+        oid = len(ORDERS) + 1
+        ORDERS[oid] = {"id": oid, **body.model_dump(), "status": "pending"}
+        return ORDERS[oid]
+
+
+    @app.patch("/orders/{oid}")
+    async def edit_order(oid: int, body: OrderPatch):
+        row = ORDERS.get(oid)
+        if row is None:
+            raise HTTPException(404, detail="order not found")
+        row.update(body.model_dump(exclude_unset=True))
+        return row
+
+
+    @app.post("/orders/{oid}/cancel")
+    async def cancel_order(oid: int):
+        row = ORDERS.get(oid)
+        if row is None:
+            raise HTTPException(404, detail="order not found")
+        row["status"] = "cancelled"
+        return row
+bugs:
+- line: 30
+  label: Order creation returns 200 instead of 201
+  fails: create order returns 201
+- line: 42
+  label: Partial edit dumps unset defaults and wipes note
+  fails: partial edit keeps untouched fields
+- line: 46
+  label: State-changing cancel endpoint uses GET instead of POST
+  fails: GET cancel is refused
+lab:
+  domain: e-commerce orders
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: create order returns 201
+    steps:
+    - request:
+        method: POST
+        path: /orders
+        body: {item: mug, qty: 2, note: fragile}
+      expect:
+        status: 201
+        json_subset: {id: 2, item: mug, qty: 2, note: fragile, status: pending}
+  - name: partial edit keeps untouched fields
+    steps:
+    - request:
+        method: PATCH
+        path: /orders/1
+        body: {qty: 3}
+      expect:
+        status: 200
+        json_equals: {id: 1, item: keyboard, qty: 3, note: gift wrap, status: pending}
+  - name: GET cancel is refused
+    steps:
+    - request:
+        method: GET
+        path: /orders/1/cancel
+      expect: {status: 405}
+    - request:
+        method: GET
+        path: /orders/1
+      expect:
+        status: 200
+        json_subset: {status: pending}
+    - request:
+        method: POST
+        path: /orders/1/cancel
+      expect:
+        status: 200
+        json_subset: {status: cancelled}
+  - name: unknown order is 404
+    hidden: true
+    steps:
+    - request:
+        method: GET
+        path: /orders/99
+      expect: {status: 404}
