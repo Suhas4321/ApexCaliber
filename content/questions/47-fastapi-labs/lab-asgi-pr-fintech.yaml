@@ -1,0 +1,214 @@
+slug: lab-asgi-pr-fintech
+lc: 9840
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Identify and fix three middleware control-flow defects: returning early without calling call_next, echoing unvalidated request ids, and losing X-Request-ID on unhandled 500 errors."
+  brute_force: "Testing only a happy 200 GET route with a clean X-Request-ID header."
+  brute_force_complexity: "Drops trace headers on 500 crashes, bypasses downstream handlers on specific paths, and reflects malformed client headers."
+  key_insight: "Always forward requests through await call_next(request) wrapped in try/except, validate X-Request-ID against VALID_ID_RE, and attach headers uniformly before returning."
+  real_world: "Fintech payments gateways where observability middleware must never swallow routes or drop trace headers on errors."
+statement:
+  clean: |-
+    An AI-assisted pull request added tracing middleware to a fintech payments API (illustrative). Review the code, flag the risky lines, and patch the middleware so every route and error check passes.
+  oa_story: |-
+    Illustrative PR review: an AI assistant added tracing middleware that bypassed a probe route early, skipped exception handling around downstream calls, and copied arbitrary header values straight back out.
+  trigger_keywords:
+  - "payments API"
+  - "risky"
+  examples:
+  - input: 'GET /payments/probe'
+    output: '200 OK {"service": "payments", "healthy": true}'
+    explanation: Middleware delegates to the route handler instead of returning an incomplete stub early.
+  constraints:
+  - "Requests to /payments/probe reach the route handler rather than being intercepted early"
+  - "Invalid X-Request-ID values are rejected and replaced with a 32-char hex id"
+  - "Unhandled 500 crash paths still return X-Request-ID and Server-Timing"
+constraint_quiz:
+  prompt: Why did `GET /payments/boom` return HTTP `500` without `X-Request-ID` in the broken PR?
+  options:
+  - Because the `RuntimeError` escaped `await call_next(request)` before the header-setting lines ran
+  - Because `JSONResponse` forbids custom headers
+  - Because `boom` is not listed in `VALID_ID_RE`
+  answer: 0
+  explanation: Without a `try/except` block around `call_next`, unhandled exceptions propagate to Starlette's outer handler and bypass post-processing.
+pattern_quiz:
+  prompt: What is wrong with returning a hardcoded response at the top of middleware for `/payments/probe`?
+  options:
+  - It bypasses `call_next`, preventing the real `/payments/probe` handler and its payload from ever running
+  - It breaks Pydantic validation on all routes
+  - It disables `time.perf_counter()`
+  answer: 0
+  explanation: Returning early skips the inner application completely; monitoring probes need the actual route handler response.
+function:
+  name: app
+starter_code: |
+  import re
+  import time
+  import uuid
+  from fastapi import FastAPI, Request
+  from fastapi.responses import JSONResponse
+
+  app = FastAPI()
+  VALID_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
+
+
+  @app.middleware("http")
+  async def trace_middleware(request: Request, call_next):
+      if request.url.path == "/payments/probe":
+          return JSONResponse({"ok": True})
+      rid = request.headers.get("X-Request-ID") or uuid.uuid4().hex
+      started = time.perf_counter()
+      response = await call_next(request)
+      dur_ms = (time.perf_counter() - started) * 1000
+      response.headers["X-Request-ID"] = rid
+      response.headers["Server-Timing"] = f"app;dur={dur_ms:.2f}"
+      return response
+
+
+  @app.get("/payments/probe")
+  async def probe():
+      return {"service": "payments", "healthy": True}
+
+
+  @app.get("/payments/boom")
+  async def boom():
+      raise RuntimeError("ledger timeout")
+hints:
+- "Look at what happens on `/payments/probe`, what happens when `X-Request-ID` is invalid, and what happens when a route raises `RuntimeError`."
+- "Read the Middleware guide in the Docs tab on `call_next` and error propagation."
+- "Remove the early return for `/payments/probe`, validate `X-Request-ID` with `VALID_ID_RE`, and wrap `await call_next(request)` in `try/except`."
+solution:
+  code: |
+    import re
+    import time
+    import uuid
+    from fastapi import FastAPI, Request
+    from fastapi.responses import JSONResponse
+
+    app = FastAPI()
+    VALID_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
+
+
+    @app.middleware("http")
+    async def trace_middleware(request: Request, call_next):
+        raw = request.headers.get("X-Request-ID", "")
+        rid = raw if VALID_ID_RE.fullmatch(raw) else uuid.uuid4().hex
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            response = JSONResponse({"detail": "internal error"}, status_code=500)
+        dur_ms = (time.perf_counter() - started) * 1000
+        response.headers["X-Request-ID"] = rid
+        response.headers["Server-Timing"] = f"app;dur={dur_ms:.2f}"
+        return response
+
+
+    @app.get("/payments/probe")
+    async def probe():
+        return {"service": "payments", "healthy": True}
+
+
+    @app.get("/payments/boom")
+    async def boom():
+        raise RuntimeError("ledger timeout")
+  explanation: "Removed the early return shortcut, validated incoming `X-Request-ID` against `VALID_ID_RE`, and wrapped `await call_next(request)` in `try/except` so headers survive `500` errors."
+  time: O(1)
+  space: O(1)
+pitch_script: "I removed the early return in the middleware so `/payments/probe` actually hits its route handler, validated incoming `X-Request-ID` with `VALID_ID_RE` so malformed values are replaced, and wrapped `call_next` in `try/except` so `X-Request-ID` and `Server-Timing` appear on 500 crashes."
+twist:
+  lc: 9839
+  title: Build a logistics shipment middleware preserving request ids and timing across all paths
+  why: Writing tracing middleware from scratch reinforces header sanitization and exception-safe exit hooks.
+review:
+  base_code: |
+    import re
+    import time
+    import uuid
+    from fastapi import FastAPI, Request
+    from fastapi.responses import JSONResponse
+
+    app = FastAPI()
+    VALID_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
+
+
+    @app.middleware("http")
+    async def trace_middleware(request: Request, call_next):
+        raw = request.headers.get("X-Request-ID", "")
+        rid = raw if VALID_ID_RE.fullmatch(raw) else uuid.uuid4().hex
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            response = JSONResponse({"detail": "internal error"}, status_code=500)
+        dur_ms = (time.perf_counter() - started) * 1000
+        response.headers["X-Request-ID"] = rid
+        response.headers["Server-Timing"] = f"app;dur={dur_ms:.2f}"
+        return response
+
+
+    @app.get("/payments/probe")
+    async def probe():
+        return {"service": "payments", "healthy": True}
+
+
+    @app.get("/payments/boom")
+    async def boom():
+        raise RuntimeError("ledger timeout")
+bugs:
+- line: 13
+  label: Early return intercepts /payments/probe without calling call_next
+  fails: probe reaches route handler
+- line: 15
+  label: Unvalidated X-Request-ID copied directly without checking VALID_ID_RE
+  fails: invalid request id is replaced
+- line: 17
+  label: Unhandled exception escapes call_next without setting X-Request-ID on 500
+  fails: request id present on 500 errors
+lab:
+  domain: fintech payments
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: probe reaches route handler
+    steps:
+    - request:
+        method: GET
+        path: /payments/probe
+        headers: {X-Request-ID: pay-1001}
+      expect:
+        status: 200
+        json_equals: {service: payments, healthy: true}
+        headers: {X-Request-ID: pay-1001}
+  - name: invalid request id is replaced
+    steps:
+    - request:
+        method: GET
+        path: /payments/probe
+        headers: {X-Request-ID: "bad id!"}
+      expect:
+        status: 200
+        headers_match:
+          X-Request-ID: "[0-9a-f]{32}"
+  - name: request id present on 500 errors
+    steps:
+    - request:
+        method: GET
+        path: /payments/boom
+        headers: {X-Request-ID: boom-500}
+      expect:
+        status: 500
+        headers: {X-Request-ID: boom-500}
+  - name: timing header on boom
+    hidden: true
+    steps:
+    - request:
+        method: GET
+        path: /payments/boom
+        headers: {X-Request-ID: boom-h1}
+      expect:
+        status: 500
+        headers_match:
+          Server-Timing: "app;dur=\\d+(\\.\\d+)?"
