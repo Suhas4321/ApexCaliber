@@ -1,0 +1,233 @@
+slug: lab-transactions-pr-depots
+lc: 9866
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch split-transaction and zero-amount validation bugs in a logistics depot credit transfer PR."
+  brute_force: "Testing only valid depot-to-depot transfers and ignoring missing destination rollback behavior."
+  brute_force_complexity: "Commits the source depot deduction permanently whenever the destination lookup raises 404."
+  key_insight: "Reject `amount <= 0` with `422` and keep debit, destination validation, and credit inside one `async with labdb.transaction() as tx:` block."
+  real_world: "Logistics depot credit transfers where regional hub balances must stay conserved across errors."
+statement:
+  clean: |-
+    An AI-assisted pull request implements credit transfers between logistics depots (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: transfers between valid depots looked fine in smoke tests, yet transferring to a decommissioned depot (`404`) still deducted credits from the sending hub.
+  trigger_keywords:
+  - "depots"
+  - "risky"
+  examples:
+  - input: 'POST /depot-transfers {"from_id": "dep_east", "to_id": "dep_missing", "amount": 150}'
+    output: '404 Not Found (dep_east credits remain 500)'
+    explanation: A failed destination lookup leaves the source depot's balance intact.
+  constraints:
+  - "Failed transfers to missing depots leave source depot credits untouched"
+  - "Non-positive transfer amounts return 422 without touching the database"
+  - "Valid transfers move credits cleanly and insufficient funds return 409"
+constraint_quiz:
+  prompt: Why did `dep_east` lose `150` credits even though `POST /depot-transfers` returned `404 Not Found`?
+  options:
+  - "Because the debit committed in a first `transaction()` block before the second `transaction()` block raised `404`"
+  - "Because `404` responses trigger a credit wipe in SQLite"
+  - "Because `UPDATE` statements cannot be rolled back in SQL"
+  answer: 0
+  explanation: "Once the first `async with labdb.transaction()` exited normally, the debit committed permanently before the second block ran."
+pattern_quiz:
+  prompt: "Why did `amount: 0` return `200 OK` instead of `422 Unprocessable Entity`?"
+  options:
+  - "Because `< 0` allowed `0` to pass validation instead of rejecting `<= 0`"
+  - "Because Pydantic `int` fields coerce `0` to `1`"
+  - "Because SQLite `CHECK (credits >= 0)` overrides FastAPI status codes"
+  answer: 0
+  explanation: "Using `< 0` treats zero transfers as valid; `<= 0` rejects both negative and zero transfers."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+  import labdb
+
+  app = FastAPI()
+
+
+  class DepotTransfer(BaseModel):
+      from_id: str
+      to_id: str
+      amount: int
+
+
+  @app.post("/depot-transfers")
+  async def move_credits(body: DepotTransfer):
+      if body.amount < 0:
+          raise HTTPException(422, detail="amount must be positive")
+      async with labdb.transaction() as tx:
+          rc = await tx.execute(
+              "UPDATE depots SET credits = credits - ? WHERE id = ? AND credits >= ?",
+              (body.amount, body.from_id, body.amount),
+          )
+          if rc == 0:
+              raise HTTPException(409, detail="insufficient credits")
+
+      async with labdb.transaction() as tx:
+          dst = await tx.fetchone(
+              "SELECT id FROM depots WHERE id = ?", (body.to_id,)
+          )
+          if dst is None:
+              raise HTTPException(404, detail="destination depot not found")
+          await tx.execute(
+              "UPDATE depots SET credits = credits + ? WHERE id = ?",
+              (body.amount, body.to_id),
+          )
+      return {"from_id": body.from_id, "to_id": body.to_id, "amount": body.amount}
+hints:
+- "Run the missing-destination and non-positive-amount scenarios and check whether depot balances remain conserved."
+- "Read the SQLAlchemy Session Basics and Transactions entries in the Docs tab."
+- "Change `body.amount < 0` to `body.amount <= 0` and merge both `async with labdb.transaction() as tx:` blocks into one single transaction block."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+
+
+    class DepotTransfer(BaseModel):
+        from_id: str
+        to_id: str
+        amount: int
+
+
+    @app.post("/depot-transfers")
+    async def move_credits(body: DepotTransfer):
+        if body.amount <= 0:
+            raise HTTPException(422, detail="amount must be positive")
+        async with labdb.transaction() as tx:
+            rc = await tx.execute(
+                "UPDATE depots SET credits = credits - ? WHERE id = ? AND credits >= ?",
+                (body.amount, body.from_id, body.amount),
+            )
+            if rc == 0:
+                raise HTTPException(409, detail="insufficient credits")
+            dst = await tx.fetchone(
+                "SELECT id FROM depots WHERE id = ?", (body.to_id,)
+            )
+            if dst is None:
+                raise HTTPException(404, detail="destination depot not found")
+            await tx.execute(
+                "UPDATE depots SET credits = credits + ? WHERE id = ?",
+                (body.amount, body.to_id),
+            )
+        return {"from_id": body.from_id, "to_id": body.to_id, "amount": body.amount}
+  explanation: "Validating `amount <= 0` rejects zero transfers, and combining debit, destination check, and credit in one `labdb.transaction()` rolls back the debit if destination lookup fails."
+  time: O(1)
+  space: O(1)
+pitch_script: "I caught two bugs in the depots PR: `< 0` let zero-credit transfers through instead of `422`, and splitting debit and credit across two `labdb.transaction()` blocks leaked debits whenever the destination depot returned `404`."
+twist:
+  lc: 9865
+  title: Build fintech wallet transfers with explicit 400/404/409 handling inside one transaction
+  why: Implementing the full transfer route from scratch reinforces atomic commit and rollback boundaries.
+review:
+  base_code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+
+
+    class DepotTransfer(BaseModel):
+        from_id: str
+        to_id: str
+        amount: int
+
+
+    @app.post("/depot-transfers")
+    async def move_credits(body: DepotTransfer):
+        if body.amount <= 0:
+            raise HTTPException(422, detail="amount must be positive")
+        async with labdb.transaction() as tx:
+            rc = await tx.execute(
+                "UPDATE depots SET credits = credits - ? WHERE id = ? AND credits >= ?",
+                (body.amount, body.from_id, body.amount),
+            )
+            if rc == 0:
+                raise HTTPException(409, detail="insufficient credits")
+            dst = await tx.fetchone(
+                "SELECT id FROM depots WHERE id = ?", (body.to_id,)
+            )
+            if dst is None:
+                raise HTTPException(404, detail="destination depot not found")
+            await tx.execute(
+                "UPDATE depots SET credits = credits + ? WHERE id = ?",
+                (body.amount, body.to_id),
+            )
+        return {"from_id": body.from_id, "to_id": body.to_id, "amount": body.amount}
+bugs:
+- line: 16
+  label: "< 0 accepts zero-credit no-op transfers instead of rejecting <= 0 with 422"
+  fails: non-positive amount returns 422
+- line: 26
+  label: Second labdb.transaction() splits debit commit from credit so 404 leaves source debited
+  fails: missing destination rolls back source debit
+lab:
+  domain: logistics depots
+  fixtures: [sqlite]
+  schema_sql: |
+    CREATE TABLE depots (
+        id TEXT PRIMARY KEY,
+        hub TEXT NOT NULL,
+        credits INTEGER NOT NULL CHECK (credits >= 0)
+    );
+  seed_sql: |
+    INSERT INTO depots (id, hub, credits) VALUES ('dep_east', 'East', 500);
+    INSERT INTO depots (id, hub, credits) VALUES ('dep_west', 'West', 100);
+  rules: []
+  scenarios:
+  - name: missing destination rolls back source debit
+    steps:
+    - request:
+        method: POST
+        path: /depot-transfers
+        body: {from_id: dep_east, to_id: dep_missing, amount: 150}
+      expect:
+        status: 404
+    db_expect:
+    - sql: SELECT id, credits FROM depots ORDER BY id
+      rows: [[dep_east, 500], [dep_west, 100]]
+  - name: non-positive amount returns 422
+    steps:
+    - request:
+        method: POST
+        path: /depot-transfers
+        body: {from_id: dep_east, to_id: dep_west, amount: 0}
+      expect:
+        status: 422
+    db_expect:
+    - sql: SELECT id, credits FROM depots ORDER BY id
+      rows: [[dep_east, 500], [dep_west, 100]]
+  - name: valid depot transfer commits atomically
+    steps:
+    - request:
+        method: POST
+        path: /depot-transfers
+        body: {from_id: dep_east, to_id: dep_west, amount: 200}
+      expect:
+        status: 200
+        json_equals: {from_id: dep_east, to_id: dep_west, amount: 200}
+    db_expect:
+    - sql: SELECT id, credits FROM depots ORDER BY id
+      rows: [[dep_east, 300], [dep_west, 300]]
+  - name: insufficient credits returns 409
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /depot-transfers
+        body: {from_id: dep_east, to_id: dep_west, amount: 900}
+      expect:
+        status: 409
+    db_expect:
+    - sql: SELECT id, credits FROM depots ORDER BY id
+      rows: [[dep_east, 500], [dep_west, 100]]

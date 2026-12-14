@@ -1,0 +1,214 @@
+slug: lab-transactions-wallet-transfer
+lc: 9865
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Execute multi-step wallet debits and credits inside one ACID transaction so any downstream failure rolls back earlier writes cleanly."
+  brute_force: "Calling standalone autocommit updates for debit and credit, or splitting them across separate transaction blocks."
+  brute_force_complexity: "Leaves sender debited when recipient lookup fails, permanently corrupting ledger conservation."
+  key_insight: "Wrap the conditional debit (`WHERE id = ? AND balance >= ?`), recipient existence check, and credit inside one `async with labdb.transaction() as tx:` block."
+  real_world: "Digital wallet and ledger transfers where debits and credits must obey all-or-nothing conservation."
+statement:
+  clean: |-
+    A fintech wallet API (illustrative) stores balances in SQLite (`wallets` table). Fill in the `core` slot to implement `POST /transfers` inside a single `labdb.transaction()` boundary so valid transfers move funds atomically, missing wallets return `404` without debiting anyone, and insufficient funds return `409`.
+  oa_story: |-
+    Illustrative incident: a wallet transfer route debited the sender with autocommit before discovering the recipient wallet ID was closed (`404`), silently burning customer balances.
+  trigger_keywords:
+  - "wallet"
+  - "transfers"
+  examples:
+  - input: 'POST /transfers {"from_id": "alice", "to_id": "bob", "amount": 300}'
+    output: '200 OK {"from_id": "alice", "to_id": "bob", "amount": 300}'
+    explanation: Moves 300 atomically from alice (1000 -> 700) to bob (200 -> 500).
+  - input: 'POST /transfers {"from_id": "alice", "to_id": "nobody", "amount": 300}'
+    output: '404 Not Found (alice balance remains 1000)'
+    explanation: Raising 404 inside the single transaction rolls back alice's debit cleanly.
+  constraints:
+  - "Reject non-positive amount with 422 and self-transfer (`from_id == to_id`) with 400 before modifying rows"
+  - "Return 404 if either source or destination wallet does not exist, leaving all balances unchanged"
+  - "Return 409 if the source wallet exists but has balance < amount"
+  - "Return 200 with from_id, to_id, and amount once both updates commit together"
+constraint_quiz:
+  prompt: Why must `POST /transfers` check recipient existence inside the same `labdb.transaction()` block as the sender debit?
+  options:
+  - "So raising `HTTPException(404)` when the recipient is missing automatically rolls back the sender's debit"
+  - "Because SQLite prevents `SELECT` statements outside `labdb.transaction()`"
+  - "Because FastAPI merges two transactions automatically"
+  answer: 0
+  explanation: "Keeping debit, validation, and credit in one `async with labdb.transaction()` guarantees any exception rolls back the debit."
+pattern_quiz:
+  prompt: Why check `WHERE id = ? AND balance >= ?` inside `tx.execute` instead of reading `balance` in Python first?
+  options:
+  - "It rejects insufficient funds in the same statement as the subtraction, returning `rowcount == 0` cleanly"
+  - "It skips writing to the SQLite database file"
+  - "It bypasses all validation on `amount`"
+  answer: 0
+  explanation: "Combining the balance predicate with the `UPDATE` avoids stale Python checks and exposes success directly via `rowcount`."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+  import labdb
+
+  app = FastAPI()
+
+
+  class TransferIn(BaseModel):
+      from_id: str
+      to_id: str
+      amount: int
+
+
+  # TODO-BEGIN core
+  # TODO: Implement POST /transfers atomically inside one labdb.transaction() block.
+  #       Validate amount > 0 (422), from_id != to_id (400), check wallets (404),
+  #       debit with balance >= amount (409 on insufficient funds), and credit dst.
+  pass
+  # TODO-END core
+
+
+  @app.get("/wallets/{wid}")
+  async def get_wallet(wid: str):
+      row = await labdb.fetchone(
+          "SELECT id, owner, balance FROM wallets WHERE id = ?", (wid,)
+      )
+      if row is None:
+          raise HTTPException(404, detail="wallet not found")
+      return {"id": row[0], "owner": row[1], "balance": row[2]}
+hints:
+- "Test a transfer to a missing `to_id` after `alice` has sufficient balance and verify `alice` keeps her full starting balance."
+- "Review the LabDB `async with labdb.transaction() as tx:` and SQLAlchemy transaction entries in the Docs tab."
+- "Inside `async with labdb.transaction() as tx:`, check `src` exists (`404`), run conditional `UPDATE wallets SET balance = balance - ? WHERE id = ? AND balance >= ?` (`rc == 0` -> `409`), check `dst` exists (`404`, triggers rollback), then credit `dst`."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+
+
+    class TransferIn(BaseModel):
+        from_id: str
+        to_id: str
+        amount: int
+
+
+    # TODO-BEGIN core
+    @app.post("/transfers")
+    async def create_transfer(body: TransferIn):
+        if body.amount <= 0:
+            raise HTTPException(422, detail="amount must be positive")
+        if body.from_id == body.to_id:
+            raise HTTPException(400, detail="self-transfer not allowed")
+        async with labdb.transaction() as tx:
+            src = await tx.fetchone("SELECT id FROM wallets WHERE id = ?", (body.from_id,))
+            if src is None:
+                raise HTTPException(404, detail="source wallet not found")
+            rc = await tx.execute(
+                "UPDATE wallets SET balance = balance - ? WHERE id = ? AND balance >= ?",
+                (body.amount, body.from_id, body.amount),
+            )
+            if rc == 0:
+                raise HTTPException(409, detail="insufficient balance")
+            dst = await tx.fetchone("SELECT id FROM wallets WHERE id = ?", (body.to_id,))
+            if dst is None:
+                raise HTTPException(404, detail="destination wallet not found")
+            await tx.execute(
+                "UPDATE wallets SET balance = balance + ? WHERE id = ?",
+                (body.amount, body.to_id),
+            )
+        return {"from_id": body.from_id, "to_id": body.to_id, "amount": body.amount}
+    # TODO-END core
+
+
+    @app.get("/wallets/{wid}")
+    async def get_wallet(wid: str):
+        row = await labdb.fetchone(
+            "SELECT id, owner, balance FROM wallets WHERE id = ?", (wid,)
+        )
+        if row is None:
+            raise HTTPException(404, detail="wallet not found")
+        return {"id": row[0], "owner": row[1], "balance": row[2]}
+  explanation: "Putting the sender check, conditional debit, recipient existence check, and recipient credit in one `async with labdb.transaction() as tx:` guarantees any `404` or error rolls back the debit cleanly."
+  time: O(1)
+  space: O(1)
+pitch_script: "I placed the source lookup, conditional debit (`balance >= amount`), destination existence check, and credit inside one `async with labdb.transaction()` block so any `404` or error triggers an automatic rollback and preserves total wallet balances."
+twist:
+  lc: 9866
+  title: Review a logistics depots PR that splits debit and credit commits across two transactions
+  why: Spotting split-transaction bugs during PR review prevents silent balance loss on partial failures.
+lab:
+  domain: fintech wallet
+  fixtures: [sqlite]
+  schema_sql: |
+    CREATE TABLE wallets (
+        id TEXT PRIMARY KEY,
+        owner TEXT NOT NULL,
+        balance INTEGER NOT NULL CHECK (balance >= 0)
+    );
+  seed_sql: |
+    INSERT INTO wallets (id, owner, balance) VALUES ('alice', 'Alice', 1000);
+    INSERT INTO wallets (id, owner, balance) VALUES ('bob', 'Bob', 200);
+  rules: []
+  scenarios:
+  - name: atomic transfer updates both wallets
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        body: {from_id: alice, to_id: bob, amount: 300}
+      expect:
+        status: 200
+        json_equals: {from_id: alice, to_id: bob, amount: 300}
+    - request:
+        method: GET
+        path: /wallets/alice
+      expect:
+        status: 200
+        json_equals: {id: alice, owner: Alice, balance: 700}
+    - request:
+        method: GET
+        path: /wallets/bob
+      expect:
+        status: 200
+        json_equals: {id: bob, owner: Bob, balance: 500}
+    db_expect:
+    - sql: SELECT id, balance FROM wallets ORDER BY id
+      rows: [[alice, 700], [bob, 500]]
+  - name: missing destination rolls back source debit
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        body: {from_id: alice, to_id: nobody, amount: 300}
+      expect:
+        status: 404
+    db_expect:
+    - sql: SELECT id, balance FROM wallets ORDER BY id
+      rows: [[alice, 1000], [bob, 200]]
+  - name: insufficient balance returns 409 and changes nothing
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        body: {from_id: alice, to_id: bob, amount: 5000}
+      expect:
+        status: 409
+    db_expect:
+    - sql: SELECT id, balance FROM wallets ORDER BY id
+      rows: [[alice, 1000], [bob, 200]]
+  - name: non-positive amount returns 422
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /transfers
+        body: {from_id: alice, to_id: bob, amount: 0}
+      expect:
+        status: 422
+    db_expect:
+    - sql: SELECT id, balance FROM wallets ORDER BY id
+      rows: [[alice, 1000], [bob, 200]]
