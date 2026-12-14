@@ -1,0 +1,229 @@
+slug: lab-yield-clinic-uow
+lc: 9849
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Manage a request-scoped unit of work with a FastAPI yield dependency so requests commit on success, roll back on error, and always close."
+  brute_force: "Opening a global session at import time or calling close() after yield without try/except/finally."
+  brute_force_complexity: "Leaks open sessions on errors, commits partial data before failures, or mixes callers' state."
+  key_insight: "Instantiate UnitOfWork per request inside try, yield it, commit only after yield returns cleanly, rollback and re-raise in except, and close in finally."
+  real_world: "Healthcare appointment booking services where slot reservation and patient notes must commit or roll back atomically per request."
+statement:
+  clean: |-
+    A healthcare clinic booking service (illustrative) tracks open, committed, rolled-back, and closed unit-of-work objects via `/_stats`. Fill in the `core` slot to implement the per-request resource helper and two booking routes so successful bookings commit, failing bookings roll back without committing, and every request closes cleanly.
+  oa_story: |-
+    Illustrative scenario: a clinic booking API leaked database sessions whenever an invalid slot caused an error, exhausting the pool during morning check-in.
+  trigger_keywords:
+  - "unit-of-work"
+  - "roll back"
+  examples:
+  - input: 'POST /appointments?patient=Asha&slot=09:00'
+    output: '201 Created {"patient": "Asha", "slot": "09:00"} (/_stats: opened=1, committed=1, rolled_back=0, closed=1)'
+    explanation: Normal completion commits once and closes once.
+  - input: 'POST /appointments?patient=Asha&slot=taken'
+    output: '409 Conflict (/_stats: opened=1, committed=0, rolled_back=1, closed=1)'
+    explanation: Raising an error skips commit, runs rollback, and still closes the unit of work.
+  constraints:
+  - "Each booking request opens a fresh unit of work (opened increments by 1 per request)"
+  - "POST /appointments with a valid slot returns 201, saves the booking in APPOINTMENTS, and records committed == 1 and closed == 1"
+  - "POST /appointments with slot='taken' returns 409, leaves APPOINTMENTS empty, and records committed == 0, rolled_back == 1, and closed == 1"
+  - "POST /appointments/crash raises an error (500) and still leaves committed == 0, rolled_back == 1, and closed == 1"
+constraint_quiz:
+  prompt: Why must `uow.close()` live inside a `finally` block in `get_uow`?
+  options:
+  - "Because exceptions raised in the route unwind at `yield`, skipping any plain `close()` line outside `finally`"
+  - "Because Python forbids calling `.close()` inside `try`"
+  - "Because `finally` automatically commits staged changes"
+  answer: 0
+  explanation: "Without `finally`, any `HTTPException(409)` or `RuntimeError` exits the generator at `yield` and leaks the open `UnitOfWork`."
+pattern_quiz:
+  prompt: Where should `uow.commit()` execute so that a failing check in the route never commits partial writes?
+  options:
+  - "Immediately after `yield uow` inside the `try` block"
+  - "Right before `yield uow`"
+  - "Inside the `finally` block"
+  answer: 0
+  explanation: "Running `uow.commit()` right after `yield uow` ensures it executes only when the route finishes without raising an exception."
+function:
+  name: app
+starter_code: |
+  from fastapi import Depends, FastAPI, HTTPException
+
+  app = FastAPI()
+  APPOINTMENTS: list[dict] = []
+  _stats = {"opened": 0, "committed": 0, "rolled_back": 0, "closed": 0}
+
+
+  class UnitOfWork:
+      def __init__(self):
+          _stats["opened"] += 1
+          self.pending: list[dict] = []
+
+      def add(self, item: dict) -> None:
+          self.pending.append(item)
+
+      def commit(self) -> None:
+          _stats["committed"] += 1
+          APPOINTMENTS.extend(self.pending)
+          self.pending.clear()
+
+      def rollback(self) -> None:
+          _stats["rolled_back"] += 1
+          self.pending.clear()
+
+      def close(self) -> None:
+          _stats["closed"] += 1
+
+
+  @app.get("/_stats")
+  async def get_stats():
+      return {"stats": dict(_stats), "count": len(APPOINTMENTS)}
+
+
+  # TODO-BEGIN core
+  # TODO: Implement get_uow() using yield with commit/rollback/close,
+  #       POST /appointments (status 201; 409 if slot == "taken"), and POST /appointments/crash.
+  pass
+  # TODO-END core
+hints:
+- "Look at what `UnitOfWork` tracks: `add()` buffers items until `commit()`, while `rollback()` clears them. When should `commit()` run?"
+- "Use a generator dependency with `try / yield / except / finally`; the Docs tab on Dependencies with yield shows the exact exception-handling pattern."
+- "In `get_uow()`, open `UnitOfWork()`, `yield uow` then `uow.commit()` inside `try`, call `uow.rollback()` and `raise` inside `except Exception`, and call `uow.close()` in `finally`. Wire `POST /appointments` (201, raising 409 when `slot == 'taken'`) and `POST /appointments/crash` (raising `RuntimeError`)."
+solution:
+  code: |
+    from fastapi import Depends, FastAPI, HTTPException
+
+    app = FastAPI()
+    APPOINTMENTS: list[dict] = []
+    _stats = {"opened": 0, "committed": 0, "rolled_back": 0, "closed": 0}
+
+
+    class UnitOfWork:
+        def __init__(self):
+            _stats["opened"] += 1
+            self.pending: list[dict] = []
+
+        def add(self, item: dict) -> None:
+            self.pending.append(item)
+
+        def commit(self) -> None:
+            _stats["committed"] += 1
+            APPOINTMENTS.extend(self.pending)
+            self.pending.clear()
+
+        def rollback(self) -> None:
+            _stats["rolled_back"] += 1
+            self.pending.clear()
+
+        def close(self) -> None:
+            _stats["closed"] += 1
+
+
+    @app.get("/_stats")
+    async def get_stats():
+        return {"stats": dict(_stats), "count": len(APPOINTMENTS)}
+
+
+    # TODO-BEGIN core
+    def get_uow():
+        uow = UnitOfWork()
+        try:
+            yield uow
+            uow.commit()
+        except Exception:
+            uow.rollback()
+            raise
+        finally:
+            uow.close()
+
+
+    @app.post("/appointments", status_code=201)
+    async def create_appointment(patient: str, slot: str, uow: UnitOfWork = Depends(get_uow)):
+        uow.add({"patient": patient, "slot": slot})
+        if slot == "taken":
+            raise HTTPException(409, detail="slot already booked")
+        return {"patient": patient, "slot": slot}
+
+
+    @app.post("/appointments/crash")
+    async def crash_appointment(patient: str = "Ravi", uow: UnitOfWork = Depends(get_uow)):
+        uow.add({"patient": patient, "slot": "10:00"})
+        raise RuntimeError("downstream EHR failure")
+    # TODO-END core
+  explanation: "Wrapping `yield uow` in `try/except/finally` ensures `commit()` runs only when the route returns cleanly, `rollback()` discards staged work on `409` or `500` errors, and `close()` always runs."
+  time: O(1)
+  space: O(1)
+pitch_script: "I built `get_uow` as a `yield` dependency wrapping `UnitOfWork` in `try/except/finally`. Happy requests commit right after `yield`, exceptions trigger `rollback()` and re-raise, and `close()` runs in `finally` on every path."
+twist:
+  lc: 9850
+  title: Review a fintech ledger PR with an import-time session, early commit, and missing finally cleanup
+  why: Spotting premature commits and unclosed yield paths in an existing PR tests the exact same teardown contract.
+lab:
+  domain: healthcare clinic
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: valid booking commits and closes
+    steps:
+    - request:
+        method: POST
+        path: /appointments
+        params: {patient: Asha, slot: "09:00"}
+      expect:
+        status: 201
+        json_equals: {patient: Asha, slot: "09:00"}
+    - request:
+        method: GET
+        path: /_stats
+      expect:
+        status: 200
+        json_equals: {stats: {opened: 1, committed: 1, rolled_back: 0, closed: 1}, count: 1}
+  - name: taken slot rolls back and closes
+    steps:
+    - request:
+        method: POST
+        path: /appointments
+        params: {patient: Asha, slot: taken}
+      expect:
+        status: 409
+    - request:
+        method: GET
+        path: /_stats
+      expect:
+        status: 200
+        json_equals: {stats: {opened: 1, committed: 0, rolled_back: 1, closed: 1}, count: 0}
+  - name: handler crash rolls back and closes
+    steps:
+    - request:
+        method: POST
+        path: /appointments/crash
+      expect:
+        status: 500
+    - request:
+        method: GET
+        path: /_stats
+      expect:
+        status: 200
+        json_equals: {stats: {opened: 1, committed: 0, rolled_back: 1, closed: 1}, count: 0}
+  - name: two requests open two separate units
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /appointments
+        params: {patient: Asha, slot: "09:00"}
+      expect:
+        status: 201
+    - request:
+        method: POST
+        path: /appointments
+        params: {patient: Meera, slot: "11:00"}
+      expect:
+        status: 201
+    - request:
+        method: GET
+        path: /_stats
+      expect:
+        status: 200
+        json_equals: {stats: {opened: 2, committed: 2, rolled_back: 0, closed: 2}, count: 2}
