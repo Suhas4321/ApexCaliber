@@ -1,0 +1,199 @@
+slug: lab-nplusone-pr-manifests
+lc: 9864
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Spot and fix an ORM N+1 query defect in a logistics manifests PR where lazy loading runs inside the response serializer loop."
+  brute_force: "Checking only that GET /manifests returns the expected JSON payload."
+  brute_force_complexity: "Fires 1 + N SQL queries (5 queries for 4 manifests) instead of 2 constant queries."
+  key_insight: "Import and attach selectinload(Manifest.stops) to select(Manifest) so all stops load in one batched IN query."
+  real_world: "Logistics manifest APIs serializing shipments alongside their multi-leg route stops."
+statement:
+  clean: |-
+    An AI-assisted pull request adds a route listing shipping manifests with their stops in a logistics API (illustrative). Read the diff, flag the risky lines, and patch the file so every scenario passes within the query budget.
+  oa_story: |-
+    Illustrative PR review: a logistics manifest list endpoint returned correct JSON in tests yet triggered one query per manifest under load.
+  trigger_keywords:
+  - "shipping manifests"
+  - "query budget"
+  examples:
+  - input: 'GET /manifests'
+    output: '200 OK [{"id": 1, "code": "M-1", "stop_count": 2}, ...] (<= 3 SQL queries)'
+    explanation: Eager-loading stops keeps total SQL queries at 2 for all 4 manifests.
+  constraints:
+  - "GET /manifests returns all 4 manifests ordered by id with their stop_count"
+  - "The entire GET /manifests request runs in at most 3 SQL queries total"
+constraint_quiz:
+  prompt: Why did `GET /manifests` run `5` queries instead of `2` for `4` manifests?
+  options:
+  - "Because reading `m.stops` inside the list comprehension triggered 1 lazy `SELECT` per manifest (`1 + 4 = 5`)"
+  - "Because `order_by(Manifest.id)` runs 4 extra sorts"
+  - "Because SQLAlchemy runs 1 query per stop"
+  answer: 0
+  explanation: "Without eager loading on `select(Manifest)`, touching `m.stops` inside the serializer loop fires one extra `SELECT` per manifest."
+pattern_quiz:
+  prompt: Which change drops the query count from `5` down to `2` without changing the returned JSON?
+  options:
+  - "Add `.options(selectinload(Manifest.stops))` to `select(Manifest)`"
+  - "Move the list comprehension before `s.scalars(...)`"
+  - "Replace `SessionLocal()` with `labdb.engine`"
+  answer: 0
+  explanation: "`selectinload(Manifest.stops)` prefetches all stops for the 4 manifests in one `WHERE manifest_id IN (...)` query."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI
+  from sqlalchemy import ForeignKey, Integer, String, select
+  from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+  import labdb
+
+  app = FastAPI()
+
+
+  class Base(DeclarativeBase):
+      pass
+
+
+  class Manifest(Base):
+      __tablename__ = "manifests"
+      id: Mapped[int] = mapped_column(Integer, primary_key=True)
+      code: Mapped[str] = mapped_column(String)
+      stops: Mapped[list["Stop"]] = relationship(back_populates="manifest")
+
+
+  class Stop(Base):
+      __tablename__ = "stops"
+      id: Mapped[int] = mapped_column(Integer, primary_key=True)
+      manifest_id: Mapped[int] = mapped_column(ForeignKey("manifests.id"))
+      city: Mapped[str] = mapped_column(String)
+      manifest: Mapped["Manifest"] = relationship(back_populates="stops")
+
+
+  @app.get("/manifests")
+  def list_manifests():
+      stmt = select(Manifest).order_by(Manifest.id)
+      with labdb.SessionLocal() as s:
+          rows = s.scalars(stmt).all()
+          return [{"id": m.id, "code": m.code, "stop_count": len(m.stops)} for m in rows]
+hints:
+- "Look at what happens to SQL query counts when `list_manifests` builds its return list across all `rows`."
+- "Read the SQLAlchemy Relationship Loading Techniques entry in the Docs tab."
+- "Import `selectinload` from `sqlalchemy.orm` and attach `.options(selectinload(Manifest.stops))` to `select(Manifest)`."
+solution:
+  code: |
+    from fastapi import FastAPI
+    from sqlalchemy import ForeignKey, Integer, String, select
+    from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, selectinload
+    import labdb
+
+    app = FastAPI()
+
+
+    class Base(DeclarativeBase):
+        pass
+
+
+    class Manifest(Base):
+        __tablename__ = "manifests"
+        id: Mapped[int] = mapped_column(Integer, primary_key=True)
+        code: Mapped[str] = mapped_column(String)
+        stops: Mapped[list["Stop"]] = relationship(back_populates="manifest")
+
+
+    class Stop(Base):
+        __tablename__ = "stops"
+        id: Mapped[int] = mapped_column(Integer, primary_key=True)
+        manifest_id: Mapped[int] = mapped_column(ForeignKey("manifests.id"))
+        city: Mapped[str] = mapped_column(String)
+        manifest: Mapped["Manifest"] = relationship(back_populates="stops")
+
+
+    @app.get("/manifests")
+    def list_manifests():
+        stmt = select(Manifest).options(selectinload(Manifest.stops)).order_by(Manifest.id)
+        with labdb.SessionLocal() as s:
+            rows = s.scalars(stmt).all()
+            return [{"id": m.id, "code": m.code, "stop_count": len(m.stops)} for m in rows]
+  explanation: "Adding `selectinload(Manifest.stops)` loads all stops in 1 batched `IN` query so total queries drop from `5` (`1 + 4`) to `2` (`<= max_queries=3`)."
+  time: O(N)
+  space: O(N)
+pitch_script: "I spotted an N+1 lazy load inside `list_manifests`: fetching 4 manifests triggered 4 extra queries when reading `m.stops`. Importing `selectinload` and adding `.options(selectinload(Manifest.stops))` cut it to 2 constant queries."
+twist:
+  lc: 9863
+  title: Build healthcare clinic doctor-schedule endpoints within a strict query budget
+  why: Writing eager-loaded routes from scratch reinforces constant-query design.
+review:
+  base_code: |
+    from fastapi import FastAPI
+    from sqlalchemy import ForeignKey, Integer, String, select
+    from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, selectinload
+    import labdb
+
+    app = FastAPI()
+
+
+    class Base(DeclarativeBase):
+        pass
+
+
+    class Manifest(Base):
+        __tablename__ = "manifests"
+        id: Mapped[int] = mapped_column(Integer, primary_key=True)
+        code: Mapped[str] = mapped_column(String)
+        stops: Mapped[list["Stop"]] = relationship(back_populates="manifest")
+
+
+    class Stop(Base):
+        __tablename__ = "stops"
+        id: Mapped[int] = mapped_column(Integer, primary_key=True)
+        manifest_id: Mapped[int] = mapped_column(ForeignKey("manifests.id"))
+        city: Mapped[str] = mapped_column(String)
+        manifest: Mapped["Manifest"] = relationship(back_populates="stops")
+
+
+    @app.get("/manifests")
+    def list_manifests():
+        stmt = select(Manifest).options(selectinload(Manifest.stops)).order_by(Manifest.id)
+        with labdb.SessionLocal() as s:
+            rows = s.scalars(stmt).all()
+            return [{"id": m.id, "code": m.code, "stop_count": len(m.stops)} for m in rows]
+bugs:
+- line: 30
+  label: select(Manifest) omits selectinload(Manifest.stops), causing 1+N lazy queries in loop
+  fails: list manifests avoids N+1
+lab:
+  domain: logistics manifests
+  fixtures: [sqlite]
+  schema_sql: |
+    CREATE TABLE manifests (
+        id INTEGER PRIMARY KEY,
+        code TEXT NOT NULL
+    );
+    CREATE TABLE stops (
+        id INTEGER PRIMARY KEY,
+        manifest_id INTEGER NOT NULL REFERENCES manifests(id),
+        city TEXT NOT NULL
+    );
+  seed_sql: |
+    INSERT INTO manifests (id, code) VALUES (1, 'M-1'), (2, 'M-2'), (3, 'M-3'), (4, 'M-4');
+    INSERT INTO stops (id, manifest_id, city) VALUES
+      (1, 1, 'Pune'), (2, 1, 'Mumbai'),
+      (3, 2, 'Delhi'),
+      (4, 3, 'Jaipur'),
+      (5, 4, 'Surat'), (6, 4, 'Vadodara');
+  rules: []
+  scenarios:
+  - name: list manifests avoids N+1
+    steps:
+    - request:
+        method: GET
+        path: /manifests
+      expect:
+        status: 200
+        json_equals:
+        - {id: 1, code: M-1, stop_count: 2}
+        - {id: 2, code: M-2, stop_count: 1}
+        - {id: 3, code: M-3, stop_count: 1}
+        - {id: 4, code: M-4, stop_count: 2}
+    max_queries: 3
