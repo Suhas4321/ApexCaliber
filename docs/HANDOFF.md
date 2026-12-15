@@ -259,3 +259,4 @@ Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-m
 - 15 Dec 2026 · Claude · **WO-D08 reviewed and merged into `main`** (owner yes, local only). Gate 8/8. Page `/data-systems` is live in the app; owner has not yet used it with real progress.
 - 15 Dec 2026 · Claude · **WO-D07b (DDIA overlay for DSA problems) outline approved** (DSA only, no API/UI, drill 10 covered). Antigravity prompt `docs/work-orders/prompts/WO-D07b-antigravity-prompt.md`. Waiting for Antigravity.
 - 15 Dec 2026 · Claude · **Fix WO-F01** (`wo/fix-passed-checks`): lessons whose checks were passed by skip-foundations or by the 11 Dec migration showed "Passed" with no answer and no explanation. A passed check can now be answered again (explanation shows). Data untouched; the owner's DB still has those rows as mastered. Checked on a scratch DB after calling fast-track.
+- 15 Dec 2026 · Claude · **WO-F01 merged** into main as `c9eb15e` (local, not pushed).
