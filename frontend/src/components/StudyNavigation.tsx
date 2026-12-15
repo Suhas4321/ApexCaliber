@@ -10,7 +10,7 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { AnimatePresence, motion } from 'motion/react'
-import { BarChart3, BookOpen, ChevronRight, Code2, Home, ListChecks, Lock, Menu, ScanSearch, Terminal, X } from 'lucide-react'
+import { BarChart3, BookOpen, ChevronRight, Code2, Database, Home, ListChecks, Lock, Menu, ScanSearch, Terminal, X } from 'lucide-react'
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { api } from '../api/client'
@@ -141,6 +141,7 @@ export function AppSidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: (
           })}
 
           {group('Tools')}
+          {item(<Database size={18} />, 'Data Systems', '/data-systems', { current: pathname === '/data-systems' })}
           {item(<ScanSearch size={18} />, 'Pattern finder', '/finder', { current: pathname === '/finder' })}
           <RailTip rail={rail} label="Cheat sheets">
             <button type="button" onClick={() => { onNavigate?.(); openGuide(worldId) }} className="ds-nav-item w-full text-left" aria-label={rail ? 'Cheat sheets' : undefined}>
