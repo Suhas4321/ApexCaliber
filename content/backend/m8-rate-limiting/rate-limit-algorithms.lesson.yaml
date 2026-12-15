@@ -3,7 +3,7 @@ track: backend
 module: backend-m8
 title: "Rate limiters: fixed window, token bucket, and sliding window"
 summary: "Naive fixed-window counters permit 2x traffic bursts across minute boundaries. Compare fixed windows, token buckets, and sliding-window logs, and drive deterministic refill tests with a monotonic virtual clock."
-tier: B
+tier: A
 level: builder
 fast_track: true
 position: 1
@@ -110,15 +110,11 @@ annotated_example:
     note: Proceeds to handler only when 1 token was deducted cleanly.
 
 visual:
-  intro: "Requests accepted in the `t=9s` then `t=11s` boundary test (`3` calls at `t=9s`, `3` calls at `t=11s`) under fixed 10s window vs token bucket (`capacity=3, rate=0.5/s`)."
-  figure:
-    kind: bars
-    alt: "Requests allowed across a 2-second boundary (3 at t=9s and 3 at t=11s): fixed window allows 6 requests due to boundary reset, whereas token bucket refills only 1 token in 2s and limits total to 4."
-    caption: "Requests allowed across t=9s + t=11s edge (capacity=3, rate=0.5/s)."
-    unit: plain
-    bars:
-    - {label: "fixed 10s window", value: 6}
-    - {label: "token bucket", value: 4}
+  intro: "Pick a traffic pattern and a limiter, then step through the requests. Start with the first pattern, three requests at 9 seconds and three at 11 seconds, and compare what each limiter lets through."
+  simulator:
+    component: RateLimiterSimulator
+    alt: "Interactive request timeline. Pick a traffic pattern and a limiter (fixed window, token bucket or sliding window log), step through the requests, and see which are allowed, which get a 429 with Retry-After, and the busiest 2-second span."
+    config: {}
   predict:
   - prompt: "A token bucket (`CAP = 3`, `RATE = 0.5/s`) uses `time.time()` instead of `labclock.now()` (or `time.monotonic()`). A test sends 3 requests, pauses the simulated clock for `6s`, and checks `tokens`. Even ignoring wall-clock skew in production, why is `time.time()` unsafe for elapsed math?"
     choices:
@@ -186,6 +182,14 @@ deck:
   followup:
     question: What should `Retry-After` report on a rejected `429` from a token bucket?
     answer: Round up `(1.0 - tokens) / rate` (`math.ceil`) with a floor of `1` so retrying after `Retry-After` seconds succeeds cleanly.
+- level: scale
+  question: What changes when the limiter runs in many worker processes instead of one?
+  weak: Each worker keeps its own counter and the limits add up correctly.
+  s15: A per-process dict gives every worker its own bucket, so the real limit is the limit times the worker count; the state has to live in one shared store such as Redis and be updated atomically.
+  s45: With four workers and a per-process bucket of 3, a caller can get about 12 requests through, because each worker counts alone. Put `(tokens, last_ts)` or the sorted set of timestamps in Redis, and make the read, refill and spend one atomic step (a Lua script, or a transaction), otherwise two workers can both see one token and both spend it.
+  followup:
+    question: Why is the read-then-write version of a Redis bucket still wrong under concurrency?
+    answer: Two workers can read the same token count before either writes, so both allow the request; the check and the spend must be one atomic operation.
 
 docs_card:
   title: Sliding Window ZSETs & Retry-After
@@ -217,12 +221,11 @@ resources:
   minutes: 5
 
 deeper:
-  summary: Tier B model scope ahead of `RateLimiterSimulator`, plus distributed multi-worker Redis token buckets.
+  summary: What changes when the limiter runs across many worker processes.
   minutes: 2
   text: |-
     **Distributed workers.** Across multiple worker processes, store `(tokens, last_ts)` in Redis updated atomically (e.g. via Redis Lua scripts in production, or a Redis `ZSET` pipeline) instead of a per-process Python dict `BUCKETS`.
 
-    **Interactive simulator note.** This lesson currently ships at Tier B ahead of the planned `RateLimiterSimulator`.
 
 practice:
   signals:

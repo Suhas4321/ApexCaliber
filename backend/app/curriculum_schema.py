@@ -597,11 +597,16 @@ class IsolationConfig(Strict):
     level: Literal["read-uncommitted", "read-committed", "repeatable-read", "serializable"] = "read-committed"
 
 
+class RateLimiterConfig(Strict):
+    scenario: Literal["edge-burst", "steady", "flood"] = "edge-burst"
+    policy: Literal["fixed", "bucket", "sliding"] = "fixed"
+
+
 class Simulator(Strict):
     component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator",
                        "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator", "PageFaultSimulator", "HolBlockingSimulator",
                        "TlsHandshakeStepper", "UrlJourneySimulator", "TcpLifecycleSimulator",
-                       "QueryPipelineStepper", "JoinMatchSimulator", "WindowFunctionStepper", "BPlusTreeSimulator", "IsolationTimeline"]
+                       "QueryPipelineStepper", "JoinMatchSimulator", "WindowFunctionStepper", "BPlusTreeSimulator", "IsolationTimeline", "RateLimiterSimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -631,6 +636,8 @@ class Simulator(Strict):
             BPlusTreeConfig.model_validate(self.config)
         elif self.component == "IsolationTimeline":
             IsolationConfig.model_validate(self.config)
+        elif self.component == "RateLimiterSimulator":
+            RateLimiterConfig.model_validate(self.config)
         return self
 
 
