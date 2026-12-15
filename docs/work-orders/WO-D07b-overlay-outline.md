@@ -1,6 +1,6 @@
-# WO-D07b: DDIA chapter overlay for DSA problems (OUTLINE, waiting for owner approval)
+# WO-D07b: DDIA chapter overlay for DSA problems (OUTLINE, approved)
 
-> **Status: outline written 15 Dec 2026 by Claude.** This is the "overlay" half of WO-D07 ([order](./WO-D07-fintech-drill-packs-and-overlays.md) § 0, spec 5). Plan: [06](../curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) § 3.5 and digest § 4 ("DSA track" row).
+> **Status: outline written 15 Dec 2026 by Claude; owner approved all 3 recommended answers 15 Dec 2026; Antigravity prompt: [prompts/WO-D07b-antigravity-prompt.md](./prompts/WO-D07b-antigravity-prompt.md).** This is the "overlay" half of WO-D07 ([order](./WO-D07-fintech-drill-packs-and-overlays.md) § 0, spec 5). Plan: [06](../curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) § 3.5 and digest § 4 ("DSA track" row).
 > **Who:** Antigravity implements (schema, validator rule, test, the mapping file); Claude reviews every mapping line. **Branch:** `wo/d07b-overlay`. **Never touch** `backend/patternforge.db`; no DSA file is edited.
 
 ## What it is
