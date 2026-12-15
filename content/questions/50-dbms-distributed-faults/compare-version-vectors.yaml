@@ -1,0 +1,175 @@
+slug: compare-version-vectors
+lc: 9964
+citadel_id: sql_dbms
+brick_layer: 2
+runner_type: python_practical
+concept:
+  problem_it_solves: Two replicas hold different versions of one value. The store has to decide whether
+    one version is newer or whether the two writes happened independently and need a merge.
+  brute_force: Compare the sums of the counters. It declares a winner even for concurrent writes, which
+    loses data.
+  brute_force_complexity: O(K), and wrong for concurrent versions.
+  key_insight: A version vector `a` is before `b` only if every counter in `a` is at most the matching
+    counter in `b`. If each has a counter the other lacks, they are concurrent. A missing key counts as
+    0.
+  real_world: Leaderless and multi-leader stores such as Dynamo-style systems detect conflicts this way.
+statement:
+  clean: |
+    Compare two version vectors: `compare_vectors(a: dict, b: dict) -> str`.
+
+    Each vector maps a replica name to a non-negative counter. A name that is missing counts as 0.
+
+    Return:
+    - `"equal"` if every counter is the same;
+    - `"before"` if `a` is at most `b` in every position and they are not equal;
+    - `"after"` if `b` is at most `a` in every position and they are not equal;
+    - `"concurrent"` otherwise.
+  oa_story: |
+    **Sync ticket: which edit is newer?**
+
+    Two devices edited the same note offline. Decide for the sync service whether one edit already includes the other or both need a merge.
+  trigger_keywords:
+  - compare_vectors
+  - concurrent
+  - before
+  examples:
+  - input: 'a = {''a'': 2, ''b'': 1}, b = {''a'': 2, ''b'': 3}'
+    output: '''before'''
+    explanation: a is not larger anywhere, and smaller in b.
+  - input: 'a = {''a'': 2, ''b'': 1}, b = {''a'': 1, ''b'': 3}'
+    output: '''concurrent'''
+    explanation: Each has a counter the other lacks.
+  constraints:
+  - 0 <= number of replicas <= 100
+  - counters are integers >= 0
+constraint_quiz:
+  prompt: 'Vector a is {x: 1} and vector b is {x: 1, y: 0}. What is the result?'
+  options:
+  - equal
+  - before
+  - after
+  - concurrent
+  answer: 0
+  explanation: A missing key counts as 0, so the vectors are the same.
+pattern_quiz:
+  prompt: Why compare every position instead of the totals?
+  options:
+  - Totals can hide that each side has an update the other lacks
+  - Totals are slower
+  - Totals are not integers
+  - No reason
+  answer: 0
+  explanation: Concurrent writes can have equal or ordered totals.
+function:
+  name: compare_vectors
+  params:
+  - name: a
+  - name: b
+starter_code: |
+  class Solution:
+      def compare_vectors(self, a: dict, b: dict) -> str:
+          # Return one of: equal, before, after, concurrent.
+          pass
+tests:
+- args:
+  - a: 2
+    b: 1
+  - a: 2
+    b: 3
+  expected: before
+- args:
+  - a: 2
+    b: 1
+  - a: 1
+    b: 3
+  expected: concurrent
+- args:
+  - a: 1
+  - a: 1
+  expected: equal
+- args:
+  - {}
+  - a: 1
+  expected: before
+- args:
+  - a: 3
+  - {}
+  expected: after
+- args:
+  - a: 1
+    b: 0
+  - a: 1
+  expected: equal
+- args:
+  - a: 2
+  - b: 1
+  expected: concurrent
+visualize_test: 0
+hints:
+- Take the union of the keys, and treat a missing key as 0.
+- 'Check two things separately: is every counter of a at most b, and is every counter of b at most a.'
+- If both are true the vectors are equal. If neither is true they are concurrent.
+solution:
+  code: |
+    class Solution:
+        def compare_vectors(self, a: dict, b: dict) -> str:
+            keys = set(a) | set(b)
+            a_le_b = all(a.get(k, 0) <= b.get(k, 0) for k in keys)
+            b_le_a = all(b.get(k, 0) <= a.get(k, 0) for k in keys)
+            if a_le_b and b_le_a:
+                return "equal"
+            if a_le_b:
+                return "before"
+            if b_le_a:
+                return "after"
+            return "concurrent"
+  explanation: Use the union of the keys. If `a` is at most `b` everywhere and `b` is at most `a` everywhere,
+    they are equal. Only the first means before, only the second means after, and neither means concurrent.
+  time: O(K) for K replica names
+  space: O(K)
+pitch_script: |
+  **(Clarify)** "Missing keys are zero. Four answers."
+
+  **(Basement Insight)** "Newer means at least as large everywhere. If each side has something the other lacks, they did not see each other."
+
+  **(Solution)** "Two all() checks on the union of keys."
+
+  **(Complexity)** "O(K)."
+twist:
+  lc: 9965
+  title: Merging Version Vectors
+  why: After a conflict is resolved, the new vector is the per-key maximum of both, plus the resolver's
+    own increment.
+viz:
+  title: Version vectors
+stories:
+- id: vv-bug
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: Last Write Won And Dropped An Edit
+  context: Two devices edited a note offline and a timestamp picked the winner.
+  trap: One edit vanished without a trace.
+  resolution: Version vectors showed the edits were concurrent and the app merged them.
+  takeaway: Concurrent writes need a merge, not a winner.
+- id: vv-wrong
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: Comparing Counter Totals
+  context: A first version compared the sums of the counters.
+  trap: Concurrent edits with equal sums were treated as the same.
+  resolution: Comparing every position fixed it.
+  takeaway: Order is a per-position question.
+- id: vv-win
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: Conflicts Became Visible
+  context: A replicated store kept a vector per key.
+  trap: Reads returned both versions when they were concurrent.
+  resolution: The app merged them with a rule for its data.
+  takeaway: Detect conflicts, then decide how to merge.
+complexity_story:
+  trigger: 0 <= number of replicas <= 100
+  title: Why two all() checks decide the order
+  summary: One pass over the union of `K` names answers whether `a <= b` and whether `b <= a`, so the
+    comparison is `O(K)` time and space.
+  rule: Treat missing keys as 0, then compare in both directions.

@@ -1,0 +1,215 @@
+slug: apply-changes-once
+lc: 9972
+citadel_id: sql_dbms
+brick_layer: 2
+runner_type: python_practical
+concept:
+  problem_it_solves: A follower reads a change stream that can repeat or reorder records after a restart.
+    It must end with the same state as if each change was applied once, in order.
+  brute_force: Apply every record as it arrives. A repeated or late record can overwrite newer state.
+  brute_force_complexity: O(N), and wrong after a redelivery.
+  key_insight: Each change has a sequence number per key. Remember the highest number applied for each
+    key and ignore any record that is not higher.
+  real_world: Idempotent consumers of change streams and message queues.
+statement:
+  clean: |
+    Apply a change stream: `apply_changes(events: list) -> dict`.
+
+    Each event is `{"key": str, "seq": int, "op": "put" or "delete", "value": any}`. Sequence numbers start at 1 and rise for each key. The same event may be delivered more than once, and an older event may arrive after a newer one.
+
+    Apply an event only if its `seq` is higher than every `seq` already applied for that key. A `put` sets the value, and a `delete` removes the key.
+
+    Return the final dictionary of keys and values.
+  oa_story: |
+    **Platform ticket: make the consumer safe to restart**
+
+    The cache consumer crashed and replayed some records. Make it end with the right state anyway.
+  trigger_keywords:
+  - apply_changes
+  - seq
+  - delete
+  examples:
+  - input: events = [{'key':'a','seq':2,'op':'put','value':2},{'key':'a','seq':1,'op':'put','value':1}]
+    output: '{''a'': 2}'
+    explanation: The late seq 1 is ignored.
+  constraints:
+  - 0 <= len(events) <= 10,000
+  - seq >= 1
+constraint_quiz:
+  prompt: A delete with seq 4 arrives, then a put with seq 3 arrives for the same key. What is the final
+    state for the key?
+  options:
+  - Absent
+  - The put's value
+  - Both
+  - An error
+  answer: 0
+  explanation: The put with seq 3 is older than the applied seq 4 and is ignored.
+pattern_quiz:
+  prompt: Why track the highest seq per key rather than one global number?
+  options:
+  - Order is only defined within a key
+  - It is shorter
+  - Keys have no order
+  - It is required by Python
+  answer: 0
+  explanation: Different keys can be processed independently.
+function:
+  name: apply_changes
+  params:
+  - name: events
+starter_code: |
+  class Solution:
+      def apply_changes(self, events: list) -> dict:
+          # Return the final key to value state.
+          pass
+tests:
+- args:
+  - - key: a
+      seq: 1
+      op: put
+      value: 1
+    - key: a
+      seq: 2
+      op: put
+      value: 2
+  expected:
+    a: 2
+- args:
+  - - key: a
+      seq: 1
+      op: put
+      value: 1
+    - key: a
+      seq: 2
+      op: put
+      value: 2
+    - key: a
+      seq: 2
+      op: put
+      value: 2
+    - key: a
+      seq: 1
+      op: put
+      value: 1
+  expected:
+    a: 2
+- args:
+  - - key: a
+      seq: 1
+      op: put
+      value: 1
+    - key: b
+      seq: 1
+      op: put
+      value: 5
+    - key: a
+      seq: 2
+      op: delete
+      value: null
+  expected:
+    b: 5
+- args:
+  - - key: a
+      seq: 3
+      op: put
+      value: 9
+    - key: a
+      seq: 2
+      op: put
+      value: 4
+  expected:
+    a: 9
+- args:
+  - []
+  expected: {}
+- args:
+  - - key: k
+      seq: 1
+      op: put
+      value: 1
+    - key: k
+      seq: 2
+      op: delete
+      value: null
+    - key: k
+      seq: 2
+      op: delete
+      value: null
+    - key: k
+      seq: 3
+      op: put
+      value: 7
+  expected:
+    k: 7
+visualize_test: 0
+hints:
+- An event that is not newer than the last one applied for its key does nothing.
+- Keep a second dictionary with the last sequence number applied for each key.
+- Update the stored sequence number only when you apply an event.
+solution:
+  code: |
+    class Solution:
+        def apply_changes(self, events: list) -> dict:
+            state = {}
+            last_seq = {}
+            for event in events:
+                key = event["key"]
+                if event["seq"] <= last_seq.get(key, 0):
+                    continue
+                last_seq[key] = event["seq"]
+                if event["op"] == "delete":
+                    state.pop(key, None)
+                else:
+                    state[key] = event["value"]
+            return state
+  explanation: Keep the state and the last applied sequence number per key. Skip any event whose number
+    is not higher. A delete removes the key, and a later put can create it again.
+  time: O(N)
+  space: O(K) for K keys
+pitch_script: |
+  **(Clarify)** "Repeats and late records must not change the final state."
+
+  **(Basement Insight)** "Per-key sequence numbers make the consumer idempotent."
+
+  **(Solution)** "State dict plus last-seq dict, skip anything not higher."
+
+  **(Complexity)** "O(N)."
+twist:
+  lc: 9973
+  title: Idempotent Counter Changes
+  why: Changes such as add 10 are not safe to repeat. The twist applies deltas once using the same per-key
+    sequence rule.
+viz:
+  title: Idempotent consumer
+stories:
+- id: ap-bug
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: A Replay Doubled A Counter
+  context: A consumer crashed and restarted from an earlier position.
+  trap: It applied the same increments again.
+  resolution: Per-key sequence numbers made the repeats no-ops.
+  takeaway: At-least-once delivery needs idempotent consumers.
+- id: ap-wrong
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: Applying Records In Arrival Order
+  context: A cache consumer applied each record when it arrived.
+  trap: A late old record overwrote a newer value.
+  resolution: Records were compared by sequence number first.
+  takeaway: Arrival order is not event order.
+- id: ap-win
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: The Follower Became Restartable
+  context: A follower stored its last applied position and sequence numbers.
+  trap: A restart no longer needed a manual repair.
+  resolution: It resumed from its position and skipped repeats.
+  takeaway: Store progress with the state.
+complexity_story:
+  trigger: 0 <= len(events) <= 10,000
+  title: Why per-key sequence numbers make repeats harmless
+  summary: Comparing each event with one stored number per key costs `O(1)`, so applying `N` events is
+    `O(N)` time and `O(K)` space for `K` keys.
+  rule: Apply an event only if its sequence number is higher than the last one applied for the key.

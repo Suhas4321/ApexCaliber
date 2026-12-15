@@ -1,0 +1,170 @@
+id: dbms-m12-two-phase-commit-sagas
+track: dbms
+module: dbms-m12
+title: "Two-phase commit and sagas: one outcome across services"
+summary: Two-phase commit makes nodes commit or abort together, but can leave them stuck if the coordinator fails at the wrong moment. A saga runs local steps and undoes finished ones with compensations.
+tier: B
+level: advanced
+position: 4
+minutes: 8
+prereqs: [dbms-m7-acid]
+see_also: [dbms-m12-unreliable-networks-timeouts]
+as_of: 2026-12
+sources:
+- title: PostgreSQL docs, "PREPARE TRANSACTION"
+  url: https://www.postgresql.org/docs/current/sql-prepare-transaction.html
+- title: 'microservices.io, "Pattern: Saga"'
+  url: https://microservices.io/patterns/data/saga.html
+
+question: "An order must reserve stock in one service and charge a card in another. If the charge works and the reservation fails, who undoes the charge, and what if the coordinator dies in the middle?"
+
+idea:
+  text: |-
+    **Two-phase commit** (2PC) gets several nodes to agree on one outcome. In phase one the coordinator asks each participant to **prepare**, and each votes yes or no. In phase two it sends **commit** if every vote was yes, and **abort** otherwise.
+
+    A participant that voted yes must wait for the decision. It cannot commit or abort alone, and it keeps its locks. If the coordinator dies before the decision, those participants are **in doubt** and blocked.
+
+    A **saga** avoids a global lock. Each service runs a local transaction. If a later step fails, earlier steps are undone by **compensations**, which are new transactions such as a refund.
+  figure:
+    kind: flow
+    alt: "The coordinator asks three participants to prepare, collects yes votes and then crashes before sending the decision. The three participants are left waiting."
+    caption: "Two-phase commit: a crash between the votes and the decision leaves yes-voters blocked."
+    motion: dot
+    nodes:
+    - {id: c, label: Coordinator, sub: "collects votes"}
+    - {id: p1, label: Participant 1, sub: voted yes}
+    - {id: p2, label: Participant 2, sub: voted yes, accent: true}
+    - {id: p3, label: Participant 3, sub: voted yes}
+    edges:
+    - {from: c, to: p1, label: prepare}
+    - {from: c, to: p2, label: prepare}
+    - {from: c, to: p3, label: prepare}
+
+analogy:
+  text: |-
+    A group booking: a travel agent asks the hotel, the airline and the taxi firm to hold their parts. Each says "held, tell me yes or no".
+
+    If the agent vanishes after everyone said yes, all three keep the room, the seat and the car on hold and nobody can release them.
+  breaks: Holds in a real database are locks on rows. Waiting participants block other transactions, not just one booking.
+
+example:
+  text: |-
+    This model decides the outcome from the votes and the moment of the crash. If the coordinator crashes before it records a decision, nobody can decide, and every participant that voted yes is blocked.
+
+    If the decision was recorded first, the coordinator can resend it after it restarts.
+  figure:
+    kind: code
+    lang: python
+    alt: "Python function that returns the decision and the blocked participants for a list of votes, with or without a coordinator crash before the decision."
+    caption: "Run for this lesson (Python 3). Three yes votes with an early crash print (None, [0, 1, 2]); a no vote without a crash prints ('abort', [])."
+    code: |-
+      def commit_round(votes, crash_before_decision):
+          if crash_before_decision:
+              blocked = [i for i, v in enumerate(votes) if v == "yes"]
+              return None, blocked
+          ok = all(v == "yes" for v in votes)
+          return ("commit" if ok else "abort"), []
+
+      print(commit_round(["yes", "yes", "yes"], True))
+      print(commit_round(["yes", "no"], False))
+
+visual:
+  intro: A saga for the order. Each local step has a compensation. The failed step is not compensated, because it did not finish.
+  figure:
+    kind: table
+    alt: "A saga with steps reserve, charge and ship. Ship fails, so the saga runs undo_charge and then undo_reserve, in reverse order."
+    caption: "Saga run: step 3 fails, completed steps are undone in reverse order."
+    tables:
+    - title: "order saga"
+      columns: [step, result, then]
+      highlight: [then]
+      rows:
+      - cells: ["reserve stock", "done", "undo_reserve if needed"]
+      - cells: ["charge card", "done", "undo_charge if needed"]
+      - cells: ["ship", "failed", "run undo_charge, then undo_reserve"]
+  predict:
+  - prompt: "In a saga, the charge step succeeded and the ship step failed. What runs?"
+    choices:
+    - "undo_charge, then undo_reserve, in reverse order of the completed steps"
+    - "undo_ship, then undo_charge"
+    - "Nothing, the transaction rolls back by itself"
+    answer: 0
+    reveal: "Only completed steps are compensated, newest first. There is no automatic rollback, because each step already committed in its own service."
+  - prompt: "A participant voted yes in two-phase commit, then the coordinator crashed before sending any decision. What can the participant do alone?"
+    choices:
+    - "Nothing safe: it must wait, holding its locks, until it learns the decision"
+    - "Abort, because the coordinator is gone"
+    - "Commit, because it voted yes"
+    answer: 0
+    reveal: "It has promised to follow the decision and does not know it. Committing could be wrong if another participant voted no. Aborting could be wrong if the coordinator had decided to commit."
+
+real_life:
+  use: |-
+    PostgreSQL supports the participant side of 2PC with `PREPARE TRANSACTION`. Its docs warn against leaving transactions prepared for a long time, because they keep their locks and hold back cleanup by VACUUM. The docs suggest keeping the feature off with `max_prepared_transactions` set to 0 unless an external transaction manager needs it.
+
+    Most service-to-service systems use sagas instead, with every step and every compensation safe to repeat (see the lesson on timeouts), often driven by a durable workflow.
+  story:
+    label: illustrative
+    text: |-
+      A travel app charged a card and then failed to book the hotel. The first version had no refund path, so support refunded by hand.
+
+      The rebuilt flow stored each step, ran a refund as the compensation for the charge, and used one idempotency key per step so a retried refund did not pay out twice.
+
+engineer_note: 'Say "two-phase commit gives one outcome across nodes but blocks if the coordinator dies after the votes, so across services I use sagas with a compensation and an idempotency key for each step." This model has no timeouts, recovery log or partial failures of participants.'
+
+checks:
+- prompt: "A saga's compensation for `charge` is a refund. The refund call times out and is retried. What must be true?"
+  choices:
+  - "The refund must be idempotent, so the retry does not refund twice"
+  - "Nothing, a refund can run any number of times"
+  - "The charge must be repeated"
+  answer: 0
+  explanation: Compensations are ordinary calls over an unreliable network. A retried refund that runs twice pays out twice, so it needs a key like any other effect.
+- prompt: "Why does a saga not give the isolation of a single transaction?"
+  choices:
+  - "Each step commits on its own, so other requests can see the partial state before the saga finishes or is undone"
+  - "Sagas use weaker locks"
+  - "Sagas skip the commit"
+  answer: 0
+  explanation: ACID-style isolation feels like a given. In a saga the stock is reserved and visible before the charge, and a rollback is another set of changes, not an erase.
+
+deck:
+- level: core
+  question: How does two-phase commit work, and where does it block?
+  weak: It commits two times.
+  s15: "The coordinator collects prepare votes, then sends commit if all voted yes and abort otherwise. Yes-voters block if the coordinator dies before the decision."
+  s45: |-
+    In phase one each participant makes its changes durable and votes. In phase two the coordinator sends the decision, which must be recorded durably before it is sent. A participant that voted yes has promised to follow the decision, so if the coordinator disappears first, it must wait, holding locks, until it learns the outcome.
+  followup:
+    question: What fixes the blocking?
+    answer: A recovered coordinator that reads its log and resends the decision, or a replicated coordinator built on consensus.
+- level: why
+  question: What is a saga and what does it give up?
+  weak: A long transaction.
+  s15: "A chain of local transactions with a compensation for each. It gives up isolation and atomic rollback."
+  s45: |-
+    Each service commits its step at once, so no cross-service lock is held. If a later step fails, the saga runs compensations for the steps that finished, in reverse order. Other requests may see partial state in between, and a compensation can fail too, so steps and compensations must be safe to retry.
+  followup:
+    question: What if a compensation cannot undo the step?
+    answer: Design the step so it can be undone, for example hold funds instead of capturing them, or send a correcting event.
+- level: tradeoff
+  question: When would you use 2PC instead of a saga?
+  weak: Always 2PC, it is stricter.
+  s15: "When all parts are databases that support it, the transaction is short, and blocking is acceptable. Otherwise use a saga."
+  s45: |-
+    Two-phase commit gives atomic outcomes and isolation inside one coordinated transaction, which suits a few trusted databases under one operator. It needs a coordinator that must not disappear, and it holds locks during the vote. Across services, teams or third-party APIs, sagas avoid the shared lock and fit systems that cannot join a distributed transaction.
+  followup:
+    question: What do you need for either?
+    answer: Idempotent steps, since messages can be repeated.
+
+resources:
+- title: PostgreSQL docs, "PREPARE TRANSACTION"
+  url: https://www.postgresql.org/docs/current/sql-prepare-transaction.html
+  kind: docs
+  level: advanced
+  minutes: 10
+- title: 'microservices.io, "Pattern: Saga"'
+  url: https://microservices.io/patterns/data/saga.html
+  kind: article
+  level: builder
+  minutes: 10

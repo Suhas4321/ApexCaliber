@@ -1,0 +1,171 @@
+id: dbms-m12-unreliable-networks-timeouts
+track: dbms
+module: dbms-m12
+title: "Unreliable networks: a timeout is not a failure"
+summary: When a reply does not arrive, the caller cannot tell whether the request was lost, is still running or already ran. A retry can therefore run an effect twice, unless the request carries an id that the receiver remembers.
+tier: B
+level: advanced
+position: 1
+minutes: 7
+prereqs: [dbms-m8-replication]
+see_also: [backend-m8-timeouts-retries-backoff]
+as_of: 2026-12
+sources:
+- title: Amazon Builders' Library, "Timeouts, retries and backoff with jitter"
+  url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+- title: Stripe API docs, "Idempotent requests"
+  url: https://docs.stripe.com/api/idempotent_requests
+
+question: "A payment request times out, so the client sends it again, and the customer is charged twice. The server never crashed. What did the timeout actually tell the client?"
+
+idea:
+  text: |-
+    A network can **lose**, **delay**, **duplicate** and **reorder** messages. From the caller's side, a missing reply looks the same in every case: the request never arrived, the server is slow, or the server finished and the reply was lost.
+
+    A **timeout** is a guess that the answer will not come. It is not proof that the request did nothing.
+
+    So a retry can run an effect twice. The fix is an **idempotency key**: an id the client creates once and sends with every try. The server stores the id with the result and returns that result for a repeat.
+  figure:
+    kind: flow
+    alt: "A client sends a charge request. The server runs it, but the reply is lost. The client times out and sends the same request again. The server sees the same key and returns the stored result instead of charging again."
+    caption: "The reply is lost, not the request. Without a key the retry charges twice."
+    motion: dot
+    nodes:
+    - {id: c, label: Client, sub: "sends key k1"}
+    - {id: s, label: Server, sub: "runs the charge", accent: true}
+    - {id: st, label: Result store, sub: "k1 and its result"}
+    edges:
+    - {from: c, to: s, label: "try 1, reply lost"}
+    - {from: s, to: st, label: stores k1}
+    - {from: c, to: s, label: "try 2, same key"}
+
+analogy:
+  text: |-
+    You post a cheque and never hear back. You do not know if the post lost it or the bank lost the reply.
+
+    If you send a second cheque, you may pay twice. If you write the same cheque number on it, the bank can say "already paid number 123".
+  breaks: A cheque number is checked by a person. A server must store the key atomically with the effect, or two retries that arrive together can both pass the check.
+
+example:
+  text: |-
+    This model gives each try one of four fates: `lost_request` (the server never saw it), `lost_reply` and `slow` (the effect ran, but no answer reached the client in time), or `ok`.
+
+    The client retries until it sees `ok`. With three tries where the first two lose the reply, the effect runs three times, and once with a key.
+  figure:
+    kind: code
+    lang: python
+    alt: "Python counts how many times an effect ran for a list of attempt fates, with and without an idempotency key."
+    caption: "Run for this lesson (Python 3). It prints 3 1."
+    code: |-
+      def effects(fates, keyed):
+          ran = 0
+          for fate in fates:
+              if fate != "lost_request":
+                  ran += 1
+              if fate == "ok":
+                  break
+          return min(ran, 1) if keyed else ran
+
+      fates = ["lost_reply", "lost_reply", "ok"]
+      print(effects(fates, False), effects(fates, True))
+
+visual:
+  intro: The same three tries, seen from the client and from the server.
+  figure:
+    kind: table
+    alt: "Three attempts. The client sees a timeout on the first two and a reply on the third. The server ran the effect on all three, or once when a key is used."
+    caption: "Run for this lesson. The server's count is what the customer is charged."
+    tables:
+    - title: "one request, three tries"
+      columns: [try, client sees, server did, with a key]
+      highlight: [server did]
+      rows:
+      - cells: ["1", "timeout", "ran the charge", "ran the charge, stored k1"]
+      - cells: ["2", "timeout", "ran the charge", "found k1, returned stored result"]
+      - cells: ["3", "reply", "ran the charge", "found k1, returned stored result"]
+  predict:
+  - prompt: "A retry arrives while the first try is still running on a slow server. What should a server with idempotency keys do?"
+    choices:
+    - "Treat it as the same request: wait for or return the first try's result, never start a second charge"
+    - "Run it, because two tries are two requests"
+    - "Reject every retry with an error"
+    answer: 0
+    reveal: "The key marks both tries as one request. The key must be stored together with the effect, otherwise two tries arriving at once can both pass a check-then-insert."
+  - prompt: "Your client sets a very short timeout to find dead servers quickly. What does it risk?"
+    choices:
+    - "False alarms: healthy but slow servers are treated as dead, and retries add load"
+    - "Nothing, shorter is always safer"
+    - "Slower failure detection"
+    answer: 0
+    reveal: "A short timeout finds real failures sooner and also fires on slow replies. Each false alarm adds a retry, which can overload a server that was only slow."
+
+real_life:
+  use: |-
+    Payment, webhook and queue systems all retry, so most of them offer idempotency keys. Stripe's API accepts an `Idempotency-Key` header for this reason. The receiver of a webhook has the same problem in reverse: the sender retries, so the receiver must tolerate repeats.
+
+    Retries need limits too. Capped attempts, growing delays with random jitter and a retry budget stop a slow server from being buried by its own callers.
+  story:
+    label: illustrative
+    text: |-
+      A lending app marked a repayment as failed when the bank API timed out. The customer pressed Pay again.
+
+      The bank had processed the first request, so the customer paid twice. Sending one key per payment intent let the second request return the first result.
+
+engineer_note: 'Say "a timeout tells me nothing about whether the request ran, so I make requests idempotent with a key stored with the effect, and I cap retries with backoff and jitter." The model here has no real network, partial writes or clocks.'
+
+checks:
+- prompt: "A client gets a timeout on a request that deletes a file. Is it safe to retry?"
+  choices:
+  - "Yes if delete is idempotent: deleting twice leaves the same state as deleting once"
+  - "No, a timeout always means the delete failed"
+  - "No, retries are never safe"
+  answer: 0
+  explanation: Fear of duplicates suggests never retrying. Some operations (set a value, delete a file) give the same state when repeated. The dangerous ones add something each time, such as a charge.
+- prompt: "A server checks whether a key exists, and if not, inserts it and runs the charge. Two tries arrive together. What can go wrong?"
+  choices:
+  - "Both pass the check before either inserts, so the charge runs twice"
+  - "Nothing, the check is enough"
+  - "The key is lost"
+  answer: 0
+  explanation: A separate check feels safe. The check and the insert are two steps, so concurrent tries can both see no key. A unique constraint inserted in the same transaction as the effect closes the gap.
+
+deck:
+- level: core
+  question: What does a timeout tell you about a request?
+  weak: That the server is down.
+  s15: "Only that no reply arrived in time. The request may have been lost, still be running, or have finished with a lost reply."
+  s45: |-
+    From the caller's side, a lost request, a slow server and a lost reply all look alike. The timeout is a guess. Because the effect may already have run, a retry can run it again, which is why retried requests need to be safe to repeat.
+  followup:
+    question: How do you make a charge safe to retry?
+    answer: Send an idempotency key, and have the server store it with the effect so a repeat returns the stored result.
+- level: why
+  question: Why must the key be stored in the same transaction as the effect?
+  weak: To keep the database tidy.
+  s15: "So a crash or a concurrent retry cannot leave an effect without a key, or a key without an effect."
+  s45: |-
+    If the key is saved first and the server crashes before the effect, the retry finds the key and skips work that never happened. If the effect runs first and the key is saved after, a crash in between lets a retry run it again. One transaction with a unique constraint on the key makes both steps succeed or fail together.
+  followup:
+    question: What if the effect is on another service?
+    answer: Pass the same key on, so each service dedupes on it, or use an outbox so the call is retried safely.
+- level: tradeoff
+  question: How do you choose a timeout?
+  weak: Pick a large number to be safe.
+  s15: "A short timeout finds failures fast but fires on slow replies. A long one waits too long. Base it on the latency you measure."
+  s45: |-
+    A short timeout detects dead nodes quickly and causes false alarms when a node is only slow, which adds retries and load. A long timeout wastes callers' time and holds resources. Teams usually set it from a high percentile of observed latency, and pair it with capped retries, backoff and jitter.
+  followup:
+    question: Why add jitter?
+    answer: Without it, many clients retry at the same moment and hit a recovering server together.
+
+resources:
+- title: Amazon Builders' Library, "Timeouts, retries and backoff with jitter"
+  url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+  kind: article
+  level: builder
+  minutes: 15
+- title: Stripe API docs, "Idempotent requests"
+  url: https://docs.stripe.com/api/idempotent_requests
+  kind: docs
+  level: builder
+  minutes: 8
