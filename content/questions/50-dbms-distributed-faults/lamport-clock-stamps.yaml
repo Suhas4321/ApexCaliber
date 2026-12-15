@@ -1,0 +1,218 @@
+slug: lamport-clock-stamps
+lc: 9962
+citadel_id: sql_dbms
+brick_layer: 2
+runner_type: python_practical
+concept:
+  problem_it_solves: Machines disagree about the time, so logs from several services cannot be ordered
+    by timestamp. A logical clock gives each event a stamp that respects cause and effect.
+  brute_force: Use the wall-clock time of each event. It breaks as soon as two machines disagree.
+  brute_force_complexity: O(N) time, and wrong whenever clocks are skewed.
+  key_insight: Each process keeps a counter. A local event or send adds one. A receive first moves the
+    counter up to the stamp on the message if that is larger, then adds one.
+  real_world: Ordering events in distributed logs and in conflict resolution.
+statement:
+  clean: |
+    Implement Lamport clocks: `lamport_stamps(events: list) -> list`.
+
+    Each event is one of:
+    - `["local", proc]`: something happens on process `proc`;
+    - `["send", proc, msg]`: `proc` sends message `msg`;
+    - `["recv", proc, msg]`: `proc` receives message `msg`. A message is always sent before it is received.
+
+    Every process starts with counter 0. A local event or a send adds 1 to the process counter, and the stamp of the event is the new counter. A message carries the stamp of its send. On a receive, the process counter becomes the larger of its own counter and the message stamp, plus 1.
+
+    Return the stamp of every event, in input order.
+  oa_story: |
+    **Observability ticket: order the incident timeline**
+
+    Three services log events with their own clocks, and the timeline makes no sense. Build the logical-clock stamper.
+  trigger_keywords:
+  - lamport_stamps
+  - local
+  - recv
+  examples:
+  - input: events = [['local','A'],['send','A','m1'],['local','B'],['recv','B','m1'],['send','B','m2'],['recv','A','m2']]
+    output: '[1, 2, 1, 3, 4, 5]'
+    explanation: B receives m1 (stamp 2) while at 1, so it jumps to 3.
+  constraints:
+  - 0 <= len(events) <= 1,000
+  - a message is sent before it is received
+constraint_quiz:
+  prompt: Process B is at counter 7 and receives a message stamped 3. What is the stamp of the receive
+    event?
+  options:
+  - '8'
+  - '4'
+  - '3'
+  - '10'
+  answer: 0
+  explanation: The larger of 7 and 3 is 7, plus 1.
+pattern_quiz:
+  prompt: Does a smaller Lamport stamp prove one event happened before another?
+  options:
+  - 'No, it only allows it: concurrent events can have any stamps'
+  - 'Yes'
+  - Only for local events
+  - Only for sends
+  answer: 0
+  explanation: If X caused Y then X has a smaller stamp. The reverse is not guaranteed.
+function:
+  name: lamport_stamps
+  params:
+  - name: events
+starter_code: |
+  class Solution:
+      def lamport_stamps(self, events: list) -> list:
+          # Return one stamp per event, in order.
+          pass
+tests:
+- args:
+  - - - local
+      - A
+    - - send
+      - A
+      - m1
+    - - local
+      - B
+    - - recv
+      - B
+      - m1
+    - - send
+      - B
+      - m2
+    - - recv
+      - A
+      - m2
+  expected:
+  - 1
+  - 2
+  - 1
+  - 3
+  - 4
+  - 5
+- args:
+  - - - local
+      - A
+    - - local
+      - B
+    - - local
+      - A
+    - - local
+      - B
+  expected:
+  - 1
+  - 1
+  - 2
+  - 2
+- args:
+  - - - send
+      - A
+      - x
+    - - send
+      - B
+      - y
+    - - recv
+      - A
+      - y
+    - - recv
+      - B
+      - x
+  expected:
+  - 1
+  - 1
+  - 2
+  - 2
+- args:
+  - []
+  expected: []
+- args:
+  - - - send
+      - A
+      - m
+    - - recv
+      - B
+      - m
+    - - recv
+      - C
+      - m
+    - - local
+      - C
+  expected:
+  - 1
+  - 2
+  - 2
+  - 3
+visualize_test: 0
+hints:
+- Keep one counter per process, starting at 0.
+- For a receive, compare the process counter with the stamp stored for that message before adding 1.
+- Remember each message's stamp when it is sent.
+solution:
+  code: |
+    class Solution:
+        def lamport_stamps(self, events: list) -> list:
+            clock = {}
+            sent = {}
+            stamps = []
+            for event in events:
+                kind, proc = event[0], event[1]
+                value = clock.get(proc, 0)
+                if kind == "recv":
+                    value = max(value, sent[event[2]])
+                value += 1
+                if kind == "send":
+                    sent[event[2]] = value
+                clock[proc] = value
+                stamps.append(value)
+            return stamps
+  explanation: One counter per process and one stored stamp per message. A receive lifts the counter to
+    the message stamp if that is higher, then every event adds one.
+  time: O(N)
+  space: O(P + M) for P processes and M messages
+pitch_script: |
+  **(Clarify)** "A counter per process, a stamp per message, a receive takes the larger and adds one."
+
+  **(Basement Insight)** "A receive always lands after its send, whatever the wall clocks say."
+
+  **(Solution)** "Two dictionaries and one pass."
+
+  **(Complexity)** "O(N)."
+twist:
+  lc: 9963
+  title: Total Order with a Tie-Break
+  why: Equal stamps on different processes need a tie-break such as the process id to give one order for
+    all events.
+viz:
+  title: Lamport clock
+stories:
+- id: lc-bug
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: A Fast Clock Kept Winning
+  context: A store kept the write with the later timestamp, and one machine ran a few minutes fast.
+  trap: Its older writes beat newer ones from machines with correct clocks.
+  resolution: The store moved to version vectors for conflict detection.
+  takeaway: Wall clocks across machines cannot order writes.
+- id: lc-wrong
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: Sorting Merged Logs By Timestamp
+  context: A team merged logs from many services and sorted by time.
+  trap: A reply sometimes appeared before the request it answered.
+  resolution: Events carried a logical stamp assigned on send and receive.
+  takeaway: Cause should come before effect in any order you show.
+- id: lc-win
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: Stamps Made The Timeline Readable
+  context: Services passed a counter along with each message.
+  trap: Each receive moved the receiver's counter forward.
+  resolution: Engineers read incidents in an order that respected cause.
+  takeaway: A cheap counter gives a causal order.
+complexity_story:
+  trigger: 0 <= len(events) <= 1,000
+  title: Why one counter per process is enough
+  summary: Each event touches one process counter and at most one stored message stamp, so stamping `N`
+    events is `O(N)` time.
+  rule: Take the larger of the process counter and the message stamp on a receive, then add one.

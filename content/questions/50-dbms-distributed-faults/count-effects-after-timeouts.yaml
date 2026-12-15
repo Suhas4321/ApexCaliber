@@ -1,0 +1,207 @@
+slug: count-effects-after-timeouts
+lc: 9960
+citadel_id: sql_dbms
+brick_layer: 2
+runner_type: python_practical
+concept:
+  problem_it_solves: A client retries a request after a timeout. Support needs to know how many times
+    the server actually ran the effect and whether the client ever saw success.
+  brute_force: Count one effect per successful reply. It ignores effects whose reply was lost, so it under-counts
+    duplicates.
+  brute_force_complexity: O(N) time, and wrong whenever a reply is lost.
+  key_insight: The effect runs whenever the request reaches the server, whether or not the reply gets
+    back. Only `lost_request` means it never ran. A key stored with the effect caps the total at one.
+  real_world: Double charges after payment timeouts, and why payment APIs ask for an idempotency key.
+statement:
+  clean: |
+    Model a client that retries a request: `count_effects(fates: list, idempotency_key: bool) -> dict`.
+
+    `fates` lists what happens to each try, in order:
+    - `"lost_request"`: the server never receives it;
+    - `"lost_reply"` or `"slow"`: the server runs the effect, but the client gets no answer in time;
+    - `"ok"`: the server runs the effect and the client gets the answer.
+
+    The client tries in order and stops after the first `"ok"`. It stops at the end of the list otherwise.
+
+    Return a dictionary with:
+    - `"effects"`: how many times the effect ran. If `idempotency_key` is true, the server runs it at most once;
+    - `"attempts"`: how many tries the client made;
+    - `"client_saw_success"`: whether an `"ok"` happened.
+  oa_story: |
+    **Payments incident review: the double charge**
+
+    A customer was charged twice after a timeout. Write the tool that replays a list of try outcomes and reports how many charges actually ran.
+  trigger_keywords:
+  - count_effects
+  - idempotency_key
+  - client_saw_success
+  examples:
+  - input: fates = ['lost_reply','lost_reply','ok'], idempotency_key = False
+    output: '{''effects'': 3, ''attempts'': 3, ''client_saw_success'': True}'
+    explanation: All three tries reached the server.
+  - input: the same fates, idempotency_key = True
+    output: '{''effects'': 1, ''attempts'': 3, ''client_saw_success'': True}'
+    explanation: Repeats return the stored result.
+  constraints:
+  - 0 <= len(fates) <= 50
+  - each fate is one of the four strings above
+constraint_quiz:
+  prompt: A try ends in a timeout. Did the effect run?
+  options:
+  - 'It might have: the effect may have run with a lost reply'
+  - No, a timeout means failure
+  - Yes, always
+  - Only if the server crashed
+  answer: 0
+  explanation: A timeout only says no answer arrived in time.
+pattern_quiz:
+  prompt: With an idempotency key, how many times can the effect run for one request?
+  options:
+  - At most once
+  - Once per try
+  - Twice
+  - Never
+  answer: 0
+  explanation: The key lets the server return the stored result for repeats.
+function:
+  name: count_effects
+  params:
+  - name: fates
+  - name: idempotency_key
+starter_code: |
+  class Solution:
+      def count_effects(self, fates: list, idempotency_key: bool) -> dict:
+          # Return effects, attempts and client_saw_success.
+          pass
+tests:
+- args:
+  - - lost_reply
+    - lost_reply
+    - ok
+  - false
+  expected:
+    effects: 3
+    attempts: 3
+    client_saw_success: true
+- args:
+  - - lost_reply
+    - lost_reply
+    - ok
+  - true
+  expected:
+    effects: 1
+    attempts: 3
+    client_saw_success: true
+- args:
+  - - lost_request
+    - ok
+  - false
+  expected:
+    effects: 1
+    attempts: 2
+    client_saw_success: true
+- args:
+  - - slow
+    - slow
+    - slow
+  - false
+  expected:
+    effects: 3
+    attempts: 3
+    client_saw_success: false
+- args:
+  - - slow
+    - slow
+    - slow
+  - true
+  expected:
+    effects: 1
+    attempts: 3
+    client_saw_success: false
+- args:
+  - []
+  - false
+  expected:
+    effects: 0
+    attempts: 0
+    client_saw_success: false
+- args:
+  - - lost_request
+    - lost_request
+  - true
+  expected:
+    effects: 0
+    attempts: 2
+    client_saw_success: false
+visualize_test: 0
+hints:
+- Only one of the four fates means the effect did not run.
+- Stop counting tries after the first success, but count the success itself.
+- Cap the effect count at 1 when the key is used, and only if it ran at all.
+solution:
+  code: |
+    class Solution:
+        def count_effects(self, fates: list, idempotency_key: bool) -> dict:
+            effects = 0
+            attempts = 0
+            saw_success = False
+            for fate in fates:
+                attempts += 1
+                if fate != "lost_request":
+                    effects += 1
+                if fate == "ok":
+                    saw_success = True
+                    break
+            if idempotency_key and effects > 0:
+                effects = 1
+            return {"effects": effects, "attempts": attempts, "client_saw_success": saw_success}
+  explanation: Walk the tries in order. Every fate except `lost_request` ran the effect. Stop at the first
+    `ok`. With a key the effect count is capped at 1, and stays 0 if no try reached the server.
+  time: O(N)
+  space: O(1)
+pitch_script: |
+  **(Clarify)** "Four fates per try. The effect runs unless the request was lost."
+
+  **(Basement Insight)** "A timeout does not mean the effect did not run, so retries can duplicate it."
+
+  **(Solution)** "Count tries until the first ok, count every try that reached the server, cap at one with a key."
+
+  **(Complexity)** "O(N)."
+twist:
+  lc: 9961
+  title: Retry Budget
+  why: A cap on retries per minute changes how many tries are made. The twist stops the client when the
+    budget is spent.
+viz:
+  title: Retry effects
+stories:
+- id: fx-bug
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: A Retried Payment Charged Twice
+  context: A payment API timed out on the first try and the app sent it again.
+  trap: The first try had reached the bank and only the reply was lost, so both tries charged.
+  resolution: One key per payment intent let the bank return the first result.
+  takeaway: A timeout does not prove the request failed.
+- id: fx-wrong
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: Treating Every Timeout As A Failed Request
+  context: A job marked tasks failed on timeout and re-queued them.
+  trap: Slow tasks finished anyway, so work ran twice.
+  resolution: Tasks were made idempotent and retries were capped.
+  takeaway: Retrying is only safe for operations that can be repeated.
+- id: fx-win
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: One Key Per Request Made Retries Boring
+  context: A client library attached one id to every request and kept it across retries.
+  trap: Before that, each retry looked like a new request to every layer.
+  resolution: Servers stored the id with the result and answered repeats from the store.
+  takeaway: Idempotency keys make retries safe by design.
+complexity_story:
+  trigger: 0 <= len(fates) <= 50
+  title: Why counting effects is a single pass
+  summary: Each try is classified by its fate, so counting how many reached the server and where the client
+    stops is `O(N)` time and `O(1)` space.
+  rule: Count every try except lost requests, stop at the first ok, and cap at one when a key is used.

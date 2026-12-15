@@ -1,0 +1,167 @@
+id: dbms-m12-clocks-and-ordering
+track: dbms
+module: dbms-m12
+title: "Clocks and ordering: when timestamps pick the wrong winner"
+summary: Two machines never agree exactly on the time, so a timestamp cannot say which write came last. A Lamport clock orders events by cause, and a version vector tells a later write from a concurrent one.
+tier: B
+level: advanced
+position: 2
+minutes: 8
+prereqs: [dbms-m12-unreliable-networks-timeouts]
+as_of: 2026-12
+sources:
+- title: Lamport, "Time, Clocks, and the Ordering of Events in a Distributed System"
+  url: https://lamport.azurewebsites.net/pubs/time-clocks.pdf
+- title: 'Python docs, "time: Time access and conversions"'
+  url: https://docs.python.org/3/library/time.html
+
+question: "Two servers update the same row. Each stamps its write with its own clock, and the database keeps the later stamp. How can the older write win?"
+
+idea:
+  text: |-
+    Every machine has its own clock, and they drift apart. A **wall clock** (time of day) can also be set back by a sync. A **monotonic clock** only moves forward, but it is meaningful on one machine only.
+
+    So a timestamp from machine A cannot be compared safely with one from machine B. A rule such as last-write-wins can keep the older write.
+
+    A **Lamport clock** orders events by cause. Each process keeps a counter, adds one for each event, stamps messages with it, and on receiving a message jumps to the larger of its own counter and the stamp, plus one.
+  figure:
+    kind: flow
+    alt: "Process A has events 1 and 2 and sends message m1 stamped 2. Process B receives it and moves its counter to 3, sends m2 stamped 4. Process A receives it and moves to 5."
+    caption: "Lamport clocks: a receive always lands after the send that caused it."
+    motion: dot
+    nodes:
+    - {id: a, label: Process A, sub: "counter 1, 2"}
+    - {id: b, label: Process B, sub: "counter 1, 3, 4", accent: true}
+    - {id: a2, label: Process A, sub: "counter 5"}
+    edges:
+    - {from: a, to: b, label: "m1 stamped 2"}
+    - {from: b, to: a2, label: "m2 stamped 4"}
+
+analogy:
+  text: |-
+    Two clerks in different towns write dates on letters by their own watches. One watch runs five minutes fast.
+
+    To know which letter came first, they stop comparing watches. Each letter says "I have seen up to letter number 7", so a reply is always numbered higher than the letter it answers.
+  breaks: Letter numbers show cause only. Two letters written without seeing each other get numbers that say nothing about which came first in real time.
+
+example:
+  text: |-
+    Process A has a local event and sends `m1`. Process B has a local event, receives `m1`, and sends `m2`, which A receives.
+
+    The code below keeps one counter per process. It prints the final counters.
+  figure:
+    kind: code
+    lang: python
+    alt: "Python keeps a Lamport counter per process and runs two sends and two receives between A and B, then prints both counters."
+    caption: "Run for this lesson (Python 3). It prints {'A': 5, 'B': 4}."
+    code: |-
+      clock = {"A": 0, "B": 0}
+      def tick(p): clock[p] += 1
+      def send(p):
+          tick(p); return clock[p]
+      def recv(p, stamp):
+          clock[p] = max(clock[p], stamp) + 1
+      tick("A"); m1 = send("A")
+      tick("B"); recv("B", m1)
+      m2 = send("B"); recv("A", m2)
+      print(clock)
+
+visual:
+  intro: With wall clocks, the order of two writes depends on how far each clock is off. The numbers below are made up to show the effect.
+  figure:
+    kind: table
+    alt: "Server A writes first at true time 10:00:00 but its clock is five seconds fast and stamps 10:00:05. Server B writes later at true time 10:00:02 and stamps 10:00:02. Last-write-wins keeps A's older write."
+    caption: "Illustrative numbers. A's clock is fast, so its older write has the later stamp."
+    tables:
+    - title: "last-write-wins with skewed clocks"
+      columns: [server, true time, stamp written, kept]
+      highlight: [kept]
+      rows:
+      - cells: ["A", "10:00:00", "10:00:05", "yes, the larger stamp"]
+      - cells: ["B", "10:00:02", "10:00:02", "no, the newer write is lost"]
+  predict:
+  - prompt: "Event X has Lamport stamp 3 and event Y has stamp 5. Did X happen before Y?"
+    choices:
+    - "Not necessarily: a smaller stamp only means X could have caused Y"
+    - "Yes, always"
+    - "No, Y happened first"
+    answer: 0
+    reveal: "If X caused Y, then X's stamp is smaller. The reverse does not hold, because two events on different processes with no messages between them get stamps that say nothing about order."
+  - prompt: "Two replicas hold version vectors {A: 2, B: 1} and {A: 1, B: 3}. Which is newer?"
+    choices:
+    - "Neither: each has a count the other lacks, so the writes are concurrent"
+    - "The first, it has A: 2"
+    - "The second, it has B: 3"
+    answer: 0
+    reveal: "A version vector is newer than another only if it is at least as large in every position. Here each is larger in one, so the writes happened without seeing each other and need a merge."
+
+real_life:
+  use: |-
+    Databases that accept writes in more than one place need a rule for conflicts. Some use last-write-wins by timestamp, which is simple and can silently drop a write. Others keep version vectors (or similar) so they can tell a later write from a concurrent one and keep both.
+
+    For measuring how long something took on one machine, use a monotonic clock. In Python that is `time.monotonic()`, which the docs describe as a clock that cannot go backward.
+  story:
+    label: illustrative
+    text: |-
+      A shared notes app resolved edits by timestamp. One phone had a clock set a few minutes ahead.
+
+      Edits from that phone kept beating edits made later on other devices. Switching to version vectors made the app detect the conflict and ask the user.
+
+engineer_note: 'Say "wall clocks from different machines cannot order writes, so I use logical clocks or version vectors for causality, monotonic clocks to measure durations, and I do not use last-write-wins unless losing a write is acceptable." Real systems also use hybrid clocks and bounded clock error, which this model leaves out.'
+
+checks:
+- prompt: "You measure how long a database call took by subtracting `time.time()` taken before and after. When can the answer be wrong?"
+  choices:
+  - "If the wall clock is adjusted in between, the difference can be too large, too small or negative"
+  - "Never, time.time() is exact"
+  - "Only on a slow network"
+  answer: 0
+  explanation: The wall clock looks like a stopwatch but can be stepped by time sync. A monotonic clock exists for measuring durations.
+- prompt: "Two writes get the same Lamport stamp on different processes. What does that tell you?"
+  choices:
+  - "Nothing about their order: they are concurrent, and a tie-break such as the process id is needed for a total order"
+  - "They are the same write"
+  - "The clocks are broken"
+  answer: 0
+  explanation: Equal stamps are normal for events that do not know about each other. Adding the process id after the counter gives every event a unique place in one agreed order.
+
+deck:
+- level: core
+  question: Why can't you order events across machines by timestamp?
+  weak: Timestamps are not accurate enough.
+  s15: "Each machine has its own clock, and they differ and get adjusted, so a larger timestamp does not mean a later event."
+  s45: |-
+    Clocks on different machines drift and are corrected by sync, so the same instant has different readings. If a system keeps the write with the larger timestamp, a machine with a fast clock can win against a later write on a correct machine. Ordering by cause needs logical clocks or version vectors.
+  followup:
+    question: When is a wall-clock timestamp fine?
+    answer: For labels humans read, such as log lines, where small errors do not change a decision.
+- level: why
+  question: How does a Lamport clock work?
+  weak: It is a more accurate clock.
+  s15: "Each process counts its events and stamps messages. On receive it takes the larger of its own counter and the stamp, plus one."
+  s45: |-
+    A counter goes up by one for every local event and send. Every message carries the sender's counter. On receive, the receiver sets its counter to the larger of its own value and the stamp, then adds one. So an event that was caused by another always gets a larger stamp.
+  followup:
+    question: What can it not tell you?
+    answer: Whether two events are concurrent. A smaller stamp does not prove it happened before.
+- level: tradeoff
+  question: When would you choose version vectors over last-write-wins?
+  weak: Always, they are better.
+  s15: "When losing a concurrent write is not acceptable. Last-write-wins is simpler and may drop data."
+  s45: |-
+    Last-write-wins needs one number per value and no merge code, but it silently discards one of two concurrent writes, and skewed clocks can pick the older one. Version vectors cost one counter per writer and tell concurrent writes apart, so the application can merge or ask a user.
+  followup:
+    question: What does the application do with a concurrent pair?
+    answer: It merges them with a rule (for example set union) or shows both and lets a person choose.
+
+resources:
+- title: Lamport, "Time, Clocks, and the Ordering of Events in a Distributed System"
+  url: https://lamport.azurewebsites.net/pubs/time-clocks.pdf
+  kind: paper
+  level: advanced
+  minutes: 20
+- title: 'Python docs, "time: Time access and conversions"'
+  url: https://docs.python.org/3/library/time.html
+  kind: docs
+  level: builder
+  minutes: 8
