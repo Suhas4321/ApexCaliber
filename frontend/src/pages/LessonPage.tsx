@@ -228,7 +228,7 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
                 id={`typed-check-${index}`}
                 type="text"
                 value={typeof curAnswer === 'string' ? curAnswer : ''}
-                disabled={done || busy === index}
+                disabled={busy === index}
                 placeholder="Type your answer..."
                 className="ds-input font-mono text-[14px]"
                 onChange={(e) => {
@@ -236,19 +236,19 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
                   setAnswers((a) => ({ ...a, [index]: val }))
                   setResults((prev) => { const rest = { ...prev }; delete rest[index]; return rest })
                 }}
-                onKeyDown={(e) => { if (e.key === 'Enter' && canSubmit && busy === null && !done) void submit(index) }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && canSubmit && busy === null) void submit(index) }}
               />
             </div>
           ) : (
-            <ChoiceGroup labelledBy={`check-${index}`} choices={check.choices ?? []} picked={typeof curAnswer === 'number' ? curAnswer : undefined} disabled={done || busy === index}
+            <ChoiceGroup labelledBy={`check-${index}`} choices={check.choices ?? []} picked={typeof curAnswer === 'number' ? curAnswer : undefined} disabled={busy === index}
               result={r && typeof curAnswer === 'number' ? (r.correct ? 'correct' : 'incorrect') : undefined}
               onPick={(choice) => { setAnswers((a) => ({ ...a, [index]: choice })); setResults((prev) => { const rest = { ...prev }; delete rest[index]; return rest }) }} />
           )}
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <button type="button" className="ds-btn ds-btn--primary ds-btn--s" disabled={!canSubmit || busy !== null || done} onClick={() => submit(index)}>
-              {done ? 'Understood' : busy === index ? 'Checking…' : 'Check answer'}
+            <button type="button" className="ds-btn ds-btn--primary ds-btn--s" disabled={!canSubmit || busy !== null} onClick={() => submit(index)}>
+              {busy === index ? 'Checking…' : done && r?.correct ? 'Understood' : 'Check answer'}
             </button>
-            {done && !r && <span className="flex items-center gap-1.5 text-[14px]" style={{ color: 'var(--ds-success)' }}><Check size={15} aria-hidden /> Passed</span>}
+            {done && !r && <span className="flex items-center gap-1.5 text-[14px]" style={{ color: 'var(--ds-success)' }}><Check size={15} aria-hidden /> Passed earlier. Answer again to see why.</span>}
           </div>
           {r && (
             <p role="status" className="ds-reveal mt-3 max-w-[70ch] text-[15.5px] leading-relaxed" style={{ color: r.correct ? 'var(--ds-text)' : 'var(--ds-text-2)' }}>

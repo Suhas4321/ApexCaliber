@@ -59,6 +59,7 @@ Branch for B01/B02: `wo/b01-fastapi-lab` (worktree `../DSA-wob01`, cut from `mai
 | WO-D06 | W/C | [New DBMS modules M10 to M12, 17 lessons](./WO-D06-dbms-m10-m12-new-modules.md) | D01, owner blueprint yes per module | **D06a merged 15 Dec (`a287b89`); D06a implemented 15 Dec 2026 (`wo/d06a-m10-replication-sharding`), awaiting Claude review** (M10, 6 lessons + 8 questions in world 48 `lc` 9903–9910); **D06b merged 15 Dec (`34ea9be`)**; **D06c (M12, 6 lessons + 7 questions in world 50 `lc` 9960–9972) built by Claude 15 Dec on `wo/d06c-m12-faults-derived`, gate 7/7, awaiting owner merge yes**. |
 | WO-D07 | W/C | [12 drill labs + overlays](./WO-D07-fintech-drill-packs-and-overlays.md) | B03a, B04 go, D03, D04 | **part 1 (3 lessons + 6 labs, drills 7, 11, 12; lc 9897 to 9902) built by Antigravity 14 Dec, reviewed 15 Dec (gate 7/7, 379 tests; Claude fixed hints of 3 review labs and one TODO comment), merged into `main` 15 Dec (local only).** Drill 10 -> D06 (covered by D06a shard questions); **overlay: [outline](./WO-D07b-overlay-outline.md) approved 15 Dec; [Antigravity prompt](./prompts/WO-D07b-antigravity-prompt.md), implementing, not started** |
 | WO-D08 | C | [Paces and patterns UI](./WO-D08-paces-and-patterns-ui.md) | D02, mockups approved | **merged 15 Dec 2026** (mockups approved, gate 8/8) |
+| WO-F01 | C | [Passed check can be answered again](./WO-F01-passed-checks-review.md) | none | **fixed 15 Dec 2026 on `wo/fix-passed-checks`, awaiting gate and owner merge yes** |
 
 ## Campus 40 (fixed list, all Easy, all hosted)
 
