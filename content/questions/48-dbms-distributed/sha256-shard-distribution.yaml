@@ -1,0 +1,162 @@
+slug: sha256-shard-distribution
+lc: 9909
+citadel_id: sql_dbms
+brick_layer: 2
+runner_type: python_practical
+concept:
+  problem_it_solves: >-
+    Route keys deterministically across shards using SHA-256 (`hashlib.sha256`, never process-salted Python
+    `hash()`) and report per-shard counts plus `min_load` and `max_load` to spot skew.
+  brute_force: >-
+    Using Python's built-in `hash(k) % num_shards` or mapping every sequential ID onto one range bucket.
+  brute_force_complexity: "O(N) bug: built-in hash() changes every Python run and breaks consistent cross-process routing."
+  key_insight: >-
+    Compute `int(hashlib.sha256(k.encode('utf-8')).hexdigest(), 16) % num_shards` to distribute sequential keys
+    evenly and identically across every worker process.
+  real_world: >-
+    Distributed SQL routers, stateless cache partitioning clients, and Kafka/Redis partitioners.
+statement:
+  clean: |
+    Implement a deterministic shard load measurer:
+    `route_and_measure(keys: list[str], num_shards: int) -> dict`.
+
+    Map every string in `keys` deterministically onto a shard in `0 .. num_shards - 1` using SHA-256 modulo `num_shards`
+    (never Python's built-in `hash()`, which randomizes per process).
+
+    Return a dictionary containing:
+    - `"counts"`: list of length `num_shards` with the integer count of keys mapped to each shard index
+    - `"min_load"`: smallest shard count (or `0` if `keys` is empty)
+    - `"max_load"`: largest shard count (or `0` if `keys` is empty)
+  oa_story: |
+    Illustrative sharding outage: sequential order IDs jammed one range shard, and a quick patch using Python's
+    built-in `hash()` routed identical keys differently on each restarted web worker.
+
+    Write `route_and_measure` using SHA-256 so every worker maps keys identically and measures shard skew.
+  trigger_keywords: ["route_and_measure", "num_shards", "min_load"]
+  examples:
+    - input: 'keys=["ord-1001", ..., "ord-1020"] (20 sequential keys), num_shards=4'
+      output: '{"counts": [4, 6, 3, 7], "min_load": 3, "max_load": 7}'
+      explanation: Sequential keys spread across all 4 shards cleanly instead of piling onto one hot shard.
+  constraints:
+    - "Use deterministic UTF-8 SHA-256 big-endian integer modulo num_shards"
+    - "Never use Python built-in hash()"
+    - "num_shards >= 1; empty keys list produces zero counts for every shard"
+constraint_quiz:
+  prompt: Why must a multi-worker API router never use Python's built-in `hash(key) % num_shards`?
+  options:
+    - "Because Python randomizes `hash()` per process startup, so Worker A and Worker B route the same key to different shards"
+    - "Because Python `hash()` returns floating point numbers"
+    - "Because `% num_shards` only works on powers of two"
+  answer: 0
+  explanation: Since Python 3.3 (`PYTHONHASHSEED`), built-in `hash()` is randomized per process to defend hash tables, breaking deterministic sharding.
+pattern_quiz:
+  prompt: When all `20` sequential keys (`ord-1001`..`ord-1020`) hash evenly into `[4, 6, 3, 7]`, what does that show relative to range buckets `[0, 20, 0, 0]`?
+  options:
+    - "Deterministic hashing prevents sequential write hot spots at the cost of losing range-scan locality across shards"
+    - "SHA-256 keeps `ord-1001` and `ord-1002` adjacent on the same shard for `BETWEEN` queries"
+    - "Range buckets migrate more keys when appending a trailing range"
+  answer: 0
+  explanation: Hashing breaks sequential correlation so inserts balance evenly across shards, while range scans now have to fan out.
+function:
+  name: route_and_measure
+  params:
+    - {name: keys}
+    - {name: num_shards}
+starter_code: |
+  import hashlib
+
+
+  class Solution:
+      def route_and_measure(self, keys: list[str], num_shards: int) -> dict:
+          # TODO: Deterministically route each key via SHA-256 modulo num_shards and
+          #       return per-shard counts alongside min_load and max_load.
+          pass
+hints:
+  - "Test sequential keys (`ord-1001..ord-1020`) across `4` and `5` shards, plus an empty key list."
+  - "Turn each UTF-8 key string into its SHA-256 hexadecimal digest, convert that big-endian integer modulo shard count, tally each bucket, and handle empty input cleanly."
+  - "Initialize `counts = [0] * num_shards`; for `k` in `keys`, compute `idx = int(hashlib.sha256(k.encode('utf-8')).hexdigest(), 16) % num_shards`, increment `counts[idx]`, and return `min(counts)` / `max(counts)`."
+solution:
+  code: |
+    import hashlib
+
+
+    class Solution:
+        def route_and_measure(self, keys: list[str], num_shards: int) -> dict:
+            counts = [0] * num_shards
+            for key in keys:
+                digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+                shard = int(digest, 16) % num_shards
+                counts[shard] += 1
+            return {
+                "counts": counts,
+                "min_load": min(counts) if keys else 0,
+                "max_load": max(counts) if keys else 0,
+            }
+  explanation: >-
+    Converting each key's UTF-8 SHA-256 hex digest into an integer before applying `% num_shards` yields identical,
+    balanced shard assignments across every server and process restart.
+  time: O(K + N)
+  space: O(N)
+tests:
+  - args: [["ord-1001", "ord-1002", "ord-1003", "ord-1004", "ord-1005", "ord-1006", "ord-1007", "ord-1008", "ord-1009", "ord-1010", "ord-1011", "ord-1012", "ord-1013", "ord-1014", "ord-1015", "ord-1016", "ord-1017", "ord-1018", "ord-1019", "ord-1020"], 4]
+    expected:
+      counts: [4, 6, 3, 7]
+      min_load: 3
+      max_load: 7
+    note: visible 20 sequential keys across 4 shards (rejects built-in hash() and hot spot)
+  - args: [["ord-1001", "ord-1002", "ord-1003", "ord-1004", "ord-1005", "ord-1006", "ord-1007", "ord-1008", "ord-1009", "ord-1010", "ord-1011", "ord-1012", "ord-1013", "ord-1014", "ord-1015", "ord-1016", "ord-1017", "ord-1018", "ord-1019", "ord-1020"], 5]
+    expected:
+      counts: [3, 6, 3, 4, 4]
+      min_load: 3
+      max_load: 6
+    note: hidden rejects hardcoded N=4 answer
+  - args: [[], 3]
+    expected:
+      counts: [0, 0, 0]
+      min_load: 0
+      max_load: 0
+    note: hidden empty key list edge case
+  - args: [["k-a", "k-a", "k-a"], 4]
+    expected:
+      counts: [0, 3, 0, 0]
+      min_load: 0
+      max_load: 3
+    note: hidden repeated identical hot key lands together (verifies deterministic hash)
+pitch_script: >-
+  I converted each UTF-8 key's SHA-256 hex digest to an integer modulo `num_shards`, avoiding Python's randomized
+  built-in `hash()`, and returned per-shard totals with `min_load` and `max_load`.
+twist:
+  lc: 9910
+  title: Compare how many keys relocate when growing from 4 to 5 shards under `% N` vs a consistent hash ring
+  why: Even good hash spread suffers massive churn when `N` changes unless keys map onto a ring or fixed slots.
+complexity_story:
+  title: Why Range Keys Pile Up & Python hash() Breaks Multi-Worker Sharding
+  summary: >-
+    Sequential keys concentrate load onto one range shard, while Python built-in `hash()` scrambles routes
+    differently in every restarted process.
+  rule: Route keys across shards with a deterministic hash such as SHA-256 rather than range buckets or `hash()`.
+stories:
+- id: shd-range-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Sequential Invoice IDs Left Three of Four Database Shards Idle
+  context: An illustrative billing pipeline sharded tables by numeric ID ranges across four database nodes.
+  trap: Every new invoice landed on the newest range bucket, saturating one disk at 100 percent CPU.
+  resolution: Hashing `invoice_id` with SHA-256 distributed new writes across all four shards evenly.
+  takeaway: Deterministic hashing eliminates write hot spots on sequential identifiers.
+- id: shd-pyhash-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Using Built-In `hash()` Broke Key Lookups After Container Restarts
+  context: An illustrative cache router mapped customer keys via `hash(key) % 4` without noticing per-process seeds.
+  trap: Every restarted API container mapped existing keys onto different shards, triggering cache misses.
+  resolution: Switching to `hashlib.sha256` kept every process aligned on identical shard assignments.
+  takeaway: Built-in `hash()` is randomized per process and unsafe for persistent sharding.
+- id: shd-compound-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Deterministic Tenant Hashing Plus Local Sort Kept Write Spread Balanced
+  context: An illustrative SaaS store hashed `tenant_id` via SHA-256 while sorting rows locally by timestamp.
+  trap: Pure date range sharding jammed one server daily.
+  resolution: Hash routing leveled cluster write load while preserving fast per-tenant date scans locally.
+  takeaway: Pair deterministic hash keys with local sort keys for balanced multi-tenant writes.

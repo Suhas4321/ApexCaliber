@@ -1,0 +1,168 @@
+id: dbms-m10-replication-lag-guarantees
+track: dbms
+module: dbms-m10
+title: "Replication lag: three anomalies and cheap fixes"
+summary: Async replicas lag behind the primary, causing missing own writes, backward time jumps, and replies arriving before questions. Three targeted guarantees prevent all three without making every read hit the leader.
+tier: B
+level: builder
+fast_track: false
+position: 1
+minutes: 8
+prereqs: [dbms-m8-replication]
+see_also: [backend-m5-replication-read-your-writes]
+as_of: "2026-12"
+sources:
+- title: PostgreSQL docs, "High Availability, Load Balancing, and Replication"
+  url: https://www.postgresql.org/docs/current/high-availability.html
+- title: PostgreSQL docs, "Log-Shipping Standby Servers"
+  url: https://www.postgresql.org/docs/current/warm-standby.html
+
+question: "Your primary already shows WAL position 105 after saving a comment, yet three followers sit at positions 104, 98, and 90. Why do readers still see vanishing edits, backward time jumps, and out-of-order replies?"
+
+idea:
+  text: |-
+    Async replication stays fast because commits confirm on the leader first. Followers replay the WAL a moment later, creating three user-visible bugs.
+
+    First, **read-your-writes** breaks when you write on the leader and read a lagging follower. Fix it with a **log-position token**: route only to followers at or past that token, or fall back to the leader.
+
+    Second, **monotonic reads** break when consecutive reads hit a fresh follower and then a staler one. Pin each user session to one **sticky replica**.
+
+    Third, **consistent prefix reads** break when causally ordered messages land on different shards. Keep linked conversations on one shard so replies never beat questions.
+  figure:
+    kind: flow
+    alt: "Leader WAL is at position 105 while Follower A applied 105, Follower B lags at 98, and a read with write token 105 routes safely to Follower A or the primary."
+    caption: "Two timelines: leader log reaches 105 while lagging Follower B sits at 98; token routing picks Follower A (>= 105) or the primary."
+    motion: dot
+    nodes:
+    - {id: ldr, label: "Leader WAL: 105", sub: "write committed", accent: true}
+    - {id: rdr, label: "Read token: 105", sub: "client after write"}
+    - {id: fa, label: "Follower A: 105", sub: "safe (105 >= 105)"}
+    - {id: fb, label: "Follower B: 98", sub: "stale (skip)"}
+    edges:
+    - {from: ldr, to: rdr, label: returns token 105}
+    - {from: rdr, to: fa, label: healthy >= 105}
+    - {from: ldr, to: fb, label: WAL lags behind}
+
+analogy:
+  text: |-
+    Think of the head library recording new books in its logbook (`pos 105`). Branch libraries copy pages at different speeds.
+
+    If a reader checks Branch A (`pos 105`) first and walks to Branch B (`pos 98`) next, the shelf seems to go back in time. Keeping that visitor at one sticky branch prevents backward jumps.
+  breaks: Paper branch logs update slowly by courier batches. Database followers stream WAL records continuously, and each standby exposes an exact applied log sequence number (`LSN`) for token comparison.
+
+example:
+  text: |-
+    Suppose a comment write commits at primary WAL position `105`. Follower `f1` is unhealthy at position `106`, `f2` lags at `98`, and `f3` is healthy at `105`.
+
+    A naive router picks `f2` and hides the comment. A token-aware selector checks `healthy` and `applied_pos >= 105`, skips `f1` and `f2`, and chooses `f3` cleanly.
+  figure:
+    kind: table
+    alt: "Three replication lag guarantees mapped to their symptom and cheap fix: read-your-writes uses a log-position token or leader fallback; monotonic reads uses sticky replica routing; consistent prefix places causal chains on one shard."
+    caption: "Matching each replication anomaly to its targeted guarantee."
+    tables:
+    - title: "replication lag guarantees"
+      columns: [guarantee, broken symptom, targeted fix]
+      highlight: [targeted fix]
+      rows:
+      - cells: ["read-your-writes", "own new update disappears on refresh", "check applied_pos >= token or read primary"]
+      - cells: ["monotonic reads", "data appears then vanishes between refreshes", "sticky session to one follower"]
+      - cells: ["consistent prefix", "reply displays before the question", "keep related causal writes on one shard"]
+
+visual:
+  intro: Read requests from a user who just wrote at position `105` across three followers at different lag offsets.
+  figure:
+    kind: bars
+    alt: "Replica applied log positions compared to client token 105: Leader is at 105, Follower A is at 105 (eligible), and lagging Follower B is at 98 (stale)."
+    caption: "Only followers at or ahead of the client's write token satisfy read-your-writes."
+    unit: plain
+    bars:
+    - {label: "Leader WAL pos", value: 105}
+    - {label: "Follower A (ok)", value: 105}
+    - {label: "Follower B (lag)", value: 98}
+  predict:
+  - prompt: "A user refreshes their feed twice without making any new edits. Load balancers send refresh 1 to a follower at position `120` and refresh 2 to a slower follower at position `112`. Which guarantee failed?"
+    choices:
+    - "Read-your-writes only"
+    - "Monotonic reads: the user observed time moving backward on the second refresh"
+    - "Consistent prefix: an answer arrived before its question"
+    answer: 1
+    reveal: "Notice the reader did not just write that data. Switching from a newer replica (`120`) to an older one (`112`) makes items appear to vanish, breaking monotonic reads."
+
+real_life:
+  use: |-
+    Do not route every read to the primary just to stop stale reads. Pin only a writer's own immediate reads using a short session cookie or a log-position token (`applied_pos >= token`).
+
+    Give readers sticky routing per user so their view never moves backward. In sharded feeds, colocate each conversation thread on one shard so replies never outrun questions.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative customer portal, KYC verification updates saved to the primary, then redirected immediately to round-robin followers. Applicants saw old "pending" status for seconds and submitted duplicate documents.
+
+      Passing the primary WAL position as a read token forced lagging followers to yield to an up-to-date standby or the primary cleanly, removing duplicate submissions without hurting read scale.
+
+engineer_note: "Model note: PostgreSQL exposes continuous hex LSNs (`pg_last_wal_replay_lsn()`) and offers synchronous `remote_apply` or `WAIT FOR LSN`, whereas production proxies also watch replication health and connection pools beyond simple integer log positions."
+
+checks:
+- prompt: "A team replaces round-robin follower selection with a rule that always picks `followers[0]` regardless of lag or health. When does that break read-your-writes?"
+  choices:
+  - "Whenever `followers[0]` lags behind the user's latest commit position or goes unhealthy"
+  - "Never, because the first follower always receives WAL before the primary commits"
+  - "Only when queries run inside read-only transactions"
+  answer: 0
+  explanation: "Always picking `followers[0]` breaks read-your-writes the moment follower 0 falls behind the write token (`applied_pos < token`) or becomes unhealthy."
+- prompt: "Two shards replicate chat messages asynchronously at different speeds. An observer reads a shard containing a friend's reply (`pos 40`) before a slower shard delivers the original question (`pos 25`). What fix restores causal order?"
+  choices:
+  - "Add `sticky` round-robin across replicas"
+  - "Route all writes to async followers"
+  - "Keep related causal writes on the same shard or track causal dependencies explicitly"
+  answer: 2
+  explanation: "Sharding breaks consistent prefix when two causally linked events replicate at separate rates; placing both on one shard preserves log order."
+
+deck:
+- level: core
+  question: What are the three anomalies caused by replication lag, and what guarantee fixes each?
+  weak: Replication lag happens when async followers take time to catch up after a primary write.
+  s15: "Read-your-writes keeps own edits visible via tokens or primary routing, monotonic reads stops time going backward via sticky replicas, and consistent prefix preserves causal order via single-shard placement."
+  s45: |-
+    Async replication lag produces three distinct glitches. Read-your-writes happens when a user saves data and immediately sees stale values from a follower; fix it by routing that user to the primary or a follower past their write token. Monotonic reads breaks when subsequent reads bounce from a fresh replica to an older one, solved with sticky per-user routing. Consistent prefix breaks when replies replicate faster than questions across shards, solved by colocating causal chains on one shard.
+  followup:
+    question: Does a single user refreshing a dashboard after *another* person edited a row require read-your-writes?
+    answer: Not strictly for someone else's edits, though once that reader sees position 120, monotonic reads requires not jumping back to position 112.
+- level: why
+  question: Why is a log-position token cheaper than turning on `synchronous_commit = remote_apply` globally?
+  weak: Remote apply stops read replicas from answering any queries at all.
+  s15: "A token only waits or falls back to the primary for callers carrying a recent write token, while read-only users still hit fast async followers."
+  s45: |-
+    Setting `remote_apply` globally forces every commit across the primary to wait for standby replay over the network, slowing all writes down to the slowest synchronous standby's disk and network speed. Returning a lightweight WAL position token after a write lets the read tier keep asynchronous read scaling for general feeds while guaranteeing freshness strictly when a session carries a higher token than the candidate replica.
+  followup:
+    question: What should `choose_replica` return if every healthy follower has `applied_pos < token`?
+    answer: It falls back to `"primary"` so the caller gets an up-to-date read rather than reading stale follower data.
+- level: tradeoff
+  question: What are the trade-offs of sticky replica routing for monotonic reads?
+  weak: Sticky routing eliminates replication lag completely on every server.
+  s15: "Sticky routing prevents backward jumps cleanly, at the cost of uneven load if one user pins heavily and needing a safe fallback when their pinned follower crashes."
+  s45: |-
+    Hashing a user session onto one sticky follower ensures their observed log position only moves forward without cross-node coordination. However, if a handful of heavy automated clients pin onto one standby, load can skew unevenly, and if that standby restarts, shifting the user to an even laggier backup replica can still jump backward unless paired with a tracked minimum seen token.
+  followup:
+    question: When does consistent prefix still break even with sticky single-replica routing?
+    answer: If causally ordered writes (question then reply) live on two different shards that replicate independently, sticky routing on one shard still cannot order events across shards.
+
+resources:
+- title: PostgreSQL docs, "High Availability, Load Balancing, and Replication"
+  url: https://www.postgresql.org/docs/current/high-availability.html
+  kind: docs
+  level: builder
+  minutes: 15
+- title: PostgreSQL docs, "Log-Shipping Standby Servers"
+  url: https://www.postgresql.org/docs/current/warm-standby.html
+  kind: docs
+  level: builder
+  minutes: 15
+
+deeper:
+  summary: Book reference and PostgreSQL LSN mechanics.
+  minutes: 2
+  text: |-
+    Read *Designing Data-Intensive Applications* (2nd ed., Chapter 6) from your own copy for the full treatment of replication lag anomalies, causal ordering, and Lamport timestamps.
+
+    In PostgreSQL, WAL log positions are 64-bit hexadecimal offsets called LSNs (`pg_current_wal_lsn()` vs `pg_last_wal_replay_lsn()`), compared cleanly as integers before serving token-guarded reads.

@@ -1,0 +1,87 @@
+id: dbms-m10-secondary-indexes-sharded
+track: dbms
+module: dbms-m10
+title: "Secondary indexes on shards: local vs global"
+summary: On a sharded table, a local secondary index stays cheap to write yet forces reads to query every shard, while a global index reads from one index shard at the cost of cross-shard index writes.
+tier: C
+level: advanced
+fast_track: false
+position: 6
+minutes: 5
+prereqs: [dbms-m10-shard-keys-hot-spots]
+as_of: "2026-12"
+sources:
+- title: Citus docs (distributed PostgreSQL)
+  url: https://docs.citusdata.com/en/stable/
+
+reference:
+  intro: Secondary indexes lookup rows by a column other than the shard key, forcing a choice between scatter-gather reads and multi-shard writes.
+  table:
+    columns: [index type, write path, read path, consistency & cost]
+    rows:
+    - ["Local (document-partitioned)", "single shard (updates row + local index)", "scatter-gather (query all N shards)", "read tail latency tracks slowest shard"]
+    - ["Global (term-partitioned)", "multi-shard (row shard + N index shards)", "targeted read (one index partition)", "often async; sync needs 2PC writes"]
+    - ["Unique / PK in Citus", "requires distribution column inside key", "local per shard check only", "avoids global lock on every INSERT"]
+  figure:
+    kind: flow
+    alt: "Secondary lookup WHERE email='a@example.com': local index fans out to Shard 1, Shard 2, and Shard 3 (scatter-gather), whereas a global index routes directly to the single index partition holding that term."
+    caption: "Local scatter-gather across every shard vs a single-shard global index lookup."
+    motion: dot
+    nodes:
+    - {id: qry, label: "Secondary query", sub: "WHERE color = red"}
+    - {id: loc, label: "Local: fan out N", sub: "check S1, S2, S3"}
+    - {id: glb, label: "Global: 1 shard", sub: "direct term lookup", accent: true}
+    edges:
+    - {from: qry, to: loc, label: local index}
+    - {from: qry, to: glb, label: global index}
+
+engineer_note: "Real-world note: Citus builds non-unique local secondary indexes per shard and rejects unique constraints unless they include the distribution column, whereas global secondary indexes in DynamoDB or Spanner trade cross-shard write fan-out and often asynchronous propagation for fast one-partition reads."
+
+checks:
+- prompt: "A table is sharded by `order_id`, and an ops page filters `WHERE status = 'flagged'` infrequently. Why does a **local** secondary index fit better than a global secondary index if write throughput is critical?"
+  choices:
+  - "Writes stay on one shard with zero cross-node index coordination, while rare reads can afford querying every shard in parallel"
+  - "Local secondary indexes skip storing `order_id` altogether"
+  - "Local indexes convert scatter-gather queries into single-shard reads automatically"
+  answer: 0
+  explanation: "Keeping secondary indexes local means writes never touch remote index partitions, trading fan-out latency on infrequent queries for fast single-shard writes."
+- prompt: "Why does distributed PostgreSQL (Citus) reject creating a `UNIQUE` index on `email` when the table is sharded by `tenant_id`?"
+  choices:
+  - "Checking uniqueness on a non-shard column would require coordinating across every shard on every insert, whereas adding `(tenant_id, email)` lets each shard enforce uniqueness locally"
+  - "PostgreSQL forbids `UNIQUE` indexes on text columns"
+  - "Global unique indexes delete rows from lagging followers"
+  answer: 0
+  explanation: "Per Citus rules, unique and primary constraints must include the distribution column so individual worker nodes can enforce uniqueness locally without cluster-wide locks."
+
+deck:
+- level: tradeoff
+  question: What is the core trade-off between local (document-partitioned) and global (term-partitioned) secondary indexes across shards?
+  weak: Local indexes are slower on writes, while global indexes scatter across every node on reads.
+  s15: "Local indexes keep writes fast on one shard while forcing scatter-gather across all shards on reads; global indexes let reads hit one partition while spreading writes across multiple index shards."
+  s45: |-
+    With a local secondary index, each shard maintains an independent index covering only its own rows, so inserts and updates finish inside one shard with no distributed write coordination. Reads by that secondary column must fan out to every shard and merge results, so read p99 tracks the slowest node. A global secondary index shards the index itself by indexed column value, turning reads into single-partition lookups while forcing writes to touch separate shards and handle async lag or distributed commits.
+  followup:
+    question: Why do global secondary indexes often update asynchronously instead of synchronously on every write?
+    answer: Updating one data shard plus several remote index shards synchronously inside every transaction multiplies cross-network latency and availability risk via distributed two-phase commit.
+- level: why
+  question: When querying a local secondary index via scatter-gather across 10 shards, why does overall read latency suffer even when most shards are healthy and fast?
+  weak: Because local indexes scan tables sequentially without B-trees.
+  s15: "The coordinator must wait for all 10 shards to respond before returning merged results, suffering tail-latency amplification from whichever single shard is slowest."
+  s45: |-
+    Even if each individual shard runs a fast B-tree lookup on its local slice, the coordinator cannot safely return final filtered or sorted results until the slowest shard replies. With 10 independent nodes, the chance that at least one node hits GC, compaction, or network jitter rises steeply, inflating tail latency as cluster size grows.
+  followup:
+    question: When is a local secondary index still the best choice despite scatter-gather reads?
+    answer: When most traffic queries using the primary shard key directly (`1` shard) and secondary-key searches are low-QPS admin filters or tolerate async indexing.
+
+resources:
+- title: Citus docs (distributed PostgreSQL)
+  url: https://docs.citusdata.com/en/stable/
+  kind: docs
+  level: advanced
+  minutes: 15
+
+deeper:
+  summary: Book reference on partitioned secondary indexes.
+  minutes: 2
+  text: |-
+    Read *Designing Data-Intensive Applications* (2nd ed., Chapter 7) from your own copy for full coverage of document-partitioned (local) vs term-partitioned (global) secondary indexes.

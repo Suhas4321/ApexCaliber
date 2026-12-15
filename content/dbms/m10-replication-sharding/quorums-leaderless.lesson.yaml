@@ -1,0 +1,163 @@
+id: dbms-m10-quorums-leaderless
+track: dbms
+module: dbms-m10
+title: "Leaderless quorums: W + R > N, read repair, and real limits"
+summary: Leaderless stores write directly to W of N nodes and read from R nodes. Overlapping quorums (W + R > N) plus read repair catch most stale copies, yet do not guarantee linearizability.
+tier: B
+level: builder
+fast_track: false
+position: 4
+minutes: 7
+prereqs: [dbms-m10-multi-leader-conflicts-crdt]
+as_of: "2026-12"
+sources:
+- title: Apache Cassandra docs, "Dynamo Architecture"
+  url: https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
+- title: Redis docs, "Replication"
+  url: https://redis.io/docs/latest/operate/oss_and_system_admins/replication/
+
+question: "If clients write straight to any replicas without a leader, one node might go offline and miss updates. How many replicas must answer writes and reads so callers overlap with a fresh copy?"
+
+idea:
+  text: |-
+    Leaderless databases (Dynamo and Cassandra styles) have no single primary. Clients send each write to all `N` replicas and wait for `W` acknowledgments. On reads, the coordinator queries `R` replicas and takes the newest version.
+
+    When **`W + R > N`**, the write set and read set must intersect on at least one node. That overlapping node holds the latest version written.
+
+    Stale replicas are healed in two ways. **Read repair** writes the winning value back to lagging responders during a read, while background **anti-entropy** fixes cold keys that nobody reads.
+  figure:
+    kind: table
+    alt: "Quorum combinations for N=3 replicas: (W=2, R=2) has W+R=4 > 3 so reads overlap the latest write; (W=3, R=1) has 4 > 3 with fast reads; (W=1, R=1) has 2 <= 3 and permits stale reads."
+    caption: "Quorum overlap with N = 3 replicas under three (W, R) choices."
+    tables:
+    - title: "quorum tuning with N = 3"
+      columns: ["(W, R)", "W + R > 3?", "read freshness and speed"]
+      highlight: ["W + R > 3?"]
+      rows:
+      - cells: ["(2, 2) QUORUM", "4 > 3 (yes)", "balanced writes and reads; tolerates 1 down node"]
+      - cells: ["(3, 1) ALL / ONE", "4 > 3 (yes)", "fast reads; writes block if any 1 node fails"]
+      - cells: ["(1, 1) ONE / ONE", "2 <= 3 (no)", "fastest; can read a stale replica"]
+
+analogy:
+  text: |-
+    Imagine a team of three librarians updating a book catalog without one head desk. Whenever someone updates at least two binders (`W = 2`), checking any two binders later (`R = 2`) must hit at least one updated copy.
+
+    When the reader spots one older binder still showing draft notes, they copy the newer version back into that binder (`read repair`).
+  breaks: Library binders stay inside one room. Distributed nodes suffer network partitions, sloppy quorums on temporary fallback servers, and concurrent clock races that break naive `W + R > N` freshness guarantees.
+
+example:
+  text: |-
+    Suppose `N = 3`, `W = 2`, `R = 2`, and Node `n1` holds `(v2)`, `n2` holds `(v1)`, and `n3` holds `(v2)`. A read queries `["n1", "n2"]`.
+
+    Because `v2 > v1`, the coordinator returns `v2`. It also queues a read repair writing `v2` back to `n2` so both responders match afterward.
+  figure:
+    kind: bars
+    alt: "Minimum overlapping nodes guaranteed by W + R - N across N = 3: (1, 1) has 0 overlap, (2, 2) has 1 guaranteed overlap, and (3, 3) has 3."
+    caption: "Minimum guaranteed overlapping replicas (max(0, W + R - N)) when N = 3."
+    unit: plain
+    bars:
+    - {label: "W=1, R=1 (none)", value: 0}
+    - {label: "W=2, R=2 (+1)", value: 1}
+    - {label: "W=3, R=3 (+3)", value: 3}
+
+visual:
+  intro: Read outcomes across `N = 3` nodes under sloppy quorum, incomplete writes, and strict `(2, 2)` overlap.
+  figure:
+    kind: table
+    alt: "Edge limits of quorum consistency: sloppy quorums redirect writes to fallback nodes breaking home overlap; failed writes leave partial replicas unrolled-back; concurrent LWW drops ties."
+    caption: "Why W + R > N alone does not equal linearizable consistency."
+    tables:
+    - title: "where W + R > N still surprises"
+      columns: [edge case, what happens, why overlap fails]
+      highlight: [why overlap fails]
+      rows:
+      - cells: ["sloppy quorum / hints", "W writes land on outside stand-in nodes", "R queries original N home nodes missing the write"]
+      - cells: ["write fails with < W acks", "new value stayed on 1 node cleanly", "partial write is NOT rolled back; future reads may see it"]
+      - cells: ["blocking vs async repair", "Reader 2 queries before repair finishes", "consecutive reads without blocking repair can regress"]
+  predict:
+  - prompt: "A cluster has `N = 3`, `W = 2`, `R = 2`. During a network partition, a write cannot reach two home nodes, so sloppy quorum saves it to two stand-in fallback nodes instead. A second client reads two of the original home nodes (`R = 2`). What does the reader see?"
+    choices:
+    - "The newer value guaranteed by `W + R > N`"
+    - "A stale old value, because fallback nodes sit outside the home `N` replicas"
+    - "A distributed deadlock error"
+    answer: 1
+    reveal: "Sloppy quorums accept writes onto temporary outside nodes for availability, breaking the home-set overlap math until hinted handoff copies data back."
+
+real_life:
+  use: |-
+    Pick `(W, R)` intentionally per query: `W = 2, R = 2` on `N = 3` tolerates one dead node cleanly while preserving quorum overlap. Reserve `(W = 1, R = 1)` for metrics or caches where brief staleness is harmless.
+
+    Never assume `W + R > N` makes a leaderless database linearizable. Pair quorums with version vectors or app-level conflicts when two writers update the same key concurrently.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative session profile cluster (`N = 3`), a team lowered reads to `R = 1` with `W = 1` for lower p99 latency. Right after password changes, mobile users kept hitting the single un-updated replica and getting kicked back to login.
+
+      Raising both writes and reads to `QUORUM` (`W = 2, R = 2`) with blocking read repair fixed stale logins while keeping single-node outage tolerance.
+
+engineer_note: "Real-world note: Cassandra offers per-query tunable levels (`ONE`, `QUORUM`, `LOCAL_QUORUM`, `EACH_QUORUM`, `ALL`), uses digest hashes on `R - 1` nodes before fetching full payloads on mismatch, and does not provide linearizability through plain `W + R > N` (especially with LWW clocks, sloppy quorums, and partial failed writes)."
+
+checks:
+- prompt: "In a `3`-replica cluster (`N = 3`), why does `W = 1, R = 2` still allow stale reads?"
+  choices:
+  - "Because `1 + 2 = 3` is NOT strictly greater than `3`: a write hitting Node 1 misses Node 2 and Node 3, which `R = 2` can read"
+  - "Because `R = 2` triggers automatic rollback on Node 1"
+  - "Because leaderless systems ignore `R` when `W = 1`"
+  answer: 0
+  explanation: "Strict quorum overlap requires `W + R > N`. At equality (`1 + 2 == 3`), the 1-node write set and 2-node read set can remain disjoint."
+- prompt: "Does `W = 2, R = 2, N = 3` guarantee linearizability across concurrent writes and failed partial writes?"
+  choices:
+  - "Yes, overlap guarantees total global ordering across all keys"
+  - "No: sloppy quorums, failed writes that already persisted on 1 node, and un-repaired timing windows still permit anomalies"
+  - "Yes, because Cassandra runs PostgreSQL `pg_promote()`"
+  answer: 1
+  explanation: "As DDIA Chapter 6 details, sloppy quorums, non-atomic partial failed writes, and LWW clock skew keep `W + R > N` weaker than linearizability."
+
+deck:
+- level: core
+  question: How does `W + R > N` work in leaderless databases, and what do read repair and anti-entropy do?
+  weak: Writes always hit every replica synchronously before reads start.
+  s15: "Writing to `W` nodes and reading from `R` nodes forces overlap when `W + R > N`. Read repair fixes stale nodes queried during reads; anti-entropy syncs cold background diffs."
+  s45: |-
+    Without a single primary, clients broadcast writes to `N` replicas and wait for `W` replies, while readers query `R` replicas and keep the highest version. Requiring `W + R > N` ensures the write quorum and read quorum share at least one node containing the newest update. Read repair immediately updates any lagging nodes seen in that read, and background anti-entropy closes gaps on keys nobody reads.
+  followup:
+    question: How does quorum calculation work for `N = 5` replicas?
+    answer: Quorum (`N // 2 + 1`) is `3`, so `W = 3` and `R = 3` gives `3 + 3 = 6 > 5`, tolerating up to two unavailable replicas.
+- level: why
+  question: Why does a failed write that achieved fewer than `W` acknowledgments still leave stale-vs-new disagreement on replicas?
+  weak: Because coordinators automatically run `ROLLBACK` across every replica on failure.
+  s15: "Leaderless writes do not roll back nodes that already persisted an update before another replica timed out, so later readers can observe the partially applied write."
+  s45: |-
+    Suppose `W = 3` on `N = 3`, Node 1 writes `v2` successfully, and Nodes 2 and 3 drop packets so the coordinator returns a write error to the client. Node 1 does not roll back `v2`. Subsequent `R = 2` reads might hit Nodes 2 and 3 (returning `v1`) or Nodes 1 and 2 (seeing `v2`), leaking an un-acknowledged value unpredictably.
+  followup:
+    question: What happens during **hinted handoff**?
+    answer: When a target replica is down, another reachable node stores a temporary hint and forwards the missed write once the target returns.
+- level: tradeoff
+  question: When should you tune `(W, R)` to `(1, 1)` vs `(QUORUM, QUORUM)` vs `(ALL, ONE)`?
+  weak: Always use `W = N` and `R = 1` on every workload.
+  s15: "`(1, 1)` maximizes availability and speed when staleness is fine; `(QUORUM, QUORUM)` balances freshness and fault tolerance; `(ALL, ONE)` gives fast reads while failing writes if any node goes down."
+  s45: |-
+    Choosing `W = N, R = 1` lets reads finish in one hop from any replica, at the steep operational price that losing even a single node blocks every write. Conversely, `W = 1, R = N` prioritizes write availability while hurting read latency and availability on outages. Majority `QUORUM` on both (`floor(N/2) + 1`) tolerates minority node crashes on both paths with strong probabilistic overlap.
+  followup:
+    question: Why do real Cassandra deployments often prefer `LOCAL_QUORUM` across multiple datacenters?
+    answer: "`LOCAL_QUORUM` limits the write and read wait to a majority within the local datacenter instead of paying cross-continent WAN latency on every request."
+
+resources:
+- title: Apache Cassandra docs, "Dynamo Architecture"
+  url: https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
+  kind: docs
+  level: builder
+  minutes: 15
+- title: Redis docs, "Replication"
+  url: https://redis.io/docs/latest/operate/oss_and_system_admins/replication/
+  kind: docs
+  level: builder
+  minutes: 12
+
+deeper:
+  summary: Book reading on Dynamo-style quorums and linearizability caveats.
+  minutes: 2
+  text: |-
+    Read *Designing Data-Intensive Applications* (2nd ed., Chapter 6) from your own copy for full coverage of leaderless replication, sloppy quorums, and why `W + R > N` does not yield linearizability.
+
+    Real engines such as Cassandra default to digest requests for `R - 1` replicas so full payloads transfer only once unless hashes disagree.
