@@ -1,6 +1,6 @@
 # WO-D05: Existing DBMS lessons: `see_also` edges, chapter labels, engine-difference notes (SPEC ONLY)
 
-> **Status: written 13 Dec 2026 by Claude; not released; not started.** Plan: [06](../curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) § 1.3, § 10 and digest § 4. Depends on WO-D01 merged. **Content edit to live lessons**: owner reviews each changed file.
+> **Status: written 13 Dec 2026; released 15 Dec 2026 after D06a, D06b and D06c merged (all M10 to M12 targets are live, so every edge lands once). Owner said "D05 next"; Antigravity implements.** Plan: [06](../curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) § 1.3, § 10 and digest § 4. Depends on WO-D01 merged. **Content edit to live lessons**: owner reviews each changed file.
 > **Who:** Antigravity drafts, Claude reviews every sentence about engine behaviour. **Branch:** `wo/d05-dbms-edges`.
 > **Never touch** `backend/patternforge.db`.
 
@@ -14,11 +14,11 @@ Link the live DBMS lessons to their backend drill partners and to the 2E concept
 | :--- | :--- |
 | `content/dbms/m7-transactions/isolation-levels.lesson.yaml` | `see_also` to `backend-m5-lost-update-locking`, `backend-m5-write-skew-isolation`; `deeper`: engines differ on lost-update detection (sentence checked against current official docs, `as_of`) |
 | `content/dbms/m7-transactions/locking.lesson.yaml` | `see_also` to the same two backend lessons |
-| `content/dbms/m8-scaling/replication.lesson.yaml` | `see_also` to `backend-m5-replication-read-your-writes` and the planned `dbms-m10-replication-lag-guarantees` (only once that lesson is live; else omitted) |
-| `content/dbms/m8-scaling/sharding.lesson.yaml` | `see_also` to the planned `dbms-m10-shard-keys-hot-spots` (same rule) |
-| `content/dbms/m4-schema-design/views.lesson.yaml` | `deeper`: event sourcing and CQRS in one sentence, link to the planned M11 lesson (same rule) |
+| `content/dbms/m8-scaling/replication.lesson.yaml` | `see_also` to `backend-m5-replication-read-your-writes` and `dbms-m10-replication-lag-guarantees` |
+| `content/dbms/m8-scaling/sharding.lesson.yaml` | `see_also` to `dbms-m10-shard-keys-hot-spots` |
+| `content/dbms/m4-schema-design/views.lesson.yaml` | `deeper`: event sourcing and CQRS in one sentence, `see_also` to `dbms-m11-event-sourcing-cqrs-ledger` |
 | `content/dbms/m6-query-performance/n-plus-one.lesson.yaml` | `see_also` to `backend-m5-n-plus-one` |
-| `content/dbms/m5-storage-indexes/btree.lesson.yaml` | `deeper`: LSM-tree as the other family (one sentence, no new claim without a source) |
+| `content/dbms/m5-storage-indexes/btree.lesson.yaml` | `deeper`: LSM-tree as the other family (one sentence, no new claim without a source); `see_also` to `dbms-m11-lsm-trees-sstables` |
 | `docs/work-orders/QUEUE.md`, `docs/curriculum/MASTER_PLAN.md`, `docs/HANDOFF.md` | status lines |
 
 ## Spec
@@ -41,4 +41,4 @@ $PY scripts/review_gate.py WO-D05 <commit> --base <base>
 
 ## Questions for the owner
 
-1. OK to edit live DBMS lessons for links only, or wait until M10 to M12 exist so every edge lands once? Default: wait; run this order **after** D06a.
+1. Answered 15 Dec 2026: wait until M10 to M12 exist, run after D06a. Done: all three are merged.
