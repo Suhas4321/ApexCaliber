@@ -237,3 +237,107 @@ practice:
   labs:
     transfer: lab-asgi-shipment-middleware
     review: lab-asgi-pr-fintech
+format: v3.1
+worked_scenario:
+  domain: order tracking API
+  story:
+    label: illustrative
+    text: |-
+      An order API tags every response with `X-Request-ID`, so support can find the log line. When the database goes down, the `500` replies arrive with no tag. That is exactly when support needs it.
+
+      The program below builds the app twice: without a guard, then with one.
+  goal: Call a route that crashes through both apps and compare the status and the `X-Request-ID` each reply carries.
+  code: |-
+    from fastapi import FastAPI, Request
+    from fastapi.responses import JSONResponse
+    from fastapi.testclient import TestClient
+
+    def build(guarded):
+        app = FastAPI()
+        @app.middleware("http")
+        async def tag(request: Request, call_next):
+            try:
+                response = await call_next(request)
+            except Exception:
+                if not guarded:
+                    raise
+                response = JSONResponse({"error": "internal"}, 500)
+            response.headers["X-Request-ID"] = "req-42"
+            return response
+
+        @app.get("/orders/7")
+        def order():
+            raise RuntimeError("database is down")
+
+        return app
+
+    def main():
+        out = {}
+        for guarded in (False, True):
+            client = TestClient(build(guarded),
+                                raise_server_exceptions=False)
+            r = client.get("/orders/7")
+            tag = r.headers.get("x-request-id")
+            out[guarded] = [r.status_code, tag]
+        return out
+  walkthrough:
+  - line: 10
+    note: "`call_next` runs the rest of the app. When the route raises, the exception comes back up through this line."
+  - line: 13
+    note: Without the guard, the middleware re-raises, so it never reaches the line that adds the tag. The app still answers `500`, but without this middleware's header.
+  - line: 14
+    note: With the guard, the middleware builds the `500` itself, so the code below still runs on the error path.
+  - line: 15
+    note: The tag is added after the `try`, so it lands on every reply, failures included.
+  - line: 31
+    note: Both apps answer `500`, but only the guarded one sends `req-42`. Status alone can't tell them apart.
+practice_scenario:
+  domain: payment webhook receiver
+  story:
+    label: illustrative
+    text: |-
+      A webhook receiver copies the caller's `X-Request-ID` into its own logs and replies. A partner once sent an ID with a line break in it and forged extra log lines.
+
+      Keep only IDs that are safe to echo.
+  task: |-
+    Write `request_id(incoming)`. `incoming` is the header value the caller sent.
+
+    Keep it if it is 1 to 64 characters long and every character is an ASCII letter, an ASCII digit or `-`. Otherwise return `"generated"`.
+  function:
+    name: request_id
+    params: [incoming]
+  starter: |-
+    def request_id(incoming):
+        if incoming.replace("-", "").isalnum():
+            return incoming
+        return "generated"
+  tests:
+  - name: a normal ID is kept
+    args: ["req-42"]
+    expected: req-42
+  - name: an empty ID is replaced
+    args: [""]
+    expected: generated
+  - name: a line break is replaced
+    args: ["req-1\r\nX-Admin: yes"]
+    expected: generated
+  - name: an ID over 64 characters is replaced
+    args: ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+    expected: generated
+  - name: a non-ASCII letter is replaced
+    args: ["réq-1"]
+    expected: generated
+  hints:
+  - "`isalnum()` says yes to letters such as `é`. List the allowed characters yourself."
+  - Check the length first, then check each character against the allowed set.
+  solution: |-
+    import string
+
+    ALLOWED = set(string.ascii_letters + string.digits + "-")
+
+    def request_id(incoming):
+        if not 1 <= len(incoming) <= 64:
+            return "generated"
+        if all(ch in ALLOWED for ch in incoming):
+            return incoming
+        return "generated"
