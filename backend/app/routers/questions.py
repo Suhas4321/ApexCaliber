@@ -23,6 +23,8 @@ from app.schemas import (
     ProgressOut,
     ProgressPatch,
     QuestionDetail,
+    BrowserRunIn,
+    BrowserRunOut,
     RunIn,
     RunOut,
 )
@@ -154,6 +156,76 @@ def _target_spec(content: dict, target: str) -> tuple[dict, list[dict], str, int
     return d["function"], d["tests"], d["solution"], 0
 
 
+def _require_lessons(session: Session, question: Question, slug: str, user_id: str) -> None:
+    required = required_lessons(session, slug, user_id)
+    old_progress = session.get(Progress, (user_id, slug))
+    if required and not all(item["mastered"] for item in required) and not (old_progress and old_progress.solved) \
+            and not in_any_prep_set(question.citadel_id, slug):
+        # Owner decision (11 Dec 2026): lessons are offered, never required, for interview-set problems.
+        raise HTTPException(409, "Complete the linked concept lessons before this challenge")
+
+
+def _record_run(session: Session, slug: str, user_id: str, target: str, code: str, language: str,
+                passed: bool, passed_count: int, total_count: int, custom: bool):
+    """Save the draft and, for a run on the tests (not on custom input), the submission and the
+    progress. Shared by server runs and browser runs. Returns (progress, unlocked lesson ids)."""
+    _save_draft(session, slug, target, code, user_id)
+    progress = get_or_create_progress(session, slug, user_id)
+    unlocked_lessons: list[str] = []
+    if not custom:
+        session.add(Submission(
+            user_id=user_id, question_slug=slug, target=target, language=language, code=code,
+            passed=passed, passed_count=passed_count, total_count=total_count,
+        ))
+        if target == "main":
+            if getattr(progress, "first_try_pass", None) is None and not progress.solved:
+                progress.first_try_pass = passed and (progress.attempts or 0) == 0
+            progress.attempts = (progress.attempts or 0) + 1
+            if passed:
+                now = utcnow()
+                first_solve = not progress.solved
+                if first_solve:
+                    progress.solved_at = now
+                progress.solved = True
+                progress.last_practiced_at = now
+                if first_solve:
+                    session.flush()
+                    unlocked_lessons = refresh_lab_mastery(session, user_id, slug)
+        elif passed:
+            i = int(target.split(":")[1])
+            progress.drills_passed = sorted(set(progress.drills_passed or []) | {i})
+    session.commit()
+    auto_dump(session)
+    return progress, unlocked_lessons
+
+
+BROWSER_RUNNERS = frozenset({"python_trace", "python_practical"})
+BROWSER_LANGUAGE = "py-browser"  # marks a browser run in Submission.language, no schema change
+
+
+@router.post("/{slug}/browser-run", response_model=BrowserRunOut)
+def record_browser_run(slug: str, body: BrowserRunIn, session: Session = Depends(get_session),
+                       user_id: str = Depends(require_student)):
+    """Record a run the browser runner (Pyodide, Phase 4) did. Works on the hosted site too,
+    because no learner code runs on the server. The counts are the browser's: a pass here marks
+    the practice done but proves nothing that matters, same as any client-side check."""
+    question = _question(session, slug, user_id)
+    _require_lessons(session, question, slug, user_id)
+    content = _content(question)
+    runner_type = question.runner_type or content.get("runner_type", "python_trace")
+    if runner_type not in BROWSER_RUNNERS:
+        raise HTTPException(400, f"{runner_type} questions run on the server")
+    _, tests, _, _ = _target_spec(content, body.target)
+    if not body.custom and not body.compile_error and body.total_count != len(tests):
+        raise HTTPException(422, f"expected {len(tests)} test results, got {body.total_count}")
+    if body.passed_count > body.total_count:
+        raise HTTPException(422, "passed_count is larger than total_count")
+    passed = not body.compile_error and body.total_count > 0 and body.passed_count == body.total_count
+    progress, unlocked = _record_run(session, slug, user_id, body.target, body.code, BROWSER_LANGUAGE,
+                                     passed, body.passed_count, body.total_count, custom=body.custom)
+    return BrowserRunOut(progress=progress_out(progress), unlocked_lessons=unlocked)
+
+
 def _save_draft(session: Session, slug: str, target: str, code: str, user_id: str) -> None:
     draft = session.get(Draft, (user_id, slug, target)) or Draft(user_id=user_id, question_slug=slug, target=target)
     draft.code = code
@@ -165,12 +237,7 @@ def run_code(slug: str, body: RunIn, session: Session = Depends(get_session), us
     if settings.app_mode == "hosted":
         raise HTTPException(503, "Code execution is unavailable until isolated runners are deployed")
     question = _question(session, slug, user_id)
-    required = required_lessons(session, slug, user_id)
-    old_progress = session.get(Progress, (user_id, slug))
-    if required and not all(item["mastered"] for item in required) and not (old_progress and old_progress.solved) \
-            and not in_any_prep_set(question.citadel_id, slug):
-        # Owner decision (11 Dec 2026): lessons are offered, never required, for interview-set problems.
-        raise HTTPException(409, "Complete the linked concept lessons before this challenge")
+    _require_lessons(session, question, slug, user_id)
     content = _content(question)
     spec, tests, reference, default_trace = _target_spec(content, body.target)
     runner_type = question.runner_type or content.get("runner_type", "python_trace")
@@ -218,33 +285,8 @@ def run_code(slug: str, body: RunIn, session: Session = Depends(get_session), us
     passed_count = sum(r["passed"] for r in results)
     passed = result["compile_error"] is None and passed_count == len(results) and bool(results)
 
-    _save_draft(session, slug, body.target, body.code, user_id)
-    progress = get_or_create_progress(session, slug, user_id)
-    unlocked_lessons: list[str] = []
-    if body.custom_args is None:
-        session.add(Submission(
-            user_id=user_id, question_slug=slug, target=body.target, language=body.language, code=body.code,
-            passed=passed, passed_count=passed_count, total_count=len(results),
-        ))
-        if body.target == "main":
-            if getattr(progress, "first_try_pass", None) is None and not progress.solved:
-                progress.first_try_pass = passed and (progress.attempts or 0) == 0
-            progress.attempts = (progress.attempts or 0) + 1
-            if passed:
-                now = utcnow()
-                first_solve = not progress.solved
-                if first_solve:
-                    progress.solved_at = now
-                progress.solved = True
-                progress.last_practiced_at = now
-                if first_solve:
-                    session.flush()
-                    unlocked_lessons = refresh_lab_mastery(session, user_id, slug)
-        elif passed:
-            i = int(body.target.split(":")[1])
-            progress.drills_passed = sorted(set(progress.drills_passed or []) | {i})
-    session.commit()
-    auto_dump(session)
+    progress, unlocked_lessons = _record_run(session, slug, user_id, body.target, body.code, body.language,
+                                             passed, passed_count, len(results), custom=body.custom_args is not None)
 
     return RunOut(
         target=body.target, passed=passed, passed_count=passed_count, total_count=len(results),

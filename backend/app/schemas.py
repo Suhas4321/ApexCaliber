@@ -111,6 +111,24 @@ class RunIn(BaseModel):
     custom_args: list[Any] | dict[str, Any] | None = None
 
 
+class BrowserRunIn(BaseModel):
+    """What the browser runner (Phase 4) reports after running a question's code in Pyodide.
+    The server records it like a server run; a browser pass is not proof (it can be faked),
+    same rule as any client-side check."""
+
+    code: str = Field(max_length=50_000)
+    target: str = Field(default="main", pattern=r"^(main|drill:[0-2])$")
+    custom: bool = False
+    compile_error: bool = False
+    passed_count: int = Field(default=0, ge=0)
+    total_count: int = Field(default=0, ge=0)
+
+
+class BrowserRunOut(BaseModel):
+    progress: ProgressOut
+    unlocked_lessons: list[str] = Field(default_factory=list)
+
+
 class RunOut(BaseModel):
     target: str
     passed: bool
