@@ -222,3 +222,80 @@ practice:
   labs:
     transfer: lab-evolution-wallet-statement
     review: lab-evolution-pr-quotes
+format: v3.1
+worked_scenario:
+  domain: profile sync across app versions
+  story:
+    label: illustrative
+    text: |-
+      Version 2 of an app renames `name` to `full_name` and adds `locale`. Old phones keep sending `name` for months, and newer phones may send keys the server doesn't know yet.
+
+      The program below reads both shapes with one model.
+  goal: Validate an old-shape and a new-shape body with the same model and compare the results.
+  code: |-
+    from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+    class Profile(BaseModel):
+        model_config = ConfigDict(extra="ignore")
+        full_name: str = Field(
+            validation_alias=AliasChoices("full_name", "name"))
+        locale: str = "en"
+
+    def main():
+        old_app = {"name": "Ana"}
+        new_app = {"full_name": "Ana Silva", "locale": "pt",
+                   "theme": "dark"}
+        return {
+            "old_app": Profile.model_validate(old_app).model_dump(),
+            "new_app": Profile.model_validate(new_app).model_dump(),
+        }
+  walkthrough:
+  - line: 4
+    note: "`extra=\"ignore\"` drops keys this server doesn't know, such as `theme` from a newer app."
+  - line: 6
+    note: "`AliasChoices` accepts either the new name or the old one, so a renamed field doesn't break old clients."
+  - line: 7
+    note: A new field gets a default, so a body without it still validates.
+  - line: 14
+    note: Both bodies give the same shape. The old one gets `locale` "en"; the new one keeps "pt" and loses `theme`.
+practice_scenario:
+  domain: fitness tracker sync
+  story:
+    label: illustrative
+    text: |-
+      A fitness tracker renamed `minutes` to `duration_min` and added `kind`. Old watches still sync the old shape, and the server rejects every one of them.
+  task: |-
+    Write `read_workout(payload)`. Return `{"duration_min": ..., "kind": ...}`.
+
+    Take `duration_min`, or the old `minutes` if `duration_min` is missing. `kind` defaults to `"walk"`. Ignore every other key.
+  function:
+    name: read_workout
+    params: [payload]
+  starter: |-
+    def read_workout(payload):
+        return {"duration_min": payload["duration_min"],
+                "kind": payload["kind"]}
+  tests:
+  - name: the new shape
+    args: [{"duration_min": 30, "kind": "run"}]
+    expected: {"duration_min": 30, "kind": "run"}
+  - name: the old name still works
+    args: [{"minutes": 45}]
+    expected: {"duration_min": 45, "kind": "walk"}
+  - name: the new name wins when both are sent
+    args: [{"duration_min": 20, "minutes": 99, "kind": "swim"}]
+    expected: {"duration_min": 20, "kind": "swim"}
+  - name: unknown keys are ignored
+    args: [{"duration_min": 15, "heart_rate": 120}]
+    expected: {"duration_min": 15, "kind": "walk"}
+  hints:
+  - Check for `"duration_min" in payload` before you fall back to `"minutes"`.
+  - "`payload.get(\"kind\", \"walk\")` gives the default."
+  solution: |-
+    def read_workout(payload):
+        if "duration_min" in payload:
+            duration = payload["duration_min"]
+        else:
+            duration = payload["minutes"]
+        return {"duration_min": duration,
+                "kind": payload.get("kind", "walk")}
