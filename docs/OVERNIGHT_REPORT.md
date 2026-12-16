@@ -8,8 +8,8 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 ## NOW
 
 **Steps 7b to 7j, Phase 6: backend lessons to v3.1**, one local backend module per PR, each based
-on the PR before it. 7b (M1) is built on `feat/phase6-backend-v3-1-m1`, base
-`feat/phase6-504-streaming`. Then M2 to M9. M10 has only tier C lessons, which stay v3, so it gets
+on the PR before it. 7b (M1) is PR #25. 7c (M2, schemas) is under way on `feat/phase6-backend-v3-1-m2`, base
+`feat/phase6-backend-v3-1-m1`. Then M3 to M9. M10 has only tier C lessons, which stay v3, so it gets
 no PR; M11 is already v3.1. Depends on 7a.
 
 ## NEXT
@@ -67,6 +67,7 @@ edited each time a PR opens or a step finishes.
 | 5 | [#22](https://github.com/Suhas4321/ApexCaliber/pull/22) `feat/phase4-browser-runner` | `feat/phase3-trace-engine-v2` | ready |
 | 6 | [#23](https://github.com/Suhas4321/ApexCaliber/pull/23) `feat/phase5-lesson-v3-1` | `feat/phase4-browser-runner` | ready |
 | 7a | [#24](https://github.com/Suhas4321/ApexCaliber/pull/24) `feat/phase6-504-streaming` | `feat/phase5-lesson-v3-1` | ready |
+| 7b | [#25](https://github.com/Suhas4321/ApexCaliber/pull/25) `feat/phase6-backend-v3-1-m1` | `feat/phase6-504-streaming` | ready |
 
 ## Log
 
@@ -89,6 +90,7 @@ edited each time a PR opens or a step finishes.
 - 23:05 UTC: step 7a built on `feat/phase6-504-streaming`: module `backend-m11`, two v3.1 lessons (the sync call that holds the loop before a stream starts; measure where a stream is held before changing config). `/code-review`: 7 findings, 7 fixed; the main one was that a blocking call inside a stream sends a 200 first, so a real uvicorn run now backs the lesson's timings table. Schema fix: a practice test can't expect `null`. Found work added to THEN as 7x.
 - 23:23 UTC: step 7a PR opened, #24, base `feat/phase5-lesson-v3-1`, ready. Checks: backend pytest 480 passed, 1 skipped; journey 194 pass; lint 116. Step 7b (backend M1 to v3.1) starts now.
 - 23:43 UTC: step 7b built on `feat/phase6-backend-v3-1-m1`: six M1 lessons in v3.1 (`headers` is tier C and stays v3), each worked program traced at build time and checked by a test. `/code-review`: 10 findings, 10 fixed. Checks: backend pytest 500 passed, 1 skipped; journey 194 pass; lint 116.
+- 23:53 UTC: step 7b PR opened, #25, base `feat/phase6-504-streaming`, ready. Full checks re-run after the review fixes: pytest 500 passed, 1 skipped; journey 194 pass; lint 116. Found on the way to 7c: the tracer compiles lesson and learner code with the engine file's `from __future__ import annotations`, so Pydantic models in traced code get string annotations and fail to build; the fix goes in step 7c. Step 7c (backend M2) starts now.
 
 ## Questions for the owner (so far)
 
