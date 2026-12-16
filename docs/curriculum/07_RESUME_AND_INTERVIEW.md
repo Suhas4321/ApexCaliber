@@ -50,7 +50,7 @@ Levels as in the other tracks: `starter`, `builder`, `interview`. ★ = fast tra
 | `indexes-ladder` | "Tell me about indexes": four levels deep | B | ★ | `dbms-m5-*` (B-tree, types) | 05 Part 4.1 |
 | `schema-critique` | Defend your own schema: UUIDs, enums, JSONB, soft delete, denormalising | B |  | `dbms-m4-*` | 03 Part 3.3 |
 | `migration-dual-write` | Moving databases safely: dual-write, backfill, cutover | B | ★ | `dbms-m8-*` | 03 Part 3.4 |
-| `orm-and-migrations` | Repository layer, N+1, pooling, Alembic | C |  | `backend-m5-sqlalchemy-alembic` | 03 Part 3.5, 3.6 |
+| `orm-and-migrations` | Repository layer, N+1, pooling, Alembic | C |  | `backend-m5-session-per-request` | 03 Part 3.5, 3.6 |
 | `dynamodb-vs-postgres` | Why DynamoDB did not fit, and when it does | C |  | `dbms-m8-*` | 03 Part 3.2 |
 
 ### M3 · Concurrency and queues (5)

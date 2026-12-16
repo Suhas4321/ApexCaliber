@@ -1,5 +1,5 @@
 /**
- * EventLoopStarvationSimulator (Backend Tier A, 05_FASTAPI_AND_INFRA § M5, backend-m5-def-vs-async-def).
+ * EventLoopStarvationSimulator (Backend Tier A, 05_FASTAPI_AND_INFRA § M5, backend-m4-def-vs-async-def).
  * One Uvicorn worker: the event loop lane, the thread pool lanes, slow requests and a health check.
  * Pick how the endpoint is written, how many requests arrive and how big the pool is, then step
  * through the moments. Timings come from running the rules in starvation.ts, which matched real

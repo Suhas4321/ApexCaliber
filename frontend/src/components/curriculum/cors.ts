@@ -1,5 +1,5 @@
 /**
- * Pure simulation logic for CorsPreflightSimulator (Backend Tier A, backend-m3-cors-preflight).
+ * Pure simulation logic for CorsPreflightSimulator (Backend Tier A, backend-m1-cors-preflight).
  *
  * Two halves, each modelled on a real source:
  * - The browser side follows the Fetch standard's CORS rules as MDN describes them: which requests

@@ -11,38 +11,40 @@
 
 ## 1. Backend track: module & lesson plan
 
+> **Joined 16 Dec 2026:** the backend track now follows the local layout (10 modules, `content/backend/track.yaml`). Lesson ids in this table were updated to the live ids; the module rows still show the original plan, so some live ids appear twice. Old ids open their lesson through `legacy_ids`.
+
 | Module | Lesson ID | Concept | Tier | Prereqs |
 | :--- | :--- | :--- | :---: | :--- |
-| **M1 HTTP Anatomy** | `backend-m1-http-anatomy` | Request/response anatomy; methods; safe vs idempotent | B | `net-m5-type-a-url` |
-| | `backend-m1-status-codes` | Status code classes and the ones that matter (200/201/204/301/304/400/401/403/404/409/422/429/500/502/503/504) | B | `backend-m1-http-anatomy` |
-| | `backend-m1-headers` | Headers that matter (content negotiation, caching, auth, correlation IDs) | C | `backend-m1-http-anatomy` |
+| **M1 HTTP Anatomy** | `backend-m1-http-semantics` | Request/response anatomy; methods; safe vs idempotent | B | `net-m5-type-a-url` |
+| | `backend-m1-status-codes` | Status code classes and the ones that matter (200/201/204/301/304/400/401/403/404/409/422/429/500/502/503/504) | B | `backend-m1-http-semantics` |
+| | `backend-m1-headers` | Headers that matter (content negotiation, caching, auth, correlation IDs) | C | `backend-m1-http-semantics` |
 | | `backend-m1-cookies-vs-storage` | Cookies (`HttpOnly`, `Secure`, `SameSite`) vs `localStorage` | B | `backend-m1-headers` |
-| | `backend-m1-idempotency-keys` | Idempotency keys for unsafe retries | B | `backend-m1-status-codes` |
-| **M2 REST Contracts** | `backend-m2-resource-design` | Resources, verbs, status semantics | B | `backend-m1-status-codes` |
-| | `backend-m2-pagination-filtering` | Pagination (offset vs cursor), filtering, sorting | B | `backend-m2-resource-design`, `dbms-m6-pagination` |
-| | `backend-m2-versioning` | API versioning strategies | C | `backend-m2-resource-design` |
-| | `backend-m2-errors` | Error contracts (Problem Details) | B | `backend-m2-resource-design` |
-| **M3 Browser Security** | `backend-m3-cors-preflight` | Same-origin policy, CORS, preflight | **A** (**CorsPreflightSimulator**) | `backend-m1-headers` |
-| | `backend-m3-csrf` | CSRF (why cookies make it possible; tokens and SameSite) | B | `backend-m1-cookies-vs-storage` |
-| | `backend-m3-xss` | XSS (stored/reflected/DOM), output encoding, CSP | B | `backend-m1-cookies-vs-storage` |
-| | `backend-m3-owasp` | OWASP Top 10 overview (→ `See also` SQLi in DBMS M2) | C | `backend-m3-xss` |
-| **M4 Authentication & Authorization** | `backend-m4-sessions-vs-jwt` | Server sessions vs JWTs (revocation, size, storage) | B | `backend-m1-cookies-vs-storage` |
-| | `backend-m4-oauth2` | OAuth 2.0 authorization code + PKCE (who talks to whom) | B | `backend-m4-sessions-vs-jwt`, `net-m5-tls` |
-| | `backend-m4-rbac` | Authorization: RBAC (and when ABAC) | C | `backend-m4-sessions-vs-jwt` |
-| | `backend-m4-refresh-rotation` | Access + refresh tokens; rotation and reuse detection | **A** (**TokenRotationSimulator**) | `backend-m4-sessions-vs-jwt` |
-| **M5 FastAPI Internals** | `backend-m5-asgi-servers` | ASGI; Uvicorn workers; Gunicorn as process manager | B | `os-m7-asyncio-event-loop` |
-| | `backend-m5-pydantic` | Pydantic validation & 422s | B | `backend-m1-status-codes` |
-| | `backend-m5-dependency-injection` | `Depends`: request-scoped dependencies, `yield` cleanup | B | `backend-m5-asgi-servers` |
-| | `backend-m5-middleware` | Middleware order; request/response hooks | C | `backend-m5-asgi-servers` |
-| | `backend-m5-def-vs-async-def` | `def` vs `async def` (threadpool vs event loop; blocking calls starve the loop) | **A** (**EventLoopStarvationSimulator**) | `backend-m5-asgi-servers`, `os-m7-asyncio-event-loop` |
-| | `backend-m5-sqlalchemy-alembic` | SQLAlchemy sessions per request; Alembic migrations | B | `backend-m5-dependency-injection`, `dbms-m7-acid` |
-| | `backend-m5-testing` | `pytest` + `TestClient`; dependency overrides | B | `backend-m5-dependency-injection` |
-| | `backend-m5-observability` | Structured logging, request IDs, metrics, traces | C | `backend-m5-middleware` |
-| **M6 Async Work & Rate Limiting** | `backend-m6-background-jobs` | `BackgroundTasks` vs a queue + worker; 202 + polling | B | `backend-m5-def-vs-async-def` |
+| | `backend-m8-idempotency-keys` | Idempotency keys for unsafe retries | B | `backend-m1-status-codes` |
+| **M2 REST Contracts** | `backend-m1-resource-design` | Resources, verbs, status semantics | B | `backend-m1-status-codes` |
+| | `backend-m3-pagination-filtering` | Pagination (offset vs cursor), filtering, sorting | B | `backend-m1-resource-design`, `dbms-m6-pagination` |
+| | `backend-m2-schema-evolution` | API versioning strategies | C | `backend-m1-resource-design` |
+| | `backend-m2-errors` | Error contracts (Problem Details) | B | `backend-m1-resource-design` |
+| **M3 Browser Security** | `backend-m1-cors-preflight` | Same-origin policy, CORS, preflight | **A** (**CorsPreflightSimulator**) | `backend-m1-headers` |
+| | `backend-m6-csrf-and-secure-headers` | CSRF (why cookies make it possible; tokens and SameSite) | B | `backend-m1-cookies-vs-storage` |
+| | `backend-m6-xss` | XSS (stored/reflected/DOM), output encoding, CSP | B | `backend-m1-cookies-vs-storage` |
+| | `backend-m6-owasp` | OWASP Top 10 overview (→ `See also` SQLi in DBMS M2) | C | `backend-m6-xss` |
+| **M4 Authentication & Authorization** | `backend-m6-sessions-and-tokens` | Server sessions vs JWTs (revocation, size, storage) | B | `backend-m1-cookies-vs-storage` |
+| | `backend-m6-oauth2` | OAuth 2.0 authorization code + PKCE (who talks to whom) | B | `backend-m6-sessions-and-tokens`, `net-m5-tls` |
+| | `backend-m6-authz-rbac-idor` | Authorization: RBAC (and when ABAC) | C | `backend-m6-sessions-and-tokens` |
+| | `backend-m6-refresh-rotation` | Access + refresh tokens; rotation and reuse detection | **A** (**TokenRotationSimulator**) | `backend-m6-sessions-and-tokens` |
+| **M5 FastAPI Internals** | `backend-m1-asgi-lifecycle` | ASGI; Uvicorn workers; Gunicorn as process manager | B | `os-m7-asyncio-event-loop` |
+| | `backend-m2-validators` | Pydantic validation & 422s | B | `backend-m1-status-codes` |
+| | `backend-m3-depends-tree` | `Depends`: request-scoped dependencies, `yield` cleanup | B | `backend-m1-asgi-lifecycle` |
+| | `backend-m1-asgi-lifecycle` | Middleware order; request/response hooks | C | `backend-m1-asgi-lifecycle` |
+| | `backend-m4-def-vs-async-def` | `def` vs `async def` (threadpool vs event loop; blocking calls starve the loop) | **A** (**EventLoopStarvationSimulator**) | `backend-m1-asgi-lifecycle`, `os-m7-asyncio-event-loop` |
+| | `backend-m5-session-per-request` | SQLAlchemy sessions per request; Alembic migrations | B | `backend-m3-depends-tree`, `dbms-m7-acid` |
+| | `backend-m10-testing-and-overrides` | `pytest` + `TestClient`; dependency overrides | B | `backend-m3-depends-tree` |
+| | `backend-m10-observability-and-serving` | Structured logging, request IDs, metrics, traces | C | `backend-m1-asgi-lifecycle` |
+| **M6 Async Work & Rate Limiting** | `backend-m6-background-jobs` | `BackgroundTasks` vs a queue + worker; 202 + polling | B | `backend-m4-def-vs-async-def` |
 | | `backend-m6-rate-limit-algorithms` | Token bucket vs fixed window vs sliding window (log & counter) | **A** (**RateLimiterSimulator**) | `backend-m1-status-codes` |
 | | `backend-m6-rate-limit-redis` | Implementing a limiter on Redis (atomicity, TTL) → `See also` DBMS M8 | B | `backend-m6-rate-limit-algorithms`, `dbms-m8-caching` |
 
-**Proposed Tier A (4):** `backend-m3-cors-preflight`, `backend-m4-refresh-rotation`, `backend-m5-def-vs-async-def`, `backend-m6-rate-limit-algorithms`.
+**Proposed Tier A (4):** `backend-m1-cors-preflight`, `backend-m6-refresh-rotation`, `backend-m4-def-vs-async-def`, `backend-m6-rate-limit-algorithms`.
 
 ### Simulator intent
 - **CorsPreflightSimulator:** pick origin, method, headers, and credentials; it shows whether the browser sends a preflight, what the server must answer, and whether JS can read the response. *Predict:* "`fetch` with `Content-Type: application/json`: preflight or not?" → preflight.
@@ -64,9 +66,9 @@
 | | `infra-m2-resources-oom` | Requests/limits; `OOMKilled`; CPU throttling | B | `infra-m2-kubernetes-basics`, `os-m5-oom-and-leaks` |
 | **M3 Messaging** | `infra-m3-queues-vs-logs` | Queues vs logs (RabbitMQ/SQS vs Kafka) | B | `backend-m6-background-jobs` |
 | | `infra-m3-kafka` | Topics, partitions, consumer groups, offsets, lag | **A** (**KafkaPartitionSimulator**) | `infra-m3-queues-vs-logs` |
-| | `infra-m3-delivery-semantics` | At-most/at-least/exactly-once; idempotent consumers; outbox pattern | B | `infra-m3-kafka`, `backend-m1-idempotency-keys` |
+| | `infra-m3-delivery-semantics` | At-most/at-least/exactly-once; idempotent consumers; outbox pattern | B | `infra-m3-kafka`, `backend-m8-idempotency-keys` |
 | **M4 Delivery** | `infra-m4-ci-cd` | CI/CD with GitHub Actions; lockfiles; caching | B | `infra-m1-containers` |
-| | `infra-m4-safe-migrations` | Expand/contract DB migrations; zero-downtime deploys | B | `infra-m4-ci-cd`, `backend-m5-sqlalchemy-alembic` |
+| | `infra-m4-safe-migrations` | Expand/contract DB migrations; zero-downtime deploys | B | `infra-m4-ci-cd`, `backend-m5-session-per-request` |
 
 **Proposed Tier A (2 of max 4):** `infra-m2-probes-shutdown`, `infra-m3-kafka`.
 **Track order:** `infra` may require `backend` (and earlier tracks); `backend` must not require `infra`.
@@ -84,12 +86,12 @@ Progress check: **no `backend_apis` question has progress/submissions/drafts** l
 | old_id | world | title | action | reason |
 | :--- | :--- | :--- | :--- | :--- |
 | `http-status-code-diagnostics` | W20 | HTTP 4xx & 5xx Status Code Diagnostics | archive | Puzzle; taught by `backend-m1-status-codes` |
-| `idempotency-key-store` | W20 | HTTP Idempotency Key Store | keep (lab after `backend-m1-idempotency-keys`) | Realistic build |
+| `idempotency-key-store` | W20 | HTTP Idempotency Key Store | keep (lab after `backend-m8-idempotency-keys`) | Realistic build |
 | `cors-preflight-evaluator` | W20 | CORS Preflight OPTIONS Decision Engine | archive | Replaced by CorsPreflightSimulator |
-| `jwt-auth-role-guard` | W31 | Stateless JWT Auth & Role-Based Access Guard | keep (lab after `backend-m4-rbac`) | Realistic build |
+| `jwt-auth-role-guard` | W31 | Stateless JWT Auth & Role-Based Access Guard | keep (lab after `backend-m6-authz-rbac-idor`) | Realistic build |
 | `hmac-signed-jwt-engine` | W31 | HMAC-SHA256 Stateless Token Engine | archive | Hand-rolling token crypto is an anti-pattern to train; use a vetted library |
-| `refresh-token-rotation-reuse` | W31 | Refresh Token Rotation with Replay Detection | keep (lab after `backend-m4-refresh-rotation`) | Realistic build; the simulator teaches, the lab practices |
-| `pydantic-payload-validator` | W32 | Pydantic Schema Validation & HTTP 422 | keep (lab after `backend-m5-pydantic`) | |
+| `refresh-token-rotation-reuse` | W31 | Refresh Token Rotation with Replay Detection | keep (lab after `backend-m6-refresh-rotation`) | Realistic build; the simulator teaches, the lab practices |
+| `pydantic-payload-validator` | W32 | Pydantic Schema Validation & HTTP 422 | keep (lab after `backend-m2-validators`) | |
 | `dependency-injection-resolver` | W32 | FastAPI Dependency Injection Resolver | archive | Re-implements framework internals; puzzle |
 | `sync-vs-async-handler-throughput` | W32 | Sync vs Async Def Event Loop Starvation | archive | Replaced by EventLoopStarvationSimulator |
 | `async-job-queue-polling` | W33 | Asynchronous Job Dispatch & 202 Polling Pattern | archive | Duplicate of `http-202-polling-backoff` |
@@ -112,7 +114,7 @@ Consider consolidating W20/W32/W33 into one "FastAPI Labs" world in the UI pass.
 
 | old_id | title | action | reason |
 | :--- | :--- | :--- | :--- |
-| `backend-http` | What is an HTTP request? | migrate → `backend-m1-http-anatomy` | Prereq `net-client-server` → resolved via the Networking alias |
+| `backend-http` | What is an HTTP request? | migrate → `backend-m1-http-semantics` | Prereq `net-client-server` → resolved via the Networking alias |
 | `backend-status` | What does a response status tell the client? | migrate → `backend-m1-status-codes` | |
 | `devops-docker` | Docker containers, layers, and cgroup limits | migrate → `infra-m1-containers` (**track change → `infra_messaging`**) | D6 |
 | `devops-kafka` | Kafka logs, partitions, and consumer lag | migrate → `infra-m3-kafka` | Upgraded to Tier A |

@@ -1,5 +1,5 @@
 /**
- * Event loop starvation model for EventLoopStarvationSimulator (Backend Tier A, backend-m5-def-vs-async-def).
+ * Event loop starvation model for EventLoopStarvationSimulator (Backend Tier A, backend-m4-def-vs-async-def).
  *
  * One Uvicorn worker: a single event loop thread plus the thread pool that Starlette uses for `def`
  * endpoints (AnyIO's default limiter, 40 tokens). N slow requests arrive at 0 ms, each doing 1 s of

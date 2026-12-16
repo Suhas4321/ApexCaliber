@@ -1,5 +1,5 @@
 /**
- * TokenRotationSimulator (Backend Tier A, 05_FASTAPI_AND_INFRA § M4, backend-m4-refresh-rotation).
+ * TokenRotationSimulator (Backend Tier A, 05_FASTAPI_AND_INFRA § M4, backend-m6-refresh-rotation).
  * A real app, a thief holding a copied refresh token, and the auth server, one event per step.
  * Pick what happens and how the server treats refresh tokens; the token family, who holds what,
  * and the server's answers come from running the events in rotation.ts. Every state is named in words.
