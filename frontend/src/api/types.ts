@@ -171,7 +171,8 @@ export interface QuestionContent {
   constraint_quiz: Quiz
   /** Step 1: how many steps the simple way takes at the biggest input (Python does ~10^7 per second). */
   speed_check?: { steps: number; note?: string | null }
-  scale?: { n: number; count_n: number; n_name?: string | null } | null
+  /** The big test. make, limit and seed are read by the runner (harness.run_scale). */
+  scale?: { n: number; count_n: number; n_name?: string | null; make?: string; limit?: number; seed?: number } | null
   ladder?: LadderRung[]
   pattern_quiz: Quiz
   function: FunctionSpec

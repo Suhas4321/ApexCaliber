@@ -92,6 +92,14 @@ export const api = {
     slug: string,
     body: { code: string; target: string; visualize?: boolean; trace_test_index?: number; custom_args?: unknown },
   ) => request<RunResult>(`/api/questions/${slug}/run`, { method: 'POST', body: json(body) }),
+  /** Records a run the browser runner did (src/runner/runQuestionCode.ts). */
+  recordBrowserRun: (
+    slug: string,
+    body: { code: string; target: string; custom: boolean; compile_error: boolean; passed_count: number; total_count: number },
+  ) => request<{ progress: Progress; unlocked_lessons: string[] }>(`/api/questions/${slug}/browser-run`, {
+    method: 'POST',
+    body: json(body),
+  }),
   saveDraft: (slug: string, target: string, code: string) =>
     request<void>(`/api/questions/${slug}/draft`, { method: 'PUT', body: json({ target, code }) }),
   patchProgress: (

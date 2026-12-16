@@ -46,6 +46,7 @@ import {
 import '../features/journey/journey.css'
 import { useGrimoire } from '../lib/grimoire'
 import { hostedAuthEnabled } from '../lib/auth'
+import { runQuestionCode, runnerTypeOf } from '../runner/runQuestionCode'
 import { useDraft } from '../lib/useDraft'
 import { haptic } from '../lib/haptics'
 import { getCitadel, STUDIO_TRACKS, topicPath } from '../lib/citadels'
@@ -361,12 +362,18 @@ function QuestionWorkspace() {
     setHasAttemptedInSession(true)
 
     try {
-      const r = await api.run(slug, {
-        code,
-        target: activeTarget,
-        visualize: true,
-        trace_test_index: explicitTraceIndex,
-        custom_args: customArgs,
+      const r = await runQuestionCode({
+        slug,
+        content: question.content,
+        runnerType: runnerTypeOf(question),
+        hosted: hostedAuthEnabled,
+        body: {
+          code,
+          target: activeTarget,
+          visualize: true,
+          trace_test_index: explicitTraceIndex,
+          custom_args: customArgs,
+        },
       })
       setResult(r)
       onProgress(r.progress)
