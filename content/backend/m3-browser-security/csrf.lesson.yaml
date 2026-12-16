@@ -1,0 +1,190 @@
+id: backend-m3-csrf
+track: backend
+module: backend-m3
+title: 'CSRF: when another site sends requests with your user''s cookie'
+summary: The browser attaches cookies to requests other sites start, so a hidden form can act as a logged-in user. SameSite cookies, CSRF tokens and a check of where the request came from stop it.
+tier: B
+level: builder
+fast_track: true
+position: 2
+minutes: 8
+prereqs: [backend-m1-cookies-vs-storage, backend-m3-cors-preflight]
+see_also: [backend-m3-xss]
+as_of: 2026-12
+sources:
+- title: OWASP Cheat Sheet Series, Cross-Site Request Forgery Prevention
+  url: https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html
+- title: MDN, Cross-site request forgery (CSRF)
+  url: https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/CSRF
+- title: CITP Princeton, "Popular Websites Vulnerable to Cross-Site Request Forgery Attacks" (Bill Zeller and Ed Felten, 29 September 2008)
+  url: https://blog.citp.princeton.edu/2008/09/29/popular-websites-vulnerable-cross-site-request-forgery-attacks
+
+question: "A user is logged in to your shop. After they open a page on another site, their delivery address belongs to a stranger, yet nobody stole their password or their cookie. How was the change made, and what would have stopped it?"
+
+idea:
+  text: |-
+    **Cross-site request forgery (CSRF)** tricks the user's browser into sending a request your server trusts. The browser attaches your cookies by itself, so the forged request arrives logged in. The attacker never sees the cookie or the reply; they only need the request to happen.
+
+    A hidden form that posts to your site is enough, because a form `POST` is a simple request with no preflight. CORS does not help, since it only hides the reply. A `GET` that changes data is even easier: an `<img>` tag can trigger it.
+
+    Defences check that the request came from your own pages: **SameSite** keeps the cookie off requests other sites start. A **CSRF token** is a secret your page sends back in a form field or header. Only your own pages can read it, so it proves where the request came from.
+  figure:
+    kind: flow
+    alt: "A page on attacker.example auto-submits a hidden form to shop.example. The browser attaches the user's session cookie, the shop's route sees a logged-in user and changes the delivery address."
+    caption: "The attacker never touches the cookie; the browser adds it."
+    motion: dot
+    nodes:
+    - {id: evil, label: attacker.example, sub: hidden form}
+    - {id: browser, label: Browser, sub: adds session cookie, accent: true}
+    - {id: shop, label: shop.example, sub: "POST, logged in"}
+    - {id: done, label: Address changed, sub: as the user}
+    edges:
+    - {from: evil, to: browser, label: auto-submit}
+    - {from: browser, to: shop, label: with cookie}
+    - {from: shop, to: done}
+
+analogy:
+  text: |-
+    A cheque book that signs itself. Your bank pays any cheque from your book. A stranger who gets your book to sign a cheque they filled in takes your money without ever learning your signature.
+
+    A CSRF token is a code printed only on the pages of your own book. A cheque written on any other paper bounces, however good the signature.
+  breaks: |-
+    A real cheque needs you to sign it, knowingly or not. CSRF needs nothing from the user except opening a page while logged in, because the browser "signs" every request by attaching the cookie.
+
+example:
+  text: |-
+    FastAPI has no built-in CSRF protection, so the handler in the figure adds two checks to a route that changes data. Modern browsers send `Sec-Fetch-Site` to say where a request came from. Its value is `same-origin`, `same-site`, `cross-site`, or `none` when the user typed the address.
+
+    The second check compares a per-session token that your page sends in an `X-CSRF-Token` header. Use `hmac.compare_digest`, which takes the same time whether the guess is close or not. A custom header also forces a preflight on cross-origin requests, which your CORS settings refuse.
+  figure:
+    kind: code
+    alt: "A FastAPI POST handler that reads the Sec-Fetch-Site and X-CSRF-Token headers, returns 403 for a cross-site request, returns 403 when the token does not match the session's token, and otherwise saves the address."
+    caption: "The two checks ran on FastAPI 0.143.1, 16 Dec 2026: cross-site, a wrong token and a non-ASCII token all got 403."
+    lang: python
+    code: |-
+      @app.post("/account/address")
+      def change_address(
+          body: Address,
+          user: User = Depends(current_user),
+          sec_fetch_site: Annotated[str | None, Header()] = None,
+          x_csrf_token: Annotated[str, Header()] = "",
+      ):
+          if sec_fetch_site == "cross-site":
+              raise HTTPException(403, "cross-site request")
+          good = user.session.csrf_token.encode()
+          if not hmac.compare_digest(x_csrf_token.encode(), good):
+              raise HTTPException(403, "bad CSRF token")
+          save_address(user, body)
+
+visual:
+  intro: "Each defence stops a different forged request. Read across a row to see which ones hold."
+  figure:
+    kind: table
+    alt: "Which defence stops which forged request. A hidden form POST from another site: SameSite Lax stops it, a CSRF token stops it, a Sec-Fetch-Site check stops it. A link to a GET that changes data: Lax sends the cookie, a token only helps if the GET checks it, Sec-Fetch-Site stops it. A form from a hacked subdomain: Lax sends the cookie, the token stops it, Sec-Fetch-Site stops it only if you require same-origin. A script injected into your own page: none of the three stops it."
+    caption: "No single defence covers every row, and none survives XSS."
+    tables:
+    - title: forged request vs defence
+      columns: [forged request, SameSite=Lax, CSRF token, Sec-Fetch-Site check]
+      rows:
+      - cells: [hidden form POST from another site, stops it, stops it, stops it]
+      - cells: [link to a GET that changes data, cookie sent, only if GET checks, stops it]
+      - cells: [form from a hacked subdomain, cookie sent, stops it, if same-origin required]
+      - cells: [script injected into your page, cookie sent, script reads it, sees same-origin]
+        note: XSS beats every row
+  predict:
+  - prompt: "`blog.example.com` runs an old WordPress install and gets hacked. Your app on `app.example.com` relies only on a `SameSite=Lax` session cookie. A script on the blog posts a form to `app.example.com/account/email`. Is the cookie sent?"
+    choices:
+    - Yes, because the blog and the app are the same site
+    - No, because Lax blocks every cross-origin POST
+    - Only if the user clicks a button on the blog
+    answer: 0
+    reveal: "`SameSite` compares sites, not origins, and both hosts share the site `example.com`. So the cookie rides along and the change goes through. A CSRF token or a `Sec-Fetch-Site: same-origin` rule would have stopped it."
+  - prompt: "An attacker manages to store a script in a comment on your own app. Every form has a CSRF token, and the session cookie is `HttpOnly` and `SameSite=Strict`. Can the script change the user's email?"
+    choices:
+    - No, because HttpOnly hides the cookie from scripts
+    - No, because Strict cookies are never sent with scripted requests
+    - Yes, because it runs on your origin, can read the token from the page and send it back
+    answer: 2
+    reveal: "Every CSRF defence checks that the request comes from your own pages, and an injected script is on your page. It reads the token like your own code does, and the browser attaches the cookie. That is why OWASP warns that XSS defeats all CSRF defences."
+
+real_life:
+  use: |-
+    Any site that keeps logins in cookies needs CSRF protection on routes that change data. Django turns it on in every new project, while FastAPI leaves it to you. APIs that authenticate only with an `Authorization: Bearer` header are not exposed, because browsers never add that header by themselves.
+  story:
+    label: cited
+    text: |-
+      In September 2008, Bill Zeller and Ed Felten of Princeton published CSRF flaws on four popular sites. On ING Direct's banking site, a page on another site could open accounts and transfer money out of a logged-in customer's account. On YouTube, nearly every action a user could take could be forged.
+
+      MetaFilter let an attacker change a user's email address and then take over the account with "Forgot password". The New York Times site revealed users' email addresses. Three of the four sites had fixed their flaws by the time the paper was published.
+    source:
+      title: CITP Princeton, "Popular Websites Vulnerable to Cross-Site Request Forgery Attacks" (29 September 2008)
+      url: https://blog.citp.princeton.edu/2008/09/29/popular-websites-vulnerable-cross-site-request-forgery-attacks
+
+engineer_note: "For cookie sessions, set `SameSite=Lax` or `Strict`, require a CSRF token on every route that changes data, and reject `Sec-Fetch-Site: cross-site`. Keep `GET` read-only, and remember that none of this survives XSS."
+
+checks:
+- prompt: "Your FastAPI app uses a session cookie, and CORS allows only your front end. A tester reports that `POST /transfer` is vulnerable to CSRF. How can they be right?"
+  choices:
+  - They are wrong, because CORS blocks requests from other origins
+  - A form-encoded POST from another site is a simple request, so it is sent with the cookie and only the reply is hidden
+  - CSRF only affects GET requests, so the tester means another route
+  answer: 1
+  explanation: "Treating CORS as a block on requests is the usual mistake. The browser sends a form `POST` without asking and attaches the cookie, so the transfer runs; CORS only stops the attacker reading the result. The fix is a CSRF token, SameSite cookies or a `Sec-Fetch-Site` check."
+- prompt: "Which of these APIs is not exposed to CSRF?"
+  choices:
+  - "One that authenticates every call with an `Authorization: Bearer` token the page keeps in memory"
+  - One that uses a `SameSite=None` session cookie and accepts only JSON bodies
+  - One that uses cookies but only has POST routes
+  answer: 0
+  explanation: "It is tempting to trust POST-only routes, but forms can post. JSON-only bodies help, since other sites cannot send JSON without a preflight, but a lenient parser may still accept a `text/plain` body. Browsers never add an `Authorization` header by themselves, so a forged request carries no credentials."
+
+deck:
+- level: core
+  question: What is CSRF, and how do you prevent it?
+  weak: It is when a hacker steals your cookie, so encrypt cookies.
+  s15: "Another site makes the user's browser send a request that carries their cookie. Prevent it with SameSite cookies, a CSRF token on every state-changing request, and rejecting cross-site requests by Sec-Fetch-Site or Origin."
+  s45: |-
+    Browsers attach cookies to requests started by any page, so a hidden form on another site can post to your app as the logged-in user. The attacker never sees the cookie or the reply; they only need the side effect. Defences prove the request came from your own pages. A CSRF token is a secret per session that your page sends in a form field or header, and other sites cannot read it. `SameSite=Lax` keeps the cookie off cross-site POSTs. `Sec-Fetch-Site` or `Origin` checks reject cross-site requests outright.
+  followup:
+    question: Why must GET requests never change data?
+    answer: A `SameSite=Lax` cookie is still sent when the user follows a link, and an image tag can fire a GET. CSRF tokens usually guard only unsafe methods, so a state-changing GET slips past them.
+- level: why
+  question: Why doesn't CORS stop CSRF?
+  weak: It does, it blocks other origins.
+  s15: "CORS controls whether a page may read a reply, not whether a request is sent. A form-like POST is sent without a preflight, so the server acts before the browser hides the reply."
+  s45: |-
+    CORS relaxes the same-origin policy, which stops reading, not sending. Requests an HTML form could make, such as a form-encoded or `text/plain` POST, are "simple" and go straight out with cookies. Your handler runs and changes data, and only afterwards does the browser refuse to show the reply. CSRF needs only the side effect. Requests with a JSON body or a custom header are preflighted, which is why requiring them adds protection, but the server must enforce that requirement itself.
+  followup:
+    question: Does requiring Content-Type application/json stop CSRF?
+    answer: It helps if the server really rejects other types, because cross-site pages cannot send JSON without a preflight. It is a guard rail, not a replacement for tokens or SameSite.
+- level: tradeoff
+  question: Is SameSite enough, or do you still need CSRF tokens?
+  weak: SameSite is enough in modern browsers.
+  s15: "Treat SameSite as a strong second layer. Lax still sends the cookie on top-level GET links, and it trusts every subdomain of your site. OWASP still recommends tokens or Fetch Metadata checks."
+  s45: |-
+    `SameSite=Lax` blocks the classic hidden-form POST, and `Strict` blocks every request another site starts. But SameSite compares sites, so a hacked or user-controlled subdomain counts as yours. `Lax` still sends the cookie on top-level `GET` navigations, and old clients may ignore the flag. OWASP calls SameSite defence in depth, not a replacement. A cheap modern pairing is SameSite plus rejecting `Sec-Fetch-Site: cross-site`, with tokens where you cannot rely on those headers.
+  followup:
+    question: What is the double-submit cookie pattern, and what is its weakness?
+    answer: The token is in a cookie and must be echoed in a header or field. Plain versions fail if an attacker can write cookies from a subdomain, so OWASP recommends a signed token bound to the session.
+
+resources:
+- title: OWASP, Cross-Site Request Forgery Prevention Cheat Sheet
+  url: https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html
+  kind: docs
+  level: builder
+  minutes: 25
+- title: MDN, Cross-site request forgery (CSRF)
+  url: https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/CSRF
+  kind: article
+  level: beginner
+  minutes: 12
+
+deeper:
+  summary: "Synchronizer and signed double-submit tokens, Origin checks, and why a missing header is not proof."
+  minutes: 4
+  text: |-
+    The synchronizer pattern keeps the token in the server-side session and puts it in each page. OWASP says not to send it in a cookie for this pattern. The signed double-submit pattern suits stateless servers: the token sits in a cookie and in a header, and is an HMAC tied to the session so a planted cookie fails.
+
+    The plain double-submit pattern only checks that cookie and header match. An attacker who can write a cookie on your domain, for example from a subdomain, sets both values. That is why OWASP calls the plain version bypassable.
+
+    Checking `Origin` against your own origin is a quick extra layer. Treat a missing `Origin` or `Origin: null` as unknown, not as same-origin, because privacy settings, old browsers and sandboxed frames all produce them.

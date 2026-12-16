@@ -1,9 +1,10 @@
 # Sprint 5 — FastAPI, HTTP Lifecycle & Auth + Infrastructure & Messaging split
 
-> **Status:** blueprint drafted (7 Dec 2026). **STOP: needs owner approval**, especially decision **D6** (Infra as its own track).
+> **Status:** blueprint drafted (7 Dec 2026). M1 and M2 built 16 Dec 2026 on `feat/backend-m1-m2-lessons` (pull request, not merged). M3 and `CorsPreflightSimulator` built 16 Dec 2026 on `feat/backend-m3-browser-security`, stacked on that branch (pull request, not merged). M4 and `TokenRotationSimulator` built 16 Dec 2026 on `feat/backend-m4-auth`, stacked on the M3 branch (pull request, not merged). M5 and `EventLoopStarvationSimulator` built 16 Dec 2026 on `feat/backend-m5-internals`, stacked on the M4 branch (pull request, not merged). **Still needs owner approval** for decision **D6** (Infra as its own track) and D12 (lab migration).
 > **Tracks:**
 > - `backend` · Citadel ID (kept) `backend_apis` → display **"Backend & APIs (FastAPI)"**
 > - `infra` · **new** citadel `infra_messaging` → display **"Infrastructure & Messaging"** (Docker, Kubernetes, Kafka, CI/CD). Decoupled from FastAPI and System Design.
+> **Update 16 Dec 2026:** cross-track prereq IDs corrected to the lesson IDs that exist on main (`net-m5-type-a-url`, `net-m5-tls`, `os-m7-asyncio-event-loop`, `os-m8-namespaces-cgroups`, `net-m6-load-balancers`, `os-m5-oom-and-leaks`). Backend M1 and M2 (9 lessons) are built in `content/backend/`. M3 (4 lessons: cors-preflight, csrf, xss, owasp) and `CorsPreflightSimulator` are built on a stacked branch; the OWASP lesson uses the 2025 edition (verified 16 Dec 2026). M4 (4 lessons: sessions-vs-jwt, oauth2, rbac, refresh-rotation) and `TokenRotationSimulator` are built on a branch stacked on M3. M5 (8 lessons, folder `m5-fastapi-internals`) and `EventLoopStarvationSimulator` are built on a branch stacked on M4; the simulator's timings match real Uvicorn runs. M6, `RateLimiterSimulator` and the lab migration are not built; `sync-vs-async-handler-throughput` is not archived and `pydantic-payload-validator` is not mapped yet (D12); `cors-preflight-evaluator` and `hmac-signed-jwt-engine` are not archived and the M4 labs are not mapped yet (D12).
 > **Ownership reminders:** HTTP versions → Networking. SQL injection → DBMS M2. Event-loop mechanism → OS M5 (this track owns only the `def` vs `async def` pitfall). Redis caching → DBMS M6 (this track links for rate-limit storage).
 
 ---
@@ -12,7 +13,7 @@
 
 | Module | Lesson ID | Concept | Tier | Prereqs |
 | :--- | :--- | :--- | :---: | :--- |
-| **M1 HTTP Anatomy** | `backend-m1-http-anatomy` | Request/response anatomy; methods; safe vs idempotent | B | `net-m4-type-a-url` |
+| **M1 HTTP Anatomy** | `backend-m1-http-anatomy` | Request/response anatomy; methods; safe vs idempotent | B | `net-m5-type-a-url` |
 | | `backend-m1-status-codes` | Status code classes and the ones that matter (200/201/204/301/304/400/401/403/404/409/422/429/500/502/503/504) | B | `backend-m1-http-anatomy` |
 | | `backend-m1-headers` | Headers that matter (content negotiation, caching, auth, correlation IDs) | C | `backend-m1-http-anatomy` |
 | | `backend-m1-cookies-vs-storage` | Cookies (`HttpOnly`, `Secure`, `SameSite`) vs `localStorage` | B | `backend-m1-headers` |
@@ -26,14 +27,14 @@
 | | `backend-m3-xss` | XSS (stored/reflected/DOM), output encoding, CSP | B | `backend-m1-cookies-vs-storage` |
 | | `backend-m3-owasp` | OWASP Top 10 overview (→ `See also` SQLi in DBMS M2) | C | `backend-m3-xss` |
 | **M4 Authentication & Authorization** | `backend-m4-sessions-vs-jwt` | Server sessions vs JWTs (revocation, size, storage) | B | `backend-m1-cookies-vs-storage` |
-| | `backend-m4-oauth2` | OAuth 2.0 authorization code + PKCE (who talks to whom) | B | `backend-m4-sessions-vs-jwt`, `net-m5-tls13` |
+| | `backend-m4-oauth2` | OAuth 2.0 authorization code + PKCE (who talks to whom) | B | `backend-m4-sessions-vs-jwt`, `net-m5-tls` |
 | | `backend-m4-rbac` | Authorization: RBAC (and when ABAC) | C | `backend-m4-sessions-vs-jwt` |
 | | `backend-m4-refresh-rotation` | Access + refresh tokens; rotation and reuse detection | **A** (**TokenRotationSimulator**) | `backend-m4-sessions-vs-jwt` |
-| **M5 FastAPI Internals** | `backend-m5-asgi-servers` | ASGI; Uvicorn workers; Gunicorn as process manager | B | `os-m5-threading-multiprocessing-asyncio` |
+| **M5 FastAPI Internals** | `backend-m5-asgi-servers` | ASGI; Uvicorn workers; Gunicorn as process manager | B | `os-m7-asyncio-event-loop` |
 | | `backend-m5-pydantic` | Pydantic validation & 422s | B | `backend-m1-status-codes` |
 | | `backend-m5-dependency-injection` | `Depends`: request-scoped dependencies, `yield` cleanup | B | `backend-m5-asgi-servers` |
 | | `backend-m5-middleware` | Middleware order; request/response hooks | C | `backend-m5-asgi-servers` |
-| | `backend-m5-def-vs-async-def` | `def` vs `async def` (threadpool vs event loop; blocking calls starve the loop) | **A** (**EventLoopStarvationSimulator**) | `backend-m5-asgi-servers`, `os-m5-threading-multiprocessing-asyncio` |
+| | `backend-m5-def-vs-async-def` | `def` vs `async def` (threadpool vs event loop; blocking calls starve the loop) | **A** (**EventLoopStarvationSimulator**) | `backend-m5-asgi-servers`, `os-m7-asyncio-event-loop` |
 | | `backend-m5-sqlalchemy-alembic` | SQLAlchemy sessions per request; Alembic migrations | B | `backend-m5-dependency-injection`, `dbms-m7-acid` |
 | | `backend-m5-testing` | `pytest` + `TestClient`; dependency overrides | B | `backend-m5-dependency-injection` |
 | | `backend-m5-observability` | Structured logging, request IDs, metrics, traces | C | `backend-m5-middleware` |
@@ -55,12 +56,12 @@
 
 | Module | Lesson ID | Concept | Tier | Prereqs |
 | :--- | :--- | :--- | :---: | :--- |
-| **M1 Containers** | `infra-m1-containers` | Image vs container; layers & cache; a container = namespaces + cgroups | B | `os-m6-namespaces-cgroups` |
+| **M1 Containers** | `infra-m1-containers` | Image vs container; layers & cache; a container = namespaces + cgroups | B | `os-m8-namespaces-cgroups` |
 | | `infra-m1-dockerfile` | Dockerfile practices (multi-stage, non-root, `.dockerignore`) | C | `infra-m1-containers` |
 | | `infra-m1-compose` | Docker Compose for local stacks | C | `infra-m1-containers` |
-| **M2 Orchestration** | `infra-m2-kubernetes-basics` | Pods, Deployments, Services | B | `infra-m1-containers`, `net-m5-load-balancers` |
+| **M2 Orchestration** | `infra-m2-kubernetes-basics` | Pods, Deployments, Services | B | `infra-m1-containers`, `net-m6-load-balancers` |
 | | `infra-m2-probes-shutdown` | Liveness / readiness / startup probes; rolling updates; `SIGTERM` → grace period → `SIGKILL` | **A** (**RollingUpdateFlow**) | `infra-m2-kubernetes-basics`, `os-m1-signals` |
-| | `infra-m2-resources-oom` | Requests/limits; `OOMKilled`; CPU throttling | B | `infra-m2-kubernetes-basics`, `os-m4-page-faults` |
+| | `infra-m2-resources-oom` | Requests/limits; `OOMKilled`; CPU throttling | B | `infra-m2-kubernetes-basics`, `os-m5-oom-and-leaks` |
 | **M3 Messaging** | `infra-m3-queues-vs-logs` | Queues vs logs (RabbitMQ/SQS vs Kafka) | B | `backend-m6-background-jobs` |
 | | `infra-m3-kafka` | Topics, partitions, consumer groups, offsets, lag | **A** (**KafkaPartitionSimulator**) | `infra-m3-queues-vs-logs` |
 | | `infra-m3-delivery-semantics` | At-most/at-least/exactly-once; idempotent consumers; outbox pattern | B | `infra-m3-kafka`, `backend-m1-idempotency-keys` |

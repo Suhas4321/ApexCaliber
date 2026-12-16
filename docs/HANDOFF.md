@@ -79,13 +79,105 @@
 
 GitHub `main` now holds Duet's backend M1–M5 (25 lessons, 3 simulators, merged via PRs 10 and 15). This local line (43 lessons, labs) was never pushed; it is now on GitHub as branch `local-main`. The owner chose **local leads**. See `docs/BACKEND_TRACK_COMPARE.md`; its worker prompt has Duet join the tracks on `integrate/backend-local-leads` with a PR into `local-main`. Duet's M6 is stopped. **Do not restart the backend** until the joined track passes the checks on a scratch DB.
 
+**Joined 16 Dec on `integrate/backend-local-leads`** (PR into `local-main`, not merged): the local track's 10 modules lead. GitHub's 7 extra lessons moved into local m1, m2 and m6 with local-style ids; CORS, def vs async def and refresh rotation take GitHub's text and simulator under the local ids; the other 15 overlaps keep the local lesson; every GitHub id is a `legacy_id`. Duet's M6 stopped (PR 14 closed unmerged). The plan each PR is checked against is `docs/PHASED_PLAN.md`. **Do not restart the backend** until the PR passes review and a 390 px check.
+
 ### 4.0 Resume & Interview track: all 8 modules built (36 lessons), waiting for owner review (14 Dec)
 
 Built: `content/resume/` with `track.yaml` (citadel `interview_prep`) and all 36 lessons (M0 to M7). The folder is git-excluded (public repo; personal-use). Gate: `validate_curriculum.py` OK (291 lessons), `prose_check.py` ok (2 length warnings), 132 backend tests pass, `tsc` clean, dry run on a DB copy shows no progress rows moved. The two planned simulators (`PrecisionRecallDrill`, `GepaLoopStepper`) were **not built**: `precision-recall` and `gepa-paper` are Tier B (blueprint § 6 allows this).
 
-Tracked edits: citadel `interview_prep` in `content/curriculum.json` and the frontend maps. Nothing committed yet.
+Tracked edits: citadel `interview_prep` in `content/curriculum.json` and the frontend maps, committed in `6b6c2d3`.
 
 **Waiting for the owner:** read the track in the app and say what to fix. Later, with a separate yes: retire the W38 Resume Grill; build the two simulators. Keep a manual backup of `content/resume/`. Before any public deploy: delete `content/resume/` and the `interview_prep` citadel entry, then `grep -rn "from your work" content/`.
+### 4.0e Backend M1–M5 on main (16 Dec)
+
+On the owner's yes, Claude merged PRs #10–#13 to `main`. GitHub's base-branch change failed, so #11–#13 landed on their stacked base branches. The full stack then reached `main` through PR #15 (`feat/backend-m4-auth`). `main` now has 280 lessons in 56 modules and the 3 backend simulators; all checks pass.
+
+- **Not done:** restart the backend so the new lessons and the `backend-http`/`backend-status` aliases reach the DB. The owner does this; Claude did not touch `backend/patternforge.db`.
+- **Not done:** 390 px browser check of M1–M2.
+- **Next:**
+  - M6 (`feat/backend-m6-async-rate-limits`, built on the old M5 tip) must merge `main` and open its PR against `main`.
+  - PRs #8 and #9 (Phases 2 and 1) need review.
+  - D12 is the owner's decision.
+
+### 4.0d Owner's 7 rules: finish no lesson or simulator without them (16 Dec)
+
+1. **Sources:** every claim is in the page you link. Copy the page's exact title and date. If the page doesn't say it, drop the claim or reword it.
+2. **Phone check:** open the page at 390 px. No sideways scroll anywhere, including long inline code in questions. Every button at least 44 px tall. Same rule on older simulators you touch.
+3. **Screen readers:** the `aria-live` line says what just happened (who did what, the result), not only "Step N of M".
+4. **Code samples:** also test one bad input (empty, non-ASCII, wrong type). A sample must never crash with a 500.
+5. **Versions:** only name versions from this repo's own `backend/.venv`. If you used another install, say so.
+6. **Disabled controls:** show the value that is really in use.
+7. **Handoff:** list each check above as done or not done. Never write "no browser check" and stop.
+
+**Owner's 6 review slips (16 Dec, from the reviews of PRs 11–13): avoid them in every PR from now on.**
+
+1. **Captions:** every caption claim matches a test you actually ran.
+2. **Links:** open every link before citing it (starlette.io/middleware was dead; use starlette.dev).
+3. **Dates:** one page gets one date everywhere, and resource entries carry the same title and date as their source entry.
+4. **Shared buttons:** check every button in a lesson, not only your simulator's. All must be 44 px tall at 390 px.
+5. **Stacked branches:** after a reviewer pushes fixes to a branch below yours, merge them into your branch before you push again.
+6. **No browser:** write "390 px check: not done" in the PR. The reviewer does it.
+
+### 4.0c Backend M5 built (16 Dec); stacked pull request 13, not merged
+
+Branch `feat/backend-m5-internals`, cut from `feat/backend-m4-auth` (PR 12, on PR 11, on PR 10), so PR 13 targets the M4 branch and merges after all three. **Not merged; the real DB is untouched.**
+
+- 8 lessons in `content/backend/m5-fastapi-internals/`: asgi-servers (B), pydantic (B), dependency-injection (B), middleware (C), def-vs-async-def (Tier A), sqlalchemy-alembic (B), testing (B), observability (C). Module `backend-m5` added to `content/backend/track.yaml`.
+- `EventLoopStarvationSimulator`: pure logic `frontend/src/components/curriculum/starvation.ts` (event loop plus a token-limited thread pool, AnyIO default 40), view, CSS, 3 registrations (schema `Simulator` + `StarvationConfig`, `learningTypes.ts`, `LessonV3Body.tsx`), 6 tests in `frontend/tests/starvation.test.mjs`. All 12 settings match timings measured on real Uvicorn 0.58.0 (script kept outside the repo).
+- Cited story: LiteLLM's April 2026 incident report (a blocking Prisma disconnect froze the loop and failed liveness probes); the other stories are labelled illustrative.
+- Key finding taught in the DI lesson: a `yield` dependency that commits after `yield` at the default scope returns 200 even when the commit fails; `Depends(get_db, scope="function")` surfaces it. The figure now flushes and answers 409 for a duplicate.
+
+**7-rule status for M5 (second pass, 16 Dec):**
+
+1. Sources: **done.** All 8 lessons re-read against their pages; every source title is the page's exact title with its date or "read 16 Dec 2026" where the page is undated. Unsupported claims were dropped or reworded, or marked as measured.
+2. Phone check: **done 16 Dec (Claude review, see below).** First pass, not in a browser: This cloud session cannot download a browser. Done statically instead: `.cv-lesson :not(pre) > code` wraps long inline code, the simulator's radio buttons and buttons get `min-height: 44px` under 520 px, its code block wraps. Needs a real 390 px check of all 8 lessons.
+3. Screen readers: **done.** The simulator's `aria-live` line now reads "At 1.0 s: R1 sends its response. R2 runs on the loop and calls time.sleep(1)…", with the verdict appended at the end.
+4. Code samples: **done.** Every code figure was run with bad inputs (empty, non-ASCII, wrong type, broken JSON, oversized); none gives an unplanned 500. Two samples changed because of it (DI: 409 on duplicate instead of 500; pydantic: `age` capped so a 40-digit number is a 422).
+5. Versions: **done.** Every caption says the run used FastAPI 0.168.1 / Starlette 1.10.0 / SQLAlchemy 2.1.10 / Uvicorn 0.58.0 / pytest 9.2.0 (OpenTelemetry 1.46.1, instrumentation 0.67b1 for the observability checks) in a separate install, not this repo's `backend/.venv`, which does not exist in the cloud session.
+6. Disabled controls: **done.** The simulator disables no option; for the two `async def` endpoints the text now says the pool size changes nothing.
+7. Handoff: **done** (this list).
+
+**Reviewed 16 Dec (Claude), all 7 rules checked on a scratch DB with this repo's `backend/.venv`:**
+
+1. Sources: **done.** Spot-checked LiteLLM (29 Apr 2026, 30–120 s, 10006 → 52.7 ms), the Alembic 1.20.1 autogenerate table, Prometheus (naming, alerting quotes), OWASP Logging, Grafana RED (2018-08-03), AnyIO threads, FastAPI 0.118.0 note: all match. Fixed: Starlette middleware link was dead (`starlette.io`), now `starlette.dev` with the exact title; SQLAlchemy Session Basics had two different dates, now its release date (4 Dec 2026) in both; resource titles in observability, testing and sqlalchemy-alembic now carry dates like their sources.
+2. Phone check: **done.** All 8 M5 lessons, one DBMS (sharding) and one networking lesson (packet-capture) at 390 px, everything opened: page width 390, nothing past the edge; `.cv-lesson :not(pre) > code` wraps in old lessons too. Starvation simulator with def + 6 + pool 40: 7 lanes, results and log fit. Fixed: lesson buttons shared by every lesson (Check answer 32 px, deck tabs 28 px, figure play 28 px) are now 44 px under 520 px. Not done: the app header's "Lessons" button (32 px) is outside lessons.
+3. Screen readers: **done.** Accessibility tree read "At 1.0 s: R1 sends its response. R2 runs on the loop and calls time.sleep(1). Nothing else can run." and the last step ends with the verdict. The timeline's `aria-label` now sits on `role="group"`.
+4. Code samples: **done.** DI (dup → 409; empty, non-ASCII, number, broken JSON, no body → 422/201), pydantic (huge age, broken JSON, list → 422) and the JSON log formatter rerun. Fixed: the observability caption claimed a wrong format argument still gave a JSON line; it does not (Python prints `--- Logging error ---`), caption now says so.
+5. Versions: **done.** `backend/.venv` has FastAPI 0.143.1, Starlette 1.8.0, Pydantic 2.14.1, SQLAlchemy 2.1.4: the DI scope rows (default 200, function 500, flush 409), the swallowed-exception 500 and the once-per-request cache all match, so no caption needs a note. That venv's TestClient warns that `httpx` is deprecated in favour of `httpx2`.
+6. Disabled controls: **done**, nothing disabled.
+7. Handoff: **done** (this list).
+
+- **Left:** reviews of PRs 10, 11, 12 and 13; a 390 px browser check of M1–M5; rebase onto the reviewer's fixes for PRs 11 and 12; D12 lab mapping (`pydantic-payload-validator` after pydantic) and archive of `sync-vs-async-handler-throughput`. M6 and `RateLimiterSimulator` next.
+
+### 4.0b Backend M4 built (16 Dec); stacked pull request, not merged
+
+Branch `feat/backend-m4-auth`, cut from `feat/backend-m3-browser-security` (PR 11, itself on PR 10), so its PR targets the M3 branch and merges after both. **Not merged; the real DB is untouched.**
+
+- 4 lessons in `content/backend/m4-auth/`: sessions-vs-jwt (B), oauth2 (B, code flow + PKCE, BFF per RFC 10017), rbac (C), refresh-rotation (Tier A). Module `backend-m4` added to `content/backend/track.yaml`.
+- `TokenRotationSimulator`: pure logic `frontend/src/components/curriculum/rotation.ts` (rules from RFC 9700 § 4.14.2 and Auth0's family revocation and overlap period), view, CSS, 3 registrations (schema `Simulator` + `RotationConfig`, `learningTypes.ts`, `LessonV3Body.tsx`), 9 tests in `frontend/tests/rotation.test.mjs`. An independent Python model agreed on all 92 steps of 4 scenarios x 4 server settings (script kept outside the repo). The CORS simulator's radio group moved to a shared `SegRadios.tsx` (classes `cv-cors__field/seg` renamed `cv-radios`/`cv-radios__seg`). Rendered server-side; **no browser check yet**.
+- Cited stories: JWT library flaws 2015 (alg none, RSA/HMAC confusion), Booking.com OAuth takeover (Salt Labs 2023), Salesloft Drift token theft (Google GTIG 2025). PyJWT, PKCE (RFC 7636 test vector), RBAC and refresh-endpoint figures were run.
+- **Reviewed 16 Dec (Claude):** all checks pass; rotation rules hold (family revoke, rotation-only refuses the 2nd presenter, overlap forgives only the token just replaced). Browser check of refresh-rotation at 1440 and 390 px, all 4 scenarios x 4 server settings, keyboard OK. Fixed on this branch: the step announcer now reads out each event's result; the 2015 JWT source title now matches the oss-security post; rbac no longer says OWASP lists the object check first. Then: the greyed-out overlap control shows Off unless reuse detection is on; the `exp` check now cites RFC 7519.
+- **Left:** PR 10 review; owner yes to push this fix commit; D12 lab mapping (`jwt-auth-role-guard` after rbac, `refresh-token-rotation-reuse` after refresh-rotation) and archive of `hmac-signed-jwt-engine`. M5, M6 and 2 simulators not started.
+
+### 4.0a Backend M3 built (16 Dec); stacked pull request, not merged
+
+Branch `feat/backend-m3-browser-security`, cut from `feat/backend-m1-m2-lessons` (PR 10), so its PR targets that branch and must merge after it. **Not merged; the real DB is untouched.**
+
+- 4 lessons in `content/backend/m3-browser-security/`: cors-preflight (Tier A), csrf (B), xss (B), owasp (C, OWASP Top 10:2025). Module `backend-m3` added to `content/backend/track.yaml`.
+- `CorsPreflightSimulator`: pure logic `frontend/src/components/curriculum/cors.ts` (browser rules from MDN; server side copies Starlette 1.10 `CORSMiddleware`), view, CSS, 3 registrations (schema `Simulator` + `CorsConfig`, `learningTypes.ts`, `LessonV3Body.tsx`), 10 tests in `frontend/tests/cors.test.mjs`. The server model matched real Starlette output on all 150 origin/method/header combinations tried (script kept outside the repo). Rendered server-side for 5 cases; **no browser check yet**.
+- Cited stories: PortSwigger 2016 (CORS origin reflection), Princeton 2008 (CSRF on ING Direct, YouTube, MetaFilter, NYT), Samy worm 2005 (XSS). CSRF and XSS code figures were run on FastAPI 0.168.1.
+- **Reviewed 16 Dec (Claude):** all checks pass; `cors.ts` matched real Starlette 1.8.0 on 120 cases; browser check of the CORS simulator at 1440 and 390 px, light and dark, keyboard OK. Fixed: phone overflow from a long inline `fetch` in predict 1, 44 px simulator buttons on phones, CSRF sample now compares bytes (a non-ASCII token gave 500, now 403), plus 3 wording nits.
+- **Left:** PR 10 review; browser check of M1–M2; decide D12 before archiving the old `cors-preflight-evaluator` challenge. M4–M6 and 3 simulators not started.
+
+### 4.0 Backend M1–M2 built (16 Dec); pull request open, not merged
+
+Branch `feat/backend-m1-m2-lessons` (off `main`), pull request open for Claude Code review. **Not merged; the real DB is untouched.**
+
+- 9 lessons in `content/backend/` (new `track.yaml`, `citadel_id: backend_apis`): M1 HTTP anatomy (http-anatomy, status-codes, headers, cookies-vs-storage, idempotency-keys) and M2 REST contracts (resource-design, pagination-filtering, versioning, errors). Tier A/B/C as in `05_FASTAPI_AND_INFRA.md`; no simulators (none planned for M1–M2).
+- Every FastAPI claim and code figure was run on FastAPI 0.168.1 / Starlette 1.10 / Pydantic 2.14 (Python 3.13). Cited stories only where a public source was read (37signals 2005 prefetch, Chrome 2020 SameSite rollback, Slack 2017 pagination, Steam 2015 caching in `deeper`); the rest are labelled illustrative.
+- Old `backend-web-basics` module (`backend-http`, `backend-status`) removed from `learning_paths.yaml`; both ids are `legacy_ids`, so progress moves and old URLs open the new lessons at the next backend restart. `devops-docker` and challenge `http-status-code-diagnostics` now require `backend-m1-status-codes`; the DevOps module moved to position 9. `net-m4-http-wire` see_also updated.
+- 05 plan: 7 out-of-date cross-track prereq ids fixed.
+- **Left:** owner/Claude Code review of the PR; browser check of the 9 lessons on a scratch DB (not done); then merge and restart. M3–M6, the 4 simulators, the Infra split (D6) and the lab migration (D12) are not started.
 
 ### 4.1 WO-14a merged (11 Dec); backend restarted, DB synced
 
@@ -171,6 +263,7 @@ Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-m
 | Networking | done, 45 lessons, merged to `main` 11 Dec | — |
 | DBMS & SQL | in progress on `curriculum/sprint-4-dbms` (worktrees `DSA-dbms`, `DSA-dbms-worker` on `worker/dbms`): M0 (4) + M1 (7) reviewed + M2 to M7 (34 lessons) built by Claude 11 Dec (self-reviewed) + M8, M9 (9 lessons) built by Antigravity, reviewed and fixed by Claude 11 Dec = **55 of 55 lessons**; all 5 simulators built (QueryPipelineStepper, JoinMatchSimulator, WindowFunctionStepper, BPlusTreeSimulator, IsolationTimeline) | **Migration APPLIED to the real DB on 11 Dec (backup `backend/patternforge.before-dbms-genai.db`), both simulators browser-checked; DBMS and GenAI now live in the app. Owner reads M2 to M9 lessons. `feat` merged into `main` and pushed 11 Dec (owner yes, `origin/main` = `258c841` + this note). Next: owner picks stale branches to delete (list first, delete only with yes), then interview prep** (blueprint rows in `docs/curriculum/04_DBMS_AND_SQL.md` § 4). M2 to M7 live on `worker/dbms` and `curriculum/sprint-4-dbms` (not on `feat`/`main`) |
 | Backend / FastAPI + Infra split | blueprint `05_FASTAPI_AND_INFRA.md` + active-loop plan `05a_FASTAPI_ACTIVE_LOOP_PLAN.md`, **approved 12 Dec**; spike done; **WO-B01 + WO-B02 built 12 Dec on `wo/b01-fastapi-lab`** (not merged, not reviewed by a second agent). **Owner paused implementation 12 Dec:** `WO-B03` to `B05` and the roadmap `05b` are written, nothing released | owner reviews `05b`, `WO-B03..B05`; **DDIA 2E plan** [`06`](./curriculum/06_DBMS_AND_DDIA_2E_PLAN.md) **approved 13 Dec (D1 to D12, all defaults)**; `WO-D01` merged to `main` (with B01 + B02, local only, not pushed); `WO-D02` (views API) built on `wo/d02-views-api`; `WO-D03..D08` written, not started, then merges B01/B02; release order in `05b` § 8 and `06` § 9 (D01 + D02 first, B03a, UI-B1 mockups, B05a, B04 pilot) |
+| Backend / FastAPI + Infra split | blueprint `05_FASTAPI_AND_INFRA.md`; **M1 + M2 (9 lessons) built 16 Dec** on `feat/backend-m1-m2-lessons`, PR open, not merged; **M3 (4 lessons) + CorsPreflightSimulator** on stacked `feat/backend-m3-browser-security`, PR open, not merged; **M4 (4 lessons) + TokenRotationSimulator** on stacked `feat/backend-m4-auth`, PR open, not merged; **M5 (8 lessons) + EventLoopStarvationSimulator** on stacked `feat/backend-m5-internals`, PR open, not merged | PR reviews and browser check; then M6 and RateLimiterSimulator; decisions D6 (Infra split) and D12 (lab migration) |
 | System Design content, Python & Data | still old syllabus, no blueprint | write blueprints when the owner asks |
 
 ## 9. Local dev and browser checks
@@ -267,3 +360,14 @@ Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-m
 - 15 Dec 2026 · Claude · **RateLimiterSimulator built** (WO-S01, branch `wo/s01-rate-limiter-sim`): pure `ratelimiter.ts` + 5 node tests checked against an independent Python run, view, 3 registrations; lesson `backend-m8-rate-limit-algorithms` moved to Tier A (registry tier too, 4th card added). 3 simulators left: CorsPreflight, EventLoopStarvation, TokenRotation.
 - 15 Dec 2026 · Claude · **WO-S01 merged** into main (owner yes, local, not pushed). Gate 9/9. Next simulators: CorsPreflight, EventLoopStarvation, TokenRotation; then B15.
 - 16 Dec 2026 · Claude · Two backend tracks found (local vs GitHub main); owner chose local leads; comparison and Duet prompt in docs/BACKEND_TRACK_COMPARE.md; local main pushed as `local-main`.
+- 16 Dec 2026 · Claude · Backend M5 (8 lessons) and EventLoopStarvationSimulator built on `feat/backend-m5-internals`, stacked on PR 12; simulator matched real Uvicorn timings on all 12 settings. validate_curriculum (280), validate_prep_sets, 132 backend tests, tsc, build, 147 journey tests pass; lint warnings unchanged (115). PR 13 opened, not merged.
+- 16 Dec 2026 · Claude · PR 13 brought up to the owner's 7 rules (§4.0d): all 8 M5 lessons re-sourced with exact titles, every code figure bad-input tested, simulator aria-live and phone CSS fixed. Rules 1, 3–7 done; rule 2 (390 px browser check) not done, no browser in the cloud session. Same checks pass.
+- 16 Dec 2026 · Claude · Backend M4 (4 lessons) and TokenRotationSimulator built on `feat/backend-m4-auth`, stacked on PR 11; rotation model matched an independent Python model on 92 steps. validate_curriculum (272), validate_prep_sets, 132 backend tests, tsc, build, 141 journey tests pass; lint warnings unchanged. PR opened, not merged; no browser check.
+- 16 Dec 2026 · Claude · Backend M3 (4 lessons) and CorsPreflightSimulator built on `feat/backend-m3-browser-security`, stacked on PR 10; simulator's server model checked against real Starlette (150 cases). Validators, backend tests, tsc, build and journey tests pass. PR opened, not merged; no browser check.
+- 16 Dec 2026 · Claude · Reviewed PR 11 (Backend M3) and fixed it on `feat/backend-m3-browser-security`: predict 1 overflow at 390 px, 44 px CORS buttons on phones, CSRF sample bytes compare (ran: 500 before, 403 after), Starlette echo wording, Vary caption, `null` origin wording. Pushed on owner yes.
+- 16 Dec 2026 · Claude · Backend M1 (5) and M2 (4) lessons built on `feat/backend-m1-m2-lessons`, every FastAPI claim run; old `backend-http`/`backend-status` retired by alias; 05 prereq ids fixed. validate_curriculum (264), validate_prep_sets, 132 backend tests, tsc, build, 122 journey tests pass. PR opened, not merged; no browser check; real DB untouched.
+- 16 Dec 2026 · Claude · Reviewed PR 12 (Backend M4): checks green, browser check of TokenRotationSimulator at 1440/390 px. Fixed 3 bugs on `feat/backend-m4-auth`: rotation step announcer (aria-live) now says the result; JWT story source title; rbac OWASP claim. Not pushed.
+- 16 Dec 2026 · Claude · PR 12 nits: overlap control shows the value in use (Off) when disabled; sessions-vs-jwt cites RFC 7519 § 4.1.4 for `exp` and RFC 8725 §§ 3.8–3.9 for iss/aud. Pushed on owner yes.
+- 16 Dec 2026 · Claude · Reviewed PR 13 (Backend M5) against the 7 rules on a scratch DB: 390 px check of 8 M5 + 2 old lessons, live line, 5 sources, 3 code figures on backend/.venv. Fixed: dead Starlette link, SQLAlchemy dates, undated resources, wrong log caption, 44 px lesson buttons, timeline role. Merged PR 11 fixes into M4 first.
+- 16 Dec 2026 · Claude · Backend M1–M5 merged to main (PR #10, then #15 carrying #11–#13 after the stacked-base mishap); main checks green. Backend restart left to the owner.
+- 16 Dec 2026 · Claude · Joined the two backend tracks on `integrate/backend-local-leads` (local leads, per `docs/BACKEND_TRACK_COMPARE.md`): merged `main` into `local-main`, moved GitHub's 7 extra lessons, ported 3 simulators into the local lessons, added legacy ids for all 25 GitHub ids, deleted GitHub's 5 module folders. PR into `local-main`; PR 14 closed unmerged.
