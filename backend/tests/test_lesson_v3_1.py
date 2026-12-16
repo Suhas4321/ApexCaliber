@@ -286,11 +286,11 @@ def test_m1_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
 
 
 @pytest.mark.parametrize("slug, code", [
-    ("http-semantics", ""),                                                                  # empty
+    ("http-semantics", ""),                                                                  # empty code
     ("status-codes", "def loan_status(books, book_id, is_member):\n    return 'créé ✓'"),   # non-ASCII
-    ("resource-design", "def route_for(action, resource):\n    return action + 7"),           # wrong type
-    ("cookies-vs-storage", "def missing_flags(set_cookie):\n    return set_cookie.split(None)[9]"),
-    ("asgi-lifecycle", "def request_id(incoming):\n    return len(incoming)"),
+    ("resource-design", "def route_for(action, resource):\n    return action + 7"),           # raises TypeError
+    ("cookies-vs-storage", "def missing_flags(set_cookie):\n    return set_cookie.split(None)[9]"),  # raises IndexError
+    ("asgi-lifecycle", "def request_id(incoming):\n    return len(incoming)"),            # returns an int, not a str
     ("cors-preflight", "def preflight_reply(origin, method):\n    return {}"),               # wrong signature
 ])
 def test_m1_practice_runs_bad_answers_are_results(client, slug, code):
