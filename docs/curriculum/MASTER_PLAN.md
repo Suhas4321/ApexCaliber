@@ -21,7 +21,7 @@ Status values: `not started` · `blueprint drafted` (waiting for approval) · `a
 
 | 6 · DSA Arena upgrade | [06_DSA_UPGRADE.md](./06_DSA_UPGRADE.md) | Solution Ladder Drawer; 10-problem pilot, then a human review stop | Solution Ladder **done 9 Dec 2026** (D5 deferred). **Concept-first DSA (11 Dec 2026):** tracked in [`docs/work-orders/QUEUE.md`](../work-orders/QUEUE.md): backend WO-01/02/03 done; lessons M3 done (6 of ~47), M4–M10 + M0–M2 to write (WO-06…WO-13), then the WO-14 switch; UI-2 part 1 built | `curriculum/sprint-6-dsa` | Approval |
 
-> **Next stage, Phase 1 tracer test (16 Dec 2026): done**, waiting for owner review on branch `spike/phase1-tracer-test`. One tracer traced five whole programs (streaming FastAPI, blocking call in async, agent loop, pandas, two threads) in CPython 3.13 and, except threads, in Pyodide. Result and what it changes: [`07_TRACE_AND_PRACTICE.md`](./07_TRACE_AND_PRACTICE.md). Phases 2 to 8 not started; each waits for the owner's go.
+> **Next stage, Phase 1 tracer test (16 Dec 2026): done**, waiting for owner review on branch `spike/phase1-tracer-test`. One tracer traced five whole programs (streaming FastAPI, blocking call in async, agent loop, pandas, two threads) in CPython 3.13 and, except threads, in Pyodide. Result and what it changes: [`07_TRACE_AND_PRACTICE.md`](./07_TRACE_AND_PRACTICE.md). Phase 2 is in its own PR #8; phases 3 to 8 not started, each waits for the owner's go.
 
 > **Tracks still on the old syllabus (11 Dec 2026):** Backend & APIs (Sprint 5 blueprint drafted, waiting for owner approval incl. D6 Infra split), System Design content (no blueprint yet), Python & Data (no blueprint yet).
 

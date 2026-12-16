@@ -1,6 +1,6 @@
 # 07 · Trace everywhere and real-world practice: Phase 1 tracer test
 
-> **Status:** Phase 1 done 16 Dec 2026 on branch `spike/phase1-tracer-test` (PR to `main`, waiting for the owner). Phases 2 to 8 are **not started** and each waits for the owner's go.
+> **Status:** Phase 1 done 16 Dec 2026 on branch `spike/phase1-tracer-test` (PR to `main`, waiting for the owner). Phase 2 (fast track and levels) is in its own PR #8. Phases 3 to 8 are **not started** and each waits for the owner's go.
 > **Plan:** the phased plan lives in the owner's Claude Doc "ApexCaliber: phased plan for the next stage". This file holds the Phase 1 result and what it changes for later phases.
 > **Scope of Phase 1:** a throwaway test under `scripts/spikes/trace_spike/`. No product code, content, database or frontend changed. `backend/app/runner/` is untouched.
 

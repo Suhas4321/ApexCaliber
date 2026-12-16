@@ -77,7 +77,7 @@
 
 ### 4.0 Next stage, Phase 1 tracer test: done (16 Dec), PR waiting for the owner
 
-Owner approved Phase 1 only. Branch `spike/phase1-tracer-test`: `scripts/spikes/trace_spike/` (tracer, 5 samples, 9 checks, Pyodide check) and [`docs/curriculum/07_TRACE_AND_PRACTICE.md`](./curriculum/07_TRACE_AND_PRACTICE.md) with the results. No product code changed. **Next:** owner reviews and merges the PR; Phase 2 (fast track, levels, roadmap) and rule D12 wait for his go.
+Owner approved Phase 1 only. Branch `spike/phase1-tracer-test`: `scripts/spikes/trace_spike/` (tracer, 5 samples, 9 checks, Pyodide check) and [`docs/curriculum/07_TRACE_AND_PRACTICE.md`](./curriculum/07_TRACE_AND_PRACTICE.md) with the results. No product code changed. **Next:** owner reviews and merges the PR (#9). Phase 2 is in its own PR #8, which also edits HANDOFF.md and MASTER_PLAN.md, so whichever merges second needs a small doc merge. Rule D12 is still open.
 
 ### 4.1 WO-14a merged (11 Dec); backend restarted, DB synced
 
