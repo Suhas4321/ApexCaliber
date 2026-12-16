@@ -1,7 +1,8 @@
 /**
  * Interview essentials (Phase 2): the fast track across every track, one row each, with progress, so the
  * short path feels finishable. The full syllabus stays the default on each track page; this page only
- * gathers the lessons marked `fast_track: true`, and DSA's interview sets (Top 75 and friends).
+ * gathers the lessons marked `fast_track: true`. DSA has no fast-track lessons on purpose: its interview sets
+ * (Top 30 to Top 120) are its fast track, so its row only links there.
  */
 import { ArrowRight, ListChecks, Star } from 'lucide-react'
 import { useEffect, useState, type CSSProperties } from 'react'
@@ -89,7 +90,7 @@ export default function EssentialsPage() {
                       {s.minutesLeft > 0 && <span>· {minutesText(s.minutesLeft)} left</span>}
                     </p>
                   ) : (
-                    <p className="mt-2 text-[13.5px]" style={{ color: 'var(--ds-text-2)' }}>Its essential lessons are being picked. The interview sets are ready now.</p>
+                    <p className="mt-2 text-[13.5px]" style={{ color: 'var(--ds-text-2)' }}>DSA's fast track is its interview sets, from Top 30 to Top 120.</p>
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">

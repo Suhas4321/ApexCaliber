@@ -21,7 +21,7 @@ Status values: `not started` · `blueprint drafted` (waiting for approval) · `a
 
 | 6 · DSA Arena upgrade | [06_DSA_UPGRADE.md](./06_DSA_UPGRADE.md) | Solution Ladder Drawer; 10-problem pilot, then a human review stop | Solution Ladder **done 9 Dec 2026** (D5 deferred). **Concept-first DSA (11 Dec 2026):** tracked in [`docs/work-orders/QUEUE.md`](../work-orders/QUEUE.md): backend WO-01/02/03 done; lessons M3 done (6 of ~47), M4–M10 + M0–M2 to write (WO-06…WO-13), then the WO-14 switch; UI-2 part 1 built | `curriculum/sprint-6-dsa` | Approval |
 
-> **Fast track and level tags (16 Dec 2026):** Phase 2 of the next-stage plan is **in progress** on `feat/phase2-fast-track-levels` (PR open, owner review). Level chips, an Interview essentials filter and page, and a soft start-here note use the existing `level` and `fast_track` fields. DSA has no `fast_track` marks yet: the proposed list waits for owner approval.
+> **Fast track and level tags (16 Dec 2026):** Phase 2 of the next-stage plan is **in progress** on `feat/phase2-fast-track-levels` (PR open, owner review). Level chips, an Interview essentials filter and page, and a soft start-here note use the existing `level` and `fast_track` fields. DSA has no `fast_track` marks on purpose (owner, 16 Dec): its interview sets are its fast track.
 
 > **Tracks still on the old syllabus (11 Dec 2026):** Backend & APIs (Sprint 5 blueprint drafted, waiting for owner approval incl. D6 Infra split), System Design content (no blueprint yet), Python & Data (no blueprint yet).
 
