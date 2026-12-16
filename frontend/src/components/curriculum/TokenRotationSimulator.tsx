@@ -68,7 +68,8 @@ export default function TokenRotationSimulator({ config, alt }: { config: Rotati
         <SegRadios
           label={server === 'detect' ? 'Overlap for retries' : 'Overlap (needs reuse detection)'}
           options={OVERLAP_OPTIONS}
-          value={overlap}
+          // Only reuse detection uses the overlap, so any other server shows the Off it really runs with.
+          value={server === 'detect' ? overlap : 'off'}
           onChange={reset(setOverlap)}
           disabled={server !== 'detect'}
         />
