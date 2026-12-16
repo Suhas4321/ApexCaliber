@@ -120,8 +120,9 @@ export default function UserExecutionSnapshot({
 
   return (
     <div className="flex flex-col gap-3">
+      {/* Announce only while stepping by hand; during playback every step would queue a message. */}
       <p className="sr-only" aria-live="polite">
-        {announce}
+        {playing ? '' : announce}
       </p>
       {/* Truncation or Exception Header Banner */}
       {truncated && (
