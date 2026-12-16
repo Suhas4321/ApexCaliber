@@ -1,7 +1,7 @@
 # ApexCaliber Curriculum Overhaul — Master Plan
 
 > **What this is:** the single status page for the curriculum and pedagogy overhaul (Directive v3, saved in [`DIRECTIVE_V3.md`](./DIRECTIVE_V3.md)). Every sprint should be startable from a fresh session by reading this file, [`PEDAGOGY_GUIDE.md`](./PEDAGOGY_GUIDE.md), and the sprint's own blueprint.
-> **Last updated:** 11 Dec 2026. Status rule: every implement / review / merge / sign-off gets one dated line in the table below (or in the sprint blueprint's Status line) the same day.
+> **Last updated:** 16 Dec 2026. Status rule: every implement / review / merge / sign-off gets one dated line in the table below (or in the sprint blueprint's Status line) the same day.
 > **Rule:** lesson content lives in typed content files under `content/<track>/…`. These `.md` files describe intent, decisions, and status. They never hold lesson text that the app renders.
 
 ---
@@ -20,6 +20,8 @@ Status values: `not started` · `blueprint drafted` (waiting for approval) · `a
 | 5 · FastAPI, HTTP & Auth + Infra split | [05_FASTAPI_AND_INFRA.md](./05_FASTAPI_AND_INFRA.md) | Backend rebuild; Docker/K8s/Kafka/CI move to Infrastructure & Messaging | blueprint drafted | `curriculum/sprint-5-backend` | Approval |
 
 | 6 · DSA Arena upgrade | [06_DSA_UPGRADE.md](./06_DSA_UPGRADE.md) | Solution Ladder Drawer; 10-problem pilot, then a human review stop | Solution Ladder **done 9 Dec 2026** (D5 deferred). **Concept-first DSA (11 Dec 2026):** tracked in [`docs/work-orders/QUEUE.md`](../work-orders/QUEUE.md): backend WO-01/02/03 done; lessons M3 done (6 of ~47), M4–M10 + M0–M2 to write (WO-06…WO-13), then the WO-14 switch; UI-2 part 1 built | `curriculum/sprint-6-dsa` | Approval |
+
+> **Next stage, Phase 1 tracer test (16 Dec 2026): done**, waiting for owner review on branch `spike/phase1-tracer-test`. One tracer traced five whole programs (streaming FastAPI, blocking call in async, agent loop, pandas, two threads) in CPython 3.13 and, except threads, in Pyodide. Result and what it changes: [`07_TRACE_AND_PRACTICE.md`](./07_TRACE_AND_PRACTICE.md). Phases 2 to 8 not started; each waits for the owner's go.
 
 > **Tracks still on the old syllabus (11 Dec 2026):** Backend & APIs (Sprint 5 blueprint drafted, waiting for owner approval incl. D6 Infra split), System Design content (no blueprint yet), Python & Data (no blueprint yet).
 
