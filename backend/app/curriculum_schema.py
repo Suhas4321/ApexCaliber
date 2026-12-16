@@ -921,14 +921,33 @@ class PracticeScenario(Strict):
             _check_code(code.rstrip("\n").split("\n"), f"practice_scenario.{where}")
             if f"def {self.function.name}(" not in code:
                 raise ValueError(f"practice_scenario.{where} has no `def {self.function.name}(`")
+            params = _def_params(code, self.function.name)
+            if params is not None and params != list(self.function.params):
+                raise ValueError(f"practice_scenario.{where}: `def {self.function.name}` takes {params}, "
+                                 f"but function.params says {list(self.function.params)}")
         if self.starter.strip() == self.solution.strip():
             raise ValueError("practice_scenario.starter is the solution")
         names = [t.name for t in self.tests]
         if len(set(names)) != len(names):
             raise ValueError("practice_scenario.tests share a name")
+        if len(set(self.hints)) != len(self.hints):
+            raise ValueError("practice_scenario.hints: two hints are the same")
         if any(len(h) > 200 for h in self.hints):
             raise ValueError("practice_scenario.hints: keep each hint under 200 characters")
         return self
+
+
+def _def_params(code: str, name: str) -> list[str] | None:
+    """The positional parameter names of `def name(...)` in code, or None if the code doesn't parse."""
+    import ast
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            return [a.arg for a in node.args.posonlyargs + node.args.args]
+    return None
 
 
 def _check_code(lines: list[str], where: str) -> None:

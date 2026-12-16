@@ -61,6 +61,8 @@ def test_golden_lessons_are_v3_1_in_four_tracks():
     (lambda d: d["worked_scenario"].update(code="def main():\n" + "    x = 1\n" * 40), "a scenario, not a project"),
     (lambda d: d["practice_scenario"].update(task="One. Two. Three. Four."), "has 4 sentences"),
     (lambda d: d["practice_scenario"]["tests"].append(dict(d["practice_scenario"]["tests"][0])), "share a name"),
+    (lambda d: d["practice_scenario"]["function"].update(params=["guests"]), "but function.params says"),
+    (lambda d: d["practice_scenario"]["hints"].append(d["practice_scenario"]["hints"][0]), "two hints are the same"),
 ])
 def test_v3_1_contract(change, message):
     data = deepcopy(_raw("dsa-m0-references"))

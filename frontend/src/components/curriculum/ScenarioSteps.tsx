@@ -33,7 +33,11 @@ function TracePlayer({ code, trace }: { code: string; trace: Trace }) {
   const [index, setIndex] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(1)
-  const pb = usePlayback({ trace, index, onIndex: setIndex, playing, onPlaying: setPlaying, speed, onSpeed: setSpeed })
+  const pb = usePlayback({
+    trace, index, onIndex: setIndex, playing, onPlaying: setPlaying, speed, onSpeed: setSpeed,
+    // The lesson page scrolls with Space and the arrows, so the player keeps to its own buttons.
+    globalKeys: false,
+  })
   return (
     <UserExecutionSnapshot
       code={code}
@@ -70,7 +74,7 @@ export function WorkedScenario({ s }: { s: WorkedScenarioView }) {
         <div className="la-head">
           <div>
             <h3 className="la-title">The code, line by line</h3>
-            <span className="lab-chip">{s.domain} · illustrative</span>
+            <span className="lab-chip">{s.domain} · {s.story.label === 'cited' ? 'from a public report' : 'illustrative'}</span>
           </div>
         </div>
         <div className="la-code" data-zone="night">
@@ -99,17 +103,34 @@ function show(v: unknown): string {
   return text === undefined ? String(v) : text
 }
 
-/** Tab indents (Python needs it). Press Esc first to move focus out with Tab, as the label says. */
+/** Tab indents (Python needs it), a selection line by line. Press Esc first to move focus out with
+ * Tab, as the label says. Edits go through insertText where the browser has it, so undo still works. */
 function useIndentKeys(setCode: (fn: (c: string) => string) => void) {
   const escaped = useRef(false)
   return (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Escape') { escaped.current = true; return }
+    if (e.key === 'Escape') {
+      escaped.current = true
+      e.stopPropagation() // the lesson page's own Escape (leave focus mode) is not meant here
+      return
+    }
     if (e.key !== 'Tab' || e.shiftKey || escaped.current) { escaped.current = false; return }
     e.preventDefault()
     const el = e.currentTarget
-    const { selectionStart: start, selectionEnd: end } = el
-    setCode((c) => c.slice(0, start) + '    ' + c.slice(end))
-    requestAnimationFrame(() => { el.selectionStart = el.selectionEnd = start + 4 })
+    const { selectionStart: start, selectionEnd: end, value } = el
+    let from = start
+    let text = '    '
+    let caret = start + 4
+    if (start !== end) {
+      from = value.lastIndexOf('\n', start - 1) + 1
+      const block = value.slice(from, end)
+      text = block.replace(/^/gm, '    ')
+      caret = from + text.length
+      el.setSelectionRange(from, end)
+    }
+    if (!document.execCommand?.('insertText', false, text)) {
+      setCode((c) => c.slice(0, from) + text + c.slice(end))
+      requestAnimationFrame(() => { el.selectionStart = el.selectionEnd = caret })
+    }
   }
 }
 
@@ -190,7 +211,7 @@ export function PracticeScenario({ s, lessonId }: { s: PracticeScenarioView; les
       </div>
       {hintsShown > 0 && (
         <ol className="cv-scenario__hints" aria-label="Hints">
-          {s.hints.slice(0, hintsShown).map((h) => <li key={h}><InlineCodeText text={h} /></li>)}
+          {s.hints.slice(0, hintsShown).map((h, i) => <li key={i}><InlineCodeText text={h} /></li>)}
         </ol>
       )}
       <p className="cv-scenario__status" role="status" aria-live="polite">

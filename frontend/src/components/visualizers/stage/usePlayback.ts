@@ -14,6 +14,8 @@ interface UsePlaybackProps {
   speed: number
   onSpeed: (s: number) => void
   onToggleStepLog?: () => void
+  /** Window-wide shortcuts (Space, arrows, Home, End). Off where the page itself scrolls, as in lessons. */
+  globalKeys?: boolean
 }
 
 export function usePlayback({
@@ -25,6 +27,7 @@ export function usePlayback({
   speed,
   onSpeed,
   onToggleStepLog,
+  globalKeys = true,
 }: UsePlaybackProps) {
   const steps = trace?.steps ?? []
   const lastIndex = Math.max(0, steps.length - 1)
@@ -85,6 +88,7 @@ export function usePlayback({
 
   // Global keyboard shortcuts (when not focused on code editor or text input)
   useEffect(() => {
+    if (!globalKeys) return
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
       if (
@@ -133,6 +137,7 @@ export function usePlayback({
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [
+    globalKeys,
     togglePlay,
     stepForward,
     stepBackward,

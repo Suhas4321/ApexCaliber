@@ -2,12 +2,12 @@
  * Runs a v3.1 lesson's practice scenario (lesson format v3.1, docs/curriculum/PEDAGOGY_GUIDE.md
  * §3.1). Browser first, as for questions (D2): the same practical runner, the same step cap (D4)
  * and time limits. The server's POST /api/lessons/<id>/practice-run takes over when Python didn't
- * load in this tab, when the code starts threads or an event loop, when VITE_PYTHON_RUNNER=server,
- * and always on the hosted site (it answers 503 there while the site is paused).
+ * load in this tab, when the code starts threads or an event loop, and when VITE_PYTHON_RUNNER=server.
+ * On the hosted site, running code is paused, so this answers 503 without a request.
  *
  * Nothing is recorded: practice runs are not part of mastery yet.
  */
-import { api } from '../api/client'
+import { ApiError, api } from '../api/client'
 import type { PracticeRunResult, PracticeScenarioView } from '../api/learningTypes'
 import type { RunError, TestResult, Trace } from '../api/types'
 import { browserRunnerUnavailable, runInBrowser, type BrowserOutcome } from './browserRunner'
@@ -46,7 +46,9 @@ export async function runLessonPractice(opts: {
 }): Promise<PracticeRunResult> {
   const { lessonId, scenario, code } = opts
   const server = () => api.practiceRun(lessonId, { code, visualize: true })
-  if (opts.hosted) return server()
+  // Hosted: running code is paused there, so don't send the request (a signed-out learner's 401
+  // would move them to the sign-in page and lose their code).
+  if (opts.hosted) throw new ApiError(503, 'Code execution is unavailable until isolated runners are deployed')
   const plan = chooseRunner({
     runnerType: RUNNER,
     code,
