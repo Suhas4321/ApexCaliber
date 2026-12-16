@@ -75,6 +75,27 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.0e Backend M6 built (16 Dec); stacked pull request, not merged
+
+Branch `feat/backend-m6-async-rate-limits`, cut from `feat/backend-m5-internals` (PR 13, at `d1dc9b7` with the owner's PR 13 fixes and the M4 merge), so its PR targets the M5 branch and merges after PRs 10 to 13. **Not merged; the real DB is untouched.** This completes the 28 backend lessons and the 4 backend simulators.
+
+- 3 lessons in `content/backend/m6-async-rate-limits/`: background-jobs (B), rate-limit-algorithms (Tier A), rate-limit-redis (B). Module `backend-m6` added to `content/backend/track.yaml`.
+- `RateLimiterSimulator`: pure logic `frontend/src/components/curriculum/rateLimit.ts` (token bucket, fixed window, sliding log, sliding counter; limit 5 per 5 s; 3 traffic patterns), view, CSS, 3 registrations (schema `Simulator` + `RateLimitConfig`, `learningTypes.ts`, `LessonV3Body.tsx`), 6 tests in `frontend/tests/rateLimit.test.mjs`. Every decision in all 3 patterns matches an independent Python model (exact fractions).
+- Measured findings taught: BackgroundTasks lost on SIGKILL and when `--timeout-graceful-shutdown` runs out; enqueue before commit makes the worker find no row; `\d` in a Pydantic pattern accepts full-width digits; 2 Uvicorn workers with an in-memory bucket let through about twice the limit; GET-then-INCR let 15 to 47 of 50 through with a limit of 10; a process killed between INCR and EXPIRE leaves a key with TTL -1; a sorted-set log with the timestamp as member let all 50 through; redis-py 8's default 10 retries made a fail-open request take about 4 s with Redis down (about 3 ms with `Retry(NoBackoff(), 0)`).
+- All stories are labelled illustrative; Stripe's and Cloudflare's engineering posts are cited for facts, not as incidents.
+
+**7-rule status for M6:**
+
+1. Sources: **done.** Every claim checked against its page: FastAPI and Starlette background tasks, MDN 202 / 429 / Retry-After, Redis LMOVE, INCR, EXPIRE, ZADD, Scripting with Lua, the redis-py Production usage guide, Celery's introduction, Stripe's and Cloudflare's rate limiting posts. Titles are the pages' own, with dates or "read 16 Dec 2026". Other claims are marked as measured or as simulator results.
+2. Phone check: **not done in a browser.** This cloud session cannot download a browser. Done statically: the simulator's chips and state lines wrap, cards are one column under 640 px, radio buttons and buttons get `min-height: 44px` under 520 px, and inline code already wraps through `.cv-lesson :not(pre) > code`. Needs a real 390 px check of all 3 lessons and the simulator.
+3. Screen readers: **done.** The simulator's `aria-live` line reads "At 5.5 s: 5 requests arrive. Token bucket allows 1 (0 tokens left); fixed window allows 5 (…); sliding log allows 0 (…); sliding counter allows 1 (estimate 5.5 of 5).", with the explanation at the end. Each chip has an `aria-label` such as "Request 7 at 5.5 s: refused with 429".
+4. Code samples: **done.** All 3 code figures were run with bad inputs (missing, empty, 65-character and non-ASCII keys; empty, wrong-type, full-width-digit and broken JSON bodies; job IDs `abc`, `-1`, 23 digits). None gives a 500. Two fixes came from it: the job ID path parameter is bounded (`ge=1, le=2**31 - 1`) and the month pattern uses `[0-9]`; `TokenBucket(5, 0)` now raises `ValueError` at startup instead of dividing by zero later.
+5. Versions: **done.** Captions name FastAPI 0.168.1, Uvicorn 0.58.0, SQLAlchemy 2.1.10, redis-py 8.2.1 and Redis 7.0.15, each in a separate install, not this repo's `backend/.venv`.
+6. Disabled controls: **done.** The simulator disables no option. The limit is not a control; the text states the value in use ("5 requests per 5 s; the bucket holds 5 tokens and gains 1 each second").
+7. Handoff: **done** (this list).
+
+- **Left:** review of this PR; a 390 px browser check of the 3 M6 lessons and RateLimiterSimulator; D12 lab mapping (`http-202-polling-backoff` after background-jobs, `redis-sliding-window-rate-limiter` after rate-limit-redis, archive `async-job-queue-polling`) is still undecided; the D6 Infra split is next.
+
 ### 4.0d Owner's 7 rules: finish no lesson or simulator without them (16 Dec)
 
 1. **Sources:** every claim is in the page you link. Copy the page's exact title and date. If the page doesn't say it, drop the claim or reword it.
@@ -270,3 +291,4 @@ Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-m
 - 16 Dec 2026 · Claude · Reviewed PR 12 (Backend M4): checks green, browser check of TokenRotationSimulator at 1440/390 px. Fixed 3 bugs on `feat/backend-m4-auth`: rotation step announcer (aria-live) now says the result; JWT story source title; rbac OWASP claim. Not pushed.
 - 16 Dec 2026 · Claude · PR 12 nits: overlap control shows the value in use (Off) when disabled; sessions-vs-jwt cites RFC 7519 § 4.1.4 for `exp` and RFC 8725 §§ 3.8–3.9 for iss/aud. Pushed on owner yes.
 - 16 Dec 2026 · Claude · Reviewed PR 13 (Backend M5) against the 7 rules on a scratch DB: 390 px check of 8 M5 + 2 old lessons, live line, 5 sources, 3 code figures on backend/.venv. Fixed: dead Starlette link, SQLAlchemy dates, undated resources, wrong log caption, 44 px lesson buttons, timeline role. Merged PR 11 fixes into M4 first.
+- 16 Dec 2026 · Claude · Backend M6 (3 lessons) and RateLimiterSimulator built on `feat/backend-m6-async-rate-limits`, stacked on PR 13; every simulator decision matches an independent Python model; Redis behaviour measured on Redis 7.0.15. validate_curriculum (283), validate_prep_sets, 132 backend tests, tsc, build, 153 journey tests pass; lint warnings unchanged (115). PR opened, not merged; 390 px browser check not done (no browser here).

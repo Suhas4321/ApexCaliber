@@ -587,12 +587,17 @@ class StarvationConfig(Strict):
     pool: Literal[40, 2] = 40  # thread pool size; 40 is AnyIO's default limiter
 
 
+class RateLimitConfig(Strict):
+    pattern: Literal["burst", "boundary", "steady"] = "burst"
+
+
 class Simulator(Strict):
     component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator",
                        "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator", "PageFaultSimulator", "HolBlockingSimulator",
                        "TlsHandshakeStepper", "UrlJourneySimulator", "TcpLifecycleSimulator",
                        "QueryPipelineStepper", "JoinMatchSimulator", "WindowFunctionStepper", "BPlusTreeSimulator", "IsolationTimeline",
-                       "CorsPreflightSimulator", "TokenRotationSimulator", "EventLoopStarvationSimulator"]
+                       "CorsPreflightSimulator", "TokenRotationSimulator", "EventLoopStarvationSimulator",
+                       "RateLimiterSimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -628,6 +633,8 @@ class Simulator(Strict):
             RotationConfig.model_validate(self.config)
         elif self.component == "EventLoopStarvationSimulator":
             StarvationConfig.model_validate(self.config)
+        elif self.component == "RateLimiterSimulator":
+            RateLimitConfig.model_validate(self.config)
         return self
 
 

@@ -1,0 +1,189 @@
+id: backend-m6-background-jobs
+track: backend
+module: backend-m6
+title: 'Background work: BackgroundTasks, job queues and 202 Accepted'
+summary: BackgroundTasks runs a function after the response, inside the same process, so a crash loses it. Work that is long or must not be lost goes on a queue for a separate worker, and the API answers 202 with a URL to poll.
+tier: B
+level: builder
+fast_track: true
+position: 1
+minutes: 8
+prereqs: [backend-m5-def-vs-async-def]
+see_also: [backend-m1-idempotency-keys, backend-m5-sqlalchemy-alembic]
+as_of: 2026-12
+sources:
+- title: 'FastAPI docs, "Background Tasks - FastAPI" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/background-tasks/
+- title: 'Starlette docs, "Background Tasks - Starlette" (undated page, read 16 Dec 2026)'
+  url: https://www.starlette.dev/background/
+- title: 'MDN, "202 Accepted - HTTP | MDN" (last modified 4 July 2025)'
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/202
+- title: 'Redis docs, "LMOVE | Docs" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/lmove/
+- title: 'Celery docs, "Introduction to Celery — Celery 5.7.0 documentation" (read 16 Dec 2026)'
+  url: https://docs.celeryq.dev/en/stable/getting-started/introduction.html
+
+question: "Sign-up sends a welcome email that takes two seconds, and the monthly report takes three minutes to build. Right now the client waits for both. How should each move out of the request, and what does the client get back?"
+
+idea:
+  text: |-
+    `BackgroundTasks` runs a function after the response has been sent, in the same process. FastAPI's docs use it for work like sending an email.
+
+    That task exists only in the process's memory. In a test, killing the process mid-task lost it, and so did a shutdown that ran out of grace time.
+
+    Work that is long or must not be lost goes on a **queue**, and a separate **worker** runs it. The API answers **202 Accepted** with a URL the client polls for the result.
+  figure:
+    kind: flow
+    alt: "The queue and polling flow. The client sends POST /reports. The API saves a job row as queued and puts its ID on a queue, then answers 202 with a status URL. A worker takes the job from the queue and builds the report. The client polls the status URL until it says done and gives a result URL."
+    caption: "The request ends at 202; the worker does the slow part."
+    motion: dot
+    nodes:
+    - {id: post, label: POST /reports, sub: from the client}
+    - {id: api, label: API saves the job, sub: answers 202, accent: true}
+    - {id: queue, label: Queue, sub: holds the job ID}
+    - {id: worker, label: Worker runs it, sub: marks it done}
+    - {id: poll, label: Client polls, sub: GET /jobs/1}
+    edges:
+    - {from: post, to: api}
+    - {from: api, to: queue}
+    - {from: queue, to: worker}
+    - {from: worker, to: poll}
+
+analogy:
+  text: |-
+    At a busy counter you order, get a ticket number and sit down. The kitchen cooks, and you check the screen for your number.
+
+    `BackgroundTasks` is the cashier cooking your meal after taking the next order. If the cashier goes home, your meal is never made.
+  breaks: |-
+    The screen at the counter calls your number. A 202 cannot: MDN says there is no way to send a later response with the result, so the client has to ask.
+
+example:
+  text: |-
+    The route saves a job row, commits it, puts the ID on a Redis list and answers 202 with a `Location` header. A worker moves the ID to a processing list with `BLMOVE` and runs the job.
+
+    In a test, putting the ID on the list before the commit let the worker find no row. Committing first fixed it. `JobId` is `Annotated[int, Path(ge=1, le=2**31 - 1)]`; without the bounds, a 23-digit ID crashed the database lookup with a 500.
+  figure:
+    kind: code
+    alt: "Two routes. POST /reports with status code 202 creates a Job row with kind report, the request's parameters and status queued, adds and commits it, puts the job ID on a queue, sets a Location header to the job's URL and returns the job ID and status. GET /jobs/{job_id} loads the job, answers 404 if there is none, and otherwise returns its status and result URL."
+    caption: "Ran on FastAPI 0.168.1, SQLAlchemy 2.1.10 and Redis 7.0.15 on 16 Dec 2026, in a separate install, not this repo's backend/.venv. Empty, wrong-type, full-width-digit and broken bodies got 422; job IDs abc, -1 and 99999999999999999999999 got 422 and 999 got 404, never 500."
+    lang: python
+    code: |-
+      @app.post("/reports", status_code=202)
+      def start_report(body: ReportIn, db: DB, response: Response):
+          job = Job(kind="report", params=body.model_dump(),
+                    status="queued")
+          db.add(job)
+          db.commit()                    # the worker must see the row
+          queue.enqueue(job.id)          # LPUSH onto a Redis list
+          response.headers["Location"] = f"/jobs/{job.id}"
+          return {"job_id": job.id, "status": "queued"}
+
+      @app.get("/jobs/{job_id}")
+      def job_status(job_id: JobId, db: DB):
+          job = db.get(Job, job_id)
+          if job is None:
+              raise HTTPException(404, "No such job")
+          return {"status": job.status, "result_url": job.result_url}
+
+visual:
+  intro: "Both run work after the response. They differ in where it runs and whether it survives a crash."
+  figure:
+    kind: table
+    alt: "BackgroundTasks compared with a queue and worker. BackgroundTasks runs in the API process, is lost if the process dies, does not retry a task that raised, and needs no setup. A queue and worker run in a separate process, keep the job in the queue or processing list if the worker dies, can retry, and need a broker and a worker."
+    caption: "From FastAPI's, Starlette's and Redis's docs, and tests on 16 Dec 2026."
+    tables:
+    - title: BackgroundTasks vs queue and worker
+      columns: [question, BackgroundTasks, queue and worker]
+      rows:
+      - cells: [where it runs, the API process, a separate worker]
+      - cells: [process killed mid-task, task lost, job still listed]
+        note: measured
+      - cells: [task raises, later tasks skipped, worker decides]
+      - cells: [heavy CPU work, slows the API, other machines]
+      - cells: [setup, none, broker and worker]
+      highlight: [queue and worker]
+  predict:
+  - prompt: "A route adds two background tasks. The first raises an exception. What do the client and the second task see?"
+    choices:
+    - The client gets a 500 and neither task's effect is kept
+    - The client already has its 202; the second task never runs
+    - The client gets its 202 and the second task runs anyway
+    answer: 1
+    reveal: "Starlette's docs say tasks run in order, and if one raises, \"the following tasks will not get the opportunity to be executed\". In a test the client had its response and only the server log showed the error."
+  - prompt: "A deploy sends SIGTERM to Uvicorn while a four-second background task is one second in. What happens to the task?"
+    choices:
+    - Uvicorn drops it at once
+    - It finishes if the shutdown waits long enough, and is lost if the grace time runs out
+    - It moves to another worker
+    answer: 1
+    reveal: "In a test, Uvicorn waited and the task finished. With `--timeout-graceful-shutdown 1` the task was cancelled and never finished, and a SIGKILL lost it too."
+
+real_life:
+  use: |-
+    FastAPI's docs suggest Celery when heavy work does not need to share the API's memory. Celery's docs describe the flow: the client adds a message to a queue, and the broker delivers it to a worker. Its RabbitMQ and Redis brokers are both called feature complete.
+  story:
+    label: illustrative
+    text: |-
+      A shop built invoice PDFs in `BackgroundTasks`. Each deploy restarted the API, and any invoice being built at that moment was silently lost.
+
+      Customers wrote in about missing invoices weeks later. The team moved the work to a queue with a jobs table, and a nightly check re-queued any job left in `queued` too long.
+
+engineer_note: "Use BackgroundTasks for short work you can afford to lose. For anything long, costly or important, save a job row, commit it, enqueue its ID, answer 202 with a status URL, and make the job safe to run twice."
+
+checks:
+- prompt: "Which job fits `BackgroundTasks` best?"
+  choices:
+  - Send a password-reset email after the reply
+  - Build every customer's invoices for 20 minutes
+  - Charge saved cards for the night's orders
+  answer: 0
+  explanation: "An email is short, and a lost one can be requested again. Long or money-moving work needs a queue that keeps the job if a process dies, because a background task lives only in the API's memory."
+- prompt: "A worker crashes right after taking a job with `BLMOVE` into a processing list. What happens to the job?"
+  choices:
+  - It is gone, because the worker took it off the queue
+  - Redis returns it to the queue by itself after a timeout
+  - It stays in the processing list until something moves it back or removes it
+  answer: 2
+  explanation: "Redis's docs describe this reliable queue: the worker removes the ID with LREM only when it finishes. In a test the crashed job stayed in the processing list. Another client must re-queue items that stay too long."
+
+deck:
+- level: core
+  question: How do you run slow work in a FastAPI app?
+  weak: Use async def so it runs in the background.
+  s15: "Short, losable work goes in BackgroundTasks after the response. Long or important work goes on a queue for a separate worker, and the route answers 202 with a status URL."
+  s45: |-
+    `BackgroundTasks` runs after the response in the same process, so it suits a quick email but dies with the process. For a report that takes minutes, I save a job row, commit it, enqueue its ID and answer 202 with a `Location` to `/jobs/{id}`. A separate worker takes the job, records progress and a result URL, and the client polls. The worker uses a reliable pattern such as Redis `BLMOVE` into a processing list, so a crash leaves the job there to be retried.
+  followup:
+    question: A retried job ran twice and emailed the customer twice. How do you prevent it?
+    answer: "Make the job idempotent: check a done flag or a unique key before acting, as with idempotency keys. A reliable queue retries after a crash, so a job may run more than once."
+- level: tradeoff
+  question: BackgroundTasks or a queue like Celery?
+  weak: Celery always, because it is the professional choice.
+  s15: "BackgroundTasks needs no setup but loses work on a crash or deploy. A queue adds a broker and workers to run, but keeps jobs, scales workers apart from the API and can retry."
+  s45: |-
+    `BackgroundTasks` costs nothing to set up and shares the API's memory, which fits quick follow-ups. Its tasks are lost if the process is killed, a failing task stops the ones after it, and heavy work competes with requests. A queue with workers, such as Celery on Redis or RabbitMQ, adds infrastructure but keeps jobs across crashes and lets workers scale separately. I start with BackgroundTasks only for work I can lose.
+  followup:
+    question: Why commit the job row before enqueueing its ID?
+    answer: "The worker may take the ID at once. In a test, enqueueing before the commit let the worker look up the job and find no row."
+
+resources:
+- title: 'FastAPI docs, "Background Tasks - FastAPI" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/background-tasks/
+  kind: docs
+  level: builder
+  minutes: 10
+- title: 'Redis docs, "LMOVE | Docs" (reliable queue pattern, read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/lmove/
+  kind: docs
+  level: builder
+  minutes: 8
+
+deeper:
+  summary: "Blocking tasks, jobs stuck in queued, and validating input you will process later."
+  minutes: 3
+  text: |-
+    A `def` background task runs on a pool thread, but an `async def` task that calls `time.sleep` blocks the loop. In a test, a health check waited 1.8 s behind such a task and answered at once behind a `def` one.
+
+    If the process dies between the commit and the enqueue, the row says `queued` forever. A periodic check can re-queue rows left `queued` too long.
+
+    Validate job input strictly before saving it. In a test, `\d` in a regex accepted full-width digits such as `２０２６`; `[0-9]` did not.

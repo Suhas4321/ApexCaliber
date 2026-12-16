@@ -40,6 +40,7 @@ import IsolationTimeline, { type IsolationConfig } from './IsolationTimeline'
 import CorsPreflightSimulator, { type CorsConfig } from './CorsPreflightSimulator'
 import TokenRotationSimulator, { type RotationConfig } from './TokenRotationSimulator'
 import EventLoopStarvationSimulator, { type StarvationConfig } from './EventLoopStarvationSimulator'
+import RateLimiterSimulator, { type RateLimitConfig } from './RateLimiterSimulator'
 import { v3Sections } from './sections'
 import './curriculum.css'
 
@@ -201,6 +202,7 @@ function SeeIt({ c }: { c: LessonV3Content }) {
           {v.simulator?.component === 'CorsPreflightSimulator' && <CorsPreflightSimulator config={v.simulator.config as unknown as CorsConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'TokenRotationSimulator' && <TokenRotationSimulator config={v.simulator.config as unknown as RotationConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'EventLoopStarvationSimulator' && <EventLoopStarvationSimulator config={v.simulator.config as unknown as StarvationConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'RateLimiterSimulator' && <RateLimiterSimulator config={v.simulator.config as unknown as RateLimitConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'TrustBoundarySimulator' && <TrustBoundarySimulator config={v.simulator.config as unknown as TrustConfig} alt={v.simulator.alt} />}
           {rest.map((p, i) => <PredictCard key={i} p={p} index={i + 1} />)}
         </div>

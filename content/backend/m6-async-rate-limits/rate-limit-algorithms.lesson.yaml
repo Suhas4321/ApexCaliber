@@ -1,0 +1,204 @@
+id: backend-m6-rate-limit-algorithms
+track: backend
+module: backend-m6
+title: 'Rate limiting: token bucket, fixed window and sliding windows'
+summary: A rate limiter answers 429 when one client sends too much. Token buckets allow short bursts, fixed windows let up to twice the limit through at a window edge, and sliding windows smooth that edge.
+tier: A
+level: builder
+fast_track: true
+position: 2
+minutes: 8
+prereqs: [backend-m1-status-codes]
+see_also: [backend-m6-rate-limit-redis, backend-m5-def-vs-async-def]
+as_of: 2026-12
+sources:
+- title: 'Stripe blog, "Scaling your API with rate limiters" (Paul Tarjan, 30 March 2017)'
+  url: https://stripe.com/blog/rate-limiters
+- title: 'Cloudflare blog, "How we built rate limiting capable of scaling to millions of domains" (Julien Desgats, 7 June 2017)'
+  url: https://blog.cloudflare.com/counting-things-a-lot-of-different-things/
+- title: 'MDN, "429 Too Many Requests - HTTP | MDN" (last modified 22 June 2026)'
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429
+- title: 'MDN, "Retry-After header - HTTP | MDN" (last modified 21 November 2025)'
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After
+- title: 'Redis docs, "INCR | Docs" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/incr/
+
+question: "Your search API allows 100 requests a minute per key, counted in clock minutes. A scraper sends 100 requests at 12:00:59 and 100 more at 12:01:00. How many get through, and which algorithm would have stopped the second batch?"
+
+idea:
+  text: |-
+    A rate limiter counts each client's requests and refuses the extra ones with **429 Too Many Requests**. MDN says a **Retry-After** header may come with it, telling the client how long to wait.
+
+    A **token bucket** holds up to N tokens and refills at a steady rate; each request spends one. A full bucket allows a burst of N, then about the refill rate. A **fixed window** counts per clock window and resets to zero at each edge.
+
+    A **sliding log** keeps every allowed request's time and counts those in the last window. A **sliding counter** keeps only two counts, this window and the last, and weights the last one by how much of it is still inside.
+  figure:
+    kind: table
+    alt: "The four algorithms compared. Token bucket stores a token count and a time, allows a burst up to its size, and refills smoothly. Fixed window stores one count per window and can let up to twice the limit through at a window edge. Sliding log stores every allowed time and is exact but uses the most memory. Sliding counter stores two counts and estimates the last window."
+    caption: "The edge result comes from the simulator below, with a limit of 5 per 5 s."
+    tables:
+    - title: What each one keeps and where it leaks
+      columns: [algorithm, keeps, at a window edge]
+      rows:
+      - cells: [token bucket, tokens and a time, refill rate only]
+      - cells: [fixed window, one count per window, up to 2x the limit]
+        note: simulator
+      - cells: [sliding log, every allowed time, exact]
+      - cells: [sliding counter, two counts, close estimate]
+      highlight: [at a window edge]
+
+analogy:
+  text: |-
+    A token bucket is a jar of arcade tokens that gains one a second, up to full. You can spend a full jar at once, then one a second.
+
+    A fixed window is a daily quota that resets at midnight. Spend it all at 23:59 and again at 00:00, and you used two days' worth in a minute.
+  breaks: |-
+    An arcade jar is yours alone. On servers, every worker must see the same jar, or each hands out its own tokens.
+
+example:
+  text: |-
+    An `async def` FastAPI dependency calls this bucket, one bucket per API key. It has no `await` around `take()`. So on one worker, no other request can run in the middle of it.
+
+    When `take()` returns a wait, the dependency raises 429 with `Retry-After`, rounded up to whole seconds.
+  figure:
+    kind: code
+    alt: "A TokenBucket class. The constructor rejects a capacity below 1 or a rate of 0 or less, then starts full. The take method adds tokens for the time since the last call, capped at the capacity. If at least one token is left, it spends one and returns 0, meaning allowed. Otherwise it returns how many seconds until the next token."
+    caption: "Ran with FastAPI 0.168.1 and Uvicorn 0.58.0 on 16 Dec 2026, in a separate install, not this repo's backend/.venv. Seven fast requests got 200 five times, then 429 with Retry-After: 1. Missing, empty and 65-character keys got 422, non-ASCII keys 200; TokenBucket(5, 0) raised ValueError at startup."
+    lang: python
+    code: |-
+      class TokenBucket:
+          def __init__(self, capacity: int, per_second: float):
+              if capacity < 1 or per_second <= 0:
+                  raise ValueError("capacity >= 1, per_second > 0")
+              self.capacity, self.rate = capacity, per_second
+              self.tokens, self.last = capacity, time.monotonic()
+
+          def take(self) -> float:
+              now = time.monotonic()
+              refill = (now - self.last) * self.rate
+              self.tokens = min(self.capacity, self.tokens + refill)
+              self.last = now
+              if self.tokens >= 1:
+                  self.tokens -= 1
+                  return 0.0                      # allowed
+              return (1 - self.tokens) / self.rate  # seconds to wait
+
+visual:
+  intro: "Send the same requests to four limiters with the same limit, 5 per 5 s, and watch which ones each lets through."
+  simulator:
+    component: RateLimiterSimulator
+    alt: "Interactive rate limiter simulator. Choose a traffic pattern: a burst of 10 at 0 seconds then 3 at 2 seconds, 5 requests either side of a window edge at 4.5 and 5.5 seconds, or one request every half second for 10 seconds. Step through the arrivals. Four limiters, a token bucket, a fixed window, a sliding log and a sliding counter, each show every request as allowed or refused with 429, and their state in words."
+    config:
+      pattern: burst
+  predict:
+  - prompt: "A token bucket holds 5 tokens and refills 1 per second. It is full when 10 requests arrive together at 0 s. How many pass?"
+    choices:
+    - 5, the size of the bucket
+    - 10, because the average rate is still low
+    - 1, because the refill rate is 1 per second
+    answer: 0
+    reveal: "The full bucket pays for 5 and is then empty, so the other 5 get 429. Step on to 2 s: the bucket has refilled 2 tokens, while the three window limiters still count the 5 from 0 s and allow nothing."
+  - prompt: "Choose Window edge. 5 requests arrive at 4.5 s and 5 more at 5.5 s. How many does the fixed window let through in that one second?"
+    choices:
+    - 5, the limit
+    - 6, the limit plus one refill
+    - 10, twice the limit
+    answer: 2
+    reveal: "The first 5 fill the 0 to 5 s window. At 5 s the count resets, so the next 5 fit too. The sliding log saw 5 in the last 5 s and refused them all."
+  - prompt: "Same edge. The sliding counter weighs the last window's 5 by how much of it still overlaps the last 5 s. At 5.5 s, what is its estimate before the second group?"
+    choices:
+    - 0, because a new window started at 5 s
+    - 4.5, so it lets 1 through and then refuses
+    - 5, so it refuses all of them
+    answer: 1
+    reveal: "0.5 s into the new window, 4.5 s of the old one still overlaps, so the estimate is 5 × 4.5/5 + 0 = 4.5. Under 5, it allows one, and the estimate rises to 5.5. Cloudflare's blog works the same sum with 42, 18 and 15 seconds."
+
+real_life:
+  use: |-
+    Stripe's blog says it uses the token bucket algorithm, built on Redis. It added short bursts above the cap for events like a flash sale. It also advises dark launching each limiter to watch what it would block, and showing clear errors.
+
+    Cloudflare's blog describes the sliding counter. Over 400 million requests from 270,000 sources, 0.003% were wrongly allowed or limited.
+  story:
+    label: illustrative
+    text: |-
+      A data API limited each key to 1,000 requests per clock minute. One customer's sync job sent a full batch in the last second of a minute. It sent another in the first second of the next.
+
+      The database saw 2,000 queries in two seconds, every few minutes, while each key stayed inside its quota. Moving to a token bucket of 1,000 that refilled about 17 per second kept the burst size and removed the doubled edge.
+
+engineer_note: "Pick a token bucket when short bursts are fine and a sliding window when a hard cap per window matters. Answer 429 with Retry-After, count per API key or user, and keep the counts where every server can see them."
+
+checks:
+- prompt: "The token bucket above runs in memory. With 2 Uvicorn workers and 40 quick requests on one key, how many would you expect to pass?"
+  choices:
+  - About 5, the bucket size
+  - All 40, because the workers cancel each other out
+  - About 10, because each worker has its own bucket
+  answer: 2
+  explanation: "In a test with 2 workers, 10 to 12 of 40 passed in each of five runs. Each process kept its own dictionary of buckets. A shared store such as Redis fixes this, which the next lesson covers."
+- prompt: "A client hits the limit. What should the response be?"
+  choices:
+  - 429 with a Retry-After header in seconds
+  - 503 with a body saying try later
+  - 400, because the client sent a bad request
+  answer: 0
+  explanation: "429 means the client sent too many requests in a given time, and MDN says a Retry-After header may be included. Stripe's post says to decide between 429 and 503. For a client over its own quota, 429 says exactly what happened."
+
+deck:
+- level: core
+  question: How does a token bucket rate limiter work?
+  weak: It counts requests per minute and blocks after the limit.
+  s15: "Each client has a bucket of N tokens that refills at a steady rate. Each request spends one, and an empty bucket means 429. A full bucket allows a burst of N."
+  s45: |-
+    Each client, usually each API key, gets a bucket of up to N tokens that refills at R per second. A request spends a token. With none left, I return 429 and a Retry-After of the time until the next token. The bucket allows a burst of N after a quiet spell, then about R per second. It stores only a count and a time per client, and Stripe's blog says it uses this algorithm.
+  followup:
+    question: How do you compute the refill without a timer?
+    answer: "Store the token count and the last update time. On each request, add elapsed time × rate, cap at N, then spend. No background job is needed."
+- level: why
+  question: Why can a fixed window let through twice the limit?
+  weak: It cannot; the count is exact within each window.
+  s15: "The count resets at each window edge. A client can use the full limit just before the edge and again just after, so twice the limit passes in a short time."
+  s45: |-
+    A fixed window counts requests per clock window and resets to zero at each edge. Cloudflare's blog says this lets regular traffic spikes through. In the simulator, with 5 per 5 s, 5 requests at 4.5 s and 5 at 5.5 s all passed: 10 in one second. A sliding log refused the second group, and a sliding counter let one through.
+  followup:
+    question: Is the fixed window ever the right choice?
+    answer: "Yes, for simple daily or monthly quotas where the edge burst is harmless, and because it is one counter per window. Redis's INCR docs show it as a rate limiter pattern."
+- level: tradeoff
+  question: Sliding log or sliding counter?
+  weak: The log, because it is exact.
+  s15: "The log is exact but stores one entry per allowed request. The counter stores two numbers and estimates, which Cloudflare found very close in practice."
+  s45: |-
+    A sliding log keeps every allowed timestamp in the window, so a limit of 1,000 per minute can mean 1,000 entries per client. It is exact. A sliding counter keeps this window's and the last window's counts and weights the old one by its overlap. Cloudflare measured it on 400 million requests: 0.003% were wrongly allowed or limited. I use the counter for high limits and the log when limits are small and exactness matters.
+  followup:
+    question: What does the counter assume?
+    answer: "That the last window's requests were spread evenly. Cloudflare's blog states this assumption; a burst at the end of the last window makes the estimate too low."
+- level: scale
+  question: How do you rate limit across many API servers?
+  weak: Put the same in-memory limiter in every server.
+  s15: "Keep the counts in a shared store such as Redis, update them atomically, and decide what happens if the store is down."
+  s45: |-
+    In-memory limiters multiply by the number of processes. In a test, 2 workers let through about twice the limit. So the state lives in a shared store such as Redis, which Stripe uses, and each check must update it atomically. I key by API key or user, not just IP. Stripe's post says errors in the limiter should fail open so the API keeps working, and it dark launches new limiters before enforcing them.
+  followup:
+    question: What other limits did Stripe add besides request rate?
+    answer: "A concurrent requests limiter, such as 20 requests in progress at once, plus load shedders that reserve capacity for critical requests and drop lower-priority traffic when workers back up."
+
+resources:
+- title: 'Stripe blog, "Scaling your API with rate limiters" (Paul Tarjan, 30 March 2017)'
+  url: https://stripe.com/blog/rate-limiters
+  kind: article
+  level: builder
+  minutes: 12
+- title: 'Cloudflare blog, "How we built rate limiting capable of scaling to millions of domains" (Julien Desgats, 7 June 2017)'
+  url: https://blog.cloudflare.com/counting-things-a-lot-of-different-things/
+  kind: article
+  level: builder
+  minutes: 10
+
+deeper:
+  summary: "Counting only allowed requests, where buckets live, and what the key should be."
+  minutes: 3
+  text: |-
+    The simulator counts only allowed requests. If refused requests also counted, a client that keeps retrying would never get back under the limit, so decide this on purpose.
+
+    The in-memory dictionary above keeps a bucket for every key it has ever seen. A shared store with expiry, such as Redis keys with a TTL, drops idle clients.
+
+    Stripe's post lists limits beyond request rate: requests in progress at once, and load shedding that protects critical traffic when the fleet is busy.

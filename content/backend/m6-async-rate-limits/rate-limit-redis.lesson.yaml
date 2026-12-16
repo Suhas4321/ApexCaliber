@@ -1,0 +1,188 @@
+id: backend-m6-rate-limit-redis
+track: backend
+module: backend-m6
+title: 'Rate limits in Redis: one atomic step and a TTL'
+summary: A shared limiter keeps its counts in Redis so every worker sees them. Check and count in one atomic step, give every key a TTL, and decide how the API behaves when Redis is down.
+tier: B
+level: builder
+fast_track: true
+position: 3
+minutes: 8
+prereqs: [backend-m6-rate-limit-algorithms, dbms-m8-caching]
+see_also: [dbms-m8-caching, backend-m6-background-jobs]
+as_of: 2026-12
+sources:
+- title: 'Redis docs, "INCR | Docs" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/incr/
+- title: 'Redis docs, "EXPIRE | Docs" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/expire/
+- title: 'Redis docs, "Scripting with Lua | Docs" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/develop/programmability/eval-intro/
+- title: 'Redis docs, "ZADD | Docs" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/zadd/
+- title: 'Redis docs, "Production usage | Docs" (redis-py client guide, read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/develop/clients/redis-py/produsage/
+- title: 'Stripe blog, "Scaling your API with rate limiters" (Paul Tarjan, 30 March 2017)'
+  url: https://stripe.com/blog/rate-limiters
+
+question: "Your limiter reads a key's count with GET, compares it with 10 and then calls INCR. Fifty requests with the same key arrive at once. How many get through, and what if a process dies right after INCR?"
+
+idea:
+  text: |-
+    Every worker must see the same count, so the counts live in Redis. Each check must read and update in **one atomic step**. A GET, then a compare, then an INCR leaves a gap where other requests read the same old count.
+
+    INCR returns the new value, so you can count first and decide on what it returns. Redis also runs a **Lua script** as one step: its docs say all other server activity is blocked while the script runs.
+
+    Every key needs a **TTL**. The INCR docs warn that if a client runs INCR but not EXPIRE, the key is leaked. Then the count never resets.
+  figure:
+    kind: table
+    alt: "Results of 50 simultaneous requests on one key with a limit of 10, repeated 10 times. GET, compare, then INCR let 15 to 47 through. INCR first and decide on its value let exactly 10 through every time. A Lua script with INCR and EXPIRE let exactly 10 through every time."
+    caption: "Measured on Redis 7.0.15 with redis-py 8.2.1 on 16 Dec 2026, in a separate install, not this repo's backend/.venv."
+    tables:
+    - title: 50 requests at once, limit 10, 10 runs
+      columns: [check, allowed per run]
+      rows:
+      - cells: [GET then INCR, 15 to 47]
+        note: race
+      - cells: [INCR then decide, 10 every time]
+      - cells: [Lua INCR and EXPIRE, 10 every time]
+      highlight: [allowed per run]
+
+analogy:
+  text: |-
+    Two cashiers share one paper tally of today's free samples. Each reads 9, sees one is left, hands one out and writes 10.
+
+    Two samples went out, but the tally rose by one. Reading and writing in one move, like a ticket machine, cannot double-count.
+  breaks: |-
+    A ticket machine cannot be unplugged halfway. Redis can be down entirely, and then you must choose to allow or refuse requests.
+
+example:
+  text: |-
+    A Lua script increments this window's key and sets its TTL in the same step. The dependency builds the key from the API key and the minute number, and answers 429 once the count passes 100.
+
+    The client has short timeouts and no retries. If Redis fails, the request is let through, which Stripe's post calls failing open.
+  figure:
+    kind: code
+    alt: "A Lua script registered with redis-py. It increments the key, and if the new value is 1 it sets the key to expire. The rate_limit dependency builds a key from the API key and the current minute, runs the script, lets the request through if Redis raises an error, and otherwise raises 429 with Retry-After set to the seconds left in the minute when the count is over 100."
+    caption: "Ran with FastAPI 0.168.1, Uvicorn 0.58.0, redis-py 8.2.1 and Redis 7.0.15 on 16 Dec 2026, in a separate install, not this repo's backend/.venv. 120 requests over 2 workers got 100 × 200 and 20 × 429. Missing, empty and 65-character keys got 422, non-ASCII keys 200."
+    lang: python
+    code: |-
+      FIXED_WINDOW = r.register_script("""
+      local n = redis.call('INCR', KEYS[1])
+      if n == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+      return n
+      """)
+      def rate_limit(x_api_key: ApiKey):
+          window = int(time.time()) // 60
+          key = f"rl:{x_api_key}:{window}"
+          try:
+              n = FIXED_WINDOW(keys=[key], args=[60])
+          except redis.RedisError:
+              return                  # fail open: allow it
+          if n > 100:
+              wait = 60 - int(time.time()) % 60
+              raise HTTPException(
+                  429, headers={"Retry-After": str(wait)})
+
+visual:
+  intro: "Three ways a shared limiter fails, each measured on a real Redis."
+  figure:
+    kind: table
+    alt: "Three failures and fixes. A GET then INCR check let up to 47 of 50 through with a limit of 10; fix by deciding on INCR's result or using Lua. A process killed between INCR and EXPIRE left a key with no TTL that kept counting, so the client stayed over the limit; fix with Lua or EXPIRE NX. With Redis down, redis-py 8's default retries made each request take about 4 seconds; with no retries and short timeouts it took about 3 milliseconds."
+    caption: "Measured on Redis 7.0.15 with redis-py 8.2.1 on 16 Dec 2026."
+    tables:
+    - title: What went wrong and the fix
+      columns: [failure, measured, fix]
+      rows:
+      - cells: [GET then INCR, 47 of 50 passed, decide on INCR or Lua]
+      - cells: [killed before EXPIRE, TTL -1 forever, Lua or EXPIRE NX]
+      - cells: [Redis down, about 4 s a request, 'no retries, short timeouts']
+        note: redis-py 8 default
+      highlight: [fix]
+  predict:
+  - prompt: "A process runs INCR on a new key and is killed before EXPIRE. Later requests set the TTL only when INCR returns 1. What happens to that client?"
+    choices:
+    - The key never expires, so the client stays over the limit
+    - The key expires after the usual window
+    - Redis deletes the key when the process dies
+    answer: 0
+    reveal: "In a test, the key had TTL -1 and reached 13 after more requests; 2.5 s later it was still there. INCR leaves any timeout untouched and never adds one. Lua, or EXPIRE with NX on every request, closes the gap."
+  - prompt: "A sliding log adds each allowed request to a sorted set with ZADD, using the time in milliseconds as the member. Fifty requests arrive in the same millisecond with a limit of 10. How many pass?"
+    choices:
+    - 10, because the script is atomic
+    - 1, because the set holds one entry
+    - 50, because they all share one member
+    answer: 2
+    reveal: "ZADD on an existing member only updates its score, so the set held 1 entry and all 50 passed in the test. With a unique member per request, such as a UUID, exactly 10 passed."
+
+real_life:
+  use: |-
+    Stripe's blog says it implements its rate limiters with Redis. It built them so that coding or operational errors fail open and the API stays up.
+
+    Redis's INCR docs show two rate limiter patterns. One uses a key per second set in MULTI and EXEC, and one uses a Lua script for INCR with EXPIRE.
+  story:
+    label: illustrative
+    text: |-
+      A team's limiter checked the count with GET and then called INCR. It passed every test, which sent one request at a time.
+
+      During a launch, one client's 50 parallel retries all read the same count and went through. The fix was a three-line Lua script, plus a test that sends requests in parallel.
+
+engineer_note: "Make each check one atomic Redis step, set the TTL in that same step, and test it with parallel requests. Give the client short timeouts and no retries, then choose on purpose whether a Redis outage allows or refuses traffic."
+
+checks:
+- prompt: "Redis is down. The limiter catches the error and allows the request, yet every request now takes about 4 seconds. Why?"
+  choices:
+  - Uvicorn waits for Redis before sending the response
+  - The Lua script runs again on every worker
+  - redis-py 8 retries a failed command up to 10 times with backoff by default
+  answer: 2
+  explanation: "Redis's redis-py guide says that from 8.0.0 a failed command is retried up to 10 times. In a test, each request took about 4 s with the defaults and about 3 ms with Retry(NoBackoff(), 0) and 0.1 s timeouts."
+- prompt: "Why must a Lua script receive its key names in KEYS rather than building them inside the script?"
+  choices:
+  - Redis needs to know every key a script touches, which matters in a cluster
+  - Lua cannot join strings
+  - It makes the script faster
+  answer: 0
+  explanation: "Redis's scripting docs say all key names a script accesses must be passed as key arguments, for both standalone and clustered deployments. The script above takes the window key as KEYS[1]."
+
+deck:
+- level: core
+  question: How do you build a rate limiter shared by many API servers?
+  weak: Each server keeps a counter in memory and they add up.
+  s15: "Keep the count in Redis and update it atomically, with INCR's return value or a Lua script, and give each key a TTL so it resets and idle keys go away."
+  s45: |-
+    I keep one key per client and window, like the API key plus the minute number. A Lua script runs INCR and, when the value is 1, EXPIRE, all as one step; Redis's docs say a script blocks other activity while it runs. Over the limit, I answer 429 with Retry-After. The client has short timeouts and no retries, and on a Redis error I fail open, as Stripe's post describes. I test it with parallel requests, because a GET-then-INCR version passes sequential tests.
+  followup:
+    question: How would you build a sliding window in Redis?
+    answer: "A sorted set per client: remove scores older than the window, count with ZCARD, then ZADD the request with a unique member, all inside one Lua script. A timestamp as the member collapses same-millisecond requests."
+- level: tradeoff
+  question: Should the limiter fail open or fail closed when Redis is down?
+  weak: Fail closed, because security comes first.
+  s15: "Fail open for general API limits so an outage of the limiter does not take down the API. Fail closed where the limit protects something critical, such as login attempts."
+  s45: |-
+    Stripe's post says it built its limiters so that errors fail open and the API stays up. That fits quota limits, where letting a few extra requests through during an outage is cheap. For limits that stop attacks, such as password guessing, I may fail closed instead. Either way, Redis calls need short timeouts and no retries. In a test, redis-py 8's default retries made each failing request take about 4 seconds.
+  followup:
+    question: What do you watch to know the limiter is failing open?
+    answer: "Count and alert on limiter errors, and track how many requests were allowed without a check. Silent fail-open looks exactly like healthy traffic."
+
+resources:
+- title: 'Redis docs, "INCR | Docs" (rate limiter patterns, read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/incr/
+  kind: docs
+  level: builder
+  minutes: 8
+- title: 'Redis docs, "Scripting with Lua | Docs" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/develop/programmability/eval-intro/
+  kind: docs
+  level: builder
+  minutes: 15
+
+deeper:
+  summary: "EXPIRE NX, the script cache, and clocks across servers."
+  minutes: 3
+  text: |-
+    Without Lua, `SET key 0 EX 60 NX` before INCR, or EXPIRE with NX on every request, also keeps a TTL in place. In the tests, EXPIRE NX set the TTL only on a key that had none; Redis 7.0.15 supported it.
+
+    Redis's docs say the script cache is volatile and can be cleared on restart or failover. In a test, a script registered with redis-py still ran after SCRIPT FLUSH emptied that cache.
+
+    The window number here comes from each server's clock. Servers whose clocks differ may count the same request in different windows, so keep clocks in sync.

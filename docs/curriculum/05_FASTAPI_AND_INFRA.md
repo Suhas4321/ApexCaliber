@@ -42,6 +42,8 @@
 | | `backend-m6-rate-limit-algorithms` | Token bucket vs fixed window vs sliding window (log & counter) | **A** (**RateLimiterSimulator**) | `backend-m1-status-codes` |
 | | `backend-m6-rate-limit-redis` | Implementing a limiter on Redis (atomicity, TTL) → `See also` DBMS M8 | B | `backend-m6-rate-limit-algorithms`, `dbms-m8-caching` |
 
+> **Status (16 Dec 2026):** M6 built on `feat/backend-m6-async-rate-limits` (3 lessons + RateLimiterSimulator, which compares all four algorithms: token bucket, fixed window, sliding log and sliding counter). All 28 backend lessons and 4 simulators are now built across stacked PRs 10 to 14; none merged.
+
 **Proposed Tier A (4):** `backend-m3-cors-preflight`, `backend-m4-refresh-rotation`, `backend-m5-def-vs-async-def`, `backend-m6-rate-limit-algorithms`.
 
 ### Simulator intent
