@@ -755,7 +755,8 @@ class Signal(Strict):
 
 # ── Active-loop additions for backend lessons (docs/curriculum/05a_FASTAPI_ACTIVE_LOOP_PLAN.md § 2, § 4) ──
 MAX_ANNOTATED_LINES = 45
-DOCS_HOSTS = ("fastapi.tiangolo.com", "starlette.dev", "www.starlette.io", "docs.pydantic.dev", "docs.sqlalchemy.org",
+DOCS_HOSTS = ("fastapi.tiangolo.com", "starlette.dev", "www.starlette.io", "docs.pydantic.dev", "pydantic.dev",
+              "docs.sqlalchemy.org",
               "redis.readthedocs.io", "redis.io", "www.python-httpx.org", "docs.python.org", "developer.mozilla.org",
               "www.rfc-editor.org", "datatracker.ietf.org", "anyio.readthedocs.io", "alembic.sqlalchemy.org")
 # One shared request pipeline; every backend lesson says which stage it lives in.
