@@ -140,6 +140,28 @@ The output is **simulated**: no real shell, no sandbox.
 
 ---
 
+### 3.1 Lesson format v3.1: worked and practice scenarios (Phase 5, 16 Dec 2026)
+
+A v3 lesson opts in with `format: v3.1` and adds two steps after "In real life". The schema is
+`backend/app/curriculum_schema.py` (`WorkedScenario`, `PracticeScenario`); the golden lessons are
+`dsa-m0-references`, `genai-m6-tool-calling-loop`, `dbms-m3-sql-injection` and
+`backend-m8-idempotency-keys`.
+
+- **`worked_scenario`** (tier A, B or C): `domain`, `story` (`illustrative`, or `cited` with a
+  `source`), `goal`, `code` (a whole program, at most 32 lines of 64 columns, spaces only),
+  `entry` (the function to run, default `main`) and `walkthrough` (2 to 6 `{line, note}`, going
+  down the file). The trace is not written by hand: `scripts/build_lesson_traces.py` runs the code
+  with the trace engine and saves `<slug>.trace.json` beside the lesson (`--check` fails when a
+  trace is stale). The lesson page plays it with the question page's trace player.
+- **`practice_scenario`** (tier A and B only, required there): a different `domain`, `story`,
+  `task`, `function` (`name`, `params`, which must match the `def` in the code), `starter` (runs
+  and fails at least one test), 2 to 6 named `tests`, 1 to 3 different `hints` under 200
+  characters, and `solution` (passes every test, never sent to the learner). The learner's code
+  runs in the browser first, else `POST /api/lessons/{id}/practice-run`. Practice runs are not
+  recorded and don't count toward mastery yet.
+- Story at most 90 words; story and task paragraphs at most 3 sentences; `prose_check.py` reads
+  them with the teaching text. Scenario text does not count toward the lesson's minutes.
+
 ## 4. Interview deck rules
 
 - 4–6 cards for Tier A, escalating **Core → Why → Trade-off → Scale**. At least one card at each of `core`, `why`, and `tradeoff`. `scale` is optional when the concept has no scale dimension.

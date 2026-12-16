@@ -174,7 +174,7 @@ Read from GitHub and this repo on 16 Dec 2026. Use it to check where each PR sit
 | 2 Fast track, levels, roadmap | PR #8 (`feat/phase2-fast-track-levels` into main), open, not merged. It shows builder as "Core" (decision 6) |
 | 3 Trace engine v2 | Built on `feat/phase3-trace-engine-v2` (overnight step 4, PR #21), not merged |
 | 4 Browser runner | Built on `feat/phase4-browser-runner` (overnight step 5), not merged; the hosted site stays paused |
-| 5 Lesson format v3.1 | Not started |
+| 5 Lesson format v3.1 | Built on `feat/phase5-lesson-v3-1` (16 Dec 2026), in review: schema, build-time traces, practice runs, renderer, 4 golden lessons |
 | 6 Backend track | Lessons only, in the v3 format: M1–M2 (PR #10, merged into main). M3, M4 and M5 (PRs #11 to #13) were merged into the branch below each one, so main does not have them yet. M6 is PR #14, open. Not done: the real FastAPI labs, the 504 streaming incident module, the D12 lab rewrite and archive |
 | 7 Gen AI incidents and projects | Not started |
 | 8 Retrofit, Infra, new tracks | Not started; Infra waits on D6 |

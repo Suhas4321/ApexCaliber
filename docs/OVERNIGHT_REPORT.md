@@ -7,15 +7,14 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 6, Phase 5: lesson format v3.1.** Branch `feat/phase5-lesson-v3-1`, PR base
-`feat/phase4-browser-runner`. `worked_scenario` and `practice` in the lesson schema, validator
-and renderer; one golden lesson per coding track. Depends on step 4.
-
-## NEXT
-
 **Step 7a, Phase 6: the 504 streaming incident module.** Branch `feat/phase6-504-streaming`, PR
 base `feat/phase5-lesson-v3-1`. "Measure where the stream is held before changing config."
 Depends on step 6.
+
+## NEXT
+
+**Steps 7b to 7k, Phase 6: backend lessons to v3.1**, one local backend module per PR, each based
+on the PR before it. Depends on 7a.
 
 ## THEN
 
@@ -63,7 +62,8 @@ edited each time a PR opens or a step finishes.
 | 3a | [#19](https://github.com/Suhas4321/ApexCaliber/pull/19) `spike/phase1-tracer-test-joined` | `fix/backend-local-seven-rules` | ready |
 | 3b | [#20](https://github.com/Suhas4321/ApexCaliber/pull/20) `feat/phase2-fast-track-levels-joined` | `spike/phase1-tracer-test-joined` | ready |
 | 4 | [#21](https://github.com/Suhas4321/ApexCaliber/pull/21) `feat/phase3-trace-engine-v2` | `feat/phase2-fast-track-levels-joined` | ready |
-| 5 | #22 `feat/phase4-browser-runner` | `feat/phase3-trace-engine-v2` | ready |
+| 5 | [#22](https://github.com/Suhas4321/ApexCaliber/pull/22) `feat/phase4-browser-runner` | `feat/phase3-trace-engine-v2` | ready |
+| 6 | #PR6 `feat/phase5-lesson-v3-1` | `feat/phase4-browser-runner` | ready |
 
 ## Log
 
@@ -81,6 +81,10 @@ edited each time a PR opens or a step finishes.
 - 22:05 UTC: step 5 built on `feat/phase4-browser-runner`: DSA and practical code runs in Pyodide in a Web Worker first (D2), with the server's step cap and time limits (D4); `POST /api/questions/<slug>/browser-run` records the counts. Parity script: 1242 cases, 0 differ, 5 skipped as server-only. `/code-review`: 10 findings, 10 fixed. The hosted site stays paused (owner's call). Pyodide itself never ran here: not installed, and installing is not allowed.
 - 22:13 UTC: step 5 PR opened, #22, base `feat/phase3-trace-engine-v2`, ready. Checks: backend pytest 439 passed, 1 skipped; parity 1242 cases, 0 differ. Step 6 (Phase 5 lesson format v3.1) starts now.
 
+- TIME6B UTC: step 6 built on `feat/phase5-lesson-v3-1`: lesson format v3.1 (schema, build-time traces, practice runs browser first, renderer) with golden lessons for Gen AI, DBMS, Backend and DSA (standing in for Python, which has no lesson track). `/code-review`: 8 findings, 8 fixed. Accessibility pass: keyboard-scrollable code card, focus on new hints.
+- TIME6P UTC: step 6 PR opened, #PR6, base `feat/phase4-browser-runner`, ready. Step 7a starts now.
+
 ## Questions for the owner (so far)
 
+- Should practice-scenario runs count toward mastery? Today they are not recorded (ASSUMED for Phase 5).
 - Turn the browser runner on for the hosted site? Today both `/run` and `/browser-run` answer 503 there. A browser pass can be faked, so on the hosted site it would mark practice done without proving it.

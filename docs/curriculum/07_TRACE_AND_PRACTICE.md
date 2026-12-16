@@ -89,3 +89,11 @@ DSA questions (`python_trace`) and practical questions (`python_practical`) now 
 - **Calls:** the tests, then the big test (DSA) or the trace (practical) in a call of its own, so a slow big test or traced re-run loses only its own part. One interpreter per tab, reset after every run (builtins, `sys.path`, recursion limit, the runner modules).
 - **Evidence:** `scripts/check_browser_parity.py` runs every DSA and practical question's solution, starter and drill solutions through the server runners and through `browser_entry` set up like Pyodide (no threads, no interval timer, one reset interpreter): 1242 cases, 0 differ, 5 skipped as server-only. `backend/tests/test_browser_runner.py` and `frontend/tests/browserRunner.test.mjs` cover the rest.
 - **Not checked:** Pyodide itself never ran here (it isn't installed, and installing it is not allowed). Unchecked in a real browser: the worker loading Pyodide, the first-load wait, pandas in Pyodide, and the recursion limit of 5000 (a stack overflow ends the worker, reported as Crashed). The hosted site stays paused: both `/run` and `/browser-run` answer 503 there until the owner turns the browser runner on.
+
+## 8. Phase 5 built: lesson format v3.1 (overnight step 6)
+
+Worked scenarios are traced at build time with Phase 3's `program_trace.run_program` (step cap 400
+for authored code) and stored beside the lesson, so the page never runs them. Addresses and
+timings are taken out so a rebuild gives the same file. Practice scenarios use the practical
+runner format, so Phase 4's browser runner runs them unchanged (cap 200, D4), with the server as
+the fallback. Format rules: `PEDAGOGY_GUIDE.md` § 3.1.
