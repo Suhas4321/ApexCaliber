@@ -800,6 +800,8 @@ class DocsEntry(Strict):
         host = v.split("/")[2]
         if host not in DOCS_HOSTS:
             raise ValueError(f"docs url host {host!r} is not on the official-docs list")
+        if host == "pydantic.dev" and not v.startswith("https://pydantic.dev/docs/"):
+            raise ValueError("pydantic.dev links must point into /docs/")
         return v
 
 

@@ -35,32 +35,73 @@ NONASCII = "é✓日本"
 HUGE = 10 ** 40
 
 
-def models(tree):
+def aliases(tree):
+    """Module-level type aliases such as `CustId = Annotated[int, Path(ge=0)]`."""
     out = {}
     for n in tree.body:
-        if isinstance(n, ast.ClassDef) and any(getattr(b, "id", "") == "BaseModel" for b in n.bases):
-            fields = {}
-            for s in n.body:
-                if isinstance(s, ast.AnnAssign) and isinstance(s.target, ast.Name):
-                    fields[s.target.id] = ast.unparse(s.annotation)
-            out[n.name] = fields
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+            v = ast.unparse(n.value)
+            if v.startswith("Annotated["):
+                out[n.targets[0].id] = v
     return out
+
+
+def models(tree):
+    """Pydantic models in the example, including ones that subclass another model."""
+    out = {}
+    for n in tree.body:
+        if not isinstance(n, ast.ClassDef):
+            continue
+        bases = [ast.unparse(b) for b in n.bases]
+        if not any(b in ("BaseModel", "pydantic.BaseModel") or b in out for b in bases):
+            continue
+        fields = {}
+        for b in bases:
+            fields.update(out.get(b, {}))
+        for st in n.body:
+            if isinstance(st, ast.AnnAssign) and isinstance(st.target, ast.Name):
+                fields[st.target.id] = ast.unparse(st.annotation)
+        out[n.name] = fields
+    return out
+
+
+def is_int(ann):
+    return re.search(r"\bint\b", ann) is not None
+
+
+def good_value(ann):
+    a = ann.lower()
+    if is_int(a):
+        return 1
+    if "float" in a:
+        return 1.0
+    if "bool" in a:
+        return True
+    if a.startswith(("list", "set", "tuple")):
+        return []
+    if a.startswith("dict"):
+        return {}
+    return "x"
 
 
 def bad_value(ann, kind):
     a = ann.lower()
     if kind == "wrong":
-        return "abc" if ("int" in a or "float" in a or "bool" in a) else [1, 2]
+        return "abc" if (is_int(a) or "float" in a or "bool" in a) else [1, 2]
     if kind == "nonascii":
-        return NONASCII if "str" in a else ("é" if "int" in a else NONASCII)
+        return NONASCII if "str" in a else ("é" if is_int(a) else NONASCII)
     if kind == "huge":
-        return HUGE if ("int" in a or "float" in a) else "x" * 5000
+        return HUGE if (is_int(a) or "float" in a) else "x" * 5000
     return None
+
+
+def as_param(v):
+    return "true" if v is True else str(v)
 
 
 def requests_for(code):
     tree = ast.parse(code)
-    ms = models(tree)
+    ms, al = models(tree), aliases(tree)
     reqs = []
     for fn in ast.walk(tree):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -72,32 +113,56 @@ def requests_for(code):
                 continue
             method, path = dec.func.attr.upper(), dec.args[0].value
             pnames = re.findall(r"{(\w+)(?::\w+)?}", path)
-            body_model, query, headers, listbody = None, {}, {}, None
-            for arg in fn.args.args + fn.args.kwonlyargs:
+            path_types, body_model, query, headers, listbody = {}, None, {}, {}, None
+            pos = fn.args.args
+            nd = len(pos) - len(fn.args.defaults)
+            for arg in pos + fn.args.kwonlyargs:
                 ann = ast.unparse(arg.annotation) if arg.annotation else ""
+                ann = al.get(ann, ann)
+                if arg in pos:
+                    i = pos.index(arg)
+                    d = fn.args.defaults[i - nd] if i >= nd else None
+                else:
+                    d = fn.args.kw_defaults[fn.args.kwonlyargs.index(arg)]
+                dflt = ast.unparse(d) if d is not None else ""
                 if arg.arg in pnames:
+                    path_types[arg.arg] = ann
                     continue
-                dflt = None
-                kw = fn.args.kw_defaults if arg in fn.args.kwonlyargs else []
-                pos = fn.args.args
-                i = pos.index(arg) if arg in pos else -1
-                nd = len(pos) - len(fn.args.defaults)
-                if i >= nd and i >= 0:
-                    dflt = ast.unparse(fn.args.defaults[i - nd])
-                if dflt and "Header(" in dflt:
-                    m = re.search(r"alias=['\"]([^'\"]+)['\"]", dflt)
+                if "Depends" in dflt or "Depends" in ann:
+                    continue
+                if "Header(" in dflt or "Header(" in ann:
+                    m = re.search(r"alias=['\"]([^'\"]+)['\"]", dflt + ann)
                     headers[m.group(1) if m else arg.arg.replace("_", "-")] = "k1"
                     continue
-                if ann in ms:
-                    body_model = ms[ann]
-                elif ann.startswith(("list", "dict")):
-                    listbody = ann
-                elif ann and not ann.startswith(("Request", "Response", "BackgroundTasks", "Annotated[Session", "Session", "Depends")) and "Depends" not in ann and "Header" not in ann:
+                base = re.sub(r"^Annotated\[([^,\]]+).*", r"\1", ann)
+                if base in ms:
+                    body_model = ms[base]
+                elif base.startswith(("list", "dict")) and "Query(" not in dflt + ann:
+                    listbody = base
+                elif ann and not base.startswith(("Request", "Response", "BackgroundTasks", "Session")):
                     query[arg.arg] = ann
+
+            def good_path():
+                return re.sub(r"{(\w+)(?::\w+)?}", lambda m: "1" if is_int(path_types.get(m.group(1), "")) else "x", path)
+
+            def base_req(path_value):
+                r = {"method": method, "path": path_value}
+                if headers:
+                    r["headers"] = dict(headers)
+                if body_model is not None:
+                    r["body"] = {f: good_value(a) for f, a in body_model.items()}
+                if listbody:
+                    r["body"] = []
+                if query:
+                    r["params"] = {f: as_param(good_value(a)) for f, a in query.items()}
+                return r
+
             for kind in ("empty", "wrong", "nonascii", "huge"):
-                p = re.sub(r"{(\w+)(?::\w+)?}", (NONASCII if kind == "nonascii" else ("abc" if kind == "wrong" else ("9" * 40 if kind == "huge" else "x"))), path)
                 if kind == "empty":
-                    p = re.sub(r"{(\w+)(?::\w+)?}", "x", path)
+                    p = good_path()
+                else:
+                    sub = {"wrong": "abc", "nonascii": NONASCII, "huge": "9" * 40}[kind]
+                    p = re.sub(r"{(\w+)(?::\w+)?}", sub, path)
                 req = {"method": method, "path": p}
                 if body_model is not None:
                     req["body"] = {} if kind == "empty" else {k: bad_value(a, kind) for k, a in body_model.items()}
@@ -105,27 +170,22 @@ def requests_for(code):
                     req["headers"] = dict(headers)
                 if listbody:
                     req["body"] = {"empty": [], "wrong": "abc", "nonascii": [NONASCII], "huge": ["x" * 5000]}[kind]
-                if query and kind != "empty":
-                    req["params"] = {k: str(bad_value(a, kind)) for k, a in query.items()}
-                if query and kind == "empty":
-                    req["params"] = {k: "" for k in query}
-                reqs.append((f"{method} {path} {kind}", req))
-            ok_path = re.sub(r"{(\w+)(?::\w+)?}", "x", path)
-            ints = [("body", k) for k, a in (body_model or {}).items() if "int" in a.lower()]
-            ints += [("params", k) for k, a in query.items() if "int" in a.lower()]
-            for where, k in ints:
-                req = {"method": method, "path": ok_path}
-                if headers:
-                    req["headers"] = dict(headers)
-                if body_model is not None:
-                    req["body"] = {f: (1 if "int" in a.lower() else ("x" if "str" in a.lower() else None)) for f, a in body_model.items()}
                 if query:
-                    req["params"] = {f: ("1" if "int" in a.lower() else "x") for f, a in query.items() if "bool" not in a.lower()}
-                req[where][k] = HUGE if where == "body" else str(HUGE)
-                reqs.append((f"{method} {path} huge {k}", req))
+                    req["params"] = {k: ("" if kind == "empty" else str(bad_value(a, kind))) for k, a in query.items()}
+                reqs.append((f"{method} {path} {kind}", req))
+            # One field at a time out of SQLite's 64-bit range, both signs, everything else valid.
+            ints = [("body", k) for k, a in (body_model or {}).items() if is_int(a)]
+            ints += [("params", k) for k, a in query.items() if is_int(a)]
+            for where, k in ints:
+                for sign, v in (("+", HUGE), ("-", -HUGE)):
+                    req = base_req(good_path())
+                    req[where][k] = v if where == "body" else str(v)
+                    reqs.append((f"{method} {path} huge{sign} {k}", req))
             for k in pnames:
-                if any(f"{k}: int" in ast.unparse(a) for a in fn.args.args):
-                    reqs.append((f"{method} {path} huge path {k}", {"method": method, "path": path.replace("{" + k + "}", str(HUGE)).replace("{", "").replace("}", ""), **({"headers": dict(headers)} if headers else {})}))
+                if is_int(path_types.get(k, "")):
+                    for sign, v in (("+", HUGE), ("-", -HUGE)):
+                        p = re.sub(r"{(\w+)(?::\w+)?}", lambda m: str(v) if m.group(1) == k else ("1" if is_int(path_types.get(m.group(1), "")) else "x"), path)
+                        reqs.append((f"{method} {path} huge{sign} path {k}", base_req(p)))
     return reqs
 
 
@@ -157,7 +217,7 @@ def run(lid, code):
     for name, req in reqs:
         planned = any(name.startswith(r + " ") or name == r for l, r in PLANNED_500 if l == lid)
         ok_codes = list(range(200, 600)) if planned else [s for s in range(200, 600) if s != 500]
-        sc = {"name": name[:80], "steps": [{"request": req, "expect": {"status_in": ok_codes}}]}
+        sc = {"name": f"{len(lab['scenarios']):03d} {name}"[:80], "steps": [{"request": req, "expect": {"status_in": ok_codes}}]}
         if "replica" in lab["fixtures"]:
             sc["replica"] = {"followers": ["f1"]}
         lab["scenarios"].append(sc)
