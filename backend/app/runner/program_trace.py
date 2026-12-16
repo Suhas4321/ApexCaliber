@@ -205,6 +205,7 @@ class ProgramTracer:
         self._closing: set[int] = set()  # generators being closed early (break, aclose, garbage)
         self._frame_ids: dict[int, int] = {}
         self._watchdog: int | None = None
+        self._deadline: float | None = None  # set when no watchdog runs: checked at each step instead
 
     # -- recording ---------------------------------------------------------------------------
 
@@ -217,10 +218,16 @@ class ProgramTracer:
 
     def _record(self, event: str, frame, lane: str, extra: dict | None = None) -> None:
         with self._lock:
+            if self.stopped:  # a stop that was swallowed and tracing came back: stop again
+                raise TimeLimit() if self.timed_out else TraceLimit()
             if len(self.steps) >= self.max_steps:
                 self.truncated = True
                 self.stopped = True
                 raise TraceLimit()
+            if self._deadline is not None and time.monotonic() > self._deadline:
+                self.timed_out = True
+                self.stopped = True
+                raise TimeLimit()
             stack = self._stacks.get(lane, [])
             frames = [{"id": fid, "func": f.f_code.co_name, "line": f.f_lineno, "locals": _locals(f)}
                       for f, fid in stack]
@@ -346,9 +353,11 @@ class ProgramTracer:
         """Call ``thunk()`` under the tracer. Returns (result, error_text, exception).
 
         On the main thread a watchdog thread enforces the step cap and the time limit by sending
-        SIGINT to the main thread (a real signal, so it also wakes ``time.sleep``). Off the main
-        thread only the step cap applies; the practical runner always calls this on the main thread
-        of its own subprocess, and kills that subprocess if it still runs past its timeout.
+        SIGINT to the main thread (a real signal, so it also wakes ``time.sleep``). Without a
+        watchdog (off the main thread, or where no thread can start, as in Pyodide) the time limit
+        is checked at each traced step instead, so code that blocks without running a traced line
+        (``time.sleep``, a loop in a library) isn't stopped by it. The caller's hard stop covers
+        that: the practical runner kills its subprocess, the browser runner terminates its worker.
         """
         done = threading.Event()
         on_main = threading.current_thread() is threading.main_thread()
@@ -390,9 +399,15 @@ class ProgramTracer:
         old_handler = None
         guard = None
         if on_main:
-            old_handler = signal.signal(signal.SIGINT, handler)
             guard = threading.Thread(target=watchdog, name="trace-watchdog", daemon=True)
-            guard.start()
+            try:
+                guard.start()  # it sends nothing until the run is active, so the handler can follow
+            except RuntimeError:  # Pyodide: "can't start new thread"
+                guard = None
+            if guard is not None:
+                old_handler = signal.signal(signal.SIGINT, handler)
+        if guard is None:
+            self._deadline = deadline
         set_all = getattr(threading, "settrace_all_threads", None)
         old_hook = threading.excepthook
 
@@ -429,17 +444,40 @@ class ProgramTracer:
             if old_handler is not None:
                 signal.signal(signal.SIGINT, old_handler)
             threading.excepthook = old_hook
-        error = None
+        return result, self._error_text(failure, timeout_s), failure
+
+    async def run_async(self, make_awaitable, timeout_s: float = DEFAULT_TIMEOUT_S):
+        """Await ``make_awaitable()`` under the tracer on the running event loop. Returns
+        (result, error_text, exception), like ``run``.
+
+        For the browser runner (Pyodide), where ``asyncio.run`` fails and no watchdog thread can
+        start: the step cap and the time limit are checked at each traced step, and the browser
+        runner terminates its worker if the code blocks past its own limit.
+        """
+        self._deadline = time.monotonic() + timeout_s
+        self.active = True
+        sys.settrace(self.global_trace)
+        try:
+            try:
+                result, failure = await make_awaitable(), None
+            except BaseException as exc:  # noqa: BLE001 - every learner failure is reported, not raised
+                result, failure = None, exc
+        finally:
+            self.active = False
+            sys.settrace(None)
+        return result, self._error_text(failure, timeout_s), failure
+
+    def _error_text(self, failure, timeout_s: float) -> str | None:
         if self.timed_out:
-            error = f"TimeLimit: still running after {timeout_s:g} s"
-        elif self.stopped:
+            return f"TimeLimit: still running after {timeout_s:g} s"
+        if self.stopped:
             # Whatever the main thread then raised (the interrupt can land in library code), the
             # cause is the cap.
             hit_here = isinstance(failure, (TraceLimit, TimeLimit))
-            error = "TraceLimit: step budget used up" + ("" if hit_here else " (in another thread)")
-        elif failure is not None:
-            error = f"{type(failure).__name__}: {_safe_str(failure)}"
-        return result, error, failure
+            return "TraceLimit: step budget used up" + ("" if hit_here else " (in another thread)")
+        if failure is not None:
+            return f"{type(failure).__name__}: {_safe_str(failure)}"
+        return None
 
     def lanes(self) -> list[str]:
         """Lanes in order of first appearance. Tasks with asyncio's default names (Task-7) are
@@ -736,6 +774,34 @@ def trace_function(fn, args, files=(SOLUTION_FILE,), max_steps: int = DEFAULT_MA
         result, error, failure = tracer.run(call, timeout_s)
     finally:
         sys.stdout = old_stdout
+    return _function_report(tracer, out, result, error, failure, files)
+
+
+async def trace_function_async(fn, args, files=(SOLUTION_FILE,), max_steps: int = DEFAULT_MAX_STEPS,
+                               timeout_s: float = DEFAULT_TIMEOUT_S) -> dict:
+    """``trace_function`` for the browser runner: a coroutine function is awaited on the running
+    loop (Pyodide's) instead of being run with ``asyncio.run``. A plain function goes through
+    ``trace_function``, which runs without a watchdog where no thread can start."""
+    import inspect
+
+    if not inspect.iscoroutinefunction(fn):
+        return trace_function(fn, args, files, max_steps, timeout_s)
+    tracer = ProgramTracer(files, max_steps)
+    out = _OutputLog(tracer)
+
+    async def call():
+        return await fn(*args)
+
+    old_stdout = sys.stdout
+    sys.stdout = out
+    try:
+        result, error, failure = await tracer.run_async(call, timeout_s)
+    finally:
+        sys.stdout = old_stdout
+    return _function_report(tracer, out, result, error, failure, files)
+
+
+def _function_report(tracer, out, result, error, failure, files) -> dict:
     lanes = tracer.lanes()
     return {
         "ok": error is None,
