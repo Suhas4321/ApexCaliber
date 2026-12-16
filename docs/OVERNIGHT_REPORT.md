@@ -7,15 +7,15 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 2, 7-rule pass on the 43 local backend lessons.** Branch `fix/backend-local-seven-rules`,
-PR base `integrate/backend-local-leads`. All checks pass and `/code-review` findings are fixed;
-the PR is being opened now. Depends on step 1.
+**Step 3a, Phase 1 onto the joined line.** Branch `spike/phase1-tracer-test-joined`, PR base
+`fix/backend-local-seven-rules`. PR 9's three commits merged in; PR 9 stays open and unchanged.
+Checks pass; the PR is being opened now. Depends on step 2.
 
 ## NEXT
 
-**Step 3a, Phase 1 onto the joined line.** Branch `spike/phase1-tracer-test-joined`, PR base
-`fix/backend-local-seven-rules`. A new branch with PR 9's commits merged in; PR 9 stays open and
-unchanged, with a comment linking the new PR. Depends on step 2.
+**Step 3b, Phase 2 onto the joined line.** Branch `feat/phase2-fast-track-levels-joined`, PR
+base `spike/phase1-tracer-test-joined`. PR 8's three commits merged in; PR 8 stays open and
+unchanged. Depends on step 3a.
 
 ## THEN
 
@@ -57,7 +57,8 @@ edited each time a PR opens or a step finishes.
 | # | PR | Base | Status |
 | :-: | :--- | :--- | :--- |
 | 1 | [#17](https://github.com/Suhas4321/ApexCaliber/pull/17) `integrate/backend-local-leads` | `local-main` | ready |
-| 2 | (opening) `fix/backend-local-seven-rules` | `integrate/backend-local-leads` | in progress |
+| 2 | [#18](https://github.com/Suhas4321/ApexCaliber/pull/18) `fix/backend-local-seven-rules` | `integrate/backend-local-leads` | ready |
+| 3a | (opening) `spike/phase1-tracer-test-joined` | `fix/backend-local-seven-rules` | in progress |
 
 ## Log
 
@@ -65,3 +66,5 @@ edited each time a PR opens or a step finishes.
 - 19:30 UTC: flaky lab test fixed. Cause: SIGALRM landing inside asyncio's own callback code was swallowed by `asyncio.Handle._run`, so the scenario hung until the runner's wall clock. Fix in `lab_harness.py` plus `tests/test_lab_harness_alarm.py`; 48 of 48 runs pass under load, about 1 in 4 failed before.
 - 19:50 UTC: step 1 PR opened, #17, base `local-main`, ready.
 - 20:20 UTC: step 2 done on `fix/backend-local-seven-rules`. 7 annotated examples answered 500 on a 40-digit number (or called an undefined helper); all fixed. 77 source links opened, titles and dates copied from each page, 4 moved links updated. 4 captions now say they ran in a separate install. New `scripts/check_example_bad_inputs.py`: 38 examples, 290 requests, 0 bad. `/code-review`: 9 findings, 9 fixed. All checks pass.
+- 20:22 UTC: step 2 PR opened, #18, base `integrate/backend-local-leads`, ready.
+- 20:28 UTC: step 3a merged on `spike/phase1-tracer-test-joined`; conflicts were in HANDOFF.md and MASTER_PLAN.md only. `/code-review`: 5 robustness gaps in the spike tracer (repr that raises, pooled threads keep the old tracer, the step cap can be swallowed, a cap hit in a thread reports ok, top-level errors escape) are left in the spike to keep PR 9's scope and fixed in the Phase 3 engine (step 4); 3 doc findings fixed here, 2 nits noted.
