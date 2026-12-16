@@ -198,7 +198,7 @@ export default function CorsPreflightSimulator({ config, alt }: { config: CorsCo
       </ol>
 
       {run.warning === 'side-effect' && (
-        <p className="cv-cors__warn">CORS stopped the reading, not the request. If this route changes data, it just did, on the user's behalf. That is cross-site request forgery, the next lesson.</p>
+        <p className="cv-cors__warn">CORS stopped the reading, not the request. If this route changes data, it just did, on the user's behalf. That is cross-site request forgery, covered in the CSRF lesson in module 6.</p>
       )}
       {run.warning === 'any-site-reads' && (
         <p className="cv-cors__warn">Any site the user visits can now read their data from your API. Name your front-end origins instead of using wildcards with credentials.</p>
