@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import copy
 import io
 import json
 import os
@@ -150,6 +151,7 @@ def _run_practical_worker(
     trace_test_index: int | None = None,
     max_steps: int = 1500,
     auto_first_failure: bool = False,
+    checkpoint=None,
 ) -> dict[str, Any]:
     ast_err = _validate_practical_ast(code)
     if ast_err is not None:
@@ -276,9 +278,9 @@ def _run_practical_worker(
         try:
             import inspect
             if inspect.iscoroutinefunction(target_callable):
-                actual = asyncio.run(target_callable(*raw_args))
+                actual = asyncio.run(target_callable(*copy.deepcopy(raw_args)))
             else:
-                actual = target_callable(*raw_args)
+                actual = target_callable(*copy.deepcopy(raw_args))  # the test's args stay as written
         except Exception as exc:
             tb = traceback.format_exc()
             call_error = {
@@ -308,6 +310,8 @@ def _run_practical_worker(
     # A real line-by-line trace of one test (trace engine v2). Before Phase 3 this was a made-up
     # three-step timeline that showed the same rows three times.
     if results and trace_test_index is not None:
+        if checkpoint is not None:  # the results are safe even if the traced re-run runs out of time
+            checkpoint({"compile_error": None, "fatal_error": None, "results": results, "trace": None})
         index = trace_test_index
         if auto_first_failure:  # same rule as the DSA runner: show the first test that failed
             index = next((r["index"] for r in results if not r["passed"]), index)
@@ -332,7 +336,7 @@ def _trace_engine():
     return program_trace
 
 
-TRACE_TIMEOUT_S = 2.0  # inside the worker's own 6 s; the tests have already run once
+TRACE_TIMEOUT_S = 2.0  # the traced re-run's own limit; run_practical adds it to the worker's budget
 
 
 def _trace_one_test(target_callable, tests, index, results, max_steps):
@@ -343,17 +347,23 @@ def _trace_one_test(target_callable, tests, index, results, max_steps):
     raw_args = tests[index].get("args", [])
     if not isinstance(raw_args, (list, tuple)):
         raw_args = [raw_args]
-    run = engine.trace_function(target_callable, tuple(raw_args), files=("<user_code>",),
+    run = engine.trace_function(target_callable, tuple(copy.deepcopy(raw_args)), files=("<user_code>",),
                                 max_steps=max_steps, timeout_s=TRACE_TIMEOUT_S)
     error = None
-    if run["error"]:
-        kind, _, message = run["error"].partition(": ")
+    kind, _, message = (run["error"] or "").partition(": ")
+    stopped = None
+    if kind in ("TraceLimit", "TimeLimit"):
+        # The trace was cut short; the code didn't crash. Like the DSA runner, that is `truncated`,
+        # not an error (an error makes the player open on a crash banner).
+        stopped = "steps" if kind == "TraceLimit" else "time"
+    elif kind:
         error = {"type": kind, "message": message, "line": run["first_error_line"]}
     trace = {
         "type": "program_trace",
         "test_index": index,
         "steps": run["steps"],
-        "truncated": run["truncated"],
+        "truncated": run["truncated"] or stopped is not None,
+        "stopped": stopped,
         "error": error,
         "lanes": run["lanes"],
         "lane_labels": run["lane_labels"],
@@ -431,6 +441,8 @@ def run_practical(
         payload_path = Path(tmp) / "payload.json"
         result_path = Path(tmp) / "result.json"
         payload_path.write_text(json.dumps(payload))
+        # The traced re-run of one test gets its own time on top of the tests' time.
+        budget = timeout_seconds + (TRACE_TIMEOUT_S + 1.0 if trace_test_index is not None else 0.0)
         proc: subprocess.Popen | None = None
         try:
             proc = subprocess.Popen(
@@ -439,13 +451,15 @@ def run_practical(
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
-                preexec_fn=_practical_limits(2048, int(timeout_seconds) + 2),
+                preexec_fn=_practical_limits(2048, int(budget) + 2),
             )
-            _, stderr_text = proc.communicate(timeout=timeout_seconds)
+            _, stderr_text = proc.communicate(timeout=budget)
         except subprocess.TimeoutExpired:
             if proc is not None:
                 _kill_proc_group(proc)
                 proc.wait(timeout=1.0)
+            if result_path.exists():  # the tests finished; only the traced re-run ran out of time
+                return json.loads(result_path.read_text())
             return {
                 "compile_error": None,
                 "fatal_error": {"type": "TimeLimitExceeded", "message": "Practical execution timed out.", "line": None},
@@ -498,5 +512,6 @@ if __name__ == "__main__":
         trace_test_index=req.get("trace_test_index"),
         max_steps=req.get("max_steps", 1500),
         auto_first_failure=req.get("auto_first_failure", False),
+        checkpoint=lambda partial: Path(p_out).write_text(json.dumps(partial)),
     )
     Path(p_out).write_text(json.dumps(out))

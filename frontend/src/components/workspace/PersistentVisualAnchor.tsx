@@ -371,6 +371,7 @@ export default function PersistentVisualAnchor({
                   kind={question.visualizer}
                   laneLabels={userTrace.lane_labels}
                   output={userTrace.output}
+                  stopped={userTrace.stopped}
                 />
               ) : (
                 <div className="mx-auto max-w-[56ch] rounded-2xl border border-line bg-panel p-6 space-y-4">

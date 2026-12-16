@@ -33,6 +33,8 @@ interface UserExecutionSnapshotProps {
   laneLabels?: Trace['lane_labels']
   /** Trace engine v2: what the code printed, with the step it was printed at. */
   output?: TraceOutputLine[]
+  /** Trace engine v2: why a truncated trace stopped. */
+  stopped?: Trace['stopped']
 }
 
 const SPEEDS = [0.5, 1, 2]
@@ -56,6 +58,7 @@ export default function UserExecutionSnapshot({
   kind,
   laneLabels,
   output,
+  stopped,
 }: UserExecutionSnapshotProps) {
   const safeIdx = Math.max(0, Math.min(stepIndex, Math.max(0, steps.length - 1)))
   const currentStep = steps[safeIdx]
@@ -96,7 +99,8 @@ export default function UserExecutionSnapshot({
   }
 
   const isException = currentStep.event === 'exception'
-  const isReturn = currentStep.event === 'return'
+  const raisedOut = currentStep.event === 'return' ? currentStep.raised : undefined
+  const isReturn = currentStep.event === 'return' && !raisedOut
   const hasDomainState = Boolean(currentStep.sql_state || currentStep.df_state)
   const manyLanes = Boolean(laneLabels && Object.keys(laneLabels).length > 1)
   const laneName = currentStep.lane ? laneLabels?.[currentStep.lane] ?? currentStep.lane : null
@@ -104,7 +108,7 @@ export default function UserExecutionSnapshot({
   const eventWords: Record<string, string> = {
     call: `called ${currentStep.func}()`,
     line: `ran line ${currentStep.line}`,
-    return: `${currentStep.func}() returned`,
+    return: raisedOut ? `${currentStep.func}() ended by raising ${raisedOut}` : `${currentStep.func}() returned`,
     exception: `line ${currentStep.line} raised ${currentStep.exception ?? 'an error'}`,
     suspend: `${currentStep.func}() paused at line ${currentStep.line} to wait`,
     resume: `${currentStep.func}() picked up again at line ${currentStep.line}`,
@@ -127,7 +131,9 @@ export default function UserExecutionSnapshot({
         >
           <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber" aria-hidden="true" />
           <span>
-            The trace stopped at the {steps.length}-step safety cap, so the end of the run isn't shown. Scrub the steps below to see if a loop is spinning or repeating work.
+            {stopped === 'time'
+              ? `The trace stopped at its time limit after ${steps.length} steps, so the end of the run isn't shown. Your test results above are complete.`
+              : `The trace stopped at the ${steps.length}-step safety cap, so the end of the run isn't shown. Scrub the steps below to see if a loop is spinning or repeating work.`}
           </span>
         </div>
       )}
@@ -253,14 +259,14 @@ export default function UserExecutionSnapshot({
             </span>
             <span
               className={`rounded-md px-2 py-0.5 text-xs ${
-                isException
+                isException || raisedOut
                   ? 'bg-crimson/15 text-crimson'
                   : isReturn
                     ? 'bg-emerald/15 text-emerald'
                     : 'bg-panel-3 text-muted'
               }`}
             >
-              {isException ? 'exception' : isReturn ? 'return' : currentStep.event === 'suspend' ? 'paused' : currentStep.event === 'resume' ? 'resumed' : currentStep.event}
+              {isException ? 'exception' : raisedOut ? `raised ${raisedOut}` : isReturn ? 'return' : currentStep.event === 'suspend' ? 'paused' : currentStep.event === 'resume' ? 'resumed' : currentStep.event}
             </span>
           </div>
           <div className="divide-y divide-line/60 font-mono text-xs">

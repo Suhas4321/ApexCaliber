@@ -394,6 +394,8 @@ export interface Trace {
   error: RunError | null
   /** Trace engine v2 (practical runs): lanes in order, their labels, and what was printed. */
   type?: string
+  /** Why a truncated trace stopped: the step cap or the time limit. */
+  stopped?: 'steps' | 'time' | null
   lanes?: string[]
   lane_labels?: Record<string, string>
   output?: TraceOutputLine[]

@@ -255,4 +255,45 @@ def test_practical_trace_keeps_the_learner_step_cap():
     run = run_practical(code, {"name": "solve"}, [{"args": [500], "expected": 124750}], trace_test_index=0, max_steps=200)
     assert run["results"][0]["passed"]
     assert run["trace"]["truncated"] and len(run["trace"]["steps"]) == 200
-    assert run["trace"]["error"]["type"] == "TraceLimit"
+    assert run["trace"]["error"] is None and run["trace"]["stopped"] == "steps"  # cut short, not a crash
+
+
+def test_practical_trace_uses_the_tests_own_args_not_mutated_ones():
+    from app.runner.practical_runner import run_practical
+
+    code = "def solve(rows):\n    rows.pop(0)\n    return len(rows)\n"
+    run = run_practical(code, {"name": "solve"}, [{"args": [[1, 2, 3]], "expected": 2}], trace_test_index=0)
+    assert run["results"][0]["passed"]
+    assert run["trace"]["steps"][-1]["return_value"] == 2
+
+
+def test_practical_trace_agrees_with_the_test_on_awaiting():
+    from app.runner.practical_runner import run_practical
+
+    code = "async def helper(x):\n    return x\n\ndef solve(x):\n    return helper(x)\n"
+    run = run_practical(code, {"name": "solve"}, [{"args": [1], "expected": 1}], trace_test_index=0)
+    assert not run["results"][0]["passed"]  # a coroutine object is not 1
+    assert run["trace"]["steps"][-1]["func"] == "solve"
+
+
+def test_practical_results_survive_a_trace_that_runs_out_of_time():
+    from app.runner.practical_runner import run_practical
+
+    code = "import time\ndef solve(x):\n    time.sleep(2.5)\n    return x\n"
+    run = run_practical(code, {"name": "solve"}, [{"args": [1], "expected": 1}], trace_test_index=0, timeout_seconds=3.0)
+    assert run["results"][0]["passed"] and run["fatal_error"] is None
+    assert run["trace"]["stopped"] == "time" and run["trace"]["error"] is None
+
+
+def test_generator_closed_early_ends_with_a_return():
+    src = "def gen():\n    yield 1\n    yield 2\n\ndef main():\n    for x in gen():\n        break\n    return x\n"
+    run = run_program(src)
+    ends = [s for s in run["steps"] if s["func"] == "gen" and s["event"] in ("return", "suspend")]
+    assert ends[-1]["event"] == "return" and ends[-1]["raised"] == "GeneratorExit"
+
+
+def test_program_helpers_named_test_are_not_run_as_tests():
+    src = "def test_payload():\n    raise RuntimeError('not a test')\n\ndef add(a, b):\n    return a + b\n"
+    tests = "def test_add():\n    assert add(1, 2) == 3\n"
+    run = run_program(src, entry=None, tests_source=tests)
+    assert run["ok"] and [t["name"] for t in run["tests"]] == ["test_add"]

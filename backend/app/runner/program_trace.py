@@ -202,6 +202,7 @@ class ProgramTracer:
         self._next_frame_id = 1
         self._started: set[int] = set()  # ids of suspendable frames already entered
         self._unwinding: dict[int, tuple[str, int]] = {}  # frame -> (exception raised through it, its line)
+        self._closing: set[int] = set()  # generators being closed early (break, aclose, garbage)
         self._frame_ids: dict[int, int] = {}
         self._watchdog: int | None = None
 
@@ -299,6 +300,9 @@ class ProgramTracer:
             self._record("line", frame, lane)
         elif event == "return":
             raised = self._unwinding.pop(id(frame), (None, None))[0]
+            if id(frame) in self._closing:
+                self._closing.discard(id(frame))
+                raised = raised or "GeneratorExit"  # closed before it finished, not paused
             if raised is None and frame.f_code.co_flags & SUSPENDABLE and _is_yield(frame):
                 self._record("suspend", frame, lane)  # paused at await/yield, not finished
             else:
@@ -312,6 +316,9 @@ class ProgramTracer:
         elif event == "exception":
             exc_type, exc, _ = arg
             if exc_type in (TraceLimit, TimeLimit):
+                return self.local_trace
+            if exc_type.__name__ == "GeneratorExit":
+                self._closing.add(id(frame))
                 return self.local_trace
             if exc_type.__name__ in CONTROL_FLOW:
                 return self.local_trace
@@ -402,7 +409,13 @@ class ProgramTracer:
             else:
                 threading.settrace(self.global_trace)
             sys.settrace(self.global_trace)
-            result, failure = guarded()
+            try:
+                result, failure = guarded()
+            except (TraceLimit, TimeLimit) as late:
+                # A last interrupt landed inside guarded()'s own except clause, before it could
+                # mark the run finished. The run is over either way.
+                self.active = False
+                result, failure = None, late
         finally:
             self.active = False
             sys.settrace(None)
@@ -633,7 +646,7 @@ def run_program(
             tns = dict(ns)
             tns["__name__"] = "tests"
             exec(tests_code, tns)
-            for name in [n for n in tns if n.startswith("test_") and callable(tns[n])]:
+            for name in [n for n in _test_names(tests_source) if callable(tns.get(n))]:  # tests file only
                 try:
                     _call_entry(tns, name)
                 except AssertionError as exc:
@@ -705,9 +718,13 @@ def trace_function(fn, args, files=(SOLUTION_FILE,), max_steps: int = DEFAULT_MA
     tracer = ProgramTracer(files, max_steps)
     out = _OutputLog(tracer)
 
+    import inspect
+
+    is_async = inspect.iscoroutinefunction(fn)  # the practical runner's own rule, so both agree
+
     def call():
         got = fn(*args)
-        if hasattr(got, "__await__"):
+        if is_async:
             import asyncio
 
             return asyncio.run(_awaitable(got))

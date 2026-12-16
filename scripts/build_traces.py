@@ -50,6 +50,7 @@ def golden(name: str) -> dict:
         "truncated": run["truncated"],
     }
     if name in NONDETERMINISTIC:
+        out["lanes"] = sorted(out["lanes"])  # which worker records its first step first varies
         return out
     if name not in RESULT_IS_TIMING:
         out["result"] = run["result"]
