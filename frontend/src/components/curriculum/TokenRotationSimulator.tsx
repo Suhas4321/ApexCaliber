@@ -56,6 +56,9 @@ export default function TokenRotationSimulator({ config, alt }: { config: Rotati
   const reset = <T,>(set: (v: T) => void) => (v: T) => { set(v); setStep(0) }
   const bad = run.done && (run.verdict === 'thief-keeps-access' || run.verdict === 'user-logged-out')
   const hasThief = run.scenario.events.some((e) => e.kind === 'steal')
+  // The live region must say what the last step did, or a screen reader hears only the step number.
+  const last = step > 0 ? run.steps[step - 1] : null
+  const lastLine = last ? `${last.who === 'server' ? 'Server' : WHO_NAME[last.who]}: ${last.action}. Server: ${last.answer}.` : 'Press Next step to run the next event.'
 
   return (
     <div className="cv-sim cv-rot" data-zone="night" role="group" aria-label={alt}>
@@ -129,7 +132,7 @@ export default function TokenRotationSimulator({ config, alt }: { config: Rotati
       <p className="cv-sim__tally" aria-live="polite" data-bad={bad || undefined}>
         {run.done
           ? `${VERDICT_WORD[run.verdict]}. ${run.explanation}`
-          : `Step ${step} of ${total}. Press Next step to run the next event.`}
+          : `Step ${step} of ${total}. ${lastLine}`}
       </p>
 
       <div className="cv-pipe__controls">
