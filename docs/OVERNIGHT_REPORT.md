@@ -63,7 +63,7 @@ edited each time a PR opens or a step finishes.
 | 3b | [#20](https://github.com/Suhas4321/ApexCaliber/pull/20) `feat/phase2-fast-track-levels-joined` | `spike/phase1-tracer-test-joined` | ready |
 | 4 | [#21](https://github.com/Suhas4321/ApexCaliber/pull/21) `feat/phase3-trace-engine-v2` | `feat/phase2-fast-track-levels-joined` | ready |
 | 5 | [#22](https://github.com/Suhas4321/ApexCaliber/pull/22) `feat/phase4-browser-runner` | `feat/phase3-trace-engine-v2` | ready |
-| 6 | #PR6 `feat/phase5-lesson-v3-1` | `feat/phase4-browser-runner` | ready |
+| 6 | [#23](https://github.com/Suhas4321/ApexCaliber/pull/23) `feat/phase5-lesson-v3-1` | `feat/phase4-browser-runner` | ready |
 
 ## Log
 
@@ -81,8 +81,8 @@ edited each time a PR opens or a step finishes.
 - 22:05 UTC: step 5 built on `feat/phase4-browser-runner`: DSA and practical code runs in Pyodide in a Web Worker first (D2), with the server's step cap and time limits (D4); `POST /api/questions/<slug>/browser-run` records the counts. Parity script: 1242 cases, 0 differ, 5 skipped as server-only. `/code-review`: 10 findings, 10 fixed. The hosted site stays paused (owner's call). Pyodide itself never ran here: not installed, and installing is not allowed.
 - 22:13 UTC: step 5 PR opened, #22, base `feat/phase3-trace-engine-v2`, ready. Checks: backend pytest 439 passed, 1 skipped; parity 1242 cases, 0 differ. Step 6 (Phase 5 lesson format v3.1) starts now.
 
-- TIME6B UTC: step 6 built on `feat/phase5-lesson-v3-1`: lesson format v3.1 (schema, build-time traces, practice runs browser first, renderer) with golden lessons for Gen AI, DBMS, Backend and DSA (standing in for Python, which has no lesson track). `/code-review`: 8 findings, 8 fixed. Accessibility pass: keyboard-scrollable code card, focus on new hints.
-- TIME6P UTC: step 6 PR opened, #PR6, base `feat/phase4-browser-runner`, ready. Step 7a starts now.
+- 22:45 UTC: step 6 built on `feat/phase5-lesson-v3-1`: lesson format v3.1 (schema, build-time traces, practice runs browser first, renderer) with golden lessons for Gen AI, DBMS, Backend and DSA (standing in for Python, which has no lesson track). `/code-review`: 8 findings, 8 fixed. Accessibility pass: keyboard-scrollable code card, focus on new hints.
+- 22:48 UTC: step 6 PR opened, #23, base `feat/phase4-browser-runner`, ready. Step 7a starts now.
 
 ## Questions for the owner (so far)
 
