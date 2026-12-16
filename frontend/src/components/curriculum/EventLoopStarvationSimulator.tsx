@@ -66,7 +66,7 @@ export default function EventLoopStarvationSimulator({ config, alt }: { config: 
         <p className="cv-win__intro">{info.blurb} A health check, <code>async def health()</code>, arrives at 0.1 s.</p>
       </div>
 
-      <div className="cv-loop__chart" aria-label="Timeline: what each lane is doing">
+      <div className="cv-loop__chart" role="group" aria-label="Timeline: what each lane is doing">
         {lanes.map((lane) => (
           <div key={lane} className="cv-loop__lane">
             <span className="cv-loop__lname">{lane === 'loop' ? 'Event loop' : `Thread ${lane.slice(7)}`}</span>
