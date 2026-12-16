@@ -7,19 +7,15 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 1, joining PR.** Branch `integrate/backend-local-leads`, PR base `local-main`.
-Joins the GitHub backend track (M1–M5) into the local track, which leads. The joining work is
-committed, the lab test that failed under load is fixed at its cause (see Log), `/code-review`
-findings are fixed, and the accessibility, UX writing and UI polish reviews are done. Every check
-passes. The PR is being opened now.
-Depends on: nothing.
+**Step 2, 7-rule pass on the 43 local backend lessons.** Branch `fix/backend-local-seven-rules`,
+PR base `integrate/backend-local-leads`. All checks pass and `/code-review` findings are fixed;
+the PR is being opened now. Depends on step 1.
 
 ## NEXT
 
-**Step 2, 7-rule pass on the 43 local backend lessons.** Branch `fix/backend-local-seven-rules`,
-PR base `integrate/backend-local-leads`. Fixes sources (exact title and date, every claim on the
-linked page), figure captions, one bad input per code sample, and version names. Teaching text
-is not rewritten. Depends on step 1.
+**Step 3a, Phase 1 onto the joined line.** Branch `spike/phase1-tracer-test-joined`, PR base
+`fix/backend-local-seven-rules`. A new branch with PR 9's commits merged in; PR 9 stays open and
+unchanged, with a comment linking the new PR. Depends on step 2.
 
 ## THEN
 
@@ -60,9 +56,12 @@ edited each time a PR opens or a step finishes.
 
 | # | PR | Base | Status |
 | :-: | :--- | :--- | :--- |
-| 1 | (opening) | `local-main` | in progress |
+| 1 | [#17](https://github.com/Suhas4321/ApexCaliber/pull/17) `integrate/backend-local-leads` | `local-main` | ready |
+| 2 | (opening) `fix/backend-local-seven-rules` | `integrate/backend-local-leads` | in progress |
 
 ## Log
 
 - 19:10 UTC: plan written. Step 1 under way.
 - 19:30 UTC: flaky lab test fixed. Cause: SIGALRM landing inside asyncio's own callback code was swallowed by `asyncio.Handle._run`, so the scenario hung until the runner's wall clock. Fix in `lab_harness.py` plus `tests/test_lab_harness_alarm.py`; 48 of 48 runs pass under load, about 1 in 4 failed before.
+- 19:50 UTC: step 1 PR opened, #17, base `local-main`, ready.
+- 20:20 UTC: step 2 done on `fix/backend-local-seven-rules`. 7 annotated examples answered 500 on a 40-digit number (or called an undefined helper); all fixed. 77 source links opened, titles and dates copied from each page, 4 moved links updated. 4 captions now say they ran in a separate install. New `scripts/check_example_bad_inputs.py`: 38 examples, 290 requests, 0 bad. `/code-review`: 9 findings, 9 fixed. All checks pass.
