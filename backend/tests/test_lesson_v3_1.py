@@ -222,3 +222,25 @@ def test_incident_module_traces_show_where_the_stream_is_held():
         "proxy buffers": "held between app and client",
         "sync call": "held in the app",
     }
+
+
+@pytest.mark.parametrize("lesson_id, code", [
+    ("backend-m11-stream-504-blocking", ""),                                         # empty
+    ("backend-m11-stream-504-blocking", "def loop_hogs(spans, limit):\n    return ['réduire ✓']"),  # non-ASCII
+    ("backend-m11-stream-504-blocking", "def loop_hogs(spans, limit):\n    return spans + limit"),  # wrong type
+    ("backend-m11-stream-held-measure-first", ""),
+    ("backend-m11-stream-held-measure-first", "def first_held_hop(hops, budget):\n    return hops['app']"),
+])
+def test_incident_practice_runs_bad_answers_are_results(client, lesson_id, code):
+    r = client.post(f"/api/lessons/{lesson_id}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["passed"] is False
+
+
+@pytest.mark.parametrize("slug", ["stream-504-blocking", "stream-held-measure-first"])
+def test_incident_practice_runs_pass_the_solution(client, slug):
+    raw = yaml.safe_load((INCIDENTS / f"{slug}.lesson.yaml").read_text())
+    code = raw["practice_scenario"]["solution"]
+    out = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code}).json()
+    assert out["passed"] is True and out["passed_count"] == out["total_count"]
