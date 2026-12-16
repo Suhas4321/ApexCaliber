@@ -1,0 +1,202 @@
+"""Lesson format v3.1 (Phase 5): the two scenario blocks, their build-time checks and the practice run."""
+import importlib.util
+import json
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from app.config import settings
+from app.curriculum_schema import LessonV3
+from app.services.curriculum import lesson_content, read_curriculum, trace_path
+
+ROOT = Path(__file__).resolve().parents[2]
+CONTENT = ROOT / "content"
+GOLDEN = {
+    "genai-m6-tool-calling-loop": CONTENT / "genai/m6-agents/tool-calling-loop.lesson.yaml",
+    "dbms-m3-sql-injection": CONTENT / "dbms/m3-writing-data/sql-injection.lesson.yaml",
+    "backend-m8-idempotency-keys": CONTENT / "backend/m8-rate-limiting/idempotency-keys.lesson.yaml",
+    "dsa-m0-references": CONTENT / "dsa/m0-start-here/references.lesson.yaml",
+}
+
+
+def _raw(lesson_id: str) -> dict:
+    return yaml.safe_load(GOLDEN[lesson_id].read_text())
+
+
+def _builder():
+    spec = importlib.util.spec_from_file_location("build_lesson_traces", ROOT / "scripts" / "build_lesson_traces.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# ── schema ──
+
+def test_golden_lessons_are_v3_1_in_four_tracks():
+    tracks = set()
+    for lesson_id in GOLDEN:
+        lesson = LessonV3.model_validate(_raw(lesson_id))
+        assert lesson.format == "v3.1"
+        assert lesson.worked_scenario and lesson.practice_scenario
+        assert lesson.worked_scenario.domain != lesson.practice_scenario.domain
+        tracks.add(lesson.track)
+    assert tracks == {"genai", "dbms", "backend", "dsa"}
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda d: d.update(format="v3"), "need format: v3.1"),
+    (lambda d: d.pop("practice_scenario"), "needs worked_scenario and practice_scenario"),
+    (lambda d: d["practice_scenario"].update(domain=d["worked_scenario"]["domain"].upper()), "different domain"),
+    (lambda d: d["worked_scenario"]["walkthrough"].reverse(), "go down the file"),
+    (lambda d: d["worked_scenario"]["walkthrough"][-1].update(line=999), "past the end"),
+    (lambda d: d["worked_scenario"].update(entry="start"), r"no `def start\("),
+    (lambda d: d["practice_scenario"].update(starter=d["practice_scenario"]["solution"]), "starter is the solution"),
+    (lambda d: d["practice_scenario"]["story"].update(label="cited"), "cited story needs a source"),
+    (lambda d: d["worked_scenario"]["story"].update(source={"title": "t", "url": "https://example.com"}),
+     "a story with a source is cited"),
+    (lambda d: d["worked_scenario"].update(code="def main():\n    return '" + "x" * 70 + "'\n"), "over 64 columns"),
+    (lambda d: d["worked_scenario"].update(code="def main():\n" + "    x = 1\n" * 40), "a scenario, not a project"),
+    (lambda d: d["practice_scenario"].update(task="One. Two. Three. Four."), "has 4 sentences"),
+    (lambda d: d["practice_scenario"]["tests"].append(dict(d["practice_scenario"]["tests"][0])), "share a name"),
+])
+def test_v3_1_contract(change, message):
+    data = deepcopy(_raw("dsa-m0-references"))
+    change(data)
+    with pytest.raises(ValidationError, match=message):
+        LessonV3.model_validate(data)
+
+
+def test_tier_c_takes_no_practice_scenario():
+    data = deepcopy(_raw("dsa-m0-references"))
+    data["format"] = "v3"
+    data.pop("worked_scenario")
+    practice = data.pop("practice_scenario")
+    tier_c = next(p for p in sorted(CONTENT.glob("*/*/*.lesson.yaml")) if yaml.safe_load(p.read_text())["tier"] == "C")
+    c = yaml.safe_load(tier_c.read_text())
+    c.update(format="v3.1", practice_scenario=practice)
+    with pytest.raises(ValidationError, match="practice_scenario is for tier A/B"):
+        LessonV3.model_validate(c)
+
+
+# ── build-time checks ──
+
+def test_traces_are_current_and_practice_scenarios_are_sound():
+    """The same check CI runs: every trace file matches a fresh run, every solution passes, every starter fails."""
+    builder = _builder()
+    problems: list[str] = []
+    lessons = builder.v31_lessons(problems)
+    assert problems == []
+    assert {lesson.id for _, lesson in lessons} >= set(GOLDEN)
+    for path, lesson in lessons:
+        assert builder.practice_problems(lesson) == []
+        expected = builder.dump(builder.worked_trace(lesson))
+        assert trace_path(path).read_text() == expected, f"{lesson.id}: run scripts/build_lesson_traces.py"
+
+
+def test_worked_scenarios_end_where_the_lesson_says():
+    results = {lesson_id: json.loads(trace_path(path).read_text())["result"] for lesson_id, path in GOLDEN.items()}
+    assert results["genai-m6-tool-calling-loop"] == "stopped after 3 steps"
+    injection = dict(results["dbms-m3-sql-injection"]["$dict"])
+    assert "Draft notes" in injection["unsafe"] and injection["safe"] == []
+    refs = dict(results["dsa-m0-references"]["$dict"])
+    assert refs["shared"] == [[], [], []] and refs["copies"][-1] == ["intro", "verse", "outro"]
+    pay = dict(results["backend-m8-idempotency-keys"]["$dict"])
+    assert pay["charges"] == [40] and pay["other"]["$tuple"][0] == 422
+
+
+def test_traces_hold_no_addresses_or_timings():
+    for path in GOLDEN.values():
+        text = trace_path(path).read_text()
+        assert '"ms"' not in text
+        assert "0x7" not in text  # a CPython address; the builder writes 0x…
+
+
+def test_missing_trace_names_the_fix(tmp_path):
+    track = tmp_path / "dsa"
+    track.mkdir()
+    (track / "track.yaml").write_text((CONTENT / "dsa/track.yaml").read_text())
+    for folder in yaml.safe_load((CONTENT / "dsa/track.yaml").read_text())["modules"]:
+        (track / folder["folder"]).mkdir()
+    lesson = GOLDEN["dsa-m0-references"]
+    (track / "m0-start-here" / lesson.name).write_text(lesson.read_text())
+    with pytest.raises(ValueError, match="references.trace.json is missing"):
+        read_curriculum(tmp_path)
+
+
+# ── what the learner is sent ──
+
+def test_lesson_content_carries_the_trace_and_hides_the_solution():
+    modules = read_curriculum(CONTENT)
+    lesson = next(lesson for m in modules for lesson in m.lessons if lesson.id == "dbms-m3-sql-injection")
+    body = lesson_content(lesson)
+    assert body["format"] == "v3" and body["format_version"] == "3.1"
+    assert body["worked_scenario"]["trace"]["steps"]
+    assert "solution" not in body["practice_scenario"]
+    assert body["practice_scenario"]["starter"].startswith("import sqlite3")
+
+
+def test_lesson_endpoint_sends_both_scenarios(client):
+    content = client.get("/api/lessons/dsa-m0-references").json()["content"]
+    assert content["format_version"] == "3.1"
+    assert content["worked_scenario"]["trace"]["lane_labels"] == {"main": "Main thread"}
+    assert [t["name"] for t in content["practice_scenario"]["tests"]][0] == "one event"
+    assert "solution" not in content["practice_scenario"]
+
+
+# ── the practice run (server path) ──
+
+def _solution(lesson_id: str) -> str:
+    return _raw(lesson_id)["practice_scenario"]["solution"]
+
+
+@pytest.mark.parametrize("lesson_id", list(GOLDEN))
+def test_practice_run_passes_the_solution(client, lesson_id):
+    r = client.post(f"/api/lessons/{lesson_id}/practice-run", json={"code": _solution(lesson_id)})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["passed"] is True and out["passed_count"] == out["total_count"]
+    assert out["trace"]["type"] == "program_trace"
+
+
+def test_practice_run_of_the_starter_traces_the_first_failure(client):
+    starter = _raw("dsa-m0-references")["practice_scenario"]["starter"]
+    out = client.post("/api/lessons/dsa-m0-references/practice-run", json={"code": starter}).json()
+    assert out["passed"] is False
+    first_failed = next(r["index"] for r in out["results"] if not r["passed"])
+    assert out["trace"]["test_index"] == first_failed
+
+
+@pytest.mark.parametrize("code", ["", "pass", "déf guest_lists(events):\n    return []", "def guest_lists(:"])
+def test_practice_run_bad_code_is_a_result_not_a_500(client, code):
+    r = client.post("/api/lessons/dsa-m0-references/practice-run", json={"code": code})
+    assert r.status_code == 200
+    out = r.json()
+    assert out["passed"] is False and (out["compile_error"] or out["fatal_error"])
+
+
+@pytest.mark.parametrize("body", [{"code": 42}, {"code": "x", "trace_test_index": -1}, {"code": "x", "trace_test_index": 9}, {}])
+def test_practice_run_rejects_bad_requests(client, body):
+    assert client.post("/api/lessons/dsa-m0-references/practice-run", json=body).status_code == 422
+
+
+def test_practice_run_needs_a_practice_scenario(client):
+    assert client.post("/api/lessons/dsa-m0-loops/practice-run", json={"code": "x"}).status_code == 404
+    assert client.post("/api/lessons/no-such-lesson/practice-run", json={"code": "x"}).status_code == 404
+
+
+def test_practice_run_is_paused_on_the_hosted_site(client, monkeypatch):
+    from uuid import uuid4
+
+    from app.auth import optional_student
+    from app.main import app
+
+    monkeypatch.setattr(settings, "app_mode", "hosted")
+    app.dependency_overrides[optional_student] = lambda: str(uuid4())  # a signed-in hosted student
+    try:
+        r = client.post("/api/lessons/dsa-m0-references/practice-run", json={"code": _solution("dsa-m0-references")})
+        assert r.status_code == 503
+    finally:
+        app.dependency_overrides.pop(optional_student, None)

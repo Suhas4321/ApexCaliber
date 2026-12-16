@@ -1,10 +1,11 @@
 """Concept lessons and their prerequisite-aware mastery checks."""
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.curriculum_schema import grade_typed_check
 from app.db import get_session
 from app.auth import LOCAL_USER_ID, optional_student, require_student
@@ -204,6 +205,48 @@ def lesson_detail(lesson_id: str, session: Session = Depends(get_session), user_
             "passed_checks": progress.passed_checks if progress else [], "mastered": bool(progress and progress.mastered),
             "practice_questions": practice_questions, "practice_signals": practice_signals,
             "labs": labs_out, "mastery": {"checks_done": checks_done, "lab_done": lab_done}}
+
+
+class PracticeRunIn(BaseModel):
+    code: str = Field(max_length=20_000)
+    visualize: bool = True
+    trace_test_index: int | None = Field(default=None, ge=0, le=10)
+
+
+PRACTICE_MAX_STEPS = 200  # D4: the learner's step cap, as for question runs
+
+
+@router.post("/lessons/{lesson_id}/practice-run")
+def run_lesson_practice(lesson_id: str, body: PracticeRunIn, session: Session = Depends(get_session),
+                        user_id: str = Depends(require_student)):
+    """Run the learner's code against a v3.1 lesson's practice scenario (the server path of the runner).
+
+    The browser runs it first (Phase 4); this answers when Python can't load there or the code starts a
+    thread. Nothing is recorded: the practice scenario is not part of mastery yet (ASSUMED in Phase 5).
+    """
+    if settings.app_mode == "hosted":
+        raise HTTPException(503, "Code execution is unavailable until isolated runners are deployed")
+    lesson = session.get(Lesson, lesson_id) or session.get(Lesson, lesson_aliases(session).get(lesson_id, ""))
+    if not lesson:
+        raise HTTPException(404, "Unknown lesson")
+    scenario = (lesson.content or {}).get("practice_scenario")
+    if not isinstance(scenario, dict):
+        raise HTTPException(404, "This lesson has no practice scenario")
+    from app.runner.practical_runner import run_practical  # the subprocess runner, loaded only when used
+
+    tests = [{"args": t["args"], "expected": t.get("expected")} for t in scenario["tests"]]
+    if body.trace_test_index is not None and body.trace_test_index >= len(tests):
+        raise HTTPException(422, "trace_test_index is past the last test")
+    trace_index = (body.trace_test_index if body.trace_test_index is not None else 0) if body.visualize else None
+    raw = run_practical(body.code, scenario["function"], tests, trace_test_index=trace_index,
+                        auto_first_failure=body.trace_test_index is None, max_steps=PRACTICE_MAX_STEPS)
+    results = raw.get("results") or []
+    passed_count = sum(1 for r in results if r.get("passed"))
+    return {"passed": bool(results) and passed_count == len(tests) and not raw.get("compile_error")
+            and not raw.get("fatal_error"),
+            "passed_count": passed_count, "total_count": len(tests),
+            "compile_error": raw.get("compile_error"), "fatal_error": raw.get("fatal_error"),
+            "results": results, "trace": raw.get("trace")}
 
 
 def practice_lessons(session: Session, slug: str) -> list[dict]:
