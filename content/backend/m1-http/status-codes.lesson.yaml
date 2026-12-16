@@ -241,3 +241,97 @@ practice:
   labs:
     transfer: lab-status-saas-invite
     review: lab-status-pr-billing
+format: v3.1
+worked_scenario:
+  domain: newsletter sign-up
+  story:
+    label: illustrative
+    text: |-
+      A newsletter sign-up form calls `POST /signups`. Some people press the button twice, and one old client still sends the field under the wrong name.
+
+      The program below sends all three cases to a real FastAPI app and records the status each one gets.
+  goal: Sign up once, sign up again with the same email, then send a broken body, and read each status code.
+  code: |-
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+    from pydantic import BaseModel
+
+    app = FastAPI()
+    emails = set()
+
+    class Signup(BaseModel):
+        email: str
+
+    @app.post("/signups", status_code=201)
+    def signup(body: Signup):
+        if body.email in emails:
+            raise HTTPException(409, "email already registered")
+        emails.add(body.email)
+        return {"email": body.email}
+
+    def main():
+        client = TestClient(app)
+        first = client.post("/signups", json={"email": "ana@x.io"})
+        again = client.post("/signups", json={"email": "ana@x.io"})
+        broken = client.post("/signups", json={"mail": "ana@x.io"})
+        return {
+            "first": first.status_code,
+            "again": [again.status_code, again.json()["detail"]],
+            "broken": broken.status_code,
+        }
+  walkthrough:
+  - line: 11
+    note: "`status_code=201` makes a successful create answer 201 Created instead of the default 200."
+  - line: 14
+    note: A known conflict becomes `409` with a reason, instead of a crash that would surface as `500`.
+  - line: 22
+    note: FastAPI rejects a body that doesn't match `Signup` before the handler runs, and answers `422`.
+  - line: 25
+    note: Each case has its own code, so a client can tell "done", "already exists" and "you sent it wrong" apart without reading the text.
+practice_scenario:
+  domain: library book loans
+  story:
+    label: illustrative
+    text: |-
+      A library app lends books through `POST /loans`. Today the route returns `200` for everything it understands and crashes on an unknown book.
+
+      Give each outcome its exact status code.
+  task: |-
+    Write `loan_status(books, book_id, is_member)`. `books` maps a book id to `"available"` or `"on loan"`.
+
+    Check in this order. An unknown book is `404`, a non-member is `403`, a book already on loan is `409`, and otherwise the loan is created, `201`.
+  function:
+    name: loan_status
+    params: [books, book_id, is_member]
+  starter: |-
+    def loan_status(books, book_id, is_member):
+        if books[book_id] == "on loan":
+            return 409
+        if not is_member:
+            return 403
+        return 200
+  tests:
+  - name: a new loan is created
+    args: [{"b1": "available"}, "b1", true]
+    expected: 201
+  - name: a book on loan is a conflict
+    args: [{"b1": "on loan"}, "b1", true]
+    expected: 409
+  - name: a non-member is forbidden
+    args: [{"b1": "available"}, "b1", false]
+    expected: 403
+  - name: an unknown book is not found
+    args: [{"b1": "available"}, "b9", true]
+    expected: 404
+  hints:
+  - "`books[book_id]` raises `KeyError` for an unknown id, which a real route would turn into a 500. Check `book_id in books` first."
+  - Creating something answers `201`, not `200`.
+  solution: |-
+    def loan_status(books, book_id, is_member):
+        if book_id not in books:
+            return 404
+        if not is_member:
+            return 403
+        if books[book_id] == "on loan":
+            return 409
+        return 201
