@@ -1,0 +1,273 @@
+id: backend-m11-stream-504-blocking
+track: backend
+module: backend-m11
+title: 'A streaming reply ends in 504: find the call that holds the event loop'
+summary: A chat request that ends in 504 may never have left the app. One blocking call before the stream starts holds the event loop, and every other request on that worker waits with it.
+tier: B
+level: builder
+position: 1
+minutes: 8
+prereqs: [backend-m4-def-vs-async-def]
+as_of: 2026-12
+sources:
+- title: MDN, "504 Gateway Timeout"
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/504
+- title: nginx, "Module ngx_http_proxy_module"
+  url: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
+- title: Python docs, "Developing with asyncio" (Python 3.15.3 documentation)
+  url: https://docs.python.org/3/library/asyncio-dev.html
+- title: FastAPI, "Custom Response - HTML, Stream, File, others"
+  url: https://fastapi.tiangolo.com/advanced/custom-response/
+
+question: "Users of your AI chat see `504 Gateway Timeout` before the first word appears. Someone proposes raising the proxy timeout. What should you measure first?"
+
+idea:
+  text: |-
+    A **504** comes from the proxy, not your app. MDN describes it as a gateway or proxy that "did not get a response in time from the upstream server". So the first question is whether your app had sent anything at all.
+
+    A chat route often calls a model SDK to start the reply, then returns a `StreamingResponse`. If that call is **blocking**, the event loop runs nothing else until it returns. No response starts, and no other request on the worker moves.
+
+    The Python docs put the cost plainly: a function that blocks for 1 second delays every concurrent task by 1 second. Where the wait sits decides what the user sees, as the timings below show.
+  figure:
+    kind: table
+    alt: "Measured timings for a 2-second blocking call in three places, with a health check sent at 0.3 seconds. In the route before it returns: first bytes at 2.0 seconds, health check answered at 2.0 seconds. Inside an async generator: a 200 status at 0.02 seconds, then the body and the health check at about 2 seconds. Inside a plain def generator: a 200 status at once, and the health check answered at 0.3 seconds."
+    caption: "Real timings for `time.sleep(2)`, uvicorn 0.58.0 with FastAPI 0.168.1 (Starlette 1.10.0), Python 3.13.18, 16 Dec 2026, in a scratch venv. Health check sent at 0.3 s."
+    tables:
+    - title: where the blocking call sits
+      columns: [place, first bytes out, health check answered]
+      highlight: [first bytes out]
+      rows:
+      - cells: ["in the route, before it returns", "2.0 s", "2.0 s"]
+      - cells: [inside an async generator, "0.02 s (200 status)", "2.02 s"]
+      - cells: [inside a plain def generator, "0.0 s (200 status)", "0.3 s"]
+
+analogy:
+  text: |-
+    A shop with one cashier. When the cashier takes a long phone call in the middle of a sale, the whole queue stops, not only the customer at the till.
+
+    An `await` is the cashier saying "one moment" and serving the next person while the card reader thinks.
+  breaks: |-
+    A real cashier can see the queue and hang up. The event loop can't interrupt a call: it only gets control back when the running code reaches an `await`.
+
+example:
+  text: |-
+    The table tells you where to look, but in a real app you first need to find the call. Turn on asyncio **debug mode** with `PYTHONASYNCIODEBUG=1` or `asyncio.run(debug=True)`. The loop then logs every callback that runs longer than 100 milliseconds, with the task that ran it.
+
+    In the log below, `time.sleep` stands in for a sync SDK call. The warning names the task and how long it held the loop.
+  figure:
+    kind: code
+    alt: "A short program whose async generator calls time.sleep twice, run with asyncio debug mode. The log shows a warning that the task took 0.301 seconds."
+    caption: "Real log from Python 3.13.18, 16 Dec 2026, in a scratch venv (this repo's backend/.venv was not present). Imports and logging setup left out."
+    lang: python
+    code: |-
+      async def tokens():
+          for word in ["a", "b"]:
+              time.sleep(0.15)  # stands in for a sync SDK call
+              yield word
+
+      async def main():
+          async for word in tokens():
+              pass
+
+      asyncio.run(main(), debug=True)
+
+      # WARNING:asyncio:Executing <Task finished
+      #   name='Task-1' coro=<main() done, ...>
+      #   took 0.301 seconds
+
+visual:
+  intro: "Follow one chat request through the proxy while the route's sync call holds the loop."
+  figure:
+    kind: flow
+    alt: "The browser sends a chat request to nginx, which forwards it to the app. Before the route returns its StreamingResponse, it makes a sync SDK call that holds the event loop. nginx receives nothing within proxy_read_timeout, 60 seconds by default, and closes the connection; the browser sees a 504."
+    caption: "Nothing reached nginx for 60 seconds, so the stream never started."
+    motion: dot
+    nodes:
+    - {id: browser, label: Browser, sub: POST /chat}
+    - {id: proxy, label: nginx, sub: "waits 60 s", accent: true}
+    - {id: app, label: App event loop, sub: held by sync call}
+    - {id: result, label: "504", sub: no words sent}
+    edges:
+    - {from: browser, to: proxy}
+    - {from: proxy, to: app, label: forwards}
+    - {from: app, to: result, label: nothing in 60 s}
+  predict:
+  - prompt: "Before it returns the `StreamingResponse`, the chat route calls a sync SDK that answers only after 75 seconds. nginx keeps `proxy_read_timeout` at its 60 s default. What does the user see?"
+    choices:
+    - The first words after 75 seconds, because the stream eventually starts
+    - A gateway error before any word, because nginx heard nothing for 60 seconds
+    - Every word at once after 75 seconds
+    answer: 1
+    reveal: "nginx documents that if the proxied server sends nothing within `proxy_read_timeout`, it closes the connection. The route hadn't returned, so not even a status line had left the app. To the browser, that is a proxy that didn't get a response in time: a 504."
+  - prompt: "While that sync call runs, the load balancer calls `GET /healthz` on the same worker. What happens to the health check?"
+    choices:
+    - It answers at once, because health checks are tiny
+    - It runs on a separate loop, so it is not affected
+    - It waits until the sync call returns, because the loop runs one thing at a time
+    answer: 2
+    reveal: "The health route is ready to answer, but the loop can't reach it until the blocking call returns. A failing health check during a chat 504 is a strong hint that the loop is held."
+
+real_life:
+  use: |-
+    Streaming routes for model output, search results and long exports often call another service before their first chunk. When a 504 shows up on such a route, teams check whether the app sent anything before they change any proxy setting.
+  story:
+    label: illustrative
+    text: |-
+      A support chat moved to a new model SDK on a Friday. On Monday, chat replies ended in 504 for some users, and health checks on the same workers began to fail.
+
+      Raising the proxy timeout made the 504s rarer, but the other routes on those workers stayed slow. Debug mode named the chat task: the new SDK's client was sync, and the route waited on it before it could return.
+
+engineer_note: Before raising a proxy timeout, find out whether the app sent anything. Asyncio debug mode names any task that held the loop for more than 100 ms.
+
+checks:
+- prompt: "Debug mode logs `Executing <Task ...> took 74.8 seconds` for the chat task. A teammate raises `proxy_read_timeout` from 60 s to 300 s. What does that change?"
+  choices:
+  - It fixes the problem, because the stream now has time to start
+  - It hides the 504, but every request on that worker still waits about 75 seconds
+  - Nothing, because nginx ignores read timeouts on streams
+  answer: 1
+  explanation: "The longer timeout lets nginx wait out the blocking call, so the chat reply arrives. The loop is still held for 75 seconds, so every other request on that worker, health checks included, waits just as long."
+- prompt: "Which change lets other requests run while the model answers?"
+  choices:
+  - Call the model with an async client and `await` it, or run the sync call in an executor
+  - Add `time.sleep(0)` between tokens
+  - Start more `StreamingResponse` objects per request
+  answer: 0
+  explanation: "`time.sleep(0)` still never gives the loop control, because it isn't an `await`. An awaited async call lets the loop serve others while it waits, and the Python docs name `loop.run_in_executor()` for blocking code you can't change."
+
+deck:
+- level: core
+  question: A streaming endpoint returns 504 before its first chunk. Where do you start?
+  weak: Raise the proxy timeout so the stream has time to start.
+  s15: "Check whether the app sent anything. If it didn't, a blocking call before the response starts is the usual suspect; asyncio debug mode logs any task that held the loop over 100 ms."
+  s45: |-
+    A 504 means the proxy didn't get a response from the app in time. For a stream, first find out where the time went. If the app never sent a status line, look at what the route does before it returns: a sync SDK call in an async route holds the event loop, so neither this request nor any other moves. Asyncio debug mode logs callbacks over 100 ms with the task's name. Raising the proxy timeout only hides that, and every other request on the worker still waits.
+  followup:
+    question: What if the blocking call is inside the stream instead?
+    answer: Then the status line has already gone out, so the user gets a 200 whose body stalls. In our run on Starlette 1.10.0, a plain `def` generator ran off the loop; an async generator with the same call held it.
+- level: why
+  question: Why does one blocking call slow down unrelated requests?
+  weak: Because the server has too few threads.
+  s15: "All async requests on a worker share one event loop. The loop runs one piece of code at a time and only switches at an `await`, so a blocking call stops all of them."
+  s45: |-
+    An async worker serves many requests on one event loop thread. Each request's code runs until it reaches an `await`, then the loop moves on to the next ready task. A blocking call never reaches an `await`, so the loop is stuck inside it. The Python docs give the arithmetic: block for 1 second and every concurrent task is delayed by 1 second. That is why a held loop shows up as slow health checks and slow unrelated routes, not only as one slow stream.
+  followup:
+    question: Does async make CPU-heavy work faster?
+    answer: No. CPU work blocks the loop the same way. Move it to an executor or another process.
+- level: tradeoff
+  question: Fix the blocking call, or raise the proxy timeout?
+  weak: Raise the timeout; it's one line of config.
+  s15: "Fix the call. A longer timeout lets this one request finish, but the loop is still held, so the rest of the worker waits for just as long."
+  s45: |-
+    The timeout is a guard against a stuck upstream, and raising it trades faster failures for longer waits. It never frees the event loop. If the app is holding its loop, a bigger timeout turns 504s into slow replies across the whole worker. Fix the cause first: use an async client or an executor. Change the timeout only when measurement shows the app is sending and a slow first chunk is expected, such as a long model prompt.
+  followup:
+    question: What tells you the app is the problem and not the proxy?
+    answer: The app's own record of when it sent its response. If that time is past the proxy's timeout, the proxy never had anything to pass on.
+
+resources:
+- title: Python docs, "Developing with asyncio" (Python 3.15.3 documentation)
+  url: https://docs.python.org/3/library/asyncio-dev.html
+  kind: docs
+  level: builder
+  minutes: 15
+- title: FastAPI, "Custom Response - HTML, Stream, File, others"
+  url: https://fastapi.tiangolo.com/advanced/custom-response/
+  kind: docs
+  level: builder
+  minutes: 15
+
+format: v3.1
+worked_scenario:
+  domain: AI chat streaming
+  story:
+    label: illustrative
+    text: |-
+      A chat route streams a model's answer word by word. The same worker also answers the load balancer's health check.
+
+      The program below runs both, once with a sync call between words and once with an awaited one, and records the order things happen.
+  goal: Run the chat and the health check together, first with a blocking wait and then with an awaited one, and compare the order.
+  code: |-
+    import asyncio
+    import time
+
+    log = []
+
+    async def tokens(blocking):
+        for word in ["Your", "order", "shipped"]:
+            if blocking:
+                time.sleep(0.05)  # a sync SDK call
+            else:
+                await asyncio.sleep(0.05)
+            yield word
+
+    async def chat(blocking):
+        async for word in tokens(blocking):
+            log.append(f"chat sent {word}")
+
+    async def health():
+        await asyncio.sleep(0.01)
+        log.append("health answered")
+
+    async def run(blocking):
+        log.clear()
+        await asyncio.gather(chat(blocking), health())
+        return list(log)
+
+    def main():
+        held = asyncio.run(run(blocking=True))
+        free = asyncio.run(run(blocking=False))
+        return {"held": held, "free": free}
+  walkthrough:
+  - line: 9
+    note: "`time.sleep` never gives the loop control. While it runs, no other task on the loop can start or finish."
+  - line: 11
+    note: An awaited wait hands control back to the loop, which can run the health check in the meantime.
+  - line: 19
+    note: The health check only needs 10 ms, so it should answer before the first word.
+  - line: 24
+    note: "`gather` starts both tasks on one loop. With the blocking wait, `held` shows the health check answering last."
+practice_scenario:
+  domain: photo upload service
+  story:
+    label: illustrative
+    text: |-
+      A photo upload service runs on one event loop. Its debug log records when each task started and finished holding the loop.
+
+      Find the tasks that held it too long, so the team knows which calls to move off the loop.
+  task: |-
+    Write `loop_hogs(spans, limit)`. Each span is `[task, start, end]`, in seconds, in the order they ran.
+
+    Return the names of the tasks that held the loop for longer than `limit` seconds, in the same order. A task that started late but ran briefly is not a hog.
+  function:
+    name: loop_hogs
+    params: [spans, limit]
+  starter: |-
+    def loop_hogs(spans, limit):
+        hogs = []
+        for task, start, end in spans:
+            if end > limit:
+                hogs.append(task)
+        return hogs
+  tests:
+  - name: one task holds the loop
+    args: [[["resize", 0.0, 2.5], ["health", 2.5, 2.51]], 1.0]
+    expected: ["resize"]
+  - name: a late but short task is fine
+    args: [[["upload", 0.0, 0.2], ["thumb", 3.0, 3.1]], 0.5]
+    expected: []
+  - name: two hogs keep their order
+    args: [[["a", 0.0, 1.5], ["b", 1.5, 1.6], ["c", 1.6, 3.0]], 1.0]
+    expected: ["a", "c"]
+  - name: no spans
+    args: [[], 1.0]
+    expected: []
+  hints:
+  - How long a task held the loop is `end - start`, not `end`.
+  - Compare that duration with `limit` and keep the tasks that go over it, in the order they appear.
+  solution: |-
+    def loop_hogs(spans, limit):
+        hogs = []
+        for task, start, end in spans:
+            if end - start > limit:
+                hogs.append(task)
+        return hogs

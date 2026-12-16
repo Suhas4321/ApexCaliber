@@ -155,7 +155,8 @@ A v3 lesson opts in with `format: v3.1` and adds two steps after "In real life".
   trace is stale). The lesson page plays it with the question page's trace player.
 - **`practice_scenario`** (tier A and B only, required there): a different `domain`, `story`,
   `task`, `function` (`name`, `params`, which must match the `def` in the code), `starter` (runs
-  and fails at least one test), 2 to 6 named `tests`, 1 to 3 different `hints` under 200
+  and fails at least one test), 2 to 6 named `tests` (each with a real `expected`; `null` is refused because
+  the runner reads it as "check nothing"), 1 to 3 different `hints` under 200
   characters, and `solution` (passes every test, never sent to the learner). The learner's code
   runs in the browser first, else `POST /api/lessons/{id}/practice-run`. Practice runs are not
   recorded and don't count toward mastery yet.

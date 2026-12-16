@@ -7,14 +7,14 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 7a, Phase 6: the 504 streaming incident module.** Branch `feat/phase6-504-streaming`, PR
-base `feat/phase5-lesson-v3-1`. "Measure where the stream is held before changing config."
-Depends on step 6.
+**Steps 7b to 7k, Phase 6: backend lessons to v3.1**, one local backend module per PR, each based
+on the PR before it. Starts with M1 on `feat/phase6-backend-v3-1-m1`, base
+`feat/phase6-504-streaming`. Depends on 7a.
 
 ## NEXT
 
-**Steps 7b to 7k, Phase 6: backend lessons to v3.1**, one local backend module per PR, each based
-on the PR before it. Depends on 7a.
+**Step 8, Phase 7: Gen AI incidents and projects**, scripted model replies only (D3). Depends on
+step 6 and stacks on the last step 7 branch.
 
 ## THEN
 
@@ -36,6 +36,7 @@ on the PR before it. Depends on 7a.
 | 9f | Infra track (D5) | `feat/infra-<module>` | the PR before it | The 11 lessons and 2 simulators from 05 section 2, one module per PR | 9e |
 | 4b | SQL clause-by-clause traces (found during step 4) | with a later step, where it fits | – | Replace the SQL runner's three fixed steps with one step per clause | 4 |
 | 5b | Browser runner follow-ups (found during step 5) | with a later step, where it fits | – | A first-load wait message (NEEDS DESIGN PASS); a per-test stop in the browser (SharedArrayBuffer, needs COOP/COEP headers); SQL in the browser (sql.js) | 5 |
+| 7x | Question tests that expect `null` (found during step 7a) | with a later step, where it fits | – | The practical runner treats `expected: None` as "check nothing", so 20 question files have tests that pass any answer (contains-duplicate, mutex-protected-counter, LCA of a BST and others). Decide per test: a real expected value, or a sentinel for "no check" | 7a |
 | 9g | Plans only | `docs/plans-system-design-python-capstones` | the PR before it | Plans, not builds, for System Design, Python and Data, and capstones | 9f |
 
 **If a step is blocked:** it opens as a draft titled "BLOCKED: <why>". The next step is based on
@@ -83,6 +84,7 @@ edited each time a PR opens or a step finishes.
 
 - 22:45 UTC: step 6 built on `feat/phase5-lesson-v3-1`: lesson format v3.1 (schema, build-time traces, practice runs browser first, renderer) with golden lessons for Gen AI, DBMS, Backend and DSA (standing in for Python, which has no lesson track). `/code-review`: 8 findings, 8 fixed. Accessibility pass: keyboard-scrollable code card, focus on new hints.
 - 22:48 UTC: step 6 PR opened, #23, base `feat/phase4-browser-runner`, ready. Step 7a starts now.
+- 23:05 UTC: step 7a built on `feat/phase6-504-streaming`: module `backend-m11`, two v3.1 lessons (the sync call that holds the loop before a stream starts; measure where a stream is held before changing config). `/code-review`: 7 findings, 7 fixed; the main one was that a blocking call inside a stream sends a 200 first, so a real uvicorn run now backs the lesson's timings table. Schema fix: a practice test can't expect `null`. Found work added to THEN as 7x.
 
 ## Questions for the owner (so far)
 

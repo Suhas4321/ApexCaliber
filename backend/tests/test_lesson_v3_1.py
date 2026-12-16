@@ -205,3 +205,20 @@ def test_practice_run_is_paused_on_the_hosted_site(client, monkeypatch):
         assert r.status_code == 503
     finally:
         app.dependency_overrides.pop(optional_student, None)
+
+
+INCIDENTS = CONTENT / "backend/m11-incidents"
+
+
+def test_incident_module_traces_show_where_the_stream_is_held():
+    """Step 7a: the 504 module's worked programs end with the result the lessons describe."""
+    blocking = json.loads(trace_path(INCIDENTS / "stream-504-blocking.lesson.yaml").read_text())["result"]
+    runs = dict(blocking["$dict"])
+    assert runs["held"][-1] == "health answered"  # the blocking wait starves the health check
+    assert runs["free"][0] == "health answered"   # the awaited wait lets it answer first
+    measured = json.loads(trace_path(INCIDENTS / "stream-held-measure-first.lesson.yaml").read_text())["result"]
+    assert dict(measured["$dict"]) == {
+        "healthy": "flows",
+        "proxy buffers": "held between app and client",
+        "sync call": "held in the app",
+    }
