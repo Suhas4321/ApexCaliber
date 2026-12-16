@@ -994,6 +994,32 @@ async def run_scheduled_sessions(compiled_code, scenario, fixtures):
         CURRENT["scheduler"] = None
 
 
+def _run_until_done(main, alarm):
+    """asyncio.run for one scenario, but without the clean-up wait once the time limit has fired.
+
+    When SIGALRM lands inside the loop's own bookkeeping, asyncio drops a task step. That task can then
+    never finish, so asyncio.run's final "cancel every task and wait" would wait forever. After the alarm
+    the scenario is over anyway: skip the wait and close the loop.
+    """
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        return loop.run_until_complete(main)
+    finally:
+        try:
+            if not alarm["fired"]:
+                pending = asyncio.all_tasks(loop)
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+                loop.run_until_complete(loop.shutdown_asyncgens())
+                loop.run_until_complete(loop.shutdown_default_executor())
+        finally:
+            asyncio.set_event_loop(None)
+            loop.close()
+
+
 def run_scenario(code, scenario, timeout, index, fixtures=None, lab_meta=None):
     fake = FakeRedis()
     fake.reset(scenario.get("faults"))
@@ -1016,7 +1042,18 @@ def run_scenario(code, scenario, timeout, index, fixtures=None, lab_meta=None):
     extra = {}
     started = time.perf_counter()
 
+    alarm = {"fired": False}
+
     def on_alarm(signum, frame):
+        # The signal can land while the event loop runs its own bookkeeping inside a callback, where
+        # asyncio.Handle._run logs and swallows any non-exit exception, drops that task step, and the loop
+        # then waits for a step that never comes. Stopping the loop makes run_until_complete return whatever
+        # the raise hit; `alarm["fired"]` turns that into the time limit and skips the clean-up wait.
+        alarm["fired"] = True
+        try:
+            asyncio.get_running_loop().stop()
+        except RuntimeError:
+            pass  # no event loop running: plain synchronous code, the raise alone interrupts it
         raise ScenarioTimeout()
     signal.signal(signal.SIGALRM, on_alarm)
     signal.alarm(timeout)
@@ -1024,7 +1061,7 @@ def run_scenario(code, scenario, timeout, index, fixtures=None, lab_meta=None):
         with contextlib.redirect_stdout(out):
             compiled_code = compile(code, "<user_code>", "exec")
             if scenario.get("sessions"):
-                problems, structured, http_log, extra = asyncio.run(run_scheduled_sessions(compiled_code, scenario, fixtures or []))
+                problems, structured, http_log, extra = _run_until_done(run_scheduled_sessions(compiled_code, scenario, fixtures or []), alarm)
             else:
                 _bind_scenario_fixtures(scenario, fixtures)
                 namespace = {"__name__": "lab_app"}
@@ -1032,7 +1069,7 @@ def run_scenario(code, scenario, timeout, index, fixtures=None, lab_meta=None):
                 app = namespace.get("app")
                 if app is None:
                     raise AttributeError("your code must define a FastAPI object called `app`")
-                problems, structured, heartbeat_info = asyncio.run(run_steps(app, scenario, fake, http_log))
+                problems, structured, heartbeat_info = _run_until_done(run_steps(app, scenario, fake, http_log), alarm)
                 if db_inst is not None:
                     problems += _check_db_expectations(scenario, db_inst)
                     if scenario.get("max_queries") is not None:
@@ -1043,13 +1080,16 @@ def run_scenario(code, scenario, timeout, index, fixtures=None, lab_meta=None):
                             for item in scenario["query_plan"]
                         ]
     except ScenarioTimeout:
-        error = {"type": "TimeLimitExceeded", "message": f"scenario took longer than {timeout}s (infinite loop?)"}
-        structured = [{"kind": "error", "type": error["type"], "message": error["message"]}]
+        pass  # reported below from alarm["fired"]
     except Exception as exc:
-        error = {"type": type(exc).__name__, "message": str(exc), "traceback": traceback.format_exc()[-1500:]}
-        structured = [{"kind": "error", "type": error["type"], "message": error["message"]}]
+        if not alarm["fired"]:  # after the alarm, asyncio reports the stopped loop as a RuntimeError
+            error = {"type": type(exc).__name__, "message": str(exc), "traceback": traceback.format_exc()[-1500:]}
+            structured = [{"kind": "error", "type": error["type"], "message": error["message"]}]
     finally:
         signal.alarm(0)
+        if alarm["fired"]:
+            error = {"type": "TimeLimitExceeded", "message": f"scenario took longer than {timeout}s (infinite loop?)"}
+            structured = [{"kind": "error", "type": error["type"], "message": error["message"]}]
         CURRENT["scheduler"] = None
         if db_inst is not None:
             db_inst.close()
