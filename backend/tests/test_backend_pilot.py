@@ -106,7 +106,7 @@ def test_pilot2_lesson_loads_and_labs_pass_validation():
     lesson = LessonV3.model_validate(yaml.safe_load(lesson_path.read_text()))
     assert lesson.id == "backend-m4-def-vs-async-def"
     assert lesson.lifecycle == "handler"
-    assert lesson.tier == "B"
+    assert lesson.tier == "A"  # joined track: GitHub text + EventLoopStarvationSimulator (tier A)
     assert lesson.docs_card is not None
     for entry in lesson.docs_card.entries:
         assert entry.url.split("/")[2] in DOCS_HOSTS
