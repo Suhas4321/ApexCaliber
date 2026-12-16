@@ -1,9 +1,9 @@
 import * as Accordion from '@radix-ui/react-accordion'
-import { ArrowRight, Check, ChevronDown, FileText, Lock } from 'lucide-react'
+import { ArrowRight, Check, ChevronDown, FileText, Lock, Star } from 'lucide-react'
 import { useEffect, useState, type CSSProperties } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
-import type { LearningPath } from '../api/learningTypes'
+import type { LearningPath, Level } from '../api/learningTypes'
 import type { Patterns, PrepSets } from '../api/prepTypes'
 import type { QuestionSummary, World } from '../api/types'
 import PatternsView from '../components/prep/PatternsView'
@@ -16,6 +16,7 @@ import { hostedAuthEnabled } from '../lib/auth'
 import { safeReturnPath } from '../lib/authNavigation'
 import { CITADELS, STUDIO_TRACKS, type Citadel } from '../lib/citadels'
 import { useGrimoire } from '../lib/grimoire'
+import { isFiltered, isLevel, keepLesson, LEVEL_LABEL, LEVELS, minutesText, parsePath, tally, type LessonFilter, type StudyPath } from '../lib/levels'
 import { questUrl } from '../lib/journey'
 import { useTrackProgress, type TrackProgress } from '../lib/useTrackProgress'
 
@@ -92,10 +93,14 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
   const navigate = useNavigate()
   const art = useTrackArt(citadel.id)
   const asked = params.get('module')
+  // Full syllabus is the default; ?path=essentials and ?level= narrow the roadmap (Phase 2).
+  const filter: LessonFilter = { path: parsePath(params.get('path')), level: isLevel(params.get('level')) ? params.get('level') as Level : null }
+  const filtered = isFiltered(filter)
   const next = nextStep(citadel.id, track, topics)
   const valid = (k: string | null | undefined): k is string => !!k && topics.some((t) => t.key === k)
   const [open, setOpen] = useState<string[]>(() => [valid(asked) ? asked : valid(next?.topic) ? next.topic : topics[0].key])
   const [seen, setSeen] = useState(asked)
+  const [seenFilter, setSeenFilter] = useState('full|')
   const [skipping, setSkipping] = useState(false)
   const [skipError, setSkipError] = useState<string | null>(null)
 
@@ -136,7 +141,7 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
   const askedView = params.get('view') as TrackView | null
   const urlView = askedView && TRACK_VIEWS.includes(askedView) ? askedView : null
   const anyProgress = track.lessonsDone + track.practiceSolved > 0
-  const view: TrackView | null = !tabbed ? 'roadmap' : urlView ?? (asked ? 'roadmap' : null) ?? savedPath(citadel.id) ?? (anyProgress ? 'roadmap' : null)
+  const view: TrackView | null = !tabbed ? 'roadmap' : urlView ?? (asked || filtered ? 'roadmap' : null) ?? savedPath(citadel.id) ?? (anyProgress ? 'roadmap' : null)
   useEffect(() => { if (tabbed && urlView) savePath(citadel.id, urlView) }, [tabbed, urlView, citadel.id])
   const pickPath = (v: TrackView) => { savePath(citadel.id, v); setParams({ view: v }, { replace: true }) }
 
@@ -168,6 +173,35 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
     sets: chosenSet ? `${chosenSet.title} · ${chosenSet.solved} of ${chosenSet.items.length} solved` : prepSets ? `${prepSets.sets.length} sets · ${Math.min(...prepSets.sets.map((s) => s.items.length))}–${Math.max(...prepSets.sets.map((s) => s.items.length))} problems` : undefined,
     patterns: patterns ? `${corePatterns} core · ${patterns.patterns.length} in all` : undefined,
   }
+
+  const lessonsAll = topics.flatMap((t) => (t.kind === 'lessons' ? t.module.lessons : []))
+  const essentialsCount = lessonsAll.filter((l) => l.fast_track).length
+  const levelCounts = Object.fromEntries(LEVELS.map((lv) => [lv, lessonsAll.filter((l) => l.level === lv && (filter.path === 'full' || l.fast_track)).length])) as Record<Level, number>
+  const beginnerCount = lessonsAll.filter((l) => l.level === 'beginner').length
+  // A filter keeps the lessons that match and hides practice topics (problems have difficulty, not levels).
+  const shown: Topic[] = !filtered ? topics : topics.flatMap((t): Topic[] => {
+    if (t.kind !== 'lessons') return []
+    const lessons = t.module.lessons.filter((l) => keepLesson(l, filter))
+    return lessons.length ? [{ ...t, done: lessons.filter((l) => l.mastered).length, total: lessons.length, module: { ...t.module, lessons } }] : []
+  })
+  const shownTally = tally(shown.flatMap((t) => (t.kind === 'lessons' ? t.module.lessons : [])))
+  // A new filter opens every topic it keeps, so the short list reads in one go (render-time state sync).
+  const filterKey = `${filter.path}|${filter.level ?? ''}`
+  if (filterKey !== seenFilter) {
+    setSeenFilter(filterKey)
+    if (filtered) setOpen(shown.map((t) => t.key))
+  }
+  const shownNext = filtered ? shown.find((t) => t.kind === 'lessons' && t.module.lessons.some((l) => l.id === shownTally.next?.id))?.key : next?.topic
+  const setFilter = (change: Partial<{ path: StudyPath; level: Level | null }>) => setParams((prev) => {
+    const out = new URLSearchParams(prev)
+    out.delete('module')
+    const nextPath = change.path ?? filter.path
+    const nextLevel = 'level' in change ? change.level : filter.level
+    if (nextPath === 'essentials') out.set('path', 'essentials'); else out.delete('path')
+    if (nextLevel) out.set('level', nextLevel); else out.delete('level')
+    if (tabbed) out.set('view', 'roadmap')
+    return out
+  }, { replace: true })
 
   return (
     <div className={`${shell} pb-20`}>
@@ -221,17 +255,69 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
 
       {/* ── Roadmap: one line down the left with a node per topic; each topic opens its rows in place ── */}
       {view === 'roadmap' && <section className={tabbed ? 'mt-10' : 'mt-16 sm:mt-20'} aria-labelledby="roadmap-heading">
-        <h2 id="roadmap-heading" className="ds-display text-[24px] sm:text-[26px] font-[650] tracking-[-0.015em]">Roadmap</h2>
-        <p className="mt-1 text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>{topics.length} topics, in order. Each one builds on the last.</p>
-        <Accordion.Root type="multiple" value={open} onValueChange={setOpen} className="ds-roadmap mt-7">
-          {topics.map((t, i) => <TopicItem key={t.key} topic={t} n={i + 1} citadelId={citadel.id} current={t.key === next?.topic} />)}
-        </Accordion.Root>
+        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+          <div className="min-w-0">
+            <h2 id="roadmap-heading" className="ds-display text-[24px] sm:text-[26px] font-[650] tracking-[-0.015em]">{filter.path === 'essentials' ? 'Interview essentials' : 'Roadmap'}</h2>
+            <p className="ds-num mt-1 text-[14.5px]" style={{ color: 'var(--ds-text-2)' }} aria-live="polite">
+              {!filtered
+                ? `${topics.length} topics, in order. Each one builds on the last.`
+                : `${shownTally.total} ${filter.level ? `${LEVEL_LABEL[filter.level].toLowerCase()} ` : ''}lessons in ${shown.length} topics · ${shownTally.done} done${shownTally.minutesLeft ? ` · ${minutesText(shownTally.minutesLeft)} left` : ''}`}
+            </p>
+          </div>
+          <FilterBar filter={filter} essentials={essentialsCount} levelCounts={levelCounts} onChange={setFilter} />
+        </div>
+        {!filtered && track.lessonsDone === 0 && beginnerCount > 0 && (
+          <p className="mt-4 text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>
+            New to {studio?.title ?? citadel.shortName}? Start with the {beginnerCount} beginner lessons.{' '}
+            <button type="button" className="ds-row-link font-[600]" style={{ color: 'var(--ds-accent-text)' }} onClick={() => setFilter({ level: 'beginner' })}>Show beginner lessons</button>
+          </p>
+        )}
+        {filtered && (
+          <p className="mt-4 text-[13.5px]" style={{ color: 'var(--ds-text-3)' }}>
+            {filter.path === 'essentials' ? 'The lessons that come up most in interviews. ' : ''}Practice topics are hidden while a filter is on.{' '}
+            <button type="button" className="ds-row-link font-[600]" style={{ color: 'var(--ds-accent-text)' }} onClick={() => setFilter({ path: 'full', level: null })}>Show the full syllabus</button>
+          </p>
+        )}
+        {shown.length > 0 ? (
+          <Accordion.Root type="multiple" value={open} onValueChange={setOpen} className="ds-roadmap mt-7">
+            {shown.map((t, i) => <TopicItem key={t.key} topic={t} n={i + 1} citadelId={citadel.id} current={t.key === shownNext} filtered={filtered} />)}
+          </Accordion.Root>
+        ) : (
+          <p className="mt-7 text-[15px]" style={{ color: 'var(--ds-text-2)' }}>No lessons match this filter yet.</p>
+        )}
       </section>}
     </div>
   )
 }
 
-function TopicItem({ topic: t, n, citadelId, current }: { topic: Topic; n: number; citadelId: string; current: boolean }) {
+/** Full syllabus or Interview essentials, and a level. Pressed-state buttons, links in the URL (?path=, ?level=). */
+function FilterBar({ filter, essentials, levelCounts, onChange }: {
+  filter: LessonFilter; essentials: number; levelCounts: Record<Level, number>
+  onChange: (change: Partial<{ path: StudyPath; level: Level | null }>) => void
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {essentials > 0 && (
+        <div role="group" aria-label="What to show" className="ds-seg">
+          <button type="button" aria-pressed={filter.path === 'full'} onClick={() => onChange({ path: 'full' })}>Full syllabus</button>
+          <button type="button" aria-pressed={filter.path === 'essentials'} onClick={() => onChange({ path: 'essentials' })}>
+            <Star size={12} aria-hidden className="inline -mt-0.5 mr-1" />Interview essentials <span className="ds-num" style={{ color: 'var(--ds-text-3)' }}>{essentials}</span>
+          </button>
+        </div>
+      )}
+      <div role="group" aria-label="Level" className="ds-seg">
+        <button type="button" aria-pressed={!filter.level} onClick={() => onChange({ level: null })}>All levels</button>
+        {LEVELS.map((lv) => (
+          <button key={lv} type="button" aria-pressed={filter.level === lv} disabled={!levelCounts[lv] && filter.level !== lv} onClick={() => onChange({ level: lv })}>
+            {LEVEL_LABEL[lv]}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function TopicItem({ topic: t, n, citadelId, current, filtered = false }: { topic: Topic; n: number; citadelId: string; current: boolean; filtered?: boolean }) {
   const openGuide = useGrimoire()
   const complete = t.total > 0 && t.done >= t.total
   const state = complete ? 'done' : current ? 'current' : 'todo'
@@ -260,7 +346,7 @@ function TopicItem({ topic: t, n, citadelId, current }: { topic: Topic; n: numbe
               <FileText size={15} aria-hidden /> Topic guide
             </button>
           )}
-          {t.kind === 'lessons' ? <LessonList citadelId={citadelId} module={t.module} /> : <QuestionList world={t.world} />}
+          {t.kind === 'lessons' ? <LessonList citadelId={citadelId} module={t.module} filtered={filtered} /> : <QuestionList world={t.world} />}
         </Accordion.Content>
       </div>
     </Accordion.Item>
@@ -278,6 +364,10 @@ interface Row {
   /** One line under the title, only on the current row. */
   summary?: string
   difficulty?: string
+  /** Lessons: Beginner / Core / Advanced, shown where problems show their difficulty. */
+  level?: string
+  /** On the Interview essentials path. */
+  essential?: boolean
   /** Locked lessons: what to learn first (said to screen readers and in the tooltip). */
   lockedBy?: string
 }
@@ -294,12 +384,15 @@ function Rows({ rows, label }: { rows: Row[]; label: string }) {
           </span>
           <span className="min-w-0">
             <Link to={r.to} className="ds-roadmap-row-title" title={r.lockedBy ? `Learn first: ${r.lockedBy}` : undefined}>
+              {r.essential && <Star size={12} aria-hidden className="inline -mt-0.5 mr-1.5" style={{ color: 'var(--ds-accent-text)' }} />}
               {r.title}
+              {r.essential && <span className="sr-only">, interview essential</span>}
               {r.lockedBy && <span className="sr-only">, locked: learn {r.lockedBy} first</span>}
             </Link>
             {r.summary && <span className="ds-roadmap-row-sum">{r.summary}</span>}
           </span>
-          {r.difficulty ? <span className="ds-roadmap-row-diff" style={{ color: TONE[r.difficulty] }}>{r.difficulty}</span> : <span />}
+          {r.difficulty ? <span className="ds-roadmap-row-diff" style={{ color: TONE[r.difficulty] }}>{r.difficulty}</span>
+            : r.level ? <span className="ds-roadmap-row-diff ds-roadmap-row-level">{r.level}</span> : <span />}
           <span className="ds-roadmap-row-status" data-tone={r.state}>{r.status}</span>
         </li>
       ))}
@@ -307,7 +400,7 @@ function Rows({ rows, label }: { rows: Row[]; label: string }) {
   )
 }
 
-function LessonList({ citadelId, module }: { citadelId: string; module: LessonModule }) {
+function LessonList({ citadelId, module, filtered = false }: { citadelId: string; module: LessonModule; filtered?: boolean }) {
   const next = module.lessons.find((l) => l.ready && !l.mastered)
   const lessonTo = (id: string) => `/tracks/${citadelId}/${id}`
   const rows: Row[] = module.lessons.map((l) => {
@@ -320,12 +413,14 @@ function LessonList({ citadelId, module }: { citadelId: string; module: LessonMo
       state,
       status: state === 'done' ? 'Done' : state === 'current' ? 'Up next' : state === 'locked' ? 'Locked' : '',
       summary: state === 'current' ? l.summary : undefined,
+      level: l.level ? LEVEL_LABEL[l.level] : undefined,
+      essential: l.fast_track,
       lockedBy: state === 'locked' && first ? displayTitle(first.title) : undefined,
     }
   })
   return <>
     <Rows rows={rows} label={`${displayTitle(module.title)} lessons`} />
-    {module.practice_challenges.length > 0 && <>
+    {!filtered && module.practice_challenges.length > 0 && <>
       <p className="ds-roadmap-caption">Practice with these ideas</p>
       <Rows label="Practice with these ideas" rows={module.practice_challenges.map((c) => ({ key: c.slug, title: c.title, to: `/practice/${c.slug}`, state: 'todo' as const }))} />
     </>}
