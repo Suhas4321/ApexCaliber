@@ -189,11 +189,12 @@ def test_extended_paths_begin_with_foundations_and_gate_advanced_challenges(clie
                      ("net-dns", "net-m3-dns"), ("net-transport", "net-m2-tcp-vs-udp"), ("net-handshake", "net-m2-tcp-lifecycle")]:
         assert client.get(f"/api/lessons/{old}").json()["id"] == new
     assert client.get("/api/questions/virtual-memory-page-replacement").status_code == 404  # archived
-    # Backend v3: the first lesson builds on the networking URL walk-through, and the two old lessons open their v3 replacements.
+    # Backend (joined track, local layout leads): the first lesson is HTTP semantics, and the two old lessons open their v3 replacements.
     backend_first = client.get("/api/learning-paths/backend_apis").json()["modules"][0]["lessons"][0]
-    assert backend_first["id"] == "backend-m1-http-anatomy"
-    assert backend_first["prerequisite_details"] == [{"id": "net-m5-type-a-url", "title": "What happens when you type a URL", "mastered": False}]
-    for old, new in [("backend-http", "backend-m1-http-anatomy"), ("backend-status", "backend-m1-status-codes")]:
+    assert backend_first["id"] == "backend-m1-http-semantics"
+    assert backend_first["prerequisite_details"] == []
+    for old, new in [("backend-http", "backend-m1-http-semantics"), ("backend-status", "backend-m1-status-codes"),
+                     ("backend-m1-http-anatomy", "backend-m1-http-semantics")]:
         assert client.get(f"/api/lessons/{old}").json()["id"] == new
 
 
