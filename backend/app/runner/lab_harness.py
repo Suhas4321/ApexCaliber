@@ -7,6 +7,7 @@ Requests go through httpx.ASGITransport (no sockets). Lifespan events are not ru
 
 import asyncio
 import contextlib
+import inspect
 import io
 import json
 import math
@@ -994,12 +995,16 @@ async def run_scheduled_sessions(compiled_code, scenario, fixtures):
         CURRENT["scheduler"] = None
 
 
-def _run_until_done(main, alarm):
-    """asyncio.run for one scenario, but without the clean-up wait once the time limit has fired.
+CLEANUP_GRACE = 1.0  # seconds a timed-out scenario's tasks get to finish after they are cancelled
+
+
+def _run_until_done(main, alarm, grace):
+    """asyncio.run for one scenario, with a bounded clean-up once the time limit has fired.
 
     When SIGALRM lands inside the loop's own bookkeeping, asyncio drops a task step. That task can then
-    never finish, so asyncio.run's final "cancel every task and wait" would wait forever. After the alarm
-    the scenario is over anyway: skip the wait and close the loop.
+    never finish, so asyncio.run's final "cancel every task and wait" could wait forever. After the alarm,
+    tasks are still cancelled and given up to `grace` seconds to finish (so AnyIO's worker threads for
+    plain `def` endpoints are told to stop), but the wait ends there.
     """
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
@@ -1007,12 +1012,22 @@ def _run_until_done(main, alarm):
         return loop.run_until_complete(main)
     finally:
         try:
-            if not alarm["fired"]:
-                pending = asyncio.all_tasks(loop)
-                for task in pending:
-                    task.cancel()
-                if pending:
+            if inspect.iscoroutine(main) and inspect.getcoroutinestate(main) == inspect.CORO_CREATED:
+                main.close()  # the alarm landed before the loop started it
+            pending = asyncio.all_tasks(loop)
+            for task in pending:
+                task.cancel()
+            if pending:
+                if alarm["fired"]:
+                    loop.run_until_complete(asyncio.wait(pending, timeout=grace))
+                else:
                     loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            for task in pending:
+                if task.done() and not task.cancelled():
+                    task.exception()  # mark it retrieved: the scenario result already reports the failure
+            if alarm["fired"]:
+                loop.run_until_complete(asyncio.wait([loop.create_task(loop.shutdown_asyncgens())], timeout=grace))
+            else:
                 loop.run_until_complete(loop.shutdown_asyncgens())
                 loop.run_until_complete(loop.shutdown_default_executor())
         finally:
@@ -1061,7 +1076,7 @@ def run_scenario(code, scenario, timeout, index, fixtures=None, lab_meta=None):
         with contextlib.redirect_stdout(out):
             compiled_code = compile(code, "<user_code>", "exec")
             if scenario.get("sessions"):
-                problems, structured, http_log, extra = _run_until_done(run_scheduled_sessions(compiled_code, scenario, fixtures or []), alarm)
+                problems, structured, http_log, extra = _run_until_done(run_scheduled_sessions(compiled_code, scenario, fixtures or []), alarm, min(timeout, CLEANUP_GRACE))
             else:
                 _bind_scenario_fixtures(scenario, fixtures)
                 namespace = {"__name__": "lab_app"}
@@ -1069,7 +1084,7 @@ def run_scenario(code, scenario, timeout, index, fixtures=None, lab_meta=None):
                 app = namespace.get("app")
                 if app is None:
                     raise AttributeError("your code must define a FastAPI object called `app`")
-                problems, structured, heartbeat_info = _run_until_done(run_steps(app, scenario, fake, http_log), alarm)
+                problems, structured, heartbeat_info = _run_until_done(run_steps(app, scenario, fake, http_log), alarm, min(timeout, CLEANUP_GRACE))
                 if db_inst is not None:
                     problems += _check_db_expectations(scenario, db_inst)
                     if scenario.get("max_queries") is not None:
@@ -1126,8 +1141,14 @@ def main(payload_path, result_path):
     install_stubs(fixtures)
     results = [run_scenario(payload["code"], sc, payload["scenario_timeout"], i, fixtures=fixtures, lab_meta=lab_meta)
                for i, sc in enumerate(lab_meta["scenarios"])]
-    json.dump({"compile_error": None, "fatal_error": None, "results": results, "trace": None}, open(result_path, "w"))
+    with open(result_path, "w") as fh:
+        json.dump({"compile_error": None, "fatal_error": None, "results": results, "trace": None}, fh)
 
 
 if __name__ == "__main__":
     main(sys.argv[1], sys.argv[2])
+    # A thread started by learner code (for example an AnyIO worker still running a timed-out `def`
+    # endpoint) must not keep the process alive after the results are written.
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)

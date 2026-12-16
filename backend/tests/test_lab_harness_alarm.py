@@ -90,3 +90,33 @@ def test_time_limit_does_not_wait_for_tasks_that_ignore_cancel():
 def test_no_alarm_still_passes():
     res = _run(FAST)
     assert res["passed"] is True and res["error"] is None
+
+
+DEF_ENDPOINT_SLEEPS = """
+import time
+from fastapi import FastAPI
+
+app = FastAPI()
+
+@app.get("/slow")
+def slow():
+    time.sleep(2)
+    return {"ok": True}
+"""
+
+
+def test_harness_process_exits_after_a_def_endpoint_times_out(tmp_path):
+    # A plain `def` endpoint runs in an AnyIO worker thread. After the time limit that thread must not keep
+    # the harness process alive, or the runner's wall clock kills the lab and drops every scenario result.
+    import json
+    import subprocess
+    import sys
+
+    payload = {"code": DEF_ENDPOINT_SLEEPS, "lab": {"scenarios": [SCENARIO], "fixtures": []}, "scenario_timeout": 1}
+    (tmp_path / "payload.json").write_text(json.dumps(payload))
+    harness = lab_harness.__file__
+    proc = subprocess.run([sys.executable, "-I", harness, "payload.json", "result.json"], cwd=tmp_path,
+                          capture_output=True, text=True, timeout=20)
+    assert proc.returncode == 0
+    result = json.loads((tmp_path / "result.json").read_text())
+    assert result["results"][0]["error"]["type"] == "TimeLimitExceeded"
