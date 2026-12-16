@@ -292,3 +292,94 @@ practice:
   labs:
     transfer: lab-cors-patient-portal
     review: lab-cors-pr-dispatch
+format: v3.1
+worked_scenario:
+  domain: shop front end and API
+  story:
+    label: illustrative
+    text: |-
+      A shop's React app on `app.example.com` posts orders to its API on another origin. Before each `POST`, the browser sends an `OPTIONS` preflight and waits for the answer.
+
+      The program below sends that preflight to a real FastAPI app with `CORSMiddleware`, once from the shop's own origin and once from another site.
+  goal: Send the same preflight from two origins and compare the status and the `Access-Control-Allow-Origin` each one gets back.
+  code: |-
+    from fastapi import FastAPI
+    from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["https://app.example.com"],
+        allow_methods=["GET", "POST"],
+    )
+
+    @app.post("/orders")
+    def create_order():
+        return {"ok": True}
+
+    def preflight(client, origin):
+        r = client.options("/orders", headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+        })
+        allowed = r.headers.get("access-control-allow-origin")
+        return [r.status_code, allowed]
+
+    def main():
+        client = TestClient(app)
+        return {
+            "our_app": preflight(client, "https://app.example.com"),
+            "other_site": preflight(client, "https://ads.example"),
+        }
+  walkthrough:
+  - line: 8
+    note: The allow list names exact origins. An origin is the protocol, domain and port, and all three have to match.
+  - line: 17
+    note: A preflight is an `OPTIONS` request that carries `Origin` and the method the page wants to use. The middleware answers it, so the route function never runs.
+  - line: 21
+    note: The browser reads this header. If it is missing or names another origin, the page never sees the real reply.
+  - line: 28
+    note: The shop's origin gets `200` and its own origin echoed back. The other site gets `400` and no allow header, so its browser blocks the call.
+practice_scenario:
+  domain: video embed player
+  story:
+    label: illustrative
+    text: |-
+      A video platform lets partner sites call its API from their embed player. Today the API echoes any `Origin` it receives, so every website on the internet can read the replies.
+
+      Answer preflights only for partners.
+  task: |-
+    Write `preflight_reply(origin, method, origins, methods)`.
+
+    If `origin` is exactly one of `origins` and `method` is one of `methods`, return `{"allow_origin": origin}`. Otherwise return `{}`, so the browser blocks the call.
+  function:
+    name: preflight_reply
+    params: [origin, method, origins, methods]
+  starter: |-
+    def preflight_reply(origin, method, origins, methods):
+        return {"allow_origin": origin}
+  tests:
+  - name: a partner origin and method are allowed
+    args: ["https://partner.example", "POST", ["https://partner.example"], ["GET", "POST"]]
+    expected: {"allow_origin": "https://partner.example"}
+  - name: another site gets nothing
+    args: ["https://other.example", "POST", ["https://partner.example"], ["GET", "POST"]]
+    expected: {}
+  - name: a method not on the list gets nothing
+    args: ["https://partner.example", "DELETE", ["https://partner.example"], ["GET", "POST"]]
+    expected: {}
+  - name: http is a different origin from https
+    args: ["http://partner.example", "GET", ["https://partner.example"], ["GET", "POST"]]
+    expected: {}
+  - name: a trailing slash is not an exact match
+    args: ["https://partner.example/", "GET", ["https://partner.example"], ["GET", "POST"]]
+    expected: {}
+  hints:
+  - Never echo the `Origin` header back without checking it against the list first.
+  - Compare with `in` on the list, so only an exact string match passes.
+  solution: |-
+    def preflight_reply(origin, method, origins, methods):
+        if origin in origins and method in methods:
+            return {"allow_origin": origin}
+        return {}
