@@ -148,6 +148,8 @@ def _run_practical_worker(
     function: dict[str, Any],
     tests: list[dict[str, Any]],
     trace_test_index: int | None = None,
+    max_steps: int = 1500,
+    auto_first_failure: bool = False,
 ) -> dict[str, Any]:
     ast_err = _validate_practical_ast(code)
     if ast_err is not None:
@@ -303,26 +305,13 @@ def _run_practical_worker(
             "runtime_ms": round(elapsed_ms, 2),
         })
 
-    # Visualizer Trace Synthesis
-    if results and not compile_error:
-        first_actual = results[0].get("actual")
-        if isinstance(first_actual, dict) and first_actual.get("__type__") == "dataframe":
-            trace = {
-                "type": "dataframe_pipeline",
-                "dataframe": first_actual,
-                "step_count": 3,
-                "timeline": [
-                    {"step": 0, "name": "Raw Ingestion", "data": first_actual.get("data", [])[:5]},
-                    {"step": 1, "name": "Transformation Applied", "data": first_actual.get("data", [])[:5]},
-                    {"step": 2, "name": "Final Aggregation", "data": first_actual.get("data", [])[:5]},
-                ],
-            }
-        else:
-            trace = {
-                "type": "practical_execution",
-                "summary": f"Executed {len(results)} test cases in practical runtime.",
-                "status": "success" if all(r["passed"] for r in results) else "tests_failed",
-            }
+    # A real line-by-line trace of one test (trace engine v2). Before Phase 3 this was a made-up
+    # three-step timeline that showed the same rows three times.
+    if results and trace_test_index is not None:
+        index = trace_test_index
+        if auto_first_failure:  # same rule as the DSA runner: show the first test that failed
+            index = next((r["index"] for r in results if not r["passed"]), index)
+        trace = _trace_one_test(target_callable, tests, index, results, max_steps)
 
     return {
         "compile_error": None,
@@ -330,6 +319,51 @@ def _run_practical_worker(
         "results": results,
         "trace": trace,
     }
+
+
+def _trace_engine():
+    """trace engine v2. The worker runs as a script (``python practical_runner.py``), where the
+    ``app`` package is not importable, so fall back to the module next to this file."""
+    try:
+        from app.runner import program_trace
+    except ImportError:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import program_trace  # type: ignore[no-redef]
+    return program_trace
+
+
+TRACE_TIMEOUT_S = 2.0  # inside the worker's own 6 s; the tests have already run once
+
+
+def _trace_one_test(target_callable, tests, index, results, max_steps):
+    """Run one test again under the tracer and return a trace the trace player can show
+    (the same step shape as the DSA runner, plus lanes, output and HTTP logs)."""
+    engine = _trace_engine()
+    index = index if 0 <= index < len(tests) else 0
+    raw_args = tests[index].get("args", [])
+    if not isinstance(raw_args, (list, tuple)):
+        raw_args = [raw_args]
+    run = engine.trace_function(target_callable, tuple(raw_args), files=("<user_code>",),
+                                max_steps=max_steps, timeout_s=TRACE_TIMEOUT_S)
+    error = None
+    if run["error"]:
+        kind, _, message = run["error"].partition(": ")
+        error = {"type": kind, "message": message, "line": run["first_error_line"]}
+    trace = {
+        "type": "program_trace",
+        "test_index": index,
+        "steps": run["steps"],
+        "truncated": run["truncated"],
+        "error": error,
+        "lanes": run["lanes"],
+        "lane_labels": run["lane_labels"],
+        "output": run["output"],
+        "http": run["http"],
+    }
+    actual = results[index].get("actual")
+    if isinstance(actual, dict) and actual.get("__type__") == "dataframe":
+        trace["dataframe"] = actual  # the table the test returned, for the result panel
+    return trace
 
 
 def _practical_limits(memory_mb: int, cpu_seconds: int):
@@ -370,6 +404,8 @@ def run_practical(
     tests: list[dict[str, Any]],
     trace_test_index: int | None = None,
     timeout_seconds: float = 6.0,
+    auto_first_failure: bool = False,
+    max_steps: int | None = None,
 ) -> dict[str, Any]:
     ast_err = _validate_practical_ast(code)
     if ast_err is not None:
@@ -380,11 +416,15 @@ def run_practical(
             "trace": None,
         }
 
+    from app.config import settings  # here, not at the top: the worker runs this file as a script
+
     payload = {
         "code": code,
         "function": function,
         "tests": tests,
         "trace_test_index": trace_test_index,
+        "max_steps": max_steps or settings.trace_max_steps,  # learner runs pass 200 (D4)
+        "auto_first_failure": auto_first_failure,
     }
 
     with tempfile.TemporaryDirectory(prefix="pf-prac-") as tmp:
@@ -456,5 +496,7 @@ if __name__ == "__main__":
         function=req["function"],
         tests=req["tests"],
         trace_test_index=req.get("trace_test_index"),
+        max_steps=req.get("max_steps", 1500),
+        auto_first_failure=req.get("auto_first_failure", False),
     )
     Path(p_out).write_text(json.dumps(out))
