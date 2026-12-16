@@ -3,7 +3,8 @@
 Usage (from the project root):
   backend/.venv/bin/python scripts/prose_check.py "content/networking/m7-*/*.lesson.yaml"
 
-Checks the teaching text (idea, analogy, example, real_life.use). Fails a lesson when:
+Checks the teaching text (idea, analogy, example, real_life.use) and, in a v3.1 lesson, the
+scenario text (worked_scenario story and goal, practice_scenario story and task). Fails a lesson when:
   - the lesson's average is over 16 words per sentence (M0 averages about 14), or
   - any sentence is over 40 words, or
   - any paragraph has more than 3 sentences.
@@ -27,6 +28,14 @@ def texts(d):
     use = (d.get('real_life') or {}).get('use')
     if use:
         yield 'real_life', use
+    worked, practice = d.get('worked_scenario') or {}, d.get('practice_scenario') or {}
+    for key, block, field in (('worked.story', worked, 'story'), ('practice.story', practice, 'story')):
+        t = (block.get(field) or {}).get('text')
+        if t:
+            yield key, t
+    for key, t in (('worked.goal', worked.get('goal')), ('practice.task', practice.get('task'))):
+        if t:
+            yield key, t
 
 
 def sentences(paragraph):
