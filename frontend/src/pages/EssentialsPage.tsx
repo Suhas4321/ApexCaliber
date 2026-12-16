@@ -4,7 +4,7 @@
  * gathers the lessons marked `fast_track: true`. DSA has no fast-track lessons on purpose: its interview sets
  * (Top 30 to Top 120) are its fast track, so its row only links there.
  */
-import { ArrowRight, ListChecks, Star } from 'lucide-react'
+import { ArrowRight, ListChecks, Lock, Star } from 'lucide-react'
 import { useEffect, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
@@ -81,7 +81,7 @@ export default function EssentialsPage() {
                 <div className="min-w-0">
                   <h2 className="flex items-center gap-2.5 text-[19px] font-[650]">
                     <CitadelIcon id={t.id} size={18} />
-                    <Link to={essentials.length ? list : t.to} className="ds-row-link no-underline" style={{ color: 'var(--ds-text)' }}>{t.title}</Link>
+                    <Link to={essentials.length ? list : t.to} className="ds-row-link ds-tap no-underline" style={{ color: 'var(--ds-text)' }}>{t.title}</Link>
                   </h2>
                   {essentials.length > 0 ? (
                     <p className="ds-num mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13.5px]" style={{ color: 'var(--ds-text-2)' }}>
@@ -99,20 +99,27 @@ export default function EssentialsPage() {
                       <span className="truncate">{s.done ? 'Continue' : 'Start'}: {displayTitle(s.next.title)}</span> <ArrowRight size={15} aria-hidden className="shrink-0" />
                     </Link>
                   )}
+                  {!s.next && s.done < s.total && (
+                    // Every essential left waits for another track's essential (cross-track gates): open the
+                    // first one, whose page lists what comes first.
+                    <Link to={`/tracks/${t.id}/${essentials.find((l) => !l.mastered)!.id}`} className="ds-btn ds-btn--secondary ds-btn--s max-w-full">
+                      <Lock size={14} aria-hidden className="shrink-0" /> <span className="truncate">See what comes first</span>
+                    </Link>
+                  )}
                   {essentials.length > 0 && !s.next && s.done === s.total && (
                     <span className="flex items-center gap-1.5 text-[13.5px] font-[600]" style={{ color: 'var(--ds-accent-text)' }}><Star size={14} aria-hidden /> All done</span>
                   )}
                 </div>
               </div>
               {t.id === 'dsa' && (
-                <Link to="/tracks/dsa?view=sets" className="mt-4 flex items-center gap-2 text-[14px] font-[600] no-underline" style={{ color: 'var(--ds-accent-text)' }}>
+                <Link to="/tracks/dsa?view=sets" className="ds-tap mt-4 flex items-center gap-2 text-[14px] font-[600] no-underline" style={{ color: 'var(--ds-accent-text)' }}>
                   <ListChecks size={15} aria-hidden />
                   {topSet ? `Top 75 interview set: ${topSet.solved} of ${topSet.items.length} solved` : 'Interview sets: Top 30 to Top 120'}
                   <ArrowRight size={14} aria-hidden />
                 </Link>
               )}
               {essentials.length > 0 && (
-                <Link to={list} className="mt-3 inline-block text-[13.5px] no-underline ds-row-link" style={{ color: 'var(--ds-text-2)' }}>See the list</Link>
+                <Link to={list} className="ds-tap mt-3 text-[13.5px] no-underline ds-row-link" style={{ color: 'var(--ds-text-2)' }}>See the list</Link>
               )}
             </li>
           )

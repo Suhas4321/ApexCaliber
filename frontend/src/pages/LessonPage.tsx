@@ -320,7 +320,7 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
             <h2 id="first-h" className="flex items-center gap-2 text-[24px]"><Lock size={18} aria-hidden style={{ color: 'var(--ds-text-3)' }} /> Learn these first</h2>
             <p className="mt-2 text-[16px]" style={{ color: 'var(--ds-text-2)' }}>This lesson builds on the ideas below. Follow them in order, then come back.</p>
             <ol className="ds-index ds-index--dense mt-5">
-              {lesson.prerequisite_details.map((p, i) => (
+              {lesson.prerequisite_details.filter((p) => p.gating !== false).map((p, i) => (
                 <li key={p.id} data-state={p.mastered ? 'done' : 'next'}>
                   <span className="ds-index-n" aria-hidden>{p.mastered ? <Check size={16} strokeWidth={2.25} /> : String(i + 1).padStart(2, '0')}</span>
                   <Link to={`/lesson/${p.id}${practiceQuery}`} className="ds-index-title">{displayTitle(p.title)}</Link>
@@ -328,6 +328,12 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
                 </li>
               ))}
             </ol>
+            {lesson.prerequisite_details.some((p) => p.gating === false) && (
+              // Fast-track rule: these add context but don't lock the lesson, so they aren't in the list above.
+              <p className="mt-4 text-[14px]" style={{ color: 'var(--ds-text-2)' }}>
+                Helpful but not required: {lesson.prerequisite_details.filter((p) => p.gating === false).map((p, i) => <span key={p.id}>{i > 0 && ', '}<Link to={`/lesson/${p.id}${practiceQuery}`} style={{ color: 'var(--ds-accent-text)' }}>{displayTitle(p.title)}</Link></span>)}
+              </p>
+            )}
           </section>
         ) : <>
           {v3 ? (

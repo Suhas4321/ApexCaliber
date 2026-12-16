@@ -376,7 +376,7 @@ function buildTrackCells(
       }
     } else if (firstUnmastered && t && t.lessonsDone === 0 && t.practiceSolved === 0) {
       // Cross-track prerequisite (e.g. FastAPI & Backend requires Networking lesson 1): show lesson preview + prereq note.
-      const unmetId = firstUnmastered.prerequisite_details?.find((p) => !p.mastered)?.id ?? firstUnmastered.prerequisites[0]
+      const unmetId = firstUnmastered.prerequisite_details?.find((p) => p.gating !== false && !p.mastered)?.id ?? firstUnmastered.prerequisites[0]
       const prereqMeta = unmetId ? allLessonsById.get(unmetId) : undefined
       nextAction = {
         verb: 'Start',
@@ -391,7 +391,7 @@ function buildTrackCells(
         to: questUrl(nextQ),
       }
     } else if (firstUnmastered) {
-      const unmetId = firstUnmastered.prerequisite_details?.find((p) => !p.mastered)?.id ?? firstUnmastered.prerequisites[0]
+      const unmetId = firstUnmastered.prerequisite_details?.find((p) => p.gating !== false && !p.mastered)?.id ?? firstUnmastered.prerequisites[0]
       const prereqMeta = unmetId ? allLessonsById.get(unmetId) : undefined
       nextAction = {
         verb: 'Start',

@@ -21,7 +21,9 @@ export type LessonStep = {
   minutes: number | null
   ready: boolean
   prerequisites: string[]
-  prerequisite_details: Array<{ id: string; title: string; mastered: boolean }>
+  /** `gating: false` marks a prerequisite that adds context but doesn't lock the lesson (fast-track rule).
+   *  Older servers leave it out; treat that as gating. */
+  prerequisite_details: Array<{ id: string; title: string; mastered: boolean; gating?: boolean }>
 }
 
 export type CueCard = {

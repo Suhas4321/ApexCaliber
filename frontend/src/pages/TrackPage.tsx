@@ -270,13 +270,13 @@ function TrackIndex({ citadel, track, topics }: { citadel: Citadel; track: Track
         {!filtered && track.lessonsDone === 0 && beginnerCount > 0 && (
           <p className="mt-4 text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>
             New to {studio?.title ?? citadel.shortName}? Start with the {beginnerCount} beginner lessons.{' '}
-            <button type="button" className="ds-row-link font-[600]" style={{ color: 'var(--ds-accent-text)' }} onClick={() => setFilter({ level: 'beginner' })}>Show beginner lessons</button>
+            <button type="button" className="ds-row-link ds-tap font-[600]" style={{ color: 'var(--ds-accent-text)' }} onClick={() => setFilter({ level: 'beginner' })}>Show beginner lessons</button>
           </p>
         )}
         {filtered && (
           <p className="mt-4 text-[13.5px]" style={{ color: 'var(--ds-text-3)' }}>
             {filter.path === 'essentials' ? 'The lessons that come up most in interviews. ' : ''}Practice topics are hidden while a filter is on.{' '}
-            <button type="button" className="ds-row-link font-[600]" style={{ color: 'var(--ds-accent-text)' }} onClick={() => setFilter({ path: 'full', level: null })}>Show the full syllabus</button>
+            <button type="button" className="ds-row-link ds-tap font-[600]" style={{ color: 'var(--ds-accent-text)' }} onClick={() => setFilter({ path: 'full', level: null })}>Show the full syllabus</button>
           </p>
         )}
         {shown.length > 0 ? (
@@ -405,7 +405,7 @@ function LessonList({ citadelId, module, filtered = false }: { citadelId: string
   const next = module.lessons.find((l) => l.ready && !l.mastered)
   const lessonTo = (id: string) => `/tracks/${citadelId}/${id}`
   const rows: Row[] = module.lessons.map((l) => {
-    const first = l.prerequisite_details.find((p) => !p.mastered)
+    const first = l.prerequisite_details.find((p) => p.gating !== false && !p.mastered)
     const state: RowState = l.mastered ? 'done' : l.id === next?.id ? 'current' : l.ready ? 'todo' : 'locked'
     return {
       key: l.id,
