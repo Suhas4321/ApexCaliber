@@ -8,7 +8,7 @@ import {
   SkipForward,
 } from 'lucide-react'
 import { useMemo } from 'react'
-import type { Trace, TraceStep } from '../../api/types'
+import type { Trace, TraceOutputLine, TraceStep } from '../../api/types'
 import { changedNames, formatValue, visibleLocals } from '../../lib/trace'
 import VisualizerHost from '../visualizers/VisualizerHost'
 
@@ -29,6 +29,10 @@ interface UserExecutionSnapshotProps {
   onSeek: (idx: number) => void
   onSpeedChange: (speed: number) => void
   kind: 'sql_pipeline' | 'dataframe_pipeline' | string
+  /** Trace engine v2: readable names for lanes (main thread, async task, thread pool worker). */
+  laneLabels?: Trace['lane_labels']
+  /** Trace engine v2: what the code printed, with the step it was printed at. */
+  output?: TraceOutputLine[]
 }
 
 const SPEEDS = [0.5, 1, 2]
@@ -50,6 +54,8 @@ export default function UserExecutionSnapshot({
   onSeek,
   onSpeedChange,
   kind,
+  laneLabels,
+  output,
 }: UserExecutionSnapshotProps) {
   const safeIdx = Math.max(0, Math.min(stepIndex, Math.max(0, steps.length - 1)))
   const currentStep = steps[safeIdx]
@@ -92,9 +98,27 @@ export default function UserExecutionSnapshot({
   const isException = currentStep.event === 'exception'
   const isReturn = currentStep.event === 'return'
   const hasDomainState = Boolean(currentStep.sql_state || currentStep.df_state)
+  const manyLanes = Boolean(laneLabels && Object.keys(laneLabels).length > 1)
+  const laneName = currentStep.lane ? laneLabels?.[currentStep.lane] ?? currentStep.lane : null
+  const printedSoFar = (output ?? []).filter((o) => o.step <= safeIdx)
+  const eventWords: Record<string, string> = {
+    call: `called ${currentStep.func}()`,
+    line: `ran line ${currentStep.line}`,
+    return: `${currentStep.func}() returned`,
+    exception: `line ${currentStep.line} raised ${currentStep.exception ?? 'an error'}`,
+    suspend: `${currentStep.func}() paused at line ${currentStep.line} to wait`,
+    resume: `${currentStep.func}() picked up again at line ${currentStep.line}`,
+  }
+  const changedList = [...changed].slice(0, 3).join(', ')
+  const announce = `Step ${safeIdx + 1} of ${steps.length}: ${manyLanes && laneName ? `${laneName} ` : ''}${
+    eventWords[currentStep.event] ?? currentStep.event
+  }${changedList ? `. Changed: ${changedList}` : ''}.`
 
   return (
     <div className="flex flex-col gap-3">
+      <p className="sr-only" aria-live="polite">
+        {announce}
+      </p>
       {/* Truncation or Exception Header Banner */}
       {truncated && (
         <div
@@ -103,7 +127,7 @@ export default function UserExecutionSnapshot({
         >
           <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber" aria-hidden="true" />
           <span>
-            Trace captured up to the 200-step safety cap. Scrub earlier steps below to see if a loop is spinning or repeating work.
+            The trace stopped at the {steps.length}-step safety cap, so the end of the run isn't shown. Scrub the steps below to see if a loop is spinning or repeating work.
           </span>
         </div>
       )}
@@ -134,7 +158,7 @@ export default function UserExecutionSnapshot({
               onClick={onJumpFirst}
               disabled={safeIdx <= 0}
               aria-label="Jump to first step"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-panel-2 text-muted hover:text-chalk disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+              className="inline-flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded-lg border border-line bg-panel-2 text-muted hover:text-chalk disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
             >
               <SkipBack size={14} aria-hidden="true" />
             </button>
@@ -143,7 +167,7 @@ export default function UserExecutionSnapshot({
               onClick={onStepBackward}
               disabled={safeIdx <= 0}
               aria-label="Previous step"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-panel-2 text-muted hover:text-chalk disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+              className="inline-flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded-lg border border-line bg-panel-2 text-muted hover:text-chalk disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
             >
               <ChevronLeft size={15} aria-hidden="true" />
             </button>
@@ -152,7 +176,7 @@ export default function UserExecutionSnapshot({
               onClick={onTogglePlay}
               disabled={steps.length <= 1}
               aria-label={playing ? 'Pause trace playback' : 'Play trace playback'}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--study-accent)] px-3 text-xs font-semibold text-[var(--study-on-accent)] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+              className="inline-flex h-11 sm:h-8 items-center gap-1.5 rounded-lg bg-[var(--study-accent)] px-3 text-xs font-semibold text-[var(--study-on-accent)] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
             >
               {playing ? <Pause size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
               <span>{playing ? 'Pause' : 'Play'}</span>
@@ -162,7 +186,7 @@ export default function UserExecutionSnapshot({
               onClick={onStepForward}
               disabled={safeIdx >= steps.length - 1}
               aria-label="Next step"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-panel-2 text-muted hover:text-chalk disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+              className="inline-flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded-lg border border-line bg-panel-2 text-muted hover:text-chalk disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
             >
               <ChevronRight size={15} aria-hidden="true" />
             </button>
@@ -171,7 +195,7 @@ export default function UserExecutionSnapshot({
               onClick={onJumpLast}
               disabled={safeIdx >= steps.length - 1}
               aria-label="Jump to last step"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line bg-panel-2 text-muted hover:text-chalk disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+              className="inline-flex h-11 w-11 sm:h-8 sm:w-8 items-center justify-center rounded-lg border border-line bg-panel-2 text-muted hover:text-chalk disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
             >
               <SkipForward size={14} aria-hidden="true" />
             </button>
@@ -182,7 +206,7 @@ export default function UserExecutionSnapshot({
               type="button"
               onClick={nextSpeed}
               aria-label="Cycle playback speed"
-              className="min-h-[30px] rounded-md border border-line bg-panel-2 px-2 py-0.5 text-muted hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+              className="min-h-[44px] sm:min-h-[30px] rounded-md border border-line bg-panel-2 px-2 py-0.5 text-muted hover:text-chalk focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
             >
               {speed}x
             </button>
@@ -225,6 +249,7 @@ export default function UserExecutionSnapshot({
           <div className="flex items-center justify-between border-b border-line bg-panel-2 px-3.5 py-2 font-mono text-xs">
             <span className="font-semibold text-chalk">
               {currentStep.func}() · Line {currentStep.line}
+              {manyLanes && laneName && <span className="font-normal text-muted"> · {laneName}</span>}
             </span>
             <span
               className={`rounded-md px-2 py-0.5 text-xs ${
@@ -235,7 +260,7 @@ export default function UserExecutionSnapshot({
                     : 'bg-panel-3 text-muted'
               }`}
             >
-              {isException ? 'exception' : isReturn ? 'return' : currentStep.event}
+              {isException ? 'exception' : isReturn ? 'return' : currentStep.event === 'suspend' ? 'paused' : currentStep.event === 'resume' ? 'resumed' : currentStep.event}
             </span>
           </div>
           <div className="divide-y divide-line/60 font-mono text-xs">
@@ -270,6 +295,18 @@ export default function UserExecutionSnapshot({
           <span className="font-semibold text-emerald">
             {formatValue(currentStep.return_value, currentStep.return_heap)}
           </span>
+        </div>
+      )}
+
+      {/* Printed output so far (trace engine v2) */}
+      {printedSoFar.length > 0 && (
+        <div className="rounded-xl border border-line bg-panel overflow-hidden">
+          <div className="border-b border-line bg-panel-2 px-3.5 py-2 font-mono text-xs font-semibold text-chalk">
+            Printed so far
+          </div>
+          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all px-3.5 py-2.5 font-mono text-xs text-chalk">
+            {printedSoFar.map((o) => o.text).join('')}
+          </pre>
         </div>
       )}
 

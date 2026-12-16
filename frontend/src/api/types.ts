@@ -356,7 +356,8 @@ export interface TraceFrame {
 }
 
 export interface TraceStep {
-  event: 'call' | 'line' | 'return' | 'exception' | 'pipeline_step'
+  /** suspend and resume: an await or a yield pausing and picking up again (trace engine v2). */
+  event: 'call' | 'line' | 'return' | 'exception' | 'pipeline_step' | 'suspend' | 'resume'
   line: number
   func: string
   depth: number
@@ -367,6 +368,10 @@ export interface TraceStep {
   exception?: string
   /** On call events: the function's parameter names (excludes closure variables). */
   params?: string[]
+  /** Trace engine v2: `main`, `task:<name>` or `thread:<name>`. */
+  lane?: string
+  /** Trace engine v2: the exception that ended this frame, on a return event. */
+  raised?: string
   sql_state?: any
   df_state?: any
   concurrency_state?: any
@@ -387,6 +392,18 @@ export interface Trace {
   }>
   truncated: boolean
   error: RunError | null
+  /** Trace engine v2 (practical runs): lanes in order, their labels, and what was printed. */
+  type?: string
+  lanes?: string[]
+  lane_labels?: Record<string, string>
+  output?: TraceOutputLine[]
+}
+
+export interface TraceOutputLine {
+  /** Number of steps recorded before this text was printed. */
+  step: number
+  lane: string
+  text: string
 }
 
 export interface RunResult {
