@@ -5,7 +5,9 @@
  * origin? preflight? is the real request sent (with the cookie)? may JavaScript read the reply?
  * Server answers are Starlette's real ones (see cors.ts). Every state is named in words.
  */
-import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useId, useMemo, useState, type ReactNode } from 'react'
+
+import SegRadios, { type Option } from './SegRadios'
 
 import {
   CONTENT_TYPES,
@@ -23,7 +25,6 @@ import {
 
 export type { CorsConfig }
 
-type Option<T extends string> = { id: T; label: string }
 
 const ORIGIN_OPTIONS: Option<PageOrigin>[] = [
   { id: 'app', label: 'app.example.com' },
@@ -46,47 +47,6 @@ const SERVER_OPTIONS: Option<ServerPreset>[] = [
   { id: 'star', label: 'Star only' },
   { id: 'reflect', label: 'Star + credentials' },
 ]
-
-function Radios<T extends string>({ label, options, value, onChange, disabled }: {
-  label: string
-  options: Option<T>[]
-  value: T
-  onChange: (v: T) => void
-  disabled?: boolean
-}) {
-  const refs = useRef<Array<HTMLButtonElement | null>>([])
-  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
-    if (!['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(e.key)) return
-    e.preventDefault()
-    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1
-    const next = (idx + step + options.length) % options.length
-    onChange(options[next].id)
-    refs.current[next]?.focus()
-  }
-  return (
-    <div className="cv-cors__field">
-      <span className="cv-rag__label" aria-hidden>{label}</span>
-      <div className="cv-seg cv-cors__seg" role="radiogroup" aria-label={label} aria-disabled={disabled || undefined}>
-        {options.map((o, idx) => (
-          <button
-            key={o.id}
-            ref={(el) => { refs.current[idx] = el }}
-            type="button"
-            role="radio"
-            aria-checked={value === o.id}
-            tabIndex={value === o.id ? 0 : -1}
-            disabled={disabled}
-            className="cv-seg__btn"
-            onClick={() => onChange(o.id)}
-            onKeyDown={(e) => onKeyDown(e, idx)}
-          >
-            {o.label}
-          </button>
-        ))}
-      </div>
-    </div>
-  )
-}
 
 function Headers({ lines, label, start, body }: { lines: HeaderLine[]; label: string; start?: string; body?: string }) {
   const text = [
@@ -162,10 +122,10 @@ export default function CorsPreflightSimulator({ config, alt }: { config: CorsCo
       <p id={`${id}-h`} className="sr-only">{alt}</p>
 
       <div className="cv-cors__controls">
-        <Radios label="Page making the call" options={ORIGIN_OPTIONS} value={origin} onChange={setOrigin} />
-        <Radios label="Method" options={METHOD_OPTIONS} value={method} onChange={setMethod} />
-        <Radios label={method === 'GET' ? 'Body (none on GET)' : 'Body'} options={BODY_OPTIONS} value={run.input.body} onChange={setBody} disabled={method === 'GET'} />
-        <Radios label="Session cookie" options={COOKIE_OPTIONS} value={cookie} onChange={setCookie} />
+        <SegRadios label="Page making the call" options={ORIGIN_OPTIONS} value={origin} onChange={setOrigin} />
+        <SegRadios label="Method" options={METHOD_OPTIONS} value={method} onChange={setMethod} />
+        <SegRadios label={method === 'GET' ? 'Body (none on GET)' : 'Body'} options={BODY_OPTIONS} value={run.input.body} onChange={setBody} disabled={method === 'GET'} />
+        <SegRadios label="Session cookie" options={COOKIE_OPTIONS} value={cookie} onChange={setCookie} />
         <div className="cv-cors__checks">
           <label className="cv-check">
             <input type="checkbox" checked={auth} onChange={() => setAuth((v) => !v)} />
@@ -176,7 +136,7 @@ export default function CorsPreflightSimulator({ config, alt }: { config: CorsCo
             credentials: "include"
           </label>
         </div>
-        <Radios label="Server's CORSMiddleware" options={SERVER_OPTIONS} value={server} onChange={setServer} />
+        <SegRadios label="Server's CORSMiddleware" options={SERVER_OPTIONS} value={server} onChange={setServer} />
       </div>
 
       <div className="cv-cors__code">

@@ -1,0 +1,102 @@
+id: backend-m4-rbac
+track: backend
+module: backend-m4
+title: 'Authorization: roles, permissions and owning the object'
+summary: Authentication says who is calling; authorization says what they may do to this exact object. Check a permission and the object's owner on every route, and deny anything you did not allow.
+tier: C
+level: builder
+position: 3
+minutes: 5
+prereqs: [backend-m4-sessions-vs-jwt]
+see_also: [backend-m3-owasp]
+as_of: 2026-12
+sources:
+- title: OWASP Authorization Cheat Sheet
+  url: https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html
+- title: RFC 9110, HTTP Semantics, sections 15.5.2 to 15.5.5
+  url: https://www.rfc-editor.org/rfc/rfc9110#section-15.5.2
+- title: FastAPI, OAuth2 scopes
+  url: https://fastapi.tiangolo.com/advanced/security/oauth2-scopes/
+
+reference:
+  intro: |-
+    **RBAC** (role-based access control) gives each user a role and each role a set of permissions. **ABAC** (attribute-based) decides from facts about the user, the object and the request, such as "same organisation" or "amount under 1,000". Most real apps need a little of both.
+  bullets:
+  - "**401 or 403.** No valid credentials is `401` with a `WWW-Authenticate` header. Known caller, not allowed, is `403`."
+  - "**Check permissions, not role names.** Code asks for `invoice:approve`, and one table maps roles to permissions, so a new role is a data change."
+  - "**Deny by default.** A route with no rule, or a check that throws an error, must refuse the request rather than let it through."
+  - "**Check the object, not just the route.** Being allowed to approve invoices does not mean any invoice; compare its owner with the caller on each request."
+  - "**Hide what they cannot see.** RFC 9110 lets a server answer `404` instead of `403`, so guessing IDs does not reveal which ones exist."
+  - "**Grow past roles when they multiply.** OWASP prefers attribute or relationship rules (ABAC or ReBAC) once you need a new role per team or per customer."
+  figure:
+    kind: code
+    alt: "FastAPI code. A PERMS dictionary maps viewer to invoice read and accountant to invoice read and approve. A require function returns a dependency that raises 403 when the current user's role lacks the permission. The approve route depends on require invoice approve, loads the invoice and raises 404 when it is missing or belongs to another organisation."
+    caption: "Ran on FastAPI 0.168.1, 16 Dec 2026: no token 401, viewer 403, own invoice 200, another org's invoice 404."
+    lang: python
+    code: |-
+      PERMS = {"viewer": {"invoice:read"},
+               "accountant": {"invoice:read", "invoice:approve"}}
+
+      def require(perm: str):
+          def check(user: User = Depends(current_user)):
+              if perm not in PERMS.get(user.role, set()):
+                  raise HTTPException(403, f"missing {perm}")
+              return user
+          return check
+
+      @app.post("/invoices/{iid}/approve")
+      def approve(iid: int, user=Depends(require("invoice:approve"))):
+          inv = db.get_invoice(iid)
+          if inv is None or inv.org_id != user.org_id:
+              raise HTTPException(404)    # do not reveal it exists
+          return approve_invoice(inv)
+
+engineer_note: "Put the permission check in a dependency so no route can forget it, and check the object's owner inside the route or the query. Load the role from your database, or keep it out of long-lived tokens, so a demotion takes effect quickly."
+
+checks:
+- prompt: "An accountant at Acme sends `POST /invoices/2/approve`, and invoice 2 belongs to Globex. The `require(\"invoice:approve\")` dependency passes. What should the route do?"
+  choices:
+  - Approve it, because the user has the invoice approve permission
+  - Answer 404, because the invoice belongs to another organisation
+  - Answer 401, because the token is for the wrong organisation
+  answer: 1
+  explanation: "The permission says what kind of action the user may take, not which objects. Comparing the invoice's organisation with the caller's is the object-level check that OWASP lists first. A 404 also avoids telling Acme that invoice 2 exists. 401 is wrong because the caller is authenticated."
+- prompt: "A user's JWT says `\"role\": \"admin\"` and lives 24 hours. You demote them at 10:00. When does the demotion take effect, if routes read the role from the token?"
+  choices:
+  - Only when that token expires, up to 24 hours later
+  - Never, because roles cannot change after sign-in
+  - At 10:00, because the database changed
+  answer: 0
+  explanation: "The token is a signed snapshot taken at sign-in, so routes keep trusting the old role until `exp`. Shorter tokens or a database lookup of the role shrink that window, which is the same trade-off as revoking a JWT."
+
+deck:
+- level: core
+  question: How do you implement role-based access control in a FastAPI app?
+  weak: Add `if user.role == "admin"` in each route.
+  s15: "Map roles to permissions in one place, write a `require(permission)` dependency that raises 403, and add it to each route. Inside the route, also check that the user owns the object."
+  s45: |-
+    I keep a single table from roles to permissions, such as `accountant` to `invoice:approve`, and routes ask only for permissions. A `require(perm)` dependency reads the current user, returns 401 for missing credentials and 403 when the role lacks the permission. Every route that touches an object also checks ownership, by comparing the object's organisation with the user's or by filtering the query on it. I answer 404 for objects in other organisations. Tests cover each role on each route, including a call with no token.
+  followup:
+    question: Where should the role come from, the token or the database?
+    answer: A role in a short-lived token avoids a lookup but lags a demotion until the token expires. Loading it from the database on each request takes effect at once and costs a query, which many apps cache for a few seconds.
+- level: tradeoff
+  question: When is RBAC not enough, and what do you use instead?
+  weak: RBAC is always enough if you add more roles.
+  s15: "When the rule depends on the object or context, like \"own team only\" or \"under 1,000\". Roles explode trying to encode that, so you add attribute or relationship rules (ABAC or ReBAC)."
+  s45: |-
+    RBAC answers "can accountants approve invoices", but not "this accountant, this invoice, this amount". Encoding that in roles leads to roles per team or per customer, which OWASP calls role explosion. ABAC adds rules over attributes of the user, the object and the request. ReBAC decides from relationships, like "member of the folder's workspace", which suits sharing features in document tools. Many apps keep RBAC for coarse permissions and add attribute checks in the few routes that need them.
+  followup:
+    question: What are OAuth scopes, compared with roles?
+    answer: Scopes limit what a token lets a client do on the user's behalf, such as `repo:read`. The user's own permissions still apply, so the effective access is the overlap of the two.
+
+resources:
+- title: OWASP Authorization Cheat Sheet
+  url: https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html
+  kind: article
+  level: builder
+  minutes: 20
+- title: FastAPI, OAuth2 scopes
+  url: https://fastapi.tiangolo.com/advanced/security/oauth2-scopes/
+  kind: docs
+  level: builder
+  minutes: 20

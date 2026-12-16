@@ -575,12 +575,18 @@ class CorsConfig(Strict):
     server: Literal["list", "star", "reflect"] = "list"
 
 
+class RotationConfig(Strict):
+    scenario: Literal["thief-second", "thief-first", "quiet-user", "lost-reply"] = "thief-second"
+    server: Literal["static", "rotate", "detect"] = "detect"
+    leeway: Literal[0, 30] = 0  # overlap period in seconds; only the "detect" server uses it
+
+
 class Simulator(Strict):
     component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator",
                        "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator", "PageFaultSimulator", "HolBlockingSimulator",
                        "TlsHandshakeStepper", "UrlJourneySimulator", "TcpLifecycleSimulator",
                        "QueryPipelineStepper", "JoinMatchSimulator", "WindowFunctionStepper", "BPlusTreeSimulator", "IsolationTimeline",
-                       "CorsPreflightSimulator"]
+                       "CorsPreflightSimulator", "TokenRotationSimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -612,6 +618,8 @@ class Simulator(Strict):
             IsolationConfig.model_validate(self.config)
         elif self.component == "CorsPreflightSimulator":
             CorsConfig.model_validate(self.config)
+        elif self.component == "TokenRotationSimulator":
+            RotationConfig.model_validate(self.config)
         return self
 
 
