@@ -170,7 +170,7 @@ def test_every_lesson_has_an_authored_transfer_prompt(client):
 def test_check_answers_are_not_concentrated_in_the_first_choice():
     positions = Counter(check["answer"] for checks in LESSON_CHECKS.values() for check in checks)
     total = sum(positions.values())
-    # LESSON_CHECKS now holds only the 16 legacy Python, backend and DevOps lessons (32 checks), so a
+    # LESSON_CHECKS now holds only the 14 legacy Python and DevOps lessons, so a
     # fixed gap of 3 is too tight. Guard the real risk instead: the answer must not sit in one slot.
     assert max(positions.values()) / total <= 0.5
     assert min(positions.values()) / total >= 0.15
@@ -188,8 +188,12 @@ def test_extended_paths_begin_with_foundations_and_gate_advanced_challenges(clie
                      ("net-dns", "net-m3-dns"), ("net-transport", "net-m2-tcp-vs-udp"), ("net-handshake", "net-m2-tcp-lifecycle")]:
         assert client.get(f"/api/lessons/{old}").json()["id"] == new
     assert client.get("/api/questions/virtual-memory-page-replacement").status_code == 404  # archived
+    # Backend v3: the first lesson builds on the networking URL walk-through, and the two old lessons open their v3 replacements.
     backend_first = client.get("/api/learning-paths/backend_apis").json()["modules"][0]["lessons"][0]
-    assert backend_first["prerequisite_details"] == [{"id": "net-m0-client-server", "title": "What happens when you open a website", "mastered": False}]
+    assert backend_first["id"] == "backend-m1-http-anatomy"
+    assert backend_first["prerequisite_details"] == [{"id": "net-m5-type-a-url", "title": "What happens when you type a URL", "mastered": False}]
+    for old, new in [("backend-http", "backend-m1-http-anatomy"), ("backend-status", "backend-m1-status-codes")]:
+        assert client.get(f"/api/lessons/{old}").json()["id"] == new
 
 
 def test_coordination_and_storage_lessons_gate_matching_practice(client):
@@ -267,8 +271,8 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         for module in path.json()["modules"]:
             for step in module["lessons"]:
                 all_lesson_ids.append(step["id"])
-    # Only 16 legacy lessons are left (backend 2, DevOps 4, Python 10): old OS, networking, DSA, DBMS (9) and GenAI (12) are replaced by content/.
-    assert len([i for i in all_lesson_ids if i in LESSON_CHECKS]) == 16
+    # Only 14 legacy lessons are left (DevOps 4, Python 10): old OS, networking, DSA, DBMS (9), GenAI (12) and backend (2) are replaced by content/.
+    assert len([i for i in all_lesson_ids if i in LESSON_CHECKS]) == 14
     assert {
         "oop-encapsulation",
         "oop-abstraction",

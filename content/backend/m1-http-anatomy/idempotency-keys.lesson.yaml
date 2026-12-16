@@ -1,0 +1,194 @@
+id: backend-m1-idempotency-keys
+track: backend
+module: backend-m1
+title: 'Idempotency keys: retry a payment without paying twice'
+summary: A POST can succeed on the server while its reply is lost on the way back. An idempotency key lets the client retry safely, because the server replays the saved result instead of charging again.
+tier: B
+level: builder
+fast_track: true
+position: 5
+minutes: 8
+prereqs: [backend-m1-status-codes]
+see_also: [backend-m1-http-anatomy]
+as_of: 2026-12
+sources:
+- title: Stripe API reference, Idempotent requests
+  url: https://docs.stripe.com/api/idempotent_requests
+- title: Stripe Engineering Blog, "Designing robust and predictable APIs with idempotency" (Brandur Leach, 2017)
+  url: https://stripe.com/blog/idempotency
+- title: IETF draft-ietf-httpapi-idempotency-key-header-07 (October 2025, still a draft)
+  url: https://www.ietf.org/archive/id/draft-ietf-httpapi-idempotency-key-header-07.html
+- title: MDN, Idempotent
+  url: https://developer.mozilla.org/en-US/docs/Glossary/Idempotent
+
+question: "On a train, a user taps Pay for 500 rupees. The signal drops and the app shows \"Network error\", so they tap Pay again. Did they just pay 1,000?"
+
+idea:
+  text: |-
+    A network error does not tell the client whether the server acted. The request may have died on the way in, or the charge may have gone through and only the reply was lost. The client cannot tell these apart.
+
+    Retrying a `GET` or `PUT` is harmless, because repeating them leaves the same result. Retrying a `POST` that charges money can charge twice. An **idempotency key** fixes that.
+
+    The client makes up one unique key per action, usually a random UUID, and sends it in an `Idempotency-Key` header. The first time the server sees the key, it does the work and saves the reply under the key. A retry with the same key gets the saved reply back, and the work never runs a second time.
+  figure:
+    kind: table
+    alt: "How a server answers four cases. A new key runs the work and saves the reply. The same key with the same body replays the saved reply without running the work again. The same key with a different body is rejected, 422 in the IETF draft. The same key while the first attempt is still running is rejected with 409."
+    caption: "Status codes for the last two rows follow the IETF draft; Stripe returns its own errors."
+    tables:
+    - title: what the server does with a key
+      columns: [request arrives with, server does, client sees]
+      highlight: [server does]
+      rows:
+      - cells: [a new key, runs the work and saves the reply, "201, charged once"]
+      - cells: [same key and same body, replays the saved reply, "201 again, no new charge"]
+      - cells: [same key and a different body, refuses, 422 (a bug in the client)]
+      - cells: [same key while still running, refuses, 409 (wait and retry)]
+
+analogy:
+  text: |-
+    A taxi app gives every booking a reference before it calls the driver. If you are unsure the booking went through and press Book again, the app sees the same reference and shows your existing ride. It does not send a second car.
+
+    The reference is made before the first try and reused on every retry. A new reference would mean a new ride.
+  breaks: |-
+    Booking references last for years. Idempotency keys usually expire, after about 24 hours at Stripe. A retry sent days later with an old key is treated as a brand-new request, so keys protect retries, not old repeats.
+
+example:
+  text: |-
+    The handler below is the idea at its smallest. It keeps keys in a dictionary, which is enough to see the flow but not to run in production.
+
+    A real server keeps keys in a database table with a unique index on the key. It inserts the key **first**, marked "in progress", then does the work and stores the reply. Two copies of the same request racing each other cannot both insert the key, so only one charges.
+
+    Keep the key with the account, so one customer's key never matches another's. Keep it longer than your clients keep retrying.
+  figure:
+    kind: code
+    alt: "FastAPI payments handler. It reads the Idempotency-Key header, and if the key was seen before it returns the saved reply, or 422 when the body differs. Otherwise it charges the card once and saves the body and reply under the key."
+    caption: "Tested with FastAPI 0.168.1: a repeat returns the saved 201 and the card is charged once."
+    lang: python
+    code: |-
+      saved: dict[str, tuple[str, dict]] = {}
+
+      @app.post("/payments", status_code=201)
+      def pay(p: Payment, idempotency_key: str = Header()):
+          body = p.model_dump_json()
+          if idempotency_key in saved:
+              old_body, reply = saved[idempotency_key]
+              if old_body != body:
+                  raise HTTPException(422, "Key reused")
+              return reply  # no second charge
+          reply = charge_card(p)  # runs once per key
+          saved[idempotency_key] = (body, reply)
+          return reply
+
+visual:
+  intro: "Follow a payment whose first reply was lost. The retry carries the same key, so it stops at the key store."
+  figure:
+    kind: flow
+    alt: "The phone app sends POST /payments with a key to the payments API, which checks the key store. A new key goes on to the card network and is charged once. A retry with the same key finds the saved reply in the key store and returns 201 without reaching the card network."
+    caption: The key store answers a retry before the card network is ever called again.
+    motion: dot
+    nodes:
+    - {id: phone, label: Phone app, sub: one key per tap}
+    - {id: api, label: Payments API, sub: POST /payments}
+    - {id: keys, label: Key store, sub: key to saved reply, accent: true}
+    - {id: card, label: Card network, sub: charges once}
+    edges:
+    - {from: phone, to: api, label: Idempotency-Key}
+    - {from: api, to: keys, label: "seen this key?"}
+    - {from: keys, to: card, label: new key only}
+    - {from: keys, to: phone, label: 201 saved reply}
+  predict:
+  - prompt: "The first payment request reached the server and the card was charged, but the reply was lost. The app retries with the same idempotency key and the same body. What happens?"
+    choices:
+    - The server returns 409 because the key was already used
+    - The card is charged again, because the server cannot know it is a retry
+    - The server returns the saved 201 reply and does not charge again
+    answer: 2
+    reveal: "The server finds the key, sees the same body, and returns the reply it saved the first time. The card network is never called again. A 409 is only for a key whose first attempt is still running."
+  - prompt: "A developer's retry code creates a fresh UUID for every attempt, including retries. The reply to the first attempt was lost and the app retries once. What does the customer see on their statement?"
+    choices:
+    - No charge, because the server rejects the unknown second key
+    - Two charges, because a new key looks like a new payment
+    - One charge, because the server matches requests by amount
+    answer: 1
+    reveal: "To the server, a new key means a new action, so it charges again. The key must be made once per user action, before the first attempt, and reused on every retry of that action."
+
+real_life:
+  use: |-
+    Stripe accepts an `Idempotency-Key` header on every `POST` and suggests a random V4 UUID. Once the work has begun, it saves that attempt's status and body, even a 500. A retry gets the same answer.
+
+    Stripe removes keys after at least 24 hours, and reusing a key with different parameters is an error. The same pattern appears in many payment and messaging APIs, and an IETF draft is turning the header into a standard. Clients pair it with retries spaced out by exponential backoff and random jitter, so thousands of phones do not retry at the same instant.
+  story:
+    label: illustrative
+    text: |-
+      A food-delivery app's checkout made a new idempotency key inside its retry loop. On weak mobile networks the first reply was often lost, so some customers were charged two or three times for one order.
+
+      Support saw a spike in refund requests every evening rush, when phones lost signal in lifts and basements. The fix was one line moved: the key was created when the user tapped Pay, and every retry reused it. Retries were also spaced with backoff and jitter.
+
+engineer_note: "Make the key once per user action, before the first attempt, and reuse it on every retry. On the server, insert the key under a unique index before doing the work, so two racing copies cannot both run."
+
+checks:
+- prompt: "Where should a mobile app create the idempotency key for a payment?"
+  choices:
+  - When the user taps Pay, once, and reuse it for every retry of that payment
+  - At the start of each attempt, so every request is unique
+  - On the server, after the first request arrives
+  answer: 0
+  explanation: "Making it per attempt sounds tidy, but then a retry looks like a new payment. A key made on the server cannot help either, because the client never received the reply that held it. The client makes it once per user action and reuses it."
+- prompt: "A retry arrives with a key the server already saved, but the amount is now 600 instead of 500. What should the server do?"
+  choices:
+  - Replay the saved 500 reply and ignore the new amount
+  - Charge 600, because the newest request is the one the user wants
+  - Reject it as a client error, because one key must mean one exact request
+  answer: 2
+  explanation: "Replaying the old reply is tempting because it is safe for money, but it hides a bug and tells the client 600 was paid. Charging 600 would break the promise the key makes. Stripe errors and the IETF draft suggests 422, so the client fixes its bug."
+
+deck:
+- level: core
+  question: What is an idempotency key and why do payment APIs use one?
+  weak: It is a key that makes the request encrypted so it cannot be repeated.
+  s15: "A unique value the client sends with an unsafe request, such as a payment `POST`. The server saves the first result under it, so a retry after a lost reply gets that result instead of a second charge."
+  s45: |-
+    Networks fail in a way the client cannot see through: a timeout does not say whether the server acted. Retrying a `POST` that charges money could then charge twice. With an idempotency key, the client makes one random key per action and sends it on every attempt. The server stores the key with the result of the first attempt and returns that stored result for any repeat. Retries become safe, so clients can retry with backoff instead of asking users whether to try again.
+  followup:
+    question: Does a PUT need an idempotency key?
+    answer: Usually not. A `PUT` sets the resource to a full value, so repeating it leaves the same state. Keys are for `POST` and other actions whose repeat would do the work again.
+- level: why
+  question: Why insert the key before doing the work, rather than after?
+  weak: It does not matter, as long as the key is saved somewhere.
+  s15: "Two copies of the same request can arrive at once. If the key is saved only after the work, both pass the check and both charge. Inserting it first, with a unique index, lets only one win."
+  s45: |-
+    The dangerous case is a retry that arrives while the first attempt is still running. Check-then-act code sees no key for either request, so both charge the card. Inserting the key first, as "in progress", under a unique database index makes the second insert fail. That request can then wait, or get 409 so the client retries a moment later. When the work finishes, the server stores the status and body under the key. A crash between the two steps needs a rule too: Stripe stores the outcome once work has begun, even a 500.
+  followup:
+    question: What should a retry see while the first attempt is still running?
+    answer: A 409 Conflict, in the IETF draft's terms, telling the client to wait and retry. When the first attempt finishes, the next retry gets its saved reply.
+- level: scale
+  question: How long should a server keep idempotency keys?
+  weak: Forever, so no payment is ever repeated.
+  s15: "Longer than any client keeps retrying, then delete them. Stripe keeps them for at least 24 hours. Keeping every key forever grows storage without protecting anyone."
+  s45: |-
+    Keys exist to cover retries of one action, and clients stop retrying within minutes or hours. Stripe removes keys after at least 24 hours, and a key used after that is a new request. Store keys with an expiry time, delete old rows in a background job, and scope each key to the account. Keep only what replaying needs: a hash of the request body, the status and the response body. If clients can retry from an offline queue for days, the window must be longer.
+  followup:
+    question: Why store a hash of the body rather than the body itself?
+    answer: The server only needs to tell whether a retry's body matches the first. A hash does that in a fixed size and avoids storing card details or other personal data twice.
+
+resources:
+- title: Stripe API reference, Idempotent requests
+  url: https://docs.stripe.com/api/idempotent_requests
+  kind: docs
+  level: builder
+  minutes: 5
+- title: Stripe Engineering Blog, Designing robust and predictable APIs with idempotency
+  url: https://stripe.com/blog/idempotency
+  kind: article
+  level: builder
+  minutes: 15
+
+deeper:
+  summary: "What the IETF draft says about missing keys and errors, and why a saved 500 is replayed."
+  minutes: 3
+  text: |-
+    The IETF draft `draft-ietf-httpapi-idempotency-key-header` (version 07, October 2025) is not yet an RFC. It suggests `400` when an API requires a key and none was sent, `422` when a key is reused with a different body, and `409` when the first attempt is still being processed. FastAPI already answers `422` when a required `Header()` is missing, so pick one rule and document it.
+
+    Stripe replays even a saved `500`. That sounds odd until you picture the alternative: the first attempt may have charged the card before failing, so running it again could charge twice. Validation errors are not saved, because no work began.
+
+    Key reuse also has to be scoped. Store the key with the account or API token, so two customers who happen to send the same string never see each other's replies.

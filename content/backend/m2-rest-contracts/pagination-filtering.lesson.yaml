@@ -1,0 +1,201 @@
+id: backend-m2-pagination-filtering
+track: backend
+module: backend-m2
+title: 'Pagination and filtering: pages that hold still while data moves'
+summary: Page numbers shift when new rows arrive, so users see duplicates and miss items. A cursor says "after this row" instead, and stays correct and fast however deep the user scrolls.
+tier: B
+level: builder
+fast_track: true
+position: 2
+minutes: 8
+prereqs: [backend-m2-resource-design, dbms-m6-pagination]
+as_of: 2026-12
+sources:
+- title: Slack Engineering, "Evolving API Pagination at Slack" (Michael Hahn, August 2017)
+  url: https://slack.engineering/evolving-api-pagination-at-slack/
+- title: Stripe API reference, Pagination
+  url: https://docs.stripe.com/api/pagination
+- title: FastAPI documentation, Query parameters and string validations
+  url: https://fastapi.tiangolo.com/tutorial/query-params-str-validations/
+
+question: "A chat app loads 3 messages per page with `?page=2`. Two new messages arrive before page 2 loads, and the user sees two messages twice. Why, and what should the API send instead of a page number?"
+
+idea:
+  text: |-
+    **Offset pagination** asks for "skip N rows, then give me the next few". It is simple and lets users jump to page 37. Its weakness is that N counts from the top, and the top moves.
+
+    When new rows arrive at the top, every row slides down. The rows the user just saw slide onto the next page, so they appear twice. When rows are deleted, rows slide up and some are never shown.
+
+    **Cursor pagination** asks for "the rows after this one". The reply carries a `next_cursor` that marks the last row sent, and the client sends it back for the next page. New rows at the top do not move that mark.
+  figure:
+    kind: table
+    alt: "Page 1 with offset 0 returns m9, m8 and m7. Then m11 and m10 arrive at the top. Page 2 with offset 3 now returns m8, m7 and m6, so m8 and m7 appear twice."
+    caption: The offset still counts from the top, but the top has moved.
+    step: "m11 and m10 arrive, then offset=3"
+    tables:
+    - title: "page 1: ?limit=3&offset=0"
+      columns: [message, position]
+      rows:
+      - cells: [m9, 1]
+      - cells: [m8, 2]
+      - cells: [m7, 3]
+    - title: "page 2: ?limit=3&offset=3"
+      columns: [message, position]
+      highlight: [message]
+      rows:
+      - cells: [m8, 4]
+        note: seen on page 1
+      - cells: [m7, 5]
+        note: seen on page 1
+      - cells: [m6, 6]
+
+analogy:
+  text: |-
+    Reading a busy notice board by counting. You read the top three notices, then come back for "notices 4 to 6", but someone has pinned two new ones at the top. Your count now lands on notices you have read.
+
+    A cursor is a sticky note on the last notice you read. Next time you start below the sticky note, however many notices were added above.
+  breaks: |-
+    A sticky note cannot take you to "page 37", because there are no page numbers any more. Cursors suit feeds and syncing, where people scroll or a program walks every row. Screens that need a page picker often keep offsets and accept the shuffle.
+
+example:
+  text: |-
+    The handler asks the database for one row more than the limit. If the extra row exists, there is another page, and the cursor marks the last row returned.
+
+    The cursor is **opaque**: the server encodes it, and clients only pass it back. Here it is base64 of `id:9`, which reads `aWQ6OQ==`. Hiding the format lets you change it later without breaking clients.
+
+    `Query(20, ge=1, le=100)` caps the page size, so `?limit=500` gets a `422` instead of a huge query. Without a cap, one client can ask for a million rows.
+  figure:
+    kind: code
+    alt: "FastAPI handler for GET /messages. It takes a limit between 1 and 100 and an optional cursor, fetches rows older than the cursor's id plus one extra, and returns the page with a next_cursor, or null when there are no more rows."
+    caption: "Tested with FastAPI 0.168.1: pages 11, 10, 9 then 8, 7, 6, with no repeats after two new rows."
+    lang: python
+    code: |-
+      @app.get("/messages")
+      def messages(limit: int = Query(20, ge=1, le=100),
+                   cursor: str | None = None):
+          last_id = decode(cursor) if cursor else None
+          # SQL: WHERE id < :last_id
+          #      ORDER BY id DESC LIMIT :limit + 1
+          rows = fetch_older_than(last_id, limit + 1)
+          page = rows[:limit]
+          more = len(rows) > limit  # the extra row
+          return {
+              "data": page,
+              "next_cursor": encode(page[-1]["id"])
+                             if more else None,
+          }
+
+visual:
+  intro: "Follow page 2 of the same chat, this time with a cursor."
+  figure:
+    kind: flow
+    alt: "The client sends GET /messages with the cursor from page 1. The API decodes it to id 9 and asks the database for rows with id below 9, newest first. Three rows come back with a new cursor."
+    caption: "The cursor becomes a WHERE clause, so new rows at the top never shift the page."
+    motion: dot
+    nodes:
+    - {id: client, label: Chat app, sub: "?cursor=aWQ6OQ=="}
+    - {id: api, label: API, sub: "decodes to id 9"}
+    - {id: db, label: Database, sub: WHERE id < 9, accent: true}
+    edges:
+    - {from: client, to: api}
+    - {from: api, to: db}
+    - {from: db, to: client, label: m8 m7 m6 + cursor}
+  predict:
+  - prompt: "Page 1 returned m11, m10 and m9 with a cursor marking m9. Before the user asks for page 2, messages m12 and m13 arrive. Which messages does page 2 return?"
+    choices:
+    - m13, m12 and m11, the newest ones
+    - m10, m9 and m8, because two rows were added
+    - m8, m7 and m6, with no repeats
+    answer: 2
+    reveal: "The cursor means \"older than m9\", and that stays true whatever arrives at the top. Page 2 starts at m8. The new messages appear when the app refreshes the top of the list."
+  - prompt: "An API sorts by `created_at` alone and uses the last row's `created_at` as the cursor (`WHERE created_at < :c`). Two messages were saved in the same millisecond, and the first page ends between them. What happens to the second one?"
+    choices:
+    - The database returns an error for duplicate times
+    - It is skipped, because its time is not strictly less than the cursor
+    - It appears on the next page as normal
+    answer: 1
+    reveal: "`created_at < :c` excludes every row with exactly that time, including the one not yet shown. The fix is a tie-breaker: sort by `(created_at, id)` and put both in the cursor, so every row has a unique position."
+
+real_life:
+  use: |-
+    Slack moved its API from offsets to cursors. Each reply includes `response_metadata.next_cursor`, an opaque string that is empty on the last page. Stripe lists take `limit` (1 to 100, default 10) and `starting_after`, an object ID, and say `has_more` when another page exists.
+
+    Filtering and sorting come from the same query string, such as `?status=open&sort=-created_at`. Accept only fields you have listed and indexed, and add `id` as the last sort key so every row has a unique place.
+  story:
+    label: cited
+    text: |-
+      In 2017 Slack described why it moved its Web API from offsets to cursors. Its engineers wrote that `LIMIT <count> OFFSET <offset>` "doesn't scale well for large datasets", because the database still reads up to offset plus count rows to return one page.
+
+      With frequent writes, they wrote, the page window becomes unreliable, "potentially skipping or returning duplicate results". The new methods take a `cursor` and `limit` and return `next_cursor`, an opaque string. Hiding the format let each endpoint use a different scheme underneath while clients saw one interface.
+    source:
+      title: Slack Engineering, "Evolving API Pagination at Slack"
+      url: https://slack.engineering/evolving-api-pagination-at-slack/
+
+engineer_note: Use opaque cursors for feeds and exports, with a tie-breaking `id` in the sort and a capped page size. Allow-list filter and sort fields so clients cannot request an unindexed or private column.
+
+checks:
+- prompt: "An internal admin screen lists 2,000 support tickets with a page picker, and tickets change a few times an hour. Which pagination fits?"
+  choices:
+  - Offset pagination, because users need to jump to a page and the data rarely moves
+  - Cursor pagination, because offsets are always wrong
+  - No pagination, just return all 2,000 rows
+  answer: 0
+  explanation: "\"Always use cursors\" is tempting after this lesson, but cursors cannot jump to page 37. At 2,000 slow-moving rows, offsets are cheap and rarely shuffle. Returning everything works today and breaks as the table grows."
+- prompt: "A client sends `GET /users?sort=password_hash`. The handler passes the sort field into `ORDER BY`. What is the main problem?"
+  choices:
+  - Nothing, because the values themselves are not returned
+  - It is slow, because the column has no index
+  - The sort order leaks information about a private column, and the field should be rejected
+  answer: 2
+  explanation: "Slowness is real, but it is the smaller problem. Ordering by a secret lets a client infer it by comparing positions, and passing raw field names to SQL invites injection. Accept only a fixed list of sort fields and reject anything else with `422`."
+
+deck:
+- level: core
+  question: Offset or cursor pagination?
+  weak: Cursor, because it is newer.
+  s15: "Cursor for feeds, timelines and exports, where data changes and users scroll. Offset for small, slow-changing lists where users jump to a page number."
+  s45: |-
+    Offset pagination counts rows from the top, so inserts and deletes shift the pages: users see duplicates or miss rows. Deep offsets are also slow, because the database reads and discards every skipped row. A cursor marks the last row returned and becomes a `WHERE id < :last` clause, so pages stay correct while data moves and each page costs the same. The price is no random access: you cannot jump to page 37 or show a total cheaply. Most public APIs, including Slack and Stripe, use cursors.
+  followup:
+    question: How do you show "page 5 of 40" with cursors?
+    answer: You usually do not. Counting needs a separate, often expensive, `COUNT` query. Many APIs return `has_more` or an approximate total instead.
+- level: why
+  question: Why should the cursor be opaque to clients?
+  weak: To make it secure.
+  s15: "So clients only pass it back and never build one. The server can then change what is inside, such as adding a tie-breaker, without breaking anyone."
+  s45: |-
+    If clients understand a cursor, they start building their own, and the format is frozen forever. An opaque cursor, often base64 of a few fields, is a promise that only the server reads it. That lets you move from `id` to `(created_at, id)` or add a filter later. Opaque is not secret: base64 is easy to decode, so a cursor must not hold private data, and the server must validate it like any other input. Sign it if tampering would matter.
+  followup:
+    question: What should the server do with a cursor it cannot decode?
+    answer: Reject it with a `400`-class error such as `422`, never crash with a `500`. A bad cursor is the client's mistake.
+- level: tradeoff
+  question: What do you need for cursor pagination on a sorted, filtered list?
+  weak: Just the last id.
+  s15: "A sort with a unique tie-breaker, such as `(created_at, id)`, an index that matches it, and a cursor that stores both values of the last row."
+  s45: |-
+    The cursor must pin one exact position in a stable order. Sorting by `created_at` alone fails when two rows share a time, so add `id` as the last key and put both values in the cursor. The query becomes `WHERE (created_at, id) < (:t, :id)` in the same order, and an index on `(created_at, id)` lets the database seek straight there. Filters such as `status=open` go into the same `WHERE`, and the index should usually lead with them. Each new sort option needs its own index, which is why APIs offer few.
+  followup:
+    question: Does the cursor depend on the filters?
+    answer: Yes. A cursor from one filter makes no sense with another. Many APIs encode the filters inside the cursor, or reject a cursor sent with different filters.
+
+resources:
+- title: Slack Engineering, Evolving API Pagination at Slack
+  url: https://slack.engineering/evolving-api-pagination-at-slack/
+  kind: article
+  level: builder
+  minutes: 12
+- title: Stripe API reference, Pagination
+  url: https://docs.stripe.com/api/pagination
+  kind: docs
+  level: builder
+  minutes: 5
+
+deeper:
+  summary: "Why the extra row, why cursors are signed, and the Link header."
+  minutes: 3
+  text: |-
+    Fetching `limit + 1` rows answers "is there another page?" without a second query. Returning `next_cursor: null` on the last page lets clients stop without asking for an empty page.
+
+    A cursor is decoded from untrusted input, so validate it. Some APIs sign cursors with a server key, so a client cannot change the id inside to skip a permission check.
+
+    Some APIs put page links in a `Link` header with `rel="next"` instead of the body. Either works; the body is easier for most clients to read.
