@@ -11,18 +11,22 @@ prereqs: [backend-m5-dependency-injection]
 see_also: [backend-m5-sqlalchemy-alembic, backend-m5-pydantic]
 as_of: 2026-12
 sources:
-- title: FastAPI docs, Testing
+- title: 'FastAPI docs, "Testing - FastAPI" (undated page, read 16 Dec 2026)'
   url: https://fastapi.tiangolo.com/tutorial/testing/
-- title: FastAPI docs, Testing dependencies with overrides
+- title: 'FastAPI docs, "Testing Dependencies with Overrides - FastAPI" (undated page, read 16 Dec 2026)'
   url: https://fastapi.tiangolo.com/advanced/testing-dependencies/
-- title: Starlette docs, Test client (lifespan)
-  url: https://www.starlette.io/testclient/
+- title: 'Starlette docs, "Test Client - Starlette" (undated page, read 16 Dec 2026)'
+  url: https://www.starlette.dev/testclient/
+- title: 'SQLAlchemy docs, "SQLite — SQLAlchemy 2.1 Documentation" (release 2.1.10, read 16 Dec 2026)'
+  url: https://docs.sqlalchemy.org/en/21/dialects/sqlite.html
+- title: 'SQLAlchemy docs, "Transactions and Connection Management — SQLAlchemy 2.1 Documentation" (release 2.1.10, read 16 Dec 2026)'
+  url: https://docs.sqlalchemy.org/en/21/orm/session_transaction.html
 
 question: "Your sign-up route depends on `get_db`, which connects to the production Postgres, and `send_welcome_email`, which calls an email provider. How do you test the route on every pull request without a real database or real emails?"
 
 idea:
   text: |-
-    `TestClient` calls your ASGI app directly, with no server or network. Requests go through routing, validation, middleware and dependencies exactly as in production, and you assert on the status and JSON.
+    `TestClient` sends requests straight to your app object, so no server has to run. Requests still go through routing, validation, middleware and dependencies, and you assert on the status and JSON.
 
     `app.dependency_overrides` is a plain dict. Its keys are the original dependency functions and its values are replacements, so `get_db` can return a session on a test database. Your route code does not change.
 
@@ -56,11 +60,11 @@ example:
   text: |-
     The figure is a pytest fixture. The test database is SQLite in memory, and `StaticPool` keeps one connection so every session sees the same tables.
 
-    Using `TestClient` in a `with` block also runs the app's startup and shutdown code. Four tests using this fixture passed, including one that checked a failed route saved nothing.
+    Using `TestClient` in a `with` block also runs the app's startup and shutdown code. Eleven tests on this fixture passed, including one where a failed route saved nothing.
   figure:
     kind: code
     alt: "Test setup. A test engine uses an in-memory SQLite database with StaticPool and check_same_thread false. A get_test_db function yields a session and commits. A pytest fixture named client creates the tables, sets the override for get_db, yields a TestClient opened in a with block, then clears the overrides and drops the tables."
-    caption: "Ran with pytest 9.2.0, FastAPI 0.168.1 and SQLAlchemy 2.1.10, 16 Dec 2026."
+    caption: "Ran with pytest 9.2.0, FastAPI 0.168.1 and SQLAlchemy 2.1.10 on 16 Dec 2026, in a separate install, not this repo's backend/.venv. Tests also sent an empty, non-ASCII, numeric, too long and broken body: 422 or 201, never 500."
     lang: python
     code: |-
       test_engine = create_engine(
@@ -85,7 +89,7 @@ visual:
   figure:
     kind: table
     alt: "TestClient behaviours. Without a with block, the lifespan startup code does not run. With a with block, startup runs before the first request and shutdown runs at the end. By default, an exception in a route is raised inside the test. With raise_server_exceptions false, the test sees a 500 response. dependency_overrides set on the app stays until it is cleared."
-    caption: "Checked on FastAPI 0.168.1, 16 Dec 2026."
+    caption: "Checked on FastAPI 0.168.1, 16 Dec 2026. The first four rows match Starlette's Test Client page."
     tables:
     - title: setup vs what the test sees
       columns: [setup, what the test sees]
@@ -104,18 +108,18 @@ visual:
     - The startup code runs on the first request
     - Startup never ran, so the route finds nothing and fails
     answer: 2
-    reveal: "Starlette runs lifespan events only when the client is used as a context manager. In a test without `with`, the value set at startup was missing; with `with`, it was there, and shutdown ran at the end."
+    reveal: "Starlette's docs say lifespan \"will not be triggered when the TestClient is instantiated\". In a test without `with`, the value set at startup was missing; with `with`, it was there, and shutdown ran at the end."
   - prompt: "A route raises `ValueError`. Your test asserts `response.status_code == 500` with a default `TestClient`. What happens?"
     choices:
     - The test fails, because the route returns 200
     - The `ValueError` is raised inside the test, before your assertion runs
     - The test passes, because the app returns 500
     answer: 1
-    reveal: "TestClient re-raises server exceptions by default, so you see the real traceback. Pass `raise_server_exceptions=False` when you want to test the 500 a client would get."
+    reveal: "Starlette's docs say that by default the client \"will raise any exceptions that occur in the application\". Pass `raise_server_exceptions=False` to test the 500 a client would get."
 
 real_life:
   use: |-
-    A typical FastAPI suite has a `conftest.py` with a client fixture, a test database and overrides for the user, payments and email. Fast tests run on SQLite or a throwaway database per test. A smaller set runs against the real engine, such as Postgres in a container, to catch dialect differences.
+    Put the client fixture, the test database and overrides for the user, payments and email in `conftest.py`. FastAPI's docs give the reason to override an outside provider: it may charge per request and slow every test. Run a smaller set against the production engine to catch dialect differences.
   story:
     label: illustrative
     text: |-
@@ -139,7 +143,7 @@ checks:
   - StaticPool creates the tables automatically
   - Each connection to `sqlite://` has its own empty database, the default pool gives each thread its own connection, and `StaticPool` shares one
   answer: 2
-  explanation: "An in-memory SQLite database lives inside one connection. The default pool for it keeps one connection per thread, so a `def` route on a pool thread saw no tables in a test. `StaticPool` hands every session the same connection, and `check_same_thread=False` lets those threads use it."
+  explanation: "SQLAlchemy's default pool for an in-memory database keeps \"a single connection per thread\", and other threads get a different database. In a test, a `def` route got `no such table`. `StaticPool` shares one connection, and `check_same_thread=False` lets threads use it."
 
 deck:
 - level: core
@@ -150,34 +154,34 @@ deck:
     I write pytest tests that call the app through `TestClient`, which runs routing, validation and dependencies in memory. A fixture creates the tables on a test database, sets `app.dependency_overrides[get_db]` to a test session, yields the client inside a `with` block so startup runs, then clears the overrides and drops the tables. External services such as email or payments get overrides too. A smaller set of tests runs against the production database engine in a container.
   followup:
     question: How do you test an async route that awaits other async code?
-    answer: "`TestClient` already handles it, since it drives the app on its own event loop. For tests that must themselves be async, use `httpx.AsyncClient` with `ASGITransport` and an async test runner such as AnyIO's pytest plugin."
+    answer: "`TestClient` already handles it: FastAPI's docs test `async def` routes from plain `def` tests. For tests that must await other async code, Starlette suggests `httpx.AsyncClient` with `ASGITransport` and tests marked for AnyIO."
 - level: tradeoff
   question: Should tests use SQLite or the same database as production?
   weak: SQLite, because it is the same SQL.
-  s15: "Both. SQLite in memory makes most tests fast, but it differs in types, locking and functions, so some tests must run on the real engine to catch those bugs."
+  s15: "Both. SQLite in memory makes most tests fast, but it is a different engine, so a query can pass on it and fail on Postgres. Some tests must run on the real engine."
   s45: |-
-    SQLite in memory needs no setup and keeps hundreds of tests under a few seconds. But it differs from Postgres in types, constraints, JSON operators and concurrency, so a query can pass in tests and fail in production. I run route-logic tests on SQLite and database-heavy tests on Postgres in a container, for example with Testcontainers, often wrapping each test in a transaction that rolls back. The cost is slower CI, which I limit by running those tests in parallel.
+    SQLite in memory needs no setup and is fast. But it is a different engine from Postgres, so a query that uses Postgres-only SQL can pass in tests and fail in production. I run route-logic tests on SQLite and database-heavy tests on a throwaway Postgres, wrapping each test in a transaction that rolls back. The cost is slower CI.
   followup:
     question: How does a rollback per test keep the database clean?
-    answer: "Each test runs inside a transaction that is rolled back at the end, so nothing it wrote survives. It is faster than dropping tables, but the app's own commits must use savepoints so they do not end the outer transaction."
+    answer: "SQLAlchemy documents this for test suites. The test opens a transaction, the session joins it with `create_savepoint` mode so its commits become savepoints, and teardown rolls the outer transaction back."
 
 resources:
-- title: FastAPI docs, Testing dependencies with overrides
+- title: 'FastAPI docs, "Testing Dependencies with Overrides - FastAPI"'
   url: https://fastapi.tiangolo.com/advanced/testing-dependencies/
   kind: docs
   level: builder
   minutes: 10
-- title: FastAPI docs, Testing
+- title: 'FastAPI docs, "Testing - FastAPI"'
   url: https://fastapi.tiangolo.com/tutorial/testing/
   kind: docs
   level: builder
   minutes: 10
 
 deeper:
-  summary: "Contract tests from the OpenAPI document, factories for test data, and testing middleware and lifespan code."
+  summary: "Bad-input tests, factories for test data, and testing middleware and lifespan code."
   minutes: 3
   text: |-
-    FastAPI publishes an OpenAPI document at `/openapi.json`. Tools such as Schemathesis generate requests from it and check that every route answers with a documented status and schema, which finds unhandled inputs that hand-written tests miss.
+    Give each write route a few bad-input tests: an empty value, a non-ASCII value, a wrong type and broken JSON. Assert on 422 or another planned status, so an unplanned 500 fails the build.
 
     Factories, small functions that build valid objects with overridable fields, keep tests short and stop them breaking when a model gains a required field.
 

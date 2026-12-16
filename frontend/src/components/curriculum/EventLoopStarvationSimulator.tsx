@@ -115,7 +115,9 @@ export default function EventLoopStarvationSimulator({ config, alt }: { config: 
       </ol>
 
       <p className="cv-sim__tally" aria-live="polite" data-bad={(done && run.verdict !== 'all-overlap') || undefined}>
-        {done ? `${VERDICT_WORD[run.verdict]}. ${run.explanation}` : step === 0 ? 'Press Next step to start the clock.' : `At ${formatMs(now)}. Press Next step for the next moment.`}
+        {step === 0
+          ? 'Press Next step to start the clock.'
+          : `At ${formatMs(now)}: ${run.moments[step - 1].lines.join(' ')}${done ? ` ${VERDICT_WORD[run.verdict]}. ${run.explanation}` : ''}`}
       </p>
 
       <div className="cv-pipe__controls">

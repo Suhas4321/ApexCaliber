@@ -75,15 +75,36 @@
 
 ## 4. Now / next (keep this section current)
 
-### 4.0c Backend M5 built (16 Dec); stacked pull request, not merged
+### 4.0d Owner's 7 rules: finish no lesson or simulator without them (16 Dec)
 
-Branch `feat/backend-m5-internals`, cut from `feat/backend-m4-auth` (PR 12, on PR 11, on PR 10), so its PR targets the M4 branch and merges after all three. **Not merged; the real DB is untouched.**
+1. **Sources:** every claim is in the page you link. Copy the page's exact title and date. If the page doesn't say it, drop the claim or reword it.
+2. **Phone check:** open the page at 390 px. No sideways scroll anywhere, including long inline code in questions. Every button at least 44 px tall. Same rule on older simulators you touch.
+3. **Screen readers:** the `aria-live` line says what just happened (who did what, the result), not only "Step N of M".
+4. **Code samples:** also test one bad input (empty, non-ASCII, wrong type). A sample must never crash with a 500.
+5. **Versions:** only name versions from this repo's own `backend/.venv`. If you used another install, say so.
+6. **Disabled controls:** show the value that is really in use.
+7. **Handoff:** list each check above as done or not done. Never write "no browser check" and stop.
+
+### 4.0c Backend M5 built (16 Dec); stacked pull request 13, not merged
+
+Branch `feat/backend-m5-internals`, cut from `feat/backend-m4-auth` (PR 12, on PR 11, on PR 10), so PR 13 targets the M4 branch and merges after all three. **Not merged; the real DB is untouched.**
 
 - 8 lessons in `content/backend/m5-fastapi-internals/`: asgi-servers (B), pydantic (B), dependency-injection (B), middleware (C), def-vs-async-def (Tier A), sqlalchemy-alembic (B), testing (B), observability (C). Module `backend-m5` added to `content/backend/track.yaml`.
-- `EventLoopStarvationSimulator`: pure logic `frontend/src/components/curriculum/starvation.ts` (event loop plus a token-limited thread pool, AnyIO default 40), view, CSS, 3 registrations (schema `Simulator` + `StarvationConfig`, `learningTypes.ts`, `LessonV3Body.tsx`), 6 tests in `frontend/tests/starvation.test.mjs`. All 12 settings match timings measured on real Uvicorn 0.58.0 (script kept outside the repo). Rendered server-side; **no browser check yet**.
-- Every code figure and every timing, status code and ordering claim was run on FastAPI 0.168.1 / Starlette 1.10 / SQLAlchemy 2.1.10. Alembic, OpenTelemetry and Gunicorn are not installed, so those parts come from their docs only. Cited story: LiteLLM's April 2026 incident report (a blocking Prisma disconnect froze the loop and failed liveness probes); the other stories are labelled illustrative.
-- Key finding taught in the DI lesson: a `yield` dependency that commits after `yield` at the default scope returns 200 even when the commit fails; `Depends(get_db, scope="function")` returns 500.
-- **Left:** reviews of PRs 10, 11, 12 and this one; browser check of M1–M5; D12 lab mapping (`pydantic-payload-validator` after pydantic) and archive of `sync-vs-async-handler-throughput`. M6 and `RateLimiterSimulator` next.
+- `EventLoopStarvationSimulator`: pure logic `frontend/src/components/curriculum/starvation.ts` (event loop plus a token-limited thread pool, AnyIO default 40), view, CSS, 3 registrations (schema `Simulator` + `StarvationConfig`, `learningTypes.ts`, `LessonV3Body.tsx`), 6 tests in `frontend/tests/starvation.test.mjs`. All 12 settings match timings measured on real Uvicorn 0.58.0 (script kept outside the repo).
+- Cited story: LiteLLM's April 2026 incident report (a blocking Prisma disconnect froze the loop and failed liveness probes); the other stories are labelled illustrative.
+- Key finding taught in the DI lesson: a `yield` dependency that commits after `yield` at the default scope returns 200 even when the commit fails; `Depends(get_db, scope="function")` surfaces it. The figure now flushes and answers 409 for a duplicate.
+
+**7-rule status for M5 (second pass, 16 Dec):**
+
+1. Sources: **done.** All 8 lessons re-read against their pages; every source title is the page's exact title with its date or "read 16 Dec 2026" where the page is undated. Unsupported claims were dropped or reworded, or marked as measured.
+2. Phone check: **not done in a browser.** This cloud session cannot download a browser. Done statically instead: `.cv-lesson :not(pre) > code` wraps long inline code, the simulator's radio buttons and buttons get `min-height: 44px` under 520 px, its code block wraps. Needs a real 390 px check of all 8 lessons.
+3. Screen readers: **done.** The simulator's `aria-live` line now reads "At 1.0 s: R1 sends its response. R2 runs on the loop and calls time.sleep(1)…", with the verdict appended at the end.
+4. Code samples: **done.** Every code figure was run with bad inputs (empty, non-ASCII, wrong type, broken JSON, oversized); none gives an unplanned 500. Two samples changed because of it (DI: 409 on duplicate instead of 500; pydantic: `age` capped so a 40-digit number is a 422).
+5. Versions: **done.** Every caption says the run used FastAPI 0.168.1 / Starlette 1.10.0 / SQLAlchemy 2.1.10 / Uvicorn 0.58.0 / pytest 9.2.0 (OpenTelemetry 1.46.1, instrumentation 0.67b1 for the observability checks) in a separate install, not this repo's `backend/.venv`, which does not exist in the cloud session.
+6. Disabled controls: **done.** The simulator disables no option; for the two `async def` endpoints the text now says the pool size changes nothing.
+7. Handoff: **done** (this list).
+
+- **Left:** reviews of PRs 10, 11, 12 and 13; a 390 px browser check of M1–M5; rebase onto the reviewer's fixes for PRs 11 and 12; D12 lab mapping (`pydantic-payload-validator` after pydantic) and archive of `sync-vs-async-handler-throughput`. M6 and `RateLimiterSimulator` next.
 
 ### 4.0b Backend M4 built (16 Dec); stacked pull request, not merged
 
@@ -229,7 +250,8 @@ Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-m
 - 11 Dec 2026 · Claude · Migration dry run, found and fixed a gap: no DBMS or GenAI lesson had `legacy_ids`, so the 9 old `db-*` and 12 old `ai-*` lessons would have stayed next to the new ones, and 6 practice problems still required old ids. On branch `integration/dsa-dbms-for-main` (= `feat` + `curriculum/sprint-4-dbms` merged, 2 fix commits; the two branches conflict in `content/learning_paths.yaml` only, resolved there): added `legacy_ids`, removed the 6 old modules, remapped prerequisites. `validate_curriculum` OK (255 lessons). Dry run on a copy of the real DB: lessons 241 -> 271, modules 53 -> 56, 21 old lessons removed, 2 unmastered progress rows dropped (`db-table`, `ai-model`, both mastered 0). Real DB untouched. **Waits for owner yes:** back up the real DB, apply (backend restart), browser-check both simulators, full build/tests, merge into `main`, push.
 - 11 Dec 2026 · Claude · **DBMS + GenAI migration APPLIED** (owner yes). Real DB backed up to `backend/patternforge.before-dbms-genai.db` (integrity ok, 241 lessons, 23 progress rows) first. `integration/dsa-dbms-for-main` merged into `feat` locally (nothing pushed, `main` untouched). Backend on 8010 restarted: 21 old lessons and 6 old modules removed, 2 unmastered progress rows dropped; real DB now 271 lessons, 56 modules (55 DBMS, 54 GenAI, 0 old `db-*`/`ai-*`), integrity ok. Browser check on a scratch copy + scratch test user (not the real DB): BPlusTreeSimulator (split on 4th key, lookup 2 pages, range scan 3 pages) and IsolationTimeline (write skew happens at Read Committed/Repeatable Read, PostgreSQL serialization error at Serializable) work at 1440 px and 390 px, no horizontal scroll, no console errors, native `<select>`. tsc, build, 122 journey tests, 132 backend tests, validate_curriculum (255), validate_dsa --final (47, 0 incomplete), validate_prep_sets pass. 7 old backend tests that assumed the retired `db-*`/`ai-*` modules were updated to the migrated state (no behaviour change). Rollback: stop backend, restore the backup file over `backend/patternforge.db`.
 - 11 Dec 2026 · Claude · Merged `feat/dsa-concept-first` into `main` (no conflicts, trees identical) and pushed to `origin/main` (owner yes). Old branches NOT touched. Next: list stale branches for the owner; he decides.
-- 16 Dec 2026 · Claude · Backend M5 (8 lessons) and EventLoopStarvationSimulator built on `feat/backend-m5-internals`, stacked on PR 12; simulator matched real Uvicorn timings on all 12 settings. validate_curriculum (280), validate_prep_sets, 132 backend tests, tsc, build, 147 journey tests pass; lint warnings unchanged (115). PR opened, not merged; no browser check.
+- 16 Dec 2026 · Claude · Backend M5 (8 lessons) and EventLoopStarvationSimulator built on `feat/backend-m5-internals`, stacked on PR 12; simulator matched real Uvicorn timings on all 12 settings. validate_curriculum (280), validate_prep_sets, 132 backend tests, tsc, build, 147 journey tests pass; lint warnings unchanged (115). PR 13 opened, not merged.
+- 16 Dec 2026 · Claude · PR 13 brought up to the owner's 7 rules (§4.0d): all 8 M5 lessons re-sourced with exact titles, every code figure bad-input tested, simulator aria-live and phone CSS fixed. Rules 1, 3–7 done; rule 2 (390 px browser check) not done, no browser in the cloud session. Same checks pass.
 - 16 Dec 2026 · Claude · Backend M4 (4 lessons) and TokenRotationSimulator built on `feat/backend-m4-auth`, stacked on PR 11; rotation model matched an independent Python model on 92 steps. validate_curriculum (272), validate_prep_sets, 132 backend tests, tsc, build, 141 journey tests pass; lint warnings unchanged. PR opened, not merged; no browser check.
 - 16 Dec 2026 · Claude · Backend M3 (4 lessons) and CorsPreflightSimulator built on `feat/backend-m3-browser-security`, stacked on PR 10; simulator's server model checked against real Starlette (150 cases). Validators, backend tests, tsc, build and journey tests pass. PR opened, not merged; no browser check.
 - 16 Dec 2026 · Claude · Backend M1 (5) and M2 (4) lessons built on `feat/backend-m1-m2-lessons`, every FastAPI claim run; old `backend-http`/`backend-status` retired by alias; 05 prereq ids fixed. validate_curriculum (264), validate_prep_sets, 132 backend tests, tsc, build, 122 journey tests pass. PR opened, not merged; no browser check; real DB untouched.

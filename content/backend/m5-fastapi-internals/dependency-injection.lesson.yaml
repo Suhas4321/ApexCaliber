@@ -12,10 +12,24 @@ prereqs: [backend-m5-asgi-servers]
 see_also: [backend-m5-sqlalchemy-alembic, backend-m5-testing, backend-m4-rbac]
 as_of: 2026-12
 sources:
-- title: FastAPI docs, Dependencies with yield
+- title: 'FastAPI docs, "Dependencies with yield - FastAPI" (undated page, read 16 Dec 2026)'
   url: https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/
-- title: FastAPI docs, Sub-dependencies (using the same dependency multiple times)
+- title: 'FastAPI docs, "Sub-dependencies - FastAPI" (undated page, read 16 Dec 2026)'
   url: https://fastapi.tiangolo.com/tutorial/dependencies/sub-dependencies/
+- title: 'FastAPI docs, "Advanced Dependencies - FastAPI" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/advanced/advanced-dependencies/
+- title: 'FastAPI docs, "Dependencies in path operation decorators - FastAPI" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-in-path-operation-decorators/
+- title: 'FastAPI docs, "Global Dependencies - FastAPI" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/dependencies/global-dependencies/
+- title: 'FastAPI docs, "Middleware - FastAPI" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/middleware/
+- title: 'FastAPI docs, "Classes as Dependencies - FastAPI" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/dependencies/classes-as-dependencies/
+- title: 'FastAPI docs, "OAuth2 scopes - FastAPI" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/advanced/security/oauth2-scopes/
+- title: 'SQLAlchemy docs, "Session Basics — SQLAlchemy 2.1 Documentation" (release 2.1.10, generated 15 Dec 2026)'
+  url: https://docs.sqlalchemy.org/en/21/orm/session_basics.html
 
 question: "A `get_db` dependency yields a database session and commits after the `yield`. A sign-up route adds a user whose email already exists, and the unique constraint fails during that commit. Does the client see an error?"
 
@@ -23,7 +37,7 @@ idea:
   text: |-
     `Depends(fn)` in a route's parameters tells FastAPI to call `fn` before the route and pass in its result. Dependencies can have their own dependencies, so FastAPI resolves a small graph for every request.
 
-    Within one request, each dependency runs **once**, even if several others ask for it. So the current user and the database session are shared across the whole request, and nothing leaks into the next one.
+    Within one request, each dependency runs **once**, even if several others ask for it, and FastAPI passes the cached result to each of them. So the current user and the database session are shared within that request.
 
     A dependency that uses `yield` runs code before and after. By default its code after `yield` runs **after the response is sent**. With `Depends(fn, scope="function")` it runs when the route returns, before the response.
   figure:
@@ -51,29 +65,29 @@ analogy:
 
 example:
   text: |-
-    The figure is the usual session dependency with `scope="function"`. Commit or rollback now happens before FastAPI sends the response.
+    The figure commits in a session dependency with `scope="function"`, so a failed commit can still change the response. The route also calls `flush()`, which sends the insert early, so a duplicate email fails inside the route and becomes a 409.
 
-    In a test with a duplicate email, the default scope returned `200 {"saved": true}`, while Uvicorn logged the `IntegrityError` afterwards. With `scope="function"` the client got `500`.
+    In a test of a route without the flush, a duplicate email got `200 {"saved": true}` at the default scope, while Uvicorn logged the `IntegrityError` afterwards. With `scope="function"` it got 500. The figure's route answered 409, and an empty, wrong-type or malformed body got 422.
   figure:
     kind: code
-    alt: "A get_db dependency. It opens a session with a context manager, yields it, then commits. If an exception reaches it, it rolls back and raises again. A type alias DB is an annotated Session using Depends on get_db with scope function. A route takes db of type DB and adds a user."
-    caption: "Ran on FastAPI 0.168.1, SQLAlchemy 2.1.10 and Uvicorn 0.58.0, 16 Dec 2026."
+    alt: "A get_db dependency. It opens a session with a context manager, yields it, then commits, so the commit is reached only if the route returned; closing the session rolls back otherwise. A type alias DB is an annotated Session using Depends on get_db with scope function. A sign-up route takes db of type DB, adds a user, and calls flush inside try. On IntegrityError it raises HTTPException 409, Email already registered. Otherwise it returns saved true."
+    caption: "Ran on FastAPI 0.168.1 and SQLAlchemy 2.1.10 on 16 Dec 2026, in a separate install, not this repo's backend/.venv. Also sent an empty email, a non-ASCII email, a number and broken JSON: 422 or 201, never 500."
     lang: python
     code: |-
       def get_db():
-          with SessionLocal() as db:
-              try:
-                  yield db
-                  db.commit()       # route finished: keep it
-              except Exception:
-                  db.rollback()     # route failed: undo it
-                  raise             # never swallow it
+          with SessionLocal() as db:  # close rolls back
+              yield db
+              db.commit()             # only if the route returned
 
       DB = Annotated[Session, Depends(get_db, scope="function")]
 
       @app.post("/signup", status_code=201)
       def signup(body: SignupIn, db: DB):
           db.add(User(email=body.email))
+          try:
+              db.flush()        # INSERT now; a duplicate fails here
+          except IntegrityError:
+              raise HTTPException(409, "Email already registered")
           return {"saved": True}
 
 visual:
@@ -105,11 +119,11 @@ visual:
     - 500, with nothing in the server's logs
     - 404, as the route intended
     answer: 1
-    reveal: "Swallowing the exception leaves FastAPI with no response to send, so it answers 500. In a test even a 404 became 500, and no traceback was logged. FastAPI's docs say to re-raise in a dependency's `except`."
+    reveal: "FastAPI's docs say that if a dependency catches an exception and does not raise it again, the client gets a 500 and the server has no logs of it. In a test even the route's 404 became 500. The fix is to `raise` again in the `except`."
 
 real_life:
   use: |-
-    Dependencies carry most of what routes share: the database session, the current user, settings and permission checks such as `require("invoice:approve")`.
+    Routes can share the database session, the current user, settings and permission checks such as `require("invoice:approve")` through dependencies.
 
     Tests swap any of them with `app.dependency_overrides`, as the testing lesson shows.
   story:
@@ -128,14 +142,14 @@ checks:
   - Because a dependency's code cannot run before the response
   - Because Uvicorn closes the connection before cleanup
   answer: 0
-  explanation: "A `StreamingResponse` keeps producing the body after the route returns, so closing the session at that point would break it. The cost is that a failed commit can no longer change the status, which is why commits belong before the response."
-- prompt: "You want an authentication check on every route in a router, but the routes do not need the user object. What is the simplest way?"
+  explanation: "FastAPI's Advanced Dependencies page says it moved cleanup back to after the response in 0.118.0, because a `StreamingResponse` could not use a session that was already closed. The cost is that a failed commit can no longer change the response, which is why commits belong before it."
+- prompt: "You want an authentication check on every route in the app, but the routes do not need the user object. What is the simplest way?"
   choices:
   - Call the check at the top of each route function
   - Add it as a middleware that parses the token
-  - Pass it in the router's `dependencies=[Depends(require_user)]`, so it runs for every route without being a parameter
+  - Pass `dependencies=[Depends(require_user)]` to `FastAPI(...)`, so it runs for every route without being a parameter
   answer: 2
-  explanation: "Router-level and app-level `dependencies` run for every route they cover, and their errors, such as a 401, stop the request. Their return values are discarded, so routes that need the user still declare it as a parameter, which reuses the cached result."
+  explanation: "FastAPI's docs say app-level `dependencies` apply to every path operation, can raise exceptions such as a 401 like any dependency, and do not pass their return values to the route. Routes that need the user still declare it as a parameter, which reuses the cached result."
 
 deck:
 - level: core
@@ -146,7 +160,7 @@ deck:
     Each route parameter with `Depends(fn)` names a function FastAPI calls before the route. Those functions can depend on others, so FastAPI builds a graph per request and caches each result for that request. A dependency that yields runs setup before the route and cleanup after, at a scope you choose: by default after the response is sent, or with `scope="function"` before it. I use it for sessions, the current user and permission checks. Tests can replace any dependency through `app.dependency_overrides`.
   followup:
     question: What is the difference between a dependency and middleware?
-    answer: "A dependency runs only for routes that declare it, after routing, and can return a value to the route. Middleware wraps every request, including 404s, and sees only the raw request and response."
+    answer: "A dependency runs only for routes that declare it and can return a value to the route. FastAPI's docs say middleware works with every request before any route and every response before it is returned, so it also sees requests that end in 404."
 - level: tradeoff
   question: When should a yield dependency's cleanup run before the response, and when after?
   weak: It does not matter, it runs either way.
@@ -158,12 +172,12 @@ deck:
     answer: "Call `db.flush()` inside the route to run the insert early, catch `IntegrityError` there and raise `HTTPException(409)`. The flush sends the SQL without ending the transaction, so the commit still happens in the dependency."
 
 resources:
-- title: FastAPI docs, Dependencies with yield
+- title: 'FastAPI docs, "Dependencies with yield - FastAPI" (undated page, read 16 Dec 2026)'
   url: https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/
   kind: docs
   level: builder
   minutes: 15
-- title: FastAPI docs, Global dependencies
+- title: 'FastAPI docs, "Global Dependencies - FastAPI" (undated page, read 16 Dec 2026)'
   url: https://fastapi.tiangolo.com/tutorial/dependencies/global-dependencies/
   kind: docs
   level: builder
@@ -173,8 +187,8 @@ deeper:
   summary: "Class dependencies, Security with scopes, and app-wide resources with the lifespan scope."
   minutes: 3
   text: |-
-    Any callable can be a dependency, including a class, whose instance FastAPI builds from the request. A class with an `__init__` taking `limit` and `offset` gives every list route the same pagination parameters.
+    A Python class is a callable, so it can be a dependency. FastAPI's docs use a class whose `__init__` takes `q`, `skip` and `limit`, which FastAPI reads like route parameters and passes in as one object.
 
-    `Security(fn, scopes=[...])` is `Depends` with OAuth scopes attached, so the dependency can check them and they appear in the OpenAPI document.
+    `Security(fn, scopes=[...])` is a subclass of `Depends` with a list of OAuth2 scopes. FastAPI can then use the scopes internally and document them in OpenAPI.
 
-    Resources that should live as long as the app, such as an HTTP client or a connection pool, belong in the lifespan handler or a lifespan-scoped dependency, not in a per-request one.
+    With `Depends(fn, scope="lifespan")`, FastAPI calls the dependency once at startup, shares its value across requests and runs the cleanup at shutdown. The docs use it for an HTTP client and a connection pool.

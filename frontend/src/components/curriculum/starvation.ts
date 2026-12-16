@@ -26,13 +26,13 @@ export const HANDLERS: { id: Handler; label: string; code: string; blurb: string
     id: 'async-blocking',
     label: 'async def + time.sleep',
     code: 'async def report():\n    time.sleep(1)',
-    blurb: 'An async def endpoint that calls a blocking function. It runs on the event loop and never gives control back while it waits.',
+    blurb: 'An async def endpoint that calls a blocking function. It runs on the event loop and never gives control back while it waits. It does not use the thread pool, so the pool size changes nothing here.',
   },
   {
     id: 'async-await',
     label: 'async def + await',
     code: 'async def report():\n    await asyncio.sleep(1)',
-    blurb: 'An async def endpoint that awaits. At the await it hands control back to the loop, which serves other requests meanwhile.',
+    blurb: 'An async def endpoint that awaits. At the await it hands control back to the loop, which serves other requests meanwhile. It does not use the thread pool, so the pool size changes nothing here.',
   },
   {
     id: 'def-sync',

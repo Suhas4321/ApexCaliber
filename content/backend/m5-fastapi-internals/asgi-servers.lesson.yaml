@@ -2,7 +2,7 @@ id: backend-m5-asgi-servers
 track: backend
 module: backend-m5
 title: 'ASGI servers: Uvicorn, workers and process managers'
-summary: FastAPI is an ASGI app, a function Uvicorn calls for each request. One Uvicorn process runs one event loop, so you run several worker processes, or containers, to use more cores.
+summary: FastAPI is an ASGI app, a function Uvicorn calls for each request. A plain Uvicorn run is one process, so you run several worker processes, or containers, to use more cores.
 tier: B
 level: builder
 position: 1
@@ -11,12 +11,18 @@ prereqs: [os-m7-asyncio-event-loop]
 see_also: [os-m7-gil, backend-m5-def-vs-async-def]
 as_of: 2026-12
 sources:
-- title: ASGI specification
+- title: 'ASGI docs, "ASGI (Asynchronous Server Gateway Interface) Specification" (version 3.0, March 2019)'
   url: https://asgi.readthedocs.io/en/latest/specs/main.html
-- title: Uvicorn docs, Deployment
+- title: 'ASGI docs, "HTTP & WebSocket ASGI Message Format" (version 2.5, 5 June 2024)'
+  url: https://asgi.readthedocs.io/en/latest/specs/www.html
+- title: 'ASGI docs, "Lifespan Protocol" (version 2.0, March 2019)'
+  url: https://asgi.readthedocs.io/en/latest/specs/lifespan.html
+- title: 'Uvicorn docs, "Deployment - Uvicorn" (undated page, read 16 Dec 2026)'
   url: https://uvicorn.dev/deployment/
-- title: FastAPI docs, Server workers
+- title: 'FastAPI docs, "Server Workers - Uvicorn with Workers" (undated page, read 16 Dec 2026)'
   url: https://fastapi.tiangolo.com/deployment/server-workers/
+- title: 'PyPI, "uvicorn-worker" (version 0.4.0, 20 September 2025)'
+  url: https://pypi.org/project/uvicorn-worker
 
 question: "You run `uvicorn main:app` on a 4-core virtual machine. Under load, requests queue up while the machine's CPU sits near 25%. What is Uvicorn doing, and what would you change?"
 
@@ -26,7 +32,7 @@ idea:
 
     The app awaits `receive()` to read the request body and calls `send()` with events to reply. For HTTP that is `http.response.start` with the status and headers, then `http.response.body`. FastAPI, through Starlette, is one such callable, and **Uvicorn** is the server that calls it.
 
-    One Uvicorn process runs one event loop, and Python code in it uses one core at a time. To use four cores you run four **worker processes**, each with its own loop and its own copy of the app.
+    A plain `uvicorn main:app` is a **single process**. FastAPI's docs say that to use multiple cores you run several **worker processes** in parallel, each with its own copy of the app.
   figure:
     kind: flow
     alt: "How a request reaches FastAPI. The client sends bytes over TCP. Uvicorn parses the HTTP request and builds the scope dict. It calls the FastAPI app with scope, receive and send. The app sends a response start event and a body event. Uvicorn writes the response bytes to the socket."
@@ -54,41 +60,45 @@ analogy:
 
 example:
   text: |-
-    The figure is a complete ASGI app with no framework. It reads the body, then sends the two response events.
+    The figure is a complete ASGI app with no framework. It reads body events until `more_body` is false, then sends the two response events.
 
-    Run under Uvicorn, `curl -d hello` got back `got 5 bytes`. FastAPI does the same steps, adding routing, validation and dependency injection.
+    Run under Uvicorn, `curl -d hello` got back `got 5 bytes`, and an empty POST got `got 0 bytes`. A 300 kB upload arrived in several events, and a version that read only the first one reported 98,304 bytes.
   figure:
     kind: code
-    alt: "A raw ASGI app. It checks that the scope type is http, awaits receive to get the request event and its body, then calls send with an http.response.start event holding status 200 and a content-type header, and send again with an http.response.body event whose body says how many bytes were received."
-    caption: "Ran under Uvicorn 0.58.0 and Starlette's TestClient, 16 Dec 2026."
+    alt: "A raw ASGI app. It returns early unless the scope type is http. It loops, awaiting receive and adding each event's body to a bytes buffer, until an event has no more_body. Then it calls send with an http.response.start event holding status 200 and a content-type header, and send again with an http.response.body event whose body says how many bytes were received."
+    caption: "Ran under Uvicorn 0.58.0 on 16 Dec 2026, in a separate install, not this repo's backend/.venv. Also tested with an empty body, non-ASCII bytes and a chunked upload."
     lang: python
     code: |-
       async def app(scope, receive, send):
-          assert scope["type"] == "http"
-          event = await receive()     # {"type": "http.request"}
-          body = event.get("body", b"")
+          if scope["type"] != "http":    # lifespan or websocket
+              return
+          body = b""
+          while True:
+              event = await receive()    # http.request, in chunks
+              body += event.get("body", b"")
+              if not event.get("more_body"):
+                  break
           await send({"type": "http.response.start", "status": 200,
                       "headers": [(b"content-type", b"text/plain")]})
           await send({"type": "http.response.body",
                       "body": b"got %d bytes" % len(body)})
 
 visual:
-  intro: "Three common ways to run the same FastAPI app. Each still runs one event loop per process."
+  intro: "Four ways to run the same FastAPI app, and what each source says about them."
   figure:
     kind: table
-    alt: "Ways to run a FastAPI app. uvicorn with --workers 4: four processes on one machine, and Uvicorn restarts a worker that dies. Gunicorn with the Uvicorn worker class: four processes managed by Gunicorn, for teams that already use Gunicorn. One Uvicorn process per container: the cluster runs many containers and restarts failed ones. uvicorn with --reload: one process that restarts on code changes, for development only."
-    caption: "From the Uvicorn and FastAPI deployment docs, December 2026."
+    alt: "Ways to run a FastAPI app. uvicorn with --workers 4: Uvicorn's own process manager runs the workers and restarts any that die. Gunicorn with the uvicorn_worker.UvicornWorker class from the uvicorn-worker package: Gunicorn runs the workers. One Uvicorn process per container: FastAPI's docs suggest this on Kubernetes. uvicorn with --reload: Uvicorn's docs call it mutually exclusive with --workers."
+    caption: "From Uvicorn's Deployment page, FastAPI's Server Workers page and the uvicorn-worker page on PyPI, read 16 Dec 2026."
     tables:
-    - title: setup vs when to use it
-      columns: [setup, who restarts a dead worker, use when]
+    - title: setup vs who runs workers
+      columns: [setup, who runs the workers, what the docs say]
       rows:
-      - cells: ["uvicorn --workers 4", Uvicorn itself, one VM or bare server]
-      - cells: ["gunicorn -k uvicorn_worker.UvicornWorker", Gunicorn, you already run Gunicorn]
-        note: package uvicorn-worker
-      - cells: [one process per container, Kubernetes or similar, a cluster scales copies]
-      - cells: ["uvicorn --reload", nobody, development only]
-        note: ignores --workers
-      highlight: [use when]
+      - cells: ["uvicorn --workers 4", Uvicorn itself, restarts workers that die]
+      - cells: ["gunicorn -k uvicorn_worker.UvicornWorker", Gunicorn, from uvicorn-worker]
+        note: "uvicorn.workers: deprecated"
+      - cells: [one process per container, the cluster, FastAPI's Kubernetes advice]
+      - cells: ["uvicorn --reload", one process, not with --workers]
+      highlight: [who runs the workers]
   predict:
   - prompt: "You start `uvicorn main:app --workers 2`. A bug makes one worker process crash. What happens to the server?"
     choices:
@@ -96,18 +106,18 @@ visual:
     - The other worker takes over the dead worker's open requests
     - The whole server stops until someone restarts it
     answer: 0
-    reveal: "Killing one worker during a test logged `Child process died` and then `Started server process` with a new process ID. Requests that were in flight on the dead worker failed, so clients should retry idempotent calls."
+    reveal: "Uvicorn's docs say its process manager restarts child processes that die unexpectedly. Killing one worker during a test logged `Child process died` and then `Started server process` with a new process ID."
   - prompt: "An endpoint counts calls in a module-level variable, `hits += 1`. With `--workers 2`, eight requests arrive one after another. What do the replies show?"
     choices:
     - Two process IDs, each counting its own hits, about 4 each
     - One counter that reaches 8
     - Two counters that both reach 8
     answer: 0
-    reveal: "Each worker is a separate process with its own memory, so each has its own `hits`. In a test the replies alternated between two process IDs and each reached 4. Shared state such as rate limits or sessions belongs in Redis or a database."
+    reveal: "Each worker is a separate process with its own memory, so each has its own `hits`. In a test the replies alternated between two process IDs and each reached 4. Keep shared state such as rate limits or sessions in Redis or a database."
 
 real_life:
   use: |-
-    On a single server, teams often run `uvicorn main:app --workers N` with N near the number of cores, behind a proxy such as Nginx. On Kubernetes, FastAPI's docs suggest one Uvicorn process per container and letting the cluster run more copies. The cluster then restarts and balances them.
+    On one server you can run `uvicorn main:app --workers N`, and Uvicorn's docs recommend a proxy such as Nginx in front for extra resilience. On Kubernetes, FastAPI's docs say you will probably not want workers, and suggest a single Uvicorn process per container instead.
   story:
     label: illustrative
     text: |-
@@ -124,14 +134,14 @@ checks:
   - An error, and the server does not start
   - One process that restarts on file changes, because Uvicorn ignores `--workers` when reloading
   answer: 2
-  explanation: "Uvicorn printed `\"workers\" flag is ignored when reloading is enabled` and started a single server process. `--reload` watches files, which is for development only."
-- prompt: "Why does FastAPI's documentation suggest one Uvicorn process per container on Kubernetes, rather than `--workers 4` inside each container?"
+  explanation: "Uvicorn's docs call `--reload` and `--workers` mutually exclusive. In a test, Uvicorn printed `\"workers\" flag is ignored when reloading is enabled` and started a single server process."
+- prompt: "You deploy the app on Kubernetes. What do FastAPI's Server Workers docs suggest for each container?"
   choices:
-  - Because Uvicorn cannot run more than one worker in a container
-  - Because the cluster already starts, restarts and balances copies, and one process per container makes that, and resource limits, simpler
-  - Because Kubernetes runs async code faster than Uvicorn
-  answer: 1
-  explanation: "With a cluster, replication is the cluster's job. One process per container gives each copy its own health checks, resource limits and restarts, instead of a second process manager hidden inside each pod."
+  - Set `--workers` to the node's core count in every container
+  - Run Gunicorn with four Uvicorn workers in every container
+  - Run a single Uvicorn process per container, without workers
+  answer: 2
+  explanation: "The docs say that on Kubernetes you will probably not want workers, and run a single Uvicorn process per container. They also say workers mainly help with replication, the number of processes running, which the cluster provides by running more containers."
 
 deck:
 - level: core
@@ -139,38 +149,38 @@ deck:
   weak: ASGI is a faster version of HTTP.
   s15: "ASGI is the interface between Python servers and apps: an async `app(scope, receive, send)`. Uvicorn parses HTTP, builds the scope, calls FastAPI, and writes the events it sends back."
   s45: |-
-    ASGI defines how a server talks to an async Python app. The app is a callable taking `scope`, a dict about the connection, plus `receive` and `send`. Uvicorn reads bytes from the socket, parses HTTP, builds the scope and calls the app. FastAPI, on Starlette, routes the request, runs your code and sends a response start event and body events, which Uvicorn turns back into bytes. Unlike WSGI, ASGI is async and also carries WebSockets and lifespan events.
+    ASGI defines how a server talks to an async Python app. The app is a callable taking `scope`, a dict about the connection, plus `receive` and `send`. Uvicorn parses HTTP, builds the scope and calls the app, which reads the body as `http.request` events. FastAPI, on Starlette, routes the request, runs your code and sends `http.response.start` and then body events, which Uvicorn turns back into bytes. Unlike WSGI, which is tied to one request and one response, ASGI also carries WebSockets and lifespan events.
   followup:
     question: What is the lifespan protocol?
-    answer: "A separate scope of type `lifespan` that the server sends at startup and shutdown. FastAPI uses it to run your startup and shutdown code, such as opening a connection pool."
+    answer: "A scope of type `lifespan` that lasts as long as the event loop. The server sends a startup event before it accepts connections and a shutdown event after it closes them, so the app can open and close things such as a connection pool."
 - level: tradeoff
   question: How many Uvicorn workers should you run, and where?
   weak: As many as possible, more workers is always faster.
-  s15: "About one per core on a single machine, because each runs one event loop. On a cluster, run one process per container and let the cluster add copies."
+  s15: "On one machine, I start near one worker per core and adjust from load tests. On Kubernetes, one Uvicorn process per container, as FastAPI's docs suggest, and the cluster adds copies."
   s45: |-
-    One worker uses roughly one core for Python code, so on a single machine I start near the core count and adjust from load tests. More workers cost memory, since each loads the whole app, and they share nothing in memory. On Kubernetes I run one Uvicorn process per container, and the cluster handles copies, restarts and balancing. Gunicorn with the uvicorn-worker package is the option for teams already running Gunicorn.
+    A plain Uvicorn run is one process, and workers are how you use more cores on one machine, so I start near the core count and adjust from load tests. Each worker is a separate process with its own copy of the app, so they share nothing in memory. On Kubernetes I follow FastAPI's docs and run a single Uvicorn process per container, scaling by adding containers. Gunicorn can also run the workers, through the uvicorn-worker package.
   followup:
-    question: Why would a worker use less than a full core?
-    answer: "Most API time is spent waiting on I/O, so a worker may need several hundred concurrent requests to keep a core busy. If CPU stays low while latency rises, look for a blocked loop or a slow dependency, not a lack of workers."
+    question: CPU stays low while latency rises. Should you add workers?
+    answer: "Not first. Low CPU with slow replies points to waiting, such as a blocked event loop or a slow dependency, and more workers only add more copies of the same wait."
 
 resources:
-- title: Uvicorn docs, Deployment
+- title: 'Uvicorn docs, "Deployment - Uvicorn" (undated page, read 16 Dec 2026)'
   url: https://uvicorn.dev/deployment/
   kind: docs
   level: builder
   minutes: 15
-- title: FastAPI docs, Server workers
+- title: 'FastAPI docs, "Server Workers - Uvicorn with Workers" (undated page, read 16 Dec 2026)'
   url: https://fastapi.tiangolo.com/deployment/server-workers/
   kind: docs
   level: builder
   minutes: 10
 
 deeper:
-  summary: "Graceful restarts with signals, why uvicorn.workers moved to its own package, and WSGI apps behind an ASGI server."
+  summary: "Graceful restarts with signals, the uvicorn-worker package for Gunicorn, and WSGI apps behind an ASGI server."
   minutes: 4
   text: |-
-    Uvicorn's process manager handles signals. `SIGHUP` restarts the workers gracefully, for example after a deploy, and `SIGTTIN` and `SIGTTOU` add or remove one worker.
+    Uvicorn's process manager handles signals. `SIGHUP` restarts the workers one at a time with no dropped requests, and `SIGTTIN` and `SIGTTOU` add or remove one worker. Uvicorn's docs note these signals are not supported on Windows.
 
-    Gunicorn ran Uvicorn through `uvicorn.workers.UvicornWorker` for years. Uvicorn's docs now mark that module as deprecated and point to the separate `uvicorn-worker` package, which provides `uvicorn_worker.UvicornWorker`.
+    Uvicorn's docs still show Gunicorn running `uvicorn.workers.UvicornWorker`, but mark that module as deprecated. They point to the separate `uvicorn-worker` package, whose PyPI page uses `uvicorn_worker.UvicornWorker`.
 
-    WSGI, the older standard used by Flask and Django's sync mode, calls a plain function per request and has no way to hold a WebSocket open. ASGI servers can run WSGI apps through an adapter, with each call on a thread.
+    The ASGI spec says WSGI is tied to the HTTP request and response cycle, so it cannot carry WebSockets. WSGI apps are synchronous, and the spec says an ASGI server must run them in a threadpool to serve them.
