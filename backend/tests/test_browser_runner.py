@@ -151,6 +151,53 @@ def test_threads_fail_as_a_result_in_the_browser(pyodide_like):
     assert out["results"][0]["error"]["message"] == "can't start new thread"
 
 
+def test_a_too_slow_big_test_is_too_slow_without_a_timer(pyodide_like, monkeypatch):
+    q = question("bubble-sort")
+    real = time.perf_counter
+    calls = {"n": 0}
+
+    def slow_clock():  # the learner's big-test call looks 100 s long; nothing else changes
+        calls["n"] += 1
+        return real() + (100.0 if calls["n"] >= 4 else 0.0)
+
+    monkeypatch.setattr(harness.time, "perf_counter", slow_clock)
+    big = browser(runner_type="python_trace", code=q["solution"]["code"], function=q["function"], tests=q["tests"],
+                  scale={**q["scale"], "reference": q["solution"]["code"]}, only="scale")
+    assert big["scale"]["too_slow"] and not big["scale"]["passed"]
+
+
+def test_practical_trace_is_its_own_call(pyodide_like):
+    q = question("pandas-groupby-aggregations")
+    code = q["solution"]["code"]
+    first = browser(runner_type="python_practical", code=code, function=q["function"], tests=q["tests"],
+                    trace_test_index=None)
+    assert first["results"] and first["trace"] is None
+    traced = browser(runner_type="python_practical", code=code, function=q["function"], tests=q["tests"],
+                     trace_test_index=q.get("visualize_test", 0), max_steps=200, auto_first_failure=True,
+                     only="trace", results=first["results"])
+    assert set(traced) == {"trace"} and traced["trace"]["steps"]
+
+
+def test_nan_and_infinity_come_back_as_json(pyodide_like):
+    out = browser(runner_type="python_practical", code="def solve():\n    return float('nan')\n",
+                  function={"name": "solve"}, tests=[{"args": [], "expected": 1.0}])
+    assert out["results"][0]["actual"] is None and not out["results"][0]["passed"]
+
+
+def test_isolation_undoes_what_a_run_changed(tmp_path):
+    # Reloading the runner modules is left out here: this test runs in the test process itself.
+    import builtins
+    import sys
+
+    limit, path = sys.getrecursionlimit(), list(sys.path)
+    with browser_entry._isolated(True, reload_runner=False):
+        sys.setrecursionlimit(limit + 123)
+        sys.path.append(str(tmp_path))
+        builtins.learner_added = 1
+    assert sys.getrecursionlimit() == limit and sys.path == path
+    assert not hasattr(builtins, "learner_added")
+
+
 # -- POST /api/questions/<slug>/browser-run ------------------------------------------------------
 
 
@@ -188,7 +235,8 @@ def test_browser_run_checks_the_counts_and_the_runner(client):
     assert r.status_code in (400, 409)  # 409 if its lessons come first; either way nothing runs
 
 
-def test_browser_run_works_on_the_hosted_site(client, monkeypatch):
+def test_browser_run_is_paused_on_the_hosted_site(client, monkeypatch):
+    # Until the owner turns the browser runner on there: a post alone must not mark a question solved.
     from uuid import uuid4
 
     from app.auth import optional_student
@@ -203,6 +251,19 @@ def test_browser_run_works_on_the_hosted_site(client, monkeypatch):
         assert client.post("/api/questions/bubble-sort/run", json={"code": "x"}).status_code == 503
         r = client.post("/api/questions/bubble-sort/browser-run",
                         json={"code": q["solution"]["code"], "passed_count": n, "total_count": n})
-        assert r.status_code == 200 and r.json()["progress"]["solved"]
+        assert r.status_code == 503
     finally:
         app.dependency_overrides.pop(optional_student, None)
+
+
+def test_a_file_that_fails_to_load_is_recorded_not_rejected(client):
+    # A practical file that raises while it loads ends with fatal_error and no test results.
+    q = next(yaml.safe_load(p.read_text()) for p in sorted(CONTENT.glob("*/*.yaml"))
+             if "runner_type: python_practical" in p.read_text())
+    out = browser(runner_type="python_practical", code="x = 1 / 0\n", function=q["function"], tests=q["tests"])
+    assert out["results"] == [] and out["fatal_error"]["type"] == "ZeroDivisionError"
+    r = client.post(f"/api/questions/{q['slug']}/browser-run",
+                    json={"code": "x = 1 / 0", "fatal_error": True, "passed_count": 0, "total_count": 0})
+    assert r.status_code in (200, 409)  # 409 only if its lessons come first
+    if r.status_code == 200:
+        assert not r.json()["progress"]["solved"]

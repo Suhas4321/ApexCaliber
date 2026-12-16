@@ -21,6 +21,8 @@ import {
   fatalResult,
   packagesFor,
   runLimitMs,
+  PRACTICAL_TRACE_MS,
+  scaleStopped,
   scaleTimedOut,
   startedAThread,
 } from './runPlan'
@@ -110,21 +112,31 @@ export async function runQuestionCode(opts: {
   }
 
   const visualize = body.visualize ?? true
+  const practical = opts.runnerType === 'python_practical'
+  const packages = packagesFor(opts.runnerType, body.code)
+  const traceArgs = {
+    trace_test_index: visualize ? traceIndex : null,
+    auto_first_failure: body.trace_test_index == null && !custom,
+  }
+  // Practical: the tests, then the trace in a call of its own, so a traced re-run that passes the
+  // time limit loses only the trace (the server keeps the results the same way).
   const outcome = await runInBrowser(
-    {
-      ...base,
-      code: body.code,
-      tests,
-      trace_test_index: visualize ? traceIndex : null,
-      auto_first_failure: body.trace_test_index === undefined && !custom,
-    },
-    packagesFor(opts.runnerType, body.code),
-    runLimitMs(opts.runnerType, tests.length, visualize),
+    { ...base, code: body.code, tests, ...traceArgs, ...(practical ? { trace_test_index: null } : {}) },
+    packages,
+    runLimitMs(opts.runnerType, tests.length, visualize && !practical),
   )
   if (outcome.kind === 'unavailable') return server()
   const raw = asRaw(outcome, tests)
   // Pyodide can't start threads; code that only does so at run time goes to the server.
-  if (startedAThread(raw.results)) return server()
+  if (startedAThread(raw)) return server()
+  if (practical && traceArgs.trace_test_index !== null && raw.results.length && !raw.compile_error && !raw.fatal_error) {
+    const traced = await runInBrowser(
+      { ...base, code: body.code, tests, ...traceArgs, only: 'trace', results: raw.results },
+      packages,
+      PRACTICAL_TRACE_MS,
+    )
+    if (traced.kind === 'done') raw.trace = (traced.result as { trace?: Trace | null }).trace ?? null
+  }
 
   const { passed, passedCount, totalCount } = countPassed(raw)
   let scale: ScaleResult | null = null
@@ -138,6 +150,7 @@ export async function runQuestionCode(opts: {
     )
     if (big.kind === 'done') scale = (big.result as { scale?: ScaleResult | null }).scale ?? null
     else if (big.kind === 'timeout') scale = scaleTimedOut(bigTest.n)
+    else if (big.kind === 'crashed') scale = scaleStopped(bigTest.n, big.message)
   }
 
   const recorded = await api.recordBrowserRun(slug, {
@@ -145,6 +158,7 @@ export async function runQuestionCode(opts: {
     target: body.target,
     custom,
     compile_error: Boolean(raw.compile_error),
+    fatal_error: Boolean(raw.fatal_error),
     passed_count: passedCount,
     total_count: totalCount,
   })

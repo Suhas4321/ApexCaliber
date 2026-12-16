@@ -82,9 +82,22 @@ export function scaleTimedOut(n: number): ScaleResult {
   return { n, passed: false, too_slow: true, runtime_ms: null, limit_ms: SCALE_MS, reference_ms: null, error: null, estimate: null }
 }
 
-/** Pyodide can't start a thread; code that does so only at run time goes to the server instead. */
-export function startedAThread(results: Array<{ error: { message?: string } | null }>): boolean {
-  return results.some((r) => r.error?.message === "can't start new thread")
+/** The runner stopped during the big test (for example a stack overflow in deep recursion). */
+export function scaleStopped(n: number, message: string): ScaleResult {
+  return { n, passed: false, too_slow: false, runtime_ms: null, limit_ms: null, reference_ms: null, error: `big test could not run: ${message}`, estimate: null }
+}
+
+const NO_THREAD = "can't start new thread"
+
+/** Pyodide can't start a thread; code that does so only at run time goes to the server. The error
+ * can come from a test, or from the file itself as it loads (compile_error or fatal_error). */
+export function startedAThread(out: {
+  compile_error?: { message?: string } | null
+  fatal_error?: { message?: string } | null
+  results: Array<{ error: { message?: string } | null }>
+}): boolean {
+  return out.compile_error?.message === NO_THREAD || out.fatal_error?.message === NO_THREAD
+    || out.results.some((r) => r.error?.message === NO_THREAD)
 }
 
 export function countPassed(out: { compile_error: unknown; results: Array<{ passed: boolean }> }) {

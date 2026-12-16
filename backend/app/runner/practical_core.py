@@ -331,11 +331,24 @@ async def run_worker_async(
     max_steps: int = 200,
     auto_first_failure: bool = False,
     trace_timeout_s: float = TRACE_TIMEOUT_S,
+    only: str | None = None,
+    results: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """The browser's practical run: the same result shape as the server's worker."""
+    """The browser's practical run: the same result shape as the server's worker.
+
+    The page makes two calls, so a traced re-run that passes the time limit can't take the test
+    results down with it (the server keeps them with its checkpoint): the tests first, with
+    ``trace_test_index=None``, then ``only="trace"`` with those ``results``, which returns
+    ``{"trace": ...}``."""
     target, early = prepare(code, function)
     if early is not None:
         return early
+    if only == "trace":
+        results = results or []
+        if not results or trace_test_index is None:
+            return {"trace": None}
+        index = trace_index(tests, results, trace_test_index, auto_first_failure)
+        return {"trace": await trace_one_test_async(target, tests, index, results, max_steps, trace_timeout_s)}
     results = await run_tests_async(target, tests)
     trace = None
     if results and trace_test_index is not None:

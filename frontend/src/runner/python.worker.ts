@@ -55,7 +55,11 @@ scope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   try {
     ready ??= boot(indexURL)
     py = await ready
-    if (packages.length) await py.loadPackage(packages)
+    if (packages.length) {
+      await py.loadPackage(packages)
+      // Import them now: a first pandas import takes seconds, which must not count against the run.
+      py.runPython('import numpy, pandas')
+    }
     await py.loadPackagesFromImports(String(payload.code ?? ''))
   } catch (e) {
     ready = null

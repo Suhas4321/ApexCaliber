@@ -33,6 +33,7 @@ import argparse
 import asyncio
 import json
 import re
+import signal
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -92,16 +93,30 @@ def browser_child() -> None:
         raise RuntimeError("can't start new thread")
 
     threading.Thread.start = no_thread
-    from app.runner import browser_entry, harness
 
-    harness._TIMER["ok"] = False
+    def no_timer(*_args):
+        raise AttributeError("no interval timer")
+
+    signal.setitimer = no_timer  # still true after browser_entry reloads harness between runs
+    from app.runner import browser_entry
+
+    browser_entry.ISOLATE = True  # one interpreter for every run, reset in between, as in the tab
+
+    def call(payload: dict) -> dict:
+        return json.loads(asyncio.run(browser_entry.run(json.dumps(payload))))
+
     for line in sys.stdin:
         c = json.loads(line)
         payload = {**c, "max_steps": 200, "auto_first_failure": True, "scale": None}
-        out = json.loads(asyncio.run(browser_entry.run(json.dumps(payload))))
+        if c["runner_type"] == "python_practical":  # the page's two calls: the tests, then the trace
+            out = call({**payload, "trace_test_index": None})
+            if out.get("results") and c["trace_test_index"] is not None:
+                out["trace"] = call({**payload, "only": "trace", "results": out["results"]}).get("trace")
+        else:
+            out = call(payload)
         results = out.get("results") or []
         if c["scale"] and results and all(r["passed"] for r in results):  # the worker's second call
-            big = json.loads(asyncio.run(browser_entry.run(json.dumps({**payload, "scale": c["scale"], "only": "scale"}))))
+            big = call({**payload, "scale": c["scale"], "only": "scale"})
             out["scale"] = big.get("scale")
         print(json.dumps(out, default=repr), flush=True)
 

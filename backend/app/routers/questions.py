@@ -206,9 +206,13 @@ BROWSER_LANGUAGE = "py-browser"  # marks a browser run in Submission.language, n
 @router.post("/{slug}/browser-run", response_model=BrowserRunOut)
 def record_browser_run(slug: str, body: BrowserRunIn, session: Session = Depends(get_session),
                        user_id: str = Depends(require_student)):
-    """Record a run the browser runner (Pyodide, Phase 4) did. Works on the hosted site too,
+    """Record a run the browser runner (Pyodide, Phase 4) did. Paused on the hosted site
     because no learner code runs on the server. The counts are the browser's: a pass here marks
     the practice done but proves nothing that matters, same as any client-side check."""
+    if settings.app_mode == "hosted":
+        # Paused with the server runner until the owner turns the browser runner on there:
+        # otherwise anyone could post a pass for a question they never ran.
+        raise HTTPException(503, "Code execution is unavailable until isolated runners are deployed")
     question = _question(session, slug, user_id)
     _require_lessons(session, question, slug, user_id)
     content = _content(question)
@@ -216,7 +220,8 @@ def record_browser_run(slug: str, body: BrowserRunIn, session: Session = Depends
     if runner_type not in BROWSER_RUNNERS:
         raise HTTPException(400, f"{runner_type} questions run on the server")
     _, tests, _, _ = _target_spec(content, body.target)
-    if not body.custom and not body.compile_error and body.total_count != len(tests):
+    stopped_early = body.compile_error or (body.fatal_error and body.total_count == 0)
+    if not body.custom and not stopped_early and body.total_count != len(tests):
         raise HTTPException(422, f"expected {len(tests)} test results, got {body.total_count}")
     if body.passed_count > body.total_count:
         raise HTTPException(422, "passed_count is larger than total_count")

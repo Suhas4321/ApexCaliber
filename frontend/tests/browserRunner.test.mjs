@@ -73,12 +73,27 @@ test('pandas loads only for practical code that uses it', () => {
 })
 
 test('a thread start that failed at run time is caught; other errors are not', () => {
-  assert.equal(P.startedAThread([{ error: { message: "can't start new thread" } }]), true)
-  assert.equal(P.startedAThread([{ error: { message: 'boom' } }, { error: null }]), false)
+  assert.equal(P.startedAThread({ results: [{ error: { message: "can't start new thread" } }] }), true)
+  assert.equal(P.startedAThread({ results: [{ error: { message: 'boom' } }, { error: null }] }), false)
 })
 
 test('counts: no tests or a compile error is never a pass', () => {
   assert.equal(P.countPassed({ compile_error: null, results: [] }).passed, false)
   assert.equal(P.countPassed({ compile_error: { type: 'SyntaxError' }, results: [] }).passed, false)
   assert.equal(P.countPassed({ compile_error: null, results: [{ passed: true }, { passed: true }] }).passed, true)
+})
+
+test('a thread started while the file loads is caught too, and threading.Timer is a thread', () => {
+  const err = { message: "can't start new thread" }
+  assert.equal(P.startedAThread({ compile_error: err, results: [] }), true)
+  assert.equal(P.startedAThread({ fatal_error: err, results: [] }), true)
+  assert.equal(plan({ code: 't = threading.Timer(0.1, f)' }).reason, 'threads')
+  assert.equal(plan({ code: '_thread.start_new_thread(f, ())' }).reason, 'threads')
+})
+
+test('a big test the runner could not finish says so', () => {
+  const s = P.scaleStopped(5000, 'The runner stopped.')
+  assert.equal(s.passed, false)
+  assert.equal(s.too_slow, false)
+  assert.equal(s.error, 'big test could not run: The runner stopped.')
 })

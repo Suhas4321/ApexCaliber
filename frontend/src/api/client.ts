@@ -95,7 +95,15 @@ export const api = {
   /** Records a run the browser runner did (src/runner/runQuestionCode.ts). */
   recordBrowserRun: (
     slug: string,
-    body: { code: string; target: string; custom: boolean; compile_error: boolean; passed_count: number; total_count: number },
+    body: {
+      code: string
+      target: string
+      custom: boolean
+      compile_error: boolean
+      fatal_error: boolean
+      passed_count: number
+      total_count: number
+    },
   ) => request<{ progress: Progress; unlocked_lessons: string[] }>(`/api/questions/${slug}/browser-run`, {
     method: 'POST',
     body: json(body),

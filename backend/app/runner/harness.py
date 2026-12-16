@@ -1011,7 +1011,13 @@ def run_scale(ns, spec, code, scale):
         out["error"] = f"{type(exc).__name__}: {exc}"
     finally:
         _set_timer(0)
-    out["runtime_ms"] = round((time.perf_counter() - start) * 1000, 1)
+    elapsed = time.perf_counter() - start
+    out["runtime_ms"] = round(elapsed * 1000, 1)
+    if not _TIMER["ok"] and not out["too_slow"] and out["error"] is None and elapsed > limit_s:
+        # No interval timer (Pyodide): the answer finished, but after the limit. Same verdict the
+        # server's timer gives: too slow, not passed.
+        out["too_slow"] = True
+        out["passed"] = False
 
     # Estimated growth: count the lines your code runs at N, 2N, 4N, 8N (independent of machine speed).
     base_n = int(scale.get("count_n", 50))

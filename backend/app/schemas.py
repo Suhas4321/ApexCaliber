@@ -120,6 +120,9 @@ class BrowserRunIn(BaseModel):
     target: str = Field(default="main", pattern=r"^(main|drill:[0-2])$")
     custom: bool = False
     compile_error: bool = False
+    # The run stopped before any test ran (an error while the file loaded): the server's runner
+    # records such a run with no test results too.
+    fatal_error: bool = False
     passed_count: int = Field(default=0, ge=0)
     total_count: int = Field(default=0, ge=0)
 
