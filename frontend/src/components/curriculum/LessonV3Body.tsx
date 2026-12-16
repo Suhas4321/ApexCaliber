@@ -44,9 +44,9 @@ import CorsPreflightSimulator, { type CorsConfig } from './CorsPreflightSimulato
 import TokenRotationSimulator, { type RotationConfig } from './TokenRotationSimulator'
 import EventLoopStarvationSimulator, { type StarvationConfig } from './EventLoopStarvationSimulator'
 import { v3Sections } from './sections'
+import { LEVEL_LABEL } from '../../lib/levels'
 import './curriculum.css'
 
-const LEVEL = { beginner: 'Beginner', builder: 'Builder', advanced: 'Advanced' } as const
 
 export default function LessonV3Body({
   c,
@@ -66,9 +66,9 @@ export default function LessonV3Body({
   return (
     <div className="cv-lesson">
       <p className="cv-meta">
-        <span className="cv-chip">{LEVEL[c.level]}</span>
+        <span className="cv-chip">{LEVEL_LABEL[c.level]}</span>
         <span>{c.minutes} min</span>
-        {c.fast_track && <span className="cv-chip cv-chip--key"><Star size={12} aria-hidden /> Fast track</span>}
+        {c.fast_track && <span className="cv-chip cv-chip--key"><Star size={12} aria-hidden /> Interview essential</span>}
         {c.as_of && <span>Checked {formatAsOf(c.as_of)}</span>}
       </p>
 
@@ -358,7 +358,7 @@ function Resources({ items }: { items: Resource[] }) {
         return (
           <li key={r.url}>
             <a href={r.url} target="_blank" rel="noreferrer" className="cv-resource">
-              <span className="cv-resource__k"><Icon size={14} aria-hidden /> {label} · {r.minutes} min · {LEVEL[r.level]}</span>
+              <span className="cv-resource__k"><Icon size={14} aria-hidden /> {label} · {r.minutes} min · {LEVEL_LABEL[r.level]}</span>
               <span className="cv-resource__t">{r.title} <ExternalLink size={13} aria-hidden /><span className="sr-only"> (opens in a new tab)</span></span>
             </a>
           </li>

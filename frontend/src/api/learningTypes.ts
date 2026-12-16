@@ -14,6 +14,11 @@ export type LessonStep = {
   summary: string
   position: number
   mastered: boolean
+  /** v3 lessons only; null for older lessons. Shown as Beginner / Core / Advanced (lib/levels.ts). */
+  level: Level | null
+  /** On the "Interview essentials" path. A fast-track lesson only waits for fast-track prerequisites. */
+  fast_track: boolean
+  minutes: number | null
   ready: boolean
   prerequisites: string[]
   prerequisite_details: Array<{ id: string; title: string; mastered: boolean }>

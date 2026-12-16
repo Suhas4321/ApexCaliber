@@ -20,6 +20,7 @@ import { DrawCheck } from '../design/motion'
 import { hostedAuthEnabled } from '../lib/auth'
 import { getCitadel, STUDIO_TRACKS } from '../lib/citadels'
 import { haptic } from '../lib/haptics'
+import { beginnerNudge } from '../lib/levels'
 
 export default function LessonPage() {
   const { lessonId = '' } = useParams()
@@ -184,6 +185,7 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
   const track = lesson.citadel_id
   const trackName = STUDIO_TRACKS.find((t) => t.id === track)?.title ?? getCitadel(track).shortName
   const ordered = path?.modules.flatMap((m) => m.lessons) ?? []
+  const startHere = beginnerNudge(path, v3?.level)
   const at = ordered.findIndex((l) => l.id === lesson.id)
   const prev = at > 0 ? ordered[at - 1] : null
   const next = at >= 0 ? ordered[at + 1] ?? null : null
@@ -301,6 +303,13 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
           {lesson.ready && lesson.prerequisite_details.length > 0 && (
             <p className="mt-4 text-[14px]" style={{ color: 'var(--ds-text-2)' }}>
               Builds on: {lesson.prerequisite_details.map((p, i) => <span key={p.id}>{i > 0 && ', '}<Link to={`/tracks/${track}/${p.id}`} style={{ color: 'var(--ds-accent-text)' }}>{displayTitle(p.title)}</Link></span>)}
+            </p>
+          )}
+          {startHere && startHere.id !== lesson.id && (
+            // Soft gate (Phase 2): a note on advanced lessons for someone new to the track, never a lock.
+            <p className="mt-4 border-l-2 pl-3 text-[14px]" style={{ borderColor: 'var(--ds-line-strong)', color: 'var(--ds-text-2)' }}>
+              This is an advanced lesson. It assumes the beginner and core lessons of {trackName}. New here?{' '}
+              <Link to={`/tracks/${track}/${startHere.id}`} className="font-[600]" style={{ color: 'var(--ds-accent-text)' }}>Start with {displayTitle(startHere.title)}</Link>
             </p>
           )}
         </header>

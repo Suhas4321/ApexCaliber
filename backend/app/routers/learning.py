@@ -36,6 +36,26 @@ def _mastered(session: Session, user_id: str | None = LOCAL_USER_ID) -> set[str]
         LessonProgress.user_id == user_id, LessonProgress.mastered.is_(True))))
 
 
+def _fast_track_ids(session: Session) -> set[str]:
+    """Lessons marked `fast_track: true` (the "Interview essentials" path)."""
+    return {lesson_id for lesson_id, content in session.execute(select(Lesson.id, Lesson.content))
+            if isinstance(content, dict) and content.get("fast_track") is True}
+
+
+def _gating_parents(lesson_id: str, parents: list[str], fast: set[str]) -> list[str]:
+    """The prerequisites that lock a lesson. A fast-track lesson only waits for prerequisites that are also
+    on the fast track; the others stay as "Builds on" suggestions, so the essentials path never hides
+    behind a lesson that is not on it. Every other lesson waits for all of its prerequisites."""
+    return [p for p in parents if p in fast] if lesson_id in fast else list(parents)
+
+
+def _lesson_meta(content: dict | None) -> dict:
+    """Level, fast-track flag and minutes for list views (v3 lessons; older lessons have none)."""
+    content = content if isinstance(content, dict) else {}
+    return {"level": content.get("level"), "fast_track": content.get("fast_track") is True,
+            "minutes": content.get("minutes")}
+
+
 def _ordered_prerequisites(session: Session, targets: list[str]) -> list[str]:
     """Return the full prerequisite chain with every parent before its child."""
     edges = session.execute(select(LessonPrerequisite.lesson_id, LessonPrerequisite.prerequisite_id)).all()
@@ -104,6 +124,7 @@ def learning_path(citadel_id: str, session: Session = Depends(get_session), user
     if not modules:
         raise HTTPException(404, "No authored learning path for this citadel yet")
     mastered = _mastered(session, user_id)
+    fast = _fast_track_ids(session)
     edges = session.execute(select(LessonPrerequisite.lesson_id, LessonPrerequisite.prerequisite_id)).all()
     parents: dict[str, list[str]] = {}
     for lesson_id, parent in edges:
@@ -131,9 +152,10 @@ def learning_path(citadel_id: str, session: Session = Depends(get_session), user
             "practice_challenges": practice_challenges,
             "lessons": [{"id": lesson.id, "title": lesson.title, "summary": lesson.summary,
                          "position": lesson.position, "mastered": lesson.id in mastered,
+                         **_lesson_meta(lesson.content),
                          "prerequisites": parents.get(lesson.id, []),
                          "prerequisite_details": [{"id": parent, "title": prerequisite_titles[parent], "mastered": parent in mastered} for parent in parents.get(lesson.id, [])],
-                         "ready": all(parent in mastered for parent in parents.get(lesson.id, []))}
+                         "ready": all(parent in mastered for parent in _gating_parents(lesson.id, parents.get(lesson.id, []), fast))}
                         for lesson in lessons],
         })
     return {"citadel_id": citadel_id, "modules": output}
@@ -182,10 +204,10 @@ def lesson_detail(lesson_id: str, session: Session = Depends(get_session), user_
     checks_done = len(set(progress.passed_checks or []) if progress else set()) == len(lesson.content.get("checks") or [])
     lab_done = lab_gate_open(session, user_id, lesson)
     return {"id": lesson.id, "module_id": lesson.module_id, "citadel_id": module.citadel_id, "title": lesson.title,
-            "summary": lesson.summary, "position": lesson.position, "content": content,
+            "summary": lesson.summary, "position": lesson.position, "content": content, **_lesson_meta(lesson.content),
             "prerequisites": list(parents),
             "prerequisite_details": [{"id": parent, "title": prerequisite_titles[parent], "mastered": parent in mastered} for parent in prerequisite_chain],
-            "ready": all(parent in mastered for parent in parents),
+            "ready": all(parent in mastered for parent in _gating_parents(lesson_id, list(parents), _fast_track_ids(session))),
             "passed_checks": progress.passed_checks if progress else [], "mastered": bool(progress and progress.mastered),
             "practice_questions": practice_questions, "practice_signals": practice_signals,
             "labs": labs_out, "mastery": {"checks_done": checks_done, "lab_done": lab_done}}
@@ -210,7 +232,7 @@ def check_lesson(lesson_id: str, check_index: int, body: CheckAnswer, session: S
     lesson_id = lesson.id  # an old id resolves to the lesson that replaced it
     parents = session.scalars(select(LessonPrerequisite.prerequisite_id).where(LessonPrerequisite.lesson_id == lesson_id)).all()
     mastered = _mastered(session, user_id)
-    if any(parent not in mastered for parent in parents):
+    if any(parent not in mastered for parent in _gating_parents(lesson_id, list(parents), _fast_track_ids(session))):
         raise HTTPException(409, "Complete the prerequisite lessons first")
     checks = lesson.content["checks"]
     if not 0 <= check_index < len(checks):

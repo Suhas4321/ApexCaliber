@@ -1,5 +1,5 @@
 /**
- * App sidebar (UI-2 step 4; UI_UX_PLAN § 2.1, decisions #7, #11 and #21). Logo, main pages, every track
+ * App sidebar (UI-2 step 4; UI_UX_PLAN § 2.1, decisions #7, #11 and #21). Logo, main pages, Interview essentials, every track
  * with its own icon (one accent colour, identity from the icon), tools, and the owner-only area.
  *
  * - A track opens like a dropdown to show its modules (click; hover only highlights). One open at a time.
@@ -10,7 +10,7 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { AnimatePresence, motion } from 'motion/react'
-import { BarChart3, BookOpen, ChevronRight, Code2, Database, Home, ListChecks, Lock, Menu, ScanSearch, Terminal, X } from 'lucide-react'
+import { BarChart3, BookOpen, ChevronRight, Code2, Database, Home, ListChecks, Lock, Menu, ScanSearch, Star, Terminal, X } from 'lucide-react'
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { api } from '../api/client'
@@ -96,6 +96,10 @@ export function AppSidebar({ rail, onNavigate }: { rail: boolean; onNavigate?: (
           {item(<Home size={18} />, 'Home', '/home', { current: pathname === '/home' })}
           {item(<Code2 size={18} />, 'Practice', '/practice', { current: pathname === '/practice' })}
           {item(<BarChart3 size={18} />, 'Progress', '/progress', { current: pathname === '/progress' })}
+
+          {/* Phase 2: the fast track across all tracks. Each track page still opens on the full syllabus. */}
+          {group('Interview prep')}
+          {item(<Star size={18} />, 'Interview essentials', '/essentials', { current: pathname === '/essentials' })}
 
           {group('Tracks')}
           {STUDIO_TRACKS.map((t) => {
