@@ -193,3 +193,97 @@ deeper:
     Chrome's two-minute exception only applies to cookies that had no `SameSite` attribute and got `Lax` by default. A cookie you set explicitly to `SameSite=Lax` never rides on a cross-site `POST`. That is one more reason to set the value yourself.
 
     Cookies are still specified by RFC 6265 (2011). Its update, `rfc6265bis`, describes `SameSite` and a `Lax` default, but as of December 2026 it waits in the RFC Editor queue without an RFC number. Say "browsers do" rather than "the standard requires".
+format: v3.1
+worked_scenario:
+  domain: team chat login
+  story:
+    label: illustrative
+    text: |-
+      A team chat app moves its login token out of `localStorage` and into a cookie. The security review asks two things: which flags the server sets, and when the browser sends the cookie from another site.
+
+      The program below answers both: a real FastAPI login route, then the browser's `SameSite` rule as a small function.
+  goal: Read the `Set-Cookie` header the login route sends, then check which cross-site requests would carry the cookie.
+  code: |-
+    from fastapi import FastAPI, Response
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+
+    @app.post("/login")
+    def login(response: Response):
+        response.set_cookie("session", "s-71", httponly=True,
+                            secure=True, samesite="lax")
+        return {"ok": True}
+
+    def sent_cross_site(samesite, method, top_level):
+        if samesite == "strict":
+            return False
+        if samesite == "lax":
+            return method == "GET" and top_level
+        return True
+
+    def main():
+        login_reply = TestClient(app).post("/login")
+        return {
+            "set_cookie": login_reply.headers["set-cookie"],
+            "link_click": sent_cross_site("lax", "GET", True),
+            "hidden_form": sent_cross_site("lax", "POST", True),
+            "strict_link": sent_cross_site("strict", "GET", True),
+        }
+  walkthrough:
+  - line: 8
+    note: "`httponly=True` hides the cookie from page scripts, so an injected script can't read the token the way it could read `localStorage`."
+  - line: 9
+    note: "`secure=True` keeps the cookie off plain HTTP, and `samesite=\"lax\"` limits when other sites can make the browser send it."
+  - line: 16
+    note: With `Lax`, another site's request carries the cookie only as a top-level navigation with a safe method, like a link click. A hidden form `POST` doesn't.
+  - line: 22
+    note: The header comes back as `session=s-71; HttpOnly; Path=/; SameSite=lax; Secure`. Every flag you set is there to check.
+practice_scenario:
+  domain: payroll portal
+  story:
+    label: illustrative
+    text: |-
+      A payroll portal's audit lists every `Set-Cookie` header the servers send. The team wants a check that names the safety flags each cookie is missing.
+  task: |-
+    Write `missing_flags(set_cookie)`. It gets one `Set-Cookie` header value.
+
+    Return the flags from `["HttpOnly", "Secure", "SameSite"]` that the header lacks, in that order. Flag names are case-insensitive, and only the attributes after the first `;` count, never the cookie's own name or value.
+  function:
+    name: missing_flags
+    params: [set_cookie]
+  starter: |-
+    def missing_flags(set_cookie):
+        missing = []
+        for flag in ["HttpOnly", "Secure", "SameSite"]:
+            if flag not in set_cookie:
+                missing.append(flag)
+        return missing
+  tests:
+  - name: all three flags present
+    args: ["session=s-71; HttpOnly; Path=/; SameSite=lax; Secure"]
+    expected: []
+  - name: Secure missing
+    args: ["session=s-71; HttpOnly; SameSite=Strict"]
+    expected: ["Secure"]
+  - name: lowercase flag names still count
+    args: ["session=s-71; httponly; secure; samesite=lax"]
+    expected: []
+  - name: a value that looks like a flag is not a flag
+    args: ["token=Secure; Path=/"]
+    expected: ["HttpOnly", "Secure", "SameSite"]
+  - name: an empty header lacks every flag
+    args: [""]
+    expected: ["HttpOnly", "Secure", "SameSite"]
+  hints:
+  - Split on `;`, drop the first part (the name and value), and strip spaces from the rest.
+  - Compare lowercased names, and take only the part before `=` from attributes such as `SameSite=lax`.
+  solution: |-
+    def missing_flags(set_cookie):
+        parts = set_cookie.split(";")[1:]
+        names = {p.strip().split("=")[0].lower() for p in parts}
+        missing = []
+        for flag in ["HttpOnly", "Secure", "SameSite"]:
+            if flag.lower() not in names:
+                missing.append(flag)
+        return missing
