@@ -240,3 +240,88 @@ practice:
   labs:
     transfer: lab-compat-loan-application
     review: lab-compat-pr-subscriptions
+format: v3.1
+worked_scenario:
+  domain: rolling deploy of a profile API
+  story:
+    label: illustrative
+    text: |-
+      During a rolling deploy, v2 servers start returning a `nickname` field. A mobile app sends that reply back on its next update, and it lands on a v1 server that has never heard of `nickname`.
+
+      The program below sends that body to two v1 models, then adds two prices the way JSON floats would.
+  goal: Validate a v2 body against a strict and a tolerant v1 model, then compare float money with integer cents.
+  code: |-
+    from pydantic import BaseModel, ConfigDict, ValidationError
+
+    class StrictV1(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        name: str
+
+    class TolerantV1(BaseModel):
+        model_config = ConfigDict(extra="ignore")
+        name: str
+
+    def accepts(model, payload):
+        try:
+            model.model_validate(payload)
+            return "ok"
+        except ValidationError as err:
+            return err.errors()[0]["type"]
+
+    def main():
+        from_v2 = {"name": "Ana", "nickname": "A"}
+        return {
+            "strict_v1": accepts(StrictV1, from_v2),
+            "tolerant_v1": accepts(TolerantV1, from_v2),
+            "float_total": 0.1 + 0.2,
+            "cents_total": 10 + 20,
+        }
+  walkthrough:
+  - line: 4
+    note: "`extra=\"forbid\"` turns any unknown key into a validation error, which FastAPI answers with `422`."
+  - line: 8
+    note: "`extra=\"ignore\"` is Pydantic's default. The unknown key is dropped and the request goes through."
+  - line: 21
+    note: The strict v1 model rejects the echoed body with `extra_forbidden`, so every app update fails until the deploy ends.
+  - line: 23
+    note: "`0.1 + 0.2` is `0.30000000000000004` as a float. Integer cents give exactly `30`."
+practice_scenario:
+  domain: grocery basket totals
+  story:
+    label: illustrative
+    text: |-
+      A grocery app sends prices as strings such as `"19.99"`. The server added them as floats, and some baskets came out one cent short.
+  task: |-
+    Write `total_cents(prices)`. Each price is a string of a whole number with up to two decimals, such as `"0.29"`, `"5.5"` or `"12"`.
+
+    Return the total in integer cents, exactly. Don't convert any price to a float.
+  function:
+    name: total_cents
+    params: [prices]
+  starter: |-
+    def total_cents(prices):
+        total = sum(float(p) for p in prices)
+        return int(total * 100)
+  tests:
+  - name: two small prices
+    args: [["0.10", "0.20"]]
+    expected: 30
+  - name: a price that floats can't hold exactly
+    args: [["0.29"]]
+    expected: 29
+  - name: whole numbers and one decimal
+    args: [["12", "5.5"]]
+    expected: 1750
+  - name: an empty basket
+    args: [[]]
+    expected: 0
+  hints:
+  - Split each price at the `.` into whole and fraction parts, for example with `str.partition`.
+  - Pad the fraction to two digits, so `"5"` after the point means 50 cents and an empty fraction means 0.
+  solution: |-
+    def total_cents(prices):
+        total = 0
+        for price in prices:
+            whole, _, frac = price.partition(".")
+            total += int(whole) * 100 + int((frac + "00")[:2])
+        return total
