@@ -249,3 +249,97 @@ practice:
   labs:
     transfer: lab-http-appointments
     review: lab-http-pr-orders
+format: v3.1
+worked_scenario:
+  domain: user profile settings
+  story:
+    label: illustrative
+    text: |-
+      A profile page saves edits through `PUT /profile`. A mobile client sends only the field the user changed, and users start losing their bios.
+
+      The program below runs the same one-field edit through `PATCH` and then through `PUT`, using a real FastAPI app.
+  goal: Send one changed field with PATCH, then with PUT, and compare what is left of the profile.
+  code: |-
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from pydantic import BaseModel
+
+    app = FastAPI()
+    profile = {"name": "Ana", "city": "Pune", "bio": "hi"}
+
+    class Profile(BaseModel):
+        name: str = ""
+        city: str = ""
+        bio: str = ""
+
+    @app.put("/profile")
+    def replace(body: Profile):
+        profile.clear()
+        profile.update(body.model_dump())
+        return profile
+
+    @app.patch("/profile")
+    def edit(body: Profile):
+        profile.update(body.model_dump(exclude_unset=True))
+        return profile
+
+    def main():
+        client = TestClient(app)
+        patched = client.patch("/profile", json={"city": "Goa"})
+        replaced = client.put("/profile", json={"city": "Delhi"})
+        return {"after_patch": patched.json(),
+                "after_put": replaced.json()}
+  walkthrough:
+  - line: 9
+    note: Every field has a default, so a body with one field still validates. That is what lets `PUT` quietly blank the rest.
+  - line: 15
+    note: "`PUT` replaces the whole resource: the old profile is cleared and the full model, defaults included, is written back."
+  - line: 21
+    note: "`exclude_unset=True` keeps only the fields the client actually sent, so `PATCH` changes the city and nothing else."
+  - line: 27
+    note: After `PUT` with only a city, the name and bio are empty strings. The data loss came from the method, not the client.
+practice_scenario:
+  domain: smart thermostat settings
+  story:
+    label: illustrative
+    text: |-
+      A thermostat app keeps one settings resource per home. The app sends `GET`, `PUT` and `PATCH` requests, and the server must apply each one with the right meaning.
+  task: |-
+    Write `apply_requests(state, requests)`. `state` is the settings dict; each request is `[method, body]`, applied in order.
+
+    `GET` changes nothing, `PUT` makes the settings exactly the body, and `PATCH` changes only the keys in the body. Return the final settings.
+  function:
+    name: apply_requests
+    params: [state, requests]
+  starter: |-
+    def apply_requests(state, requests):
+        settings = dict(state)
+        for method, body in requests:
+            if method in ("PUT", "PATCH"):
+                settings.update(body)
+        return settings
+  tests:
+  - name: PATCH keeps the other fields
+    args: [{"mode": "heat", "target": 21}, [["PATCH", {"target": 23}]]]
+    expected: {"mode": "heat", "target": 23}
+  - name: PUT replaces the whole resource
+    args: [{"mode": "heat", "target": 21}, [["PUT", {"target": 19}]]]
+    expected: {"target": 19}
+  - name: GET changes nothing
+    args: [{"mode": "heat", "target": 21}, [["GET", {}]]]
+    expected: {"mode": "heat", "target": 21}
+  - name: requests apply in order
+    args: [{"mode": "heat", "target": 21}, [["PUT", {"mode": "cool"}], ["PATCH", {"target": 18}]]]
+    expected: {"mode": "cool", "target": 18}
+  hints:
+  - Handle each method on its own branch. `PUT` and `PATCH` should not share one.
+  - For `PUT`, start from a copy of the body, so keys that weren't sent are gone.
+  solution: |-
+    def apply_requests(state, requests):
+        settings = dict(state)
+        for method, body in requests:
+            if method == "PUT":
+                settings = dict(body)
+            elif method == "PATCH":
+                settings.update(body)
+        return settings
