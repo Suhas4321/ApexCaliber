@@ -297,3 +297,36 @@ def test_program_helpers_named_test_are_not_run_as_tests():
     tests = "def test_add():\n    assert add(1, 2) == 3\n"
     run = run_program(src, entry=None, tests_source=tests)
     assert run["ok"] and [t["name"] for t in run["tests"]] == ["test_add"]
+
+
+# The engine files start with `from __future__ import annotations`. compile() must not pass that
+# on: traced and learner code then gets string annotations, and a Pydantic model whose field type
+# isn't a builtin fails to build ("is not fully defined") because the module isn't importable.
+PYDANTIC_SUBCLASS = textwrap.dedent('''
+    from pydantic import BaseModel, StrictBool
+
+    class Signup(BaseModel):
+        newsletter: bool
+
+    class StrictSignup(Signup):
+        newsletter: StrictBool
+
+    def main():
+        return StrictSignup(newsletter=True).newsletter
+''')
+
+
+def test_traced_code_keeps_real_annotations():
+    run = run_program("def main():\n    def f(x: int): pass\n    return f.__annotations__['x'] is int\n")
+    assert run["error"] is None and run["result"] is True
+    run = run_program(PYDANTIC_SUBCLASS)
+    assert run["error"] is None, run["error"]
+    assert run["result"] is True
+
+
+def test_learner_code_keeps_real_annotations():
+    from app.runner.practical_runner import run_practical
+
+    code = PYDANTIC_SUBCLASS.replace("def main():", "def solve(x):") + "\n"
+    run = run_practical(code, {"name": "solve"}, [{"args": [1], "expected": True}])
+    assert run["fatal_error"] is None and run["results"][0]["passed"], run

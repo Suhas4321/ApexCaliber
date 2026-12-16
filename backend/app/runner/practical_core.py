@@ -190,7 +190,8 @@ def prepare(code: str, function: dict[str, Any]):
         return None, _empty(compile_error=ast_err)
     sandbox = _sandbox()
     try:
-        exec(compile(code, "<user_code>", "exec"), sandbox)
+        # dont_inherit: keep this file's ``from __future__ import annotations`` out of learner code.
+        exec(compile(code, "<user_code>", "exec", dont_inherit=True), sandbox)
     except SyntaxError as exc:
         return None, _empty(compile_error={"type": "SyntaxError", "message": exc.msg, "line": exc.lineno,
                                            "offset": exc.offset})

@@ -611,7 +611,9 @@ def asgi_driver_module(tracer: ProgramTracer) -> types.ModuleType:
 
 def _compile(source: str, filename: str):
     try:
-        return compile(source, filename, "exec"), None
+        # dont_inherit: this file's ``from __future__ import annotations`` must not leak into the
+        # traced program, or its annotations become strings that Pydantic and FastAPI can't resolve.
+        return compile(source, filename, "exec", dont_inherit=True), None
     except SyntaxError as exc:
         return None, exc
 
