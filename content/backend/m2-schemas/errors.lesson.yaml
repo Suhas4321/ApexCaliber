@@ -195,3 +195,102 @@ deeper:
     FastAPI's `loc` starts with where the bad value was: `body`, `query`, `path` or `header`. A JSON pointer only makes sense for the body, so a fuller handler reports `{"parameter": "limit"}` for query errors instead.
 
     RFC 9457's own validation example uses `HTTP/1.1 422 Unprocessable Content`, the name from RFC 9110. Some client libraries still print the older name, "Unprocessable Entity", for the same code.
+format: v3.1
+worked_scenario:
+  domain: prepaid payments API
+  story:
+    label: illustrative
+    text: |-
+      A payments route fails when the balance is too low. Today it raises a bare exception, and the app shows "Something went wrong".
+
+      The program below gives that failure one Problem Details shape, like the out-of-credit example in RFC 9457.
+  goal: Pay more than the balance and read the status, the content type and the problem `type` the client gets.
+  code: |-
+    from fastapi import FastAPI, Request
+    from fastapi.responses import JSONResponse
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    PROBS = "https://example.com/probs/"
+
+    class OutOfCredit(Exception):
+        def __init__(self, balance, cost):
+            self.balance, self.cost = balance, cost
+
+    @app.exception_handler(OutOfCredit)
+    async def out_of_credit(request: Request, exc: OutOfCredit):
+        detail = f"Balance {exc.balance}, cost {exc.cost}"
+        problem = {"type": PROBS + "insufficient-funds",
+                   "title": "Not enough credit",
+                   "status": 403, "detail": detail}
+        return JSONResponse(problem, status_code=403,
+                            media_type="application/problem+json")
+
+    @app.post("/payments")
+    def pay(cost: int):
+        balance = 300
+        if cost > balance:
+            raise OutOfCredit(balance, cost)
+        return {"paid": cost}
+
+    def main():
+        reply = TestClient(app).post("/payments?cost=500")
+        body = reply.json()
+        return [reply.status_code, reply.headers["content-type"],
+                body["type"].removeprefix(PROBS), body["detail"]]
+  walkthrough:
+  - line: 8
+    note: A named exception says what went wrong in business terms. The route raises it and stays free of response details.
+  - line: 15
+    note: "`type` is a URL that names the kind of problem. Programs branch on it, so it must never change."
+  - line: 18
+    note: The handler keeps the HTTP status right and sets the media type `application/problem+json`.
+  - line: 31
+    note: The client gets `403`, `application/problem+json` and the type `insufficient-funds`. The `detail` text is for people and may change.
+practice_scenario:
+  domain: mobile banking app
+  story:
+    label: illustrative
+    text: |-
+      A banking app picked its next screen by searching the error's `detail` text. After the API team reworded one message, the app stopped offering top-ups.
+  task: |-
+    Write `next_step(status, problem)`. `problem` is the error body as a dict, and it may have no `type`.
+
+    The type ending `/insufficient-funds` gives `"offer_top_up"`, and the type ending `/card-expired` gives `"ask_new_card"`. For any other type, fall back to the status: `500` or above gives `"retry_later"`, and anything else gives `"show_message"`.
+  function:
+    name: next_step
+    params: [status, problem]
+  starter: |-
+    def next_step(status, problem):
+        detail = problem.get("detail", "")
+        if "funds" in detail:
+            return "offer_top_up"
+        if "expired" in detail:
+            return "ask_new_card"
+        return "show_message"
+  tests:
+  - name: a known type wins over its wording
+    args: [403, {"type": "https://example.com/probs/insufficient-funds", "detail": "Balance 300, cost 500"}]
+    expected: offer_top_up
+  - name: an expired card
+    args: [402, {"type": "https://example.com/probs/card-expired", "detail": "Your card is out of date"}]
+    expected: ask_new_card
+  - name: an unknown type falls back to the status
+    args: [409, {"type": "https://example.com/probs/limit-reached", "detail": "Your funds are fine"}]
+    expected: show_message
+  - name: a server error with no type
+    args: [503, {"title": "Service Unavailable"}]
+    expected: retry_later
+  hints:
+  - Read `problem.get("type", "")`, never `detail`. Wording changes; type URLs don't.
+  - "`str.endswith` matches the last part of a type URL."
+  solution: |-
+    def next_step(status, problem):
+        kind = problem.get("type", "")
+        if kind.endswith("/insufficient-funds"):
+            return "offer_top_up"
+        if kind.endswith("/card-expired"):
+            return "ask_new_card"
+        if status >= 500:
+            return "retry_later"
+        return "show_message"
