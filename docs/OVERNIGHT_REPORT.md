@@ -8,8 +8,9 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 ## NOW
 
 **Step 1, joining PR.** Branch `integrate/backend-local-leads`, PR base `local-main`.
-Joins the GitHub backend track (M1–M5) into the local track, which leads. Remaining work: the
-lab test that fails under load, `/code-review`, the design skills, then the PR.
+Joins the GitHub backend track (M1–M5) into the local track, which leads. The joining work is
+committed and the lab test that failed under load is fixed at its cause (see Log). Remaining:
+`/code-review`, the design skills, then the PR.
 Depends on: nothing.
 
 ## NEXT
@@ -58,3 +59,4 @@ is not rewritten. Depends on step 1.
 ## Log
 
 - 19:10 UTC: plan written. Step 1 under way.
+- 19:30 UTC: flaky lab test fixed. Cause: SIGALRM landing inside asyncio's own callback code was swallowed by `asyncio.Handle._run`, so the scenario hung until the runner's wall clock. Fix in `lab_harness.py` plus `tests/test_lab_harness_alarm.py`; 48 of 48 runs pass under load, about 1 in 4 failed before.
