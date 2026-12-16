@@ -298,3 +298,60 @@ def test_m1_practice_runs_bad_answers_are_results(client, slug, code):
     r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
     assert r.status_code == 200, r.text
     assert r.json()["passed"] is False
+
+
+# ── step 7c: backend M2 (schemas) in v3.1 ──
+
+SCHEMAS = CONTENT / "backend/m2-schemas"
+M2_V3_1 = ["dto-separation", "encoding-formats-compat", "errors", "response-model", "schema-evolution", "validators"]
+
+
+def _plain(value):
+    """A trace result with its `$dict` wrappers turned back into dicts."""
+    if isinstance(value, dict) and "$dict" in value:
+        return {k: _plain(v) for k, v in value["$dict"]}
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    return value
+
+
+def _m2_result(slug: str):
+    return _plain(json.loads(trace_path(SCHEMAS / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_m2_worked_programs_end_with_the_results_the_lessons_describe():
+    assert _m2_result("dto-separation") == [201, {"id": 1, "email": "ana@example.com", "status": "pending"}]
+    assert _m2_result("encoding-formats-compat") == {
+        "strict_v1": "extra_forbidden", "tolerant_v1": "ok", "float_total": 0.1 + 0.2, "cents_total": 30}
+    assert _m2_result("errors") == [403, "application/problem+json", "insufficient-funds", "Balance 300, cost 500"]
+    assert _m2_result("response-model") == {
+        "without_model": ["email", "id", "is_admin", "password_hash"], "with_model": ["email", "id"]}
+    assert _m2_result("schema-evolution") == {
+        "old_app": {"full_name": "Ana", "locale": "en"}, "new_app": {"full_name": "Ana Silva", "locale": "pt"}}
+    # needs real annotations in traced code (StrictBool on a subclassed model)
+    assert _m2_result("validators") == {"young": 422, "lax": {"newsletter": True}, "strict": 422}
+
+
+@pytest.mark.parametrize("slug", M2_V3_1)
+def test_m2_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((SCHEMAS / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]}).json()
+    assert solved["passed"] is True and solved["passed_count"] == solved["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]}).json()
+    assert started["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("dto-separation", ""),                                                                       # empty code
+    ("encoding-formats-compat", "def total_cents(prices):\n    return '三十'"),                     # non-ASCII
+    ("errors", "def next_step(status, problem):\n    return status + problem"),                     # raises TypeError
+    ("response-model", "def public_fields(row, fields):\n    return fields[0]"),                   # returns a str
+    ("schema-evolution", "def read_workout(payload):\n    return payload['missing']"),           # raises KeyError
+    ("validators", "def rsvp_errors(form, extra):\n    return []"),                              # wrong signature
+])
+def test_m2_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((SCHEMAS / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
