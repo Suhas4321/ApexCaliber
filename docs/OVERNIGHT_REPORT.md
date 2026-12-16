@@ -63,7 +63,7 @@ edited each time a PR opens or a step finishes.
 | 3a | [#19](https://github.com/Suhas4321/ApexCaliber/pull/19) `spike/phase1-tracer-test-joined` | `fix/backend-local-seven-rules` | ready |
 | 3b | [#20](https://github.com/Suhas4321/ApexCaliber/pull/20) `feat/phase2-fast-track-levels-joined` | `spike/phase1-tracer-test-joined` | ready |
 | 4 | [#21](https://github.com/Suhas4321/ApexCaliber/pull/21) `feat/phase3-trace-engine-v2` | `feat/phase2-fast-track-levels-joined` | ready |
-| 5 | (opening) `feat/phase4-browser-runner` | `feat/phase3-trace-engine-v2` | ready |
+| 5 | #22 `feat/phase4-browser-runner` | `feat/phase3-trace-engine-v2` | ready |
 
 ## Log
 
@@ -79,6 +79,7 @@ edited each time a PR opens or a step finishes.
 - 21:18 UTC: step 4 built on `feat/phase3-trace-engine-v2`: trace engine v2, real practical traces, trace player lanes and printed output, golden traces for the 5 spike programs (31 tests). `/code-review`: 10 findings, 10 fixed. Left for later and added to THEN: SQL clause-by-clause traces.
 - 21:28 UTC: step 4 PR opened, #21, base `feat/phase2-fast-track-levels-joined`, ready. The PR body gives the spike's result for each of the 5 programs: FastAPI's thread pool for plain `def` endpoints does not work in Pyodide, so that trace is made on the server at build time and played in the browser.
 - 22:05 UTC: step 5 built on `feat/phase4-browser-runner`: DSA and practical code runs in Pyodide in a Web Worker first (D2), with the server's step cap and time limits (D4); `POST /api/questions/<slug>/browser-run` records the counts. Parity script: 1242 cases, 0 differ, 5 skipped as server-only. `/code-review`: 10 findings, 10 fixed. The hosted site stays paused (owner's call). Pyodide itself never ran here: not installed, and installing is not allowed.
+- 22:13 UTC: step 5 PR opened, #22, base `feat/phase3-trace-engine-v2`, ready. Checks: backend pytest 439 passed, 1 skipped; parity 1242 cases, 0 differ. Step 6 (Phase 5 lesson format v3.1) starts now.
 
 ## Questions for the owner (so far)
 
