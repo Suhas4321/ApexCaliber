@@ -75,6 +75,10 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.00 Two backend tracks: local leads (16 Dec)
+
+GitHub `main` now holds Duet's backend M1–M5 (25 lessons, 3 simulators, merged via PRs 10 and 15). This local line (43 lessons, labs) was never pushed; it is now on GitHub as branch `local-main`. The owner chose **local leads**. See `docs/BACKEND_TRACK_COMPARE.md`; its worker prompt has Duet join the tracks on `integrate/backend-local-leads` with a PR into `local-main`. Duet's M6 is stopped. **Do not restart the backend** until the joined track passes the checks on a scratch DB.
+
 ### 4.0 Resume & Interview track: all 8 modules built (36 lessons), waiting for owner review (14 Dec)
 
 Built: `content/resume/` with `track.yaml` (citadel `interview_prep`) and all 36 lessons (M0 to M7). The folder is git-excluded (public repo; personal-use). Gate: `validate_curriculum.py` OK (291 lessons), `prose_check.py` ok (2 length warnings), 132 backend tests pass, `tsc` clean, dry run on a DB copy shows no progress rows moved. The two planned simulators (`PrecisionRecallDrill`, `GepaLoopStepper`) were **not built**: `precision-recall` and `gepa-paper` are Tier B (blueprint § 6 allows this).
@@ -262,3 +266,4 @@ Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-m
 - 15 Dec 2026 · Claude · **WO-F01 merged** into main as `c9eb15e` (local, not pushed).
 - 15 Dec 2026 · Claude · **RateLimiterSimulator built** (WO-S01, branch `wo/s01-rate-limiter-sim`): pure `ratelimiter.ts` + 5 node tests checked against an independent Python run, view, 3 registrations; lesson `backend-m8-rate-limit-algorithms` moved to Tier A (registry tier too, 4th card added). 3 simulators left: CorsPreflight, EventLoopStarvation, TokenRotation.
 - 15 Dec 2026 · Claude · **WO-S01 merged** into main (owner yes, local, not pushed). Gate 9/9. Next simulators: CorsPreflight, EventLoopStarvation, TokenRotation; then B15.
+- 16 Dec 2026 · Claude · Two backend tracks found (local vs GitHub main); owner chose local leads; comparison and Duet prompt in docs/BACKEND_TRACK_COMPARE.md; local main pushed as `local-main`.
