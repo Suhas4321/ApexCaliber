@@ -1,10 +1,10 @@
 # Sprint 5 — FastAPI, HTTP Lifecycle & Auth + Infrastructure & Messaging split
 
-> **Status:** blueprint drafted (7 Dec 2026). M1 and M2 built 16 Dec 2026 on `feat/backend-m1-m2-lessons` (pull request, not merged). **Still needs owner approval** for decision **D6** (Infra as its own track) and D12 (lab migration).
+> **Status:** blueprint drafted (7 Dec 2026). M1 and M2 built 16 Dec 2026 on `feat/backend-m1-m2-lessons` (pull request, not merged). M3 and `CorsPreflightSimulator` built 16 Dec 2026 on `feat/backend-m3-browser-security`, stacked on that branch (pull request, not merged). **Still needs owner approval** for decision **D6** (Infra as its own track) and D12 (lab migration).
 > **Tracks:**
 > - `backend` · Citadel ID (kept) `backend_apis` → display **"Backend & APIs (FastAPI)"**
 > - `infra` · **new** citadel `infra_messaging` → display **"Infrastructure & Messaging"** (Docker, Kubernetes, Kafka, CI/CD). Decoupled from FastAPI and System Design.
-> **Update 16 Dec 2026:** cross-track prereq IDs corrected to the lesson IDs that exist on main (`net-m5-type-a-url`, `net-m5-tls`, `os-m7-asyncio-event-loop`, `os-m8-namespaces-cgroups`, `net-m6-load-balancers`, `os-m5-oom-and-leaks`). Backend M1 and M2 (9 lessons) are built in `content/backend/`; M3 to M6, the simulators and the lab migration are not.
+> **Update 16 Dec 2026:** cross-track prereq IDs corrected to the lesson IDs that exist on main (`net-m5-type-a-url`, `net-m5-tls`, `os-m7-asyncio-event-loop`, `os-m8-namespaces-cgroups`, `net-m6-load-balancers`, `os-m5-oom-and-leaks`). Backend M1 and M2 (9 lessons) are built in `content/backend/`. M3 (4 lessons: cors-preflight, csrf, xss, owasp) and `CorsPreflightSimulator` are built on a stacked branch; the OWASP lesson uses the 2025 edition (verified 16 Dec 2026). M4 to M6, the other 3 simulators and the lab migration are not built; `cors-preflight-evaluator` is not archived yet (D12).
 > **Ownership reminders:** HTTP versions → Networking. SQL injection → DBMS M2. Event-loop mechanism → OS M5 (this track owns only the `def` vs `async def` pitfall). Redis caching → DBMS M6 (this track links for rate-limit storage).
 
 ---

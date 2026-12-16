@@ -1,0 +1,219 @@
+id: backend-m3-cors-preflight
+track: backend
+module: backend-m3
+title: 'CORS and preflight: which websites may read your API'
+summary: Browsers let a page send requests to other origins but not read the replies. CORS headers name the origins that may read, and a preflight asks first before any request a plain HTML form could not send.
+tier: A
+level: builder
+fast_track: true
+position: 1
+minutes: 8
+prereqs: [backend-m1-headers]
+see_also: [backend-m3-csrf]
+as_of: 2026-12
+sources:
+- title: MDN, Cross-Origin Resource Sharing (CORS)
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS
+- title: MDN, Access-Control-Allow-Headers
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Headers
+- title: FastAPI docs, CORS (Cross-Origin Resource Sharing)
+  url: https://fastapi.tiangolo.com/tutorial/cors/
+- title: PortSwigger Research, "Exploiting CORS misconfigurations for Bitcoins and bounties" (James Kettle, 14 October 2016)
+  url: https://portswigger.net/research/exploiting-cors-misconfigurations-for-bitcoins-and-bounties
+
+question: "Your React app on `app.example.com` calls your FastAPI on `api.example.com`. The call works in Postman, but the browser console says \"blocked by CORS policy\" and your server log shows only an `OPTIONS` request. What is the browser doing, and what must your server answer?"
+
+idea:
+  text: |-
+    An **origin** is a scheme, host and port, so `https://app.example.com` and `https://api.example.com` are two origins. The browser's **same-origin policy** lets a page send requests to other origins but not read their replies. **CORS** (cross-origin resource sharing) is how a server relaxes that: its `Access-Control-Allow-Origin` header names the origins whose pages may read.
+
+    Some requests could do things an HTML form never could, such as a `PUT`, a JSON body or an `Authorization` header. Before sending one, the browser asks with an `OPTIONS` request called a **preflight**. The real request goes out only if the answer allows this origin, method and headers.
+
+    A **simple request** skips the preflight: a `GET`, `HEAD` or `POST` with only form-like headers. The browser sends it at once and your route runs. CORS then decides only whether the page may read the reply.
+  figure:
+    kind: table
+    alt: "Which requests the browser preflights. A GET with no custom headers: no preflight. A POST with a form or text/plain body: no preflight. A POST with a JSON body: preflight, because application/json is not a form type. Any request with an Authorization header: preflight. A PUT or DELETE: preflight."
+    caption: "A preflight comes before anything a plain HTML form could not send."
+    tables:
+    - title: does the browser ask first?
+      columns: [request, preflight, why]
+      highlight: [preflight]
+      rows:
+      - cells: [GET with no extra headers, "no", simple request]
+      - cells: [POST with a form or text/plain body, "no", a form could send it]
+      - cells: [POST with a JSON body, "yes", JSON is not a form type]
+      - cells: [any request with Authorization, "yes", not a safelisted header]
+      - cells: [PUT or DELETE, "yes", "not GET, HEAD or POST"]
+
+analogy:
+  text: |-
+    A front desk between visitors and a records office. Anyone may drop a letter in the office's mailbox, but the desk hands over the reply only if the office's slip names the visitor's company.
+
+    For an unusual request, the desk phones ahead first: "May someone from app.example.com send a PUT, with a badge?" That call is the preflight. If the office says no, the desk never passes the request on.
+  breaks: |-
+    A real front desk guards the office. The browser guards the user, and only the user's browser enforces CORS, so `curl`, Postman and other servers ignore it. CORS is never access control for your API.
+
+example:
+  text: |-
+    In FastAPI you list the front-end origins, methods and headers you expect: `allow_origins=["https://app.example.com"]`, `allow_methods=["GET", "POST"]` and `allow_headers=["Content-Type"]`. Add `allow_credentials=True` only if the page sends cookies.
+
+    Starlette, which FastAPI runs on, answers the preflight itself without calling your route. The figure shows its real answer to a JSON `POST`. Ask for a `PUT` and it answers `400` with the body `Disallowed CORS method`, so the browser stops.
+  figure:
+    kind: code
+    alt: "A preflight from app.example.com asking to POST with a content-type header, and Starlette's 200 answer naming that origin, the methods GET and POST, the allowed headers, credentials true and a max age of 600 seconds."
+    caption: "Real exchange with FastAPI 0.168.1 (Starlette 1.10), 16 Dec 2026."
+    lang: http
+    code: |-
+      OPTIONS /orders HTTP/1.1
+      Origin: https://app.example.com
+      Access-Control-Request-Method: POST
+      Access-Control-Request-Headers: content-type
+
+      HTTP/1.1 200 OK
+      Access-Control-Allow-Origin: https://app.example.com
+      Access-Control-Allow-Methods: GET, POST
+      Access-Control-Allow-Headers: Accept, Accept-Language,
+        Content-Language, Content-Type
+      Access-Control-Allow-Credentials: true
+      Access-Control-Max-Age: 600
+
+      OK
+
+visual:
+  intro: "Pick who calls, what they send and how the server is set up. Watch the four questions the browser asks, in order. The server's answers are Starlette's real ones."
+  simulator:
+    component: CorsPreflightSimulator
+    alt: "Interactive CORS simulator. Choose the calling page (app.example.com, evil.example, or api.example.com itself), the method, the body type, an Authorization header, credentials include, the session cookie's SameSite value, and one of three FastAPI CORS settings. It shows whether the origin differs, whether a preflight is needed and the server's answer to it, whether the real request is sent with the cookie, and whether JavaScript can read the reply."
+    config:
+      origin: app
+      method: POST
+      body: json
+      credentials: true
+      server: list
+  predict:
+  - prompt: "The page on `app.example.com` calls `fetch(\"https://api.example.com/orders\", {method: \"POST\", headers: {\"Content-Type\": \"application/json\"}})`. Does the browser send a preflight first?"
+    choices:
+    - Yes, because application/json is not one of the three form content types
+    - Only if the request also sends cookies
+    - No, because POST is one of the simple methods
+    answer: 0
+    reveal: "`POST` is a simple method, but a simple request also needs a form-like `Content-Type`: `application/x-www-form-urlencoded`, `multipart/form-data` or `text/plain`. JSON is none of them, so the browser asks first with `OPTIONS`."
+  - prompt: "Your API allows only `app.example.com`. A page on `evil.example` posts to `/orders/42/cancel` with a `text/plain` body and `credentials: \"include\"`. The session cookie is `SameSite=None`. Is the order cancelled?"
+    choices:
+    - No, the preflight fails because the origin is not allowed
+    - No, the browser blocks the request because the reply has no Allow-Origin
+    - Yes, the request is simple, so it is sent with the cookie and your route runs
+    answer: 2
+    reveal: "A `text/plain` `POST` is a simple request, so there is no preflight to refuse. The browser sends it with the cookie, the route cancels the order, and only then does the browser hide the reply. CORS stops reading, not sending; the CSRF lesson covers the fix."
+  - prompt: "The FastAPI docs say wildcards cannot be used with credentials. A teammate sets `allow_origins=[\"*\"]`, `allow_methods=[\"*\"]`, `allow_headers=[\"*\"]` and `allow_credentials=True` anyway. What does Starlette answer to a page on `evil.example`?"
+    choices:
+    - "Access-Control-Allow-Origin: *, which browsers reject for credentialed requests"
+    - "Access-Control-Allow-Origin: https://evil.example, with Allow-Credentials: true"
+    - "A 400 error, because the settings are invalid"
+    answer: 1
+    reveal: "Starlette accepts the settings and echoes the caller's origin back, together with `Allow-Credentials: true`. So every site the user visits can read their data from your API. Switch the simulator to \"Star + credentials\" and `evil.example` to see it."
+
+real_life:
+  use: |-
+    CORS matters whenever a browser page and its API live on different origins, such as a single-page app on `app.` calling `api.`. A public, read-only API with no cookies can safely answer `Access-Control-Allow-Origin: *`. An API that uses cookies must name each front-end origin exactly.
+  story:
+    label: cited
+    text: |-
+      In October 2016, James Kettle of PortSwigger showed that many sites built `Access-Control-Allow-Origin` by copying the request's `Origin` header. They also sent `Allow-Credentials: true`, so any website could read a logged-in user's data. Others trusted the origin `null`, which any page can send from a sandboxed frame.
+
+      On one bitcoin exchange, which asked not to be named, a malicious page could read a visitor's private API key. With it, an attacker could turn off notifications, turn on two-factor login to lock the user out, and transfer their bitcoins. The exchange fixed the flaw about 20 minutes after the report.
+    source:
+      title: PortSwigger Research, "Exploiting CORS misconfigurations for Bitcoins and bounties" (14 October 2016)
+      url: https://portswigger.net/research/exploiting-cors-misconfigurations-for-bitcoins-and-bounties
+  figure:
+    kind: flow
+    alt: "A malicious page sends a credentialed request to the exchange's API. The API copies the page's origin into Access-Control-Allow-Origin with credentials true, so the browser lets the malicious page read the user's API key."
+    caption: "Echoing any origin with credentials hands the user's data to every site."
+    motion: dot
+    nodes:
+    - {id: evil, label: attacker page, sub: "fetch, with cookies"}
+    - {id: api, label: exchange API, sub: copies Origin back, accent: true}
+    - {id: browser, label: Browser, sub: origin matches}
+    - {id: key, label: API key read, sub: funds at risk}
+    edges:
+    - {from: evil, to: api, label: Origin evil}
+    - {from: api, to: browser, label: Allow-Origin evil}
+    - {from: browser, to: key, label: reply readable}
+
+engineer_note: Name each front-end origin exactly, list only the methods and headers it uses, and never echo the `Origin` header or combine wildcards with `allow_credentials=True`. CORS only controls which pages may read replies in a browser, so still authenticate every request and protect state changes against CSRF.
+
+checks:
+- prompt: "Postman gets `200` from your API, but the browser console on `app.example.com` reports \"blocked by CORS policy\". What should you change?"
+  choices:
+  - Add `https://app.example.com` to the API's `allow_origins`, with the methods and headers it uses
+  - Add `Access-Control-Allow-Origin` to the headers the front end sends
+  - Turn CORS off in the browser's settings for your users
+  answer: 0
+  explanation: "It is tempting to fix the request, but `Access-Control-Allow-*` are response headers: only the API can grant access. Users cannot be asked to change browser settings either. Postman works because it is not a browser and never enforces CORS."
+- prompt: "A teammate says: \"Our API is safe from other websites, because CORS only allows `app.example.com`.\" What is wrong with that?"
+  choices:
+  - Nothing, because the browser blocks every request from other origins
+  - CORS only applies to GET requests, so POST routes are unprotected
+  - CORS only controls whether a browser page may read the reply; simple requests still reach your routes, and non-browser clients ignore CORS
+  answer: 2
+  explanation: "Believing the browser blocks the request is the common mistake. A form-like `POST` is sent without asking and your code runs; only the reply is hidden. Scripts and servers never apply CORS at all, so authentication and CSRF protection must live in the API."
+
+deck:
+- level: core
+  question: What is CORS, and why does the browser send a preflight?
+  weak: CORS is a security feature that blocks other websites from calling your API.
+  s15: "The same-origin policy stops a page reading replies from another origin. CORS response headers let a server name origins that may read. For requests a form could not send, the browser first asks with an OPTIONS preflight."
+  s45: |-
+    An origin is scheme, host and port. Browsers let pages send requests anywhere but only read same-origin replies, so a server opts in with `Access-Control-Allow-Origin`. Requests a plain HTML form could already send, such as a form `POST`, are "simple" and go straight out. Anything else, such as `PUT`, a JSON body or an `Authorization` header, triggers an `OPTIONS` preflight that names the method and headers. The real request is sent only if the answer allows them. In FastAPI, `CORSMiddleware` answers preflights before your routes.
+  followup:
+    question: Why are form-like requests exempt from the preflight?
+    answer: HTML forms could always send them cross-site, long before CORS existed. Servers already had to cope with them, so asking first would add no protection.
+- level: why
+  question: Why doesn't CORS protect your API from attackers?
+  weak: It does; it blocks requests from origins you have not allowed.
+  s15: "CORS is enforced by the user's browser, to protect the user. Simple requests are still sent and run your code, and curl or a script ignores CORS completely."
+  s45: |-
+    CORS relaxes the same-origin policy, which exists so that a page cannot read your data from another site using your cookies. It is enforced by the browser on the user's behalf. An attacker calling your API directly with curl never sees it. Even in the browser, a simple request is sent and your handler runs; only the reply is hidden. So authentication, authorization and CSRF protection have to live in the API, and CORS settings only decide which web pages may read replies.
+  followup:
+    question: Then what does a strict CORS policy actually protect?
+    answer: The user's data. Without it, a page on another site could use the user's cookies to read their account from your API, as in the 2016 exchange case.
+- level: tradeoff
+  question: Is Access-Control-Allow-Origin set to * ever acceptable?
+  weak: Never, it disables security.
+  s15: "Yes, for public data that needs no login, such as open read-only endpoints. Browsers refuse * for credentialed requests, so it never exposes a user's session. For cookie-based APIs, list exact origins instead."
+  s45: |-
+    `*` lets any page read the reply, which is fine when anyone could fetch that data anyway, such as a public status or catalogue endpoint. Browsers refuse to let a page read a `*` reply to a request sent with credentials, so `*` alone cannot leak a session. The danger is the workaround: echoing the request's `Origin` with `Allow-Credentials: true`. Starlette does exactly that when every setting is `*` and credentials are on. For APIs that use cookies, name exact origins, and add `Vary: Origin` if a cache sits in front.
+  followup:
+    question: Why does Vary Origin matter when you echo an allowed origin?
+    answer: "A shared cache might store the reply for one origin and serve it to another. `Vary: Origin` tells caches to keep a copy per origin; Starlette adds it for you."
+- level: scale
+  question: Your SPA makes many API calls, and every one is preceded by a preflight. How do you cut that cost?
+  weak: Remove the JSON content type so nothing is preflighted.
+  s15: "Let browsers cache preflights with Access-Control-Max-Age (Starlette sends 600 seconds), or serve the API from the same origin through a path such as /api so CORS never applies."
+  s45: |-
+    Each preflight adds a round trip before the real request. `Access-Control-Max-Age` lets the browser reuse an answer, and Starlette defaults to 600 seconds, though browsers cap the value. The cache is per URL and request shape, so many distinct URLs still pay. The bigger win is putting the API on the page's own origin, for example routing `app.example.com/api` to the backend through the same load balancer. Same-origin calls need no CORS at all. Changing JSON to `text/plain` to dodge preflights only weakens your CSRF defences.
+  followup:
+    question: Why is sending JSON as text/plain a bad trick?
+    answer: It turns the request back into a simple one, which other sites can send without asking. Requiring `application/json` is a cheap CSRF barrier you would be throwing away.
+
+resources:
+- title: MDN, Cross-Origin Resource Sharing (CORS)
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS
+  kind: docs
+  level: builder
+  minutes: 25
+- title: FastAPI docs, CORS
+  url: https://fastapi.tiangolo.com/tutorial/cors/
+  kind: docs
+  level: beginner
+  minutes: 8
+
+deeper:
+  summary: "Credentials rules in full, what Starlette's 400 means, Expose-Headers, and the null origin."
+  minutes: 4
+  text: |-
+    A credentialed request needs `credentials: "include"` in `fetch`. The reply must then name the exact origin and send `Access-Control-Allow-Credentials: true`. With credentials, browsers also read `*` in `Allow-Headers`, `Allow-Methods` and `Expose-Headers` literally, and `Authorization` must always be listed by name.
+
+    Starlette answers a refused preflight with `400` and a body such as `Disallowed CORS origin`. That status is only a courtesy for humans reading logs. The browser fails the preflight because the answer lacks the right headers or is not `2xx`, and `fetch()` rejects with a bare network error that hides the reason from your code.
+
+    By default a page can read only a few response headers, such as `Content-Type`. Name the others in `Access-Control-Expose-Headers`, for example `Location` after a create. Never trust the origin `null`: sandboxed frames and some redirects send it, so any page can claim it.
