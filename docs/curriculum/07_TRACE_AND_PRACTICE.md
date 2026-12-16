@@ -55,3 +55,27 @@ All 9 checks in `test_trace_spike.py` pass, five runs in a row. The repo's own c
 - **Phase 3 (trace engine v2):** start from `tracer.py`'s approach: program mode, lanes, suspend and resume, failing line from the traceback, control-flow exceptions ignored, friendly lane labels.
 - **Phase 4 (browser runner):** async entry point instead of `asyncio.run`; ship the thread-pool shim for FastAPI; mark thread-based practice as server-only or trace-only. The runner-location decision in the plan stays the owner's.
 - **Still untested:** real browsers (Chrome, Firefox, Safari), the real LangGraph library (the sample is a plain-Python graph with the same shape), `sys.monitoring` (present in both runtimes), memory limits, and package download time from the CDN.
+
+## 6. Phase 3 built: trace engine v2 (overnight step 4)
+
+`backend/app/runner/program_trace.py` replaces the spike tracer for product code. It is standard library only, so Phase 4 can load the same file in Pyodide.
+
+- **Program mode:** `run_program(source, entry="main", tests_source=None)` traces a whole file, including its top-level code, then an optional tests file whose `test_*` functions stop at the first failure. It returns steps, lanes with readable labels, an output log, an HTTP log (requests through the injected `asgi_driver` module), the first failing line and file, and the tests.
+- **Steps** keep `harness.py`'s shape (`event`, `line`, `func`, `depth`, `frames`, `heap`), so the existing trace player shows them, and add `lane`, `ms`, `params`, `raised`, and the events `suspend` and `resume`.
+- **Practical runs** (`python_practical`) now return a real trace of one test (the visualize test, or the first failing one), with the learner step cap of 200 (D4). Before, they returned a made-up three-step timeline that showed the same rows three times.
+- **Golden traces** for the five spike programs are in `backend/tests/golden_traces/`, written by `scripts/build_traces.py` and checked by `--check` and `tests/test_program_trace.py`. They keep only what is the same on every run: the step skeleton (event, line, function, lane, depth), lanes, output, HTTP log and result. `thread_race` keeps only a summary, because which thread runs which line changes from run to run, and that is what it teaches. `blocking_in_async`'s numbers are timings, so its test checks only that blocking takes longer than awaiting.
+
+What the spike found for each program, and what Phase 3 does with it:
+
+| Program | Spike result | In Phase 3 |
+| :--- | :--- | :--- |
+| `streaming_endpoint` | CPython: 4 lanes. Pyodide: **FastAPI's thread pool for plain `def` endpoints does not work** (`can't start new thread`). An inline call in place of `anyio.to_thread.run_sync` makes it run, but the thread-pool lane is lost | Golden trace recorded in CPython at build time: 4 lanes, labelled Main thread, Async task 1, Streaming response task, Thread pool worker (def endpoint). **Fallback:** the browser plays this server-made trace; Phase 4 marks thread-pool practice as server-only or trace-only |
+| `blocking_in_async` | Same in both: 0.4 s blocking vs 0.2 s awaiting | Golden skeleton; the test checks blocking > awaiting |
+| `agent_loop` | Fails at the guard's `raise` in both | Golden: `GraphRecursionError` at line 17 |
+| `pandas_pipeline` | `KeyError: 'order'` in both | Golden: line 13; DataFrames show as shape and columns |
+| `thread_race` | CPython 20 or 21 of 40; Pyodide can't run it | Golden summary only (3 lanes); same server-made-trace fallback as above |
+
+Fixed from the Phase 1 review, each with a test in `tests/test_program_trace.py`: a `__repr__` that raises, pooled worker threads keeping an old run's tracer, a step cap swallowed by a bare `except:`, a cap hit inside a worker thread reporting success, an error in top-level code escaping, a cancelled task recorded as a pause, and a generator closed early recorded as a pause.
+
+**Limits:** Python turns tracing off whenever the trace function raises, so code that nests bare `except:` two deep inside a loop can still outrun the in-process step cap; the practical runner's subprocess timeout (and, in Phase 4, `worker.terminate()`) is the hard stop. Async entry points use `asyncio.run`, which fails under Node 22's Pyodide; Phase 4 must await `amain()` instead. SQL traces are unchanged (still three fixed steps); a clause-by-clause SQL trace is left for later.
+
