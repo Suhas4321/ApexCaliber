@@ -7,15 +7,15 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 4, Phase 3: trace engine v2.** Branch `feat/phase3-trace-engine-v2`, PR base
-`feat/phase2-fast-track-levels-joined`. Engine, practical traces, trace player and golden
-traces done; `/code-review` fixes done; final checks, then the PR. Depends on 3a.
+**Step 6, Phase 5: lesson format v3.1.** Branch `feat/phase5-lesson-v3-1`, PR base
+`feat/phase4-browser-runner`. `worked_scenario` and `practice` in the lesson schema, validator
+and renderer; one golden lesson per coding track. Depends on step 4.
 
 ## NEXT
 
-**Step 5, Phase 4: browser runner.** Branch `feat/phase4-browser-runner`, PR base
-`feat/phase3-trace-engine-v2`. Pyodide in a Web Worker with today's step cap and time limit
-(D4); thread programs play server-made traces. Depends on step 4.
+**Step 7a, Phase 6: the 504 streaming incident module.** Branch `feat/phase6-504-streaming`, PR
+base `feat/phase5-lesson-v3-1`. "Measure where the stream is held before changing config."
+Depends on step 6.
 
 ## THEN
 
@@ -36,6 +36,7 @@ traces done; `/code-review` fixes done; final checks, then the PR. Depends on 3a
 | 9e | Phase 8: OS and Networking | `feat/phase8-os-<module>`, `feat/phase8-net-<module>` | the PR before it | Scenario and practice using their simulators | 9d |
 | 9f | Infra track (D5) | `feat/infra-<module>` | the PR before it | The 11 lessons and 2 simulators from 05 section 2, one module per PR | 9e |
 | 4b | SQL clause-by-clause traces (found during step 4) | with a later step, where it fits | – | Replace the SQL runner's three fixed steps with one step per clause | 4 |
+| 5b | Browser runner follow-ups (found during step 5) | with a later step, where it fits | – | A first-load wait message (NEEDS DESIGN PASS); a per-test stop in the browser (SharedArrayBuffer, needs COOP/COEP headers); SQL in the browser (sql.js) | 5 |
 | 9g | Plans only | `docs/plans-system-design-python-capstones` | the PR before it | Plans, not builds, for System Design, Python and Data, and capstones | 9f |
 
 **If a step is blocked:** it opens as a draft titled "BLOCKED: <why>". The next step is based on
@@ -61,7 +62,8 @@ edited each time a PR opens or a step finishes.
 | 2 | [#18](https://github.com/Suhas4321/ApexCaliber/pull/18) `fix/backend-local-seven-rules` | `integrate/backend-local-leads` | ready |
 | 3a | [#19](https://github.com/Suhas4321/ApexCaliber/pull/19) `spike/phase1-tracer-test-joined` | `fix/backend-local-seven-rules` | ready |
 | 3b | [#20](https://github.com/Suhas4321/ApexCaliber/pull/20) `feat/phase2-fast-track-levels-joined` | `spike/phase1-tracer-test-joined` | ready |
-| 4 | (opening) `feat/phase3-trace-engine-v2` | `feat/phase2-fast-track-levels-joined` | in progress |
+| 4 | [#21](https://github.com/Suhas4321/ApexCaliber/pull/21) `feat/phase3-trace-engine-v2` | `feat/phase2-fast-track-levels-joined` | ready |
+| 5 | (opening) `feat/phase4-browser-runner` | `feat/phase3-trace-engine-v2` | ready |
 
 ## Log
 
@@ -75,3 +77,9 @@ edited each time a PR opens or a step finishes.
 - 21:03 UTC: step 3b merged on `feat/phase2-fast-track-levels-joined`. The merge broke 2 backend tests: the Data Systems views still locked a fast-track lesson that the lesson page opened (`dbms-m4-normal-forms`), and one test expected the old prerequisite shape. Both fixed; the unlock rule now lives in one place (`app/services/gating.py`). `/code-review`: 8 findings, 7 fixed, 1 kept as ASSUMED (a Backend essential still waits for a Networking or DBMS essential; 6 such gates, listed by `scripts/fast_track_report.py`). Accessibility review: segmented buttons and small buttons now 44 px tall under 520 px, small links get the tap class, and the essentials page gains a "See what comes first" link when every remaining essential is locked.
 - 21:10 UTC: step 3b PR opened, #20, base `spike/phase1-tracer-test-joined`, ready. Comment on PR 8 links it.
 - 21:18 UTC: step 4 built on `feat/phase3-trace-engine-v2`: trace engine v2, real practical traces, trace player lanes and printed output, golden traces for the 5 spike programs (31 tests). `/code-review`: 10 findings, 10 fixed. Left for later and added to THEN: SQL clause-by-clause traces.
+- 21:28 UTC: step 4 PR opened, #21, base `feat/phase2-fast-track-levels-joined`, ready. The PR body gives the spike's result for each of the 5 programs: FastAPI's thread pool for plain `def` endpoints does not work in Pyodide, so that trace is made on the server at build time and played in the browser.
+- 22:05 UTC: step 5 built on `feat/phase4-browser-runner`: DSA and practical code runs in Pyodide in a Web Worker first (D2), with the server's step cap and time limits (D4); `POST /api/questions/<slug>/browser-run` records the counts. Parity script: 1242 cases, 0 differ, 5 skipped as server-only. `/code-review`: 10 findings, 10 fixed. The hosted site stays paused (owner's call). Pyodide itself never ran here: not installed, and installing is not allowed.
+
+## Questions for the owner (so far)
+
+- Turn the browser runner on for the hosted site? Today both `/run` and `/browser-run` answer 503 there. A browser pass can be faked, so on the hosted site it would mark practice done without proving it.
