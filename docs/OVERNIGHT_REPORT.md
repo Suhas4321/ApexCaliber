@@ -9,8 +9,9 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 **Step 1, joining PR.** Branch `integrate/backend-local-leads`, PR base `local-main`.
 Joins the GitHub backend track (M1–M5) into the local track, which leads. The joining work is
-committed and the lab test that failed under load is fixed at its cause (see Log). Remaining:
-`/code-review`, the design skills, then the PR.
+committed, the lab test that failed under load is fixed at its cause (see Log), `/code-review`
+findings are fixed, and the accessibility, UX writing and UI polish reviews are done. Every check
+passes. The PR is being opened now.
 Depends on: nothing.
 
 ## NEXT
@@ -24,9 +25,9 @@ is not rewritten. Depends on step 1.
 
 | # | Step | Branch | PR base | Builds | Depends on |
 | :-: | :--- | :--- | :--- | :--- | :--- |
-| 3a | Phase 1 onto the joined line | `spike/phase1-tracer-test` (PR #9) | `fix/backend-local-seven-rules` | Brings PR 9 onto the joined line and points it there. Scope unchanged | 2 |
-| 3b | Phase 2 onto the joined line | `feat/phase2-fast-track-levels` (PR #8) | `spike/phase1-tracer-test` | Same for PR 8. Scope unchanged | 3a |
-| 4 | Phase 3: trace engine v2 | `feat/phase3-trace-engine-v2` | `feat/phase2-fast-track-levels` | Program mode in the harness, async and thread lanes, output and HTTP log, stop at first failure; real practical traces; golden traces for the 5 spike programs | 3a (spike results) |
+| 3a | Phase 1 onto the joined line | `spike/phase1-tracer-test-joined` (new PR) | `fix/backend-local-seven-rules` | A new branch on the joined line with PR 9's commits merged in. PR 9 stays open and unchanged, with a comment linking the new PR. Scope unchanged | 2 |
+| 3b | Phase 2 onto the joined line | `feat/phase2-fast-track-levels-joined` (new PR) | `spike/phase1-tracer-test-joined` | Same for PR 8, which stays open and unchanged | 3a |
+| 4 | Phase 3: trace engine v2 | `feat/phase3-trace-engine-v2` | `feat/phase2-fast-track-levels-joined` | Program mode in the harness, async and thread lanes, output and HTTP log, stop at first failure; real practical traces; golden traces for the 5 spike programs | 3a (spike results) |
 | 5 | Phase 4: browser runner | `feat/phase4-browser-runner` | `feat/phase3-trace-engine-v2` | Pyodide in a Web Worker, today's step cap and time limit (D4) | 4 |
 | 6 | Phase 5: lesson format v3.1 | `feat/phase5-lesson-v3-1` | `feat/phase4-browser-runner` | `worked_scenario` and `practice` in the schema, validator and renderer; one golden lesson per coding track | 4 |
 | 7a | Phase 6: 504 streaming incident module | `feat/phase6-504-streaming` | `feat/phase5-lesson-v3-1` | Incident module "measure where the stream is held before changing config" | 6 |
@@ -39,6 +40,11 @@ is not rewritten. Depends on step 1.
 | 9e | Phase 8: OS and Networking | `feat/phase8-os-<module>`, `feat/phase8-net-<module>` | the PR before it | Scenario and practice using their simulators | 9d |
 | 9f | Infra track (D5) | `feat/infra-<module>` | the PR before it | The 11 lessons and 2 simulators from 05 section 2, one module per PR | 9e |
 | 9g | Plans only | `docs/plans-system-design-python-capstones` | the PR before it | Plans, not builds, for System Design, Python and Data, and capstones | 9f |
+
+**If a step is blocked:** it opens as a draft titled "BLOCKED: <why>". The next step is based on
+the last READY branch, not the blocked one, unless it needs the blocked work; then it is skipped
+too, and this report says so. One comment on the joining PR, titled "Overnight PR list", is
+edited each time a PR opens or a step finishes.
 
 ## Decisions used (owner defaults, marked ASSUMED in each PR)
 
