@@ -56,7 +56,7 @@ function Headers({ lines, label, start, body }: { lines: HeaderLine[]; label: st
   ]
   if (!text.length) return null
   return (
-    <pre className="cv-cors__http" aria-label={label}>
+    <pre className="cv-cors__http" tabIndex={0} aria-label={label}>
       {text.join('\n')}
     </pre>
   )
@@ -140,8 +140,8 @@ export default function CorsPreflightSimulator({ config, alt }: { config: CorsCo
       </div>
 
       <div className="cv-cors__code">
-        <pre aria-label="The fetch call the page makes">{fetchLines.join('\n')}</pre>
-        <pre aria-label="The server's CORS settings">{`# api.example.com\napp.add_middleware(CORSMiddleware,\n  ${SERVER_CODE[server].replace(/, (?=allow_)/g, ',\n  ')})`}</pre>
+        <pre tabIndex={0} aria-label="The fetch call the page makes">{fetchLines.join('\n')}</pre>
+        <pre tabIndex={0} aria-label="The server's CORS settings">{`# api.example.com\napp.add_middleware(CORSMiddleware,\n  ${SERVER_CODE[server].replace(/, (?=allow_)/g, ',\n  ')})`}</pre>
       </div>
 
       <ol className="cv-cors__stages" aria-label="What the browser does, in order">

@@ -62,7 +62,7 @@ export default function EventLoopStarvationSimulator({ config, alt }: { config: 
         <SegRadios label="Thread pool size" options={POOL_OPTIONS} value={pool} onChange={reset(setPool)} />
       </div>
       <div className="cv-loop__code">
-        <pre><code>{info.code}</code></pre>
+        <pre tabIndex={0} aria-label="The endpoint code"><code>{info.code}</code></pre>
         <p className="cv-win__intro">{info.blurb} A health check, <code>async def health()</code>, arrives at 0.1 s.</p>
       </div>
 
