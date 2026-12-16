@@ -901,7 +901,16 @@ class ScenarioTest(Strict):
     """One test, in the practical runner's shape: call the function with args, compare to expected."""
     name: str = Field(min_length=3, max_length=60)     # what the test checks, shown to the learner
     args: list
-    expected: object = None
+    expected: object
+
+    @model_validator(mode="after")
+    def _checks_something(self):
+        # The practical runner treats expected None as "no expectation" and passes any answer,
+        # so a scenario test that expects None would never fail. Return a real value instead.
+        if self.expected is None:
+            raise ValueError(f"practice test {self.name!r}: expected is null, which the runner treats as "
+                             "'check nothing'; make the function return a real value such as a string")
+        return self
 
 
 class PracticeScenario(Strict):

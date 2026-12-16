@@ -63,6 +63,9 @@ def test_golden_lessons_are_v3_1_in_four_tracks():
     (lambda d: d["practice_scenario"]["tests"].append(dict(d["practice_scenario"]["tests"][0])), "share a name"),
     (lambda d: d["practice_scenario"]["function"].update(params=["guests"]), "but function.params says"),
     (lambda d: d["practice_scenario"]["hints"].append(d["practice_scenario"]["hints"][0]), "two hints are the same"),
+    # The runner passes any answer when expected is None, so such a test could never fail.
+    (lambda d: d["practice_scenario"]["tests"][0].update(expected=None), "expected is null"),
+    (lambda d: d["practice_scenario"]["tests"][0].pop("expected"), r"tests\.0\.expected\s+Field required"),
 ])
 def test_v3_1_contract(change, message):
     data = deepcopy(_raw("dsa-m0-references"))
