@@ -245,3 +245,107 @@ practice:
   labs:
     transfer: lab-validators-loan-terms
     review: lab-validators-pr-bookings
+format: v3.1
+worked_scenario:
+  domain: newsletter sign-up form
+  story:
+    label: illustrative
+    text: |-
+      A sign-up form must turn away children under 13, and it must store a real yes or no for the newsletter. One old client sends the string `"true"` instead of a boolean.
+
+      The program below sends three bodies to a lax route and a strict one.
+  goal: Send an under-age sign-up, then the same `"true"` string to a lax and a strict model, and read each result.
+  code: |-
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from pydantic import BaseModel, StrictBool, field_validator
+
+    class Signup(BaseModel):
+        age: int
+        newsletter: bool
+        @field_validator("age")
+        @classmethod
+        def old_enough(cls, age):
+            if age < 13:
+                raise ValueError("must be at least 13")
+            return age
+
+    class StrictSignup(Signup):
+        newsletter: StrictBool
+    app = FastAPI()
+
+    @app.post("/lax")
+    def lax(body: Signup):
+        return {"newsletter": body.newsletter}
+    @app.post("/strict")
+    def strict(body: StrictSignup):
+        return {"newsletter": body.newsletter}
+
+    def main():
+        post = TestClient(app).post
+        sloppy = {"age": 30, "newsletter": "true"}
+        young = {**sloppy, "age": 9}
+        return {"young": post("/lax", json=young).status_code,
+                "lax": post("/lax", json=sloppy).json(),
+                "strict": post("/strict", json=sloppy).status_code}
+  walkthrough:
+  - line: 8
+    note: A field validator runs after the type check. It is a class method that gets the value and returns it.
+  - line: 12
+    note: Raise `ValueError`, not `HTTPException`. FastAPI collects it with the other field errors into one `422` reply.
+  - line: 15
+    note: "`StrictBool` accepts only `true` or `false`. The lax `bool` also accepts strings such as `\"true\"`."
+  - line: 30
+    note: The under-age body gets `422`. The lax route turns `"true"` into `True`; the strict route rejects it with `422`.
+practice_scenario:
+  domain: event RSVP form
+  story:
+    label: illustrative
+    text: |-
+      An RSVP form's checks let `"yes"` through as attending and counted `True` as one guest. The organisers want strict checks.
+  task: |-
+    Write `rsvp_errors(form)`. Return the names of the fields that fail, in the order `["attending", "guests"]`.
+
+    `attending` must be a real `bool`. `guests` must be a real `int` from 0 to 5, and a `bool` doesn't count as an `int` here. A missing field fails.
+  function:
+    name: rsvp_errors
+    params: [form]
+  starter: |-
+    def rsvp_errors(form):
+        bad = []
+        if form.get("attending") not in (True, False, "true"):
+            bad.append("attending")
+        if not isinstance(form.get("guests"), int):
+            bad.append("guests")
+        return bad
+  tests:
+  - name: a valid form
+    args: [{"attending": true, "guests": 2}]
+    expected: []
+  - name: the string true is not a bool
+    args: [{"attending": "true", "guests": 2}]
+    expected: ["attending"]
+  - name: a bool is not a guest count
+    args: [{"attending": false, "guests": true}]
+    expected: ["guests"]
+  - name: too many guests
+    args: [{"attending": true, "guests": 9}]
+    expected: ["guests"]
+  - name: missing fields fail
+    args: [{}]
+    expected: ["attending", "guests"]
+  - name: one is not a bool either
+    args: [{"attending": 1, "guests": 0}]
+    expected: ["attending"]
+  hints:
+  - "`True == 1` and `isinstance(True, int)` are both true in Python. Check `type(value) is bool` instead."
+  - For `guests`, check `type(value) is int` first, then the range.
+  solution: |-
+    def rsvp_errors(form):
+        bad = []
+        if type(form.get("attending")) is not bool:
+            bad.append("attending")
+        guests = form.get("guests")
+        if type(guests) is not int or not 0 <= guests <= 5:
+            bad.append("guests")
+        return bad
