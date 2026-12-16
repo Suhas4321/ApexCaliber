@@ -4,9 +4,9 @@ from uuid import uuid4
 
 from app.auth import optional_student, require_student
 from app.main import app
-from app.routers.learning import _gating_parents
+from app.routers.learning import _gating_chain, _gating_parents
 
-V3_TRACKS = ("dsa", "os_concurrency", "sql_dbms", "computer_networking", "ai_resume")
+V3_TRACKS = ("dsa", "os_concurrency", "sql_dbms", "computer_networking", "ai_resume", "backend_apis")
 
 
 def as_new_learner():
@@ -41,16 +41,65 @@ def test_learning_path_lessons_carry_level_fast_track_and_minutes(client):
     assert old and all(l["level"] is None and l["fast_track"] is False for l in old)
 
 
+def test_gating_chain_follows_the_rule_up_the_graph():
+    fast = {"a", "b", "c"}
+    parents = {"a": ["b", "x"], "b": ["c", "y"], "x": ["z"], "c": []}
+    # a is fast: it waits for b only; b waits for c only. x, y and z never lock a.
+    assert _gating_chain("a", parents, fast) == {"b", "c"}
+    # x is not fast: it waits for everything above it.
+    assert _gating_chain("x", parents, fast) == {"z"}
+
+
 def test_ready_follows_the_fast_track_rule_on_every_track(client):
-    """ready == every gating prerequisite is mastered, with gating as in _gating_parents."""
-    for citadel in V3_TRACKS:
-        lessons = [l for m in client.get(f"/api/learning-paths/{citadel}").json()["modules"] for l in m["lessons"]]
-        fast = {l["id"] for l in lessons if l["fast_track"]}
-        mastered = {l["id"] for l in lessons if l["mastered"]}
-        for lesson in lessons:
-            gating = _gating_parents(lesson["id"], lesson["prerequisites"], fast)
-            if all(p in {l["id"] for l in lessons} for p in gating):
-                assert lesson["ready"] == all(p in mastered for p in gating), lesson["id"]
+    """ready == every gating prerequisite is mastered, with gating as in _gating_parents. The fast and
+    mastered sets come from every track, so a prerequisite in another track is checked too."""
+    by_track = {citadel: [l for m in client.get(f"/api/learning-paths/{citadel}").json()["modules"] for l in m["lessons"]]
+                for citadel in V3_TRACKS}
+    every = [l for lessons in by_track.values() for l in lessons]
+    fast = {l["id"] for l in every if l["fast_track"]}
+    mastered = {l["id"] for l in every if l["mastered"]}
+    known = {l["id"] for l in every}
+    checked = 0
+    for lesson in every:
+        gating = _gating_parents(lesson["id"], lesson["prerequisites"], fast)
+        assert {p["id"] for p in lesson["prerequisite_details"] if p["gating"]} == set(gating), lesson["id"]
+        if all(p in known for p in gating):
+            assert lesson["ready"] == all(p in mastered for p in gating), lesson["id"]
+            checked += 1
+    assert checked == len(every)
+
+
+def test_backend_essential_waits_for_a_fast_track_lesson_in_another_track(client):
+    # backend-m5-transactions-acid is a Backend essential; its prerequisite dbms-m7-acid is a DBMS essential.
+    as_new_learner()
+    try:
+        lesson = client.get("/api/lessons/backend-m5-transactions-acid").json()
+        assert lesson["fast_track"] is True and lesson["ready"] is False
+        details = {p["id"]: p for p in lesson["prerequisite_details"]}
+        assert details["dbms-m7-acid"]["gating"] is True
+        # Every gating entry in the chain is on the fast track; the rest are context only.
+        fast = {l["id"] for c in V3_TRACKS for m in client.get(f"/api/learning-paths/{c}").json()["modules"]
+                for l in m["lessons"] if l["fast_track"]}
+        assert all(p["id"] in fast for p in lesson["prerequisite_details"] if p["gating"])
+        assert any(not p["gating"] for p in lesson["prerequisite_details"])
+
+        # backend-m7-cache-aside is a Backend essential whose only prerequisite, dbms-m8-caching, is not.
+        cache = client.get("/api/lessons/backend-m7-cache-aside").json()
+        assert cache["ready"] is True
+        assert [(p["id"], p["gating"]) for p in cache["prerequisite_details"]][-1] == ("dbms-m8-caching", False)
+    finally:
+        back_to_test_student()
+
+
+def test_old_lesson_id_gets_the_same_gating_as_the_new_one(client):
+    as_new_learner()
+    try:
+        old = client.get("/api/lessons/backend-m5-dependency-injection").json()
+        new = client.get("/api/lessons/backend-m3-depends-tree").json()
+        assert old["id"] == new["id"]
+        assert (old["ready"], old["prerequisite_details"]) == (new["ready"], new["prerequisite_details"])
+    finally:
+        back_to_test_student()
 
 
 def test_fast_track_lesson_opens_without_its_non_fast_track_prerequisite(client):

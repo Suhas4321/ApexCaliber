@@ -8,6 +8,8 @@ content/prep_sets/dsa.yaml) already are its fast track.
 For every track it also lists "soft prerequisites": a lesson on the list that builds on a lesson that is
 not. A fast-track lesson only waits for prerequisites that are also on the fast track (learning.py), so
 these open anyway and show the other lesson as "Builds on". Add it to the list if it should be required.
+Prerequisites in other tracks count too. It also lists "cross-track gates": a lesson on the list that waits
+for a fast-track lesson in another track, so it stays locked until that one is mastered.
 
 Run: backend/.venv/bin/python scripts/fast_track_report.py [--track os] [--json]
 """
@@ -35,19 +37,31 @@ def lessons(track: str) -> list[dict]:
             data = yaml.safe_load(path.read_text())
             data["_module_title"] = m["title"]
             data["_module_position"] = m["position"]
+            data["_track"] = track
             out.append(data)
     return sorted(out, key=lambda d: (d["_module_position"], d["position"]))
 
 
-def gaps(rows: list[dict], ids: set[str]) -> list[tuple[dict, list[dict]]]:
-    by_id = {r["id"]: r for r in rows}
-    out = []
+def gaps(rows: list[dict], every: dict[str, dict], fast: set[str]) -> tuple[list[tuple[dict, list[dict]]], list[tuple[dict, list[dict]]]]:
+    """For the fast-track lessons in `rows`: (soft prerequisites, cross-track gates). A soft prerequisite is
+    one that is not on the fast track, in any track; the lesson opens without it. A cross-track gate is a
+    fast-track prerequisite in another track; the lesson stays locked until it is mastered."""
+    soft, cross = [], []
     for r in rows:
-        if r["id"] in ids:
-            missing = [by_id[p] for p in r.get("prereqs", []) if p in by_id and p not in ids]
-            if missing:
-                out.append((r, missing))
-    return out
+        if r["id"] not in fast:
+            continue
+        parents = [every[p] for p in r.get("prereqs", []) if p in every]
+        missing = [p for p in parents if p["id"] not in fast]
+        gates = [p for p in parents if p["id"] in fast and p["_track"] != r["_track"]]
+        if missing:
+            soft.append((r, missing))
+        if gates:
+            cross.append((r, gates))
+    return soft, cross
+
+
+def _label(p: dict, track: str) -> str:
+    return p["title"] if p["_track"] == track else f"{p['title']} ({p['_track']})"
 
 
 def tracks() -> list[str]:
@@ -56,6 +70,8 @@ def tracks() -> list[str]:
 
 def report(only: str | None, as_json: bool) -> str:
     result = {}
+    every = {r["id"]: r for t in tracks() for r in lessons(t)}
+    fast = {i for i, r in every.items() if r.get("fast_track")}
     for track in tracks():
         if only and track != only:
             continue
@@ -72,8 +88,9 @@ def report(only: str | None, as_json: bool) -> str:
                 for r in marked
             ],
         }
-        ids = {i["id"] for i in result[track]["items"]}
-        result[track]["gaps"] = [{"lesson": r["title"], "needs": [m["title"] for m in miss]} for r, miss in gaps(rows, ids)]
+        soft, cross = gaps(rows, every, fast)
+        result[track]["gaps"] = [{"lesson": r["title"], "needs": [_label(m, track) for m in miss]} for r, miss in soft]
+        result[track]["cross_track_gates"] = [{"lesson": r["title"], "waits_for": [_label(m, track) for m in g]} for r, g in cross]
     if as_json:
         return json.dumps(result, indent=2)
     lines = []
@@ -92,6 +109,10 @@ def report(only: str | None, as_json: bool) -> str:
         if t["gaps"]:
             lines.append("Soft prerequisites (on the list, builds on a lesson that is not; it opens anyway and shows it as \"Builds on\"):")
             lines += [f"- {g['lesson']} needs {', '.join(g['needs'])}" for g in t["gaps"]]
+            lines.append("")
+        if t["cross_track_gates"]:
+            lines.append("Locked by another track's essentials (on the list, waits for a fast-track lesson in another track):")
+            lines += [f"- {g['lesson']} waits for {', '.join(g['waits_for'])}" for g in t["cross_track_gates"]]
             lines.append("")
     return "\n".join(lines)
 
