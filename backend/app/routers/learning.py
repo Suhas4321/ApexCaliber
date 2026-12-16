@@ -10,6 +10,7 @@ from app.db import get_session
 from app.auth import LOCAL_USER_ID, optional_student, require_student
 from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonPrerequisite, LessonProgress, Progress, Question, World, utcnow
 from app.services.backup_manager import auto_dump
+from app.services.gating import _fast_track_ids, _gating_chain, _gating_parents, _prerequisite_edges
 from app.services.learning_paths import lesson_aliases
 from app.services.progress_service import lab_gate_open, lesson_labs
 
@@ -34,41 +35,6 @@ def _mastered(session: Session, user_id: str | None = LOCAL_USER_ID) -> set[str]
         return set()
     return set(session.scalars(select(LessonProgress.lesson_id).where(
         LessonProgress.user_id == user_id, LessonProgress.mastered.is_(True))))
-
-
-def _fast_track_ids(session: Session) -> set[str]:
-    """Lessons marked `fast_track: true` (the "Interview essentials" path). Reads only the flag, not each
-    lesson's whole content."""
-    flag = Lesson.content["fast_track"].as_boolean()
-    return set(session.scalars(select(Lesson.id).where(flag.is_(True))))
-
-
-def _gating_parents(lesson_id: str, parents: list[str], fast: set[str]) -> list[str]:
-    """The prerequisites that lock a lesson. A fast-track lesson only waits for prerequisites that are also
-    on the fast track, in any track (a Backend essential can wait for a DBMS or Networking essential);
-    the others stay as "Builds on" suggestions, so the essentials path never hides behind a lesson that
-    is off the fast track. Every other lesson waits for all of its prerequisites."""
-    return [p for p in parents if p in fast] if lesson_id in fast else list(parents)
-
-
-def _gating_chain(lesson_id: str, parents: dict[str, list[str]], fast: set[str]) -> set[str]:
-    """Every lesson that has to be mastered, directly or further up, before `lesson_id` opens: its gating
-    parents, their gating parents, and so on. Prerequisites outside this set only add context."""
-    out: set[str] = set()
-    todo = list(_gating_parents(lesson_id, parents.get(lesson_id, []), fast))
-    while todo:
-        parent = todo.pop()
-        if parent not in out:
-            out.add(parent)
-            todo.extend(_gating_parents(parent, parents.get(parent, []), fast))
-    return out
-
-
-def _prerequisite_edges(session: Session) -> dict[str, list[str]]:
-    parents: dict[str, list[str]] = {}
-    for lesson_id, parent in session.execute(select(LessonPrerequisite.lesson_id, LessonPrerequisite.prerequisite_id)).all():
-        parents.setdefault(lesson_id, []).append(parent)
-    return parents
 
 
 def _lesson_meta(content: dict | None) -> dict:

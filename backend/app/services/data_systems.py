@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.data_systems_schema import PatternFile, PatternRow, RegistryFile, RegistryRow
 from app.models import Lesson, LessonPrerequisite, LessonProgress
+from app.services.gating import _fast_track_ids, _gating_parents
 
 PACE_TITLES = {"fast7": "7-Day Fast-Track", "core30": "30-Day Core", "deep": "Deep-Dive"}
 PACE_DAYS = {"fast7": 7, "core30": 30, "deep": None}
@@ -102,6 +103,7 @@ class Views:
                                         .where(LessonPrerequisite.lesson_id.in_(live_ids))).all() if live_ids else []:
             parents.setdefault(lid, []).append(pid)
         self.parents = parents
+        self.fast = _fast_track_ids(session)
         self.mastered: set[str] = set()
         self.started: set[str] = set()
         if user_id and live_ids:
@@ -118,7 +120,8 @@ class Views:
             return "mastered"
         if r.id in self.started:
             return "started"
-        return "available" if all(p in self.mastered for p in self.parents.get(r.id, [])) else "locked"
+        gating = _gating_parents(r.id, self.parents.get(r.id, []), self.fast)  # the lesson endpoint's rule
+        return "available" if all(p in self.mastered for p in gating) else "locked"
 
     def lesson(self, r: RegistryRow, pace: str | None = None) -> dict:
         title = self.titles.get(r.id)

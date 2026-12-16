@@ -192,7 +192,7 @@ def test_extended_paths_begin_with_foundations_and_gate_advanced_challenges(clie
     # Backend (joined track, local layout leads): the first lesson is HTTP semantics, gated on the networking walk-through, and the old lessons open their v3 replacements.
     backend_first = client.get("/api/learning-paths/backend_apis").json()["modules"][0]["lessons"][0]
     assert backend_first["id"] == "backend-m1-http-semantics"
-    assert backend_first["prerequisite_details"] == [{"id": "net-m0-client-server", "title": "What happens when you open a website", "mastered": False}]
+    assert backend_first["prerequisite_details"] == [{"id": "net-m0-client-server", "title": "What happens when you open a website", "mastered": False, "gating": True}]
     for old, new in [("backend-http", "backend-m1-http-semantics"), ("backend-status", "backend-m1-status-codes"),
                      ("backend-m1-http-anatomy", "backend-m1-http-semantics")]:
         assert client.get(f"/api/lessons/{old}").json()["id"] == new
