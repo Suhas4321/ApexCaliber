@@ -1,0 +1,98 @@
+id: backend-m5-observability
+track: backend
+module: backend-m5
+title: 'Observability: structured logs, request IDs, metrics and traces'
+summary: Logs say what happened to one request, metrics say how the whole service is doing, and traces show where one request spent its time. A request ID in every log line and response ties them together.
+tier: C
+level: builder
+position: 8
+minutes: 5
+prereqs: [backend-m5-middleware]
+see_also: [backend-m1-headers, backend-m2-errors]
+as_of: 2026-12
+sources:
+- title: OpenTelemetry Python Contrib docs, FastAPI instrumentation
+  url: https://opentelemetry-python-contrib.readthedocs.io/en/latest/instrumentation/fastapi/fastapi.html
+- title: W3C Trace Context (traceparent header)
+  url: https://www.w3.org/TR/trace-context/
+- title: Python docs, Logging cookbook
+  url: https://docs.python.org/3/howto/logging-cookbook.html
+
+reference:
+  intro: |-
+    **Logs** are events, **metrics** are numbers over time and **traces** follow one request across services. When a customer reports a failure, you search logs by its request ID, check metrics for how widespread it is, and open the trace to see which call was slow. The middleware lesson's `RequestID` class sets the ID; the figure puts it into every log line.
+  bullets:
+  - "**Log JSON, one event per line.** Fields such as `level`, `msg`, `request_id` and `route` can be searched and counted; a sentence has to be parsed by hand."
+  - "**One ID per request, everywhere.** Return it in a response header and put it in error bodies, so a customer can quote it to support."
+  - "**Measure RED per route.** Rate, errors and duration, labelled by the route template such as `/orders/{oid}`, never the raw path, or every order ID becomes a new series."
+  - "**Trace across services with OpenTelemetry.** `FastAPIInstrumentor.instrument_app(app)` makes a span per request and reads the W3C `traceparent` header, so a trace continues from the caller."
+  - "**Leave noise and secrets out.** Exclude health checks from traces, for example with `excluded_urls`, and never log `Authorization` headers, cookies, tokens or passwords."
+  - "**Alert on symptoms.** Page on error rate and slow responses users feel, such as p99 latency, not on CPU alone; the def vs async def lesson shows a blocked loop with idle CPU."
+  figure:
+    kind: code
+    alt: "A logging formatter class named JsonFormatter. Its format method returns a JSON string with the time, the level name, the message and the request ID read from the context variable that the RequestID middleware sets. A stream handler uses this formatter and is added to the app logger."
+    caption: "Ran on FastAPI 0.168.1, 16 Dec 2026: each log line's request_id matched the x-request-id header, in def and async def routes."
+    lang: python
+    code: |-
+      class JsonFormatter(logging.Formatter):
+          def format(self, record):
+              return json.dumps({
+                  "time": self.formatTime(record),
+                  "level": record.levelname,
+                  "msg": record.getMessage(),
+                  "request_id": request_id.get(),  # from middleware
+              })
+
+      handler = logging.StreamHandler()
+      handler.setFormatter(JsonFormatter())
+      logging.getLogger("app").addHandler(handler)
+
+engineer_note: "Give every request an ID, put it in every log line and the response, and log JSON. Track rate, errors and duration per route template, and add OpenTelemetry tracing once a request crosses more than one service."
+
+checks:
+- prompt: "A metrics middleware labels request counts with `request.url.path`. After a week the metrics bill has grown tenfold. Why?"
+  choices:
+  - Each order ID creates a new path, so the number of time series grows with your data; label with the route template instead
+  - Counters cost more than histograms
+  - The middleware counts each request twice
+  answer: 0
+  explanation: "Metrics systems store one series per unique label set. Raw paths like `/orders/1` and `/orders/2` make one series per ID, which is called high cardinality. The route template, `/orders/{oid}`, keeps it to one series per route."
+- prompt: "A support ticket says \"checkout failed at 14:02\". Your logs are plain sentences with no request ID. What does adding a request ID in the response and the logs change?"
+  choices:
+  - Nothing, because timestamps are enough to find the request
+  - It makes requests faster to process
+  - The customer's error page can show the ID, and one search finds every log line for that request, even among thousands in the same second
+  answer: 2
+  explanation: "At any real traffic, many requests share a timestamp, so time alone cannot isolate one. An ID in the response header, the error body and each log line turns the search into a single exact match."
+
+deck:
+- level: core
+  question: How would you make a FastAPI service observable?
+  weak: Add print statements and read them when something breaks.
+  s15: "JSON logs with a request ID on every line, RED metrics per route template, and OpenTelemetry traces across services. The request ID also goes back in a response header."
+  s45: |-
+    I add a pure ASGI middleware that assigns a request ID, stores it in a context variable and returns it as a header. A JSON log formatter adds it to every line, so one search finds a whole request. Metrics track rate, errors and duration per route template, which feeds dashboards and alerts on what users feel. Once calls cross services, OpenTelemetry's FastAPI instrumentation creates spans and continues traces from the `traceparent` header. Health checks are excluded and secrets never logged.
+  followup:
+    question: Should you trust an incoming `X-Request-ID` from the client?
+    answer: "From your own gateway or services, yes, so one ID follows the request. From the public internet, accept it only if it is short and well-formed, or generate your own and log both, since anyone can send any value."
+- level: tradeoff
+  question: Why not just log everything at debug level in production?
+  weak: More logs always help debugging.
+  s15: "Volume costs storage and search time, buries the lines you need, and raises the chance of logging secrets. Log events at info, sample the noisy ones, and use traces for detail."
+  s45: |-
+    Logging every detail for every request multiplies storage and makes searches slow, and the line you need is buried among millions. It also raises the risk of writing tokens or personal data into a system many people can read. I log meaningful events at info, warnings and errors with context, and sample very frequent events. Traces carry the timing detail per request, usually sampled too. Debug logging can be switched on briefly for one service when needed.
+  followup:
+    question: What is trace sampling?
+    answer: "Keeping only a fraction of traces, such as 1 in 100, decided at the first service and carried in `traceparent`, so all services keep or drop the same requests. Many teams also keep every trace that had an error."
+
+resources:
+- title: OpenTelemetry Python Contrib docs, FastAPI instrumentation
+  url: https://opentelemetry-python-contrib.readthedocs.io/en/latest/instrumentation/fastapi/fastapi.html
+  kind: docs
+  level: builder
+  minutes: 10
+- title: W3C Trace Context
+  url: https://www.w3.org/TR/trace-context/
+  kind: docs
+  level: advanced
+  minutes: 20

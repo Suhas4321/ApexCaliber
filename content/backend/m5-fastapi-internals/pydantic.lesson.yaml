@@ -1,0 +1,186 @@
+id: backend-m5-pydantic
+track: backend
+module: backend-m5
+title: 'Pydantic models: validation, 422s and separate in and out shapes'
+summary: FastAPI checks every request body against a Pydantic model before your code runs and answers 422 with every problem listed. Separate models for input and output keep clients from setting or seeing fields they should not.
+tier: B
+level: builder
+fast_track: true
+position: 2
+minutes: 7
+prereqs: [backend-m1-status-codes]
+see_also: [backend-m2-errors, backend-m3-owasp]
+as_of: 2026-12
+sources:
+- title: FastAPI docs, Request body and Handling errors
+  url: https://fastapi.tiangolo.com/tutorial/handling-errors/
+- title: Pydantic docs, Strict mode
+  url: https://docs.pydantic.dev/latest/concepts/strict_mode/
+- title: OWASP API Security Top 10 (2023), API3 Broken Object Property Level Authorization
+  url: https://owasp.org/API-Security/editions/2023/en/0xa3-broken-object-property-level-authorization/
+
+question: "A sign-up route takes JSON and saves a `User` row that has an `is_admin` column. The route's body model is that same `User` class, with `is_admin: bool = False`. What stops a client from sending `\"is_admin\": true`?"
+
+idea:
+  text: |-
+    A FastAPI route declares its body as a **Pydantic model**. Before your function runs, FastAPI parses the JSON and validates it against the model's types and constraints, such as `Field(min_length=1)` or `Field(ge=13)`.
+
+    If anything fails, your code never runs. FastAPI answers **422 Unprocessable Content** with a `detail` list holding every error, each with its location, a type code and a message.
+
+    By default Pydantic is **lax**: it converts `"30"` to `30` but refuses `30.5` for an `int`. Fields the model does not declare are silently dropped. `extra="forbid"` refuses them instead, and strict mode refuses the string too.
+  figure:
+    kind: table
+    alt: "How a model with name as a string of length 1 to 50 and age as an integer of at least 13 treats different JSON bodies. Age as the string 30: accepted and converted to 30. Age 30.5: 422 int_from_float. Age 12: 422 greater_than_equal. An extra is_admin field with extra forbid: 422 extra_forbidden. The same extra field with the default setting: silently dropped. Broken JSON: 422 json_invalid."
+    caption: "Tested on FastAPI 0.168.1 and Pydantic 2.14.4, 16 Dec 2026."
+    tables:
+    - title: body vs result
+      columns: [body sends, result]
+      rows:
+      - cells: ["\"age\": \"30\"", accepted as 30]
+        note: lax mode converts it
+      - cells: ["\"age\": 30.5", 422 int_from_float]
+      - cells: ["\"age\": 12", 422 greater_than_equal]
+      - cells: ["\"is_admin\": true", 422 extra_forbidden]
+        note: with extra forbid
+      - cells: ["\"is_admin\": true", dropped silently]
+        note: default setting
+      - cells: ["{bad", 422 json_invalid]
+      highlight: [result]
+
+analogy:
+  text: |-
+    A Pydantic model is a form with labelled boxes and rules printed on each box. The clerk checks the whole form before passing it on, and hands back one list of every box that was wrong.
+
+    A separate output model is a different form for the reply. It has no box for the password, so the clerk cannot copy one onto it.
+  breaks: |-
+    A clerk would question a form that seems sincere but odd. Pydantic checks only types and the rules you wrote, so a valid email for someone else's account passes.
+
+example:
+  text: |-
+    The figure splits the user into three models. Clients send `UserIn`, which has no `is_admin`, and receive `UserOut`, which has no password hash.
+
+    `response_model=UserOut` makes FastAPI filter the reply, so returning the full database row exposes nothing extra. In a test, the reply held only `id` and `name`, and a body with `is_admin` got 422.
+  figure:
+    kind: code
+    alt: "Three Pydantic models. UserIn forbids extra fields and has name with length 1 to 50 and age at least 13. UserOut has id and name only. The POST users route takes UserIn, declares response_model UserOut with status 201, and builds a row that includes a password hash and is_admin false. FastAPI returns only id and name."
+    caption: "Ran on FastAPI 0.168.1, 16 Dec 2026."
+    lang: python
+    code: |-
+      class UserIn(BaseModel):
+          model_config = ConfigDict(extra="forbid")
+          name: str = Field(min_length=1, max_length=50)
+          age: int = Field(ge=13)
+
+      class UserOut(BaseModel):
+          id: int
+          name: str
+
+      @app.post("/users", response_model=UserOut, status_code=201)
+      def create(u: UserIn):
+          row = save_user(**u.model_dump(), is_admin=False)
+          return row        # filtered to id and name
+
+visual:
+  intro: "One bad request, every problem at once. This is the body FastAPI returned for a single request with three mistakes."
+  figure:
+    kind: code
+    alt: "A 422 response body. The detail list has three entries. The first has type string_too_short at location body, name, because the name was empty. The second has type float_parsing at body, price, because price was the string abc. The third has type extra_forbidden at body, colour, because colour is not a field."
+    caption: "Real response from FastAPI 0.168.1; the input and ctx fields and the end of one message are trimmed."
+    lang: json
+    code: |-
+      {"detail": [
+        {"type": "string_too_short",
+         "loc": ["body", "name"],
+         "msg": "String should have at least 1 character"},
+        {"type": "float_parsing",
+         "loc": ["body", "price"],
+         "msg": "Input should be a valid number, unable to ..."},
+        {"type": "extra_forbidden",
+         "loc": ["body", "colour"],
+         "msg": "Extra inputs are not permitted"}
+      ]}
+  predict:
+  - prompt: "A model has `age: int` with default settings. A mobile app sends `\"age\": \"30\"` as a string. What happens?"
+    choices:
+    - Pydantic converts it to the integer 30 and your route runs
+    - Your route receives the string "30"
+    - 422, because a string is not an integer
+    answer: 0
+    reveal: "Lax mode converts a numeric string to an int, and a float with no fraction such as `30.0` too. With `ConfigDict(strict=True)` the same body got a 422 `int_type` error instead."
+  - prompt: "Your model uses default settings and a client sends a field you did not declare, `\"role\": \"owner\"`. What reaches your code?"
+    choices:
+    - A 422, because the field is unknown
+    - The model with `role` added as an attribute
+    - The model without `role`; it was dropped with no error
+    answer: 2
+    reveal: "The default is to ignore extra fields, which is safe but hides client mistakes such as a typo in a field name. `extra=\"forbid\"` turns them into a clear 422."
+
+real_life:
+  use: |-
+    Most FastAPI codebases keep a family of models per resource, such as `UserCreate`, `UserUpdate` and `UserOut`. They keep those separate from the database model. OWASP lists writing to fields a client should not set, and returning fields it should not see, as one API risk.
+  story:
+    label: illustrative
+    text: |-
+      A team built its API quickly by using one model for the database row, the request body and the response. The model had `is_admin: bool = False`, so sign-up worked and nobody noticed.
+
+      A user read the OpenAPI page, saw `is_admin` in the request schema, and signed up with it set to `true`. The account became an administrator. The fix split the model in three, so the create body had no `is_admin` at all.
+
+engineer_note: "Give each route its own input model with only the fields a client may set, and a `response_model` with only the fields it may see. Use `extra=\"forbid\"` where a typo should fail loudly, and constraints in `Field` rather than checks inside the route."
+
+checks:
+- prompt: "Your error contract from module 2 uses Problem Details, but FastAPI returns validation errors as `{\"detail\": [...]}`. Where do you change that?"
+  choices:
+  - In every route, with a try and except around the model
+  - In an exception handler for `RequestValidationError`, registered once on the app
+  - It cannot be changed, because Pydantic writes the response
+  answer: 1
+  explanation: "FastAPI raises `RequestValidationError` before your route runs, and its default handler builds the 422. Registering your own handler lets you keep 422 and the error list, reshaped into your Problem Details format."
+- prompt: "A `PATCH /users/me` body model reuses `UserIn`, where every field is required. A client sends only `{\"name\": \"Ana\"}`. What happens, and what is the fix?"
+  choices:
+  - 422 for the missing `age`; give updates their own model with optional fields and apply only the fields that were sent
+  - It works, because PATCH makes all fields optional
+  - It works, and the missing age becomes 0
+  answer: 0
+  explanation: "Pydantic does not know the HTTP method, so required stays required. An update model with optional fields plus `model_dump(exclude_unset=True)` changes only what the client sent."
+
+deck:
+- level: core
+  question: How does FastAPI validate a request, and what does the client get when it fails?
+  weak: FastAPI returns 400 with the first error.
+  s15: "FastAPI validates the body, path and query parameters against the declared types and Pydantic models before the route runs. On failure it returns 422 with a list of every error and its location."
+  s45: |-
+    FastAPI reads the route's signature: path and query parameters by type, and the body as a Pydantic model. It validates everything before calling the route, so the route sees only valid data. Any failure becomes a 422 whose `detail` lists each error with `loc`, such as `body, age`, a `type` code and a message. Pydantic is lax by default, so numeric strings become numbers. I add constraints with `Field`, forbid extra fields where typos matter, and reshape the 422 with a `RequestValidationError` handler.
+  followup:
+    question: Why 422 and not 400?
+    answer: "422 says the request was well formed, as JSON, but its content failed the rules, which lets clients tell it apart from a broken request. FastAPI also uses 422 for invalid JSON, so clients should read the error type, not only the status."
+- level: tradeoff
+  question: Why use separate input and output models instead of one model per resource?
+  weak: One model is simpler and less code.
+  s15: "One model lets clients set fields they should not, such as `is_admin`, and can return fields they should not see, such as a password hash. Separate models make both impossible by construction."
+  s45: |-
+    A shared model means the request schema includes server-owned fields, so a client can try to set them, which OWASP calls mass assignment. The response schema includes secrets unless every route remembers to remove them. With `UserCreate`, `UserUpdate` and `UserOut`, each shape lists only what is allowed. `response_model` then filters whatever the route returns. The cost is some repetition, which a shared base class reduces.
+  followup:
+    question: Does `response_model` slow responses down?
+    answer: "Slightly, because FastAPI validates and serialises the return value through the model. That cost is usually small next to database calls, and it buys a guarantee that nothing extra leaks."
+
+resources:
+- title: FastAPI docs, Extra models
+  url: https://fastapi.tiangolo.com/tutorial/extra-models/
+  kind: docs
+  level: builder
+  minutes: 10
+- title: Pydantic docs, Strict mode
+  url: https://docs.pydantic.dev/latest/concepts/strict_mode/
+  kind: docs
+  level: builder
+  minutes: 10
+
+deeper:
+  summary: "Custom validators, discriminated unions for polymorphic bodies, and validating settings from the environment."
+  minutes: 4
+  text: |-
+    `@field_validator` runs your own check on one field after the type check, and `@model_validator(mode="after")` checks fields together, such as an end date after a start date. A `ValueError` raised there becomes an entry in the same 422 list.
+
+    For bodies that come in several shapes, a union with a `Literal` tag field, a discriminated union, tells Pydantic which model to use. Errors then point at the right shape.
+
+    The same models validate configuration. `pydantic-settings` reads environment variables into a typed settings class, so a missing database URL fails at startup instead of on the first request.

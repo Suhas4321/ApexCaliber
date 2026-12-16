@@ -1,0 +1,207 @@
+id: backend-m5-def-vs-async-def
+track: backend
+module: backend-m5
+title: 'def vs async def: one blocking call stops every request'
+summary: FastAPI runs an `async def` route on the event loop and a plain `def` route on a thread pool. A blocking call inside `async def` holds the loop, so every other request on that worker waits, including the health check.
+tier: A
+level: builder
+fast_track: true
+position: 5
+minutes: 8
+prereqs: [backend-m5-asgi-servers, os-m7-asyncio-event-loop]
+see_also: [os-m7-gil, backend-m5-dependency-injection]
+as_of: 2026-12
+sources:
+- title: FastAPI docs, Concurrency and async / await
+  url: https://fastapi.tiangolo.com/async/
+- title: 'LiteLLM, "Incident Report: Prisma DB Reconnect Blocks the Event Loop and Kills Liveliness" (29 April 2026)'
+  url: https://docs.litellm.ai/blog/prisma-reconnect-blocking-incident
+- title: AnyIO docs, Working with threads
+  url: https://anyio.readthedocs.io/en/stable/threads.html
+
+question: "Your FastAPI service calls a payment provider with a library that has no `await`, and the call takes a second. You wrote the route as `async def` because the rest of the app is async, and three customers pay at once. When does the health check on the same worker answer?"
+
+idea:
+  text: |-
+    A Uvicorn worker runs one **event loop** on one thread. FastAPI runs each `async def` route on that loop, and the loop moves on only at an `await`.
+
+    A plain `def` route is different. FastAPI sends it to a **thread pool** and awaits the result, so the loop stays free for other requests. Dependencies written with `def` go to the pool too.
+
+    The trap is a blocking call inside `async def`, such as `time.sleep`, `requests.get` or a synchronous database driver. It never awaits, so the loop runs nothing else until it returns. Requests that need no work at all, like `/health`, wait in line behind it.
+  figure:
+    kind: table
+    alt: "Where FastAPI runs each kind of route. async def with await: on the event loop, and other requests run during the wait. async def with a blocking call: on the event loop, and every request on the worker waits. def with a blocking call: on a pool thread, and other requests run; the pool has 40 threads by default."
+    caption: "One worker, three ways to wait one second."
+    tables:
+    - title: route style vs what waits
+      columns: [route, runs on, while it waits]
+      rows:
+      - cells: ["async def + await", event loop, other requests run]
+      - cells: ["async def + blocking call", event loop, every request waits]
+        note: the bug in this lesson
+      - cells: ["def + blocking call", pool thread, other requests run]
+        note: 40 threads by default
+      highlight: [while it waits]
+
+analogy:
+  text: |-
+    A café has one cashier and a back room with a few baristas. A cashier who starts making a slow drink at the till blocks the whole queue, even people who only want to pay.
+
+    Passing the order to a barista keeps the queue moving. Pressing a button on a machine and serving others meanwhile is the `await` case.
+  breaks: |-
+    A cashier sees the queue growing and can stop. The event loop cannot notice anything until the blocking call returns, so no timeout around it can fire.
+
+example:
+  text: |-
+    The figure shows the same one-second wait written three ways. Each route was hit three times at once, then `/health` at 0.1 s, on one Uvicorn worker.
+
+    The blocking `async def` route answered at 1, 2 and 3 s, and the health check at 3.0 s. The other two routes answered all three requests at about 1 s and the health check at 0.1 s.
+  figure:
+    kind: code
+    alt: "Three FastAPI routes. The first is async def and calls time.sleep(1), which holds the event loop. The second is a plain def route that calls time.sleep(1) on a pool thread. The third is async def and awaits run_in_threadpool with time.sleep and 1, which runs the blocking call on a pool thread while the loop stays free."
+    caption: "Ran on FastAPI 0.168.1 and Uvicorn 0.58.0, one worker, 16 Dec 2026."
+    lang: python
+    code: |-
+      from starlette.concurrency import run_in_threadpool
+
+      @app.get("/bad")
+      async def bad():
+          time.sleep(1)             # holds the loop for 1 s
+          return {"ok": True}
+
+      @app.get("/sync")
+      def sync_route():
+          time.sleep(1)             # runs on a pool thread
+          return {"ok": True}
+
+      @app.get("/offload")
+      async def offload():
+          await run_in_threadpool(time.sleep, 1)   # loop stays free
+          return {"ok": True}
+
+visual:
+  intro: "Fire slow requests at one worker and watch the event loop, the pool threads and the health check. The timings match real Uvicorn runs."
+  simulator:
+    component: EventLoopStarvationSimulator
+    alt: "Interactive event loop starvation simulator. Choose the endpoint: async def with time.sleep, async def with await asyncio.sleep, or def with time.sleep. Choose 3 or 6 slow requests arriving at 0 seconds and a thread pool of 40 or 2. Step through a timeline with one lane for the event loop and one per pool thread, showing when each request and the health check sent at 0.1 seconds finish."
+    config:
+      handler: async-blocking
+      requests: 3
+      pool: 40
+  predict:
+  - prompt: "Three requests hit the blocking `async def` route at 0 s, each sleeping one second, and `/health` arrives at 0.1 s. When does the health check answer?"
+    choices:
+    - At 0.1 s, because the health check does no work
+    - At 1.0 s, after the first slow request
+    - At 3.0 s, after all three slow requests
+    answer: 2
+    reveal: "The loop is held from 0 to 3 s, one request after another, and the health check's coroutine cannot even start until it is free. Press Run all to see the three red blocks back to back on the loop lane."
+  - prompt: "Switch to the `def` route and send six requests. The pool has its default 40 threads. When does the last slow request finish?"
+    choices:
+    - At 6.0 s, one after another
+    - At about 1.0 s, because each request gets its own thread
+    - At 2.0 s, because Python threads share one core
+    answer: 1
+    reveal: "Each request waits on its own pool thread, and `time.sleep` lets other threads run while it waits. Six requests use six of the 40 threads, and the loop stays free, so the health check answers at 0.1 s."
+  - prompt: "Keep the `def` route and three requests, but shrink the pool to 2 threads. When do the three requests finish?"
+    choices:
+    - At 1, 1 and 2 s, and the health check still answers at 0.1 s
+    - All at 1.0 s
+    - At 1, 2 and 3 s, and the health check waits too
+    answer: 0
+    reveal: "Two requests take both threads and the third waits for a free one, so it finishes at 2 s. The loop is never blocked, so the health check is unaffected. With real traffic, a full pool shows up as slow `def` routes while `async def` routes stay fast."
+
+real_life:
+  use: |-
+    FastAPI's advice: use `async def` when every slow call has an `await`, and plain `def` when a library has none. That includes most database drivers, and `def` is the choice when unsure.
+
+    Code review should flag `requests`, `time.sleep` and synchronous SDK calls inside `async def`.
+  story:
+    label: cited
+    text: |-
+      In April 2026, LiteLLM published an incident report about its AI gateway. When the database became unreachable, the reconnect code ran `await self.db.disconnect()`. Inside the Prisma client this reached a synchronous `subprocess.Popen.wait()`, which froze the event loop for typically 30 to 120 seconds.
+
+      No coroutine could run, including the `/health/liveliness` route. Kubernetes liveness probes timed out and the pods were killed, although the database outage was brief. A timeout with `asyncio.wait_for` could not help, because it can cancel only at an `await`.
+
+      The fix stopped the engine process with signals and a real `await asyncio.sleep(0.5)`, then made a new client. In their test with a slow close, the worst liveness latency fell from 10,006 ms to 52.7 ms.
+    source:
+      title: 'LiteLLM, "Incident Report: Prisma DB Reconnect Blocks the Event Loop and Kills Liveliness" (29 April 2026)'
+      url: https://docs.litellm.ai/blog/prisma-reconnect-blocking-incident
+
+engineer_note: "Write `async def` only when every slow call inside it is awaited, and use plain `def` or `run_in_threadpool` for libraries without `await`. A word with `await` in front can still block, so test with a slow dependency and watch the health check."
+
+checks:
+- prompt: "An `async def` route calls `requests.get(url)` on a service that sometimes hangs. A teammate wraps it in `asyncio.wait_for(..., timeout=2)` to protect the worker. Does that work?"
+  choices:
+  - Yes, the timeout cancels the call after 2 seconds
+  - Only if the worker has more than one thread
+  - No, `wait_for` cancels only at an `await`, so the blocking call still holds the loop; make the route `def` or offload the call
+  answer: 2
+  explanation: "`requests.get` never yields, so the loop cannot run the timer that would cancel it. That is the gap LiteLLM's report describes. Moving the call to a pool thread, or using an async client such as `httpx.AsyncClient`, lets the timeout work."
+- prompt: "A route sums numbers for about 0.65 s of pure Python. Moving it from `async def` to `def` and sending three requests at once, what changes?"
+  choices:
+  - All three finish in about 0.65 s, because each gets a thread
+  - The health check stays fast, but the three requests still take about 2 s in total, because threads share the GIL
+  - Nothing, CPU work blocks the loop either way
+  answer: 1
+  explanation: "Measured on one worker: with `async def` the health check waited 2.0 s; with `def` it answered in 0.24 s. The requests did not finish sooner, because only one thread runs Python at a time. For heavy CPU work, use more worker processes or a job queue."
+
+deck:
+- level: core
+  question: When should a FastAPI route be `async def` and when plain `def`?
+  weak: Always use async def because it is faster.
+  s15: "Use `async def` when every slow call inside it is awaited. Use `def` when it calls blocking code, because FastAPI runs `def` routes in a thread pool and keeps the event loop free."
+  s45: |-
+    FastAPI runs `async def` routes on the worker's event loop, which switches tasks only at an `await`. A blocking call there, such as `requests.get` or a synchronous database driver, holds the loop, so every request on that worker waits. FastAPI runs plain `def` routes, and `def` dependencies, in a thread pool and awaits the result, so blocking there is safe. My rule follows FastAPI's docs: `async def` with async libraries, `def` with blocking ones, and `def` when unsure.
+  followup:
+    question: How do you call one blocking function from an otherwise async route?
+    answer: "Offload it with `await run_in_threadpool(fn, ...)` from Starlette, or `await asyncio.to_thread(fn, ...)`. The rest of the route stays async."
+- level: why
+  question: Why does one blocking call slow down unrelated requests, like a health check?
+  weak: Because the server's CPU is overloaded.
+  s15: "A worker has one event loop on one thread. A blocking call keeps control and never returns it to the loop, so no other coroutine can start, even one with no work."
+  s45: |-
+    The event loop is cooperative: it runs one coroutine until that coroutine awaits, then picks the next ready one. A blocking call does not await, so the loop is stuck inside it. New connections are accepted by the kernel but not read, timers do not fire, and the health check's coroutine never starts. The CPU may be idle the whole time, as with `time.sleep`. That is why orchestrators can kill a worker that is only waiting on a slow dependency.
+  followup:
+    question: How can you find blocking calls in a running app?
+    answer: "Turn on asyncio debug mode, which logs callbacks slower than 100 ms by default, or watch a cheap endpoint's latency under load. A sampling profiler such as py-spy shows which call the loop thread is stuck in."
+- level: tradeoff
+  question: If `def` routes are safe, why not write every route as `def`?
+  weak: There is no downside, def is always better.
+  s15: "Each `def` request holds a pool thread, and the pool has 40 by default. Slow calls can fill it and queue requests, and threads cost more memory than coroutines."
+  s45: |-
+    A `def` route ties up one pool thread for its whole duration, and AnyIO's default pool has 40. Forty slow upstream calls fill it, and the next `def` request waits for a thread while `async def` routes stay fast. Thousands of concurrent waits are cheap as coroutines but not as threads. Threads also do not speed up CPU work, because of the GIL. So `def` is the safe default for blocking libraries, and `async def` with async clients scales further for I/O.
+  followup:
+    question: Can you change the pool size?
+    answer: "Yes, by setting `total_tokens` on AnyIO's default thread limiter at startup. A bigger pool only helps if the threads mostly wait; it adds memory and does nothing for CPU-bound work."
+- level: scale
+  question: A service mixes slow third-party calls and fast reads. How would you keep it responsive under load?
+  weak: Add more Uvicorn workers until it is fast.
+  s15: "Use async clients for slow I/O, keep blocking libraries in `def` or offloaded, put timeouts on every outbound call, and watch the health check's latency and the pool's usage."
+  s45: |-
+    I use async clients, such as `httpx.AsyncClient` and an async database driver, for the slow calls, so thousands can wait on the loop. Any blocking library stays in `def` routes or `run_in_threadpool`, and every outbound call has a timeout. Heavy CPU work goes to a job queue or separate processes. I alert on the latency of a cheap endpoint, because a slow health check is the first sign of a blocked loop. Extra workers add capacity, but each one can still be frozen by the same bug.
+  followup:
+    question: Why should the liveness probe be a cheap `async def` route?
+    answer: "It then measures whether the loop is free, which is what liveness should mean. A probe that calls the database would restart healthy pods during a database outage, the mistake LiteLLM's report describes."
+
+resources:
+- title: FastAPI docs, Concurrency and async / await
+  url: https://fastapi.tiangolo.com/async/
+  kind: docs
+  level: builder
+  minutes: 20
+- title: 'LiteLLM, "Incident Report: Prisma DB Reconnect Blocks the Event Loop and Kills Liveliness"'
+  url: https://docs.litellm.ai/blog/prisma-reconnect-blocking-incident
+  kind: article
+  level: builder
+  minutes: 10
+
+deeper:
+  summary: "How FastAPI picks the thread pool, AnyIO's 40-token limiter, and why asyncio.to_thread uses a different pool."
+  minutes: 4
+  text: |-
+    FastAPI checks whether your route or dependency is a coroutine function. If it is not, Starlette's `run_in_threadpool` calls it through AnyIO, which lends it a thread from a pool guarded by a limiter of 40 tokens by default. A request that finds no free token waits for one, which is the batching you saw with a pool of 2.
+
+    `asyncio.to_thread` also offloads work, but through asyncio's default executor, a separate pool sized from the CPU count. Mixing both is fine, but only the AnyIO limiter applies to `def` routes and dependencies.
+
+    Async database drivers avoid threads altogether. The cost is that every layer, from the route to the driver, must be async, and one synchronous call anywhere in that chain reintroduces the bug in this lesson.

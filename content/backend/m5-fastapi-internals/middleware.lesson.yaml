@@ -1,0 +1,99 @@
+id: backend-m5-middleware
+track: backend
+module: backend-m5
+title: 'Middleware: the order it runs in and what it can see'
+summary: Middleware wraps every request, before routing and after the response is built. The last one added runs first, and code after `call_next` is skipped when a route raises, unless you use `finally`.
+tier: C
+level: builder
+position: 4
+minutes: 5
+prereqs: [backend-m5-asgi-servers]
+see_also: [backend-m5-observability, backend-m3-cors-preflight]
+as_of: 2026-12
+sources:
+- title: FastAPI docs, Middleware
+  url: https://fastapi.tiangolo.com/tutorial/middleware/
+- title: Starlette docs, Middleware (pure ASGI middleware and BaseHTTPMiddleware limitations)
+  url: https://www.starlette.io/middleware/
+
+reference:
+  intro: |-
+    A **middleware** is an ASGI app that wraps the next one. It sees every request on the way in and every response on the way out, including 404s and requests no route matched. Use it for cross-cutting work such as request IDs, timing, CORS and compression, and use dependencies for anything a route needs as a value.
+  bullets:
+  - "**Last added runs first.** With `@app.middleware(\"http\")` or `app.add_middleware`, each new one wraps the others. A test that added `first` then `second` logged second before, first before, route, first after, second after."
+  - "**Use `finally` for after-code.** When a route raised, a timing middleware logged its before line and never reached the code after `call_next`. The client still got 500 from Starlette's error middleware, which is always outermost."
+  - "**Dependencies are not middleware.** Middleware runs before routing and returns nothing to the route; a dependency runs only for routes that declare it and can hand them a value, such as the current user."
+  - "**Prefer pure ASGI for anything shared.** `@app.middleware(\"http\")` is built on `BaseHTTPMiddleware`, which Starlette documents as stopping context variables set in the endpoint from flowing back. A plain ASGI class, as in the figure, has no such limits."
+  - "**Keep it cheap.** It runs on every request, health checks included, so a database call there costs every route. Do not read the body in middleware unless you must, because the route needs it too."
+  figure:
+    kind: code
+    alt: "A pure ASGI middleware class called RequestID. Its init stores the next app. Its call method passes non-HTTP scopes straight through. For HTTP it makes a random ID, stores it in a context variable for logging, and wraps send so the http.response.start message gets an x-request-id header. It calls the next app with the wrapped send and resets the context variable in a finally block."
+    caption: "Ran on FastAPI 0.168.1, 16 Dec 2026: the header appeared on a 200 and on a 404, and the route read the same ID."
+    lang: python
+    code: |-
+      class RequestID:
+          def __init__(self, app):
+              self.app = app
+          async def __call__(self, scope, receive, send):
+              if scope["type"] != "http":
+                  return await self.app(scope, receive, send)
+              rid = uuid.uuid4().hex
+              token = request_id.set(rid)    # for log lines
+              async def send_with_id(msg):
+                  if msg["type"] == "http.response.start":
+                      MutableHeaders(scope=msg)["x-request-id"] = rid
+                  await send(msg)
+              try:
+                  await self.app(scope, receive, send_with_id)
+              finally:
+                  request_id.reset(token)
+
+engineer_note: "Put cross-cutting work in pure ASGI middleware and anything a route consumes in a dependency. Wrap after-code in `try` and `finally`, and check the order by testing, because the last one added is the outermost."
+
+checks:
+- prompt: "A timing middleware records `duration` after `await call_next(request)`. Your dashboard shows no slow requests during an outage where routes were raising errors. Why?"
+  choices:
+  - The exception skipped the code after `call_next`, so failed requests were never recorded; record in a `finally` block
+  - Errors are always fast, so they do not appear as slow
+  - Starlette skips middleware during errors
+  answer: 0
+  explanation: "An unhandled exception propagates out of `call_next`, past your after-code, to Starlette's outermost error middleware, which sends the 500. Measuring in `finally` records every request, which is exactly when you need the data."
+- prompt: "You add `CORSMiddleware` first and then an authentication middleware that rejects requests without a token. A browser's preflight `OPTIONS` request has no token. What happens?"
+  choices:
+  - The browser sends the token with the preflight
+  - The preflight passes, because CORS always runs first
+  - The authentication middleware is outermost, so it rejects the preflight before CORS can answer it, and the browser blocks the real request
+  answer: 2
+  explanation: "The last added middleware is outermost, so authentication sees the preflight first. Browsers never attach credentials to a preflight, as module 3 explains. Add CORS last, so it is outermost, or let `OPTIONS` through in the authentication check."
+
+deck:
+- level: core
+  question: What is middleware in FastAPI, and in what order does it run?
+  weak: Code that runs before the route, in the order you write it.
+  s15: "An ASGI wrapper around the app that sees every request and response. Each one added wraps the previous, so the last added runs first on the way in and last on the way out."
+  s45: |-
+    Middleware is an ASGI app that receives the request, calls the next app and can change the response. FastAPI and Starlette build a stack: each `add_middleware` or `@app.middleware("http")` wraps everything added before, so the last one added is outermost. Starlette's own error middleware is always the outermost of all. I use middleware for request IDs, timing, CORS and compression, write shared ones as pure ASGI classes, and put after-code in `finally` so failed requests are counted.
+  followup:
+    question: When would you use a dependency instead?
+    answer: "When the route needs a value, such as the user or a session, or when only some routes need the check. Dependencies also show up in the OpenAPI document and are easy to override in tests."
+- level: tradeoff
+  question: Why do Starlette's docs suggest pure ASGI middleware over `BaseHTTPMiddleware`?
+  weak: Pure ASGI is always faster.
+  s15: "`BaseHTTPMiddleware` is simpler to write but has documented limits, such as context variables set in the endpoint not flowing back up. Pure ASGI middleware works directly with scope, receive and send."
+  s45: |-
+    `@app.middleware("http")` gives you a `Request` and `call_next`, which is easy to read. Underneath, `BaseHTTPMiddleware` runs the rest of the app in a way Starlette documents as limited: for example, context variables set in the endpoint do not propagate back to the middleware. A pure ASGI class wraps `receive` and `send` itself, so it streams without buffering and keeps context intact. The cost is lower-level code, so I use the decorator for quick app-specific hooks and ASGI classes for shared ones.
+  followup:
+    question: How does a pure ASGI middleware add a response header?
+    answer: "It wraps `send`, and when the message type is `http.response.start` it edits that message's headers, for example with Starlette's `MutableHeaders(scope=message)`, before passing it on."
+
+resources:
+- title: Starlette docs, Middleware
+  url: https://www.starlette.io/middleware/
+  kind: docs
+  level: builder
+  minutes: 20
+- title: FastAPI docs, Middleware
+  url: https://fastapi.tiangolo.com/tutorial/middleware/
+  kind: docs
+  level: builder
+  minutes: 5

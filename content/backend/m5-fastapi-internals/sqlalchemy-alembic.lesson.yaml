@@ -1,0 +1,182 @@
+id: backend-m5-sqlalchemy-alembic
+track: backend
+module: backend-m5
+title: 'SQLAlchemy sessions per request and Alembic migrations'
+summary: One engine per process holds the connection pool, and one session per request holds one transaction that commits or rolls back. Schema changes go through reviewed Alembic migrations that run before the new code starts.
+tier: B
+level: builder
+position: 6
+minutes: 8
+prereqs: [backend-m5-dependency-injection, dbms-m7-acid]
+see_also: [backend-m5-def-vs-async-def, backend-m5-testing]
+as_of: 2026-12
+sources:
+- title: SQLAlchemy 2.x docs, Session basics (when do I construct a Session)
+  url: https://docs.sqlalchemy.org/en/20/orm/session_basics.html
+- title: Alembic docs, Auto generating migrations
+  url: https://alembic.sqlalchemy.org/en/latest/autogenerate.html
+- title: FastAPI docs, SQL (relational) databases
+  url: https://fastapi.tiangolo.com/tutorial/sql-databases/
+
+question: "You add a `phone` column to the `User` model, and `Base.metadata.create_all()` runs at startup as before. The deploy succeeds, then the first sign-up fails with `no such column: users.phone`. What went wrong, and what should change?"
+
+idea:
+  text: |-
+    The **engine** is created once per process and holds a pool of database connections. By default it keeps 5 and opens up to 10 more under load.
+
+    A **session** is one unit of work: it borrows a connection, tracks your changes and ends in one commit or rollback. Make one per request through a dependency, and never share one between requests or threads.
+
+    `create_all()` creates missing tables but never changes existing ones. Schema changes need **migrations**: numbered scripts that Alembic applies in order and records in the database. Run them before starting the code that needs them.
+  figure:
+    kind: flow
+    alt: "The migration workflow. Change the model in code. Run alembic revision with autogenerate to draft a migration script. Review and edit the script. Run alembic upgrade head as a deploy step. Then start the new version of the app."
+    caption: "Autogenerate drafts the script; a person checks it before it runs."
+    motion: dot
+    nodes:
+    - {id: model, label: Change the model, sub: add phone column}
+    - {id: gen, label: Autogenerate, sub: drafts a script}
+    - {id: review, label: Review the script, sub: fix what it missed, accent: true}
+    - {id: up, label: Upgrade to head, sub: as a deploy step}
+    - {id: start, label: Start new app, sub: schema is ready}
+    edges:
+    - {from: model, to: gen}
+    - {from: gen, to: review}
+    - {from: review, to: up}
+    - {from: up, to: start}
+
+analogy:
+  text: |-
+    A session is a shopping trolley. You fill it during one visit and either pay for everything at the till or put it all back.
+
+    Migrations are numbered building permits. The building records which permits are done, so each one is applied once, in order.
+  breaks: |-
+    A builder can see that a wall was moved. Alembic compares only names and types, so a renamed column looks like one column removed and another added.
+
+example:
+  text: |-
+    The figure is the session dependency from the dependency lesson, plus the engine it uses. `expire_on_commit=False` lets a route return objects after the commit without reloading them.
+
+    In a test, a successful route kept its row and a route that raised was rolled back. Each request saw only its own changes.
+  figure:
+    kind: code
+    alt: "An engine is created once for the app's database. A sessionmaker named SessionLocal is bound to it with expire_on_commit false. A get_db dependency opens a session, yields it, commits after the route, rolls back and re-raises on an exception. DB is an annotated Session that depends on get_db with scope function."
+    caption: "Ran on SQLAlchemy 2.1.10 and FastAPI 0.168.1, 16 Dec 2026."
+    lang: python
+    code: |-
+      engine = create_engine(settings.database_url)   # once
+      SessionLocal = sessionmaker(engine, expire_on_commit=False)
+
+      def get_db():
+          with SessionLocal() as db:       # one per request
+              try:
+                  yield db
+                  db.commit()
+              except Exception:
+                  db.rollback()
+                  raise
+
+      DB = Annotated[Session, Depends(get_db, scope="function")]
+
+visual:
+  intro: "Autogenerate compares your models with the live database. It is a draft, and the Alembic docs say every one must be reviewed."
+  figure:
+    kind: table
+    alt: "What Alembic autogenerate detects. It detects added and removed tables and columns, nullable changes, and most named indexes and unique constraints. It does not detect a renamed table or column, which appears as a drop and an add. It does not detect constraints without names. Primary key changes and sequences are not detected yet."
+    caption: "From the Alembic autogenerate docs, December 2026."
+    tables:
+    - title: change vs autogenerate
+      columns: [change, autogenerate]
+      rows:
+      - cells: [add or remove a table or column, detected]
+      - cells: [nullable change, detected]
+      - cells: [named index or unique constraint, mostly detected]
+      - cells: [rename a table or column, drop plus add]
+        note: data loss if left as is
+      - cells: [constraint with no name, not detected]
+      - cells: [primary key change or sequence, not detected yet]
+      highlight: [autogenerate]
+  predict:
+  - prompt: "You rename `fullname` to `full_name` in the model and run autogenerate. What does the draft migration do?"
+    choices:
+    - Renames the column and keeps the data
+    - Drops `fullname` and adds an empty `full_name`, unless you edit it to a rename
+    - Refuses to generate anything until you confirm the rename
+    answer: 1
+    reveal: "Alembic sees only that one name disappeared and another appeared. Replace the two operations with `op.alter_column(\"users\", \"fullname\", new_column_name=\"full_name\")` before it ever runs."
+  - prompt: "The engine uses the default pool of 5 plus 10 overflow. Sixteen `def` routes each hold a session at once on one worker. What happens to the sixteenth?"
+    choices:
+    - It waits for a connection, and after the pool timeout, 30 s by default, it fails with a `TimeoutError`
+    - It shares a connection with another route
+    - The pool opens a sixteenth connection
+    answer: 0
+    reveal: "In a test with a one-second timeout, the sixteenth connect failed with `QueuePool limit of size 5 overflow 10 reached`. The thread pool allows 40 `def` routes at once, so the database pool is often the tighter limit."
+
+real_life:
+  use: |-
+    Teams commit Alembic scripts with the code and run `alembic upgrade head` as a separate deploy step, such as a release job, before the new version starts. FastAPI's docs recommend that over creating tables at startup. Risky changes are split into steps that old and new code can both survive.
+  story:
+    label: illustrative
+    text: |-
+      A developer renamed a column in a model, ran autogenerate and committed the result without reading it. The script dropped the old column and added a new, empty one.
+
+      Staging had little data, so tests passed. In production the migration removed every customer's display name in one step, and the team restored it from a backup. They now review every migration in code review, the step Alembic's docs call always necessary.
+
+engineer_note: "One engine per process, one session per request, committed before the response. Treat autogenerated migrations as drafts, review them like code, and run them before deploying the code that depends on them."
+
+checks:
+- prompt: "To save setup, a developer creates one global `Session` at import time and uses it in every route. What goes wrong under load?"
+  choices:
+  - Only that the app uses one connection, which is slow but safe
+  - Nothing, because sessions are thread-safe
+  - Requests on different threads share one transaction, so one request's rollback or commit affects another's changes
+  answer: 2
+  explanation: "A session is not safe to share between threads, and `def` routes run on many pool threads. Changes from different requests mix in one transaction, so one failure can undo another request's work. SQLAlchemy's docs tie a session's life to one request."
+- prompt: "You need to make `phone` required on a large table that already has rows without a phone. Which plan keeps the app working during the deploy?"
+  choices:
+  - Delete the rows that have no phone, then add the constraint
+  - Add the column as nullable, deploy code that writes it, backfill old rows, then add `NOT NULL` in a later migration
+  - One migration that adds `NOT NULL` right away
+  answer: 1
+  explanation: "This is expand and contract: each step is safe for both the old and new code running during a rolling deploy. Adding `NOT NULL` first would fail on existing rows, or break old code that does not send a phone."
+
+deck:
+- level: core
+  question: How do you manage database sessions in a FastAPI app?
+  weak: Create one session when the app starts and reuse it.
+  s15: "One engine per process for the pool, and one session per request from a `yield` dependency that commits on success and rolls back on error, before the response is sent."
+  s45: |-
+    The engine is created once and holds the connection pool. A `get_db` dependency opens a session per request, yields it to the route, commits if the route succeeds and rolls back and re-raises if it fails. I use `scope="function"` so the commit happens before the response, and a failed commit reaches the client. Sessions are never shared between requests or threads. Sync drivers mean `def` routes, so I keep the database pool size in mind alongside FastAPI's thread pool.
+  followup:
+    question: What does `expire_on_commit=False` do?
+    answer: "By default a commit expires loaded objects, so reading an attribute afterwards queries the database again, or fails once the session is closed. Turning it off lets a route return the objects it just saved."
+- level: tradeoff
+  question: Should migrations run when the app starts or as a separate step?
+  weak: At startup, so it is automatic.
+  s15: "A separate deploy step. With several workers or pods starting together, startup migrations race each other, and a failed migration should stop the deploy, not crash every worker."
+  s45: |-
+    Running `alembic upgrade head` at startup looks convenient, but every worker and pod would try it at once, and a slow migration blocks every start. A separate step, such as a release job before the rollout, runs once, can fail the deploy cleanly and is easy to watch. FastAPI's docs recommend a migration script that runs before the app starts. Either way, each migration must be safe while the previous code version is still serving traffic.
+  followup:
+    question: How do you roll back a bad migration?
+    answer: "`alembic downgrade -1` runs the script's downgrade function, if someone wrote a correct one. Many teams prefer a new forward migration that fixes the problem, because a downgrade cannot restore data a drop removed."
+
+resources:
+- title: Alembic docs, Auto generating migrations
+  url: https://alembic.sqlalchemy.org/en/latest/autogenerate.html
+  kind: docs
+  level: builder
+  minutes: 15
+- title: SQLAlchemy 2.x docs, Session basics
+  url: https://docs.sqlalchemy.org/en/20/orm/session_basics.html
+  kind: docs
+  level: builder
+  minutes: 20
+
+deeper:
+  summary: "Pool sizing across workers, async sessions, and keeping long migrations from locking busy tables."
+  minutes: 4
+  text: |-
+    Every worker process has its own engine and pool. Four workers with 5 plus 10 connections each can open 60 connections, so the database's connection limit, not the app, often sets the ceiling. Poolers such as PgBouncer help when many processes share one database.
+
+    SQLAlchemy also offers `AsyncSession` with an async driver, which suits `async def` routes. Every call must then be awaited, and lazy loading of relationships needs care because it would do hidden I/O.
+
+    Some schema changes lock a table while they run, such as adding a column with a default on older databases or building an index. On large tables, prefer options like Postgres `CREATE INDEX CONCURRENTLY`, set a lock timeout, and test against production-sized data.

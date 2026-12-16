@@ -1,0 +1,180 @@
+id: backend-m5-dependency-injection
+track: backend
+module: backend-m5
+title: 'Depends: request-scoped dependencies and yield cleanup'
+summary: '`Depends` lets a route declare what it needs, and FastAPI builds it for each request, once. A `yield` dependency runs cleanup afterwards, and when that cleanup runs decides whether a failed commit reaches the client.'
+tier: B
+level: builder
+fast_track: true
+position: 3
+minutes: 8
+prereqs: [backend-m5-asgi-servers]
+see_also: [backend-m5-sqlalchemy-alembic, backend-m5-testing, backend-m4-rbac]
+as_of: 2026-12
+sources:
+- title: FastAPI docs, Dependencies with yield
+  url: https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/
+- title: FastAPI docs, Sub-dependencies (using the same dependency multiple times)
+  url: https://fastapi.tiangolo.com/tutorial/dependencies/sub-dependencies/
+
+question: "A `get_db` dependency yields a database session and commits after the `yield`. A sign-up route adds a user whose email already exists, and the unique constraint fails during that commit. Does the client see an error?"
+
+idea:
+  text: |-
+    `Depends(fn)` in a route's parameters tells FastAPI to call `fn` before the route and pass in its result. Dependencies can have their own dependencies, so FastAPI resolves a small graph for every request.
+
+    Within one request, each dependency runs **once**, even if several others ask for it. So the current user and the database session are shared across the whole request, and nothing leaks into the next one.
+
+    A dependency that uses `yield` runs code before and after. By default its code after `yield` runs **after the response is sent**. With `Depends(fn, scope="function")` it runs when the route returns, before the response.
+  figure:
+    kind: flow
+    alt: "The order of a request with a yield dependency at the default scope. FastAPI runs the dependency up to its yield, then runs the route, then sends the response to the client, and only then runs the code after the yield, such as a commit or close."
+    caption: "Default scope: the client already has its answer when cleanup runs."
+    motion: dot
+    nodes:
+    - {id: dep, label: Dependency, sub: runs up to yield}
+    - {id: route, label: Route runs, sub: uses the session}
+    - {id: resp, label: Response sent, sub: client gets 200}
+    - {id: exit, label: After yield, sub: commit and close, accent: true}
+    edges:
+    - {from: dep, to: route}
+    - {from: route, to: resp}
+    - {from: resp, to: exit}
+
+analogy:
+  text: |-
+    A stage crew sets the props before a scene and clears them afterwards. The actors just use what is on stage.
+
+    The default scope is clearing up after the curtain falls. If a prop breaks then, the audience has already gone home thinking the scene went well.
+  breaks: |-
+    A crew can shout to the audience. Once a response is sent, the server cannot change it, so an error after that only reaches your logs.
+
+example:
+  text: |-
+    The figure is the usual session dependency with `scope="function"`. Commit or rollback now happens before FastAPI sends the response.
+
+    In a test with a duplicate email, the default scope returned `200 {"saved": true}`, while Uvicorn logged the `IntegrityError` afterwards. With `scope="function"` the client got `500`.
+  figure:
+    kind: code
+    alt: "A get_db dependency. It opens a session with a context manager, yields it, then commits. If an exception reaches it, it rolls back and raises again. A type alias DB is an annotated Session using Depends on get_db with scope function. A route takes db of type DB and adds a user."
+    caption: "Ran on FastAPI 0.168.1, SQLAlchemy 2.1.10 and Uvicorn 0.58.0, 16 Dec 2026."
+    lang: python
+    code: |-
+      def get_db():
+          with SessionLocal() as db:
+              try:
+                  yield db
+                  db.commit()       # route finished: keep it
+              except Exception:
+                  db.rollback()     # route failed: undo it
+                  raise             # never swallow it
+
+      DB = Annotated[Session, Depends(get_db, scope="function")]
+
+      @app.post("/signup", status_code=201)
+      def signup(body: SignupIn, db: DB):
+          db.add(User(email=body.email))
+          return {"saved": True}
+
+visual:
+  intro: "The same failing commit at each scope. The `lifespan` scope is for things that live as long as the app, such as a connection pool."
+  figure:
+    kind: table
+    alt: "When the code after yield runs for each scope, and what the client saw when the commit failed. Default request scope: after the response is sent; the client saw 200. Function scope: when the route returns, before the response; the client saw 500. Lifespan scope: at app shutdown, used for app-wide resources, not per-request commits."
+    caption: "Request and function results measured on FastAPI 0.168.1; lifespan from the FastAPI docs."
+    tables:
+    - title: scope vs failed commit
+      columns: [scope, after-yield code runs, client saw]
+      rows:
+      - cells: [request (default), after the response is sent, 200 saved true]
+        note: error only in logs
+      - cells: [function, when the route returns, 500]
+      - cells: [lifespan, at app shutdown, not for commits]
+      highlight: [client saw]
+  predict:
+  - prompt: "`get_current_user` depends on `get_db`, and the route depends on both. How many times does `get_db` run for one request?"
+    choices:
+    - Twice, once for the route and once for `get_current_user`
+    - Once per worker process, shared across requests
+    - Once; FastAPI caches each dependency for the length of the request
+    answer: 2
+    reveal: "Within a request, a dependency's result is cached and reused, so both see the same session. A test with two dependencies asking for the same one showed one call. `Depends(fn, use_cache=False)` asks for a fresh call."
+  - prompt: "A yield dependency wraps `yield` in `try` and `except Exception: log(...)` with no `raise`. The route then raises `HTTPException(404)`. What does the client get?"
+    choices:
+    - 200, because the dependency handled the error
+    - 500, with nothing in the server's logs
+    - 404, as the route intended
+    answer: 1
+    reveal: "Swallowing the exception leaves FastAPI with no response to send, so it answers 500. In a test even a 404 became 500, and no traceback was logged. FastAPI's docs say to re-raise in a dependency's `except`."
+
+real_life:
+  use: |-
+    Dependencies carry most of what routes share: the database session, the current user, settings and permission checks such as `require("invoice:approve")`.
+
+    Tests swap any of them with `app.dependency_overrides`, as the testing lesson shows.
+  story:
+    label: illustrative
+    text: |-
+      A booking API committed in its session dependency after `yield`, with the default scope. On busy days, two people sometimes booked the same seat at the same moment.
+
+      The unique constraint correctly refused the second booking, but the commit ran after the response was sent. The second customer saw a confirmation for a seat they did not have, and support found out only when they arrived. Moving the commit before the response, with `scope="function"`, turned these into clear errors.
+
+engineer_note: "Commit before the response is sent, with `scope=\"function\"` or an explicit commit in the route, so a failed write reaches the client. Always re-raise in a yield dependency's `except`, or errors turn into silent 500s."
+
+checks:
+- prompt: "Why does FastAPI run default-scope cleanup after the response is sent, if it can hide errors?"
+  choices:
+  - So streaming responses can keep using the resource, such as a database session, while they send
+  - Because a dependency's code cannot run before the response
+  - Because Uvicorn closes the connection before cleanup
+  answer: 0
+  explanation: "A `StreamingResponse` keeps producing the body after the route returns, so closing the session at that point would break it. The cost is that a failed commit can no longer change the status, which is why commits belong before the response."
+- prompt: "You want an authentication check on every route in a router, but the routes do not need the user object. What is the simplest way?"
+  choices:
+  - Call the check at the top of each route function
+  - Add it as a middleware that parses the token
+  - Pass it in the router's `dependencies=[Depends(require_user)]`, so it runs for every route without being a parameter
+  answer: 2
+  explanation: "Router-level and app-level `dependencies` run for every route they cover, and their errors, such as a 401, stop the request. Their return values are discarded, so routes that need the user still declare it as a parameter, which reuses the cached result."
+
+deck:
+- level: core
+  question: How does dependency injection work in FastAPI?
+  weak: It is like a global variable that FastAPI fills in.
+  s15: "A route declares `Depends(fn)` parameters, and FastAPI calls each function per request, once, resolving sub-dependencies, and passes the results in. `yield` dependencies run cleanup afterwards."
+  s45: |-
+    Each route parameter with `Depends(fn)` names a function FastAPI calls before the route. Those functions can depend on others, so FastAPI builds a graph per request and caches each result for that request. A dependency that yields runs setup before the route and cleanup after, at a scope you choose: by default after the response is sent, or with `scope="function"` before it. I use it for sessions, the current user and permission checks. Tests can replace any dependency through `app.dependency_overrides`.
+  followup:
+    question: What is the difference between a dependency and middleware?
+    answer: "A dependency runs only for routes that declare it, after routing, and can return a value to the route. Middleware wraps every request, including 404s, and sees only the raw request and response."
+- level: tradeoff
+  question: When should a yield dependency's cleanup run before the response, and when after?
+  weak: It does not matter, it runs either way.
+  s15: "Before, with `scope=\"function\"`, when cleanup can fail in a way the client must know, such as a commit. After, the default, when a streaming response still needs the resource."
+  s45: |-
+    The default runs cleanup after the response is sent, which suits closing a session that a streaming body still reads from. But anything that can fail after that point, such as a commit, fails silently for the client: it got a 200 and the error only reaches logs. With `scope="function"`, cleanup runs when the route returns, so a failed commit becomes a 500 or a handled 409. I commit before the response, and keep after-response cleanup for releasing things.
+  followup:
+    question: How would you return 409 for a duplicate email instead of 500?
+    answer: "Call `db.flush()` inside the route to run the insert early, catch `IntegrityError` there and raise `HTTPException(409)`. The flush sends the SQL without ending the transaction, so the commit still happens in the dependency."
+
+resources:
+- title: FastAPI docs, Dependencies with yield
+  url: https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/
+  kind: docs
+  level: builder
+  minutes: 15
+- title: FastAPI docs, Global dependencies
+  url: https://fastapi.tiangolo.com/tutorial/dependencies/global-dependencies/
+  kind: docs
+  level: builder
+  minutes: 5
+
+deeper:
+  summary: "Class dependencies, Security with scopes, and app-wide resources with the lifespan scope."
+  minutes: 3
+  text: |-
+    Any callable can be a dependency, including a class, whose instance FastAPI builds from the request. A class with an `__init__` taking `limit` and `offset` gives every list route the same pagination parameters.
+
+    `Security(fn, scopes=[...])` is `Depends` with OAuth scopes attached, so the dependency can check them and they appear in the OpenAPI document.
+
+    Resources that should live as long as the app, such as an HTTP client or a connection pool, belong in the lifespan handler or a lifespan-scoped dependency, not in a per-request one.
