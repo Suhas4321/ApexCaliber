@@ -1,0 +1,190 @@
+id: backend-m1-http-anatomy
+track: backend
+module: backend-m1
+title: 'HTTP methods: the promise every request makes'
+summary: A request is a method, a target, headers and an optional body. The method is also a promise, safe (it only reads) or idempotent (repeats do no extra harm), and browsers, caches and retries act on it.
+tier: B
+level: beginner
+fast_track: true
+position: 1
+minutes: 7
+prereqs: [net-m5-type-a-url]
+see_also: [net-m4-http-wire]
+legacy_ids: [backend-http]
+as_of: 2026-12
+sources:
+- title: RFC 9110, HTTP Semantics, section 9.2 (safe and idempotent methods)
+  url: https://www.rfc-editor.org/rfc/rfc9110
+- title: MDN, "Idempotent" (glossary)
+  url: https://developer.mozilla.org/en-US/docs/Glossary/Idempotent
+- title: RFC 10008, The HTTP QUERY Method (June 2026)
+  url: https://www.rfc-editor.org/rfc/rfc10008.html
+- title: '37signals, "Google Web Accelerator: Hey, not so fast" (6 May 2005)'
+  url: https://signalvnoise.com/archives2/google_web_accelerator_hey_not_so_fast_an_alert_for_web_app_designers
+
+question: "Your app's Delete links worked for a year. Then users installed a browser add-on that loads links before they are clicked, and their data started vanishing. What did those links promise that they did not keep?"
+
+idea:
+  text: |-
+    An API request has four parts. The **method** says what you want done, like `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. The **target** is the path and query (`/orders/42?expand=items`), followed by **headers** (`Name: value` notes) and an optional **body**, often JSON.
+
+    The method is also a promise. A **safe** method only reads, so `GET`, `HEAD` and `OPTIONS` must not change anything the user cares about. An **idempotent** method has the same effect on the server whether it runs once or five times: `PUT`, `DELETE` and every safe method.
+
+    `POST` and `PATCH` promise neither. This matters because browsers, link scanners and caches send `GET` requests whenever they like. HTTP clients may also resend an idempotent request on their own after a dropped connection.
+  figure:
+    kind: table
+    alt: "Six methods with their usual job and promises. GET reads, safe and idempotent. HEAD reads headers only, safe and idempotent. PUT replaces, idempotent only. DELETE removes, idempotent only. POST creates or runs something, neither. PATCH changes part of a resource, neither."
+    caption: Safe means read-only. Idempotent means a repeat leaves the server in the same state.
+    tables:
+    - title: methods and their promises
+      columns: [method, usual job, safe, idempotent]
+      highlight: [safe, idempotent]
+      rows:
+      - cells: [GET, read a resource, "yes", "yes"]
+      - cells: [HEAD, read headers only, "yes", "yes"]
+      - cells: [PUT, replace it whole, "no", "yes"]
+      - cells: [DELETE, remove it, "no", "yes"]
+      - cells: [POST, create or run, "no", "no"]
+      - cells: [PATCH, change some fields, "no", "no"]
+
+analogy:
+  text: |-
+    An airline check-in kiosk. Asking "what is my seat?" changes nothing, so you can ask any number of times (safe). Pressing "set my seat to 14C" twice still leaves you in 14C (idempotent).
+
+    Pressing "add a checked bag" twice gives you two bags and two fees. That button is a `POST`, and a nervous double tap costs real money.
+  breaks: |-
+    A kiosk clerk can see that you pressed twice and stop you. A server cannot tell a retry from a new request unless the client sends something to match them, which is what idempotency keys do (lesson 5).
+
+example:
+  text: |-
+    A shopping cart API has three routes. A phone sends `PUT /carts/7/items/mug` with `qty=2`, and the signal drops before the reply arrives. Sending it again is harmless, because the cart still holds 2 mugs.
+
+    Sending `POST /carts/7/items` again would add a second line to the cart. The client cannot resend it blindly. Notice that the method, not the code inside, is what tells every tool which of these two cases it is.
+  figure:
+    kind: code
+    alt: "Three FastAPI routes: GET reads a cart, PUT sets the quantity of one item, POST adds a new line to the cart."
+    caption: "The decorator's method is the promise. The function body must keep it."
+    lang: python
+    code: |-
+      @app.get("/carts/{cid}")             # safe: only reads
+      def read_cart(cid: int): ...
+
+      @app.put("/carts/{cid}/items/{sku}")  # idempotent: sets qty
+      def set_qty(cid: int, sku: str, qty: int): ...
+
+      @app.post("/carts/{cid}/items")      # neither: adds a line
+      def add_item(cid: int, item: Item): ...
+
+visual:
+  intro: "Follow one link from an email to the database when a `GET` route deletes data."
+  figure:
+    kind: flow
+    alt: "A delete link in an email is opened by the mail provider's link scanner, which sends GET /items/9/delete to the app, and the app deletes row 9 before any person clicks."
+    caption: Nobody clicked. A scanner sent the GET, and the route did what it said.
+    motion: dot
+    nodes:
+    - {id: mail, label: Email link, sub: "/items/9/delete"}
+    - {id: scanner, label: Link scanner, sub: opens every link}
+    - {id: app, label: Your app, sub: GET handler}
+    - {id: db, label: Database, sub: row 9 deleted, accent: true}
+    edges:
+    - {from: mail, to: scanner}
+    - {from: scanner, to: app, label: GET}
+    - {from: app, to: db, label: DELETE row}
+  predict:
+  - prompt: "Your route `GET /items/9/delete` removes a row. A mail provider's security scanner opens every link in incoming mail to check it for malware. A user receives an email that contains this link. What happens?"
+    choices:
+    - The browser asks the user to confirm before the request is sent
+    - Row 9 is deleted before the user clicks anything
+    - Nothing, because scanners only read HTML and never call APIs
+    answer: 1
+    reveal: "The scanner sends a plain `GET`, exactly as a browser would, and the handler runs. HTTP lets any tool send `GET` without asking, because `GET` promises to be safe. Destructive actions belong behind `POST` or `DELETE`."
+  - prompt: "A client sends `DELETE /orders/42` twice. The first reply is `204 No Content` and the second is `404 Not Found`. Is `DELETE` still idempotent here?"
+    choices:
+    - Yes, because the server ends in the same state either way
+    - No, because the two replies are different
+    - No, because only GET can be idempotent
+    answer: 0
+    reveal: "Idempotence is about the effect on the server, not the reply. After one call or two, order 42 is gone. The status codes may differ, and that is allowed."
+
+real_life:
+  use: |-
+    Browsers prefetch links, search engines crawl them, mail scanners open them, and caches may store any `GET` reply. Retry code resends idempotent requests after timeouts. So keep every change behind `POST`, `PUT`, `PATCH` or `DELETE`, and make `PUT` set a final value rather than add to one.
+  story:
+    label: cited
+    text: |-
+      In May 2005, Google released Web Accelerator, a browser add-on that fetched the links on a page before the user clicked them. 37signals reported that users of its Backpack app saw pages "disappearing". The app used plain links for actions like delete, and the add-on never ran the JavaScript "Are you sure?" box.
+
+      Their quick fix was to refuse prefetch requests, which carried an `X-Moz: prefetch` header, with `403 Forbidden`. The lasting fix is the HTTP rule itself: a `GET` link must never change data.
+    source:
+      title: '37signals, "Google Web Accelerator: Hey, not so fast" (6 May 2005)'
+      url: https://signalvnoise.com/archives2/google_web_accelerator_hey_not_so_fast_an_alert_for_web_app_designers
+
+engineer_note: Never change data in a `GET` handler, because browsers, scanners and caches send `GET` without asking anyone. Make `PUT` and `DELETE` truly idempotent so a client can resend them after a timeout.
+
+checks:
+- prompt: "A route `POST /accounts/5/credits` adds 10 credits. The client times out and sends the same request again. What is the risk?"
+  choices:
+  - The server rejects the repeat with `405 Method Not Allowed`
+  - None, because HTTP delivers each request exactly once
+  - The account may get 20 credits, because `POST` is not idempotent
+  answer: 2
+  explanation: "It is tempting to think HTTP delivers each request exactly once, but a timeout leaves the client unsure whether the first one ran. `POST` makes no idempotent promise, so a blind retry can apply the change twice."
+- prompt: "Which design lets a client safely resend \"change the shipping address\" after a dropped connection?"
+  choices:
+  - "`POST /orders/42/address-changes` with the new address"
+  - "`PUT /orders/42/address` with the full new address"
+  - "`GET /orders/42/set-address?city=Pune`"
+  answer: 1
+  explanation: "The `GET` looks easy to retry, but it breaks the safe promise and crawlers will fire it. The `POST` appends a change record, so a repeat can create a duplicate. The `PUT` sets the final value, so any number of repeats ends in the same state."
+
+deck:
+- level: core
+  question: What is the difference between safe and idempotent HTTP methods?
+  weak: Safe methods are encrypted and idempotent ones are fast.
+  s15: Safe methods only read (`GET`, `HEAD`, `OPTIONS`). Idempotent methods leave the server in the same state however many times they run (`PUT`, `DELETE` and all safe methods). `POST` and `PATCH` promise neither.
+  s45: |-
+    RFC 9110 defines two promises. A safe method is read-only from the client's point of view, so `GET`, `HEAD`, `OPTIONS` and `TRACE` must not change state the user cares about. An idempotent method has the same intended effect whether it is sent once or many times: `PUT`, `DELETE` and every safe method. The reply may still differ; a second `DELETE` can return `404`. `POST` and `PATCH` are neither, which is why clients must not retry them blindly.
+  followup:
+    question: Does idempotent mean the response is identical every time?
+    answer: No. It is about the effect on the server. The first `DELETE /orders/42` may return `204` and the second `404`, but the order is gone either way.
+- level: why
+  question: Why must a GET endpoint never change data?
+  weak: Because GET requests cannot have a body.
+  s15: Browsers, crawlers, link scanners, prefetchers and caches all send `GET` freely, because HTTP says it is safe. A `GET` that deletes or buys will be triggered by tools nobody controls.
+  s45: |-
+    `GET` is safe by definition, so the whole web treats it as harmless. Browsers prefetch links, search engines crawl them, mail security scanners open every link, and caches replay stored `GET` replies. If `GET /items/9/delete` deletes a row, any of those tools can delete it without a person clicking. In 2005, Google Web Accelerator's prefetching made Backpack pages disappear for exactly this reason. Put changes behind `POST`, `PUT`, `PATCH` or `DELETE`.
+  followup:
+    question: How do you build an unsubscribe link in an email safely?
+    answer: Make the link a `GET` that only shows a page with a confirm button, and let that button send a `POST`. The click is safe to prefetch; the change happens only on the `POST`.
+- level: tradeoff
+  question: When would you use PATCH instead of PUT, and what do you give up?
+  weak: PATCH is the newer version of PUT, so always use PATCH.
+  s15: "`PATCH` sends only the fields that change, which saves bandwidth and avoids overwriting fields you did not send. You give up the idempotent promise, so retries need care."
+  s45: |-
+    `PUT` replaces the whole resource with the body you send, so a client must send every field, and a stale copy can wipe someone else's edit. In exchange, `PUT` is idempotent and safe to retry. `PATCH` sends only the change, which is smaller and touches fewer fields. HTTP does not promise `PATCH` is idempotent: "set status to paid" can be, but "add item to list" is not. Use `PATCH` for partial updates and add an idempotency key or version check where retries matter.
+  followup:
+    question: How do you stop a PUT from overwriting a newer edit?
+    answer: Send the version you read in an `If-Match` header with its ETag. If the resource changed since, the server answers `412 Precondition Failed` instead of overwriting.
+
+resources:
+- title: MDN, HTTP request methods
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods
+  kind: docs
+  level: beginner
+  minutes: 15
+- title: RFC 9110, HTTP Semantics (section 9)
+  url: https://www.rfc-editor.org/rfc/rfc9110
+  kind: docs
+  level: advanced
+  minutes: 30
+
+deeper:
+  summary: "HEAD and OPTIONS in practice, the new QUERY method, and a FastAPI surprise: a GET route does not answer HEAD unless you add it."
+  minutes: 2
+  text: |-
+    `HEAD` asks for the headers a `GET` would return, without the body. Monitors use it to check that a file exists or how big it is. `OPTIONS` asks which methods a URL supports, and browsers send it before some cross-site requests (module 3).
+
+    FastAPI 0.168 answers `HEAD /carts/7` with `405 Method Not Allowed` when only `GET` is declared, and its `Allow` header lists `GET`. If a monitor needs `HEAD`, declare it with `@app.api_route("/carts/{cid}", methods=["GET", "HEAD"])`. We checked this with FastAPI 0.168.1 on 16 Dec 2026.
+
+    RFC 10008 (June 2026) adds `QUERY`, a method that carries a body like `POST` but is safe and idempotent like `GET`. It fits searches whose filters are too big for a URL, which teams used to send as `POST /search`. Support in clients, proxies and frameworks is still arriving, so check yours before relying on it.

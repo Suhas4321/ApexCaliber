@@ -1,0 +1,108 @@
+id: backend-m2-versioning
+track: backend
+module: backend-m2
+title: 'API versioning: change the API without breaking old clients'
+summary: Adding a field is safe; renaming one breaks every client that reads it. Four ways real APIs mark versions, what counts as breaking, and the headers that warn clients before an old version is switched off.
+tier: C
+level: builder
+position: 3
+minutes: 5
+prereqs: [backend-m2-resource-design]
+as_of: 2026-12
+sources:
+- title: GitHub Docs, API versions (REST)
+  url: https://docs.github.com/en/rest/about-the-rest-api/api-versions
+- title: Stripe Docs, API versioning
+  url: https://docs.stripe.com/api-versions
+- title: Microsoft Learn, Azure App Configuration REST API versioning
+  url: https://learn.microsoft.com/en-au/azure/azure-app-configuration/rest-api-versioning
+- title: RFC 9745, The Deprecation HTTP Response Header Field (March 2025)
+  url: https://www.rfc-editor.org/rfc/rfc9745.html
+
+reference:
+  intro: |-
+    Most changes need no new version. Adding an endpoint, an optional input or a new field in replies is **additive**, as long as clients ignore fields they do not know. Removing or renaming a field, changing its type, or making an input required is **breaking**, because code written last year stops working.
+
+    A version lets you ship a breaking change while old clients keep the old behaviour.
+  table:
+    columns: [style, looks like, real example, cost]
+    rows:
+    - [URL path, /v1/orders, "Stripe's /v1 paths", every URL changes for a new major]
+    - [date header, "X-GitHub-Api-Version: 2026-03-10", GitHub REST API, clients that omit it get the default]
+    - [account pin + header, "Stripe-Version: 2024-09-30.acacia", Stripe, server keeps every pinned version working]
+    - [query parameter, "?api-version=1.0", Azure App Configuration, "required: 400 if missing"]
+  figure:
+    kind: code
+    alt: "A request to version 1 of an orders API. The reply is 200 but carries a Deprecation header with a date, a Sunset header for 31 December 2027, and a Link header pointing to the deprecation notes."
+    caption: "Deprecation (RFC 9745) says since when; Sunset says when v1 stops answering."
+    lang: http
+    code: |-
+      GET /v1/orders/42 HTTP/1.1
+      Host: api.example.com
+
+      HTTP/1.1 200 OK
+      Content-Type: application/json
+      Deprecation: @1798761599
+      Sunset: Fri, 31 Dec 2027 23:59:59 GMT
+      Link: <https://api.example.com/docs/v2>;
+            rel="deprecation"
+
+engineer_note: Prefer additive changes and tell clients to ignore unknown fields, so most releases need no new version. When a breaking change is unavoidable, ship it as a new version and announce the old one's end with `Deprecation` and `Sunset` headers well ahead.
+
+checks:
+- prompt: "Your orders API starts returning a new `currency` field in every order. Old mobile apps parse the JSON and ignore keys they do not use. Do you need a new version?"
+  choices:
+  - Only if the field could be null
+  - No, adding a field is additive when clients ignore unknown keys
+  - Yes, because the response shape changed
+  answer: 1
+  explanation: "It feels like any change to the shape needs a version, but old clients never read `currency`, so nothing breaks. GitHub and Stripe both list new response fields as backward-compatible. The risk is clients that reject unknown keys, which is why APIs tell them not to."
+- prompt: "You must rename `amount` to `amount_cents` because some clients read it as rupees. Thousands of apps read `amount` today. What is the safest path?"
+  choices:
+  - Rename it in place and post a notice on your blog
+  - Add `amount_cents` alongside `amount`, mark the old field deprecated, and remove it only in a new version
+  - Return both names forever and never remove anything
+  answer: 1
+  explanation: "Renaming in place is quick but breaks every app at once, and a blog notice reaches few of them. Keeping both forever avoids breakage but the API never gets cleaner. Adding the new field first lets clients move at their own pace, and the old one leaves in a version clients choose to adopt."
+
+deck:
+- level: core
+  question: How would you version a public REST API?
+  weak: Put v1 in the URL and bump it whenever anything changes.
+  s15: "Avoid breaking changes and add fields instead. For the rare breaking change, ship a new version, in the path or a header, and give the old one a published end date."
+  s45: |-
+    Most changes should be additive, so they need no version: new endpoints, optional inputs and new response fields, with clients told to ignore unknown keys. A breaking change, such as removing or renaming a field, goes into a new version. The version can live in the path (`/v2`), in a header (GitHub's `X-GitHub-Api-Version` with a date), or be pinned per account like Stripe. Old versions get a support window, 24 months after a newer one at GitHub, and `Deprecation` and `Sunset` headers warn clients still calling them.
+  followup:
+    question: What does GitHub return for a version it no longer supports?
+    answer: "`410 Gone`. GitHub's docs say a request that names a version no longer supported gets that status, so the client knows to upgrade rather than retry."
+- level: tradeoff
+  question: Version in the URL path or in a header?
+  weak: The path, because headers are hidden.
+  s15: "The path is obvious, easy to test in a browser and easy to route, but changes every URL. A header keeps URLs stable and allows fine-grained dated versions, but clients must remember to send it."
+  s45: |-
+    A path version such as `/v1` shows up in logs, links and browser tests, and a gateway can route `/v2` to new servers. Its cost is coarse change: a new major means new URLs everywhere and often two codebases. A header such as GitHub's dated `X-GitHub-Api-Version` keeps one URL per resource and lets the API release small dated versions. Its cost is that a missing header silently gets the default version. Stripe combines both: `/v1` in the path, and a dated version pinned per account and overridable with `Stripe-Version`.
+  followup:
+    question: Why does Stripe pin a version per account?
+    answer: So an integration keeps the behaviour it was built against even if it never sends a version header. Stripe sets the account's default version at its first request, and the account upgrades when it chooses.
+
+resources:
+- title: GitHub Docs, API versions
+  url: https://docs.github.com/en/rest/about-the-rest-api/api-versions
+  kind: docs
+  level: builder
+  minutes: 5
+- title: Stripe Docs, API versioning
+  url: https://docs.stripe.com/api-versions
+  kind: docs
+  level: builder
+  minutes: 10
+
+deeper:
+  summary: "How GitHub and Stripe schedule versions, and the Deprecation and Sunset headers."
+  minutes: 3
+  text: |-
+    GitHub names REST versions by date. Requests without `X-GitHub-Api-Version` get `2022-11-28`, and GitHub supports each older version for 24 months after a newer one is released, then answers `410 Gone`. Its docs count adding enum values as additive, so clients should handle values they have not seen.
+
+    Stripe names versions with a date and a release name, such as `2024-09-30.acacia`. Since that release, it ships monthly versions without breaking changes and twice-yearly major releases that may break. A `Stripe-Version` header overrides the version an SDK or the account is pinned to.
+
+    RFC 9745 (March 2025) defines `Deprecation`, whose value is a date written as `@` and Unix seconds. RFC 8594 defines `Sunset` for when the resource stops answering, and RFC 9745 says the `Sunset` date must not be earlier than the `Deprecation` date.
