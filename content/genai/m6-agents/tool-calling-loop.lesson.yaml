@@ -206,3 +206,101 @@ deeper:
     Treat every tool input as untrusted. Validate it against the schema and your own rules, such as an amount no larger than the order total, before running anything.
 
     When output will not parse, send the parse error back and ask again, with a small cap. Count repairs per run, and stop with a clear error once the cap is hit.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: support desk order lookup
+  story:
+    label: illustrative
+    text: |-
+      A support agent answers "Where is my order?" by calling an order lookup tool. The model sends the order number in lower case, the lookup finds nothing, and the model asks again with the same text.
+
+      The model here is a scripted stand-in, so no live model is called. The step limit in the loop is what ends the run.
+  goal: Run the tool loop with a step limit of 3 and show how the run ends when the tool keeps finding nothing.
+  code: |-
+    ORDERS = {"A17": "shipped"}
+
+    def fake_model(history):
+        # Scripted replies: no live model is called.
+        last = history[-1]
+        if last["role"] == "tool" and last["text"]:
+            return {"answer": "Order A17 is " + last["text"]}
+        return {"tool": "find_order", "order": "a17"}
+
+    def find_order(order):
+        return ORDERS.get(order, "")
+
+    def run_agent(question, max_steps):
+        history = [{"role": "user", "text": question}]
+        for step in range(1, max_steps + 1):
+            reply = fake_model(history)
+            if "answer" in reply:
+                return reply["answer"]
+            result = find_order(reply["order"])
+            history.append({"role": "tool", "text": result})
+        return f"stopped after {max_steps} steps"
+
+    def main():
+        return run_agent("Where is order A17?", max_steps=3)
+  walkthrough:
+  - line: 8
+    note: The model asks for the tool. It never runs it; it only names the tool and the input.
+  - line: 11
+    note: The lookup is case-sensitive, so "a17" finds nothing and the tool returns an empty string.
+  - line: 15
+    note: The limit lives in your code. Watch step go 1, 2, 3 while history grows by one tool reply each time.
+  - line: 21
+    note: The loop ran out of steps, so the run stops here instead of asking the model forever.
+practice_scenario:
+  domain: travel booking assistant
+  story:
+    label: illustrative
+    text: |-
+      A travel assistant checks seat counts before it answers. Sometimes the model's reply can't be parsed, and once it asked for the same tool again and again.
+
+      Write the loop that reads the scripted replies and stops safely in each case.
+  task: |-
+    Write `book_trip(replies, max_steps, max_repairs)`. Each reply in `replies` is one model turn, in order.
+
+    A reply with `"answer"` ends the run with that answer. A reply with `"tool"` is a tool call, so the loop goes on. Any other reply is broken.
+
+    Count every reply as one step. Return `"stopped: step limit"` when a step would go past `max_steps`, and `"failed: broken reply"` when broken replies go past `max_repairs`. If the replies run out, return `"stopped: no reply"`.
+  function:
+    name: book_trip
+    params: [replies, max_steps, max_repairs]
+  starter: |-
+    def book_trip(replies, max_steps, max_repairs):
+        for reply in replies:
+            if "answer" in reply:
+                return reply["answer"]
+        return "stopped: no reply"
+  tests:
+  - name: answers after one tool call
+    args: [[{"tool": "seats", "args": ["LIS"]}, {"answer": "2 seats left"}], 5, 1]
+    expected: 2 seats left
+  - name: the step limit ends a stuck loop
+    args: [[{"tool": "seats"}, {"tool": "seats"}, {"tool": "seats"}, {"tool": "seats"}, {"answer": "late"}], 3, 1]
+    expected: "stopped: step limit"
+  - name: one broken reply is repaired
+    args: [[{"oops": 1}, {"answer": "ok"}], 5, 1]
+    expected: ok
+  - name: too many broken replies fail the run
+    args: [[{"oops": 1}, {"oops": 2}, {"answer": "ok"}], 5, 1]
+    expected: "failed: broken reply"
+  hints:
+  - Number the replies as you loop, for example with `enumerate(replies, 1)`, and check the step count first.
+  - Keep a count of broken replies. A reply is broken when it has neither "answer" nor "tool".
+  solution: |-
+    def book_trip(replies, max_steps, max_repairs):
+        repairs = 0
+        for step, reply in enumerate(replies, 1):
+            if step > max_steps:
+                return "stopped: step limit"
+            if "answer" in reply:
+                return reply["answer"]
+            if "tool" not in reply:
+                repairs += 1
+                if repairs > max_repairs:
+                    return "failed: broken reply"
+        return "stopped: no reply"

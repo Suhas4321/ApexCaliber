@@ -264,3 +264,112 @@ practice:
   labs:
     transfer: lab-idempotency-transfers
     review: lab-idempotency-pr-billing
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: checkout payments
+  story:
+    label: illustrative
+    text: |-
+      A phone app sends `POST /checkout` with an Idempotency-Key. The response is lost, so the app retries the same request, and later a bug reuses the key for a bigger amount.
+
+      The handler below is the route's logic as a plain function, with a dict standing in for the key store.
+  goal: Send the same key three times, first and retry with one body and then with another, and count the charges.
+  code: |-
+    import hashlib
+    import json
+
+    STORE = {}
+    CHARGES = []
+
+    def body_hash(body):
+        text = json.dumps(body, sort_keys=True)
+        return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+    def checkout(key, body):
+        h = body_hash(body)
+        saved = STORE.get(key)
+        if saved is None:
+            STORE[key] = {"state": "in_progress", "hash": h}
+            CHARGES.append(body["amount"])
+            resp = (201, {"charged": body["amount"]})
+            STORE[key] = {"state": "done", "hash": h, "resp": resp}
+            return resp
+        if saved["hash"] != h:
+            return (422, {"error": "key reused with another body"})
+        if saved["state"] == "in_progress":
+            return (409, {"error": "still running"})
+        return saved["resp"]
+
+    def main():
+        first = checkout("k-884", {"amount": 40})
+        retry = checkout("k-884", {"amount": 40})
+        other = checkout("k-884", {"amount": 90})
+        return {"first": first, "retry": retry,
+                "other": other, "charges": CHARGES}
+  walkthrough:
+  - line: 8
+    note: Sorting the keys makes the same body give the same text, so the same hash, whatever order the fields came in.
+  - line: 15
+    note: The claim comes before the charge. In a real service this is one atomic step, such as Redis SET NX or a unique row.
+  - line: 20
+    note: On the third call the key matches but the hash doesn't, so the route answers 422 and charges nothing.
+  - line: 24
+    note: The retry replays the saved response. CHARGES still holds one amount after all three calls.
+practice_scenario:
+  domain: order receipt emails
+  story:
+    label: illustrative
+    text: |-
+      A shop sends a receipt email when it gets `POST /receipts` with an Idempotency-Key. Retries from a flaky network sent some customers the same receipt three times.
+
+      Make the handler send each receipt once.
+  task: |-
+    Write `send_receipts(requests)`. Each request is a pair `[key, body]`, handled in order.
+
+    A new key sends one email and answers 202. The same key with the same body answers 202 again without sending. The same key with a different body answers 422 without sending.
+
+    Return `[statuses, emails_sent]`: the list of status codes and how many emails went out.
+  function:
+    name: send_receipts
+    params: [requests]
+  starter: |-
+    def send_receipts(requests):
+        statuses, sent = [], 0
+        for key, body in requests:
+            sent += 1
+            statuses.append(202)
+        return [statuses, sent]
+  tests:
+  - name: a new key sends one email
+    args: [[["r1", {"to": "ana@example.com", "order": 7}]]]
+    expected: [[202], 1]
+  - name: a retry does not send again
+    args: [[["r1", {"to": "ana@example.com", "order": 7}], ["r1", {"to": "ana@example.com", "order": 7}]]]
+    expected: [[202, 202], 1]
+  - name: a reused key with another body gets 422
+    args: [[["r1", {"to": "ana@example.com", "order": 7}], ["r1", {"to": "ana@example.com", "order": 8}]]]
+    expected: [[202, 422], 1]
+  - name: two keys send two emails
+    args: [[["r1", {"to": "ana@example.com", "order": 7}], ["r2", {"to": "ben@example.com", "order": 9}]]]
+    expected: [[202, 202], 2]
+  hints:
+  - Keep a dict from key to the body you saw first. Look the key up before you send anything.
+  - Compare bodies after `json.dumps(body, sort_keys=True)`, so field order doesn't matter.
+  solution: |-
+    import json
+
+    def send_receipts(requests):
+        seen, statuses, sent = {}, [], 0
+        for key, body in requests:
+            text = json.dumps(body, sort_keys=True)
+            if key not in seen:
+                seen[key] = text
+                sent += 1
+                statuses.append(202)
+            elif seen[key] == text:
+                statuses.append(202)
+            else:
+                statuses.append(422)
+        return [statuses, sent]

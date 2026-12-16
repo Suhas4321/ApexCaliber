@@ -153,3 +153,118 @@ resources:
   kind: docs
   level: beginner
   minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: library book search
+  story:
+    label: illustrative
+    text: |-
+      A library search box hides draft books from readers. Someone types `x' OR '1'='1` as the title.
+
+      The same search runs twice below: once with the title joined into the SQL, once with a placeholder.
+  goal: Run one typed title through a joined-string query and a parameterized query, and compare what each returns.
+  code: |-
+    import sqlite3
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE books (title TEXT, hidden INT)")
+        db.executemany(
+            "INSERT INTO books VALUES (?, ?)",
+            [("Dune", 0), ("Emma", 0), ("Draft notes", 1)],
+        )
+        return db
+
+    def search_unsafe(db, title):
+        sql = ("SELECT title FROM books WHERE hidden = 0"
+               " AND title = '" + title + "'")
+        return [r[0] for r in db.execute(sql)]
+
+    def search_safe(db, title):
+        sql = ("SELECT title FROM books WHERE hidden = 0"
+               " AND title = ?")
+        return [r[0] for r in db.execute(sql, (title,))]
+
+    def main():
+        db = setup()
+        typed = "x' OR '1'='1"
+        return {"unsafe": search_unsafe(db, typed),
+                "safe": search_safe(db, typed)}
+  walkthrough:
+  - line: 13
+    note: The typed text becomes part of the SQL. Look at `sql` in the trace to see the extra OR condition.
+  - line: 15
+    note: AND binds before OR, so the condition is true for every row and the hidden draft comes back too.
+  - line: 20
+    note: With a placeholder the whole text is one value. No title equals it, so the safe search returns nothing.
+practice_scenario:
+  domain: shop order history
+  story:
+    label: illustrative
+    text: |-
+      A shop's order history page takes a customer name and a sort choice from the address bar. Both are joined into the SQL today.
+
+      Make the query safe for both inputs.
+  task: |-
+    Fix `orders_for(customer, sort)` so it returns the ids of that customer's orders and can't be changed by what the user types.
+
+    Pass `customer` as a parameter. `sort` is a column choice, and placeholders don't work for column names, so map `"total"` to `total` and `"date"` to `placed_on`. Sort by `id` for anything else.
+  function:
+    name: orders_for
+    params: [customer, sort]
+  starter: |-
+    import sqlite3
+
+    ROWS = [
+        (1, "ana", 30, "2026-03-03"),
+        (2, "ben", 12, "2026-03-02"),
+        (3, "ana", 8, "2026-03-05"),
+        (4, "ana", 50, "2026-03-01"),
+    ]
+
+    def orders_for(customer, sort):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE orders (id INT, customer TEXT,"
+                   " total INT, placed_on TEXT)")
+        db.executemany("INSERT INTO orders VALUES (?,?,?,?)", ROWS)
+        sql = ("SELECT id FROM orders WHERE customer = '"
+               + customer + "' ORDER BY " + sort)
+        return [r[0] for r in db.execute(sql)]
+  tests:
+  - name: one customer, sorted by total
+    args: [ana, total]
+    expected: [3, 1, 4]
+  - name: a quote in the name returns nothing
+    args: ["x' OR '1'='1", total]
+    expected: []
+  - name: date sorts by placed_on
+    args: [ana, date]
+    expected: [4, 1, 3]
+  - name: an unknown sort falls back to id
+    args: [ana, "total; DROP TABLE orders"]
+    expected: [1, 3, 4]
+  hints:
+  - Put a `?` where the name goes and pass `(customer,)` as the second argument to `execute`.
+  - 'Keep a dict of allowed sorts, such as `{"total": "total", "date": "placed_on"}`, and use `.get(sort, "id")`.'
+  solution: |-
+    import sqlite3
+
+    ROWS = [
+        (1, "ana", 30, "2026-03-03"),
+        (2, "ben", 12, "2026-03-02"),
+        (3, "ana", 8, "2026-03-05"),
+        (4, "ana", 50, "2026-03-01"),
+    ]
+    SORTS = {"total": "total", "date": "placed_on"}
+
+    def orders_for(customer, sort):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE orders (id INT, customer TEXT,"
+                   " total INT, placed_on TEXT)")
+        db.executemany("INSERT INTO orders VALUES (?,?,?,?)", ROWS)
+        column = SORTS.get(sort, "id")
+        sql = ("SELECT id FROM orders WHERE customer = ?"
+               " ORDER BY " + column)
+        return [r[0] for r in db.execute(sql, (customer,))]
