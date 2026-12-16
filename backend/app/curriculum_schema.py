@@ -565,11 +565,34 @@ class IsolationConfig(Strict):
     level: Literal["read-uncommitted", "read-committed", "repeatable-read", "serializable"] = "read-committed"
 
 
+class CorsConfig(Strict):
+    origin: Literal["app", "evil", "same"] = "app"
+    method: Literal["GET", "POST", "PUT", "DELETE"] = "GET"
+    body: Literal["none", "form", "text", "json"] = "json"
+    auth: StrictBool = False
+    credentials: StrictBool = True
+    cookie: Literal["lax", "none"] = "lax"
+    server: Literal["list", "star", "reflect"] = "list"
+
+
+class RotationConfig(Strict):
+    scenario: Literal["thief-second", "thief-first", "quiet-user", "lost-reply"] = "thief-second"
+    server: Literal["static", "rotate", "detect"] = "detect"
+    leeway: Literal[0, 30] = 0  # overlap period in seconds; only the "detect" server uses it
+
+
+class StarvationConfig(Strict):
+    handler: Literal["async-blocking", "async-await", "def-sync"] = "async-blocking"
+    requests: Literal[3, 6] = 3
+    pool: Literal[40, 2] = 40  # thread pool size; 40 is AnyIO's default limiter
+
+
 class Simulator(Strict):
     component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator",
                        "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator", "PageFaultSimulator", "HolBlockingSimulator",
                        "TlsHandshakeStepper", "UrlJourneySimulator", "TcpLifecycleSimulator",
-                       "QueryPipelineStepper", "JoinMatchSimulator", "WindowFunctionStepper", "BPlusTreeSimulator", "IsolationTimeline"]
+                       "QueryPipelineStepper", "JoinMatchSimulator", "WindowFunctionStepper", "BPlusTreeSimulator", "IsolationTimeline",
+                       "CorsPreflightSimulator", "TokenRotationSimulator", "EventLoopStarvationSimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -599,6 +622,12 @@ class Simulator(Strict):
             BPlusTreeConfig.model_validate(self.config)
         elif self.component == "IsolationTimeline":
             IsolationConfig.model_validate(self.config)
+        elif self.component == "CorsPreflightSimulator":
+            CorsConfig.model_validate(self.config)
+        elif self.component == "TokenRotationSimulator":
+            RotationConfig.model_validate(self.config)
+        elif self.component == "EventLoopStarvationSimulator":
+            StarvationConfig.model_validate(self.config)
         return self
 
 

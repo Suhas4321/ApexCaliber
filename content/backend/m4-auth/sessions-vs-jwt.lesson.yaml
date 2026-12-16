@@ -1,0 +1,193 @@
+id: backend-m4-sessions-vs-jwt
+track: backend
+module: backend-m4
+title: 'Sessions or JWTs: who remembers that a user is logged in'
+summary: A server session is a random ID the server looks up on every request, so deleting it logs the user out at once. A JWT carries signed claims the server checks without a lookup, so it keeps working until it expires.
+tier: B
+level: builder
+fast_track: true
+position: 1
+minutes: 8
+prereqs: [backend-m1-cookies-vs-storage]
+see_also: [backend-m4-refresh-rotation]
+as_of: 2026-12
+sources:
+- title: OWASP Cheat Sheet Series, JSON Web Token Cheat Sheet
+  url: https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_Cheat_Sheet.html
+- title: RFC 7519, JSON Web Token (JWT), section 4.1.4
+  url: https://www.rfc-editor.org/rfc/rfc7519#section-4.1.4
+- title: RFC 8725, JSON Web Token Best Current Practices, sections 3.8 and 3.9
+  url: https://datatracker.ietf.org/doc/html/rfc8725
+- title: FastAPI docs, OAuth2 with Password (and hashing), Bearer with JWT tokens
+  url: https://fastapi.tiangolo.com/tutorial/security/oauth2-jwt/
+- title: oss-security, "Signature Bypass in several JSON Web Token Libraries" (31 March 2015)
+  url: https://openwall.com/lists/oss-security/2015/04/01/4
+
+question: "A user reports a stolen laptop, and you press \"sign out everywhere\". Your API accepts JWTs that last 24 hours. How long can the thief keep calling the API, and what design would have cut them off at once?"
+
+idea:
+  text: |-
+    A **server session** gives the browser a long random ID, usually in a cookie. On every request the server looks that ID up in a store such as Redis or a database table. Delete the row and the next request fails, because the ID now points at nothing.
+
+    A **JSON Web Token (JWT)** carries the facts themselves: who the user is, their role and an expiry time. The server signs them, so any server holding the key can check a token without a lookup. That is the whole appeal, and also the catch: nothing remembers a JWT, so nothing can forget it either.
+
+    A JWT is signed, not encrypted. Its middle part is base64url text that anyone holding the token can decode, so never put secrets in it.
+  figure:
+    kind: table
+    alt: "Server session versus JWT. What the client holds: a random ID versus signed claims. What each request costs: one store lookup versus a signature check. Sign out everywhere: instant versus waits for expiry. Typical size: about 43 characters versus 150 characters or more. Readable by the client: no versus yes."
+    caption: "Sizes from a 32-byte random ID and a three-claim token made with PyJWT 2.15.1."
+    tables:
+    - title: session vs JWT
+      columns: [question, server session, JWT]
+      rows:
+      - cells: [client holds, a random ID, signed claims]
+      - cells: [each request costs, one store lookup, a signature check]
+      - cells: [sign out everywhere, works at once, waits for expiry]
+      - cells: [typical size, about 43 characters, 150 characters or more]
+      - cells: [client can read it, "no", "yes, base64url"]
+
+analogy:
+  text: |-
+    A session is a cloakroom ticket: just a number, and the attendant checks the ledger each time. Cross the number out and the ticket is worthless.
+
+    A JWT is a festival wristband with the date printed on it. Staff at any gate can glance at it without phoning the office, but a wristband handed to someone else still works until the festival ends.
+  breaks: |-
+    A wristband cannot be copied, but a JWT is just text. Anyone who copies it is, as far as your server can tell, the user, until the expiry time inside it passes.
+
+example:
+  text: |-
+    FastAPI's docs use PyJWT and 30-minute tokens. The figure issues a 15-minute token with a unique `jti` (JWT ID) claim and checks it. `algorithms=["HS256"]` pins the algorithm, so the token cannot choose a weaker one for itself.
+
+    Revocation needs state again. Keep a small denylist of revoked `jti` values until their tokens expire, and check it on each request. That is a lookup, but only of the few tokens you revoked.
+  figure:
+    kind: code
+    alt: "Python with PyJWT. issue() builds claims with sub, a random jti and an exp 15 minutes ahead, and signs them with HS256. verify() decodes with algorithms pinned to HS256, then rejects the token if its jti is in a set of revoked ids."
+    caption: "Ran on PyJWT 2.15.1, 16 Dec 2026: a revoked jti, a missing algorithms list and an expired token were all refused."
+    lang: python
+    code: |-
+      def issue(user_id: str) -> str:
+          claims = {"sub": f"user:{user_id}", "jti": uuid4().hex,
+                    "exp": datetime.now(UTC) + timedelta(minutes=15)}
+          return jwt.encode(claims, KEY, algorithm="HS256")
+
+      def verify(token: str) -> dict:
+          claims = jwt.decode(token, KEY, algorithms=["HS256"])
+          if claims["jti"] in revoked_jtis:     # the one lookup
+              raise jwt.InvalidTokenError("revoked")
+          return claims
+
+visual:
+  intro: "Think about what each design can do in the minute after you press \"sign out everywhere\"."
+  figure:
+    kind: table
+    alt: "What happens to a stolen credential after the user presses sign out everywhere. Next request with a session cookie: the server looks the ID up, finds the row deleted and answers 401. Next request with a 15-minute JWT: the server checks only the signature and expiry, so it answers 200. The same JWT after its exp: 401. A JWT whose jti is on a denylist: 401, but every request now reads the denylist."
+    caption: "Only a design that asks a store on each request can say no at once."
+    tables:
+    - title: a minute after sign out everywhere
+      columns: [stolen credential, server checks, answer]
+      highlight: [answer]
+      rows:
+      - cells: [session cookie, row in the store, 401 (row gone)]
+      - cells: [15-minute JWT, signature and exp, 200 (still valid)]
+      - cells: [same JWT after exp, signature and exp, 401 (expired)]
+      - cells: [JWT with a denylist, signature + denylist, 401 (jti listed)]
+        note: a store lookup again
+  predict:
+  - prompt: "Your access tokens are JWTs that live 15 minutes, and the refresh tokens behind them are rows in your database. A user presses \"sign out everywhere\", which deletes their refresh tokens. How long can a thief who copied their access token keep calling the API?"
+    choices:
+    - Up to 15 minutes, until the copied access token expires
+    - Until the thief's own refresh token expires, often 30 days
+    - Not at all, because the refresh tokens are gone
+    answer: 0
+    reveal: "Deleting the refresh tokens stops new access tokens, but the copied JWT is still a valid signed token. It works until its `exp`, unless your API also checks a denylist. That is why access tokens are kept short."
+  - prompt: "A JWT's payload says `\"role\": \"viewer\"`. Can the browser read that claim, and can it change it to `admin`?"
+    choices:
+    - It can neither read nor change it, because the token is encrypted
+    - It can read and change it, and the server will accept the change
+    - It can read it, but any change breaks the signature, so the server rejects it
+    answer: 2
+    reveal: "The payload is only base64url-encoded, so anyone can read it. The signature covers it, so an edit fails verification on a correctly written server. Correctly written means the server pins the algorithm, as the story below shows."
+
+real_life:
+  use: |-
+    Many apps mix the two. A server session or a short JWT covers each request, and a long-lived refresh token sits in a database where it can be revoked. Pure JWTs fit best when many services must check a token without calling a central store.
+  story:
+    label: cited
+    text: |-
+      In March 2015, Tim McLean reported two flaws in several popular JWT libraries, including pyjwt and node-jsonwebtoken. First, a token whose header said `"alg": "none"` passed as verified, so an attacker could drop the signature and write any claims they liked.
+
+      Second, the token's header could pick HMAC when the server expected RSA. The library then used the server's public RSA key as the HMAC secret, and anyone can read a public key.
+
+      The fix was to let the server, not the token, name the algorithm. PyJWT now refuses to decode at all without an `algorithms` list.
+    source:
+      title: oss-security, "Signature Bypass in several JSON Web Token Libraries" (31 March 2015)
+      url: https://openwall.com/lists/oss-security/2015/04/01/4
+
+engineer_note: "For a browser app with one backend, a server session in an `HttpOnly` cookie is the simpler, revocable default. Use JWTs when other services must verify tokens on their own, keep them short-lived and always pin the algorithm when decoding."
+
+checks:
+- prompt: "A teammate says: \"JWTs are stateless, so we never need a database to check them.\" Product then asks for an admin button that blocks a user immediately. What is the honest answer?"
+  choices:
+  - Rotate the signing key, which logs out only that one user
+  - "It works as is: the next request with the old token will fail"
+  - Blocking at once needs state again, such as a denylist checked on every request or very short tokens
+  answer: 2
+  explanation: "A signed token stays valid until its `exp`, so \"immediately\" needs a check against something you control. Rotating the signing key does cut the user off, but it logs out every user at the same time."
+- prompt: "Which claim is safe to put inside a JWT that the browser holds?"
+  choices:
+  - An API key for a third-party service the backend calls
+  - The user's id and role
+  - The user's password hash, so the server can skip a lookup
+  answer: 1
+  explanation: "Anyone holding the token can decode the payload, so only data the user may see belongs there. An id and a role are fine because the signature stops edits. Secrets of any kind stay on the server."
+
+deck:
+- level: core
+  question: What is the difference between a server session and a JWT?
+  weak: JWTs are more secure because they are encrypted.
+  s15: "A session is a random ID the server looks up on each request. A JWT carries signed claims the server checks without a lookup. Sessions revoke instantly; JWTs last until they expire."
+  s45: |-
+    With a session, the client holds a meaningless random ID and the server keeps the real state in a store, checking it on every request. Deleting the row logs the user out at once. A JWT puts the user id, role and expiry in the token and signs them, so any service with the key can verify it locally. That removes a lookup and suits many services, but a stolen token works until `exp` and the payload is readable by anyone. Most designs pair short JWTs with a revocable refresh token.
+  followup:
+    question: Is a JWT encrypted?
+    answer: Usually not. A signed JWT is base64url-encoded, so its claims are readable. Encrypted tokens (JWE) exist but are less common, so keep secrets out of the payload.
+- level: why
+  question: Why can't you simply log out a JWT?
+  weak: You delete it from the client, and then it's gone.
+  s15: "The server keeps no record of the token, so there is nothing to delete. Any copy stays valid until its expiry unless the server checks a denylist."
+  s45: |-
+    Logging out in the browser only forgets the client's copy. A thief's copy still has a valid signature and a future `exp`, and the API checks nothing else. To revoke early you need state: a denylist of `jti` values kept until each token's expiry, a per-user "tokens issued before this time are invalid" timestamp, or a lookup on every request. Short lifetimes shrink the damage, which is why access tokens often live minutes, not days.
+  followup:
+    question: What does rotating the signing key do?
+    answer: Every token signed with the old key fails at once, for all users. It is an emergency switch, not a way to log out one person.
+- level: tradeoff
+  question: When would you choose JWTs over server sessions?
+  weak: Always, because JWTs scale better.
+  s15: "When several services or third parties must verify a token without calling you, such as APIs behind a gateway. For one web app and one backend, a session is simpler and revocable."
+  s45: |-
+    A session store is one fast lookup, and Redis handles very high request rates, so scale is rarely the deciding factor. JWTs win when verification must happen where your store is not, for example many microservices, an API gateway or partners validating tokens with your public key. The price is revocation, size on every request, and getting verification right, such as pinning the algorithm and checking `exp`, `iss` and `aud`. Many systems use both: a session for the browser and short JWTs between services.
+  followup:
+    question: What claims should an API check besides the signature?
+    answer: The expiry (`exp`), the issuer (`iss`) and the audience (`aud`), so a token issued for another API or by another issuer is refused. RFC 7519 defines the `exp` rule, and RFC 8725 adds the issuer and audience checks.
+
+resources:
+- title: OWASP, JSON Web Token Cheat Sheet
+  url: https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_Cheat_Sheet.html
+  kind: docs
+  level: builder
+  minutes: 20
+- title: FastAPI docs, OAuth2 with Password (and hashing), Bearer with JWT tokens
+  url: https://fastapi.tiangolo.com/tutorial/security/oauth2-jwt/
+  kind: docs
+  level: beginner
+  minutes: 15
+
+deeper:
+  summary: "Denylists, per-user cut-off times, key rotation with kid, and why HS256 suits one service but not many."
+  minutes: 4
+  text: |-
+    A denylist only has to hold each revoked `jti` until that token's own expiry, so it stays small. Another option stores one "valid after" time per user and rejects older tokens. That revokes all of a user's tokens with a single row.
+
+    `HS256` uses one shared secret to sign and verify, so every service that verifies can also mint tokens. With several services, sign with `RS256` or `ES256` and publish the public key. Put a key id (`kid`) in the header so you can rotate keys without a hard cut-over.
+
+    The `kid` only selects among keys the server already trusts. Never let a token point the server at a key URL or algorithm of its own choosing.
