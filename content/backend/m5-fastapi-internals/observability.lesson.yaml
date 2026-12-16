@@ -1,0 +1,109 @@
+id: backend-m5-observability
+track: backend
+module: backend-m5
+title: 'Observability: structured logs, request IDs, metrics and traces'
+summary: Logs say what happened to one request, metrics say how the whole service is doing, and traces show where one request spent its time. A request ID in every log line and response ties them together.
+tier: C
+level: builder
+position: 8
+minutes: 5
+prereqs: [backend-m5-middleware]
+see_also: [backend-m1-headers, backend-m2-errors]
+as_of: 2026-12
+sources:
+- title: 'OpenTelemetry docs, "OpenTelemetry FastAPI Instrumentation — OpenTelemetry Python Contrib documentation" (latest, read 16 Dec 2026)'
+  url: https://opentelemetry-python-contrib.readthedocs.io/en/latest/instrumentation/fastapi/fastapi.html
+- title: 'W3C, "Trace Context" (W3C Recommendation, 23 November 2021)'
+  url: https://www.w3.org/TR/trace-context/
+- title: 'Python docs, "Logging cookbook — Python 3.15.3 documentation" (read 16 Dec 2026)'
+  url: https://docs.python.org/3/howto/logging-cookbook.html
+- title: 'OWASP, "Logging - OWASP Cheat Sheet Series" (undated page, read 16 Dec 2026)'
+  url: https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html
+- title: 'Prometheus docs, "Metric and label naming | Prometheus" (undated page, read 16 Dec 2026)'
+  url: https://prometheus.io/docs/practices/naming/
+- title: 'Prometheus docs, "Alerting | Prometheus" (undated page, read 16 Dec 2026)'
+  url: https://prometheus.io/docs/practices/alerting/
+- title: 'Grafana Labs, "The RED Method: How to Instrument Your Services | Grafana Labs" (3 August 2018)'
+  url: https://grafana.com/blog/2018/08/02/the-red-method-how-to-instrument-your-services/
+
+reference:
+  intro: |-
+    **Logs** are events, **metrics** are numbers over time and **traces** follow one request across services. When a customer reports a failure, you search logs by its request ID, check metrics for how widespread it is, and open the trace to see which call was slow. The middleware lesson's `RequestID` class sets the ID; the figure puts it into every log line.
+  bullets:
+  - "**Log JSON, one event per line.** Fields such as `level`, `msg` and `request_id` can be searched and counted. In a test, `json.dumps` escaped a newline from the URL, so no forged second line appeared."
+  - "**One ID per request, everywhere.** OWASP calls this an interaction identifier that links all events of one interaction. Return it in a response header and error bodies, so a customer can quote it."
+  - "**Measure RED per route.** Grafana's RED method tracks rate, errors and duration. Label by the route template, such as `/orders/{oid}`, because Prometheus warns that every unique label set is a new time series."
+  - "**Trace across services with OpenTelemetry.** In a test, `instrument_app(app)` continued the trace from a W3C `traceparent` header and named the span `GET /orders/{oid}`. A malformed header started a new trace."
+  - "**Leave noise and secrets out.** `excluded_urls` stopped spans for the health check in a test. OWASP lists access tokens, passwords and session IDs as data not to log directly."
+  - "**Alert on symptoms.** Prometheus advises alerting on \"high latency and error rates as high up in the stack as possible\". CPU alone can mislead: the def vs async def lesson shows a blocked loop with idle CPU."
+  figure:
+    kind: code
+    alt: "A logging formatter class named JsonFormatter. Its format method builds a dictionary with the time, the level name, the message and the request ID read from the context variable that the RequestID middleware sets. If the record carries an exception, it adds the formatted traceback under exc. It returns the dictionary as JSON. A stream handler uses this formatter and is added to the app logger."
+    caption: "Ran on FastAPI 0.168.1, 16 Dec 2026, in a separate install, not this repo's backend/.venv. Each line was one valid JSON object, for a non-ASCII name, a newline in the URL, a 2,000-character path and a log outside any request. A wrong format argument, `%d` with a string, lost its line: Python printed `--- Logging error ---` instead. The request_id matched the x-request-id header."
+    lang: python
+    code: |-
+      class JsonFormatter(logging.Formatter):
+          def format(self, record):
+              entry = {
+                  "time": self.formatTime(record),
+                  "level": record.levelname,
+                  "msg": record.getMessage(),
+                  "request_id": request_id.get(),  # from middleware
+              }
+              if record.exc_info:      # keep the traceback
+                  entry["exc"] = self.formatException(record.exc_info)
+              return json.dumps(entry)
+
+      handler = logging.StreamHandler()
+      handler.setFormatter(JsonFormatter())
+      logging.getLogger("app").addHandler(handler)
+
+engineer_note: "Give every request an ID, put it in every log line and the response, and log JSON. Track rate, errors and duration per route template, and add OpenTelemetry tracing once a request crosses more than one service."
+
+checks:
+- prompt: "A metrics middleware labels request counts with `request.url.path`. After a week the metrics bill has grown tenfold. Why?"
+  choices:
+  - Each order ID creates a new path, so the number of time series grows with your data; label with the route template instead
+  - Counters cost more than histograms
+  - The middleware counts each request twice
+  answer: 0
+  explanation: "Prometheus says every unique combination of labels \"represents a new time series\" and warns against unbounded label values. Raw paths make one series per order ID. The route template, `/orders/{oid}`, keeps one series per route."
+- prompt: "A support ticket says \"checkout failed at 14:02\". Your logs are plain sentences with no request ID. What does adding a request ID in the response and the logs change?"
+  choices:
+  - Nothing, because timestamps are enough to find the request
+  - It makes requests faster to process
+  - The customer's error page can show the ID, and one search finds every log line for that request, even among thousands in the same second
+  answer: 2
+  explanation: "Under real traffic, many requests share a timestamp, so time alone cannot isolate one. OWASP recommends an interaction identifier that links all events of one interaction. With it, the search is one exact match."
+
+deck:
+- level: core
+  question: How would you make a FastAPI service observable?
+  weak: Add print statements and read them when something breaks.
+  s15: "JSON logs with a request ID on every line, RED metrics per route template, and OpenTelemetry traces across services. The request ID also goes back in a response header."
+  s45: |-
+    I add a pure ASGI middleware that assigns a request ID, stores it in a context variable and returns it as a header. A JSON log formatter adds it to every line, so one search finds a whole request. Metrics track rate, errors and duration per route template, which feeds dashboards and alerts on what users feel. Once calls cross services, OpenTelemetry's FastAPI instrumentation creates spans and continues traces from the `traceparent` header. Health checks are excluded and secrets never logged.
+  followup:
+    question: Should you trust an incoming `X-Request-ID` from the client?
+    answer: "From your own gateway or services, yes, so one ID follows the request. From the internet anyone can send any value, so accept only short, well-formed IDs or make your own. OWASP says to sanitize logged data, such as line breaks."
+- level: tradeoff
+  question: Why not just log everything at debug level in production?
+  weak: More logs always help debugging.
+  s15: "Volume costs storage and search time, buries the lines you need, and makes it likelier that secrets get logged. Log events at info, sample the noisy ones, and use traces for detail."
+  s45: |-
+    Logging every detail for every request multiplies storage and makes searches slow, and the line you need is buried among millions. It also raises the risk of writing tokens or personal data into a system many people can read. I log meaningful events at info, warnings and errors with context, and sample very frequent events. Traces carry the timing detail per request, usually sampled too. Debug logging can be switched on briefly for one service when needed.
+  followup:
+    question: What is trace sampling?
+    answer: "Keeping only a fraction of traces, such as 1 in 100. The W3C `traceparent` header carries a sampled flag so later services can follow the caller's choice. The spec treats it as a suggestion, since a caller could set it on every request."
+
+resources:
+- title: 'OpenTelemetry docs, "OpenTelemetry FastAPI Instrumentation — OpenTelemetry Python Contrib documentation" (latest, read 16 Dec 2026)'
+  url: https://opentelemetry-python-contrib.readthedocs.io/en/latest/instrumentation/fastapi/fastapi.html
+  kind: docs
+  level: builder
+  minutes: 10
+- title: 'W3C, "Trace Context" (W3C Recommendation, 23 November 2021)'
+  url: https://www.w3.org/TR/trace-context/
+  kind: docs
+  level: advanced
+  minutes: 20
