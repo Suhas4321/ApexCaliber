@@ -273,3 +273,84 @@ practice:
   labs:
     transfer: lab-response-model-wallet
     review: lab-response-model-pr-clinic
+format: v3.1
+worked_scenario:
+  domain: user profile API
+  story:
+    label: illustrative
+    text: |-
+      A profile route returns the database row as it is. Nobody noticed, because the app only shows the email, but the JSON also carried the password hash and an admin flag.
+
+      The program below serves the same row twice, with and without a response model.
+  goal: Fetch the same row from two routes and compare which fields reach the client.
+  code: |-
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from pydantic import BaseModel
+
+    class UserOut(BaseModel):
+        id: int
+        email: str
+
+    ROW = {"id": 7, "email": "ana@example.com",
+           "password_hash": "hash-of-pw1", "is_admin": True}
+    app = FastAPI()
+
+    @app.get("/raw/users/7")
+    def raw_user():
+        return ROW
+
+    @app.get("/users/7", response_model=UserOut)
+    def user():
+        return ROW
+
+    def main():
+        client = TestClient(app)
+        leaked = client.get("/raw/users/7").json()
+        filtered = client.get("/users/7").json()
+        return {"without_model": sorted(leaked),
+                "with_model": sorted(filtered)}
+  walkthrough:
+  - line: 5
+    note: "`UserOut` lists only what the client should see: `id` and `email`."
+  - line: 14
+    note: With no response model, FastAPI sends every key of the dict it gets back.
+  - line: 17
+    note: "`response_model=UserOut` validates the return value against `UserOut` and drops every other field."
+  - line: 25
+    note: Without the model the client gets four fields, `password_hash` and `is_admin` included. With it, only `email` and `id`.
+practice_scenario:
+  domain: staff directory
+  story:
+    label: illustrative
+    text: |-
+      A staff directory API returns rows from the HR table, which also holds salaries. The team wants a filter that behaves like a response model.
+  task: |-
+    Write `public_fields(row, fields)`. `fields` is the list of field names the response may show.
+
+    Return a dict with exactly those fields. A field missing from `row` comes back as `None`; every other key of `row` is left out.
+  function:
+    name: public_fields
+    params: [row, fields]
+  starter: |-
+    def public_fields(row, fields):
+        return dict(row)
+  tests:
+  - name: a salary is left out
+    args: [{"name": "Lee", "team": "Ops", "salary": 91000}, ["name", "team"]]
+    expected: {"name": "Lee", "team": "Ops"}
+  - name: a row in another order gives the same fields
+    args: [{"team": "Ops", "name": "Lee"}, ["name", "team"]]
+    expected: {"name": "Lee", "team": "Ops"}
+  - name: a missing field is None
+    args: [{"name": "Lee"}, ["name", "team"]]
+    expected: {"name": "Lee", "team": null}
+  - name: no fields gives an empty dict
+    args: [{"name": "Lee", "salary": 91000}, []]
+    expected: {}
+  hints:
+  - Loop over `fields`, not over `row`, so only listed fields can appear.
+  - "`row.get(name)` gives `None` for a missing key."
+  solution: |-
+    def public_fields(row, fields):
+        return {name: row.get(name) for name in fields}
