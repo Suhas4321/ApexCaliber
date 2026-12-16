@@ -77,7 +77,8 @@ export function WorkedScenario({ s }: { s: WorkedScenarioView }) {
             <span className="lab-chip">{s.domain} · {s.story.label === 'cited' ? 'from a public report' : 'illustrative'}</span>
           </div>
         </div>
-        <div className="la-code" data-zone="night">
+        {/* Long lines scroll inside the card at 390 px; tabIndex lets keyboard users scroll it too. */}
+        <div className="la-code" data-zone="night" tabIndex={0} role="region" aria-label={`Worked scenario code, ${lines.length} lines`}>
           {lines.map((code, idx) => {
             const note = notes.get(idx + 1)
             return (
@@ -135,8 +136,11 @@ function useIndentKeys(setCode: (fn: (c: string) => string) => void) {
 }
 
 function summary(r: PracticeRunResult, testNames: string[]): string {
-  if (r.compile_error) return `Your code didn't run: ${r.compile_error.type} on line ${r.compile_error.line ?? '?'}. No tests ran.`
-  if (r.fatal_error) return `The run stopped: ${r.fatal_error.message}`
+  if (r.compile_error) {
+    const where = r.compile_error.line ? ` on line ${r.compile_error.line}` : ''
+    return `Your code didn't run: ${r.compile_error.type}${where}. No tests ran. Fix it and run the tests again.`
+  }
+  if (r.fatal_error) return `The run stopped before the tests finished: ${r.fatal_error.message}`
   if (r.passed) return `All ${r.total_count} tests passed.`
   const failed = r.results.filter((t) => !t.passed).map((t) => testNames[t.index] ?? `test ${t.index + 1}`)
   return `${r.passed_count} of ${r.total_count} tests passed. Failed: ${failed.join(', ')}.`
@@ -153,6 +157,17 @@ export function PracticeScenario({ s, lessonId }: { s: PracticeScenarioView; les
   const editorId = useId()
   const onKeyDown = useIndentKeys(setCode)
   const testNames = s.tests.map((t) => t.name)
+  const hintsRef = useRef<HTMLOListElement>(null)
+
+  // Focus moves to the new hint: the button goes away after the last one, and a screen reader
+  // should read the hint it asked for.
+  function showHint() {
+    setHintsShown((n) => n + 1)
+    requestAnimationFrame(() => {
+      const items = hintsRef.current?.querySelectorAll('li')
+      ;(items?.[items.length - 1] as HTMLElement | undefined)?.focus()
+    })
+  }
 
   async function run() {
     setRunning(true)
@@ -204,14 +219,14 @@ export function PracticeScenario({ s, lessonId }: { s: PracticeScenarioView; les
           <RotateCcw size={15} aria-hidden /> Start over
         </button>
         {hintsShown < s.hints.length && (
-          <button type="button" className="ds-btn ds-btn--secondary" onClick={() => setHintsShown((n) => n + 1)}>
+          <button type="button" className="ds-btn ds-btn--secondary" onClick={showHint}>
             <Lightbulb size={15} aria-hidden /> Show hint {hintsShown + 1} of {s.hints.length}
           </button>
         )}
       </div>
       {hintsShown > 0 && (
-        <ol className="cv-scenario__hints" aria-label="Hints">
-          {s.hints.slice(0, hintsShown).map((h, i) => <li key={i}><InlineCodeText text={h} /></li>)}
+        <ol ref={hintsRef} className="cv-scenario__hints" aria-label="Hints">
+          {s.hints.slice(0, hintsShown).map((h, i) => <li key={i} tabIndex={-1}><InlineCodeText text={h} /></li>)}
         </ol>
       )}
       <p className="cv-scenario__status" role="status" aria-live="polite">
