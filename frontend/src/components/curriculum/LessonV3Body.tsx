@@ -44,6 +44,7 @@ import CorsPreflightSimulator, { type CorsConfig } from './CorsPreflightSimulato
 import TokenRotationSimulator, { type RotationConfig } from './TokenRotationSimulator'
 import EventLoopStarvationSimulator, { type StarvationConfig } from './EventLoopStarvationSimulator'
 import { v3Sections } from './sections'
+import { PracticeScenario, WorkedScenario } from './ScenarioSteps'
 import { LEVEL_LABEL } from '../../lib/levels'
 import './curriculum.css'
 
@@ -91,7 +92,9 @@ export default function LessonV3Body({
           {c.annotated_example && <AnnotatedExample example={c.annotated_example} docsCard={c.docs_card} onDocsOpened={onDocsOpened} />}
           {c.engineer_note && <MustKnow text={c.engineer_note} />}
         </Step>
-      ) : <>
+      ) : null}
+      {c.tier === 'C' && c.reference && c.worked_scenario && <Step steps={steps} id="worked"><WorkedScenario s={c.worked_scenario} /></Step>}
+      {c.tier !== 'C' || !c.reference ? <>
         <Step steps={steps} id="question"><p className="cv-question"><InlineCodeText text={c.question!} /></p></Step>
         <Step steps={steps} id="idea"><Split figure={c.idea!.figure}><Rich text={c.idea!.text} /></Split></Step>
         <Step steps={steps} id="analogy">
@@ -135,8 +138,10 @@ export default function LessonV3Body({
             </div>
           </Split>
         </Step>
+        {c.worked_scenario && <Step steps={steps} id="worked"><WorkedScenario s={c.worked_scenario} /></Step>}
+        {c.practice_scenario && <Step steps={steps} id="practise"><PracticeScenario s={c.practice_scenario} lessonId={lessonId} /></Step>}
         <Step steps={steps} id="must-know"><MustKnow text={c.engineer_note!} /></Step>
-      </>}
+      </> : null}
 
       <Step steps={steps} id="check">{checks}</Step>
       <Step steps={steps} id="interview"><Ladder deck={c.deck} /></Step>

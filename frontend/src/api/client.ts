@@ -1,6 +1,6 @@
 import type { ActivityEvent, CheatSheet, CoachReply, CoachStatus, Pitch, Progress, QuestionDetail, ReviewQueue, RunResult, StatsResponse, Trace, World } from './types'
 import type { ResumeDefenseData } from '../lib/resumeDefenseData'
-import type { CheckResult, LearningPath, LearningSummary, LessonDetail } from './learningTypes'
+import type { CheckResult, LearningPath, LearningSummary, LessonDetail, PracticeRunResult } from './learningTypes'
 import type { GuessIn, GuessOut, MixedReview, OutcomeIn, Patterns, PrepChoiceIn, PrepSets } from './prepTypes'
 import { accessToken } from '../lib/auth'
 
@@ -56,6 +56,9 @@ export const api = {
   lesson: (lessonId: string) => request<LessonDetail>(`/api/lessons/${lessonId}`),
   checkLesson: (lessonId: string, checkIndex: number, answer: number | string) =>
     request<CheckResult>(`/api/lessons/${lessonId}/checks/${checkIndex}`, { method: 'POST', body: json({ answer }) }),
+  /** Runs a v3.1 lesson's practice scenario on the server (runner/runLessonPractice.ts tries the browser first). */
+  practiceRun: (lessonId: string, body: { code: string; visualize?: boolean; trace_test_index?: number | null }) =>
+    request<PracticeRunResult>(`/api/lessons/${lessonId}/practice-run`, { method: 'POST', body: json(body) }),
   event: async (name: AnalyticsEventName, props: AnalyticsEventProps = {}): Promise<void> => {
     try {
       const token = await accessToken()

@@ -1,4 +1,4 @@
-import type { StoryCase } from './types'
+import type { RunError, StoryCase, TestResult, Trace } from './types'
 import type { DocsCardView } from '../components/lab/DocsDrawer'
 
 export type LearningSummary = {
@@ -125,8 +125,47 @@ export type LessonCheckItem =
   | { prompt: string; choices: string[]; typed?: false }
   | { prompt: string; typed: true; choices?: undefined }
 
+export type ScenarioStory = { label: 'illustrative' | 'cited'; text: string; source?: { title: string; url: string } }
+
+/** Lesson format v3.1: a scenario solved in code, with its trace made at build time. */
+export type WorkedScenarioView = {
+  domain: string
+  story: ScenarioStory
+  goal: string
+  code: string
+  entry: string
+  walkthrough: Array<{ line: number; note: string }>
+  trace: Trace
+}
+
+/** Lesson format v3.1: a different scenario for the learner (the solution is never sent). */
+export type PracticeScenarioView = {
+  domain: string
+  story: ScenarioStory
+  task: string
+  function: { name: string; params: string[] }
+  starter: string
+  tests: Array<{ name: string; args: unknown[]; expected: unknown }>
+  hints: string[]
+}
+
+/** POST /api/lessons/<id>/practice-run, and the same shape from the browser runner. Not recorded. */
+export type PracticeRunResult = {
+  passed: boolean
+  passed_count: number
+  total_count: number
+  compile_error: RunError | null
+  fatal_error: RunError | null
+  results: TestResult[]
+  trace: Trace | null
+}
+
 export type LessonV3Content = {
   format: 'v3'
+  /** '3.1' when the lesson has the worked and practice scenarios. */
+  format_version?: '3.1'
+  worked_scenario?: WorkedScenarioView
+  practice_scenario?: PracticeScenarioView
   tier: 'A' | 'B' | 'C'
   level: Level
   fast_track: boolean
