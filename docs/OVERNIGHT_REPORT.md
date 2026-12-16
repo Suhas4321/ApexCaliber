@@ -65,6 +65,7 @@ edited each time a PR opens or a step finishes.
 | 4 | [#21](https://github.com/Suhas4321/ApexCaliber/pull/21) `feat/phase3-trace-engine-v2` | `feat/phase2-fast-track-levels-joined` | ready |
 | 5 | [#22](https://github.com/Suhas4321/ApexCaliber/pull/22) `feat/phase4-browser-runner` | `feat/phase3-trace-engine-v2` | ready |
 | 6 | [#23](https://github.com/Suhas4321/ApexCaliber/pull/23) `feat/phase5-lesson-v3-1` | `feat/phase4-browser-runner` | ready |
+| 7a | [#24](https://github.com/Suhas4321/ApexCaliber/pull/24) `feat/phase6-504-streaming` | `feat/phase5-lesson-v3-1` | ready |
 
 ## Log
 
@@ -85,6 +86,7 @@ edited each time a PR opens or a step finishes.
 - 22:45 UTC: step 6 built on `feat/phase5-lesson-v3-1`: lesson format v3.1 (schema, build-time traces, practice runs browser first, renderer) with golden lessons for Gen AI, DBMS, Backend and DSA (standing in for Python, which has no lesson track). `/code-review`: 8 findings, 8 fixed. Accessibility pass: keyboard-scrollable code card, focus on new hints.
 - 22:48 UTC: step 6 PR opened, #23, base `feat/phase4-browser-runner`, ready. Step 7a starts now.
 - 23:05 UTC: step 7a built on `feat/phase6-504-streaming`: module `backend-m11`, two v3.1 lessons (the sync call that holds the loop before a stream starts; measure where a stream is held before changing config). `/code-review`: 7 findings, 7 fixed; the main one was that a blocking call inside a stream sends a 200 first, so a real uvicorn run now backs the lesson's timings table. Schema fix: a practice test can't expect `null`. Found work added to THEN as 7x.
+- 23:23 UTC: step 7a PR opened, #24, base `feat/phase5-lesson-v3-1`, ready. Checks: backend pytest 480 passed, 1 skipped; journey 194 pass; lint 116. Step 7b (backend M1 to v3.1) starts now.
 
 ## Questions for the owner (so far)
 
