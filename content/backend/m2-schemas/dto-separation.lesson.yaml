@@ -240,3 +240,94 @@ practice:
   labs:
     transfer: lab-dto-loan-application
     review: lab-dto-pr-catalog
+format: v3.1
+worked_scenario:
+  domain: user accounts API
+  story:
+    label: illustrative
+    text: |-
+      A sign-up route used one schema for everything. A curious user added `"status": "admin"` to the request body, and the reply echoed a password hash back to the app.
+
+      The program below splits the schema the way the lesson says and sends that same request.
+  goal: Send a sign-up body that tries to set `id` and `status`, and see what the server stores and what it returns.
+  code: |-
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from pydantic import BaseModel
+
+    class UserCreate(BaseModel):
+        email: str
+        password: str
+
+    class UserInDB(BaseModel):
+        id: int
+        email: str
+        password_hash: str
+        status: str
+
+    class UserOut(BaseModel):
+        id: int
+        email: str
+        status: str
+
+    app = FastAPI()
+
+    @app.post("/users", response_model=UserOut, status_code=201)
+    def create(body: UserCreate):
+        return UserInDB(id=1, email=body.email, status="pending",
+                        password_hash="hash-of-" + body.password)
+
+    def main():
+        sent = {"email": "ana@example.com", "password": "pw1",
+                "id": 99, "status": "admin"}
+        reply = TestClient(app).post("/users", json=sent)
+        return [reply.status_code, reply.json()]
+  walkthrough:
+  - line: 5
+    note: "`UserCreate` lists only what a client may send. Pydantic ignores extra keys by default, so `id` and `status` never reach the handler."
+  - line: 9
+    note: "`UserInDB` is the server's own record, with fields the client must never set or see."
+  - line: 22
+    note: "`response_model=UserOut` filters the reply, so the handler can return the stored record and the hash still stays out."
+  - line: 24
+    note: The server sets `id` and `status` itself. An `Update` model, with every field optional, would be the fourth schema for `PATCH`.
+  - line: 31
+    note: The reply is `201` with `id` 1, `status` "pending" and no `password_hash`. The client's 99 and "admin" were dropped.
+practice_scenario:
+  domain: clinic appointment booking
+  story:
+    label: illustrative
+    text: |-
+      A clinic's booking route saves the request body as it arrives. Someone booked a slot and sent `"status": "confirmed"` along with it, skipping the clinic's check.
+  task: |-
+    Write `stored_booking(body, new_id)`. It builds the record the server saves.
+
+    Keep only `patient` and `time` from `body`. The server sets `id` to `new_id` and `status` to `"requested"`, whatever the body says.
+  function:
+    name: stored_booking
+    params: [body, new_id]
+  starter: |-
+    def stored_booking(body, new_id):
+        return {"id": new_id, "status": "requested", **body}
+  tests:
+  - name: a plain booking is stored
+    args: [{"patient": "Ravi", "time": "09:30"}, 5]
+    expected: {"id": 5, "status": "requested", "patient": "Ravi", "time": "09:30"}
+  - name: the client can't confirm its own booking
+    args: [{"patient": "Ravi", "time": "09:30", "status": "confirmed"}, 5]
+    expected: {"id": 5, "status": "requested", "patient": "Ravi", "time": "09:30"}
+  - name: the client can't pick its own id
+    args: [{"patient": "Ravi", "time": "09:30", "id": 1}, 6]
+    expected: {"id": 6, "status": "requested", "patient": "Ravi", "time": "09:30"}
+  - name: unknown fields are dropped
+    args: [{"patient": "Ravi", "time": "09:30", "price": 0}, 7]
+    expected: {"id": 7, "status": "requested", "patient": "Ravi", "time": "09:30"}
+  hints:
+  - "`**body` copies every key the client sent, including ones it must not set. Copy only the allowed keys."
+  - Build the record from the two allowed fields, then add the server's `id` and `status`.
+  solution: |-
+    def stored_booking(body, new_id):
+        record = {"id": new_id, "status": "requested"}
+        for field in ("patient", "time"):
+            record[field] = body[field]
+        return record
