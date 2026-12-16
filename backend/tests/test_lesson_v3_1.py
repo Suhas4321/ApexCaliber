@@ -244,3 +244,57 @@ def test_incident_practice_runs_pass_the_solution(client, slug):
     code = raw["practice_scenario"]["solution"]
     out = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code}).json()
     assert out["passed"] is True and out["passed_count"] == out["total_count"]
+
+
+# ── step 7b: backend M1 (HTTP) in v3.1 ──
+
+HTTP = CONTENT / "backend/m1-http"
+M1_V3_1 = ["http-semantics", "status-codes", "resource-design", "cookies-vs-storage", "asgi-lifecycle", "cors-preflight"]
+
+
+def _result(slug: str):
+    return json.loads(trace_path(HTTP / f"{slug}.lesson.yaml").read_text())["result"]
+
+
+def test_m1_worked_programs_end_with_the_results_the_lessons_describe():
+    """Each walkthrough's last note states a result; the build-time trace must match it."""
+    http = {k: dict(v["$dict"]) for k, v in _result("http-semantics")["$dict"]}
+    assert http["after_patch"] == {"name": "Ana", "city": "Goa", "bio": "hi"}   # PATCH kept name and bio
+    assert http["after_put"] == {"name": "", "city": "Delhi", "bio": ""}        # PUT blanked them
+    status = dict(_result("status-codes")["$dict"])
+    assert status["first"] == 201 and status["again"] == [409, "email already registered"] and status["broken"] == 422
+    routes = dict(_result("resource-design")["$dict"])
+    assert [v for v in routes.values() if v != "ok"] == ["get", "create", "cancel"]
+    assert routes["POST /orders/{id}/cancellation"] == "ok"
+    cookie = dict(_result("cookies-vs-storage")["$dict"])
+    assert cookie["set_cookie"] == "session=s-71; HttpOnly; Path=/; SameSite=lax; Secure"
+    assert (cookie["link_click"], cookie["hidden_form"], cookie["strict_link"]) == (True, False, False)
+    asgi = dict(_result("asgi-lifecycle")["$dict"])
+    assert asgi[False] == [500, None] and asgi[True] == [500, "req-42"]
+    cors = dict(_result("cors-preflight")["$dict"])
+    assert cors["our_app"] == [200, "https://app.example.com"] and cors["other_site"] == [400, None]
+
+
+@pytest.mark.parametrize("slug", M1_V3_1)
+def test_m1_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((HTTP / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]}).json()
+    assert solved["passed"] is True and solved["passed_count"] == solved["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]}).json()
+    assert started["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("http-semantics", ""),                                                                  # empty
+    ("status-codes", "def loan_status(books, book_id, is_member):\n    return 'créé ✓'"),   # non-ASCII
+    ("resource-design", "def route_for(action, resource):\n    return action + 7"),           # wrong type
+    ("cookies-vs-storage", "def missing_flags(set_cookie):\n    return set_cookie.split(None)[9]"),
+    ("asgi-lifecycle", "def request_id(incoming):\n    return len(incoming)"),
+    ("cors-preflight", "def preflight_reply(origin, method):\n    return {}"),               # wrong signature
+])
+def test_m1_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((HTTP / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
