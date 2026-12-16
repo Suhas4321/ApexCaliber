@@ -75,6 +75,17 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.0e Backend M1–M5 on main (16 Dec)
+
+On the owner's yes, Claude merged PRs #10–#13 to `main`. GitHub's base-branch change failed, so #11–#13 landed on their stacked base branches. The full stack then reached `main` through PR #15 (`feat/backend-m4-auth`). `main` now has 280 lessons in 56 modules and the 3 backend simulators; all checks pass.
+
+- **Not done:** restart the backend so the new lessons and the `backend-http`/`backend-status` aliases reach the DB. The owner does this; Claude did not touch `backend/patternforge.db`.
+- **Not done:** 390 px browser check of M1–M2.
+- **Next:**
+  - M6 (`feat/backend-m6-async-rate-limits`, built on the old M5 tip) must merge `main` and open its PR against `main`.
+  - PRs #8 and #9 (Phases 2 and 1) need review.
+  - D12 is the owner's decision.
+
 ### 4.0d Owner's 7 rules: finish no lesson or simulator without them (16 Dec)
 
 1. **Sources:** every claim is in the page you link. Copy the page's exact title and date. If the page doesn't say it, drop the claim or reword it.
@@ -270,3 +281,4 @@ Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-m
 - 16 Dec 2026 · Claude · Reviewed PR 12 (Backend M4): checks green, browser check of TokenRotationSimulator at 1440/390 px. Fixed 3 bugs on `feat/backend-m4-auth`: rotation step announcer (aria-live) now says the result; JWT story source title; rbac OWASP claim. Not pushed.
 - 16 Dec 2026 · Claude · PR 12 nits: overlap control shows the value in use (Off) when disabled; sessions-vs-jwt cites RFC 7519 § 4.1.4 for `exp` and RFC 8725 §§ 3.8–3.9 for iss/aud. Pushed on owner yes.
 - 16 Dec 2026 · Claude · Reviewed PR 13 (Backend M5) against the 7 rules on a scratch DB: 390 px check of 8 M5 + 2 old lessons, live line, 5 sources, 3 code figures on backend/.venv. Fixed: dead Starlette link, SQLAlchemy dates, undated resources, wrong log caption, 44 px lesson buttons, timeline role. Merged PR 11 fixes into M4 first.
+- 16 Dec 2026 · Claude · Backend M1–M5 merged to main (PR #10, then #15 carrying #11–#13 after the stacked-base mishap); main checks green. Backend restart left to the owner.
