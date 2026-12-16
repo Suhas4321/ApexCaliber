@@ -7,9 +7,10 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Steps 7b to 7k, Phase 6: backend lessons to v3.1**, one local backend module per PR, each based
-on the PR before it. Starts with M1 on `feat/phase6-backend-v3-1-m1`, base
-`feat/phase6-504-streaming`. Depends on 7a.
+**Steps 7b to 7j, Phase 6: backend lessons to v3.1**, one local backend module per PR, each based
+on the PR before it. 7b (M1) is built on `feat/phase6-backend-v3-1-m1`, base
+`feat/phase6-504-streaming`. Then M2 to M9. M10 has only tier C lessons, which stay v3, so it gets
+no PR; M11 is already v3.1. Depends on 7a.
 
 ## NEXT
 
@@ -26,7 +27,7 @@ step 6 and stacks on the last step 7 branch.
 | 5 | Phase 4: browser runner | `feat/phase4-browser-runner` | `feat/phase3-trace-engine-v2` | Pyodide in a Web Worker, today's step cap and time limit (D4) | 4 |
 | 6 | Phase 5: lesson format v3.1 | `feat/phase5-lesson-v3-1` | `feat/phase4-browser-runner` | `worked_scenario` and `practice` in the schema, validator and renderer; one golden lesson per coding track | 4 |
 | 7a | Phase 6: 504 streaming incident module | `feat/phase6-504-streaming` | `feat/phase5-lesson-v3-1` | Incident module "measure where the stream is held before changing config" | 6 |
-| 7b–7k | Phase 6: backend lessons to v3.1 | `feat/phase6-backend-v3-1-m1` … `-m10` | the PR before it | One local backend module per PR, converted to v3.1 | 7a |
+| 7b–7j | Phase 6: backend lessons to v3.1 | `feat/phase6-backend-v3-1-m1` … `-m9` (M10 is tier C only, no PR) | the PR before it | One local backend module per PR, converted to v3.1 | 7a |
 | 8 | Phase 7: Gen AI incidents and projects | `feat/phase7-genai-incidents-projects` | last 7 branch | 4 traced incidents and 4 projects, scripted model replies only (D3) | 6 |
 | 9a | Phase 8: Gen AI retrofit | `feat/phase8-genai-<module>` | the PR before it | One Gen AI module per PR | 8 |
 | 9b | Phase 8: DBMS retrofit and the 16 missing SQL problems | `feat/phase8-dbms-<module>` | the PR before it | One DBMS module per PR | 9a |
@@ -87,6 +88,7 @@ edited each time a PR opens or a step finishes.
 - 22:48 UTC: step 6 PR opened, #23, base `feat/phase4-browser-runner`, ready. Step 7a starts now.
 - 23:05 UTC: step 7a built on `feat/phase6-504-streaming`: module `backend-m11`, two v3.1 lessons (the sync call that holds the loop before a stream starts; measure where a stream is held before changing config). `/code-review`: 7 findings, 7 fixed; the main one was that a blocking call inside a stream sends a 200 first, so a real uvicorn run now backs the lesson's timings table. Schema fix: a practice test can't expect `null`. Found work added to THEN as 7x.
 - 23:23 UTC: step 7a PR opened, #24, base `feat/phase5-lesson-v3-1`, ready. Checks: backend pytest 480 passed, 1 skipped; journey 194 pass; lint 116. Step 7b (backend M1 to v3.1) starts now.
+- 23:43 UTC: step 7b built on `feat/phase6-backend-v3-1-m1`: six M1 lessons in v3.1 (`headers` is tier C and stays v3), each worked program traced at build time and checked by a test. `/code-review`: 10 findings, 10 fixed. Checks: backend pytest 500 passed, 1 skipped; journey 194 pass; lint 116.
 
 ## Questions for the owner (so far)
 
