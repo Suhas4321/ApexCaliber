@@ -16,7 +16,6 @@ import { useTheme } from './effects'
 import { openCommandPalette } from './CommandPalette'
 import MoreMenu from './MoreMenu'
 import SignOutButton from './SignOutButton'
-import StudyTimerChip from './StudyTimerChip'
 import { NavigationDrawer } from './StudyNavigation'
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -90,7 +89,6 @@ export default function AppHeader({ container, rail, onRail }: {
         <button type="button" onClick={openCommandPalette} className={`${iconBtn} md:hidden`} aria-label="Search" style={{ color: 'var(--ds-text-2)' }}>
           <Search size={18} aria-hidden />
         </button>
-        <StudyTimerChip />
         {stats && (
           <Link to="/progress" className="ds-badge hidden sm:inline-flex no-underline" title={`${stats.streak}-day streak`} aria-label={`${stats.streak}-day streak, open progress`}>
             <Flame size={14} style={{ color: 'var(--ds-warning)' }} aria-hidden /> <span className="ds-num">{stats.streak}</span>

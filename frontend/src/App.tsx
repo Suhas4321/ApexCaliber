@@ -5,6 +5,8 @@ import { AppSidebar } from './components/StudyNavigation'
 import AsyncScrollRestoration from './components/AsyncScrollRestoration'
 import AppHeader from './components/AppHeader'
 import CommandPalette from './components/CommandPalette'
+import CornerClock from './components/CornerClock'
+import StudyTracker from './components/StudyTracker'
 import ErrorBoundary from './components/ErrorBoundary'
 import { useTheme } from './components/effects'
 import { getCitadel } from './lib/citadels'
@@ -140,6 +142,8 @@ function AppShell() {
             <AppHeader container={rootRef} rail={lesson ? !peek : rail} onRail={() => (lesson ? setPeek((p) => !p) : toggleRail(true))} />
             <CommandPalette />
             <main id="main-content" tabIndex={-1} className="min-w-0">{page}</main>
+            <StudyTracker />
+            <CornerClock />
           </div>
         </div>
       </div>
