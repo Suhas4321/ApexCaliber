@@ -7,7 +7,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9b, Phase 8: DBMS retrofit, module 10** on `feat/phase8-dbms-m10`, stacked on module 9 (#PREV). Its lessons got the rule 1 treatment before the PR: every page opened, exact titles with read dates. Module 10 drops two Redis pages that would not load and adds 23 sources.
+**Step 9b, Phase 8: DBMS retrofit, module 11** on `feat/phase8-dbms-m11`, stacked on module 10 (#PREV). Its three tier B lessons (column stores, event sourcing, LSM trees) move to v3.1 with traced programs that reproduce each lesson's numbers, practice and tests; rule 1 done with them (14 sources added); an independent review found 1 small problem, fixed.
 
 ## NEXT
 
@@ -105,6 +105,7 @@ edited each time a PR opens or a step finishes.
 | 9b-m8 | [#PREV](https://github.com/Suhas4321/ApexCaliber/pull/PREV) `feat/phase8-dbms-m8` | `feat/phase8-dbms-m7` | ready |
 | 9b-m9 | [#PREV](https://github.com/Suhas4321/ApexCaliber/pull/PREV) `feat/phase8-dbms-m9` | `feat/phase8-dbms-m8` | ready |
 | 9b-m10 | DBMS module 10 PR (number in the Overnight PR list) `feat/phase8-dbms-m10` | `feat/phase8-dbms-m9` | ready |
+| 9b-m11 | DBMS module 11 PR (number in the Overnight PR list) `feat/phase8-dbms-m11` | `feat/phase8-dbms-m10` | ready |
 
 ## Log
 
