@@ -7,7 +7,8 @@ Rules, checked on each story's title, context, trap, resolution and takeaway (ne
    shortener or redirect host, and carries no tracking query.
 3. A story tagged ILLUSTRATIVE carries no source_url.
 4. A story that names a product in PRODUCTS carries a source, or is in KEEP_AS_USE with a reason
-   (a product named as a use, not as an incident), so each kept mention is a recorded decision.
+   (a product named as a use, not as an incident), so each kept mention is a recorded decision. A
+   kept story is kept only for the products its reason names.
    A cited story outside PENDING_WORLDS also ends its label with "(read <d> <Mon> <yyyy>)"
    (docs/CONTENT_GUIDE.md, stories rule).
 5. At least 3 stories per question outside world 43: already checked in
@@ -76,7 +77,10 @@ KEEP_AS_USE: dict[str, str] = {
         "Spark and MapReduce named as the shuffle that groups records by key; "
         "Spark 4.1.0 'RDD Programming Guide' (read 17 Dec 2026), Shuffle operations"
     ),
-    "sse-fintech-ledger-map": "UPI names the payment setting only; the story claims nothing about UPI itself",
+    "sse-fintech-ledger-map": (
+        "UPI names the payment rail whose payouts an auditor nets; "
+        "the story makes no claim about how UPI itself settles"
+    ),
     "bs-large-array-wrong": (
         "Timsort as the built-in sort; "
         "Python 3.13 'Sorting Techniques' (read 17 Dec 2026): the Timsort algorithm used in Python"
@@ -345,8 +349,14 @@ def name_problems(story: StoryCase, keep_as_use: dict[str, str]) -> list[str]:
     if companies and not is_cited(story):
         problems.append(f"rule 1: names {', '.join(companies)} with no source")
     products = sorted(set(PRODUCT_RE.findall(text)))
-    if products and not is_cited(story) and story.id not in keep_as_use:
-        problems.append(f"rule 4: names {', '.join(products)} with no source and no KEEP_AS_USE reason")
+    if products and not is_cited(story):
+        if story.id not in keep_as_use:
+            problems.append(f"rule 4: names {', '.join(products)} with no source and no KEEP_AS_USE reason")
+        else:
+            # A kept story is kept for the products its reason names, not for any product.
+            unexplained = [p for p in products if not re.search(rf"\b{re.escape(p)}\b", keep_as_use[story.id])]
+            if unexplained:
+                problems.append(f"rule 4: names {', '.join(unexplained)}, which its KEEP_AS_USE reason does not cover")
     if is_cited(story) and not READ_DATE.search(story.source_label.strip()):
         problems.append(f"rule 1: source_label must end with '(read <d> <Mon> <yyyy>)': {story.source_label}")
     return problems
@@ -472,6 +482,9 @@ def test_checker_catches_made_up_bad_stories():
     redis = _story(id="made-up-redis", context="A Redis cache sampled keys.")
     assert any(p.startswith("rule 4") for p in name_problems(redis, {}))
     assert not name_problems(redis, {"made-up-redis": "Redis named as a use"})
+    # A kept story is kept only for the products its reason names.
+    redis_kafka = _story(id="made-up-redis", context="A Redis cache fed a Kafka topic.")
+    assert any("Kafka" in p for p in name_problems(redis_kafka, {"made-up-redis": "Redis named as a use"}))
     # A cited story passes every rule; a cited label with no read date does not.
     good = _story(context="Cloudflare's WAF regex backtracked.", **CITED)
     assert not source_problems(good) and not name_problems(good, {})
@@ -490,5 +503,12 @@ def test_rule_1_and_4_would_flag_the_named_stories_in_pending_worlds():
     }
     # World 6 (Redis, RocksDB/LevelDB) and world 7 (Git) are still pending.
     assert {"lru-redis-approx-map", "mtsl-sstable-compaction-win", "st-merkle-subtree-win"} <= flagged
+    # No pending story names a company without a source any more, so prove the company list still
+    # fires on real text: both Cloudflare stories name Cloudflare.
+    cloudflare = [
+        s for wid, _, c in DSA_QUESTIONS if wid == 9 for s in c.stories
+        if s.id in {"cs2-tle-hundred-ones-bug", "ws-aaa-redos-wrong"}
+    ]
+    assert len(cloudflare) == 2 and all("Cloudflare" in COMPANY_RE.findall(story_text(s)) for s in cloudflare)
     # The two Cloudflare stories cite a page but their label has no read date yet (step 9d, world 9).
     assert {"cs2-tle-hundred-ones-bug", "ws-aaa-redos-wrong"} <= flagged
