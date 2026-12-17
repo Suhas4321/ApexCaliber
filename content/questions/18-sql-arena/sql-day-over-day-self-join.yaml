@@ -1,0 +1,265 @@
+slug: sql-day-over-day-self-join
+lc: 9348
+citadel_id: sql_dbms
+brick_layer: 5
+runner_type: sql_sqlite
+schema_sql: |-
+  CREATE TABLE readings (
+      day_no INTEGER PRIMARY KEY,
+      day TEXT NOT NULL,
+      kwh INTEGER
+  );
+seed_sql: |-
+  INSERT INTO readings (day_no, day, kwh) VALUES
+    (1, '2026-03-01', 40), (2, '2026-03-02', 44), (3, '2026-03-03', 44), (4, '2026-03-04', 38),
+    (6, '2026-03-06', 41), (7, '2026-03-07', 47), (8, '2026-03-08', 30),
+    (9, '2026-03-09', NULL), (10, '2026-03-10', 35);
+concept:
+  problem_it_solves: You need the days whose value is higher than the value of the calendar day just before
+    them, in a log where some days are missing.
+  brute_force: Compare each row with the previous row in the log, for example with `LAG`. When a day is
+    missing, the "previous row" is two days back, and the comparison is wrong.
+  brute_force_complexity: O(N log N) for the ordering, but days after a gap are compared with the wrong
+    day.
+  key_insight: Join the table to itself on "yesterday's day number = today's day number - 1". A day whose
+    yesterday is missing finds no partner, so it is never compared.
+  real_world: Daily revenue, sign-ups or sensor readings compared with the day before, where a missing
+    day must not be treated as the day before.
+statement:
+  clean: |
+    `readings(day_no, day, kwh)` holds the daily output of a solar co-op. `day_no` counts days since the panels went live (day 1, day 2, ...), and `day` is the same date as ISO text (`YYYY-MM-DD`). `kwh` is `NULL` when the meter failed. Days when the logger was offline have no row.
+
+    Use a self join to find every day whose output is higher than the output of the day directly before it (`day_no - 1`). A day whose previous day has no row, or where either day's `kwh` is `NULL`, has nothing to compare and is not reported. Equal output is not higher.
+
+    Return `day`, `kwh` and `previous_kwh`, ordered by `day`.
+  oa_story: |
+    **Sunny Ridge Solar Co-op: "up from yesterday" alerts**
+
+    Members get a short message on each day the roof made more power than the day before. The logger went offline once in March, and the old script compared the day after the outage with a day two days earlier.
+
+    Send alerts only when the real previous day was logged and the output went up.
+  trigger_keywords:
+  - self join
+  - day directly before
+  - readings
+  examples:
+  - input: 'readings: (1, 2026-04-01, 10), (2, 2026-04-02, 12)'
+    output: 2026-04-02 | 12 | 10
+    explanation: Day 2 is higher than day 1.
+  - input: 'readings: (1, 2026-04-01, 10), (3, 2026-04-03, 12)'
+    output: no rows
+    explanation: Day 2 is missing, so day 3 has no previous day to compare with.
+  constraints:
+  - readings holds between 0 and 10^5 rows
+  - day_no is unique; kwh may be NULL
+constraint_quiz:
+  prompt: Day 5 has no row. Day 4 made 38 kWh and day 6 made 41 kWh. A query uses `LAG(kwh) OVER (ORDER
+    BY day_no)`. What does it say about day 6?
+  options:
+  - It compares day 6 with day 4 and wrongly reports a gain
+  - It returns NULL for day 6 because day 5 is missing
+  - It skips day 6
+  - It compares day 6 with day 7
+  answer: 0
+  explanation: '`LAG` reads the previous row, not the previous day. With a gap, that row is two days back.'
+pattern_quiz:
+  prompt: Which join compares each day with the day directly before it?
+  options:
+  - '`readings t JOIN readings y ON y.day_no = t.day_no - 1`'
+  - '`readings t JOIN readings y ON y.day_no < t.day_no`'
+  - '`readings t CROSS JOIN readings y`'
+  - '`readings t LEFT JOIN readings y ON y.kwh < t.kwh`'
+  answer: 0
+  explanation: The equality on `day_no - 1` pairs a day only with its real previous day. If that day is
+    missing, the inner join drops the row.
+function:
+  name: execute_sql
+  params: []
+starter_code: |
+  -- Days with more output than the day directly before
+  SELECT t.day,
+         t.kwh,
+         NULL AS previous_kwh
+  FROM readings t
+  ORDER BY t.day;
+tests:
+- args: []
+  expected:
+  - - '2026-03-02'
+    - 44
+    - 40
+  - - '2026-03-07'
+    - 47
+    - 41
+  note: 03-03 ties 03-02 (not higher); 03-06 follows the missing 03-05; 03-09 has no reading and 03-10 follows
+    it
+- args: []
+  expected: null
+  note: Reference verification
+- args: []
+  expected: null
+  note: Consistency check
+visualize_test: 0
+drills:
+- title: Pair each day with the day before
+  skill: setup
+  goal: Join a table to itself on a day number minus one.
+  instructions: |
+    Return `t.day`, `t.kwh` and `y.kwh AS previous_kwh` for every day whose previous day has a row, ordered by `t.day`. Do not compare yet.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT t.day, t.kwh, y.kwh AS previous_kwh
+    FROM readings t
+    JOIN readings y ON y.day_no < t.day_no
+    ORDER BY t.day;
+  tests:
+  - args: []
+    expected:
+    - - '2026-03-02'
+      - 44
+      - 40
+    - - '2026-03-03'
+      - 44
+      - 44
+    - - '2026-03-04'
+      - 38
+      - 44
+    - - '2026-03-07'
+      - 47
+      - 41
+    - - '2026-03-08'
+      - 30
+      - 47
+    - - '2026-03-09'
+      - null
+      - 30
+    - - '2026-03-10'
+      - 35
+      - null
+  solution: |
+    SELECT t.day, t.kwh, y.kwh AS previous_kwh
+    FROM readings t
+    JOIN readings y ON y.day_no = t.day_no - 1
+    ORDER BY t.day;
+  hint: Day 6 and day 1 have no previous day, so they do not appear.
+- title: Keep only the gains
+  skill: core
+  goal: Compare the paired values with a strict greater-than.
+  instructions: |
+    From the pairs, keep the days where `t.kwh` is higher than `y.kwh`. Return `t.day` only, ordered by `t.day`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT t.day
+    FROM readings t
+    JOIN readings y ON y.day_no = t.day_no - 1
+    WHERE t.kwh >= y.kwh
+    ORDER BY t.day;
+  tests:
+  - args: []
+    expected:
+    - - '2026-03-02'
+    - - '2026-03-07'
+  solution: |
+    SELECT t.day
+    FROM readings t
+    JOIN readings y ON y.day_no = t.day_no - 1
+    WHERE t.kwh > y.kwh
+    ORDER BY t.day;
+  hint: 44 after 44 is not "higher".
+- title: Do not paper over a missing reading
+  skill: edge
+  goal: See why COALESCE to 0 invents a gain.
+  instructions: |
+    Return the days whose output is higher than the previous day's, as `t.day`, ordered by `t.day`. The starter turns a missing reading into 0. Make a missing reading compare as unknown again.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT t.day
+    FROM readings t
+    JOIN readings y ON y.day_no = t.day_no - 1
+    WHERE COALESCE(t.kwh, 0) > COALESCE(y.kwh, 0)
+    ORDER BY t.day;
+  tests:
+  - args: []
+    expected:
+    - - '2026-03-02'
+    - - '2026-03-07'
+  solution: |
+    SELECT t.day
+    FROM readings t
+    JOIN readings y ON y.day_no = t.day_no - 1
+    WHERE t.kwh > y.kwh
+    ORDER BY t.day;
+  hint: With `COALESCE`, 35 after a failed meter reads as a gain over 0.
+hints:
+- The table must be read twice, once as "today" and once as "yesterday". How do you match the two?
+- Pair rows whose day numbers differ by exactly one, then compare their outputs.
+- '`FROM readings t JOIN readings y ON y.day_no = t.day_no - 1 WHERE t.kwh > y.kwh ORDER BY t.day`'
+solution:
+  code: |
+    SELECT t.day, t.kwh, y.kwh AS previous_kwh
+    FROM readings t
+    JOIN readings y ON y.day_no = t.day_no - 1
+    WHERE t.kwh > y.kwh
+    ORDER BY t.day;
+  explanation: |
+    `t` is today and `y` is yesterday. The join pairs each day with the row whose `day_no` is one less, so a day after the offline gap finds no partner and is dropped.
+
+    `t.kwh > y.kwh` is unknown when either value is `NULL`, so a failed meter never counts as a gain or a loss. Equal values are not higher.
+
+    `day_no` lets the join use plain integer arithmetic, which runs the same on SQLite and PostgreSQL. With only a date column, PostgreSQL would write `y.day = t.day - 1` on a `DATE`, and SQLite would need its own `date()` function.
+  time: O(N) with the primary key on day_no
+  space: O(1) beyond the result
+pitch_script: |
+  **(Clarify)** "Higher than the day directly before, a missing day or a missing reading means no comparison, and equal is not higher."
+
+  **(Basement Insight)** "`LAG` gives the previous row, not the previous day, so a gap compares the wrong days. A self join on `day_no - 1` only pairs real neighbours."
+
+  **(Solution)** "Join `readings t` to `readings y` on `y.day_no = t.day_no - 1` and keep `t.kwh > y.kwh`."
+
+  **(Complexity)** "One primary-key probe per row, so linear."
+twist:
+  lc: 9349
+  title: Days Up From the Same Day Last Week
+  why: Compare with seven days earlier instead. Only the join changes, to `y.day_no = t.day_no - 7`, and
+    a missing week-ago day still drops out.
+viz:
+  title: Today against yesterday
+  type: sql_pipeline
+stories:
+- id: dod-gap
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: An Alert for a Day Nobody Measured
+  context: The alert script compared each reading with the previous row of the log.
+  trap: After a day offline, the next day was compared with a reading two days old and members got a
+    false "up from yesterday".
+  resolution: The script joined on the previous day number.
+  takeaway: The previous row is not always the previous day.
+- id: dod-coalesce
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: A Broken Meter Counted as Zero
+  context: To avoid `NULL`, the script wrapped readings in `COALESCE(kwh, 0)`.
+  trap: The day after a failed meter always looked like a big gain.
+  resolution: The comparison was left as `t.kwh > y.kwh`, which is unknown when a reading is missing.
+  takeaway: Replacing `NULL` with 0 invents data.
+- id: dod-day-number
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: A Day Number Made the Join Simple
+  context: The logger stored a day number next to the date.
+  trap: Date arithmetic differs between databases.
+  resolution: Integer `day_no - 1` worked the same everywhere and used the primary key.
+  takeaway: A plain integer key keeps neighbour joins portable.
+complexity_story:
+  trigger: readings holds between 0 and 10^5 rows
+  title: Why the self join is linear
+  summary: Each of 10^5 days looks up one row by primary key, `day_no - 1`, so the join costs about one
+    probe per day.
+  rule: Join on the exact previous key, not on "the row before".

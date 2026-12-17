@@ -1,0 +1,276 @@
+slug: sql-managers-with-five-reports
+lc: 9342
+citadel_id: sql_dbms
+brick_layer: 4
+runner_type: sql_sqlite
+schema_sql: |-
+  CREATE TABLE crew (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      manager_id INTEGER
+  );
+seed_sql: |-
+  INSERT INTO crew (id, name, manager_id) VALUES
+    (1, 'Meera', NULL),
+    (2, 'Joel', 1), (3, 'Ravi', 1), (4, 'Ravi', 1), (5, 'Sana', 1), (6, 'Tomas', 1),
+    (7, 'Uma', 2), (8, 'Vik', 2), (9, 'Wen', 2), (10, 'Xavi', 2), (11, 'Yara', 2), (12, 'Zed', 2),
+    (13, 'Abe', 3), (14, 'Bina', 3), (15, 'Cyd', 3),
+    (16, 'Dov', 4), (17, 'Ema', 4), (18, 'Fil', 4),
+    (19, 'Gia', 5), (20, 'Hal', 5), (21, 'Ivo', 5), (22, 'Jun', 5),
+    (23, 'Kai', 99), (24, 'Lia', 99), (25, 'Max', 99), (26, 'Nia', 99), (27, 'Oto', 99),
+    (28, 'Pia', NULL), (29, 'Quin', NULL), (30, 'Rex', NULL), (31, 'Sol', NULL);
+concept:
+  problem_it_solves: Each person row may point to another row in the same table as their manager. You
+    need the managers who have at least five people reporting straight to them.
+  brute_force: Count rows per `manager_id` in one table and keep counts of five or more. That also returns
+    the `NULL` group of people with no manager and ids of managers who no longer exist.
+  brute_force_complexity: O(N) for the count, but the result holds groups that are not managers.
+  key_insight: Join the table to itself, manager row to report row, and group by the manager's id. The
+    join drops reports whose manager row is missing, and grouping by id keeps two people with the same
+    name apart.
+  real_world: Org charts, approval chains and "accounts with five or more sub-accounts" checks all count
+    children per parent in a table that points to itself.
+statement:
+  clean: |
+    `crew(id, name, manager_id)` lists everyone at an event company. `manager_id` is the `id` of the person's direct manager, or `NULL` when they have none.
+
+    Find the managers with at least 5 direct reports. Only count people whose `manager_id` is that manager's `id`; reports of reports do not count. A `manager_id` that matches no row in `crew` belongs to nobody in the result. Two people can share a name, so count per manager `id`.
+
+    Return `id`, `name` and `reports` (the number of direct reports), ordered by `id`.
+  oa_story: |
+    **Lantern Field Events: shift-lead bonus**
+
+    Every lead who runs a team of five or more on festival day gets an extra allowance. The roster has two leads called Ravi, and five temps still point to a lead who left the company.
+
+    List the leads who qualify, with the size of their team.
+  trigger_keywords:
+  - at least 5 direct reports
+  - manager_id
+  - crew
+  examples:
+  - input: 'crew: (1, Ada, NULL), and people 2 to 6 with manager_id 1'
+    output: 1 | Ada | 5
+    explanation: Exactly five direct reports meets "at least 5".
+  - input: 'crew: (1, Ada, NULL), (2, Ben, 7), (3, Cai, 7)'
+    output: no rows
+    explanation: Nobody has id 7, so those reports belong to no manager in the result.
+  constraints:
+  - crew holds between 0 and 10^5 rows
+  - manager_id may be NULL or point to an id that does not exist
+constraint_quiz:
+  prompt: A query groups by `m.name` instead of `m.id`. Two different leads are both called Ravi, with
+    3 reports each. What does it return for them?
+  options:
+  - One Ravi row with 6 reports, which wrongly qualifies
+  - Two Ravi rows with 3 reports each
+  - No Ravi rows
+  - An error, because names are not unique
+  answer: 0
+  explanation: Grouping by name merges the two people into one group of 6. Group by the key that identifies
+    a person, the id.
+pattern_quiz:
+  prompt: Which shape counts direct reports per real manager?
+  options:
+  - '`crew m JOIN crew r ON r.manager_id = m.id`, then `GROUP BY m.id, m.name HAVING COUNT(*) >= 5`'
+  - '`GROUP BY manager_id HAVING COUNT(*) >= 5` on one copy of the table'
+  - '`WHERE manager_id IS NOT NULL` and `COUNT(DISTINCT manager_id)`'
+  - '`ORDER BY manager_id LIMIT 5`'
+  answer: 0
+  explanation: The self join pairs each report with an existing manager row, and `HAVING` filters the
+    groups after counting.
+function:
+  name: execute_sql
+  params: []
+starter_code: |
+  -- Managers with at least 5 direct reports
+  SELECT m.id,
+         m.name,
+         0 AS reports
+  FROM crew m
+  ORDER BY m.id;
+tests:
+- args: []
+  expected:
+  - - 1
+    - Meera
+    - 5
+  - - 2
+    - Joel
+    - 6
+  note: Meera has exactly 5 (the boundary); the two Ravis have 3 each; the 5 temps of missing manager
+    99 and the 5 people with no manager are not groups of a manager
+- args: []
+  expected: null
+  note: Reference verification
+- args: []
+  expected: null
+  note: Consistency check
+visualize_test: 0
+drills:
+- title: Pair each report with its manager
+  skill: setup
+  goal: Join a table to itself with two aliases.
+  instructions: |
+    Return `r.name AS report` and `m.name AS manager` for every person whose manager exists, ordered by `r.id`, for reports with ids 2 to 6 only (`r.id BETWEEN 2 AND 6`). Two aliases let one table play both roles.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT r.name AS report, r.manager_id
+    FROM crew r
+    WHERE r.id BETWEEN 2 AND 6
+    ORDER BY r.id;
+  tests:
+  - args: []
+    expected:
+    - - Joel
+      - Meera
+    - - Ravi
+      - Meera
+    - - Ravi
+      - Meera
+    - - Sana
+      - Meera
+    - - Tomas
+      - Meera
+  solution: |
+    SELECT r.name AS report, m.name AS manager
+    FROM crew r
+    JOIN crew m ON m.id = r.manager_id
+    WHERE r.id BETWEEN 2 AND 6
+    ORDER BY r.id;
+  hint: '`JOIN crew m ON m.id = r.manager_id` finds the manager row for each report row.'
+- title: Count per manager id
+  skill: core
+  goal: Group by the manager's id so people who share a name stay apart.
+  instructions: |
+    Return `m.id`, `m.name` and `COUNT(*) AS reports` for every manager with at least one direct report, ordered by `m.id`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT m.id, m.name, COUNT(*) AS reports
+    FROM crew m
+    JOIN crew r ON r.manager_id = m.id
+    GROUP BY m.name
+    ORDER BY m.id;
+  tests:
+  - args: []
+    expected:
+    - - 1
+      - Meera
+      - 5
+    - - 2
+      - Joel
+      - 6
+    - - 3
+      - Ravi
+      - 3
+    - - 4
+      - Ravi
+      - 3
+    - - 5
+      - Sana
+      - 4
+  solution: |
+    SELECT m.id, m.name, COUNT(*) AS reports
+    FROM crew m
+    JOIN crew r ON r.manager_id = m.id
+    GROUP BY m.id, m.name
+    ORDER BY m.id;
+  hint: Grouping by `m.name` merges the two Ravis into one group of 6.
+- title: Filter groups with HAVING
+  skill: edge
+  goal: Filter after counting, and include the boundary.
+  instructions: |
+    From the counts per manager, keep only managers with 5 or more reports. Return `m.id` and `COUNT(*) AS reports`, ordered by `m.id`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT m.id, COUNT(*) AS reports
+    FROM crew m
+    JOIN crew r ON r.manager_id = m.id
+    GROUP BY m.id
+    HAVING COUNT(*) > 5
+    ORDER BY m.id;
+  tests:
+  - args: []
+    expected:
+    - - 1
+      - 5
+    - - 2
+      - 6
+  solution: |
+    SELECT m.id, COUNT(*) AS reports
+    FROM crew m
+    JOIN crew r ON r.manager_id = m.id
+    GROUP BY m.id
+    HAVING COUNT(*) >= 5
+    ORDER BY m.id;
+  hint: '"At least 5" includes 5.'
+hints:
+- The managers and the reports live in the same table. How do you look at it twice?
+- Join each report row to its manager row, then count rows per manager.
+- '`FROM crew m JOIN crew r ON r.manager_id = m.id GROUP BY m.id, m.name HAVING COUNT(*) >= 5`'
+solution:
+  code: |
+    SELECT m.id, m.name, COUNT(*) AS reports
+    FROM crew m
+    JOIN crew r ON r.manager_id = m.id
+    GROUP BY m.id, m.name
+    HAVING COUNT(*) >= 5
+    ORDER BY m.id;
+  explanation: |
+    `m` is the manager copy of the table and `r` is the report copy. The join keeps a pair only when the report's `manager_id` matches an existing manager row, so the temps who point to id 99 and the people with no manager fall out.
+
+    Grouping by `m.id` keeps the two people called Ravi apart. `HAVING` runs after the count, and `>= 5` keeps Meera, who has exactly five.
+  time: O(N) with a hash join or an index on manager_id
+  space: O(M) for M managers
+pitch_script: |
+  **(Clarify)** "Direct reports only, at least five, counted per person, and a missing manager row is not a manager."
+
+  **(Basement Insight)** "Counting per `manager_id` alone returns the `NULL` group and ids of people who left. A self join keeps only real managers."
+
+  **(Solution)** "Join `crew m` to `crew r` on `r.manager_id = m.id`, group by `m.id`, and keep `COUNT(*) >= 5`."
+
+  **(Complexity)** "One join and one group pass, linear with an index on `manager_id`."
+twist:
+  lc: 9343
+  title: Managers Whose Reports All Earn Less
+  why: Add a salary column and ask for managers who out-earn every report. Group the same self join and
+    compare the manager's salary with `MAX(r.salary)` in `HAVING`.
+viz:
+  title: Direct reports per manager
+  type: sql_pipeline
+stories:
+- id: mgr-null-group
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: A Manager Called NULL
+  context: An allowance report counted rows per `manager_id` and kept groups of five or more.
+  trap: Five contractors with no manager formed a group, and payroll saw a lead with an empty name.
+  resolution: The report joined to the manager row before counting.
+  takeaway: '`GROUP BY` makes one group for all `NULL` keys.'
+- id: mgr-name-merge
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: Two Ravis Became One Big Team
+  context: Teams were counted per manager name.
+  trap: Two leads with the same name were merged into one team of six.
+  resolution: The count was grouped by id and the name shown next to it.
+  takeaway: Group by the key, not the label.
+- id: mgr-left-company
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: Orphaned Reports Became Visible
+  context: A follow-up query listed people whose manager_id matched no row.
+  trap: Five temps still pointed to a lead who had left.
+  resolution: HR reassigned them, and a foreign key now stops new orphans.
+  takeaway: A join hides orphans; an anti join finds them.
+complexity_story:
+  trigger: crew holds between 0 and 10^5 rows
+  title: Why the self join stays linear
+  summary: With an index on `manager_id`, each manager finds its reports by one index range, so 10^5 rows
+    are grouped in about one pass.
+  rule: Join to the parent row first, then count and filter with `HAVING`.
