@@ -1084,7 +1084,7 @@ GENAI_RETRO_BAD = [
     ("m4-working-with-models", "prompt-engineering", "def compare(expected, old, new):\n    return ['nuevo', 'ñ']"),  # non-ASCII
     ("m4-working-with-models", "structured-outputs", "import json\ndef label_problems(reply):\n    return json.loads(reply)['x']"),  # JSONDecodeError or KeyError
     ("m4-working-with-models", "ai-service-fastapi", "def handle(question, reply):\n    return [200, reply.strip()]"),  # AttributeError on 42
-    ("m4-working-with-models", "llm-apis", "def retry_plan(statuses, deadline):\n    return statuses[0] / 0"),  # ZeroDivisionError
+    ("m4-working-with-models", "llm-apis", "def retry_plan(replies, deadline):\n    return len(replies) / 0"),  # ZeroDivisionError
 ]
 
 

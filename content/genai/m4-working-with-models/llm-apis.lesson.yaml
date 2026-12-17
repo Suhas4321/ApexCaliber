@@ -243,22 +243,22 @@ practice_scenario:
     text: |-
       A weather widget fetches a forecast from a busy API. Users will wait a little, but not forever, so each request gets one overall deadline for waiting.
 
-      Write the retry plan. The status codes are scripted, one per try.
+      Write the retry plan. The replies are scripted, one per try.
   task: |-
-    Write `retry_plan(statuses, deadline)`. Go through `statuses` in order, one per try.
+    Write `retry_plan(replies, deadline)`. Each reply is `[status, retry_after]`, one per try, where `retry_after` is the header's seconds or `None`.
 
     On 200 return `["ok", waited]`. On a status that is not 429 or 500 and above, return `[f"failed {status}", waited]`.
 
-    Otherwise wait before the next try: 0.5 s, then 1, 2, 4, doubling and capped at 8 s. If that wait would take the total past `deadline`, return `["gave up", waited]` without waiting.
+    Otherwise wait before the next try. Use `retry_after` when the reply has one. If not, back off by try number: 0.5 s after the first try, 1 after the second, then 2, 4 and at most 8.
 
-    `waited` is the total seconds waited so far. `statuses` never runs out before one of these returns.
+    If the wait would take the total past `deadline`, return `["gave up", waited]` without waiting. Reaching the deadline exactly is fine. `waited` is the total seconds waited so far, and `replies` never runs out before one of these returns.
   function:
     name: retry_plan
-    params: [statuses, deadline]
+    params: [replies, deadline]
   starter: |-
-    def retry_plan(statuses, deadline):
+    def retry_plan(replies, deadline):
         waited = 0
-        for attempt, status in enumerate(statuses):
+        for attempt, (status, retry_after) in enumerate(replies):
             if status == 200:
                 return ["ok", waited]
             wait = 0.5 * 2 ** attempt
@@ -267,34 +267,39 @@ practice_scenario:
             waited += wait
         return ["gave up", waited]
   tests:
-  - name: one rate limit, then success
-    args: [[429, 200], 10]
-    expected: ["ok", 0.5]
+  - name: the server says to wait 12 seconds
+    args: [[[429, 12], [200, null]], 30]
+    expected: ["ok", 12]
   - name: a bad key is not retried
-    args: [[401, 200], 10]
+    args: [[[401, null], [200, null]], 10]
     expected: ["failed 401", 0]
-  - name: three busy replies
-    args: [[503, 503, 503, 200], 10]
+  - name: three busy replies back off
+    args: [[[503, null], [503, null], [503, null], [200, null]], 10]
     expected: ["ok", 3.5]
-  - name: the deadline stops the waiting
-    args: [[503, 503, 503, 503, 503, 503], 5]
-    expected: ["gave up", 3.5]
+  - name: a retry-after past the deadline
+    args: [[[429, 12], [200, null]], 10]
+    expected: ["gave up", 0]
+  - name: mixed waits that end exactly on the deadline
+    args: [[[503, null], [429, 2], [503, null], [200, null]], 4.5]
+    expected: ["ok", 4.5]
   - name: waits are capped at 8 seconds
-    args: [[529, 529, 529, 529, 529, 529, 529, 529, 529, 529, 529, 529, 529, 529, 529, 529, 529, 529, 529, 529], 100]
-    expected: ["gave up", 95.5]
+    args: [[[500, null], [500, null], [500, null], [500, null], [500, null], [500, null], [500, null], [500, null], [500, null]], 40]
+    expected: ["gave up", 39.5]
   hints:
-  - Check whether the status is worth retrying before you plan a wait. 400 and 401 should return at once.
-  - Use min(0.5 * 2 ** attempt, 8), so a long outage waits 8 s at a time, not 16, 32 and more.
-  - Compare waited + wait with the deadline before you add the wait.
+  - A reply's second item is the retry-after header. When it is there, the server has told you how long to wait, so use it instead of the backoff.
+  - A 400 or 401 will fail the same way on every try, so return at once.
+  - Compare waited + wait with the deadline before you add the wait. Equal is still allowed.
   solution: |-
-    def retry_plan(statuses, deadline):
+    def retry_plan(replies, deadline):
         waited = 0
-        for attempt, status in enumerate(statuses):
+        for attempt, (status, retry_after) in enumerate(replies):
             if status == 200:
                 return ["ok", waited]
             if not (status == 429 or status >= 500):
                 return [f"failed {status}", waited]
-            wait = min(0.5 * 2 ** attempt, 8)
+            wait = retry_after
+            if wait is None:
+                wait = min(0.5 * 2 ** attempt, 8)
             if waited + wait > deadline:
                 return ["gave up", waited]
             waited += wait
