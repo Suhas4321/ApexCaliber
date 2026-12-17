@@ -5,6 +5,8 @@ RUN npm ci
 COPY frontend/ ./
 # src/lib/curriculum.json is a symlink to ../../../content/curriculum.json
 COPY content/curriculum.json /app/content/curriculum.json
+# src/runner/python.worker.ts bundles these backend files with ?raw imports
+COPY backend/app/runner/browser_entry.py backend/app/runner/harness.py backend/app/runner/practical_core.py backend/app/runner/program_trace.py /app/backend/app/runner/
 ARG VITE_SUPABASE_URL
 ARG VITE_SUPABASE_PUBLISHABLE_KEY
 RUN test -n "$VITE_SUPABASE_URL" && test -n "$VITE_SUPABASE_PUBLISHABLE_KEY" && npm run build
