@@ -7,15 +7,14 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Steps 7b to 7j, Phase 6: backend lessons to v3.1**, one local backend module per PR, each based
-on the PR before it. 7b (M1) is PR #25, 7c (M2) is PR #26, 7d (M3) is PR #27, 7e (M4) is PR #28, 7f (M5) is PR #29, 7g (M6) is PR #30, 7h (M7) is PR #31, 7i (M8) is PR #32. 7j (M9) is under way
-on `feat/phase6-backend-v3-1-m9`, base `feat/phase6-backend-v3-1-m8`. M10 has only tier C lessons, which stay v3, so it gets
-no PR; M11 is already v3.1. Depends on 7a.
+**Step 8, Phase 7: Gen AI incidents and projects**, scripted model replies only (D3), on
+`feat/phase7-genai-incidents-projects`, base `feat/phase6-backend-v3-1-m9`. Depends on step 6.
+Steps 7b to 7j (backend lessons to v3.1) are done: PRs #25 to #33, one module each. M10 has only
+tier C lessons, which stay v3, so it gets no PR; M11 is already v3.1.
 
 ## NEXT
 
-**Step 8, Phase 7: Gen AI incidents and projects**, scripted model replies only (D3). Depends on
-step 6 and stacks on the last step 7 branch.
+**Step 9a, Phase 8: Gen AI retrofit**, one module per PR, stacked on step 8.
 
 ## THEN
 
@@ -78,6 +77,7 @@ edited each time a PR opens or a step finishes.
 | 7g | [#30](https://github.com/Suhas4321/ApexCaliber/pull/30) `feat/phase6-backend-v3-1-m6` | `feat/phase6-backend-v3-1-m5` | ready |
 | 7h | [#31](https://github.com/Suhas4321/ApexCaliber/pull/31) `feat/phase6-backend-v3-1-m7` | `feat/phase6-backend-v3-1-m6` | ready |
 | 7i | [#32](https://github.com/Suhas4321/ApexCaliber/pull/32) `feat/phase6-backend-v3-1-m8` | `feat/phase6-backend-v3-1-m7` | ready |
+| 7j | [#33](https://github.com/Suhas4321/ApexCaliber/pull/33) `feat/phase6-backend-v3-1-m9` | `feat/phase6-backend-v3-1-m8` | ready |
 
 ## Log
 
@@ -108,6 +108,7 @@ edited each time a PR opens or a step finishes.
 - 02:10 UTC 17 Dec: step 7g PR opened, #30, base `feat/phase6-backend-v3-1-m5`, ready. Backend M6 (auth and security) in v3.1 (six lessons). Full checks: pytest 559 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7h (backend M7) starts now.
 - 02:30 UTC 17 Dec: step 7h PR opened, #31, base `feat/phase6-backend-v3-1-m6`, ready. Backend M7 (caching) in v3.1 (two lessons; `redis-data-model` stays v3). Full checks: pytest 567 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7i (backend M8) starts now.
 - 02:55 UTC 17 Dec: step 7i PR opened, #32, base `feat/phase6-backend-v3-1-m7`, ready. Backend M8 (rate limiting) in v3.1 (four lessons). Full checks: pytest 577 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7j (backend M9) starts now.
+- 03:25 UTC 17 Dec: step 7j PR opened, #33, base `feat/phase6-backend-v3-1-m8`, ready. Backend M9 (background work and queues) in v3.1 (four lessons). Full checks: pytest 587 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. `/code-review`: 8 findings, 8 fixed. The backend v3.1 conversion is complete. Step 8 (Phase 7 Gen AI) starts now.
 
 ## Questions for the owner (so far)
 

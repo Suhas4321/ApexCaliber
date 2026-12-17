@@ -683,25 +683,37 @@ def _m9_result(slug: str):
 
 def test_m9_worked_programs_end_with_the_results_the_lessons_describe():
     # the durable job goes pending -> done; the in-process one is lost on restart
+    # (test_m9_restart_is_what_loses_the_in_process_job checks the cause)
     assert _m9_result("background-tasks-202") == [
         [202, {"Location": "/jobs/job-1"}],
         [200, {"term": "spring", "status": "pending"}],
         [200, {"term": "spring", "status": "done", "url": "/files/job-1.pdf"}],
         [404, {"detail": "no such job"}],
         [200, {"term": "summer", "status": "pending"}]]
-    # restarting from line 1 debits twice; replaying history debits once
+    # restarting from the top debits twice; replaying history debits once
     assert _m9_result("durable-execution") == {
-        "restart from line 1": ["fraud check", "debit buyer 40", "fraud check",
+        "restart from the top": ["fraud check", "debit buyer 40", "fraud check",
                                 "debit buyer 40", "credit seller 40"],
         "replay from history": ["fraud check", "debit buyer 40", "credit seller 40"]}
     assert _m9_result("retries-dlq-at-least-once") == {
-        "no dedupe, 6 tries": {"sent": ["ana@example.com", "ana@example.com", "ben@example.org"],
-                               "dead letters": ["m-2"], "deliveries": 9},
-        "dedupe, 3 tries": {"sent": ["ana@example.com", "ben@example.org"],
-                            "dead letters": ["m-2"], "deliveries": 6}}
+        "no dedupe": {"sent": ["ana@example.com", "ana@example.com", "ben@example.org"],
+                      "dead letters": ["m-2"], "deliveries": 6},
+        "dedupe": {"sent": ["ana@example.com", "ben@example.org"],
+                   "dead letters": ["m-2"], "deliveries": 6}}
     # plot 2's failed insert rolls back its outbox row; evt-1 is published twice
     assert _m9_result("transactional-outbox") == {
         "plots": [{"$tuple": [1]}], "published": ["evt-1", "evt-1"], "consumer handles": ["evt-1"]}
+
+
+def test_m9_restart_is_what_loses_the_in_process_job():
+    # without the restart line, the in-process worker runs the summer job
+    raw = yaml.safe_load((QUEUES / "background-tasks-202.lesson.yaml").read_text())
+    code = raw["worked_scenario"]["code"]
+    assert "    in_memory.clear()" in code
+    ns: dict = {}
+    exec(code.replace("    in_memory.clear()", "    pass  #"), ns)
+    assert ns["main"]()[-1] == [200, {"term": "summer", "status": "done",
+                                      "url": "/files/job-2.pdf"}]
 
 
 @pytest.mark.parametrize("slug", M9_V3_1)

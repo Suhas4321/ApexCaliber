@@ -248,7 +248,7 @@ worked_scenario:
   story:
     label: illustrative
     text: |-
-      A school portal built each term's report-card PDFs inside the request. A build took a minute, so the proxy gave up first, and parents clicked again and started a second build.
+      A school portal built each term's report-card PDFs inside the request. A build took a minute, so the proxy gave up before the PDF was ready and parents saw an error page.
 
       The program below answers 202 with a status URL instead and polls the job. Then it loses a job that was kept only in the web process.
   goal: "Post two report-card jobs, one queued durably and one kept in process, poll them, and restart the web process before the worker runs."
@@ -268,20 +268,20 @@ worked_scenario:
             return [404, {"detail": "no such job"}]
         return [200, dict(job)]
 
-    def worker():                 # a separate process in real life
-        while queue:
-            job_id = queue.pop(0)
+    def worker(pending):          # runs every job id in a list
+        while pending:
+            job_id = pending.pop(0)
             jobs[job_id].update(status="done",
                                 url=f"/files/{job_id}.pdf")
 
     def main():
         log = [post_report_cards("spring", durable=True),
                get_job("job-1")]
-        worker()
+        worker(queue)             # a worker process drains it
         log += [get_job("job-1"), get_job("job-9")]
         post_report_cards("summer", durable=False)
-        in_memory.clear()         # the web process restarts
-        worker()
+        in_memory.clear()         # the web process restarts first,
+        worker(in_memory)         # so its task list is empty here
         return log + [get_job("job-2")]
 
   walkthrough:
@@ -294,7 +294,7 @@ worked_scenario:
   - line: 19
     note: "The worker marks the job `done` and adds its file URL. Until then, `GET /jobs/job-1` answers `pending`."
   - line: 28
-    note: "Clearing `in_memory` models a restart. The summer job was kept only in that list, so no worker ever picks it up."
+    note: "Clearing `in_memory` models a restart before the task runs. Take this line out and job-2 ends `done`; with it, nothing runs the summer job."
   - line: 30
     note: "job-1 goes from pending to done and job-9 is a 404. job-2 stays pending for good, because nothing durable held it."
 practice_scenario:
@@ -306,7 +306,7 @@ practice_scenario:
   task: |-
     Write `run_ops(ops)`, which plays a list of operations against an export API and returns one result for each, in order.
 
-    `["post"]` starts job `job-N` (N counts the posts) and returns `[202, "/exports/job-N"]`. `["get", id]` returns `[200, status]`, or `[404, "no such job"]` for an unknown id. `["work"]` marks the oldest queued job `"done"` and returns its id, or `"idle"` when the queue is empty.
+    `["post"]` saves job `job-N` (N counts the posts) as `"pending"`, queues it and returns `[202, "/exports/job-N"]`. `["get", id]` returns `[200, status]`, or `[404, "no such job"]` for an unknown id. `["work"]` marks the oldest queued job `"done"` and returns its id, or `"idle"` when the queue is empty.
   function:
     name: run_ops
     params: [ops]
