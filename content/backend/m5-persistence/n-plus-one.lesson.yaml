@@ -236,3 +236,103 @@ practice:
   labs:
     transfer: lab-nplusone-clinic-doctors
     review: lab-nplusone-pr-manifests
+format: v3.1
+worked_scenario:
+  domain: online shop orders
+  story:
+    label: illustrative
+    text: |-
+      A shop's order history page listed orders with their items. In testing with five orders it felt fast. In production, a customer with 300 orders made the page send 301 queries.
+
+      The program below loads five orders and counts the SQL statements, first with lazy loading, then with `selectinload`.
+  goal: "Load five orders, read their items, and count the queries with lazy loading and with `selectinload`."
+  code: |-
+    import sqlalchemy as sa
+    from sqlalchemy import orm
+
+    class Base(orm.DeclarativeBase):
+        id: orm.Mapped[int] = orm.mapped_column(primary_key=True)
+
+    class Order(Base):
+        __tablename__ = "orders"
+        items: orm.Mapped[list["Item"]] = orm.relationship()
+
+    class Item(Base):
+        __tablename__ = "items"
+        order_id = orm.mapped_column(sa.ForeignKey("orders.id"))
+
+    engine = sa.create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with orm.Session(engine) as db, db.begin():
+        db.add_all([Order(items=[Item()]) for _ in range(5)])
+    sent = []  # every SQL statement sent from here on
+    sa.event.listen(engine, "before_cursor_execute",
+                    lambda *call: sent.append(call[2]))
+
+    def schedule(query):
+        sent.clear()
+        with orm.Session(engine) as db:
+            items = [len(o.items) for o in db.scalars(query)]
+        return {"items": items, "queries": len(sent)}
+
+    def main():
+        lazy = sa.select(Order)
+        eager = lazy.options(orm.selectinload(Order.items))
+        return {"lazy": schedule(lazy), "eager": schedule(eager)}
+
+  walkthrough:
+  - line: 9
+    note: "`relationship()` loads lazily by default: `items` is fetched the first time code reads it."
+  - line: 20
+    note: "The listener records every SQL statement the engine sends, so the program can count queries."
+  - line: 26
+    note: "Reading `o.items` on a lazily loaded order sends one more `SELECT` for that order."
+  - line: 31
+    note: "`selectinload` fetches the items of every order in one extra `SELECT ... WHERE order_id IN (...)`."
+  - line: 32
+    note: "Lazy loading sent 6 queries: 1 for the orders and 1 for each order's items. `selectinload` sent 2."
+practice_scenario:
+  domain: music app playlists
+  story:
+    label: illustrative
+    text: |-
+      A music app's playlist page loads playlists with their tracks and their followers. The team adds a test that fails when a change raises the number of queries.
+  task: |-
+    Write `query_count(parents, collections, strategy)`: the queries a page sends to load `parents` rows and then read `collections` relationships on each one. Count 1 for the parents' own query.
+
+    With `"lazy"`, each parent sends one query per collection. With `"selectin"`, each collection takes one `IN` query for each batch of up to 500 parents, the batch size SQLAlchemy uses. With `"joined"`, everything comes back in the parents' query.
+  function:
+    name: query_count
+    params: [parents, collections, strategy]
+  starter: |-
+    def query_count(parents, collections, strategy):
+        if strategy == "lazy":
+            return 1 + parents * collections
+        return 1 + collections
+  tests:
+  - name: lazy loading
+    args: [40, 2, "lazy"]
+    expected: 81
+  - name: selectin for one page
+    args: [40, 2, "selectin"]
+    expected: 3
+  - name: selectin past 500 parents
+    args: [1200, 1, "selectin"]
+    expected: 4
+  - name: selectin with no parents
+    args: [0, 2, "selectin"]
+    expected: 1
+  - name: joined loading
+    args: [40, 2, "joined"]
+    expected: 1
+  hints:
+  - "For `\"selectin\"`, work out the number of batches first: 1200 parents make 3 batches of up to 500."
+  - "With no parents there is nothing to batch, so no extra query runs."
+  solution: |-
+    def query_count(parents, collections, strategy):
+        if strategy == "lazy":
+            return 1 + parents * collections
+        if strategy == "selectin":
+            batches = (parents + 499) // 500
+            return 1 + batches * collections
+        return 1
