@@ -943,11 +943,11 @@ def test_genai_m0_the_limits_are_what_change_the_outcome():
 def test_genai_m1_worked_programs_end_with_the_results_the_lessons_describe():
     # 5 English tokens, 15 Spanish (only " ya" and "ped" match); $15 and $45 per million replies
     assert _genai_retro_result("m1-reads-and-writes", "tokenization") == [5, 15, [15, 45]]
-    # 55,000 tokens over 10 turns ($0.165); a 4,000-token window sends 34,000 and drops 6 turns
+    # 55,000 tokens over 10 turns ($0.165); a 5,000-token window with 1,000 for the reply sends 34,000, drops 6
     assert _genai_retro_result("m1-reads-and-writes", "context-window") == [10000, 55000, 0.165, 34000, 6]
     # same topic, opposite intent at the top; doubling a vector keeps its cosine
     assert _genai_retro_result("m1-reads-and-writes", "embeddings") == [
-        [["Pause your plan", 0.99], ["How to cancel your plan", 0.97]], 0.97]
+        [["How to cancel your plan", 0.99], ["Pause your plan", 0.95]], 0.99]
     # the lesson's own numbers: 98, 88, 73; top-p 80 keeps one token, 90 keeps both
     assert _genai_retro_result("m1-reads-and-writes", "sampling") == [
         [{" bold": 98, " quiet": 2}, {" bold": 88, " quiet": 12}, {" bold": 73, " quiet": 27}],
@@ -960,8 +960,8 @@ def test_genai_m1_the_rules_are_what_change_the_outcome():
     assert tok["tokenize"]("日") == ["<e6>", "<97>", "<a5>"]        # 3 bytes, 3 tokens
     assert tok["tokenize"](" shipped") == [" ship", "ped"]
     ctx = _genai_retro_worked("m1-reads-and-writes", "context-window")
-    assert ctx["session"](3, 3_000) == ([1000, 2000, 3000], 0)        # an exact fit drops nothing
-    assert ctx["session"](3, 999) == ([0, 0, 0], 3)                    # a turn bigger than the window
+    assert ctx["session"](3, 4_000) == ([1000, 2000, 3000], 0)        # history plus reply fits exactly
+    assert ctx["session"](3, 3_999) == ([1000, 2000, 2000], 1)        # one token short drops a turn
     emb = _genai_retro_worked("m1-reads-and-writes", "embeddings")
     assert emb["search"]([9, 1, 0], k=1) == [["Reset your password", 1.0]]
     samp = _genai_retro_worked("m1-reads-and-writes", "sampling")
