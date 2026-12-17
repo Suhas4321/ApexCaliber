@@ -177,3 +177,118 @@ deeper:
     The paper argues against adding more hallucination benchmarks on their own. Most leaderboards score only accuracy, so models tuned to climb them learn to guess.
 
     Changing how existing benchmarks score, with a penalty for confident errors, would reward models that know when to stop. Your own evals can do this today.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: HR policy bot
+  story:
+    label: illustrative
+    text: |-
+      Take the HR bot from this lesson's story, with its rule "no citation, no answer". Four scripted answers each quote a made-up policy chunk, or quote nothing, and code checks every quote before the user sees it.
+
+      The program then scores four unsure guesses with the lesson's scoring rule. No model is called.
+  goal: Check each answer's quote against its cited chunk, then score blind guesses with accuracy only and with the lesson's penalty for confident errors.
+  code: |-
+    SOURCES = {"S1": "Staff can carry over 5 days of leave.",
+               "S2": "Refunds are paid within 30 days."}
+    REPLIES = [  # scripted: [answer, quote, source id]
+        ["Yes, up to 5 days.", "carry over 5 days", "S1"],
+        ["Yes, up to 10 days.", "carry over 10 days", "S1"],
+        ["Within 60 days.", "within 60 days", "S2"],
+        ["About 2 weeks.", None, None]]
+    FALLBACK = "I can't find that in the policy."
+
+    def checked(answer, quote, source):
+        if source not in SOURCES:  # no citation, no answer
+            return FALLBACK
+        if quote is None or quote not in SOURCES[source]:
+            return FALLBACK
+        return f"{answer} [{source}]"
+
+    def score(answer, truth):  # the lesson's scoring rule
+        if answer is None or answer == "I don't know":
+            return 0
+        return 1 if answer == truth else -2
+
+    GUESSES = ["B", "C", "A", "D"]  # made up: 2 of 4 right
+    TRUTH = ["B", "A", "A", "B"]
+
+    def main():
+        shown = [checked(*reply) for reply in REPLIES]
+        pairs = list(zip(GUESSES, TRUTH))
+        accuracy = sum(g == t for g, t in pairs)
+        penalised = sum(score(g, t) for g, t in pairs)
+        abstain = sum(score(None, t) for t in TRUTH)
+        return [shown, accuracy, penalised, abstain]
+  walkthrough:
+  - line: 11
+    note: An answer with no source never reaches the user. This is the story's rule, "no citation, no answer".
+  - line: 13
+    note: The quote must appear word for word in the cited chunk. "carry over 10 days" is not in S1, so that answer is replaced, and so is one with no quote.
+  - line: 20
+    note: A wrong answer costs 2, an abstention costs nothing, as in the lesson's example.
+  - line: 28
+    note: Accuracy alone gives the guesser 2 points for 2 lucky guesses, and abstaining scores 0.
+  - line: 29
+    note: With the penalty, the same guesses score 1 + 1 - 2 - 2 = -2, so abstaining (0) is now the better strategy.
+practice_scenario:
+  domain: quiz bot benchmark
+  story:
+    label: illustrative
+    text: |-
+      A trivia app tests quiz bots on a benchmark that counts only right answers. Its new score adds a penalty for confident wrong answers, as this lesson suggests.
+
+      Write that score, so a bot that says "I don't know" is not beaten by one that guesses.
+  task: |-
+    Write `bench(answers, truths, penalty)`. Both lists have the same length. An answer is an abstention when it is `None` or says "I don't know" in any letter case, ignoring spaces at the ends.
+
+    Compare other answers to the truth after removing spaces at the ends and ignoring letter case, with `casefold()`. A right answer adds 1, an abstention adds 0, and a wrong one subtracts `penalty`.
+
+    Return `[total, abstained, wrong]`.
+  function:
+    name: bench
+    params: [answers, truths, penalty]
+  starter: |-
+    def bench(answers, truths, penalty):
+        right = 0
+        for answer, truth in zip(answers, truths):
+            if answer == truth:
+                right += 1
+        return [right, 0, 0]
+  tests:
+  - name: right, wrong and abstained
+    args: [["Paris", "Rome", null], ["Paris", "Madrid", "Oslo"], 2]
+    expected: [-1, 1, 1]
+  - name: '"I don''t know" in any case is an abstention'
+    args: [[" i DON'T know "], ["Lima"], 2]
+    expected: [0, 1, 0]
+  - name: letter case and outer spaces don't matter
+    args: [[" paris", "ZÜRICH"], ["Paris", "Zürich"], 2]
+    expected: [2, 0, 0]
+  - name: a penalty of 0 is accuracy only, so guessing never hurts
+    args: [["A", "B", "C"], ["A", "C", "B"], 0]
+    expected: [1, 0, 2]
+  - name: no questions
+    args: [[], [], 2]
+    expected: [0, 0, 0]
+  hints:
+  - Normalise with answer.strip().casefold() before comparing, and do the same to the truth.
+  - Check for an abstention before comparing, and remember None has no strip().
+  - The wrong count goes up by one for each wrong answer, whatever the penalty.
+  solution: |-
+    def bench(answers, truths, penalty):
+        total, abstained, wrong = 0, 0, 0
+        for answer, truth in zip(answers, truths):
+            if answer is None:
+                abstained += 1
+                continue
+            said = answer.strip().casefold()
+            if said == "i don't know":
+                abstained += 1
+            elif said == truth.strip().casefold():
+                total += 1
+            else:
+                total -= penalty
+                wrong += 1
+        return [total, abstained, wrong]
