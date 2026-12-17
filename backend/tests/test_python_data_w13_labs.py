@@ -43,14 +43,27 @@ class Solution:
         return state
 """
 
+# The bug the lab is about: an explicit None gets a fresh list, but every call that leaves store
+# out shares the one default list. Only the second call that leaves store out can catch it.
+_SHARED_DEFAULT = """class Solution:
+    def append_record(self, record, store=[]):
+        if store is None:
+            store = []
+        store.append(record.copy())
+        return store
+"""
+
 # slug -> classic wrong answers; each must fail at least one test.
 WRONG = {
-    # The bug the lab is about: one default list shared by every call that leaves store out.
-    "mutability-and-default-args": ["""class Solution:
+    "mutability-and-default-args": [
+        # store=[] with no None check: an explicit None already crashes.
+        """class Solution:
     def append_record(self, record, store=[]):
         store.append(record.copy())
         return store
-"""],
+""",
+        _SHARED_DEFAULT,
+    ],
     "custom-context-manager": [
         # The snapshot is the same dict, so clear() empties it too.
         _TRANSACTION.format(snapshot="self.target",
@@ -210,6 +223,13 @@ def test_bad_input_is_a_result_not_a_crash(slug):
             assert res["trace"] is not None  # the traced run comes back too, crash or not
     ref = _run(content, content.solution.code, tests=[{"args": wrong_type, "expected": "?"}])
     assert ref["results"][0]["error"]["message"]  # a wrong type comes back as an error message
+
+
+def test_the_store_left_out_tests_are_what_catch_a_shared_default():
+    content = _load("mutability-and-default-args")
+    results = _run(content, _SHARED_DEFAULT)["results"]
+    assert [r["passed"] for r in results] == [True] * (len(results) - 1) + [False]
+    assert results[-1]["actual"] == [{"event": "open"}, {"event": "close"}]
 
 
 @pytest.fixture
