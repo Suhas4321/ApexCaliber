@@ -150,6 +150,7 @@ edited each time a PR opens or a step finishes.
 - 09:48 UTC 17 Dec: DBMS module 2 full checks pass after merging module 1 (pytest 750 passed, 1 skipped; journey 194/0; lint 116). PR opens into `feat/phase8-dbms-m1`.
 - 10:09 UTC 17 Dec: DBMS module 3 full checks pass after merging module 2 (pytest 761 passed, 1 skipped; journey 194/0; lint 116). PR opens into `feat/phase8-dbms-m2`.
 - 10:55 UTC 17 Dec: rule 1 fix built on `feat/phase8-rule1-read-dates` (on `feat/phase8-dbms-m3`): exact titles and read dates on 52 of the 53 Phase 8 lessons (the 53rd already had them), 64 sources added, 22 `as_of`, 19 lines reworded. PR #37 moved to base `main` through the API (no comments lost); it now conflicts with `main` in 3 files from the owner's PRs #39 and #47.
+- 11:40 UTC 17 Dec: DBMS module 4 PR #54 opened, base `feat/phase8-rule1-read-dates`, ready. Rule 1 passes done on modules 5 to 10, each reviewed (5 problems found and fixed).
 
 ## Questions for the owner (so far)
 
@@ -164,4 +165,3 @@ edited each time a PR opens or a step finishes.
 - Should practice-scenario runs count toward mastery? Today they are not recorded (ASSUMED for Phase 5).
 - Gen AI lab stories name WisdomBot, Drizz and FitLabs, and state percentages like "99.95% uptime" with no source. Keep them as your own resume examples, or relabel them as illustrative and drop the numbers? (THEN 8d)
 - Turn the browser runner on for the hosted site? Today both `/run` and `/browser-run` answer 503 there. A browser pass can be faked, so on the hosted site it would mark practice done without proving it.
-- 11:40 UTC 17 Dec: DBMS module 4 PR #54 opened, base `feat/phase8-rule1-read-dates`, ready. Rule 1 passes done on modules 5 to 10, each reviewed (5 problems found and fixed).
