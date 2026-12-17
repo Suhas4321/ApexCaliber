@@ -7,8 +7,8 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9a, Phase 8: Gen AI retrofit, module 3** (`feat/phase8-genai-m3`, base `feat/phase8-genai-m2`).
-Modules 0 to 2 are done: PRs #37, #38 and #39. Modules 4 to 9 follow, one PR each.
+**Step 9a, Phase 8: Gen AI retrofit, module 4** (`feat/phase8-genai-m4`, base `feat/phase8-genai-m3`).
+Modules 0 to 3 are done: PRs #37 to #40. Modules 5 to 9 follow, one PR each.
 
 ## NEXT
 
@@ -85,6 +85,7 @@ edited each time a PR opens or a step finishes.
 | 9a-m0 | [#37](https://github.com/Suhas4321/ApexCaliber/pull/37) `feat/phase8-genai-m0` | `feat/phase7-genai-cleanup` | ready |
 | 9a-m1 | [#38](https://github.com/Suhas4321/ApexCaliber/pull/38) `feat/phase8-genai-m1` | `feat/phase8-genai-m0` | ready |
 | 9a-m2 | [#39](https://github.com/Suhas4321/ApexCaliber/pull/39) `feat/phase8-genai-m2` | `feat/phase8-genai-m1` | ready |
+| 9a-m3 | [#40](https://github.com/Suhas4321/ApexCaliber/pull/40) `feat/phase8-genai-m3` | `feat/phase8-genai-m2` | ready |
 
 ## Log
 
@@ -124,6 +125,7 @@ edited each time a PR opens or a step finishes.
 - 05:30 UTC 17 Dec: step 9a, module 0 built on `feat/phase8-genai-m0`: the 3 tier B lessons of `genai-m0` move to v3.1 (scripted scores, standard library only). Full checks: pytest 622 passed, 1 skipped; journey 194 pass; lint 116. `/code-review`: 9 findings, 9 fixed. PR #37 into `feat/phase7-genai-cleanup`. Module 1 starts now.
 - 05:59 UTC 17 Dec: step 9a, module 1 built on `feat/phase8-genai-m1`: tokenization, context window, embeddings and sampling move to v3.1. `/code-review`: 8 findings, 8 fixed. PR #38 into `feat/phase8-genai-m0`. Module 2 starts now.
 - 06:10 UTC 17 Dec: step 9a, module 2 built on `feat/phase8-genai-m2`: self-attention, KV cache and transformer block move to v3.1. `/code-review`: 6 findings, 6 fixed. PR #39 into `feat/phase8-genai-m1`. Module 3 starts now.
+- 06:30 UTC 17 Dec: step 9a, module 3 built on `feat/phase8-genai-m3`: pre-training, SFT and preference tuning move to v3.1. `/code-review`: 6 findings, 6 fixed. PR #40 into `feat/phase8-genai-m2`. Module 4 starts now.
 
 ## Questions for the owner (so far)
 
