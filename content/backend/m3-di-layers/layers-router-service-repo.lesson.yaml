@@ -256,3 +256,102 @@ practice:
   labs:
     transfer: lab-layers-wallet-fees
     review: lab-layers-pr-dispatch
+format: v3.1
+worked_scenario:
+  domain: concert ticketing
+  story:
+    label: illustrative
+    text: |-
+      A ticketing site kept its seat check and its price rule inside the purchase route. The box office needed a script to sell seats at the door, so someone copied half of the route into it. The two copies soon disagreed.
+
+      The program below splits the same purchase into a repository, a service and a thin router. A script sells the last seat, then an HTTP request asks for one more.
+  goal: Sell the last seat from a script with no web server, then ask for one more over HTTP and read the reply.
+  code: |-
+    from fastapi import Depends, FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+    
+    class SoldOut(Exception):  # a domain error, not HTTP
+        pass
+    
+    class SeatRepo:
+        def __init__(self):
+            self.left = {"gig-1": 1}
+        def take(self, event):
+            if self.left[event] == 0:
+                raise SoldOut(event)
+            self.left[event] -= 1
+    
+    class TicketService:
+        def __init__(self, repo): self.repo = repo
+        def buy(self, event):
+            self.repo.take(event)
+            return {"event": event, "price": 30}
+    
+    repo, app = SeatRepo(), FastAPI()
+    @app.post("/tickets/{event}")
+    def buy(event: str, svc=Depends(lambda: TicketService(repo))):
+        try:
+            return svc.buy(event)
+        except SoldOut:
+            raise HTTPException(409, "sold out")
+    
+    def main():
+        by_script = TicketService(repo).buy("gig-1")
+        reply = TestClient(app).post("/tickets/gig-1")
+        return [by_script, reply.status_code, reply.json()]
+
+  walkthrough:
+  - line: 4
+    note: "`SoldOut` is a domain error. It knows nothing about HTTP, so a script or a worker can catch it too."
+  - line: 12
+    note: The repository owns storage. When no seat is left it raises `SoldOut`, never an `HTTPException`.
+  - line: 17
+    note: The service holds the business rule (take a seat, the price is 30) and never imports FastAPI.
+  - line: 27
+    note: "The router stays thin: it gets the service through `Depends` and turns `SoldOut` into a `409`."
+  - line: 32
+    note: The script bought the last seat with no web server. The HTTP request then got `409` with the detail "sold out".
+practice_scenario:
+  domain: parcel lockers API
+  story:
+    label: illustrative
+    text: |-
+      A parcel locker service returns its results as plain data, so a nightly job can use it as well as the API. The router still has to turn each result into a status code and a body.
+  task: |-
+    Write `to_response(outcome)`, the router's mapping. The service returns either `{"ok": data}` or `{"error": name}`.
+
+    Return `[201, data]` for a success. Map `LockerNotFound` to `[404, {"detail": "unknown locker"}]` and `LockerFull` to `[409, {"detail": "locker is full"}]`. Any other error name gives `[500, {"detail": "server error"}]`.
+  function:
+    name: to_response
+    params: [outcome]
+  starter: |-
+    def to_response(outcome):
+        return [201, outcome.get("ok")]
+  tests:
+  - name: a stored parcel is a 201
+    args: [{"ok": {"locker": 4, "code": "7731"}}]
+    expected: [201, {"locker": 4, "code": "7731"}]
+  - name: an unknown locker is a 404
+    args: [{"error": "LockerNotFound"}]
+    expected: [404, {"detail": "unknown locker"}]
+  - name: a full locker is a 409
+    args: [{"error": "LockerFull"}]
+    expected: [409, {"detail": "locker is full"}]
+  - name: an error the router doesn't know is a 500
+    args: [{"error": "DiskFull"}]
+    expected: [500, {"detail": "server error"}]
+  hints:
+  - Check for the `"ok"` key first, then look the error name up in a small dict.
+  - "`dict.get(name, default)` gives the 500 reply for any name that isn't in the dict."
+  solution: |-
+    KNOWN = {
+        "LockerNotFound": [404, {"detail": "unknown locker"}],
+        "LockerFull": [409, {"detail": "locker is full"}],
+    }
+
+
+    def to_response(outcome):
+        if "ok" in outcome:
+            return [201, outcome["ok"]]
+        error = outcome["error"]
+        return KNOWN.get(error, [500, {"detail": "server error"}])
