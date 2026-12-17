@@ -155,3 +155,107 @@ resources:
   kind: docs
   level: advanced
   minutes: 8
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: money transfers
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example. Transfer 1 moves money from account 1 to account 2, and transfer 2 moves it from account 2 to account 1, at the same moment.
+
+      The program lets each transfer take its first lock, then asks for its second, and builds a wait-for graph: who waits for whom. A cycle in that graph is a deadlock. It does this for the locks as written and for lowest id first.
+  goal: "Build the wait-for graph for both lock orders and check it for a cycle."
+  code: |-
+    def step(plans):
+        """Take each first lock if free, then ask for the next."""
+        owner, wants = {}, {}
+        for session, rows in plans.items():
+            if rows[0] not in owner:
+                owner[rows[0]] = session
+                wants[session] = rows[1]
+            else:
+                wants[session] = rows[0]
+        return {s: owner[r] for s, r in wants.items() if r in owner}
+
+    def has_cycle(graph):
+        for start in graph:
+            seen, node = [], start
+            while node in graph and node not in seen:
+                seen.append(node)
+                node = graph[node]
+            if node == start:
+                return True
+        return False
+
+    def main():
+        as_written = step({"T1": [1, 2], "T2": [2, 1]})
+        ordered = step({"T1": sorted([1, 2]), "T2": sorted([2, 1])})
+        return [as_written, has_cycle(as_written),
+                ordered, has_cycle(ordered)]
+  walkthrough:
+  - line: 6
+    note: "The first lock is free, so the session takes it and goes on to ask for its second row."
+  - line: 9
+    note: "The first row is already locked, so the session waits for it without holding anything."
+  - line: 10
+    note: "The wait-for graph: each waiting session points at the session that holds the row it wants."
+  - line: 18
+    note: "Following the arrows led back to where it started: a cycle, so these sessions can never move on their own."
+  - line: 23
+    note: "As written, T1 holds 1 and waits for 2 while T2 holds 2 and waits for 1. That cycle is the deadlock PostgreSQL would break by aborting one."
+  - line: 24
+    note: "Lowest id first, T2 asks for 1 first and just waits for T1. There is no cycle, so T1 finishes and then T2 runs."
+practice_scenario:
+  domain: warehouse robots
+  story:
+    label: illustrative
+    text: |-
+      Warehouse robots reserve aisles, and a robot that needs a reserved aisle waits for the robot holding it. The control system keeps a map of who waits for whom.
+
+      The first deadlock check only looked for two robots waiting on each other. A ring of three robots froze the floor for an hour.
+  task: |-
+    Write `find_cycle(waits)`. `waits` maps each waiting robot to the robot it waits for. Each robot waits for at most one other.
+
+    Return the robots that are part of any cycle, sorted. A robot that only waits on a cycle, without being in it, is not part of it.
+  function:
+    name: find_cycle
+    params: [waits]
+  starter: |-
+    def find_cycle(waits):
+        stuck = set()
+        for a, b in waits.items():
+            if waits.get(b) == a:
+                stuck.update([a, b])
+        return sorted(stuck)
+  tests:
+  - name: "two robots"
+    args: [{"r1": "r2", "r2": "r1"}]
+    expected: ["r1", "r2"]
+  - name: "a ring of three"
+    args: [{"r1": "r2", "r2": "r3", "r3": "r1"}]
+    expected: ["r1", "r2", "r3"]
+  - name: "a chain is not a cycle"
+    args: [{"r1": "r2", "r2": "r3"}]
+    expected: []
+  - name: "waiting on a cycle is not being in it"
+    args: [{"r4": "r1", "r1": "r2", "r2": "r1"}]
+    expected: ["r1", "r2"]
+  - name: "nobody waits"
+    args: [{}]
+    expected: []
+  hints:
+  - "Follow the arrows from each robot until you reach a robot that waits for nobody, or one you have already passed."
+  - "If you come back to a robot on your path, the cycle is the part of the path from that robot on."
+  solution: |-
+    def find_cycle(waits):
+        stuck = set()
+        for start in waits:
+            path, node = [], start
+            while node in waits and node not in path:
+                path.append(node)
+                node = waits[node]
+            if node in path:
+                stuck.update(path[path.index(node):])
+        return sorted(stuck)

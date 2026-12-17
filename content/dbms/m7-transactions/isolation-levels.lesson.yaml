@@ -178,3 +178,109 @@ deeper:
     Same isolation level names hide engine differences. Under Repeatable Read, PostgreSQL detects concurrent row modifications via first-updater-wins and aborts the second writer with serialization failure 40001.
 
     In MySQL InnoDB under Repeatable Read, plain SELECT uses a nonlocking snapshot read while UPDATE sees the latest committed version, so read-then-write flows need SELECT FOR UPDATE or an atomic update to prevent lost updates.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: balances and on-call doctors
+  story:
+    label: illustrative
+    text: |-
+      Two of the lesson's anomalies, in a small model of snapshots. Every committed value carries the time it committed, and a read sees the newest value committed at or before its snapshot. The times and values are made up.
+
+      First, session 1 reads a balance of 100 twice while session 2 commits 70 in between. Then two doctors each check that both are on call and each go off duty, as in the lesson's write skew.
+  goal: "Show a non-repeatable read at Read Committed but not at Repeatable Read, and write skew at Repeatable Read."
+  code: |-
+    def latest(history, snap):
+        return [value for t, value in history if t <= snap][-1]
+
+    def non_repeatable(level):
+        balance = [[0, 100]]             # [commit time, value]
+        start = 1                        # session 1's first read
+        first = latest(balance, start)
+        balance.append([2, 70])          # session 2 commits
+        snap = start if level == "repeatable read" else 3
+        return [first, latest(balance, snap)]
+
+    def write_skew():
+        on_call = {"alice": [[0, True]], "bob": [[0, True]]}
+        snap = 1                         # both sessions start at 1
+        for t, doctor in [[2, "alice"], [3, "bob"]]:
+            count = sum(latest(h, snap) for h in on_call.values())
+            if count >= 2:               # "someone else is on call"
+                on_call[doctor].append([t, False])
+        return sum(latest(h, 9) for h in on_call.values())
+
+    def main():
+        return [non_repeatable("read committed"),
+                non_repeatable("repeatable read"), write_skew()]
+  walkthrough:
+  - line: 2
+    note: "A read sees the newest value committed at or before its snapshot time."
+  - line: 9
+    note: "Repeatable Read keeps the snapshot from its first read. Read Committed takes a new one for each statement, here at time 3."
+  - line: 10
+    note: "Read Committed reads 100 then 70, a non-repeatable read. Repeatable Read reads 100 both times."
+  - line: 16
+    note: "Each session counts doctors on call in its own snapshot from time 1, so each sees 2, even after the other went off duty."
+  - line: 18
+    note: "Each session changes a different row, so neither write clashes with the other, and both commit."
+  - line: 22
+    note: "No doctor is left on call. At Serializable, PostgreSQL would abort one commit, which this small model doesn't check."
+practice_scenario:
+  domain: concert seat dashboard
+  story:
+    label: illustrative
+    text: |-
+      A seat dashboard reads counts inside one transaction while the booking service keeps committing. The team wants to see what the dashboard would show at each isolation level.
+
+      The first version always returned the newest committed value, whatever the level.
+  task: |-
+    Write `session_reads(start, events, level)`. `start` maps each key to its committed value. Each event is `["read", key]` from the dashboard or `["commit", key, value]` from another session, in time order.
+
+    At `"read committed"`, each read sees what is committed at that moment. At `"repeatable read"`, every read sees what was committed at the dashboard's first read. Return the values the reads see, in order.
+  function:
+    name: session_reads
+    params: [start, events, level]
+  starter: |-
+    def session_reads(start, events, level):
+        now = dict(start)
+        seen = []
+        for event in events:
+            if event[0] == "commit":
+                now[event[1]] = event[2]
+            else:
+                seen.append(now[event[1]])
+        return seen
+  tests:
+  - name: "read committed sees the change"
+    args: [{"seats": 5}, [["read", "seats"], ["commit", "seats", 4], ["read", "seats"]], "read committed"]
+    expected: [5, 4]
+  - name: "repeatable read keeps its view"
+    args: [{"seats": 5}, [["read", "seats"], ["commit", "seats", 4], ["read", "seats"]], "repeatable read"]
+    expected: [5, 5]
+  - name: "the snapshot starts at the first read"
+    args: [{"seats": 5}, [["commit", "seats", 4], ["read", "seats"], ["commit", "seats", 3], ["read", "seats"]], "repeatable read"]
+    expected: [4, 4]
+  - name: "another key in the same snapshot"
+    args: [{"a": 1, "b": 2}, [["read", "a"], ["commit", "b", 9], ["read", "b"]], "repeatable read"]
+    expected: [1, 2]
+  - name: "no events"
+    args: [{"seats": 5}, [], "read committed"]
+    expected: []
+  hints:
+  - "Keep a copy of the committed values as the snapshot. Read Committed takes a new copy on every read, Repeatable Read only on the first."
+  - "A commit that happens before the dashboard's first read is inside its Repeatable Read snapshot."
+  solution: |-
+    def session_reads(start, events, level):
+        now = dict(start)
+        snap = None
+        seen = []
+        for event in events:
+            if event[0] == "commit":
+                now[event[1]] = event[2]
+            else:
+                if snap is None or level == "read committed":
+                    snap = dict(now)
+                seen.append(snap[event[1]])
+        return seen

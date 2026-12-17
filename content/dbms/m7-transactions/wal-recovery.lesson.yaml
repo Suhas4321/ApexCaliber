@@ -157,3 +157,101 @@ resources:
   kind: docs
   level: advanced
   minutes: 12
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: key-value store
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own log. Transactions that set A to 5 and B to 9 committed, and the one that set C to 7 never did. The server crashed after the last checkpoint, before any of these reached the data pages.
+
+      The program is a small model of the idea, not PostgreSQL's code. It replays the log after the checkpoint the way the lesson describes.
+  goal: "Replay a write-ahead log after a crash, keeping committed changes and leaving out the one that never committed."
+  code: |-
+    LOG = [                          # records after the checkpoint
+        ["t1", "set", "A", 5],
+        ["t1", "commit"],
+        ["t2", "set", "B", 9],
+        ["t2", "commit"],
+        ["t3", "set", "C", 7],
+    ]
+
+    def committed(log):
+        return {rec[0] for rec in log if rec[1] == "commit"}
+
+    def replay(pages, log):
+        done = committed(log)
+        data = dict(pages)
+        for rec in log:
+            if rec[1] == "set" and rec[0] in done:
+                data[rec[2]] = rec[3]
+        return data
+
+    def main():
+        on_disk = {"A": 1, "B": 2}   # data pages at the checkpoint
+        after = replay(on_disk, LOG)
+        return [sorted(committed(LOG)),
+                [[key, after[key]] for key in sorted(after)]]
+  walkthrough:
+  - line: 6
+    note: "t3 wrote a log record for C, but the crash came before its commit record, so t3 never committed."
+  - line: 10
+    note: "A transaction counts as committed only if its commit record is in the log."
+  - line: 16
+    note: "Replay redoes each change in log order, but only for committed transactions."
+  - line: 21
+    note: "Made-up data pages as of the checkpoint. The changes after it were only in the log when the power failed."
+  - line: 23
+    note: "t1 and t2 committed, so A becomes 5 and B becomes 9. C is not kept, as in the lesson's table."
+practice_scenario:
+  domain: smart thermostat settings
+  story:
+    label: illustrative
+    text: |-
+      A thermostat app logs each settings change before it saves it, and a transaction can end with a commit or an abort. After a power cut, the app rebuilds its settings from the log.
+
+      The first version replayed everything that wasn't aborted. A change whose transaction was still running at the power cut came back after the restart.
+  task: |-
+    Write `rebuild(settings, log)`. `settings` maps each setting to its saved value. Each log record is `[txn, "set", name, value]`, `[txn, "commit"]` or `[txn, "abort"]`.
+
+    Apply the `set` records of committed transactions in log order, on top of `settings`. A transaction with no commit record, aborted or not, changes nothing. Return the settings.
+  function:
+    name: rebuild
+    params: [settings, log]
+  starter: |-
+    def rebuild(settings, log):
+        aborted = {rec[0] for rec in log if rec[1] == "abort"}
+        data = dict(settings)
+        for rec in log:
+            if rec[1] == "set" and rec[0] not in aborted:
+                data[rec[2]] = rec[3]
+        return data
+  tests:
+  - name: "a committed change"
+    args: [{"temp": 20}, [["t1", "set", "temp", 22], ["t1", "commit"]]]
+    expected: {"temp": 22}
+  - name: "an aborted change"
+    args: [{"temp": 20}, [["t1", "set", "temp", 30], ["t1", "abort"]]]
+    expected: {"temp": 20}
+  - name: "still running at the power cut"
+    args: [{"temp": 20}, [["t1", "set", "temp", 18]]]
+    expected: {"temp": 20}
+  - name: "later commits win"
+    args: [{"mode": "eco"}, [["t1", "set", "mode", "heat"], ["t1", "commit"], ["t2", "set", "mode", "cool"], ["t2", "commit"]]]
+    expected: {"mode": "cool"}
+  - name: "an empty log"
+    args: [{"fan": "auto"}, []]
+    expected: {"fan": "auto"}
+  hints:
+  - "First find the transactions that have a commit record. Only their changes count."
+  - "A transaction that neither committed nor aborted was cut off by the crash, which is the case the lesson's C shows."
+  solution: |-
+    def rebuild(settings, log):
+        done = {rec[0] for rec in log if rec[1] == "commit"}
+        data = dict(settings)
+        for rec in log:
+            if rec[1] == "set" and rec[0] in done:
+                data[rec[2]] = rec[3]
+        return data
