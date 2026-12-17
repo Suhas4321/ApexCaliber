@@ -232,3 +232,110 @@ practice:
   labs:
     transfer: lab-authz-invoices-rbac
     review: lab-authz-pr-contracts
+format: v3.1
+worked_scenario:
+  domain: team task boards
+  story:
+    label: illustrative
+    text: |-
+      A team task-board app let any signed-in user open `/boards/{id}`. A customer changed the ID in the address bar and saw another company's board.
+
+      The program below sends the same five requests to two routes. One only looks the board up, and the other checks tenant, then owner or role.
+  goal: "Five requests for boards, with a lookup-only route, a guarded route and an approval that ignores the role in the body."
+  code: |-
+    BOARDS = {
+        "b1": {"tenant": "ash", "owner": "ivy"},
+        "b2": {"tenant": "oak", "owner": "raj"},
+    }
+
+    def naive(user, board_id):
+        return 200 if board_id in BOARDS else 404
+
+    def guarded(user, board_id):
+        board = BOARDS.get(board_id)
+        if board is None or board["tenant"] != user["tenant"]:
+            return 404                 # don't reveal other tenants
+        if board["owner"] == user["id"] or user["role"] == "admin":
+            return 200
+        return 403
+
+    def approve(user, body):
+        # body["role"] comes from the client, so never read it
+        return 200 if user["role"] == "admin" else 403
+
+    def main():
+        ivy = {"id": "ivy", "tenant": "ash", "role": "member"}
+        tom = {"id": "tom", "tenant": "ash", "role": "member"}
+        zoe = {"id": "zoe", "tenant": "ash", "role": "admin"}
+        asks = [(ivy, "b1"), (tom, "b1"), (zoe, "b1"),
+                (zoe, "b2"), (ivy, "b9")]
+        return {
+            "naive": [naive(u, b) for u, b in asks],
+            "guarded": [guarded(u, b) for u, b in asks],
+            "approve": approve(tom, {"role": "admin"}),
+        }
+
+  walkthrough:
+  - line: 7
+    note: "`naive` checks only that the board exists. That is the IDOR: any signed-in user who guesses an ID can read the board."
+  - line: 11
+    note: "Tenant first. A board in another tenant and a missing board get the same `404`, so a caller can't tell which IDs exist."
+  - line: 13
+    note: "Inside the tenant, the owner or an admin may read. The role comes from `user`, which the server built from verified credentials."
+  - line: 19
+    note: "`approve` never reads the `role` in the request body. Tom sends `admin` there and still gets `403`."
+  - line: 29
+    note: "Naive gives `200` for all four boards that exist. Guarded gives `[200, 403, 200, 404, 404]`: Tom is refused, and Zoe can't see the other tenant's board."
+practice_scenario:
+  domain: school homework portal
+  story:
+    label: illustrative
+    text: |-
+      A homework portal serves several schools from one database. Students hand in documents, and teachers mark them.
+  task: |-
+    Write `status(user, doc, action)`. `user` has `id`, `tenant` and `role`, `doc` has `tenant` and `owner` or is `None`, and `action` is `"read"` or `"delete"`.
+
+    Return `404` if the doc is missing or in another tenant. Owners may do both actions, `teacher` and `admin` may read, and only `admin` may delete. Return `200` when allowed, else `403`.
+  function:
+    name: status
+    params: [user, doc, action]
+  starter: |-
+    def status(user, doc, action):
+        if doc is None:
+            return 404
+        if doc["owner"] == user["id"]:
+            return 200
+        return 403
+  tests:
+  - name: an owner deletes their own work
+    args: [{"id": "li", "tenant": "north", "role": "student"}, {"tenant": "north", "owner": "li"}, "delete"]
+    expected: 200
+  - name: a teacher reads
+    args: [{"id": "kay", "tenant": "north", "role": "teacher"}, {"tenant": "north", "owner": "li"}, "read"]
+    expected: 200
+  - name: a teacher can't delete
+    args: [{"id": "kay", "tenant": "north", "role": "teacher"}, {"tenant": "north", "owner": "li"}, "delete"]
+    expected: 403
+  - name: an admin from another school
+    args: [{"id": "dev", "tenant": "south", "role": "admin"}, {"tenant": "north", "owner": "li"}, "read"]
+    expected: 404
+  - name: the same user id in another school
+    args: [{"id": "li", "tenant": "north", "role": "student"}, {"tenant": "south", "owner": "li"}, "read"]
+    expected: 404
+  - name: a missing doc
+    args: [{"id": "li", "tenant": "north", "role": "student"}, null, "read"]
+    expected: 404
+  hints:
+  - "Check the tenant before anything else, and return `404` for it, not `403`."
+  - "A small dict from action to the roles allowed keeps the role rule in one place."
+  solution: |-
+    def status(user, doc, action):
+        if doc is None or doc["tenant"] != user["tenant"]:
+            return 404
+        if doc["owner"] == user["id"]:
+            return 200
+        allowed = {"read": {"teacher", "admin"},
+                   "delete": {"admin"}}
+        if user["role"] in allowed.get(action, set()):
+            return 200
+        return 403
