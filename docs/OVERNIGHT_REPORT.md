@@ -8,7 +8,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 ## NOW
 
 **Step 9b, Phase 8: DBMS retrofit** (`feat/phase8-dbms-m0` onward, stacked on `feat/phase8-genai-m9`).
-The Gen AI retrofit is complete: modules 0 to 9 are PRs #37, #38, #40, #41, #42, #43, #44, #45, #46 and #48. DBMS modules 0 to 4 are built and reviewed; their PRs open next, one per module. Module 5 is being drafted.
+The Gen AI retrofit is complete: modules 0 to 9 are PRs #37, #38, #40, #41, #42, #43, #44, #45, #46 and #48. DBMS module 0 is ready for review (see the 9b-m0 row). DBMS modules 1 to 5 are built and reviewed; their PRs open next, one per module. Module 6 is being drafted.
 
 ## NEXT
 
@@ -92,6 +92,7 @@ edited each time a PR opens or a step finishes.
 | 9a-m7 | [#45](https://github.com/Suhas4321/ApexCaliber/pull/45) `feat/phase8-genai-m7` | `feat/phase8-genai-m6` | ready |
 | 9a-m8 | [#46](https://github.com/Suhas4321/ApexCaliber/pull/46) `feat/phase8-genai-m8` | `feat/phase8-genai-m7` | ready |
 | 9a-m9 | [#48](https://github.com/Suhas4321/ApexCaliber/pull/48) `feat/phase8-genai-m9` | `feat/phase8-genai-m8` | ready |
+| 9b-m0 | DBMS module 0 PR (number in the Overnight PR list) `feat/phase8-dbms-m0` | `feat/phase8-genai-m9` | ready |
 
 ## Log
 
@@ -139,6 +140,7 @@ edited each time a PR opens or a step finishes.
 - 08:01 UTC 17 Dec: step 9a, module 7 built (evals, RAG metrics, hallucination, prompt injection to v3.1). `/code-review`: 5 findings, 5 fixed; the important one was an `@` bypass in the link filter. All checks pass: pytest 697 passed, journey 194/0, lint 116. PR #45, base `feat/phase8-genai-m6`, ready.
 - 08:25 UTC 17 Dec: step 9a, module 8 built (LoRA and QLoRA to v3.1). `/code-review`: 6 findings, 6 fixed. All checks pass: pytest 703 passed, journey 194/0, lint 116. PR #46, base `feat/phase8-genai-m7`, ready.
 - 08:45 UTC 17 Dec: step 9a, module 9 built (cost and latency to v3.1). `/code-review`: 6 findings, 6 fixed. All checks pass: pytest 711 passed, journey 194/0, lint 116. PR #48, base `feat/phase8-genai-m8`, ready. The Gen AI retrofit is complete.
+- 09:02 UTC 17 Dec: step 9b, DBMS module 0 (4 lessons) to v3.1. `/code-review`: 9 findings, 9 fixed. All checks pass: pytest 723 passed, journey 194/0, lint 116. PR opened into `feat/phase8-genai-m9`, ready.
 
 ## Questions for the owner (so far)
 
