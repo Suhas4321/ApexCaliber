@@ -242,3 +242,98 @@ practice:
   labs:
     transfer: lab-depends-saas-tenant
     review: lab-depends-pr-clinic
+format: v3.1
+worked_scenario:
+  domain: food delivery API
+  story:
+    label: illustrative
+    text: |-
+      A delivery app's basket route needs the rider's basket and an audit tag, and both look up the signed-in user. The team worried that the user lookup ran twice per request, or that one rider's user could leak into the next request.
+
+      The program below counts how often FastAPI runs the shared dependency.
+  goal: Call the basket route twice and count how many times the shared `get_user` dependency runs.
+  code: |-
+    from fastapi import Depends, FastAPI
+    from fastapi.testclient import TestClient
+    
+    calls = {"get_user": 0}
+    
+    def get_user():
+        calls["get_user"] += 1
+        return "rider-7"
+    
+    def get_basket(user=Depends(get_user)):
+        return f"basket of {user}"
+    
+    def get_audit(user=Depends(get_user)):
+        return f"audit by {user}"
+    
+    app = FastAPI()
+    
+    @app.get("/basket")
+    def basket(b=Depends(get_basket), a=Depends(get_audit)):
+        return {"basket": b, "audit": a}
+    
+    def main():
+        client = TestClient(app)
+        first = client.get("/basket").json()
+        after_one = calls["get_user"]
+        client.get("/basket")
+        return [first, after_one, calls["get_user"]]
+
+  walkthrough:
+  - line: 6
+    note: "`get_user` counts its own runs, so the program can show how often FastAPI calls it."
+  - line: 13
+    note: "`get_basket` and `get_audit` both depend on `get_user`, so the tree has a diamond shape."
+  - line: 19
+    note: The route lists only what it needs. FastAPI resolves the whole tree before the handler runs.
+  - line: 25
+    note: "After one request `get_user` has run once. The default `use_cache=True` shares its value between both branches."
+  - line: 27
+    note: After a second request the count is 2. Each request starts with an empty cache, so nothing carries over between callers.
+practice_scenario:
+  domain: school portal
+  story:
+    label: illustrative
+    text: |-
+      A school portal's report-card route depends on a grades helper and a teacher-notes helper, and both depend on a student lookup. The team is deciding whether to turn the cache off and wants to know how many lookups each request would run.
+  task: |-
+    Write `run_counts(graph, root, use_cache)`. `graph` maps a dependency's name to the names it depends on; a name with no entry has no dependencies.
+
+    Return a dict from every name reached from `root`, `root` included, to how many times it runs in one request. With `use_cache` true each one runs once. With it false (on every `Depends`), a dependency runs once for each path that reaches it.
+  function:
+    name: run_counts
+    params: [graph, root, use_cache]
+  starter: |-
+    def run_counts(graph, root, use_cache):
+        return {name: 1 for name in graph}
+  tests:
+  - name: a shared lookup runs once with the cache
+    args: [{"report": ["grades", "notes"], "grades": ["student"], "notes": ["student"]}, "report", true]
+    expected: {"report": 1, "grades": 1, "notes": 1, "student": 1}
+  - name: without the cache it runs once per path
+    args: [{"report": ["grades", "notes"], "grades": ["student"], "notes": ["student"]}, "report", false]
+    expected: {"report": 1, "grades": 1, "notes": 1, "student": 2}
+  - name: names the route never reaches are left out
+    args: [{"report": ["student"], "admin": ["student"]}, "report", true]
+    expected: {"report": 1, "student": 1}
+  - name: a route with no dependencies runs alone
+    args: [{}, "ping", false]
+    expected: {"ping": 1}
+  hints:
+  - Walk the tree from `root` and add one to a name each time the walk reaches it.
+  - With the cache on, stop at a name you've already counted, so it and everything below it run only once.
+  solution: |-
+    def run_counts(graph, root, use_cache):
+        counts = {}
+
+        def visit(name):
+            if use_cache and name in counts:
+                return
+            counts[name] = counts.get(name, 0) + 1
+            for dep in graph.get(name, []):
+                visit(dep)
+
+        visit(root)
+        return counts
