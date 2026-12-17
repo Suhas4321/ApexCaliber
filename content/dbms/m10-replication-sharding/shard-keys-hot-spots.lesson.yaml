@@ -160,3 +160,95 @@ deeper:
     Read *Designing Data-Intensive Applications* (2nd ed., Chapter 7) from your own copy for full coverage of key-range vs hash sharding, rebalancing strategies, and request routing tiers.
 
     Notice Redis Cluster uses `16384` fixed hash slots (`CRC16(key) mod 16384`), letting operators migrate individual slot numbers cleanly between master nodes online.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: order shards
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's test: 20 new orders, `ord-1001` to `ord-1020`, on 4 shards, and then a fifth shard is added. Range shards hold 250 order numbers each, so the newest orders all go to the first one.
+
+      The program compares range sharding, `sha256 % N` and a small hash ring with 4 points per shard. It's a small model, not Citus's or Cassandra's code.
+  goal: "See every new order pile onto one range shard. Then count the keys that move to a fifth shard under hash modulo and under a ring."
+  code: |-
+    import bisect
+    import hashlib
+
+    KEYS = [f"ord-{n}" for n in range(1001, 1021)]
+
+    def h(text):
+        return int(hashlib.sha256(text.encode()).hexdigest(), 16)
+
+    def on_ring(hashes, shards, points=4):
+        ring = sorted((h(f"shard-{s}#{p}"), s)
+                      for s in range(shards) for p in range(points))
+        spots, owners = zip(*ring)
+        return [owners[bisect.bisect(spots, x) % len(ring)]
+                for x in hashes]
+
+    def main():
+        ranged = [(int(k[4:]) - 1001) // 250 for k in KEYS]
+        hashes = [h(k) for k in KEYS]
+        mod4 = [x % 4 for x in hashes]
+        ring4, ring5 = on_ring(hashes, 4), on_ring(hashes, 5)
+        moved_ring = sum(a != b for a, b in zip(ring4, ring5))
+        spread = lambda shards: [shards.count(s) for s in range(4)]
+        moved_mod = sum(x % 4 != x % 5 for x in hashes)
+        return [spread(ranged), spread(mod4), moved_mod, moved_ring]
+  walkthrough:
+  - line: 10
+    note: "The ring hashes 4 named points for each shard onto one circle of numbers."
+  - line: 13
+    note: "A key belongs to the first shard point clockwise from its own hash, wrapping round at the end."
+  - line: 17
+    note: "Range sharding: order numbers 1001 to 1250 belong to the first shard, so every new order lands there."
+  - line: 19
+    note: "Hash modulo spreads the 20 orders as 4, 6, 3 and 7, so no shard is idle."
+  - line: 21
+    note: "The fifth shard's points take over only the arcs just before them: 4 of the 20 keys move."
+  - line: 23
+    note: "Changing % 4 to % 5 gives 15 of the 20 keys a new shard, the migration the lesson warns about."
+practice_scenario:
+  domain: a social app
+  story:
+    label: illustrative
+    text: |-
+      A social app shards likes by post id, and one celebrity post gets most of the likes. The team spreads that one hot key over several salted buckets, `post:7#0` to `post:7#3`, and adds the counts back up on read.
+
+      The first version took the bucket from the post id, so every like on the celebrity post still went to one bucket.
+  task: |-
+    Write `salted_key(post_id, user_id, buckets)`. Return the key `"post:<post_id>#<bucket>"`, where the bucket is `user_id % buckets`.
+
+    The same user must always land in the same bucket, so a retry or an unlike finds the same row.
+  function:
+    name: salted_key
+    params: [post_id, user_id, buckets]
+  starter: |-
+    def salted_key(post_id, user_id, buckets):
+        bucket = post_id % buckets
+        return f"post:{post_id}#{bucket}"
+  tests:
+  - name: "user 5 lands in bucket 1 of 4"
+    args: [7, 5, 4]
+    expected: "post:7#1"
+  - name: "user 8 lands in bucket 0 of 4"
+    args: [7, 8, 4]
+    expected: "post:7#0"
+  - name: "user 11 lands in bucket 3 of 4"
+    args: [7, 11, 4]
+    expected: "post:7#3"
+  - name: "one bucket means no salt"
+    args: [42, 99, 1]
+    expected: "post:42#0"
+  - name: "the bucket comes from the user, not the post"
+    args: [9, 6, 4]
+    expected: "post:9#2"
+  hints:
+  - "A bucket taken from the post id is the same for every like on that post, so nothing is spread."
+  - "Take the user id modulo the number of buckets."
+  solution: |-
+    def salted_key(post_id, user_id, buckets):
+        bucket = user_id % buckets
+        return f"post:{post_id}#{bucket}"

@@ -1285,6 +1285,8 @@ DBMS_RETRO = {
                         "deadlocks", "vacuum"],
     "m8-scaling": ["caching", "partitioning", "replication", "sharding", "sql-nosql-cap"],
     "m9-interview-prep": ["design-schema", "sql-pattern-map", "theory-map"],
+    "m10-replication-sharding": ["failover-split-brain", "multi-leader-conflicts-crdt", "quorums-leaderless",
+                                 "replication-lag-guarantees", "shard-keys-hot-spots"],
 }
 DBMS_RETRO_LESSONS = [(folder, slug) for folder, slugs in DBMS_RETRO.items() for slug in slugs]
 
@@ -1783,6 +1785,43 @@ def test_dbms_m9_practice_starters_fail_for_the_reason_the_lesson_teaches():
     assert starter("theory-map")(rows, "isbn", "title") is True
 
 
+def test_dbms_m10_worked_programs_end_with_the_results_the_lessons_describe():
+    m10 = "m10-replication-sharding"
+    # s1 would lose 103 and 104; s2 is freshest and loses 104; the zombie's token 1 is rejected
+    assert _dbms_retro_result(m10, "failover-split-brain") == [
+        [103, 104], "s2", [104], ["ok", "ok", "rejected"], "Ben"]
+    # LWW drops "Trip plan"; the union keeps both tags; max stays 7 on replay, sum goes 10 then 16
+    assert _dbms_retro_result(m10, "multi-leader-conflicts-crdt") == [
+        "Goa trip", ["budget", "goa", "travel"], [7, 7, 10, 16]]
+    # every pair sees version 2; R = 1 can read n2's version 1; read repair fixes n2
+    assert _dbms_retro_result(m10, "quorums-leaderless") == [
+        [2, 2, 2], [1, 0], [1, []], [2, ["n2"]], {"n1": 2, "n2": 2, "n3": 2}]
+    assert _dbms_retro_result(m10, "replication-lag-guarantees") == [
+        ["c1"], "f3", [3, 1], [3, 3], ["Yes, 1 pm"], ["Lunch?", "Yes, 1 pm"]]
+    # the lesson's numbers: all 20 on one range shard; 4, 6, 3, 7 by hash; 15 move by modulo, 4 on the ring
+    assert _dbms_retro_result(m10, "shard-keys-hot-spots") == [[20, 0, 0, 0], [4, 6, 3, 7], 15, 4]
+
+
+def test_dbms_m10_practice_starters_fail_for_the_reason_the_lesson_teaches():
+    def starter(slug):
+        block = _dbms_retro("m10-replication-sharding", slug)["practice_scenario"]
+        ns: dict = {}
+        exec(block["starter"], ns)
+        return ns[block["function"]["name"]]
+    # the same leader's second write is turned away
+    assert starter("failover-split-brain")([[1, "A1", "r1"], [1, "B2", "r2"]]) == [{"A1": "r1"}, [1]]
+    # merging in the other order picks the other copy on a tie
+    a, b = [21, 100, "mira"], [24, 100, "ravi"]
+    assert starter("multi-leader-conflicts-crdt")(a, b) != starter("multi-leader-conflicts-crdt")(b, a)
+    # an old number that sorts later wins, and the newer replica isn't even marked stale
+    assert starter("quorums-leaderless")([["a", 1, "555-0199"], ["b", 2, "555-0105"]], 2) == ["555-0199", []]
+    # one fan's three refreshes hit three replicas
+    assert starter("replication-lag-guarantees")([7, 7, 7], ["r0", "r1", "r2"]) == ["r0", "r1", "r2"]
+    # every like on post 7 goes to the same bucket
+    keys = {starter("shard-keys-hot-spots")(7, user, 4) for user in range(8)}
+    assert keys == {"post:7#3"}
+
+
 @pytest.mark.parametrize("folder, slug", DBMS_RETRO_LESSONS)
 def test_dbms_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _dbms_retro(folder, slug)
@@ -1852,6 +1891,12 @@ DBMS_RETRO_BAD = [
     ("m9-interview-prep", "theory-map", "def holds(rows, lhs, rhs):\n    return rows[0][lhs]"),  # IndexError
     ("m9-interview-prep", "design-schema", "def free_spots(spots, bookings, start, end):\n"
      "    return spots + start"),                                                           # TypeError
+    ("m10-replication-sharding", "failover-split-brain", ""),                              # empty code
+    ("m10-replication-sharding", "quorums-leaderless", "def read_quorum(replies, r):\n    return ['ñ', ['é']]"),  # non-ASCII
+    ("m10-replication-sharding", "multi-leader-conflicts-crdt", "def merge_setting(a, b):\n    return a[1] + b[2]"),  # TypeError
+    ("m10-replication-sharding", "replication-lag-guarantees", "def route_reads(user_ids, replicas):\n"
+     "    return [replicas[u % 0] for u in user_ids]"),                                    # ZeroDivisionError
+    ("m10-replication-sharding", "shard-keys-hot-spots", "def salted_key(post_id, user_id, buckets)\n    return ''"),  # SyntaxError
 ]
 
 

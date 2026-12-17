@@ -161,3 +161,96 @@ deeper:
     Read *Designing Data-Intensive Applications* (2nd ed., Chapter 6) from your own copy for full coverage of multi-leader setups, local-first sync engines, and operational transformation vs CRDTs.
 
     Even when CRDT state merges converge, remember deleted items require tombstones or causal dot contexts (`OR-Set`) if items can be removed and re-added concurrently.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: offline notes
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's shared note, edited on two continents while the link between the leaders is down. Region A renames it and adds a tag, Region B renames it again and adds another tag, and each region counts its own views.
+
+      When the link comes back, the leaders swap state. The program tries the lesson's three merge rules on that state, including a replay of the same message.
+  goal: "See which edit last-write-wins drops, keep both tags with a set union, and check that a max merge of the view counts survives a replay."
+  code: |-
+    def lww(a, b):
+        return a if a["ts"] > b["ts"] else b
+
+    def merge_max(a, b):
+        keys = sorted(set(a) | set(b))
+        return {k: max(a.get(k, 0), b.get(k, 0)) for k in keys}
+
+    def merge_sum(a, b):
+        keys = sorted(set(a) | set(b))
+        return {k: a.get(k, 0) + b.get(k, 0) for k in keys}
+
+    def main():
+        title_a = {"value": "Trip plan", "ts": 1000}
+        title_b = {"value": "Goa trip", "ts": 1002}
+        title = lww(title_a, title_b)["value"]
+        tags = sorted({"travel", "goa"} | {"travel", "budget"})
+        region_a = {"us": 3, "eu": 1}
+        region_b = {"us": 2, "eu": 4}
+        merged = merge_max(region_a, region_b)
+        replayed = merge_max(merged, region_b)
+        added = merge_sum(region_a, region_b)
+        added_again = merge_sum(added, region_b)
+        totals = [sum(c.values()) for c in
+                  (merged, replayed, added, added_again)]
+        return [title, tags, totals]
+  walkthrough:
+  - line: 2
+    note: "Last-write-wins keeps the edit with the higher timestamp and drops the other one without telling anyone."
+  - line: 6
+    note: "Each key counts one node's own views, so the larger copy already includes the smaller. Taking the max is safe to repeat."
+  - line: 15
+    note: "B's rename at 1002 wins, so Region A's title 'Trip plan' is lost."
+  - line: 16
+    note: "A set union keeps both new tags, and 'travel' appears once."
+  - line: 20
+    note: "Region B's message arrives a second time. The max merge stays at us 3 and eu 4, a total of 7."
+  - line: 22
+    note: "Adding counts gives 10 the first time and 16 after the replay, so every repeat inflates the total."
+practice_scenario:
+  domain: a smart thermostat
+  story:
+    label: illustrative
+    text: |-
+      A family sets the living-room thermostat from two phones, and each phone keeps its own copy of the setting. Each copy is `[temperature, timestamp, phone]`, and the phones swap copies when they reconnect.
+
+      The first merge rule picked the first copy on a tie, so the two phones could end up showing different temperatures.
+  task: |-
+    Write `merge_setting(a, b)`. Return the copy with the higher timestamp. When the timestamps are equal, return the copy whose phone name sorts later, so both phones pick the same winner whichever order they merge in.
+  function:
+    name: merge_setting
+    params: [a, b]
+  starter: |-
+    def merge_setting(a, b):
+        if a[1] >= b[1]:
+            return a
+        return b
+  tests:
+  - name: "the later timestamp wins"
+    args: [[21, 100, "ravi"], [24, 105, "mira"]]
+    expected: [24, 105, "mira"]
+  - name: "the later timestamp wins from either side"
+    args: [[24, 105, "mira"], [21, 100, "ravi"]]
+    expected: [24, 105, "mira"]
+  - name: "a tie goes to the later phone name"
+    args: [[21, 100, "mira"], [24, 100, "ravi"]]
+    expected: [24, 100, "ravi"]
+  - name: "a tie picks the same winner either way"
+    args: [[24, 100, "ravi"], [21, 100, "mira"]]
+    expected: [24, 100, "ravi"]
+  - name: "the same copy twice"
+    args: [[22, 90, "mira"], [22, 90, "mira"]]
+    expected: [22, 90, "mira"]
+  hints:
+  - "A merge rule must give the same answer for `merge_setting(a, b)` and `merge_setting(b, a)`, or the phones never agree."
+  - "Compare `(timestamp, phone)` pairs, so the phone name decides only when the timestamps are equal."
+  solution: |-
+    def merge_setting(a, b):
+        if (a[1], a[2]) > (b[1], b[2]):
+            return a
+        return b

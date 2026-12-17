@@ -161,3 +161,104 @@ deeper:
     Read *Designing Data-Intensive Applications* (2nd ed., Chapter 6) from your own copy for full coverage of leaderless replication, sloppy quorums, and why `W + R > N` does not yield linearizability.
 
     Real engines such as Cassandra default to digest requests for `R - 1` replicas so full payloads transfer only once unless hashes disagree.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: leaderless replicas
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's cluster: `N = 3` replicas and `W = 2`. A write of version 2 reached n1 and n3 before n2 came back, so n2 still holds version 1.
+
+      The program reads every pair of replicas, then reads one replica alone, then does the lesson's read of n1 and n2 with read repair. It's a small model, not Cassandra's code.
+  goal: "Check that every two-replica read sees version 2, that a one-replica read can miss it, and that read repair fixes n2."
+  code: |-
+    from itertools import combinations
+
+    def read(replicas, nodes):
+        answers = {node: replicas[node] for node in nodes}
+        newest = max(answers.values())
+        stale = [node for node in nodes if answers[node] < newest]
+        for node in stale:
+            replicas[node] = newest     # read repair
+        return [newest, stale]
+
+    def main():
+        n, w = 3, 2
+        replicas = {"n1": 1, "n2": 1, "n3": 1}
+        for node in ["n1", "n3"]:       # version 2 reaches W nodes
+            replicas[node] = 2
+        pairs = combinations(sorted(replicas), 2)
+        r2 = [max(replicas[x] for x in pair) for pair in pairs]
+        overlap = [max(0, w + r - n) for r in (2, 1)]
+        alone = read(dict(replicas), ["n2"])
+        first = read(replicas, ["n1", "n2"])
+        return [r2, overlap, alone, first, replicas]
+  walkthrough:
+  - line: 5
+    note: "The coordinator returns the highest version among the replicas it asked."
+  - line: 8
+    note: "Read repair writes the winning version back to every responder that was behind."
+  - line: 17
+    note: "With R = 2, W + R = 4 > 3, so every pair includes n1 or n3 and all three reads see version 2."
+  - line: 18
+    note: "The lesson's overlap formula: R = 2 guarantees 1 shared replica, R = 1 guarantees none."
+  - line: 19
+    note: "With R = 1 the read can land on n2 alone and return version 1, which is stale. It runs on a copy, so nothing changes."
+  - line: 20
+    note: "The lesson's read: n1 says 2, n2 says 1, so the answer is 2 and n2 is repaired. All three replicas now hold 2."
+practice_scenario:
+  domain: a contacts app
+  story:
+    label: illustrative
+    text: |-
+      A contacts app keeps each phone number on several replicas with no leader. Each reply to a read is `[node, version, number]`, and replies arrive in any order.
+
+      The first version picked the reply whose number came last in text order, so an old number could win over a newer one.
+  task: |-
+    Write `read_quorum(replies, r)`. Use only the first `r` replies, and return `[number, stale]`.
+
+    `number` comes from the reply with the highest version. `stale` lists the nodes among those `r` replies with an older version, in reply order.
+
+    If fewer than `r` replies arrived, return `"not enough replies"`.
+  function:
+    name: read_quorum
+    params: [replies, r]
+  starter: |-
+    def read_quorum(replies, r):
+        if len(replies) < r:
+            return "not enough replies"
+        used = replies[:r]
+        best = max(used, key=lambda reply: reply[2])
+        stale = [node for node, version, number in used
+                 if version < best[1]]
+        return [best[2], stale]
+  tests:
+  - name: "the newer version wins"
+    args: [[["a", 2, "555-0102"], ["b", 1, "555-0101"]], 2]
+    expected: ["555-0102", ["b"]]
+  - name: "an older number that sorts later still loses"
+    args: [[["a", 1, "555-0199"], ["b", 2, "555-0105"]], 2]
+    expected: ["555-0105", ["a"]]
+  - name: "only the first r replies count"
+    args: [[["a", 1, "555-0101"], ["b", 3, "555-0103"]], 1]
+    expected: ["555-0101", []]
+  - name: "replies that agree leave nothing stale"
+    args: [[["a", 2, "555-0102"], ["b", 2, "555-0102"]], 2]
+    expected: ["555-0102", []]
+  - name: "too few replies"
+    args: [[["a", 2, "555-0102"]], 2]
+    expected: "not enough replies"
+  hints:
+  - "The version number says which write is newer. The phone number's text says nothing about time."
+  - "Pick the reply with the highest version, then list the nodes whose version is lower than it."
+  solution: |-
+    def read_quorum(replies, r):
+        if len(replies) < r:
+            return "not enough replies"
+        used = replies[:r]
+        best = max(used, key=lambda reply: reply[1])
+        stale = [node for node, version, number in used
+                 if version < best[1]]
+        return [best[2], stale]
