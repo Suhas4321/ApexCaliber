@@ -26,7 +26,7 @@ from app.runner.practical_runner import PRACTICAL_FORBIDDEN_BUILTINS, PRACTICAL_
 from app.runner.python_runner import _fatal, _kill_process_group, _limits
 
 HARNESS = Path(__file__).with_name("lab_harness.py")
-PER_SCENARIO_TIMEOUT = 3  # seconds, enforced inside the harness with an alarm
+PER_SCENARIO_TIMEOUT = 5  # seconds, enforced inside the harness with an alarm
 
 # Import allow-list: the lab has nothing to do with files, processes or the network. `requests` and `redis`
 # are stand-ins provided by the harness (blocking sleep / in-memory Redis), never the real packages.
