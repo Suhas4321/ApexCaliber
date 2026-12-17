@@ -7,11 +7,11 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9d, Phase 8: DSA story cards, PR 1 (guard)** on `feat/phase8-dsa-story-cards-guard`, stacked on Python and Data world 16. A new test, `backend/tests/test_dsa_story_cards.py`, checks the D8/D9 rule on the 517 DSA stories: the source fields come together as a plain https link (no shortener, no tracking query) and no ILLUSTRATIVE story has a link, on every DSA world now; a story naming a real company needs a cited page and one naming a product a source or a recorded reason, on each world once its content PR removes it from the pending set (all 15 story worlds are pending today). A self-test proves the checker catches made-up bad stories. The story cards now show the Illustrative badge only on stories with no cited page (a link plus a label with its read date; the two world 9 Cloudflare stories have no read date, so they stay Illustrative) and show any story's link; screen readers hear "Illustrative scenario" or "Source: <label>". `docs/CONTENT_GUIDE.md` gains the stories rule. No story text changed. `test_learning_paths.py::test_vertical_slice_stories_and_complexity_metadata` fails here and on the base (a world 15 trigger, not this PR). 6 owner questions in HANDOFF § 4.48.
+**Step 9d, Phase 8: DSA story cards, worlds 1 to 5 and 43** on `feat/phase8-dsa-story-cards-w01-05`, stacked on the guard PR. The 192 stories of worlds 1 to 5 were read (43 has none). The JDK `Arrays.binarySearch` overflow story now cites Joshua Bloch's 2006 Google Research post, read today, and says "32-bit `int` indexes" where it said "32-bit systems". The one company story (Datadog and Grafana named as dashboard users) is now generic and tagged ILLUSTRATIVE. Eight product mentions the docs did not back were reworded (Kafka in three stories, JVM/V8, Rust pdqsort and Java dual-pivot, Prometheus in two, Git's "skips writing the blob"); nine kept as uses, each with the doc page read named in the test's `KEEP_AS_USE`. Story ids unchanged (snapshot recorded before the edits). Worlds 1 to 5 left `PENDING_WORLDS`, so the guard now checks them. 7 owner questions in HANDOFF § 4.49 (the "300,000 days" story, 10 unsourced figures).
 
 ## NEXT
 
-**Step 9d, Phase 8: DSA story cards, worlds 1 to 5**: one content PR per group of worlds (plan: world 1 with 43, then 2 and 3, then 4 and 5), each citing or generalising the named stories and removing its worlds from `PENDING_WORLDS`, stacked on this branch.
+**Step 9d, Phase 8: DSA story cards, worlds 6 to 10 (`feat/phase8-dsa-story-cards-w06-10`)**, stacked on this branch.
 
 ## THEN
 
@@ -114,6 +114,7 @@ edited each time a PR opens or a step finishes.
 | 9c-w15 | Python and Data w15 PR (number in the Overnight PR list) `feat/phase8-python-data-w15` | `feat/phase8-python-data-w14` | ready |
 | 9c-w16 | Python and Data w16 PR (number in the Overnight PR list) `feat/phase8-python-data-w16` | `feat/phase8-python-data-w15` | ready |
 | 9d-guard | DSA story cards guard PR (number in the Overnight PR list) `feat/phase8-dsa-story-cards-guard` | `feat/phase8-python-data-w16` | ready |
+| 9d-w01-05 | DSA story cards worlds 1 to 5 PR (number in the Overnight PR list) `feat/phase8-dsa-story-cards-w01-05` | `feat/phase8-dsa-story-cards-guard` | ready |
 
 ## Log
 
