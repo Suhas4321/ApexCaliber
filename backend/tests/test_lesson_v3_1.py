@@ -904,6 +904,7 @@ GENAI_RETRO = {
     "m6-agents": ["agent-patterns", "mcp", "memory-state", "workflows-vs-agents"],
     "m7-evals-reliability-safety": ["evals", "rag-metrics", "hallucination", "prompt-injection"],
     "m8-customising-models": ["lora-qlora"],
+    "m9-production-scale": ["cost-latency"],
 }
 GENAI_RETRO_LESSONS = [(folder, slug) for folder, slugs in GENAI_RETRO.items() for slug in slugs]
 
@@ -1181,6 +1182,17 @@ def test_genai_m8_lora_counts_the_update_and_adds_it_to_the_frozen_path():
     assert lq["W"] == w_before                                                 # running the layer never changes W
 
 
+def test_genai_m9_prompt_cache_prices_the_prefix_and_expires_after_a_gap():
+    m9 = "m9-production-scale"
+    # 7 full prefixes against 2 writes and 5 reads; first token at 420 ms, last at 6,400 ms
+    assert _genai_retro_result(m9, "cost-latency") == [42000, 18000, [420, 6400]]
+    cl = _genai_retro_worked(m9, "cost-latency")
+    assert cl["prefix_cost"]([0, 5], True) == 7500 + 600        # exactly 5 minutes later still hits
+    assert cl["prefix_cost"]([0, 6], True) == 7500 * 2          # 6 minutes later, written again
+    assert cl["prefix_cost"]([], True) == 0
+    assert cl["reply_times"](400, 1, 20) == [420, 420]          # a one-token reply: first is last
+
+
 @pytest.mark.parametrize("folder, slug", GENAI_RETRO_LESSONS)
 def test_genai_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _genai_retro(folder, slug)
@@ -1234,6 +1246,10 @@ GENAI_RETRO_BAD = [
     ("m7-evals-reliability-safety", "rag-metrics", "def context_precision(ranked, relevant):\n    return 1 / len(ranked)"),  # ZeroDivisionError
     ("m7-evals-reliability-safety", "prompt-injection", "def safe_link(url, allowed):\n    return url.hostname"),  # AttributeError
     ("m7-evals-reliability-safety", "evals", "def compare(old, new):\n    return old + new"),  # TypeError
+    ("m9-production-scale", "cost-latency", ""),                                            # empty code
+    ("m9-production-scale", "cost-latency", "def cache_plan(requests):\n    return ['café', 'ß']"),  # non-ASCII
+    ("m9-production-scale", "cost-latency", "def cache_plan(requests):\n    return requests[0][1].lower()"),  # IndexError on []
+    ("m9-production-scale", "cost-latency", "def cache_plan(requests):\n    return {requests: 1}"),  # TypeError: unhashable
     ("m8-customising-models", "lora-qlora", ""),                                            # empty code
     ("m8-customising-models", "lora-qlora", "def max_rank(d, matrices, budget_bytes, bytes_per_number):\n    return 'ранг'"),  # non-ASCII
     ("m8-customising-models", "lora-qlora", "def max_rank(d, matrices, budget_bytes, bytes_per_number):\n    return d + 'x'"),  # TypeError
