@@ -161,3 +161,110 @@ deeper:
     The RL step maximises reward minus a penalty (a KL divergence) for moving far from the SFT model. Without it, the model drifts into odd text that fools the reward model.
 
     DPO's insight is that, for this exact objective, the best policy implies its own reward: the log-ratio of the tuned model's probability to the SFT model's. So you can train on the pairs directly, as if the language model were the reward model.
+format: v3.1
+worked_scenario:
+  domain: app answer votes
+  story:
+    label: illustrative
+    text: |-
+      Take the team from this lesson's real-life story, about to tune on thumbs-up votes from their app. First they turn score gaps into chances, then check the votes for a bias.
+
+      The scores and the five votes are made up. No model is trained.
+  goal: Turn the lesson's scores of 2.0 and 0.5 into a chance and a loss, then measure how often the winning answer was the longer one.
+  code: |-
+    import math
+
+    def chance_wins(score_a, score_b):
+        return 1 / (1 + math.exp(-(score_a - score_b)))
+
+    def pair_loss(winner, loser):
+        return -math.log(chance_wins(winner, loser))
+
+    VOTES = [  # [up-voted answer, other answer], made up
+        ["Yes, that always works.", "It depends."],
+        ["Definitely, use plan B.", "Plan A or B."],
+        ["No.", "Not on the free plan."],
+        ["Yes, refunds are instant.", "Refunds take 5 days."],
+        ["Restart it, that fixes it.", "Try a restart."],
+    ]
+
+    def longer_share(votes):
+        longer = 0
+        for winner, loser in votes:
+            if len(winner) > len(loser):
+                longer += 1
+        return round(100 * longer / len(votes))
+
+    def main():
+        a, b = 2.0, 0.5
+        chance = round(100 * chance_wins(a, b))
+        a_picked = round(pair_loss(a, b), 2)
+        b_picked = round(pair_loss(b, a), 2)
+        return [chance, [a_picked, b_picked], longer_share(VOTES)]
+  walkthrough:
+  - line: 4
+    note: The score gap becomes a chance with the sigmoid. A gap of 1.5 gives about 82%, as in the lesson.
+  - line: 7
+    note: The loss is −log of the chance that the picked answer wins. Training makes it smaller by widening the right gap.
+  - line: 21
+    note: The audit counts votes where the up-voted answer is the longer one. Watch longer go up.
+  - line: 28
+    note: If people picked A the loss is 0.2; if they picked B it is 1.7, so training would push hard to close the gap.
+  - line: 29
+    note: In 80% of these votes the longer answer won. A model tuned on them would learn to write longer.
+practice_scenario:
+  domain: code review bot
+  story:
+    label: illustrative
+    text: |-
+      A team trains a reward model for a code review bot. Reviewers picked the better of two comments, and the team wants one number for how well the current scores match their picks.
+
+      Some scores are far apart, and the first version crashed on them.
+  task: |-
+    Write `mean_pair_loss(scores, pairs)`. `scores` maps each answer to its reward score, and each pair is `[winner, loser]`.
+
+    A pair's loss is −log(sigmoid(winner score − loser score)). Return the mean loss over all pairs, rounded to 2 places. `pairs` is never empty, and very large gaps must not crash.
+  function:
+    name: mean_pair_loss
+    params: [scores, pairs]
+  starter: |-
+    import math
+
+    def mean_pair_loss(scores, pairs):
+        total = 0.0
+        for winner, loser in pairs:
+            gap = scores[winner] - scores[loser]
+            total += -math.log(1 / (1 + math.exp(-gap)))
+        return round(total / len(pairs), 2)
+  tests:
+  - name: the lesson's scores, A picked
+    args: [{"a": 2.0, "b": 0.5}, [["a", "b"]]]
+    expected: 0.2
+  - name: the lesson's scores, B picked
+    args: [{"a": 2.0, "b": 0.5}, [["b", "a"]]]
+    expected: 1.7
+  - name: the mean of both picks
+    args: [{"a": 2.0, "b": 0.5}, [["a", "b"], ["b", "a"]]]
+    expected: 0.95
+  - name: equal scores
+    args: [{"a": 1.0, "b": 1.0}, [["a", "b"]]]
+    expected: 0.69
+  - name: a huge gap the wrong way
+    args: [{"a": 0.0, "b": 1000.0}, [["a", "b"]]]
+    expected: 1000.0
+  hints:
+  - −log(sigmoid(gap)) is the same as log(1 + e^(−gap)), which math.log1p(math.exp(-gap)) computes.
+  - When the gap is very negative, e^(−gap) overflows. Use −gap + log(1 + e^gap) for a negative gap instead.
+  - Both forms give the same number; pick the one whose exponent is not positive.
+  solution: |-
+    import math
+
+    def mean_pair_loss(scores, pairs):
+        total = 0.0
+        for winner, loser in pairs:
+            gap = scores[winner] - scores[loser]
+            if gap >= 0:
+                total += math.log1p(math.exp(-gap))
+            else:
+                total += -gap + math.log1p(math.exp(gap))
+        return round(total / len(pairs), 2)
