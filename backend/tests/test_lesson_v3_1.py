@@ -1443,25 +1443,38 @@ def test_dbms_m2_practice_starters_fail_for_the_reason_the_lesson_teaches():
 
 def test_dbms_m3_worked_programs_end_with_the_results_the_lessons_describe():
     m3 = "m3-writing-data"
-    # one upsert run: B1 2 -> 12, B4 added; run twice, adding gives 22 and setting gives 10
+    # one upsert run: B1 2 -> 12, B4 added; run twice, adding gives 22 and a file of totals gives 12
     assert _dbms_retro_result(m3, "writes") == [
-        [["B1", 12], ["B2", 5], ["B3", 2], ["B4", 4]], [22, 10], [["B1", 11]], 4]
+        [["B1", 12], ["B2", 5], ["B3", 2], ["B4", 4]], [22, 12], [["B1", 11]], 4]
     assert _dbms_retro_result(m3, "constraints") == [
         ["UNIQUE constraint failed: members.email", "NOT NULL constraint failed: members.email",
          "CHECK constraint failed: age >= 13", "FOREIGN KEY constraint failed"], 0]
     assert _dbms_retro_result(m3, "data-types") == [[0.30000000000000004, 0], "real", 30, "0.30"]
 
 
-def test_dbms_m3_only_the_rule_you_declare_is_enforced():
-    import sqlite3
-    db = sqlite3.connect(":memory:")                                  # no PRAGMA: SQLite skips foreign keys
-    db.execute("CREATE TABLE members (id INT PRIMARY KEY)")
-    db.execute("CREATE TABLE loans (member_id INT REFERENCES members (id))")
-    db.execute("INSERT INTO loans VALUES (99)")
-    assert db.execute("SELECT COUNT(*) FROM loans").fetchone() == (1,)
+def test_dbms_m3_constraints_without_the_pragma_sqlite_skips_the_foreign_key():
+    code = _dbms_retro("m3-writing-data", "constraints")["worked_scenario"]["code"]
+    assert 'db.execute("PRAGMA foreign_keys = ON")' in code
+    ns: dict = {}
+    exec(code.replace('db.execute("PRAGMA foreign_keys = ON")', "pass"), ns)
+    refused, loans_left = ns["main"]()
+    assert "FOREIGN KEY constraint failed" not in refused and len(refused) == 3   # the loan for 99 got in
+    assert loans_left == 2                                                       # and nothing cascaded
+
+
+def test_dbms_m3_writes_a_file_of_totals_is_right_after_one_run_and_after_two():
     wr = _dbms_retro_worked("m3-writing-data", "writes")
-    once = wr["stock"](wr["SET"], 1).execute(wr["ALL"]).fetchall()
-    assert [list(r) for r in once] == [["B1", 10], ["B2", 5], ["B3", 2], ["B4", 4]]
+    b1 = "SELECT qty FROM inventory WHERE sku = 'B1'"
+    for runs in (1, 2):
+        assert wr["stock"](wr["SET"], wr["TOTALS"], runs).execute(b1).fetchone() == (12,)
+    assert wr["stock"](wr["ADD"], wr["MORE"], 1).execute(b1).fetchone() == (12,)
+
+
+def test_dbms_m3_practice_a_text_primary_key_still_lets_null_in():
+    block = _dbms_retro("m3-writing-data", "constraints")["practice_scenario"]
+    ns: dict = {}
+    exec(block["solution"].replace("(seat TEXT UNIQUE NOT NULL,", "(seat TEXT PRIMARY KEY,"), ns)
+    assert ns["book_seats"]([[None, 20]]) == ["ok"]                  # why the hint asks for NOT NULL
 
 
 def test_dbms_m3_practice_starters_fail_for_the_reason_the_lesson_teaches():
