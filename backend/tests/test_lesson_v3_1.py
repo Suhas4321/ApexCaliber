@@ -1155,6 +1155,7 @@ def test_genai_m7_the_rules_are_what_change_the_outcome():
     ha = _genai_retro_worked(m7, "hallucination")
     assert ha["checked"]("Within 30 days.", "within 30 days", "S2") == "Within 30 days. [S2]"
     assert ha["checked"]("Yes.", "carry over 5 days", "S9") == "I can't find that in the policy."
+    assert ha["checked"]("Yes.", None, "S1") == "I can't find that in the policy."   # a source but no quote
     assert ha["score"]("I don't know", "B") == 0 and ha["score"]("C", "B") == -2
     rm = _genai_retro_worked(m7, "rag-metrics")
     assert rm["diagnose"](0.9, 0.9) == "check relevancy"
