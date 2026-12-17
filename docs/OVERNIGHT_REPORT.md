@@ -7,11 +7,11 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9c, Phase 8: Python and Data retrofit, world 14** on `feat/phase8-python-data-w14`, stacked on world 13. The 12 OOP pattern labs (abstract base class, encapsulation, command, composition, dunder methods, factory, strategy, observer, polymorphic splits, rate limiter strategy, SOLID, state machine) were run through the real practical runner: each solution passes, each starter fails, every drill solution passes, and 20 classic wrong answers fail. 13 of them passed at first, so 9 labs got one new test each (none removed or changed). Every traced test fits the 200-step learner cap and is the same under PYTHONHASHSEED 1, 2 and 3. A new test file proves bad input (empty code, non-ASCII data, wrong types) never gives a 500. Three Python 3.13 text fixes (the abstract-class `TypeError` text, no `__req__`, `OSError: [Errno 24]`); 7 owner questions in HANDOFF § 4.45.
+**Step 9c, Phase 8: Python and Data retrofit, world 15** on `feat/phase8-python-data-w15`, stacked on world 14. The 5 file processing labs (flatten nested JSON, PDF text chunker, resilient CSV stream, safe JSON path resolver, XML pruner) were run through the real practical runner: each solution passes, each starter fails, every drill solution passes, and 10 classic wrong answers fail. 7 of them passed at first, so each lab got one new test and the JSON resolver two (none removed or changed). Every traced test fits the 200-step learner cap and is the same under PYTHONHASHSEED 1, 2 and 3. A new test file proves bad input (empty code, non-ASCII data, wrong types) never gives a 500. No text needed a fix; 7 owner questions in HANDOFF § 4.46.
 
 ## NEXT
 
-**Step 9c, Phase 8: Python and Data, world 15** (5 file processing labs) on `feat/phase8-python-data-w15`, stacked on this branch; then world 16.
+**Step 9c, Phase 8: Python and Data, world 16** (6 pandas labs) on `feat/phase8-python-data-w16`, stacked on this branch; then step 9d, DSA story cards.
 
 ## THEN
 
@@ -110,7 +110,8 @@ edited each time a PR opens or a step finishes.
 | 9b-sql-core | [#68](https://github.com/Suhas4321/ApexCaliber/pull/68) `feat/phase8-dbms-sql-core` | `feat/phase8-dbms-m12` | ready |
 | 9b-sql-analytical | [#69](https://github.com/Suhas4321/ApexCaliber/pull/69) `feat/phase8-dbms-sql-analytical` | `feat/phase8-dbms-sql-core` | ready |
 | 9c-w13 | [#70](https://github.com/Suhas4321/ApexCaliber/pull/70) `feat/phase8-python-data-w13` | `feat/phase8-dbms-sql-analytical` | ready |
-| 9c-w14 | Python and Data w14 PR (number in the Overnight PR list) `feat/phase8-python-data-w14` | `feat/phase8-python-data-w13` | ready |
+| 9c-w14 | [#71](https://github.com/Suhas4321/ApexCaliber/pull/71) `feat/phase8-python-data-w14` | `feat/phase8-python-data-w13` | ready |
+| 9c-w15 | Python and Data w15 PR (number in the Overnight PR list) `feat/phase8-python-data-w15` | `feat/phase8-python-data-w14` | ready |
 
 ## Log
 
@@ -173,6 +174,7 @@ edited each time a PR opens or a step finishes.
 - 14:43 UTC 17 Dec: DBMS module 10 PR #65 opened, base `feat/phase8-dbms-m9`, ready (pytest 851 passed). Modules 11 and 12 built and reviewed; the 16 SQL problems built on `feat/phase8-dbms-sql-core` and `feat/phase8-dbms-sql-analytical`.
 - 18:37 UTC 17 Dec: Analytical SQL PR #69 opened, base `feat/phase8-dbms-sql-core`, ready (pytest 985 passed). Python and Data worlds 13 to 16 built and code-reviewed.
 - 19:05 UTC 17 Dec: Python and Data world 13 PR #70 opened, base `feat/phase8-dbms-sql-analytical`, ready (pytest 1011 passed).
+- 19:50 UTC 17 Dec: Python and Data world 14 PR #71 opened, base `feat/phase8-python-data-w13`, ready (pytest 1072 passed).
 
 ## Questions for the owner (so far)
 
