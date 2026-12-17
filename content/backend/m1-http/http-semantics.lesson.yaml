@@ -1,0 +1,345 @@
+id: backend-m1-http-semantics
+track: backend
+module: backend-m1
+title: "HTTP methods: PUT replaces, POST adds, PATCH edits"
+summary: "HTTP verbs are contracts with browsers, caches, and retry logic. Keep GET safe, use POST to create, use PUT to replace a whole resource, and use PATCH with exclude_unset=True to change only the fields sent."
+tier: B
+level: beginner
+fast_track: true
+position: 1
+minutes: 6
+prereqs: [net-m0-client-server]
+legacy_ids: [backend-m1-http-anatomy, backend-http]
+as_of: "2026-12"
+sources:
+- title: 'MDN Web Docs, "HTTP request methods" (last modified 23 Sep 2026)'
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods
+- title: 'FastAPI docs, "Body - Updates" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/body-updates/
+
+lifecycle: routing
+lifecycle_note: Routing matches both path and HTTP method before validation runs.
+
+question: "Why can hitting a cancel link twice—or sending only one field to a PUT route—corrupt data?"
+
+idea:
+  text: |-
+    An HTTP method tells clients, caches, and crawlers two facts: **safe** means a request never modifies server state, and **idempotent** means repeating the exact request leaves the server in the same state as sending it once.
+
+    `GET` is safe and idempotent, so browsers prefetch it and proxies retry it freely. `POST` creates a new item and is neither safe nor idempotent, whereas `PUT` and `DELETE` are idempotent.
+
+    `PUT` replaces the **entire** stored resource, so omitted optional fields reset to defaults. `PATCH` applies a **partial** update: dump the schema with `exclude_unset=True` so fields the client omitted stay untouched.
+  figure:
+    kind: table
+    alt: "Summary of five HTTP methods: GET is safe and idempotent; PUT and DELETE are unsafe and idempotent; POST is unsafe and not idempotent; PATCH applies partial updates and is unsafe."
+    caption: "HTTP method guarantees from MDN HTTP request methods."
+    tables:
+    - title: "HTTP verb contracts"
+      columns: [method, safe, idempotent]
+      highlight: [idempotent]
+      rows:
+      - cells: ["GET", "yes", "yes (read only)"]
+      - cells: ["POST", "no", "no (adds new)"]
+      - cells: ["PUT", "no", "yes (full replace)"]
+      - cells: ["PATCH", "no", "partial edit"]
+      - cells: ["DELETE", "no", "yes (204/404)"]
+
+analogy:
+  text: |-
+    Imagine filling out a clinic registration form. `PUT` hands the clerk a brand-new blank form: anything you leave blank clears what used to be in the file.
+
+    `PATCH` is a sticky note reading "change appointment time to 15:30": every line not on the sticky note stays intact.
+  breaks: Paper forms only warn the clerk; in FastAPI, `model_dump()` without `exclude_unset=True` turns omitted `Optional` fields into `None` and overwrites existing values even on a `PATCH` route.
+
+example:
+  text: |-
+    In an e-commerce cart API, `POST /cart/items` adds a line item and answers `201`. `PUT /cart/items/{sku}` expects every field (`qty` and `note`) and replaces the item cleanly, resetting `note` to `""` when omitted.
+
+    `PATCH /cart/items/{sku}` accepts `CartPatch` where every field defaults to `None`, then calls `body.model_dump(exclude_unset=True)` so updating `qty` leaves `note` untouched.
+
+annotated_example:
+  title: Cart item verbs in FastAPI
+  domain: e-commerce cart
+  lines:
+  - code: "from fastapi import FastAPI, HTTPException"
+  - code: "from pydantic import BaseModel, Field"
+  - code: "app = FastAPI()"
+  - code: "class CartPut(BaseModel):"
+    note: PUT payload defines the complete replacement shape.
+  - code: "    qty: int = Field(ge=1)"
+  - code: "    note: str = \"\""
+    note: Optional field resets to empty string on PUT if omitted.
+  - code: "class CartPatch(BaseModel):"
+    note: PATCH makes every editable field optional.
+  - code: "    qty: int | None = Field(default=None, ge=1)"
+  - code: "    note: str | None = None"
+  - code: "CART: dict[str, dict] = {}"
+    note: In-memory store keyed by SKU.
+  - code: "@app.post(\"/cart/items/{sku}\", status_code=201)"
+    note: POST adds a new entry and returns 201 Created.
+  - code: "async def add_item(sku: str, body: CartPut):"
+  - code: "    CART[sku] = body.model_dump()"
+  - code: "    return {\"sku\": sku, **CART[sku]}"
+  - code: "@app.put(\"/cart/items/{sku}\")"
+    note: PUT replaces the stored dict completely.
+  - code: "async def replace_item(sku: str, body: CartPut):"
+  - code: "    if sku not in CART:"
+  - code: "        raise HTTPException(404, detail=\"item not found\")"
+  - code: "    CART[sku] = body.model_dump()"
+  - code: "    return {\"sku\": sku, **CART[sku]}"
+  - code: "@app.patch(\"/cart/items/{sku}\")"
+    note: PATCH applies partial edits cleanly.
+  - code: "async def edit_item(sku: str, body: CartPatch):"
+  - code: "    if sku not in CART:"
+  - code: "        raise HTTPException(404, detail=\"item not found\")"
+  - code: "    updates = body.model_dump(exclude_unset=True)"
+    note: Only keys actually sent in JSON enter updates.
+  - code: "    CART[sku].update(updates)"
+    note: Omitted fields like note keep their stored values.
+  - code: "    return {\"sku\": sku, **CART[sku]}"
+  - code: "@app.delete(\"/cart/items/{sku}\", status_code=204)"
+    note: DELETE returns 204 No Content with an empty body.
+  - code: "async def delete_item(sku: str):"
+  - code: "    if CART.pop(sku, None) is None:"
+    note: Missing key raises 404 instead of silent 204.
+  - code: "        raise HTTPException(404, detail=\"item not found\")"
+
+visual:
+  intro: 'Trace how `PUT` versus `PATCH` handles `{"qty": 3}` when the stored item already has `note: "gift wrap"`.'
+  figure:
+    kind: flow
+    alt: "Stored item has qty 1 and note gift wrap. PUT with qty 3 overwrites note to empty string; PATCH with exclude_unset=True updates qty to 3 while keeping note gift wrap."
+    caption: "PUT replaces the whole object; PATCH merges only sent keys."
+    motion: dot
+    nodes:
+    - {id: store, label: Stored item, sub: "qty=1, note=gift"}
+    - {id: put, label: PUT qty=3, sub: "resets note to ''"}
+    - {id: pat, label: PATCH qty=3, sub: "exclude_unset=True", accent: true}
+    - {id: kept, label: Result, sub: "qty=3, note=gift"}
+    edges:
+    - {from: store, to: put, label: full replace}
+    - {from: store, to: pat, label: sent keys only}
+    - {from: pat, to: kept, label: note kept}
+  predict:
+  - prompt: "A stored cart item is `{\"qty\": 1, \"note\": \"gift wrap\"}`. A client sends `PATCH /cart/items/book` with `{\"qty\": 3}` to a handler that calls `body.model_dump()` (forgetting `exclude_unset=True`). What happens to `note`?"
+    choices:
+    - "`note` becomes `None`, wiping `\"gift wrap\"`"
+    - "`note` stays `\"gift wrap\"`"
+    - "FastAPI rejects the PATCH with HTTP 422"
+    answer: 0
+    reveal: "Without `exclude_unset=True`, `CartPatch` includes defaulted fields (`note: None`) in the dictionary, so `dict.update(...)` overwrites `\"gift wrap\"` with `None`."
+
+real_life:
+  use: |-
+    Pick HTTP verbs by contract: **`GET` never changes state**, `POST` creates or runs non-idempotent actions, `PUT` replaces a resource wholly, `PATCH` edits sent fields via `exclude_unset=True`, and `DELETE` removes it with `204`.
+
+    Do not return a JSON body with `status_code=204`: HTTP forbids content on `204 No Content` responses. Use `200` if the caller needs the deleted snapshot back.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative storefront bug, an order-cancellation link used `GET /orders/{id}/cancel` rendered inside confirmation emails. A corporate email security scanner prefetched every URL in incoming mail and quietly cancelled orders before customers clicked anything.
+
+      Moving cancellation to `POST /orders/{id}/cancel` stopped automated link scanners from mutating order state.
+
+engineer_note: 'Keep `GET` read-only, use `PUT` for full replacement and `PATCH` with `exclude_unset=True` for partial edits, and return `204` with no body on delete.'
+
+checks:
+- prompt: "A user endpoint has `@app.get('/users/{id}/deactivate')` that sets `active = False`. Why is this dangerous?"
+  choices:
+  - "Because browsers, crawlers, and email link scanners treat GET as safe and may invoke it automatically"
+  - "Because FastAPI forbids path parameters on GET routes"
+  - "Because GET cannot modify Python dictionaries"
+  answer: 0
+  explanation: "HTTP defines GET as safe, so tools assume calling a GET URL has no side effects. State changes belong on POST, PUT, PATCH, or DELETE."
+- prompt: "Name the `model_dump(...)` boolean keyword argument in Pydantic v2 that omits fields not present in the incoming PATCH payload."
+  typed:
+    accept: ["^exclude_unset(=True)?$"]
+    show: "exclude_unset"
+  explanation: "Passing `exclude_unset=True` to `body.model_dump(exclude_unset=True)` returns only keys the client actually sent, preventing omitted defaults from overwriting stored data."
+
+deck:
+- level: core
+  question: How do `PUT`, `POST`, and `PATCH` differ in HTTP and FastAPI?
+  weak: PUT and PATCH both update rows, while POST creates them.
+  s15: "`POST` creates or runs non-idempotent actions, `PUT` replaces an entire resource cleanly (idempotent), and `PATCH` updates only the fields the client sent."
+  s45: |-
+    `POST` is unsafe and not idempotent—repeating a `POST /orders` request can create duplicate orders. `PUT` is idempotent and expects a complete representation; omitted optional fields reset to defaults. `PATCH` carries only the fields to change, implemented in FastAPI by declaring an update model with optional defaults and merging `body.model_dump(exclude_unset=True)` onto the stored record.
+  followup:
+    question: What happens if a `DELETE` handler with `status_code=204` returns a dict?
+    answer: HTTP 204 forbids a message body; FastAPI expects `None` (no body) or Starlette raises a runtime error if a body is sent.
+- level: why
+  question: Why must `GET` endpoints never trigger writes or deletions?
+  weak: Because REST style guides prefer POST.
+  s15: "Caches, browser pre-fetchers, and link scanners assume `GET` is safe and repeat or crawl URLs without asking the user."
+  s45: |-
+    `GET` carries an explicit protocol promise of safety—no side effects. Reverse proxies retry `GET` automatically on transient failures, browsers preload linked `GET` pages, and security scanners click every `GET` link inside emails. Any route behind `GET` that alters state will be triggered unexpectedly by infrastructure rather than by the user.
+  followup:
+    question: Are `PUT` and `DELETE` considered safe?
+    answer: No—both mutate state, so they are unsafe, though they are idempotent when repeated with the same payload.
+- level: tradeoff
+  question: What is the trade-off between supporting `PUT` and `PATCH` with separate schemas vs reusing one model?
+  weak: Having two schemas doubles the number of classes.
+  s15: "Separate schemas add a class, yet prevent PATCH clients from wiping omitted fields with defaults or letting PUT accept half-filled objects."
+  s45: |-
+    Reusing one `Create` schema for `PATCH` forces clients to resend every required field on a one-field edit. Reusing a `PATCH` model for `PUT` lets half-empty payloads overwrite required attributes unless checked by hand. Defining dedicated `Replace` and `Patch` models makes both contracts explicit in OpenAPI and keeps validation automatic.
+  followup:
+    question: Does `exclude_unset=True` include a field if the client explicitly sent `null`?
+    answer: Yes—when a key appears in the request JSON, it counts as set, whereas `exclude_none=True` would drop explicit nulls too.
+
+docs_card:
+  title: HTTP Methods & FastAPI Update Semantics
+  as_of: "2026-12"
+  entries:
+  - signature: "GET (safe, idempotent) · PUT / DELETE (unsafe, idempotent) · POST (unsafe, non-idempotent)"
+    params:
+    - name: safe
+      meaning: Read-only request; servers must not make state changes that browsers or proxies could trigger.
+    - name: idempotent
+      meaning: Repeating the identical request leaves the server in the same state as sending it once.
+    gotcha: "Never put mutations on `GET`; caches, crawlers, and email scanners invoke `GET` URLs automatically."
+    url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods
+  - signature: "BaseModel.model_dump(*, mode='python', exclude_unset=False, exclude_defaults=False, exclude_none=False)"
+    params:
+    - name: exclude_unset
+      meaning: When True, omits fields not explicitly supplied when the model was parsed.
+    - name: exclude_none
+      meaning: When True, drops fields whose value is `None` (even if explicitly sent as JSON `null`).
+    gotcha: "Use `exclude_unset=True` for `PATCH`; plain `model_dump()` overwrites stored keys with defaults."
+    url: https://fastapi.tiangolo.com/tutorial/body-updates/
+  - signature: "@app.delete(path, status_code=204)"
+    params:
+    - name: status_code
+      meaning: 204 No Content succeeds without sending a JSON response body.
+    gotcha: "Return `None` (empty body) from a `204` route; raise `HTTPException(404)` when the target does not exist."
+    url: https://fastapi.tiangolo.com/tutorial/response-status-code/
+
+resources:
+- title: 'MDN Web Docs, "HTTP request methods" (last modified 23 Sep 2026)'
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Methods
+  kind: docs
+  level: beginner
+  minutes: 8
+- title: 'FastAPI docs, "Body - Updates" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/body-updates/
+  kind: docs
+  level: beginner
+  minutes: 10
+
+deeper:
+  summary: "`exclude_unset` vs `exclude_none`, and `PATCH` idempotency."
+  minutes: 2
+  text: |-
+    **Clearing vs omitting a field.** With `exclude_unset=True`, sending `{"notes": null}` keeps `"notes": None` so a caller can explicitly clear a field, while omitting `"notes"` leaves the old value intact. `exclude_none=True` would ignore both.
+
+    **Is PATCH idempotent?** Setting `"slot": "15:30"` is idempotent, while an increment operation like `{"add_qty": 1}` is not. That is why MDN describes `PATCH` as not strictly idempotent in general.
+
+practice:
+  signals:
+  - when: 'a `GET` route alters stored rows or flags'
+    think: unsafe method; move to POST or PATCH
+  - when: '`PATCH` handler calls `body.model_dump()` without `exclude_unset=True`'
+    think: omitted defaults overwrite stored fields
+  - when: '`PUT` leaves omitted optional fields at previous values'
+    think: PUT must perform full replacement
+  - when: '`DELETE` route returns 200 with no reason or fails to 404 on missing id'
+    think: return 204 or 404 consistently
+  patterns: [api-contracts-encoding-evolution]
+  asked: [lab-http-appointments, lab-http-pr-orders]
+  first: lab-http-appointments
+  labs:
+    transfer: lab-http-appointments
+    review: lab-http-pr-orders
+format: v3.1
+worked_scenario:
+  domain: user profile settings
+  story:
+    label: illustrative
+    text: |-
+      A profile page saves edits through `PUT /profile`. A mobile client sends only the field the user changed, and users start losing their bios.
+
+      The program below runs the same one-field edit through `PATCH` and then through `PUT`, using a real FastAPI app.
+  goal: Send one changed field with PATCH, then with PUT, and compare what is left of the profile.
+  code: |-
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from pydantic import BaseModel
+
+    app = FastAPI()
+    profile = {"name": "Ana", "city": "Pune", "bio": "hi"}
+
+    class Profile(BaseModel):
+        name: str = ""
+        city: str = ""
+        bio: str = ""
+
+    @app.put("/profile")
+    def replace(body: Profile):
+        profile.clear()
+        profile.update(body.model_dump())
+        return profile
+
+    @app.patch("/profile")
+    def edit(body: Profile):
+        profile.update(body.model_dump(exclude_unset=True))
+        return profile
+
+    def main():
+        client = TestClient(app)
+        patched = client.patch("/profile", json={"city": "Goa"})
+        replaced = client.put("/profile", json={"city": "Delhi"})
+        return {"after_patch": patched.json(),
+                "after_put": replaced.json()}
+  walkthrough:
+  - line: 9
+    note: Every field has a default, so a body with one field still validates. That is what lets `PUT` quietly blank the rest.
+  - line: 15
+    note: "`PUT` replaces the whole resource: the old profile is cleared and the full model, defaults included, is written back."
+  - line: 21
+    note: "`exclude_unset=True` keeps only the fields the client actually sent, so `PATCH` changes the city and nothing else."
+  - line: 27
+    note: After `PUT` with only a city, the name and bio are empty. A one-field `PUT` means "make the profile exactly this", and the defaults filled in the rest.
+practice_scenario:
+  domain: smart thermostat settings
+  story:
+    label: illustrative
+    text: |-
+      A thermostat app keeps one settings resource per home. The app sends `GET`, `PUT` and `PATCH` requests, and the server must apply each one with the right meaning.
+  task: |-
+    Write `apply_requests(state, requests)`. `state` is the settings dict; each request is `[method, body]`, applied in order.
+
+    `GET` changes nothing, `PUT` makes the settings exactly the body, and `PATCH` changes only the keys in the body. Return the final settings.
+  function:
+    name: apply_requests
+    params: [state, requests]
+  starter: |-
+    def apply_requests(state, requests):
+        settings = dict(state)
+        for method, body in requests:
+            if method in ("PUT", "PATCH"):
+                settings.update(body)
+        return settings
+  tests:
+  - name: PATCH keeps the other fields
+    args: [{"mode": "heat", "target": 21}, [["PATCH", {"target": 23}]]]
+    expected: {"mode": "heat", "target": 23}
+  - name: PUT replaces the whole resource
+    args: [{"mode": "heat", "target": 21}, [["PUT", {"target": 19}]]]
+    expected: {"target": 19}
+  - name: GET changes nothing
+    args: [{"mode": "heat", "target": 21}, [["GET", {}]]]
+    expected: {"mode": "heat", "target": 21}
+  - name: requests apply in order
+    args: [{"mode": "heat", "target": 21}, [["PUT", {"mode": "cool"}], ["PATCH", {"target": 18}]]]
+    expected: {"mode": "cool", "target": 18}
+  hints:
+  - Handle each method on its own branch. `PUT` and `PATCH` should not share one.
+  - For `PUT`, start from a copy of the body, so keys that weren't sent are gone.
+  solution: |-
+    def apply_requests(state, requests):
+        settings = dict(state)
+        for method, body in requests:
+            if method == "PUT":
+                settings = dict(body)
+            elif method == "PATCH":
+                settings.update(body)
+        return settings

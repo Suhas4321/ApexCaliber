@@ -1,0 +1,333 @@
+id: backend-m2-dto-separation
+track: backend
+module: backend-m2
+title: "DTO separation: Create, Update, InDB, and Out models"
+summary: "Never share one Pydantic model across request inputs, storage, and HTTP outputs. Separate Create, Update, InDB, and Out schemas so servers assign ids and status, PATCH stays optional, and internal columns never leak."
+tier: B
+level: beginner
+fast_track: false
+position: 1
+minutes: 6
+prereqs: []
+as_of: "2026-12"
+sources:
+- title: 'FastAPI docs, "Extra Models" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/extra-models/
+- title: 'Pydantic docs, "Models" (undated page, read 16 Dec 2026)'
+  url: https://pydantic.dev/docs/validation/latest/concepts/models/
+
+lifecycle: validation
+lifecycle_note: Request DTOs validate and strip client inputs before your handler runs.
+
+question: "If you reuse one Pydantic schema for create, patch, storage, and response, which three bugs sneak in at once?"
+
+idea:
+  text: |-
+    **DTO** stands for Data Transfer Object—a schema shaped for one specific boundary. Reusing a single schema across `POST`, `PATCH`, database storage, and HTTP responses causes mass assignment, broken partial updates, and internal data leaks.
+
+    Split each resource into four focused shapes built from a small shared `Base`. **Create** accepts only caller-supplied inputs (never `id`, `status`, or internal counters), and **Update** makes every editable field optional (`| None = None`).
+
+    **InDB** holds server-managed fields (`id`, `created_at`, `internal_notes`, `risk_score`), while **Out** exposes only the safe public attributes back to clients.
+  figure:
+    kind: table
+    alt: "Comparison of four DTO models: ProductCreate accepts name and price_paise; ProductUpdate makes both optional; ProductInDB adds id and supplier_cost_paise; ProductOut exposes id, name, and price_paise."
+    caption: "Each boundary gets only the fields allowed at that stage."
+    tables:
+    - title: "four DTO boundaries"
+      columns: [model, used for, omits]
+      highlight: [omits]
+      rows:
+      - cells: ["Create", "POST body", "id, status, secrets"]
+      - cells: ["Update", "PATCH body", "required flags, id"]
+      - cells: ["InDB", "internal store", "raw passwords"]
+      - cells: ["Out", "HTTP reply", "internal cost / flags"]
+
+analogy:
+  text: |-
+    Think of a bank loan counter. The applicant fills out a request slip listing only name, purpose, and requested amount (`Create`).
+
+    A loan officer writes the credit score and approved limit onto an internal ledger sheet (`InDB`), then hands the applicant a stamped receipt showing the reference number and pending status (`Out`). Nobody hands the applicant a blank ledger line to write `"approved": true`.
+  breaks: Paper forms rely on a clerk ignoring extra ink in the margins; in Pydantic v2, keeping `id` and `status` off the `Create` and `Update` schemas drops forged JSON keys automatically before the handler runs.
+
+example:
+  text: |-
+    In an e-commerce product service, `ProductBase` holds `name` and `price_paise`. `ProductCreate` adds nothing server-owned, so callers cannot set `id` or `supplier_cost_paise`.
+
+    `ProductUpdate` re-declares `name` and `price_paise` as optional for `PATCH`, `ProductInDB` adds `id` and `supplier_cost_paise`, and `ProductOut` exposes only safe storefront columns.
+
+annotated_example:
+  title: Product catalog four-DTO split
+  domain: e-commerce catalog
+  lines:
+  - code: "from fastapi import FastAPI, HTTPException"
+  - code: "from pydantic import BaseModel, Field"
+  - code: "app = FastAPI()"
+  - code: "class ProductBase(BaseModel):"
+    note: Shared safe client fields live in Base.
+  - code: "    name: str"
+  - code: "    price_paise: int = Field(gt=0)"
+    note: Validates positive prices at the inbound boundary.
+  - code: "class ProductCreate(ProductBase):"
+    note: Callers cannot set id or supplier_cost_paise on POST.
+  - code: "    pass"
+  - code: "class ProductUpdate(BaseModel):"
+    note: Dedicated PATCH schema makes every editable field optional.
+  - code: "    name: str | None = None"
+  - code: "    price_paise: int | None = Field(default=None, gt=0)"
+  - code: "class ProductInDB(ProductBase):"
+    note: Storage schema adds server id and confidential margin data.
+  - code: "    id: int"
+  - code: "    supplier_cost_paise: int"
+  - code: "class ProductOut(ProductBase):"
+    note: Output schema hides supplier_cost_paise cleanly.
+  - code: "    id: int"
+  - code: "PRODUCTS: dict[int, dict] = {}"
+    note: In-memory store indexed by server-assigned product id.
+  - code: "@app.post(\"/products\", response_model=ProductOut,"
+  - code: "          status_code=201)"
+    note: Server assigns the id; ignored forged fields never persist.
+  - code: "async def create_product(body: ProductCreate):"
+  - code: "    pid = len(PRODUCTS) + 1"
+  - code: "    row = ProductInDB(id=pid, supplier_cost_paise=400,"
+    note: Populates server-only supplier cost away from client JSON.
+  - code: "        **body.model_dump()).model_dump()"
+  - code: "    PRODUCTS[pid] = row"
+  - code: "    return row"
+  - code: "@app.patch(\"/products/{pid}\", response_model=ProductOut)"
+    note: PATCH accepts a single changed field using ProductUpdate.
+  - code: "async def update_product(pid: int, body: ProductUpdate):"
+  - code: "    row = PRODUCTS.get(pid)"
+  - code: "    if not row:"
+  - code: "        raise HTTPException(404, detail=\"not found\")"
+  - code: "    row.update(body.model_dump(exclude_unset=True))"
+    note: Updates only provided fields without requiring the full DTO.
+  - code: "    return row"
+
+visual:
+  intro: 'Watch what happens when a client submits `{"name": "Cup", "price_paise": 500, "id": 999, "supplier_cost_paise": 1}` to `POST /products`.'
+  figure:
+    kind: flow
+    alt: "Client sends name, price_paise, id=999, and supplier_cost_paise=1. ProductCreate strips the server-owned fields; handler generates id=1 and internal cost=400; ProductOut strips cost before returning id, name, and price_paise."
+    caption: "Create filters inbound fields; Out filters outbound fields."
+    motion: dot
+    nodes:
+    - {id: req, label: Client JSON, sub: "incl id=999, cost=1"}
+    - {id: dto, label: ProductCreate, sub: drops id and cost, accent: true}
+    - {id: srv, label: Handler stores, sub: "sets id=1, cost=400"}
+    - {id: out, label: ProductOut, sub: "id, name, price"}
+    edges:
+    - {from: req, to: dto}
+    - {from: dto, to: srv, label: safe fields only}
+    - {from: srv, to: out, label: strips cost}
+  predict:
+  - prompt: "A client sends `PATCH /products/1` with `{\"price_paise\": 750}` to a handler whose signature is `async def update_product(pid: int, body: ProductCreate)` instead of `ProductUpdate`. What happens?"
+    choices:
+    - "`422` Validation Error, because `ProductCreate` still requires `name`"
+    - "`200` OK, updating `price_paise` cleanly"
+    - "`404` Not Found"
+    answer: 0
+    reveal: "`ProductCreate` has no default on `name`, so omitting `name` on a partial `PATCH` fails FastAPI validation with `422`. Giving `PATCH` its own `ProductUpdate` model fixes partial edits."
+
+real_life:
+  use: |-
+    Always keep server-owned fields (`id`, `status`, `approved_amount`, `role`) **off** `Create` and `Update` schemas. That stops mass-assignment bugs automatically without custom filtering code.
+
+    Define a separate `Update` model with optional defaults for `PATCH` routes rather than inheriting `Create`, because inheriting required fields forces callers to resend the entire object on one-field edits.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative lending API audit, the `POST /loans` route accepted a raw dictionary directly into `LoanRecord(**payload)` so testing tools could seed approved loans quickly. A caller sent `"status": "approved"` inside the application JSON and bypassed underwriting completely.
+
+      Splitting `LoanCreate` from `LoanInDB` removed client-supplied `status` and `approved_amount` at the validation boundary.
+
+engineer_note: 'Separate `Create`, `Update`, `InDB`, and `Out` models per resource so servers control `id` and `status`, `PATCH` stays partial, and internal fields stay internal.'
+
+checks:
+- prompt: "A team uses `LoanRecord(id, applicant, amount, status, approved_amount)` directly as the `POST /loans` request body. What vulnerability does this create?"
+  choices:
+  - "Mass assignment: any caller can forge `id`, `status='approved'`, or `approved_amount` in the JSON body"
+  - "FastAPI rejects POST bodies containing `id`"
+  - "Pydantic automatically encrypts fields named `status`"
+  answer: 0
+  explanation: "Reusing the stored schema looks DRY, which tempts learners, yet exposes every stored attribute as client-writable input. Keeping server-owned fields off `LoanCreate` prevents forging them."
+- prompt: "In a four-schema split (`Create`, `Update`, `InDB`, `Out`), which suffix names the schema whose fields are all optional (`| None = None`) for partial `PATCH` updates?"
+  typed:
+    accept: ["^update$"]
+    show: "Update"
+  explanation: "The `Update` DTO makes every client-editable attribute optional (`| None = None`) so `PATCH` handlers can merge `exclude_unset=True` safely."
+
+deck:
+- level: core
+  question: Why split a resource into `Create`, `Update`, `InDB`, and `Out` models instead of using one class?
+  weak: It organizes code into separate classes.
+  s15: "Each boundary has different rules: `Create` omits server-owned fields like `id`/`status`, `Update` makes fields optional for `PATCH`, `InDB` holds internal columns, and `Out` filters secrets."
+  s45: |-
+    One class cannot serve four contradictory roles. On `POST`, clients must not supply `id`, `status`, or internal flags (`mass assignment`), yet `Out` must include `id`. On `PATCH`, every editable field must be optional (`Update`), whereas `Create` requires mandatory fields. Finally, `InDB` holds internal secrets and metadata that `Out` must never expose.
+  followup:
+    question: 'How does Pydantic v2 handle an extra `"status": "approved"` key in JSON when `status` is absent from `LoanCreate`?'
+    answer: With Pydantic's default `extra='ignore'`, unknown keys are dropped during parsing and never reach `model_dump()` (or `extra='forbid'` rejects them with `422`).
+- level: why
+  question: Why does inheriting `Update` directly from `Create` break `PATCH` routes?
+  weak: "`Create` already has too many fields."
+  s15: "Required fields on `Create` stay required on subclasses, turning one-field `PATCH` updates into `422` validation errors."
+  s45: |-
+    Subclassing `ProductCreate` copies all non-defaulted fields onto `ProductUpdate`. When a client sends a partial `PATCH` containing only `{\"price_paise\": 900}`, Pydantic fails validation because `name` is missing. Declaring `ProductUpdate(BaseModel)` with `| None = None` defaults ensures single-field patches succeed.
+  followup:
+    question: 'If `ProductUpdate` allows `price_paise: int | None = Field(default=None, gt=0)`, can a client still send `price_paise: null`?'
+    answer: If nullable isn't intended, check non-None or reject explicit nulls; using `exclude_unset=True` distinguishes omitted keys from explicit `null`.
+- level: tradeoff
+  question: What is the cost of maintaining four separate schemas per entity?
+  weak: It makes files longer.
+  s15: "Extra schema classes add boilerplate across fields; extracting a small `Base` class for safe shared fields avoids repetition while keeping security boundaries strict."
+  s45: |-
+    Maintaining separate `Create`, `Update`, `InDB`, and `Out` models duplicates field names when types evolve. Putting safe shared attributes on a `ResourceBase` class cuts repetition between `Create`, `InDB`, and `Out` without ever letting secret or server-owned fields enter `Create` or `Out`, while keeping `Update` independent with optional defaults.
+  followup:
+    question: Should `Base` ever hold server-managed fields like `id` or `status`?
+    answer: No—anything placed on `Base` is inherited by `Create` too, letting callers supply it unless deliberately split out.
+
+docs_card:
+  title: FastAPI Extra Models & Pydantic Boundaries
+  as_of: "2026-12"
+  entries:
+  - signature: "class Base -> Create(Base) · InDB(Base) · Out(Base) · Update(BaseModel)"
+    params:
+    - name: Create / Update
+      meaning: Inbound boundary DTOs omitting server-owned attributes (`id`, `status`, secrets).
+    - name: InDB / Out
+      meaning: Stored vs outbound DTOs keeping internal columns off public responses.
+    gotcha: "Never inherit `Update` from `Create` with required fields, and never inherit `Out` from `InDB`."
+    url: https://fastapi.tiangolo.com/tutorial/extra-models/
+  - signature: "class MyModel(BaseModel): model_config = ConfigDict(extra='ignore')"
+    params:
+    - name: model_config
+      meaning: Controls extra-field handling (`'ignore'` drops unlisted fields; `'forbid'` returns 422).
+    gotcha: "Default `'ignore'` silently strips server-only keys like `status` absent from `Create`."
+    url: https://pydantic.dev/docs/validation/latest/concepts/models/
+
+resources:
+- title: 'FastAPI docs, "Extra Models" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/extra-models/
+  kind: docs
+  level: builder
+  minutes: 10
+- title: 'Pydantic docs, "Models" (undated page, read 16 Dec 2026)'
+  url: https://pydantic.dev/docs/validation/latest/concepts/models/
+  kind: docs
+  level: beginner
+  minutes: 10
+
+deeper:
+  summary: Mass assignment, `extra='ignore'` vs `extra='forbid'`, and `model_copy`.
+  minutes: 2
+  text: |-
+    **Mass assignment.** Passing `request.json()` straight into ORM constructors lets attackers set `is_admin=True` or `approved_amount=999999`. Validating into a dedicated `Create` DTO and calling `.model_dump()` cuts off unlisted keys completely.
+
+    **Strict rejection vs tolerance.** In strict internal tools, `ConfigDict(extra='forbid')` catches typos cleanly with `422`; in evolving public APIs, leaving `'ignore'` avoids breaking newer clients that attach extra fields (covered in `backend-m2-schema-evolution`).
+
+practice:
+  signals:
+  - when: 'same model used for `POST` body, DB row, and response'
+    think: missing DTO separation
+  - when: '`Update` schema inherits required fields from `Create`'
+    think: partial PATCH fails with 422
+  - when: '`Create` schema accepts `id`, `status`, or `role` from caller'
+    think: mass-assignment bug
+  - when: 'raw dict `**payload` unpacked straight into stored dict'
+    think: unvalidated keys enter storage
+  patterns: [api-contracts-encoding-evolution]
+  asked: [lab-dto-loan-application, lab-dto-pr-catalog]
+  first: lab-dto-loan-application
+  labs:
+    transfer: lab-dto-loan-application
+    review: lab-dto-pr-catalog
+format: v3.1
+worked_scenario:
+  domain: user accounts API
+  story:
+    label: illustrative
+    text: |-
+      A sign-up route used one schema for everything. A curious user added `"status": "admin"` to the request body, and the reply echoed a password hash back to the app.
+
+      The program below splits the schema the way the lesson says and sends that same request.
+  goal: Send a sign-up body that tries to set `id` and `status`, and see what the server stores and what it returns.
+  code: |-
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from pydantic import BaseModel
+
+    class UserCreate(BaseModel):
+        email: str
+        password: str
+
+    class UserInDB(BaseModel):
+        id: int
+        email: str
+        password_hash: str
+        status: str
+
+    class UserOut(BaseModel):
+        id: int
+        email: str
+        status: str
+
+    app = FastAPI()
+
+    @app.post("/users", response_model=UserOut, status_code=201)
+    def create(body: UserCreate):
+        return UserInDB(id=1, email=body.email, status="pending",
+                        password_hash="hash-of-" + body.password)
+
+    def main():
+        sent = {"email": "ana@example.com", "password": "pw1",
+                "id": 99, "status": "admin"}
+        reply = TestClient(app).post("/users", json=sent)
+        return [reply.status_code, reply.json()]
+  walkthrough:
+  - line: 5
+    note: "`UserCreate` lists only what a client may send. Pydantic ignores extra keys by default, so `id` and `status` never reach the handler."
+  - line: 9
+    note: "`UserInDB` is the server's own record, with fields the client must never set or see."
+  - line: 22
+    note: "`response_model=UserOut` filters the reply, so the handler can return the stored record and the hash still stays out."
+  - line: 24
+    note: The server sets `id` and `status` itself. An `Update` model, with every field optional, would be the fourth schema for `PATCH`.
+  - line: 31
+    note: The reply is `201` with `id` 1, `status` "pending" and no `password_hash`. The client's 99 and "admin" were dropped.
+practice_scenario:
+  domain: clinic appointment booking
+  story:
+    label: illustrative
+    text: |-
+      A clinic's booking route saves the request body as it arrives. Someone booked a slot and sent `"status": "confirmed"` along with it, skipping the clinic's check.
+  task: |-
+    Write `stored_booking(body, new_id)`. It builds the record the server saves.
+
+    Keep only `patient` and `time` from `body`. The server sets `id` to `new_id` and `status` to `"requested"`, whatever the body says.
+  function:
+    name: stored_booking
+    params: [body, new_id]
+  starter: |-
+    def stored_booking(body, new_id):
+        return {"id": new_id, "status": "requested", **body}
+  tests:
+  - name: a plain booking is stored
+    args: [{"patient": "Ravi", "time": "09:30"}, 5]
+    expected: {"id": 5, "status": "requested", "patient": "Ravi", "time": "09:30"}
+  - name: the client can't confirm its own booking
+    args: [{"patient": "Ravi", "time": "09:30", "status": "confirmed"}, 5]
+    expected: {"id": 5, "status": "requested", "patient": "Ravi", "time": "09:30"}
+  - name: the client can't pick its own id
+    args: [{"patient": "Ravi", "time": "09:30", "id": 1}, 6]
+    expected: {"id": 6, "status": "requested", "patient": "Ravi", "time": "09:30"}
+  - name: unknown fields are dropped
+    args: [{"patient": "Ravi", "time": "09:30", "price": 0}, 7]
+    expected: {"id": 7, "status": "requested", "patient": "Ravi", "time": "09:30"}
+  hints:
+  - "`**body` copies every key the client sent, including ones it must not set. Copy only the allowed keys."
+  - Build the record from the two allowed fields, then add the server's `id` and `status`.
+  solution: |-
+    def stored_booking(body, new_id):
+        record = {"id": new_id, "status": "requested"}
+        for field in ("patient", "time"):
+            record[field] = body[field]
+        return record

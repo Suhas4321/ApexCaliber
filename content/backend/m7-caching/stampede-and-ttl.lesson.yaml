@@ -1,0 +1,363 @@
+id: backend-m7-stampede-and-ttl
+track: backend
+module: backend-m7
+title: "Cache stampede: single-flight locks and TTL jitter"
+summary: "When a hot cache key expires under traffic, parallel requests miss together and slam SQL. Collapse concurrent misses with SET NX single-flight locks and spread expirations with TTL jitter."
+tier: B
+level: builder
+fast_track: false
+position: 2
+minutes: 7
+prereqs: [backend-m7-cache-aside]
+as_of: "2026-12"
+sources:
+- title: 'Redis docs, "SET" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/set/
+- title: 'Redis docs, "DEL" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/del/
+- title: 'Python docs, "Coroutines and tasks" (Python 3.15.3 documentation, read 16 Dec 2026)'
+  url: https://docs.python.org/3/library/asyncio-task.html
+
+lifecycle: handler
+lifecycle_note: Single-flight SET NX EX leases elect one caller to recompute a missed key while peers wait briefly and TTL jitter spreads future expirations.
+
+question: "A flash-sale product cache expires right at noon while ten shoppers refresh at once. All ten miss Redis, all ten hit SQL together, and all warm keys loaded at deploy time expire in lockstep every hour—how do you stop the herd?"
+
+idea:
+  text: |-
+    A **cache stampede** (thundering herd) strikes when a hot key expires or restarts cold under concurrent traffic: `N` requests check `r.get(key)` before anyone populates Redis, so all `N` hit the backend database simultaneously (DDIA Ch 2).
+
+    Adding **single-flight coalescing** via `await r.set(lock_key, token, nx=True, ex=10)` elects **exactly one** winner to run the expensive query and write Redis (`1` DB call instead of `N`), while waiters poll Redis briefly (`asyncio.sleep(0)` / small backoff) and share the winner's freshly written value.
+
+    Adding **TTL jitter** (`base_ttl + offset` per key) prevents thousands of entries loaded during a cold start or batch backfill from expiring together on the exact same second later.
+  figure:
+    kind: table
+    alt: "Stampede comparison: plain cache-aside fires 10 DB reads on 10 concurrent misses and expires batched keys together; single-flight SET NX EX fires 1 DB read cleanly and TTL jitter staggers expirations."
+    caption: "Single-flight coalesces parallel misses on one key; jitter staggers expirations across keys."
+    tables:
+    - title: "stampede mitigation layers"
+      columns: [pattern, 10 concurrent misses, batch of warm keys]
+      highlight: [10 concurrent misses]
+      rows:
+      - cells: ["plain GET/SET", "10 upstream DB loads", "all expire on exact same tick"]
+      - cells: ["SET NX EX lock only", "1 upstream DB load", "batch still expires together"]
+      - cells: ["SET NX EX + TTL jitter", "1 upstream DB load", "expirations spread across window"]
+
+analogy:
+  text: |-
+    Imagine ten hikers arriving at an empty trailhead map dispenser at once. Rather than all ten printing the same map separately at the print shop across town, the first hiker puts a "Going to print map — back shortly" clip on the box (`SET ... NX EX`) while the other nine pause by the board and grab copies once it returns.
+
+    Varying print expiration dates (`TTL jitter`) also ensures every trail sign in the park doesn't fall down on the same morning.
+  breaks: In code, the lock clip (`lock:{key}`) must carry an explicit `EX` lease so if the winner crashes mid-query, the lock clears cleanly instead of wedging readers forever.
+
+example:
+  text: |-
+    In an e-commerce flash-sale endpoint (`GET /flash/{sku}`), `10` concurrent requests miss `flash:mug` at `t=0`. Only the coroutine winning `await r.set("lock:flash:mug", "1", nx=True, ex=5)` queries `fetch_sku("mug")` (`1` query total), writes the payload with `ex=jitter_ttl(60)`, and releases the lock.
+
+    Waiters loop briefly until `await r.get("flash:mug")` returns the populated JSON, serving all `10` HTTP requests cleanly with `200 OK` and `1` backend load.
+  figure:
+    kind: flow
+    alt: "Ten concurrent cache misses race on SET NX EX lock: 1 winner fetches DB once, sets cache with jittered TTL, and releases lock; 9 peers poll cached value and return 200 with zero extra DB queries."
+    caption: "One leader loads the missed key; concurrent waiters share the populated result."
+    motion: dot
+    nodes:
+    - {id: br, label: 10 concurrent miss, sub: "GET flash -> None"}
+    - {id: nx, label: SET lock NX EX, sub: "1 winner, 9 waiters", accent: true}
+    - {id: db, label: 1 fetch + jitter, sub: "SET ex=BASE+jitter"}
+    - {id: ok, label: all 10 return 200, sub: "total DB loads = 1"}
+    edges:
+    - {from: br, to: nx}
+    - {from: nx, to: db, label: winner only}
+    - {from: db, to: ok, label: waiters read cache}
+
+annotated_example:
+  title: Single-flight cache miss coalescing with jittered TTL
+  domain: e-commerce flash sale
+  lines:
+  - code: "import asyncio"
+    note: Yields control between brief waiter checks without blocking loop.
+  - code: "import json"
+  - code: "import redis.asyncio as redis"
+  - code: "from fastapi import FastAPI, HTTPException"
+  - code: "app = FastAPI()"
+  - code: "r = redis.Redis(decode_responses=True)"
+  - code: "BASE_TTL = 60"
+  - code: "def jitter_ttl(key: str, base: int = BASE_TTL) -> int:"
+    note: Spreads expiry across [base, base + 29] so keys do not herd.
+  - code: "    return base + (sum(ord(c) for c in key) % 30)"
+  - code: "@app.get(\"/flash/{sku}\")"
+  - code: "async def get_flash(sku: str):"
+  - code: "    cache_k = f\"flash:{sku}\""
+    note: Builds cache key once for fast-path hit and lock key prefix.
+  - code: "    hit = await r.get(cache_k)"
+  - code: "    if hit is not None:"
+    note: Fast path returns immediately when cache key is warm.
+  - code: "        return json.loads(hit)"
+  - code: "    lock_k = f\"lock:{cache_k}\""
+    note: Separate single-flight mutex key avoids mutating cached payload.
+  - code: "    got_lock = await r.set(lock_k, \"1\", nx=True, ex=5)"
+    note: Atomic SET NX EX ensures only one coroutine recomputes on miss.
+  - code: "    if got_lock:"
+  - code: "        try:"
+  - code: "            val = {\"sku\": sku, \"stock\": 42}"
+    note: Stand-in upstream DB load executed strictly by lock winner.
+  - code: "            await r.set("
+    note: Writes result with staggered TTL before releasing single-flight lock.
+  - code: "                cache_k, json.dumps(val), ex=jitter_ttl(sku)"
+  - code: "            )"
+  - code: "            return val"
+  - code: "        finally:"
+    note: Releases lock cleanly so subsequent errors do not hang waiters.
+  - code: "            await r.delete(lock_k)"
+  - code: "    for _ in range(30):"
+    note: Waiters yield to event loop and check until leader populates key.
+  - code: "        await asyncio.sleep(0)"
+  - code: "        hit = await r.get(cache_k)"
+  - code: "        if hit is not None:"
+  - code: "            return json.loads(hit)"
+  - code: "    raise HTTPException(503, detail=\"cache warmup timeout\")"
+    note: Fails fast with 503 instead of hanging if lock holder stalls.
+
+visual:
+  intro: "Measured effect of single-flight `SET ... NX EX` when `10` concurrent requests hit a cold cache key (`concurrent: 10`), and staggered TTLs avoiding herd expiry across keys."
+  figure:
+    kind: bars
+    alt: "Upstream database calls triggered by 10 concurrent misses on the same key: plain cache-aside fires 10 upstream loads, while single-flight SET NX EX fires exactly 1 upstream load."
+    caption: "Upstream DB loads across 10 concurrent misses on a cold key."
+    unit: plain
+    bars:
+    - {label: "plain cache-aside", value: 10}
+    - {label: "SET NX coalesced", value: 1}
+  predict:
+  - prompt: "A team puts `await r.set(lock_key, '1', nx=True)` (omitting `ex=5`) inside single-flight code. The winner coroutine crashes halfway through querying SQL before reaching `finally`. What happens to the next thousand callers for that item?"
+    choices:
+    - "`lock_key` stays in Redis without a TTL (`ttl == -1`), causing waiters to stall and time out with `503` forever"
+    - "Redis automatically deletes `NX` locks after 100ms"
+    - "`asyncio.sleep(0)` clears `lock_key`"
+    answer: 0
+    reveal: "Every lock key in Redis needs a bounded lease (`ex=5` or `ex=10`). Without `ex`, a crashed lock holder wedges future misses until someone deletes the lock by hand."
+
+real_life:
+  use: |-
+    Combine **TTL jitter** on every cache write with **single-flight `SET NX EX`** locking on expensive read endpoints so traffic spikes hitting a cold key never cascade into a database overload (DDIA Ch 2).
+
+    Always put `r.delete(lock_k)` inside `finally:` (or check lock ownership token with `getdel`/compare when timeouts may overlap), and raise `503` / fallback gracefully if waiters exceed retry attempts instead of spinning infinitely.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative gaming leaderboard outage, a deploy warmed all game boards with a fixed 60-second TTL and no single-flight lock. Exactly 60 seconds later, every leaderboard expired together while 10 concurrent requests per board fired duplicate expensive aggregation queries.
+
+      Adding per-key TTL jitter and single-flight `SET NX EX` dropped cold-miss DB loads from `10` per spike down to `1` and staggered board refreshes cleanly.
+
+engineer_note: 'Pair `SET lock_k token NX EX` single-flight coalescing with bounded waiter retries and TTL jitter so cold keys never stampede SQL together.'
+
+checks:
+- prompt: "Why add random or hashed jitter to cache TTLs when populating many keys at startup?"
+  choices:
+  - "To stagger expiration times so keys do not all expire on the exact same second and trigger a synchronized DB spike"
+  - "Because Redis rejects integer TTLs that divide evenly by 10"
+  - "To keep stale keys alive permanently past eviction"
+  answer: 0
+  explanation: "Even a modest jitter window spreads future expirations cleanly across time instead of aligning every refresh at once."
+- prompt: "In single-flight cache filling, why must `SET lock_k token NX EX 10` include both `NX` and `EX`?"
+  choices:
+  - "`NX` elects only one winner when absent, and `EX` ensures the lock auto-expires if the winner dies unexpectedly"
+  - "`NX` clears old cache values and `EX` disables locking"
+  - "Redis requires `EX` on all string keys or drops them immediately"
+  answer: 0
+  explanation: "`NX` provides mutual exclusion among concurrent misses; `EX` guarantees eventual lock release after crashes."
+
+deck:
+- level: core
+  question: What causes a cache stampede, and how do single-flight locks and TTL jitter prevent it?
+  weak: Cache stampedes happen when Redis runs out of strings.
+  s15: "A stampede hits when concurrent requests miss an expired hot key together (`N` duplicate DB loads) or many keys share one TTL. Single-flight `SET NX EX` collapses concurrent misses to `1` DB load, and TTL jitter staggers expirations."
+  s45: |-
+    Under high concurrency, plain cache-aside checks `GET` asynchronously: ten requests hitting a cold or just-expired key all see `None` before any finishes loading SQL, firing ten parallel backend queries. Worse, identical fixed TTLs cause entire batches of cached objects to vanish at the same second. Single-flight locking (`SET lock_key tok NX EX`) lets one leader compute the value while peers wait briefly to read Redis, and jitter adds variance to each `ex` value.
+  followup:
+    question: What alternative to blocking waiters works well for stale-tolerant dashboards?
+    answer: Stale-while-revalidate (serve the slightly expired copy asynchronously while one `SET NX` winner refreshes Redis in the background).
+- level: why
+  question: Why should waiters check `await r.get(cache_key)` again right after losing `SET NX` and inside each backoff iteration?
+  weak: Because `SET NX` deletes `cache_key` automatically.
+  s15: "The winner may finish populating `cache_key` right between a waiter's initial `GET` miss and `SET NX` attempt; re-reading after `await asyncio.sleep(0)` avoids missing the finished write."
+  s45: |-
+    In asynchronous concurrency, coroutine A can write `cache_key` and release `lock_key` just before coroutine B wakes from its initial miss check or `SET NX` failure. Polling `r.get(cache_key)` after yielding to the event loop guarantees B picks up the fresh cache entry as soon as A writes it, instead of stalling until lock timeout or firing a duplicate DB fetch.
+  followup:
+    question: What should a waiter return if the winner fails or stalls past the waiter retry bound?
+    answer: Attempt one fallback load if the lock cleared, or fail fast with HTTP `503` (Service Unavailable) so worker queues do not saturate.
+- level: tradeoff
+  question: What is the trade-off between blocking single-flight waiters vs probabilistic early refresh?
+  weak: Blocking waiters use zero request latency.
+  s15: "Single-flight coalesces cold-start misses cleanly to `1` load while briefly queuing peers; probabilistic early refresh avoids waiter delays on warm keys at the cost of extra refresh logic per hot key."
+  s45: |-
+    Single-flight is simple, protects cold caches where no old copy exists, and bounds DB concurrency to `1` per key, though peers share latency waiting on that one DB load. Probabilistic early refresh (or stale-while-revalidate) refreshes hot keys softly before hard expiry so readers never wait at all, yet cannot protect cold starts on keys absent from Redis.
+  followup:
+    question: Can you use `asyncio.to_thread` locks instead of Redis `SET NX` across multiple Uvicorn workers?
+    answer: In-process `asyncio.Lock` only deduplicates within **one** worker process; Redis `SET NX EX` coordinates across all workers in the fleet.
+
+docs_card:
+  title: Single-Flight Locking & Jittered TTLs
+  as_of: "2026-12"
+  entries:
+  - signature: "await r.set(lock_key, '1', nx=True, ex=seconds)"
+    params:
+    - name: nx, ex
+      meaning: Atomically acquires lock only if unset (`nx=True`) with safety lease (`ex`).
+    gotcha: "Always delete `lock_key` inside `finally:` and yield (`asyncio.sleep(0)`) in waiter loops."
+    url: https://redis.io/docs/latest/commands/set/
+  - signature: "await r.delete(lock_key)"
+    params:
+    - name: lock_key
+      meaning: Releases single-flight lock promptly once cache entry is written.
+    gotcha: "Keep lock `ex` short and bounded so crashed holders recover cleanly."
+    url: https://redis.io/docs/latest/commands/del/
+
+resources:
+- title: 'Redis docs, "SET" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/set/
+  kind: docs
+  level: builder
+  minutes: 8
+- title: 'Python docs, "Coroutines and tasks" (Python 3.15.3 documentation, read 16 Dec 2026)'
+  url: https://docs.python.org/3/library/asyncio-task.html
+  kind: docs
+  level: builder
+  minutes: 8
+
+deeper:
+  summary: In-process `asyncio.Lock` vs distributed Redis `SET NX EX`, plus negative cache protection.
+  minutes: 2
+  text: |-
+    **Cross-worker coordination.** Multi-worker production deployments (`--workers 4`) cannot rely on in-memory `asyncio.Lock` dicts per process—only a shared Redis `SET NX EX` lock coalesces concurrent misses arriving at different worker processes.
+
+    **Deterministic jitter in tests.** Passing a deterministic offset helper or seeded `random.Random` keeps TTL jitter predictable and reproducible inside automated test suites.
+
+practice:
+  signals:
+  - when: 'cold cache miss runs upstream fetch without SET NX singleflight lock'
+    think: stampede risk; guard miss path with SET lock NX EX
+  - when: 'all keys share fixed identical TTL with zero jitter'
+    think: synchronized expiration spike; add deterministic TTL jitter
+  - when: 'waiter loop returns immediately without yielding or retrying r.get'
+    think: peers miss winner write; await asyncio.sleep(0) and re-read
+  patterns: [caching-ratelimit-async]
+  asked: [lab-stampede-fx-singleflight, lab-stampede-pr-leaderboard]
+  first: lab-stampede-fx-singleflight
+  labs:
+    transfer: lab-stampede-fx-singleflight
+    review: lab-stampede-pr-leaderboard
+format: v3.1
+worked_scenario:
+  domain: sports results site
+  story:
+    label: illustrative
+    text: |-
+      A sports site cached the cup final's table. When the entry expired during the match, every request missed at once and each one rebuilt the table from the database.
+
+      The program below sends five requests for the same cold key, without and with a single-flight lock, then picks jittered TTLs.
+  goal: "Five requests for one cold key, without and with single flight, and five TTLs with up to 12 seconds of jitter."
+  code: |-
+    import asyncio, random
+    cache, locks, calls = {}, set(), {"db": 0}
+
+    async def load(key):
+        calls["db"] += 1
+        await asyncio.sleep(0)            # the slow query
+        cache[key] = f"table for {key}"
+
+    async def get(key, single_flight):
+        while single_flight and key in locks:
+            await asyncio.sleep(0)        # wait, then look again
+        if key not in cache:
+            locks.add(key)          # like SET lock token NX EX 5
+            try:
+                await load(key)
+            finally:
+                locks.discard(key)  # like DEL lock, if still ours
+        return cache[key]
+
+    async def herd(single_flight):
+        cache.clear()
+        calls["db"] = 0
+        await asyncio.gather(*(get("cup", single_flight)
+                               for _ in range(5)))
+        return calls["db"]
+
+    def main():
+        rng = random.Random(7)  # fixed seed, so the run repeats
+        return {"plain": asyncio.run(herd(False)),
+                "single flight": asyncio.run(herd(True)),
+                "jittered ttls": [60 + rng.randint(0, 12)
+                                  for _ in range(5)]}
+
+  walkthrough:
+  - line: 6
+    note: "`sleep(0)` hands control to the other requests, as a real query's wait would, so all five overlap."
+  - line: 10
+    note: "With single flight, a request that finds the lock held waits and looks again. This model waits without a limit; real waiters give up after a timeout."
+  - line: 13
+    note: "Without single flight every request reaches this line; with it, only the first. A real lock has `EX`, so a crashed leader can't hold the key forever."
+  - line: 17
+    note: "`finally` frees the lock even if the load fails. Real code deletes the lock only if its token still matches, since `EX` may have expired it."
+  - line: 29
+    note: "Plain sends 5 queries for one key, and single flight sends 1."
+  - line: 31
+    note: "Jittered TTLs of 60 to 72 seconds expire at different moments instead of all at 60."
+practice_scenario:
+  domain: train departures board
+  story:
+    label: illustrative
+    text: |-
+      A railway's departures board caches one key that every screen in the station reads. When it expires at rush hour, the database sees every screen at once.
+  task: |-
+    Write `db_calls(arrivals, load_time, single_flight)`. The key starts empty, and `arrivals` lists request times in order. The first load starts at the first request and makes the value ready `load_time` later.
+
+    A request at or after that time is a hit. Before it, a request joins the running load when `single_flight` is true, and starts its own load when it is false. Return the number of loads.
+  function:
+    name: db_calls
+    params: [arrivals, load_time, single_flight]
+  starter: |-
+    def db_calls(arrivals, load_time, single_flight):
+        ready, loads = None, 0
+        for t in arrivals:
+            if ready is not None and t >= ready:
+                continue
+            loads += 1
+            if ready is None:
+                ready = t + load_time
+        return loads
+  tests:
+  - name: "no lock: every early request loads"
+    args: [[0, 1, 2, 3], 5, false]
+    expected: 4
+  - name: "single flight: one load"
+    args: [[0, 1, 2, 3], 5, true]
+    expected: 1
+  - name: later requests are hits
+    args: [[0, 6, 7], 5, false]
+    expected: 1
+  - name: a request exactly at ready time is a hit
+    args: [[0, 4, 5], 5, false]
+    expected: 2
+  - name: an instant load
+    args: [[0, 1, 2], 0, false]
+    expected: 1
+  - name: no requests
+    args: [[], 5, true]
+    expected: 0
+  hints:
+  - "Only the first request decides when the value is ready, because arrivals come in order."
+  - "With `single_flight`, any request before the ready time adds no load once a load is running."
+  solution: |-
+    def db_calls(arrivals, load_time, single_flight):
+        ready, loads = None, 0
+        for t in arrivals:
+            if ready is not None and t >= ready:
+                continue
+            if single_flight and ready is not None:
+                continue
+            loads += 1
+            if ready is None:
+                ready = t + load_time
+        return loads

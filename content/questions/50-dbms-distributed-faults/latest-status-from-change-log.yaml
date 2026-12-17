@@ -1,0 +1,171 @@
+slug: latest-status-from-change-log
+lc: 9970
+citadel_id: sql_dbms
+brick_layer: 2
+runner_type: sql_sqlite
+schema_sql: |-
+  CREATE TABLE orders (
+      id INTEGER PRIMARY KEY,
+      status TEXT NOT NULL
+  );
+  CREATE TABLE order_changes (
+      change_id INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id INTEGER NOT NULL,
+      op TEXT NOT NULL,
+      status TEXT
+  );
+  CREATE TRIGGER orders_ins AFTER INSERT ON orders
+  BEGIN
+      INSERT INTO order_changes (order_id, op, status) VALUES (NEW.id, 'insert', NEW.status);
+  END;
+  CREATE TRIGGER orders_upd AFTER UPDATE ON orders
+  BEGIN
+      INSERT INTO order_changes (order_id, op, status) VALUES (NEW.id, 'update', NEW.status);
+  END;
+  CREATE TRIGGER orders_del AFTER DELETE ON orders
+  BEGIN
+      INSERT INTO order_changes (order_id, op, status) VALUES (OLD.id, 'delete', NULL);
+  END;
+seed_sql: |-
+  INSERT INTO orders VALUES (1, 'placed'), (2, 'placed'), (3, 'placed');
+  UPDATE orders SET status = 'paid' WHERE id = 1;
+  UPDATE orders SET status = 'paid' WHERE id = 2;
+  UPDATE orders SET status = 'shipped' WHERE id = 1;
+  DELETE FROM orders WHERE id = 2;
+  INSERT INTO orders VALUES (4, 'placed');
+concept:
+  problem_it_solves: A search index is fed from the change log of the orders table. When it is rebuilt,
+    it must hold each live order with its latest status.
+  brute_force: Read the table itself. It works until the table is not available to the consumer, and it
+    says nothing about what changed.
+  brute_force_complexity: O(N) per rebuild, with no history.
+  key_insight: The latest change for an order is the one with the largest `change_id`. If that change
+    is a delete, the order is gone.
+  real_world: Rebuilding search indexes, caches and analytics tables from a change stream.
+statement:
+  clean: |
+    `order_changes(change_id, order_id, op, status)` is filled by triggers on `orders`. `op` is `insert`, `update` or `delete`, and a delete has a `NULL` status.
+
+    Return the projection of the log: one row per order that still exists, with its latest status according to the log. Columns `order_id` and `status`, ordered by `order_id`.
+  oa_story: |
+    **Search team ticket: rebuild the order index**
+
+    The search index was lost. Rebuild it from the change log, and do not index orders that were deleted.
+  trigger_keywords:
+  - order_changes
+  - change_id
+  - order_id
+  examples:
+  - input: 'log: (1, 7, insert, placed), (2, 7, update, paid)'
+    output: 7 | paid
+    explanation: The latest change wins.
+  constraints:
+  - Use one SELECT
+  - Use only the order_changes table
+constraint_quiz:
+  prompt: An order's last log entry is a delete. Should it be in the result?
+  options:
+  - No, it no longer exists
+  - Yes, with its last status
+  - Yes, with NULL
+  - Only if it was updated earlier
+  answer: 0
+  explanation: The projection holds orders that exist after the whole log.
+pattern_quiz:
+  prompt: Which column decides which change is the latest for an order?
+  options:
+  - change_id
+  - status
+  - order_id
+  - op
+  answer: 0
+  explanation: The change number is the order of the stream.
+function:
+  name: execute_sql
+  params: []
+starter_code: |
+  -- Fold the change log into one row per existing order
+  SELECT order_id,
+         status
+  FROM order_changes
+  ORDER BY order_id;
+tests:
+- args: []
+  expected:
+  - - 1
+    - shipped
+  - - 3
+    - placed
+  - - 4
+    - placed
+  note: Projection of the log
+- args: []
+  expected: null
+  note: Reference verification
+- args: []
+  expected: null
+  note: Consistency check
+visualize_test: 0
+hints:
+- Each order can appear many times in the log.
+- Find each order's most recent log entry, then look at what it says.
+- '`change_id = (SELECT MAX(change_id) FROM order_changes WHERE order_id = c.order_id)` picks the latest
+  entry.'
+solution:
+  code: |
+    SELECT c.order_id, c.status
+    FROM order_changes c
+    WHERE c.change_id = (SELECT MAX(change_id) FROM order_changes WHERE order_id = c.order_id)
+      AND c.op <> 'delete'
+    ORDER BY c.order_id;
+  explanation: The subquery finds the highest `change_id` for each order, so only the latest change per
+    order remains. Orders whose latest change is a delete are filtered out.
+  time: O(N) over the log
+  space: O(O) for O orders
+pitch_script: |
+  **(Clarify)** "One row per order that still exists, latest status from the log."
+
+  **(Basement Insight)** "The log is a history. The largest change number per order is its current state."
+
+  **(Solution)** "Join each row to the max change id of its order, and drop deletes."
+
+  **(Complexity)** "One pass over the log."
+twist:
+  lc: 9971
+  title: Orders Changed Since Change 5
+  why: A consumer that remembers its last applied change_id asks only for newer changes, which is how
+    incremental sync works.
+viz:
+  title: Change log projection
+  type: sql_pipeline
+stories:
+- id: cl-bug
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: The Index Missed An Outage's Orders
+  context: The search index was updated inside the order request.
+  trap: Orders created while search was down never reached the index.
+  resolution: A change log let the index catch up after the outage.
+  takeaway: A log lets followers recover on their own.
+- id: cl-wrong
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: Indexing Deleted Orders
+  context: A rebuild kept the last status of every order in the log.
+  trap: Deleted orders showed up in search.
+  resolution: The rebuild dropped orders whose last entry was a delete.
+  takeaway: The latest entry can be a delete.
+- id: cl-win
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: The Index Became Disposable
+  context: A team kept the log and rebuilt the index from it.
+  trap: A corrupted index no longer needed a manual repair.
+  resolution: They dropped it and rebuilt it by replay.
+  takeaway: A retained log makes derived copies disposable.
+complexity_story:
+  trigger: Use only the order_changes table
+  title: Why the latest change is the state
+  summary: A correlated lookup of the highest `change_id` per order selects the current entry, in `O(N)`
+    with an index on `(order_id, change_id)`.
+  rule: Pick each key's largest change number, then drop keys whose last change is a delete.

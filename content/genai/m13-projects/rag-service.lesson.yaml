@@ -1,0 +1,270 @@
+id: genai-m13-rag-service
+track: genai
+module: genai-m13
+title: 'Project: a RAG service that can say "I don''t know"'
+summary: Build the answer path of a retrieval service. Send only chunks above a score cut-off, answer "I don't know" when none pass, and retract a reply that cites a chunk it was never sent.
+tier: B
+level: builder
+position: 1
+minutes: 8
+prereqs: [genai-m5-rag-end-to-end, backend-m4-async-http-client]
+as_of: 2026-12
+sources:
+- title: 'Claude Platform Docs, "Reduce hallucinations" (undated page, read 17 Dec 2026)'
+  url: https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations
+
+question: Your help bot answers every question, even ones your documents don't cover. What should the service do before and after it calls the model?
+
+idea:
+  text: |-
+    A RAG service has two checks around the model call. **Before** the call, it keeps only chunks whose retrieval score passes a cut-off. If none pass, it answers "I don't know" and skips the model.
+
+    **After** the call, it reads the citations in the reply. Each chunk went into the prompt with an id, so every citation must match an id that was sent.
+
+    A citation to an id that was never sent means the claim has no source in this answer. The service retracts that reply instead of showing it, and a reply with no citation at all too.
+  figure:
+    kind: flow
+    alt: "The question goes to retrieval, then a score cut-off. If no chunk passes, the service answers I don't know. Otherwise the model replies, and a citation check either returns the answer or retracts it."
+    caption: One check before the model call and one after it.
+    motion: dot
+    nodes:
+    - {id: q, label: question}
+    - {id: cut, label: score cut-off, sub: keeps good chunks}
+    - {id: idk, label: "I don't know", sub: no model call}
+    - {id: model, label: model reply, sub: cites chunk ids}
+    - {id: check, label: citation check, sub: "ids were sent?"}
+    - {id: out, label: answer, accent: true}
+    edges:
+    - {from: q, to: cut}
+    - {from: cut, to: idk, label: none pass}
+    - {from: cut, to: model, label: some pass}
+    - {from: model, to: check}
+    - {from: check, to: out, label: all sent}
+
+analogy:
+  text: |-
+    Think of a librarian who answers only from the books on the desk. If no book on the desk covers the question, they say so. If their answer names a book that isn't on the desk, a careful colleague asks them to take it back.
+  breaks: A librarian remembers what they read last week. The service can check only the ids it put in this prompt.
+
+example:
+  text: |-
+    In a FastAPI service, both checks sit inside the endpoint, around the model call. The retriever and the model client are the parts you already have.
+
+    The Claude docs list "allow Claude to say I don't know" and "verify with citations" as ways to reduce hallucinations. The citation check here is a simple version that compares ids.
+  figure:
+    kind: code
+    alt: "An async endpoint that retrieves chunks, keeps those above a cut-off, returns I don't know when none pass, calls the model, then checks that every cited id was sent."
+    caption: Both checks live in the endpoint, around the model call.
+    lang: python
+    code: |-
+      @app.post("/ask")
+      async def ask(q: Question):
+          hits = await retriever.search(q.text, k=5)
+          kept = [h for h in hits if h.score >= MIN_SCORE]
+          if not kept:
+              return {"answer": "I don't know", "sources": []}
+          reply = await llm.answer(q.text, kept)
+          sent = {h.id for h in kept}
+          cited = set(cited_ids(reply))
+          if not cited or not cited <= sent:
+              return {"answer": "I don't know", "sources": []}
+          return {"answer": reply, "sources": sorted(sent)}
+
+visual:
+  intro: The worked program below asks one question at three cut-offs. Its scripted model cites a chunk it was never sent when the cut-off is 0.7.
+  figure:
+    kind: table
+    alt: "At cut-off 0.9 no chunk passes and the service says I don't know. At 0.8 chunk 1 passes and the reply cites 1. At 0.7 chunks 1 and 2 pass, but the reply also cites 5, so it is retracted."
+    caption: The same question at three cut-offs.
+    tables:
+    - title: one question, three cut-offs
+      columns: [cut-off, chunks sent, result]
+      highlight: [result]
+      rows:
+      - cells: ["0.9", "none", "I don't know"]
+      - cells: ["0.8", "1", "answer citing [1]"]
+      - cells: ["0.7", "1 and 2", "retracted: cites [5]"]
+  predict:
+  - prompt: At a cut-off of 0.9, no chunk passes. What should the service do?
+    choices:
+    - Call the model with no chunks and show its answer
+    - Answer "I don't know" without calling the model
+    - Lower the cut-off until a chunk passes
+    answer: 1
+    reveal: With no source in the prompt, any answer would come from the model's general knowledge. Saying so is the honest answer, and it saves a model call.
+  - prompt: The reply cites [2] and [5], but only chunks 1 and 2 were sent. What does the check do?
+    choices:
+    - Shows the reply, because [2] was sent
+    - Retracts the reply, because [5] was never sent
+    - Removes [5] and shows the rest
+    answer: 1
+    reveal: The claim behind [5] has no source in this answer. Cutting the marker would leave the claim in place, so the whole reply is retracted.
+
+real_life:
+  use: |-
+    Support bots, internal search and document Q&A all need these checks. Log each "I don't know" and each retraction, because they show which questions your documents don't cover yet.
+  story:
+    label: illustrative
+    text: |-
+      A bike-share help bot told a rider that rides over an hour were free. No document said so.
+
+      The team added a score cut-off and a citation check. The bot now said "I don't know" more often, and the logs showed which FAQ pages to write next.
+
+engineer_note: Test the "I don't know" path as carefully as the answer path. A service that never refuses is guessing some of the time.
+
+checks:
+- prompt: Why does the service skip the model call when no chunk passes the cut-off?
+  choices:
+  - Model calls are always slow
+  - With no source, any answer would come from the model's general knowledge
+  - The model refuses prompts with no chunks
+  answer: 1
+  explanation: The Claude docs suggest telling the model to use only the documents provided. With no documents, the honest answer is "I don't know".
+- prompt: What does the citation check compare?
+  choices:
+  - The ids cited in the reply with the ids sent in the prompt
+  - The reply's length with the chunks' length
+  - The reply with yesterday's reply to the same question
+  answer: 0
+  explanation: Each chunk went into the prompt with an id. A cited id that wasn't sent has no source in this answer.
+
+deck:
+- level: core
+  question: How do you stop a RAG service from answering past its documents?
+  weak: Tell the model to be careful.
+  s15: Keep only chunks above a score cut-off, and answer "I don't know" when none pass. After the call, check that every citation names a chunk that was sent.
+  s45: |-
+    Put one check on each side of the model call. Before it, keep chunks whose retrieval score passes a cut-off you tuned on real questions; if none pass, return "I don't know" and skip the call. Send each chunk with an id and ask the model to cite ids. After the call, parse the citations and compare them with the ids you sent; a citation to an id you never sent has no source, so retract the reply. The Claude docs list allowing "I don't know" and verifying with citations as ways to reduce hallucinations.
+  followup:
+    question: How do you pick the score cut-off?
+    answer: Run a set of real questions, some your documents cover and some they don't, and pick the cut-off that refuses the second kind without losing many of the first.
+- level: tradeoff
+  question: What does a high score cut-off cost?
+  weak: Nothing, it only makes answers safer.
+  s15: More questions get "I don't know", including some your documents could have answered. A low cut-off lets weak chunks through and invites guessing.
+  s45: |-
+    The cut-off trades refusals for risk. Set high, it refuses questions where the right chunk scored a little low, and users see "I don't know" too often. Set low, it sends weak chunks, and the model may build an answer on a chunk that only looks related. Measure both on a labelled question set, and log refusals so you can fix gaps in the documents rather than lowering the cut-off.
+  followup:
+    question: Does a passing citation check prove the answer is right?
+    answer: No. It proves each citation names a chunk that was sent. Whether the chunk supports the claim needs a stronger check, such as asking for a supporting quote.
+
+resources:
+- title: 'Claude Platform Docs, "Reduce hallucinations" (undated page, read 17 Dec 2026)'
+  url: https://platform.claude.com/docs/en/test-and-evaluate/strengthen-guardrails/reduce-hallucinations
+  kind: docs
+  level: builder
+  minutes: 8
+
+deeper:
+  summary: A stronger check than matching ids.
+  minutes: 2
+  text: |-
+    Matching ids catches a citation to a chunk that wasn't sent. It doesn't catch a real chunk cited for a claim it doesn't make.
+
+    The Claude docs describe a stronger check: after the reply, have the model find a supporting quote for each claim, and retract any claim it can't support.
+
+format: v3.1
+worked_scenario:
+  domain: city bike-share help desk
+  story:
+    label: illustrative
+    text: |-
+      A bike-share company put a help bot in front of its rider FAQ. Riders trusted it until it quoted a rule from a source it had never been given.
+
+      The program below answers one question at three score cut-offs, then checks every citation in the reply.
+  goal: "Send only chunks above a score cut-off, and answer \"I don't know\" when none pass. Retract a reply that cites a chunk it never got."
+  code: |-
+    import re
+
+    CHUNKS = {                    # scores from a stand-in retriever
+        1: (0.82, "Docked bikes unlock with the app."),
+        2: (0.74, "Rides over 45 minutes cost extra."),
+        3: (0.31, "Stations are cleaned on Mondays."),
+    }
+
+    def model(prompt):            # scripted reply: no live model
+        if "[2]" in prompt:
+            return "Rides over 45 minutes cost extra [2] [5]."
+        return "Unlock it with the app [1]."
+
+    def answer(min_score):
+        kept = [i for i in CHUNKS if CHUNKS[i][0] >= min_score]
+        if not kept:
+            return "I don't know: no source matched"
+        lines = [f"[{i}] {CHUNKS[i][1]}" for i in kept]
+        reply = model("\n".join(lines))
+        cited = [int(n) for n in re.findall(r"\[(\d+)\]", reply)]
+        if not cited:
+            return "retracted: no source cited"
+        unknown = [n for n in cited if n not in kept]
+        if unknown:
+            return f"retracted: cites [{unknown[0]}], never sent"
+        return reply
+
+    def main():
+        return [answer(0.9), answer(0.8), answer(0.7)]
+
+  walkthrough:
+  - line: 3
+    note: "The scores stand in for a vector search. In the service they come from the retriever, not from a fixed table."
+  - line: 9
+    note: "The model is scripted, so no live model is called. One reply cites `[5]`, a chunk that was never in the prompt."
+  - line: 16
+    note: "With no chunk above the cut-off, the service answers \"I don't know\" and never calls the model."
+  - line: 18
+    note: "Each chunk goes into the prompt with its id, so the reply can cite `[1]` or `[2]`."
+  - line: 20
+    note: "The service reads the citations back out of the reply with a regular expression. A reply with none is retracted."
+  - line: 24
+    note: "A citation to a chunk that was never sent means the claim has no source, so the reply is retracted."
+practice_scenario:
+  domain: campsite help desk
+  story:
+    label: illustrative
+    text: |-
+      A campsite's help bot answers questions from the site rules. Some replies quoted rules that no retrieved chunk contained.
+  task: |-
+    Write `check_citations(reply, sent)`. A citation is a number in square brackets, such as `[3]`, and `sent` lists the chunk ids that were in the prompt.
+
+    Return `"uncited"` if the reply has no citation. Return `"unknown source N"` for the first citation, in reply order, whose id is not in `sent`. Otherwise return `"ok"`.
+  function:
+    name: check_citations
+    params: [reply, sent]
+  starter: |-
+    def check_citations(reply, sent):
+        if "[" not in reply:
+            return "uncited"
+        return "ok"
+  tests:
+  - name: every cited source was sent
+    args: ["Quiet hours start at 22:00 [1].", [1, 2]]
+    expected: "ok"
+  - name: no citation at all
+    args: ["Quiet hours start at 22:00.", [1]]
+    expected: "uncited"
+  - name: the first unknown source, in reply order
+    args: ["Fires are allowed [5] [1] [3] [9].", [1, 2]]
+    expected: "unknown source 5"
+  - name: a two-digit id
+    args: ["Check out by noon [12].", [12]]
+    expected: "ok"
+  - name: brackets without a number
+    args: ["Pitch [A] has power.", [1]]
+    expected: "uncited"
+  - name: an empty reply
+    args: ["", [1]]
+    expected: "uncited"
+  hints:
+  - "`re.findall(r\"\\[(\\d+)\\]\", reply)` returns the digits inside each pair of brackets as strings."
+  - "Turn each match into an int before you look for it in `sent`."
+  solution: |-
+    import re
+
+    def check_citations(reply, sent):
+        cited = [int(n) for n in re.findall(r"\[(\d+)\]", reply)]
+        if not cited:
+            return "uncited"
+        for n in cited:
+            if n not in sent:
+                return f"unknown source {n}"
+        return "ok"

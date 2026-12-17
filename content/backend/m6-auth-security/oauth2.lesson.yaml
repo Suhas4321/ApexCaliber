@@ -1,0 +1,314 @@
+id: backend-m6-oauth2
+track: backend
+module: backend-m6
+title: 'OAuth 2.0: the authorization code flow with PKCE'
+summary: OAuth lets a user give your app limited access to their account elsewhere without sharing a password. The browser carries a short-lived code; your server swaps it for tokens, and PKCE makes a stolen code useless.
+tier: B
+level: builder
+fast_track: true
+position: 7
+minutes: 8
+prereqs: [backend-m6-sessions-and-tokens, net-m5-tls]
+see_also: [backend-m6-refresh-rotation]
+legacy_ids: [backend-m4-oauth2]
+as_of: 2026-12
+sources:
+- title: RFC 9700, Best Current Practice for OAuth 2.0 Security (January 2025)
+  url: https://rfc-editor.org/rfc/rfc9700
+- title: RFC 7636, Proof Key for Code Exchange by OAuth Public Clients
+  url: https://www.rfc-editor.org/rfc/rfc7636
+- title: RFC 10017, OAuth 2.0 for Browser-Based Applications (August 2026)
+  url: https://www.rfc-editor.org/rfc/rfc10017.txt
+- title: 'Salt Security, "Traveling with OAuth: Account Takeover on Booking.com" (2 March 2023)'
+  url: https://salt.security/blog/traveling-with-oauth-account-takeover-on-booking-com
+
+question: "Your app offers \"Connect your GitHub account\". After the user clicks Allow, GitHub sends the browser back with `?code=...` in the address bar, and anything in a URL can leak. Why can't someone who copies that code use it to get the user's tokens?"
+
+idea:
+  text: |-
+    OAuth has four parties. The **user** owns the data and your app is the **client**. The **authorization server** logs the user in and asks for consent, and the **resource server** is the API that holds the data.
+
+    The point is delegated, limited access: your app never sees the user's password, and the user can revoke it later.
+
+    In the **authorization code flow**, the browser carries only a short-lived code, single use, back to your redirect URI. Your server then swaps the code for tokens in a direct request over TLS, so the tokens never pass through the address bar.
+
+    **PKCE** (Proof Key for Code Exchange) closes the last gap. Your app invents a secret verifier and sends only its SHA-256 hash at the start. The token exchange must include the verifier itself, so a copied code is useless on its own.
+  figure:
+    kind: flow
+    alt: "The authorization code flow with PKCE. The browser goes to the authorization server with a code challenge. The user logs in and approves. The authorization server redirects the browser to your redirect URI with a code. Your backend sends the code and the code verifier to the token endpoint and receives an access token and a refresh token."
+    caption: "Only the code travels through the browser; the tokens come back on the direct request."
+    motion: dot
+    nodes:
+    - {id: app, label: Your app, sub: makes verifier}
+    - {id: authz, label: Auth server, sub: login and consent}
+    - {id: back, label: Redirect URI, sub: "?code=…&state=…"}
+    - {id: server, label: Your backend, accent: true}
+    - {id: token, label: Token endpoint, sub: checks verifier}
+    edges:
+    - {from: app, to: authz, label: challenge}
+    - {from: authz, to: back, label: code}
+    - {from: back, to: server}
+    - {from: server, to: token, label: code + verifier}
+
+analogy:
+  text: |-
+    A valet key. It starts the car and opens the driver's door, but not the boot or the glovebox, and you never hand over your house keys. Scopes are the limits cut into the key.
+
+    PKCE is a claim ticket paired with a phrase you whispered at drop-off. Someone who picks up your ticket still cannot collect the car, because only you know the phrase.
+  breaks: |-
+    A valet key is a physical object you can take back. OAuth tokens are text that can be copied, so "taking back" means the server revoking them, and a copy stays usable until then.
+
+example:
+  text: |-
+    The figure builds the PKCE pair the way RFC 7636 describes. `secrets.token_urlsafe(32)` gives a 43-character verifier, the minimum length the RFC allows. The challenge is the base64url SHA-256 of it.
+
+    The authorization request carries `code_challenge` and `state`. The later token request carries the code and `code_verifier`. If they do not match, the server must answer `invalid_grant`.
+  figure:
+    kind: code
+    alt: "Python that makes a PKCE verifier with secrets.token_urlsafe(32), hashes it with SHA-256 and base64url-encodes it without padding to get the challenge, then shows the parameters of the authorization request and of the token request."
+    caption: "The hashing matched RFC 7636's own test vector on Python 3.13, 16 Dec 2026."
+    lang: python
+    code: |-
+      verifier = secrets.token_urlsafe(32)       # 43 characters
+      challenge = base64.urlsafe_b64encode(
+          hashlib.sha256(verifier.encode()).digest()
+      ).rstrip(b"=").decode()
+
+      # 1. browser is sent to the authorization server
+      authorize = {"response_type": "code", "client_id": CID,
+                   "redirect_uri": REDIRECT, "scope": "repo",
+                   "state": state, "code_challenge": challenge,
+                   "code_challenge_method": "S256"}
+      # 2. your server swaps the code, over TLS
+      token = {"grant_type": "authorization_code", "code": code,
+               "redirect_uri": REDIRECT, "client_id": CID,
+               "code_verifier": verifier}
+
+visual:
+  intro: "Which flow fits which client in 2026? RFC 9700 rules some out entirely."
+  figure:
+    kind: table
+    alt: "OAuth grant types and when to use them. Authorization code with PKCE: web apps, single-page apps and mobile apps; use it. Client credentials: one server calling another with no user; use it. Device authorization: TVs and command-line tools; use it. Implicit, where tokens come back in the URL: avoid. Resource owner password, where your app collects the password: must not be used."
+    caption: "Status of each grant under RFC 9700 (January 2025)."
+    tables:
+    - title: grant vs client
+      columns: [grant, fits, status]
+      rows:
+      - cells: [authorization code + PKCE, "web, single-page and mobile apps", use it]
+      - cells: [client credentials, server to server with no user, use it]
+      - cells: [device authorization, TVs and command-line tools, use it]
+      - cells: [implicit (token in the URL), nothing new, SHOULD NOT be used]
+      - cells: [password (your app asks for it), nothing, MUST NOT be used]
+  predict:
+  - prompt: "A browser extension reads the address bar and copies `code=...` before your page loads. The attacker sends that code to the token endpoint with your public `client_id`. Your app used PKCE. What happens?"
+    choices:
+    - The token endpoint answers invalid_grant, because the attacker has no verifier to match the challenge
+    - The authorization server blocks the extension from reading the URL
+    - The attacker gets tokens, because the code is valid and unused
+    answer: 0
+    reveal: "The server stored the challenge when the flow began and now needs the verifier whose hash matches it. The verifier never left your app, so the stolen code is useless. Without PKCE, a public client has no secret and the code alone would be enough."
+  - prompt: "Your authorization server accepts any redirect URI that starts with `https://app.example.com/`. An attacker finds an open redirect at `https://app.example.com/go?to=...`. What can they do?"
+    choices:
+    - Only change the scope the user sees on the consent screen
+    - Nothing, because the origin matches what you registered
+    - Get a code for the open-redirect path, which then forwards the browser and the code to their own site
+    answer: 2
+    reveal: "Prefix matching lets any path on your origin receive codes, and one open redirect turns that into a leak. RFC 9700 says authorization servers MUST compare redirect URIs by exact string, which the story below shows going wrong."
+
+real_life:
+  use: |-
+    "Sign in with Google" and "Connect GitHub" are this flow. Sign-in buttons add OpenID Connect on top, which returns an ID token saying who the user is. For browser apps, RFC 10017 (August 2026) strongly recommends a backend that holds the tokens and gives the browser only an `HttpOnly` session cookie.
+  story:
+    label: cited
+    text: |-
+      In March 2023, Salt Labs described an account takeover on Booking.com through its "Login with Facebook" flow. Booking.com had registered only its origin with Facebook, so any path on that origin could receive a code. The researchers chained this with an open redirect that forwarded the browser to their own site.
+
+      They switched the response to include a token in the URL fragment, which browsers carry through redirects. Booking.com's mobile app also took the redirect URI to use for the code exchange from the client.
+
+      Together these let an attacker sign in as a victim, and the same login flow reached Kayak. Salt Labs reported the issues in late 2022, and Booking.com fixed them that December.
+    source:
+      title: 'Salt Security, "Traveling with OAuth: Account Takeover on Booking.com" (2 March 2023)'
+      url: https://salt.security/blog/traveling-with-oauth-account-takeover-on-booking-com
+
+engineer_note: "Use the authorization code flow with PKCE (`S256`) for every client, register exact redirect URIs, and check `state` or rely on PKCE for CSRF protection. Use a well-tested OAuth library rather than writing the exchange yourself."
+
+checks:
+- prompt: "A teammate wants the login page to collect the user's GitHub password and post it to GitHub's token endpoint, \"so users skip the redirect\". What is wrong with that?"
+  choices:
+  - Nothing, as long as the password is sent over TLS
+  - It is the password grant, which RFC 9700 says must not be used; your app would hold a credential it should never see
+  - GitHub would rate-limit it, but it is otherwise fine
+  answer: 1
+  explanation: "OAuth exists so that the user types their password only on the authorization server. Collecting it trains users to give passwords to third parties, skips multi-factor login and gives your app full access, not a limited scope."
+- prompt: "Your FastAPI backend is a confidential client with a client secret. Does it still need PKCE?"
+  choices:
+  - RFC 9700 recommends it for confidential clients too, and it also protects against code injection and CSRF
+  - Only if the backend runs on a phone
+  - No, the client secret already proves who is exchanging the code
+  answer: 0
+  explanation: "The secret proves which client is calling, but not that the code belongs to this login. PKCE ties the code to the browser session that started the flow, so an attacker cannot inject a code they obtained elsewhere. RFC 9700 makes PKCE a MUST for public clients and RECOMMENDED for confidential ones."
+
+deck:
+- level: core
+  question: Walk me through the OAuth authorization code flow with PKCE.
+  weak: The app gets the user's password and exchanges it for a token.
+  s15: "The app sends the browser to the authorization server with a code challenge. The user logs in and approves, the browser returns with a one-time code, and the backend swaps code plus verifier for tokens."
+  s45: |-
+    The client makes a random verifier and sends its SHA-256 hash as `code_challenge`, plus `client_id`, an exact `redirect_uri`, `scope` and `state`. The user logs in on the authorization server and consents. The server redirects the browser to the redirect URI with a single-use `code`. The client's backend posts the code and the verifier to the token endpoint over TLS. The server checks that the verifier hashes to the stored challenge and returns an access token, often with a refresh token. The tokens never travel in a URL.
+  followup:
+    question: What is the difference between OAuth and OpenID Connect?
+    answer: OAuth grants an app access to an API. OpenID Connect is a layer on top that also returns an ID token saying who the user is, which is what "Sign in with" buttons use.
+- level: why
+  question: Why was the implicit flow abandoned?
+  weak: It was too slow.
+  s15: "It returned the access token straight in the URL, where history, logs, extensions and redirects could leak it, with nothing binding it to the client. Code plus PKCE keeps tokens out of the URL."
+  s45: |-
+    The implicit flow was designed when browsers could not make cross-origin token requests, so it put the access token in the URL fragment. Anything that sees the URL could take it: browser history, an extension, an open redirect. There was also no way to tie the token to the app that asked. Once CORS made a direct token request possible, the code flow with PKCE gave the same result without those leaks. RFC 9700 says clients should not use implicit.
+  followup:
+    question: What does the state parameter protect against?
+    answer: CSRF on the redirect, where an attacker makes your app finish a login with the attacker's code. RFC 9700 accepts PKCE as the same protection once the server is known to support it.
+- level: tradeoff
+  question: Should a single-page app hold OAuth tokens in the browser?
+  weak: Yes, in localStorage, that's standard.
+  s15: "It can, with PKCE and short-lived tokens, but any injected script can then steal them. RFC 10017 strongly recommends a backend-for-frontend that holds the tokens for sensitive apps."
+  s45: |-
+    A browser-only app can run the code flow with PKCE itself, but then its tokens sit where any script on the page can read them or use them. In the backend-for-frontend pattern, a small server does the OAuth exchange, keeps the tokens and gives the browser only an `HttpOnly` session cookie. The cost is another server and cookie-based CSRF defences. RFC 10017 (August 2026) strongly recommends this pattern for business and sensitive apps and those that handle personal data.
+  followup:
+    question: What is OAuth 2.1?
+    answer: An IETF draft, still not an RFC in December 2026, that folds in the security advice. It makes PKCE required for the code flow and drops the implicit and password grants.
+
+resources:
+- title: RFC 9700, Best Current Practice for OAuth 2.0 Security
+  url: https://rfc-editor.org/rfc/rfc9700
+  kind: docs
+  level: builder
+  minutes: 40
+- title: RFC 7636, Proof Key for Code Exchange
+  url: https://www.rfc-editor.org/rfc/rfc7636
+  kind: docs
+  level: builder
+  minutes: 15
+
+deeper:
+  summary: "Client credentials, the device flow, refresh tokens, sender-constrained tokens and audience restriction."
+  minutes: 4
+  text: |-
+    Between your own services, with no user, the client credentials grant swaps a client's own credentials for an access token. The device flow lets a TV show a short code that the user enters on their phone.
+
+    Codes are single use. RFC 9700 says a server should revoke the tokens already issued for a code that is redeemed twice, because the second use suggests it leaked.
+
+    Access tokens should name their audience, the API they are for, so one API cannot replay them against another. Sender-constrained tokens bind a token to a key the client holds, using DPoP (RFC 9449) or mutual TLS (RFC 8705). The refresh rotation lesson covers the other half of keeping tokens safe.
+format: v3.1
+worked_scenario:
+  domain: fitness app calendar link
+  story:
+    label: illustrative
+    text: |-
+      A fitness app links to the user's calendar to add workouts. The authorization code came back in the address bar, where a browser extension could copy it.
+
+      The program below models an authorization server that ties each code to a PKCE challenge and lets it be used once.
+  goal: "Send a copied code without the verifier, then the real exchange, then the same code again."
+  code: |-
+    import hashlib
+    from base64 import urlsafe_b64encode
+
+    def s256(verifier):
+        digest = hashlib.sha256(verifier.encode()).digest()
+        return urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+    VERIFIER = "fixed-for-this-run-x0Hq7Lm2Vt9Rw4Zb6Nd1Kc8Pg"
+    codes = {}  # what the authorization server remembers
+    def authorize(challenge, redirect_uri):
+        codes["c-1"] = {"challenge": challenge, "used": False,
+                        "redirect_uri": redirect_uri}
+        return "c-1"                # sent back in the address bar
+
+    def token(code, verifier, redirect_uri):
+        row = codes.get(code)
+        if row is None or row["used"]:
+            return "invalid_grant"
+        if row["redirect_uri"] != redirect_uri:
+            return "invalid_grant"
+        if verifier is None or s256(verifier) != row["challenge"]:
+            return "invalid_grant"
+        row["used"] = True
+        return "tokens"
+
+    def main():
+        back = "https://app.example.com/cb"
+        code = authorize(s256(VERIFIER), back)
+        copied = token(code, None, back)    # leaked, no verifier
+        real = token(code, VERIFIER, back)
+        again = token(code, VERIFIER, back)  # second use
+        return [copied, real, again]
+
+  walkthrough:
+  - line: 6
+    note: "The challenge is the base64url SHA-256 of the verifier with the `=` padding removed, which RFC 7636 calls `S256`."
+  - line: 8
+    note: "Real apps make the verifier with `secrets.token_urlsafe(32)`. This one is fixed so the run repeats; it has 44 characters, within RFC 7636's 43 to 128."
+  - line: 11
+    note: "The server stores the challenge and the redirect URI with the code. It never sees the verifier until the token request."
+  - line: 21
+    note: "Only someone holding the verifier can produce a matching hash, so a copied code fails on its own."
+  - line: 23
+    note: "Marking the code used makes it single use. This model only refuses a second use; the deeper section covers revoking tokens already issued."
+  - line: 32
+    note: "The copied code gets `invalid_grant`, the real exchange gets tokens, and the second use gets `invalid_grant`."
+practice_scenario:
+  domain: photo printing service
+  story:
+    label: illustrative
+    text: |-
+      A photo printing service imports pictures from a cloud drive with OAuth. Its test server needs to check token requests the way a real one does.
+  task: |-
+    Write `exchange(stored, req)`. `stored` holds the issued `code`, `challenge`, `redirect_uri` and `used`. `req` holds `code`, `redirect_uri` and `code_verifier`, which may be `None`.
+
+    Return `"ok"` when the codes match, the code is unused and the redirect URIs are equal. The S256 hash of the verifier must also equal the challenge. Otherwise return `"invalid_grant"`.
+  function:
+    name: exchange
+    params: [stored, req]
+  starter: |-
+    def exchange(stored, req):
+        if req["code"] != stored["code"] or stored["used"]:
+            return "invalid_grant"
+        return "ok"
+  tests:
+  - name: the right verifier
+    args: [{"code": "c-9", "challenge": "7l2FxnrJcUAHmGanE58gsexJKw9_vdok7Kv8h7FRB1k", "redirect_uri": "https://print.example.net/cb", "used": false}, {"code": "c-9", "redirect_uri": "https://print.example.net/cb", "code_verifier": "print-shop-verifier-0123456789-abcdefghijkl"}]
+    expected: "ok"
+  - name: no verifier
+    args: [{"code": "c-9", "challenge": "7l2FxnrJcUAHmGanE58gsexJKw9_vdok7Kv8h7FRB1k", "redirect_uri": "https://print.example.net/cb", "used": false}, {"code": "c-9", "redirect_uri": "https://print.example.net/cb", "code_verifier": null}]
+    expected: "invalid_grant"
+  - name: a different verifier
+    args: [{"code": "c-9", "challenge": "7l2FxnrJcUAHmGanE58gsexJKw9_vdok7Kv8h7FRB1k", "redirect_uri": "https://print.example.net/cb", "used": false}, {"code": "c-9", "redirect_uri": "https://print.example.net/cb", "code_verifier": "print-shop-verifier-0123456789-abcdefghijkX"}]
+    expected: "invalid_grant"
+  - name: the challenge sent as the verifier
+    args: [{"code": "c-9", "challenge": "7l2FxnrJcUAHmGanE58gsexJKw9_vdok7Kv8h7FRB1k", "redirect_uri": "https://print.example.net/cb", "used": false}, {"code": "c-9", "redirect_uri": "https://print.example.net/cb", "code_verifier": "7l2FxnrJcUAHmGanE58gsexJKw9_vdok7Kv8h7FRB1k"}]
+    expected: "invalid_grant"
+  - name: another redirect URI
+    args: [{"code": "c-9", "challenge": "7l2FxnrJcUAHmGanE58gsexJKw9_vdok7Kv8h7FRB1k", "redirect_uri": "https://print.example.net/cb", "used": false}, {"code": "c-9", "redirect_uri": "https://evil.example.org/cb", "code_verifier": "print-shop-verifier-0123456789-abcdefghijkl"}]
+    expected: "invalid_grant"
+  - name: a code already used
+    args: [{"code": "c-9", "challenge": "7l2FxnrJcUAHmGanE58gsexJKw9_vdok7Kv8h7FRB1k", "redirect_uri": "https://print.example.net/cb", "used": true}, {"code": "c-9", "redirect_uri": "https://print.example.net/cb", "code_verifier": "print-shop-verifier-0123456789-abcdefghijkl"}]
+    expected: "invalid_grant"
+  hints:
+  - "S256 is `urlsafe_b64encode(sha256(verifier.encode()).digest())` with the trailing `=` removed."
+  - "Check the cheap things first (code, used, redirect URI), then hash the verifier."
+  solution: |-
+    import hashlib
+    from base64 import urlsafe_b64encode
+
+    def exchange(stored, req):
+        if req["code"] != stored["code"] or stored["used"]:
+            return "invalid_grant"
+        if req["redirect_uri"] != stored["redirect_uri"]:
+            return "invalid_grant"
+        verifier = req["code_verifier"]
+        if not verifier:
+            return "invalid_grant"
+        digest = hashlib.sha256(verifier.encode()).digest()
+        challenge = urlsafe_b64encode(digest).rstrip(b"=").decode()
+        if challenge != stored["challenge"]:
+            return "invalid_grant"
+        return "ok"

@@ -1,0 +1,230 @@
+slug: lab-refresh-wallet-mobile
+lc: 9877
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Implement single-use refresh token rotation in Redis with atomic GETDEL consumption and whole-family revocation whenever a spent token is replayed."
+  brute_force: "Returning the same refresh token on /refresh or calling r.get without tracking previously used tokens per family."
+  brute_force_complexity: "Allows stolen refresh tokens to stay valid indefinitely or leaves newer sibling tokens active after a detected replay."
+  key_insight: "Claim live tokens atomically with `await r.getdel(f'rt_live:{tok}')`, record `rt_seen:{tok} -> fam` for every issued token, verify `fam:{fid}` is still active before issuing replacements, and delete `fam:{fid}` whenever a spent token reappears."
+  real_world: "Mobile fintech wallet backends preventing silent cloning of long-lived refresh tokens."
+statement:
+  clean: |-
+    A mobile wallet backend (illustrative) authenticates devices in Redis using `issue_token(kind)` to mint predictable tokens in tests. Fill in the `core` slot to implement login and refresh token rotation so every exchange replaces the refresh token once and any replay of an old token revokes the entire login family.
+  oa_story: |-
+    Illustrative incident: mobile attackers copied an outdated refresh token from a device backup and silently renewed wallet sessions weeks later because `/refresh` never invalidated used tokens or revoked the family.
+  trigger_keywords:
+  - "mobile wallet"
+  - "refresh token"
+  examples:
+  - input: 'POST /login -> POST /refresh (rt-1) -> POST /refresh (rt-1 replay)'
+    output: 'First refresh returns 200 (rt-2); replaying rt-1 returns 401; next refresh with rt-2 also returns 401'
+    explanation: Replay of spent rt-1 detects compromise and deletes the entire token family immediately.
+  - input: 'POST /login -> advance 3605s -> POST /refresh (rt-1)'
+    output: '401 Unauthorized'
+    explanation: Refresh tokens expire automatically past the 3600-second TTL.
+  constraints:
+  - "POST /login validates USERS (401 on wrong password) and returns 200 with access_token and refresh_token created via issue_token('at') / issue_token('rt')"
+  - "Valid POST /refresh consumes the old refresh token once and returns 200 with fresh access_token and refresh_token"
+  - "Presenting an already-used refresh token returns 401 and revokes the entire token family so subsequent attempts using newer tokens from that login also return 401"
+  - "Expired or unknown refresh tokens return 401 cleanly"
+constraint_quiz:
+  prompt: Why must valid `POST /refresh` consume the incoming refresh token via `GETDEL` before minting `new_rt`?
+  options:
+  - "To claim the single-use token atomically so an attacker and victim racing with the same token cannot both rotate successfully"
+  - "Because Redis blocks `set` unless `getdel` ran first"
+  - "Because `GETDEL` doubles the TTL on `fam:{fid}`"
+  answer: 0
+  explanation: "Atomic get-and-delete ensures at most one caller ever claims a given refresh token string."
+pattern_quiz:
+  prompt: When `POST /refresh` detects a token that was already spent earlier (`rt_seen`), what must it delete to protect the real user?
+  options:
+  - "The entire shared token family key (`fam:{fid}`) so even the newest descendant token is immediately rejected"
+  - "Only `rt_seen:{tok}`"
+  - "All entries in `USERS`"
+  answer: 0
+  explanation: "Deleting the family marker renders every descendant token in that login chain unusable immediately."
+function:
+  name: app
+starter_code: |
+  import redis.asyncio as redis
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+
+  app = FastAPI()
+  r = redis.Redis(decode_responses=True)
+  REFRESH_TTL = 3600
+  USERS = {"maya": "wallet-pw", "ravi": "ravi-pw"}
+  _counts = {"at": 0, "rt": 0, "fam": 0}
+
+
+  def issue_token(kind: str) -> str:
+      _counts[kind] = _counts.get(kind, 0) + 1
+      return f"{kind}-{_counts[kind]}"
+
+
+  class LoginIn(BaseModel):
+      username: str
+      password: str
+
+
+  class RefreshIn(BaseModel):
+      refresh_token: str
+
+
+  # TODO-BEGIN core
+  # TODO: Implement POST /login and POST /refresh using r (Redis) and issue_token so each refresh token works once
+  #       and a replayed old token ends the whole session family, as the constraints describe.
+  pass
+  # TODO-END core
+hints:
+- "Trace what happens in sequence: login (`rt-1`), valid refresh (`rt-1` -> `rt-2`), replayed `rt-1` (401), and then victim retry with `rt-2` (must also be 401!)."
+- "Separate active single-use live token storage from previously seen family history so replayed tokens identify which family to revoke; check the Atomic Redis Rotation & Token State entries in the Docs tab."
+- "Maintain keys `fam:{fid}`, `rt_live:{rt}` (`f\"{fid}:{user}\"`), and `rt_seen:{rt}` (`fid`) with `ex=REFRESH_TTL`. In `/refresh`, call `live = await r.getdel(f\"rt_live:{tok}\")`; if `None`, inspect `rt_seen:{tok}` and `await r.delete(f\"fam:{fam}\")` before raising `401`; otherwise verify `fam:{fid}` exists, issue new \"at\"/\"rt\", and save."
+solution:
+  code: |
+    import redis.asyncio as redis
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    REFRESH_TTL = 3600
+    USERS = {"maya": "wallet-pw", "ravi": "ravi-pw"}
+    _counts = {"at": 0, "rt": 0, "fam": 0}
+
+
+    def issue_token(kind: str) -> str:
+        _counts[kind] = _counts.get(kind, 0) + 1
+        return f"{kind}-{_counts[kind]}"
+
+
+    class LoginIn(BaseModel):
+        username: str
+        password: str
+
+
+    class RefreshIn(BaseModel):
+        refresh_token: str
+
+
+    # TODO-BEGIN core
+    @app.post("/login")
+    async def login(body: LoginIn):
+        if USERS.get(body.username) != body.password:
+            raise HTTPException(401, detail="invalid credentials")
+        fid = issue_token("fam")
+        at = issue_token("at")
+        rt = issue_token("rt")
+        await r.set(f"fam:{fid}", body.username, ex=REFRESH_TTL)
+        await r.set(f"rt_live:{rt}", f"{fid}:{body.username}", ex=REFRESH_TTL)
+        await r.set(f"rt_seen:{rt}", fid, ex=REFRESH_TTL)
+        return {"access_token": at, "refresh_token": rt}
+
+
+    @app.post("/refresh")
+    async def refresh(body: RefreshIn):
+        tok = body.refresh_token
+        live = await r.getdel(f"rt_live:{tok}")
+        if live is None:
+            fam = await r.get(f"rt_seen:{tok}")
+            if fam:
+                await r.delete(f"fam:{fam}")
+            raise HTTPException(401, detail="invalid or reused refresh token")
+        fid, user = live.split(":", 1)
+        if not await r.get(f"fam:{fid}"):
+            raise HTTPException(401, detail="token family revoked")
+        new_at = issue_token("at")
+        new_rt = issue_token("rt")
+        await r.set(f"rt_live:{new_rt}", f"{fid}:{user}", ex=REFRESH_TTL)
+        await r.set(f"rt_seen:{new_rt}", fid, ex=REFRESH_TTL)
+        await r.expire(f"fam:{fid}", REFRESH_TTL)
+        return {"access_token": new_at, "refresh_token": new_rt}
+    # TODO-END core
+  explanation: "Consuming `rt_live:{tok}` atomically with `GETDEL`, keeping `rt_seen:{tok}` mapped to `fid`, and deleting `fam:{fid}` on replay enforces single-use rotation and kills compromised token chains cleanly."
+  time: O(1)
+  space: O(1)
+pitch_script: "I built refresh token rotation in Redis by consuming `rt_live` atomically via `GETDEL`, rotating to a fresh `rt` bound to the same `fam:{fid}`, and deleting `fam:{fid}` whenever `rt_seen` catches replay of a previously exchanged token so every descendant token immediately gets `401`."
+twist:
+  lc: 9878
+  title: Review a cloud CLI auth PR that returns static refresh tokens and omits family revocation on reuse
+  why: Reviewing token rotation code makes non-atomic consumption and missing family revocation jump out immediately.
+lab:
+  domain: mobile wallet
+  fixtures: [fake_redis]
+  scenarios:
+  - name: rotation issues fresh tokens and old token cannot be reused
+    steps:
+    - request:
+        method: POST
+        path: /login
+        body: {username: maya, password: wallet-pw}
+      expect:
+        status: 200
+        json_equals: {access_token: at-1, refresh_token: rt-1}
+    - request:
+        method: POST
+        path: /refresh
+        body: {refresh_token: rt-1}
+      expect:
+        status: 200
+        json_equals: {access_token: at-2, refresh_token: rt-2}
+  - name: replaying spent token revokes entire login family
+    steps:
+    - request:
+        method: POST
+        path: /login
+        body: {username: maya, password: wallet-pw}
+      expect:
+        status: 200
+        json_equals: {access_token: at-1, refresh_token: rt-1}
+    - request:
+        method: POST
+        path: /refresh
+        body: {refresh_token: rt-1}
+      expect:
+        status: 200
+        json_equals: {access_token: at-2, refresh_token: rt-2}
+    - request:
+        method: POST
+        path: /refresh
+        body: {refresh_token: rt-1}
+      expect:
+        status: 401
+    - request:
+        method: POST
+        path: /refresh
+        body: {refresh_token: rt-2}
+      expect:
+        status: 401
+  - name: invalid login and unknown refresh token return 401
+    steps:
+    - request:
+        method: POST
+        path: /login
+        body: {username: maya, password: bad}
+      expect:
+        status: 401
+    - request:
+        method: POST
+        path: /refresh
+        body: {refresh_token: rt-missing}
+      expect:
+        status: 401
+  - name: refresh token expires cleanly after 3600 seconds
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /login
+        body: {username: ravi, password: ravi-pw}
+      expect:
+        status: 200
+    - advance: 3605
+    - request:
+        method: POST
+        path: /refresh
+        body: {refresh_token: rt-1}
+      expect:
+        status: 401

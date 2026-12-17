@@ -1,0 +1,891 @@
+"""Lesson format v3.1 (Phase 5): the two scenario blocks, their build-time checks and the practice run."""
+import importlib.util
+import json
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from app.config import settings
+from app.curriculum_schema import LessonV3
+from app.services.curriculum import lesson_content, read_curriculum, trace_path
+
+ROOT = Path(__file__).resolve().parents[2]
+CONTENT = ROOT / "content"
+GOLDEN = {
+    "genai-m6-tool-calling-loop": CONTENT / "genai/m6-agents/tool-calling-loop.lesson.yaml",
+    "dbms-m3-sql-injection": CONTENT / "dbms/m3-writing-data/sql-injection.lesson.yaml",
+    "backend-m8-idempotency-keys": CONTENT / "backend/m8-rate-limiting/idempotency-keys.lesson.yaml",
+    "dsa-m0-references": CONTENT / "dsa/m0-start-here/references.lesson.yaml",
+}
+
+
+def _raw(lesson_id: str) -> dict:
+    return yaml.safe_load(GOLDEN[lesson_id].read_text())
+
+
+def _builder():
+    spec = importlib.util.spec_from_file_location("build_lesson_traces", ROOT / "scripts" / "build_lesson_traces.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# ── schema ──
+
+def test_golden_lessons_are_v3_1_in_four_tracks():
+    tracks = set()
+    for lesson_id in GOLDEN:
+        lesson = LessonV3.model_validate(_raw(lesson_id))
+        assert lesson.format == "v3.1"
+        assert lesson.worked_scenario and lesson.practice_scenario
+        assert lesson.worked_scenario.domain != lesson.practice_scenario.domain
+        tracks.add(lesson.track)
+    assert tracks == {"genai", "dbms", "backend", "dsa"}
+
+
+@pytest.mark.parametrize("change, message", [
+    (lambda d: d.update(format="v3"), "need format: v3.1"),
+    (lambda d: d.pop("practice_scenario"), "needs worked_scenario and practice_scenario"),
+    (lambda d: d["practice_scenario"].update(domain=d["worked_scenario"]["domain"].upper()), "different domain"),
+    (lambda d: d["worked_scenario"]["walkthrough"].reverse(), "go down the file"),
+    (lambda d: d["worked_scenario"]["walkthrough"][-1].update(line=999), "past the end"),
+    (lambda d: d["worked_scenario"].update(entry="start"), r"no `def start\("),
+    (lambda d: d["practice_scenario"].update(starter=d["practice_scenario"]["solution"]), "starter is the solution"),
+    (lambda d: d["practice_scenario"]["story"].update(label="cited"), "cited story needs a source"),
+    (lambda d: d["worked_scenario"]["story"].update(source={"title": "t", "url": "https://example.com"}),
+     "a story with a source is cited"),
+    (lambda d: d["worked_scenario"].update(code="def main():\n    return '" + "x" * 70 + "'\n"), "over 64 columns"),
+    (lambda d: d["worked_scenario"].update(code="def main():\n" + "    x = 1\n" * 40), "a scenario, not a project"),
+    (lambda d: d["practice_scenario"].update(task="One. Two. Three. Four."), "has 4 sentences"),
+    (lambda d: d["practice_scenario"]["tests"].append(dict(d["practice_scenario"]["tests"][0])), "share a name"),
+    (lambda d: d["practice_scenario"]["function"].update(params=["guests"]), "but function.params says"),
+    (lambda d: d["practice_scenario"]["hints"].append(d["practice_scenario"]["hints"][0]), "two hints are the same"),
+    # The runner passes any answer when expected is None, so such a test could never fail.
+    (lambda d: d["practice_scenario"]["tests"][0].update(expected=None), "expected is null"),
+    (lambda d: d["practice_scenario"]["tests"][0].pop("expected"), r"tests\.0\.expected\s+Field required"),
+])
+def test_v3_1_contract(change, message):
+    data = deepcopy(_raw("dsa-m0-references"))
+    change(data)
+    with pytest.raises(ValidationError, match=message):
+        LessonV3.model_validate(data)
+
+
+def test_tier_c_takes_no_practice_scenario():
+    data = deepcopy(_raw("dsa-m0-references"))
+    data["format"] = "v3"
+    data.pop("worked_scenario")
+    practice = data.pop("practice_scenario")
+    tier_c = next(p for p in sorted(CONTENT.glob("*/*/*.lesson.yaml")) if yaml.safe_load(p.read_text())["tier"] == "C")
+    c = yaml.safe_load(tier_c.read_text())
+    c.update(format="v3.1", practice_scenario=practice)
+    with pytest.raises(ValidationError, match="practice_scenario is for tier A/B"):
+        LessonV3.model_validate(c)
+
+
+# ── build-time checks ──
+
+def test_traces_are_current_and_practice_scenarios_are_sound():
+    """The same check CI runs: every trace file matches a fresh run, every solution passes, every starter fails."""
+    builder = _builder()
+    problems: list[str] = []
+    lessons = builder.v31_lessons(problems)
+    assert problems == []
+    assert {lesson.id for _, lesson in lessons} >= set(GOLDEN)
+    for path, lesson in lessons:
+        assert builder.practice_problems(lesson) == []
+        expected = builder.dump(builder.worked_trace(lesson))
+        assert trace_path(path).read_text() == expected, f"{lesson.id}: run scripts/build_lesson_traces.py"
+
+
+def test_worked_scenarios_end_where_the_lesson_says():
+    results = {lesson_id: json.loads(trace_path(path).read_text())["result"] for lesson_id, path in GOLDEN.items()}
+    assert results["genai-m6-tool-calling-loop"] == "stopped after 3 steps"
+    injection = dict(results["dbms-m3-sql-injection"]["$dict"])
+    assert "Draft notes" in injection["unsafe"] and injection["safe"] == []
+    refs = dict(results["dsa-m0-references"]["$dict"])
+    assert refs["shared"] == [[], [], []] and refs["copies"][-1] == ["intro", "verse", "outro"]
+    pay = dict(results["backend-m8-idempotency-keys"]["$dict"])
+    assert pay["charges"] == [40] and pay["other"]["$tuple"][0] == 422
+
+
+def test_traces_hold_no_addresses_or_timings():
+    for path in GOLDEN.values():
+        text = trace_path(path).read_text()
+        assert '"ms"' not in text
+        assert "0x7" not in text  # a CPython address; the builder writes 0x…
+
+
+def test_missing_trace_names_the_fix(tmp_path):
+    track = tmp_path / "dsa"
+    track.mkdir()
+    (track / "track.yaml").write_text((CONTENT / "dsa/track.yaml").read_text())
+    for folder in yaml.safe_load((CONTENT / "dsa/track.yaml").read_text())["modules"]:
+        (track / folder["folder"]).mkdir()
+    lesson = GOLDEN["dsa-m0-references"]
+    (track / "m0-start-here" / lesson.name).write_text(lesson.read_text())
+    with pytest.raises(ValueError, match="references.trace.json is missing"):
+        read_curriculum(tmp_path)
+
+
+# ── what the learner is sent ──
+
+def test_lesson_content_carries_the_trace_and_hides_the_solution():
+    modules = read_curriculum(CONTENT)
+    lesson = next(lesson for m in modules for lesson in m.lessons if lesson.id == "dbms-m3-sql-injection")
+    body = lesson_content(lesson)
+    assert body["format"] == "v3" and body["format_version"] == "3.1"
+    assert body["worked_scenario"]["trace"]["steps"]
+    assert "solution" not in body["practice_scenario"]
+    assert body["practice_scenario"]["starter"].startswith("import sqlite3")
+
+
+def test_lesson_endpoint_sends_both_scenarios(client):
+    content = client.get("/api/lessons/dsa-m0-references").json()["content"]
+    assert content["format_version"] == "3.1"
+    assert content["worked_scenario"]["trace"]["lane_labels"] == {"main": "Main thread"}
+    assert [t["name"] for t in content["practice_scenario"]["tests"]][0] == "one event"
+    assert "solution" not in content["practice_scenario"]
+
+
+# ── the practice run (server path) ──
+
+def _solution(lesson_id: str) -> str:
+    return _raw(lesson_id)["practice_scenario"]["solution"]
+
+
+@pytest.mark.parametrize("lesson_id", list(GOLDEN))
+def test_practice_run_passes_the_solution(client, lesson_id):
+    r = client.post(f"/api/lessons/{lesson_id}/practice-run", json={"code": _solution(lesson_id)})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["passed"] is True and out["passed_count"] == out["total_count"]
+    assert out["trace"]["type"] == "program_trace"
+
+
+def test_practice_run_of_the_starter_traces_the_first_failure(client):
+    starter = _raw("dsa-m0-references")["practice_scenario"]["starter"]
+    out = client.post("/api/lessons/dsa-m0-references/practice-run", json={"code": starter}).json()
+    assert out["passed"] is False
+    first_failed = next(r["index"] for r in out["results"] if not r["passed"])
+    assert out["trace"]["test_index"] == first_failed
+
+
+@pytest.mark.parametrize("code", ["", "pass", "déf guest_lists(events):\n    return []", "def guest_lists(:"])
+def test_practice_run_bad_code_is_a_result_not_a_500(client, code):
+    r = client.post("/api/lessons/dsa-m0-references/practice-run", json={"code": code})
+    assert r.status_code == 200
+    out = r.json()
+    assert out["passed"] is False and (out["compile_error"] or out["fatal_error"])
+
+
+@pytest.mark.parametrize("body", [{"code": 42}, {"code": "x", "trace_test_index": -1}, {"code": "x", "trace_test_index": 9}, {}])
+def test_practice_run_rejects_bad_requests(client, body):
+    assert client.post("/api/lessons/dsa-m0-references/practice-run", json=body).status_code == 422
+
+
+def test_practice_run_needs_a_practice_scenario(client):
+    assert client.post("/api/lessons/dsa-m0-loops/practice-run", json={"code": "x"}).status_code == 404
+    assert client.post("/api/lessons/no-such-lesson/practice-run", json={"code": "x"}).status_code == 404
+
+
+def test_practice_run_is_paused_on_the_hosted_site(client, monkeypatch):
+    from uuid import uuid4
+
+    from app.auth import optional_student
+    from app.main import app
+
+    monkeypatch.setattr(settings, "app_mode", "hosted")
+    app.dependency_overrides[optional_student] = lambda: str(uuid4())  # a signed-in hosted student
+    try:
+        r = client.post("/api/lessons/dsa-m0-references/practice-run", json={"code": _solution("dsa-m0-references")})
+        assert r.status_code == 503
+    finally:
+        app.dependency_overrides.pop(optional_student, None)
+
+
+INCIDENTS = CONTENT / "backend/m11-incidents"
+
+
+def test_incident_module_traces_show_where_the_stream_is_held():
+    """Step 7a: the 504 module's worked programs end with the result the lessons describe."""
+    blocking = json.loads(trace_path(INCIDENTS / "stream-504-blocking.lesson.yaml").read_text())["result"]
+    runs = dict(blocking["$dict"])
+    assert runs["held"][-1] == "health answered"  # the blocking wait starves the health check
+    assert runs["free"][0] == "health answered"   # the awaited wait lets it answer first
+    measured = json.loads(trace_path(INCIDENTS / "stream-held-measure-first.lesson.yaml").read_text())["result"]
+    assert dict(measured["$dict"]) == {
+        "healthy": "flows",
+        "proxy buffers": "held between app and client",
+        "sync call": "held in the app",
+    }
+
+
+@pytest.mark.parametrize("lesson_id, code", [
+    ("backend-m11-stream-504-blocking", ""),                                         # empty
+    ("backend-m11-stream-504-blocking", "def loop_hogs(spans, limit):\n    return ['réduire ✓']"),  # non-ASCII
+    ("backend-m11-stream-504-blocking", "def loop_hogs(spans, limit):\n    return spans + limit"),  # wrong type
+    ("backend-m11-stream-held-measure-first", ""),
+    ("backend-m11-stream-held-measure-first", "def first_held_hop(hops, budget):\n    return hops['app']"),
+])
+def test_incident_practice_runs_bad_answers_are_results(client, lesson_id, code):
+    r = client.post(f"/api/lessons/{lesson_id}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["passed"] is False
+
+
+@pytest.mark.parametrize("slug", ["stream-504-blocking", "stream-held-measure-first"])
+def test_incident_practice_runs_pass_the_solution(client, slug):
+    raw = yaml.safe_load((INCIDENTS / f"{slug}.lesson.yaml").read_text())
+    code = raw["practice_scenario"]["solution"]
+    out = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code}).json()
+    assert out["passed"] is True and out["passed_count"] == out["total_count"]
+
+
+# ── step 7b: backend M1 (HTTP) in v3.1 ──
+
+HTTP = CONTENT / "backend/m1-http"
+M1_V3_1 = ["http-semantics", "status-codes", "resource-design", "cookies-vs-storage", "asgi-lifecycle", "cors-preflight"]
+
+
+def _result(slug: str):
+    return json.loads(trace_path(HTTP / f"{slug}.lesson.yaml").read_text())["result"]
+
+
+def test_m1_worked_programs_end_with_the_results_the_lessons_describe():
+    """Each walkthrough's last note states a result; the build-time trace must match it."""
+    http = {k: dict(v["$dict"]) for k, v in _result("http-semantics")["$dict"]}
+    assert http["after_patch"] == {"name": "Ana", "city": "Goa", "bio": "hi"}   # PATCH kept name and bio
+    assert http["after_put"] == {"name": "", "city": "Delhi", "bio": ""}        # PUT blanked them
+    status = dict(_result("status-codes")["$dict"])
+    assert status["first"] == 201 and status["again"] == [409, "email already registered"] and status["broken"] == 422
+    routes = dict(_result("resource-design")["$dict"])
+    assert [v for v in routes.values() if v != "ok"] == ["get", "create", "cancel"]
+    assert routes["POST /orders/{id}/cancellation"] == "ok"
+    cookie = dict(_result("cookies-vs-storage")["$dict"])
+    assert cookie["set_cookie"] == "session=s-71; HttpOnly; Path=/; SameSite=lax; Secure"
+    assert (cookie["link_click"], cookie["hidden_form"], cookie["strict_link"]) == (True, False, False)
+    asgi = dict(_result("asgi-lifecycle")["$dict"])
+    assert asgi[False] == [500, None] and asgi[True] == [500, "req-42"]
+    cors = dict(_result("cors-preflight")["$dict"])
+    assert cors["our_app"] == [200, "https://app.example.com"] and cors["other_site"] == [400, None]
+
+
+@pytest.mark.parametrize("slug", M1_V3_1)
+def test_m1_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((HTTP / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]}).json()
+    assert solved["passed"] is True and solved["passed_count"] == solved["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]}).json()
+    assert started["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("http-semantics", ""),                                                                  # empty code
+    ("status-codes", "def loan_status(books, book_id, is_member):\n    return 'créé ✓'"),   # non-ASCII
+    ("resource-design", "def route_for(action, resource):\n    return action + 7"),           # raises TypeError
+    ("cookies-vs-storage", "def missing_flags(set_cookie):\n    return set_cookie.split(None)[9]"),  # raises IndexError
+    ("asgi-lifecycle", "def request_id(incoming):\n    return len(incoming)"),            # returns an int, not a str
+    ("cors-preflight", "def preflight_reply(origin, method):\n    return {}"),               # wrong signature
+])
+def test_m1_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((HTTP / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
+
+
+# ── step 7c: backend M2 (schemas) in v3.1 ──
+
+SCHEMAS = CONTENT / "backend/m2-schemas"
+M2_V3_1 = ["dto-separation", "encoding-formats-compat", "errors", "response-model", "schema-evolution", "validators"]
+
+
+def _plain(value):
+    """A trace result with its `$dict` wrappers turned back into dicts."""
+    if isinstance(value, dict) and "$dict" in value:
+        return {k: _plain(v) for k, v in value["$dict"]}
+    if isinstance(value, list):
+        return [_plain(v) for v in value]
+    return value
+
+
+def _m2_result(slug: str):
+    return _plain(json.loads(trace_path(SCHEMAS / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_m2_worked_programs_end_with_the_results_the_lessons_describe():
+    assert _m2_result("dto-separation") == [201, {"id": 1, "email": "ana@example.com", "status": "pending"}]
+    assert _m2_result("encoding-formats-compat") == {
+        "strict_v1": "extra_forbidden", "tolerant_v1": "ok", "float_total": 0.1 + 0.2, "cents_total": 30}
+    assert _m2_result("errors") == [403, "application/problem+json", "insufficient-funds", "Balance 300, cost 500"]
+    assert _m2_result("response-model") == {
+        "without_model": ["email", "id", "is_admin", "password_hash"], "with_model": ["email", "id"]}
+    assert _m2_result("schema-evolution") == {
+        "old_app": {"full_name": "Ana", "locale": "en"}, "new_app": {"full_name": "Ana Silva", "locale": "pt"}}
+    # needs real annotations in traced code (StrictBool on a subclassed model)
+    assert _m2_result("validators") == {"young": 422, "lax": {"newsletter": True}, "strict": 422}
+
+
+@pytest.mark.parametrize("slug", M2_V3_1)
+def test_m2_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((SCHEMAS / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("dto-separation", ""),                                                                       # empty code
+    ("encoding-formats-compat", "def total_cents(prices):\n    return '三十'"),                     # non-ASCII
+    ("errors", "def next_step(status, problem):\n    return status + problem"),                     # raises TypeError
+    ("response-model", "def public_fields(row, fields):\n    return fields[0]"),                   # returns a str
+    ("schema-evolution", "def read_workout(payload):\n    return payload['missing']"),           # raises KeyError
+    ("validators", "def rsvp_errors(form, extra):\n    return []"),                              # wrong signature
+])
+def test_m2_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((SCHEMAS / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
+
+
+# ── step 7d: backend M3 (dependencies and layers) in v3.1 ──
+
+LAYERS = CONTENT / "backend/m3-di-layers"
+M3_V3_1 = ["depends-tree", "yield-dependencies", "layers-router-service-repo", "pagination-filtering"]
+
+
+def _m3_result(slug: str):
+    return _plain(json.loads(trace_path(LAYERS / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_m3_worked_programs_end_with_the_results_the_lessons_describe():
+    # one lookup per request, a fresh cache per request
+    assert _m3_result("depends-tree") == [{"basket": "basket of rider-7", "audit": "audit by rider-7"}, 1, 2]
+    assert _m3_result("yield-dependencies") == [
+        200, 409, ["open", "commit", "close", "open", "rollback", "close"]]
+    assert _m3_result("layers-router-service-repo") == [{"event": "gig-1", "price": 30}, 409, {"detail": "sold out"}]
+    # OFFSET repeats post 4 after a new post arrives; the cursor does not
+    assert _m3_result("pagination-filtering") == {"page1": [5, 4], "offset_page2": [4, 3], "cursor_page2": [3, 2]}
+
+
+@pytest.mark.parametrize("slug", M3_V3_1)
+def test_m3_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((LAYERS / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("depends-tree", ""),                                                                          # empty code
+    ("yield-dependencies", "def first_stuck(statuses, pool_size, closes_in_finally):\n    return 'ü'"),  # non-ASCII
+    ("layers-router-service-repo", "def to_response(outcome):\n    return outcome['missing']"),    # raises KeyError
+    ("pagination-filtering", "def next_page(rows, after, limit):\n    return sorted(rows) + limit"),  # TypeError
+    ("depends-tree", "def run_counts(graph):\n    return {}"),                                    # wrong signature
+])
+def test_m3_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((LAYERS / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
+
+
+# ── step 7e: backend M4 (asyncio) in v3.1 ──
+
+ASYNCIO = CONTENT / "backend/m4-asyncio"
+M4_V3_1 = ["def-vs-async-def", "gather-timeouts-partial-failure", "async-http-client"]
+
+
+def _m4_result(slug: str):
+    return _plain(json.loads(trace_path(ASYNCIO / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_m4_worked_programs_end_with_the_results_the_lessons_describe():
+    # a blocking call holds the loop; await or a thread lets the health check answer first
+    assert _m4_result("def-vs-async-def") == {
+        "blocking": ["report done", "health ok"],
+        "awaiting": ["health ok", "report done"],
+        "thread": ["health ok", "report done"]}
+    assert _m4_result("gather-timeouts-partial-failure") == [
+        "page failed: RuntimeError", {"data": ["flights", "hotels"], "warnings": ["RuntimeError", "TimeoutError"]}]
+    # the GET is retried once after a 503; the POST times out once and is not retried
+    assert _m4_result("async-http-client") == {"status": 200, "charge": 504, "hits": {"GET": 2, "POST": 1}}
+
+
+@pytest.mark.parametrize("slug", M4_V3_1)
+def test_m4_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((ASYNCIO / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("def-vs-async-def", ""),                                                                     # empty code
+    ("gather-timeouts-partial-failure", "def page_response(results):\n    return ['天気', 200]"),  # non-ASCII
+    ("async-http-client", "def may_retry(method, has_key, outcome):\n    return method + 1"),      # TypeError
+    ("def-vs-async-def", "async def health_wait(routes):\n    return 0"),                         # async def answer: awaited, returns 0
+])
+def test_m4_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((ASYNCIO / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
+
+
+# ── step 7f: backend M5 (persistence) in v3.1 ──
+
+PERSISTENCE = CONTENT / "backend/m5-persistence"
+M5_V3_1 = ["transactions-acid", "lost-update-locking", "write-skew-isolation", "replication-read-your-writes",
+           "indexes-btree-lsm", "n-plus-one", "session-per-request"]
+
+
+def _m5_result(slug: str):
+    return _plain(json.loads(trace_path(PERSISTENCE / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_m5_worked_programs_end_with_the_results_the_lessons_describe():
+    # autocommit keeps the debit; one transaction rolls it back
+    assert _m5_result("transactions-acid") == {
+        "autocommit": ["failed: no wallet 'bne'", {"ana": 70, "ben": 0}],
+        "one transaction": ["failed: no wallet 'bne'", {"ana": 100, "ben": 0}]}
+    assert _m5_result("lost-update-locking") == {
+        "blind": {"units": 7, "codes": [200, 200]},
+        "atomic": {"units": 9, "codes": [200, 200]},
+        "optimistic": {"units": 7, "codes": [200, 409]}}
+    assert _m5_result("write-skew-isolation") == {
+        "snapshot": {"log": {"ana": "committed", "ben": "committed"}, "on call": 0},
+        "serializable": {"log": {"ana": "committed", "ben": "aborted, retried"}, "on call": 1}}
+    assert _m5_result("replication-read-your-writes") == {
+        "plain": ["follower", "Sam"], "token": ["leader", "Sam Lee"], "caught up": ["follower", "Sam Lee"]}
+    plans = _m5_result("indexes-btree-lsm")
+    assert plans["email ="].startswith("SEARCH users USING INDEX by_email")
+    assert plans["lower(email) ="] == plans["LIKE '%...'"] == plans["active only"] == "SCAN users"
+    assert plans["tenant, active"].startswith("SEARCH users USING INDEX by_tenant")
+    assert plans["covered"].startswith("SEARCH users USING COVERING INDEX by_tenant")
+    # 1 + 5 lazy loads, against 1 + 1 with selectinload
+    assert _m5_result("n-plus-one") == {"lazy": {"items": [1] * 5, "queries": 6},
+                                        "eager": {"items": [1] * 5, "queries": 2}}
+    assert _m5_result("session-per-request") == {
+        "commit per row": ["409 duplicate", ["a@example.com", "b@example.com"]],
+        "commit once": ["409 duplicate", []]}
+
+
+@pytest.mark.parametrize("slug", M5_V3_1)
+def test_m5_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((PERSISTENCE / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("transactions-acid", ""),                                                                   # empty code
+    ("replication-read-your-writes", "def choose(followers, min_position):\n    return 'フォロワー'"),  # non-ASCII
+    ("lost-update-locking", "def replay(qty, version, writes):\n    return qty + 'x'"),            # TypeError
+    ("n-plus-one", "def query_count(parents, collections, strategy):\n    return 1 / 0"),          # ZeroDivisionError
+    ("indexes-btree-lsm", "def usable_columns(index, equal, ranged)\n    return 0"),             # SyntaxError
+])
+def test_m5_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((PERSISTENCE / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
+
+
+AUTH = CONTENT / "backend/m6-auth-security"
+M6_V3_1 = ["sessions-and-tokens", "authz-rbac-idor", "refresh-rotation", "csrf-and-secure-headers",
+           "xss", "oauth2"]
+
+
+def _m6_result(slug: str):
+    return _plain(json.loads(trace_path(AUTH / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_m6_worked_programs_end_with_the_results_the_lessons_describe():
+    # all four flags; 200 signed in, 401 after logout, 401 once the TTL passes
+    assert _m6_result("sessions-and-tokens") == {
+        "set_cookie": "sid=sid-1; HttpOnly; Max-Age=1800; SameSite=Lax; Secure",
+        "codes": [200, 401, 401]}
+    assert _m6_result("authz-rbac-idor") == {
+        "naive": [200, 200, 200, 200, 404], "guarded": [200, 403, 200, 404, 404], "approve": 403}
+    # only reuse detection stops the thief who refreshed first
+    assert _m6_result("refresh-rotation") == {
+        "rotation only": {"thief": 200, "real app": 400, "thief next": 200},
+        "with detection": {"thief": 200, "real app": 400, "thief next": 400}}
+    assert _m6_result("csrf-and-secure-headers") == {
+        "codes": [200, 403, 403, 403, 200, 401],
+        "headers": {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"}}
+    xss = _m6_result("xss")
+    assert xss["unsafe"]["tag"].count("</script>") == 3
+    assert xss["encoded"] == {
+        "body": "<p>&lt;img src=x onerror=steal()&gt;</p>",
+        "attr": '<input value="&quot; autofocus onfocus=&quot;steal()">',
+        "tag": '<script>d = "\\u003c/script>\\u003cscript>steal()\\u003c/script>"</script>'}
+    assert _m6_result("oauth2") == ["invalid_grant", "tokens", "invalid_grant"]
+
+
+@pytest.mark.parametrize("slug", M6_V3_1)
+def test_m6_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((AUTH / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("sessions-and-tokens", ""),                                                     # empty code
+    ("xss", "def escape_html(text):\n    return 'エスケープ済み'"),                        # non-ASCII
+    ("authz-rbac-idor", "def status(user, doc, action):\n    return user + 1"),     # TypeError
+    ("refresh-rotation", "def replay(tokens):\n    return 1 / 0"),                  # ZeroDivisionError
+    ("oauth2", "def exchange(stored, req)\n    return 'ok'"),                       # SyntaxError
+])
+def test_m6_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((AUTH / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
+
+
+CACHING = CONTENT / "backend/m7-caching"
+M7_V3_1 = ["cache-aside", "stampede-and-ttl"]
+
+
+def _m7_result(slug: str):
+    return _plain(json.loads(trace_path(CACHING / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_m7_worked_programs_end_with_the_results_the_lessons_describe():
+    # [row, SQL reads]: miss, hit, other city, miss after DEL, missing row not cached,
+    # new row read at once, expiry after the 300 s TTL
+    assert _m7_result("cache-aside") == [
+        [{"bikes": 4}, 1], [{"bikes": 4}, 0], [{"bikes": 9}, 1], [{"bikes": 2}, 1],
+        [None, 1], [{"bikes": 6}, 1], [{"bikes": 2}, 1]]
+    # five concurrent misses: five loads without the lock, one with it
+    assert _m7_result("stampede-and-ttl") == {
+        "plain": 5, "single flight": 1, "jittered ttls": [65, 62, 66, 70, 60]}
+
+
+@pytest.mark.parametrize("slug", M7_V3_1)
+def test_m7_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((CACHING / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("cache-aside", ""),                                                             # empty code
+    ("stampede-and-ttl", "def db_calls(arrivals, load_time, single_flight):\n    return 'ロード'"),  # non-ASCII
+    ("cache-aside", "def db_reads(events, ttl):\n    return events + 1"),           # TypeError
+    ("stampede-and-ttl", "def db_calls(arrivals, load_time, single_flight):\n    return 1 / 0"),  # ZeroDivisionError
+    ("cache-aside", "def db_reads(events, ttl)\n    return 0"),                     # SyntaxError
+])
+def test_m7_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((CACHING / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
+
+
+RATE = CONTENT / "backend/m8-rate-limiting"
+M8_V3_1 = ["rate-limit-algorithms", "redis-rate-limiter", "locks-leases-fencing",
+           "timeouts-retries-backoff"]
+
+
+def _m8_result(slug: str):
+    return _plain(json.loads(trace_path(RATE / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_m8_worked_programs_end_with_the_results_the_lessons_describe():
+    # 3 at 9 s and 3 at 11 s, limit 3 per 10 s: 6, 4 and 3 get through
+    assert _m8_result("rate-limit-algorithms") == {
+        "fixed window": [200] * 6,
+        "token bucket": [200, 200, 200, 200, 429, 429],
+        "sliding log": [200, 200, 200, 429, 429, 429]}
+    assert _m8_result("redis-rate-limiter") == {
+        "get then set": 10, "incr": 3, "at 61 s": 200, "at 61 s, expire lost": 429}
+    assert _m8_result("locks-leases-fencing") == {
+        "no fencing": ["written", "written", "deleted", "from a", "free"],
+        "fenced": ["written", "rejected", "kept", "from b", "held"]}
+    assert _m8_result("timeouts-retries-backoff") == [
+        {"status": 422, "attempts": 1, "waits ms": []},
+        {"status": 200, "attempts": 3, "waits ms": [30, 77]},
+        {"status": "timeout", "attempts": 1, "waits ms": []},
+        0]
+
+
+@pytest.mark.parametrize("slug", M8_V3_1)
+def test_m8_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((RATE / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("rate-limit-algorithms", ""),                                                   # empty code
+    ("locks-leases-fencing", "def accepted(writes):\n    return ['受理']"),               # non-ASCII
+    ("redis-rate-limiter", "def send_codes(requests, limit, window):\n    return requests + 1"),  # TypeError
+    ("timeouts-retries-backoff", "def attempts_sent(calls, max_tries, budget):\n    return 1 / 0"),  # ZeroDivisionError
+    ("rate-limit-algorithms", "def admit(times, limit, window)\n    return []"),   # SyntaxError
+])
+def test_m8_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((RATE / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
+
+
+QUEUES = CONTENT / "backend/m9-background-queues"
+M9_V3_1 = ["background-tasks-202", "durable-execution", "retries-dlq-at-least-once",
+           "transactional-outbox"]
+
+
+def _m9_result(slug: str):
+    return _plain(json.loads(trace_path(QUEUES / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_m9_worked_programs_end_with_the_results_the_lessons_describe():
+    # the durable job goes pending -> done; the in-process one is lost on restart
+    # (test_m9_restart_is_what_loses_the_in_process_job checks the cause)
+    assert _m9_result("background-tasks-202") == [
+        [202, {"Location": "/jobs/job-1"}],
+        [200, {"term": "spring", "status": "pending"}],
+        [200, {"term": "spring", "status": "done", "url": "/files/job-1.pdf"}],
+        [404, {"detail": "no such job"}],
+        [200, {"term": "summer", "status": "pending"}]]
+    # restarting from the top debits twice; replaying history debits once
+    assert _m9_result("durable-execution") == {
+        "restart from the top": ["fraud check", "debit buyer 40", "fraud check",
+                                "debit buyer 40", "credit seller 40"],
+        "replay from history": ["fraud check", "debit buyer 40", "credit seller 40"]}
+    assert _m9_result("retries-dlq-at-least-once") == {
+        "no dedupe": {"sent": ["ana@example.com", "ana@example.com", "ben@example.org"],
+                      "dead letters": ["m-2"], "deliveries": 6},
+        "dedupe": {"sent": ["ana@example.com", "ben@example.org"],
+                   "dead letters": ["m-2"], "deliveries": 6}}
+    # plot 2's failed insert rolls back its outbox row; evt-1 is published twice
+    assert _m9_result("transactional-outbox") == {
+        "plots": [{"$tuple": [1]}], "published": ["evt-1", "evt-1"], "consumer handles": ["evt-1"]}
+
+
+def test_m9_restart_is_what_loses_the_in_process_job():
+    # without the restart line, the in-process worker runs the summer job
+    raw = yaml.safe_load((QUEUES / "background-tasks-202.lesson.yaml").read_text())
+    code = raw["worked_scenario"]["code"]
+    assert "    in_memory.clear()" in code
+    ns: dict = {}
+    exec(code.replace("    in_memory.clear()", "    pass  #"), ns)
+    assert ns["main"]()[-1] == [200, {"term": "summer", "status": "done",
+                                      "url": "/files/job-2.pdf"}]
+
+
+@pytest.mark.parametrize("slug", M9_V3_1)
+def test_m9_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((QUEUES / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("background-tasks-202", ""),                                                    # empty code
+    ("retries-dlq-at-least-once", "def deliveries(events, max_attempts):\n    return ['配達']"),  # non-ASCII
+    ("durable-execution", "def replay(history, steps):\n    return history + 1"),     # TypeError
+    ("transactional-outbox", "def relay_once(outbox, publishes_ok):\n    return 1 / 0"),  # ZeroDivisionError
+    ("background-tasks-202", "def run_ops(ops)\n    return []"),                     # SyntaxError
+])
+def test_m9_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((QUEUES / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
+
+
+GENAI_INCIDENTS = CONTENT / "genai/m12-incidents"
+M12_V3_1 = ["agent-loop-no-exit", "embedding-model-mismatch", "lost-tool-call",
+            "pgvector-filter-few-rows"]
+
+
+def _genai_m12_result(slug: str):
+    return _plain(json.loads(trace_path(GENAI_INCIDENTS / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_genai_m12_worked_programs_end_with_the_results_the_lessons_describe():
+    # plain edges both ways hit the limit; a conditional edge ends after 3 steps
+    assert _genai_m12_result("agent-loop-no-exit") == [
+        "GraphRecursionError('5 model calls')", "answered after 3 steps"]
+    # a model b query matches the wrong article with no error; the guard refuses it
+    assert _genai_m12_result("embedding-model-mismatch") == {
+        "query with model b": "delays", "query with model a": "refunds",
+        "model b, guarded": "refused: index uses model_a"}
+    # overwrite leaves the tool result alone; add_messages keeps the pairing
+    assert _genai_m12_result("lost-tool-call") == {
+        "no reducer": [["tool"], "rejected: tool result with no tool call"],
+        "add_messages": [["user", "assistant", "tool"], "accepted"]}
+    # 1 row in 10 matches and ef_search is 40: 4 rows unless the scan goes on
+    assert _genai_m12_result("pgvector-filter-few-rows") == {
+        "iterative off": {"rows": [3, 13, 23, 33], "scanned": 40},
+        "iterative on": {"rows": [3, 13, 23, 33, 43], "scanned": 80},
+        "on, max_scan 40": {"rows": [3, 13, 23, 33], "scanned": 40}}
+
+
+def test_genai_m12_the_edge_is_what_loops_and_the_reducer_is_what_drops():
+    # swapping one routing function, or one reducer, changes the outcome
+    loop = yaml.safe_load((GENAI_INCIDENTS / "agent-loop-no-exit.lesson.yaml").read_text())
+    ns: dict = {}
+    exec(loop["worked_scenario"]["code"], ns)
+    assert ns["run"](ns["tools_or_end"], limit=10) == "answered after 3 steps"
+    with pytest.raises(ns["GraphRecursionError"]):
+        ns["run"](ns["both_ways"], limit=1000)
+    lost = yaml.safe_load((GENAI_INCIDENTS / "lost-tool-call.lesson.yaml").read_text())
+    ns = {}
+    exec(lost["worked_scenario"]["code"], ns)
+    assert ns["run"](ns["overwrite"])[1].startswith("rejected")
+    assert ns["run"](ns["add_messages"])[1] == "accepted"
+
+
+@pytest.mark.parametrize("slug", M12_V3_1)
+def test_genai_m12_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((GENAI_INCIDENTS / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("agent-loop-no-exit", ""),                                                       # empty code
+    ("lost-tool-call", "def add_messages(left, right):\n    return [{'id': 'm1', 'text': '水やり'}]"),  # non-ASCII
+    ("embedding-model-mismatch", "def search(index, query, k):\n    return query['vec'] + 1"),  # TypeError
+    ("pgvector-filter-few-rows", "def filtered_search(rows, shelf, limit, settings):\n    return 1 / 0"),  # ZeroDivisionError
+    ("agent-loop-no-exit", "def trace_route(replies, limit)\n    return []"),        # SyntaxError
+    ("agent-loop-no-exit", "def trace_route(replies, limit):\n    while True:\n        pass"),  # never returns
+])
+def test_genai_m12_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((GENAI_INCIDENTS / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
+
+
+GENAI_PROJECTS = CONTENT / "genai/m13-projects"
+M13_V3_1 = ["rag-service", "streaming-chat-memory", "ai-in-existing-service",
+            "ingestion-pipeline"]
+
+
+def _genai_m13_result(slug: str):
+    return _plain(json.loads(trace_path(GENAI_PROJECTS / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def _genai_m13_worked(slug: str) -> dict:
+    raw = yaml.safe_load((GENAI_PROJECTS / f"{slug}.lesson.yaml").read_text())
+    ns: dict = {}
+    exec(raw["worked_scenario"]["code"], ns)
+    return ns
+
+
+def test_genai_m13_worked_programs_end_with_the_results_the_lessons_describe():
+    # no chunk passes 0.9; 0.8 keeps chunk 1; 0.7 sends 1 and 2 and the reply cites 5
+    assert _genai_m13_result("rag-service") == [
+        "I don't know: no source matched", "Unlock it with the app [1].",
+        "retracted: cites [5], never sent"]
+    # the dropped stream saves nothing; the full one saves the question and reply
+    assert _genai_m13_result("streaming-chat-memory") == [
+        "client left; 1 of 3 sent", ["system"], "saved: Hola means hello.", 3]
+    # the timeout and the unlisted label both fall back to the old rules
+    assert _genai_m13_result("ai-in-existing-service") == [
+        ["billing", "model"], ["general", "rules: model timed out"],
+        ["general", "rules: label not allowed"]]
+    # 2 docs make 4 chunks; one edit re-embeds 2; the removed doc leaves the store
+    assert _genai_m13_result("ingestion-pipeline") == [4, 2, ["parking"]]
+
+
+def test_genai_m13_the_checks_are_what_change_the_outcome():
+    # a reply with only known citations is sent; an unchanged doc embeds nothing
+    rag = _genai_m13_worked("rag-service")
+    assert rag["answer"](0.0).startswith("retracted")
+    assert rag["answer"](0.75) == "Unlock it with the app [1]."
+    ingest = _genai_m13_worked("ingestion-pipeline")
+    store, calls = {}, []
+    docs = {"a": "one two three four five"}
+    ingest["ingest"](docs, store, calls)
+    first = len(calls)
+    ingest["ingest"](docs, store, calls)
+    assert first == 2 and len(calls) == first
+    assert ingest["chunks"]("") == [] and ingest["chunks"]("   ") == []
+    triage = _genai_m13_worked("ai-in-existing-service")
+    assert triage["triage"]("reset my password over VPN") == ["access", "rules: model timed out"]
+    # a reply with no citation is retracted, not shown without a source
+    rag["model"] = lambda prompt: "Unlock it with the app."
+    assert rag["answer"](0.8) == "retracted: no source cited"
+
+
+@pytest.mark.parametrize("slug", M13_V3_1)
+def test_genai_m13_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((GENAI_PROJECTS / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("rag-service", ""),                                                              # empty code
+    ("streaming-chat-memory", "def trim(memory, budget):\n    return [{'role': 'user', 'text': 'こんにちは'}]"),  # non-ASCII
+    ("ai-in-existing-service", "def safe_tags(reply, allowed, limit):\n    return reply + 1"),  # TypeError
+    ("ingestion-pipeline", "def chunk(text, size, overlap):\n    return 1 / 0"),     # ZeroDivisionError
+    ("rag-service", "def check_citations(reply, sent)\n    return 'ok'"),            # SyntaxError
+    ("ingestion-pipeline", "def chunk(text, size, overlap):\n    while True:\n        pass"),  # never returns
+])
+def test_genai_m13_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((GENAI_PROJECTS / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False

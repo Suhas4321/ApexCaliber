@@ -1,0 +1,282 @@
+slug: lab-fencing-pr-inventory
+lc: 9890
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch three distributed locking bugs in a warehouse inventory PR: lease missing TTL expiry, storage commit missing fencing token comparison, and blind lock deletion stealing active peers' leases."
+  brute_force: "Testing only Worker A acquire -> commit -> release sequentially."
+  brute_force_complexity: "Deadlocks forever if Worker A crashes before releasing, accepts delayed zombie writes, and breaks mutual exclusion on stale release."
+  key_insight: "Bind `ex=LEASE_TTL` on `r.set`, verify `WHERE id = 'inv' AND last_fence < ?` atomically in SQL commit, and verify `r.get(key) == f'{worker}:{fence_token}'` before `r.delete(key)`."
+  real_world: "Warehouse stock reconciliation jobs running across distributed workers."
+statement:
+  clean: |-
+    An AI-assisted pull request implements distributed worker leases for warehouse inventory reconciliation (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: when an inventory worker crashed mid-batch, the lock stayed wedged forever; even when expired, slow paused workers double-shipped stock and blindly deleted replacement locks.
+  trigger_keywords:
+  - "warehouse inventory"
+  - "leases"
+  examples:
+  - input: 'Worker A acquires (fence 1), advance 35s, Worker B acquires (fence 2) and commits, stale A attempts commit and release'
+    output: 'B acquires 201 and commits; stale A fails 409 on both commit and release; total_shipped stays 100'
+    explanation: Leases recover past 30s, fencing blocks zombie writes, and release verifies current holder.
+  constraints:
+  - "Unreleased worker leases expire cleanly after 30 seconds so another worker can acquire cleanly"
+  - "Storage commits reject stale or lower fencing tokens with 409 without mutating inventory totals"
+  - "Releasing with an outdated worker token fails with 409 without stealing the active holder's lease"
+constraint_quiz:
+  prompt: Why couldn't Worker B acquire `lease:inv` even after waiting `35s` in the starter PR?
+  options:
+  - "Because `r.set('lease:inv', ..., nx=True)` omitted `ex=LEASE_TTL`, leaving the lock permanently without expiration"
+  - "Because Redis deletes keys after 30s only when `release` runs"
+  - "Because `r.incr` locked `lease:inv`"
+  answer: 0
+  explanation: "Without an explicit `ex` TTL, a crashed worker leaves its `NX` lock key alive indefinitely."
+pattern_quiz:
+  prompt: Why did Worker C manage to acquire `lease:inv` while Worker B hadn't released it yet?
+  options:
+  - "Because stale Worker A called `await r.delete('lease:inv')` without comparing the lock's owner+fence value first"
+  - "Because `r.set(..., ex=30)` expired in 1 second"
+  - "Because SQLite `UPDATE` deletes Redis keys"
+  answer: 0
+  explanation: "Blind `delete` clears whichever worker holds the lock right now, destroying mutual exclusion."
+function:
+  name: app
+starter_code: |
+  import redis.asyncio as redis
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+  import labdb
+
+  app = FastAPI()
+  r = redis.Redis(decode_responses=True)
+  LEASE_TTL = 30
+
+
+  class AcquireIn(BaseModel):
+      worker: str
+
+
+  class CommitIn(BaseModel):
+      worker: str
+      fence_token: int
+      units: int
+
+
+  class ReleaseIn(BaseModel):
+      worker: str
+      fence_token: int
+
+
+  @app.post("/locks/inv/acquire", status_code=201)
+  async def acquire_inv(body: AcquireIn):
+      if await r.exists("lease:inv"):
+          raise HTTPException(409, detail="lease currently held")
+      fence = await r.incr("fence:inv")
+      holder = f"{body.worker}:{fence}"
+      if not await r.set("lease:inv", holder, nx=True):
+          raise HTTPException(409, detail="lease contention")
+      return {"worker": body.worker, "fence_token": fence}
+
+
+  @app.post("/inventory/commit")
+  async def commit_inv(body: CommitIn):
+      async with labdb.transaction() as tx:
+          rc = await tx.execute(
+              "UPDATE inv_state SET last_fence = ?, total_shipped = total_shipped + ? WHERE id = 'inv'",
+              (body.fence_token, body.units),
+          )
+          if rc == 0:
+              raise HTTPException(409, detail="stale fencing token")
+      return {"committed": True, "fence_token": body.fence_token}
+
+
+  @app.post("/locks/inv/release")
+  async def release_inv(body: ReleaseIn):
+      cur = await r.get("lease:inv")
+      if cur is None:
+          raise HTTPException(409, detail="no lease to release")
+      await r.delete("lease:inv")
+      return {"released": True}
+hints:
+- "Test three failure scenarios: acquiring after 35s when A didn't release, stale commit after B committed, and stale release while B holds the lease."
+- "Check lease lifetime configuration, monotonic storage validation on commit, and holder verification before releasing; see the Docs tab."
+- "Pass `ex=LEASE_TTL` in `acquire_inv`, add `AND last_fence < ?` with `body.fence_token` in `commit_inv`, and verify `cur != f\"{body.worker}:{body.fence_token}\"` before deleting in `release_inv`."
+solution:
+  code: |
+    import redis.asyncio as redis
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    LEASE_TTL = 30
+
+
+    class AcquireIn(BaseModel):
+        worker: str
+
+
+    class CommitIn(BaseModel):
+        worker: str
+        fence_token: int
+        units: int
+
+
+    class ReleaseIn(BaseModel):
+        worker: str
+        fence_token: int
+
+
+    @app.post("/locks/inv/acquire", status_code=201)
+    async def acquire_inv(body: AcquireIn):
+        if await r.exists("lease:inv"):
+            raise HTTPException(409, detail="lease currently held")
+        fence = await r.incr("fence:inv")
+        holder = f"{body.worker}:{fence}"
+        if not await r.set("lease:inv", holder, nx=True, ex=LEASE_TTL):
+            raise HTTPException(409, detail="lease contention")
+        return {"worker": body.worker, "fence_token": fence}
+
+
+    @app.post("/inventory/commit")
+    async def commit_inv(body: CommitIn):
+        async with labdb.transaction() as tx:
+            rc = await tx.execute(
+                "UPDATE inv_state SET last_fence = ?, total_shipped = total_shipped + ? WHERE id = 'inv' AND last_fence < ?",
+                (body.fence_token, body.units, body.fence_token),
+            )
+            if rc == 0:
+                raise HTTPException(409, detail="stale fencing token")
+        return {"committed": True, "fence_token": body.fence_token}
+
+
+    @app.post("/locks/inv/release")
+    async def release_inv(body: ReleaseIn):
+        cur = await r.get("lease:inv")
+        if cur != f"{body.worker}:{body.fence_token}":
+            raise HTTPException(409, detail="lease not held by caller token")
+        await r.delete("lease:inv")
+        return {"released": True}
+  explanation: "Adding `ex=LEASE_TTL`, enforcing `AND last_fence < ?` in storage SQL, and comparing the caller `{worker}:{fence_token}` value before `delete` closes all three distributed lock hazards."
+  time: O(1)
+  space: O(1)
+pitch_script: "I fixed three distributed locking defects in the warehouse PR: added `ex=30` to `r.set` so crashed holders expire cleanly, added `AND last_fence < ?` to SQL commit to block zombie writes, and compared `{worker}:{fence_token}` before `r.delete` so expired holders cannot revoke active leases."
+twist:
+  lc: 9889
+  title: Implement fintech payout coordinator leases, fencing, and safe release from scratch
+  why: Building the entire lease + fence + safe release trio reinforces every distributed coordination edge case.
+review:
+  base_code: |
+    import redis.asyncio as redis
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    LEASE_TTL = 30
+
+
+    class AcquireIn(BaseModel):
+        worker: str
+
+
+    class CommitIn(BaseModel):
+        worker: str
+        fence_token: int
+        units: int
+
+
+    class ReleaseIn(BaseModel):
+        worker: str
+        fence_token: int
+
+
+    @app.post("/locks/inv/acquire", status_code=201)
+    async def acquire_inv(body: AcquireIn):
+        if await r.exists("lease:inv"):
+            raise HTTPException(409, detail="lease currently held")
+        fence = await r.incr("fence:inv")
+        holder = f"{body.worker}:{fence}"
+        if not await r.set("lease:inv", holder, nx=True, ex=LEASE_TTL):
+            raise HTTPException(409, detail="lease contention")
+        return {"worker": body.worker, "fence_token": fence}
+
+
+    @app.post("/inventory/commit")
+    async def commit_inv(body: CommitIn):
+        async with labdb.transaction() as tx:
+            rc = await tx.execute(
+                "UPDATE inv_state SET last_fence = ?, total_shipped = total_shipped + ? WHERE id = 'inv' AND last_fence < ?",
+                (body.fence_token, body.units, body.fence_token),
+            )
+            if rc == 0:
+                raise HTTPException(409, detail="stale fencing token")
+        return {"committed": True, "fence_token": body.fence_token}
+
+
+    @app.post("/locks/inv/release")
+    async def release_inv(body: ReleaseIn):
+        cur = await r.get("lease:inv")
+        if cur != f"{body.worker}:{body.fence_token}":
+            raise HTTPException(409, detail="lease not held by caller token")
+        await r.delete("lease:inv")
+        return {"released": True}
+bugs:
+- line: 32
+  label: Lock acquisition omits ex=LEASE_TTL leaving crashed holders wedged forever
+  fails: crashed lease expires after 30s so B can acquire
+- line: 41
+  label: Inventory commit omits AND last_fence < ? letting zombie tokens double-write
+  fails: zombie commit fails 409 after B commits higher fence
+- line: 52
+  label: Release checks cur is None instead of verifying {worker}:{fence_token}, deleting B's live lock
+  fails: stale release fails 409 without stealing B's active lease
+lab:
+  domain: warehouse inventory
+  fixtures: [fake_redis, sqlite]
+  schema_sql: |
+    CREATE TABLE inv_state (
+        id TEXT PRIMARY KEY,
+        last_fence INTEGER NOT NULL,
+        total_shipped INTEGER NOT NULL
+    );
+  seed_sql: |
+    INSERT INTO inv_state (id, last_fence, total_shipped) VALUES ('inv', 0, 0);
+  rules: []
+  scenarios:
+  - name: crashed lease expires after 30s so B can acquire
+    steps:
+    - request: {method: POST, path: /locks/inv/acquire, body: {worker: A}}
+      expect: {status: 201, json_equals: {worker: A, fence_token: 1}}
+    - advance: 35
+    - request: {method: POST, path: /locks/inv/acquire, body: {worker: B}}
+      expect: {status: 201, json_equals: {worker: B, fence_token: 2}}
+  - name: zombie commit fails 409 after B commits higher fence
+    steps:
+    - request: {method: POST, path: /locks/inv/acquire, body: {worker: A}}
+      expect: {status: 201}
+    - advance: 35
+    - request: {method: POST, path: /locks/inv/acquire, body: {worker: B}}
+      expect: {status: 201}
+    - request: {method: POST, path: /inventory/commit, body: {worker: B, fence_token: 2, units: 100}}
+      expect: {status: 200}
+    - request: {method: POST, path: /inventory/commit, body: {worker: A, fence_token: 1, units: 100}}
+      expect: {status: 409}
+    db_expect:
+    - sql: SELECT last_fence, total_shipped FROM inv_state WHERE id = 'inv'
+      rows: [[2, 100]]
+  - name: stale release fails 409 without stealing B's active lease
+    steps:
+    - request: {method: POST, path: /locks/inv/acquire, body: {worker: A}}
+      expect: {status: 201}
+    - advance: 35
+    - request: {method: POST, path: /locks/inv/acquire, body: {worker: B}}
+      expect: {status: 201}
+    - request: {method: POST, path: /locks/inv/release, body: {worker: A, fence_token: 1}}
+      expect: {status: 409}
+    - request: {method: POST, path: /locks/inv/acquire, body: {worker: C}}
+      expect: {status: 409}

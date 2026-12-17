@@ -1,0 +1,352 @@
+id: backend-m4-async-http-client
+track: backend
+module: backend-m4
+title: "Async HTTP clients: reuse pools, timeouts, and safe retries"
+summary: "Create one shared httpx.AsyncClient instead of opening and leaking a new client per request, set explicit connect/read timeouts, and retry only idempotent calls like GET or requests carrying an idempotency key."
+tier: B
+level: builder
+fast_track: false
+position: 3
+minutes: 7
+prereqs: [backend-m4-def-vs-async-def]
+as_of: "2026-12"
+sources:
+- title: 'HTTPX docs, "Async Support" (undated page, read 16 Dec 2026)'
+  url: https://www.python-httpx.org/async/
+- title: 'HTTPX docs, "Timeouts" (undated page, read 16 Dec 2026)'
+  url: https://www.python-httpx.org/advanced/timeouts/
+
+lifecycle: handler
+lifecycle_note: Outbound HTTP calls inside an async handler share a pooled AsyncClient and enforce explicit timeouts.
+
+question: "Why does creating `httpx.AsyncClient()` inside every route leak sockets and slow down TLS—and why is retrying a timed-out `POST /charge` dangerous?"
+
+idea:
+  text: |-
+    An `httpx.AsyncClient` owns a **connection pool** (`max_connections=100`, `max_keepalive_connections=20` by default). Creating a new `AsyncClient()` on every incoming request throws away TCP/TLS reuse and, if you forget `await client.aclose()` or `async with`, leaks sockets until the worker hits file-descriptor limits.
+
+    Share **one** `AsyncClient` across requests (initialized at app setup or via lifespan and closed with `await client.aclose()` on shutdown), and configure an explicit **`httpx.Timeout`** (`connect`, `read`, `write`, `pool`) rather than disabling timeouts (`timeout=None`).
+
+    Only retry transient failures or timeouts on **idempotent** operations—like `GET` or requests carrying an explicit `Idempotency-Key`. A timed-out `POST` without an idempotency key may already have succeeded on the remote server, so retrying it risks double-charging a customer.
+  figure:
+    kind: table
+    alt: "AsyncClient patterns: new client per request without closing leaks sockets and loses connection pooling; shared AsyncClient with Timeout reuses keep-alive connections and retries only idempotent calls."
+    caption: "Share one AsyncClient, configure Timeout, and guard retries by idempotency."
+    tables:
+    - title: "outbound HTTP client choices"
+      columns: [pattern, pool reuse, risk]
+      highlight: [risk]
+      rows:
+      - cells: ["new AsyncClient() unclosed", "none", "socket exhaustion + slow TLS"]
+      - cells: ["AsyncClient(timeout=None)", "shared if reused", "hung downstream pins handler"]
+      - cells: ["shared AsyncClient + Timeout", "keep-alive pool", "safe if retries stay idempotent"]
+
+analogy:
+  text: |-
+    Imagine a clinic calling a lab courier every ten minutes. If the desk installs a brand-new phone line for each call and never hangs up (`AsyncClient()` per request without `aclose()`), the switchboard fills up with open dead lines.
+
+    Keeping one dedicated line open (`shared AsyncClient`) lets calls go through immediately, and if a courier's line goes quiet mid-order (`Timeout`), you check whether an order went through before placing a second delivery (`POST`).
+  breaks: A telephone line carries one voice at a time; an `httpx.AsyncClient` connection pool multiplexes concurrent coroutines over up to `max_connections` pooled sockets safely.
+
+example:
+  text: |-
+    In an e-commerce payment service, one shared `httpx.AsyncClient(timeout=httpx.Timeout(0.3, connect=0.1))` serves all routes instead of allocating a new client per request.
+
+    A `GET /payments/{id}/status` lookup retries once on `httpx.TimeoutException` or `503` because reading status is idempotent, whereas `POST /payments/charge` does not retry blindly on timeout and returns `504` (or sends an explicit `Idempotency-Key`).
+  figure:
+    kind: flow
+    alt: "Handler uses shared AsyncClient with Timeout(0.3). A GET status check retries once on 503 or TimeoutException and succeeds; a POST charge without an idempotency key does not blind-retry and returns 502 or 504 safely."
+    caption: "Share the pool; retry only idempotent calls."
+    motion: dot
+    nodes:
+    - {id: cl, label: Shared AsyncClient, sub: "Timeout(0.3)"}
+    - {id: gt, label: GET /status, sub: "safe -> retry 1x", accent: true}
+    - {id: ps, label: POST /charge, sub: no blind retry}
+    - {id: ok, label: Safe reply, sub: "200 or 502/504"}
+    edges:
+    - {from: cl, to: gt}
+    - {from: cl, to: ps}
+    - {from: gt, to: ok}
+    - {from: ps, to: ok}
+
+annotated_example:
+  title: Shared AsyncClient with timeouts and safe retries
+  domain: e-commerce payments
+  lines:
+  - code: "import httpx"
+  - code: "from fastapi import FastAPI, HTTPException"
+  - code: "app = FastAPI()"
+  - code: "TIMEOUT = httpx.Timeout(0.3, connect=0.1)"
+    note: Enforces explicit connect and read/write/pool budgets.
+  - code: "CLIENT = httpx.AsyncClient(timeout=TIMEOUT)"
+    note: One shared pool reused across requests instead of per-call.
+  - code: "@app.get(\"/payments/{pid}/status\")"
+    note: Safe idempotent GET may retry once on transient failure.
+  - code: "async def payment_status(pid: str):"
+  - code: "    for attempt in range(2):"
+  - code: "        try:"
+  - code: "            resp = await CLIENT.get("
+  - code: "                f\"https://psp.example/status/{pid}\")"
+  - code: "            if resp.status_code == 503 and attempt == 0:"
+    note: Retries once on 503 because GET status has no side effect.
+  - code: "                continue"
+  - code: "            return resp.json()"
+  - code: "        except httpx.TimeoutException as exc:"
+    note: Retries once on timeout for GET, then maps to 504.
+  - code: "            if attempt == 1:"
+  - code: "                raise HTTPException(504, detail=\"psp timeout\")"
+    note: Maps exhausted timeout budget to HTTP 504 cleanly.
+  - code: "@app.post(\"/payments/charge\")"
+    note: Non-idempotent POST must not blind-retry after timeout.
+  - code: "async def charge_payment(amount: int):"
+  - code: "    try:"
+  - code: "        resp = await CLIENT.post("
+  - code: "            \"https://psp.example/charge\", json={\"amt\": amount})"
+  - code: "    except httpx.TimeoutException as exc:"
+  - code: "        raise HTTPException(504, detail=\"charge uncertain\")"
+    note: Never replays POST blindly; caller must inspect or use key.
+  - code: "    if resp.status_code >= 500:"
+    note: Converts upstream 5xx errors into 502 Bad Gateway.
+  - code: "        raise HTTPException(502, detail=\"psp error\")"
+  - code: "    return resp.json()"
+
+visual:
+  intro: "Compare client allocations and outbound calls after three requests (`2` `GET /status` where call 1 hits `503`, plus `1` `POST /charge` hitting `503`) using a shared client vs creating `AsyncClient()` inside every request."
+  figure:
+    kind: bars
+    alt: "Resource and call counts across 3 requests: shared AsyncClient allocates 1 client, GET retries once (2 calls), and POST without an idempotency key stops at 1 call; unclosed per-request client allocates 3 unclosed clients."
+    caption: "Shared pool keeps client count at 1 and avoids duplicate unsafe POSTs."
+    unit: plain
+    bars:
+    - {label: "shared clients", value: 1}
+    - {label: "per-req clients", value: 3}
+    - {label: "GET calls (retry)", value: 2}
+    - {label: "POST calls (safe)", value: 1}
+  predict:
+  - prompt: "A route opens `client = httpx.AsyncClient(timeout=None)` inside `async def check_kyc()` without `async with` or `await client.aclose()`, and calls an upstream endpoint that stops sending bytes. What two problems occur?"
+    choices:
+    - "Every request leaks an open client pool and the hung upstream call never times out"
+    - "HTTPX raises `ValueError` on `timeout=None`"
+    - "FastAPI closes `client` automatically when the function returns"
+    answer: 0
+    reveal: "Without `async with` or `aclose()` (or sharing one client), each request creates and abandons a pool. Worse, `timeout=None` disables HTTPX's 5-second default timeout so a silent upstream socket hangs forever."
+
+real_life:
+  use: |-
+    Initialize **one shared `httpx.AsyncClient`** with an explicit **`httpx.Timeout`** and close it with `await client.aclose()` during shutdown (FastAPI `lifespan`). Never allocate an unclosed `AsyncClient()` per request or pass `timeout=None` in production handlers.
+
+    Retry transient errors (`503`, `TimeoutException`, `ConnectError`) only on **idempotent** requests (`GET`, `HEAD`, `PUT`, or `POST` with an `Idempotency-Key`), and translate unrecovered timeouts to `504` and upstream 5xx errors to `502`.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative checkout integration, a route instantiated `httpx.AsyncClient(timeout=None)` per request without `async with` to call an external tax provider. Under steady traffic, leaked sockets hit the container's open-file limit (`EMFILE`) and a brief tax-API stall froze all checkout workers.
+
+      Moving to a single lifespan-managed `AsyncClient` with `httpx.Timeout(0.5, connect=0.2)` stopped the socket leak and capped upstream stalls immediately.
+
+engineer_note: 'Reuse one `httpx.AsyncClient` with explicit `httpx.Timeout` bounds instead of creating unclosed clients per request, and never blindly retry non-idempotent `POST` calls after a timeout.'
+
+checks:
+- prompt: "Why should a handler avoid calling `httpx.AsyncClient()` inside every request without `async with` or sharing one client?"
+  choices:
+  - "Each call allocates a new TCP/TLS connection pool and leaks open sockets if not closed"
+  - "`AsyncClient()` only supports synchronous `def` routes"
+  - "`AsyncClient()` blocks the asyncio event loop on import"
+  answer: 0
+  explanation: "Creating a client inside a route looks self-contained, which tempts developers, yet it forfeits keep-alive TLS reuse and leaks file descriptors unless closed or shared."
+- prompt: "Your `POST /kyc/submit` call to a vendor API (without an `Idempotency-Key`) times out after `0.3`s. Should your handler retry that `POST` automatically?"
+  choices:
+  - "No—the vendor may have already processed the first `POST` before the reply stalled, so retrying blindly risks duplicate submissions"
+  - "Yes—a timeout guarantees the vendor never received the request"
+  - "Yes, as long as `httpx.Timeout` is under `1.0` second"
+  answer: 0
+  explanation: "A timeout proves only that your server stopped waiting, not that the remote server failed to act. Only retry idempotent reads or requests protected by an idempotency key."
+
+deck:
+- level: core
+  question: Why should a FastAPI service share one `httpx.AsyncClient` across requests instead of creating one per request?
+  weak: It saves one line of code in each route.
+  s15: "Sharing one `AsyncClient` reuses its TCP/TLS connection pool across requests and prevents socket leaks from unclosed per-request clients."
+  s45: |-
+    Each `httpx.AsyncClient` maintains an internal HTTP connection pool (`max_connections=100`, `max_keepalive_connections=20`). Creating a new client on every incoming HTTP call forces a fresh TCP handshake and TLS negotiation every time, and omitting `async with` or `await client.aclose()` leaks file descriptors. Creating one shared client at startup (or in FastAPI's `lifespan` context manager) and closing it on shutdown gives fast keep-alive reuse and bounded sockets.
+  followup:
+    question: How do you configure fine-grained timeouts on `httpx.AsyncClient`?
+    answer: Pass `httpx.Timeout(total_or_default, connect=..., read=..., write=..., pool=...)`, because HTTPX's default is 5.0 seconds on each phase.
+- level: why
+  question: Why must retries after a `TimeoutException` or `503` check whether the outbound call is idempotent?
+  weak: Because `POST` requests are slower than `GET` requests.
+  s15: "A client timeout cannot distinguish a lost request from a slow reply after execution; retrying a non-idempotent `POST` can execute the mutation twice."
+  s45: |-
+    As DDIA explains on partial failures, when an HTTP call times out you do not know if the request died on the wire, is still queued, or succeeded right before the response dropped. Repeating a `GET` status read is harmless, whereas repeating a `POST` charge or submission without an idempotency key can create duplicate charges or records. Return `504`/`502` or pass an `Idempotency-Key` header instead.
+  followup:
+    question: What HTTP status codes should your API return when an upstream dependency returns 500 vs times out?
+    answer: Return `502 Bad Gateway` when an upstream service sends an invalid/5xx error response, and `504 Gateway Timeout` when the upstream call exceeds your timeout budget.
+- level: tradeoff
+  question: What is the trade-off of sharing a single `httpx.AsyncClient` vs opening one inside `async with` per request?
+  weak: Sharing uses more RAM.
+  s15: "Sharing maximizes TCP/TLS reuse and throughput, while `async with` per request guarantees cleanup in scripts at the cost of a fresh handshake every call."
+  s45: |-
+    A shared `AsyncClient` eliminates repeated TCP/TLS handshakes under high request volume, though it requires clean lifecycle management (`lifespan` shutdown closing via `await client.aclose()`) and careful handling if tests recreate event loops. For one-off background scripts or low-volume CLI tools, `async with httpx.AsyncClient(timeout=...) as client:` guarantees immediate socket cleanup without managing global lifespan state.
+  followup:
+    question: What does HTTPX's `pool` timeout inside `httpx.Timeout` measure?
+    answer: The maximum seconds a coroutine waits to acquire a free connection slot from the `AsyncClient` pool when `max_connections` are all busy.
+
+docs_card:
+  title: HTTPX AsyncClient & Timeouts
+  as_of: "2026-12"
+  entries:
+  - signature: "httpx.AsyncClient(*, timeout=Timeout(5.0), limits=..., transport=None, base_url='')"
+    params:
+    - name: timeout
+      meaning: Default timeout configuration applied to all requests sent by this client.
+    - name: limits
+      meaning: Pool caps (`max_connections`, `max_keepalive_connections`, `keepalive_expiry`).
+    gotcha: "Reuse one `AsyncClient` (closing via `await client.aclose()` or `async with`), never leak new clients per request."
+    url: https://www.python-httpx.org/async/
+  - signature: "httpx.Timeout(timeout=..., *, connect=..., read=..., write=..., pool=...)"
+    params:
+    - name: connect
+      meaning: Max seconds allowed to establish a TCP connection.
+    - name: read / write / pool
+      meaning: Per-phase deadlines for receiving bytes, sending bytes, or waiting on a pool slot.
+    gotcha: "HTTPX defaults to 5.0 s; setting `timeout=None` disables timeouts and lets hung sockets stall forever."
+    url: https://www.python-httpx.org/advanced/timeouts/
+
+resources:
+- title: 'HTTPX docs, "Async Support" (undated page, read 16 Dec 2026)'
+  url: https://www.python-httpx.org/async/
+  kind: docs
+  level: builder
+  minutes: 8
+- title: 'HTTPX docs, "Timeouts" (undated page, read 16 Dec 2026)'
+  url: https://www.python-httpx.org/advanced/timeouts/
+  kind: docs
+  level: builder
+  minutes: 6
+
+deeper:
+  summary: FastAPI `lifespan` shutdown, `pool` timeouts, and retry backoff with jitter.
+  minutes: 3
+  text: |-
+    **FastAPI lifespan cleanup.** In production apps, create the `AsyncClient` inside `@asynccontextmanager async def lifespan(app)` and `await client.aclose()` after `yield` so sockets close cleanly on worker shutdown.
+
+    **Backoff and jitter.** When multiple workers retry a `503` at fixed intervals, they synchronize into a retry storm. Add short exponential backoff with random jitter on idempotent retries.
+
+practice:
+  signals:
+  - when: '`httpx.AsyncClient()` called inside route without `async with` or `aclose`'
+    think: leaks client pool and sockets per request
+  - when: '`timeout=None` passed to `AsyncClient` or `client.get`'
+    think: hung upstream stalls handler forever
+  - when: 'retry loop wraps `client.post(...)` with no `Idempotency-Key`'
+    think: duplicate mutation on timeout or transient error
+  - when: 'upstream timeout returns 200 or crashes with unhandled 500'
+    think: catch TimeoutException and return 504
+  patterns: [caching-ratelimit-async]
+  asked: [lab-httpclient-kyc-retry, lab-httpclient-pr-customs]
+  first: lab-httpclient-kyc-retry
+  labs:
+    transfer: lab-httpclient-kyc-retry
+    review: lab-httpclient-pr-customs
+format: v3.1
+worked_scenario:
+  domain: payments integration
+  story:
+    label: illustrative
+    text: |-
+      A shop called its payment provider with a new HTTP client on every request and no timeout. When the provider slowed down, open sockets piled up, and a retry on a timed-out charge billed one customer twice.
+
+      The program below uses one shared client with explicit timeouts, retries the safe status read, and doesn't retry the charge.
+  goal: Read a payment status that first returns `503`, then send a charge that times out, and see which call is retried.
+  code: |-
+    import asyncio
+    import httpx
+    
+    hits = {"GET": 0, "POST": 0}
+    
+    def upstream(request):
+        hits[request.method] += 1
+        if request.method == "POST":
+            raise httpx.ReadTimeout("no reply", request=request)
+        return httpx.Response(503 if hits["GET"] == 1 else 200)
+    
+    async def call(client, method, path, retries):
+        for _ in range(retries + 1):
+            try:
+                reply = await client.request(method, path)
+            except httpx.TimeoutException:
+                reply = None
+            if reply is not None and reply.status_code != 503:
+                return reply.status_code
+        return 504 if reply is None else 502
+    
+    async def run():
+        async with httpx.AsyncClient(
+                base_url="https://pay.example.com",
+                transport=httpx.MockTransport(upstream),
+                timeout=httpx.Timeout(0.3, connect=0.1)) as client:
+            status = await call(client, "GET", "/payments/7", 1)
+            charge = await call(client, "POST", "/charges", 0)
+        return {"status": status, "charge": charge, "hits": hits}
+    
+    def main():
+        return asyncio.run(run())
+
+  walkthrough:
+  - line: 9
+    note: "On every `POST` the fake upstream raises the `ReadTimeout` httpx raises once the 0.3 s read budget runs out. No request leaves the program."
+  - line: 10
+    note: The first `GET` gets a `503` and later ones get `200`, like a provider that is briefly overloaded.
+  - line: 20
+    note: "A caught timeout counts as no reply. Once retries run out, no reply becomes `504`, and an upstream `503` becomes `502 Bad Gateway`."
+  - line: 23
+    note: "One `AsyncClient` serves every call, and `async with` closes its pool at the end. In an app, the lifespan does this."
+  - line: 28
+    note: "The status read is a `GET`, so it may retry once. The charge is a `POST` with no idempotency key, so it gets no retry."
+  - line: 29
+    note: "The `GET` recovered on its retry (200 after two hits). The `POST` timed out once and became `504`, and the provider saw it once."
+practice_scenario:
+  domain: shipping rates API
+  story:
+    label: illustrative
+    text: |-
+      A store asks a shipping partner for rates and books labels with it. The team's retry helper retried everything, and a timed-out label booking created two labels for one parcel.
+  task: |-
+    Write `may_retry(method, has_key, outcome)`. `outcome` is `"timeout"`, `"connect_error"` or a status code as a string, such as `"503"`.
+
+    Return `True` only for a transient failure (`"timeout"`, `"connect_error"` or `"503"`) on an idempotent request. The team's policy treats `GET`, `HEAD` and `PUT` as safe to retry, and a `POST` only when `has_key` says it carries an `Idempotency-Key`.
+  function:
+    name: may_retry
+    params: [method, has_key, outcome]
+  starter: |-
+    def may_retry(method, has_key, outcome):
+        return outcome in ("timeout", "connect_error", "503")
+  tests:
+  - name: a timed-out rate lookup may retry
+    args: ["GET", false, "timeout"]
+    expected: true
+  - name: a timed-out label booking without a key may not
+    args: ["POST", false, "timeout"]
+    expected: false
+  - name: a label booking with a key may retry
+    args: ["POST", true, "503"]
+    expected: true
+  - name: a client error is not transient
+    args: ["GET", false, "400"]
+    expected: false
+  - name: a PUT may retry after a connect error
+    args: ["PUT", false, "connect_error"]
+    expected: true
+  hints:
+  - Two questions decide it, and both must be yes. Is the failure transient, and is the request safe to send twice?
+  - "A `POST` is safe to send twice only when it carries an idempotency key."
+  solution: |-
+    TRANSIENT = ("timeout", "connect_error", "503")
+    IDEMPOTENT = ("GET", "HEAD", "PUT")
+
+
+    def may_retry(method, has_key, outcome):
+        if outcome not in TRANSIENT:
+            return False
+        if method == "POST":
+            return has_key
+        return method in IDEMPOTENT

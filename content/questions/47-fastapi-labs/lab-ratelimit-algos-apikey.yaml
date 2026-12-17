@@ -1,0 +1,161 @@
+slug: lab-ratelimit-algos-apikey
+lc: 9885
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Prevent boundary 2x bursts on a per-API-key developer gateway using a token bucket driven by deterministic virtual time (`labclock.now()`)."
+  brute_force: "Resetting fixed-window counters at modulo timestamps or ignoring `labclock.now()` in favor of `time.time()`."
+  brute_force_complexity: "Allows 6 requests in 2 seconds across a window boundary and ignores virtual clock advances cleanly."
+  key_insight: "Store `(tokens, last_ts)` per API key (`CAPACITY=3.0`, `REFILL_RATE=0.5`), compute `tokens = min(CAPACITY, tokens + (now - last) * REFILL_RATE)` using `labclock.now()`, spend `1.0`, or reject `429` with `Retry-After`."
+  real_world: "Developer SaaS API gateways enforcing smooth burst + sustained-rate plans per API key."
+statement:
+  clean: |-
+    A developer API gateway (illustrative) authenticates callers via `X-Api-Key` and measures elapsed time with `labclock.now()`. Fill in the `core` slot to implement a per-key token bucket (`capacity = 3`, `refill = 0.5 tokens/sec`) on `POST /v1/queries` so bursts never exceed `3`, window boundaries never allow `2x` spikes, and `429` responses carry `Retry-After`.
+  oa_story: |-
+    Illustrative incident: heavy API scrapers synchronized batch jobs at `:59` and `:01` around a fixed-window reset, doubling sustained traffic against a search cluster.
+  trigger_keywords:
+  - "developer API"
+  - "token bucket"
+  examples:
+  - input: '3 POST /v1/queries at t=9s, advance 2s (t=11s), 2 more POST /v1/queries (X-Api-Key: k1)'
+    output: 'At t=9s all 3 return 200; at t=11s first returns 200 (+1 token refilled), second returns 429 with Retry-After: 2'
+    explanation: Lazy refill recovers 1 token per 2 seconds instead of resetting all 3 at a window boundary.
+  - input: 'Exhaust k1 (429), send POST /v1/queries with X-Api-Key: k2'
+    output: 'k2 returns 200 OK'
+    explanation: Each API key owns an isolated token bucket.
+  constraints:
+  - "POST /v1/queries starts each X-Api-Key at capacity 3 and isolates keys independently"
+  - "Refills tokens smoothly via labclock.now() at 0.5 tokens/sec (1 token every 2s), never exceeding capacity 3"
+  - "Rejects requests when tokens < 1.0 with HTTP 429 and integer header Retry-After >= 1"
+  - "Prevents boundary double-bursts across t=9s -> t=11s"
+constraint_quiz:
+  prompt: With `capacity = 3` and `refill_rate = 0.5/s`, why does advancing from `t=9s` to `t=11s` allow only `1` extra request instead of resetting to `3`?
+  options:
+  - "Because `(11 - 9) * 0.5 = 1.0` token refills lazily instead of resetting the counter on a `10s` clock boundary"
+  - "Because `labclock.now()` resets to `0` at `t=10s`"
+  - "Because `Retry-After` pauses `asyncio` automatically"
+  answer: 0
+  explanation: "Proportional token refill depends strictly on elapsed time since the previous request, eliminating edge resets."
+pattern_quiz:
+  prompt: Why must rate-limiter refill math read `labclock.now()` instead of `time.time()`?
+  options:
+  - "Wall-clock `time.time()` jumps during clock skew and cannot advance deterministically under `advance` test steps"
+  - "`time.time()` returns strings in Python"
+  - "`labclock.now()` locks HTTP headers"
+  answer: 0
+  explanation: "Monotonic virtual time enables zero-flake timing tests and prevents wall-clock steps from breaking elapsed deltas."
+function:
+  name: app
+starter_code: |
+  import math
+  import labclock
+  from fastapi import Depends, FastAPI, Header, HTTPException
+
+  app = FastAPI()
+  CAPACITY = 3.0
+  REFILL_RATE = 0.5
+  BUCKETS: dict[str, list[float]] = {}
+
+
+  # TODO-BEGIN core
+  # TODO: Implement the per-key limiter (X-Api-Key) and POST /v1/queries so bursts are allowed up to a capacity
+  #       and then smoothed at a steady rate, driven by labclock; refused requests carry the header the constraints name.
+  pass
+  # TODO-END core
+hints:
+- "Trace requests at `t=0`, exhausting all 3 tokens (`t=9`), advancing `2s`, and verifying whether 1 token refills (not 3) and another API key remains unaffected."
+- "Maintain per-key token balance and timestamp using the monotonic virtual clock rather than fixed window counters; see the Sliding Window ZSETs & Retry-After entries in the Docs tab."
+- "Use `now = labclock.now()`, look up `tokens, last = BUCKETS.get(x_api_key, [CAPACITY, now])`, compute `tokens = min(CAPACITY, tokens + max(0.0, now - last) * REFILL_RATE)`, save `[tokens, now]` and raise `429` with `headers={\"Retry-After\": str(max(1, math.ceil((1.0 - tokens) / REFILL_RATE)))}` if `tokens < 1.0`, else save `[tokens - 1.0, now]`."
+solution:
+  code: |
+    import math
+    import labclock
+    from fastapi import Depends, FastAPI, Header, HTTPException
+
+    app = FastAPI()
+    CAPACITY = 3.0
+    REFILL_RATE = 0.5
+    BUCKETS: dict[str, list[float]] = {}
+
+
+    # TODO-BEGIN core
+    def rate_limit(x_api_key: str = Header(..., alias="X-Api-Key")) -> int:
+        now = labclock.now()
+        tokens, last = BUCKETS.get(x_api_key, [CAPACITY, now])
+        tokens = min(CAPACITY, tokens + max(0.0, now - last) * REFILL_RATE)
+        if tokens < 1.0:
+            BUCKETS[x_api_key] = [tokens, now]
+            wait_s = max(1, math.ceil((1.0 - tokens) / REFILL_RATE))
+            raise HTTPException(
+                429,
+                detail="rate limit exceeded",
+                headers={"Retry-After": str(wait_s)},
+            )
+        BUCKETS[x_api_key] = [tokens - 1.0, now]
+        return int(tokens - 1.0)
+
+
+    @app.post("/v1/queries")
+    def run_query(remaining: int = Depends(rate_limit)):
+        return {"ok": True, "remaining_tokens": remaining}
+    # TODO-END core
+  explanation: "Per-key lazy token-bucket refill via `labclock.now()` eliminates boundary double bursts and calculates `Retry-After` cleanly from remaining deficit."
+  time: O(1)
+  space: O(1)
+pitch_script: "I built a per-API-key token bucket (`capacity=3`, `refill=0.5/s`) using `labclock.now()` so boundary traffic cannot reset into a `2x` spike, capped refills cleanly at `CAPACITY`, and returned HTTP `429` with exact `Retry-After` wait seconds."
+twist:
+  lc: 9886
+  title: Review an IoT telemetry PR using wall-clock time.time() and edge-prone fixed windows
+  why: Identifying clock-source bugs and boundary spikes in PRs cements deterministic rate limiting.
+lab:
+  domain: developer api
+  fixtures: []
+  scenarios:
+  - name: boundary t=9s + t=11s allows only smooth refill without 2x spike
+    steps:
+    - advance: 9
+    - request: {method: POST, path: /v1/queries, headers: {X-Api-Key: k-edge}}
+      expect: {status: 200}
+    - request: {method: POST, path: /v1/queries, headers: {X-Api-Key: k-edge}}
+      expect: {status: 200}
+    - request: {method: POST, path: /v1/queries, headers: {X-Api-Key: k-edge}}
+      expect: {status: 200}
+    - advance: 2
+    - request: {method: POST, path: /v1/queries, headers: {X-Api-Key: k-edge}}
+      expect: {status: 200}
+    - request: {method: POST, path: /v1/queries, headers: {X-Api-Key: k-edge}}
+      expect:
+        status: 429
+        headers: {Retry-After: "2"}
+  - name: keys isolate limits and partial refill recovers after 2s
+    steps:
+    - request: {method: POST, path: /v1/queries, headers: {X-Api-Key: key-a}}
+      expect: {status: 200}
+    - request: {method: POST, path: /v1/queries, headers: {X-Api-Key: key-a}}
+      expect: {status: 200}
+    - request: {method: POST, path: /v1/queries, headers: {X-Api-Key: key-a}}
+      expect: {status: 200}
+    - request: {method: POST, path: /v1/queries, headers: {X-Api-Key: key-a}}
+      expect: {status: 429}
+    - request: {method: POST, path: /v1/queries, headers: {X-Api-Key: key-b}}
+      expect: {status: 200}
+    - advance: 2
+    - request: {method: POST, path: /v1/queries, headers: {X-Api-Key: key-a}}
+      expect: {status: 200}
+  - name: missing X-Api-Key header returns 422
+    steps:
+    - request: {method: POST, path: /v1/queries}
+      expect: {status: 422}
+  - name: bucket caps refill at capacity 3 after long idle time
+    hidden: true
+    steps:
+    - advance: 100
+    - request: {method: POST, path: /v1/queries, headers: {X-Api-Key: k-idle}}
+      expect: {status: 200}
+    - request: {method: POST, path: /v1/queries, headers: {X-Api-Key: k-idle}}
+      expect: {status: 200}
+    - request: {method: POST, path: /v1/queries, headers: {X-Api-Key: k-idle}}
+      expect: {status: 200}
+    - request: {method: POST, path: /v1/queries, headers: {X-Api-Key: k-idle}}
+      expect: {status: 429}

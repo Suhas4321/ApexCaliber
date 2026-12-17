@@ -56,7 +56,7 @@ function Headers({ lines, label, start, body }: { lines: HeaderLine[]; label: st
   ]
   if (!text.length) return null
   return (
-    <pre className="cv-cors__http" aria-label={label}>
+    <pre className="cv-cors__http" tabIndex={0} aria-label={label}>
       {text.join('\n')}
     </pre>
   )
@@ -140,8 +140,8 @@ export default function CorsPreflightSimulator({ config, alt }: { config: CorsCo
       </div>
 
       <div className="cv-cors__code">
-        <pre aria-label="The fetch call the page makes">{fetchLines.join('\n')}</pre>
-        <pre aria-label="The server's CORS settings">{`# api.example.com\napp.add_middleware(CORSMiddleware,\n  ${SERVER_CODE[server].replace(/, (?=allow_)/g, ',\n  ')})`}</pre>
+        <pre tabIndex={0} aria-label="The fetch call the page makes">{fetchLines.join('\n')}</pre>
+        <pre tabIndex={0} aria-label="The server's CORS settings">{`# api.example.com\napp.add_middleware(CORSMiddleware,\n  ${SERVER_CODE[server].replace(/, (?=allow_)/g, ',\n  ')})`}</pre>
       </div>
 
       <ol className="cv-cors__stages" aria-label="What the browser does, in order">
@@ -198,7 +198,7 @@ export default function CorsPreflightSimulator({ config, alt }: { config: CorsCo
       </ol>
 
       {run.warning === 'side-effect' && (
-        <p className="cv-cors__warn">CORS stopped the reading, not the request. If this route changes data, it just did, on the user's behalf. That is cross-site request forgery, the next lesson.</p>
+        <p className="cv-cors__warn">CORS stopped the reading, not the request. If this route changes data, it just did, on the user's behalf. That is cross-site request forgery, covered in the CSRF lesson in module 6.</p>
       )}
       {run.warning === 'any-site-reads' && (
         <p className="cv-cors__warn">Any site the user visits can now read their data from your API. Name your front-end origins instead of using wildcards with credentials.</p>

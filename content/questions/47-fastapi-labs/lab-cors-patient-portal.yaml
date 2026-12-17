@@ -1,0 +1,167 @@
+slug: lab-cors-patient-portal
+lc: 9837
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Configure CORS on a patient portal API with explicit origins, credentials, allowed request headers, exposed pagination headers, and preflight caching."
+  brute_force: "Using wildcard origins alongside credentials or leaving default CORS lists unchanged."
+  brute_force_complexity: "Browsers reject credentialed calls, custom headers fail preflight, and frontend code cannot read X-Total-Count."
+  key_insight: "Mount CORSMiddleware with explicit trusted origins, allow_credentials=True, required methods/headers, expose_headers=['X-Total-Count'], and max_age=600."
+  real_world: "Patient portals and authenticated SPAs hosted on a separate origin from the REST API."
+statement:
+  clean: |-
+    A healthcare patient portal web app (illustrative) hosted at `https://portal.example.com` calls `/records` on this API with cookies and an `X-Portal-Token` header. Fill in the `core` slot to set up cross-origin access, allow `GET` and `POST`, expose the total-count header, cache preflight approvals for ten minutes, and serve the `/records` routes. Untrusted origins must not receive an allow-origin header.
+  oa_story: |-
+    Illustrative scenario: a clinic portal frontend moved onto its own subdomain and immediately started failing preflight checks and hiding pagination headers from the UI.
+  trigger_keywords:
+  - "patient portal"
+  - "cross-origin access"
+  examples:
+  - input: 'OPTIONS /records with Origin: https://portal.example.com, Access-Control-Request-Method: POST, Access-Control-Request-Headers: X-Portal-Token'
+    output: '200 OK with Access-Control-Allow-Origin: https://portal.example.com, Access-Control-Allow-Credentials: true, Access-Control-Max-Age: 600'
+    explanation: Trusted origin preflight succeeds and caches for 600 seconds.
+  - input: 'GET /records with Origin: https://portal.example.com'
+    output: '200 OK with Access-Control-Expose-Headers: X-Total-Count and X-Total-Count: 2'
+    explanation: Browser JavaScript can read X-Total-Count from cross-origin responses.
+  constraints:
+  - "Preflight OPTIONS from https://portal.example.com requesting POST and X-Portal-Token succeeds with 200 and Access-Control-Max-Age: 600"
+  - "Only https://portal.example.com is permitted; untrusted origins fail preflight without Access-Control-Allow-Origin"
+  - "Cookies/credentials are permitted without wildcard origins"
+  - "GET /records answers 200 with X-Total-Count equal to the record count and exposes X-Total-Count; POST /records adds a record and answers 201"
+constraint_quiz:
+  prompt: Why must `https://portal.example.com` be listed explicitly when `allow_credentials=True`?
+  options:
+  - Because browsers forbid wildcard `*` origins when cookies or credentials are permitted
+  - Because Starlette ignores `allow_methods` when origins use `*`
+  - Because HTTPS origins require a tuple instead of a list
+  answer: 0
+  explanation: The CORS specification blocks `*` whenever credentials are allowed; an explicit origin must be returned instead.
+pattern_quiz:
+  prompt: Which parameter lets the patient portal read `X-Total-Count` on `GET /records` responses?
+  options:
+  - '`expose_headers=["X-Total-Count"]`'
+  - '`allow_headers=["X-Total-Count"]`'
+  - '`max_age=600`'
+  answer: 0
+  explanation: "`allow_headers` authorizes incoming request headers during preflight; `expose_headers` exposes outgoing response headers to JS."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, Response
+  from fastapi.middleware.cors import CORSMiddleware
+  from pydantic import BaseModel
+
+  app = FastAPI()
+  RECORDS: list[dict] = [{"id": 1, "note": "checkup"}, {"id": 2, "note": "lab"}]
+
+
+  class RecordIn(BaseModel):
+      note: str
+
+
+  # TODO-BEGIN core
+  # TODO: Configure cross-origin policy for https://portal.example.com (with credentials,
+  #       X-Portal-Token, exposed X-Total-Count, and 600s max_age) and add GET / POST /records routes.
+  pass
+  # TODO-END core
+hints:
+- "Check every browser rule tested: explicit origin, credentials without `*`, allowed request methods/headers, exposed response header, and preflight cache age."
+- "Read the CORSMiddleware signature and parameter list in the Docs tab."
+- "Attach `CORSMiddleware` to `app` with the exact origin, methods, headers, `expose_headers`, and `max_age=600`, then implement `GET /records` (setting `response.headers['X-Total-Count']`) and `POST /records` (`201`)."
+solution:
+  code: |
+    from fastapi import FastAPI, Response
+    from fastapi.middleware.cors import CORSMiddleware
+    from pydantic import BaseModel
+
+    app = FastAPI()
+    RECORDS: list[dict] = [{"id": 1, "note": "checkup"}, {"id": 2, "note": "lab"}]
+
+
+    class RecordIn(BaseModel):
+        note: str
+
+
+    # TODO-BEGIN core
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["https://portal.example.com"],
+        allow_credentials=True,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type", "X-Portal-Token"],
+        expose_headers=["X-Total-Count"],
+        max_age=600,
+    )
+    @app.get("/records")
+    async def list_records(response: Response):
+        response.headers["X-Total-Count"] = str(len(RECORDS))
+        return RECORDS
+    @app.post("/records", status_code=201)
+    async def add_record(body: RecordIn):
+        row = {"id": len(RECORDS) + 1, "note": body.note}
+        RECORDS.append(row)
+        return row
+    # TODO-END core
+  explanation: "Configuring `CORSMiddleware` with the explicit portal origin, `allow_credentials=True`, `allow_headers` including `X-Portal-Token`, `expose_headers=['X-Total-Count']`, and `max_age=600` satisfies preflight and browser header checks."
+  time: O(1)
+  space: O(1)
+pitch_script: "I configured `CORSMiddleware` with explicit `allow_origins=['https://portal.example.com']` instead of a wildcard so credentials work safely, listed `X-Portal-Token` in `allow_headers`, exposed `X-Total-Count` for pagination, and set `max_age=600` to cache preflight approvals."
+twist:
+  lc: 9838
+  title: Review a logistics portal PR with wildcard credentials and missing custom request headers
+  why: Spotting broken CORS config in a PR prevents silent browser login and preflight outages after deploy.
+lab:
+  domain: healthcare patient portal
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: valid preflight returns 200 and max_age
+    steps:
+    - request:
+        method: OPTIONS
+        path: /records
+        headers:
+          Origin: https://portal.example.com
+          Access-Control-Request-Method: POST
+          Access-Control-Request-Headers: X-Portal-Token
+      expect:
+        status: 200
+        headers:
+          Access-Control-Allow-Origin: https://portal.example.com
+          Access-Control-Allow-Credentials: "true"
+          Access-Control-Max-Age: "600"
+        headers_match:
+          Access-Control-Allow-Headers: ".*X-Portal-Token.*"
+  - name: untrusted origin is rejected
+    steps:
+    - request:
+        method: OPTIONS
+        path: /records
+        headers:
+          Origin: https://evil.example.com
+          Access-Control-Request-Method: GET
+      expect:
+        status: 400
+        header_absent: [Access-Control-Allow-Origin]
+  - name: GET exposes X-Total-Count
+    steps:
+    - request:
+        method: GET
+        path: /records
+        headers: {Origin: https://portal.example.com}
+      expect:
+        status: 200
+        headers:
+          X-Total-Count: "2"
+          Access-Control-Expose-Headers: X-Total-Count
+  - name: POST adds record with 201
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /records
+        body: {note: xray}
+      expect:
+        status: 201
+        json_subset: {id: 3, note: xray}

@@ -1,0 +1,249 @@
+slug: lab-gather-pr-clinic
+lc: 9856
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch two partial-failure defects in a healthcare clinic fan-out PR: gather without return_exceptions=True crashing on one error, and missing per-call timeout hanging on a slow branch."
+  brute_force: "Checking only that GET /patients/7/summary returns 200 when all three services are fast and healthy."
+  brute_force_complexity: "Fails the entire patient page on one optional source error and hangs indefinitely on one slow downstream service."
+  key_insight: "Wrap each source fetch in asyncio.timeout(0.25), pass return_exceptions=True to asyncio.gather, and collect warnings for failed or timed-out branches."
+  real_world: "Healthcare clinic summary endpoints aggregating labs, imaging, and pharmacy feeds."
+statement:
+  clean: |-
+    An AI-assisted pull request aggregates three clinic sources (`labs`, `imaging`, `pharmacy`) into a patient summary endpoint (illustrative). Read the diff, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: a patient summary endpoint passed normal tests yet returned 500 or timed out whenever a single optional feed failed or slowed down.
+  trigger_keywords:
+  - "clinic sources"
+  - "risky"
+  examples:
+  - input: 'GET /patients/7/summary?fail_pharmacy=true'
+    output: '200 OK {"patient_id": 7, "sources": {"labs": "clear", "imaging": "normal"}, "warnings": ["pharmacy: RuntimeError"]}'
+    explanation: Partial failures degrade cleanly into warnings while healthy sources return 200.
+  constraints:
+  - "All three clinic sources run concurrently (max_in_flight == 3)"
+  - "If the pharmacy feed fails, the summary still returns 200 with labs, imaging, and a non-empty warnings list"
+  - "If the imaging feed stalls, the summary still answers 200 quickly with labs, pharmacy, and a warning"
+constraint_quiz:
+  prompt: Why did `fail_pharmacy=true` return HTTP `500` instead of `200` with a warning?
+  options:
+  - "Because `asyncio.gather` ran with default `return_exceptions=False`, propagating `RuntimeError` immediately"
+  - "Because `FastAPI` forbids returning empty lists in `warnings`"
+  - "Because `pharmacy` ran before `labs`"
+  answer: 0
+  explanation: "Without `return_exceptions=True`, one failing coroutine aborts `asyncio.gather` and drops the healthy results."
+pattern_quiz:
+  prompt: Why did `slow_imaging=true` hang past the scenario deadline?
+  options:
+  - "Because `fetch_source` had no `asyncio.timeout`, so `asyncio.gather` waited for the full 5-second sleep"
+  - "Because `return_exceptions=True` disables cancellation"
+  - "Because `asyncio.sleep` blocks the OS thread"
+  answer: 0
+  explanation: "Wrapping each outbound call in `asyncio.timeout(0.25)` cancels slow calls individually so healthy branches finish promptly."
+function:
+  name: app
+starter_code: |
+  import asyncio
+  from fastapi import FastAPI, HTTPException
+
+  app = FastAPI()
+  SOURCES = ("labs", "imaging", "pharmacy")
+  _stats = {"in_flight": 0, "max_in_flight": 0}
+
+
+  async def fetch_source(name: str, slow_imaging: bool = False, fail_pharmacy: bool = False) -> str:
+      _stats["in_flight"] += 1
+      if _stats["in_flight"] > _stats["max_in_flight"]:
+          _stats["max_in_flight"] = _stats["in_flight"]
+      try:
+          if fail_pharmacy and name == "pharmacy":
+              await asyncio.sleep(0.02)
+              raise RuntimeError("pharmacy offline")
+          delay = 5.0 if (slow_imaging and name == "imaging") else 0.04
+          await asyncio.sleep(delay)
+          return {"labs": "clear", "imaging": "normal", "pharmacy": "ready"}[name]
+      finally:
+          _stats["in_flight"] -= 1
+
+
+  async def _call_one(name: str, slow_imaging: bool, fail_pharmacy: bool) -> str:
+      return await fetch_source(name, slow_imaging=slow_imaging, fail_pharmacy=fail_pharmacy)
+
+
+  @app.get("/_stats")
+  async def get_stats():
+      return dict(_stats)
+
+
+  @app.get("/patients/{patient_id}/summary")
+  async def patient_summary(patient_id: int, slow_imaging: bool = False, fail_pharmacy: bool = False):
+      results = await asyncio.gather(
+          *(_call_one(name, slow_imaging, fail_pharmacy) for name in SOURCES),
+          return_exceptions=False,
+      )
+      data, warnings = {}, []
+      for name, res in zip(SOURCES, results):
+          if isinstance(res, BaseException):
+              warnings.append(f"{name}: {type(res).__name__}")
+          else:
+              data[name] = res
+      if not data:
+          raise HTTPException(503, detail="all sources failed")
+      return {"patient_id": patient_id, "sources": data, "warnings": warnings}
+hints:
+- "Test a failing feed and a stalled feed against the constraints to see which guarantees the PR breaks."
+- "Read the `asyncio.gather` and `asyncio.timeout` entries in the Docs tab."
+- "Wrap `await fetch_source(...)` inside `_call_one` in `async with asyncio.timeout(0.25):` and pass `return_exceptions=True` to `asyncio.gather(...)`."
+solution:
+  code: |
+    import asyncio
+    from fastapi import FastAPI, HTTPException
+
+    app = FastAPI()
+    SOURCES = ("labs", "imaging", "pharmacy")
+    _stats = {"in_flight": 0, "max_in_flight": 0}
+
+
+    async def fetch_source(name: str, slow_imaging: bool = False, fail_pharmacy: bool = False) -> str:
+        _stats["in_flight"] += 1
+        if _stats["in_flight"] > _stats["max_in_flight"]:
+            _stats["max_in_flight"] = _stats["in_flight"]
+        try:
+            if fail_pharmacy and name == "pharmacy":
+                await asyncio.sleep(0.02)
+                raise RuntimeError("pharmacy offline")
+            delay = 5.0 if (slow_imaging and name == "imaging") else 0.04
+            await asyncio.sleep(delay)
+            return {"labs": "clear", "imaging": "normal", "pharmacy": "ready"}[name]
+        finally:
+            _stats["in_flight"] -= 1
+
+
+    async def _call_one(name: str, slow_imaging: bool, fail_pharmacy: bool) -> str:
+        async with asyncio.timeout(0.25):
+            return await fetch_source(name, slow_imaging=slow_imaging, fail_pharmacy=fail_pharmacy)
+
+
+    @app.get("/_stats")
+    async def get_stats():
+        return dict(_stats)
+
+
+    @app.get("/patients/{patient_id}/summary")
+    async def patient_summary(patient_id: int, slow_imaging: bool = False, fail_pharmacy: bool = False):
+        results = await asyncio.gather(
+            *(_call_one(name, slow_imaging, fail_pharmacy) for name in SOURCES),
+            return_exceptions=True,
+        )
+        data, warnings = {}, []
+        for name, res in zip(SOURCES, results):
+            if isinstance(res, BaseException):
+                warnings.append(f"{name}: {type(res).__name__}")
+            else:
+                data[name] = res
+        if not data:
+            raise HTTPException(503, detail="all sources failed")
+        return {"patient_id": patient_id, "sources": data, "warnings": warnings}
+  explanation: "Adding `asyncio.timeout(0.25)` inside `_call_one` prevents a stalled imaging call from hanging the route, and passing `return_exceptions=True` to `asyncio.gather` preserves healthy sources on partial failures."
+  time: O(1)
+  space: O(1)
+pitch_script: "I fixed two fan-out defects in the clinic PR: added `asyncio.timeout(0.25)` inside `_call_one` so a slow source does not stall the endpoint, and added `return_exceptions=True` to `asyncio.gather` so one failing feed degrades into `warnings` instead of returning 500."
+twist:
+  lc: 9855
+  title: Build a logistics carrier ETA fan-out route with per-call timeouts and partial-failure warnings
+  why: Building the full fan-out handler from scratch cements per-branch isolation.
+review:
+  base_code: |
+    import asyncio
+    from fastapi import FastAPI, HTTPException
+
+    app = FastAPI()
+    SOURCES = ("labs", "imaging", "pharmacy")
+    _stats = {"in_flight": 0, "max_in_flight": 0}
+
+
+    async def fetch_source(name: str, slow_imaging: bool = False, fail_pharmacy: bool = False) -> str:
+        _stats["in_flight"] += 1
+        if _stats["in_flight"] > _stats["max_in_flight"]:
+            _stats["max_in_flight"] = _stats["in_flight"]
+        try:
+            if fail_pharmacy and name == "pharmacy":
+                await asyncio.sleep(0.02)
+                raise RuntimeError("pharmacy offline")
+            delay = 5.0 if (slow_imaging and name == "imaging") else 0.04
+            await asyncio.sleep(delay)
+            return {"labs": "clear", "imaging": "normal", "pharmacy": "ready"}[name]
+        finally:
+            _stats["in_flight"] -= 1
+
+
+    async def _call_one(name: str, slow_imaging: bool, fail_pharmacy: bool) -> str:
+        async with asyncio.timeout(0.25):
+            return await fetch_source(name, slow_imaging=slow_imaging, fail_pharmacy=fail_pharmacy)
+
+
+    @app.get("/_stats")
+    async def get_stats():
+        return dict(_stats)
+
+
+    @app.get("/patients/{patient_id}/summary")
+    async def patient_summary(patient_id: int, slow_imaging: bool = False, fail_pharmacy: bool = False):
+        results = await asyncio.gather(
+            *(_call_one(name, slow_imaging, fail_pharmacy) for name in SOURCES),
+            return_exceptions=True,
+        )
+        data, warnings = {}, []
+        for name, res in zip(SOURCES, results):
+            if isinstance(res, BaseException):
+                warnings.append(f"{name}: {type(res).__name__}")
+            else:
+                data[name] = res
+        if not data:
+            raise HTTPException(503, detail="all sources failed")
+        return {"patient_id": patient_id, "sources": data, "warnings": warnings}
+bugs:
+- line: 25
+  label: Missing asyncio.timeout around outbound fetch_source call
+  fails: slow source times out with warning
+- line: 37
+  label: asyncio.gather lacks return_exceptions=True so one error fails whole page
+  fails: failed source degrades with warning
+lab:
+  domain: healthcare clinic
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: sources run concurrently
+    steps:
+    - request:
+        method: GET
+        path: /patients/7/summary
+      expect:
+        status: 200
+        json_equals: {patient_id: 7, sources: {labs: clear, imaging: normal, pharmacy: ready}, warnings: []}
+    - request:
+        method: GET
+        path: /_stats
+      expect:
+        status: 200
+        json_subset: {max_in_flight: 3}
+  - name: failed source degrades with warning
+    steps:
+    - request:
+        method: GET
+        path: /patients/7/summary
+        params: {fail_pharmacy: "true"}
+      expect:
+        status: 200
+        json_subset: {patient_id: 7, sources: {labs: clear, imaging: normal}, warnings: ["pharmacy: RuntimeError"]}
+  - name: slow source times out with warning
+    steps:
+    - request:
+        method: GET
+        path: /patients/7/summary
+        params: {slow_imaging: "true"}
+      expect:
+        status: 200
+        json_subset: {patient_id: 7, sources: {labs: clear, pharmacy: ready}, warnings: ["imaging: TimeoutError"]}

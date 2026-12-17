@@ -1,0 +1,278 @@
+slug: lab-session-pr-payouts
+lc: 9860
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch three SQLAlchemy session defects in a fintech payouts PR: a module-level shared session across requests, committing inside a batch loop, and missing rollback on exception."
+  brute_force: "Testing only a single happy POST /payouts call without checking failed batches or sequential requests."
+  brute_force_complexity: "Leaks uncommitted rows from failed requests into subsequent callers and persists partial batches on error."
+  key_insight: "Create a fresh Session inside get_db per request with rollback in except and close in finally, and move commit outside the batch loop."
+  real_world: "Fintech payout services where failed batches or cross-request dirty sessions must never send partial or phantom payouts."
+statement:
+  clean: |-
+    An AI-assisted pull request wires SQLAlchemy persistence for a fintech payouts API (illustrative). Read the diff, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: a payouts service passed basic tests yet leaked a rejected payout into a later customer's request and committed half of a broken batch.
+  trigger_keywords:
+  - "payouts API"
+  - "risky"
+  examples:
+  - input: 'POST /payouts/batch [{"payee": "a", "amount": 500}, {"payee": "b", "amount": -10}]'
+    output: '400 Bad Request (payouts table retains 0 rows)'
+    explanation: Failed batches leave zero partial rows and subsequent requests remain isolated.
+  constraints:
+  - "A failed single payout (amount <= 0) never leaks into a subsequent valid payout request"
+  - "A failed batch (containing any amount <= 0) leaves zero rows in the payouts table"
+  - "Valid single and batch payouts persist cleanly and return 201"
+constraint_quiz:
+  prompt: "Why did `POST /payouts/batch` leave `a` saved in the database when `b` had `amount: -10`?"
+  options:
+  - "Because `db.commit()` ran inside the `for` loop on every item instead of once after validating all items"
+  - "Because SQLAlchemy ignores `HTTPException(400)`"
+  - "Because SQLite disables transactions on `INSERT`"
+  answer: 0
+  explanation: "Committing on every loop iteration makes earlier rows permanent before later items are checked."
+pattern_quiz:
+  prompt: Why did a failed `POST /payouts/staged-fail` cause the next valid `POST /payouts` to insert two rows?
+  options:
+  - "Because `get_db` yielded a shared module-level session and lacked `db.rollback()` on exception, leaving the staged row in the shared session"
+  - "Because `db.add()` writes directly to disk before `commit()`"
+  - "Because FastAPI replays failed `POST` bodies"
+  answer: 0
+  explanation: "Without per-request sessions and `rollback()` on error, dirty ORM objects stay queued in the shared session until the next `commit()`."
+function:
+  name: app
+starter_code: |
+  from fastapi import Depends, FastAPI, HTTPException
+  from pydantic import BaseModel
+  from sqlalchemy import Integer, String
+  from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+  import labdb
+
+  app = FastAPI()
+
+
+  class Base(DeclarativeBase):
+      pass
+
+
+  class Payout(Base):
+      __tablename__ = "payouts"
+      id: Mapped[int] = mapped_column(Integer, primary_key=True)
+      payee: Mapped[str] = mapped_column(String)
+      amount: Mapped[int] = mapped_column(Integer)
+
+
+  class PayoutIn(BaseModel):
+      payee: str
+      amount: int
+
+
+  _SHARED_DB = labdb.SessionLocal()
+
+
+  def get_db():
+      yield _SHARED_DB
+
+
+  @app.post("/payouts", status_code=201)
+  def create_payout(body: PayoutIn, db=Depends(get_db)):
+      row = Payout(payee=body.payee, amount=body.amount)
+      db.add(row)
+      if body.amount <= 0:
+          raise HTTPException(400, detail="amount must be positive")
+      db.commit()
+      return {"id": row.id, "payee": row.payee, "amount": row.amount}
+
+
+  @app.post("/payouts/batch", status_code=201)
+  def batch_payouts(items: list[PayoutIn], db=Depends(get_db)):
+      out = []
+      for item in items:
+          if item.amount <= 0:
+              raise HTTPException(400, detail="amount must be positive")
+          row = Payout(payee=item.payee, amount=item.amount)
+          db.add(row)
+          db.commit()
+          out.append({"id": row.id, "payee": row.payee, "amount": row.amount})
+      return out
+hints:
+- "Run the failing-batch scenario and the failed-payout-then-valid-payout scenario and inspect which rows end up in `payouts`."
+- "Read the SQLAlchemy Session Basics and Transactions entries in the Docs tab."
+- "Open a fresh `labdb.SessionLocal()` inside `get_db()` with `try / yield / except: db.rollback(); raise / finally: db.close()`, and move `db.commit()` outside the `for` loop in `batch_payouts`."
+solution:
+  code: |
+    from fastapi import Depends, FastAPI, HTTPException
+    from pydantic import BaseModel
+    from sqlalchemy import Integer, String
+    from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+    import labdb
+
+    app = FastAPI()
+
+
+    class Base(DeclarativeBase):
+        pass
+
+
+    class Payout(Base):
+        __tablename__ = "payouts"
+        id: Mapped[int] = mapped_column(Integer, primary_key=True)
+        payee: Mapped[str] = mapped_column(String)
+        amount: Mapped[int] = mapped_column(Integer)
+
+
+    class PayoutIn(BaseModel):
+        payee: str
+        amount: int
+
+
+    def get_db():
+        db = labdb.SessionLocal()
+        try:
+            yield db
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+
+    @app.post("/payouts", status_code=201)
+    def create_payout(body: PayoutIn, db=Depends(get_db)):
+        row = Payout(payee=body.payee, amount=body.amount)
+        db.add(row)
+        if body.amount <= 0:
+            raise HTTPException(400, detail="amount must be positive")
+        db.commit()
+        return {"id": row.id, "payee": row.payee, "amount": row.amount}
+
+
+    @app.post("/payouts/batch", status_code=201)
+    def batch_payouts(items: list[PayoutIn], db=Depends(get_db)):
+        rows = []
+        for item in items:
+            if item.amount <= 0:
+                raise HTTPException(400, detail="amount must be positive")
+            row = Payout(payee=item.payee, amount=item.amount)
+            db.add(row)
+            rows.append(row)
+        db.commit()
+        return [{"id": r.id, "payee": r.payee, "amount": r.amount} for r in rows]
+  explanation: "Creating one `Session` per request with `rollback()` on exception stops rejected rows from leaking across requests, and committing once outside the batch loop ensures failing batches leave zero partial rows."
+  time: O(N)
+  space: O(N)
+pitch_script: "I fixed three SQLAlchemy session bugs in the payouts PR: replaced the module-level shared session with a per-request `SessionLocal()` in `get_db`, added `db.rollback()` on exception and `db.close()` in `finally`, and moved `db.commit()` outside the batch loop."
+twist:
+  lc: 9859
+  title: Build healthcare clinic CRUD and batch booking routes with per-request sessions
+  why: Writing the full CRUD + batch session pattern yourself strengthens boundary discipline.
+review:
+  base_code: |
+    from fastapi import Depends, FastAPI, HTTPException
+    from pydantic import BaseModel
+    from sqlalchemy import Integer, String
+    from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+    import labdb
+
+    app = FastAPI()
+
+
+    class Base(DeclarativeBase):
+        pass
+
+
+    class Payout(Base):
+        __tablename__ = "payouts"
+        id: Mapped[int] = mapped_column(Integer, primary_key=True)
+        payee: Mapped[str] = mapped_column(String)
+        amount: Mapped[int] = mapped_column(Integer)
+
+
+    class PayoutIn(BaseModel):
+        payee: str
+        amount: int
+
+
+    def get_db():
+        db = labdb.SessionLocal()
+        try:
+            yield db
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+
+    @app.post("/payouts", status_code=201)
+    def create_payout(body: PayoutIn, db=Depends(get_db)):
+        row = Payout(payee=body.payee, amount=body.amount)
+        db.add(row)
+        if body.amount <= 0:
+            raise HTTPException(400, detail="amount must be positive")
+        db.commit()
+        return {"id": row.id, "payee": row.payee, "amount": row.amount}
+
+
+    @app.post("/payouts/batch", status_code=201)
+    def batch_payouts(items: list[PayoutIn], db=Depends(get_db)):
+        rows = []
+        for item in items:
+            if item.amount <= 0:
+                raise HTTPException(400, detail="amount must be positive")
+            row = Payout(payee=item.payee, amount=item.amount)
+            db.add(row)
+            rows.append(row)
+        db.commit()
+        return [{"id": r.id, "payee": r.payee, "amount": r.amount} for r in rows]
+bugs:
+- line: 26
+  label: Shared module-level Session across requests without rollback leaks staged rows
+  fails: failed payout does not leak into next request
+- line: 51
+  label: db.commit() inside batch loop persists partial rows before later failure
+  fails: batch failure leaves zero rows
+lab:
+  domain: fintech payouts
+  fixtures: [sqlite]
+  schema_sql: |
+    CREATE TABLE payouts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        payee TEXT NOT NULL,
+        amount INTEGER NOT NULL
+    );
+  seed_sql: ""
+  rules: []
+  scenarios:
+  - name: failed payout does not leak into next request
+    steps:
+    - request:
+        method: POST
+        path: /payouts
+        body: {payee: bad_actor, amount: -5}
+      expect:
+        status: 400
+    - request:
+        method: POST
+        path: /payouts
+        body: {payee: asha, amount: 250}
+      expect:
+        status: 201
+    db_expect:
+    - sql: SELECT payee, amount FROM payouts ORDER BY id
+      rows: [[asha, 250]]
+  - name: batch failure leaves zero rows
+    steps:
+    - request:
+        method: POST
+        path: /payouts/batch
+        body:
+        - {payee: a, amount: 500}
+        - {payee: b, amount: -10}
+      expect:
+        status: 400
+    db_expect:
+    - sql: SELECT COUNT(*) FROM payouts
+      rows: [[0]]

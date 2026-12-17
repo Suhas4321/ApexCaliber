@@ -1,0 +1,168 @@
+slug: lab-indexes-shipments-plan
+lc: 9861
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Design a composite covering index on shipments(carrier, status, updated_at) so summary queries run as a covering index scan with no table heap reads or temp sort."
+  brute_force: "Scanning the full shipments table without an index and sorting results in memory."
+  brute_force_complexity: "Reads every row in the table and adds a temporary B-tree sort on every query."
+  key_insight: "Create idx_shipments_csu ON shipments (carrier, status, updated_at) matching equality columns before the ORDER BY column, and select only indexed columns in the summary route."
+  real_world: "Logistics status dashboards querying active shipments by carrier and state ordered by latest update."
+statement:
+  clean: |-
+    A logistics shipments table (illustrative) holds `(id, carrier, status, updated_at, weight_kg)` with no secondary index yet. Fill in the `core` slot to add the right composite index and implement `GET /shipments/summary` and `GET /shipments/lookup` so the summary query resolves straight from the index without visiting the table or sorting.
+  oa_story: |-
+    Illustrative scenario: a logistics tracking board ran full table scans and temporary sorts on every dashboard refresh because no composite index existed for `(carrier, status, updated_at)`.
+  trigger_keywords:
+  - "shipments table"
+  - "composite index"
+  examples:
+  - input: 'GET /shipments/summary?carrier=fast&status=in_transit'
+    output: '200 OK [{"carrier": "fast", "status": "in_transit", "updated_at": "..."}]'
+    explanation: SQLite EXPLAIN QUERY PLAN executes SEARCH shipments USING COVERING INDEX idx_shipments_csu.
+  - input: 'GET /shipments/lookup?carrier=fast&status=in_transit'
+    output: '200 OK [{"id": 1, "weight_kg": 12}]'
+    explanation: Non-covering lookup still uses idx_shipments_csu on the leftmost prefix (carrier, status).
+  constraints:
+  - "The summary query plan uses a covering index (USING COVERING INDEX idx_shipments_csu) with no TEMP B-TREE sort"
+  - "The lookup query plan seeks via idx_shipments_csu on (carrier, status)"
+  - "GET /shipments/summary returns matching {carrier, status, updated_at} rows ordered by updated_at"
+  - "GET /shipments/lookup returns matching {id, weight_kg} rows ordered by id"
+constraint_quiz:
+  prompt: Why must `updated_at` be placed *last* in `(carrier, status, updated_at)` for `WHERE carrier = ? AND status = ? ORDER BY updated_at`?
+  options:
+  - "Putting equality columns first lets SQLite seek to one contiguous `(carrier, status)` slice already sorted by `updated_at`"
+  - "SQLite forbids `TEXT` columns as the first key in an index"
+  - "Putting `updated_at` first prevents covering scans"
+  answer: 0
+  explanation: "Equality predicates narrow to one contiguous prefix, inside which entries are already sorted by `updated_at`—eliminating `USE TEMP B-TREE FOR ORDER BY`."
+pattern_quiz:
+  prompt: What makes `SELECT carrier, status, updated_at ...` qualify as a **covering index** scan?
+  options:
+  - "Every column requested in `SELECT`, `WHERE`, and `ORDER BY` exists inside `idx_shipments_csu`, so SQLite never fetches table pages"
+  - "Because `LIMIT` is omitted"
+  - "Because `carrier` is a primary key"
+  answer: 0
+  explanation: "When all selected and filtered columns live in the index entry, the engine reads only the index without visiting the table heap."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI
+  from sqlalchemy import text
+  import labdb
+
+  app = FastAPI()
+
+
+  # TODO-BEGIN core
+  # TODO: Make the summary and lookup queries resolve through an index you create on shipments (via labdb.engine),
+  #       then implement GET /shipments/summary and GET /shipments/lookup as described in the task.
+  pass
+  # TODO-END core
+hints:
+- "Think about which columns belong in the index and in what order so `WHERE carrier = ... AND status = ... ORDER BY updated_at` neither touches table pages nor builds a temp sort."
+- "Decide the column order from the filter and the sort, then create the index through the engine; the Docs tab on SQLAlchemy Indexes and DDL shows how."
+- "Create `idx_shipments_csu` on `(carrier, status, updated_at)` at module startup using `labdb.engine.begin()`, query `SELECT carrier, status, updated_at FROM shipments WHERE carrier = :c AND status = :s ORDER BY updated_at` in `/shipments/summary`, and query `SELECT id, weight_kg FROM shipments WHERE carrier = :c AND status = :s ORDER BY id` in `/shipments/lookup`."
+solution:
+  code: |
+    from fastapi import FastAPI
+    from sqlalchemy import text
+    import labdb
+
+    app = FastAPI()
+
+
+    # TODO-BEGIN core
+    with labdb.engine.begin() as _conn:
+        _conn.execute(
+            text("CREATE INDEX IF NOT EXISTS idx_shipments_csu ON shipments (carrier, status, updated_at)")
+        )
+
+
+    @app.get("/shipments/summary")
+    def shipment_summary(carrier: str, status: str):
+        sql = (
+            "SELECT carrier, status, updated_at FROM shipments "
+            "WHERE carrier = :c AND status = :s ORDER BY updated_at"
+        )
+        with labdb.SessionLocal() as s:
+            rows = s.execute(text(sql), {"c": carrier, "s": status}).mappings().all()
+            return [dict(r) for r in rows]
+
+
+    @app.get("/shipments/lookup")
+    def shipment_lookup(carrier: str, status: str):
+        sql = (
+            "SELECT id, weight_kg FROM shipments "
+            "WHERE carrier = :c AND status = :s ORDER BY id"
+        )
+        with labdb.SessionLocal() as s:
+            rows = s.execute(text(sql), {"c": carrier, "s": status}).mappings().all()
+            return [dict(r) for r in rows]
+    # TODO-END core
+  explanation: "Creating `idx_shipments_csu` on `(carrier, status, updated_at)` lets `/shipments/summary` run as a covering index scan in `updated_at` order and lets `/shipments/lookup` seek cleanly on the `(carrier, status)` prefix."
+  time: O(log N)
+  space: O(N)
+pitch_script: "I added `idx_shipments_csu` on `(carrier, status, updated_at)`—putting equality columns before the sort column—so `/shipments/summary` hits `USING COVERING INDEX idx_shipments_csu` with zero table lookups or temp sorts, and `/shipments/lookup` seeks via the leftmost prefix."
+twist:
+  lc: 9862
+  title: Review a multi-tenant SaaS PR with a low-cardinality index, lower(email), and leading wildcard LIKE
+  why: Catching queries that silently defeat existing indexes completes index mastery.
+lab:
+  domain: logistics shipments
+  fixtures: [sqlite]
+  schema_sql: |
+    CREATE TABLE shipments (
+        id INTEGER PRIMARY KEY,
+        carrier TEXT NOT NULL,
+        status TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        weight_kg INTEGER NOT NULL
+    );
+  seed_sql: |
+    INSERT INTO shipments (id, carrier, status, updated_at, weight_kg) VALUES
+      (1, 'fast', 'in_transit', '2026-01-03', 12),
+      (2, 'fast', 'in_transit', '2026-01-01', 8),
+      (3, 'fast', 'delivered',  '2026-01-02', 5),
+      (4, 'air',  'in_transit', '2026-01-04', 20);
+  rules: []
+  scenarios:
+  - name: summary uses covering index
+    steps:
+    - request:
+        method: GET
+        path: /shipments/summary
+        params: {carrier: fast, status: in_transit}
+      expect:
+        status: 200
+        json_equals:
+        - {carrier: fast, status: in_transit, updated_at: "2026-01-01"}
+        - {carrier: fast, status: in_transit, updated_at: "2026-01-03"}
+    query_plan:
+    - sql: SELECT carrier, status, updated_at FROM shipments WHERE carrier = 'fast' AND status = 'in_transit' ORDER BY updated_at
+      contains: USING COVERING INDEX idx_shipments_csu
+  - name: lookup seeks via composite index
+    steps:
+    - request:
+        method: GET
+        path: /shipments/lookup
+        params: {carrier: fast, status: in_transit}
+      expect:
+        status: 200
+        json_equals:
+        - {id: 1, weight_kg: 12}
+        - {id: 2, weight_kg: 8}
+    query_plan:
+    - sql: SELECT id, weight_kg FROM shipments WHERE carrier = 'fast' AND status = 'in_transit'
+      contains: USING INDEX idx_shipments_csu
+  - name: empty result still returns 200 list
+    hidden: true
+    steps:
+    - request:
+        method: GET
+        path: /shipments/summary
+        params: {carrier: rail, status: in_transit}
+      expect:
+        status: 200
+        json_equals: []

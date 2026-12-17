@@ -1,0 +1,224 @@
+slug: lab-replica-kyc-token
+lc: 9871
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Prevent vanishing post-submission KYC statuses on lagging read replicas by issuing write position tokens and falling back to the leader."
+  brute_force: "Reading KYC status straight from a lagging follower with `fallback='none'` and ignoring the write's log position."
+  brute_force_complexity: "Shows the user stale `none` or pre-submission KYC status immediately after `POST /kyc` returns success."
+  key_insight: "Return the leader's monotonic write position `pos` on `POST /kyc/{cid}`, accept `min_pos` on `GET /kyc/{cid}`, and pass `min_position=min_pos, fallback='leader'` on a sticky follower read."
+  real_world: "Fintech onboarding flows (KYC/AML verification) backed by primary-replica databases."
+statement:
+  clean: |-
+    A fintech KYC onboarding API (illustrative) stores verification records in a replicated cluster (`replica.cluster`). Fill in the `core` slot to write new KYC submissions on the leader and return the fresh status on follow-up reads even while follower replicas trail behind.
+  oa_story: |-
+    Illustrative incident: customers submitted KYC documents, saw confirmation, refreshed the onboarding screen, and saw `status: "none"` because the follow-up `GET` read from an asynchronous follower before the write replicated.
+  trigger_keywords:
+  - "KYC"
+  - "replicated cluster"
+  examples:
+  - input: 'POST /kyc/asha {"status": "pending"} followed by GET /kyc/asha?min_pos=1 while f1 lags at 0'
+    output: 'POST returns pos: 1; GET returns node: "leader", stale: false, status: "pending"'
+    explanation: Passing min_pos triggers leader fallback while follower f1 is still at position 0.
+  - input: 'Replicate f1 +1 entry, then GET /kyc/asha?min_pos=1'
+    output: 'GET returns node: "f1", stale: false, status: "pending"'
+    explanation: "Once f1 catches up to pos 1, reads are served locally from f1 with stale: false."
+  constraints:
+  - "POST /kyc/{customer_id} stores {\"status\": body.status} on the leader and returns customer_id, status, and pos"
+  - "GET /kyc/{customer_id} serves reads from follower f1 when caught up, and falls back to the leader when f1 trails min_pos"
+  - "Repeated GET /kyc/{customer_id} calls stick consistently to the same follower so observed positions never move backward"
+  - "GET /kyc/{customer_id} returns 404 when no record exists yet"
+constraint_quiz:
+  prompt: Why does `POST /kyc/{cid}` return a monotonic `pos` integer to the caller?
+  options:
+  - "So immediate follow-up `GET` calls can pass `min_pos` and fall back to the leader only while followers lag behind that entry"
+  - "So the caller can write directly to followers"
+  - "So FastAPI disables caching headers"
+  answer: 0
+  explanation: "Carrying `pos` lets read endpoints detect replica lag relative to the client's write without reading everything from the leader forever."
+pattern_quiz:
+  prompt: After follower `f1` replicates entry `1`, where does `GET /kyc/asha?min_pos=1` read from?
+  options:
+  - "Directly from follower `f1` with `stale: false`, sparing the leader from serving caught-up reads"
+  - "Always from the leader forever once `min_pos` is passed"
+  - "From follower `f2` randomly"
+  answer: 0
+  explanation: "Once the target follower reaches `applied_position >= min_position`, it satisfies the freshness token locally."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+  from replica import cluster
+
+  app = FastAPI()
+
+
+  class KycIn(BaseModel):
+      status: str
+
+
+  # TODO-BEGIN core
+  # TODO: Implement POST /kyc/{customer_id} and GET /kyc/{customer_id} (optional min_pos query param) so a user
+  #       always sees their own latest write, while normal reads may use the follower; return the fields the constraints list.
+  pass
+  # TODO-END core
+hints:
+- "Check both halves: writes must hand back a freshness token, and reads must decide between follower and leader based on whether the follower has caught up."
+- "Keep follower selection sticky across reads and allow lagging reads to fall back cleanly to the leader; read the Replica Reads & Position Tokens section in the Docs tab."
+- "Use `await cluster.write(f\"kyc:{cid}\", {\"status\": body.status})` on POST, and `await cluster.read(f\"kyc:{cid}\", via=\"follower\", follower=\"f1\", min_position=min_pos, fallback=\"leader\")` on GET."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    from replica import cluster
+
+    app = FastAPI()
+
+
+    class KycIn(BaseModel):
+        status: str
+
+
+    # TODO-BEGIN core
+    @app.post("/kyc/{customer_id}", status_code=201)
+    async def submit_kyc(customer_id: str, body: KycIn):
+        if not body.status.strip():
+            raise HTTPException(422, detail="status must not be blank")
+        pos = await cluster.write(f"kyc:{customer_id}", {"status": body.status})
+        return {"customer_id": customer_id, "status": body.status, "pos": pos}
+
+
+    @app.get("/kyc/{customer_id}")
+    async def get_kyc(customer_id: str, min_pos: int | None = None):
+        got = await cluster.read(
+            f"kyc:{customer_id}",
+            via="follower",
+            follower="f1",
+            min_position=min_pos,
+            fallback="leader",
+        )
+        if got["value"] is None:
+            raise HTTPException(404, detail="kyc record not found")
+        return {
+            "customer_id": customer_id,
+            "status": got["value"]["status"],
+            "node": got["node"],
+            "position": got["position"],
+            "stale": got["stale"],
+        }
+    # TODO-END core
+  explanation: "Returning leader write position `pos` and reading via sticky `f1` with `min_position=min_pos, fallback='leader'` satisfies read-your-writes while offloading caught-up reads to `f1`."
+  time: O(1)
+  space: O(1)
+pitch_script: "I implemented KYC read-your-writes by returning the leader write log position `pos` from `POST /kyc/{id}`, pinning reads to sticky follower `f1` (`via='follower'`), and setting `fallback='leader'` with `min_position=min_pos` so lagging reads never flash stale statuses."
+twist:
+  lc: 9872
+  title: Review a social media feed PR that rotates replicas with via='auto' and drops leader fallback
+  why: Reviewing replication bugs across domains builds instinct for both stale post-write reads and non-monotonic timelines.
+lab:
+  domain: fintech kyc
+  fixtures: [replica]
+  scenarios:
+  - name: immediate read falls back to leader then switches to caught-up f1
+    replica:
+      followers: [f1, f2]
+      seed:
+        "kyc:asha": {status: none}
+    steps:
+    - request:
+        method: POST
+        path: /kyc/asha
+        body: {status: pending}
+      expect:
+        status: 201
+        json_equals: {customer_id: asha, status: pending, pos: 1}
+    - request:
+        method: GET
+        path: /kyc/asha
+        params: {min_pos: "1"}
+      expect:
+        status: 200
+        json_subset: {status: pending, node: leader, position: 1, stale: false}
+    - replicate:
+        follower: f1
+        n: 1
+    - request:
+        method: GET
+        path: /kyc/asha
+        params: {min_pos: "1"}
+      expect:
+        status: 200
+        json_subset: {status: pending, node: f1, position: 1, stale: false}
+    replica_state: {leader: 1, f1: 1, f2: 0}
+  - name: monotonic reads hold across caught-up follower
+    replica:
+      followers: [f1, f2]
+      seed:
+        "kyc:ravi": {status: draft}
+    steps:
+    - request:
+        method: POST
+        path: /kyc/ravi
+        body: {status: verified}
+      expect:
+        status: 201
+    - replicate:
+        follower: f1
+        n: 1
+    - request:
+        method: GET
+        path: /kyc/ravi
+      expect:
+        status: 200
+        json_subset: {status: verified, node: f1, position: 1}
+    - request:
+        method: GET
+        path: /kyc/ravi
+      expect:
+        status: 200
+        json_subset: {status: verified, node: f1, position: 1}
+    replica_state: {leader: 1, f1: 1, f2: 0}
+  - name: unknown customer returns 404
+    replica:
+      followers: [f1, f2]
+      seed: {}
+    steps:
+    - request:
+        method: GET
+        path: /kyc/nobody
+      expect:
+        status: 404
+  - name: multiple sequential updates require up-to-date token
+    hidden: true
+    replica:
+      followers: [f1, f2]
+      seed:
+        "kyc:meera": {status: none}
+    steps:
+    - request:
+        method: POST
+        path: /kyc/meera
+        body: {status: submitted}
+      expect:
+        status: 201
+        json_subset: {pos: 1}
+    - request:
+        method: POST
+        path: /kyc/meera
+        body: {status: approved}
+      expect:
+        status: 201
+        json_subset: {pos: 2}
+    - replicate:
+        follower: f1
+        n: 1
+    - request:
+        method: GET
+        path: /kyc/meera
+        params: {min_pos: "2"}
+      expect:
+        status: 200
+        json_subset: {status: approved, node: leader, position: 2, stale: false}
+    replica_state: {leader: 2, f1: 1, f2: 0}

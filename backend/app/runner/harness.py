@@ -720,6 +720,27 @@ def _alarm(_signum, _frame):
     raise TestTimeout()
 
 
+_TIMER = {"ok": None}  # None until checked: does this Python have interval timers?
+
+
+def _install_timer() -> bool:
+    """Per-test time limits use SIGALRM. Pyodide (the browser runner, Phase 4) has no working
+    interval timer, so there the browser runner's own limit (it terminates the worker) is the stop."""
+    if _TIMER["ok"] is None:
+        try:
+            signal.signal(signal.SIGALRM, _alarm)
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            _TIMER["ok"] = True
+        except (AttributeError, ValueError, OSError):
+            _TIMER["ok"] = False
+    return _TIMER["ok"]
+
+
+def _set_timer(seconds: float) -> None:
+    if _install_timer():
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+
+
 def call_once(ns, spec, test_args, tracer=None):
     """Runs one test case. Returns (actual_json, stdout)."""
     out = io.StringIO()
@@ -978,7 +999,7 @@ def run_scale(ns, spec, code, scale):
     out["limit_ms"] = round(limit_s * 1000)
 
     start = time.perf_counter()
-    signal.setitimer(signal.ITIMER_REAL, limit_s)
+    _set_timer(limit_s)
     try:
         actual, _ = call_once(ns, spec, args)
         out["passed"] = matches(actual, expected, spec.get("compare", "exact"))
@@ -989,13 +1010,19 @@ def run_scale(ns, spec, code, scale):
     except (Exception, RecursionError) as exc:  # noqa: BLE001
         out["error"] = f"{type(exc).__name__}: {exc}"
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-    out["runtime_ms"] = round((time.perf_counter() - start) * 1000, 1)
+        _set_timer(0)
+    elapsed = time.perf_counter() - start
+    out["runtime_ms"] = round(elapsed * 1000, 1)
+    if not _TIMER["ok"] and not out["too_slow"] and out["error"] is None and elapsed > limit_s:
+        # No interval timer (Pyodide): the answer finished, but after the limit. Same verdict the
+        # server's timer gives: too slow, not passed.
+        out["too_slow"] = True
+        out["passed"] = False
 
     # Estimated growth: count the lines your code runs at N, 2N, 4N, 8N (independent of machine speed).
     base_n = int(scale.get("count_n", 50))
     counts, capped = [], False
-    signal.setitimer(signal.ITIMER_REAL, 4.0)
+    _set_timer(4.0)
     try:
         for k in range(4):
             n = base_n * 2 ** k
@@ -1013,7 +1040,7 @@ def run_scale(ns, spec, code, scale):
     except (Exception, RecursionError):  # noqa: BLE001
         counts = []
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
+        _set_timer(0)
         sys.settrace(None)
     if len([c for c in counts if c is not None]) >= 2 or capped:
         hidden = hidden_costs(code, design=spec.get("kind", "function") == "design")
@@ -1040,6 +1067,14 @@ def run_scale(ns, spec, code, scale):
     return out
 
 
+def _scale_or_error(ns, spec, code, scale):
+    try:
+        return run_scale(ns, spec, code, scale)
+    except Exception as exc:  # noqa: BLE001 - a broken maker must not hide the normal results
+        return {"n": scale.get("n"), "error": f"big test could not run: {exc}", "passed": False,
+                "too_slow": False, "estimate": None}
+
+
 def run(payload):
     code = payload["code"]
     spec = payload["function"]
@@ -1062,12 +1097,17 @@ def run(payload):
         result["compile_error"] = error_info(exc)
         return result
 
-    signal.signal(signal.SIGALRM, _alarm)
+    _install_timer()
+    if payload.get("only") == "scale":
+        # The browser runner runs the big test in a call of its own, so a slow solution that
+        # outruns the browser's limit doesn't lose the test results (Pyodide has no per-test timer).
+        result["scale"] = _scale_or_error(ns, spec, code, payload["scale"])
+        return result
     for i, test in enumerate(tests):
         entry = {"index": i, "passed": False, "expected": test["expected"], "actual": None,
                  "error": None, "stdout": "", "runtime_ms": 0}
         start = time.perf_counter()
-        signal.setitimer(signal.ITIMER_REAL, per_test_timeout)
+        _set_timer(per_test_timeout)
         try:
             actual, stdout = call_once(ns, spec, test["args"])
             entry["actual"], entry["stdout"] = actual, stdout
@@ -1075,17 +1115,13 @@ def run(payload):
         except (Exception, RecursionError, TestTimeout) as exc:  # noqa: BLE001
             entry["error"] = error_info(exc)
         finally:
-            signal.setitimer(signal.ITIMER_REAL, 0)
+            _set_timer(0)
         entry["runtime_ms"] = round((time.perf_counter() - start) * 1000, 2)
         result["results"].append(entry)
 
     scale = payload.get("scale")
     if scale and result["results"] and all(r["passed"] for r in result["results"]):
-        try:
-            result["scale"] = run_scale(ns, spec, code, scale)
-        except Exception as exc:  # noqa: BLE001 - a broken maker must not hide the normal results
-            result["scale"] = {"n": scale.get("n"), "error": f"big test could not run: {exc}", "passed": False,
-                               "too_slow": False, "estimate": None}
+        result["scale"] = _scale_or_error(ns, spec, code, scale)
 
     trace_cfg = payload.get("trace")
     if trace_cfg is not None and tests:
@@ -1103,7 +1139,7 @@ def run(payload):
             "truncated": False,
             "error": None,
         }
-        signal.setitimer(signal.ITIMER_REAL, per_test_timeout * 3)
+        _set_timer(per_test_timeout * 3)
         try:
             call_once(ns, spec, tests[idx]["args"], tracer)
         except TraceLimit:
@@ -1111,7 +1147,7 @@ def run(payload):
         except (Exception, RecursionError, TestTimeout) as exc:  # noqa: BLE001
             trace["error"] = error_info(exc)
         finally:
-            signal.setitimer(signal.ITIMER_REAL, 0)
+            _set_timer(0)
             sys.settrace(None)
         trace["truncated"] = tracer.truncated
         result["trace"] = trace

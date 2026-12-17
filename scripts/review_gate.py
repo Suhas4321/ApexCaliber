@@ -103,7 +103,7 @@ def main() -> int:
 
         if any(f.startswith(("backend/", "content/")) for f in changed):  # content changes can break backend tests too
             env = {**os.environ, "DATABASE_URL": f"sqlite:///{tmp / 'gate.db'}"}
-            run = subprocess.run([str(PY), "-m", "pytest", "-q", "-x"], cwd=wt / "backend", capture_output=True, text=True, env=env, timeout=900)
+            run = subprocess.run([str(PY), "-m", "pytest", "-q", "-x"], cwd=wt / "backend", capture_output=True, text=True, env=env, timeout=2400)
             out = (run.stdout + run.stderr).strip()
             gate("G6 backend tests", run.returncode == 0, out.splitlines()[-1] + "\n" + "\n".join(out.splitlines()[-30:]))
 

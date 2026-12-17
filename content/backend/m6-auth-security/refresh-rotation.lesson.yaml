@@ -1,0 +1,388 @@
+id: backend-m6-refresh-rotation
+track: backend
+module: backend-m6
+title: 'Refresh token rotation: catching a stolen token'
+summary: Short access tokens need a long-lived refresh token, which is the real prize for a thief. Rotation swaps it on every use, and reuse detection treats a spent token coming back as theft and revokes the whole family.
+tier: A
+level: builder
+fast_track: true
+position: 3
+minutes: 8
+prereqs: [backend-m6-sessions-and-tokens]
+see_also: [backend-m6-oauth2]
+legacy_ids: [backend-m4-refresh-rotation]
+as_of: "2026-12"
+sources:
+- title: 'IETF RFC 9700, "Best Current Practice for OAuth 2.0 Security" (January 2025), sections 2.2.2 and 4.14.2'
+  url: https://rfc-editor.org/rfc/rfc9700
+- title: 'Auth0 docs, "Refresh Token Rotation" (undated page, read 16 Dec 2026)'
+  url: https://auth0.com/docs/secure/tokens/refresh-tokens/refresh-token-rotation
+- title: Google Threat Intelligence Group, "Widespread Data Theft Targets Salesforce Instances via Salesloft Drift" (26 August 2025)
+  url: https://cloud.google.com/blog/topics/threat-intelligence/data-theft-salesforce-instances-via-salesloft-drift
+
+lifecycle: middleware
+lifecycle_note: Refresh endpoints atomically consume one-time refresh tokens via GETDEL, rotate a replacement, and delete the shared family key whenever a spent token is replayed.
+
+question: "Your app's access tokens live 15 minutes and its refresh tokens live 30 days, and malware copies one from a user's laptop on Monday. If the server simply accepts that refresh token until it expires, how long can the thief stay signed in as the user? What could the server do instead?"
+
+idea:
+  text: |-
+    A **refresh token** lets a client get new access tokens without the user signing in again. It lasts for days, so it is worth far more to a thief than a 15-minute access token.
+
+    With **rotation**, each refresh returns a new refresh token and marks the old one spent. The tokens from one sign-in form a **family**, and the server knows which one is current.
+
+    **Reuse detection** handles a spent token coming back. The server cannot tell whether the real app or a thief sent it, so RFC 9700 says to revoke the active token too. Then the real user signs in again.
+  figure:
+    kind: flow
+    alt: "A refresh token family. Signing in issues R1. Refreshing with R1 returns R2 and marks R1 spent. Refreshing with R2 returns R3. If R1 is presented again, the server revokes R1, R2 and R3."
+    caption: "One sign-in, one family. A spent token coming back ends the whole chain."
+    motion: dot
+    nodes:
+    - {id: login, label: Sign in, sub: issues R1}
+    - {id: r2, label: Refresh with R1, sub: "R1 spent, R2 new"}
+    - {id: r3, label: Refresh with R2, sub: "R2 spent, R3 new"}
+    - {id: reuse, label: R1 comes back, sub: revoke R1 to R3, accent: true}
+    edges:
+    - {from: login, to: r2}
+    - {from: r2, to: r3}
+    - {from: r3, to: reuse, label: replay}
+
+analogy:
+  text: |-
+    A hotel gives you a new key card each time you visit the desk, and cancels the old one. If anyone swipes a cancelled card, the hotel assumes a copy exists. It cancels every card for the room and asks the guest for ID again.
+  breaks: |-
+    A hotel can check a guest's face at the desk. A token server sees only the token, so it cannot tell the guest from the copier. Both lose access until the real user signs in.
+
+example:
+  text: |-
+    The figure is a minimal FastAPI refresh endpoint. It stores only a hash of each refresh token, so a leaked database holds no working tokens.
+
+    An unknown token, or one from a revoked family, gets `400 invalid_grant`. That is OAuth's error for a bad refresh token. A token already marked used is the alarm, so the endpoint revokes the family first.
+  figure:
+    kind: code
+    alt: "A FastAPI POST route at /token/refresh. It looks up the hashed refresh token. If it is missing or its family is revoked it returns 400 invalid_grant. If the token was already used it marks the family revoked and returns 400. Otherwise it marks the token used, creates a new random refresh token in the same family and returns a new access token and the new refresh token."
+    caption: "Ran on FastAPI 0.168.1 in a separate install, not this repo's backend/.venv, with an in-memory store, 16 Dec 2026: the replayed token got 400, and so did the real app's newer token."
+    lang: python
+    code: |-
+      GONE = {"error": "invalid_grant"}
+
+      @app.post("/token/refresh")
+      def refresh(body: RefreshIn):
+          row = db.get(sha256(body.refresh_token))
+          if row is None or row.family.revoked:
+              return JSONResponse(GONE, 400)
+          if row.used:                    # a spent token came back
+              row.family.revoked = True   # so every token in it dies
+              return JSONResponse(GONE, 400)
+          row.used = True
+          new = secrets.token_urlsafe(32)
+          db.add(sha256(new), family=row.family)
+          return {"access_token": make_jwt(row.family.user, 15),
+                  "refresh_token": new}
+
+annotated_example:
+  title: Single-use refresh rotation and family revocation in Redis
+  domain: e-commerce mobile app
+  lines:
+  - code: "import secrets"
+    note: Generates high-entropy opaque tokens per refresh cycle.
+  - code: "import redis.asyncio as redis"
+  - code: "from fastapi import FastAPI, HTTPException"
+  - code: "app = FastAPI()"
+  - code: "r = redis.Redis(decode_responses=True)"
+  - code: "TTL = 3600"
+  - code: "@app.post(\"/refresh\")"
+  - code: "async def refresh(refresh_token: str):"
+    note: Claims active token atomically so only one caller can spend it.
+  - code: "    live = await r.getdel(f\"rt_live:{refresh_token}\")"
+  - code: "    if live is None:"
+    note: Absent live key is either invalid or already-rotated replay.
+  - code: "        fam = await r.get(f\"rt_seen:{refresh_token}\")"
+  - code: "        if fam:"
+    note: Previously used token replayed -> revoke entire token family.
+  - code: "            await r.delete(f\"fam:{fam}\")"
+  - code: "        raise HTTPException(401, detail=\"invalid refresh token\")"
+  - code: "    fam, user = live.split(\":\", 1)"
+  - code: "    if not await r.get(f\"fam:{fam}\"):"
+    note: Reject even a current token if its family was already revoked.
+  - code: "        raise HTTPException(401, detail=\"family revoked\")"
+  - code: "    new_rt = secrets.token_urlsafe(32)"
+    note: Rotates to a brand-new refresh token on every exchange.
+  - code: "    new_at = secrets.token_urlsafe(24)"
+  - code: "    await r.set(f\"rt_live:{new_rt}\", f\"{fam}:{user}\", ex=TTL)"
+  - code: "    await r.set(f\"rt_seen:{new_rt}\", fam, ex=TTL)"
+    note: Tracks new token in rt_seen for future reuse detection.
+  - code: "    await r.expire(f\"fam:{fam}\", TTL)"
+  - code: "    return {\"access_token\": new_at, \"refresh_token\": new_rt}"
+    note: Client updates its stored refresh token to new_rt for next renewal.
+
+visual:
+  intro: "Step through a stolen refresh token. Change who refreshes first and how the server behaves, and watch the token family and both holders."
+  simulator:
+    component: TokenRotationSimulator
+    alt: "Interactive token rotation simulator. Choose a scenario: the thief refreshes second, the thief refreshes first, a quiet user who is away for days, or a refresh whose reply is lost and retried. Choose the server: no rotation, rotation only, or rotation with reuse detection, with an optional 30-second overlap for retries. Step through the events to see each request, the server's answer, the state of every refresh token in the family and which tokens the real app and the thief hold."
+    config:
+      scenario: thief-second
+      server: detect
+      leeway: 0
+  predict:
+  - prompt: "The real app refreshed with R1 at 00:15 and got R2. At 00:40 the thief sends its copy of R1. The server rotates and detects reuse. What should it do?"
+    choices:
+    - Refuse R1 but leave R2 working, because the real app holds R2
+    - Revoke the whole family, so R1 and R2 both stop working
+    - Issue the thief a new token, because R1 was valid when it was issued
+    answer: 1
+    reveal: "A spent token coming back means two parties hold copies, and the server cannot tell which one is honest. Revoking the family locks the thief out at once; the cost is that the real user signs in again. Press Next step until 00:50 to see the real app's R2 refused."
+  - prompt: "Now the thief refreshes first, at 00:05, and the real app tries R1 at 00:15. The server rotates but has no reuse detection. Who ends up signed in?"
+    choices:
+    - The real app, because it signed in first
+    - Both of them, each with their own refresh token
+    - The thief, because the real app's R1 is now spent and the thief holds R2
+    answer: 2
+    reveal: "Rotation alone refuses whichever copy arrives second, and here that is the honest app. The thief keeps refreshing indefinitely. Switch the server to reuse detection: the real app's refused R1 now revokes the family and the thief's R2 dies with it."
+  - prompt: "A phone on a train sends a refresh with R1. The server rotates to R2, but the reply never arrives, so the app retries with R1 three seconds later. With reuse detection and no overlap, what happens?"
+    choices:
+    - The retry gets the same R2 again
+    - The retry looks like a replay, so the family is revoked and the user is signed out
+    - The server waits for the first reply to be delivered
+    answer: 1
+    reveal: "The server cannot tell a lost reply from a stolen token. Providers such as Auth0 let you set a short overlap period, in seconds, in which the previous token is still accepted. Set the overlap to 30 seconds and run the lost-reply scenario again."
+
+real_life:
+  use: |-
+    Identity providers such as Auth0 offer rotation with family revocation as a setting. Public clients are single-page and mobile apps. RFC 9700 says their refresh tokens must be rotated or bound to a key the client holds.
+  story:
+    label: cited
+    text: |-
+      In August 2025, Google's Threat Intelligence Group reported that a group it tracks as UNC6395 used stolen OAuth tokens for Salesloft's Drift app. With them it exported large amounts of data from many companies' Salesforce instances, from as early as 8 August to at least 18 August. It then searched the data for secrets such as AWS keys and passwords.
+
+      On 20 August, Salesloft and Salesforce revoked all active access and refresh tokens for the Drift app. Google said the issue did not stem from a flaw in Salesforce itself and advised treating every token connected to Drift as compromised.
+
+      The lesson for your own server is that a stored refresh token is as good as a password until it is revoked. Keep only hashes of them, and make sure you can revoke a whole family, or every token for one client, in one step.
+    source:
+      title: Google Threat Intelligence Group, "Widespread Data Theft Targets Salesforce Instances via Salesloft Drift" (26 August 2025)
+      url: https://cloud.google.com/blog/topics/threat-intelligence/data-theft-salesforce-instances-via-salesloft-drift
+
+engineer_note: "Rotate refresh tokens on every use, store only their hashes and revoke the family when a spent token returns. Keep access tokens short, because revoking the family does not stop an access token that is already out."
+
+checks:
+- prompt: "Reuse detection fired at 00:15, but the thief's access token was issued at 00:05 and lives 15 minutes. Your API only checks the JWT's signature and expiry. Can the thief still call the API at 00:18?"
+  choices:
+  - Yes, until 00:20, because the API never asks the token server
+  - Only if the thief refreshes again first
+  - No, revoking the family revokes every token at once
+  answer: 0
+  explanation: "Revocation applies to refresh tokens, which the token server checks. A self-contained access token keeps working until its `exp` unless the API also checks a denylist. Run the thief-first scenario with reuse detection to see the 200 at 00:18."
+- prompt: "A teammate proposes rotation but no reuse detection: \"a spent token just gets refused, which is safer\". When does that fail?"
+  choices:
+  - Never, because a refused token cannot be used again
+  - Only when the overlap period is longer than the access token's life
+  - When the thief refreshes before the real app, because the real app is then refused and the thief keeps going
+  answer: 2
+  explanation: "Rotation alone refuses whichever copy arrives second. If the thief is first, the honest app is signed out and the thief holds the only live token, with no alarm raised. Detection turns that refusal into a family revoke."
+
+deck:
+- level: core
+  question: What is refresh token rotation?
+  weak: Refresh tokens are changed every few months for security.
+  s15: "Each refresh returns a new refresh token and invalidates the old one. If an old token is ever presented again, the server treats it as theft and revokes every token from that sign-in."
+  s45: |-
+    Access tokens are short-lived, so the client keeps a refresh token to get new ones. With rotation, every refresh returns a new refresh token, and the previous one is marked used but kept on record. All tokens from one sign-in form a family. If a used token comes back, two parties must hold copies, and the server cannot tell which is honest. So it revokes the whole family, and the user signs in again. RFC 9700 requires this, or sender-constrained tokens, for public clients.
+  followup:
+    question: Why keep the spent tokens instead of deleting them?
+    answer: A deleted token that comes back looks unknown, so it is just refused. Keeping it as used is what lets the server recognise a replay and revoke the family, including the thief's newest token.
+- level: why
+  question: Why revoke the honest client's token too, not just refuse the old one?
+  weak: Because the honest client did something wrong.
+  s15: "The server cannot tell who sent the old token. If the thief refreshed first, the thief holds the newest token, so only revoking the whole family is sure to lock the thief out."
+  s45: |-
+    A replay shows that a token was copied, but not who is honest. If the real app refreshed first, the thief has the old token and refusing it is enough. If the thief refreshed first, the thief holds the newest token, and the real app is the one sending the old one. Refusing only the old token would then sign out the real user and keep the thief in. Revoking the family covers both orders at the cost of one extra sign-in.
+  followup:
+    question: What does this do to an access token already issued to the thief?
+    answer: Nothing directly. A JWT access token keeps working until its `exp`, so keep access tokens short, or check a denylist on sensitive routes.
+- level: tradeoff
+  question: Rotation signs users out when a refresh reply is lost. How do you handle that?
+  weak: Turn off reuse detection.
+  s15: "Allow a short overlap, a few seconds, in which the previous token is still accepted. A real retry falls inside it, and a replay hours later still revokes the family."
+  s45: |-
+    Mobile networks drop replies, and two browser tabs can refresh at once, so the same token can arrive twice for innocent reasons. A short overlap period accepts the immediately previous token for a few seconds after rotation. That keeps retries working while a replay later still trips detection. Clients help too: share one refresh in flight across tabs, for example with a lock, instead of letting each tab refresh. The cost is a small window in which a fast thief would not be caught.
+  followup:
+    question: What other limits should refresh tokens have?
+    answer: "An idle timeout, so a family unused for days expires, and an absolute lifetime, so even an active one ends and the user signs in again. RFC 9700 says tokens should expire after a period of inactivity."
+- level: scale
+  question: How would you store refresh tokens for millions of users?
+  weak: Put them in the JWT so the server stores nothing.
+  s15: "One row per token with its hash, family ID, used flag and expiry, indexed on the hash. A family row holds the revoked flag, so one update kills every token in it."
+  s45: |-
+    Refresh tokens must be revocable, so they live in a store, never only in a JWT. Each row holds a SHA-256 hash of the token, the family ID, a used flag and an expiry, with an index on the hash for the lookup. A separate family row holds the user, the client and a revoked flag, so revoking is one update. Marking a token used must be atomic, so two concurrent refreshes cannot both succeed. A nightly job deletes expired rows to keep the table small.
+  followup:
+    question: How do you stop two concurrent refreshes with the same token both winning?
+    answer: "Make the update conditional, such as `UPDATE ... SET used = true WHERE hash = ? AND used = false`, and treat zero rows changed as reuse, or as the retry the overlap period allows."
+
+docs_card:
+  title: Atomic Redis Rotation & Token State
+  as_of: "2026-12"
+  entries:
+  - signature: "await r.getdel(key)"
+    params:
+    - name: key
+      meaning: Atomically fetches the value at `key` and removes `key` so only one caller succeeds.
+    gotcha: "Pair consumed live tokens with `rt_seen:{tok}` pointing to family id for replay detection."
+    url: https://redis.io/docs/latest/commands/getdel/
+  - signature: "await r.set(key, value, ex=seconds) / await r.delete(key)"
+    params:
+    - name: ex
+      meaning: Binds token and family entries in Redis to an explicit TTL in seconds.
+    gotcha: "On reuse hit (`rt_seen`), call `await r.delete(f'fam:{fam}')` before returning `401`."
+    url: https://redis.io/docs/latest/commands/set/
+
+resources:
+- title: 'Auth0 docs, "Refresh Token Rotation" (undated page, read 16 Dec 2026)'
+  url: https://auth0.com/docs/secure/tokens/refresh-tokens/refresh-token-rotation
+  kind: docs
+  level: builder
+  minutes: 10
+- title: 'IETF RFC 9700, "Best Current Practice for OAuth 2.0 Security" (January 2025), section 4.14 "Refresh Token Protection"'
+  url: https://www.rfc-editor.org/rfc/rfc9700#section-4.14
+  kind: docs
+  level: builder
+  minutes: 15
+
+deeper:
+  summary: "Sender-constrained tokens with DPoP or mutual TLS, idle and absolute expiry, and where browsers should keep refresh tokens."
+  minutes: 4
+  text: |-
+    Rotation catches a copied token only when both copies are used. A thief who acts while the user is away, as in the quiet-user scenario, keeps access until the real app comes back. Sender-constrained tokens close that gap: with DPoP (RFC 9449) or mutual TLS (RFC 8705), a token works only with a private key that never leaves the client.
+
+    Idle expiry ends a family nobody has used for a while, and absolute expiry ends every family after, say, 30 days. Both cap how long a stolen family can live.
+
+    In a browser, JavaScript-readable storage exposes refresh tokens to any injected script. A backend-for-frontend that keeps tokens on the server and gives the browser an `HttpOnly` cookie avoids that, as the OAuth lesson describes.
+practice:
+  signals:
+  - when: 'refresh returns the same refresh token without rotating'
+    think: static token; rotate replacement and consume old
+  - when: 'refresh checks r.get without deleting old token atomically'
+    think: concurrent reuse race; claim live token via await r.getdel
+  - when: 'replay of spent token returns 401 without deleting fam:{fid}'
+    think: missing family revocation; delete fam key on rt_seen match
+  patterns: [api-contracts-encoding-evolution]
+  asked: [lab-refresh-wallet-mobile, lab-refresh-pr-cloud]
+  first: lab-refresh-wallet-mobile
+  labs:
+    transfer: lab-refresh-wallet-mobile
+    review: lab-refresh-pr-cloud
+format: v3.1
+worked_scenario:
+  domain: podcast app
+  story:
+    label: illustrative
+    text: |-
+      Malware copied a podcast app's refresh token from a user's laptop. The thief refreshed first, so the real app's token was the one refused, and the user just signed in again.
+
+      The program below replays that order against a server with rotation only and one that also detects reuse.
+  goal: "A thief refreshes with a copied token before the real app does, under rotation only and with reuse detection."
+  code: |-
+    from hashlib import sha256
+
+    def h(token):
+        return sha256(token.encode()).hexdigest()
+
+    def server(detect):
+        rows = {h("R1"): {"used": False, "n": 1}}
+        family = {"revoked": False}
+        def refresh(token):
+            row = rows.get(h(token))      # only hashes are stored
+            if row is None or family["revoked"]:
+                return 400, None
+            if row["used"]:
+                if detect:
+                    family["revoked"] = True
+                return 400, None
+            row["used"] = True
+            new = f"R{row['n'] + 1}"
+            rows[h(new)] = {"used": False, "n": row["n"] + 1}
+            return 200, new
+        return refresh
+
+    def thief_first(detect):
+        refresh = server(detect)
+        first, thief = refresh("R1")  # the copy is used first
+        real, _ = refresh("R1")       # the real app comes back
+        nxt, _ = refresh(thief)       # the thief refreshes again
+        return {"thief": first, "real app": real, "thief next": nxt}
+
+    def main():
+        return {"rotation only": thief_first(False),
+                "with detection": thief_first(True)}
+
+  walkthrough:
+  - line: 10
+    note: "Only SHA-256 hashes are stored. With random tokens from `secrets.token_urlsafe`, a leaked table holds nothing usable; `R1` is short only so the run repeats."
+  - line: 13
+    note: "A token marked used came back, so two parties hold copies. The server can't tell which one is honest."
+  - line: 15
+    note: "With detection on, the whole family is revoked, including the newest token, which the thief holds."
+  - line: 17
+    note: "A good refresh marks the old token used but keeps its row. That row is what lets a later replay be recognised."
+  - line: 25
+    note: "The thief refreshes first with its copy of `R1` and gets `R2`, as in the lesson's thief-first scenario."
+  - line: 32
+    note: "Both servers refuse the real app's `R1` with `400`. Only detection also refuses the thief's next refresh; rotation alone lets the thief go on."
+practice_scenario:
+  domain: smart home app
+  story:
+    label: illustrative
+    text: |-
+      A smart home app's security team wants a quick model of its token server for tests. Each test lists the refresh tokens the server receives.
+  task: |-
+    Write `replay(tokens)`. Sign-in issued `"R1"`, and `tokens` lists the refresh tokens that arrive, in order.
+
+    While the family is live, the current token gets `200` and is replaced: `R1` by `R2`, and so on. A token already used revokes the family. Every other request gets `400`, and you return the list of codes.
+  function:
+    name: replay
+    params: [tokens]
+  starter: |-
+    def replay(tokens):
+        current, n, codes = "R1", 1, []
+        for token in tokens:
+            if token == current:
+                n += 1
+                current = f"R{n}"
+                codes.append(200)
+            else:
+                codes.append(400)
+        return codes
+  tests:
+  - name: normal use
+    args: [["R1", "R2", "R3"]]
+    expected: [200, 200, 200]
+  - name: an old token comes back later
+    args: [["R1", "R2", "R1", "R3"]]
+    expected: [200, 200, 400, 400]
+  - name: the thief refreshes first
+    args: [["R1", "R1", "R2"]]
+    expected: [200, 400, 400]
+  - name: unknown tokens don't revoke
+    args: [["", "R7", "R1"]]
+    expected: [400, 400, 200]
+  - name: no refreshes
+    args: [[]]
+    expected: []
+  hints:
+  - "Keep a set of used tokens, not just the current one."
+  - "Once the family is revoked, even the current token gets `400`."
+  solution: |-
+    def replay(tokens):
+        current, n, used = "R1", 1, set()
+        revoked, codes = False, []
+        for token in tokens:
+            if token == current and not revoked:
+                used.add(token)
+                n += 1
+                current = f"R{n}"
+                codes.append(200)
+                continue
+            if token in used:
+                revoked = True
+            codes.append(400)
+        return codes

@@ -1,0 +1,226 @@
+slug: lab-httpclient-kyc-retry
+lc: 9857
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Call an external KYC provider via a shared httpx.AsyncClient with an explicit timeout, retrying transient 503s only on idempotent GETs and never on non-idempotent POSTs."
+  brute_force: "Using unbounded timeouts and retrying every failed HTTP call blindly including POST submissions."
+  brute_force_complexity: "Hangs indefinitely when the KYC vendor stalls and triggers duplicate KYC submissions on POST retries."
+  key_insight: "Create one shared httpx.AsyncClient(transport=_transport, timeout=0.25), retry GET /kyc/{uid} once on 503, return 504 on TimeoutException, and never retry POST /kyc/{uid}/submit on 503."
+  real_world: "Fintech wallet onboarding services integrating third-party KYC identity checks over HTTP."
+statement:
+  clean: |-
+    A fintech wallet service (illustrative) checks customer KYC status and submits KYC applications to an external vendor via `_transport`. Fill in the `core` slot to create a shared async HTTP client with a tight timeout, handle transient vendor `503` errors safely per method, and map vendor stalls to `504`.
+  oa_story: |-
+    Illustrative incident: a wallet onboarding service retried `POST /kyc/submit` after transient vendor errors, creating duplicate KYC review tickets and extra vendor charges.
+  trigger_keywords:
+  - "KYC status"
+  - "shared async HTTP client"
+  examples:
+  - input: 'GET /wallets/u1/kyc (vendor returns 503 once then 200)'
+    output: '200 OK {"user_id": "u1", "kyc": "verified"} (/_stats: get_calls == 2)'
+    explanation: Idempotent GET retries once on 503 and succeeds.
+  - input: 'POST /wallets/u1/kyc/submit (vendor returns 503)'
+    output: '502 Bad Gateway (/_stats: post_calls == 1)'
+    explanation: Non-idempotent POST without an idempotency key does not retry and answers 502.
+  constraints:
+  - "The shared client enforces a short timeout (around 0.25s) so a slow vendor answers 504 instead of hanging"
+  - "GET /wallets/{user_id}/kyc retries once on a transient 503 or timeout and returns 200 when the second attempt succeeds"
+  - "POST /wallets/{user_id}/kyc/submit never retries on 503 (/_stats shows post_calls == 1) and answers 502"
+  - "A concurrent burst keeps the event loop responsive (heartbeat runs)"
+constraint_quiz:
+  prompt: Why may `GET /wallets/{user_id}/kyc` retry on a `503`, while `POST /wallets/{user_id}/kyc/submit` (with no idempotency key) must not?
+  options:
+  - "Because `GET` is idempotent and read-only, whereas retrying an unkeyed `POST` risks submitting the KYC application twice"
+  - "Because `httpx.AsyncClient` disables retries on `POST` routes"
+  - "Because `503` on `POST` means 404 Not Found"
+  answer: 0
+  explanation: "Safe `GET` reads can be retried cleanly, while unkeyed `POST` mutations risk duplicate side effects if the first request actually ran."
+pattern_quiz:
+  prompt: Why create one `httpx.AsyncClient(transport=_transport, timeout=...)` outside the route handlers instead of inside each request?
+  options:
+  - "To reuse the underlying connection pool across requests instead of allocating and leaking new pools per call"
+  - "Because `httpx.AsyncClient` cannot be constructed inside `async def` functions"
+  - "Because FastAPI destroys module variables after every request"
+  answer: 0
+  explanation: "Sharing one `AsyncClient` preserves keep-alive connection pooling and prevents per-request socket exhaustion."
+function:
+  name: app
+starter_code: |
+  import asyncio
+  import httpx
+  from fastapi import FastAPI, HTTPException
+
+  app = FastAPI()
+  _stats = {"get_calls": 0, "post_calls": 0}
+
+
+  async def _kyc_vendor(request: httpx.Request) -> httpx.Response:
+      if request.url.path == "/slow":
+          read_t = (request.extensions.get("timeout") or {}).get("read")
+          if read_t is None or read_t >= 4.0:
+              await asyncio.sleep(5.0)
+              return httpx.Response(200, json={"kyc": "verified"})
+          await asyncio.sleep(read_t)
+          raise httpx.ReadTimeout("kyc timed out", request=request)
+      await asyncio.sleep(0.03)
+      if request.method == "GET":
+          _stats["get_calls"] += 1
+          if _stats["get_calls"] == 1 and request.url.params.get("flaky") == "1":
+              return httpx.Response(503, json={"detail": "busy"})
+          return httpx.Response(200, json={"kyc": "verified"})
+      _stats["post_calls"] += 1
+      if request.url.params.get("flaky") == "1":
+          return httpx.Response(503, json={"detail": "busy"})
+      return httpx.Response(201, json={"submitted": True})
+
+
+  _transport = httpx.MockTransport(_kyc_vendor)
+
+
+  @app.get("/_stats")
+  async def get_stats():
+      return dict(_stats)
+
+
+  # TODO-BEGIN core
+  # TODO: Implement GET /wallets/{user_id}/kyc and POST /wallets/{user_id}/kyc/submit against _transport:
+  #       a slow vendor answers 504, a vendor 5xx on submit answers 502, and a transient vendor 503 must not repeat a write.
+  pass
+  # TODO-END core
+hints:
+- "Which HTTP method is safe to retry on `503` or `TimeoutException`, and which one must fail immediately with `502` or `504`?"
+- "Build one client for the whole module with a short timeout, and decide per HTTP method whether a second attempt is safe; the Docs tab on HTTPX AsyncClient and Timeouts has the options."
+- "Define `CLIENT = httpx.AsyncClient(transport=_transport, timeout=0.25)`. In `GET /wallets/{user_id}/kyc`, retry once if `resp.status_code == 503` or `httpx.TimeoutException` (`slow=true` hits `https://kyc.example/slow`), raising `504` on timeout or `502` on `>= 500`. In `POST /wallets/{user_id}/kyc/submit`, make one call only and map `TimeoutException` -> `504`, `status_code >= 500` -> `502`."
+solution:
+  code: |
+    import asyncio
+    import httpx
+    from fastapi import FastAPI, HTTPException
+
+    app = FastAPI()
+    _stats = {"get_calls": 0, "post_calls": 0}
+
+
+    async def _kyc_vendor(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/slow":
+            read_t = (request.extensions.get("timeout") or {}).get("read")
+            if read_t is None or read_t >= 4.0:
+                await asyncio.sleep(5.0)
+                return httpx.Response(200, json={"kyc": "verified"})
+            await asyncio.sleep(read_t)
+            raise httpx.ReadTimeout("kyc timed out", request=request)
+        await asyncio.sleep(0.03)
+        if request.method == "GET":
+            _stats["get_calls"] += 1
+            if _stats["get_calls"] == 1 and request.url.params.get("flaky") == "1":
+                return httpx.Response(503, json={"detail": "busy"})
+            return httpx.Response(200, json={"kyc": "verified"})
+        _stats["post_calls"] += 1
+        if request.url.params.get("flaky") == "1":
+            return httpx.Response(503, json={"detail": "busy"})
+        return httpx.Response(201, json={"submitted": True})
+
+
+    _transport = httpx.MockTransport(_kyc_vendor)
+
+
+    @app.get("/_stats")
+    async def get_stats():
+        return dict(_stats)
+
+
+    # TODO-BEGIN core
+    CLIENT = httpx.AsyncClient(transport=_transport, timeout=0.25)
+
+
+    @app.get("/wallets/{user_id}/kyc")
+    async def check_kyc(user_id: str, flaky: bool = False, slow: bool = False):
+        url = "https://kyc.example/slow" if slow else f"https://kyc.example/kyc/{user_id}"
+        params = {"flaky": "1"} if flaky else {}
+        for attempt in range(2):
+            try:
+                resp = await CLIENT.get(url, params=params)
+                if resp.status_code == 503 and attempt == 0:
+                    continue
+                if resp.status_code >= 500:
+                    raise HTTPException(502, detail="kyc vendor error")
+                return {"user_id": user_id, **resp.json()}
+            except httpx.TimeoutException as exc:
+                if attempt == 1:
+                    raise HTTPException(504, detail="kyc timeout") from exc
+
+
+    @app.post("/wallets/{user_id}/kyc/submit", status_code=201)
+    async def submit_kyc(user_id: str, flaky: bool = False, slow: bool = False):
+        url = "https://kyc.example/slow" if slow else f"https://kyc.example/kyc/{user_id}"
+        try:
+            resp = await CLIENT.post(url, params={"flaky": "1"} if flaky else {})
+        except httpx.TimeoutException as exc:
+            raise HTTPException(504, detail="kyc submit timeout") from exc
+        if resp.status_code >= 500:
+            raise HTTPException(502, detail="kyc vendor error")
+        return {"user_id": user_id, **resp.json()}
+    # TODO-END core
+  explanation: "A single shared `CLIENT` with `timeout=0.25` reuses connections and catches stalls as `504`, `GET` retries once on transient `503`, and non-idempotent `POST` never retries blindly."
+  time: O(1)
+  space: O(1)
+pitch_script: "I created one shared `httpx.AsyncClient(transport=_transport, timeout=0.25)`, let idempotent `GET /wallets/{user_id}/kyc` retry once on `503` or timeout, kept `POST` strictly single-attempt returning `502` on 5xx, and mapped vendor timeouts to `504`."
+twist:
+  lc: 9858
+  title: Review a logistics customs PR that creates an unclosed AsyncClient per request with no timeout
+  why: Reviewing leaky client patterns reinforces pool reuse and timeout discipline.
+lab:
+  domain: fintech wallet
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: idempotent GET retries transient 503
+    steps:
+    - request:
+        method: GET
+        path: /wallets/u1/kyc
+        params: {flaky: "1"}
+      expect:
+        status: 200
+        json_equals: {user_id: u1, kyc: verified}
+    - request:
+        method: GET
+        path: /_stats
+      expect:
+        status: 200
+        json_subset: {get_calls: 2}
+  - name: non-idempotent POST never retries 503
+    steps:
+    - request:
+        method: POST
+        path: /wallets/u1/kyc/submit
+        params: {flaky: "1"}
+      expect:
+        status: 502
+    - request:
+        method: GET
+        path: /_stats
+      expect:
+        status: 200
+        json_subset: {post_calls: 1}
+  - name: slow vendor times out as 504
+    steps:
+    - request:
+        method: POST
+        path: /wallets/u1/kyc/submit
+        params: {slow: "true"}
+      expect:
+        status: 504
+  - name: loop stays responsive under concurrent checks
+    hidden: true
+    concurrent: 5
+    status_counts: {"200": 5}
+    min_heartbeat: 50
+    steps:
+    - request:
+        method: GET
+        path: /wallets/u1/kyc
+      expect:
+        status: 200

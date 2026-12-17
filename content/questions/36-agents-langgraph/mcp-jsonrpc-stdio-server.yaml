@@ -4,39 +4,50 @@ citadel_id: ai_resume
 brick_layer: 5
 runner_type: python_practical
 concept:
-  problem_it_solves: 'Modern AI hosts (IDEs, desktop copilots, enterprise orchestrators) connect to external data and actions through the Model Context Protocol (MCP) over JSON-RPC 2.0. Engineers must handle capability negotiation, distinguish model-recoverable tool failures (`isError: True`) from JSON-RPC protocol errors, bind tenant authorization to the authenticated principal (preventing Confused Deputy leaks), and keep `stdout` strictly pure JSON-RPC on `stdio` servers.'
+  problem_it_solves: 'Modern AI hosts (IDEs, desktop copilots, enterprise orchestrators) connect to external data and actions through the Model Context Protocol (MCP) over JSON-RPC 2.0. Since revision 2026-07-28 there is no opening handshake: every request carries its protocol version and client capabilities in `_meta`. Engineers must check that metadata on each request, distinguish model-recoverable tool failures (`isError: True`) from JSON-RPC protocol errors, bind tenant authorization to the authenticated principal (preventing Confused Deputy leaks), and keep `stdout` strictly pure JSON-RPC on `stdio` servers.'
   brute_force: Printing debug logs to `stdout` on a `stdio` server, trusting model-supplied `tenant_id` arguments without server verification, and returning raw Python exceptions instead of structured MCP results.
   brute_force_complexity: Immediate transport pipe corruption (`SyntaxError` on client) and cross-tenant data exfiltration via Confused Deputy attacks.
-  key_insight: 'Separate JSON-RPC protocol routing (`-32601` / `-32602`) from model-facing tool execution (`isError: True` vs `isError: False`), bind every query against `auth_tenant` rather than trusting model args, and route all human logs to `stderr` so `stdout` carries JSON-RPC frames only.'
-  real_world: FastMCP servers in Cursor/Claude Desktop, enterprise internal Postgres/Jira MCP gateways, and Streamable HTTP authenticated tool bridges.
+  key_insight: 'Check each request''s `_meta` version and capabilities first, separate JSON-RPC protocol routing (`-32601` / `-32602` / `-32022`) from model-facing tool execution (`isError: True` vs `isError: False`), bind every query against `auth_tenant` rather than trusting model args, and route all human logs to `stderr` so `stdout` carries JSON-RPC frames only.'
+  real_world: Local MCP servers started by IDE and desktop AI hosts over `stdio`, internal gateways that put databases and ticket systems behind MCP tools, and remote MCP servers over Streamable HTTP.
 statement:
   clean: |
-    Implement a deterministic MCP JSON-RPC 2.0 server router with RBAC and `stdio` stream verification:
+    Implement a deterministic MCP JSON-RPC 2.0 server router for protocol revision `2026-07-28`, with RBAC and `stdio` stream verification:
     `handle_mcp_requests(self, requests: list[dict], auth_tenant: str, stdout_logs: list[str]) -> dict`.
 
     Inputs:
     - `requests`: list of JSON-RPC request dicts `{"id": int | str, "method": str, "params": dict}`.
-    - `auth_tenant`: authenticated tenant ID verified from the server's OAuth/session principal (trusted).
+    - `auth_tenant`: authenticated tenant ID verified from the server's own credentials (trusted).
     - `stdout_logs`: list of stray non-JSON debug strings printed to `stdout` during execution.
 
-    Dispatch Rules:
-    1. `"initialize"`:
-       return result `{"protocolVersion": "2025-11-25", "capabilities": {"tools": {}, "resources": {}}}`.
+    Revision 2026-07-28 has no `initialize` handshake. Every request carries its own metadata in `params["_meta"]`:
+    - `"io.modelcontextprotocol/protocolVersion"`: the version string, such as `"2026-07-28"`.
+    - `"io.modelcontextprotocol/clientCapabilities"`: a dict (may be empty).
+
+    Check the metadata first, for every request, before you look at the method:
+    1. If `_meta` is missing, or lacks either key: return JSON-RPC error `{"code": -32602, "message": "Invalid params"}`.
+       A legacy `initialize` request has no `_meta`, so it is rejected here.
+    2. If the version is not `"2026-07-28"`: return JSON-RPC error
+       `{"code": -32022, "message": "Unsupported protocol version", "data": {"supported": ["2026-07-28"], "requested": <version>}}`.
+
+    Dispatch rules. Every result carries `"resultType": "complete"`:
+    1. `"server/discover"`:
+       return result `{"resultType": "complete", "supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}, "resources": {}}}`.
     2. `"tools/list"`:
-       return result `{"tools": [{"name": "lookup_order", "description": "Read order status for authenticated tenant"}]}`.
+       return result `{"resultType": "complete", "tools": [{"name": "lookup_order", "description": "Read order status for authenticated tenant"}]}`.
+       (A real tool entry also lists an `inputSchema`; this lab leaves it out to keep the output short.)
     3. `"tools/call"`:
-       read `name = params.get("name")` and `args = params.get("arguments", {})`.
-       - If `name != "lookup_order"`: return JSON-RPC error `{"code": -32601, "message": "Method not found"}`.
+       read `name = params.get("name")` and `args = params.get("arguments") or {}`.
+       - If `name != "lookup_order"`: return JSON-RPC error `{"code": -32602, "message": f"Unknown tool: {name}"}`.
        - If `args.get("tenant_id") != auth_tenant` (Confused Deputy check!): return tool result with `isError: True`:
-         `{"isError": True, "content": [{"type": "text", "text": "Access denied: tenant mismatch"}]}`.
+         `{"resultType": "complete", "isError": True, "content": [{"type": "text", "text": "Access denied: tenant mismatch"}]}`.
        - Otherwise return tool result:
-         `{"isError": False, "content": [{"type": "text", "text": f"Order {args.get('order_id')} verified for {auth_tenant}"}]}`.
+         `{"resultType": "complete", "isError": False, "content": [{"type": "text", "text": f"Order {args.get('order_id')} verified for {auth_tenant}"}]}`.
     4. `"resources/read"`:
-       read `uri = params.get("uri", "")`.
-       - If not `uri.startswith(f"tenant://{auth_tenant}/")`:
+       read `uri = params.get("uri")`.
+       - If it is not a string, or does not start with `f"tenant://{auth_tenant}/"`:
          return JSON-RPC error `{"code": -32602, "message": "Forbidden resource URI"}`.
-       - Otherwise return `{"contents": [{"uri": uri, "text": f"Resource payload for {auth_tenant}"}]}`.
-    5. Any unknown `method`:
+       - Otherwise return `{"resultType": "complete", "contents": [{"uri": uri, "text": f"Resource payload for {auth_tenant}"}]}`.
+    5. Any other `method`:
        return JSON-RPC error `{"code": -32601, "message": "Method not found"}`.
 
     Return format:
@@ -44,24 +55,27 @@ statement:
   oa_story: |
     **Enterprise Copilot Gateway — Hardening a Python MCP Server**
 
-    During a security and reliability review of an internal MCP server, two issues surfaced: developers left `print("debug")` calls inside a `stdio` tool handler (breaking host JSON-RPC framing), and an indirect prompt injection convinced the model to pass `tenant_id: "acme-corp"` while logged in as `"beta-inc"`.
+    During a security and reliability review of an internal MCP server (illustrative), three issues surfaced: developers left `print("debug")` calls inside a `stdio` tool handler (breaking host JSON-RPC framing), an indirect prompt injection convinced the model to pass `tenant_id: "acme"` while logged in as `"beta"`, and an old client still opened with an `initialize` handshake that revision 2026-07-28 no longer has.
 
-    Implement the hardened MCP dispatcher that guards `stdout` integrity, isolates model-recoverable tool rejections via `isError: True`, and blocks Confused Deputy cross-tenant reads.
+    Implement the hardened MCP dispatcher that checks each request's `_meta`, guards `stdout` integrity, isolates model-recoverable tool rejections via `isError: True`, and blocks Confused Deputy cross-tenant reads.
   trigger_keywords:
   - handle_mcp_requests
   - auth_tenant
   - stdout_logs
   examples:
-  - input: 'requests = [{"id": 1, "method": "tools/call", "params": {"name": "lookup_order", "arguments": {"tenant_id": "beta", "order_id": "ORD-9"}}}], auth_tenant = "acme", stdout_logs = []'
-    output: '{"stream_corrupted": false, "responses": [{"id": 1, "result": {"isError": true, "content": [{"type": "text", "text": "Access denied: tenant mismatch"}]}}]}'
-    explanation: 'Blocks cross-tenant model arguments safely using `isError: true` while keeping stdout uncorrupted.'
+  - input: 'requests = [{"id": 1, "method": "tools/call", "params": {"name": "lookup_order", "arguments": {"tenant_id": "beta", "order_id": "ORD-9"}, "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}}}], auth_tenant = "acme", stdout_logs = []'
+    output: '{"stream_corrupted": false, "responses": [{"id": 1, "result": {"resultType": "complete", "isError": true, "content": [{"type": "text", "text": "Access denied: tenant mismatch"}]}}]}'
+    explanation: 'The metadata is valid, so the call runs, and the cross-tenant argument is blocked with `isError: true` while stdout stays clean.'
+  - input: 'requests = [{"id": 1, "method": "initialize", "params": {}}], auth_tenant = "acme", stdout_logs = []'
+    output: '{"stream_corrupted": false, "responses": [{"id": 1, "error": {"code": -32602, "message": "Invalid params"}}]}'
+    explanation: 'A legacy handshake carries no `_meta`, so the server rejects it before looking at the method.'
   constraints:
   - 1 <= len(requests) <= 30
   - len(stdout_logs) >= 0
 constraint_quiz:
   prompt: Why does leaving a single `print("debug")` call inside a Python `stdio` MCP server crash the host connection?
   options:
-  - Because `stdio` MCP uses newline-delimited JSON-RPC over `stdout`, so plain text corrupts protocol framing (logs must go to `stderr`)
+  - Because `stdio` MCP uses newline-delimited JSON-RPC over `stdout`, so plain text corrupts protocol framing (logs must stay off `stdout`; `stderr` is the usual place)
   - Because Python disables `print()` inside async functions
   - Because JSON-RPC requires HTTP headers on `stdout`
   - Because `stdout` is encrypted by the LLM
@@ -93,10 +107,19 @@ starter_code: |
 tests:
 - args:
   - - id: 1
-      method: initialize
-      params: {}
+      method: server/discover
+      params:
+        _meta:
+          io.modelcontextprotocol/protocolVersion: "2026-07-28"
+          io.modelcontextprotocol/clientCapabilities: {}
     - id: 2
       method: tools/list
+      params:
+        _meta:
+          io.modelcontextprotocol/protocolVersion: "2026-07-28"
+          io.modelcontextprotocol/clientCapabilities: {}
+    - id: 3
+      method: initialize
       params: {}
   - acme
   - []
@@ -105,16 +128,23 @@ tests:
     responses:
     - id: 1
       result:
-        protocolVersion: "2025-11-25"
+        resultType: complete
+        supportedVersions:
+        - "2026-07-28"
         capabilities:
           tools: {}
           resources: {}
     - id: 2
       result:
+        resultType: complete
         tools:
         - name: lookup_order
           description: Read order status for authenticated tenant
-  note: Clean initialization and tool discovery over uncorrupted stdio
+    - id: 3
+      error:
+        code: -32602
+        message: Invalid params
+  note: Discovery and tool listing with per-request metadata; a legacy initialize with no _meta is rejected
 - args:
   - - id: 10
       method: tools/call
@@ -123,6 +153,9 @@ tests:
         arguments:
           tenant_id: beta
           order_id: ORD-9
+        _meta:
+          io.modelcontextprotocol/protocolVersion: "2026-07-28"
+          io.modelcontextprotocol/clientCapabilities: {}
     - id: 11
       method: tools/call
       params:
@@ -130,6 +163,18 @@ tests:
         arguments:
           tenant_id: acme
           order_id: ORD-9
+        _meta:
+          io.modelcontextprotocol/protocolVersion: "2026-07-28"
+          io.modelcontextprotocol/clientCapabilities: {}
+    - id: 12
+      method: tools/call
+      params:
+        name: delete_order
+        arguments:
+          tenant_id: acme
+        _meta:
+          io.modelcontextprotocol/protocolVersion: "2026-07-28"
+          io.modelcontextprotocol/clientCapabilities: {}
   - acme
   - - debug starting server
   expected:
@@ -137,29 +182,55 @@ tests:
     responses:
     - id: 10
       result:
+        resultType: complete
         isError: true
         content:
         - type: text
           text: "Access denied: tenant mismatch"
     - id: 11
       result:
+        resultType: complete
         isError: false
         content:
         - type: text
           text: Order ORD-9 verified for acme
-  note: Detects corrupted stdout and blocks confused-deputy tenant mismatch
+    - id: 12
+      error:
+        code: -32602
+        message: "Unknown tool: delete_order"
+  note: Detects corrupted stdout, blocks the confused-deputy tenant mismatch, and rejects an unknown tool
 - args:
   - - id: 3
       method: resources/read
       params:
         uri: tenant://other/secret.txt
+        _meta:
+          io.modelcontextprotocol/protocolVersion: "2026-07-28"
+          io.modelcontextprotocol/clientCapabilities: {}
     - id: 4
       method: resources/read
       params:
         uri: tenant://acme/invoice.txt
+        _meta:
+          io.modelcontextprotocol/protocolVersion: "2026-07-28"
+          io.modelcontextprotocol/clientCapabilities: {}
     - id: 5
       method: prompts/unknown
-      params: {}
+      params:
+        _meta:
+          io.modelcontextprotocol/protocolVersion: "2026-07-28"
+          io.modelcontextprotocol/clientCapabilities: {}
+    - id: 6
+      method: tools/list
+      params:
+        _meta:
+          io.modelcontextprotocol/protocolVersion: "2025-11-25"
+          io.modelcontextprotocol/clientCapabilities: {}
+    - id: 7
+      method: tools/list
+      params:
+        _meta:
+          io.modelcontextprotocol/protocolVersion: "2026-07-28"
   - acme
   - []
   expected:
@@ -171,6 +242,7 @@ tests:
         message: Forbidden resource URI
     - id: 4
       result:
+        resultType: complete
         contents:
         - uri: tenant://acme/invoice.txt
           text: Resource payload for acme
@@ -178,7 +250,19 @@ tests:
       error:
         code: -32601
         message: Method not found
-  note: Enforces URI tenant isolation and JSON-RPC error codes
+    - id: 6
+      error:
+        code: -32022
+        message: Unsupported protocol version
+        data:
+          supported:
+          - "2026-07-28"
+          requested: "2025-11-25"
+    - id: 7
+      error:
+        code: -32602
+        message: Invalid params
+  note: Tenant URI isolation, an unknown method, an old protocol version, and missing client capabilities
 visualize_test: 0
 drills:
 - title: Detect Stdio Stream Corruption
@@ -265,11 +349,16 @@ drills:
             return {"isError": is_err, "content": [{"type": "text", "text": msg}]}
   hint: 'Construct the MCP content array with `"type": "text"`.'
 hints:
-- Route `"initialize"`, `"tools/list"`, `"tools/call"`, and `"resources/read"` cleanly; return `-32601` for unknown methods/tools.
-- 'Inside `"tools/call"`, compare `args.get("tenant_id")` strictly against `auth_tenant` and return `isError: True` on mismatch.'
-- Never allow `stdout_logs` on a `stdio` transport; report `stream_corrupted = len(stdout_logs) > 0`.
+- 'Before routing, read `params["_meta"]`. Missing version or capabilities is `-32602`; a version other than `"2026-07-28"` is `-32022` with the supported list.'
+- 'Route `"server/discover"`, `"tools/list"`, `"tools/call"`, and `"resources/read"`, and add `"resultType": "complete"` to every result. An unknown tool is `-32602`; an unknown method is `-32601`.'
+- 'Inside `"tools/call"`, compare `args.get("tenant_id")` strictly against `auth_tenant` and return `isError: True` on mismatch. Report `stream_corrupted = len(stdout_logs) > 0`.'
 solution:
   code: |
+    SUPPORTED = ["2026-07-28"]
+    VERSION_KEY = "io.modelcontextprotocol/protocolVersion"
+    CAPS_KEY = "io.modelcontextprotocol/clientCapabilities"
+
+
     class Solution:
         def handle_mcp_requests(self, requests: list[dict], auth_tenant: str, stdout_logs: list[str]) -> dict:
             responses = []
@@ -277,12 +366,32 @@ solution:
                 req_id = req.get("id")
                 method = req.get("method")
                 params = req.get("params") or {}
+                meta = params.get("_meta") or {}
 
-                if method == "initialize":
+                if VERSION_KEY not in meta or CAPS_KEY not in meta:
+                    responses.append({
+                        "id": req_id,
+                        "error": {"code": -32602, "message": "Invalid params"},
+                    })
+                    continue
+                version = meta[VERSION_KEY]
+                if version not in SUPPORTED:
+                    responses.append({
+                        "id": req_id,
+                        "error": {
+                            "code": -32022,
+                            "message": "Unsupported protocol version",
+                            "data": {"supported": list(SUPPORTED), "requested": version},
+                        },
+                    })
+                    continue
+
+                if method == "server/discover":
                     responses.append({
                         "id": req_id,
                         "result": {
-                            "protocolVersion": "2025-11-25",
+                            "resultType": "complete",
+                            "supportedVersions": list(SUPPORTED),
                             "capabilities": {"tools": {}, "resources": {}},
                         },
                     })
@@ -290,12 +399,13 @@ solution:
                     responses.append({
                         "id": req_id,
                         "result": {
+                            "resultType": "complete",
                             "tools": [
                                 {
                                     "name": "lookup_order",
                                     "description": "Read order status for authenticated tenant",
                                 }
-                            ]
+                            ],
                         },
                     })
                 elif method == "tools/call":
@@ -304,12 +414,13 @@ solution:
                     if tool_name != "lookup_order":
                         responses.append({
                             "id": req_id,
-                            "error": {"code": -32601, "message": "Method not found"},
+                            "error": {"code": -32602, "message": f"Unknown tool: {tool_name}"},
                         })
                     elif args.get("tenant_id") != auth_tenant:
                         responses.append({
                             "id": req_id,
                             "result": {
+                                "resultType": "complete",
                                 "isError": True,
                                 "content": [{"type": "text", "text": "Access denied: tenant mismatch"}],
                             },
@@ -318,6 +429,7 @@ solution:
                         responses.append({
                             "id": req_id,
                             "result": {
+                                "resultType": "complete",
                                 "isError": False,
                                 "content": [
                                     {
@@ -328,8 +440,8 @@ solution:
                             },
                         })
                 elif method == "resources/read":
-                    uri = params.get("uri", "")
-                    if not uri.startswith(f"tenant://{auth_tenant}/"):
+                    uri = params.get("uri")
+                    if not isinstance(uri, str) or not uri.startswith(f"tenant://{auth_tenant}/"):
                         responses.append({
                             "id": req_id,
                             "error": {"code": -32602, "message": "Forbidden resource URI"},
@@ -338,9 +450,10 @@ solution:
                         responses.append({
                             "id": req_id,
                             "result": {
+                                "resultType": "complete",
                                 "contents": [
                                     {"uri": uri, "text": f"Resource payload for {auth_tenant}"}
-                                ]
+                                ],
                             },
                         })
                 else:
@@ -353,19 +466,19 @@ solution:
                 "stream_corrupted": len(stdout_logs) > 0,
                 "responses": responses,
             }
-  explanation: Implements compliant MCP JSON-RPC 2.0 dispatch with principal-bound RBAC, `isError` tool feedback, and `stdio` stdout integrity detection.
+  explanation: Checks each request's `_meta` version and capabilities first, then implements MCP 2026-07-28 JSON-RPC 2.0 dispatch with principal-bound RBAC, `isError` tool feedback, and `stdio` stdout integrity detection.
   time: O(N) over N JSON-RPC requests
   space: O(N) for response batch
 pitch_script: |
-  **(Clarify)** "We implement an MCP JSON-RPC 2.0 server dispatcher supporting `initialize`, `tools/list`, `tools/call`, and `resources/read` with `stdio` integrity and tenant RBAC."
+  **(Clarify)** "We implement an MCP JSON-RPC 2.0 server dispatcher for revision 2026-07-28: no handshake, so every request carries its version and capabilities in `_meta`. It supports `server/discover`, `tools/list`, `tools/call`, and `resources/read` with `stdio` integrity and tenant RBAC."
 
   **(Security & Transport Insight)** "Two classic MCP bugs break production integrations: stray `print()` statements corrupting `stdio` JSON-RPC framing, and Confused Deputy leaks when a server trusts model-supplied `tenant_id` arguments."
 
-  **(Solution)** "We bind every tool call and resource URI strictly to the server-verified `auth_tenant`, return `isError: True` so the model can self-correct on recoverable failures, and reserve `-32601`/`-32602` for protocol errors."
+  **(Solution)** "We bind every tool call and resource URI strictly to the server-verified `auth_tenant`, return `isError: True` so the model can self-correct on recoverable failures, and reserve `-32601`/`-32602`/`-32022` for protocol errors."
 twist:
   lc: 9636
-  title: Streamable HTTP & OAuth Audience (`aud`) Token Exchange
-  why: Explain why remote shared MCP servers use Streamable HTTP with `Mcp-Session-Id` sticky routing and reject OAuth Token Passthrough.
+  title: Stateless MCP Behind a Load Balancer
+  why: Explain why revision 2026-07-28 makes every request carry its own version and capabilities, and what that removes for a remote MCP server running several copies behind a load balancer.
 viz:
   title: MCP JSON-RPC 2.0 Router & RBAC Boundary
 complexity_story:
@@ -377,7 +490,7 @@ stories:
 - id: mcplab-print-bug
   kind: production-bug
   tag: 2 AM BUG
-  title: Single `print("loaded DB")` in Python FastMCP Server Crashed Host Handshake on Startup
+  title: Single `print("loaded DB")` in a Python MCP Server Broke the Host Connection on Startup
   context: An engineer added a quick startup `print()` in a local `stdio` MCP tool server while debugging Postgres connections.
   trap: "The IDE host expected pure newline-delimited JSON-RPC on `stdout`—hitting `JSON Parse Error: Unexpected token 'l'` immediately!"
   resolution: Routing logging strictly via `logging.StreamHandler(sys.stderr)` restored clean JSON-RPC framing instantly.

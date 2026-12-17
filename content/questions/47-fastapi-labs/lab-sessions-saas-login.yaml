@@ -1,0 +1,217 @@
+slug: lab-sessions-saas-login
+lc: 9873
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Manage opaque Redis-backed admin sessions via hardened cookies without leaking tokens or leaving revoked/expired cookies valid."
+  brute_force: "Returning session IDs in JSON or setting plain cookies without HttpOnly/SameSite/Max-Age and without Redis expiry or server-side deletion."
+  brute_force_complexity: "Exposes session tokens to script theft, allows old cookies to survive logout, and leaks sessions forever in Redis."
+  key_insight: "Generate opaque tokens via `secrets.token_urlsafe(32)`, persist in Redis with `ex=SESSION_TTL`, harden `Set-Cookie`, and delete Redis keys on logout."
+  real_world: "Multi-tenant SaaS admin consoles requiring instant server-side logout and strict cookie hardening."
+statement:
+  clean: |-
+    A SaaS admin console (illustrative) authenticates users against an opaque Redis session store. Fill in the `core` slot to implement login, authenticated profile lookup, and logout so cookies stay hardened, session IDs never leak in response bodies, and expired or logged-out sessions return `401`.
+  oa_story: |-
+    Illustrative incident: a SaaS admin panel passed session IDs in login JSON and left browser cookies readable by scripts, letting stolen session cookies remain usable even after admins clicked Sign Out.
+  trigger_keywords:
+  - "SaaS admin"
+  - "session"
+  examples:
+  - input: 'POST /login {"username": "admin_ada", "password": "vault-pw"} (with X-Forwarded-Proto: https)'
+    output: '200 OK {"username": "admin_ada"} + Set-Cookie session_id=...; HttpOnly; Max-Age=1800; Path=/; SameSite=lax; Secure'
+    explanation: Issues an unguessable opaque cookie without exposing the token inside JSON.
+  - input: 'POST /logout followed by GET /me reusing the cookie'
+    output: '204 No Content on logout; 401 Unauthorized on GET /me'
+    explanation: Deleting the Redis key on logout immediately invalidates any replayed cookie.
+  constraints:
+  - "Invalid credentials on POST /login return 401 without creating a session"
+  - "Successful POST /login sets cookie flags HttpOnly, SameSite=lax, Max-Age=1800 (and Secure when cookie_is_secure(request) is True) while keeping session_id/token absent from the JSON body"
+  - "GET /me returns 200 with username while the Redis session is active and returns 401 if unauthenticated, expired past 1800s, or logged out"
+  - "POST /logout deletes the session from Redis, clears the cookie, and returns 204"
+constraint_quiz:
+  prompt: Why must `POST /logout` delete the session key in Redis in addition to clearing the cookie on the response?
+  options:
+  - "Because clearing a browser cookie does not invalidate raw `Cookie` headers replayed by attackers or scripts"
+  - "Because FastAPI rejects `delete_cookie` without Redis"
+  - "Because `SameSite=lax` only applies to `GET` requests"
+  answer: 0
+  explanation: "Server-side key deletion revokes the credential everywhere immediately, stopping replayed HTTP requests."
+pattern_quiz:
+  prompt: Why does storing an opaque random token in Redis work differently from storing user JSON inside a cookie?
+  options:
+  - "The opaque token exposes zero claims to the client and can be revoked server-side before natural expiration"
+  - "Opaque tokens skip cookie headers completely"
+  - "Redis cookies automatically encrypt all HTML responses"
+  answer: 0
+  explanation: "Server-side session lookup hides user state from clients and lets revocation take effect instantaneously."
+function:
+  name: app
+starter_code: |
+  import secrets
+  import redis.asyncio as redis
+  from fastapi import Cookie, FastAPI, HTTPException, Request, Response
+  from pydantic import BaseModel
+
+  app = FastAPI()
+  r = redis.Redis(decode_responses=True)
+  SESSION_TTL = 1800
+  USERS = {"admin_ada": "vault-pw", "ops_ravi": "ops-pw"}
+
+
+  class LoginIn(BaseModel):
+      username: str
+      password: str
+
+
+  def cookie_is_secure(request: Request) -> bool:
+      return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+
+
+  # TODO-BEGIN core
+  # TODO: Implement POST /login, GET /me and POST /logout (204) so the session survives only server-side,
+  #       the cookie is hardened, and logout really ends the session.
+  pass
+  # TODO-END core
+hints:
+- "Test three paths: bad credentials (401), hardened cookie flags on login without token leaks in JSON, and reusing a cookie after logout or 1800s expiry."
+- "Server-side sessions must bind a time-to-live at creation, harden cookie attributes against scripts and cross-site requests, and delete server state on logout; see the Response Cookies & Redis Sessions entries in the Docs tab."
+- "Generate `sid = secrets.token_urlsafe(32)`, call `await r.set(f\"sess:{sid}\", body.username, ex=SESSION_TTL)` and `response.set_cookie(\"session_id\", sid, httponly=True, secure=cookie_is_secure(request), samesite=\"lax\", max_age=SESSION_TTL)`, and call `await r.delete(...)` + `response.delete_cookie(\"session_id\")` in `/logout`."
+solution:
+  code: |
+    import secrets
+    import redis.asyncio as redis
+    from fastapi import Cookie, FastAPI, HTTPException, Request, Response
+    from pydantic import BaseModel
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    SESSION_TTL = 1800
+    USERS = {"admin_ada": "vault-pw", "ops_ravi": "ops-pw"}
+
+
+    class LoginIn(BaseModel):
+        username: str
+        password: str
+
+
+    def cookie_is_secure(request: Request) -> bool:
+        return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+
+
+    # TODO-BEGIN core
+    @app.post("/login")
+    async def login(body: LoginIn, request: Request, response: Response):
+        if USERS.get(body.username) != body.password:
+            raise HTTPException(401, detail="invalid credentials")
+        sid = secrets.token_urlsafe(32)
+        await r.set(f"sess:{sid}", body.username, ex=SESSION_TTL)
+        response.set_cookie(
+            key="session_id",
+            value=sid,
+            httponly=True,
+            secure=cookie_is_secure(request),
+            samesite="lax",
+            max_age=SESSION_TTL,
+        )
+        return {"username": body.username}
+
+
+    @app.get("/me")
+    async def me(session_id: str | None = Cookie(default=None)):
+        user = await r.get(f"sess:{session_id}") if session_id else None
+        if not user:
+            raise HTTPException(401, detail="unauthorized")
+        return {"username": user}
+
+
+    @app.post("/logout", status_code=204)
+    async def logout(response: Response, session_id: str | None = Cookie(default=None)):
+        if session_id:
+            await r.delete(f"sess:{session_id}")
+        response.delete_cookie("session_id")
+    # TODO-END core
+  explanation: "Issuing high-entropy opaque IDs with `ex=1800` in Redis, setting `HttpOnly`/`Secure`/`SameSite=lax`/`Max-Age`, and deleting Redis state on logout stops token leaks and enforces real expiration/revocation."
+  time: O(1)
+  space: O(1)
+pitch_script: "I built opaque Redis sessions using `secrets.token_urlsafe(32)` stored with `ex=1800`, set `HttpOnly`, `Secure` (under HTTPS proxy headers), `SameSite=lax`, and `Max-Age=1800` without returning tokens in JSON, and deleted Redis keys on `/logout` so logged-out cookies fail immediately with `401`."
+twist:
+  lc: 9874
+  title: Review an e-commerce storefront PR that leaks session IDs in JSON, omits cookie/Redis expiry, and leaves logout active
+  why: Identifying exposed token transport and missing server-side revocation catches critical authentication PR vulnerabilities.
+lab:
+  domain: saas admin
+  fixtures: [fake_redis]
+  scenarios:
+  - name: login under HTTPS emits hardened cookie flags without leaking token
+    steps:
+    - request:
+        method: POST
+        path: /login
+        headers: {X-Forwarded-Proto: https}
+        body: {username: admin_ada, password: vault-pw}
+      expect:
+        status: 200
+        json_equals: {username: admin_ada}
+        json_lacks: [session_id, token, sid]
+        headers_match:
+          set-cookie: "session_id=[A-Za-z0-9_-]{20,}; HttpOnly; Max-Age=1800; Path=/; SameSite=lax; Secure"
+  - name: login then profile then logout invalidates session
+    steps:
+    - request:
+        method: POST
+        path: /login
+        body: {username: ops_ravi, password: ops-pw}
+      expect:
+        status: 200
+        json_equals: {username: ops_ravi}
+    - request:
+        method: GET
+        path: /me
+      expect:
+        status: 200
+        json_equals: {username: ops_ravi}
+    - request:
+        method: POST
+        path: /logout
+      expect:
+        status: 204
+    - request:
+        method: GET
+        path: /me
+      expect:
+        status: 401
+  - name: bad password and anonymous access return 401
+    steps:
+    - request:
+        method: GET
+        path: /me
+      expect:
+        status: 401
+    - request:
+        method: POST
+        path: /login
+        body: {username: admin_ada, password: wrong}
+      expect:
+        status: 401
+  - name: session expires cleanly after 1800 seconds
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /login
+        body: {username: admin_ada, password: vault-pw}
+      expect:
+        status: 200
+    - request:
+        method: GET
+        path: /me
+      expect:
+        status: 200
+        json_equals: {username: admin_ada}
+    - advance: 1805
+    - request:
+        method: GET
+        path: /me
+      expect:
+        status: 401

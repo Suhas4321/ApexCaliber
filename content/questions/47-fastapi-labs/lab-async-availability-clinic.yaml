@@ -1,0 +1,259 @@
+slug: lab-async-availability-clinic
+lc: 9829
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Combine slow synchronous calls and async coroutines concurrently in one FastAPI route without blocking the event loop or hanging past a timeout budget."
+  brute_force: "Calling legacy_calendar.fetch(doctor_id) directly in async def and awaiting each downstream check one after another with no timeout."
+  brute_force_complexity: "Blocks the entire event loop under load, triples tail latency across the 3 sources, and hangs indefinitely if one source stalls."
+  key_insight: "Offload synchronous blocking functions with asyncio.to_thread, run all three awaitables concurrently with asyncio.gather, and enforce an outer budget using asyncio.timeout(0.3)."
+  real_world: "Healthcare appointment aggregators that merge legacy sync EHR/calendar SDKs with async insurance and clinic-load services."
+statement:
+  clean: |-
+    A healthcare booking service (illustrative) shows a patient the open slots for a doctor. The answer needs three sources: a slow legacy calendar (a plain blocking function), an insurance check and a clinic load figure. Fill in the `core` slot so the route stays quick for everyone else and gives up cleanly when the clinic is too slow.
+  oa_story: |-
+    Illustrative incident: a clinic booking endpoint called a synchronous `legacy_calendar.fetch` inside an `async def` handler and awaited three downstream checks one by one. Under five concurrent requests the server stalled and missed health checks.
+  trigger_keywords:
+  - "blocking function"
+  - "too slow"
+  examples:
+  - input: 'GET /availability/7?patient_id=3'
+    output: '200 OK {"doctor_id": 7, "slots": ["09:30", "11:00"], "insurance": "ok", "clinic": "open"}'
+    explanation: All three checks run together so /_stats records max_in_flight == 3 and the event loop stays responsive.
+  - input: 'GET /availability/7?patient_id=3&clinic_delay=5'
+    output: '504 Gateway Timeout {"detail": "clinic timed out"}'
+    explanation: asyncio.timeout(0.3) cancels the slow clinic check and maps TimeoutError to HTTP 504.
+  constraints:
+  - "A doctor id of 0 or less answers 404"
+  - "The three sources run at the same time (the stats route shows 3 in flight at once)"
+  - "The blocking calendar call never runs directly on the event loop"
+  - "If the clinic takes longer than 0.3 seconds the route answers 504 with {\"detail\": \"clinic timed out\"}"
+  - "A good answer holds doctor_id, slots, insurance and clinic"
+constraint_quiz:
+  prompt: Why must `legacy_calendar.fetch(doctor_id)` be wrapped in `asyncio.to_thread(...)` inside an `async def` route?
+  options:
+  - Because `legacy_calendar.fetch` uses blocking `time.sleep`, which pauses every coroutine on the event loop if called directly
+  - Because `asyncio.gather` rejects synchronous functions unless wrapped
+  - Because `asyncio.to_thread` cancels slow synchronous calls after 0.3s
+  answer: 0
+  explanation: Calling a blocking function inside `async def` stalls the single event-loop thread; `asyncio.to_thread` runs it in the worker threadpool instead.
+pattern_quiz:
+  prompt: Why run the three availability lookups inside `asyncio.gather(...)` rather than three sequential `await` lines?
+  options:
+  - To start all three waits together (`max_in_flight == 3`) instead of waiting for each in series
+  - Because `asyncio.timeout` only works with `asyncio.gather`
+  - To share one threadpool thread across all coroutines
+  answer: 0
+  explanation: Three sequential awaits run one source at a time (`max_in_flight == 1`), whereas `asyncio.gather` runs them concurrently.
+function:
+  name: app
+starter_code: |
+  import asyncio
+  import time
+  from fastapi import FastAPI, HTTPException
+
+  app = FastAPI()
+  _stats = {"in_flight": 0, "max_in_flight": 0}
+
+
+  def _enter():
+      _stats["in_flight"] += 1
+      if _stats["in_flight"] > _stats["max_in_flight"]:
+          _stats["max_in_flight"] = _stats["in_flight"]
+
+
+  def _exit():
+      _stats["in_flight"] -= 1
+
+
+  class LegacyCalendarClient:
+      def fetch(self, doctor_id: int) -> list[str]:
+          _enter()
+          try:
+              time.sleep(0.05)
+              return ["09:30", "11:00"]
+          finally:
+              _exit()
+
+
+  legacy_calendar = LegacyCalendarClient()
+
+
+  async def insurance_check(patient_id: int) -> str:
+      _enter()
+      try:
+          await asyncio.sleep(0.05)
+          return "ok"
+      finally:
+          _exit()
+
+
+  async def clinic_load(delay: float) -> str:
+      _enter()
+      try:
+          await asyncio.sleep(delay)
+          return "open"
+      finally:
+          _exit()
+
+
+  @app.get("/_stats")
+  async def get_stats():
+      return dict(_stats)
+
+
+  @app.get("/availability/{doctor_id}")
+  async def get_availability(doctor_id: int, patient_id: int, clinic_delay: float = 0.05):
+      # TODO-BEGIN core
+      # TODO: Validate doctor_id, fetch the three sources so the event loop stays responsive,
+      #       and answer 504 {"detail": "clinic timed out"} when the whole lookup takes longer than 0.3s.
+      pass
+      # TODO-END core
+hints:
+- "Which of the three sources would freeze every other request if you awaited it directly? The Docs tab on asyncio helps."
+- "Start all three together instead of one after another, and move the blocking one onto a worker thread. The Docs tab lists the call for each."
+- "Put the whole fan-out under a timeout that raises on expiry, turn that error into the 504 the check wants, then build the result."
+solution:
+  code: |
+    import asyncio
+    import time
+    from fastapi import FastAPI, HTTPException
+
+    app = FastAPI()
+    _stats = {"in_flight": 0, "max_in_flight": 0}
+
+
+    def _enter():
+        _stats["in_flight"] += 1
+        if _stats["in_flight"] > _stats["max_in_flight"]:
+            _stats["max_in_flight"] = _stats["in_flight"]
+
+
+    def _exit():
+        _stats["in_flight"] -= 1
+
+
+    class LegacyCalendarClient:
+        def fetch(self, doctor_id: int) -> list[str]:
+            _enter()
+            try:
+                time.sleep(0.05)
+                return ["09:30", "11:00"]
+            finally:
+                _exit()
+
+
+    legacy_calendar = LegacyCalendarClient()
+
+
+    async def insurance_check(patient_id: int) -> str:
+        _enter()
+        try:
+            await asyncio.sleep(0.05)
+            return "ok"
+        finally:
+            _exit()
+
+
+    async def clinic_load(delay: float) -> str:
+        _enter()
+        try:
+            await asyncio.sleep(delay)
+            return "open"
+        finally:
+            _exit()
+
+
+    @app.get("/_stats")
+    async def get_stats():
+        return dict(_stats)
+
+
+    @app.get("/availability/{doctor_id}")
+    async def get_availability(doctor_id: int, patient_id: int, clinic_delay: float = 0.05):
+        # TODO-BEGIN core
+        if doctor_id <= 0:
+            raise HTTPException(404, detail="Doctor not found")
+        try:
+            async with asyncio.timeout(0.3):
+                slots, insurance, clinic = await asyncio.gather(
+                    asyncio.to_thread(legacy_calendar.fetch, doctor_id),
+                    insurance_check(patient_id),
+                    clinic_load(clinic_delay),
+                )
+        except TimeoutError as exc:
+            raise HTTPException(504, detail="clinic timed out") from exc
+        return {
+            "doctor_id": doctor_id,
+            "slots": slots,
+            "insurance": insurance,
+            "clinic": clinic,
+        }
+        # TODO-END core
+  explanation: "Offloading `legacy_calendar.fetch` with `asyncio.to_thread` keeps the event loop unblocked under concurrency, `asyncio.gather` fans out all three lookups together, and `asyncio.timeout(0.3)` translates slow dependencies into HTTP 504."
+  time: O(1)
+  space: O(1)
+pitch_script: "Because `legacy_calendar.fetch` blocks synchronously, I moved it onto the threadpool with `asyncio.to_thread` and ran it in parallel with the two async checks using `asyncio.gather`. Wrapping the gather in `asyncio.timeout(0.3)` caps tail latency and turns slow downstream calls into a clean 504."
+twist:
+  lc: 9830
+  title: Review a logistics courier PR with a blocking client, sequential loop, and wildcard CORS
+  why: Identifying loop-blocking calls and sequential awaits in existing PRs builds the exact review reflex needed in production.
+lab:
+  domain: healthcare appointment booking
+  fixtures: []
+  rules:
+  - blocking_call_in_async
+  scenarios:
+  - name: availability merges three sources
+    steps:
+    - request:
+        method: GET
+        path: /availability/7
+        params: {patient_id: "3"}
+      expect:
+        status: 200
+        json_subset: {doctor_id: 7, insurance: ok}
+  - name: loop stays free under five requests
+    concurrent: 5
+    status_counts: {"200": 5}
+    min_heartbeat: 100
+    steps:
+    - request:
+        method: GET
+        path: /availability/7
+        params: {patient_id: "3"}
+      expect:
+        status: 200
+  - name: sources run at the same time
+    steps:
+    - request:
+        method: GET
+        path: /availability/7
+        params: {patient_id: "3"}
+      expect:
+        status: 200
+    - request:
+        method: GET
+        path: /_stats
+      expect:
+        status: 200
+        json_subset: {max_in_flight: 3}
+  - name: slow clinic times out as 504
+    steps:
+    - request:
+        method: GET
+        path: /availability/7
+        params: {patient_id: "3", clinic_delay: "5"}
+      expect:
+        status: 504
+        json_subset: {detail: clinic timed out}
+  - name: bad doctor id is 404
+    hidden: true
+    steps:
+    - request:
+        method: GET
+        path: /availability/0
+        params: {patient_id: "3"}
+      expect:
+        status: 404

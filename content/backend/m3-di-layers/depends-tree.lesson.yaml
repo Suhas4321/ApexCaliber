@@ -1,0 +1,339 @@
+id: backend-m3-depends-tree
+track: backend
+module: backend-m3
+title: "Depends trees and per-request caching"
+summary: "FastAPI resolves Depends sub-dependencies as a graph before your handler runs. Passing the callable (not calling it) creates fresh per-request state while caching each dependency once per request by default."
+tier: B
+level: builder
+fast_track: true
+position: 1
+minutes: 7
+prereqs: []
+legacy_ids: [backend-m5-dependency-injection]
+as_of: "2026-12"
+sources:
+- title: 'FastAPI docs, "Dependencies" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/dependencies/
+- title: 'FastAPI docs, "Sub-dependencies" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/dependencies/sub-dependencies/
+
+lifecycle: dependencies
+lifecycle_note: FastAPI resolves the dependency graph and caches results per request before the handler runs.
+
+question: "Two dependencies on the same route both ask for `get_token`. Does FastAPI decode the token twice or once—and what breaks if you add `()` inside `Depends`?"
+
+idea:
+  text: |-
+    **Dependency injection** lets a route declare what it needs—a token, a tenant, or a database handle—using `Depends(fn)`. FastAPI calls `fn` automatically before running your route handler.
+
+    Dependencies can depend on other dependencies, forming a tree of **sub-dependencies**. By default (`use_cache=True`), if two branches in the same request depend on `get_token`, FastAPI runs `get_token` **once** and shares the return value across that request, then discards it when the request ends.
+
+    Never add parentheses inside `Depends(get_db())`. Passing `get_db()` calls the function once at import time instead of letting FastAPI call it per request, and sharing a module-level session leaks state between callers.
+  figure:
+    kind: table
+    alt: "Comparison of Depends patterns: Depends(fn) with use_cache=True runs once per request and stays isolated across requests; use_cache=False runs on every injection inside the request; Depends(fn()) runs once at startup."
+    caption: "Per-request dependency caching vs global state and use_cache=False."
+    tables:
+    - title: "Depends execution scopes"
+      columns: [pattern, runs per request, shared across requests]
+      highlight: [runs per request]
+      rows:
+      - cells: ["Depends(fn)", "1 (cached)", "no (fresh next call)"]
+      - cells: ["Depends(fn, use_cache=False)", "once per site", "no"]
+      - cells: ["Depends(fn())", "0 (runs at import)", "broken or shared"]
+
+analogy:
+  text: |-
+    Picture an office building reception desk checking your badge. Once security verifies your ID at the lobby, they hand you an internal visitor pass for that visit.
+
+    Both the elevator and the lab door inspect that same pass during your visit (`use_cache=True`) without making you walk back to reception, yet tomorrow's visit issues a brand-new pass.
+  breaks: A physical lobby pass has no `use_cache=False` switch. In FastAPI, passing `use_cache=False` forces a sub-dependency to re-run every time it is injected within the same request.
+
+example:
+  text: |-
+    In an e-commerce cart API, `get_cart` and `get_audit_actor` both depend on `get_token`. Calling `GET /cart` invokes `get_token` once (`1` time), `get_cart` once, and `get_audit_actor` once.
+
+    A second `GET /cart` call starts a fresh request scope, so `get_token` runs again (`2` total) and never leaks shopper state from the first request.
+  figure:
+    kind: flow
+    alt: "GET /cart resolves get_cart and get_audit_actor, both pointing to get_token. Under use_cache=True, get_token executes once for the whole request and returns the cached user to both branches."
+    caption: "A diamond dependency graph runs the shared root once per request."
+    motion: dot
+    nodes:
+    - {id: req, label: GET /cart, sub: request arrives}
+    - {id: tok, label: get_token, sub: runs 1x (cached), accent: true}
+    - {id: cart, label: get_cart, sub: reads token}
+    - {id: aud, label: get_audit_actor, sub: reads same token}
+    edges:
+    - {from: req, to: cart}
+    - {from: req, to: aud}
+    - {from: cart, to: tok}
+    - {from: aud, to: tok}
+
+annotated_example:
+  title: E-commerce cart sub-dependency graph
+  domain: e-commerce cart
+  lines:
+  - code: "from fastapi import Depends, FastAPI, Header, HTTPException"
+  - code: "app = FastAPI()"
+  - code: "TOKENS = {\"tok-asha\": \"asha\", \"tok-ravi\": \"ravi\"}"
+  - code: "CARTS = {\"asha\": [\"mug\"], \"ravi\": [\"book\"]}"
+  - code: "CALLS = {\"token\": 0, \"cart\": 0, \"actor\": 0}"
+    note: Tracks how often each dependency executes across requests.
+  - code: "def get_token(x_token: str = Header(...)) -> str:"
+    note: Leaf dependency reads header and validates caller identity.
+  - code: "    CALLS[\"token\"] += 1"
+  - code: "    user = TOKENS.get(x_token)"
+  - code: "    if not user:"
+  - code: "        raise HTTPException(401, detail=\"invalid token\")"
+    note: Leaf failures short-circuit before parent dependencies run.
+  - code: "    return user"
+  - code: "def get_cart(user: str = Depends(get_token)) -> list[str]:"
+    note: Passes get_token callable without parentheses.
+  - code: "    CALLS[\"cart\"] += 1"
+  - code: "    return list(CARTS.get(user, []))"
+    note: Returns a fresh copy so callers cannot mutate shared store.
+  - code: "def get_audit_actor(user: str = Depends(get_token)) -> str:"
+    note: Reuses the cached get_token result from the same request.
+  - code: "    CALLS[\"actor\"] += 1"
+  - code: "    return f\"actor:{user}\""
+  - code: "@app.get(\"/cart\")"
+    note: FastAPI resolves get_cart and get_audit_actor automatically.
+  - code: "async def read_cart("
+  - code: "    items: list[str] = Depends(get_cart),"
+  - code: "    actor: str = Depends(get_audit_actor),"
+  - code: "):"
+  - code: "    return {\"items\": items, \"actor\": actor,"
+  - code: "            \"calls\": dict(CALLS)}"
+    note: On the first GET /cart, CALLS is token=1, cart=1, actor=1.
+
+visual:
+  intro: "Trace two consecutive `GET /cart` requests where `get_cart` and `get_audit_actor` both declare `Depends(get_token)`."
+  figure:
+    kind: bars
+    alt: "Execution counts across two requests: with use_cache=True, get_token runs 1 time on request 1 and 2 times total after request 2; with use_cache=False, get_token runs 2 times on request 1 and 4 times after request 2."
+    caption: "Exact call counts for a two-branch diamond dependency over two requests."
+    unit: plain
+    bars:
+    - {label: "1 req (cached)", value: 1}
+    - {label: "1 req (no cache)", value: 2}
+    - {label: "2 reqs (cached)", value: 2}
+    - {label: "2 reqs (no cache)", value: 4}
+  predict:
+  - prompt: "Route `GET /cart` injects `get_cart` and `get_audit_actor`, and both inject `Depends(get_token)` with default caching. After one `GET /cart` request, how many times has `get_token` run?"
+    choices:
+    - "1 time (cached for that request)"
+    - "2 times (once per branch)"
+    - "0 times until the response returns"
+    answer: 0
+    reveal: "FastAPI enables `use_cache=True` by default on `Depends`. Both `get_cart` and `get_audit_actor` share the single result from `get_token` within that request, so `get_token` runs once."
+
+real_life:
+  use: |-
+    Always pass the callable itself to **`Depends(get_db)`**—never `Depends(get_db())`—and build fresh per-request state inside the dependency instead of returning a module-level global object.
+
+    Keep `use_cache=True` (the default) when two sub-dependencies share auth, tenant lookup, or a database session in one request; only pass `use_cache=False` when a helper must produce a fresh value on every call site in the same request.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative SaaS portal bug, a developer cached a tenant context object in a module-level variable inside `get_tenant` to "save work" across endpoints. When two customers sent requests concurrently, the second request overwrote the shared object while the first was still formatting its response.
+
+      Removing the module-level variable and relying on FastAPI's per-request dependency cache isolated every request while still running `get_tenant` only once per request.
+
+engineer_note: 'Pass functions to `Depends(fn)` without calling them, never store request state in globals, and lean on `use_cache=True` to avoid duplicate auth or tenant lookups inside one request.'
+
+checks:
+- prompt: "Why does writing `db = Depends(get_db())` inside a FastAPI route signature fail?"
+  choices:
+  - "Calling `get_db()` executes it once at decoration time and passes the returned value—not a callable—to `Depends`"
+  - "`Depends` forbids functions with zero parameters"
+  - "FastAPI caches `get_db()` in Redis across workers"
+  answer: 0
+  explanation: "Adding `()` looks like calling a helper function, which tempts learners, yet `Depends` needs the function reference itself so FastAPI can invoke it for each incoming request."
+- prompt: "Name the `Depends(...)` boolean keyword parameter that defaults to `True` so a sub-dependency runs only once per request."
+  typed:
+    accept: ["^use_cache(=True)?$"]
+    show: "use_cache"
+  explanation: "Setting `use_cache=True` (the default) caches the dependency return value for the duration of that single request; `use_cache=False` disables per-request reuse."
+
+deck:
+- level: core
+  question: How does FastAPI resolve a tree of `Depends` sub-dependencies?
+  weak: It runs every dependency in the file before the app starts.
+  s15: "For each request, FastAPI walks the dependency graph, resolves leaf dependencies first, caches each callable's result by default (`use_cache=True`), and injects them into the handler."
+  s45: |-
+    When a request matches a route, FastAPI inspects the route signature and recursively inspects every `Depends(fn)` parameter. It resolves leaf dependencies first—including reading headers, query params, or path params—then passes their results up to parent dependencies and finally the route handler. Because `use_cache=True` is the default, a shared leaf dependency like `get_token` or `get_tenant` runs once per request even if multiple sub-dependencies ask for it.
+  followup:
+    question: Does FastAPI's dependency cache share values across two different HTTP requests?
+    answer: No. The dependency cache lives strictly for one request and is discarded as soon as the request finishes.
+- level: why
+  question: What goes wrong when a dependency returns a module-level global session object?
+  weak: Globals are bad Python style.
+  s15: "Every request reads and mutates the same object concurrently, causing cross-user data leaks and broken state if one request rolls back or closes it."
+  s45: |-
+    A module-level global is shared across all requests handled by the worker process. Under concurrent requests, Request B overwrites fields or commits uncommitted writes belonging to Request A, leaking tenant or user state across callers. Returning a fresh object from a per-request dependency isolates every request cleanly.
+  followup:
+    question: When should you ever pass `use_cache=False` to `Depends`?
+    answer: Only when a dependency must compute a distinct value at each injection point in the same request, such as generating unique per-step trace ids.
+- level: tradeoff
+  question: "What is the trade-off between passing `Annotated[T, Depends(fn)]` vs `param: T = Depends(fn)`?"
+  weak: "`Annotated` is shorter to type."
+  s15: "`Annotated` lets you bind a reusable type alias (`TenantDep = Annotated[str, Depends(get_tenant)]`) across many routes and keeps Python function defaults clean if called directly in tests."
+  s45: |-
+    Using `param: T = Depends(fn)` works identically at runtime in FastAPI, yet abuses Python's default-argument syntax so calling the route function directly in a unit test passes a `Depends` marker object instead of `None`. Declaring `TenantDep = Annotated[str, Depends(get_tenant)]` separates metadata from defaults and avoids repeating `Depends(...)` on every route.
+  followup:
+    question: Can a dependency raise `HTTPException` to short-circuit before the route handler runs?
+    answer: Yes. Raising `HTTPException` inside any sub-dependency stops the dependency chain immediately and returns that HTTP error response.
+
+docs_card:
+  title: FastAPI Dependencies & Sub-dependencies
+  as_of: "2026-12"
+  entries:
+  - signature: "Depends(dependency=None, *, use_cache=True, scope=None)"
+    params:
+    - name: dependency
+      meaning: Callable (or generator/async generator) invoked by FastAPI per request; pass without `()`.
+    - name: use_cache
+      meaning: When True (default), reuses the first return value if declared multiple times in one request.
+    - name: scope
+      meaning: Optional `'function'` or `'request'` lifecycle scope (used mainly with `yield` dependencies).
+    gotcha: "Never write `Depends(fn())`; calling `fn()` runs once at import time instead of per request."
+    url: https://fastapi.tiangolo.com/tutorial/dependencies/
+  - signature: "Annotated[ReturnType, Depends(sub_dep, use_cache=False)]"
+    params:
+    - name: use_cache
+      meaning: Set False when each sub-dependency call site within one request needs a fresh invocation.
+    gotcha: "Per-request cache never leaks across requests; it clears at the end of each request."
+    url: https://fastapi.tiangolo.com/tutorial/dependencies/sub-dependencies/
+
+resources:
+- title: 'FastAPI docs, "Dependencies" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/dependencies/
+  kind: docs
+  level: beginner
+  minutes: 10
+- title: 'FastAPI docs, "Sub-dependencies" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/dependencies/sub-dependencies/
+  kind: docs
+  level: beginner
+  minutes: 8
+
+deeper:
+  summary: Class callables, `dependencies=[...]` on routes, and `dependency_overrides`.
+  minutes: 3
+  text: |-
+    **Class dependencies.** Any class with an `__init__` or `__call__` works inside `Depends(MyChecker)`. For example, `Depends(PaginationParams)` reads query parameters directly into an instance.
+
+    **Route-level dependencies.** When a route needs an auth or rate-limit check whose return value the handler ignores, pass `dependencies=[Depends(verify_key)]` to `@app.get(...)` instead of adding an unused function parameter.
+
+practice:
+  signals:
+  - when: '`Depends(get_db())` with parentheses in a parameter default'
+    think: called at import time instead of per request
+  - when: 'shared module-level dict or session returned by dependency'
+    think: cross-request state leak
+  - when: 'two sub-dependencies parse the same header manually'
+    think: extract shared leaf dependency with default cache
+  - when: '`use_cache=False` placed on an expensive auth or tenant lookup'
+    think: forces duplicate lookup on every branch
+  patterns: [api-contracts-encoding-evolution]
+  asked: [lab-depends-saas-tenant, lab-depends-pr-clinic]
+  first: lab-depends-saas-tenant
+  labs:
+    transfer: lab-depends-saas-tenant
+    review: lab-depends-pr-clinic
+format: v3.1
+worked_scenario:
+  domain: food delivery API
+  story:
+    label: illustrative
+    text: |-
+      A delivery app's basket route needs the rider's basket and an audit tag, and both look up the signed-in user. The team worried that the user lookup ran twice per request, or that one rider's user could leak into the next request.
+
+      The program below counts how often FastAPI runs the shared dependency.
+  goal: Call the basket route twice and count how many times the shared `get_user` dependency runs.
+  code: |-
+    from fastapi import Depends, FastAPI
+    from fastapi.testclient import TestClient
+    
+    calls = {"get_user": 0}
+    
+    def get_user():
+        calls["get_user"] += 1
+        return "rider-7"
+    
+    def get_basket(user=Depends(get_user)):
+        return f"basket of {user}"
+    
+    def get_audit(user=Depends(get_user)):
+        return f"audit by {user}"
+    
+    app = FastAPI()
+    
+    @app.get("/basket")
+    def basket(b=Depends(get_basket), a=Depends(get_audit)):
+        return {"basket": b, "audit": a}
+    
+    def main():
+        client = TestClient(app)
+        first = client.get("/basket").json()
+        after_one = calls["get_user"]
+        client.get("/basket")
+        return [first, after_one, calls["get_user"]]
+
+  walkthrough:
+  - line: 6
+    note: "`get_user` counts its own runs, so the program can show how often FastAPI calls it."
+  - line: 10
+    note: "`get_basket` and `get_audit` both depend on `get_user`, so the tree has a diamond shape."
+  - line: 19
+    note: The route lists only what it needs. FastAPI resolves the whole tree before the handler runs.
+  - line: 25
+    note: "After one request `get_user` has run once. The default `use_cache=True` shares its value between both branches."
+  - line: 27
+    note: After a second request the count is 2. Each request starts with an empty cache, so nothing carries over between callers.
+practice_scenario:
+  domain: school portal
+  story:
+    label: illustrative
+    text: |-
+      A school portal's report-card route depends on a grades helper and a teacher-notes helper, and both depend on a student lookup. The team is deciding whether to turn the cache off and wants to know how many lookups each request would run.
+  task: |-
+    Write `run_counts(graph, root, use_cache)`. `graph` maps a dependency's name to the names it depends on; a name with no entry has no dependencies.
+
+    Return a dict from every name reached from `root`, `root` included, to how many times it runs in one request. With `use_cache` true each one runs once. With it false (on every `Depends`), a dependency runs once for each path that reaches it.
+  function:
+    name: run_counts
+    params: [graph, root, use_cache]
+  starter: |-
+    def run_counts(graph, root, use_cache):
+        return {name: 1 for name in graph}
+  tests:
+  - name: a shared lookup runs once with the cache
+    args: [{"report": ["grades", "notes"], "grades": ["student"], "notes": ["student"]}, "report", true]
+    expected: {"report": 1, "grades": 1, "notes": 1, "student": 1}
+  - name: without the cache it runs once per path
+    args: [{"report": ["grades", "notes"], "grades": ["student"], "notes": ["student"]}, "report", false]
+    expected: {"report": 1, "grades": 1, "notes": 1, "student": 2}
+  - name: names the route never reaches are left out
+    args: [{"report": ["student"], "admin": ["student"]}, "report", true]
+    expected: {"report": 1, "student": 1}
+  - name: a route with no dependencies runs alone
+    args: [{}, "ping", false]
+    expected: {"ping": 1}
+  hints:
+  - Walk the tree from `root` and add one to a name each time the walk reaches it.
+  - With the cache on, a name already counted isn't counted again. That matches FastAPI here because every `Depends` in the graph uses the same setting.
+  solution: |-
+    def run_counts(graph, root, use_cache):
+        counts = {}
+
+        def visit(name):
+            if use_cache and name in counts:
+                return
+            counts[name] = counts.get(name, 0) + 1
+            for dep in graph.get(name, []):
+                visit(dep)
+
+        visit(root)
+        return counts

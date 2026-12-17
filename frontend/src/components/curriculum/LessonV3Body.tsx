@@ -15,7 +15,9 @@ import * as Accordion from '@radix-ui/react-accordion'
 import * as Tabs from '@radix-ui/react-tabs'
 import { BookOpen, ChevronDown, ExternalLink, Lightbulb, PlayCircle, Star, Wrench } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import type { InterviewCard, LessonFigure, LessonV3Content, Predict, Resource } from '../../api/learningTypes'
+import type { AnnotatedExampleView, InterviewCard, LessonFigure, LessonV3Content, Predict, Resource } from '../../api/learningTypes'
+import DocsDrawer from '../lab/DocsDrawer'
+import { LifecycleStrip } from '../lab/LifecycleStrip'
 import ChoiceGroup from '../learn/ChoiceGroup'
 import InlineCodeText from '../ui/InlineCodeText'
 import { Figure } from './Figures'
@@ -36,37 +38,63 @@ import QueryPipelineStepper, { type QueryPipelineConfig } from './QueryPipelineS
 import JoinMatchSimulator, { type JoinConfig } from './JoinMatchSimulator'
 import WindowFunctionStepper, { type WindowConfig } from './WindowFunctionStepper'
 import BPlusTreeSimulator, { type BPlusTreeConfig } from './BPlusTreeSimulator'
+import RateLimiterSimulator, { type RateLimiterConfig } from './RateLimiterSimulator'
 import IsolationTimeline, { type IsolationConfig } from './IsolationTimeline'
 import CorsPreflightSimulator, { type CorsConfig } from './CorsPreflightSimulator'
 import TokenRotationSimulator, { type RotationConfig } from './TokenRotationSimulator'
 import EventLoopStarvationSimulator, { type StarvationConfig } from './EventLoopStarvationSimulator'
 import { v3Sections } from './sections'
+import { PracticeScenario, WorkedScenario } from './ScenarioSteps'
+import { LEVEL_LABEL } from '../../lib/levels'
 import './curriculum.css'
 
-const LEVEL = { beginner: 'Beginner', builder: 'Builder', advanced: 'Advanced' } as const
 
-export default function LessonV3Body({ c, checks }: { c: LessonV3Content; checks: ReactNode }) {
+export default function LessonV3Body({
+  c,
+  checks,
+  lessonId = '',
+  onLifecyclePredicted,
+  onDocsOpened,
+}: {
+  c: LessonV3Content
+  checks: ReactNode
+  lessonId?: string
+  onLifecyclePredicted?: (props: { lesson_id: string; guess: string; correct: boolean }) => void
+  onDocsOpened?: () => void
+}) {
   const steps = v3Sections(c)
 
   return (
     <div className="cv-lesson">
       <p className="cv-meta">
-        <span className="cv-chip">{LEVEL[c.level]}</span>
+        <span className="cv-chip">{LEVEL_LABEL[c.level]}</span>
         <span>{c.minutes} min</span>
-        {c.fast_track && <span className="cv-chip cv-chip--key"><Star size={12} aria-hidden /> Fast track</span>}
+        {c.fast_track && <span className="cv-chip cv-chip--key"><Star size={12} aria-hidden /> Interview essential</span>}
         {c.as_of && <span>Checked {formatAsOf(c.as_of)}</span>}
       </p>
 
       {c.tier === 'C' && c.reference ? (
         <Step steps={steps} id="essentials">
+          {c.lifecycle && (
+            <LifecycleStrip
+              lessonId={lessonId}
+              stage={c.lifecycle}
+              note={c.lifecycle_note}
+              question={c.question}
+              onPredicted={onLifecyclePredicted}
+            />
+          )}
           <Split figure={c.reference.figure}>
             {c.reference.intro && <Rich text={c.reference.intro} />}
             {c.reference.bullets.length > 0 && <ul className="cv-bullets">{c.reference.bullets.map((b) => <li key={b}><InlineCodeText text={b} /></li>)}</ul>}
           </Split>
           {c.reference.table && <RefTable table={c.reference.table} />}
+          {c.annotated_example && <AnnotatedExample example={c.annotated_example} docsCard={c.docs_card} onDocsOpened={onDocsOpened} />}
           {c.engineer_note && <MustKnow text={c.engineer_note} />}
         </Step>
-      ) : <>
+      ) : null}
+      {c.tier === 'C' && c.reference && c.worked_scenario && <Step steps={steps} id="worked"><WorkedScenario s={c.worked_scenario} /></Step>}
+      {c.tier !== 'C' || !c.reference ? <>
         <Step steps={steps} id="question"><p className="cv-question"><InlineCodeText text={c.question!} /></p></Step>
         <Step steps={steps} id="idea"><Split figure={c.idea!.figure}><Rich text={c.idea!.text} /></Split></Step>
         <Step steps={steps} id="analogy">
@@ -78,7 +106,27 @@ export default function LessonV3Body({ c, checks }: { c: LessonV3Content; checks
             </div>
           </Split>
         </Step>
-        <Step steps={steps} id="example"><Split figure={c.example!.figure}><Rich text={c.example!.text} /></Split></Step>
+        {c.lifecycle && (
+          <div className="cv-lifecycle-wrap">
+            <LifecycleStrip
+              lessonId={lessonId}
+              stage={c.lifecycle}
+              note={c.lifecycle_note}
+              question={c.question}
+              onPredicted={onLifecyclePredicted}
+            />
+          </div>
+        )}
+        <Step steps={steps} id="example">
+          <Split figure={c.example!.figure}><Rich text={c.example!.text} /></Split>
+          {c.annotated_example ? (
+            <AnnotatedExample example={c.annotated_example} docsCard={c.docs_card} onDocsOpened={onDocsOpened} />
+          ) : c.docs_card ? (
+            <div className="mt-4">
+              <DocsDrawer card={c.docs_card} onOpened={onDocsOpened} />
+            </div>
+          ) : null}
+        </Step>
         <Step steps={steps} id="see-it"><SeeIt c={c} /></Step>
         <Step steps={steps} id="real-life">
           <Split figure={c.real_life!.figure}>
@@ -90,8 +138,10 @@ export default function LessonV3Body({ c, checks }: { c: LessonV3Content; checks
             </div>
           </Split>
         </Step>
+        {c.worked_scenario && <Step steps={steps} id="worked"><WorkedScenario s={c.worked_scenario} /></Step>}
+        {c.practice_scenario && <Step steps={steps} id="practise"><PracticeScenario s={c.practice_scenario} lessonId={lessonId} /></Step>}
         <Step steps={steps} id="must-know"><MustKnow text={c.engineer_note!} /></Step>
-      </>}
+      </> : null}
 
       <Step steps={steps} id="check">{checks}</Step>
       <Step steps={steps} id="interview"><Ladder deck={c.deck} /></Step>
@@ -149,6 +199,37 @@ function Split({ figure, children }: { figure?: LessonFigure; children: ReactNod
   )
 }
 
+function AnnotatedExample({
+  example,
+  docsCard,
+  onDocsOpened,
+}: {
+  example: AnnotatedExampleView
+  docsCard?: LessonV3Content['docs_card']
+  onDocsOpened?: () => void
+}) {
+  return (
+    <div className="la-card">
+      <div className="la-head">
+        <div>
+          <h3 className="la-title">{example.title}</h3>
+          <span className="lab-chip">{example.domain} · illustrative</span>
+        </div>
+        {docsCard ? <DocsDrawer card={docsCard} onOpened={onDocsOpened} /> : null}
+      </div>
+      <div className="la-code" data-zone="night">
+        {example.lines.map((row, idx) => (
+          <div key={idx} className={`la-row${row.note ? ' has-note' : ''}`}>
+            <span className="la-ln">{idx + 1}</span>
+            <code className="la-src">{row.code || ' '}</code>
+            {row.note ? <span className="la-note">{row.note}</span> : null}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function MustKnow({ text }: { text: string }) {
   return (
     <aside className="cv-mustknow" aria-label="AI engineer must know">
@@ -197,6 +278,7 @@ function SeeIt({ c }: { c: LessonV3Content }) {
           {v.simulator?.component === 'JoinMatchSimulator' && <JoinMatchSimulator config={v.simulator.config as unknown as JoinConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'WindowFunctionStepper' && <WindowFunctionStepper config={v.simulator.config as unknown as WindowConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'BPlusTreeSimulator' && <BPlusTreeSimulator config={v.simulator.config as unknown as BPlusTreeConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'RateLimiterSimulator' && <RateLimiterSimulator config={v.simulator.config as unknown as RateLimiterConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'IsolationTimeline' && <IsolationTimeline config={v.simulator.config as unknown as IsolationConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'CorsPreflightSimulator' && <CorsPreflightSimulator config={v.simulator.config as unknown as CorsConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'TokenRotationSimulator' && <TokenRotationSimulator config={v.simulator.config as unknown as RotationConfig} alt={v.simulator.alt} />}
@@ -281,7 +363,7 @@ function Resources({ items }: { items: Resource[] }) {
         return (
           <li key={r.url}>
             <a href={r.url} target="_blank" rel="noreferrer" className="cv-resource">
-              <span className="cv-resource__k"><Icon size={14} aria-hidden /> {label} · {r.minutes} min · {LEVEL[r.level]}</span>
+              <span className="cv-resource__k"><Icon size={14} aria-hidden /> {label} · {r.minutes} min · {LEVEL_LABEL[r.level]}</span>
               <span className="cv-resource__t">{r.title} <ExternalLink size={13} aria-hidden /><span className="sr-only"> (opens in a new tab)</span></span>
             </a>
           </li>

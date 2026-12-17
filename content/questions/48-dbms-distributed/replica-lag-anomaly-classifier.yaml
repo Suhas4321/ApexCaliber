@@ -1,0 +1,165 @@
+slug: replica-lag-anomaly-classifier
+lc: 9903
+citadel_id: sql_dbms
+brick_layer: 2
+runner_type: python_practical
+concept:
+  problem_it_solves: >-
+    Distinguish the three replication-lag anomalies from an execution trace: missing your own recent write
+    (read-your-writes), observing older positions after newer ones (monotonic reads), and observing replies
+    whose causal predecessor has not arrived yet (consistent prefix).
+  brute_force: >-
+    Treating every stale replica observation as identical or returning "ok" whenever the primary received writes.
+  brute_force_complexity: O(1) guess, misdiagnosing causal and ordering bugs in distributed read tiers.
+  key_insight: >-
+    Inspect events sequentially per actor: track whether an author's read lags behind their commit token,
+    whether a single actor's seen position drops below their own prior maximum, or whether a causal parent
+    was missed at read time.
+  real_world: >-
+    Diagnosing multi-region read-replica bugs in social feeds, comment threads, and profile settings pages.
+statement:
+  clean: |
+    Implement a replication-lag anomaly detector:
+    `classify_lag_anomaly(writer_id: str, writer_commit_pos: int, events: list[dict]) -> str`.
+
+    You are given:
+    - `writer_id`: the actor who just committed a write at `writer_commit_pos`
+    - `writer_commit_pos`: positive integer WAL position of that confirmed write
+    - `events`: a chronological list of read observations, where each dict contains:
+      - `"actor"`: string identifier of the reader
+      - `"seen_pos"`: non-negative integer WAL position observed by this read
+      - `"causal_parent_seen"` (optional bool, default `True`): `False` when a reply is visible while its preceding parent message is missing
+
+    Scan `events` in order and return the name of the **first** anomaly violated:
+    - `"read-your-writes"` if `writer_id` reads a position strictly older than `writer_commit_pos`
+    - `"monotonic-reads"` if any actor observes a `seen_pos` strictly smaller than an earlier `seen_pos` seen by that same actor
+    - `"consistent-prefix"` if `causal_parent_seen` is `False`
+    - `"ok"` if no read violates any guarantee
+  oa_story: |
+    Illustrative diagnostic trace: customers reported three unrelated bugs on your replicated database, namely vanishing own edits, comments flickering on refresh, and answers displaying before questions.
+
+    Write this classifier to pinpoint which guarantee broke in any read trace.
+  trigger_keywords: ["classify_lag_anomaly", "read-your-writes", "monotonic-reads"]
+  examples:
+    - input: 'writer_id="alice", writer_commit_pos=105, events=[{"actor": "alice", "seen_pos": 98}]'
+      output: '"read-your-writes"'
+      explanation: Alice committed at 105 and immediately read 98, failing to observe her own write.
+    - input: 'writer_id="alice", writer_commit_pos=105, events=[{"actor": "bob", "seen_pos": 120}, {"actor": "bob", "seen_pos": 112}]'
+      output: '"monotonic-reads"'
+      explanation: Bob did not write, yet his second read jumped backward from position 120 to 112.
+  constraints:
+    - "Return one of: 'read-your-writes', 'monotonic-reads', 'consistent-prefix', 'ok'"
+    - "Track read history independently per actor so one user reading behind another user is not flagged"
+    - "Default causal_parent_seen to True when omitted from an event dict"
+constraint_quiz:
+  prompt: "Why does `events = [{'actor': 'alice', 'seen_pos': 120}, {'actor': 'bob', 'seen_pos': 95}]` (with `writer_id='carol', writer_commit_pos=105`) return `'ok'`?"
+  options:
+    - "Because monotonic reads tracks each actor's own read stream separately, and neither Alice nor Bob authored Carol's write"
+    - "Because `95 < 120` only triggers when Alice runs twice"
+    - "Because `causal_parent_seen` overrides everything"
+  answer: 0
+  explanation: Two separate readers hitting replicas at different lag depths does not violate either reader's monotonic reads guarantee.
+pattern_quiz:
+  prompt: When a reader hits replica A at `seen_pos = 140` and then replica B at `seen_pos = 132` without authoring any write, which anomaly occurred?
+  options:
+    - "Read-your-writes"
+    - "Monotonic reads"
+    - "Consistent prefix"
+  answer: 1
+  explanation: Seeing an older replica position after already viewing a newer one breaks monotonic reads cleanly.
+function:
+  name: classify_lag_anomaly
+  params:
+    - {name: writer_id}
+    - {name: writer_commit_pos}
+    - {name: events}
+starter_code: |
+  class Solution:
+      def classify_lag_anomaly(self, writer_id: str, writer_commit_pos: int, events: list[dict]) -> str:
+          # TODO: Inspect events in order and return the first anomaly found ("read-your-writes",
+          #       "monotonic-reads", "consistent-prefix") or "ok" when all reads satisfy guarantees.
+          pass
+hints:
+  - "Check each incoming event in sequence for the three failure cases: an author behind their own commit, a single reader going backward in time, or a reply missing its causal parent."
+  - "Keep a per-reader dictionary of the highest position each reader has seen so far instead of comparing across different readers."
+  - "For each `ev`, check `ev.get('causal_parent_seen', True) is False` -> `'consistent-prefix'`; `ev['actor'] == writer_id and ev['seen_pos'] < writer_commit_pos` -> `'read-your-writes'`; `ev['seen_pos'] < max_seen[actor]` -> `'monotonic-reads'`, otherwise update `max_seen[actor]`."
+solution:
+  code: |
+    class Solution:
+        def classify_lag_anomaly(self, writer_id: str, writer_commit_pos: int, events: list[dict]) -> str:
+            max_seen: dict[str, int] = {}
+            for ev in events:
+                actor = ev["actor"]
+                pos = ev["seen_pos"]
+                if not ev.get("causal_parent_seen", True):
+                    return "consistent-prefix"
+                if actor == writer_id and pos < writer_commit_pos:
+                    return "read-your-writes"
+                if actor in max_seen and pos < max_seen[actor]:
+                    return "monotonic-reads"
+                if actor not in max_seen or pos > max_seen[actor]:
+                    max_seen[actor] = pos
+            return "ok"
+  explanation: >-
+    Scanning events chronologically per actor catches missing parent messages (`consistent-prefix`),
+    stale reads by the writer (`read-your-writes`), and per-actor backward position jumps (`monotonic-reads`).
+  time: O(E)
+  space: O(U) where U is distinct readers
+pitch_script: >-
+  I walked the event trace sequentially while keeping each actor's highest seen log position in a map. Checking
+  missing causal parents first, stale writer reads second, and per-actor backward position drops third pinpoints
+  each replication anomaly in one linear pass.
+twist:
+  lc: 9904
+  title: Choose a safe caught-up replica using a client write token
+  why: Diagnosing lag anomalies leads straight into picking healthy replicas at or past a client's token.
+complexity_story:
+  title: Why Pinning Reads Fails Without Classifying Which Guarantee Broke
+  summary: >-
+    Treating every stale replica symptom alike wastes primary capacity on read-only feeds while leaving
+    cross-shard causal inversion broken.
+  rule: Match each anomaly to its targeted guarantee (token for read-your-writes, sticky routing for monotonic reads, shared shard for consistent prefix).
+stories:
+- id: lag-rys-bug
+  kind: production-bug
+  tag: 2 AM BUG
+  title: Round-Robin Profile Reads Overwrote Just-Saved Account Updates
+  context: An illustrative user portal updated emails on the primary and read confirmation back from a lagging standby.
+  trap: Seeing old addresses led users to resubmit edits repeatedly.
+  resolution: Checking writer log position tokens before reading followers fixed own-write visibility immediately.
+  takeaway: Read-your-writes protects the author right after a commit.
+- id: lag-mono-wrong
+  kind: wrong-pattern
+  tag: WRONG PATTERN
+  title: Routing Every Read to Primary Left Read Replicas Idle
+  context: An illustrative team disabled replica reads across public dashboards after hitting one monotonic-read flicker.
+  trap: Primary CPU saturated during peak traffic even though only session jumps were broken.
+  resolution: Pinning each viewer to one sticky follower restored monotonic reads at zero primary cost.
+  takeaway: Sticky replicas preserve monotonic order without routing feeds to primary.
+- id: lag-prefix-win
+  kind: architecture-win
+  tag: CLEAN WIN
+  title: Placing Linked Thread Messages on One Shard Stopped Inverted Replies
+  context: An illustrative forum sharded posts randomly, letting async followers replicate replies before questions.
+  trap: Readers saw answers referencing invisible questions.
+  resolution: Routing thread events to a shared shard preserved causal log order end to end.
+  takeaway: Consistent prefix holds naturally when causal chains share one replication stream.
+tests:
+  - args: ["alice", 105, [{"actor": "alice", "seen_pos": 98}]]
+    expected: "read-your-writes"
+    note: visible example 1
+  - args: ["alice", 105, [{"actor": "bob", "seen_pos": 120}, {"actor": "bob", "seen_pos": 112}]]
+    expected: "monotonic-reads"
+    note: visible example 2
+  - args: ["alice", 105, [{"actor": "bob", "seen_pos": 130, "causal_parent_seen": false}]]
+    expected: "consistent-prefix"
+    note: causal ordering bug when parent message absent
+  - args: ["alice", 105, [{"actor": "bob", "seen_pos": 90}, {"actor": "alice", "seen_pos": 105}]]
+    expected: "ok"
+    note: hidden rejects always returning read-your-writes when non-writer reads behind writer
+  - args: ["carol", 200, [{"actor": "alice", "seen_pos": 180}, {"actor": "bob", "seen_pos": 150}, {"actor": "alice", "seen_pos": 185}]]
+    expected: "ok"
+    note: hidden rejects comparing max_seen across distinct actors
+  - args: ["dan", 50, []]
+    expected: "ok"
+    note: hidden empty trace edge case

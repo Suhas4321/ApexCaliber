@@ -1,0 +1,86 @@
+id: backend-m10-testing-and-overrides
+track: backend
+module: backend-m10
+title: "Testing and dependency overrides: fast, isolated API suites"
+summary: "Test FastAPI endpoints cleanly with pytest and TestClient, swap real databases or external gateways using app.dependency_overrides with strict teardown cleanup, and reset test stores between cases."
+tier: C
+level: builder
+fast_track: false
+position: 1
+minutes: 4
+prereqs: [backend-m3-depends-tree]
+legacy_ids: [backend-m5-testing]
+as_of: "2026-12"
+sources:
+- title: 'FastAPI docs, "Testing" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/testing/
+- title: 'FastAPI docs, "Testing Dependencies with Overrides" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/advanced/testing-dependencies/
+
+reference:
+  intro: FastAPI decouples route handlers from real external dependencies (`Depends(...)`) so tests run fast, deterministically, and isolated without monkeypatching production imports.
+  table:
+    columns: [mechanism, purpose, clean pattern, failure mode if misused]
+    rows:
+    - ["TestClient(app)", "in-process HTTP requests from synchronous pytest defs", "`with TestClient(app) as client:` triggers lifespan", "bare `TestClient(app)` skips startup/shutdown lifespan hooks"]
+    - ["app.dependency_overrides[orig]", "swap DB session, auth user, clock, or payment client per test", "assign override in fixture, `.pop()` or `.clear()` in `finally`", "forgetting cleanup leaks mocks into later tests silently"]
+    - ["isolated per-test store", "give every test fresh SQLite transaction/schema and empty cache", "create fresh DB/FakeRedis per fixture and rollback or truncate", "shared state makes test order cause flaky failures"]
+    - ["AsyncClient + ASGITransport", "test async handlers directly inside asyncio loops", "drive `app` directly in async tests without network sockets", "mixing shared blocking state across concurrent test tasks"]
+
+engineer_note: "Always pair `app.dependency_overrides[dep] = fake_dep` with a `finally: app.dependency_overrides.clear()` (or `del`) teardown, and enter `with TestClient(app) as client:` whenever routes depend on `lifespan` startup resources."
+
+checks:
+- prompt: "One test sets `app.dependency_overrides[get_payment_client] = fake_failing_gateway` without removing it afterward. What happens to unrelated tests later in the `pytest` run?"
+  choices:
+  - "Because `app.dependency_overrides` is a mutable dict on the shared `FastAPI` instance, subsequent tests silently inherit `fake_failing_gateway` until cleared"
+  - "`TestClient` resets `app.dependency_overrides` automatically on every `client.get()` call"
+  - "`pytest` forks a fresh FastAPI application module for every function automatically"
+  answer: 0
+  explanation: "Overrides mutate the shared `app` dictionary in memory; always tear them down via `try/finally` or a yielding pytest fixture calling `.clear()`."
+- prompt: "Your app loads a connection pool inside `@asynccontextmanager async def lifespan(app):` and you instantiate `client = TestClient(app)` at module import time without a `with` block. What happens?"
+  choices:
+  - "Startup and shutdown `lifespan` blocks do not execute automatically, so requests fail when reading startup-initialized state"
+  - "`TestClient` runs `lifespan` twice before raising a syntax error"
+  - "FastAPI switches to multi-worker Uvicorn mode automatically"
+  answer: 0
+  explanation: "Entering `with TestClient(app) as client:` explicitly executes startup before the block and shutdown cleanup when exiting."
+
+deck:
+- level: core
+  question: How does `app.dependency_overrides` simplify testing FastAPI routes compared to monkeypatching module globals?
+  weak: It restarts Uvicorn cleanly on a random port for each test case.
+  s15: "`app.dependency_overrides` maps a `Depends` callable directly to a test replacement inside FastAPI's resolver, so you swap DBs, clocks, or payment clients cleanly without fragile import patching."
+  s45: |-
+    Because route handlers declare resources via `Depends(get_db)` or `Depends(get_mailer)`, FastAPI resolves every dependency dynamically through a per-app lookup dictionary. Setting `app.dependency_overrides[get_db] = override_get_db` swaps sub-dependencies recursively across the whole dependency graph while still running real validation, auth checks, and status-code serialization—just make sure your fixture restores the dictionary in `finally` or `yield` cleanup.
+  followup:
+    question: Can a dependency override itself use `Depends(...)` or `yield` cleanup?
+    answer: Yes—FastAPI executes overrides through the exact same dependency-injection resolver as production dependencies, including `yield` teardown.
+- level: why
+  question: Why does bare `client = TestClient(app)` skip `lifespan` startup/shutdown, and how do you test lifespan hooks properly?
+  weak: "`TestClient` disables `lifespan` permanently whenever `pytest` is installed."
+  s15: "Constructing `TestClient(app)` alone only wraps ASGI calls; entering `with TestClient(app) as client:` triggers startup before assertions and runs shutdown cleanup when leaving the block."
+  s45: |-
+    By design, plain `TestClient(app)` does not open the ASGI lifespan protocol automatically. Wrapping test requests inside `with TestClient(app) as client:` (often inside a pytest fixture) sends the ASGI `lifespan.startup` event on entry and `lifespan.shutdown` on exit—verifying both pool initialization and resource release under real test conditions.
+  followup:
+    question: How do ApexCaliber workspace labs test your app if `pytest` isn't executed inside the browser sandbox?
+    answer: Workspace labs drive your FastAPI `app` directly in-process via `httpx.AsyncClient(transport=ASGITransport(app=app))` against isolated `labdb`, `FakeRedis`, `labclock`, `replica`, and `durable_log` fixtures.
+
+resources:
+- title: 'FastAPI docs, "Testing" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/testing/
+  kind: docs
+  level: beginner
+  minutes: 8
+- title: 'FastAPI docs, "Testing Dependencies with Overrides" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/advanced/testing-dependencies/
+  kind: docs
+  level: beginner
+  minutes: 8
+
+deeper:
+  summary: How workspace labs isolate state across runs without external test runners.
+  minutes: 2
+  text: |-
+    **Why labs do not run `pytest` directly.** In this sandboxed learning environment, the runner instantiates fresh in-memory `labdb` SQLite databases, `FakeRedis`, and synthetic `labclock` instances per check, driving HTTP routes directly with `httpx.AsyncClient` and `ASGITransport` so every test starts clean.
+
+    **Same principles in production.** In a real repository, mirror that isolation inside pytest fixtures: run migrations once per test session, wrap each test in a rolled-back transaction or fresh schema, and clear `app.dependency_overrides` on teardown.

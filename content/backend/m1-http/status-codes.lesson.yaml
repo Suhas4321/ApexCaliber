@@ -1,0 +1,344 @@
+id: backend-m1-status-codes
+track: backend
+module: backend-m1
+title: "Exact HTTP status codes: never hide failures in 200"
+summary: "Clients, gateways, and retry policies branch on HTTP status codes before reading JSON. Return 201 with Location on creation, 404 when missing, 403 when forbidden, 409 on state conflicts, and never 200 with an error key."
+tier: B
+level: beginner
+fast_track: true
+position: 2
+minutes: 6
+prereqs: [backend-m1-http-semantics]
+legacy_ids: [backend-status]
+as_of: "2026-12"
+sources:
+- title: 'MDN Web Docs, "HTTP response status codes" (last modified 14 Dec 2026)'
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status
+- title: 'FastAPI docs, "Handling Errors" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/handling-errors/
+
+lifecycle: handler
+lifecycle_note: Your handler chooses success codes (201) and raises HTTPException for domain errors.
+
+question: 'A handler answers `200 {"error": "out of stock"}`, and another crashes with `500` on duplicate email. Why do clients break?'
+
+idea:
+  text: |-
+    HTTP status codes let proxies, browsers, and client SDKs react without parsing custom JSON shapes. `2xx` signals success (`201 Created` + `Location` for new items, `204 No Content` for empty deletes), while `4xx` signals caller errors and `5xx` signals server failures.
+
+    In `4xx`, choose the exact meaning. `403` means known identity without permission, `404` means resource absent, `409` means a **state conflict** (duplicate invite or out-of-stock item), and `422` means invalid input shape.
+
+    Two traps break APIs in practice: returning `200 {"error": ...}` tricks clients and caches into treating errors as successes, and letting a domain error raise an uncaught `ValueError` turns a normal `409` conflict into a `500` server page alert.
+  figure:
+    kind: table
+    alt: "HTTP status code decision table: 201 with Location on create, 403 for wrong role, 404 for missing resource, 409 for duplicate or state conflict, 422 for schema validation error, and 500 only for unexpected bugs."
+    caption: "Exact status codes separate client bugs, state conflicts, and server crashes."
+    tables:
+    - title: "status code cheat sheet"
+      columns: [situation, code, meaning]
+      highlight: [code]
+      rows:
+      - cells: ["created new resource", "201", "Created + Location header"]
+      - cells: ["missing permission/role", "403", "Forbidden"]
+      - cells: ["unknown id or path", "404", "Not Found"]
+      - cells: ["already exists / out of stock", "409", "Conflict with state"]
+      - cells: ["malformed field / negative num", "422", "Unprocessable Content"]
+      - cells: ["unhandled Python exception", "500", "Server bug (pages on-call)"]
+
+analogy:
+  text: |-
+    Think of railway signal lights before the train enters a station. A green aspect with a handwritten note on the windscreen saying "track closed" confuses every driver and automated switch.
+
+    Using exact status codes is the signal light itself: `2xx` means proceed, `4xx` means the train sent a bad request, and `5xx` means the signal box broke.
+  breaks: Signal lights cannot explain which field was misspelled, so `4xx` responses pair the status code with a clear JSON `detail` payload for the caller.
+
+example:
+  text: |-
+    In an e-commerce checkout route, `POST /orders` validates `qty >= 1` via Pydantic (`422` automatically when negative). If the SKU does not exist it raises `404`; if `stock < qty` it raises `409` instead of letting an uncaught exception return `500`.
+
+    On success it sets `status_code=201`, stores the order, and sets `response.headers["Location"] = f"/orders/{oid}"`.
+
+annotated_example:
+  title: Checkout order placement status codes
+  domain: e-commerce checkout
+  lines:
+  - code: "from fastapi import FastAPI, HTTPException, Response"
+  - code: "from pydantic import BaseModel, Field"
+  - code: "app = FastAPI()"
+  - code: "STOCK: dict[str, int] = {\"mug\": 2}"
+    note: In-memory inventory count keyed by SKU.
+  - code: "ORDERS: dict[int, dict] = {}"
+  - code: "class OrderIn(BaseModel):"
+    note: Pydantic automatically answers 422 when qty < 1.
+  - code: "    sku: str"
+  - code: "    qty: int = Field(ge=1)"
+  - code: "@app.post(\"/orders\", status_code=201)"
+    note: Resource creation declares 201 Created on the route.
+  - code: "async def place_order(body: OrderIn, response: Response):"
+    note: Injects Response to attach Location without losing JSON.
+  - code: "    available = STOCK.get(body.sku)"
+  - code: "    if available is None:"
+    note: Unknown SKU raises 404 Not Found.
+  - code: "        raise HTTPException(404, detail=\"unknown sku\")"
+  - code: "    if available < body.qty:"
+    note: Insufficient stock is a state conflict -> 409, not 500.
+  - code: "        raise HTTPException(409, detail=\"insufficient stock\")"
+  - code: "    STOCK[body.sku] -= body.qty"
+    note: Reserves stock only after 404 and 409 checks pass.
+  - code: "    oid = len(ORDERS) + 1"
+  - code: "    ORDERS[oid] = {\"id\": oid, **body.model_dump()}"
+  - code: "    response.headers[\"Location\"] = f\"/orders/{oid}\""
+    note: Points client directly at the newly created resource URI.
+  - code: "    return ORDERS[oid]"
+  - code: "@app.get(\"/orders/{oid}\")"
+  - code: "async def get_order(oid: int):"
+  - code: "    row = ORDERS.get(oid)"
+  - code: "    if row is None:"
+  - code: "        raise HTTPException(404, detail=\"order not found\")"
+    note: Missing records never return 200 with an error key.
+  - code: "    return row"
+
+visual:
+  intro: Follow one `POST /orders` request through validation, resource lookup, and state checks to see which branch decides the HTTP code.
+  figure:
+    kind: flow
+    alt: "POST /orders checks Pydantic schema (422 on invalid input), SKU existence (404 if missing), stock availability (409 on conflict), and returns 201 with Location when saved."
+    caption: "Distinct failure stages map to 422, 404, 409, and 201."
+    motion: dot
+    nodes:
+    - {id: val, label: Schema check, sub: "bad qty -> 422"}
+    - {id: sku, label: Lookup SKU, sub: "missing -> 404"}
+    - {id: stk, label: Check stock, sub: "short -> 409", accent: true}
+    - {id: ok, label: Save order, sub: "201 + Location"}
+    edges:
+    - {from: val, to: sku, label: valid}
+    - {from: sku, to: stk, label: exists}
+    - {from: stk, to: ok, label: in stock}
+  predict:
+  - prompt: "A customer already belongs to an organization, and someone calls `POST /orgs/org-1/invites` with that member's email. Which status code fits best?"
+    choices:
+    - "`409` Conflict"
+    - "`200` OK with `{\"error\": \"already a member\"}`"
+    - "`500` Internal Server Error"
+    answer: 0
+    reveal: "The request syntax is valid, yet it conflicts with the organization's current membership state (`409`). Returning `200` hides the failure from HTTP clients, and `500` wrongly blames a server crash."
+
+real_life:
+  use: |-
+    Raise `HTTPException` with **`403`** (forbidden role), **`404`** (missing record), **`409`** (state or uniqueness conflict), or **`422`** (domain validation) whenever an expected domain check fails. Never wrap failures in `200 {"error": ...}`.
+
+    Do not raise `HTTPException(401)` when `403` applies: `401` means unauthenticated ("who are you?"), whereas `403` means authenticated without permission ("you are not allowed here").
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative checkout outage, an endpoint caught duplicate coupon codes by letting a raw Python exception bubble up as HTTP `500`. Alerting dashboards saw a wave of `5xx` errors and paged the on-call engineer at night.
+
+      Mapping duplicate coupon redemption to `HTTPException(409)` stopped the false server alerts and let the frontend show a clean prompt immediately.
+
+engineer_note: 'Map domain failures to exact `4xx` codes (`403`, `404`, `409`, `422`) with `HTTPException`; never return `200` for an error or let known conflicts turn into `500`.'
+
+checks:
+- prompt: "A client retries `POST /payments` when the invoice was already paid, and the route raises an unhandled `RuntimeError`. What happens?"
+  choices:
+  - "FastAPI returns `500` instead of `409`, making monitoring think the server crashed"
+  - "FastAPI converts `RuntimeError` into `409` automatically"
+  - "FastAPI returns `204` No Content"
+  answer: 0
+  explanation: "It is tempting to assume FastAPI converts exceptions to `4xx`, but unhandled Python exceptions always become HTTP `500`. Raise `HTTPException(409)` explicitly for state conflicts."
+- prompt: "Which three-digit HTTP status code signals a conflict with the current state of a resource (such as duplicate membership or insufficient stock)?"
+  typed:
+    accept: ["^409$"]
+    show: "409"
+  explanation: "HTTP `409 Conflict` indicates that the request could not be completed due to a conflict with the current state of the target resource."
+
+deck:
+- level: core
+  question: How do `201`, `403`, `404`, `409`, `422`, and `500` differ in an HTTP API?
+  weak: "`200` means good, `400` means client error, and `500` means bad."
+  s15: "`201` marks resource creation (with `Location`); `403` wrong role, `404` missing, `409` state conflict, `422` invalid input shape; `500` is reserved for unexpected server faults."
+  s45: |-
+    Exact status codes let API gateways, monitoring alerts, and retries act reliably without reading custom error strings. Return `201` with a `Location` header when creating resources. Use `403` when the caller lacks permission, `404` when a record does not exist, `409` when valid input conflicts with current state (like duplicate invites or out-of-stock orders), and `422` for validation failures. Reserve `500` strictly for unhandled bugs.
+  followup:
+    question: What is the difference between `401` and `403`?
+    answer: "`401 Unauthorized` means missing or invalid credentials (not logged in); `403 Forbidden` means authenticated identity lacks permission for that action."
+- level: why
+  question: 'Why is returning `200 {"error": ...}` harmful even if clients check the JSON body?'
+  weak: It uses extra JSON keys.
+  s15: "HTTP proxies, CDNs, SDKs, and dashboards inspect the status code first, treating `200` as a healthy success that can even be cached or skipped by error alerts."
+  s45: |-
+    Infrastructure sits in front of your JSON parser. Load balancers, browser `fetch` wrappers (`response.ok`), monitoring metrics (`status >= 400`), and caches all inspect the numeric HTTP status code. Answering `200` on failure breaks error rate alerts, confuses client retry logic, and risks caching an error payload as valid content.
+  followup:
+    question: Why should expected conflicts like duplicate signup not return `500`?
+    answer: "`5xx` triggers on-call server-health alerts and tricks automated clients into retrying a request that will never succeed."
+- level: tradeoff
+  question: What is the cost of returning `409` vs `404` vs `403` on sensitive lookups?
+  weak: Writing extra `if` statements makes handlers longer.
+  s15: "Explicit `409` or `403` helps legitimate callers fix problems cleanly, yet for private records you sometimes hide existence with `404` so attackers cannot probe ids."
+  s45: |-
+    Clear `403`, `404`, and `409` status codes make debugging easy for trusted callers inside an org or checkout flow. On cross-tenant resources where revealing that another tenant's id exists would leak information, teams deliberately return `404` instead of `403`. Choose deliberately rather than defaulting to `500` or `200`.
+  followup:
+    question: How do you return custom response headers like `Location` on a `201` route while keeping `response_model`?
+    answer: "Accept `response: Response` as a handler parameter and set `response.headers['Location'] = ...`."
+
+docs_card:
+  title: HTTP Status Codes & FastAPI Errors
+  as_of: "2026-12"
+  entries:
+  - signature: "HTTP 201 Created · 403 Forbidden · 404 Not Found · 409 Conflict · 422 Unprocessable Content"
+    params:
+    - name: 409 Conflict
+      meaning: Valid request conflicts with current resource state (duplicate record, already paid).
+    - name: 403 Forbidden
+      meaning: Server understands who the caller is, yet refuses action due to missing role/permission.
+    gotcha: "Never return `200` with an `error` payload; clients and monitoring rely on `4xx` codes."
+    url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status
+  - signature: "@app.post(path, status_code=201)"
+    params:
+    - name: status_code
+      meaning: Default HTTP status code FastAPI sends when the handler returns normally.
+    gotcha: "Use `status_code=201` for creation routes and set `Location` via `response: Response`."
+    url: https://fastapi.tiangolo.com/tutorial/response-status-code/
+  - signature: "HTTPException(status_code, detail=None, headers=None)"
+    params:
+    - name: status_code
+      meaning: Exact `4xx` HTTP error code raised cleanly without turning into a `500`.
+    gotcha: "Unhandled `ValueError`/`RuntimeError` becomes HTTP `500`; catch domain errors and raise `HTTPException`."
+    url: https://fastapi.tiangolo.com/tutorial/handling-errors/
+
+resources:
+- title: 'MDN Web Docs, "HTTP response status codes" (last modified 14 Dec 2026)'
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status
+  kind: docs
+  level: beginner
+  minutes: 10
+- title: 'FastAPI docs, "Response Status Code" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/response-status-code/
+  kind: docs
+  level: beginner
+  minutes: 5
+
+deeper:
+  summary: "`400` vs `422`, and when `404` hides existence from cross-tenant probes."
+  minutes: 2
+  text: |-
+    **400 vs 422.** FastAPI returns `422` automatically when Pydantic rejects types or constraints, and reserves `400` for malformed HTTP requests or syntax problems. Either way, automated validation gives uniform error shapes.
+
+    **Existence leaks.** Inside one tenant, returning `403` for wrong role and `409` for already-member guides callers clearly. Across tenants, returning `404` prevents callers from enumerating ids owned by other organizations.
+
+practice:
+  signals:
+  - when: 'handler returns `200` with `{"error": ...}`'
+    think: error disguised as 200 success
+  - when: 'domain rule raises raw `ValueError` or `KeyError`'
+    think: turns domain check into HTTP 500
+  - when: 'duplicate create or already-paid check raises 400 or 500'
+    think: use HTTP 409 Conflict
+  - when: '`POST` create returns 200 with no `Location` header'
+    think: return 201 + Location
+  patterns: [api-contracts-encoding-evolution]
+  asked: [lab-status-saas-invite, lab-status-pr-billing]
+  first: lab-status-saas-invite
+  labs:
+    transfer: lab-status-saas-invite
+    review: lab-status-pr-billing
+format: v3.1
+worked_scenario:
+  domain: newsletter sign-up
+  story:
+    label: illustrative
+    text: |-
+      A newsletter sign-up form calls `POST /signups`. Some people press the button twice, and one old client still sends the field under the wrong name.
+
+      The program below sends all three cases to a real FastAPI app and records the status each one gets.
+  goal: Sign up once, sign up again with the same email, then send a broken body, and read each status code.
+  code: |-
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+    from pydantic import BaseModel
+
+    app = FastAPI()
+    emails = set()
+
+    class Signup(BaseModel):
+        email: str
+
+    @app.post("/signups", status_code=201)
+    def signup(body: Signup):
+        if body.email in emails:
+            raise HTTPException(409, "email already registered")
+        emails.add(body.email)
+        return {"email": body.email}
+
+    def main():
+        client = TestClient(app)
+        body = {"email": "ana@example.com"}
+        first = client.post("/signups", json=body)
+        again = client.post("/signups", json=body)
+        bad = client.post("/signups", json={"mail": body["email"]})
+        return {
+            "first": first.status_code,
+            "again": [again.status_code, again.json()["detail"]],
+            "broken": bad.status_code,
+        }
+  walkthrough:
+  - line: 11
+    note: "`status_code=201` makes a successful create answer 201 Created instead of the default 200."
+  - line: 14
+    note: A known conflict becomes `409` with a reason. Without this check, the set would accept the duplicate and answer `201` again.
+  - line: 23
+    note: FastAPI rejects a body that doesn't match `Signup` before the handler runs, and answers `422`.
+  - line: 26
+    note: Each case has its own code, so a client can tell "done", "already exists" and "you sent it wrong" apart without reading the text.
+practice_scenario:
+  domain: library book loans
+  story:
+    label: illustrative
+    text: |-
+      A library app lends books through `POST /loans`. Today the route returns `200` for everything it understands and crashes on an unknown book.
+
+      Give each outcome its exact status code.
+  task: |-
+    Write `loan_status(books, book_id, is_member)`. `books` maps a book id to `"available"` or `"on loan"`.
+
+    Check in this order. An unknown book is `404`, a non-member is `403`, a book already on loan is `409`, and otherwise the loan is created, `201`.
+  function:
+    name: loan_status
+    params: [books, book_id, is_member]
+  starter: |-
+    def loan_status(books, book_id, is_member):
+        if books[book_id] == "on loan":
+            return 409
+        if not is_member:
+            return 403
+        return 200
+  tests:
+  - name: a new loan is created
+    args: [{"b1": "available"}, "b1", true]
+    expected: 201
+  - name: a book on loan is a conflict
+    args: [{"b1": "on loan"}, "b1", true]
+    expected: 409
+  - name: a non-member is forbidden
+    args: [{"b1": "available"}, "b1", false]
+    expected: 403
+  - name: an unknown book is not found
+    args: [{"b1": "available"}, "b9", true]
+    expected: 404
+  - name: a non-member asking for a loaned book is forbidden
+    args: [{"b1": "on loan"}, "b1", false]
+    expected: 403
+  - name: an unknown book is not found even for a non-member
+    args: [{"b1": "available"}, "b9", false]
+    expected: 404
+  hints:
+  - "`books[book_id]` raises `KeyError` for an unknown id, which a real route would turn into a 500. Check `book_id in books` first."
+  - Creating something answers `201`, not `200`.
+  solution: |-
+    def loan_status(books, book_id, is_member):
+        if book_id not in books:
+            return 404
+        if not is_member:
+            return 403
+        if books[book_id] == "on loan":
+            return 409
+        return 201

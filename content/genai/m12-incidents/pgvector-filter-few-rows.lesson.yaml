@@ -1,0 +1,265 @@
+id: genai-m12-pgvector-filter-few-rows
+track: genai
+module: genai-m12
+title: 'Incident: a filtered vector search returns 1 chunk instead of 5'
+summary: An HNSW index in pgvector finds the nearest rows first and applies the WHERE clause after, so a narrow filter leaves too few rows. Iterative index scans keep scanning until enough rows match.
+tier: B
+level: advanced
+position: 4
+minutes: 7
+prereqs: [genai-m5-vector-search]
+as_of: 2026-12
+sources:
+- title: 'pgvector README on GitHub, "pgvector/pgvector" (install tag v0.8.7; stored copy dated 27 Oct 2026, read 17 Dec 2026)'
+  url: https://github.com/pgvector/pgvector
+
+question: Your RAG query asks pgvector for the 5 nearest chunks WHERE tenant_id matches, and it often gets 1. The tenant has thousands of chunks. Where did the other 4 go?
+
+idea:
+  text: |-
+    An approximate index such as HNSW returns a batch of nearest rows, and Postgres applies the WHERE clause to that batch. The pgvector README says filtering is applied after the index is scanned.
+
+    The batch size comes from `hnsw.ef_search`, which defaults to 40. The README's example: if a condition matches 10% of rows, only 4 rows match on average. A narrower filter leaves fewer still.
+
+    Iterative index scans fix this. When too few rows pass the filter, the index scans more until it has enough or reaches a cap.
+  figure:
+    kind: flow
+    alt: "The HNSW index returns 40 nearest rows. The WHERE clause keeps the rows that match. With iterative scans off, the query returns what is left. With them on, the index scans more rows until it has enough."
+    caption: The filter runs after the index, so the batch size sets how many rows can match.
+    nodes:
+    - {id: index, label: HNSW index, sub: 40 nearest rows}
+    - {id: where, label: WHERE clause, sub: keeps matches}
+    - {id: few, label: iterative off, sub: returns what's left}
+    - {id: more, label: iterative on, sub: scans more rows, accent: true}
+    edges:
+    - {from: index, to: where}
+    - {from: where, to: few, label: too few}
+    - {from: where, to: more, label: too few}
+    - {from: more, to: index}
+
+analogy:
+  text: |-
+    You ask a shop assistant for the 40 nearest coats, then pick out the green ones. If only 1 coat in 10 is green, you leave with about 4, even though the stock room has hundreds.
+  breaks: You would just ask the assistant to bring more. The index only brings more if you turn on iterative scans or ask for a bigger batch.
+
+example:
+  text: |-
+    The README lists several fixes: an index on the filter column, a partial index for a few distinct values, partitioning, and iterative index scans.
+
+    Iterative scans are one setting, with two modes.
+
+    `strict_order` keeps results exactly in order by distance. `relaxed_order` allows slightly out-of-order results for better recall. The scan stops at `hnsw.max_scan_tuples`, which defaults to 20,000.
+  figure:
+    kind: code
+    alt: "SQL that sets hnsw.iterative_scan to strict_order, then runs a nearest-neighbour query with a WHERE clause on tenant_id, ordered by distance with a limit of 5."
+    caption: Turn on iterative scans before the filtered query.
+    lang: sql
+    code: |-
+      SET hnsw.iterative_scan = strict_order;
+
+      SELECT id, body
+      FROM chunks
+      WHERE tenant_id = 42
+      ORDER BY embedding <-> :query_vec
+      LIMIT 5;
+
+visual:
+  intro: The worked program below models the scan with 1 matching row in 10 and batches of 40. It is a model, not pgvector, so the counts are exact here and vary in a real index.
+  figure:
+    kind: table
+    alt: "With iterative scans off, 40 rows are scanned and 4 match. With them on, 80 rows are scanned and 5 match. With them on and a cap of 40 rows, 40 are scanned and 4 match."
+    caption: Asking for 5 rows when 1 row in 10 matches.
+    tables:
+    - title: the model's results
+      columns: [setting, rows scanned, rows returned]
+      highlight: [rows returned]
+      rows:
+      - cells: ["iterative off", "40", "4"]
+      - cells: ["iterative on", "80", "5"]
+      - cells: ["iterative on, cap 40", "40", "4"]
+  predict:
+  - prompt: The filter matches 10% of rows and ef_search is 40, with iterative scans off. About how many rows can come back?
+    choices:
+    - "All 40"
+    - About 4
+    - Exactly 5, because the query says LIMIT 5
+    answer: 1
+    reveal: The index returns about 40 rows and the filter keeps about 10% of them. LIMIT is a ceiling, not a promise.
+  - prompt: Iterative scans are on, but the scan cap is lower than the rows needed. What happens?
+    choices:
+    - The query fails with an error
+    - The scan stops at the cap and returns the rows it has
+    - The scan ignores the cap
+    answer: 1
+    reveal: The scan stops when it reaches the cap. In the model, a cap of 40 gives the same 4 rows as iterative scans off.
+
+real_life:
+  use: |-
+    Filtered vector search is common in RAG: by tenant, language, date or document type. Measure how many rows each filter really returns, not only how fast the query is.
+
+    The README says iterative index scans start with pgvector 0.8.0. On older versions, use the other fixes, such as an index on the filter column or a partial index.
+  story:
+    label: illustrative
+    text: |-
+      A multi-tenant RAG service filtered chunks by tenant. Large tenants got 5 chunks per question, and small tenants often got 1, so their answers were thin.
+
+      Nothing failed, so the alerts stayed quiet. Counting returned rows per tenant showed the gap, and turning on iterative scans closed it.
+
+engineer_note: After a filtered vector query, check how many rows came back, not only that it succeeded. A narrow filter on an HNSW index can return fewer rows than LIMIT.
+
+checks:
+- prompt: Why can a filtered HNSW query return fewer rows than its LIMIT?
+  choices:
+  - The index applies the WHERE clause before scanning
+  - The WHERE clause runs after the index returns a batch of nearest rows
+  - LIMIT is ignored on vector queries
+  answer: 1
+  explanation: The pgvector README says filtering is applied after an approximate index is scanned, so only the matches inside the batch remain.
+- prompt: What does hnsw.max_scan_tuples do when iterative scans are on?
+  choices:
+  - Caps how many rows the scan visits before it stops
+  - Sets the size of the first batch
+  - Sets how many rows LIMIT returns
+  answer: 0
+  explanation: It is the cap on rows visited, 20,000 by default. The first batch size is still hnsw.ef_search.
+
+deck:
+- level: core
+  question: Why does a filtered pgvector query sometimes return too few rows?
+  weak: The database is out of memory.
+  s15: An HNSW index finds a batch of nearest rows and the filter runs afterwards, so a selective filter leaves only a few of them.
+  s45: |-
+    Approximate indexes like HNSW don't know about your WHERE clause. pgvector scans the index for a batch of nearest rows, sized by hnsw.ef_search, 40 by default, and Postgres then drops the rows that fail the filter. If 10% of rows match, about 4 of 40 survive, so LIMIT 5 often can't be met. Iterative index scans keep scanning until enough rows match or a cap is reached. Other fixes are an index on the filter column, a partial index, or partitioning.
+  followup:
+    question: strict_order or relaxed_order?
+    answer: Strict keeps exact distance order. Relaxed allows slight disorder for better recall, and the README shows a materialized CTE to put results back in order.
+- level: tradeoff
+  question: What does turning on iterative index scans cost?
+  weak: Nothing, so always turn it on.
+  s15: A selective filter now scans more of the index, so the query does more work, up to the max_scan_tuples cap.
+  s45: |-
+    Iterative scans trade latency for recall. A query that used to stop after one batch may now visit thousands of rows before it finds enough matches, up to hnsw.max_scan_tuples. For a very selective filter that can be slow, and a partial index or partitioning may serve that filter better. So measure both the rows returned and the latency per filter, and pick the fix per access pattern.
+  followup:
+    question: When would an exact index be better?
+    answer: The README says exact indexes work well for conditions that match a low percentage of rows, such as one tenant in thousands.
+
+resources:
+- title: 'pgvector README on GitHub, "pgvector/pgvector" (install tag v0.8.7; stored copy dated 27 Oct 2026, read 17 Dec 2026)'
+  url: https://github.com/pgvector/pgvector
+  kind: docs
+  level: advanced
+  minutes: 20
+
+deeper:
+  summary: Why the model's counts are exact and real ones aren't.
+  minutes: 2
+  text: |-
+    The worked program puts every tenth row in the filter and scans rows in a fixed order. A real HNSW search walks a graph, so the batch it returns varies, and the README speaks of rows on average.
+
+    The model keeps the part that matters: the filter only sees the rows the index has already returned.
+format: v3.1
+worked_scenario:
+  domain: news archive search
+  story:
+    label: illustrative
+    text: |-
+      A news archive added a language filter to its vector search. Searches for Portuguese articles asked for 5 rows and usually got 4 or fewer.
+
+      The program below models an HNSW scan that filters after each batch, with iterative scans off and on.
+  goal: "Ask for 5 Portuguese articles when 1 row in 10 matches, with iterative scans off, on, and on with a scan cap."
+  code: |-
+    # Rows come back nearest first. 1 row in 10 is in Portuguese,
+    # so the WHERE keeps rows 3, 13, 23 and so on.
+    def search(limit, ef_search, iterative, max_scan):
+        hits, scanned = [], 0
+        while True:
+            batch = range(scanned, scanned + ef_search)
+            scanned += ef_search
+            hits += [r for r in batch if r % 10 == 3]  # WHERE
+            enough = len(hits) >= limit or scanned >= max_scan
+            if not iterative or enough:
+                break
+        return {"rows": hits[:limit], "scanned": scanned}
+
+    def main():
+        off = search(limit=5, ef_search=40, iterative=False,
+                     max_scan=20000)
+        on = search(limit=5, ef_search=40, iterative=True,
+                    max_scan=20000)
+        capped = search(limit=5, ef_search=40, iterative=True,
+                        max_scan=40)
+        return {"iterative off": off, "iterative on": on,
+                "on, max_scan 40": capped}
+
+  walkthrough:
+  - line: 1
+    note: "This is a model of the scan, not pgvector. A real HNSW index is approximate, so the rows and counts vary from query to query."
+  - line: 6
+    note: "Each batch is `ef_search` rows from the index, nearest first. pgvector's default `hnsw.ef_search` is 40."
+  - line: 8
+    note: "The WHERE runs after the index has found the batch. pgvector's README says filtering is applied after the index is scanned."
+  - line: 9
+    note: "With iterative scans off, the search stops after one batch. The cap is checked only after a batch, so `max_scan` never stops the first one."
+  - line: 15
+    note: "1 match in 10 rows and 40 rows scanned gives 4 rows, the same numbers as the README's example."
+  - line: 19
+    note: "With iterative scans on, the scan goes on until it has 5 rows or reaches `max_scan`. A cap of 40 stops it at 4 rows."
+practice_scenario:
+  domain: second-hand bookshop search
+  story:
+    label: illustrative
+    text: |-
+      A second-hand bookshop searches its stock by description and filters by shelf. Small shelves often came back with one or two books when the page asked for ten.
+  task: |-
+    Write `filtered_search(rows, shelf, limit, settings)`. `rows` are `[book_id, shelf]` pairs, nearest first, and `settings` has `"ef_search"`, `"iterative"` and `"max_scan"`.
+
+    Scan the rows in batches of `ef_search`, keeping the books on `shelf`. Stop after one batch unless `iterative` is true.
+
+    Otherwise stop when you have `limit` books, the rows run out, or you have scanned `max_scan` rows or more.
+
+    Check the cap only after a batch, so the first batch always runs and no batch is cut short. Return `[books, scanned]`, with at most `limit` books. An `ef_search` below 1 returns `[[], 0]`.
+  function:
+    name: filtered_search
+    params: [rows, shelf, limit, settings]
+  starter: |-
+    def filtered_search(rows, shelf, limit, settings):
+        batch = rows[:settings["ef_search"]]
+        books = [book for book, s in batch if s == shelf]
+        return [books[:limit], len(batch)]
+  tests:
+  - name: one batch when iterative is off
+    args: [[["b1", "poetry"], ["b2", "maps"], ["b3", "maps"], ["b4", "poetry"], ["b5", "maps"], ["b6", "poetry"], ["b7", "poetry"]], "poetry", 3, {"ef_search": 2, "iterative": false, "max_scan": 100}]
+    expected: [["b1"], 2]
+  - name: iterative scans until the limit
+    args: [[["b1", "poetry"], ["b2", "maps"], ["b3", "maps"], ["b4", "poetry"], ["b5", "maps"], ["b6", "poetry"], ["b7", "poetry"]], "poetry", 3, {"ef_search": 2, "iterative": true, "max_scan": 100}]
+    expected: [["b1", "b4", "b6"], 6]
+  - name: max_scan stops after a whole batch
+    args: [[["b1", "poetry"], ["b2", "maps"], ["b3", "maps"], ["b4", "poetry"], ["b5", "maps"], ["b6", "poetry"], ["b7", "poetry"]], "poetry", 4, {"ef_search": 3, "iterative": true, "max_scan": 4}]
+    expected: [["b1", "b4", "b6"], 6]
+  - name: the rows run out
+    args: [[["b1", "poetry"], ["b2", "maps"], ["b3", "maps"], ["b4", "poetry"], ["b5", "maps"], ["b6", "poetry"], ["b7", "poetry"]], "maps", 5, {"ef_search": 3, "iterative": true, "max_scan": 100}]
+    expected: [["b2", "b3", "b5"], 7]
+  - name: max_scan 0 still scans one batch
+    args: [[["b1", "poetry"], ["b2", "maps"], ["b3", "poetry"]], "poetry", 2, {"ef_search": 2, "iterative": true, "max_scan": 0}]
+    expected: [["b1"], 2]
+  - name: an ef_search of 0
+    args: [[["b1", "poetry"]], "poetry", 1, {"ef_search": 0, "iterative": true, "max_scan": 100}]
+    expected: [[], 0]
+  hints:
+  - "Loop while rows are left, slice the next batch from `scanned`, and check `max_scan` at the end of the loop."
+  - "Add the batch's real length to `scanned`, since the last batch can be short."
+  solution: |-
+    def filtered_search(rows, shelf, limit, settings):
+        ef = settings["ef_search"]
+        if ef < 1:
+            return [[], 0]
+        books, scanned = [], 0
+        while scanned < len(rows):
+            batch = rows[scanned:scanned + ef]
+            scanned += len(batch)
+            books += [book for book, s in batch if s == shelf]
+            if not settings["iterative"] or len(books) >= limit:
+                break
+            if scanned >= settings["max_scan"]:
+                break
+        return [books[:limit], scanned]

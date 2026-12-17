@@ -1,6 +1,6 @@
 import type { ActivityEvent, CheatSheet, CoachReply, CoachStatus, Pitch, Progress, QuestionDetail, ReviewQueue, RunResult, StatsResponse, Trace, World } from './types'
 import type { ResumeDefenseData } from '../lib/resumeDefenseData'
-import type { CheckResult, LearningPath, LearningSummary, LessonDetail } from './learningTypes'
+import type { CheckResult, LearningPath, LearningSummary, LessonDetail, PracticeRunResult } from './learningTypes'
 import type { GuessIn, GuessOut, MixedReview, OutcomeIn, Patterns, PrepChoiceIn, PrepSets } from './prepTypes'
 import { accessToken } from '../lib/auth'
 
@@ -12,7 +12,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response
   try {
     const token = await accessToken()
@@ -42,6 +42,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 const json = (body: unknown) => JSON.stringify(body)
 
+export type AnalyticsEventName = 'docs_opened' | 'lifecycle_predicted' | 'pr_marks' | 'ladder_rung'
+export type AnalyticsEventProps = Record<string, string | number | boolean | null>
+
 export const api = {
   learningSummary: () => request<LearningSummary>('/api/learning-paths/summary'),
   learningPath: (citadelId: string) => request<LearningPath>(`/api/learning-paths/${citadelId}`),
@@ -51,8 +54,24 @@ export const api = {
       { method: 'POST' },
     ),
   lesson: (lessonId: string) => request<LessonDetail>(`/api/lessons/${lessonId}`),
-  checkLesson: (lessonId: string, checkIndex: number, answer: number) =>
+  checkLesson: (lessonId: string, checkIndex: number, answer: number | string) =>
     request<CheckResult>(`/api/lessons/${lessonId}/checks/${checkIndex}`, { method: 'POST', body: json({ answer }) }),
+  /** Runs a v3.1 lesson's practice scenario on the server (runner/runLessonPractice.ts tries the browser first). */
+  practiceRun: (lessonId: string, body: { code: string; visualize?: boolean; trace_test_index?: number | null }) =>
+    request<PracticeRunResult>(`/api/lessons/${lessonId}/practice-run`, { method: 'POST', body: json(body) }),
+  event: async (name: AnalyticsEventName, props: AnalyticsEventProps = {}): Promise<void> => {
+    try {
+      const token = await accessToken()
+      await fetch('/api/events', {
+        method: 'POST',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: json({ name, props }),
+      })
+    } catch {
+      // Fire-and-forget: never surface errors to the learner or log to console.
+    }
+  },
   worlds: () => request<World[]>('/api/worlds'),
   patterns: (track: string) => request<Patterns>(`/api/patterns/${track}`),
   prepSets: (track: string) => request<PrepSets>(`/api/prep-sets/${track}`),
@@ -76,6 +95,22 @@ export const api = {
     slug: string,
     body: { code: string; target: string; visualize?: boolean; trace_test_index?: number; custom_args?: unknown },
   ) => request<RunResult>(`/api/questions/${slug}/run`, { method: 'POST', body: json(body) }),
+  /** Records a run the browser runner did (src/runner/runQuestionCode.ts). */
+  recordBrowserRun: (
+    slug: string,
+    body: {
+      code: string
+      target: string
+      custom: boolean
+      compile_error: boolean
+      fatal_error: boolean
+      passed_count: number
+      total_count: number
+    },
+  ) => request<{ progress: Progress; unlocked_lessons: string[] }>(`/api/questions/${slug}/browser-run`, {
+    method: 'POST',
+    body: json(body),
+  }),
   saveDraft: (slug: string, target: string, code: string) =>
     request<void>(`/api/questions/${slug}/draft`, { method: 'PUT', body: json({ target, code }) }),
   patchProgress: (

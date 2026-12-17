@@ -1,0 +1,186 @@
+slug: lab-durable-payout-workflow
+lc: 9899
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Build a durable fintech payout workflow (fraud check -> debit -> deposit) that survives a mid-flight crash after debit without re-running fraud check or debiting the account twice on resume."
+  brute_force: "Executing fraud_check, debit, and deposit directly in the route handler without durable history replay."
+  brute_force_complexity: "Crashing after debit leaves funds debited with zero deposit and causes a second debit on retry."
+  key_insight: "Execute each stage via `await ctx.step('fraud_check' | 'debit' | 'deposit', ...)` inside a deterministic `async def payout_wf(ctx, ...)` invoked with `await durable.run(body.workflow_id, ...)`."
+  real_world: "Multi-step bank payouts and remittance transfers running across crash-prone workers."
+statement:
+  clean: |-
+    A fintech remittance service (illustrative) orchestrates payouts across three sequential stages: fraud check, account debit, and beneficiary deposit. Helper functions for each stage and `durable` history storage are already imported. Fill in the `core` slot to orchestrate all three stages cleanly so resuming after a crash never repeats already-completed stages.
+  oa_story: |-
+    Illustrative incident: a worker crashed right after executing a payout debit; naive retry restarted from stage 1 and debited the sender twice before depositing.
+  trigger_keywords:
+  - "remittance service"
+  - "three sequential stages"
+  examples:
+  - input: 'Crash armed after step 2 -> POST /payouts/run {workflow_id: wf-1, amount: 500} fails 500 -> second POST /payouts/run returns 200'
+    output: '{"workflow_id": "wf-1", "fraud": ..., "debit": ..., "deposit": ...}; activity_calls == {fraud_check: 1, debit: 1, deposit: 1}'
+    explanation: Fraud check and debit replay from recorded history while only deposit runs on resume.
+  - input: 'Re-calling POST /payouts/run on an already completed workflow_id'
+    output: '200 OK with identical outputs and zero additional activity calls'
+    explanation: Completed workflow steps replay cleanly from recorded history.
+  constraints:
+  - "POST /payouts/run orchestrates fraud_check, debit, and deposit sequentially and returns 200 with all three stage outputs"
+  - "Resuming after a crash right after debit recovers to 200 while invoking fraud_check, debit, and deposit strictly once each"
+  - "Re-running an already completed workflow_id returns identical results without triggering any extra stage executions"
+  - "The workflow body remains deterministic and passes static replay checks cleanly"
+constraint_quiz:
+  prompt: After a crash right after `debit` (step 2), why doesn't resuming `wf-1` from the start call `debit_account` a second time?
+  options:
+  - "Because `await ctx.step('debit', ...)` sees `'debit'` recorded in `wf-1`'s durable history and returns the saved output directly"
+  - "Because FastAPI automatically caches all `POST` request bodies forever"
+  - "Because `debit_account` detects crashes via system wall clocks"
+  answer: 0
+  explanation: "Durable execution checkpoints each completed step's name and result so recovery replays completed steps cleanly without re-executing side effects."
+pattern_quiz:
+  prompt: Why must workflow orchestrators avoid `datetime.now()` and unseeded `random.randint()` inside the workflow function body?
+  options:
+  - "Because replaying a crashed workflow re-runs the function body, and differing timestamps or random branches cause replay divergence"
+  - "Because Python forbids `datetime` inside `async def` functions"
+  - "Because `durable.run` deletes history whenever `datetime` is imported"
+  answer: 0
+  explanation: "Non-deterministic values computed outside recorded steps change between crash and recovery runs."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+  from durable_log import NonDeterminismError, durable
+
+  app = FastAPI()
+
+
+  class PayoutIn(BaseModel):
+      workflow_id: str
+      amount: int
+
+
+  def run_fraud_check(amount: int) -> dict:
+      return {"approved": amount <= 10000, "risk": "low"}
+
+
+  def run_debit(amount: int) -> dict:
+      return {"debited": amount}
+
+
+  def run_deposit(amount: int) -> dict:
+      return {"deposited": amount}
+
+
+  # TODO-BEGIN core
+  # TODO: Implement the three-stage deterministic payout workflow (fraud check -> debit -> deposit),
+  #       wire POST /payouts/run (validating positive amount -> 422), and add GET /payouts/{workflow_id}.
+  pass
+  # TODO-END core
+hints:
+- "Check both failure recovery and replay: if step 2 crashes, restarting must finish step 3 while steps 1 and 2 have execution count 1 each, and calling an already-finished workflow must execute 0 extra calls."
+- "Wrap each external stage call inside a named durable step in fixed deterministic order inside a workflow function whose first parameter is the workflow context, and invoke it via the durable runner; check the Docs tab."
+- "Define `async def payout_wf(ctx, amount: int):` awaiting `ctx.step('fraud_check', run_fraud_check, amount)`, `ctx.step('debit', run_debit, amount)`, and `ctx.step('deposit', run_deposit, amount)` cleanly, then wire `@app.post('/payouts/run')` calling `await durable.run(body.workflow_id, payout_wf, body.amount)` (catching `NonDeterminismError` -> `HTTPException(409)`)."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    from durable_log import NonDeterminismError, durable
+
+    app = FastAPI()
+
+
+    class PayoutIn(BaseModel):
+        workflow_id: str
+        amount: int
+
+
+    def run_fraud_check(amount: int) -> dict:
+        return {"approved": amount <= 10000, "risk": "low"}
+
+
+    def run_debit(amount: int) -> dict:
+        return {"debited": amount}
+
+
+    def run_deposit(amount: int) -> dict:
+        return {"deposited": amount}
+
+
+    # TODO-BEGIN core
+    async def payout_wf(ctx, amount: int) -> dict:
+        fraud = await ctx.step("fraud_check", run_fraud_check, amount)
+        debit = await ctx.step("debit", run_debit, amount)
+        deposit = await ctx.step("deposit", run_deposit, amount)
+        return {"fraud": fraud, "debit": debit, "deposit": deposit}
+
+
+    @app.post("/payouts/run")
+    async def start_payout(body: PayoutIn):
+        if body.amount <= 0:
+            raise HTTPException(422, detail="amount must be positive")
+        try:
+            res = await durable.run(body.workflow_id, payout_wf, body.amount)
+        except NonDeterminismError as exc:
+            raise HTTPException(409, detail=str(exc))
+        return {"workflow_id": body.workflow_id, **res}
+
+
+    @app.get("/payouts/{workflow_id}")
+    async def inspect_payout(workflow_id: str):
+        steps = [name for name, _ in durable.history(workflow_id)]
+        return {"workflow_id": workflow_id, "steps": steps}
+    # TODO-END core
+  explanation: "Executing `fraud_check`, `debit`, and `deposit` via `await ctx.step(...)` in fixed deterministic order ensures crash recovery replays completed stages from history without running `debit` twice."
+  time: O(steps)
+  space: O(steps)
+pitch_script: "I implemented `payout_wf(ctx, amount)` wrapping `fraud_check`, `debit`, and `deposit` inside `await ctx.step(...)` calls under `durable.run(body.workflow_id, ...)`, guaranteeing crash recovery finishes `deposit` while executing `debit` only once."
+twist:
+  lc: 9900
+  title: Review a consumer loan workflow PR with nondeterministic calls, step reordering, and unwrapped transfers
+  why: Identifying clock/random leaks and step-order bugs before deploy protects in-flight workflows from replay failures.
+lab:
+  domain: fintech payout
+  fixtures: [durable_log]
+  rules: [nondeterministic_call_in_workflow]
+  scenarios:
+  - name: crash after debit then resume debits only once
+    steps:
+    - crash: {workflow: wf-1, after_step: 2}
+    - request: {method: POST, path: /payouts/run, body: {workflow_id: wf-1, amount: 500}}
+      expect: {status: 500}
+    - request: {method: POST, path: /payouts/run, body: {workflow_id: wf-1, amount: 500}}
+      expect:
+        status: 200
+        json_equals:
+          workflow_id: wf-1
+          fraud: {approved: true, risk: low}
+          debit: {debited: 500}
+          deposit: {deposited: 500}
+    activity_calls: {fraud_check: 1, debit: 1, deposit: 1}
+  - name: completed workflow replays cleanly with zero extra calls
+    steps:
+    - request: {method: POST, path: /payouts/run, body: {workflow_id: wf-2, amount: 800}}
+      expect:
+        status: 200
+        json_subset: {workflow_id: wf-2, deposit: {deposited: 800}}
+    - request: {method: POST, path: /payouts/run, body: {workflow_id: wf-2, amount: 800}}
+      expect:
+        status: 200
+        json_equals:
+          workflow_id: wf-2
+          fraud: {approved: true, risk: low}
+          debit: {debited: 800}
+          deposit: {deposited: 800}
+    activity_calls: {fraud_check: 1, debit: 1, deposit: 1}
+  - name: crash right after fraud check completes remaining steps once each
+    hidden: true
+    steps:
+    - crash: {workflow: wf-3, after_step: 1}
+    - request: {method: POST, path: /payouts/run, body: {workflow_id: wf-3, amount: 300}}
+      expect: {status: 500}
+    - request: {method: POST, path: /payouts/run, body: {workflow_id: wf-3, amount: 300}}
+      expect:
+        status: 200
+        json_subset: {workflow_id: wf-3, deposit: {deposited: 300}}
+    activity_calls: {fraud_check: 1, debit: 1, deposit: 1}

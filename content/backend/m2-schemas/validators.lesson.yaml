@@ -1,0 +1,351 @@
+id: backend-m2-validators
+track: backend
+module: backend-m2
+title: "Pydantic validators, strict types, and custom 422 responses"
+summary: "Validate fields with Field bounds and @field_validator, check cross-field rules with @model_validator raising ValueError, opt into strict types against lax coercion, and customize 422 JSON bodies."
+tier: B
+level: builder
+fast_track: false
+position: 3
+minutes: 7
+prereqs: [backend-m2-dto-separation]
+legacy_ids: [backend-m5-pydantic]
+as_of: "2026-12"
+sources:
+- title: 'Pydantic docs, "Validators" (undated page, read 16 Dec 2026)'
+  url: https://pydantic.dev/docs/validation/latest/concepts/validators/
+- title: 'Pydantic docs, "Strict Mode" (undated page, read 16 Dec 2026)'
+  url: https://pydantic.dev/docs/validation/latest/concepts/strict_mode/
+
+lifecycle: validation
+lifecycle_note: Field bounds, field validators, and model validators run before the handler starts.
+
+question: "Why should a Pydantic validator raise `ValueError` instead of `HTTPException`, and why does a `bool` field quietly accept `\"true\"`?"
+
+idea:
+  text: |-
+    Pydantic runs validation in layers. Built-in `Field(ge=..., le=..., min_length=...)` checks single-value bounds fast in Rust, `@field_validator` checks or cleans one field, and `@model_validator(mode="after")` validates rules spanning multiple fields (like `starts_at < ends_at`).
+
+    Always raise `ValueError` (or `AssertionError`) inside Pydantic validators—never `HTTPException`. Raising `ValueError` lets Pydantic gather errors across fields and feed them into FastAPI's unified `RequestValidationError` handler (so custom `422` JSON error shapes always fire).
+
+    By default, Pydantic **coerces** compatible strings and numbers (`bool` converts `"true"` to `True`, non-strict `int` converts `"50"` to `50`). When silent coercion hides client mistakes, use `StrictBool`, `StrictInt`, `StrictStr`, or `ConfigDict(strict=True)`.
+  figure:
+    kind: table
+    alt: "Pydantic validation order: Field bounds run per field, field_validator transforms or checks one field, model_validator(mode='after') checks cross-field rules, and RequestValidationError formats all collected issues into a 422 JSON response."
+    caption: "Raise ValueError inside validators so RequestValidationError collects every issue."
+    tables:
+    - title: "validation hooks in Pydantic v2"
+      columns: [hook, scope, failure signal]
+      highlight: [failure signal]
+      rows:
+      - cells: ["Field(ge, le, pattern)", "single attribute", "ValidationError -> 422"]
+      - cells: ["@field_validator", "one or more fields", "raise ValueError -> 422"]
+      - cells: ["@model_validator", "cross-field invariant", "raise ValueError -> 422"]
+      - cells: ["HTTPException inside validator", "bypasses RequestValidationError", "skips custom 422 shape"]
+
+analogy:
+  text: |-
+    Think of airport customs checking a declaration form. First, each box checks simple bounds ("must be 0 or higher"). Second, an inspector compares two boxes together ("return date must be after departure date") and marks a note on the form (`ValueError`).
+
+    Finally, the desk formats all marked boxes onto one standardized rejection slip (`RequestValidationError`). Grabbing the loudspeaker in the middle (`HTTPException`) skips the shared rejection slip format.
+  breaks: Airport inspectors check paper entries as written; Pydantic's default lax mode converts `"true"` into `True` unless strict types (`StrictBool`, `StrictInt`) are selected.
+
+example:
+  text: |-
+    In an e-commerce coupon endpoint, `CouponCreate` caps `discount_pct` between `1` and `90`, normalizes `code` via `@field_validator`, and verifies `starts_day < ends_day` inside `@model_validator(mode="after")` using `ValueError`.
+
+    Using `StrictBool` on `stackable` prevents `"true"` strings from quietly becoming `True`, while `@app.exception_handler(RequestValidationError)` formats every validation issue into one predictable `422` JSON shape.
+
+annotated_example:
+  title: Coupon creation with cross-field validator
+  domain: e-commerce promotions
+  lines:
+  - code: "from fastapi import FastAPI"
+  - code: "from fastapi.exceptions import RequestValidationError"
+  - code: "from fastapi.responses import JSONResponse"
+  - code: "from pydantic import (BaseModel, Field, StrictBool,"
+  - code: "    field_validator, model_validator)"
+  - code: "app = FastAPI()"
+  - code: "@app.exception_handler(RequestValidationError)"
+    note: Rewrites every 422 validation failure into one API error shape.
+  - code: "async def validation_handler(req, exc):"
+  - code: "    issues = [e[\"msg\"] for e in exc.errors()]"
+  - code: "    return JSONResponse(status_code=422,"
+  - code: "        content={\"error\": \"bad_input\", \"issues\": issues})"
+  - code: "class CouponCreate(BaseModel):"
+    note: Input schema validated on POST /coupons.
+  - code: "    code: str = Field(min_length=3)"
+    note: Enforces minimum string length in Rust.
+  - code: "    discount_pct: int = Field(ge=1, le=90)"
+    note: Fast single-field bounds reject discounts over 90%.
+  - code: "    starts_day: int = Field(ge=1)"
+  - code: "    ends_day: int = Field(ge=1)"
+  - code: "    stackable: StrictBool = False"
+    note: Rejects string "true" instead of silently coercing it.
+  - code: "    @field_validator(\"code\")"
+    note: Normalizes whitespace and casing before storage.
+  - code: "    @classmethod"
+  - code: "    def clean_code(cls, v: str) -> str:"
+  - code: "        return v.strip().upper()"
+  - code: "    @model_validator(mode=\"after\")"
+    note: Cross-field check runs once all fields have passed parsing.
+  - code: "    def check_window(self):"
+  - code: "        if self.starts_day >= self.ends_day:"
+  - code: "            raise ValueError(\"starts_day must precede ends_day\")"
+    note: Raising ValueError feeds RequestValidationError cleanly.
+  - code: "        return self"
+    note: model_validator(mode='after') must always return self.
+  - code: "@app.post(\"/coupons\", status_code=201)"
+    note: Returns 201 Created only when every validator passes.
+  - code: "async def create_coupon(body: CouponCreate):"
+  - code: "    return body"
+
+visual:
+  intro: Trace how `ValueError` inside a `@model_validator` flows through `RequestValidationError` compared with raising `HTTPException` directly inside the validator.
+  figure:
+    kind: flow
+    alt: "Validator raising ValueError produces ValidationError -> FastAPI RequestValidationError -> custom 422 JSON handler; raising HTTPException escapes directly to Starlette ExceptionMiddleware and skips the custom 422 formatter."
+    caption: "ValueError stays inside Pydantic's error pipeline; HTTPException bypasses it."
+    motion: dot
+    nodes:
+    - {id: val, label: Validator runs, sub: "starts >= ends"}
+    - {id: ve, label: raise ValueError, sub: "ValidationError 422", accent: true}
+    - {id: c422, label: Custom 422, sub: "uniform error JSON"}
+    - {id: he, label: HTTPException, sub: "skips 422 formatter"}
+    edges:
+    - {from: val, to: ve, label: recommended}
+    - {from: ve, to: c422, label: formatted}
+    - {from: val, to: he, label: bypasses}
+  predict:
+  - prompt: "A Pydantic model defines `urgent: bool = False` (without `StrictBool`). A client sends JSON `{\"urgent\": \"true\"}`. What does FastAPI do?"
+    choices:
+    - "Coerces `\"true\"` into `urgent=True` and passes the `bool` to the handler (`200`)"
+    - "Rejects the payload with `422` because `\"true\"` is a JSON string"
+    - "Sets `urgent=False` silently"
+    answer: 0
+    reveal: "Verified in Pydantic v2: non-strict `bool` defaults to lax mode, which parses `'true'` into Python `True`. Use `StrictBool` or `ConfigDict(strict=True)` when `'true'` should fail with `422`."
+
+real_life:
+  use: |-
+    Keep business-rule **domain checks** (`starts < ends`, `term_months` bounds conditioned on `amount`) inside `@model_validator` raising `ValueError`, never `HTTPException`, so every schema failure produces your API's standard `422` envelope.
+
+    Turn on `StrictStr`, `StrictInt`, `StrictBool`, or `ConfigDict(strict=True)` on JSON APIs where passing `"50000"` instead of `50000` or `"true"` instead of `true` indicates a buggy client integration that should fail loudly.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative fintech onboarding portal, a frontend refactor sent `"auto_renew": "false"` (or `"true"` as strings) to an un-strict Pydantic schema, while a validator inside another model raised `HTTPException(400)`. Clients received inconsistent error keys and silent truthiness bugs until strict types and uniform `RequestValidationError` handlers were enforced.
+
+engineer_note: 'Raise `ValueError` inside `@field_validator` and `@model_validator`, format all schema errors in one `RequestValidationError` handler, and use strict types where lax coercion would mask client bugs.'
+
+checks:
+- prompt: "What breaks when a `@model_validator` raises `HTTPException(400, detail='bad window')` instead of `ValueError`?"
+  choices:
+  - "It bypasses Pydantic error collection and your `@app.exception_handler(RequestValidationError)` formatter"
+  - "FastAPI rejects `@model_validator` imports if `HTTPException` is imported"
+  - "Pydantic automatically turns `HTTPException` into HTTP `200`"
+  answer: 0
+  explanation: "Raising `HTTPException` feels convenient because it names a status code directly, yet it shortcuts out of Pydantic validation and ignores any custom `RequestValidationError` 422 response handler."
+- prompt: "Name the Pydantic v2 decorator used to validate rules that depend on two or more fields of the same model (such as `start < end`)."
+  typed:
+    accept: ["^@?model_validator$"]
+    show: "model_validator"
+  explanation: "Use `@model_validator(mode='after')` when checking invariants across multiple attributes once individual fields are parsed."
+
+deck:
+- level: core
+  question: How do `Field` constraints, `@field_validator`, and `@model_validator` work together in Pydantic v2?
+  weak: They all check data types on routes.
+  s15: "`Field` checks single-value bounds (`ge`, `le`, `pattern`), `@field_validator` checks or normalizes one field, and `@model_validator` validates invariants across multiple fields."
+  s45: |-
+    Validation runs cleanly in stages: `Field` constraints run inside Pydantic's core validator for fast numeric bounds and string length/regex checks. `@field_validator` runs custom logic or normalization (like uppercasing promo codes) per field. Finally, `@model_validator(mode='after')` receives `self` after every field is populated so cross-field rules like `starts_day < ends_day` or conditional caps can raise `ValueError`.
+  followup:
+    question: What must `@model_validator(mode='after')` return?
+    answer: Return `self` cleanly when valid, or raise `ValueError(...)` when the cross-field invariant fails.
+- level: why
+  question: Why should Pydantic validators raise `ValueError` rather than `HTTPException`, and why care about lax coercion?
+  weak: Because `ValueError` is standard Python.
+  s15: "`ValueError` lets Pydantic aggregate errors into FastAPI's `RequestValidationError` handler (uniform `422`), whereas `HTTPException` bypasses it; lax mode also silently converts strings like `'true'` into booleans."
+  s45: |-
+    Raising `HTTPException` inside a validator breaks decoupling—your schema becomes coupled to HTTP and bypasses `@app.exception_handler(RequestValidationError)`, returning non-standard error shapes. Meanwhile, Pydantic's default lax mode coerces `'true'` to `True` on `bool` and `'50'` to `50` on `int`; strict types (`StrictBool`, `StrictInt`, or `ConfigDict(strict=True)`) catch broken JSON client types with `422`.
+  followup:
+    question: Does `ConfigDict(strict=True)` reject `float` values passed to an `int` field in JSON?
+    answer: Yes—under strict mode, `10.0` is rejected for `int`, `"10"` is rejected for `int`, and `"true"` is rejected for `bool`.
+- level: tradeoff
+  question: What is the trade-off of enabling strict mode across every API input model?
+  weak: Strict mode uses more memory.
+  s15: "Strict JSON types prevent surprising `'true'`/`'123'` coercions on JSON endpoints, yet break form-encoded inputs or query params where values arrive as strings."
+  s45: |-
+    Strict types (`ConfigDict(strict=True)`, `StrictInt`, `StrictBool`) make JSON contracts crystal clear by refusing stringified numbers or booleans with `422`. However, HTTP query parameters, headers, and HTML form submissions always start as strings, so turning strict mode on query models breaks valid callers. Apply strict types to JSON bodies, not query schemas.
+  followup:
+    question: How do you customize FastAPI's `422` response payload globally without modifying every route?
+    answer: "Register `@app.exception_handler(RequestValidationError)` and return a `JSONResponse` with `status_code=422` built from `exc.errors()`."
+
+docs_card:
+  title: Pydantic Validators, Strict Mode & 422 Handlers
+  as_of: "2026-12"
+  entries:
+  - signature: '@field_validator(field, *fields, mode="after")'
+    params:
+    - name: mode
+      meaning: "'before' runs on raw input before coercion; 'after' (default) runs on typed values."
+    gotcha: "Must be decorated with `@classmethod`; raise `ValueError` on invalid values, never `HTTPException`."
+    url: https://pydantic.dev/docs/validation/latest/concepts/validators/
+  - signature: '@model_validator(mode="after")'
+    params:
+    - name: mode
+      meaning: "'after' validates `self` once all fields are parsed; must return `self`."
+    gotcha: "Always return `self` at the end of `mode='after'`; forgetting `return self` turns the model into `None`."
+    url: https://pydantic.dev/docs/validation/latest/concepts/validators/
+  - signature: "StrictBool · StrictInt · StrictStr · ConfigDict(strict=True)"
+    params:
+    - name: strict
+      meaning: Disables lax coercion (so `'true'` is rejected for `bool` and `'5'` is rejected for `int`).
+    gotcha: "Do not put `strict=True` on query/header models because HTTP query strings always arrive as text."
+    url: https://pydantic.dev/docs/validation/latest/concepts/strict_mode/
+  - signature: "@app.exception_handler(RequestValidationError)"
+    params:
+    - name: exc
+      meaning: FastAPI exception carrying `.errors()` list when body or parameter validation fails.
+    gotcha: "Return `JSONResponse(status_code=422, ...)` so clients still see HTTP 422 with your unified body shape."
+    url: https://fastapi.tiangolo.com/tutorial/handling-errors/
+
+resources:
+- title: 'Pydantic docs, "Validators" (undated page, read 16 Dec 2026)'
+  url: https://pydantic.dev/docs/validation/latest/concepts/validators/
+  kind: docs
+  level: beginner
+  minutes: 12
+- title: 'Pydantic docs, "Strict Mode" (undated page, read 16 Dec 2026)'
+  url: https://pydantic.dev/docs/validation/latest/concepts/strict_mode/
+  kind: docs
+  level: builder
+  minutes: 8
+
+deeper:
+  summary: "`mode='before'` vs `mode='after'`, and why `bool` subclasses `int` in Python."
+  minutes: 2
+  text: |-
+    **Before vs after.** Use `mode="after"` by default because Pydantic has already verified field types, so `self.starts_day < self.ends_day` never crashes on a `TypeError` with a raw string. Reserve `mode="before"` for legacy payload normalization before field parsing.
+
+    **Bool is an int.** In Python, `isinstance(True, int)` is `True`. `StrictInt` rejects booleans cleanly, avoiding surprises if a client accidentally passes `true` for a count.
+
+practice:
+  signals:
+  - when: '`HTTPException` raised inside `@field_validator` or `@model_validator`'
+    think: bypasses ValidationError and custom 422 shape
+  - when: 'JSON `bool` or `int` field silently accepts `"true"` or `"50"`'
+    think: missing strict type constraint
+  - when: 'cross-field constraint checked manually inside every route handler'
+    think: move into @model_validator
+  - when: 'validation errors expose inconsistent keys instead of API envelope'
+    think: register RequestValidationError handler
+  patterns: [api-contracts-encoding-evolution]
+  asked: [lab-validators-loan-terms, lab-validators-pr-bookings]
+  first: lab-validators-loan-terms
+  labs:
+    transfer: lab-validators-loan-terms
+    review: lab-validators-pr-bookings
+format: v3.1
+worked_scenario:
+  domain: newsletter sign-up form
+  story:
+    label: illustrative
+    text: |-
+      A sign-up form must turn away children under 13, and it must store a real yes or no for the newsletter. One old client sends the string `"true"` instead of a boolean.
+
+      The program below sends three bodies to a lax route and a strict one.
+  goal: Send an under-age sign-up, then the same `"true"` string to a lax and a strict model, and read each result.
+  code: |-
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from pydantic import BaseModel, StrictBool, field_validator
+
+    class Signup(BaseModel):
+        age: int
+        newsletter: bool
+        @field_validator("age")
+        @classmethod
+        def old_enough(cls, age):
+            if age < 13:
+                raise ValueError("must be at least 13")
+            return age
+
+    class StrictSignup(Signup):
+        newsletter: StrictBool
+    app = FastAPI()
+
+    @app.post("/lax")
+    def lax(body: Signup):
+        return {"newsletter": body.newsletter}
+    @app.post("/strict")
+    def strict(body: StrictSignup):
+        return {"newsletter": body.newsletter}
+
+    def main():
+        post = TestClient(app).post
+        sloppy = {"age": 30, "newsletter": "true"}
+        young = {**sloppy, "age": 9}
+        return {"young": post("/lax", json=young).status_code,
+                "lax": post("/lax", json=sloppy).json(),
+                "strict": post("/strict", json=sloppy).status_code}
+  walkthrough:
+  - line: 8
+    note: A field validator runs after the type check. It is a class method that gets the value and returns it.
+  - line: 12
+    note: Raise `ValueError`, not `HTTPException`. FastAPI collects it with the other field errors into one `422` reply.
+  - line: 16
+    note: "`StrictBool` accepts only `true` or `false`. The lax `bool` also accepts strings such as `\"true\"`."
+  - line: 30
+    note: The under-age body gets `422`. The lax route turns `"true"` into `True`; the strict route rejects it with `422`.
+practice_scenario:
+  domain: event RSVP form
+  story:
+    label: illustrative
+    text: |-
+      An RSVP form's checks let `"yes"` through as attending and counted `True` as one guest. The organisers want strict checks.
+  task: |-
+    Write `rsvp_errors(form)`. Return the names of the fields that fail, in the order `["attending", "guests"]`.
+
+    `attending` must be a real `bool`. `guests` must be a real `int` from 0 to 5, and a `bool` doesn't count as an `int` here. A missing field fails.
+  function:
+    name: rsvp_errors
+    params: [form]
+  starter: |-
+    def rsvp_errors(form):
+        bad = []
+        if form.get("attending") not in (True, False, "true"):
+            bad.append("attending")
+        if not isinstance(form.get("guests"), int):
+            bad.append("guests")
+        return bad
+  tests:
+  - name: a valid form
+    args: [{"attending": true, "guests": 2}]
+    expected: []
+  - name: the string true is not a bool
+    args: [{"attending": "true", "guests": 2}]
+    expected: ["attending"]
+  - name: a bool is not a guest count
+    args: [{"attending": false, "guests": true}]
+    expected: ["guests"]
+  - name: too many guests
+    args: [{"attending": true, "guests": 9}]
+    expected: ["guests"]
+  - name: missing fields fail
+    args: [{}]
+    expected: ["attending", "guests"]
+  - name: one is not a bool either
+    args: [{"attending": 1, "guests": 0}]
+    expected: ["attending"]
+  hints:
+  - "`True == 1` and `isinstance(True, int)` are both true in Python. Check `type(value) is bool` instead."
+  - For `guests`, check `type(value) is int` first, then the range.
+  solution: |-
+    def rsvp_errors(form):
+        bad = []
+        if type(form.get("attending")) is not bool:
+            bad.append("attending")
+        guests = form.get("guests")
+        if type(guests) is not int or not 0 <= guests <= 5:
+            bad.append("guests")
+        return bad

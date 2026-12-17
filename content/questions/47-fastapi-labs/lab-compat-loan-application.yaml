@@ -1,0 +1,159 @@
+slug: lab-compat-loan-application
+lc: 9901
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Accept both v1 legacy loan payloads (`requested_amount`, no `term_months`) and v2/future payloads (`principal_minor`, `term_months`, plus unrecognized extra fields) cleanly without breaking either client generation."
+  brute_force: "Renaming `requested_amount` straight to `principal_minor`, making `term_months` required, and locking the model with `extra='forbid'`."
+  brute_force_complexity: "Breaks every un-upgraded v1 client with 422 and rejects newer clients sending additive telemetry keys."
+  key_insight: "Configure `ConfigDict(extra='ignore', populate_by_name=True)`, validate `principal_minor` with `AliasChoices('principal_minor', 'requested_amount')`, and give `term_months` a sensible `24`-month default."
+  real_world: "Digital lending and credit underwriting APIs serving multiple mobile app versions simultaneously."
+statement:
+  clean: |-
+    A loan origination service (illustrative) is upgrading its application payload from v1 (`requested_amount`, omitting `term_months`) to v2 (`principal_minor`, optional `term_months`). Fill in the `core` slot so legacy v1 requests, current v2 requests, and newer clients sending extra unrecognized keys all validate cleanly to `201` with consistent normalized loan quotes.
+  oa_story: |-
+    Illustrative incident: during a rolling upgrade, changing the loan application key name and requiring a new term length immediately broke older mobile loan forms with `422`, while strict key checking rejected newer partner fields.
+  trigger_keywords:
+  - "loan origination"
+  - "application payload"
+  examples:
+  - input: 'POST /loan-applications {"applicant_id": "app-1", "requested_amount": 120000}'
+    output: '201 Created (json_subset: {"applicant_id": "app-1", "principal_minor": 120000, "term_months": 24, "monthly_installment_minor": 5000})'
+    explanation: Legacy v1 payloads normalize cleanly using requested_amount and default 24-month term.
+  - input: 'POST /loan-applications {"applicant_id": "app-2", "principal_minor": 180000, "term_months": 36, "partner_source": "branch_v3"}'
+    output: '201 Created (json_subset: {"applicant_id": "app-2", "principal_minor": 180000, "term_months": 36, "monthly_installment_minor": 5000})'
+    explanation: Newer callers carrying unknown extra keys succeed cleanly without 422 errors.
+  constraints:
+  - "Legacy v1 payloads sending requested_amount and omitting term_months return 201 defaulting term_months to 24 and monthly_installment_minor = principal_minor // term_months"
+  - "Current v2 payloads sending principal_minor and explicit term_months return 201 with matching normalized fields"
+  - "Future payloads carrying unrecognized extra keys still return 201 cleanly"
+  - "Non-positive loan amounts or out-of-range term_months (< 6 or > 360) reject with 422"
+constraint_quiz:
+  prompt: Why must `term_months` specify a default (`24`) rather than being mandatory on `POST /loan-applications`?
+  options:
+  - "Older v1 loan clients do not send `term_months`, so requiring it causes immediate `422` failures on legacy traffic"
+  - "FastAPI rejects integer division unless `term_months` has a default"
+  - "Optional fields bypass `gt=0` range validation automatically"
+  answer: 0
+  explanation: "Adding a newly required field breaks backward compatibility with existing callers during rolling deployments."
+pattern_quiz:
+  prompt: "How do you preserve forward compatibility when a newer client sends `'partner_source': 'branch_v3'` to an endpoint that does not model `partner_source` yet?"
+  options:
+  - "Leave extra key handling set to `'ignore'` rather than `'forbid'` so unknown fields do not trigger `422`"
+  - "Disable Pydantic models and parse `request.body()` manually without checks"
+  - "Mark `partner_source` as a required string field"
+  answer: 0
+  explanation: "Ignoring unrecognized fields lets older server versions tolerate newer client additions cleanly."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI
+  from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+  app = FastAPI()
+
+
+  # TODO-BEGIN core
+  # TODO: Define the loan application input schema supporting both v1 (requested_amount, omitted term)
+  #       and v2 (principal_minor, term_months) plus unknown extra keys, and wire POST /loan-applications returning 201.
+  pass
+  # TODO-END core
+hints:
+- "Check all three client generations plus invalid values: legacy key without term length, current keys with explicit term length, unrecognized extra keys from newer callers, and negative or invalid terms rejecting cleanly."
+- "Read the Aliases and Configuration documentation in the Docs tab."
+- "Configure `model_config = ConfigDict(extra='ignore', populate_by_name=True)`, validate `principal_minor: int = Field(gt=0, validation_alias=AliasChoices('principal_minor', 'requested_amount'))`, set `term_months: int = Field(default=24, ge=6, le=360)`, and return `applicant_id`, `principal_minor`, `term_months`, and `principal_minor // term_months` from `@app.post('/loan-applications', status_code=201)`."
+solution:
+  code: |
+    from fastapi import FastAPI
+    from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+    app = FastAPI()
+
+
+    # TODO-BEGIN core
+    class LoanApplicationIn(BaseModel):
+        model_config = ConfigDict(extra="ignore", populate_by_name=True)
+        applicant_id: str = Field(min_length=1)
+        principal_minor: int = Field(
+            gt=0,
+            validation_alias=AliasChoices("principal_minor", "requested_amount"),
+        )
+        term_months: int = Field(default=24, ge=6, le=360)
+
+
+    @app.post("/loan-applications", status_code=201)
+    async def submit_loan_application(body: LoanApplicationIn):
+        monthly = body.principal_minor // body.term_months
+        return {
+            "applicant_id": body.applicant_id,
+            "principal_minor": body.principal_minor,
+            "term_months": body.term_months,
+            "monthly_installment_minor": monthly,
+        }
+    # TODO-END core
+  explanation: "`AliasChoices('principal_minor', 'requested_amount')` accepts both v1 and v2 field names, `term_months=24` preserves backward compatibility when omitted, and `extra='ignore'` tolerates future fields without rejecting callers."
+  time: O(1)
+  space: O(1)
+pitch_script: "I configured `LoanApplicationIn` with `ConfigDict(extra='ignore', populate_by_name=True)`, `AliasChoices('principal_minor', 'requested_amount')`, and `term_months: int = Field(default=24, ge=6, le=360)` so v1, v2, and newer clients with extra keys all return 201 cleanly."
+twist:
+  lc: 9902
+  title: Review a SaaS subscriptions PR whose update model broke echoed responses and legacy callers
+  why: Catching extra='forbid' on round-trip models and missing legacy aliases prevents rolling-upgrade 422 spikes.
+lab:
+  domain: loan origination
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: v1 legacy client with requested_amount and omitted term succeeds
+    steps:
+    - request:
+        method: POST
+        path: /loan-applications
+        body: {applicant_id: app-1, requested_amount: 120000}
+      expect:
+        status: 201
+        json_subset:
+          applicant_id: app-1
+          principal_minor: 120000
+          term_months: 24
+          monthly_installment_minor: 5000
+  - name: v2 client with principal_minor and term_months succeeds
+    steps:
+    - request:
+        method: POST
+        path: /loan-applications
+        body: {applicant_id: app-2, principal_minor: 180000, term_months: 36}
+      expect:
+        status: 201
+        json_subset:
+          applicant_id: app-2
+          principal_minor: 180000
+          term_months: 36
+          monthly_installment_minor: 5000
+  - name: newer client sending unknown extra field succeeds
+    steps:
+    - request:
+        method: POST
+        path: /loan-applications
+        body: {applicant_id: app-3, principal_minor: 240000, term_months: 24, partner_source: branch_v3}
+      expect:
+        status: 201
+        json_subset:
+          applicant_id: app-3
+          principal_minor: 240000
+          term_months: 24
+          monthly_installment_minor: 10000
+  - name: invalid zero principal or tiny term rejects 422
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /loan-applications
+        body: {applicant_id: app-4, principal_minor: 0, term_months: 24}
+      expect: {status: 422}
+    - request:
+        method: POST
+        path: /loan-applications
+        body: {applicant_id: app-4, principal_minor: 120000, term_months: 3}
+      expect: {status: 422}

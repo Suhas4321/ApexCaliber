@@ -1,0 +1,375 @@
+id: backend-m8-idempotency-keys
+track: backend
+module: backend-m8
+title: "Idempotency keys: atomic claim, replay, and mismatch"
+summary: "Client timeouts cause retries on non-idempotent POST routes. Claim an Idempotency-Key atomically as in_progress, replay saved responses on matching payloads, and reject altered bodies with 422."
+tier: B
+level: builder
+fast_track: true
+position: 3
+minutes: 8
+prereqs: [backend-m5-transactions-acid]
+legacy_ids: [backend-m1-idempotency-keys]
+as_of: "2026-12"
+sources:
+- title: 'Redis docs, "SET" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/set/
+- title: 'Python docs, "hashlib — Secure hashes and message digests" (Python 3.15.3 documentation, read 16 Dec 2026)'
+  url: https://docs.python.org/3/library/hashlib.html
+
+lifecycle: handler
+lifecycle_note: Non-idempotent write endpoints claim the caller's Idempotency-Key atomically before running side effects, storing both request hash and final response.
+
+question: "A user clicks Pay, the network drops right after your server debits the database, and the mobile app automatically retries the exact POST `/checkout`. Without idempotency keys, they pay twice—how do you guarantee one execution?"
+
+idea:
+  text: |-
+    **Network retries cannot tell apart a dropped request from a dropped response** (DDIA Ch 9 & Ch 13). Making `POST` writes safe against retries requires carrying a client-generated **`Idempotency-Key`** all the way from client to persistent storage.
+
+    A complete idempotency state machine handles four paths: **atomic `in_progress` claim** (`SET ... NX EX` before touching SQL so two parallel clicks execute only once), **save stored response** (`status` + `body` + `req_hash`), **replay identically** when the same key arrives with the same body hash, and **reject `422`** when the same key is reused with a different payload.
+
+    In pure SQL architectures without Redis, a `UNIQUE (idempotency_key)` constraint on a ledger/keys table provides the same single-winner guarantee inside the same ACID database transaction (DDIA Ch 8).
+  figure:
+    kind: table
+    alt: "Idempotency-Key four-case outcome table: fresh key claims in-progress lock atomically, runs SQL once, saves response; duplicate matching body replays stored response with zero SQL writes; duplicate different body raises 422; parallel duplicate polls until done or gets 409 without re-running side effects."
+    caption: "Every retry with the same key triggers at most one side effect and guards against payload tampering."
+    tables:
+    - title: "idempotency state machine"
+      columns: [case, stored state, action and response]
+      highlight: [action and response]
+      rows:
+      - cells: ["new key", "none (NX wins)", "mark in_progress -> execute SQL -> save JSON + 201"]
+      - cells: ["retry same body", "done + matching hash", "replay exact saved body & 201 (0 SQL writes)"]
+      - cells: ["retry diff body", "done + diff hash", "422 Unprocessable Entity (protect invariants)"]
+      - cells: ["parallel flight", "in_progress (NX loses)", "wait for done replay or fail 409 (never double-run)"]
+
+analogy:
+  text: |-
+    Imagine dropping off a numbered check stub (`Idempotency-Key: #884`) at a bank teller window. The teller stamps `#884 IN PROGRESS` in the ledger book *before* moving any cash, writes down the receipt copy once done, and if you hand in `#884` again because you stepped out during a storm, the teller just hands back a photocopy of your receipt without paying twice.
+
+    If someone tries to reuse stub `#884` for a completely different dollar amount, the teller immediately spots the mismatched hash (`422`) and blocks it.
+  breaks: Paper receipt logs cannot handle two tellers checking simultaneously without locking; `SET ... NX EX` (or a SQL `UNIQUE` insert) guarantees at most one worker claims a fresh key.
+
+example:
+  text: |-
+    In an e-commerce checkout route (`POST /checkout`), the handler computes a canonical SHA-256 `req_hash` over `json.dumps(body, sort_keys=True)` and attempts `await r.set(k, json.dumps({"state": "in_progress", "hash": req_hash}), nx=True, ex=300)`.
+
+    Winner writes the order row once to SQLite and saves `{"state": "done", "hash": req_hash, "body": res}` in Redis; duplicate concurrent callers see `in_progress` and wait cleanly for the `"done"` snapshot rather than creating duplicate orders.
+  figure:
+    kind: flow
+    alt: "Request with Idempotency-Key calls SET NX EX in_progress. Winner executes SQL once and saves done + response JSON. Retry with same hash replays saved response; mismatched hash returns 422."
+    caption: "Atomic in_progress claim prevents concurrent duplicate execution before SQL runs."
+    motion: dot
+    nodes:
+    - {id: nx, label: SET in_progress NX, sub: "winner=1, dup=0"}
+    - {id: sql, label: run SQL once, sub: "save done + body"}
+    - {id: rep, label: same key + body, sub: "replay stored 201"}
+    - {id: mis, label: diff body hash, sub: "return 422 mismatch", accent: true}
+    edges:
+    - {from: nx, to: sql, label: NX won}
+    - {from: sql, to: rep, label: retry match}
+    - {from: sql, to: mis, label: hash != stored}
+
+annotated_example:
+  title: Atomic Redis-backed Idempotency-Key checkout endpoint
+  domain: e-commerce checkout
+  lines:
+  - code: "import asyncio"
+    note: Yields event loop turns while concurrent duplicates await winner.
+  - code: "import hashlib"
+    note: Hashes canonical JSON payload to catch body mismatches.
+  - code: "import json"
+  - code: "import redis.asyncio as redis"
+  - code: "from fastapi import FastAPI, Header, HTTPException"
+  - code: "from pydantic import BaseModel, Field"
+  - code: "import labdb"
+  - code: "app = FastAPI()"
+  - code: "r = redis.Redis(decode_responses=True)"
+  - code: "class OrderIn(BaseModel):"
+  - code: "    sku: str"
+  - code: "    amount: int = Field(ge=-2**63, lt=2**63)"
+  - code: "def body_hash(body: OrderIn) -> str:"
+    note: Sort keys cleanly so field ordering never causes false mismatches.
+  - code: "    raw = json.dumps(body.model_dump(), sort_keys=True)"
+  - code: "    return hashlib.sha256(raw.encode()).hexdigest()"
+    note: Computes SHA-256 hex digest over normalized payload bytes.
+  - code: "@app.post(\"/checkout\", status_code=201)"
+  - code: "async def checkout("
+  - code: "    body: OrderIn,"
+  - code: "    idemp: str = Header(..., alias=\"Idempotency-Key\"),"
+    note: Requires client-supplied unique request ID per operation.
+  - code: "):"
+  - code: "    k = f\"idem:checkout:{idemp}\""
+  - code: "    h = body_hash(body)"
+    note: Fingerprint binds key exclusively to this operation's payload.
+  - code: "    claim = {\"state\": \"in_progress\", \"hash\": h}"
+  - code: "    if await r.set(k, json.dumps(claim), nx=True, ex=300):"
+    note: Claims key atomically before side effect so parallel calls do not race.
+  - code: "        try:"
+  - code: "            await labdb.execute("
+    note: Runs side effect at most once after exclusive claim succeeds.
+  - code: "                \"INSERT INTO orders (sku, amount) \""
+  - code: "                \"VALUES (?, ?)\","
+  - code: "                (body.sku, body.amount),"
+  - code: "            )"
+  - code: "            res = {\"idempotency_key\": idemp, \"sku\": body.sku}"
+  - code: "            done = {\"state\": \"done\", \"hash\": h, \"body\": res}"
+  - code: "            await r.set(k, json.dumps(done), ex=300)"
+    note: Persists full response JSON so replays match byte-for-byte.
+  - code: "            return res"
+  - code: "        except Exception:"
+  - code: "            await r.delete(k)"
+    note: Clears in_progress claim on failure so genuine retry can proceed.
+  - code: "            raise"
+  - code: "    for _ in range(30):"
+    note: Polls bounded iterations so parallel retries share leader response.
+  - code: "        rec = json.loads(await r.get(k) or \"{}\")"
+  - code: "        if rec.get(\"hash\") != h:"
+    note: Rejects key reuse with altered arguments immediately with 422.
+  - code: "            raise HTTPException(422, detail=\"payload mismatch\")"
+  - code: "        if rec.get(\"state\") == \"done\":"
+    note: Returns exact saved receipt once leader request completes.
+  - code: "            return rec[\"body\"]"
+  - code: "        await asyncio.sleep(0)"
+    note: Yields briefly while parallel leader finishes SQL commit.
+  - code: "    raise HTTPException(409, detail=\"request in progress\")"
+    note: Fails fast with 409 if parallel leader stalls beyond retry cap.
+
+visual:
+  intro: "SQLite order count and HTTP outcomes when sending `Idempotency-Key: k-1` twice concurrently (`concurrent: 2`), once with matching retry, and once with modified body."
+  figure:
+    kind: bars
+    alt: "Database rows inserted under concurrent duplicate requests with Idempotency-Key: plain r.get check inserts 2 duplicate rows, whereas atomic SET in_progress NX claim inserts exactly 1 row."
+    caption: "SQLite rows created on 2 concurrent duplicate POSTs with identical key."
+    unit: plain
+    bars:
+    - {label: "plain r.get check", value: 2}
+    - {label: "SET NX in_progress", value: 1}
+  predict:
+  - prompt: "A caller sends `POST /transfers` with `Idempotency-Key: pay-42` and body `{\"to\": \"bob\", \"amount\": 250}` (`201 Created`). Five seconds later, a buggy client sends `Idempotency-Key: pay-42` with `{\"to\": \"bob\", \"amount\": 900}`. What must an idempotent API return?"
+    choices:
+    - "`422 Unprocessable Entity` without transferring any extra funds, because the request hash differs from the stored record for `pay-42`"
+    - "`201 Created` transferring `900` silently"
+    - "`200 OK` overwriting the earlier `250` transfer"
+    answer: 0
+    reveal: "Reusing the same `Idempotency-Key` with different parameters signals a client bug or tampering; verifying the stored payload SHA-256 stops mismatched calls with `422`."
+
+real_life:
+  use: |-
+    Always claim the `Idempotency-Key` (`SET ... NX EX` in Redis or `INSERT ... ON CONFLICT DO NOTHING` in SQL) **before** mutating balances or charging external APIs, store the canonical payload hash (`sha256`), and store the complete serialized response body so replays are exact (DDIA Ch 8 & Ch 13).
+
+    Notice that if the leader handler fails with an internal error before completing the side effect, delete the `in_progress` claim in `except:` so legitimate automatic retries aren't blocked.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative SaaS billing PR review, the endpoint checked Redis only *after* charging SQLite, saved no `in_progress` marker for concurrent requests, omitted payload hashing, and stored `"ok"` instead of the created charge payload. Parallel clicks double-charged customers cleanly.
+
+      Switching to an upfront atomic `in_progress` claim, comparing SHA-256 request hashes (`422` on mismatch), and caching the full JSON body eliminated duplicate charges completely.
+
+engineer_note: 'Claim `Idempotency-Key` atomically with `in_progress` BEFORE the side effect, save `sha256(body)` + full JSON response, and reject altered bodies with `422`.'
+
+checks:
+- prompt: "Why does checking `await r.get(key)` *before* running SQL (without an upfront atomic `SET NX` `in_progress` state) still fail under two simultaneous button clicks?"
+  choices:
+  - "Both concurrent coroutines read `None` before either writes the final `'done'` response, so both run the SQL side effect"
+  - "`r.get` blocks until `commit()` completes automatically"
+  - "FastAPI rejects concurrent requests carrying identical headers"
+  answer: 0
+  explanation: "Only an atomic upfront claim (`SET ... NX EX` or DB `UNIQUE` insert) elects a single winner when duplicate calls arrive in parallel."
+- prompt: "Why must stored idempotency records include a hash of the incoming request payload?"
+  choices:
+  - "So reusing an existing `Idempotency-Key` with a different amount or target rejects cleanly with `422` instead of silently replaying the earlier unrelated response"
+  - "To compress response bodies inside Redis"
+  - "To verify user passwords on every retry"
+  answer: 0
+  explanation: "Comparing payload hashes catches client reuse bugs and prevents accidental silent replays for different requests."
+
+deck:
+- level: core
+  question: How do you implement idempotency keys end-to-end safely across retries, concurrent clicks, and mismatched bodies?
+  weak: Check if the key ran earlier in a local Python set after returning.
+  s15: "Claim `in_progress` + payload hash atomically (`SET ... NX EX`) before SQL, clear on crash, persist full response + hash on success, replay identical retries cleanly, and raise `422` on hash mismatch."
+  s45: |-
+    Per DDIA Ch 13, end-to-end reliability requires a client request ID tracked persistently at the server. Before modifying data, compute a canonical SHA-256 hash of the payload and attempt an atomic `SET NX EX` claim storing `in_progress` and the hash. Only the claim winner executes the side effect (moving money, inserting orders), saves `done` + response JSON, and returns `201`. Callers seeing `in_progress` wait briefly or get `409`; matching retries replay the cached body with zero extra SQL writes; mismatched hashes immediately return `422`.
+  followup:
+    question: When should you *avoid* deleting `in_progress` on an exception?
+    answer: If the failure occurred *after* an irreversible external payment call or uncertain timeout—when uncertain, keep a recovery record rather than blindly letting retries re-charge!
+- level: why
+  question: Why does an ACID SQL `UNIQUE` constraint on an `idempotency_keys` table often beat keeping idempotency purely in Redis?
+  weak: SQLite has faster string parsing than Redis.
+  s15: "Writing the business row and inserting the idempotency row inside **one SQL transaction** keeps them strictly atomic, avoiding dual-write drift if Redis restarts or drops after SQL commit."
+  s45: |-
+    If you record the transfer in SQLite and then call `r.set(key, done)` in Redis afterward, a crash or eviction in Redis right after commit leaves the business row saved without its idempotency entry—a retry then double-charges! Putting an `idempotency_keys` row (storing key, payload hash, and response JSON) inside the *same* database transaction guarantees crash-safe exactly-once state transitions (DDIA Ch 8).
+  followup:
+    question: Why do many APIs still use Redis for fast `in_progress` gating in front of SQL?
+    answer: Using Redis `SET NX` rejects high-rate bursts before hitting DB connections, or SQL `UNIQUE` handles both durability and gating when throughput fits DB capacity.
+- level: tradeoff
+  question: When an in-flight duplicate arrives while the winner is still running, should you wait briefly for `done` or immediately return `409 Conflict`?
+  weak: Returning `500` tells the client to give up forever.
+  s15: "Returning `409` avoids holding extra worker connections open under slow backends, whereas short polling lets client retries receive the completed `201` seamlessly."
+  s45: |-
+    Immediately returning `409 Conflict` (or `425 Too Early`) frees worker tasks right away and lets SDK clients retry cleanly with exponential backoff. Short bounded waiting in async handlers provides smoother UX for fast <50ms DB writes—provided retries are strictly capped so stalled requests don't pile up workers.
+  followup:
+    question: Why does `Idempotency-Key` expire after e.g. 24 hours rather than living forever?
+    answer: Bounded retention keeps storage sizes flat, matching normal retry horizons (minutes/hours) without accumulating years of historical payload snapshots.
+
+docs_card:
+  title: Atomic Claims & Payload Hashing
+  as_of: "2026-12"
+  entries:
+  - signature: "await r.set(key, val, nx=True, ex=seconds)"
+    params:
+    - name: nx, ex
+      meaning: Atomically creates `in_progress` lock only when absent (`nx=True`) with bounded TTL (`ex`).
+    gotcha: "Store canonical `sha256` request hash alongside `state` and full serialized response body."
+    url: https://redis.io/docs/latest/commands/set/
+  - signature: "hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()"
+    params:
+    - name: sort_keys
+      meaning: Produces deterministic JSON hashing regardless of dictionary key insertion order.
+    gotcha: "Never ignore hash mismatches on existing keys—return `422` immediately."
+    url: https://docs.python.org/3/library/hashlib.html
+
+resources:
+- title: 'Redis docs, "SET" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/set/
+  kind: docs
+  level: builder
+  minutes: 8
+- title: 'Python docs, "hashlib — Secure hashes and message digests" (Python 3.15.3 documentation, read 16 Dec 2026)'
+  url: https://docs.python.org/3/library/hashlib.html
+  kind: docs
+  level: beginner
+  minutes: 5
+
+deeper:
+  summary: Dual-write caution (Redis + SQL), client UUID generation, and status-code replay.
+  minutes: 2
+  text: |-
+    **Client-generated keys.** Clients generate one fresh UUID per logical user action ("Click Pay") and **reuse** that exact key across retries of that action, generating a brand-new key if the user opens a second independent payment.
+
+    **Eviction hazard.** In production, keep idempotency keys on `noeviction` Redis (or inside your primary SQL DB's `UNIQUE` table) so eviction never forgets recently processed transactions.
+
+practice:
+  signals:
+  - when: 'handler checks r.get(key) before SQL without atomic SET NX in_progress'
+    think: concurrent duplicate execution; claim atomically upfront
+  - when: 'reusing key with different payload returns old 201 instead of 422'
+    think: missing request body sha256 comparison; reject mismatch 422
+  - when: 'idempotency writes sentinel ok without storing full response JSON'
+    think: replay returns wrong body; cache serialized response payload
+  patterns: [faults-durable-queues]
+  asked: [lab-idempotency-transfers, lab-idempotency-pr-billing]
+  first: lab-idempotency-transfers
+  labs:
+    transfer: lab-idempotency-transfers
+    review: lab-idempotency-pr-billing
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: checkout payments
+  story:
+    label: illustrative
+    text: |-
+      A phone app sends `POST /checkout` with an Idempotency-Key. The response is lost, so the app retries the same request, and later a bug reuses the key for a bigger amount.
+
+      The handler below is the route's logic as a plain function, with a dict standing in for the key store.
+  goal: Send the same key three times, first and retry with one body and then with another, and count the charges.
+  code: |-
+    import hashlib
+    import json
+
+    STORE = {}
+    CHARGES = []
+
+    def body_hash(body):
+        text = json.dumps(body, sort_keys=True)
+        return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+    def checkout(key, body):
+        h = body_hash(body)
+        saved = STORE.get(key)
+        if saved is None:
+            STORE[key] = {"state": "in_progress", "hash": h}
+            CHARGES.append(body["amount"])
+            resp = (201, {"charged": body["amount"]})
+            STORE[key] = {"state": "done", "hash": h, "resp": resp}
+            return resp
+        if saved["hash"] != h:
+            return (422, {"error": "key reused with another body"})
+        if saved["state"] == "in_progress":
+            return (409, {"error": "still running"})
+        return saved["resp"]
+
+    def main():
+        first = checkout("k-884", {"amount": 40})
+        retry = checkout("k-884", {"amount": 40})
+        other = checkout("k-884", {"amount": 90})
+        return {"first": first, "retry": retry,
+                "other": other, "charges": CHARGES}
+  walkthrough:
+  - line: 8
+    note: Sorting the keys makes the same body give the same text, so the same hash, whatever order the fields came in.
+  - line: 15
+    note: The claim comes before the charge. In a real service this is one atomic step, such as Redis SET NX or a unique row.
+  - line: 20
+    note: On the third call the key matches but the hash doesn't, so the route answers 422 and charges nothing.
+  - line: 24
+    note: The retry replays the saved response. CHARGES still holds one amount after all three calls.
+practice_scenario:
+  domain: order receipt emails
+  story:
+    label: illustrative
+    text: |-
+      A shop sends a receipt email when it gets `POST /receipts` with an Idempotency-Key. Retries from a flaky network sent some customers the same receipt three times.
+
+      Make the handler send each receipt once.
+  task: |-
+    Write `send_receipts(requests)`. Each request is a pair `[key, body]`, handled in order.
+
+    A new key sends one email and answers 202. The same key with the same body answers 202 again without sending. The same key with a different body answers 422 without sending.
+
+    Return `[statuses, emails_sent]`: the list of status codes and how many emails went out.
+  function:
+    name: send_receipts
+    params: [requests]
+  starter: |-
+    def send_receipts(requests):
+        statuses, sent = [], 0
+        for key, body in requests:
+            sent += 1
+            statuses.append(202)
+        return [statuses, sent]
+  tests:
+  - name: a new key sends one email
+    args: [[["r1", {"to": "ana@example.com", "order": 7}]]]
+    expected: [[202], 1]
+  - name: a retry does not send again
+    args: [[["r1", {"to": "ana@example.com", "order": 7}], ["r1", {"to": "ana@example.com", "order": 7}]]]
+    expected: [[202, 202], 1]
+  - name: a reused key with another body gets 422
+    args: [[["r1", {"to": "ana@example.com", "order": 7}], ["r1", {"to": "ana@example.com", "order": 8}]]]
+    expected: [[202, 422], 1]
+  - name: two keys send two emails
+    args: [[["r1", {"to": "ana@example.com", "order": 7}], ["r2", {"to": "ben@example.com", "order": 9}]]]
+    expected: [[202, 202], 2]
+  hints:
+  - Keep a dict from key to the body you saw first. Look the key up before you send anything.
+  - Compare bodies after `json.dumps(body, sort_keys=True)`, so field order doesn't matter.
+  solution: |-
+    import json
+
+    def send_receipts(requests):
+        seen, statuses, sent = {}, [], 0
+        for key, body in requests:
+            text = json.dumps(body, sort_keys=True)
+            if key not in seen:
+                seen[key] = text
+                sent += 1
+                statuses.append(202)
+            elif seen[key] == text:
+                statuses.append(202)
+            else:
+                statuses.append(422)
+        return [statuses, sent]

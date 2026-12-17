@@ -1,0 +1,192 @@
+slug: lab-write-skew-credit-group
+lc: 9869
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Prevent concurrent credit draws across sibling credit lines from violating a shared customer group ceiling (write skew)."
+  brute_force: "Reading sibling line totals under Read Committed or Snapshot isolation without serializable conflict checks or a shared parent lock."
+  brute_force_complexity: "Both concurrent draws see 0 total drawn, update different line keys (`line_a` vs `line_b`), commit 30,000 each, and exceed the 50,000 group limit."
+  key_insight: "Enforce the cross-row group limit under `serializable` isolation (retrying on `SerializationFailure`) or by locking the shared parent `groups` row with `for_update=True`."
+  real_world: "Commercial banking and fintech credit-line groups where sub-facilities share one umbrella exposure limit."
+statement:
+  clean: |-
+    A fintech lending API (illustrative) assigns each customer multiple credit lines in `lines` under one umbrella limit in `groups`. Fill in the `core` slot to implement `POST /draws` so concurrent draws across different credit lines of the same group never push combined group usage over the limit.
+  oa_story: |-
+    Illustrative incident: a borrower split a single credit facility into two credit lines sharing a 50,000 umbrella cap. Concurrent 30,000 draws against `line_a` and `line_b` passed validation under snapshot isolation and approved 60,000 total exposure.
+  trigger_keywords:
+  - "credit lines"
+  - "umbrella limit"
+  examples:
+  - input: 'Concurrent A (line_a, 30000) and B (line_b, 30000) under group limit 50000'
+    output: 'One returns 201, one returns 409; total group drawn == 30000'
+    explanation: Cross-line invariant enforces total <= 50000 despite touching different line rows.
+  - input: 'Concurrent A (line_a, 20000) and B (line_b, 25000) under group limit 50000'
+    output: 'Both return 201; total group drawn == 45000'
+    explanation: Valid disjoint-line draws summing within the cap both succeed cleanly.
+  constraints:
+  - "Reject non-positive draw amounts with 422 and missing lines with 404"
+  - "Reject any draw with 409 when combined drawn across all lines of that group would exceed the group limit"
+  - "Concurrent draws on sibling lines never exceed the group limit across any schedule interleaving"
+constraint_quiz:
+  prompt: Why did `snapshot` isolation let concurrent `30,000` draws on `line_a` and `line_b` both commit?
+  options:
+  - "Because each transaction read the initial snapshot (`0` drawn) and wrote a different key (`line_a` vs `line_b`), triggering no write-write key conflict"
+  - "Because `snapshot` ignores integer comparisons"
+  - "Because `mvcc` allows only one line per group"
+  answer: 0
+  explanation: "Snapshot isolation checks only overlapping modified keys; disjoint writes pass unless serialized."
+pattern_quiz:
+  prompt: Why must a caller running `serializable` catch conflict errors and retry instead of letting them bubble up?
+  options:
+  - "Serializable isolation resolves read-write dependency cycles by aborting one transaction at commit so the app retries against the new committed state"
+  - "Because `serializable` aborts every first request on startup"
+  - "Because FastAPI automatically turns `SerializationFailure` into HTTP 201"
+  answer: 0
+  explanation: "Catching the conflict exception and restarting the transaction lets the retried transaction observe the winner's write and reject with `409`."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+  from mvcc import db, SerializationFailure
+
+  app = FastAPI()
+
+
+  class DrawIn(BaseModel):
+      line_id: str
+      amount: int
+
+
+  # TODO-BEGIN core
+  # TODO: Implement POST /draws (status_code=201) so concurrent draws on sibling lines can never break the group limit,
+  #       with 422 for amount <= 0, 404 for a missing line and 409 when the group limit would be exceeded.
+  pass
+  # TODO-END core
+hints:
+- "Think about why locking only the target credit line does not prevent a concurrent draw on a sibling line from reading the old total."
+- "Snapshot isolation only watches write conflicts on identical keys; see the Isolation Levels & Conflict Handling entries in the Docs tab."
+- "Inside `for _ in range(3):`, wrap `async with db.begin(\"serializable\") as tx:` with `except SerializationFailure: continue`, select all lines in the same group, check `sum(drawn) + req.amount <= group[\"limit\"]`, and update `req.line_id`."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    from mvcc import db, SerializationFailure
+
+    app = FastAPI()
+
+
+    class DrawIn(BaseModel):
+        line_id: str
+        amount: int
+
+
+    # TODO-BEGIN core
+    @app.post("/draws", status_code=201)
+    async def create_draw(req: DrawIn):
+        if req.amount <= 0:
+            raise HTTPException(422, detail="amount must be positive")
+        for _ in range(3):
+            try:
+                async with db.begin("serializable") as tx:
+                    line = await tx.get("lines", req.line_id)
+                    if line is None:
+                        raise HTTPException(404, detail="credit line not found")
+                    grp = await tx.get("groups", line["group"], for_update=True)
+                    siblings = await tx.select("lines", lambda r: r["group"] == line["group"])
+                    total_drawn = sum(r["drawn"] for r in siblings)
+                    if total_drawn + req.amount > grp["limit"]:
+                        raise HTTPException(409, detail="group credit limit exceeded")
+                    await tx.put("lines", req.line_id, {"drawn": line["drawn"] + req.amount})
+                return {"line_id": req.line_id, "group_drawn": total_drawn + req.amount}
+            except SerializationFailure:
+                continue
+        raise HTTPException(409, detail="concurrency conflict")
+    # TODO-END core
+  explanation: "Locking the parent `groups` row inside a `serializable` retry loop guarantees concurrent draws on sibling credit lines cannot bypass the umbrella cap."
+  time: O(K)
+  space: O(K)
+pitch_script: "I prevented credit-group write skew across sibling credit lines by checking all lines in the group inside a `serializable` transaction (with bounded `SerializationFailure` retries) and taking `for_update=True` on the shared `groups` row so concurrent draws never exceed the umbrella ceiling."
+twist:
+  lc: 9870
+  title: Review a cloud cluster maintenance PR that allows concurrent node drains to leave zero active nodes
+  why: Reviewing another domain's write-skew bug sharpens recognition of cross-row invariants hidden behind single-row checks.
+lab:
+  domain: fintech credit
+  fixtures: [mvcc, scheduler]
+  scenarios:
+  - name: concurrent draws on sibling lines obey group limit
+    seed:
+      groups:
+        acme: {limit: 50000}
+      lines:
+        line_a: {group: acme, drawn: 0}
+        line_b: {group: acme, drawn: 0}
+    sessions:
+    - id: A
+      request:
+        method: POST
+        path: /draws
+        body: {line_id: line_a, amount: 30000}
+      allowed_status: [201, 409]
+    - id: B
+      request:
+        method: POST
+        path: /draws
+        body: {line_id: line_b, amount: 30000}
+      allowed_status: [201, 409]
+    schedule: explore
+    invariant: >-
+      (tables["lines"]["line_a"]["drawn"] + tables["lines"]["line_b"]["drawn"]) <= tables["groups"]["acme"]["limit"]
+      and sum(30000 for s in responses if responses[s]["status"] == 201) == (tables["lines"]["line_a"]["drawn"] + tables["lines"]["line_b"]["drawn"])
+  - name: concurrent smaller sibling draws both commit
+    seed:
+      groups:
+        acme: {limit: 50000}
+      lines:
+        line_a: {group: acme, drawn: 0}
+        line_b: {group: acme, drawn: 0}
+    sessions:
+    - id: A
+      request:
+        method: POST
+        path: /draws
+        body: {line_id: line_a, amount: 20000}
+      allowed_status: [201]
+    - id: B
+      request:
+        method: POST
+        path: /draws
+        body: {line_id: line_b, amount: 25000}
+      allowed_status: [201]
+    schedule: explore
+    invariant: >-
+      responses["A"]["status"] == 201 and responses["B"]["status"] == 201
+      and (tables["lines"]["line_a"]["drawn"] + tables["lines"]["line_b"]["drawn"]) == 45000
+  - name: missing credit line returns 404
+    seed:
+      groups:
+        acme: {limit: 50000}
+      lines:
+        line_a: {group: acme, drawn: 0}
+    sessions:
+    - id: A
+      request:
+        method: POST
+        path: /draws
+        body: {line_id: missing, amount: 1000}
+      allowed_status: [404]
+    schedule: fixed
+    order: [A]
+    invariant: >-
+      responses["A"]["status"] == 404 and tables["lines"]["line_a"]["drawn"] == 0
+  - name: non-positive draw amount returns 422
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /draws
+        body: {line_id: line_a, amount: 0}
+      expect:
+        status: 422

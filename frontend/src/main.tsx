@@ -29,8 +29,10 @@ import AuthPage from './pages/AuthPage'
 import AuthCallbackPage from './pages/AuthCallbackPage'
 import LandingPage from './pages/LandingPage'
 import StatsPage from './pages/StatsPage'
+import EssentialsPage from './pages/EssentialsPage'
 
 // Lazy-load heavier interactive pages
+const DataSystemsPage = lazy(() => import('./pages/DataSystemsPage'))
 const CurriculumTocPage = lazy(() => import('./pages/CurriculumTocPage'))
 const QuestionPage = lazy(() => import('./pages/QuestionPage'))
 const Playground = lazy(() => import('./pages/Playground'))
@@ -65,9 +67,11 @@ const router = createBrowserRouter([
       { path: 'practice', element: <PracticePage /> },
       { path: 'practice/:slug', element: withSpinner(<QuestionPage />) },
       { path: 'progress', element: <StatsPage /> },
+      { path: 'essentials', element: <EssentialsPage /> },
       { path: 'private/resume', element: withSpinner(<ResumeGrill />) },
       { path: 'world/:id', element: <Moved to={(p) => topicPath(Number(p.id))} /> },
       { path: 'playground', element: hostedAuthEnabled ? <div className="shell py-16 text-chalk">The coding playground will return when its isolated runner is ready.</div> : withSpinner(<Playground />) },
+      { path: 'data-systems', element: withSpinner(<DataSystemsPage />) },
       { path: 'finder', element: <PatternFinder /> },
       { path: 'mixed-review/:track', element: <MixedReviewPage /> },
       { path: 'curriculum', element: withSpinner(<CurriculumTocPage />) },

@@ -1,5 +1,5 @@
 /**
- * Refresh token rotation model for TokenRotationSimulator (Backend Tier A, backend-m4-refresh-rotation).
+ * Refresh token rotation model for TokenRotationSimulator (Backend Tier A, backend-m6-refresh-rotation).
  *
  * The rules follow RFC 9700 § 4.14.2 (rotation: every refresh issues a new refresh token, the old one
  * is invalidated, and presenting an invalidated one makes the server revoke the active token) and

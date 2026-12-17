@@ -1,0 +1,207 @@
+slug: saga-compensations
+lc: 9968
+citadel_id: sql_dbms
+brick_layer: 2
+runner_type: python_practical
+concept:
+  problem_it_solves: An order runs in several services. When a later step fails, the earlier steps have
+    already committed, so someone has to undo them in the right order.
+  brute_force: Undo every step in the original order. It undoes the earliest step first, which can break
+    the steps that depended on it.
+  brute_force_complexity: O(N), with the wrong order.
+  key_insight: Only completed steps need compensation, the failed step did not finish, and compensations
+    run newest first because later steps may depend on earlier ones.
+  real_world: Order, booking and payment flows built from independent services.
+statement:
+  clean: |
+    Run a saga: `saga_compensations(steps: list, fail_at) -> dict`.
+
+    `steps` lists step names in order. `fail_at` is the index of the step that fails, or `None` if none fails. Steps before `fail_at` complete. The failing step does not complete and is not compensated. Steps after it never run.
+
+    Each completed step has a compensation named `"undo_" + name`. If a step fails, the compensations of the completed steps run **newest first**.
+
+    Return `{"status": ..., "completed": [...], "compensations": [...]}` where `status` is `"done"` if nothing failed and `"rolled_back"` otherwise.
+  oa_story: |
+    **Checkout ticket: undo a half-finished order**
+
+    The shipping call failed after stock was reserved and the card was charged. Produce the list of undo calls, in the order they must run.
+  trigger_keywords:
+  - saga_compensations
+  - fail_at
+  - compensations
+  examples:
+  - input: steps = ['reserve','charge','ship'], fail_at = 2
+    output: '{''status'': ''rolled_back'', ''completed'': [''reserve'', ''charge''], ''compensations'':
+      [''undo_charge'', ''undo_reserve'']}'
+    explanation: Ship failed, so charge and reserve are undone, newest first.
+  constraints:
+  - 0 <= len(steps) <= 50
+  - fail_at is None or 0 <= fail_at < len(steps)
+constraint_quiz:
+  prompt: Which step is compensated when step 3 fails?
+  options:
+  - Steps 1 and 2, not step 3
+  - Steps 1, 2 and 3
+  - Only step 3
+  - None
+  answer: 0
+  explanation: Step 3 never completed.
+pattern_quiz:
+  prompt: In which order do compensations run?
+  options:
+  - Newest first
+  - Oldest first
+  - Alphabetical
+  - Any order
+  answer: 0
+  explanation: Later steps may depend on earlier ones, so they are undone first.
+function:
+  name: saga_compensations
+  params:
+  - name: steps
+  - name: fail_at
+starter_code: |
+  class Solution:
+      def saga_compensations(self, steps: list, fail_at) -> dict:
+          # Return status, completed steps and the compensations to run.
+          pass
+tests:
+- args:
+  - - reserve
+    - charge
+    - ship
+  - null
+  expected:
+    status: done
+    completed:
+    - reserve
+    - charge
+    - ship
+    compensations: []
+- args:
+  - - reserve
+    - charge
+    - ship
+  - 2
+  expected:
+    status: rolled_back
+    completed:
+    - reserve
+    - charge
+    compensations:
+    - undo_charge
+    - undo_reserve
+- args:
+  - - reserve
+    - charge
+    - ship
+  - 0
+  expected:
+    status: rolled_back
+    completed: []
+    compensations: []
+- args:
+  - - reserve
+    - charge
+    - ship
+  - 1
+  expected:
+    status: rolled_back
+    completed:
+    - reserve
+    compensations:
+    - undo_reserve
+- args:
+  - []
+  - null
+  expected:
+    status: done
+    completed: []
+    compensations: []
+- args:
+  - - a
+  - 0
+  expected:
+    status: rolled_back
+    completed: []
+    compensations: []
+- args:
+  - - a
+    - b
+    - c
+    - d
+  - 3
+  expected:
+    status: rolled_back
+    completed:
+    - a
+    - b
+    - c
+    compensations:
+    - undo_c
+    - undo_b
+    - undo_a
+visualize_test: 0
+hints:
+- No failure means nothing to undo.
+- Take only the steps before the failing index.
+- Reverse that list before naming the compensations.
+solution:
+  code: |
+    class Solution:
+        def saga_compensations(self, steps: list, fail_at) -> dict:
+            if fail_at is None:
+                return {"status": "done", "completed": list(steps), "compensations": []}
+            completed = steps[:fail_at]
+            undo = ["undo_" + name for name in reversed(completed)]
+            return {"status": "rolled_back", "completed": list(completed), "compensations": undo}
+  explanation: Steps before the failing index completed. Their compensations run in reverse order. If
+    nothing failed there is nothing to undo.
+  time: O(N)
+  space: O(N)
+pitch_script: |
+  **(Clarify)** "Completed steps only, newest first."
+
+  **(Basement Insight)** "Each step already committed, so undoing means running new work."
+
+  **(Solution)** "Slice up to the failure and reverse it."
+
+  **(Complexity)** "O(N)."
+twist:
+  lc: 9969
+  title: A Compensation That Fails
+  why: A compensation is a network call and can fail too. The twist retries it safely with an idempotency
+    key.
+viz:
+  title: Saga
+stories:
+- id: sg-bug
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: A Charge Was Never Refunded
+  context: A booking flow charged a card and then failed to book the hotel.
+  trap: There was no compensation, so support refunded by hand.
+  resolution: A refund step was added and ran when booking failed.
+  takeaway: Every step that has a side effect needs an undo.
+- id: sg-wrong
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: Undoing In The Original Order
+  context: A rollback undid the first step first.
+  trap: A later step still depended on it, so the rollback failed.
+  resolution: Compensations ran newest first.
+  takeaway: Undo in reverse order.
+- id: sg-win
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: A Saga Removed A Distributed Lock
+  context: Services committed locally and used compensations for failures.
+  trap: No service waited on another's lock.
+  resolution: The flow stayed available when one service was slow.
+  takeaway: Sagas trade isolation for availability.
+complexity_story:
+  trigger: 0 <= len(steps) <= 50
+  title: Why a slice and a reverse give the rollback
+  summary: The completed steps are a prefix of the list, and reversing it gives the undo order, so the
+    rollback is `O(N)` time and space.
+  rule: Compensate only completed steps, newest first, and never the failing one.

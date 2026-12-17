@@ -14,7 +14,7 @@ import math
 import re
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StrictBool, field_validator, model_validator
 
 # ── Limits from the learner-psychology rules (01_GENAI § 2). Change them there first. ──
 MAX_SENTENCES_PER_PARAGRAPH = 3
@@ -112,17 +112,49 @@ class Card(Strict):
         return self
 
 
+class TypedCheck(Strict):
+    accept: list[str] = Field(min_length=1, max_length=6)
+    show: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _valid_patterns(self):
+        compiled = []
+        for pat in self.accept:
+            if len(pat) > 80:
+                raise ValueError("typed check pattern must be <= 80 chars")
+            try:
+                compiled.append(re.compile(pat, re.IGNORECASE))
+            except re.error as exc:
+                raise ValueError(f"typed check invalid regex {pat!r}: {exc}") from exc
+        norm = " ".join(self.show.strip().split())
+        if not any(rx.fullmatch(norm) for rx in compiled):
+            raise ValueError("typed.show must match at least one pattern in typed.accept")
+        return self
+
+
+def grade_typed_check(typed: dict, raw_answer: str) -> bool:
+    """Normalize (strip, collapse spaces, case-insensitive) and fullmatch against typed['accept']."""
+    norm = " ".join((raw_answer or "").strip().split())
+    return any(re.fullmatch(pat, norm, re.IGNORECASE) is not None for pat in typed["accept"])
+
+
 class Check(Strict):
     prompt: str
-    choices: list[str] = Field(min_length=2, max_length=4)
-    answer: int
+    choices: list[str] | None = Field(default=None, min_length=2, max_length=4)
+    answer: int | None = None
+    typed: TypedCheck | None = None
     # Kind feedback: say why the tempting wrong option was tempting, then why the right one is right.
     explanation: str
 
     @model_validator(mode="after")
     def valid_answer(self):
-        if not 0 <= self.answer < len(self.choices):
-            raise ValueError("check answer is outside the choices")
+        if (self.choices is None) == (self.typed is None):
+            raise ValueError("check needs exactly one of choices or typed")
+        if self.choices is not None:
+            if self.answer is None or not 0 <= self.answer < len(self.choices):
+                raise ValueError("check answer is outside the choices")
+        elif self.answer is not None:
+            raise ValueError("typed check must not set answer")
         return self
 
 
@@ -565,6 +597,11 @@ class IsolationConfig(Strict):
     level: Literal["read-uncommitted", "read-committed", "repeatable-read", "serializable"] = "read-committed"
 
 
+class RateLimiterConfig(Strict):
+    scenario: Literal["edge-burst", "steady", "flood"] = "edge-burst"
+    policy: Literal["fixed", "bucket", "sliding"] = "fixed"
+
+
 class CorsConfig(Strict):
     origin: Literal["app", "evil", "same"] = "app"
     method: Literal["GET", "POST", "PUT", "DELETE"] = "GET"
@@ -592,7 +629,7 @@ class Simulator(Strict):
                        "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator", "PageFaultSimulator", "HolBlockingSimulator",
                        "TlsHandshakeStepper", "UrlJourneySimulator", "TcpLifecycleSimulator",
                        "QueryPipelineStepper", "JoinMatchSimulator", "WindowFunctionStepper", "BPlusTreeSimulator", "IsolationTimeline",
-                       "CorsPreflightSimulator", "TokenRotationSimulator", "EventLoopStarvationSimulator"]
+                       "RateLimiterSimulator", "CorsPreflightSimulator", "TokenRotationSimulator", "EventLoopStarvationSimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -622,6 +659,8 @@ class Simulator(Strict):
             BPlusTreeConfig.model_validate(self.config)
         elif self.component == "IsolationTimeline":
             IsolationConfig.model_validate(self.config)
+        elif self.component == "RateLimiterSimulator":
+            RateLimiterConfig.model_validate(self.config)
         elif self.component == "CorsPreflightSimulator":
             CorsConfig.model_validate(self.config)
         elif self.component == "TokenRotationSimulator":
@@ -714,6 +753,71 @@ class Signal(Strict):
     think: str = Field(min_length=3, max_length=60)  # the answer, a few words, no full sentence
 
 
+# ── Active-loop additions for backend lessons (docs/curriculum/05a_FASTAPI_ACTIVE_LOOP_PLAN.md § 2, § 4) ──
+MAX_ANNOTATED_LINES = 45
+DOCS_HOSTS = ("fastapi.tiangolo.com", "starlette.dev", "www.starlette.io", "docs.pydantic.dev", "pydantic.dev",
+              "docs.sqlalchemy.org",
+              "redis.readthedocs.io", "redis.io", "www.python-httpx.org", "docs.python.org", "developer.mozilla.org",
+              "www.rfc-editor.org", "datatracker.ietf.org", "anyio.readthedocs.io", "alembic.sqlalchemy.org")
+# One shared request pipeline; every backend lesson says which stage it lives in.
+LIFECYCLE_STAGES = ("server", "middleware", "routing", "dependencies", "validation", "handler", "transaction",
+                    "serialization")
+
+
+class AnnotatedLine(Strict):
+    code: str = Field(max_length=MAX_CODE_COLS)
+    note: str | None = Field(default=None, max_length=160)   # why this line exists
+
+
+class AnnotatedExample(Strict):
+    """Step 2: a complete worked example (domain A), read-only, with a note on the lines that need one."""
+    title: str
+    domain: str = Field(min_length=3, max_length=40)
+    lines: list[AnnotatedLine] = Field(min_length=8, max_length=MAX_ANNOTATED_LINES)
+
+    @model_validator(mode="after")
+    def _noted(self):
+        noted = sum(1 for ln in self.lines if ln.note)
+        if noted * 3 < len(self.lines):
+            raise ValueError(f"annotated_example: {noted} notes for {len(self.lines)} lines; need at least one per 3")
+        return self
+
+
+class DocsParam(Strict):
+    name: str
+    meaning: str = Field(max_length=120)
+
+
+class DocsEntry(Strict):
+    signature: str = Field(max_length=120)
+    params: list[DocsParam] = Field(default_factory=list, max_length=6)
+    gotcha: str | None = Field(default=None, max_length=160)
+    url: str = Field(pattern=r"^https://")
+
+    @field_validator("url")
+    @classmethod
+    def official(cls, v: str) -> str:
+        host = v.split("/")[2]
+        if host not in DOCS_HOSTS:
+            raise ValueError(f"docs url host {host!r} is not on the official-docs list")
+        if host == "pydantic.dev" and not v.startswith("https://pydantic.dev/docs/"):
+            raise ValueError("pydantic.dev links must point into /docs/")
+        return v
+
+
+class DocsCard(Strict):
+    """The Docs Drawer: exact signatures, so the learner reads the docs instead of asking a chatbot."""
+    title: str
+    as_of: str = Field(pattern=r"^\d{4}-\d{2}$")
+    entries: list[DocsEntry] = Field(min_length=1, max_length=6)
+
+
+class Labs(Strict):
+    """Practice labs of a backend lesson: transfer (build, other domain) and review (debug the PR)."""
+    transfer: str
+    review: str
+
+
 class Practice(Strict):
     """Bridge from a concept lesson to practice (optional; any track may use it).
 
@@ -722,18 +826,147 @@ class Practice(Strict):
     """
     signals: list[Signal] | Literal["TODO(owner)"]
     patterns: list[str] = Field(min_length=1, max_length=4)   # pattern ids from content/patterns/<track>.yaml
-    asked: list[str] = Field(min_length=3, max_length=6)      # problem slugs, easiest first
+    asked: list[str] = Field(min_length=2, max_length=6)      # problem slugs, easiest first (or [transfer, review] with labs)
     first: str                                                # the problem opened right after the lesson
+    labs: Labs | None = None   # backend active loop: mastery needs the transfer lab to pass
 
     @model_validator(mode="after")
     def _shape(self):
         if isinstance(self.signals, list) and not 3 <= len(self.signals) <= 5:
             raise ValueError(f"practice.signals needs 3-5 clues (or {TODO_OWNER!r}), got {len(self.signals)}")
+        if self.labs is not None:
+            if self.labs.transfer == self.labs.review:
+                raise ValueError("practice.labs.transfer and review must differ")
+            if self.asked != [self.labs.transfer, self.labs.review]:
+                raise ValueError("practice.asked for a lab lesson must be [labs.transfer, labs.review]")
+            if self.first != self.labs.transfer:
+                raise ValueError("practice.first for a lab lesson must equal labs.transfer")
+        elif not 3 <= len(self.asked) <= 6:
+            raise ValueError(f"practice.asked needs 3-6 slugs, got {len(self.asked)}")
         if self.first not in self.asked:
             raise ValueError(f"practice.first {self.first!r} must also be listed in practice.asked")
         if len(set(self.asked)) != len(self.asked) or len(set(self.patterns)) != len(self.patterns):
             raise ValueError("practice.asked / practice.patterns contain a duplicate")
         return self
+
+
+# ── Lesson format v3.1 (PHASED_PLAN Phase 5; PEDAGOGY_GUIDE § 3.1) ──
+# A scenario solved and traced line by line, then a different scenario for the learner to solve.
+# The worked scenario's trace is generated at build time (scripts/build_lesson_traces.py) and kept
+# next to the lesson as <slug>.trace.json; read_curriculum attaches it. The run checks (the trace is
+# current, the solution passes every test, the starter fails one) need the runner, so they live in
+# that script and in backend/tests/test_lesson_v3_1.py, not here.
+MAX_SCENARIO_LINES = 32
+MAX_STORY_WORDS = 90
+
+
+class WalkNote(Strict):
+    """One note on a line of the worked code: what to watch for when the trace reaches it."""
+    line: int = Field(ge=1)
+    note: str = Field(min_length=8, max_length=160)
+
+
+class WorkedScenario(Strict):
+    """Step: a scenario solved in code, with its trace. Different from the practice scenario's domain."""
+    domain: str = Field(min_length=3, max_length=40)   # e.g. "support ticket refunds"
+    story: Story                                       # D8: illustrative unless a public postmortem is cited
+    goal: str = Field(min_length=10, max_length=160)   # what the code has to do, one sentence
+    code: str                                          # a whole runnable file; the trace calls `entry`
+    entry: str = Field(default="main", pattern=r"^[a-z_][a-z0-9_]*$")
+    walkthrough: list[WalkNote] = Field(min_length=2, max_length=6)
+    _trace: dict | None = PrivateAttr(default=None)    # read from <slug>.trace.json, never written in YAML
+
+    @model_validator(mode="after")
+    def _shape(self):
+        lines = self.code.rstrip("\n").split("\n")
+        _check_code(lines, "worked_scenario.code")
+        if f"def {self.entry}(" not in self.code:
+            raise ValueError(f"worked_scenario.code has no `def {self.entry}(`")
+        marks = [w.line for w in self.walkthrough]
+        if marks != sorted(set(marks)):
+            raise ValueError("worked_scenario.walkthrough lines must go down the file, one note per line")
+        if marks[-1] > len(lines):
+            raise ValueError(f"worked_scenario.walkthrough line {marks[-1]} is past the end of the code")
+        if any(not lines[m - 1].strip() for m in marks):
+            raise ValueError("worked_scenario.walkthrough points at an empty line")
+        return self
+
+
+class ScenarioFunction(Strict):
+    name: str = Field(pattern=r"^[a-z_][a-z0-9_]*$")
+    params: list[str] = Field(default_factory=list, max_length=4)
+
+
+class ScenarioTest(Strict):
+    """One test, in the practical runner's shape: call the function with args, compare to expected."""
+    name: str = Field(min_length=3, max_length=60)     # what the test checks, shown to the learner
+    args: list
+    expected: object
+
+    @model_validator(mode="after")
+    def _checks_something(self):
+        # The practical runner treats expected None as "no expectation" and passes any answer,
+        # so a scenario test that expects None would never fail. Return a real value instead.
+        if self.expected is None:
+            raise ValueError(f"practice test {self.name!r}: expected is null, which the runner treats as "
+                             "'check nothing'; make the function return a real value such as a string")
+        return self
+
+
+class PracticeScenario(Strict):
+    """Step: a different scenario the learner solves, with starter code, tests and hints."""
+    domain: str = Field(min_length=3, max_length=40)
+    story: Story
+    task: Prose                                        # what to build, in plain words
+    function: ScenarioFunction
+    starter: str                                       # runs, and fails at least one test
+    tests: list[ScenarioTest] = Field(min_length=2, max_length=6)
+    hints: list[str] = Field(min_length=1, max_length=3)
+    solution: str                                      # passes every test; never sent to the learner
+
+    @model_validator(mode="after")
+    def _shape(self):
+        for where, code in (("starter", self.starter), ("solution", self.solution)):
+            _check_code(code.rstrip("\n").split("\n"), f"practice_scenario.{where}")
+            if f"def {self.function.name}(" not in code:
+                raise ValueError(f"practice_scenario.{where} has no `def {self.function.name}(`")
+            params = _def_params(code, self.function.name)
+            if params is not None and params != list(self.function.params):
+                raise ValueError(f"practice_scenario.{where}: `def {self.function.name}` takes {params}, "
+                                 f"but function.params says {list(self.function.params)}")
+        if self.starter.strip() == self.solution.strip():
+            raise ValueError("practice_scenario.starter is the solution")
+        names = [t.name for t in self.tests]
+        if len(set(names)) != len(names):
+            raise ValueError("practice_scenario.tests share a name")
+        if len(set(self.hints)) != len(self.hints):
+            raise ValueError("practice_scenario.hints: two hints are the same")
+        if any(len(h) > 200 for h in self.hints):
+            raise ValueError("practice_scenario.hints: keep each hint under 200 characters")
+        return self
+
+
+def _def_params(code: str, name: str) -> list[str] | None:
+    """The positional parameter names of `def name(...)` in code, or None if the code doesn't parse."""
+    import ast
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            return [a.arg for a in node.args.posonlyargs + node.args.args]
+    return None
+
+
+def _check_code(lines: list[str], where: str) -> None:
+    if len(lines) > MAX_SCENARIO_LINES:
+        raise ValueError(f"{where}: {len(lines)} lines (max {MAX_SCENARIO_LINES}); a scenario, not a project")
+    wide = [i for i, ln in enumerate(lines, 1) if len(ln) > MAX_CODE_COLS]
+    if wide:
+        raise ValueError(f"{where}: line {wide[0]} is over {MAX_CODE_COLS} columns")
+    if any("\t" in ln for ln in lines):
+        raise ValueError(f"{where}: use spaces, not tabs")
 
 
 class LessonV3(Strict):
@@ -769,6 +1002,16 @@ class LessonV3(Strict):
     resources: list[Resource] = Field(min_length=1, max_length=MAX_RESOURCES)
     deeper: Deeper | None = None
     practice: Practice | None = None  # concept → practice bridge (DSA concept lessons require it)
+    # Backend active loop (optional; old lessons unaffected). Steps 1-2 of the loop live here, 3-4 in `practice.labs`.
+    lifecycle: Literal["server", "middleware", "routing", "dependencies", "validation", "handler", "transaction",
+                       "serialization"] | None = None
+    lifecycle_note: str | None = None
+    annotated_example: AnnotatedExample | None = None
+    docs_card: DocsCard | None = None
+    # Lesson format v3.1 (optional until a lesson opts in with format: v3.1).
+    format: Literal["v3", "v3.1"] = "v3"
+    worked_scenario: WorkedScenario | None = None
+    practice_scenario: PracticeScenario | None = None
 
     def core_text(self) -> list[tuple[str, str]]:
         """(where, prose) for everything a learner reads in the core, in order."""
@@ -795,6 +1038,31 @@ class LessonV3(Strict):
         blocks = [self.idea, self.analogy, self.example, self.real_life, self.reference]
         n = sum(1 for b in blocks if b is not None and b.figure is not None)
         return n + (1 if self.visual else 0)
+
+    def _v3_1_contract(self) -> None:
+        """Format v3.1: tier A and B lessons need a worked scenario and a practice scenario in another domain."""
+        w, p = self.worked_scenario, self.practice_scenario
+        if self.format == "v3":
+            if w or p:
+                raise ValueError(f"{self.id}: worked_scenario and practice_scenario need format: v3.1")
+            return
+        if self.tier == "C":
+            if p is not None:
+                raise ValueError(f"{self.id}: tier C keeps its short shape; practice_scenario is for tier A/B")
+        elif w is None or p is None:
+            raise ValueError(f"{self.id}: a tier {self.tier} v3.1 lesson needs worked_scenario and practice_scenario")
+        if w and p and w.domain.strip().lower() == p.domain.strip().lower():
+            raise ValueError(f"{self.id}: the practice scenario must be a different domain from the worked one")
+        for where, block in (("worked_scenario", w), ("practice_scenario", p)):
+            if block is None:
+                continue
+            if block.story.label == "illustrative" and block.story.source is not None:
+                raise ValueError(f"{self.id}: {where}.story is illustrative; a story with a source is cited")
+            if words(block.story.text) > MAX_STORY_WORDS:
+                raise ValueError(f"{self.id}: {where}.story has {words(block.story.text)} words (max {MAX_STORY_WORDS})")
+            check_paragraphs(block.story.text, f"{self.id} {where}.story")
+        if p:
+            check_paragraphs(p.task, f"{self.id} practice_scenario.task")
 
     @model_validator(mode="after")
     def teaching_contract(self):
@@ -845,6 +1113,26 @@ class LessonV3(Strict):
             need = math.ceil(core_words / WORDS_PER_PICTURE)
             if self.pictures() < need:
                 raise ValueError(f"{self.id}: {self.pictures()} pictures for {core_words} words; need {need} (one per {WORDS_PER_PICTURE})")
+
+        if self.lifecycle_note is not None:
+            if not self.lifecycle:
+                raise ValueError(f"{self.id}: lifecycle_note requires lifecycle")
+            if words(self.lifecycle_note) > 25:
+                raise ValueError(f"{self.id}: lifecycle_note has {words(self.lifecycle_note)} words (max 25)")
+
+        if sum(1 for c in self.checks if c.typed is not None) > 1:
+            raise ValueError(f"{self.id}: at most one typed check is allowed per lesson")
+
+        if self.annotated_example or self.docs_card or (self.practice and self.practice.labs):
+            if self.track != "backend":
+                raise ValueError(f"{self.id}: annotated_example, docs_card and practice.labs are for the backend track")
+            loop = [self.lifecycle, self.annotated_example, self.docs_card, self.practice and self.practice.labs]
+            if not all(loop):
+                raise ValueError(f"{self.id}: a backend active-loop lesson needs lifecycle, annotated_example, docs_card and practice.labs together")
+            if self.tier == "C":
+                raise ValueError(f"{self.id}: the active loop is for tier A/B lessons")
+
+        self._v3_1_contract()
 
         for value in _strings(self.model_dump()):
             if RASTER.search(value):

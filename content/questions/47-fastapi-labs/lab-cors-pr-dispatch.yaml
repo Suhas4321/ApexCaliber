@@ -1,0 +1,171 @@
+slug: lab-cors-pr-dispatch
+lc: 9838
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Identify and fix three CORS defects in a logistics dispatch PR: wildcard origin with credentials, missing custom request header in allow_headers, and missing expose_headers."
+  brute_force: "Testing cross-origin routes only with curl or ignoring preflight headers."
+  brute_force_complexity: "Breaks browser requests carrying cookies, rejects custom X-Idempotency-Key preflights, and hides X-Request-Id from client JS."
+  key_insight: "Replace wildcard allow_origins with explicit trusted origin, add X-Idempotency-Key to allow_headers, and expose X-Request-Id in expose_headers."
+  real_world: "Logistics dispatch dashboards calling APIs on a separate origin with custom idempotency and trace headers."
+statement:
+  clean: |-
+    An AI-assisted pull request set up browser access for a logistics dispatch dashboard (illustrative) hosted at `https://dispatch.example.com`. Read the diff, find the risky lines, and patch the file so every preflight and response header check passes.
+  oa_story: |-
+    Illustrative PR review: an AI assistant tried to quiet CORS errors on a logistics API by setting wildcard origins alongside credentials and forgot the custom request and response headers.
+  trigger_keywords:
+  - "logistics dispatch"
+  - "risky"
+  examples:
+  - input: 'OPTIONS /shipments with Origin: https://dispatch.example.com, Access-Control-Request-Method: POST, Access-Control-Request-Headers: X-Idempotency-Key'
+    output: '200 OK with Access-Control-Allow-Origin: https://dispatch.example.com'
+    explanation: Explicit trusted origins and custom headers allow credentialed preflight requests.
+  constraints:
+  - "Trusted browser origin https://dispatch.example.com succeeds with credentials and no wildcard origin"
+  - "Preflight OPTIONS requesting POST and X-Idempotency-Key succeeds with 200"
+  - "POST /shipments exposes X-Request-Id to browser JavaScript"
+constraint_quiz:
+  prompt: Why did the preflight `OPTIONS` check requesting `X-Idempotency-Key` fail with HTTP `400`?
+  options:
+  - Because `X-Idempotency-Key` was omitted from `allow_headers`
+  - Because `OPTIONS` requests cannot include headers
+  - Because `expose_headers` controls incoming request headers
+  answer: 0
+  explanation: Starlette's `CORSMiddleware` returns `400` when `Access-Control-Request-Headers` contains a header absent from `allow_headers`.
+pattern_quiz:
+  prompt: How do you fix `allow_origins=['*']` when `allow_credentials=True` is needed?
+  options:
+  - Replace `'*'` with the explicit list of trusted origins such as `['https://dispatch.example.com']`
+  - Remove `allow_methods`
+  - Set `max_age=0`
+  answer: 0
+  explanation: Credentialed requests forbid wildcard `*` origins; listing explicit trusted origins keeps both security and browser compatibility intact.
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, Response
+  from fastapi.middleware.cors import CORSMiddleware
+
+  app = FastAPI()
+  app.add_middleware(
+      CORSMiddleware,
+      allow_origins=["*"],
+      allow_credentials=True,
+      allow_methods=["GET", "POST"],
+      allow_headers=["Content-Type"],
+      expose_headers=[],
+  )
+
+
+  @app.post("/shipments", status_code=201)
+  async def create_shipment(response: Response):
+      response.headers["X-Request-Id"] = "shp-101"
+      return {"created": True}
+hints:
+- "Act as the browser for each constraint: what does it send, and which header must come back?"
+- "Check the CORSMiddleware parameter guide in the Docs tab."
+- "Restrict `allow_origins` to the explicit dispatch origin, include `X-Idempotency-Key` in `allow_headers`, and expose `X-Request-Id`."
+solution:
+  code: |
+    from fastapi import FastAPI, Response
+    from fastapi.middleware.cors import CORSMiddleware
+
+    app = FastAPI()
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["https://dispatch.example.com"],
+        allow_credentials=True,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type", "X-Idempotency-Key"],
+        expose_headers=["X-Request-Id"],
+    )
+
+
+    @app.post("/shipments", status_code=201)
+    async def create_shipment(response: Response):
+        response.headers["X-Request-Id"] = "shp-101"
+        return {"created": True}
+  explanation: "Replaced `allow_origins=['*']` with `['https://dispatch.example.com']`, added `'X-Idempotency-Key'` to `allow_headers`, and added `'X-Request-Id'` to `expose_headers`."
+  time: O(1)
+  space: O(1)
+pitch_script: "I fixed three CORS regressions in the dispatch PR: replaced the illegal wildcard-with-credentials config with explicit trusted origins, allowed the `X-Idempotency-Key` request header on preflight, and added `X-Request-Id` to `expose_headers`."
+twist:
+  lc: 9837
+  title: Build a healthcare patient portal CORS policy from scratch
+  why: Configuring explicit origins, credentials, allowed headers, exposed headers, and max_age reinforces the full browser preflight handshake.
+review:
+  base_code: |
+    from fastapi import FastAPI, Response
+    from fastapi.middleware.cors import CORSMiddleware
+
+    app = FastAPI()
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["https://dispatch.example.com"],
+        allow_credentials=True,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type", "X-Idempotency-Key"],
+        expose_headers=["X-Request-Id"],
+    )
+
+
+    @app.post("/shipments", status_code=201)
+    async def create_shipment(response: Response):
+        response.headers["X-Request-Id"] = "shp-101"
+        return {"created": True}
+bugs:
+- line: 7
+  label: Wildcard allow_origins paired with allow_credentials=True
+  fails: "rule: cors_wildcard_credentials"
+- line: 10
+  label: Custom request header X-Idempotency-Key missing from allow_headers
+  fails: preflight allows custom header
+- line: 11
+  label: Custom response header X-Request-Id omitted from expose_headers
+  fails: response exposes X-Request-Id
+lab:
+  domain: logistics dispatch portal
+  fixtures: []
+  rules:
+  - cors_wildcard_credentials
+  scenarios:
+  - name: preflight allows custom header
+    steps:
+    - request:
+        method: OPTIONS
+        path: /shipments
+        headers:
+          Origin: https://dispatch.example.com
+          Access-Control-Request-Method: POST
+          Access-Control-Request-Headers: X-Idempotency-Key
+      expect:
+        status: 200
+        headers:
+          Access-Control-Allow-Origin: https://dispatch.example.com
+          Access-Control-Allow-Credentials: "true"
+        headers_match:
+          Access-Control-Allow-Headers: ".*X-Idempotency-Key.*"
+  - name: response exposes X-Request-Id
+    steps:
+    - request:
+        method: POST
+        path: /shipments
+        headers: {Origin: https://dispatch.example.com}
+      expect:
+        status: 201
+        headers:
+          Access-Control-Expose-Headers: X-Request-Id
+          X-Request-Id: shp-101
+  - name: untrusted origin rejected
+    hidden: true
+    steps:
+    - request:
+        method: OPTIONS
+        path: /shipments
+        headers:
+          Origin: https://evil.example.com
+          Access-Control-Request-Method: POST
+      expect:
+        status: 400
+        header_absent: [Access-Control-Allow-Origin]

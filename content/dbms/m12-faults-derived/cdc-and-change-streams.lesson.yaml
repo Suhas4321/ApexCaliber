@@ -1,0 +1,177 @@
+id: dbms-m12-cdc-and-change-streams
+track: dbms
+module: dbms-m12
+title: "Change data capture: following a table through its changes"
+summary: Change data capture turns every insert, update and delete of a table into an ordered stream of change records. Other systems follow the stream to stay in step, and must cope with repeats.
+tier: B
+level: advanced
+position: 5
+minutes: 7
+prereqs: [dbms-m11-event-sourcing-cqrs-ledger, dbms-m7-wal-recovery]
+as_of: 2026-12
+sources:
+- title: PostgreSQL docs, "Logical Decoding Concepts"
+  url: https://www.postgresql.org/docs/current/logicaldecoding-explanation.html
+- title: SQLite docs, "CREATE TRIGGER"
+  url: https://www.sqlite.org/lang_createtrigger.html
+
+question: "A search index and a cache both need to match a database table. The app writes to all three, and one write fails. How can the other systems follow the table without the app writing to them?"
+
+idea:
+  text: |-
+    Writing to a database and then to a second system is a **dual write**. If the second write fails, the two disagree, and nothing records the miss.
+
+    **Change data capture** (CDC) reads the changes from the database itself. PostgreSQL does this with **logical decoding**, which turns the write-ahead log into a stream of row changes. A simpler version uses triggers that copy each change into a **change log** table.
+
+    Each change record has an increasing number. A consumer applies the records in order to build a copy, such as a search index. Delivery is usually **at least once**, so a consumer must ignore records it has already applied.
+  figure:
+    kind: flow
+    alt: "Application writes to a table. Triggers or the write-ahead log produce a change stream. A consumer reads the stream and updates a search index and a cache."
+    caption: "One write, one ordered change stream, many followers."
+    motion: dot
+    nodes:
+    - {id: app, label: App, sub: writes the table}
+    - {id: tab, label: Table, sub: system of record, accent: true}
+    - {id: log, label: Change stream, sub: ordered records}
+    - {id: idx, label: Index and cache, sub: derived copies}
+    edges:
+    - {from: app, to: tab}
+    - {from: tab, to: log, label: capture}
+    - {from: log, to: idx, label: apply in order}
+
+analogy:
+  text: |-
+    A shop keeps its stock register. Instead of asking every branch to phone in changes, the head office photocopies each new register line and posts it to the branches.
+
+    Each branch copies the lines in order. If a line arrives twice, the branch sees the line number and skips it.
+  breaks: Photocopies are slow and rare. A change stream runs continuously, and a consumer can fall far behind or restart from an old position.
+
+example:
+  text: |-
+    This SQLite trigger copies each update of `orders` into `order_changes`. Similar triggers cover insert and delete.
+
+    Run on four orders with a few updates and one delete, the log has 8 rows. Folding it by taking each order's latest record gives the current state.
+  figure:
+    kind: code
+    lang: sql
+    alt: "A SQLite trigger that inserts a change record into order_changes after every update of the orders table."
+    caption: "SQLite syntax. The full run is in the table below."
+    code: |-
+      CREATE TRIGGER orders_upd AFTER UPDATE ON orders
+      BEGIN
+        INSERT INTO order_changes (order_id, op, status)
+        VALUES (NEW.id, 'update', NEW.status);
+      END;
+
+visual:
+  intro: The change log from the run, and the projection folded from it. Order 2 was deleted, so it does not appear in the projection.
+  figure:
+    kind: table
+    alt: "Eight change records for orders 1 to 4, and the projection that keeps the latest non-delete record per order: order 1 shipped, order 3 placed, order 4 placed."
+    caption: "Run in SQLite for this lesson."
+    tables:
+    - title: "order_changes"
+      columns: [change_id, order_id, op, status]
+      highlight: [op]
+      rows:
+      - cells: ["1", "1", "insert", "placed"]
+      - cells: ["2", "2", "insert", "placed"]
+      - cells: ["3", "3", "insert", "placed"]
+      - cells: ["4", "1", "update", "paid"]
+      - cells: ["5", "2", "update", "paid"]
+      - cells: ["6", "1", "update", "shipped"]
+      - cells: ["7", "2", "delete", "NULL"]
+      - cells: ["8", "4", "insert", "placed"]
+    - title: "projection"
+      columns: [order_id, status]
+      highlight: [status]
+      rows:
+      - cells: ["1", "shipped"]
+      - cells: ["3", "placed"]
+      - cells: ["4", "placed"]
+  predict:
+  - prompt: "The consumer receives change 6 for order 1 twice, because the stream redelivered it. What should it do the second time?"
+    choices:
+    - "Skip it: it has already applied a change with that number or a later one for that key"
+    - "Apply it again"
+    - "Stop the stream"
+    answer: 0
+    reveal: "At-least-once delivery means repeats are normal. Remember the highest change number applied per key, and ignore anything not higher."
+  - prompt: "The search index is damaged. How do you rebuild it from the change stream?"
+    choices:
+    - "Replay the retained changes from the start (or from a snapshot) into a fresh index"
+    - "Ask the app to rewrite every row"
+    - "It cannot be rebuilt"
+    answer: 0
+    reveal: "A retained, ordered log makes copies disposable. Real systems also keep periodic snapshots so a rebuild does not read the whole history."
+
+real_life:
+  use: |-
+    CDC feeds search indexes, caches, analytics stores and other services from one database, without the app writing to each. PostgreSQL's logical decoding and tools built on it read the log; trigger-based change tables work on any database but add work to every write.
+
+    The **outbox** pattern is a close cousin: the app writes the event to an outbox table in the same transaction as the change, and a relay publishes it.
+  story:
+    label: illustrative
+    text: |-
+      A shop updated its search index inside the order request. When the search service was down, orders succeeded and the index silently missed them.
+
+      Moving to a change stream let the index catch up on its own after an outage, and a rebuild by replay fixed the missed orders.
+
+engineer_note: 'Say "CDC derives an ordered change stream from the database log or triggers, so followers stay in step without dual writes, and every consumer must be idempotent because delivery is at least once." Real CDC also handles schema changes, large transactions and log retention, which this model leaves out.'
+
+checks:
+- prompt: "A consumer applies change records but does not remember what it applied. It crashes and restarts from a few records back. What can go wrong?"
+  choices:
+  - "Records are applied twice, which breaks counters and sums but not simple overwrites"
+  - "Nothing, replays are harmless"
+  - "The log is deleted"
+  answer: 0
+  explanation: Replays feel harmless for overwrites, and they are. A change like "add 10" applied twice is wrong. Track the last applied change number per key.
+- prompt: "Why is the order of change records important?"
+  choices:
+  - "An update applied before the insert it follows, or after a later update, gives the wrong final state"
+  - "It is not, any order works"
+  - "Only for deletes"
+  answer: 0
+  explanation: The stream is a history, and a state depends on the order of its steps. Per-key order is the minimum a consumer needs.
+
+deck:
+- level: core
+  question: What is change data capture?
+  weak: Copying the database.
+  s15: "Reading every insert, update and delete of a database as an ordered stream, so other systems can follow it."
+  s45: |-
+    CDC takes row changes from the database's own log (or from triggers) and publishes them as ordered records. Followers such as search indexes, caches and warehouses apply them to stay in step. The app writes to one place, and the stream carries the rest.
+  followup:
+    question: How does PostgreSQL do it?
+    answer: Logical decoding turns the write-ahead log into a stream of row changes.
+- level: why
+  question: Why is CDC better than the app writing to each system?
+  weak: It is newer.
+  s15: "A dual write can half-succeed and leave systems out of step. A stream from the log has one source of truth and can be replayed."
+  s45: |-
+    With a dual write, the first write can succeed and the second fail, and nothing records the gap. With CDC, the database commit is the one write. Followers read the committed changes in order and can resume or rebuild from a position, so a slow or failed follower catches up later.
+  followup:
+    question: What is the catch?
+    answer: Followers lag behind the table and must handle repeated records.
+- level: tradeoff
+  question: Triggers or log-based CDC?
+  weak: Triggers are always simpler.
+  s15: "Triggers are easy and work anywhere but add write cost. Log-based CDC adds no work to writes but needs setup and log retention."
+  s45: |-
+    A trigger runs inside every write, so it slows writes and a bad trigger can block them. Reading the write-ahead log moves the work out of the write path, and it needs the database to retain the log and a consumer that tracks its position. Log-based capture is the usual choice at scale.
+  followup:
+    question: What happens if the consumer is down for long?
+    answer: The database must keep log segments for it, which uses disk, so a dead consumer needs an alarm.
+
+resources:
+- title: PostgreSQL docs, "Logical Decoding Concepts"
+  url: https://www.postgresql.org/docs/current/logicaldecoding-explanation.html
+  kind: docs
+  level: advanced
+  minutes: 10
+- title: SQLite docs, "CREATE TRIGGER"
+  url: https://www.sqlite.org/lang_createtrigger.html
+  kind: docs
+  level: builder
+  minutes: 8

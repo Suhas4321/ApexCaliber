@@ -1,0 +1,338 @@
+id: backend-m4-gather-timeouts-partial-failure
+track: backend
+module: backend-m4
+title: "Gather, timeouts, and partial failures"
+summary: "Run independent async calls concurrently with asyncio.gather, wrap each outbound call in asyncio.timeout so one slow service cannot stall the page, and pass return_exceptions=True to degrade gracefully with warnings."
+tier: B
+level: builder
+fast_track: false
+position: 2
+minutes: 7
+prereqs: [backend-m4-def-vs-async-def]
+as_of: "2026-12"
+sources:
+- title: 'Python docs, "Coroutines and tasks" (Python 3.15.3 documentation, read 16 Dec 2026)'
+  url: https://docs.python.org/3/library/asyncio-task.html
+- title: 'FastAPI docs, "Concurrency and async / await" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/async/
+
+lifecycle: handler
+lifecycle_note: Concurrent outbound fan-out, per-call timeouts, and partial degradation happen inside the async handler.
+
+question: "Your product page calls price, stock, and reviews at the same time. Why does a single review-service timeout crash the whole page with `500` unless you isolate each branch?"
+
+idea:
+  text: |-
+    By default, `asyncio.gather(a, b, c)` uses `return_exceptions=False`. The moment any single coroutine raises an error or times out, `gather` propagates that exception immediately and throws away the healthy results from the other branches.
+
+    In distributed systems, **partial failure** is normal: one non-critical downstream service hangs or errors while core data is ready. Wrapping **each** outbound call in its own `asyncio.timeout(budget)` turns slow hangs into `TimeoutError`.
+
+    Passing `return_exceptions=True` to `asyncio.gather` returns exception objects inside the results list instead of raising. Your handler can keep healthy values, attach structured `warnings`, and fail with `503` only when every required source fails.
+  figure:
+    kind: table
+    alt: "Comparison of gather modes: default return_exceptions=False crashes the whole page on one failure; per-call asyncio.timeout plus return_exceptions=True isolates each call and returns healthy fields alongside warnings."
+    caption: "Isolate per-call timeouts and collect partial exceptions instead of failing whole pages."
+    tables:
+    - title: "fan-out failure handling"
+      columns: [pattern, slow branch, failed branch]
+      highlight: [failed branch]
+      rows:
+      - cells: ["sequential awaits", "hangs entire route", "500 crashes page"]
+      - cells: ["gather() default", "blocks unless timed out", "500 drops healthy data"]
+      - cells: ["per-call timeout + return_exceptions=True", "cancels slow branch only", "200 partial + warnings"]
+
+analogy:
+  text: |-
+    Imagine a clinic receptionist phoning three labs for a patient's morning results before a check-up. Waiting on each phone call sequentially wastes time; calling on three lines at once (`gather`) gets answers together.
+
+    If one lab's phone rings off the hook (`timeout`) or drops the call, the receptionist does not tear up the other two reports—she hands the doctor the two ready results with a note saying which lab is delayed (`warnings`).
+  breaks: A human receptionist still juggles three phones sequentially in her head; `asyncio.gather` interleaves all three network waits concurrently on one event loop.
+
+example:
+  text: |-
+    In an e-commerce product page handler (`GET /products/{sku}`), `fetch_price`, `fetch_stock`, and `fetch_reviews` run concurrently via `asyncio.gather(..., return_exceptions=True)`. Each helper wraps its wait inside `async with asyncio.timeout(0.2)`.
+
+    When `reviews` times out or raises `RuntimeError`, price and stock still return HTTP `200` alongside `warnings: ["reviews unavailable"]`. Only if all sources fail does the route return `503`.
+  figure:
+    kind: flow
+    alt: "GET /products fans out price, stock, and reviews concurrently, each guarded by asyncio.timeout(0.2). Price and stock return values while reviews raises TimeoutError; gather(return_exceptions=True) returns all three items so the handler emits 200 with warnings."
+    caption: "Per-call timeouts + return_exceptions=True preserve healthy branches."
+    motion: dot
+    nodes:
+    - {id: req, label: GET /products, sub: fans out 3 calls}
+    - {id: prc, label: price (timeout), sub: ok -> 499}
+    - {id: rev, label: reviews (timeout), sub: TimeoutError, accent: true}
+    - {id: gth, label: gather results, sub: "2 values + 1 error"}
+    - {id: out, label: 200 partial, sub: "data + warnings"}
+    edges:
+    - {from: req, to: prc}
+    - {from: req, to: rev}
+    - {from: prc, to: gth}
+    - {from: rev, to: gth}
+    - {from: gth, to: out}
+
+annotated_example:
+  title: Product page fan-out with per-call timeout
+  domain: e-commerce product page
+  lines:
+  - code: "import asyncio"
+  - code: "from fastapi import FastAPI, HTTPException"
+  - code: "app = FastAPI()"
+  - code: "async def call_source(name: str, delay: float, fail: bool):"
+    note: Stand-in for an async downstream service call.
+  - code: "    await asyncio.sleep(delay)"
+  - code: "    if fail:"
+  - code: "        raise RuntimeError(f\"{name} failed\")"
+    note: Simulates a failed downstream response.
+  - code: "    return f\"{name}:ok\""
+  - code: "async def guarded(name: str, delay: float, fail: bool):"
+    note: Applies an independent timeout budget to each branch.
+  - code: "    async with asyncio.timeout(0.2):"
+    note: Cancels only this coroutine if it exceeds 0.2 seconds.
+  - code: "        return await call_source(name, delay, fail)"
+  - code: "@app.get(\"/products/{sku}\")"
+    note: Fans out all three calls concurrently per request.
+  - code: "async def product_page(sku: str, slow_rev: bool = False):"
+  - code: "    names = [\"price\", \"stock\", \"reviews\"]"
+  - code: "    tasks = ["
+  - code: "        guarded(\"price\", 0.03, False),"
+  - code: "        guarded(\"stock\", 0.03, False),"
+  - code: "        guarded(\"reviews\", 1.0 if slow_rev else 0.03, False),"
+    note: Slow reviews branch triggers TimeoutError without stalling others.
+  - code: "    ]"
+  - code: "    results = await asyncio.gather(*tasks,"
+  - code: "        return_exceptions=True)"
+    note: Returns exceptions as values so healthy branches survive.
+  - code: "    data, warnings = {}, []"
+  - code: "    for name, res in zip(names, results):"
+  - code: "        if isinstance(res, BaseException):"
+    note: Records failed or timed-out branch in warnings list.
+  - code: "            warnings.append(f\"{name}: {type(res).__name__}\")"
+  - code: "        else:"
+  - code: "            data[name] = res"
+  - code: "    if not data:"
+    note: Returns 503 only when every downstream dependency failed.
+  - code: "        raise HTTPException(503, detail=\"all sources failed\")"
+  - code: "    return {\"sku\": sku, \"data\": data, \"warnings\": warnings}"
+    note: Returns partial data alongside warnings on partial outages.
+
+visual:
+  intro: "Measured in Python 3.13 asyncio, in a separate install, not this repo's backend/.venv: three `0.05`s tasks run sequentially take `3` serial waits, while `asyncio.gather` overlaps them (`max_in_flight == 3`) and cancels only a stalled `1.0`s branch at `0.2`s."
+  figure:
+    kind: bars
+    alt: "In-flight concurrency comparison: sequential loop keeps max_in_flight=1, whereas asyncio.gather runs all three branches concurrently at max_in_flight=3."
+    caption: "Deterministic concurrency count across 3 outbound downstream calls."
+    unit: plain
+    bars:
+    - {label: "sequential loop", value: 1}
+    - {label: "asyncio.gather", value: 3}
+  predict:
+  - prompt: "Three tasks (`price`, `stock`, `reviews`) run inside `await asyncio.gather(..., return_exceptions=True)`. Each wraps its call in `asyncio.timeout(0.2)`. `reviews` stalls for `2.0` seconds while `price` and `stock` finish quickly. What does `gather` return?"
+    choices:
+    - "A list with price's result, stock's result, and a `TimeoutError` object for reviews"
+    - "It raises `TimeoutError` immediately and discards price and stock"
+    - "It blocks for `2.0` seconds before returning all three"
+    answer: 0
+    reveal: "Because each call has its own `asyncio.timeout(0.2)` and `gather` has `return_exceptions=True`, `reviews` raises `TimeoutError` inside its own task at 0.2s, `gather` captures that exception in the list, and `price` and `stock` return normally."
+
+real_life:
+  use: |-
+    Always put an explicit **`asyncio.timeout(...)`** around outbound network calls, and use **`asyncio.gather(..., return_exceptions=True)`** when an endpoint can serve partial results with `warnings`.
+
+    In distributed systems, a timeout does not prove the remote call had no effect—the downstream server may have processed it right before the reply stalled. Reserve automatic retries for idempotent reads or requests carrying an idempotency key.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative checkout page incident, a recommendation widget called an optional personalization service inside `asyncio.gather` without `return_exceptions=True` or a timeout. When the personalization database locked up, every product page hung until the load balancer returned `504`.
+
+      Adding a tight per-call `asyncio.timeout` and `return_exceptions=True` let product pages render prices and stock cleanly with an empty recommendation block during the outage.
+
+engineer_note: 'Put `asyncio.timeout` around every outbound branch and pass `return_exceptions=True` to `asyncio.gather` whenever one optional failure should degrade with warnings instead of crashing the page.'
+
+checks:
+- prompt: "What happens when `asyncio.gather(t1, t2, t3)` runs with default `return_exceptions=False` and `t2` raises `RuntimeError`?"
+  choices:
+  - "`gather` immediately propagates `RuntimeError` and discards `t1` and `t3`'s results"
+  - "`gather` catches `RuntimeError` and puts `None` in slot 2"
+  - "`gather` retries `t2` three times automatically"
+  answer: 0
+  explanation: "With the default `return_exceptions=False`, the first exception unwinds `await asyncio.gather(...)` and prevents inspecting sibling results. Pass `return_exceptions=True` to collect both successes and errors."
+- prompt: "Name the `asyncio.gather` boolean keyword argument that returns exceptions as items in the result list instead of raising."
+  typed:
+    accept: ["^return_exceptions(=True)?$"]
+    show: "return_exceptions"
+  explanation: "Passing `return_exceptions=True` causes `asyncio.gather` to return raised exceptions (including `TimeoutError`) inside the output list so handlers can degrade gracefully."
+
+deck:
+- level: core
+  question: How do `asyncio.gather(..., return_exceptions=True)` and per-call `asyncio.timeout` handle partial failures?
+  weak: They catch errors so the endpoint never returns 500.
+  s15: "Per-call `asyncio.timeout` cancels only a hung branch when its budget expires, and `return_exceptions=True` returns exception instances alongside normal values so the handler can keep healthy data and attach warnings."
+  s45: |-
+    In a fan-out endpoint, wrapping the entire `gather` in one timeout discards healthy responses if one optional branch hangs, and default `return_exceptions=False` crashes the whole call if one branch errors. Giving each branch its own `asyncio.timeout` caps individual waits, while `return_exceptions=True` lets `gather` finish and return a list mixing results and `BaseException` objects. The handler separates successes from failures, returns partial data with `warnings`, and returns `503` only if all sources fail.
+  followup:
+    question: Why should you check `isinstance(item, BaseException)` rather than `isinstance(item, Exception)`?
+    answer: In Python 3.8+, `asyncio.CancelledError` inherits from `BaseException` (not `Exception`); checking `BaseException` catches cancellations cleanly too (`TimeoutError` inherits from `Exception` in Python 3.11+).
+- level: why
+  question: Why is a per-call timeout often better than a single outer timeout around `asyncio.gather`?
+  weak: Outer timeouts do not work with `gather`.
+  s15: "One outer timeout cancels every branch—even fast ones that already completed or nearly finished—when one slow dependency stalls."
+  s45: |-
+    Suppose price and stock take 20 ms while reviews stalls for 5 seconds. An outer `asyncio.timeout(0.3)` around the whole `gather` aborts the `gather` and raises `TimeoutError` for the entire request, losing the price and stock data unless you manually inspect tasks. A per-call `asyncio.timeout(0.2)` inside each branch isolates the stall to reviews alone.
+  followup:
+    question: Does a timeout tell you whether the remote server processed your request before the deadline?
+    answer: No. A timeout only means you stopped waiting for a reply; the remote server may have succeeded just before or after your deadline.
+- level: tradeoff
+  question: When should you use `asyncio.TaskGroup` instead of `asyncio.gather(..., return_exceptions=True)`?
+  weak: "`TaskGroup` is always better in Python 3.11+."
+  s15: "`TaskGroup` cancels all sibling tasks automatically on the first failure (structured concurrency); `gather(return_exceptions=True)` is better when sibling tasks should finish independently for partial degradation."
+  s45: |-
+    `asyncio.TaskGroup` enforces strict all-or-nothing semantics: if one task fails, every other task in the group is cancelled and exceptions are raised as an `ExceptionGroup`. That is ideal when all steps are mandatory, whereas `gather(..., return_exceptions=True)` fits best-effort fan-outs where healthy branches should still complete and serve partial results.
+  followup:
+    question: What happens to sibling tasks in `asyncio.gather(..., return_exceptions=False)` when one task fails?
+    answer: "`gather` propagates the first exception immediately, yet does NOT automatically cancel the remaining running tasks unless you cancel them yourself."
+
+docs_card:
+  title: Asyncio Fan-out, Timeouts & Partial Failure
+  as_of: "2026-12"
+  entries:
+  - signature: "asyncio.gather(*aws, return_exceptions=False)"
+    params:
+    - name: return_exceptions
+      meaning: When True, raised exceptions are returned as values in the result list instead of unwinding `gather`.
+    gotcha: "Default `False` propagates the first error and drops sibling results."
+    url: https://docs.python.org/3/library/asyncio-task.html
+  - signature: "asyncio.timeout(delay)"
+    params:
+    - name: delay
+      meaning: Seconds allowed before cancelling the inner block and raising `TimeoutError` (or `None` to disable).
+    gotcha: "Wrap individual outbound calls when you want one slow service to degrade independently."
+    url: https://docs.python.org/3/library/asyncio-task.html
+
+resources:
+- title: 'Python docs, "Coroutines and tasks" (Python 3.15.3 documentation, read 16 Dec 2026)'
+  url: https://docs.python.org/3/library/asyncio-task.html
+  kind: docs
+  level: builder
+  minutes: 12
+
+deeper:
+  summary: All-failed 503 responses, `ExceptionGroup`, and why timeout does not mean "did not happen".
+  minutes: 3
+  text: |-
+    **Timeout ambiguity (DDIA Ch 9).** When an outbound call raises `TimeoutError`, you cannot know whether the request was lost on the way, processed slowly, or succeeded right after your timer fired. Never blindly retry non-idempotent mutations after a timeout.
+
+    **Failing closed vs partial response.** Core dependencies (auth, primary balance) must fail the request when down; optional widgets (reviews, recommendations) should degrade into `warnings`.
+
+practice:
+  signals:
+  - when: '`asyncio.gather(...)` without `return_exceptions=True` on optional branches'
+    think: one branch error crashes entire page
+  - when: 'outbound `await` call with no `asyncio.timeout`'
+    think: one hung dependency stalls request indefinitely
+  - when: 'sequential `for` loop awaiting independent calls'
+    think: latency adds up; fan out with gather
+  - when: 'all fan-out branches failed yet route returns empty 200'
+    think: return 503 when zero sources succeed
+  patterns: [faults-durable-queues]
+  asked: [lab-gather-carrier-eta, lab-gather-pr-clinic]
+  first: lab-gather-carrier-eta
+  labs:
+    transfer: lab-gather-carrier-eta
+    review: lab-gather-pr-clinic
+format: v3.1
+worked_scenario:
+  domain: travel booking page
+  story:
+    label: illustrative
+    text: |-
+      A travel site's trip page loads flights, hotels, deals and reviews at the same time. One evening the deals service failed and the reviews service hung, and every trip page broke, although flights and hotels were fine.
+
+      The program below loads the page two ways: with plain `gather`, and with a timeout on each call and `return_exceptions=True`.
+  goal: Load four sources where one fails and one hangs, first with plain `gather`, then keeping the healthy results.
+  code: |-
+    import asyncio
+    
+    async def fetch(name, delay, fails=False):
+        async with asyncio.timeout(0.05):
+            await asyncio.sleep(delay)
+        if fails:
+            raise RuntimeError(f"{name} down")
+        return name
+    
+    async def page(partial):
+        calls = [fetch("flights", 0), fetch("hotels", 0),
+                 fetch("deals", 0, fails=True),
+                 fetch("reviews", 1.0)]
+        if not partial:
+            try:
+                return await asyncio.gather(*calls)
+            except Exception as exc:
+                return "page failed: " + type(exc).__name__
+        results = await asyncio.gather(*calls,
+                                       return_exceptions=True)
+        data = [r for r in results if isinstance(r, str)]
+        warnings = [type(r).__name__ for r in results
+                    if isinstance(r, Exception)]
+        return {"data": data, "warnings": warnings}
+    
+    def main():
+        return [asyncio.run(page(partial=False)),
+                asyncio.run(page(partial=True))]
+
+  walkthrough:
+  - line: 4
+    note: "Each call gets its own `asyncio.timeout(0.05)`, so a hung source becomes a `TimeoutError` instead of a wait without end."
+  - line: 12
+    note: "`deals` raises an error, and `reviews` on the next line sleeps for 1 s, far past its budget."
+  - line: 16
+    note: "Without `return_exceptions`, the first error (from `deals`) leaves `gather` at once, and the healthy results are lost."
+  - line: 19
+    note: "With `return_exceptions=True`, `gather` puts each error in the results list in place of a value."
+  - line: 24
+    note: The partial page keeps flights and hotels and lists two warnings, `RuntimeError` from deals and `TimeoutError` from reviews.
+  - line: 27
+    note: "The plain page failed with `RuntimeError`. `gather` left `reviews` running, and `asyncio.run` cancelled it when the run ended."
+practice_scenario:
+  domain: weather dashboard
+  story:
+    label: illustrative
+    text: |-
+      A weather dashboard loads a forecast, a radar map and storm alerts in parallel. When the radar service is down, the team wants the rest of the dashboard to show, with a warning.
+  task: |-
+    Write `page_response(results)`. `results` maps each source's name to its value, or to `{"error": kind}` when that source failed.
+
+    If every source failed, return `[503, {"detail": "all sources unavailable"}]`. Otherwise return `[200, {"data": ..., "warnings": ...}]`. `data` maps each healthy source to its value, and `warnings` lists `"<name> unavailable"` for each failed one, in the order of `results`.
+  function:
+    name: page_response
+    params: [results]
+  starter: |-
+    def page_response(results):
+        return [200, {"data": results, "warnings": []}]
+  tests:
+  - name: all sources healthy
+    args: [{"forecast": "rain", "radar": "map-3", "alerts": []}]
+    expected: [200, {"data": {"forecast": "rain", "radar": "map-3", "alerts": []}, "warnings": []}]
+  - name: one failed source becomes a warning
+    args: [{"forecast": "rain", "radar": {"error": "TimeoutError"}, "alerts": []}]
+    expected: [200, {"data": {"forecast": "rain", "alerts": []}, "warnings": ["radar unavailable"]}]
+  - name: warnings keep the order of the sources
+    args: [{"alerts": {"error": "RuntimeError"}, "forecast": "sun", "radar": {"error": "TimeoutError"}}]
+    expected: [200, {"data": {"forecast": "sun"}, "warnings": ["alerts unavailable", "radar unavailable"]}]
+  - name: every source failed
+    args: [{"forecast": {"error": "TimeoutError"}, "radar": {"error": "RuntimeError"}}]
+    expected: [503, {"detail": "all sources unavailable"}]
+  hints:
+  - "A failed source's value is a dict with an `\"error\"` key. A healthy value can be a list or a string, so check the type first."
+  - Split the sources into healthy and failed, then decide between 503 and 200 by whether any healthy one is left.
+  solution: |-
+    def page_response(results):
+        data, warnings = {}, []
+        for name, value in results.items():
+            if isinstance(value, dict) and "error" in value:
+                warnings.append(f"{name} unavailable")
+            else:
+                data[name] = value
+        if not data:
+            return [503, {"detail": "all sources unavailable"}]
+        return [200, {"data": data, "warnings": warnings}]

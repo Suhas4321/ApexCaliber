@@ -1,0 +1,357 @@
+id: backend-m3-layers-router-service-repo
+track: backend
+module: backend-m3
+title: "Layers: router, service, and repository"
+summary: "Split HTTP plumbing, business rules, and data queries into three layers. Routers translate HTTP into calls and domain errors into status codes, services own rules, and repositories stay transport-free."
+tier: B
+level: builder
+fast_track: false
+position: 3
+minutes: 7
+prereqs: [backend-m3-yield-dependencies]
+as_of: "2026-12"
+sources:
+- title: 'FastAPI docs, "Bigger Applications - Multiple Files" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/bigger-applications/
+- title: 'FastAPI docs, "Dependencies" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/dependencies/
+
+lifecycle: handler
+lifecycle_note: The router calls the service layer, which calls the repository without knowing about HTTP.
+
+question: "If your repository raises `HTTPException(404)` and your route runs SQL directly, what breaks the moment you reuse that logic in a background job?"
+
+idea:
+  text: |-
+    Putting HTTP status codes, pricing formulas, and SQL queries inside one route function turns every change into a tangle. Splitting code into **router**, **service**, and **repository** keeps each responsibility in one place.
+
+    The **router** parses HTTP parameters, injects dependencies with `Depends`, calls a service method, and translates **domain exceptions** (like `OutOfStock`) into HTTP codes (`409`). The **service** holds business rules and coordinates repositories without importing FastAPI.
+
+    The **repository** wraps storage reads and writes and returns rows or raises domain errors—never `HTTPException`. That lets CLI scripts, background workers, and unit tests call the service and repository directly without a web server.
+  figure:
+    kind: table
+    alt: "Three backend layers: Router handles HTTP parsing and status codes; Service owns business rules and workflows; Repository runs storage queries and raises domain errors, never HTTPException."
+    caption: "Each layer knows only about the layer directly below it."
+    tables:
+    - title: "three-layer boundaries"
+      columns: [layer, owns, must not contain]
+      highlight: [must not contain]
+      rows:
+      - cells: ["Router", "HTTP verbs, Depends, status codes", "SQL or pricing formulas"]
+      - cells: ["Service", "business rules, orchestration", "Request, Response, HTTPException"]
+      - cells: ["Repository", "queries, row mapping", "HTTPException or business rules"]
+
+analogy:
+  text: |-
+    Think of a busy restaurant with a front counter, a head chef, and a pantry clerk. The counter clerk (`router`) speaks the customer's language, takes orders, and delivers polite messages if an item sold out (`409`).
+
+    The head chef (`service`) combines recipes and enforces rules, while the pantry clerk (`repository`) fetches crates cleanly without shouting HTTP codes across the dining room.
+  breaks: A kitchen still works if the chef peeks into the pantry; in software, letting a route issue raw SQL or a repository raise `HTTPException` ties your core business rules to FastAPI's HTTP layer.
+
+example:
+  text: |-
+    In an e-commerce inventory API, `InventoryRepo` reads and updates SKU counts in storage and raises `SkuNotFound` or `InsufficientStock`. `InventoryService.reserve` computes bulk discounts and calls `repo.decrement`.
+
+    The router `POST /inventory/reserve` injects `InventoryService` with `Depends` and maps `SkuNotFound` to `404` and `InsufficientStock` to `409`, so a nightly CLI job can call `InventoryService` without HTTP.
+  figure:
+    kind: flow
+    alt: "HTTP POST reaches Router, which calls Service. Service enforces reserve rules and calls Repo. Repo reads/writes storage and raises domain error if empty; Router maps domain error to HTTP 404 or 409."
+    caption: "Dependencies point downward; domain errors flow back up cleanly."
+    motion: dot
+    nodes:
+    - {id: rtr, label: Router, sub: "HTTP and 404/409"}
+    - {id: svc, label: Service, sub: business rules, accent: true}
+    - {id: rep, label: Repository, sub: SQL / storage only}
+    - {id: job, label: Worker / CLI, sub: reuses Service}
+    edges:
+    - {from: rtr, to: svc, label: calls}
+    - {from: svc, to: rep, label: reads/writes}
+    - {from: job, to: svc, label: no HTTP needed}
+
+annotated_example:
+  title: Inventory reserve across router, service, repo
+  domain: e-commerce inventory
+  lines:
+  - code: "from fastapi import Depends, FastAPI, HTTPException"
+  - code: "app = FastAPI()"
+  - code: "STOCK = {\"sku-1\": {\"qty\": 5, \"unit_paise\": 200}}"
+  - code: "class SkuNotFound(Exception): pass"
+    note: Domain exceptions carry no HTTP status codes.
+  - code: "class InsufficientStock(Exception): pass"
+  - code: "class InventoryRepo:"
+    note: Repository touches only storage and returns plain dicts.
+  - code: "    def get(self, sku: str) -> dict | None:"
+  - code: "        return STOCK.get(sku)"
+  - code: "    def deduct(self, sku: str, qty: int) -> int:"
+    note: Updates storage without knowing about HTTP rules.
+  - code: "        STOCK[sku][\"qty\"] -= qty"
+  - code: "        return STOCK[sku][\"qty\"]"
+  - code: "class InventoryService:"
+    note: Service owns business rules and pricing math.
+  - code: "    def __init__(self, repo: InventoryRepo):"
+  - code: "        self.repo = repo"
+  - code: "    def reserve(self, sku: str, qty: int) -> dict:"
+    note: Validates stock and calculates total in pure Python.
+  - code: "        row = self.repo.get(sku)"
+  - code: "        if not row:"
+  - code: "            raise SkuNotFound(sku)"
+    note: Raises domain error instead of HTTPException(404).
+  - code: "        if row[\"qty\"] < qty:"
+  - code: "            raise InsufficientStock(sku)"
+    note: Raises domain error instead of HTTPException(409).
+  - code: "        left = self.repo.deduct(sku, qty)"
+  - code: "        total = qty * row[\"unit_paise\"]"
+    note: Price calculation lives in service, never in router.
+  - code: "        return {\"sku\": sku, \"left\": left, \"total\": total}"
+  - code: "def get_service() -> InventoryService:"
+    note: Dependency wires repo into service for each request.
+  - code: "    return InventoryService(InventoryRepo())"
+  - code: "@app.post(\"/inventory/reserve\")"
+    note: Router handles HTTP translation and nothing else.
+  - code: "async def reserve_route(sku: str, qty: int,"
+  - code: "        svc: InventoryService = Depends(get_service)):"
+  - code: "    try:"
+  - code: "        return svc.reserve(sku, qty)"
+  - code: "    except SkuNotFound as exc:"
+    note: Maps domain exceptions to HTTP 404 or 409 at the edge.
+  - code: "        raise HTTPException(404, detail=\"not found\") from exc"
+  - code: "    except InsufficientStock as exc:"
+  - code: "        raise HTTPException(409, detail=\"low stock\") from exc"
+    note: Keeps HTTP status codes confined to the router boundary.
+
+visual:
+  intro: "Trace how two callers—an HTTP endpoint and a background worker—invoke the same `InventoryService` method when `InventoryRepo` raises domain errors versus `HTTPException`."
+  figure:
+    kind: table
+    alt: "Comparison when SKU is missing: raising SkuNotFound in the repository lets the HTTP router return 404 and lets a background worker catch SkuNotFound cleanly; raising HTTPException in the repository couples background workers to FastAPI HTTP exceptions."
+    caption: "Transport-free repositories keep services reusable across HTTP and workers."
+    tables:
+    - title: "where HTTPException belongs"
+      columns: [error raised by repo, HTTP route result, background worker]
+      highlight: [background worker]
+      rows:
+      - cells: ["SkuNotFound", "router maps to 404", "catches SkuNotFound"]
+      - cells: ["HTTPException(404)", "404 (coupled)", "crashes with HTTP error"]
+  predict:
+  - prompt: "A developer puts `raise HTTPException(404, 'not found')` inside `InventoryRepo.get(sku)`. Later, a background queue worker calls `InventoryService.reserve(...)` inside a `try ... except SkuNotFound:` block. What happens when the SKU is missing?"
+    choices:
+    - "The worker's `except SkuNotFound` misses it and crashes on `HTTPException`"
+    - "FastAPI converts `HTTPException` into `SkuNotFound` automatically"
+    - "The worker sends an HTTP 404 to the queue"
+    answer: 0
+    reveal: "`HTTPException` is a FastAPI HTTP class, not a `SkuNotFound` domain exception. Non-HTTP callers expecting domain exceptions crash unless repositories stay free of `HTTPException`."
+
+real_life:
+  use: |-
+    Keep **routers thin** (request parsing, `Depends`, domain-to-HTTP error mapping), put **business rules in services**, and keep **SQL or storage queries in repositories** returning domain objects or raising domain exceptions.
+
+    Splitting layers also makes testing fast: `app.dependency_overrides[get_service]` or direct `MyService(FakeRepo())` calls test business math without spinning up HTTP or a database.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative checkout codebase, discount rules and raw SQL queries lived inside `@app.post("/orders")`. When the team needed the exact same order total and stock check inside an async webhook retry worker, they copy-pasted half the route function into the worker.
+
+      Months later a tax rounding fix updated only the HTTP route, silently charging webhook orders the wrong amount until the logic was extracted into a shared `OrderService`.
+
+engineer_note: 'Keep HTTP status codes in routers, business rules in services, and SQL in repositories—a repository should never import or raise `HTTPException`.'
+
+checks:
+- prompt: "Where should `raise HTTPException(status_code=409, ...)` live in a layered FastAPI app?"
+  choices:
+  - "In the router handler, after catching a domain exception from the service"
+  - "Inside the SQLAlchemy repository right after a `SELECT` returns `None`"
+  - "Inside the business service fee calculation helper"
+  answer: 0
+  explanation: "Putting `HTTPException` in the repository looks shorter because you avoid defining a domain error, yet it couples persistence and services to HTTP. Translation to status codes belongs at the router boundary."
+- prompt: "Which layer owns business calculations such as loan fees or discount eligibility?"
+  choices:
+  - "The service layer"
+  - "The router decorator"
+  - "The repository query builder"
+  answer: 0
+  explanation: "Services encapsulate domain rules cleanly so HTTP routes, background workers, and unit tests share one source of truth."
+
+deck:
+- level: core
+  question: What belongs in the router, service, and repository layers in FastAPI?
+  weak: Routers handle GET/POST, services hold classes, and repos hold DB models.
+  s15: "Routers parse HTTP inputs and map domain errors to status codes; services enforce business rules and coordinate calls; repositories execute storage queries and raise domain errors only."
+  s45: |-
+    Each layer has one job. The router depends on FastAPI (`APIRouter`, `Depends`, `HTTPException`) to parse HTTP bodies, headers, and query params and translate service outcomes into HTTP responses. The service takes repository abstractions and implements pure business rules—like fee calculations, eligibility, and multi-step workflows—without knowing whether HTTP or a CLI called it. The repository encapsulates SQL or Redis calls and returns domain data or domain exceptions.
+  followup:
+    question: How does `APIRouter` help keep large FastAPI apps organized across layers?
+    answer: "`APIRouter(prefix=..., tags=...)` splits route groups into focused router modules that `app.include_router(...)` mounts onto the main `FastAPI` instance."
+- level: why
+  question: Why is raising `HTTPException` inside a repository or service an anti-pattern?
+  weak: Because `HTTPException` is only for `404` errors.
+  s15: "It leaks HTTP transport concepts into reusable business and storage code, breaking background jobs, CLI tools, and pure unit tests."
+  s45: |-
+    Repositories and services should be callable from anywhere: HTTP endpoints, queue workers, cron jobs, or fast unit tests. If `UserRepo.get()` raises `HTTPException(404)`, a background worker handling `UserNotFound` will miss the exception or fail with an HTTP dependency, and unit tests must import FastAPI HTTP exceptions to assert business failures. Raising domain exceptions keeps lower layers transport-agnostic.
+  followup:
+    question: What should a router do if the same domain exception occurs across 20 endpoints?
+    answer: Register an `@app.exception_handler(DomainError)` on the FastAPI app so every route maps that domain exception to one consistent HTTP status and JSON body automatically.
+- level: tradeoff
+  question: When can three layers (router, service, repo) feel like over-engineering?
+  weak: Whenever a file has more than 50 lines.
+  s15: "For trivial read-only CRUD with zero business logic, a router calling a small repository function directly avoids pass-through boilerplate until real rules appear."
+  s45: |-
+    If an endpoint only fetches one row by primary key and returns it with `response_model`, a service class whose methods merely forward `return self.repo.get(id)` adds indirection without value. Keep simple CRUD direct if no domain logic exists, and introduce a service layer as soon as calculations, cross-entity checks, or multiple callers (HTTP plus workers) emerge.
+  followup:
+    question: How do you unit-test a layered router without touching the real database?
+    answer: Either instantiate the service directly with an in-memory fake repository, or use `app.dependency_overrides[get_repo]` in `TestClient` tests.
+
+docs_card:
+  title: FastAPI Routers, Dependencies & Separation
+  as_of: "2026-12"
+  entries:
+  - signature: "APIRouter(prefix='', tags=None, dependencies=None)"
+    params:
+    - name: prefix
+      meaning: Path prefix prepended to every route registered on this router.
+    - name: dependencies
+      meaning: List of `Depends(...)` applied to all routes in the router.
+    gotcha: "Keep HTTP parsing and `HTTPException` inside router files; keep SQL and rules in repos/services."
+    url: https://fastapi.tiangolo.com/tutorial/bigger-applications/
+  - signature: "app.include_router(router, prefix='', dependencies=None)"
+    params:
+    - name: router
+      meaning: An `APIRouter` instance mounted onto the main `FastAPI` application.
+    gotcha: "Routers still participate in FastAPI's full `Depends` resolution tree."
+    url: https://fastapi.tiangolo.com/tutorial/bigger-applications/
+  - signature: "Depends(dependency)"
+    params:
+    - name: dependency
+      meaning: Factory function that wires a repository into a service per request.
+    gotcha: "Inject the service (not raw SQL) into routers so tests can override dependencies cleanly."
+    url: https://fastapi.tiangolo.com/tutorial/dependencies/
+
+resources:
+- title: 'FastAPI docs, "Bigger Applications - Multiple Files" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/bigger-applications/
+  kind: docs
+  level: builder
+  minutes: 12
+
+deeper:
+  summary: App-wide domain exception handlers and repository protocols.
+  minutes: 2
+  text: |-
+    **Global domain exception handlers.** Registering `@app.exception_handler(InsufficientFunds)` converts domain errors into `409` JSON responses in one place instead of repeating `try/except` in every router.
+
+    **Protocols for testing.** Typing `repo: WalletRepoProtocol` in a service lets production inject SQLAlchemy while unit tests inject a plain dict-backed fake.
+
+practice:
+  signals:
+  - when: 'raw SQL or `SessionLocal()` inside an `@app.post` route function'
+    think: storage query leaked into router; move to repository
+  - when: '`raise HTTPException(...)` inside a repository or DB helper'
+    think: HTTP coupled to persistence; raise domain error
+  - when: 'fee, tax, or discount formula duplicated inside route handler'
+    think: business rule missing from service layer
+  - when: 'unit test needs `TestClient` just to check arithmetic'
+    think: extract pure service method away from FastAPI
+  patterns: [api-contracts-encoding-evolution]
+  asked: [lab-layers-wallet-fees, lab-layers-pr-dispatch]
+  first: lab-layers-wallet-fees
+  labs:
+    transfer: lab-layers-wallet-fees
+    review: lab-layers-pr-dispatch
+format: v3.1
+worked_scenario:
+  domain: concert ticketing
+  story:
+    label: illustrative
+    text: |-
+      A ticketing site kept its seat check and its price rule inside the purchase route. The box office needed a script to sell seats at the door, so someone copied half of the route into it. The two copies soon disagreed.
+
+      The program below splits the same purchase into a repository, a service and a thin router. A script sells the last seat, then an HTTP request asks for one more.
+  goal: Sell the last seat from a script with no web server, then ask for one more over HTTP and read the reply.
+  code: |-
+    from fastapi import Depends, FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+    
+    class SoldOut(Exception):  # a domain error, not HTTP
+        pass
+    
+    class SeatRepo:
+        def __init__(self):
+            self.left = {"gig-1": 1}
+        def take(self, event):
+            if self.left[event] == 0:
+                raise SoldOut(event)
+            self.left[event] -= 1
+    
+    class TicketService:
+        def __init__(self, repo): self.repo = repo
+        def purchase(self, event):
+            self.repo.take(event)
+            return {"event": event, "price": 30}
+    
+    repo, app = SeatRepo(), FastAPI()
+    @app.post("/tickets/{event}")
+    def buy(event: str, svc=Depends(lambda: TicketService(repo))):
+        try:
+            return svc.purchase(event)
+        except SoldOut:
+            raise HTTPException(409, "sold out")
+    
+    def main():
+        by_script = TicketService(repo).purchase("gig-1")
+        reply = TestClient(app).post("/tickets/gig-1")
+        return [by_script, reply.status_code, reply.json()]
+
+  walkthrough:
+  - line: 4
+    note: "`SoldOut` is a domain error. It knows nothing about HTTP, so a script or a worker can catch it too."
+  - line: 12
+    note: The repository owns storage. When no seat is left it raises `SoldOut`, never an `HTTPException`.
+  - line: 17
+    note: The service holds the business rule (take a seat, the price is 30) and never imports FastAPI.
+  - line: 27
+    note: "The router stays thin: it gets the service through `Depends` and turns `SoldOut` into a `409`."
+  - line: 32
+    note: The script bought the last seat with no web server. The HTTP request then got `409` with the detail "sold out".
+practice_scenario:
+  domain: parcel lockers API
+  story:
+    label: illustrative
+    text: |-
+      A parcel locker service returns its results as plain data, so a nightly job can use it as well as the API. The router still has to turn each result into a status code and a body.
+  task: |-
+    Write `to_response(outcome)`, the router's mapping. The service returns either `{"ok": data}` or `{"error": name}`.
+
+    Return `[201, data]` for a success. Map `LockerNotFound` to `[404, {"detail": "unknown locker"}]` and `LockerFull` to `[409, {"detail": "locker is full"}]`. Any other error name gives `[500, {"detail": "server error"}]`.
+  function:
+    name: to_response
+    params: [outcome]
+  starter: |-
+    def to_response(outcome):
+        return [201, outcome.get("ok")]
+  tests:
+  - name: a stored parcel is a 201
+    args: [{"ok": {"locker": 4, "code": "7731"}}]
+    expected: [201, {"locker": 4, "code": "7731"}]
+  - name: an unknown locker is a 404
+    args: [{"error": "LockerNotFound"}]
+    expected: [404, {"detail": "unknown locker"}]
+  - name: a full locker is a 409
+    args: [{"error": "LockerFull"}]
+    expected: [409, {"detail": "locker is full"}]
+  - name: an error the router doesn't know is a 500
+    args: [{"error": "DiskFull"}]
+    expected: [500, {"detail": "server error"}]
+  hints:
+  - Check for the `"ok"` key first, then look the error name up in a small dict.
+  - "`dict.get(name, default)` gives the 500 reply for any name that isn't in the dict."
+  solution: |-
+    KNOWN = {
+        "LockerNotFound": [404, {"detail": "unknown locker"}],
+        "LockerFull": [409, {"detail": "locker is full"}],
+    }
+
+
+    def to_response(outcome):
+        if "ok" in outcome:
+            return [201, outcome["ok"]]
+        error = outcome["error"]
+        return KNOWN.get(error, [500, {"detail": "server error"}])

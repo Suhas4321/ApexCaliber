@@ -1,0 +1,254 @@
+slug: lab-replica-pr-feed
+lc: 9872
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch replica read defects in a social feed PR: rotating readers violating monotonic reads, ignoring min_pos, and missing leader fallback."
+  brute_force: "Testing a single follower read after full replication without lag or sequential multi-read checks."
+  brute_force_complexity: "Flashes old posts right after publish and jumps backward from newer follower states to stale followers."
+  key_insight: "Route reads to sticky `via='follower', follower='f1'` with `min_position=min_pos` and `fallback='leader'`."
+  real_world: "Social media timelines and status feeds served across read replicas."
+statement:
+  clean: |-
+    An AI-assisted pull request wires replicated reads for a social media feed endpoint (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: users editing a bio post saw their updated text appear, then disappear on the next refresh, and vanish right after saving.
+  trigger_keywords:
+  - "social media"
+  - "replicated"
+  examples:
+  - input: 'POST /posts/maya {"text": "launch"} then GET /posts/maya?min_pos=1 while f1 trails'
+    output: 'GET returns node: "leader", stale: false, text: "launch"'
+    explanation: Lagging reads carrying min_pos fall back to leader until followers replay the edit.
+  constraints:
+  - "A read carrying min_pos right after a post edit returns the fresh post even while followers lag"
+  - "Consecutive reads without min_pos stay monotonic and never jump backward to an older replica"
+  - "Missing user posts return 404"
+constraint_quiz:
+  prompt: Why did two consecutive `GET /posts/maya` requests jump from position `2` (`v2`) back to position `0` (`draft`)?
+  options:
+  - "Because `via='auto'` rotated across `f1` (replicated to `2`) and `f2` (still at `0`), breaking monotonic reads"
+  - "Because the leader rolled back position `2` after the first read"
+  - "Because `fallback='none'` deletes posts on `f2`"
+  answer: 0
+  explanation: "Rotating across followers that replicate at different speeds lets successive reads observe earlier log states."
+pattern_quiz:
+  prompt: "Why did `GET /posts/maya?min_pos=1` return `stale: true` even though `min_pos` was passed to the handler?"
+  options:
+  - "Because `cluster.read` passed `min_position=None` and `fallback='none'`, ignoring the caller's freshness token and never falling back to leader"
+  - "Because query parameters are ignored on `GET` requests"
+  - "Because followers cannot accept integer positions"
+  answer: 0
+  explanation: "Both forwarding `min_position=min_pos` and setting `fallback='leader'` are required to avoid stale reads when a follower lags."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+  from replica import cluster
+
+  app = FastAPI()
+
+
+  class PostIn(BaseModel):
+      text: str
+
+
+  @app.post("/posts/{uid}", status_code=201)
+  async def save_post(uid: str, body: PostIn):
+      pos = await cluster.write(f"post:{uid}", {"text": body.text})
+      return {"uid": uid, "text": body.text, "pos": pos}
+
+
+  @app.get("/posts/{uid}")
+  async def get_post(uid: str, min_pos: int | None = None):
+      got = await cluster.read(
+          f"post:{uid}",
+          via="auto",
+          follower=None,
+          min_position=None,
+          fallback="none",
+      )
+      if got["value"] is None:
+          raise HTTPException(404, detail="post not found")
+      return {
+          "uid": uid,
+          "text": got["value"]["text"],
+          "node": got["node"],
+          "position": got["position"],
+          "stale": got["stale"],
+      }
+hints:
+- "Run both the immediate post-write check and the repeated-refresh check to see which node answers each read."
+- "Consider why round-robin replica selection breaks monotonic order and what fallback policy is required when a replica is behind a token; see the Docs tab."
+- "Route reads cleanly with `via=\"follower\", follower=\"f1\"`, forward `min_position=min_pos`, and switch fallback to `\"leader\"`."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    from replica import cluster
+
+    app = FastAPI()
+
+
+    class PostIn(BaseModel):
+        text: str
+
+
+    @app.post("/posts/{uid}", status_code=201)
+    async def save_post(uid: str, body: PostIn):
+        pos = await cluster.write(f"post:{uid}", {"text": body.text})
+        return {"uid": uid, "text": body.text, "pos": pos}
+
+
+    @app.get("/posts/{uid}")
+    async def get_post(uid: str, min_pos: int | None = None):
+        got = await cluster.read(
+            f"post:{uid}",
+            via="follower",
+            follower="f1",
+            min_position=min_pos,
+            fallback="leader",
+        )
+        if got["value"] is None:
+            raise HTTPException(404, detail="post not found")
+        return {
+            "uid": uid,
+            "text": got["value"]["text"],
+            "node": got["node"],
+            "position": got["position"],
+            "stale": got["stale"],
+        }
+  explanation: "Pinning `via='follower', follower='f1'` ensures monotonic reads, while forwarding `min_position=min_pos` and `fallback='leader'` prevents stale post-write reads."
+  time: O(1)
+  space: O(1)
+pitch_script: "I caught three replication read issues in the social feed PR: replaced `via='auto'` rotation with sticky `follower='f1'` for monotonic reads, wired `min_position=min_pos` instead of `None`, and changed `fallback='none'` to `'leader'` so fresh writes never vanish."
+twist:
+  lc: 9871
+  title: Implement fintech KYC write-then-read endpoints using replica position tokens
+  why: Building the token handoff across write and read routes reinforces read-your-writes mechanics.
+review:
+  base_code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    from replica import cluster
+
+    app = FastAPI()
+
+
+    class PostIn(BaseModel):
+        text: str
+
+
+    @app.post("/posts/{uid}", status_code=201)
+    async def save_post(uid: str, body: PostIn):
+        pos = await cluster.write(f"post:{uid}", {"text": body.text})
+        return {"uid": uid, "text": body.text, "pos": pos}
+
+
+    @app.get("/posts/{uid}")
+    async def get_post(uid: str, min_pos: int | None = None):
+        got = await cluster.read(
+            f"post:{uid}",
+            via="follower",
+            follower="f1",
+            min_position=min_pos,
+            fallback="leader",
+        )
+        if got["value"] is None:
+            raise HTTPException(404, detail="post not found")
+        return {
+            "uid": uid,
+            "text": got["value"]["text"],
+            "node": got["node"],
+            "position": got["position"],
+            "stale": got["stale"],
+        }
+bugs:
+- line: 22
+  label: via='auto' rotates across uneven replicas and jumps backward in time
+  fails: monotonic reads stay non-decreasing across refreshes
+- line: 24
+  label: min_position=None ignores caller freshness token and fallback='none' serves stale data
+  fails: read-your-writes falls back to leader while lagging
+lab:
+  domain: social media
+  fixtures: [replica]
+  scenarios:
+  - name: read-your-writes falls back to leader while lagging
+    replica:
+      followers: [f1, f2]
+      seed:
+        "post:maya": {text: draft}
+    steps:
+    - request:
+        method: POST
+        path: /posts/maya
+        body: {text: launch}
+      expect:
+        status: 201
+        json_equals: {uid: maya, text: launch, pos: 1}
+    - request:
+        method: GET
+        path: /posts/maya
+        params: {min_pos: "1"}
+      expect:
+        status: 200
+        json_subset: {text: launch, node: leader, position: 1, stale: false}
+    - replicate:
+        follower: f1
+        n: 1
+    - request:
+        method: GET
+        path: /posts/maya
+        params: {min_pos: "1"}
+      expect:
+        status: 200
+        json_subset: {text: launch, node: f1, position: 1, stale: false}
+    replica_state: {leader: 1, f1: 1, f2: 0}
+  - name: monotonic reads stay non-decreasing across refreshes
+    replica:
+      followers: [f1, f2]
+      seed:
+        "post:liam": {text: draft}
+    steps:
+    - request:
+        method: POST
+        path: /posts/liam
+        body: {text: v1}
+      expect:
+        status: 201
+    - request:
+        method: POST
+        path: /posts/liam
+        body: {text: v2}
+      expect:
+        status: 201
+    - replicate:
+        follower: f1
+        n: 2
+    - request:
+        method: GET
+        path: /posts/liam
+      expect:
+        status: 200
+        json_subset: {text: v2, node: f1, position: 2}
+    - request:
+        method: GET
+        path: /posts/liam
+      expect:
+        status: 200
+        json_subset: {text: v2, node: f1, position: 2}
+    replica_state: {leader: 2, f1: 2, f2: 0}
+  - name: missing user post returns 404
+    hidden: true
+    replica:
+      followers: [f1, f2]
+      seed: {}
+    steps:
+    - request:
+        method: GET
+        path: /posts/nobody
+      expect:
+        status: 404

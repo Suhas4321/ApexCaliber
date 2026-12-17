@@ -1,0 +1,349 @@
+id: backend-m5-session-per-request
+track: backend
+module: backend-m5
+title: "SQLAlchemy sessions: one per request, clean commit and rollback"
+summary: "Open a fresh SQLAlchemy Session per request, commit once at the boundary instead of inside loops, roll back on error, and avoid DetachedInstanceError from expire_on_commit."
+tier: B
+level: builder
+fast_track: false
+position: 1
+minutes: 7
+prereqs: [dbms-m6-connection-pooling]
+legacy_ids: [backend-m5-sqlalchemy-alembic]
+as_of: "2026-12"
+sources:
+- title: 'SQLAlchemy 2.0 docs, "Session Basics" (read 16 Dec 2026)'
+  url: https://docs.sqlalchemy.org/en/20/orm/session_basics.html
+- title: 'SQLAlchemy 2.0 docs, "Transactions and Connection Management" (read 16 Dec 2026)'
+  url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+
+lifecycle: transaction
+lifecycle_note: Each request opens its own database Session and closes or rolls back before returning.
+
+question: "Your batch endpoint saves item 1, crashes on item 2, and item 1 stays in the database—while a later request accidentally commits an earlier caller's failed row. Why?"
+
+idea:
+  text: |-
+    A SQLAlchemy **`Session`** is a short-lived workspace (unit of work) backed by one database transaction, never a long-lived global object. Sharing one `Session` across requests mixes identity maps, leaks uncommitted staged rows from one failed request into another caller's `commit()`, and fails under concurrency.
+
+    Keep **one commit boundary** per logical action. Calling `session.commit()` inside a `for` loop writes partial batches to disk so an error on item 2 leaves item 1 permanently saved, and forces extra `SELECT` refreshes because `expire_on_commit=True` (the default) expires loaded attributes after every commit.
+
+    Always wrap session usage in `try / rollback / close` (or `with SessionLocal() as s:` plus `with s.begin():`), and copy or serialize fields before the session closes so `expire_on_commit` never triggers `DetachedInstanceError`.
+  figure:
+    kind: table
+    alt: "Comparison of SQLAlchemy session patterns: shared global session leaks dirty state across requests; committing inside a loop leaves partial batches and triggers re-selects; per-request Session with one commit boundary stays atomic and isolated."
+    caption: "Scope sessions per request and commit once per unit of work."
+    tables:
+    - title: "session scoping and commit boundaries"
+      columns: [pattern, on error in loop, across requests]
+      highlight: [across requests]
+      rows:
+      - cells: ["global Session", "dirty state remains", "leaks into next request"]
+      - cells: ["commit inside loop", "partial rows saved", "extra refresh queries"]
+      - cells: ["per-request + 1 commit", "full rollback", "clean isolation"]
+
+analogy:
+  text: |-
+    Think of filling out a bank deposit slip (`Session`) at a counter. You list every cheque on one slip, check the total, and stamp it once (`commit()`)—you do not stamp each line individually while hoping the last cheque clears.
+
+    If you leave half-filled lines on a shared counter clipboard with no eraser (`rollback()`), the next customer's stamp approves your rejected cheque by mistake.
+  breaks: A paper clipboard holds one sheet visibly; a SQLAlchemy `Session` holds an in-memory identity map of ORM objects and buffers `INSERT`/`UPDATE` SQL until `flush()` or `commit()`.
+
+example:
+  text: |-
+    In an e-commerce order service, `get_db()` yields a fresh `SessionLocal()` per request and calls `db.rollback()` on exceptions before `db.close()` in `finally`.
+
+    When creating an order and its line items in `POST /orders/batch`, `db.add_all(...)` stages all rows and calls `db.commit()` **once** at the end. In SQLite, inserting 2 rows in 1 transaction emits `2` inserts and `1` commit; committing inside the loop emits `2` commits and leaves row 1 behind if row 2 fails.
+  figure:
+    kind: flow
+    alt: "Request opens fresh Session, stages rows, runs validation. On success, one commit writes all rows and returns dict before close. On error, rollback discards all staged rows and finally closes Session."
+    caption: "One commit boundary at the end keeps multi-row writes atomic."
+    motion: dot
+    nodes:
+    - {id: op, label: SessionLocal(), sub: fresh per request}
+    - {id: stg, label: Stage writes, sub: add / flush in tx}
+    - {id: cmt, label: Single commit, sub: at boundary only}
+    - {id: rbk, label: Rollback + close, sub: discards on error, accent: true}
+    edges:
+    - {from: op, to: stg}
+    - {from: stg, to: cmt, label: all valid}
+    - {from: stg, to: rbk, label: any error}
+
+annotated_example:
+  title: Per-request SQLAlchemy session and batch commit
+  domain: e-commerce orders
+  lines:
+  - code: "from fastapi import Depends, FastAPI, HTTPException"
+  - code: "from sqlalchemy import Integer, String"
+  - code: "from sqlalchemy.orm import (DeclarativeBase,"
+  - code: "    Mapped, mapped_column)"
+    note: SQLAlchemy 2.x typed ORM column mappings.
+  - code: "import labdb"
+    note: Provides labdb.SessionLocal bound to the scenario database.
+  - code: "app = FastAPI()"
+  - code: "class Base(DeclarativeBase): pass"
+  - code: "class OrderRow(Base):"
+  - code: "    __tablename__ = \"orders\""
+  - code: "    id: Mapped[int] = mapped_column(Integer, primary_key=True)"
+  - code: "    sku: Mapped[str] = mapped_column(String)"
+    note: Maps order rows to the orders SQLite table.
+  - code: "def get_db():"
+    note: Opens one isolated Session per HTTP request.
+  - code: "    db = labdb.SessionLocal()"
+  - code: "    try:"
+  - code: "        yield db"
+  - code: "    except Exception:"
+    note: Discards uncommitted writes if the handler raises.
+  - code: "        db.rollback()"
+  - code: "        raise"
+  - code: "    finally:"
+  - code: "        db.close()"
+    note: Releases the connection back to the pool every time.
+  - code: "@app.post(\"/orders/batch\", status_code=201)"
+    note: Injects the per-request session into the batch route.
+  - code: "def create_batch(skus: list[str], db=Depends(get_db)):"
+  - code: "    rows = []"
+  - code: "    for sku in skus:"
+  - code: "        if sku == \"bad\":"
+    note: Any validation failure aborts before committing any row.
+  - code: "            raise HTTPException(400, detail=\"invalid sku\")"
+  - code: "        row = OrderRow(sku=sku)"
+  - code: "        db.add(row)"
+    note: Stages each row inside the single pending transaction.
+  - code: "        rows.append(row)"
+  - code: "    db.commit()"
+    note: Commits all rows together in one atomic transaction.
+  - code: "    return [{\"id\": r.id, \"sku\": r.sku} for r in rows]"
+    note: Reads attributes while db is still open before yield exits.
+
+visual:
+  intro: "Count how many SQL queries SQLAlchemy emits when inserting two rows with `expire_on_commit=True` (default) and reading `r.id` after `commit()`, versus using `expire_on_commit=False` or `with s.begin():`."
+  figure:
+    kind: bars
+    alt: "With expire_on_commit=True, inserting 2 rows and reading r.id after commit emits 2 INSERTs plus 2 refresh SELECTs (4 queries total). With expire_on_commit=False, it emits only the 2 INSERTs."
+    caption: "Exact query counts in SQLite with SQLAlchemy 2.1 in a separate install, not this repo's backend/.venv, for 2 inserted rows."
+    unit: plain
+    bars:
+    - {label: "expire=True", value: 4}
+    - {label: "expire=False", value: 2}
+  predict:
+  - prompt: "With SQLAlchemy's default `expire_on_commit=True`, your handler runs `db.add(order); db.commit()`, closes `db`, and returns the ORM object `order` directly to FastAPI without `from_attributes` serialization while `db` was open. What happens when FastAPI reads `order.sku`?"
+    choices:
+    - "SQLAlchemy raises `DetachedInstanceError` because `commit()` expired `order` and its session is closed"
+    - "SQLAlchemy automatically opens a new session and fetches `order`"
+    - "FastAPI returns an empty JSON object `{}`"
+    answer: 0
+    reveal: "By default `expire_on_commit=True` marks every attribute on `order` expired after `commit()`. Reading `order.sku` after `db.close()` tries to emit a refresh `SELECT` on a detached object and fails with `DetachedInstanceError`."
+
+real_life:
+  use: |-
+    Always create **one `Session` per request**, roll back on exceptions, and close in `finally`. Place **`commit()` once at the end** of a unit of work—never inside a `for` loop over items.
+
+    Read or serialize ORM attributes while the session is still open (or set `expire_on_commit=False` on `sessionmaker` when returning detached snapshots intentionally) so `expire_on_commit=True` never triggers extra refresh queries or `DetachedInstanceError`.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative import job endpoint, a handler looped over uploaded rows calling `db.add(row)` and `db.commit()` on each iteration. When row 47 failed a uniqueness check, rows 1 through 46 stayed committed while the endpoint returned `500`, and retrying the upload failed on row 1.
+
+      Moving `db.commit()` outside the loop and rolling back in the session dependency fixed partial imports immediately.
+
+engineer_note: 'Scope every SQLAlchemy `Session` to one request with `try/rollback/finally`, commit once per unit of work instead of inside loops, and extract response dicts before closing.'
+
+checks:
+- prompt: "Why does calling `db.commit()` inside a `for` loop break atomicity?"
+  choices:
+  - "Each `commit()` persists earlier iterations permanently, so a failure on a later item leaves a partial batch in the database"
+  - "SQLAlchemy raises `InvalidRequestError` if `commit()` runs twice in one function"
+  - "`db.commit()` clears the database table on every iteration"
+  answer: 0
+  explanation: "Committing inside a loop feels cautious, which tempts developers, yet it splits one logical batch into N separate transactions that cannot be rolled back together on error."
+- prompt: "Name the `sessionmaker(...)` boolean parameter (default `True`) that invalidates ORM object attributes after `commit()`, causing extra `SELECT`s or `DetachedInstanceError` if read after close."
+  typed:
+    accept: ["^expire_on_commit(=True)?$"]
+    show: "expire_on_commit"
+  explanation: "`expire_on_commit=True` (the default) expires attributes after `commit()` so stale reads are avoided, at the cost of a refresh `SELECT` or `DetachedInstanceError` after `db.close()`."
+
+deck:
+- level: core
+  question: How should SQLAlchemy `Session` objects be scoped in a FastAPI application?
+  weak: Create one global `Session` at startup so you don't have to pass it around.
+  s15: "Create one `Session` per request via a `yield` dependency (or `with SessionLocal() as db:`), roll back on exceptions, commit once per unit of work, and always close in `finally`."
+  s45: |-
+    A SQLAlchemy `Session` is not thread-safe and holds an identity map plus uncommitted writes for one unit of work. Sharing a global `Session` across requests causes concurrent crashes and leaks failed writes from one caller into the next caller's `commit()`. Opening a fresh `Session` per request, wrapping `yield db` in `try/except: db.rollback(); raise`, and calling `db.close()` in `finally` keeps every request isolated and returns connections cleanly to the pool.
+  followup:
+    question: When should you use `with SessionLocal.begin() as db:` instead of manual `commit()`/`rollback()`?
+    answer: "`SessionLocal.begin()` automatically starts a transaction, commits on clean block exit, rolls back on any exception, and closes the session—ideal for simple single-transaction handlers."
+- level: why
+  question: What does SQLAlchemy's default `expire_on_commit=True` do, and why can it surprise FastAPI routes?
+  weak: It deletes rows from the database after commit.
+  s15: "It marks in-memory ORM attributes expired after `commit()`, so reading them triggers extra `SELECT` queries—or raises `DetachedInstanceError` if the session has already closed."
+  s45: |-
+    After `db.commit()`, `expire_on_commit=True` clears cached column values on ORM instances in case database triggers or defaults modified them. If you access `obj.id` or `obj.name` after `commit()`, SQLAlchemy silently runs a refresh `SELECT` (adding extra queries), and if `db.close()` already ran, accessing any attribute raises `DetachedInstanceError`. Serialize to a dict or Pydantic DTO while the session is open, or configure `expire_on_commit=False` when appropriate.
+  followup:
+    question: Does `expire_on_commit=False` prevent `db.commit()` from saving changes to the database?
+    answer: No—it still writes and commits everything to the database; it simply keeps the Python attributes populated in memory instead of forcing a refresh query on next access.
+- level: tradeoff
+  question: What is the trade-off of `expire_on_commit=False` vs `expire_on_commit=True`?
+  weak: "`expire_on_commit=False` is always faster."
+  s15: "`expire_on_commit=False` avoids extra refresh `SELECT`s and `DetachedInstanceError` after commit, yet leaves stale Python values if DB triggers or later transactions update the row while the same session stays open."
+  s45: |-
+    Keeping the default `expire_on_commit=True` protects long-lived multi-transaction sessions from reading stale in-memory attributes after a commit, since the next attribute read re-fetches current DB state. In request-scoped FastAPI handlers that commit once at the end and immediately serialize responses, those extra refresh `SELECT`s waste round trips and risk `DetachedInstanceError` after `close()`, making `expire_on_commit=False` or eager dict serialization before close cleaner.
+  followup:
+    question: Why does `labdb` expose synchronous `SessionLocal` rather than `AsyncSession`?
+    answer: SQLite uses in-process file/memory calls without an async driver here, and synchronous `Session` in plain `def` FastAPI routes runs safely in AnyIO's threadpool.
+
+docs_card:
+  title: SQLAlchemy 2.x Session & Transaction Lifecycle
+  as_of: "2026-12"
+  entries:
+  - signature: "sessionmaker(bind=None, *, autoflush=True, expire_on_commit=True)"
+    params:
+    - name: bind
+      meaning: Engine or Connection bound to each constructed `Session`.
+    - name: expire_on_commit
+      meaning: When True (default), expires ORM attributes after `commit()` so next access refreshes from DB.
+    gotcha: "Accessing attributes after `session.close()` with `expire_on_commit=True` raises `DetachedInstanceError`."
+    url: https://docs.sqlalchemy.org/en/20/orm/session_basics.html
+  - signature: "with SessionLocal() as session: ... session.commit() / session.rollback()"
+    params:
+    - name: commit / rollback
+      meaning: Persists staged changes atomically or discards pending writes and ends the transaction.
+    gotcha: "Never share one `Session` across requests or commit inside a `for` loop over batch items."
+    url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+
+resources:
+- title: 'SQLAlchemy 2.0 docs, "Session Basics" (read 16 Dec 2026)'
+  url: https://docs.sqlalchemy.org/en/20/orm/session_basics.html
+  kind: docs
+  level: builder
+  minutes: 12
+- title: 'SQLAlchemy 2.0 docs, "Transactions and Connection Management" (read 16 Dec 2026)'
+  url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+  kind: docs
+  level: builder
+  minutes: 10
+
+deeper:
+  summary: Plain `def` routes with sync `SessionLocal`, `flush()` vs `commit()`, and `Session.begin()`.
+  minutes: 3
+  text: |-
+    **Sync `Session` in FastAPI.** When using synchronous SQLAlchemy (`labdb.SessionLocal`), declare routes and `yield` dependencies with plain `def` (not `async def`) so FastAPI runs them on the worker threadpool rather than blocking the event loop.
+
+    **`flush()` vs `commit()`.** `session.flush()` sends pending `INSERT`/`UPDATE` SQL to the database inside the current transaction (populating auto-increment `id`s) without committing, so a later `rollback()` still undoes everything.
+
+practice:
+  signals:
+  - when: 'module-level `db = SessionLocal()` shared across requests'
+    think: dirty state leaks across requests
+  - when: '`db.commit()` inside a `for` loop creating batch rows'
+    think: partial batch persisted on error
+  - when: '`yield db` dependency has no `except` rollback block'
+    think: failed transaction state lingers
+  - when: 'ORM model returned after session closed without `expire_on_commit=False`'
+    think: DetachedInstanceError or extra refresh SELECT
+  patterns: [storage-indexing-query]
+  asked: [lab-session-clinic-appointments, lab-session-pr-payouts]
+  first: lab-session-clinic-appointments
+  labs:
+    transfer: lab-session-clinic-appointments
+    review: lab-session-pr-payouts
+format: v3.1
+worked_scenario:
+  domain: newsletter signups
+  story:
+    label: illustrative
+    text: |-
+      A newsletter tool imported a list of signups and committed after every row. When row 3 repeated an email, the import stopped with an error. Rows 1 and 2 stayed saved, so a retry of the fixed file failed on row 1.
+
+      The program below imports the same three rows twice: committing per row, and committing once.
+  goal: "Import three emails where the third repeats the first, committing per row and committing once."
+  code: |-
+    import sqlalchemy as sa
+    from sqlalchemy import orm
+
+    class Base(orm.DeclarativeBase):
+        pass
+
+    class Subscriber(Base):
+        __tablename__ = "subscribers"
+        email: orm.Mapped[str] = orm.mapped_column(primary_key=True)
+
+    rows = ["a@example.com", "b@example.com", "a@example.com"]
+
+    def import_rows(commit_each):
+        engine = sa.create_engine("sqlite://")
+        Base.metadata.create_all(engine)
+        with orm.Session(engine) as db:  # one session per request
+            try:
+                for email in rows:
+                    db.add(Subscriber(email=email))
+                    db.flush()  # the INSERT is sent here
+                    if commit_each:
+                        db.commit()
+                db.commit()
+                return ["201 imported", rows]
+            except sa.exc.IntegrityError:
+                db.rollback()  # undoes everything not yet committed
+            saved = db.scalars(sa.select(Subscriber.email)).all()
+            return ["409 duplicate", saved]
+
+    def main():
+        return {"commit per row": import_rows(commit_each=True),
+                "commit once": import_rows(commit_each=False)}
+
+  walkthrough:
+  - line: 16
+    note: "One `Session` serves the whole request, and `with` closes it at the end, whatever happens."
+  - line: 20
+    note: "`flush()` sends the `INSERT` inside the open transaction. Nothing is permanent until `commit()`."
+  - line: 22
+    note: "Committing per row makes each row permanent on its own, so a later failure can't undo it."
+  - line: 26
+    note: "The repeated email raises `IntegrityError`, and `rollback()` undoes every row since the last commit."
+  - line: 31
+    note: "Per row, two rows stayed saved and the import is half done. Committing once saved nothing, so the fixed file can be imported again."
+practice_scenario:
+  domain: school library import
+  story:
+    label: illustrative
+    text: |-
+      A school library imports book barcodes in batches. A barcode that appears twice stops the import, and the librarian wants to know how many books stayed saved.
+  task: |-
+    Write `saved_after_import(rows, commit_every)`. Rows are added in order, and a row that repeats an earlier barcode fails, which rolls back every row since the last commit.
+
+    The import commits after every `commit_every` rows, or only once at the end when `commit_every` is 0. Return how many rows stay saved.
+  function:
+    name: saved_after_import
+    params: [rows, commit_every]
+  starter: |-
+    def saved_after_import(rows, commit_every):
+        return len(set(rows))
+  tests:
+  - name: commit per row
+    args: [["b1", "b2", "b1", "b3"], 1]
+    expected: 2
+  - name: commit once
+    args: [["b1", "b2", "b1", "b3"], 0]
+    expected: 0
+  - name: commit every two rows
+    args: [["b1", "b2", "b3", "b4", "b2"], 2]
+    expected: 4
+  - name: no repeats, final commit saves all
+    args: [["b1", "b2", "b3"], 2]
+    expected: 3
+  - name: an empty file
+    args: [[], 0]
+    expected: 0
+  hints:
+  - "Keep a count of rows that a commit made permanent, apart from the rows added so far."
+  - "When no barcode repeats, the final commit saves every row."
+  solution: |-
+    def saved_after_import(rows, commit_every):
+        seen, saved = set(), 0
+        for count, row in enumerate(rows, start=1):
+            if row in seen:
+                return saved
+            seen.add(row)
+            if commit_every and count % commit_every == 0:
+                saved = count
+        return len(rows)

@@ -1,0 +1,233 @@
+slug: lab-indexes-pr-saas
+lc: 9862
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch three indexing anti-patterns in a multi-tenant SaaS PR: indexing a low-cardinality boolean column, wrapping an indexed column in lower(), and using a leading wildcard LIKE '%x'."
+  brute_force: "Checking only that GET /users/by-email returns the user row."
+  brute_force_complexity: "Forces full table scans across every tenant on both exact email lookup and prefix search."
+  key_insight: "Index (tenant_id, email), normalize email in Python instead of SQL lower(email), and replace LIKE '%x' with prefix range bounds (email >= :lo AND email < :hi)."
+  real_world: "Multi-tenant SaaS user directories looking up accounts by tenant and email."
+statement:
+  clean: |-
+    An AI-assisted pull request adds user lookup and search endpoints with an index to a multi-tenant SaaS API (illustrative). Read the diff, flag the risky lines, and patch the file so every query plan and lookup check passes.
+  oa_story: |-
+    Illustrative PR review: a SaaS user directory added an index yet still performed full table scans under load because of how the index and WHERE predicates were written.
+  trigger_keywords:
+  - "user lookup"
+  - "query plan"
+  examples:
+  - input: 'GET /users/by-email?tenant_id=t1&email=Asha@Example.com'
+    output: '200 OK [{"id": 1, "tenant_id": "t1", "email": "asha@example.com"}]'
+    explanation: Normalizing email before querying lets SQLite seek using idx_users_tenant_email.
+  constraints:
+  - "The query plan for exact tenant + email lookup uses a covering index on (tenant_id, email)"
+  - "Both the exact email query and the prefix search query in /_plans execute as index seeks (SEARCH users USING) rather than table scans"
+  - "Case-insensitive exact lookup (Asha@Example.com) and prefix search (prefix=ash) return the matching rows"
+constraint_quiz:
+  prompt: Why did `WHERE tenant_id = :tid AND lower(email) = :email` scan instead of seeking an index on `(tenant_id, email)`?
+  options:
+  - "Because applying `lower(...)` to the column hides the sorted `email` keys from the B-tree index"
+  - "Because SQLite cannot index `email` strings containing `@`"
+  - "Because `tenant_id` must come after `email`"
+  answer: 0
+  explanation: "Normalize the user's input string in Python (`email.strip().lower()`) and compare `email = :email` directly so the planner seeks the B-tree."
+pattern_quiz:
+  prompt: Why did `email LIKE '%...'` fail to seek on `(tenant_id, email)`?
+  options:
+  - "A leading wildcard `%` matches arbitrary prefixes, so matching strings are scattered across the entire sorted index instead of one range"
+  - "SQLite forbids `LIKE` on `TEXT` columns"
+  - "`LIKE` always requires three arguments"
+  answer: 0
+  explanation: "Replacing leading-wildcard `LIKE` with a half-open prefix range (`email >= :lo AND email < :hi`) lets the B-tree seek straight to the prefix."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI
+  from sqlalchemy import text
+  import labdb
+
+  app = FastAPI()
+
+  with labdb.engine.begin() as _conn:
+      _conn.execute(text("CREATE INDEX IF NOT EXISTS idx_users_active ON users (active)"))
+
+  EMAIL_SQL = "SELECT tenant_id, email FROM users WHERE tenant_id = :tid AND lower(email) = :email"
+  PREFIX_SQL = "SELECT tenant_id, email FROM users WHERE tenant_id = :tid AND email LIKE :pat"
+
+
+  @app.get("/users/by-email")
+  def by_email(tenant_id: str, email: str):
+      with labdb.SessionLocal() as s:
+          rows = s.execute(text(EMAIL_SQL), {"tid": tenant_id, "email": email.lower()}).mappings().all()
+          return [dict(r) for r in rows]
+
+
+  @app.get("/users/prefix")
+  def by_prefix(tenant_id: str, prefix: str):
+      pat = f"%{prefix.lower()}%"
+      with labdb.SessionLocal() as s:
+          rows = s.execute(text(PREFIX_SQL), {"tid": tenant_id, "pat": pat}).mappings().all()
+          return [dict(r) for r in rows]
+
+
+  @app.get("/_plans")
+  def check_plans():
+      params = {"tid": "t1", "email": "asha@example.com", "lo": "a", "hi": "b", "pat": "%a%"}
+      with labdb.SessionLocal() as s:
+          p1 = " | ".join(str(x) for x in s.execute(text(f"EXPLAIN QUERY PLAN {EMAIL_SQL}"), params).fetchall())
+          p2 = " | ".join(str(x) for x in s.execute(text(f"EXPLAIN QUERY PLAN {PREFIX_SQL}"), params).fetchall())
+      return {"email_seeks": "SEARCH users USING" in p1, "prefix_seeks": "SEARCH users USING" in p2}
+hints:
+- "Check the query plans in `/_plans` and compare the indexed columns and `WHERE` predicates against the constraints."
+- "Read the SQLAlchemy Indexes and Query Plans entries in the Docs tab."
+- "Create `idx_users_tenant_email` on `users (tenant_id, email)`, replace `lower(email) = :email` in `EMAIL_SQL` with `email = :email` (normalizing in Python), and replace `LIKE :pat` in `PREFIX_SQL` with `email >= :lo AND email < :hi` (where `hi` increments the last character of `lo`)."
+solution:
+  code: |
+    from fastapi import FastAPI
+    from sqlalchemy import text
+    import labdb
+
+    app = FastAPI()
+
+    with labdb.engine.begin() as _conn:
+        _conn.execute(text("CREATE INDEX IF NOT EXISTS idx_users_tenant_email ON users (tenant_id, email)"))
+
+    EMAIL_SQL = "SELECT tenant_id, email FROM users WHERE tenant_id = :tid AND email = :email"
+    PREFIX_SQL = "SELECT tenant_id, email FROM users WHERE tenant_id = :tid AND email >= :lo AND email < :hi"
+
+
+    @app.get("/users/by-email")
+    def by_email(tenant_id: str, email: str):
+        with labdb.SessionLocal() as s:
+            rows = s.execute(text(EMAIL_SQL), {"tid": tenant_id, "email": email.strip().lower()}).mappings().all()
+            return [dict(r) for r in rows]
+
+
+    @app.get("/users/prefix")
+    def by_prefix(tenant_id: str, prefix: str):
+        lo = prefix.strip().lower()
+        hi = lo[:-1] + chr(ord(lo[-1]) + 1) if lo else "\uffff"
+        with labdb.SessionLocal() as s:
+            rows = s.execute(text(PREFIX_SQL), {"tid": tenant_id, "lo": lo, "hi": hi}).mappings().all()
+            return [dict(r) for r in rows]
+
+
+    @app.get("/_plans")
+    def check_plans():
+        params = {"tid": "t1", "email": "asha@example.com", "lo": "a", "hi": "b", "pat": "%a%"}
+        with labdb.SessionLocal() as s:
+            p1 = " | ".join(str(x) for x in s.execute(text(f"EXPLAIN QUERY PLAN {EMAIL_SQL}"), params).fetchall())
+            p2 = " | ".join(str(x) for x in s.execute(text(f"EXPLAIN QUERY PLAN {PREFIX_SQL}"), params).fetchall())
+        return {"email_seeks": "SEARCH users USING" in p1, "prefix_seeks": "SEARCH users USING" in p2}
+  explanation: "Indexing `(tenant_id, email)`, removing `lower(...)` from the indexed column in SQL, and replacing leading-wildcard `LIKE` with a half-open range (`>= :lo AND < :hi`) turns all lookups into covering index seeks."
+  time: O(log N)
+  space: O(N)
+pitch_script: "I fixed three indexing mistakes in the SaaS PR: replaced the low-cardinality index on `(active)` with `(tenant_id, email)`, removed `lower(email)` from `EMAIL_SQL`, and replaced leading-wildcard `LIKE` with a prefix range `email >= :lo AND email < :hi` so every query executes as a covering index seek."
+twist:
+  lc: 9861
+  title: Build a logistics shipments covering index and summary endpoints
+  why: Designing composite index column order from scratch complements spotting anti-patterns in PRs.
+review:
+  base_code: |
+    from fastapi import FastAPI
+    from sqlalchemy import text
+    import labdb
+
+    app = FastAPI()
+
+    with labdb.engine.begin() as _conn:
+        _conn.execute(text("CREATE INDEX IF NOT EXISTS idx_users_tenant_email ON users (tenant_id, email)"))
+
+    EMAIL_SQL = "SELECT tenant_id, email FROM users WHERE tenant_id = :tid AND email = :email"
+    PREFIX_SQL = "SELECT tenant_id, email FROM users WHERE tenant_id = :tid AND email >= :lo AND email < :hi"
+
+
+    @app.get("/users/by-email")
+    def by_email(tenant_id: str, email: str):
+        with labdb.SessionLocal() as s:
+            rows = s.execute(text(EMAIL_SQL), {"tid": tenant_id, "email": email.strip().lower()}).mappings().all()
+            return [dict(r) for r in rows]
+
+
+    @app.get("/users/prefix")
+    def by_prefix(tenant_id: str, prefix: str):
+        lo = prefix.strip().lower()
+        hi = lo[:-1] + chr(ord(lo[-1]) + 1) if lo else "\uffff"
+        with labdb.SessionLocal() as s:
+            rows = s.execute(text(PREFIX_SQL), {"tid": tenant_id, "lo": lo, "hi": hi}).mappings().all()
+            return [dict(r) for r in rows]
+
+
+    @app.get("/_plans")
+    def check_plans():
+        params = {"tid": "t1", "email": "asha@example.com", "lo": "a", "hi": "b", "pat": "%a%"}
+        with labdb.SessionLocal() as s:
+            p1 = " | ".join(str(x) for x in s.execute(text(f"EXPLAIN QUERY PLAN {EMAIL_SQL}"), params).fetchall())
+            p2 = " | ".join(str(x) for x in s.execute(text(f"EXPLAIN QUERY PLAN {PREFIX_SQL}"), params).fetchall())
+        return {"email_seeks": "SEARCH users USING" in p1, "prefix_seeks": "SEARCH users USING" in p2}
+bugs:
+- line: 8
+  label: Low-cardinality index on (active) instead of (tenant_id, email)
+  fails: covering index exists on tenant and email
+- line: 10
+  label: Function lower(email) on indexed column prevents index seek
+  fails: email query uses index seek
+- line: 11
+  label: Leading wildcard LIKE '%...' prevents index seek
+  fails: prefix query uses index seek
+lab:
+  domain: multi-tenant saas
+  fixtures: [sqlite]
+  schema_sql: |
+    CREATE TABLE users (
+        id INTEGER PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        email TEXT NOT NULL,
+        active INTEGER NOT NULL
+    );
+  seed_sql: |
+    INSERT INTO users (id, tenant_id, email, active) VALUES
+      (1, 't1', 'asha@example.com', 1),
+      (2, 't1', 'ravi@example.com', 1),
+      (3, 't2', 'asha@other.com',   1);
+  rules: []
+  scenarios:
+  - name: covering index exists on tenant and email
+    steps:
+    - request:
+        method: GET
+        path: /users/by-email
+        params: {tenant_id: t1, email: Asha@Example.com}
+      expect:
+        status: 200
+        json_equals:
+        - {tenant_id: t1, email: asha@example.com}
+    query_plan:
+    - sql: SELECT tenant_id, email FROM users WHERE tenant_id = 't1' AND email = 'asha@example.com'
+      contains: USING COVERING INDEX idx_users_tenant_email
+  - name: email query uses index seek
+    steps:
+    - request:
+        method: GET
+        path: /_plans
+      expect:
+        status: 200
+        json_subset: {email_seeks: true}
+  - name: prefix query uses index seek
+    steps:
+    - request:
+        method: GET
+        path: /users/prefix
+        params: {tenant_id: t1, prefix: ash}
+      expect:
+        status: 200
+        json_equals:
+        - {tenant_id: t1, email: asha@example.com}
+    - request:
+        method: GET
+        path: /_plans
+      expect:
+        status: 200
+        json_subset: {prefix_seeks: true}

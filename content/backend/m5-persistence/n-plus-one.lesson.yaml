@@ -1,0 +1,338 @@
+id: backend-m5-n-plus-one
+track: backend
+module: backend-m5
+title: "Fixing ORM N+1 queries with selectinload and joinedload"
+summary: "ORM lazy loading fires one extra SELECT per parent inside your serializer loop, turning a list route into N+1 round trips. Eager-load with selectinload or joinedload and enforce max_queries in tests."
+tier: B
+level: builder
+fast_track: true
+position: 3
+minutes: 7
+prereqs: [dbms-m6-n-plus-one]
+see_also: [dbms-m6-n-plus-one]
+as_of: "2026-12"
+sources:
+- title: 'SQLAlchemy 2.0 docs, "Relationship Loading Techniques" (read 16 Dec 2026)'
+  url: https://docs.sqlalchemy.org/en/20/orm/queryguide/relationships.html
+- title: 'SQLAlchemy 2.0 docs, "Session Basics" (read 16 Dec 2026)'
+  url: https://docs.sqlalchemy.org/en/20/orm/session_basics.html
+
+lifecycle: transaction
+lifecycle_note: Eager loading runs inside the database query step before serialization iterates over child lists.
+
+question: "Your endpoint fetches 50 orders in one query and takes a full second to return JSON. Every single logged SQL query takes under 1 ms—so why is the route slow?"
+
+idea:
+  text: |-
+    By default, SQLAlchemy relationships use **lazy loading** (`lazy='select'`). Fetching `N` parent rows emits `1` query, and then reading `order.items` inside your response loop silently fires `1` extra `SELECT` per parent—making **`N + 1` queries** in total.
+
+    Over a network connection, `51` tiny round trips stall far longer than one batch fetch, and under `async` ORM setups lazy loading fails outright (`MissingGreenlet`). The fix is **eager loading** declared on the `select(...)` statement.
+
+    For **one-to-many** collections (`Order.items`), prefer **`selectinload(Order.items)`**: SQLAlchemy sends `1` query for parents and `1` second `WHERE order_id IN (...)` query for all children—`2` queries total regardless of `N`, without duplicating parent rows like a `LEFT OUTER JOIN`.
+  figure:
+    kind: table
+    alt: "ORM loading strategies for 5 orders with items: default lazy load sends 6 queries (1 + 5); selectinload sends 2 queries (parents plus IN batch); joinedload sends 1 joined query with unique() deduplication."
+    caption: "Query counts for 5 parent rows with child collections."
+    tables:
+    - title: "SQLAlchemy loading options"
+      columns: [option, queries for 5 parents, best for]
+      highlight: [queries for 5 parents]
+      rows:
+      - cells: ["default (lazy)", "6 (1 + N)", "never inside loops"]
+      - cells: ["selectinload(Rel)", "2 (constant)", "one-to-many collections"]
+      - cells: ["joinedload(Rel)", "1 (+ .unique())", "many-to-one single parent"]
+
+analogy:
+  text: |-
+    Imagine an office receptionist handing out morning courier parcels for 50 employees. Instead of checking the mail room once with the full list of 50 IDs, the receptionist walks down the hall to fetch one employee's parcel, walks back, then walks back again 49 more times (`N + 1` trips).
+
+    `selectinload` writes all 50 IDs on one slip (`WHERE id IN (...)`) and brings back every parcel in a single second trip (`2` trips total, whether there are 5 employees or 500).
+  breaks: Hallway walks take seconds; in-process SQLite queries run in microseconds locally, so N+1 bugs hide in unit tests unless you assert a `max_queries` budget.
+
+example:
+  text: |-
+    In an e-commerce orders API, `Order` has a `relationship` to `OrderItem`. Loading `5` orders and formatting `[{"id": o.id, "items": len(o.items)} for o in orders]` emits `6` queries with lazy loading (`1 + 5`), versus `2` queries with `select(Order).options(selectinload(Order.items))`.
+
+    Even for `500` orders, `selectinload` still runs `2` queries (or small IN-chunk batches) instead of `501`.
+  figure:
+    kind: bars
+    alt: "Total SQL queries emitted for 50 orders with items: lazy loading runs 51 queries, while selectinload runs 2 queries."
+    caption: "Verified ORM query counts for 50 parent records."
+    unit: plain
+    bars:
+    - {label: "lazy (50 rows)", value: 51}
+    - {label: "selectinload", value: 2}
+
+annotated_example:
+  title: Eager-loading order items with selectinload
+  domain: e-commerce orders
+  lines:
+  - code: "from fastapi import FastAPI"
+  - code: "from sqlalchemy import ForeignKey, Integer, String, select"
+  - code: "from sqlalchemy.orm import (DeclarativeBase, Mapped,"
+  - code: "    mapped_column, relationship, selectinload)"
+  - code: "import labdb"
+    note: Exposes SessionLocal and tracks query count in labdb.stats.
+  - code: "app = FastAPI()"
+  - code: "class Base(DeclarativeBase): pass"
+  - code: "class Order(Base):"
+    note: Parent ORM model mapped to the orders table.
+  - code: "    __tablename__ = \"orders\""
+  - code: "    id: Mapped[int] = mapped_column(Integer, primary_key=True)"
+  - code: "    items: Mapped[list[\"Item\"]] = relationship("
+  - code: "        back_populates=\"order\")"
+    note: Default relationship loads lazily when accessed unless overridden.
+  - code: "class Item(Base):"
+    note: Child ORM model linked by foreign key order_id.
+  - code: "    __tablename__ = \"items\""
+  - code: "    id: Mapped[int] = mapped_column(Integer, primary_key=True)"
+  - code: "    order_id: Mapped[int] = mapped_column("
+  - code: "        ForeignKey(\"orders.id\"))"
+    note: Foreign key used by selectinload's WHERE order_id IN query.
+  - code: "    sku: Mapped[str] = mapped_column(String)"
+  - code: "    order: Mapped[\"Order\"] = relationship("
+  - code: "        back_populates=\"items\")"
+  - code: "@app.get(\"/orders\")"
+    note: Loads orders and all items in 2 constant queries.
+  - code: "def list_orders():"
+  - code: "    stmt = select(Order).options("
+    note: Attaches selectinload option to prefetch all child items.
+  - code: "        selectinload(Order.items)).order_by(Order.id)"
+  - code: "    with labdb.SessionLocal() as s:"
+  - code: "        orders = s.scalars(stmt).all()"
+    note: Executes 1 parent SELECT plus 1 WHERE order_id IN (...) SELECT.
+  - code: "        return [{\"id\": o.id, \"n\": len(o.items)} for o in orders]"
+    note: Iterating o.items now hits memory with zero extra queries.
+
+visual:
+  intro: "Trace how `selectinload(Order.items)` splits loading `5` orders and their items into two SQL statements before serialization runs."
+  figure:
+    kind: flow
+    alt: "s.scalars(stmt) runs Query 1 (SELECT orders), collects parent IDs [1..5], immediately runs Query 2 (SELECT items WHERE order_id IN (1..5)), and populates every o.items in memory before the serializer loop."
+    caption: "2 queries regardless of whether there are 5 orders or 100."
+    motion: dot
+    nodes:
+    - {id: q1, label: Query 1, sub: SELECT orders}
+    - {id: ids, label: Collect IDs, sub: "[1, 2, 3, 4, 5]"}
+    - {id: q2, label: Query 2, sub: "WHERE order_id IN", accent: true}
+    - {id: ser, label: Serialize loop, sub: "0 extra queries"}
+    edges:
+    - {from: q1, to: ids}
+    - {from: ids, to: q2}
+    - {from: q2, to: ser}
+  predict:
+  - prompt: "A table holds `6` doctors and `18` appointments (`3` per doctor). A `GET /doctors` handler fetches `s.scalars(select(Doctor)).all()` without `.options(...)`, then builds `[{'name': d.name, 'appts': len(d.appointments)} for d in doctors]`. How many SQL queries execute?"
+    choices:
+    - "`7` queries (`1` for doctors plus `6` lazy queries inside the loop)"
+    - "`2` queries"
+    - "`19` queries"
+    answer: 0
+    reveal: "The initial `select(Doctor)` runs `1` query. Each time the list comprehension touches `d.appointments` for one of the `6` doctors, SQLAlchemy lazy-loads that doctor's appointments—`1 + 6 = 7` queries."
+
+real_life:
+  use: |-
+    Attach **`.options(selectinload(...))`** for one-to-many collections and **`.options(joinedload(...))`** (with `.unique()` when returning scalars) for many-to-one references whenever a serializer or DTO reads related attributes.
+
+    Enforce **`max_queries`** assertions in API tests (just like `labdb.stats.queries`), because N+1 storms look fast against small local SQLite datasets and only blow up in production under real row counts and network latency.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative clinic schedule endpoint, listing 40 doctors with their daily appointments ran cleanly in dev with 3 seeded doctors (`4` queries). On launch day with 120 active doctors, every page load fired `121` sequential queries and saturated the database connection pool.
+
+      Adding `.options(selectinload(Doctor.appointments))` dropped every request to `2` constant queries.
+
+engineer_note: 'Never rely on ORM lazy loading inside loops—declare `selectinload` (one-to-many) or `joinedload` (many-to-one) on the query and guard hot routes with `max_queries` tests.'
+
+checks:
+- prompt: "Why is `selectinload` usually preferred over `joinedload` for one-to-many collections (`Doctor.appointments`)?"
+  choices:
+  - "`selectinload` runs a second `WHERE fk IN (...)` query instead of duplicating parent columns across every child row in a `LEFT OUTER JOIN`"
+  - "`joinedload` cannot load child lists in SQLAlchemy"
+  - "`selectinload` sends 0 SQL queries to the database"
+  answer: 0
+  explanation: "`joinedload` works too (if you call `.unique()`), which tempts learners, yet a `JOIN` repeats parent row data for every child row and breaks `LIMIT` on parents. `selectinload` keeps parent pagination clean in `2` queries."
+- prompt: "Name the SQLAlchemy ORM loader option (`sqlalchemy.orm`) that loads child collections in a second `WHERE parent_id IN (...)` query."
+  typed:
+    accept: ["^selectinload(\\(\\))?$"]
+    show: "selectinload"
+  explanation: "Passing `select(Parent).options(selectinload(Parent.children))` executes 1 query for parents and 1 `IN` query for all children."
+
+deck:
+- level: core
+  question: What is the ORM N+1 query problem and how do you fix it in SQLAlchemy 2.x?
+  weak: It means querying the wrong table N times.
+  s15: "N+1 happens when 1 query loads N parents and a loop triggers 1 lazy `SELECT` per parent. Fix it with `.options(selectinload(...))` for collections or `.options(joinedload(...))` for single-object links."
+  s45: |-
+    When an ORM relationship defaults to lazy loading, accessing `parent.children` inside a response serializer fires a hidden `SELECT` for each parent object—1 query plus N child queries. Over a network database, N+1 multiplies round-trip latency and holds connections longer. Attaching `selectinload(Parent.children)` to `select(Parent)` issues 1 query for parents and 1 `WHERE fk IN (...)` query for all children, dropping N+1 to 2 queries.
+  followup:
+    question: What happens in `sqlalchemy.orm` if you use `joinedload` on a collection and forget `.unique()`?
+    answer: SQLAlchemy 2.x raises `InvalidRequestError` telling you to call `.unique()` on the `Result` when eager-loading collections via joins so duplicate parent rows collapse properly.
+- level: why
+  question: Why do N+1 queries often pass code review and local tests undetected?
+  weak: Because local SQLite databases ignore lazy loading.
+  s15: "Dev seed data has 2–3 parents and runs in-process over zero network latency, so 4 fast queries feel instant—until production hits 200 rows over real network round trips."
+  s45: |-
+    With 3 test rows on localhost, 4 tiny queries finish in under a millisecond and show no visible lag. In production, 200 rows turn into 201 sequential network round trips to PostgreSQL, adding tens or hundreds of milliseconds per page and starving the connection pool. Adding automated query-count budgets (`max_queries`) in tests catches N+1 regressions immediately.
+  followup:
+    question: How can you force SQLAlchemy to raise an error immediately if code ever triggers accidental lazy loading?
+    answer: Set `lazy="raise"` (or `raiseload("*")`) on the relationship or query so unintended attribute access raises `InvalidRequestError` in tests instead of firing hidden SQL.
+- level: tradeoff
+  question: When should you choose `joinedload` vs `selectinload`?
+  weak: Always use `joinedload` because 1 query is always better than 2.
+  s15: "Use `joinedload` for many-to-one (`order.customer`) where each row has at most one parent; use `selectinload` for one-to-many collections (`order.items`) to avoid Cartesian row multiplication and broken `LIMIT`."
+  s45: |-
+    Joining a single parent (`many-to-one`) adds one set of columns per row with zero duplicate parents and completes in 1 round trip. Joining a one-to-many collection repeats the parent columns for every child row—and if you combine `joinedload` with `LIMIT 10` on the outer query without a subquery, SQL `LIMIT` slices child rows instead of parents. `selectinload` keeps parent pagination exact and transfers no duplicated parent data across 2 queries.
+  followup:
+    question: What happens if `selectinload` loads 5,000 parents in one call?
+    answer: SQLAlchemy automatically chunks the `IN (...)` list (500 IDs per batch by default) so it never exceeds database bind-parameter limits.
+
+docs_card:
+  title: SQLAlchemy 2.x Relationship Eager Loading
+  as_of: "2026-12"
+  entries:
+  - signature: "selectinload(*keys, recursion_depth=None, chunksize=None)"
+    params:
+    - name: keys
+      meaning: Relationship attribute(s) to load via a batched `WHERE fk IN (...)` query.
+    - name: chunksize
+      meaning: Optional max IDs per `IN` batch (defaults to 500).
+    gotcha: "Preferred for one-to-many collections; keeps `LIMIT` on parent rows exact."
+    url: https://docs.sqlalchemy.org/en/20/orm/queryguide/relationships.html
+  - signature: "joinedload(*keys)"
+    params:
+    - name: keys
+      meaning: Relationship attribute(s) to load in the same query via `LEFT OUTER JOIN`.
+    gotcha: "Call `.unique()` on `s.scalars(stmt)` when using `joinedload` with collection relationships."
+    url: https://docs.sqlalchemy.org/en/20/orm/queryguide/relationships.html
+
+resources:
+- title: 'SQLAlchemy 2.0 docs, "Relationship Loading Techniques" (read 16 Dec 2026)'
+  url: https://docs.sqlalchemy.org/en/20/orm/queryguide/relationships.html
+  kind: docs
+  level: builder
+  minutes: 15
+
+deeper:
+  summary: "`raiseload`, nested `selectinload(...).selectinload(...)`, and `subqueryload`."
+  minutes: 2
+  text: |-
+    **Chaining eager loads.** You can chain `selectinload(Order.items).joinedload(Item.product)` to load two hops in constant query count without lazy queries.
+
+    **`raiseload` as a guardrail.** Adding `.options(raiseload("*"))` or `lazy="raise"` turns silent N+1 regressions into loud test failures.
+
+practice:
+  signals:
+  - when: 'ORM list route accesses `row.children` inside a `for` loop with no `.options(...)`'
+    think: N+1 lazy loading; add selectinload
+  - when: 'endpoint query count scales linearly with seeded parent row count'
+    think: N+1 loop; enforce max_queries test
+  - when: '`joinedload` used on one-to-many collection alongside `LIMIT`'
+    think: limit counts joined child rows; use selectinload
+  - when: 'async SQLAlchemy raises `MissingGreenlet` reading a relationship'
+    think: implicit lazy load disallowed; eager load upfront
+  patterns: [storage-indexing-query]
+  asked: [lab-nplusone-clinic-doctors, lab-nplusone-pr-manifests]
+  first: lab-nplusone-clinic-doctors
+  labs:
+    transfer: lab-nplusone-clinic-doctors
+    review: lab-nplusone-pr-manifests
+format: v3.1
+worked_scenario:
+  domain: online shop orders
+  story:
+    label: illustrative
+    text: |-
+      A shop's order history page listed orders with their items. In testing with five orders it felt fast. In production, a customer with 300 orders made the page send 301 queries.
+
+      The program below loads five orders and counts the SQL statements, first with lazy loading, then with `selectinload`.
+  goal: "Load five orders, read their items, and count the queries with lazy loading and with `selectinload`."
+  code: |-
+    import sqlalchemy as sa
+    from sqlalchemy import orm
+
+    class Base(orm.DeclarativeBase):
+        id: orm.Mapped[int] = orm.mapped_column(primary_key=True)
+
+    class Order(Base):
+        __tablename__ = "orders"
+        items: orm.Mapped[list["Item"]] = orm.relationship()
+
+    class Item(Base):
+        __tablename__ = "items"
+        order_id = orm.mapped_column(sa.ForeignKey("orders.id"))
+
+    engine = sa.create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with orm.Session(engine) as db, db.begin():
+        db.add_all([Order(items=[Item()]) for _ in range(5)])
+    sent = []  # every SQL statement sent from here on
+    sa.event.listen(engine, "before_cursor_execute",
+                    lambda *call: sent.append(call[2]))
+
+    def schedule(query):
+        sent.clear()
+        with orm.Session(engine) as db:
+            items = [len(o.items) for o in db.scalars(query)]
+        return {"items": items, "queries": len(sent)}
+
+    def main():
+        lazy = sa.select(Order)
+        eager = lazy.options(orm.selectinload(Order.items))
+        return {"lazy": schedule(lazy), "eager": schedule(eager)}
+
+  walkthrough:
+  - line: 9
+    note: "`relationship()` loads lazily by default: `items` is fetched the first time code reads it."
+  - line: 20
+    note: "The listener records every SQL statement the engine sends, so the program can count queries."
+  - line: 26
+    note: "Reading `o.items` on a lazily loaded order sends one more `SELECT` for that order."
+  - line: 31
+    note: "`selectinload` fetches the items of every order in one extra `SELECT ... WHERE order_id IN (...)`."
+  - line: 32
+    note: "Lazy loading sent 6 queries: 1 for the orders and 1 for each order's items. `selectinload` sent 2."
+practice_scenario:
+  domain: music app playlists
+  story:
+    label: illustrative
+    text: |-
+      A music app's playlist page loads playlists with their tracks and their followers. The team adds a test that fails when a change raises the number of queries.
+  task: |-
+    Write `query_count(parents, collections, strategy)`: the queries a page sends to load `parents` rows and then read `collections` relationships on each one. Count 1 for the parents' own query.
+
+    With `"lazy"`, each parent sends one query per collection. With `"selectin"`, each collection takes one `IN` query for each batch of up to 500 parents, the batch size SQLAlchemy uses. With `"joined"`, everything comes back in the parents' query.
+  function:
+    name: query_count
+    params: [parents, collections, strategy]
+  starter: |-
+    def query_count(parents, collections, strategy):
+        if strategy == "lazy":
+            return 1 + parents * collections
+        return 1 + collections
+  tests:
+  - name: lazy loading
+    args: [40, 2, "lazy"]
+    expected: 81
+  - name: selectin for one page
+    args: [40, 2, "selectin"]
+    expected: 3
+  - name: selectin past 500 parents
+    args: [1200, 1, "selectin"]
+    expected: 4
+  - name: selectin with no parents
+    args: [0, 2, "selectin"]
+    expected: 1
+  - name: joined loading
+    args: [40, 2, "joined"]
+    expected: 1
+  hints:
+  - "For `\"selectin\"`, work out the number of batches first: 1200 parents make 3 batches of up to 500."
+  - "With no parents there is nothing to batch, so no extra query runs."
+  solution: |-
+    def query_count(parents, collections, strategy):
+        if strategy == "lazy":
+            return 1 + parents * collections
+        if strategy == "selectin":
+            batches = (parents + 499) // 500
+            return 1 + batches * collections
+        return 1

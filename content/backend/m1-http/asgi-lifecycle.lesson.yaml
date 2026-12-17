@@ -1,0 +1,346 @@
+id: backend-m1-asgi-lifecycle
+track: backend
+module: backend-m1
+title: "ASGI lifecycle and middleware: tracing and error paths"
+summary: "HTTP middleware wraps each request around call_next. Validate X-Request-ID, time handlers with time.perf_counter(), and handle exceptions so tracing headers survive 500 crashes."
+tier: B
+level: builder
+fast_track: false
+position: 4
+minutes: 6
+prereqs: [backend-m1-cors-preflight]
+legacy_ids: [backend-m5-asgi-servers, backend-m5-middleware]
+as_of: "2026-12"
+sources:
+- title: 'FastAPI docs, "Middleware" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/middleware/
+- title: 'MDN Web Docs, "Server-Timing header" (last modified 28 Jul 2026)'
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Server-Timing
+
+lifecycle: server
+lifecycle_note: Middleware runs outside routing, seeing requests enter and responses leave.
+
+question: "Your request-id middleware tags every `200` and `404` response, yet `500` crash responses arrive with no `X-Request-ID`. Where did the header go?"
+
+idea:
+  text: |-
+    In ASGI, `@app.middleware("http")` registers a wrapper around every request. Before `await call_next(request)` runs, you inspect or sanitize headers like `X-Request-ID` and start a monotonic timer with `time.perf_counter()`.
+
+    After `call_next(request)` resolves, you attach outgoing headers such as `X-Request-ID` and `Server-Timing` (`app;dur=...`). Always call `await call_next(request)` unless you intentionally block a request (like rate limiting or auth).
+
+    **The `500` trap:** Starlette catches `HTTPException` (`404`, `422`) *inside* your HTTP middleware, so `call_next` returns a normal response object. An unhandled Python exception (`RuntimeError`) bubbles straight **out** of `call_next(request)` unless you catch it, skipping every line after `call_next`.
+  figure:
+    kind: flow
+    alt: "HTTP middleware validates incoming X-Request-ID, starts perf_counter timer, awaits call_next inside try/except, builds a 500 JSONResponse if unhandled error occurs, and attaches X-Request-ID and Server-Timing on exit."
+    caption: "Catching exceptions around call_next keeps headers intact on 500 paths."
+    motion: dot
+    nodes:
+    - {id: in, label: Request enters, sub: check X-Request-ID}
+    - {id: try, label: call_next in try, sub: runs route handler}
+    - {id: err, label: except Exception, sub: builds 500 response, accent: true}
+    - {id: hdr, label: Attach headers, sub: ID + Server-Timing}
+    edges:
+    - {from: in, to: try}
+    - {from: try, to: hdr, label: normal / 4xx}
+    - {from: try, to: err, label: uncaught exception}
+    - {from: err, to: hdr, label: still runs}
+
+analogy:
+  text: |-
+    Think of an airport baggage scanner at the entrance and exit of one hallway. Every suitcase gets a tag going in and a timestamp sticker coming out.
+
+    If a suitcase breaks open inside and security pulls it out through a back fire exit, the exit scanner never stamps it—wrapping the hallway in a catch-all net brings every damaged case back past the exit counter.
+  breaks: Baggage tags only help track luggage inside one terminal; HTTP headers like `X-Request-ID` cross service hops only when downstream clients forward them.
+
+example:
+  text: |-
+    In an e-commerce checkout service, middleware checks whether the caller's `X-Request-ID` matches a safe alphanumeric pattern (`4..64` chars). Unsafe or missing values are replaced with a fresh `uuid4().hex`.
+
+    Wrapping `await call_next(request)` in `try ... except Exception` turns unhandled crashes into a clean `500` JSON response so both `X-Request-ID` and `Server-Timing` still appear on failed requests.
+
+annotated_example:
+  title: Request ID and Server-Timing middleware
+  domain: e-commerce checkout
+  lines:
+  - code: "import re"
+  - code: "import time"
+  - code: "import uuid"
+  - code: "from fastapi import FastAPI, HTTPException, Request"
+  - code: "from fastapi.responses import JSONResponse"
+  - code: "app = FastAPI()"
+  - code: "SAFE_ID = re.compile(r\"^[A-Za-z0-9_-]{4,64}$\")"
+    note: Rejects newlines or oversized headers from clients.
+  - code: "@app.middleware(\"http\")"
+    note: Runs around routing, validation, and handlers.
+  - code: "async def trace_middleware(request: Request, call_next):"
+  - code: "    raw = request.headers.get(\"X-Request-ID\", \"\")"
+  - code: "    rid = raw if SAFE_ID.fullmatch(raw) else uuid.uuid4().hex"
+    note: Keeps valid ids or generates a fresh trace id.
+  - code: "    start = time.perf_counter()"
+    note: Monotonic clock for measuring handler duration.
+  - code: "    try:"
+  - code: "        response = await call_next(request)"
+    note: Passes control to the inner router and endpoint.
+  - code: "    except Exception:"
+  - code: "        response = JSONResponse("
+    note: Catches unhandled errors so exit headers still attach.
+  - code: "            {\"detail\": \"internal error\"}, status_code=500"
+  - code: "        )"
+  - code: "    dur_ms = (time.perf_counter() - start) * 1000"
+  - code: "    response.headers[\"X-Request-ID\"] = rid"
+    note: Echoes trace id on 200, 4xx, and 500 responses alike.
+  - code: "    response.headers[\"Server-Timing\"] = f\"app;dur={dur_ms:.2f}\""
+    note: Reports server duration in milliseconds cleanly.
+  - code: "    return response"
+  - code: "@app.get(\"/checkout/ok\")"
+  - code: "async def ok(): return {\"status\": \"ready\"}"
+  - code: "@app.get(\"/checkout/fail\")"
+  - code: "async def fail(): raise RuntimeError(\"db down\")"
+    note: Caught in middleware so X-Request-ID still returns.
+
+visual:
+  intro: Compare Starlette's default middleware layers when an `HTTPException` (`404`) runs versus an unhandled `RuntimeError` (`500`).
+  figure:
+    kind: table
+    alt: "Starlette handles HTTPException inside your middleware so call_next returns a 404 Response, while an unhandled Python exception escapes call_next straight to ServerErrorMiddleware unless your middleware catches it."
+    caption: "Why 404 keeps post-call_next headers while unhandled 500s lose them."
+    tables:
+    - title: "exception behaviour across layers"
+      columns: ["error raised", "caught in call_next", "exit headers run"]
+      highlight: ["exit headers run"]
+      rows:
+      - cells: ["HTTPException(404)", "yes (ExceptionMiddleware)", "yes"]
+      - cells: ["RuntimeError (unwrapped)", "no (escapes call_next)", "no (headers lost)"]
+      - cells: ["RuntimeError (try/except)", "caught by middleware", "yes (headers kept)"]
+  predict:
+  - prompt: "Your middleware runs `response = await call_next(request)` without a `try/except`, then sets `response.headers['X-Request-ID'] = rid`. A handler raises `RuntimeError('crash')`. What does the client receive?"
+    choices:
+    - "A `500` response missing `X-Request-ID`, because the exception skipped the header line"
+    - "A `500` response with `X-Request-ID` attached"
+    - "A `200` response with an empty body"
+    answer: 0
+    reveal: "Confirmed in Starlette: `HTTPException` is converted inside `call_next`, whereas an unhandled `RuntimeError` unwinds past your middleware before headers are attached unless caught."
+
+real_life:
+  use: |-
+    Use ASGI HTTP middleware for **cross-cutting concerns** (`X-Request-ID`, `Server-Timing`, structured request logging) and always preserve headers across `2xx`, `4xx`, and `500` responses.
+
+    Validate incoming trace headers (`X-Request-ID`) with a strict length and character pattern so callers cannot inject arbitrary log text or huge values, and never return early before `await call_next(request)` unless blocking traffic intentionally.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative checkout outage, every `500` error page was the exact moment engineers needed `X-Request-ID` to match browser reports with server logs. Because the trace middleware did not catch exceptions around `call_next`, every `500` response dropped its `X-Request-ID` header.
+
+      Wrapping `call_next` in `try/except` restored correlation ids across crashes immediately.
+
+engineer_note: 'Wrap `await call_next(request)` in `try/except`, validate incoming `X-Request-ID` headers before echoing them, and attach tracing and `Server-Timing` headers on every path.'
+
+checks:
+- prompt: "Why did `X-Request-ID` appear on `404` errors in a FastAPI app yet disappear on unhandled `500` errors?"
+  choices:
+  - "Starlette converts `HTTPException` (`404`) inside `call_next`, whereas unhandled exceptions escape `call_next` and skip lines after it unless caught"
+  - "`ServerErrorMiddleware` deletes headers named `X-Request-ID` on `404` too"
+  - "FastAPI skips all middleware on `GET` routes that return dicts"
+  answer: 0
+  explanation: "`HTTPException` looks identical to any error, which makes this surprising. Starlette catches `HTTPException` inside `ExceptionMiddleware`, while unhandled exceptions unwind straight out of `call_next`."
+- prompt: "Which standard HTTP response header reports backend processing durations (such as `app;dur=...`) to browser developer tools?"
+  typed:
+    accept: ["^server-timing$"]
+    show: "Server-Timing"
+  explanation: "The standard `Server-Timing` header sends backend timing metrics (`metric;dur=<ms>`) to clients and browser dev tools."
+
+deck:
+- level: core
+  question: How does FastAPI `@app.middleware("http")` process requests and responses?
+  weak: It runs after routes return JSON.
+  s15: "It wraps every request around `await call_next(request)`: code before runs on entry, code after runs on exit for the returned `Response`."
+  s45: |-
+    An HTTP middleware intercepts incoming `Request` objects before routing and handlers run, performs setup like reading or minting `X-Request-ID` and starting `time.perf_counter()`, then awaits `call_next(request)`. When the inner application returns a `Response`, the middleware attaches outgoing headers like `Server-Timing` and `X-Request-ID` and returns it.
+  followup:
+    question: What happens if a middleware returns a `JSONResponse` without calling `await call_next(request)`?
+    answer: The route handler and downstream middlewares never execute; only return early intentionally (such as auth blocks or rate limits).
+- level: why
+  question: Why must request-id middleware catch unhandled exceptions around `call_next` and sanitize incoming ids?
+  weak: To keep Python logs tidy.
+  s15: "Uncaught exceptions bypass code after `call_next` (dropping `X-Request-ID` on `500`), and unsanitized caller headers let clients inject log-forging characters or huge strings."
+  s45: |-
+    Starlette's outer `ServerErrorMiddleware` catches unhandled errors outside HTTP middleware, so any exception escaping `call_next` skips post-processing headers right when trace ids matter most. Catching exceptions to construct a `500` `JSONResponse` keeps `X-Request-ID` intact. Meanwhile, validating incoming `X-Request-ID` against a strict regex rejects malformed or oversized client headers.
+  followup:
+    question: Why use `time.perf_counter()` instead of `time.time()` inside `Server-Timing` middleware?
+    answer: "`time.perf_counter()` is monotonic and high-resolution, whereas `time.time()` (wall clock) can jump backwards during NTP adjustments."
+- level: tradeoff
+  question: What is the trade-off of `@app.middleware("http")` (`BaseHTTPMiddleware`) vs pure ASGI middleware?
+  weak: Pure ASGI middleware takes more lines to write.
+  s15: "`@app.middleware('http')` is concise and readable for headers and timings, though Starlette's `BaseHTTPMiddleware` adds small per-request task overhead and streams bodies."
+  s45: |-
+    `@app.middleware("http")` gives easy `Request` and `Response` access for tracing, headers, and timings in a few lines. Under heavy throughput or large streaming responses, Starlette's `BaseHTTPMiddleware` spawns an internal task and wraps the body stream; pure ASGI `async def __call__(scope, receive, send)` avoids that allocation at the cost of lower-level header list handling.
+  followup:
+    question: When registering two `@app.middleware("http")` functions in FastAPI, which one sees the incoming request first?
+    answer: The last middleware registered wraps earlier ones and therefore executes first on request entry and last on response exit.
+
+docs_card:
+  title: FastAPI Middleware & Server-Timing
+  as_of: "2026-12"
+  entries:
+  - signature: '@app.middleware("http") async def mw(request: Request, call_next)'
+    params:
+    - name: call_next
+      meaning: Async callable forwarding the `Request` to downstream middlewares and route handlers.
+    gotcha: "Unhandled handler exceptions escape `call_next` and skip post-call headers unless wrapped in `try/except`."
+    url: https://fastapi.tiangolo.com/tutorial/middleware/
+  - signature: "Server-Timing: <name>;dur=<milliseconds>;desc=<description>"
+    params:
+    - name: dur
+      meaning: Numeric duration in milliseconds computed via monotonic `time.perf_counter()`.
+    gotcha: "Measure with `time.perf_counter()`, never wall-clock `time.time()`; omit internal secrets from descriptions."
+    url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Server-Timing
+  - signature: "Pure ASGI vs BaseHTTPMiddleware"
+    params:
+    - name: app(scope, receive, send)
+      meaning: Starlette's raw ASGI interface when avoiding `BaseHTTPMiddleware` body buffering.
+    gotcha: "Pure ASGI skips streaming task overhead, though `@app.middleware('http')` suffices for header tracing."
+    url: https://starlette.dev/middleware/
+
+resources:
+- title: 'FastAPI docs, "Middleware" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/middleware/
+  kind: docs
+  level: beginner
+  minutes: 8
+- title: 'MDN Web Docs, "Server-Timing header" (last modified 28 Jul 2026)'
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Server-Timing
+  kind: docs
+  level: builder
+  minutes: 6
+
+deeper:
+  summary: Middleware registration order and why `BaseHTTPMiddleware` differs from pure ASGI.
+  minutes: 2
+  text: |-
+    **LIFO stack order.** Every `app.add_middleware(...)` or `@app.middleware("http")` call wraps the application built so far. The outermost layer (added last) runs first before the request reaches inner layers, and finishes last on the way out.
+
+    **Response streaming.** For plain JSON APIs, `response.headers[...]` works directly after `await call_next(request)`. When returning large `StreamingResponse` downloads under high concurrency, pure ASGI middleware avoids buffering chunks through internal memory streams.
+
+practice:
+  signals:
+  - when: '`call_next(request)` called with no `try/except` in tracing middleware'
+    think: headers missing on unhandled 500 crashes
+  - when: 'incoming `X-Request-ID` copied directly without validation'
+    think: unbounded or invalid client header echoed
+  - when: 'middleware returns early instead of calling `call_next`'
+    think: route handler silently skipped
+  - when: '`time.time()` used to compute `Server-Timing`'
+    think: non-monotonic clock; use time.perf_counter()
+  patterns: [caching-ratelimit-async]
+  asked: [lab-asgi-shipment-middleware, lab-asgi-pr-fintech]
+  first: lab-asgi-shipment-middleware
+  labs:
+    transfer: lab-asgi-shipment-middleware
+    review: lab-asgi-pr-fintech
+format: v3.1
+worked_scenario:
+  domain: order tracking API
+  story:
+    label: illustrative
+    text: |-
+      An order API tags every response with `X-Request-ID`, so support can find the log line. When the database goes down, the `500` replies arrive with no tag. That is exactly when support needs it.
+
+      The program below builds the app twice: without a guard, then with one.
+  goal: Call a route that crashes through both apps and compare the status and the `X-Request-ID` each reply carries.
+  code: |-
+    from fastapi import FastAPI, Request
+    from fastapi.responses import JSONResponse
+    from fastapi.testclient import TestClient
+
+    def build(guarded):
+        app = FastAPI()
+        @app.middleware("http")
+        async def tag(request: Request, call_next):
+            try:
+                response = await call_next(request)
+            except Exception:
+                if not guarded:
+                    raise
+                response = JSONResponse({"error": "internal"}, 500)
+            response.headers["X-Request-ID"] = "req-42"
+            return response
+
+        @app.get("/orders/7")
+        def order():
+            raise RuntimeError("database is down")
+
+        return app
+
+    def main():
+        out = {}
+        for guarded in (False, True):
+            client = TestClient(build(guarded),
+                                raise_server_exceptions=False)
+            r = client.get("/orders/7")
+            tag = r.headers.get("x-request-id")
+            out[guarded] = [r.status_code, tag]
+        return out
+  walkthrough:
+  - line: 10
+    note: "`call_next` runs the rest of the app. When the route raises, the exception comes back up through this line."
+  - line: 13
+    note: Without the guard, the middleware re-raises, so it never reaches the line that adds the tag. The app still answers `500`, but without this middleware's header.
+  - line: 14
+    note: With the guard, the middleware builds the `500` itself, so the code below still runs on the error path.
+  - line: 15
+    note: With the guard, the tag is added after the `try`, so it lands on every reply, failures included.
+  - line: 31
+    note: Both apps answer `500`, but only the guarded one sends `req-42`. Status alone can't tell them apart.
+practice_scenario:
+  domain: payment webhook receiver
+  story:
+    label: illustrative
+    text: |-
+      A webhook receiver copies the caller's `X-Request-ID` into its own logs and replies. A partner once sent an ID with a line break in it and forged extra log lines.
+
+      Keep only IDs that are safe to echo.
+  task: |-
+    Write `request_id(incoming)`. `incoming` is the header value the caller sent.
+
+    Keep it if it is 4 to 64 characters long and every character is an ASCII letter, an ASCII digit, `_` or `-`, the same rule as the lesson's `SAFE_ID`. Otherwise return `"generated"`.
+  function:
+    name: request_id
+    params: [incoming]
+  starter: |-
+    def request_id(incoming):
+        if incoming.replace("-", "").isalnum():
+            return incoming
+        return "generated"
+  tests:
+  - name: a normal ID is kept
+    args: ["req_42"]
+    expected: req_42
+  - name: an empty ID is replaced
+    args: [""]
+    expected: generated
+  - name: a line break is replaced
+    args: ["req-1\r\nX-Admin: yes"]
+    expected: generated
+  - name: an ID under 4 characters is replaced
+    args: ["ab"]
+    expected: generated
+  - name: an ID over 64 characters is replaced
+    args: ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+    expected: generated
+  - name: a non-ASCII letter is replaced
+    args: ["réq-1"]
+    expected: generated
+  hints:
+  - "`isalnum()` says yes to letters such as `é`. List the allowed characters yourself."
+  - Check the length first, 4 to 64, then check each character against the allowed set.
+  solution: |-
+    import string
+
+    ALLOWED = set(string.ascii_letters + string.digits + "_-")
+
+    def request_id(incoming):
+        if not 4 <= len(incoming) <= 64:
+            return "generated"
+        if all(ch in ALLOWED for ch in incoming):
+            return incoming
+        return "generated"

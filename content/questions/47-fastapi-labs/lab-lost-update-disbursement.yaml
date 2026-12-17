@@ -1,0 +1,182 @@
+slug: lab-lost-update-disbursement
+lc: 9867
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Prevent concurrent loan disbursements from exceeding a borrower's credit limit across every coroutine interleaving."
+  brute_force: "Reading the current used balance in Read Committed without locking (`tx.get` without `for_update=True`), checking in Python, then writing back."
+  brute_force_complexity: "Allows both concurrent disbursements to pass the limit check on stale reads, exceeding the credit ceiling and losing updates."
+  key_insight: "Acquire `for_update=True` inside a single `db.begin(\"read_committed\")` transaction so concurrent readers wait until the first disbursement commits."
+  real_world: "Fintech credit-line disbursements and ledger caps where parallel API calls must never overspend a limit."
+statement:
+  clean: |-
+    A fintech lending API (illustrative) tracks credit lines in the `limits` table using the `mvcc` transactional store. Fill in the `core` slot to implement `POST /disburse` so concurrent loan disbursement requests stay within each borrower's credit limit across every interleaving, missing borrowers return `404`, and non-positive amounts return `422`.
+  oa_story: |-
+    Illustrative incident: a small-business lending endpoint under `READ COMMITTED` processed two simultaneous 30,000 draw requests against a 50,000 credit limit and approved both.
+  trigger_keywords:
+  - "credit limit"
+  - "disbursement"
+  examples:
+  - input: 'Concurrent A & B: POST /disburse {"borrower_id": "acme", "amount": 30000} (limit=50000, used=0)'
+    output: 'One returns 201, the other returns 409; final used == 30000'
+    explanation: Pessimistic locking serializes concurrent draws so total disbursed never exceeds 50000.
+  - input: 'Concurrent A & B: POST /disburse 20000 and 25000 (limit=50000, used=0)'
+    output: 'Both return 201; final used == 45000'
+    explanation: Disjoint sums within the ceiling both commit cleanly without losing either update.
+  constraints:
+  - "Reject amount <= 0 with 422 before modifying state"
+  - "Return 404 when borrower_id does not exist in limits"
+  - "Return 409 when used + amount > limit, leaving used unchanged"
+  - "Under concurrent requests, never lose updates or exceed limit under any schedule interleaving"
+constraint_quiz:
+  prompt: Why did two concurrent `POST /disburse` calls of `30000` both succeed under plain `db.begin("read_committed")`?
+  options:
+  - "Both transactions read `used = 0` concurrently before either called `tx.put`, so both saw `0 + 30000 <= 50000` and overwrote `used`"
+  - "Because `db.begin` automatically doubles `limit` for concurrent calls"
+  - "Because `mvcc` drops `HTTPException(409)`"
+  answer: 0
+  explanation: "Without `for_update=True`, `tx.get` reads the latest committed snapshot without blocking concurrent readers, causing a read-modify-write lost update."
+pattern_quiz:
+  prompt: How does `await tx.get("limits", req.borrower_id, for_update=True)` stop the race?
+  options:
+  - "It takes an exclusive lock on the borrower key so the second session pauses until the first commits or rolls back, then sees the updated `used` amount"
+  - "It executes `HTTP 409` for every request after the first"
+  - "It disables database commits"
+  answer: 0
+  explanation: "Serializing readers of the same key with `for_update=True` guarantees the second transaction reads the first transaction's committed `used` total."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+  from mvcc import db
+
+  app = FastAPI()
+
+
+  class DisburseIn(BaseModel):
+      borrower_id: str
+      amount: int
+
+
+  # TODO-BEGIN core
+  # TODO: Implement POST /disburse (status_code=201) on the mvcc store so concurrent requests stay within the limit:
+  #       422 for amount <= 0, 404 for a missing borrower, 409 when used + amount would exceed the limit; return JSON.
+  pass
+  # TODO-END core
+hints:
+- "Inspect `tx.get` interleavings when two concurrent 30,000 disbursements hit a 50,000 limit."
+- "Read the MVCC `tx.get(..., for_update=True)` entry in the Docs tab."
+- "Use `async with db.begin(\"read_committed\") as tx:` and read `acct = await tx.get(\"limits\", req.borrower_id, for_update=True)` before checking `acct[\"used\"] + req.amount > acct[\"limit\"]`."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    from mvcc import db
+
+    app = FastAPI()
+
+
+    class DisburseIn(BaseModel):
+        borrower_id: str
+        amount: int
+
+
+    # TODO-BEGIN core
+    @app.post("/disburse", status_code=201)
+    async def disburse(req: DisburseIn):
+        if req.amount <= 0:
+            raise HTTPException(422, detail="amount must be positive")
+        async with db.begin("read_committed") as tx:
+            acct = await tx.get("limits", req.borrower_id, for_update=True)
+            if acct is None:
+                raise HTTPException(404, detail="borrower not found")
+            new_used = acct["used"] + req.amount
+            if new_used > acct["limit"]:
+                raise HTTPException(409, detail="credit limit exceeded")
+            await tx.put("limits", req.borrower_id, {"used": new_used})
+        return {
+            "borrower_id": req.borrower_id,
+            "used": new_used,
+            "remaining": acct["limit"] - new_used,
+        }
+    # TODO-END core
+  explanation: "Locking the borrower record on read with `for_update=True` forces overlapping transactions to wait for commit/rollback, eliminating stale reads and lost updates across every interleaving."
+  time: O(1)
+  space: O(1)
+pitch_script: "I handled concurrent credit disbursements inside one `db.begin(\"read_committed\")` transaction with `tx.get(..., for_update=True)`, forcing overlapping callers to serialize at the read so the second caller always observes the updated `used` balance and returns `409` cleanly when over limit."
+twist:
+  lc: 9868
+  title: Review a multi-tenant SaaS seat update PR missing optimistic version checks and quota enforcement
+  why: Reviewing a broken optimistic-locking PR builds instinct for silent concurrent and stale overwrites.
+lab:
+  domain: fintech loans
+  fixtures: [mvcc, scheduler]
+  scenarios:
+  - name: concurrent disbursements never exceed credit limit
+    seed:
+      limits:
+        acme: {limit: 50000, used: 0}
+    sessions:
+    - id: A
+      request:
+        method: POST
+        path: /disburse
+        body: {borrower_id: acme, amount: 30000}
+      allowed_status: [201, 409]
+    - id: B
+      request:
+        method: POST
+        path: /disburse
+        body: {borrower_id: acme, amount: 30000}
+      allowed_status: [201, 409]
+    schedule: explore
+    invariant: >-
+      sum(30000 for s in responses if responses[s]["status"] == 201) == tables["limits"]["acme"]["used"]
+      and tables["limits"]["acme"]["used"] <= tables["limits"]["acme"]["limit"]
+  - name: concurrent small disbursements preserve both writes
+    seed:
+      limits:
+        acme: {limit: 50000, used: 0}
+    sessions:
+    - id: A
+      request:
+        method: POST
+        path: /disburse
+        body: {borrower_id: acme, amount: 20000}
+      allowed_status: [201]
+    - id: B
+      request:
+        method: POST
+        path: /disburse
+        body: {borrower_id: acme, amount: 25000}
+      allowed_status: [201]
+    schedule: explore
+    invariant: >-
+      responses["A"]["status"] == 201 and responses["B"]["status"] == 201
+      and tables["limits"]["acme"]["used"] == 45000
+  - name: missing borrower returns 404
+    seed:
+      limits:
+        acme: {limit: 50000, used: 0}
+    sessions:
+    - id: A
+      request:
+        method: POST
+        path: /disburse
+        body: {borrower_id: unknown, amount: 1000}
+      allowed_status: [404]
+    schedule: fixed
+    order: [A]
+    invariant: >-
+      responses["A"]["status"] == 404 and tables["limits"]["acme"]["used"] == 0
+  - name: non-positive amount returns 422
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /disburse
+        body: {borrower_id: acme, amount: 0}
+      expect:
+        status: 422

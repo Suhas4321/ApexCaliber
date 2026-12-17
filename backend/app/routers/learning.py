@@ -1,21 +1,34 @@
 """Concept lessons and their prerequisite-aware mastery checks."""
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
+from app.config import settings
+from app.curriculum_schema import grade_typed_check
 from app.db import get_session
 from app.auth import LOCAL_USER_ID, optional_student, require_student
 from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonPrerequisite, LessonProgress, Progress, Question, World, utcnow
 from app.services.backup_manager import auto_dump
+from app.services.gating import _fast_track_ids, _gating_chain, _gating_parents, _prerequisite_edges
 from app.services.learning_paths import lesson_aliases
+from app.services.progress_service import lab_gate_open, lesson_labs
 
 router = APIRouter(prefix="/api", tags=["learning"])
 
 
 class CheckAnswer(BaseModel):
-    answer: int = Field(ge=0)
+    answer: int | str
+
+    @field_validator("answer")
+    @classmethod
+    def _non_negative_if_int(cls, v: int | str) -> int | str:
+        if isinstance(v, bool):
+            raise ValueError("answer cannot be a boolean")
+        if isinstance(v, int) and v < 0:
+            raise ValueError("answer index must be >= 0")
+        return v
 
 
 def _mastered(session: Session, user_id: str | None = LOCAL_USER_ID) -> set[str]:
@@ -23,6 +36,13 @@ def _mastered(session: Session, user_id: str | None = LOCAL_USER_ID) -> set[str]
         return set()
     return set(session.scalars(select(LessonProgress.lesson_id).where(
         LessonProgress.user_id == user_id, LessonProgress.mastered.is_(True))))
+
+
+def _lesson_meta(content: dict | None) -> dict:
+    """Level, fast-track flag and minutes for list views (v3 lessons; older lessons have none)."""
+    content = content if isinstance(content, dict) else {}
+    return {"level": content.get("level"), "fast_track": content.get("fast_track") is True,
+            "minutes": content.get("minutes")}
 
 
 def _ordered_prerequisites(session: Session, targets: list[str]) -> list[str]:
@@ -93,6 +113,7 @@ def learning_path(citadel_id: str, session: Session = Depends(get_session), user
     if not modules:
         raise HTTPException(404, "No authored learning path for this citadel yet")
     mastered = _mastered(session, user_id)
+    fast = _fast_track_ids(session)
     edges = session.execute(select(LessonPrerequisite.lesson_id, LessonPrerequisite.prerequisite_id)).all()
     parents: dict[str, list[str]] = {}
     for lesson_id, parent in edges:
@@ -120,9 +141,12 @@ def learning_path(citadel_id: str, session: Session = Depends(get_session), user
             "practice_challenges": practice_challenges,
             "lessons": [{"id": lesson.id, "title": lesson.title, "summary": lesson.summary,
                          "position": lesson.position, "mastered": lesson.id in mastered,
+                         **_lesson_meta(lesson.content),
                          "prerequisites": parents.get(lesson.id, []),
-                         "prerequisite_details": [{"id": parent, "title": prerequisite_titles[parent], "mastered": parent in mastered} for parent in parents.get(lesson.id, [])],
-                         "ready": all(parent in mastered for parent in parents.get(lesson.id, []))}
+                         "prerequisite_details": [{"id": parent, "title": prerequisite_titles[parent], "mastered": parent in mastered,
+                                                   "gating": parent in _gating_parents(lesson.id, parents.get(lesson.id, []), fast)}
+                                                  for parent in parents.get(lesson.id, [])],
+                         "ready": all(parent in mastered for parent in _gating_parents(lesson.id, parents.get(lesson.id, []), fast))}
                         for lesson in lessons],
         })
     return {"citadel_id": citadel_id, "modules": output}
@@ -138,9 +162,14 @@ def lesson_detail(lesson_id: str, session: Session = Depends(get_session), user_
     prerequisite_chain = _ordered_prerequisites(session, list(parents))
     prerequisite_titles = dict(session.execute(select(Lesson.id, Lesson.title).where(Lesson.id.in_(prerequisite_chain))).all()) if prerequisite_chain else {}
     mastered = _mastered(session, user_id)
+    fast = _fast_track_ids(session)
+    gating_chain = _gating_chain(lesson_id, _prerequisite_edges(session), fast)
     progress = session.get(LessonProgress, (user_id, lesson_id)) if user_id else None
     content = dict(lesson.content)
-    content["checks"] = [{"prompt": item["prompt"], "choices": item["choices"]} for item in content["checks"]]
+    content["checks"] = [
+        {"prompt": item["prompt"], "typed": True} if "typed" in item else {"prompt": item["prompt"], "choices": item["choices"]}
+        for item in content["checks"]
+    ]
     module = session.get(LearningModule, lesson.module_id)
     raw_practice = content.pop("practice", None)
     if isinstance(raw_practice, dict):
@@ -153,13 +182,71 @@ def lesson_detail(lesson_id: str, session: Session = Depends(get_session), user_
     practice_rows = {q.slug: q for q in session.scalars(select(Question).where(Question.slug.in_(practice_slugs)))} if practice_slugs else {}
     practice_questions = [{"slug": s, "title": practice_rows[s].title, "difficulty": practice_rows[s].difficulty}
                           for s in practice_slugs if s in practice_rows]
+    labs_cfg = lesson_labs(lesson)
+    if labs_cfg:
+        t_slug, r_slug = labs_cfg["transfer"], labs_cfg["review"]
+        t_q, r_q = session.get(Question, t_slug), session.get(Question, r_slug)
+        t_prog = session.get(Progress, (user_id, t_slug)) if user_id else None
+        r_prog = session.get(Progress, (user_id, r_slug)) if user_id else None
+        labs_out = {
+            "transfer": {"slug": t_slug, "title": t_q.title if t_q else t_slug, "solved": bool(t_prog and t_prog.solved)},
+            "review": {"slug": r_slug, "title": r_q.title if r_q else r_slug, "solved": bool(r_prog and r_prog.solved)},
+        }
+    else:
+        labs_out = None
+    checks_done = len(set(progress.passed_checks or []) if progress else set()) == len(lesson.content.get("checks") or [])
+    lab_done = lab_gate_open(session, user_id, lesson)
     return {"id": lesson.id, "module_id": lesson.module_id, "citadel_id": module.citadel_id, "title": lesson.title,
-            "summary": lesson.summary, "position": lesson.position, "content": content,
+            "summary": lesson.summary, "position": lesson.position, "content": content, **_lesson_meta(lesson.content),
             "prerequisites": list(parents),
-            "prerequisite_details": [{"id": parent, "title": prerequisite_titles[parent], "mastered": parent in mastered} for parent in prerequisite_chain],
-            "ready": all(parent in mastered for parent in parents),
+            "prerequisite_details": [{"id": parent, "title": prerequisite_titles[parent], "mastered": parent in mastered,
+                                      "gating": parent in gating_chain} for parent in prerequisite_chain],
+            "ready": all(parent in mastered for parent in _gating_parents(lesson_id, list(parents), fast)),
             "passed_checks": progress.passed_checks if progress else [], "mastered": bool(progress and progress.mastered),
-            "practice_questions": practice_questions, "practice_signals": practice_signals}
+            "practice_questions": practice_questions, "practice_signals": practice_signals,
+            "labs": labs_out, "mastery": {"checks_done": checks_done, "lab_done": lab_done}}
+
+
+class PracticeRunIn(BaseModel):
+    code: str = Field(max_length=20_000)
+    visualize: bool = True
+    trace_test_index: int | None = Field(default=None, ge=0, le=10)
+
+
+PRACTICE_MAX_STEPS = 200  # D4: the learner's step cap, as for question runs
+
+
+@router.post("/lessons/{lesson_id}/practice-run")
+def run_lesson_practice(lesson_id: str, body: PracticeRunIn, session: Session = Depends(get_session),
+                        user_id: str = Depends(require_student)):
+    """Run the learner's code against a v3.1 lesson's practice scenario (the server path of the runner).
+
+    The browser runs it first (Phase 4); this answers when Python can't load there or the code starts a
+    thread. Nothing is recorded: the practice scenario is not part of mastery yet (ASSUMED in Phase 5).
+    """
+    if settings.app_mode == "hosted":
+        raise HTTPException(503, "Code execution is unavailable until isolated runners are deployed")
+    lesson = session.get(Lesson, lesson_id) or session.get(Lesson, lesson_aliases(session).get(lesson_id, ""))
+    if not lesson:
+        raise HTTPException(404, "Unknown lesson")
+    scenario = (lesson.content or {}).get("practice_scenario")
+    if not isinstance(scenario, dict):
+        raise HTTPException(404, "This lesson has no practice scenario")
+    from app.runner.practical_runner import run_practical  # the subprocess runner, loaded only when used
+
+    tests = [{"args": t["args"], "expected": t.get("expected")} for t in scenario["tests"]]
+    if body.trace_test_index is not None and body.trace_test_index >= len(tests):
+        raise HTTPException(422, "trace_test_index is past the last test")
+    trace_index = (body.trace_test_index if body.trace_test_index is not None else 0) if body.visualize else None
+    raw = run_practical(body.code, scenario["function"], tests, trace_test_index=trace_index,
+                        auto_first_failure=body.trace_test_index is None, max_steps=PRACTICE_MAX_STEPS)
+    results = raw.get("results") or []
+    passed_count = sum(1 for r in results if r.get("passed"))
+    return {"passed": bool(results) and passed_count == len(tests) and not raw.get("compile_error")
+            and not raw.get("fatal_error"),
+            "passed_count": passed_count, "total_count": len(tests),
+            "compile_error": raw.get("compile_error"), "fatal_error": raw.get("fatal_error"),
+            "results": results, "trace": raw.get("trace")}
 
 
 def practice_lessons(session: Session, slug: str) -> list[dict]:
@@ -181,28 +268,44 @@ def check_lesson(lesson_id: str, check_index: int, body: CheckAnswer, session: S
     lesson_id = lesson.id  # an old id resolves to the lesson that replaced it
     parents = session.scalars(select(LessonPrerequisite.prerequisite_id).where(LessonPrerequisite.lesson_id == lesson_id)).all()
     mastered = _mastered(session, user_id)
-    if any(parent not in mastered for parent in parents):
+    if any(parent not in mastered for parent in _gating_parents(lesson_id, list(parents), _fast_track_ids(session))):
         raise HTTPException(409, "Complete the prerequisite lessons first")
     checks = lesson.content["checks"]
     if not 0 <= check_index < len(checks):
         raise HTTPException(404, "Unknown check")
     check = checks[check_index]
-    if body.answer >= len(check["choices"]):
-        raise HTTPException(422, "Answer is outside the choices")
-    correct = body.answer == check["answer"]
+    if "typed" in check:
+        if not isinstance(body.answer, str):
+            raise HTTPException(422, "Typed check requires a text answer")
+        correct = grade_typed_check(check["typed"], body.answer)
+    else:
+        if not isinstance(body.answer, int):
+            raise HTTPException(422, "Multiple-choice check requires an integer index")
+        if body.answer >= len(check["choices"]):
+            raise HTTPException(422, "Answer is outside the choices")
+        correct = body.answer == check["answer"]
     progress = session.get(LessonProgress, (user_id, lesson_id)) or LessonProgress(user_id=user_id, lesson_id=lesson_id, passed_checks=[])
     passed = set(progress.passed_checks or [])
     if correct:
         passed.add(check_index)
     progress.passed_checks = sorted(passed)
-    progress.mastered = len(passed) == len(checks)
+    checks_done = len(passed) == len(checks)
+    gate_open = lab_gate_open(session, user_id, lesson)
+    progress.mastered = bool(progress.mastered) or (checks_done and gate_open)
     if progress.mastered and progress.mastered_at is None:
         progress.mastered_at = utcnow()
     session.add(progress)
     session.commit()
     auto_dump(session)
+    labs_cfg = lesson_labs(lesson)
+    lab_pending = None
+    if labs_cfg and not gate_open and not progress.mastered:
+        t_slug = labs_cfg["transfer"]
+        t_q = session.get(Question, t_slug)
+        lab_pending = {"slug": t_slug, "title": t_q.title if t_q else t_slug}
     return {"correct": correct, "explanation": check["explanation"],
-            "passed_checks": progress.passed_checks, "mastered": progress.mastered}
+            "passed_checks": progress.passed_checks, "mastered": progress.mastered,
+            "checks_done": checks_done, "lab_pending": lab_pending}
 
 
 @router.post("/learning-paths/{citadel_id}/fast-track")

@@ -20,6 +20,8 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api/client'
+import { hostedAuthEnabled } from '../../lib/auth'
+import { runQuestionCode, runnerTypeOf } from '../../runner/runQuestionCode'
 import type { Progress, QuestionDetail, RunResult, TestCase } from '../../api/types'
 import { precomputeTraceNarration } from '../../lib/narrator/index.ts'
 import { useCoachStatus } from '../../lib/useCoach'
@@ -166,12 +168,18 @@ export default function StageArena({ question, progress, blind, onProgress, onCo
       setError(null)
       setPlaying(false)
       try {
-        const r = await api.run(question.slug, {
-          code: codeToRun,
-          target: 'main',
-          visualize: true,
-          trace_test_index: opts.traceIndex,
-          custom_args: opts.custom,
+        const r = await runQuestionCode({
+          slug: question.slug,
+          content,
+          runnerType: runnerTypeOf(question),
+          hosted: hostedAuthEnabled,
+          body: {
+            code: codeToRun,
+            target: 'main',
+            visualize: true,
+            trace_test_index: opts.traceIndex,
+            custom_args: opts.custom,
+          },
         })
         setResult(r)
         setTracedCode(codeToRun)
@@ -193,7 +201,7 @@ export default function StageArena({ question, progress, blind, onProgress, onCo
         setRunning(false)
       }
     },
-    [code, question.slug, question.title, content.tests, onProgress, progress.solved],
+    [code, question, content, onProgress, progress.solved],
   )
 
   const handleAssembleSolution = useCallback(() => {

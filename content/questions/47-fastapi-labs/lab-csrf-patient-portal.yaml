@@ -1,0 +1,197 @@
+slug: lab-csrf-patient-portal
+lc: 9879
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Protect cookie-authenticated patient appointment mutations with session-bound constant-time CSRF checks and HTTP response security headers."
+  brute_force: "Accepting cookie-authenticated state changes with no CSRF header check or comparing unbound tokens with ==."
+  brute_force_complexity: "Allows third-party forms or injected cookies to mutate patient records silently and omits clickjacking/MIME guards."
+  key_insight: "Verify session cookie (`401`), compare both `csrf_token` cookie and `X-CSRF-Token` header against `SESSIONS[session_id]['csrf']` using `hmac.compare_digest` (`403`), and emit `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY` on responses."
+  real_world: "Healthcare patient portals blocking forged appointment cancellations and clickjacking frames."
+statement:
+  clean: |-
+    A healthcare patient portal (illustrative) authenticates patients with `session_id` cookies backed by `SESSIONS`. Fill in the `core` slot to guard appointment creation (`POST /appointments`) with session-bound CSRF validation and attach defensive browser security headers to responses.
+  oa_story: |-
+    Illustrative incident: a patient logged into a medical clinic portal opened an external blog page whose hidden form submitted a request to change emergency contacts because the backend relied solely on the browser session cookie.
+  trigger_keywords:
+  - "patient portal"
+  - "CSRF"
+  examples:
+  - input: 'POST /appointments with Cookie: session_id=s-pat; csrf_token=csrf-pat-1 and header X-CSRF-Token: csrf-pat-1'
+    output: '201 Created with X-Content-Type-Options: nosniff and X-Frame-Options: DENY'
+    explanation: Valid session-bound CSRF header and cookie match succeeds and emits security headers.
+  - input: 'POST /appointments with mismatched or unbound forged token pair'
+    output: '403 Forbidden'
+    explanation: Tokens not matching the caller's active session entry are rejected cleanly.
+  constraints:
+  - "Missing or unknown session_id cookie returns 401"
+  - "Missing, mismatched, or session-unbound X-CSRF-Token header or csrf_token cookie returns 403"
+  - "Valid POST /appointments returns 201 with appointment data (doctor, slot, patient)"
+  - "Every response includes X-Content-Type-Options: nosniff and X-Frame-Options: DENY"
+constraint_quiz:
+  prompt: Why must `POST /appointments` check `X-CSRF-Token` against `SESSIONS[session_id]["csrf"]` rather than only checking header == cookie?
+  options:
+  - "Checking against server session state stops attackers who plant arbitrary `csrf_token` cookies or replay another user's CSRF pair"
+  - "Because `Cookie` headers cannot carry custom keys"
+  - "Because `SESSIONS` automatically blocks `GET` routes"
+  answer: 0
+  explanation: "Server session binding ensures a client cannot bypass CSRF simply by inventing any matching cookie-and-header string pair."
+pattern_quiz:
+  prompt: Which comparison function should validate CSRF tokens?
+  options:
+  - "`hmac.compare_digest`, which runs in constant time without leaking character mismatches via timing"
+  - "Plain Python `==` after converting tokens to lowercase"
+  - "`is` identity comparison"
+  answer: 0
+  explanation: "Constant-time comparison (`hmac.compare_digest`) guards secret tokens against character timing side channels."
+function:
+  name: app
+starter_code: |
+  import hmac
+  from fastapi import Cookie, FastAPI, Header, HTTPException, Request
+  from pydantic import BaseModel
+
+  app = FastAPI()
+
+  SESSIONS = {
+      "s-pat": {"patient": "asha", "csrf": "csrf-pat-1"},
+      "s-other": {"patient": "ravi", "csrf": "csrf-ravi-2"},
+  }
+  APPOINTMENTS: list[dict] = []
+
+
+  class ApptIn(BaseModel):
+      doctor: str
+      slot: str
+
+
+  # TODO-BEGIN core
+  # TODO: Add the response protections and POST /appointments (201) so a request without a valid session,
+  #       or without a matching browser-token pair, is refused as the constraints say.
+  pass
+  # TODO-END core
+hints:
+- "Check four cases on mutation requests: no session, missing CSRF header, forged matching cookie+header pair unrelated to the session, and valid session-bound match."
+- "Verify both the header and cookie against the caller's server session using constant-time comparison, and attach response framing and MIME headers globally; check the Docs tab."
+- "Add `@app.middleware(\"http\")` setting `resp.headers[\"X-Content-Type-Options\"] = \"nosniff\"` and `resp.headers[\"X-Frame-Options\"] = \"DENY\"`, and in `@app.post(\"/appointments\", status_code=201)` validate `sess = SESSIONS.get(session_id or \"\")` (`401`) plus `hmac.compare_digest(x_csrf_token, sess[\"csrf\"]) and hmac.compare_digest(csrf_token, sess[\"csrf\"])` (`403`)."
+solution:
+  code: |
+    import hmac
+    from fastapi import Cookie, FastAPI, Header, HTTPException, Request
+    from pydantic import BaseModel
+
+    app = FastAPI()
+
+    SESSIONS = {
+        "s-pat": {"patient": "asha", "csrf": "csrf-pat-1"},
+        "s-other": {"patient": "ravi", "csrf": "csrf-ravi-2"},
+    }
+    APPOINTMENTS: list[dict] = []
+
+
+    class ApptIn(BaseModel):
+        doctor: str
+        slot: str
+
+
+    # TODO-BEGIN core
+    @app.middleware("http")
+    async def attach_security_headers(request: Request, call_next):
+        resp = await call_next(request)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        return resp
+
+
+    @app.post("/appointments", status_code=201)
+    def book_appointment(
+        body: ApptIn,
+        session_id: str | None = Cookie(default=None),
+        csrf_token: str | None = Cookie(default=None),
+        x_csrf_token: str | None = Header(default=None, alias="X-CSRF-Token"),
+    ):
+        sess = SESSIONS.get(session_id or "")
+        if not sess:
+            raise HTTPException(401, detail="unauthorized")
+        if not csrf_token or not x_csrf_token:
+            raise HTTPException(403, detail="missing csrf token")
+        ok_hdr = hmac.compare_digest(x_csrf_token, sess["csrf"])
+        ok_ck = hmac.compare_digest(csrf_token, sess["csrf"])
+        if not (ok_hdr and ok_ck):
+            raise HTTPException(403, detail="invalid csrf token")
+        appt = {"patient": sess["patient"], "doctor": body.doctor, "slot": body.slot}
+        APPOINTMENTS.append(appt)
+        return appt
+    # TODO-END core
+  explanation: "Comparing both `X-CSRF-Token` and `csrf_token` against `SESSIONS[session_id]['csrf']` in constant time blocks forged and cross-session tokens while middleware enforces framing and MIME security headers."
+  time: O(1)
+  space: O(1)
+pitch_script: "I protected the patient portal by checking both `X-CSRF-Token` and `csrf_token` against the caller's server `SESSIONS[session_id]['csrf']` via `hmac.compare_digest` (`403` on mismatch/unbound) and attaching `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY` in HTTP middleware."
+twist:
+  lc: 9880
+  title: Review an online banking PR that mutates transfers on GET, omits session binding, and skips security headers
+  why: Spotting CSRF, verb-safety, and missing response header flaws across an existing PR reinforces defense in depth.
+lab:
+  domain: healthcare patient portal
+  fixtures: []
+  scenarios:
+  - name: valid session-bound CSRF token succeeds with security headers
+    steps:
+    - request:
+        method: POST
+        path: /appointments
+        headers:
+          Cookie: "session_id=s-pat; csrf_token=csrf-pat-1"
+          X-CSRF-Token: csrf-pat-1
+        body: {doctor: dr_meera, slot: "10:00"}
+      expect:
+        status: 201
+        json_equals: {patient: asha, doctor: dr_meera, slot: "10:00"}
+        headers:
+          x-content-type-options: nosniff
+          x-frame-options: DENY
+  - name: unbound forged token pair is rejected with 403
+    steps:
+    - request:
+        method: POST
+        path: /appointments
+        headers:
+          Cookie: "session_id=s-pat; csrf_token=attacker-forged"
+          X-CSRF-Token: attacker-forged
+        body: {doctor: dr_meera, slot: "10:00"}
+      expect:
+        status: 403
+        headers:
+          x-content-type-options: nosniff
+  - name: other user CSRF token rejected and missing session returns 401
+    steps:
+    - request:
+        method: POST
+        path: /appointments
+        headers:
+          Cookie: "session_id=s-pat; csrf_token=csrf-ravi-2"
+          X-CSRF-Token: csrf-ravi-2
+        body: {doctor: dr_meera, slot: "11:00"}
+      expect:
+        status: 403
+    - request:
+        method: POST
+        path: /appointments
+        headers:
+          Cookie: "csrf_token=csrf-pat-1"
+          X-CSRF-Token: csrf-pat-1
+        body: {doctor: dr_meera, slot: "11:00"}
+      expect:
+        status: 401
+  - name: missing X-CSRF-Token header returns 403
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /appointments
+        headers:
+          Cookie: "session_id=s-pat; csrf_token=csrf-pat-1"
+        body: {doctor: dr_meera, slot: "12:00"}
+      expect:
+        status: 403

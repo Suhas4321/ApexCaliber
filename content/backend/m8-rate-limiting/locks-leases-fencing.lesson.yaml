@@ -1,0 +1,359 @@
+id: backend-m8-locks-leases-fencing
+track: backend
+module: backend-m8
+title: "Distributed locks, leases, and fencing tokens"
+summary: "Locks without TTLs deadlock on crashes, while timed leases can expire mid-pause. Stop paused zombie writes at storage with monotonic fencing tokens and check lock ownership before releasing."
+tier: B
+level: builder
+fast_track: true
+position: 4
+minutes: 8
+prereqs: [backend-m8-redis-rate-limiter]
+as_of: "2026-12"
+sources:
+- title: 'Redis docs, "SET" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/set/
+- title: 'Redis docs, "INCR" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/incr/
+
+lifecycle: handler
+lifecycle_note: Workers acquire TTL-bounded Redis leases paired with monotonic fencing counters; storage rejects stale tokens and releases check exact owner values.
+
+question: "Worker A grabs a Redis lock with a 30-second lease, freezes during a 40-second GC pause, and wakes up thinking it still holds the lock—while Worker B already acquired the expired lock and wrote. Why didn't the lock stop A's delayed write?"
+
+idea:
+  text: |-
+    **Distributed locks need bounded leases (`SET key val NX EX 30`)** so a crashed worker does not hold mutual exclusion indefinitely (DDIA Ch 9).
+
+    Yet leases introduce a subtler hazard: **process pauses and clock drift**. If Worker A freezes past its `30s` TTL, Worker B validly acquires a new lease; when Worker A resumes, it does not realize its lease expired and sends a delayed mutation straight to storage.
+
+    Stop zombie writes with two defenses: issue a **monotonically increasing fencing token** (`INCR`) alongside every lease and reject any storage update whose `token <= last_fence`, and **verify the owner+token value before deleting a lock** so an expired worker never deletes someone else's live lease.
+  figure:
+    kind: table
+    alt: "Distributed lock pitfalls vs defenses: lock without EX hangs permanently on crash; timed lease without fencing permits paused zombie writes; unconditional DEL removes another worker's live lease; TTL lease + monotonic fencing token check + owner-checked release stay safe."
+    caption: "Leases bound deadlocks; storage-side fencing and owner-checked release stop paused zombies."
+    tables:
+    - title: "distributed lock failure modes"
+      columns: [failure mode, what breaks, required fix]
+      highlight: [required fix]
+      rows:
+      - cells: ["no lease EX", "crashed worker freezes queue forever", "SET lease val NX EX ttl"]
+      - cells: ["GC pause past TTL", "paused A writes after B acquired", "monotonic fence token checked by SQL/storage"]
+      - cells: ["blind DEL release", "A deletes B's new live lease", "compare owner:token before DEL"]
+
+analogy:
+  text: |-
+    Think of a hotel safe room handing out numbered stamped entry badges: Guest A receives badge #1 valid for 30 minutes (`NX EX 30`), falls asleep in the lobby for 40 minutes, and Guest B enters with badge #2.
+
+    The vault door ledger remembers the highest badge number served (`last_fence = 2`), so when Guest A finally stumbles up waving old badge #1, the vault locks them out immediately (`409`) and never lets them cancel Guest B's reservation at the desk.
+  breaks: Physical doors cannot check atomic integers reliably if clocks drift; storage engines (`WHERE last_fence < ?`) check monotonic integer counters atomically with the write itself.
+
+example:
+  text: |-
+    In an e-commerce nightly stock-sync job, Worker A acquires `lease:stock` (`fence = 1`, `EX 30`), then pauses while `35s` elapse on `labclock`. Worker B acquires `lease:stock` (`fence = 2`) and commits `+100` (`last_fence` becomes `2`).
+
+    When paused Worker A finally calls commit with `fence = 1`, storage checks `UPDATE stock_jobs SET last_fence = ?, total = total + ? WHERE id = 'job' AND last_fence < ?` (`rc == 0`) and returns `409 Conflict`, ignoring the stale write cleanly.
+  figure:
+    kind: flow
+    alt: "Worker A gets fence=1 with 30s lease and stalls 35s; lease expires cleanly. Worker B gets fence=2 and commits at storage (last_fence=2). Zombie Worker A attempts commit with fence=1 and hits 409 because 1 <= 2."
+    caption: "Storage enforces strictly increasing fencing tokens even after a lock lease expires."
+    motion: dot
+    nodes:
+    - {id: a1, label: A gets fence=1, sub: "SET NX EX 30"}
+    - {id: pa, label: A pauses >30s, sub: "lease expires", accent: true}
+    - {id: b2, label: B gets fence=2, sub: "sets last_fence=2"}
+    - {id: zm, label: A sends fence=1, sub: "1 < 2 false -> 409"}
+    edges:
+    - {from: a1, to: pa}
+    - {from: pa, to: b2, label: lease expired}
+    - {from: b2, to: zm, label: zombie wakes up}
+
+annotated_example:
+  title: TTL lease acquisition, monotonic fencing check, and safe release
+  domain: e-commerce stock sync
+  lines:
+  - code: "import redis.asyncio as redis"
+  - code: "from typing import Annotated"
+  - code: "from fastapi import FastAPI, HTTPException, Query"
+  - code: "import labdb"
+  - code: "app = FastAPI()"
+  - code: "Int64 = Annotated[int, Query(ge=-2**63, lt=2**63)]"
+    note: Bounds the number to SQLite's 64-bit INTEGER, so a 40-digit value answers 422 instead of an overflow 500.
+  - code: "r = redis.Redis(decode_responses=True)"
+  - code: "LEASE_TTL = 30"
+  - code: "@app.post(\"/locks/stock/acquire\", status_code=201)"
+  - code: "async def acquire(worker: str):"
+    note: Leases always carry EX so a crashed worker never deadlocks peers.
+  - code: "    if await r.exists(\"lease:stock\"):"
+    note: Fast check fails early if an active lease already exists.
+  - code: "        raise HTTPException(409, detail=\"lease held\")"
+  - code: "    fence = await r.incr(\"fence:stock\")"
+    note: Strictly increasing token issued per candidate lease acquisition.
+  - code: "    val = f\"{worker}:{fence}\""
+  - code: "    ok = await r.set(\"lease:stock\", val, nx=True, ex=LEASE_TTL)"
+    note: Atomic NX ensures only one contender wins race cleanly.
+  - code: "    if not ok:"
+  - code: "        raise HTTPException(409, detail=\"lease contention\")"
+  - code: "    return {\"worker\": worker, \"fence_token\": fence}"
+    note: Caller passes fence_token downstream on every storage write.
+  - code: "@app.post(\"/stock/commit\")"
+  - code: "async def commit_job(fence_token: Int64, delta: Int64):"
+    note: Storage itself enforces last_fence < incoming fence_token atomically.
+  - code: "    async with labdb.transaction() as tx:"
+    note: Executes monotonic fence check and stock update atomically.
+  - code: "        rc = await tx.execute("
+  - code: "            \"UPDATE jobs SET last_fence = ?, qty = qty + ? \""
+  - code: "            \"WHERE id = 'stock' AND last_fence < ?\","
+  - code: "            (fence_token, delta, fence_token),"
+  - code: "        )"
+  - code: "        if rc == 0:"
+    note: Rejects stale zombie writes whose fence_token is <= last_fence.
+  - code: "            raise HTTPException(409, detail=\"stale fence\")"
+  - code: "    return {\"committed_fence\": fence_token}"
+    note: Confirms higher fence token updated last_fence safely.
+  - code: "@app.post(\"/locks/stock/release\")"
+  - code: "async def release(worker: str, fence_token: int):"
+    note: Compares expected owner:fence before DEL to protect new holders.
+  - code: "    cur = await r.get(\"lease:stock\")"
+  - code: "    if cur != f\"{worker}:{fence_token}\":"
+    note: Rejects release attempts from expired or mismatched owners.
+  - code: "        raise HTTPException(409, detail=\"not lease holder\")"
+  - code: "    await r.delete(\"lease:stock\")"
+    note: Safely deletes lease only after matching owner token verified.
+  - code: "    return {\"released\": True}"
+
+visual:
+  intro: "Trace of `last_fence` and committed `total_paid` after Worker A acquires `fence=1`, stalls `35s`, Worker B acquires `fence=2` and commits `100`, and stalled Worker A sends a late commit (`fence=1`)."
+  figure:
+    kind: bars
+    alt: "Total payout amount committed with vs without storage fencing token guard when zombie worker A wakes after B committed: without fencing both writes apply (200 double payout), with monotonic fencing zombie A is rejected with 409 so total stays 100."
+    caption: "Committed total after lease timeout + zombie retry (expected: 100, single execution)."
+    unit: plain
+    bars:
+    - {label: "no fencing guard", value: 200}
+    - {label: "fencing (1<2->409)", value: 100}
+  predict:
+  - prompt: "Worker A holds `lease:payout` (`worker=A, fence=1`, `EX=30`). After `35s` pause, Worker B acquires `lease:payout` (`worker=B, fence=2`). Worker A finishes its slow work and unconditionally calls `await r.delete(\"lease:payout\")` without comparing owner/token. What happens next when Worker C asks for the lease?"
+    choices:
+    - "Worker A deleted Worker B's valid live lock, so Worker C acquires a simultaneous lease (`201`) and breaks mutual exclusion"
+    - "Redis rejects `r.delete` because `A` is stale"
+    - "Worker B automatically gains `fence=3`"
+    answer: 0
+    reveal: "Unconditional `DEL` cannot tell an expired holder from the current holder. Checking the unique `worker:fence` token (in Lua atomically in production, or conditional release in tests) stops A from stealing B's lock."
+
+real_life:
+  use: |-
+    Use distributed locks only when efficiency or single-writer coordination matters, never assume a lock alone guarantees correctness after process pauses or network delays (DDIA Ch 9).
+
+    Every lease must set `EX`, every release must verify ownership tokens before deletion (via an atomic compare-and-delete Lua script in production Redis), and the **storage layer** (`SQL WHERE last_fence < ?` or object version) must validate the monotonic fencing token alongside the mutation itself.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative warehouse inventory PR review, engineers acquired a Redis lock with no `EX` (wedging forever on worker crashes), wrote `UPDATE inventory` with zero fencing checks, and ran blind `r.delete(key)` on release so slow workers deleted another worker's active lease.
+
+      Adding `ex=30`, storage-level `WHERE last_fence < ?` validation, and owner-checked release stopped wedged locks, zombie double-shipments, and accidental lock theft completely.
+
+engineer_note: 'Pair TTL leases (`SET NX EX`) with monotonic storage fencing checks (`WHERE last_fence < ?`) and owner-checked release so paused workers cannot corrupt storage or break locks.'
+
+checks:
+- prompt: "Why isn't checking `await r.get(\"lease:payout\")` *before* running work inside Python sufficient without sending a fencing token to storage?"
+  choices:
+  - "Worker A can pass `r.get` while valid, then freeze during GC/network transit before the storage write arrives—long after its lease expired and Worker B took over"
+  - "`r.get` returns strings instead of integers"
+  - "Redis expires keys slower than Python clocks"
+  answer: 0
+  explanation: "Checking lock ownership before sending a remote request cannot protect against pauses occurring *after* the check; only the storage target checking a monotonic token at write time stops late arrivals."
+- prompt: "What breaks when a release handler calls `await r.delete(\"lease:payout\")` unconditionally without checking the lock's owner token?"
+  choices:
+  - "If Worker A's lease expired and Worker B now holds `lease:payout`, Worker A's delayed cleanup deletes Worker B's active lease"
+  - "`r.delete` refreshes TTL by 30 seconds"
+  - "`r.delete` increments `fence:payout` automatically"
+  answer: 0
+  explanation: "Only the current holder carrying the matching `worker:fence` value should ever delete the lock."
+
+deck:
+- level: core
+  question: What are leases and fencing tokens, and why are TTL locks alone not enough for correctness?
+  weak: A Redis TTL lock stops stalled workers from writing late automatically.
+  s15: "A lease (`SET NX EX`) prevents crashed workers from wedging locks forever, yet a paused worker can still send a stale write after timeout. A monotonic fencing token (`INCR`) checked by storage rejects stale writes cleanly."
+  s45: |-
+    In DDIA Ch 9, asynchronous networks and unpredictable pauses (GC stops, CPU throttling) mean a client holding a time-bounded lease can lose that lease mid-operation without knowing it. Even if a second worker acquires a fresh lease after TTL expiration, packets already in flight from the paused worker can still arrive late at the storage engine. Generating a monotonically increasing fencing token on each lease acquisition and letting storage reject any token <= its highest seen `last_fence` closes the gap completely.
+  followup:
+    question: Does Redis enforce fencing tokens automatically for writes going to SQLite/PostgreSQL?
+    answer: No—the lock service only increments and returns the token; the downstream database table or storage engine must store `last_fence` and reject `token <= last_fence`.
+- level: why
+  question: Why does an atomic Lua compare-and-delete matter on Redis lock release in multi-worker production systems?
+  weak: Because Python `==` cannot compare Redis strings.
+  s15: "Doing `GET` then `DEL` in two separate awaits leaves a tiny pause window where Worker A's lease could expire between `GET` and `DEL`, deleting Worker B's newly acquired lock."
+  s45: |-
+    Between `val = await r.get(key)` and `await r.delete(key)`, the caller coroutine suspends on the network. If the lease had 1 millisecond left, Redis can expire it and grant the key to Worker B right before Worker A's `DEL` packet reaches Redis. Production Redis uses an atomic Lua script comparing `GET` and running `DEL` in one uninterruptible server command (or checking `WHERE owner = ?` in SQL).
+  followup:
+    question: How does `FakeRedis` affect lock release in this workspace's labs?
+    answer: Because `eval` (Lua) is intentionally disabled in `FakeRedis` (`lab_harness.py`), labs teach the compare-before-delete ownership check using `r.get(key)` followed by `r.delete(key)`.
+- level: tradeoff
+  question: How do you choose an appropriate lease TTL (`EX`)?
+  weak: Always set `EX = 1` second so failover is instant.
+  s15: "Too short a lease causes normal slow requests to expire mid-flight and abort via fencing; too long a lease delays recovery if a worker genuinely crashes silently."
+  s45: |-
+    Pick a lease duration comfortably above normal job latency (for example 30s for a 1s job) or add explicit heartbeats (`EXPIRE` extending only while active + verified owner) when long batch jobs run for minutes. Combine bounded leases with idempotent work + fencing tokens so rare expirations reject safely instead of corrupting balances.
+  followup:
+    question: Should a worker still check `tx.execute` `WHERE last_fence < ?` if it also renews leases with heartbeats?
+    answer: Yes—heartbeats reduce false expirations, yet a sudden VM pause or network split can still outlast a lease, making storage-side fencing mandatory for safety.
+
+docs_card:
+  title: Leases, Atomic Increments & Storage Fencing
+  as_of: "2026-12"
+  entries:
+  - signature: "fence = await r.incr(fence_key) / await r.set(lease_key, val, nx=True, ex=ttl)"
+    params:
+    - name: nx, ex
+      meaning: Acquires lease exclusively when absent (`nx=True`) with bounded TTL recovery (`ex`).
+    gotcha: "Check `last_fence < fence_token` at storage write time and compare owner token before `r.delete(lease_key)`."
+    url: https://redis.io/docs/latest/commands/set/
+  - signature: "UPDATE tbl SET last_fence = ?, ... WHERE id = ? AND last_fence < ?"
+    params:
+    - name: last_fence
+      meaning: Monotonic high-water mark stored atomically beside state so stale zombie commits return `rowcount == 0`.
+    gotcha: "Pair `r.incr` counter monotonically so new leases always exceed previous holders."
+    url: https://redis.io/docs/latest/commands/incr/
+
+resources:
+- title: 'Redis docs, "SET" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/set/
+  kind: docs
+  level: builder
+  minutes: 8
+- title: 'Redis docs, "INCR" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/incr/
+  kind: docs
+  level: beginner
+  minutes: 5
+
+deeper:
+  summary: Production Lua compare-and-delete (`Redlock` caveats) and SQL-only leases vs Redis leases.
+  minutes: 2
+  text: |-
+    **Production Lua compare-and-delete.** Outside `FakeRedis` (where `eval` is disabled), production Redis releases locks in one atomic Lua script (`if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`) so expiration cannot slip between `GET` and `DEL`.
+
+    **Why single-node Redis locks + fencing suffice when storage fences.** As DDIA Ch 9 explains, once the destination storage enforces monotonic fencing tokens, even imperfect lock servers remain safe against double-writes.
+
+practice:
+  signals:
+  - when: 'SET lease val NX omits EX timeout'
+    think: crashed holder wedged forever; bind lease TTL with ex=
+  - when: 'storage commit executes UPDATE without WHERE last_fence < ?'
+    think: zombie overwrite; enforce monotonic last_fence < token
+  - when: 'release calls r.delete(lease_key) without verifying holder token'
+    think: stale worker steals lock; verify holder before delete
+  patterns: [faults-durable-queues]
+  asked: [lab-fencing-payout-lease, lab-fencing-pr-inventory]
+  first: lab-fencing-payout-lease
+  labs:
+    transfer: lab-fencing-payout-lease
+    review: lab-fencing-pr-inventory
+format: v3.1
+worked_scenario:
+  domain: museum visitor report
+  story:
+    label: illustrative
+    text: |-
+      Two workers took turns rebuilding a museum's daily visitor report under a Redis lock with a 30 s lease. One worker paused for 40 s, woke up and overwrote the newer report with old numbers.
+
+      The program below replays that pause without and with fencing tokens and a checked release.
+  goal: "Worker A pauses past its 30 s lease while B takes the lock; both write the report, then A releases the lock."
+  code: |-
+    lock, fence = {}, [0]      # Redis lock key; INCR fence counter
+    report = {}                # the file both workers write
+    def acquire(now, lease=30):
+        if lock and now < lock["until"]:
+            return None                # SET NX failed: still held
+        fence[0] += 1                  # INCR fence
+        lock.update(token=fence[0], until=now + lease)
+        return fence[0]
+
+    def write(text, token, fenced):
+        if fenced and token <= report.get("token", 0):
+            return "rejected"          # not newer than one seen
+        report.update(text=text, token=token)
+        return "written"
+
+    def release(token, checked):
+        if checked and lock.get("token") != token:
+            return "kept"              # someone else's lease now
+        lock.clear()                   # DEL lock
+        return "deleted"
+
+    def run(fenced, checked):
+        lock.clear()
+        report.clear()
+        a, b = acquire(0), acquire(31)  # A pauses 0 to 40 s
+        log = [write("from b", b, fenced),
+               write("from a", a, fenced),  # A wakes at 40
+               release(a, checked)]
+        return log + [report["text"], "held" if lock else "free"]
+    def main():
+        return {"no fencing": run(False, False),
+                "fenced": run(True, True)}
+
+  walkthrough:
+  - line: 4
+    note: "The lease ends at `until`, like `SET lock token NX EX 30`. At 31 s A's lease has run out, so B gets the lock while A is still paused."
+  - line: 6
+    note: "Each grant takes the next number from an `INCR` counter, so B's token is always higher than A's."
+  - line: 11
+    note: "With fencing, storage keeps the highest token it has seen and refuses any token at or below it, so A's late write is rejected."
+  - line: 17
+    note: "A checked release deletes the lock only if it still holds A's token. Real code does the compare and the `DEL` in one Lua script."
+  - line: 29
+    note: "Without fencing, A overwrites B's report and frees B's lock. With it, B's report stays and B still holds the lock."
+practice_scenario:
+  domain: parking garage sign
+  story:
+    label: illustrative
+    text: |-
+      A garage's entrance sign shows free spaces. Counting workers send updates with the fencing token from their lock, and the sign must ignore a worker whose lock is older.
+  task: |-
+    Write `accepted(writes)`. Each write is `[token, spaces]`, in arrival order, and the function returns `True` or `False` for each one.
+
+    The sign accepts a write only when its token is higher than every token it has accepted. It refuses a token that is the same or lower, as the lesson's `last_fence < ?` check does.
+  function:
+    name: accepted
+    params: [writes]
+  starter: |-
+    def accepted(writes):
+        highest, out = 0, []
+        for token, spaces in writes:
+            out.append(token > highest)
+            highest = token
+        return out
+  tests:
+  - name: newer tokens are accepted
+    args: [[[1, 40], [2, 38]]]
+    expected: [true, true]
+  - name: an older token is refused
+    args: [[[2, 38], [1, 40]]]
+    expected: [true, false]
+  - name: a repeated token is refused
+    args: [[[3, 12], [3, 11]]]
+    expected: [true, false]
+  - name: a refused write doesn't lower the bar
+    args: [[[5, 9], [3, 10], [4, 8]]]
+    expected: [true, false, false]
+  - name: tokens can skip numbers
+    args: [[[1, 50], [7, 49], [6, 51]]]
+    expected: [true, true, false]
+  - name: no writes
+    args: [[]]
+    expected: []
+  hints:
+  - "Keep the highest accepted token in one variable, starting at 0."
+  - "Compare with `>`, and change the highest token only when a write is accepted."
+  solution: |-
+    def accepted(writes):
+        highest, out = 0, []
+        for token, spaces in writes:
+            ok = token > highest
+            if ok:
+                highest = token
+            out.append(ok)
+        return out

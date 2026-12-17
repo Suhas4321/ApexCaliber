@@ -1,80 +1,164 @@
-# Backend track (FastAPI, HTTP lifecycle and auth), curriculum v3 (docs/curriculum/05_FASTAPI_AND_INFRA.md). Lesson text lives in the module folders.
-# Module 6 (async work and rate limiting) is planned in 05 and not built yet.
+# Backend Engineering track, curriculum v3 (docs/curriculum/05b_BACKEND_DDIA_MASTER_ROADMAP.md).
+# Only modules that have at least one authored .lesson.yaml are listed here (WO-B04 § 0b.3).
 track: backend
 citadel_id: backend_apis
 modules:
 - id: backend-m1
-  folder: m1-http-anatomy
-  title: 'HTTP anatomy: what a request promises'
-  summary: The parts of a request and response, the safe and idempotent promises each method makes, the status codes and headers machines act on, where a browser keeps a login, and how idempotency keys make retries safe.
+  folder: m1-http
+  title: HTTP, ASGI, status codes, CORS
+  summary: Pick safe vs unsafe HTTP methods, return exact status codes and headers, configure CORS without wildcard credential bugs, and write ASGI middleware that preserves headers on errors.
   position: 1
   cue_card:
-    elevator_pitch: An API call is a method, a target, headers and an optional body, and the reply is a status, headers and a body. Browsers, proxies, caches and retry code act on the method, the status and the headers, never on your JSON, so those must tell the truth.
+    elevator_pitch: HTTP methods signal safety and idempotency to browsers, proxies, and retries. Pair the right verb with exact status codes, strict CORS origins, and ASGI middleware that finishes every response path cleanly.
     pillars:
-    - Safe methods (GET, HEAD, OPTIONS) only read; idempotent methods (PUT, DELETE and the safe ones) have the same effect when repeated. POST and PATCH promise neither.
-    - 'The status class says who must act: 4xx means change the request, 5xx means the server failed. 502 and 504 come from the proxy in front of your app.'
-    - Browser sessions belong in a cookie marked HttpOnly, Secure and an explicit SameSite; tokens in localStorage can be read by any script on the page.
-    - A client makes one idempotency key per user action and reuses it on every retry, so the server can return the saved reply instead of charging twice.
+    - Keep `GET` safe and read-only, use `PUT` for full replacement and `PATCH` for partial edits, and use `POST` for non-idempotent creates.
+    - Return exact HTTP status codes (`201` + `Location`, `204`, `404`, `409`, `422`) instead of hiding errors behind HTTP `200`.
+    - Never combine `allow_origins=["*"]` with `allow_credentials=True`; list trusted origins, exposed headers, and preflight cache age explicitly.
+    - Run request-scoped middleware with `try/finally` or around `await call_next(request)` so headers attach on errors too.
     tradeoffs:
-    - Cookies stop scripts from reading the token but are sent automatically, which opens the door to forged cross-site requests; localStorage avoids that but exposes the token to injected scripts.
-    candidate_trap: Returning 200 with an error message in the body. Monitors, load balancers and retry code read only the number, so the outage stays invisible.
+    - Separating full replace (`PUT`) from partial update (`PATCH`) adds an extra update schema, yet prevents clients from accidentally wiping omitted optional fields to `None`.
+    candidate_trap: Putting state-changing actions on a `GET` endpoint (like `/orders/{id}/cancel`), or catching domain errors cleanly in one place while letting ASGI middleware skip headers on exceptions.
 - id: backend-m2
-  folder: m2-rest-contracts
-  title: 'REST contracts: resources, pages, versions and errors'
-  summary: How to name resources and map methods to them, how to page through lists that keep changing, how to change an API without breaking old clients, and how to give every error one machine-readable shape.
+  folder: m2-schemas
+  title: Schemas and validation
+  summary: Validate inputs at the API boundary, separate storage schemas from response schemas, and filter secrets before JSON leaves the server.
   position: 2
   cue_card:
-    elevator_pitch: A REST API names things with plural nouns and lets the HTTP method be the verb. Lists come back in capped pages with a cursor, breaking changes wait for a new version, and every error uses one shape (RFC 9457 Problem Details) that clients can branch on.
+    elevator_pitch: Never return your internal storage model straight to clients. Validate incoming writes with a Create schema, store an InDB schema, and filter outgoing JSON through a secret-free Out schema on every route.
     pillars:
-    - Create with POST to the collection and answer 201 with a Location header; delete answers 204; a state that forbids the change answers 409.
-    - Offset pages are simple and allow page jumps; cursor pages stay correct while rows are added and cost the same at any depth. Always cap the page size and sort by a unique key.
-    - Additive changes (new optional fields, new endpoints) need no new version; renaming, removing or retyping a field does.
-    - Problem Details gives errors a stable `type` for code, a `title` and `detail` for people, and extension members clients may ignore.
+    - Declare `response_model` (or a strict output model) on every route so FastAPI validates types and strips unlisted attributes before sending JSON.
+    - Separate input (`Create`, `Update`), storage (`InDB`), and output (`Out`) schemas under a secret-free `Base` class.
+    - Return HTTP 201 with a `Location` header on resource creation, and keep `HTTPException` details free of internal storage hints.
     tradeoffs:
-    - Cursor pagination is fast and stable but cannot jump to page 37 or show a cheap total count.
-    candidate_trap: Designing RPC routes like POST /getUser. Every call then looks unsafe to caches, retry rules and client generators, so none of them can help you.
+    - Maintaining separate schema classes adds boilerplate per resource, and returning an already-constructed `Out` model with `response_model` validates twice; returning `InDB` or a dict avoids double validation while keeping leaks impossible.
+    candidate_trap: Inheriting `UserOut` from `UserInDB` to save lines of code. Any secret column on `UserInDB` (`password_hash`, `pin_hash`, internal notes) is inherited by `UserOut` and leaks in every response.
 - id: backend-m3
-  folder: m3-browser-security
-  title: 'Browser security: CORS, CSRF, XSS and the OWASP Top 10'
-  summary: What the browser enforces for your users and what it does not, how other sites forge requests with your users' cookies, how user text becomes script in your pages, and the ten risk categories to check first.
+  folder: m3-di-layers
+  title: Dependency injection and layers
+  summary: Build composable dependency trees with Depends, clean up resources with yield dependencies, separate router/service/repository layers, and paginate large lists safely with cursors.
   position: 3
   cue_card:
-    elevator_pitch: Browsers let any page send requests to your API but read only the replies you allow with CORS. Because cookies ride along by themselves, you must also prove that state-changing requests came from your own pages (CSRF), and keep user text from running as script inside them (XSS).
+    elevator_pitch: FastAPI's Depends resolves a directed graph of sub-dependencies per request and caches each callable by default for the lifetime of that request. Pair yield dependencies for cleanup with thin routers, pure services, and keyset cursors.
     pillars:
-    - CORS is enforced by the user's browser to protect the user. Simple requests (form-like GET or POST) are sent at once and run your code; anything else is preflighted with OPTIONS.
-    - Name exact front-end origins when cookies are involved. Echoing the Origin header, or wildcards with allow_credentials=True in Starlette, lets every site read your users' data.
-    - Stop CSRF with SameSite cookies, a CSRF token on state-changing routes and a Sec-Fetch-Site or Origin check. Keep GET read-only.
-    - Stop XSS by encoding output for its context through auto-escaping templates and frameworks, sanitizing allowed HTML, and adding a nonce-based CSP as a backstop.
+    - Pass the callable to `Depends(fn)`, never `Depends(fn())`, and rely on per-request caching (`use_cache=True`) instead of global mutable state.
+    - Use `yield` dependencies with `try/except/finally` so DB sessions commit on success, roll back on error, and always close.
+    - Keep HTTP exceptions and status codes in routers, business rules in services, and SQL in repositories.
+    - Replace unbounded `OFFSET` queries with keyset cursor pagination `(created_at, id)` and capped `limit`.
     tradeoffs:
-    - SameSite=Strict blocks more forged requests than Lax but logs users out when they follow a link to you from another site.
-    candidate_trap: Saying CORS protects the API from other websites. It only hides replies in browsers, so a forged form POST still runs your handler, and curl ignores CORS entirely.
+    - Splitting routes, services, and repositories adds extra files and DTOs, yet lets you unit-test business logic and swap persistence without HTTP scaffolding.
+    candidate_trap: Sharing a single module-level session across requests, committing inside a dependency before the handler finishes, or calling `Depends(get_db())` at import time.
 - id: backend-m4
-  folder: m4-auth
-  title: 'Authentication and authorization: sessions, JWTs, OAuth and roles'
-  summary: How a server remembers who is calling with sessions or JWTs, how OAuth with PKCE lets users grant limited access without sharing passwords, how roles and object checks decide what a caller may do, and how rotating refresh tokens catches a stolen one.
+  folder: m4-asyncio
+  title: Asyncio and concurrency
+  summary: Keep FastAPI's single event-loop thread unblocked by matching async def with non-blocking await calls, running sync I/O via plain def or asyncio.to_thread, and bounding concurrent fan-outs with gather and timeouts.
   position: 4
   cue_card:
-    elevator_pitch: A session keeps login state on the server, so it can be revoked at once; a JWT carries signed claims the server checks on its own, so it cannot be revoked before it expires. OAuth lets users grant your app limited access through a one-time code and PKCE, and short access tokens plus rotated refresh tokens keep a stolen token from lasting.
+    elevator_pitch: "`async def` handlers run on the event-loop thread and yield only at `await`, while plain `def` routes run on AnyIO's 40-thread pool. Calling synchronous blocking I/O inside `async def` stalls every request in the worker."
     pillars:
-    - Pin the algorithm when you decode a JWT, keep it short-lived, and remember its payload is readable by anyone.
-    - Use the authorization code flow with PKCE (S256) for every client, register exact redirect URIs, and never use the implicit or password grants.
-    - Check a permission and the object's owner on every route, deny by default, and answer 404 for objects the caller may not see.
-    - Rotate refresh tokens on every use, store only their hashes, and revoke the whole family when a spent token comes back.
+    - Never run blocking calls (`time.sleep`, `requests.get`, sync DB clients) inside `async def`; use async clients, `await asyncio.to_thread`, or plain `def`.
+    - Run independent async calls together with `asyncio.gather` instead of awaiting them sequentially in a loop.
+    - Guard every outbound fan-out with `asyncio.timeout` so slow downstreams return 504 instead of tying up connections or threadpool workers.
     tradeoffs:
-    - Reuse detection locks a thief out but also signs out the real user, and without a short overlap period a lost reply looks exactly like a replay.
-    candidate_trap: Saying "JWTs are more secure than sessions". They are stateless, not safer; a stolen JWT works until it expires, and revoking it early means adding back the server-side lookup a session already had.
+    - Offloading sync I/O to `def` routes or `asyncio.to_thread` avoids stalling the loop, but still shares AnyIO's default 40-thread pool, which can saturate under slow un-timed external calls.
+    candidate_trap: Marking a handler `async def` without switching its HTTP or database client from a sync library like `requests`, freezing `/health` and every concurrent request behind it.
 - id: backend-m5
-  folder: m5-fastapi-internals
-  title: 'FastAPI internals: servers, async, dependencies and tests'
-  summary: How Uvicorn runs your app through ASGI, why one blocking call in async def stops every request, how Pydantic and Depends shape each request, how sessions and migrations fit in, and how to test and observe the result.
+  folder: m5-persistence
+  title: Persistence, indexes, and transactions
+  summary: Scope SQLAlchemy sessions per request, design leftmost-prefix and covering indexes, eliminate N+1 ORM query storms with selectinload, keep multi-step writes atomic, and prevent lost updates under concurrency.
   position: 5
   cue_card:
-    elevator_pitch: FastAPI is an ASGI app that Uvicorn calls once per request, one event loop per worker process. Pydantic validates input before your code runs, Depends builds per-request resources such as the session and the user, and middleware wraps every request for IDs and timing.
+    elevator_pitch: Persistence bugs hide until load hits—shared sessions cross-contaminate callers, N+1 loops flood round trips, missing index prefixes trigger full scans, and read-modify-write races lose updates.
     pillars:
-    - Use async def only when every slow call is awaited; FastAPI runs plain def routes and dependencies in a thread pool of 40, which keeps the loop free.
-    - Separate input and output models, so clients can set only allowed fields and see only allowed ones; validation failures return 422 with every error listed.
-    - One session per request from a yield dependency, committed before the response with scope="function", and schema changes through reviewed Alembic migrations run as a deploy step.
-    - Test through TestClient with dependency_overrides and a fresh database per test, and give every request an ID that appears in its logs and response.
+    - Open one SQLAlchemy `Session` per request, commit at the boundary, roll back on exception, and close in `finally`.
+    - Order composite index columns for equality predicates first, range columns next, and covering columns last; avoid functions or leading wildcards on indexed columns.
+    - Replace ORM lazy-load loops with `selectinload` or `joinedload`, and verify query counts in tests.
+    - Protect read-modify-write races with atomic `UPDATE`, optimistic `version` checks, or `SELECT ... FOR UPDATE`.
     tradeoffs:
-    - def routes are safe for blocking libraries but each holds a pool thread, while async def with async clients scales further but one blocking call freezes the whole worker.
-    candidate_trap: Saying async def makes a route faster. It only helps when the slow work is awaited; a blocking call inside it stalls every request on that worker, including the health check.
+    - Pessimistic row locks (`FOR UPDATE`) serialize contenders cleanly under high conflict, while optimistic `version` checks avoid holding locks during reads at the cost of caller retries on `409`.
+    candidate_trap: Committing inside a loop or sharing one session across requests, wrapping an indexed column in `lower(col)` so the planner falls back to a scan, or checking a balance in Python before updating without a lock.
+- id: backend-m6
+  folder: m6-auth-security
+  title: Auth and security
+  summary: Issue opaque Redis-backed session cookies with HttpOnly, Secure, and SameSite flags, enforce tenant ownership and RBAC rules, rotate refresh tokens with reuse detection, and protect cookie endpoints against CSRF.
+  position: 6
+  cue_card:
+    elevator_pitch: Store opaque server sessions in Redis instead of trusting unsigned client payloads, lock cookies down with HttpOnly/Secure/SameSite, authorize every resource by authenticated identity and tenant, rotate refresh tokens on each use, and verify CSRF tokens in constant time.
+    pillars:
+    - Generate session and refresh IDs with `secrets.token_urlsafe`, store state in Redis with an explicit TTL (`ex`), and set `HttpOnly; Secure; SameSite; Max-Age` on cookies without leaking tokens in URLs or JSON bodies.
+    - Authorize every route from server-verified identity (`user_id`, `tenant_id`, `role`), never from request-body `role` or `owner_id`, and return `403` vs `404` intentionally to avoid cross-tenant enumeration.
+    - Rotate one-time refresh tokens atomically and revoke the entire token family if a previously spent token is replayed.
+    - Require a matching CSRF token checked with `hmac.compare_digest` on cookie-authenticated state changes, never mutating on `GET`.
+    tradeoffs:
+    - Opaque Redis sessions allow instant server-side logout and family revocation at the cost of a Redis lookup per request, whereas stateless JWTs avoid lookup hops until revocation needs a blocklist anyway.
+    candidate_trap: Putting session tokens in query parameters or JSON responses, omitting `HttpOnly` or `EX` expiry, reading `role` from request JSON, or comparing CSRF tokens with `==`.
+- id: backend-m7
+  folder: m7-caching
+  title: Caching and Redis
+  summary: Implement tenant-scoped cache-aside reads with bounded TTLs and write invalidation, collapse concurrent cache-miss stampedes using single-flight SET NX locks and TTL jitter, and choose the right Redis data structures and eviction modes.
+  position: 7
+  cue_card:
+    elevator_pitch: Always scope cache keys by tenant, bound every entry with an explicit TTL (plus jitter on shared hot keys), invalidate or update cache on writes, skip caching blind 404s, and coalesce concurrent misses so DB spikes stay O(1).
+    pillars:
+    - Include `tenant` and version in every cache key (`res:{tenant}:{id}`), set an explicit `ex` TTL, and delete the key when the underlying row mutates.
+    - Avoid blindly caching `404` results permanently or letting one tenant's cached payload leak to another tenant.
+    - Protect hot keys against expiration stampedes with `SET ... NX EX` single-flight locks and randomized TTL jitter so caches do not expire simultaneously.
+    - Match Redis commands (`GET`/`SET`/`DEL`/`INCR`/`ZADD`) to access patterns and treat Redis eviction (`allkeys-lru`) as a lossy cache rather than durable storage.
+    tradeoffs:
+    - Deleting cached entries on write (`cache-aside invalidate`) is simple and avoids racing serialized payloads from out-of-order writers, at the cost of one cache miss on the next read.
+    candidate_trap: Omitting the tenant ID from cache keys (cross-tenant data leak), forgetting `DEL` on `PUT`/`PATCH`, caching `None`/404 hits permanently, or letting 10 concurrent misses all stampede SQL simultaneously.
+- id: backend-m8
+  folder: m8-rate-limiting
+  title: Rate limiting and idempotency
+  summary: Guard endpoints against concurrent bursts and partial failures using atomic Redis counters, bounded TTLs, Retry-After headers, and safe per-tenant keys.
+  position: 8
+  cue_card:
+    elevator_pitch: Never read-then-write a counter or split INCR and EXPIRE across separate awaits. Pair increment and expiration atomically in Redis and return HTTP 429 with Retry-After when over quota.
+    pillars:
+    - Bundle `INCR` and `EXPIRE ... NX` in one `pipeline(transaction=True)` or start with `SET ... EX NX` before `INCR` so concurrent bursts cannot slip past the cap.
+    - Attach TTL atomically with key creation so a dropped `EXPIRE` never leaves an immortal lockout key.
+    - Scope rate-limit keys per tenant or account and return HTTP 429 with `Retry-After` computed from `TTL`.
+    tradeoffs:
+    - Fixed-window counters are O(1) memory in Redis but permit bursts across window edges; sliding-window or token-bucket limiters remove edge bursts at the cost of extra per-key state or commands.
+    candidate_trap: Calling `await r.incr(key)` followed by `await r.expire(key, 60)` without `NX` or a pipeline—either resetting the window on every hit or leaving a TTL-less key on network drops.
+- id: backend-m9
+  folder: m9-background-queues
+  title: Background jobs, queues, and delivery guarantees
+  summary: Return 202 Accepted with pollable Location resources for long work, build idempotent at-least-once consumers bounded by Dead-Letter Queues, and write business rows and outbox events atomically in one database transaction.
+  position: 9
+  cue_card:
+    elevator_pitch: Keep HTTP handlers fast by queuing heavy jobs behind 202 Accepted + Location, pair at-least-once delivery with idempotent deduplication and DLQs, and never split DB commits from event publishing.
+    pillars:
+    - Enqueue slow exports or emails behind durable state transitions (`pending` -> `done`), returning `202 Accepted` and a `Location` status resource rather than blocking HTTP workers.
+    - "Treat message delivery as at-least-once: acknowledge messages strictly *after* side effects commit, deduplicate deliveries cleanly, and route poison messages after bounded retries to a Dead-Letter Queue (DLQ)."
+    - Write the domain mutation and its `outbox` event row inside the **same** database transaction (`transactional outbox`), letting a separate relay mark events `"sent"` only after broker publishing succeeds.
+    tradeoffs:
+    - Transactional outbox adds an extra table and relay loop yet eliminates dual-write split-brain between SQL and message brokers without requiring distributed two-phase commit.
+    candidate_trap: Returning 200 OK synchronously after long work, acknowledging queue messages before processing, retrying poison messages endlessly without a DLQ, or publishing broker events outside SQL before/after committing without an outbox.
+- id: backend-m10
+  folder: m10-testing-serving
+  title: Testing, dependency overrides, observability, and production serving
+  summary: Isolate FastAPI tests with dependency_overrides and clean per-test stores, emit structured request logs and p95/p99 latency signals, separate liveness from readiness probes, and run multi-worker servers with graceful shutdown.
+  position: 10
+  cue_card:
+    elevator_pitch: Test routes fast against isolated fakes using dependency_overrides + cleanup, observe real production behavior via structured request logs and tail-latency percentiles, and serve behind health probes and multi-worker graceful shutdown.
+    pillars:
+    - Override databases, clocks, and third-party gateways cleanly via `app.dependency_overrides` (clearing them in fixture teardown) instead of monkeypatching globals.
+    - Emit structured JSON logs carrying `X-Request-ID`, route, status, and duration alongside golden latency metrics (`p50`/`p95`/`p99`) so tail latency never hides behind averages.
+    - Keep `/healthz` shallow for process liveness, check critical dependencies in `/readyz` readiness probes, scale across CPU cores via `--workers`, and release pools inside `lifespan` shutdown.
+    tradeoffs:
+    - Running in-process mocks or `TestClient` makes suites sub-second, though migration and transaction-isolation tests still need a real engine suite.
+    candidate_trap: Leaking `app.dependency_overrides` across pytest tests, alerting only on mean latency instead of p99, putting heavy DB queries inside `/healthz` liveness, or skipping lifespan cleanup on SIGTERM.
+- id: backend-m11
+  folder: m11-incidents
+  title: 'Incidents: a 504 on a streaming reply'
+  summary: Work through a streaming 504 the way an on-call engineer would. Find out whether the app sent its first chunk, name the task that held the event loop, and change only the setting the measurement points to.
+  position: 11
+  cue_card:
+    elevator_pitch: Measure where a stream is held before changing config. A late first chunk from the app needs an app fix; an on-time app and a late client point at a proxy in between.
+    pillars:
+    - A blocking call before the route returns its StreamingResponse holds the event loop, so nothing reaches the proxy and every other request on that worker waits; the same call inside an async generator sends a 200 first and then stalls the body. Asyncio debug mode logs any callback over 100 ms with its task.
+    - nginx applies `proxy_read_timeout` (60 s by default) between two successive reads, not to the whole response, so a long silence between reads, most often before the first chunk, is what closes the connection.
+    - nginx buffers proxied responses by default; `X-Accel-Buffering` with `no` on one response turns buffering off for that route alone.
+    tradeoffs:
+    - Raising a proxy timeout turns 504s into slow replies but never frees a held event loop, so the rest of the worker still waits.
+    candidate_trap: Raising `proxy_read_timeout` or turning off buffering server-wide before timing the first chunk at the app and at the client.

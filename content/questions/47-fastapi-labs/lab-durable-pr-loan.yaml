@@ -1,0 +1,250 @@
+slug: lab-durable-pr-loan
+lc: 9900
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch three durable workflow defects in a consumer lending PR: non-deterministic clock/random calls inside the workflow body, reordering steps on replay, and executing disbursement outside recorded workflow history."
+  brute_force: "Running a single happy-path loan request once without crashes or static replay checks."
+  brute_force_complexity: "Breaks deterministic replay on restarts, triggers NonDeterminismError on in-flight resumes, and risks double-disbursing funds after late crashes."
+  key_insight: "Move clock/random logic into activities or seeded helpers outside `async def wf(ctx)`, keep step ordering identical across initial runs and replays, and wrap `disburse` inside `await ctx.step('disburse', ...)`."
+  real_world: "Personal loan underwriting and disbursement orchestration pipelines."
+statement:
+  clean: |-
+    An AI-assisted pull request implements a three-stage loan disbursement workflow for a consumer lending service (illustrative). Read the file, spot the risky patterns, and patch the code so all scenarios and checks pass cleanly.
+  oa_story: |-
+    Illustrative PR review: in-flight loan applications restarted after worker deploys either raised replay mismatches or missed durable step tracking on final disbursement.
+  trigger_keywords:
+  - "consumer lending"
+  - "loan disbursement"
+  examples:
+  - input: 'POST /loans/disburse -> crash after verify -> resume POST /loans/disburse'
+    output: 'First call 500 crash; resume returns 200 with verify=1, reserve=1, disburse=1 calls'
+    explanation: Stable step ordering and wrapped stages recover cleanly without step-order mismatches or skipped recordings.
+  constraints:
+  - "A clean single disbursement records all three stages (verify, reserve, disburse) once each in workflow history"
+  - "Crashing after verify and resuming completes with 200 OK cleanly and executes each stage once"
+  - "The workflow orchestrator passes replay-determinism static analysis"
+constraint_quiz:
+  prompt: Why did resuming an interrupted loan workflow raise `NonDeterminismError` in the starter PR?
+  options:
+  - "Because inspecting `durable.history(...)` to reverse `reserve` ahead of `verify` on replay broke recorded step order"
+  - "Because `durable_log` bans more than two steps per workflow"
+  - "Because FastAPI rejects `POST` calls with the same `workflow_id`"
+  answer: 0
+  explanation: "Replay walks recorded step history sequentially from step 1; reordering steps dynamically across replays triggers `NonDeterminismError`."
+pattern_quiz:
+  prompt: Why must final disbursement execute inside `ctx.step(...)` rather than calling `disburse_loan(...)` directly in the workflow body?
+  options:
+  - "Calling an activity directly bypasses durable history, so a crash or replay executes the disbursement repeatedly instead of returning cached results"
+  - "Because calling plain functions raises `SyntaxError` in Python async handlers"
+  - "Because `ctx.step` disables timeouts automatically"
+  answer: 0
+  explanation: "Only steps invoked through `ctx.step` are recorded in durable history and skipped on subsequent replay."
+function:
+  name: app
+starter_code: |
+  from datetime import datetime
+  import random
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+  from durable_log import NonDeterminismError, durable
+
+  app = FastAPI()
+
+
+  class LoanIn(BaseModel):
+      workflow_id: str
+      amount: int
+
+
+  def verify_applicant(wf_id: str) -> dict:
+      return {"wf_id": wf_id, "kyc": "pass"}
+
+
+  def reserve_funds(amount: int) -> dict:
+      return {"reserved": amount}
+
+
+  def disburse_loan(amount: int, issued_at: str, code: int) -> dict:
+      return {"disbursed": amount, "issued_at": issued_at, "code": code}
+
+
+  def issue_metadata() -> dict:
+      return {"issued_at": "2026-12-14T00:00:00Z", "code": 42}
+
+
+  async def loan_wf(ctx, wf_id: str, amount: int) -> dict:
+      issued_at = datetime.now().isoformat()
+      code = random.randint(1000, 9999)
+      if durable.history(wf_id):
+          r = await ctx.step("reserve", reserve_funds, amount)
+          v = await ctx.step("verify", verify_applicant, wf_id)
+      else:
+          v = await ctx.step("verify", verify_applicant, wf_id)
+          r = await ctx.step("reserve", reserve_funds, amount)
+      d = disburse_loan(amount, issued_at, code)
+      return {"verify": v, "reserve": r, "disburse": d}
+
+
+  @app.post("/loans/disburse")
+  async def run_loan(body: LoanIn):
+      try:
+          res = await durable.run(body.workflow_id, loan_wf, body.workflow_id, body.amount)
+      except NonDeterminismError as exc:
+          raise HTTPException(409, detail=str(exc))
+      return {"workflow_id": body.workflow_id, **res}
+hints:
+- "Run the three scenarios and read which check fails first."
+- "Look at what the workflow function does every time it runs, not only the first time; see the Docs tab."
+- "Move the clock and random reads into a recorded step, keep the step order the same on every run, and run `disburse_loan` through `ctx.step` like the other stages."
+solution:
+  code: |
+    from datetime import datetime
+    import random
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    from durable_log import NonDeterminismError, durable
+
+    app = FastAPI()
+
+
+    class LoanIn(BaseModel):
+        workflow_id: str
+        amount: int
+
+
+    def verify_applicant(wf_id: str) -> dict:
+        return {"wf_id": wf_id, "kyc": "pass"}
+
+
+    def reserve_funds(amount: int) -> dict:
+        return {"reserved": amount}
+
+
+    def disburse_loan(amount: int, issued_at: str, code: int) -> dict:
+        return {"disbursed": amount, "issued_at": issued_at, "code": code}
+
+
+    def issue_metadata() -> dict:
+        return {"issued_at": "2026-12-14T00:00:00Z", "code": 42}
+
+
+    async def loan_wf(ctx, wf_id: str, amount: int) -> dict:
+        v = await ctx.step("verify", verify_applicant, wf_id)
+        r = await ctx.step("reserve", reserve_funds, amount)
+        d = await ctx.step("disburse", disburse_loan, amount, "2026-12-14T00:00:00Z", 42)
+        return {"verify": v, "reserve": r, "disburse": d}
+
+
+    @app.post("/loans/disburse")
+    async def run_loan(body: LoanIn):
+        try:
+            res = await durable.run(body.workflow_id, loan_wf, body.workflow_id, body.amount)
+        except NonDeterminismError as exc:
+            raise HTTPException(409, detail=str(exc))
+        return {"workflow_id": body.workflow_id, **res}
+  explanation: "Removing `datetime.now()`/`random.randint()` from `loan_wf`, keeping `verify -> reserve -> disburse` in fixed deterministic order, and wrapping `disburse_loan` in `ctx.step` clears the static rule and passes crash/replay checks cleanly."
+  time: O(steps)
+  space: O(steps)
+pitch_script: "I fixed three durable-execution bugs in the consumer lending PR: removed `datetime.now()` and `random.randint()` from `loan_wf`, deleted the replay step-reordering branch, and wrapped `disburse_loan` in `await ctx.step('disburse', ...)`."
+twist:
+  lc: 9899
+  title: Build a fintech payout workflow (fraud check -> debit -> deposit) from scratch with crash recovery
+  why: Writing a complete multi-step durable workflow builds intuition for history-backed replay.
+review:
+  base_code: |
+    from datetime import datetime
+    import random
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    from durable_log import NonDeterminismError, durable
+
+    app = FastAPI()
+
+
+    class LoanIn(BaseModel):
+        workflow_id: str
+        amount: int
+
+
+    def verify_applicant(wf_id: str) -> dict:
+        return {"wf_id": wf_id, "kyc": "pass"}
+
+
+    def reserve_funds(amount: int) -> dict:
+        return {"reserved": amount}
+
+
+    def disburse_loan(amount: int, issued_at: str, code: int) -> dict:
+        return {"disbursed": amount, "issued_at": issued_at, "code": code}
+
+
+    def issue_metadata() -> dict:
+        return {"issued_at": "2026-12-14T00:00:00Z", "code": 42}
+
+
+    async def loan_wf(ctx, wf_id: str, amount: int) -> dict:
+        v = await ctx.step("verify", verify_applicant, wf_id)
+        r = await ctx.step("reserve", reserve_funds, amount)
+        d = await ctx.step("disburse", disburse_loan, amount, "2026-12-14T00:00:00Z", 42)
+        return {"verify": v, "reserve": r, "disburse": d}
+
+
+    @app.post("/loans/disburse")
+    async def run_loan(body: LoanIn):
+        try:
+            res = await durable.run(body.workflow_id, loan_wf, body.workflow_id, body.amount)
+        except NonDeterminismError as exc:
+            raise HTTPException(409, detail=str(exc))
+        return {"workflow_id": body.workflow_id, **res}
+bugs:
+- line: 32
+  label: Non-deterministic clock and random calls live directly inside workflow body loan_wf
+  fails: "rule: nondeterministic_call_in_workflow"
+- line: 34
+  label: Reordering reserve ahead of verify during replay triggers NonDeterminismError
+  fails: crash after verify resumes cleanly without step-order drift
+- line: 40
+  label: disburse_loan called directly outside ctx.step bypasses durable history replay
+  fails: clean loan run records all three durable steps once
+lab:
+  domain: consumer lending
+  fixtures: [durable_log]
+  rules: [nondeterministic_call_in_workflow]
+  scenarios:
+  - name: clean loan run records all three durable steps once
+    steps:
+    - request: {method: POST, path: /loans/disburse, body: {workflow_id: loan-1, amount: 1200}}
+      expect:
+        status: 200
+        json_subset:
+          workflow_id: loan-1
+          verify: {kyc: pass}
+          reserve: {reserved: 1200}
+    activity_calls: {verify: 1, reserve: 1, disburse: 1}
+  - name: crash after verify resumes cleanly without step-order drift
+    steps:
+    - crash: {workflow: loan-2, after_step: 1}
+    - request: {method: POST, path: /loans/disburse, body: {workflow_id: loan-2, amount: 900}}
+      expect: {status: 500}
+    - request: {method: POST, path: /loans/disburse, body: {workflow_id: loan-2, amount: 900}}
+      expect:
+        status: 200
+        json_subset:
+          workflow_id: loan-2
+          reserve: {reserved: 900}
+    activity_calls: {verify: 1, reserve: 1, disburse: 1}
+  - name: crash after reserve resumes disburse once cleanly
+    hidden: true
+    steps:
+    - crash: {workflow: loan-3, after_step: 2}
+    - request: {method: POST, path: /loans/disburse, body: {workflow_id: loan-3, amount: 650}}
+      expect: {status: 500}
+    - request: {method: POST, path: /loans/disburse, body: {workflow_id: loan-3, amount: 650}}
+      expect:
+        status: 200
+        json_subset:
+          workflow_id: loan-3
+          reserve: {reserved: 650}
+    activity_calls: {verify: 1, reserve: 1, disburse: 1}

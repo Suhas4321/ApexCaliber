@@ -1,0 +1,339 @@
+id: backend-m5-replication-read-your-writes
+track: backend
+module: backend-m5
+title: "Replication lag: read-your-writes and monotonic reads"
+summary: "Async replicas trail the leader by uncommitted log entries, causing saved updates to vanish or reads to jump backward. Carry write position tokens for leader fallback and keep user reads sticky."
+tier: B
+level: builder
+fast_track: true
+position: 8
+minutes: 7
+prereqs: [dbms-m8-replication]
+as_of: "2026-12"
+sources:
+- title: 'FastAPI docs, "Query Parameters" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/query-params/
+- title: 'SQLAlchemy 2.0 docs, "Transactions and Connection Management" (read 16 Dec 2026)'
+  url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+
+lifecycle: transaction
+lifecycle_note: Asynchronous follower replication decouples write acknowledgments from replica replay, so immediate reads must track write position tokens or pin one replica.
+
+question: "A shopper edits their shipping address, hits Save (200 OK), refreshes the page, and still sees the old address. Nothing failed—why did their own write vanish?"
+
+idea:
+  text: |-
+    Single-leader databases scale reads by routing `GET` traffic to **asynchronous followers** (read replicas). Because followers replay changes slightly behind the leader, a user writing to the leader and immediately reading a lagging follower sees stale pre-write data (DDIA Ch 6).
+
+    Two common user-facing anomalies emerge under replication lag: breaking **read-your-writes** (missing your own fresh edit) and breaking **monotonic reads** (round-robin rotation hitting an up-to-date follower first and a lagging follower second, making changes vanish again).
+
+    Enforce **read-your-writes** by returning the leader's monotonic **log position token** (`pos`) on writes and passing `min_position` on subsequent reads with `fallback="leader"`; enforce **monotonic reads** by pinning each user deterministically to one replica (`via="follower"`) instead of rotating randomly or with `via="auto"`.
+  figure:
+    kind: table
+    alt: "Comparison of replica read anomalies and fixes: random or auto read rotation drops recent writes and violates monotonic reads; passing min_position with leader fallback guarantees read-your-writes; sticky replica routing prevents time moving backward."
+    caption: "Lagging followers stay usable when requests carry position tokens and stickiness."
+    tables:
+    - title: "replication lag guarantees"
+      columns: [guarantee, anomaly without fix, application fix]
+      highlight: [application fix]
+      rows:
+      - cells: ["read-your-writes", "immediate refresh reads old pre-edit row", "pass write pos as min_position with fallback='leader'"]
+      - cells: ["monotonic reads", "round-robin hits pos 2 then pos 0", "route user consistently to same follower"]
+      - cells: ["consistent prefix", "reply seen on f2 before question on f1", "read related ordered thread from one replica"]
+
+analogy:
+  text: |-
+    Suppose the main post office prints a new street sign and mails bulletin updates to branch offices. If you update your address at headquarters and walk immediately into a branch whose mail van has not arrived yet, the clerk reads yesterday's binder.
+
+    Carrying a stamped receipt number (`min_position`) lets the branch clerk say "my binder isn't up to receipt 14 yet—let's call headquarters directly."
+  breaks: Paper binders have no instant sync fallback; in a replicated cluster, routing reads carrying `min_position` back to the leader only triggers while that specific replica trails behind.
+
+example:
+  text: |-
+    In an e-commerce customer profile endpoint, saving an address writes `"addr:asha"` to the leader (`pos = 1`), leaving follower `f1` at position `0`. A plain read from `f1` (`fallback="none"`) returns `stale=True` with the old address.
+
+    Passing `min_position=pos` and `fallback="leader"` checks `f1`'s applied position (`0 < 1`) and transparently routes the read to `"leader"` (`stale=False`) until `f1` replays log entry `1`, after which `f1` serves fresh reads locally.
+  figure:
+    kind: flow
+    alt: "Write sets leader log position to 1 while follower f1 remains at 0. Read passing min_position=1 falls back to leader and returns stale=False; once f1 replicates entry 1, read succeeds directly on f1."
+    caption: "Position tokens keep own writes fresh without permanently overloading the leader."
+    motion: dot
+    nodes:
+    - {id: wr, label: write on leader, sub: "leader pos=1"}
+    - {id: lag, label: f1 at pos 0, sub: "0 < min_position(1)", accent: true}
+    - {id: fb, label: fallback to leader, sub: "returns pos=1 fresh"}
+    - {id: rep, label: f1 replicates +1, sub: "now serves f1 pos=1"}
+    edges:
+    - {from: wr, to: lag}
+    - {from: lag, to: fb, label: lag detected}
+    - {from: fb, to: rep, label: later reads}
+
+annotated_example:
+  title: Read-your-writes profile endpoint with leader fallback
+  domain: e-commerce profile
+  lines:
+  - code: "from fastapi import FastAPI, HTTPException"
+  - code: "from pydantic import BaseModel"
+  - code: "from replica import cluster"
+    note: Exposes leader write() and replica read() with position tokens.
+  - code: "app = FastAPI()"
+  - code: "class AddrIn(BaseModel):"
+    note: Validates non-empty city update for customer profile key.
+  - code: "    city: str"
+  - code: "@app.put(\"/profiles/{uid}/address\")"
+    note: Always sends mutations to the single leader log.
+  - code: "async def save_address(uid: str, body: AddrIn):"
+  - code: "    pos = await cluster.write("
+    note: Appends to leader log and returns new monotonic log position.
+  - code: "        f\"addr:{uid}\", {\"city\": body.city}"
+  - code: "    )"
+  - code: "    return {\"uid\": uid, \"city\": body.city, \"pos\": pos}"
+    note: Client stores pos and sends it back on immediate follow-up reads.
+  - code: "@app.get(\"/profiles/{uid}/address\")"
+  - code: "async def get_address(uid: str, min_pos: int | None = None):"
+    note: Optional read-your-writes token requested via query parameter.
+  - code: "    got = await cluster.read("
+    note: Pins sticky follower f1 and falls back to leader only when f1 lags.
+  - code: "        f\"addr:{uid}\","
+  - code: "        via=\"follower\","
+  - code: "        follower=\"f1\","
+  - code: "        min_position=min_pos,"
+  - code: "        fallback=\"leader\","
+    note: Fails over cleanly to leader only when replica trails min_position.
+  - code: "    )"
+  - code: "    if got[\"value\"] is None:"
+    note: Returns 404 when no address record exists yet for this user.
+  - code: "        raise HTTPException(404, detail=\"address not found\")"
+  - code: "    return {"
+    note: Returns node and stale flag alongside payload for observability.
+  - code: "        \"value\": got[\"value\"],"
+  - code: "        \"node\": got[\"node\"],"
+  - code: "        \"position\": got[\"position\"],"
+  - code: "        \"stale\": got[\"stale\"],"
+  - code: "    }"
+
+visual:
+  intro: "Measured in `test_lab_replica`: a KYC record starts at `pos=0`, updates on leader to `pos=1` (`f1` at `0`), falls back to leader (`pos=1, stale=False`), then hits `f1` once replicated (`pos=1, stale=False`)."
+  figure:
+    kind: bars
+    alt: "Applied log positions observed across read steps: follower without fallback reads stale pos 0; with min_position=1 and leader fallback reads fresh pos 1 from leader; after replicating 1 entry f1 answers locally at pos 1."
+    caption: "Applied log position observed per read strategy after leader write at pos 1."
+    unit: plain
+    bars:
+    - {label: "f1 fallback=none", value: 0}
+    - {label: "leader fallback", value: 1}
+    - {label: "f1 after rep(+1)", value: 1}
+  predict:
+  - prompt: "Follower `f1` is caught up to position `2` and follower `f2` lags at position `0`. A user's two sequential `GET` requests rotate across `f1` then `f2` without `min_position`. What anomaly occurs?"
+    choices:
+    - "Monotonic reads violation: the first read sees position `2`, and the second read jumps backward to position `0`"
+    - "The leader deletes entry `2`"
+    - "FastAPI raises `422` whenever two followers have different positions"
+    answer: 0
+    reveal: "Rotating followers mixes replicas at different lag depths, causing a user to see newer data on request 1 and older data on request 2 (time moving backward)."
+
+real_life:
+  use: |-
+    Route mutations strictly to the leader, return a monotonic replication token (`pos` or LSN) from write endpoints, and only fall back to the leader when the chosen follower lags behind `min_position` (keeping heavy baseline reads off the primary).
+
+    Combine `min_position` fallback for writers with consistent sticky routing (`user_id -> follower`) so users who do not carry tokens still experience monotonic reads (DDIA Ch 6).
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative fintech KYC onboarding flow, users uploaded identity documents (`POST /kyc`), saw `pending` accepted, and refreshed the status badge—only to see `none` because the load balancer sent the `GET` to an asynchronous replica that had not replayed the write yet.
+
+      Returning the leader log position `pos` from `POST` and passing `min_position` with `fallback="leader"` eliminated the vanishing KYC state while still serving caught-up reads from followers.
+
+engineer_note: 'Never read straight from round-robin lagging followers right after a user write without carrying a log-position token and falling back when lag exceeds it.'
+
+checks:
+- prompt: "Why prefer `fallback=\"leader\"` with `min_position` instead of sending every `GET` request directly to the leader?"
+  choices:
+  - "Caught-up followers still serve almost all read traffic while only freshly lagging reads fall back to the leader"
+  - "Because leaders cannot execute `SELECT` queries"
+  - "Because `min_position` forces followers to wipe uncommitted transactions"
+  answer: 0
+  explanation: "Conditional fallback keeps follower offload high during normal low-lag periods and hits the leader only during the brief window where a replica trails `min_position`."
+- prompt: "Why does `via=\"auto\"` break monotonic reads when follower `f1` is at position `3` and follower `f2` is at position `1`?"
+  choices:
+  - "Consecutive requests visit `f1` then `f2`, showing position `3` first and stale position `1` second"
+  - "`via=\"auto\"` deletes log entries on `f2`"
+  - "`via=\"auto\"` blocks reads until all followers are identical"
+  answer: 0
+  explanation: "Rotating across followers with uneven lag exposes users to earlier log states on later reads."
+
+deck:
+- level: core
+  question: What are read-your-writes and monotonic reads, and how do backends guarantee them on read replicas?
+  weak: Read-your-writes means every replica writes independently.
+  s15: "Read-your-writes ensures a user immediately sees their own writes (via leader fallback when replica lag < write `min_position`); monotonic reads ensure time never moves backward across reads (via sticky follower routing)."
+  s45: |-
+    In DDIA Ch 6, single-leader asynchronous replication leaves followers trailing by recent commits. Read-your-writes fails if a user updates a record on the leader and immediately reads a lagging follower that still shows old data; carrying the write's log position (`min_position`) and falling back to the leader until the replica catches up fixes it. Monotonic reads fail when consecutive reads bounce between an updated replica and a lagging replica; pinning each user consistently to one replica prevents regression.
+  followup:
+    question: Does sticky routing alone guarantee read-your-writes immediately after a write to the leader?
+    answer: No—if your pinned follower still lags behind your own write on the leader, you also need a `min_position` token (with leader fallback) to see your fresh edit.
+- level: why
+  question: Why does returning the write's log position `pos` scale better than tracking "last write wall-clock timestamp < 5s"?
+  weak: Clocks run faster than integers.
+  s15: "Clocks across machines can drift and fixed time windows over-route reads to the leader when lag is zero or under-route during sudden lag spikes."
+  s45: |-
+    Wall-clock time heuristics ("read from leader for 5 seconds after any write") guess whether followers caught up—sending unnecessary traffic to the leader when followers lag by milliseconds, yet still returning stale reads during a 10-second replication pause. A logical log position (`pos` / LSN) measures true causal replay progress cleanly with zero clock assumptions.
+  followup:
+    question: What is consistent prefix reads (the third lag anomaly in DDIA Ch 6)?
+    answer: Ensuring causal sequences (such as a question and its answer) are never observed out of order; single-leader log order preserves prefix within one replica, whereas cross-replica rotation or sharded partitions can break it.
+- level: tradeoff
+  question: What is the trade-off between `fallback="leader"` vs reading straight from the leader for critical endpoints?
+  weak: Followers have stronger durability than the leader.
+  s15: "Routing critical post-write paths to followers with `min_position` offloads reads when followers keep up, whereas direct leader reads remove token plumbing at the cost of primary CPU load."
+  s45: |-
+    For ultra-sensitive flows like checkout payment confirmation, always reading directly from the leader avoids any replica stale-read surface completely with zero client token state. For user-facing profiles, dashboards, and feeds at high read-to-write ratios, token-checked replica reads with `fallback="leader"` preserve read-your-writes while offloading most reads once replicas catch up.
+  followup:
+    question: How does `replica.cluster` differ from PostgreSQL physical streaming replication?
+    answer: "`replica.cluster` models lag as discrete integer log entries incremented via `replicate`, whereas PostgreSQL measures streaming replay using WAL byte offsets (LSNs) queried from replication views."
+
+docs_card:
+  title: Replica Reads & Position Tokens
+  as_of: "2026-12"
+  entries:
+  - signature: "pos = await cluster.write(key, value)"
+    params:
+    - name: key, value
+      meaning: Appends entry to leader log and returns new monotonic integer log position `pos`.
+    gotcha: "Return `pos` from mutating endpoints so clients can pass it as `min_position`."
+    url: https://docs.sqlalchemy.org/en/20/orm/session_transaction.html
+  - signature: "await cluster.read(key, via='follower', follower='f1', min_position=None, fallback='none')"
+    params:
+    - name: via / follower
+      meaning: Use `via='follower'` sticky selection instead of `via='auto'` rotation to preserve monotonic reads.
+    - name: min_position / fallback
+      meaning: Passes client's write token and sets `fallback='leader'` so lagging followers fail over to leader.
+    gotcha: "`fallback='none'` returns old data (`stale=True`) even when `min_position` is given."
+    url: https://fastapi.tiangolo.com/tutorial/query-params/
+
+resources:
+- title: 'FastAPI docs, "Query Parameters" (undated page, read 16 Dec 2026)'
+  url: https://fastapi.tiangolo.com/tutorial/query-params/
+  kind: docs
+  level: beginner
+  minutes: 5
+
+deeper:
+  summary: Postgres WAL LSN tokens vs teaching model, plus synchronous vs asynchronous replication.
+  minutes: 2
+  text: |-
+    **Model honesty note.** The `replica` teaching fixture counts discrete per-key write entries and applies `replicate(follower, n)` explicitly in scenarios. In real PostgreSQL streaming replication, the primary produces a continuous Write-Ahead Log byte address (LSN), and applications either route read-after-write sessions to the primary briefly or wait/compare against follower replay LSNs.
+
+    **Semi-synchronous followers.** Promoting an asynchronous follower after a leader crash risks losing writes that were committed on the old leader before replicating (`lost_positions` in `promote()`).
+
+practice:
+  signals:
+  - when: 'replica read uses fallback="none" while follower trails write'
+    think: read-your-writes lost; fallback leader + token
+  - when: 'consecutive reads use via="auto" rotating between followers'
+    think: monotonic reads broken; pin user to sticky via="follower"
+  - when: 'mutating route forgets to return log position token pos'
+    think: caller cannot enforce read-your-writes token on next GET
+  patterns: [replication-sharding-consistency]
+  asked: [lab-replica-kyc-token, lab-replica-pr-feed]
+  first: lab-replica-kyc-token
+  labs:
+    transfer: lab-replica-kyc-token
+    review: lab-replica-pr-feed
+format: v3.1
+worked_scenario:
+  domain: profile settings
+  story:
+    label: illustrative
+    text: |-
+      On a social app, users changed their display name, saved, and refreshed the page, and the old name came back. The refresh had been read from a follower that hadn't applied the change yet.
+
+      The program below is a small model of one leader and one follower that replicates by hand.
+  goal: "Change a name, read it back from a lagging follower with and without a position token, then let the follower catch up."
+  code: |-
+    # A small model of one leader and one async follower.
+    leader = {"log": [], "data": {}}
+    follower = {"applied": 0, "data": {}}
+
+    def write(key, value):
+        leader["log"].append((key, value))
+        leader["data"][key] = value
+        return len(leader["log"])  # position token for this write
+
+    def replicate(n):
+        start = follower["applied"]
+        for key, value in leader["log"][start:start + n]:
+            follower["data"][key] = value
+            follower["applied"] += 1
+
+    def read(key, min_position=0):
+        if follower["applied"] >= min_position:
+            return ["follower", follower["data"].get(key, "none")]
+        return ["leader", leader["data"].get(key, "none")]
+
+    def main():
+        write("name:7", "Sam")
+        replicate(1)
+        token = write("name:7", "Sam Lee")  # follower is one behind
+        plain = read("name:7")
+        with_token = read("name:7", min_position=token)
+        replicate(1)
+        caught_up = read("name:7", min_position=token)
+        return {"plain": plain, "token": with_token,
+                "caught up": caught_up}
+
+  walkthrough:
+  - line: 8
+    note: "Each write returns its position in the leader's log. The app hands it to the client as a token."
+  - line: 12
+    note: "`replicate(n)` applies the next `n` log entries, so the program can make the follower lag on purpose."
+  - line: 17
+    note: "A follower may answer only if it has applied at least `min_position`. Otherwise the leader answers."
+  - line: 24
+    note: "The rename is entry 2, and the follower has applied only entry 1."
+  - line: 25
+    note: "A read with no token goes to the follower and returns the old name, `Sam`."
+  - line: 29
+    note: "With the token the leader answers `Sam Lee`. After one more replicate, the follower can answer it too."
+practice_scenario:
+  domain: food delivery tracking
+  story:
+    label: illustrative
+    text: |-
+      A delivery app reads order status from followers to spare the leader. After a driver updates an order, the customer's app sends the position it last saw.
+  task: |-
+    Write `choose(followers, min_position)`. Each follower is `[name, applied]`, where `applied` is how many log entries it has applied.
+
+    Return the name of the first follower in the list that has applied at least `min_position`. If none has, return `"leader"`.
+  function:
+    name: choose
+    params: [followers, min_position]
+  starter: |-
+    def choose(followers, min_position):
+        if followers:
+            return followers[0][0]
+        return "leader"
+  tests:
+  - name: the first follower is fresh enough
+    args: [[["f1", 9], ["f2", 7]], 8]
+    expected: "f1"
+  - name: the first follower lags
+    args: [[["f1", 5], ["f2", 9]], 8]
+    expected: "f2"
+  - name: every follower lags
+    args: [[["f1", 5], ["f2", 6]], 8]
+    expected: "leader"
+  - name: no followers
+    args: [[], 3]
+    expected: "leader"
+  - name: a read with no token
+    args: [[["f1", 0]], 0]
+    expected: "f1"
+  hints:
+  - "Compare each follower's `applied` with `min_position`, in list order."
+  - "Fall back to `\"leader\"` only after checking every follower."
+  solution: |-
+    def choose(followers, min_position):
+        for name, applied in followers:
+            if applied >= min_position:
+                return name
+        return "leader"

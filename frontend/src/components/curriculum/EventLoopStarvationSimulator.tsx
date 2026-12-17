@@ -1,5 +1,5 @@
 /**
- * EventLoopStarvationSimulator (Backend Tier A, 05_FASTAPI_AND_INFRA § M5, backend-m5-def-vs-async-def).
+ * EventLoopStarvationSimulator (Backend Tier A, 05_FASTAPI_AND_INFRA § M5, backend-m4-def-vs-async-def).
  * One Uvicorn worker: the event loop lane, the thread pool lanes, slow requests and a health check.
  * Pick how the endpoint is written, how many requests arrive and how big the pool is, then step
  * through the moments. Timings come from running the rules in starvation.ts, which matched real
@@ -62,7 +62,7 @@ export default function EventLoopStarvationSimulator({ config, alt }: { config: 
         <SegRadios label="Thread pool size" options={POOL_OPTIONS} value={pool} onChange={reset(setPool)} />
       </div>
       <div className="cv-loop__code">
-        <pre><code>{info.code}</code></pre>
+        <pre tabIndex={0} aria-label="The endpoint code"><code>{info.code}</code></pre>
         <p className="cv-win__intro">{info.blurb} A health check, <code>async def health()</code>, arrives at 0.1 s.</p>
       </div>
 

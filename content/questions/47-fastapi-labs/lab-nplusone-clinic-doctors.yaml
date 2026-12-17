@@ -1,0 +1,196 @@
+slug: lab-nplusone-clinic-doctors
+lc: 9863
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Eliminate ORM N+1 queries when listing doctors and their appointments by eager-loading relationships under a strict max_queries budget."
+  brute_force: "Querying select(Doctor) and accessing d.appointments inside a loop without eager loading."
+  brute_force_complexity: "Sends 1 + N queries (6 queries for 5 doctors) instead of constant 2 queries."
+  key_insight: "Attach .options(selectinload(Doctor.appointments)) to select(Doctor) so SQLAlchemy fetches all doctors and appointments in 2 queries."
+  real_world: "Healthcare clinic directory endpoints listing doctors with their upcoming appointment counts and slots."
+statement:
+  clean: |-
+    A healthcare clinic service (illustrative) seeds 5 doctors and 8 appointments in SQLite (`Doctor` and `Appointment` models). Fill in the `core` slot to implement `GET /doctors` returning each doctor's id, name, and sorted appointment slots while staying within a tight database query budget (`max_queries`).
+  oa_story: |-
+    Illustrative scenario: a clinic schedule page loaded doctors first and read each doctor's appointments in a Python loop, multiplying SQL round trips as the clinic onboarded more physicians.
+  trigger_keywords:
+  - "5 doctors"
+  - "query budget"
+  examples:
+  - input: 'GET /doctors'
+    output: '200 OK [{"id": 1, "name": "Dr. Asha", "slots": ["09:00", "10:00"]}, ...]'
+    explanation: Eager loading fetches all 5 doctors and 8 appointments in 2 total SQL queries (within max_queries=3).
+  constraints:
+  - "GET /doctors returns all 5 doctors ordered by id, each with id, name, and slots sorted chronologically"
+  - "The entire GET /doctors request uses at most 3 SQL queries total regardless of having 5 doctors"
+  - "GET /doctors/{doctor_id} returns 200 for an existing doctor or 404 when missing"
+constraint_quiz:
+  prompt: Why does `s.scalars(select(Doctor)).all()` followed by `[len(d.appointments) for d in doctors]` exceed `max_queries=3` when 5 doctors exist?
+  options:
+  - "Because SQLAlchemy emits 1 query for `doctors` plus 5 lazy `SELECT` queries for `d.appointments` (6 queries total)"
+  - "Because `scalars()` runs one query per column"
+  - "Because SQLite counts each returned row as a query"
+  answer: 0
+  explanation: "Default lazy loading fetches each doctor's child list on demand (`1 + N = 6` queries), exceeding the constant `2`-query eager budget."
+pattern_quiz:
+  prompt: Which SQLAlchemy loader option keeps the query count constant at `2` (`1` parent query + `1` `IN` query) for `Doctor.appointments`?
+  options:
+  - "`selectinload(Doctor.appointments)`"
+  - "`lazyload(Doctor.appointments)`"
+  - "`expire_on_commit=False`"
+  answer: 0
+  explanation: "`selectinload` gathers all loaded doctor IDs and fetches all matching appointments in a single `WHERE doctor_id IN (...)` query."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException
+  from sqlalchemy import ForeignKey, Integer, String, select
+  from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, selectinload
+  import labdb
+
+  app = FastAPI()
+
+
+  class Base(DeclarativeBase):
+      pass
+
+
+  class Doctor(Base):
+      __tablename__ = "doctors"
+      id: Mapped[int] = mapped_column(Integer, primary_key=True)
+      name: Mapped[str] = mapped_column(String)
+      appointments: Mapped[list["Appointment"]] = relationship(back_populates="doctor")
+
+
+  class Appointment(Base):
+      __tablename__ = "appointments"
+      id: Mapped[int] = mapped_column(Integer, primary_key=True)
+      doctor_id: Mapped[int] = mapped_column(ForeignKey("doctors.id"))
+      slot: Mapped[str] = mapped_column(String)
+      doctor: Mapped["Doctor"] = relationship(back_populates="appointments")
+
+
+  # TODO-BEGIN core
+  # TODO: Implement GET /doctors (ordered by Doctor.id, each {"id", "name", "slots": sorted slots}) within <= 3 queries
+  #       and GET /doctors/{doctor_id} (404 if missing).
+  pass
+  # TODO-END core
+hints:
+- "Think about why reading `d.appointments` after `select(Doctor)` fires a separate SQL query for every doctor in the list."
+- "Attach an eager-loading option from `sqlalchemy.orm` to your `select(Doctor)` statement; check the Docs tab on Relationship Loading Techniques."
+- "Run `stmt = select(Doctor).options(selectinload(Doctor.appointments)).order_by(Doctor.id)` inside `with labdb.SessionLocal() as s:` for `GET /doctors`, and use `select(Doctor).options(selectinload(Doctor.appointments)).where(Doctor.id == doctor_id)` for `GET /doctors/{doctor_id}` (raising `HTTPException(404)` when `None`)."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException
+    from sqlalchemy import ForeignKey, Integer, String, select
+    from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, selectinload
+    import labdb
+
+    app = FastAPI()
+
+
+    class Base(DeclarativeBase):
+        pass
+
+
+    class Doctor(Base):
+        __tablename__ = "doctors"
+        id: Mapped[int] = mapped_column(Integer, primary_key=True)
+        name: Mapped[str] = mapped_column(String)
+        appointments: Mapped[list["Appointment"]] = relationship(back_populates="doctor")
+
+
+    class Appointment(Base):
+        __tablename__ = "appointments"
+        id: Mapped[int] = mapped_column(Integer, primary_key=True)
+        doctor_id: Mapped[int] = mapped_column(ForeignKey("doctors.id"))
+        slot: Mapped[str] = mapped_column(String)
+        doctor: Mapped["Doctor"] = relationship(back_populates="appointments")
+
+
+    # TODO-BEGIN core
+    def _serialize(doc: Doctor) -> dict:
+        return {"id": doc.id, "name": doc.name, "slots": sorted(a.slot for a in doc.appointments)}
+
+
+    @app.get("/doctors")
+    def list_doctors():
+        stmt = select(Doctor).options(selectinload(Doctor.appointments)).order_by(Doctor.id)
+        with labdb.SessionLocal() as s:
+            doctors = s.scalars(stmt).all()
+            return [_serialize(d) for d in doctors]
+
+
+    @app.get("/doctors/{doctor_id}")
+    def get_doctor(doctor_id: int):
+        stmt = select(Doctor).options(selectinload(Doctor.appointments)).where(Doctor.id == doctor_id)
+        with labdb.SessionLocal() as s:
+            doc = s.scalars(stmt).first()
+            if doc is None:
+                raise HTTPException(404, detail="doctor not found")
+            return _serialize(doc)
+    # TODO-END core
+  explanation: "Attaching `selectinload(Doctor.appointments)` loads all doctors and all their appointments in 2 queries (`<= max_queries=3`) instead of `1 + 5 = 6` lazy queries."
+  time: O(N)
+  space: O(N)
+pitch_script: "I attached `.options(selectinload(Doctor.appointments))` to `select(Doctor)` so listing all 5 doctors and their appointments runs in 2 queries (1 parent query plus 1 `WHERE doctor_id IN (...)` query) instead of 6 lazy N+1 queries."
+twist:
+  lc: 9864
+  title: Review a logistics manifests PR with lazy loading inside the serializer loop
+  why: Spotting hidden N+1 loops in ORM PRs builds the review instinct for query-budget regressions.
+lab:
+  domain: healthcare clinic
+  fixtures: [sqlite]
+  schema_sql: |
+    CREATE TABLE doctors (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL
+    );
+    CREATE TABLE appointments (
+        id INTEGER PRIMARY KEY,
+        doctor_id INTEGER NOT NULL REFERENCES doctors(id),
+        slot TEXT NOT NULL
+    );
+  seed_sql: |
+    INSERT INTO doctors (id, name) VALUES
+      (1, 'Dr. Asha'), (2, 'Dr. Ravi'), (3, 'Dr. Meera'), (4, 'Dr. Kiran'), (5, 'Dr. Noor');
+    INSERT INTO appointments (id, doctor_id, slot) VALUES
+      (1, 1, '10:00'), (2, 1, '09:00'),
+      (3, 2, '11:00'),
+      (4, 3, '14:00'), (5, 3, '15:00'),
+      (6, 4, '16:00'),
+      (7, 5, '08:30'), (8, 5, '12:00');
+  rules: []
+  scenarios:
+  - name: list doctors within query budget
+    steps:
+    - request:
+        method: GET
+        path: /doctors
+      expect:
+        status: 200
+        json_equals:
+        - {id: 1, name: "Dr. Asha", slots: ["09:00", "10:00"]}
+        - {id: 2, name: "Dr. Ravi", slots: ["11:00"]}
+        - {id: 3, name: "Dr. Meera", slots: ["14:00", "15:00"]}
+        - {id: 4, name: "Dr. Kiran", slots: ["16:00"]}
+        - {id: 5, name: "Dr. Noor", slots: ["08:30", "12:00"]}
+    max_queries: 3
+  - name: single doctor returns slots
+    steps:
+    - request:
+        method: GET
+        path: /doctors/1
+      expect:
+        status: 200
+        json_equals: {id: 1, name: "Dr. Asha", slots: ["09:00", "10:00"]}
+    max_queries: 3
+  - name: missing doctor answers 404
+    hidden: true
+    steps:
+    - request:
+        method: GET
+        path: /doctors/99
+      expect:
+        status: 404

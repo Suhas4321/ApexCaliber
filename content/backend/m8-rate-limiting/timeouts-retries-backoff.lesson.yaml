@@ -1,0 +1,383 @@
+id: backend-m8-timeouts-retries-backoff
+track: backend
+module: backend-m8
+title: "Timeouts, retries, jittered backoff, and retry budgets"
+summary: "Set tight per-call timeouts, skip retries on 4xx client errors, space transient 5xx retries with exponential backoff and seeded jitter, and cap total retries with a budget to prevent retry storms."
+tier: B
+level: builder
+fast_track: false
+position: 5
+minutes: 8
+prereqs: [backend-m4-gather-timeouts-partial-failure]
+as_of: "2026-12"
+sources:
+- title: 'Python docs, "Coroutines and tasks" (Python 3.15.3 documentation, read 16 Dec 2026)'
+  url: https://docs.python.org/3/library/asyncio-task.html
+- title: 'HTTPX docs, "Timeouts" (undated page, read 16 Dec 2026)'
+  url: https://www.python-httpx.org/advanced/timeouts/
+
+lifecycle: handler
+lifecycle_note: Outbound gateway calls enforce explicit timeouts, fail fast on 4xx errors, apply jittered backoff within a retry ceiling, and respect a shared retry budget.
+
+question: "A downstream partner starts hanging on a handful of requests. Why do tight timeouts paired with eager immediate retries turn a small hiccup into a full platform outage?"
+
+idea:
+  text: |-
+    Over unreliable networks, a missing reply leaves you unsure whether the server died or merely slowed down (DDIA Ch 9). Wrapping outbound waits in explicit timeouts (`connect`, `read`, `write`, `pool` in HTTPX or `asyncio.wait_for`) caps how long one hung socket pins a worker coroutine.
+
+    Yet **immediate retries amplify load** (DDIA Ch 2): if ten callers timeout simultaneously and each retries three times immediately, a stressed upstream suddenly sees triple traffic all landing in lockstep ("retry storm" / thundering herd).
+
+    Safe clients enforce four guardrails together: **fail fast on permanent `4xx` responses** (bad input will fail every time), **bound attempts** (`max_attempts = 3`), **space transient failures with exponential backoff + jitter** (`rng.uniform(0, cap)`), and enforce a **retry budget** so an already-failing fleet stops piling extra retries onto a collapsing dependency.
+  figure:
+    kind: table
+    alt: "Retry behaviors compared: no timeout pins workers indefinitely; immediate retries multiply load in lockstep; retrying 4xx wastes attempts on deterministic errors; bounded attempts + jittered backoff + retry budget + fail-fast on 4xx keep systems stable."
+    caption: "Four client safeguards that prevent hung workers and retry storms."
+    tables:
+    - title: "outbound fault tolerance"
+      columns: [flaw, failure under stress, safeguard]
+      highlight: [safeguard]
+      rows:
+      - cells: ["no per-call timeout", "slow socket exhausts worker pool", "wrap wait in asyncio.wait_for / httpx.Timeout"]
+      - cells: ["immediate retry loop", "synchronized retry storm crushes peer", "exponential backoff + seeded random jitter"]
+      - cells: ["retrying 400 / 422", "pointless extra traffic & doubled tail", "fail fast when 400 <= status < 500 (not 429)"]
+      - cells: ["unbounded retries", "total retry volume overwhelms recovery", "enforce shared retry budget window in Redis"]
+
+analogy:
+  text: |-
+    Imagine everyone in a packed theater trying to phone one taxi stand when signal drops: if nobody hangs up (`no timeout`), all lines clog permanently, and if everyone taps Redial at the exact same second every round (`no jitter`), the switchboard collapses again the instant it boots back up.
+
+    Smart callers set a short ring limit (`timeout`), hang up immediately if told "Wrong number" (`4xx`), wait a randomized window before redialing (`backoff + jitter`), and pause redials once the whole lobby burns through its shared call allowance (`retry budget`).
+  breaks: Human callers guess wait intervals roughly; distributed clients compute capped exponential delays with a seeded PRNG (`random.Random`) and enforce shared fleet budgets atomically in Redis using virtual clock windows.
+
+example:
+  text: |-
+    In an e-commerce tax-quote client, `POST /tax/quote` checks a Redis-backed per-minute retry budget (`budget:tax:{bucket}`, cap `4` retries per window via `labclock.now()`). Each outbound call runs under `asyncio.wait_for(..., timeout=CALL_TIMEOUT)` catching `TimeoutError` and `ConnectionError`.
+
+    If upstream returns `400` or `422`, the client returns after `1` attempt. For `503` or timeouts, it draws seeded jitter `rng.uniform(0, min(MAX_BACKOFF, BASE * (2 ** attempt)))` and stops cleanly once `3` attempts finish or the retry budget runs dry.
+  figure:
+    kind: flow
+    alt: "Outbound call runs with timeout: 200 returns immediately on 1 attempt; 4xx fails fast on 1 attempt; TimeoutError or 503 checks Redis retry budget, computes seeded jitter delay, and stops at max attempts 3 or budget exhausted."
+    caption: "Decision flow across timeout, 4xx fail-fast, jittered backoff, and retry budget."
+    motion: dot
+    nodes:
+    - {id: req, label: call with timeout, sub: "wait_for / Timeout"}
+    - {id: f4, label: 4xx non-429 error, sub: "fail fast: 1 try"}
+    - {id: bdg, label: check retry budget, sub: "Redis + labclock", accent: true}
+    - {id: jtr, label: jittered retry <=3, sub: "uniform(0, cap)"}
+    edges:
+    - {from: req, to: f4, label: 400 / 422}
+    - {from: req, to: bdg, label: 503 / timeout}
+    - {from: bdg, to: jtr, label: budget left}
+
+annotated_example:
+  title: Tax quote client with timeout, fail-fast 4xx, jitter, and budget
+  domain: ecommerce tax client
+  lines:
+  - code: "import asyncio, random, redis.asyncio as redis"
+    note: Imports async timeout support, seeded PRNG, and Redis client.
+  - code: "from redis.exceptions import RedisError"
+  - code: "from fastapi import FastAPI, HTTPException"
+  - code: "import labclock"
+    note: Uses deterministic labclock virtual time for 60s budget windows.
+  - code: "app = FastAPI()"
+  - code: "r = redis.Redis(decode_responses=True)"
+    note: Connects async Redis client for shared retry budget counters.
+  - code: "MAX_ATTEMPTS, BUDGET_LIMIT = 3, 4"
+  - code: "BASE_DELAY, MAX_BACKOFF, CALL_TIMEOUT = 0.25, 2.0, 0.05"
+    note: Bounds max attempts, budget cap, exponential cap, and timeout.
+  - code: "async def probe_tax(sim: str, attempt: int) -> int:"
+    note: Stand-in for the tax provider so the sample runs. ok answers 200, bad answers 400, slow outlasts the timeout, anything else 503.
+  - code: "    if sim == \"slow\":"
+  - code: "        await asyncio.sleep(1)"
+  - code: "    return {\"ok\": 200, \"bad\": 400}.get(sim, 503)"
+  - code: "async def spend_retry_budget(scope: str) -> bool:"
+    note: Tracks shared retries per 60s window using virtual clock bucket.
+  - code: "    bucket = int(labclock.now() // 60)"
+  - code: "    key = f\"rb:{scope}:{bucket}\""
+  - code: "    async with r.pipeline(transaction=True) as pipe:"
+  - code: "        pipe.incr(key)"
+  - code: "        pipe.expire(key, 60, nx=True)"
+  - code: "        used, _ = await pipe.execute()"
+    note: Atomically increments window retry count and sets TTL once.
+  - code: "    return used <= BUDGET_LIMIT"
+  - code: "@app.post(\"/tax/quote\")"
+  - code: "async def fetch_tax(sim: str = \"ok\"):"
+  - code: "    rng = random.Random(7)"
+    note: Seeded generator keeps retry jitter deterministic in tests.
+  - code: "    delays, attempt = [], 0"
+  - code: "    while attempt < MAX_ATTEMPTS:"
+  - code: "        attempt += 1"
+  - code: "        try:"
+  - code: "            st = await asyncio.wait_for("
+    note: Cancels hung upstream waits once timeout budget expires.
+  - code: "                probe_tax(sim, attempt), timeout=CALL_TIMEOUT"
+  - code: "            )"
+  - code: "            if st == 200:"
+  - code: "                return {\"attempts\": attempt, \"delays\": delays}"
+  - code: "            if 400 <= st < 500 and st != 429:"
+    note: Fails fast on client errors since retrying them cannot help.
+  - code: "                raise HTTPException(st, detail=\"client error\")"
+  - code: "        except (TimeoutError, RedisError, OSError):"
+    note: Treats transient timeouts and socket drops as retryable faults.
+  - code: "            pass"
+  - code: "        if attempt >= MAX_ATTEMPTS:"
+    note: Stops once all allowed attempts have been exhausted cleanly.
+  - code: "            break"
+  - code: "        if not await spend_retry_budget(\"tax\"):"
+    note: Stops retrying immediately when shared window budget is spent.
+  - code: "            raise HTTPException(503, detail=\"retry budget full\")"
+  - code: "        exp = BASE_DELAY * (2 ** (attempt - 1))"
+  - code: "        cap = min(MAX_BACKOFF, exp)"
+  - code: "        delays.append(round(rng.uniform(0.0, cap), 3))"
+    note: Full jitter spreads callers evenly across 0..cap seconds.
+  - code: "    raise HTTPException(503, detail=\"upstream unavailable\")"
+    note: Returns 503 after bounded attempts fail so callers see failure.
+
+visual:
+  intro: "Deterministic attempt counts across three scenarios: permanent `400` validation failure (`1` attempt, fail-fast), transient failure recovering on round `3` (`3` attempts with jittered backoff), vs an unbounded retry loop (`10+` amplified calls)."
+  figure:
+    kind: bars
+    alt: "Upstream call attempt counts per incoming request: fail-fast 400 makes 1 attempt; bounded retry recovering on attempt 3 makes 3 attempts; unbounded loop hammers upstream 10 times."
+    caption: "Attempt counts per incoming request under fail-fast 4xx vs bounded vs unbounded retries."
+    unit: plain
+    bars:
+    - {label: "400 fail-fast", value: 1}
+    - {label: "bounded 503", value: 3}
+    - {label: "unbounded loop", value: 10}
+  predict:
+  - prompt: "A downstream billing API begins returning `503` on 80% of requests. One team removes retry budgets and uses fixed `1.0s` sleeps with `max_attempts = 6` across 200 callers. What happens right after `1.0s`?"
+    choices:
+    - "All 200 callers wake up in lockstep (`no jitter`), amplifying load up to 6x (`metastable retry storm`) and preventing recovery"
+    - "`asyncio.wait_for` merges duplicate `503` failures automatically across callers"
+    - "`random.Random` turns `503` responses into `400` responses"
+    answer: 0
+    reveal: "Equal non-jittered delays synchronize callers into waves, while missing retry budgets multiply traffic during partial outages instead of letting the dependency recover."
+
+real_life:
+  use: |-
+    Always configure granular HTTP client timeouts (`connect`, `read`, `write`, `pool` in `httpx.Timeout`) and wrap awaits in `asyncio.wait_for` rather than trusting default infinite or huge library timeouts.
+
+    Never retry `400`/`401`/`403`/`404`/`422` client errors, keep total retries bounded (typically `3` attempts with full jitter), honor `Retry-After` on `429`/`503`, and back off with a cluster-wide retry budget so degraded backends are protected cleanly (DDIA Ch 2 & Ch 9).
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative checkout integration outage, an internal client retried `400 Bad Request` validation errors and `TimeoutError` failures up to 8 times with zero delay and zero budget cap. A minor carrier slowdown multiplied internal RPC volume eightfold, keeping worker queues saturated long after the carrier recovered.
+
+      Adding explicit timeouts, failing fast on `4xx`, spacing retries with seeded full jitter, and enforcing a shared per-minute retry budget cut excess upstream traffic cleanly and prevented repeat cascading outages.
+
+engineer_note: "Bound every outbound wait with a timeout, fail fast on non-429 4xx responses, spread transient retries with capped jittered backoff, and enforce a retry budget."
+
+checks:
+- prompt: "Why should a payout or webhook client immediately stop retrying when the downstream bank returns `422 Unprocessable Entity`?"
+  choices:
+  - "`422` means the client's request payload failed validation—retrying the exact same body wastes worker slots and retry budget on a permanent failure"
+  - "`asyncio.wait_for` raises `SyntaxError` on `422` statuses"
+  - "`422` automatically triggers Redis lock eviction"
+  answer: 0
+  explanation: "Client errors (`400`–`499`, aside from `429 Too Many Requests` and occasional `408`) represent non-transient mistakes that will fail identically on every retry."
+- prompt: "Why do production backoff algorithms add **jitter** (`rng.uniform(0, cap)`) instead of deterministic pure exponential sleep (`1s, 2s, 4s`)?"
+  choices:
+  - "Deterministic identical delays keep callers synchronized in waves, whereas random jitter spreads retries evenly across the window"
+  - "Jitter bypasses `httpx.Timeout` read limits cleanly"
+  - "Pure exponential backoff is forbidden by asyncio event loops"
+  answer: 0
+  explanation: "When many clients hit an outage at the same moment, pure powers of two wake every client up at the exact same future instant unless broken up with jitter."
+
+deck:
+- level: core
+  question: What four guardrails distinguish safe outbound client retries from a self-inflicted retry storm?
+  weak: Retry every HTTP error forever with zero sleep so transient glitches resolve instantly.
+  s15: "Bound per-call latency with timeouts, skip retries on non-429 4xx responses, cap attempts using exponential backoff plus jitter, and guard total retries with a shared retry budget."
+  s45: |-
+    A safe outbound HTTP client treats timeouts, backoff, and budgets as one system (DDIA Ch 2 & Ch 9): every call sets `connect`/`read` timeouts or `asyncio.wait_for` so slow peers cannot hang worker coroutines; `4xx` errors (except `429`) fail on attempt `1`; transient `5xx`/`TimeoutError`/`ConnectionError` faults back off using capped exponential delays randomized with jitter (`rng.uniform(0, cap)`); and a shared Redis retry budget halts excessive retries once a dependency is broadly unhealthy.
+  followup:
+    question: Is retrying a `POST` request always safe when `asyncio.wait_for` raises `TimeoutError`?
+    answer: Only if the downstream endpoint accepts an `Idempotency-Key` (or natural dedupe key); timing out means the reply wasn't seen, NOT that the partner never executed the write.
+- level: why
+  question: Why is a per-client retry count (`max_attempts = 3`) not enough on its own without a fleet-wide retry budget?
+  weak: Because Python limits loops to 2 iterations automatically.
+  s15: "If thousands of independent requests each do 3 tries during an outage, aggregate traffic still jumps 3x on a struggling dependency unless a shared retry budget caps total extra traffic."
+  s45: |-
+    Per-request attempt caps prevent infinite single-caller loops, yet when 100% of calls fail across a busy service, `max_attempts = 3` multiplies total arrival rate to the failing upstream by 300%. Tracking a shared token or window budget (for example a Redis counter keyed by `labclock` bucket or a 10% retry-to-success ratio) sheds excess retries gracefully so upstream servers can recover rather than suffering metastable collapse.
+  followup:
+    question: Why do tests pass a fixed seed (`random.Random(7)`) instead of calling unseeded global `random.random()`?
+    answer: Passing an explicit `random.Random(seed)` avoids mutating process-wide RNG state and makes jitter sequences deterministic across repeated CI runs.
+- level: tradeoff
+  question: How do you choose `asyncio.wait_for` / `httpx.Timeout` budgets without either timing out healthy slow calls or pinning worker pools?
+  weak: Leave `timeout=None` everywhere so slow partner calls never fail spuriously.
+  s15: "Size timeouts around the healthy upper latency bound (e.g., past normal p99): long enough that healthy responses finish cleanly, short enough to shed dead sockets before pools exhaust."
+  s45: |-
+    Infinite timeouts (`timeout=None`) tie up sockets, database sessions, and event-loop capacity whenever a downstream TCP peer hangs silently. Setting an overly aggressive timeout well below normal downstream `p99` induces false timeouts and triggers unnecessary duplicate work. Sizing `connect` tightly while sizing `read` past healthy `p99` protects pools without rejecting normal slow spikes.
+  followup:
+    question: What happens to the underlying coroutine when `asyncio.wait_for(aw, timeout)` hits `timeout`?
+    answer: "`asyncio.wait_for` cancels `aw` cleanly and raises `TimeoutError` (in Python 3.11+, the built-in `TimeoutError`)."
+
+docs_card:
+  title: Async Timeouts, HTTPX Limits & Seeded Jitter
+  as_of: "2026-12"
+  entries:
+  - signature: "async asyncio.wait_for(fut, timeout)"
+    params:
+    - name: fut
+      meaning: Awaitable coroutine or future to bound in time.
+    - name: timeout
+      meaning: Seconds (`float | int | None`) to wait before cancelling and raising `TimeoutError`.
+    gotcha: "Python 3.11+ raises built-in `TimeoutError` and waits for coroutine cancellation to settle."
+    url: https://docs.python.org/3/library/asyncio-task.html
+  - signature: "httpx.Timeout(timeout=..., *, connect=..., read=..., write=..., pool=...)"
+    params:
+    - name: connect / read / write / pool
+      meaning: Separate phase limits in seconds for TCP handshake, response bytes, sending body, and pool acquisition.
+    gotcha: "Avoid `timeout=None` in production outbound clients—a dead peer can stall a worker indefinitely."
+    url: https://www.python-httpx.org/advanced/timeouts/
+  - signature: "rng = random.Random(seed); rng.uniform(a, b)"
+    params:
+    - name: seed
+      meaning: Fixed seed for isolated deterministic jitter sequences during testing.
+    - name: a, b
+      meaning: Endpoints defining the `[a, b]` jitter interval (`0.0` to exponential cap).
+    gotcha: "Prefer an explicit `random.Random(...)` instance over global module state for reproducible jitter."
+    url: https://docs.python.org/3/library/random.html
+
+resources:
+- title: 'Python docs, "Coroutines and tasks" (Python 3.15.3 documentation, read 16 Dec 2026)'
+  url: https://docs.python.org/3/library/asyncio-task.html
+  kind: docs
+  level: builder
+  minutes: 8
+- title: 'HTTPX docs, "Timeouts" (undated page, read 16 Dec 2026)'
+  url: https://www.python-httpx.org/advanced/timeouts/
+  kind: docs
+  level: builder
+  minutes: 6
+
+deeper:
+  summary: Full jitter vs equal jitter, and testing retry logic without wall-clock sleeps.
+  minutes: 2
+  text: |-
+    **Why assertions count attempts, never wall time.** Asserting wall-clock duration in automated test suites introduces flaky failures under noisy CI scheduling. Verify attempt counts, computed jitter bounds, status codes, and virtual `labclock` retry budget buckets deterministically instead.
+
+    **`Retry-After` precedence.** When upstream explicitly sends `429` or `503` with a `Retry-After` header, respect that floor rather than scheduling an even shorter backoff.
+
+practice:
+  signals:
+  - when: 'client loops on 503 with zero sleep and no attempt or budget cap'
+    think: retry storm risk; cap attempts, add jitter, track budget
+  - when: 'client retries 400 or 422 responses three times identically'
+    think: permanent 4xx error; fail fast on attempt 1
+  - when: 'slow upstream awaits without timeout cancellation'
+    think: hung worker risk; bound call with asyncio.wait_for
+  patterns: [faults-durable-queues]
+  asked: [lab-retry-payout-client, lab-retry-pr-claims]
+  first: lab-retry-payout-client
+  labs:
+    transfer: lab-retry-payout-client
+    review: lab-retry-pr-claims
+format: v3.1
+worked_scenario:
+  domain: flight price partner
+  story:
+    label: illustrative
+    text: |-
+      A travel site asked a partner for flight prices. When the partner slowed down, every page retried three times at once, and the partner stayed down for longer.
+
+      The program below makes three calls with a retry policy. It never retries a 4xx other than 429, backs off with full jitter and shares a budget of 2 retries.
+  goal: "Three calls to a scripted partner: a 422, a timeout then 503 then 200, and a timeout once the budget is spent."
+  code: |-
+    import random
+    rng = random.Random(4)           # seeded, so the run repeats
+    budget = {"retries": 2}          # shared by every call
+    RETRYABLE = ("timeout", 429, 500, 502, 503, 504)
+
+    def call(replies, tries=3, base=100, cap=800):
+        waits = []
+        for attempt in range(1, tries + 1):
+            status = replies.pop(0)  # one request to the partner
+            if status not in RETRYABLE:
+                break                # done, or a 4xx it can't fix
+            if attempt == tries or budget["retries"] == 0:
+                break                # out of tries or out of budget
+            budget["retries"] -= 1
+            ceiling = min(cap, base * 2 ** (attempt - 1))  # ms
+            waits.append(rng.randint(0, ceiling))  # full jitter
+        return {"status": status, "attempts": attempt,
+                "waits ms": waits}
+
+    def main():
+        return [call([422, 200]),
+                call(["timeout", 503, 200]),
+                call(["timeout", 200]),
+                budget["retries"]]
+
+  walkthrough:
+  - line: 4
+    note: "Timeouts, 429, 500 and the gateway errors 502 to 504 may pass on a retry. A 422 or a 501 fails the same way every time."
+  - line: 9
+    note: "Replies are scripted. `\"timeout\"` stands for the `TimeoutError` that `asyncio.wait_for` raises, so the run never waits."
+  - line: 12
+    note: "The loop stops after 3 tries or when the shared budget has no retries left, so a failing partner gets fewer extra requests."
+  - line: 15
+    note: "Full jitter: a random wait from 0 up to 100 ms, then 200 ms, capped at 800. The seeded `Random(4)` makes the waits repeat: 30 and 77 ms."
+  - line: 21
+    note: "The 422 stops after 1 attempt. The second call retries twice and gets 200. The third times out once and stops, as the budget is spent."
+practice_scenario:
+  domain: museum entry-time lookups
+  story:
+    label: illustrative
+    text: |-
+      A ticket site asks a museum's partner which entry times are still free. A lookup changes nothing, so a retry is safe, but the site must cap how many extra requests retries add.
+  task: |-
+    Write `attempts_sent(calls, max_tries, budget)`. Each call is a list of scripted replies, a status code or `"timeout"`, used in order. Return how many requests all the calls send.
+
+    A call retries after `"timeout"`, `429`, `500`, `502`, `503` or `504`, and stops on any other reply. It also stops after `max_tries` requests, or when `budget`, shared by all calls, has no retries left; each retry uses one.
+  function:
+    name: attempts_sent
+    params: [calls, max_tries, budget]
+  starter: |-
+    def attempts_sent(calls, max_tries, budget):
+        sent = 0
+        for replies in calls:
+            for tries, reply in enumerate(replies, 1):
+                sent += 1
+                if reply == 200:
+                    break
+                if tries == max_tries or budget == 0:
+                    break
+                budget -= 1
+        return sent
+  tests:
+  - name: a 501 is not retried
+    args: [[[501, 200]], 3, 5]
+    expected: 1
+  - name: a 4xx is not retried
+    args: [[[422, 200]], 3, 5]
+    expected: 1
+  - name: timeouts stop at max_tries
+    args: [[["timeout", "timeout", "timeout", "timeout"]], 3, 5]
+    expected: 3
+  - name: 429 and 503 are retried
+    args: [[[429, 503, 200]], 3, 5]
+    expected: 3
+  - name: the budget is shared
+    args: [[["timeout", 200], ["timeout", 200]], 3, 1]
+    expected: 3
+  - name: no calls
+    args: [[], 3, 5]
+    expected: 0
+  hints:
+  - "Retry only after `\"timeout\"`, `429`, `500`, `502`, `503` or `504`."
+  - "Count each request before you decide whether to retry, and take one from `budget` for each retry."
+  solution: |-
+    RETRY = ("timeout", 429, 500, 502, 503, 504)
+
+    def attempts_sent(calls, max_tries, budget):
+        sent = 0
+        for replies in calls:
+            for tries, reply in enumerate(replies, 1):
+                sent += 1
+                if reply not in RETRY:
+                    break
+                if tries == max_tries or budget == 0:
+                    break
+                budget -= 1
+        return sent

@@ -1,0 +1,277 @@
+slug: lab-idempotency-pr-billing
+lc: 9888
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch three idempotency defects in a SaaS billing charge PR: non-atomic r.get check before side effect (parallel double charge), missing request payload hash check (422), and failing to cache the full JSON charge body."
+  brute_force: "Testing only one POST /charges call cleanly without parallel retries, altered bodies, or inspecting replayed JSON."
+  brute_force_complexity: "Double-charges customers on parallel retries, replays bogus JSON bodies on sequential retries, and skips mismatch detection."
+  key_insight: "Claim `in_progress` + payload hash atomically with `SET NX EX` before SQL, reject hash mismatches with `422`, and cache the complete serialized charge response."
+  real_world: "SaaS subscription billing endpoints preventing duplicate customer credit-card charges."
+statement:
+  clean: |-
+    An AI-assisted pull request adds idempotency handling to a SaaS billing charge endpoint (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: parallel mobile retries billed workspace customers twice, repeated calls returned an empty cached placeholder instead of the original invoice receipt, and altered amounts reused old keys unchecked.
+  trigger_keywords:
+  - "SaaS billing"
+  - "idempotency"
+  examples:
+  - input: '2 concurrent POST /charges with Idempotency-Key: c-1 and {"customer": "c1", "amount": 500}'
+    output: 'Single row in SQLite charges; both requests return consistent charge response'
+    explanation: Upfront atomic NX claim stops two concurrent requests from both billing SQLite.
+  constraints:
+  - "Matching retries replay the original charge JSON body without adding a second row in charges"
+  - "Reusing an Idempotency-Key with a different charge amount fails with 422"
+  - "Concurrent requests carrying the same Idempotency-Key charge the database only once"
+constraint_quiz:
+  prompt: Why did two concurrent `POST /charges` calls insert two rows into SQLite even though `r.get(k)` ran at the top?
+  options:
+  - "Both coroutines checked `r.get(k)` concurrently before either wrote Redis, whereas an atomic `SET NX` `in_progress` lock elects only one executor"
+  - "Because `r.get` executes SQL queries twice"
+  - "Because SQLite ignores `Idempotency-Key` headers"
+  answer: 0
+  explanation: "Checking `r.get` without an upfront atomic `SET NX` claim creates a classic check-then-act concurrency hole."
+pattern_quiz:
+  prompt: 'Why did a matching retry return `{"status": "already_processed"}` instead of the original `{"idempotency_key": ..., "amount": ...}` payload?'
+  options:
+  - "Because the original handler only stored a bare status string in Redis instead of saving the serialized response JSON body"
+  - "Because FastAPI strips JSON keys on HTTP 201 retries"
+  - "Because SHA-256 deletes response dictionaries"
+  answer: 0
+  explanation: "Idempotent retries must return the exact response representation produced by the original successful request."
+function:
+  name: app
+starter_code: |
+  import asyncio
+  import hashlib
+  import json
+  import redis.asyncio as redis
+  from fastapi import FastAPI, Header, HTTPException
+  from pydantic import BaseModel
+  import labdb
+
+  app = FastAPI()
+  r = redis.Redis(decode_responses=True)
+  IDEMP_TTL = 600
+
+
+  class ChargeIn(BaseModel):
+      customer: str
+      amount: int
+
+
+  def hash_body(body: ChargeIn) -> str:
+      return hashlib.sha256(json.dumps(body.model_dump(), sort_keys=True).encode()).hexdigest()
+
+
+  @app.post("/charges", status_code=201)
+  async def create_charge(
+      body: ChargeIn,
+      idemp: str = Header(..., alias="Idempotency-Key"),
+  ):
+      k = f"idem:bill:{idemp}"
+      existing = await r.get(k)
+      if existing is not None:
+          rec = json.loads(existing)
+          return rec["body"]
+      await labdb.execute(
+          "INSERT INTO charges (idemp_key, customer, amount) VALUES (?, ?, ?)",
+          (idemp, body.customer, body.amount),
+      )
+      res = {"idempotency_key": idemp, "customer": body.customer, "amount": body.amount, "charged": True}
+      await r.set(k, json.dumps({"state": "done", "body": {"status": "already_processed"}}), ex=IDEMP_TTL)
+      return res
+hints:
+- "Send each constraint as a request, then send it again, and compare the two outcomes."
+- "Reserve the key atomically with an in-progress marker and request payload hash *before* touching SQL, clear the marker on errors, and cache the real response dictionary; see the Docs tab."
+- "Use `await r.set(k, json.dumps({\"state\": \"in_progress\", \"hash\": h}), nx=True, ex=IDEMP_TTL)`. On win, insert SQL, save `res` in `done` with `hash`, delete `k` in `except:`; on lose, poll `r.get(k)` raising `422` when stored `hash != h` and returning `rec[\"body\"]` once `state == \"done\"`."
+solution:
+  code: |
+    import asyncio
+    import hashlib
+    import json
+    import redis.asyncio as redis
+    from fastapi import FastAPI, Header, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    IDEMP_TTL = 600
+
+
+    class ChargeIn(BaseModel):
+        customer: str
+        amount: int
+
+
+    def hash_body(body: ChargeIn) -> str:
+        return hashlib.sha256(json.dumps(body.model_dump(), sort_keys=True).encode()).hexdigest()
+
+
+    @app.post("/charges", status_code=201)
+    async def create_charge(
+        body: ChargeIn,
+        idemp: str = Header(..., alias="Idempotency-Key"),
+    ):
+        k = f"idem:bill:{idemp}"
+        h = hash_body(body)
+        if await r.set(k, json.dumps({"state": "in_progress", "hash": h}), nx=True, ex=IDEMP_TTL):
+            try:
+                await labdb.execute(
+                    "INSERT INTO charges (idemp_key, customer, amount) VALUES (?, ?, ?)",
+                    (idemp, body.customer, body.amount),
+                )
+                res = {"idempotency_key": idemp, "customer": body.customer, "amount": body.amount, "charged": True}
+                await r.set(k, json.dumps({"state": "done", "hash": h, "body": res}), ex=IDEMP_TTL)
+                return res
+            except Exception:
+                await r.delete(k)
+                raise
+        for _ in range(30):
+            rec = json.loads(await r.get(k) or "{}")
+            if rec.get("hash") and rec.get("hash") != h:
+                raise HTTPException(422, detail="idempotency payload mismatch")
+            if rec.get("state") == "done":
+                return rec["body"]
+            await asyncio.sleep(0)
+        raise HTTPException(409, detail="request in progress")
+  explanation: "Claiming `in_progress` atomically upfront stops parallel double-charges, comparing stored `hash` stops altered-body key reuse with `422`, and storing `res` makes retries return identical receipts."
+  time: O(1)
+  space: O(1)
+pitch_script: "I caught three idempotency bugs in the billing PR: replaced the racy upfront `r.get` with an atomic `SET NX EX` `in_progress` claim, stored and checked `hash_body` to return `422` on body mismatch, and cached the real charge JSON instead of a placeholder status dict."
+twist:
+  lc: 9887
+  title: Implement fintech transfers idempotency using labdb.transaction() and Redis NX claims
+  why: Implementing transactional SQL + Redis idempotency guarantees from scratch cements retry safety.
+review:
+  base_code: |
+    import asyncio
+    import hashlib
+    import json
+    import redis.asyncio as redis
+    from fastapi import FastAPI, Header, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    IDEMP_TTL = 600
+
+
+    class ChargeIn(BaseModel):
+        customer: str
+        amount: int
+
+
+    def hash_body(body: ChargeIn) -> str:
+        return hashlib.sha256(json.dumps(body.model_dump(), sort_keys=True).encode()).hexdigest()
+
+
+    @app.post("/charges", status_code=201)
+    async def create_charge(
+        body: ChargeIn,
+        idemp: str = Header(..., alias="Idempotency-Key"),
+    ):
+        k = f"idem:bill:{idemp}"
+        h = hash_body(body)
+        if await r.set(k, json.dumps({"state": "in_progress", "hash": h}), nx=True, ex=IDEMP_TTL):
+            try:
+                await labdb.execute(
+                    "INSERT INTO charges (idemp_key, customer, amount) VALUES (?, ?, ?)",
+                    (idemp, body.customer, body.amount),
+                )
+                res = {"idempotency_key": idemp, "customer": body.customer, "amount": body.amount, "charged": True}
+                await r.set(k, json.dumps({"state": "done", "hash": h, "body": res}), ex=IDEMP_TTL)
+                return res
+            except Exception:
+                await r.delete(k)
+                raise
+        for _ in range(30):
+            rec = json.loads(await r.get(k) or "{}")
+            if rec.get("hash") and rec.get("hash") != h:
+                raise HTTPException(422, detail="idempotency payload mismatch")
+            if rec.get("state") == "done":
+                return rec["body"]
+            await asyncio.sleep(0)
+        raise HTTPException(409, detail="request in progress")
+bugs:
+- line: 29
+  label: Non-atomic r.get check without upfront SET NX in_progress permits parallel double-charge
+  fails: concurrent duplicate charges insert only 1 row
+- line: 32
+  label: Duplicate key lookup skips comparing request hash and returns cached payload for mismatched body
+  fails: altered payload with same key returns 422
+- line: 38
+  label: Stores placeholder status dict instead of real charge response JSON
+  fails: matching retry replays exact charge body with 1 SQL row
+lab:
+  domain: saas billing
+  fixtures: [fake_redis, sqlite]
+  schema_sql: |
+    CREATE TABLE charges (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        idemp_key TEXT NOT NULL,
+        customer TEXT NOT NULL,
+        amount INTEGER NOT NULL
+    );
+  seed_sql: ""
+  rules: []
+  scenarios:
+  - name: matching retry replays exact charge body with 1 SQL row
+    steps:
+    - request:
+        method: POST
+        path: /charges
+        headers: {Idempotency-Key: b-1}
+        body: {customer: c1, amount: 500}
+      expect:
+        status: 201
+        json_equals: {idempotency_key: b-1, customer: c1, amount: 500, charged: true}
+    - request:
+        method: POST
+        path: /charges
+        headers: {Idempotency-Key: b-1}
+        body: {customer: c1, amount: 500}
+      expect:
+        status: 201
+        json_equals: {idempotency_key: b-1, customer: c1, amount: 500, charged: true}
+    db_expect:
+    - sql: SELECT COUNT(*) FROM charges
+      rows: [[1]]
+  - name: altered payload with same key returns 422
+    steps:
+    - request:
+        method: POST
+        path: /charges
+        headers: {Idempotency-Key: b-2}
+        body: {customer: c1, amount: 500}
+      expect:
+        status: 201
+    - request:
+        method: POST
+        path: /charges
+        headers: {Idempotency-Key: b-2}
+        body: {customer: c1, amount: 999}
+      expect:
+        status: 422
+    db_expect:
+    - sql: SELECT COUNT(*) FROM charges
+      rows: [[1]]
+  - name: concurrent duplicate charges insert only 1 row
+    concurrent: 2
+    steps:
+    - request:
+        method: POST
+        path: /charges
+        headers: {Idempotency-Key: b-conc}
+        body: {customer: c1, amount: 500}
+      expect:
+        status_in: [201, 409]
+    status_counts:
+      "201": 2
+    db_expect:
+    - sql: SELECT COUNT(*) FROM charges
+      rows: [[1]]

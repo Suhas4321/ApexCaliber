@@ -457,7 +457,7 @@ All other lessons in § 3 are **new**.
 - **Keep and remap:** keep the 11 build labs and remap each to its new lesson ID through the alias map.
 - **Archive:** both GEPA questions and `resume-bullet-architecture-grill`.
 - **Move:** `llm-judge-eval-harness` moves to W35.
-- **Recheck:** `mcp-jsonrpc-stdio-server` against MCP 2026-07-28.
+- **Rechecked:** `mcp-jsonrpc-stdio-server` moved to MCP 2026-07-28 (step 8c).
 
 ### 9.4 Stories
 

@@ -1,0 +1,369 @@
+id: backend-m7-cache-aside
+track: backend
+module: backend-m7
+title: "Cache-aside, TTLs, and write invalidation"
+summary: "Cache-aside keeps the database as system of record while offloading repeated reads to Redis. Scope keys by tenant, skip blindly caching missing rows, attach explicit TTLs, and delete stale entries on writes."
+tier: B
+level: builder
+fast_track: true
+position: 1
+minutes: 7
+prereqs: [dbms-m8-caching]
+as_of: "2026-12"
+sources:
+- title: 'Redis docs, "SET" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/set/
+- title: 'Redis docs, "DEL" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/del/
+- title: 'Python docs, "json — JSON encoder and decoder" (Python 3.15.3 documentation, read 16 Dec 2026)'
+  url: https://docs.python.org/3/library/json.html
+
+lifecycle: handler
+lifecycle_note: Read paths check tenant-scoped Redis keys first and populate on DB hit with a TTL; write paths commit to SQL then delete the cache key.
+
+question: "After updating a product price in SQL, shoppers still see yesterday's price for ten minutes—or worse, tenant B reads tenant A's secret item. What three rules did your Redis cache miss?"
+
+idea:
+  text: |-
+    **Cache-aside** leaves the database as the system of record (DDIA Ch 1 & Ch 6) and uses Redis purely as derived fast-path memory. Reads check Redis first (`GET key`), return cached JSON on hit without touching SQL, and populate Redis (`SET key payload EX ttl`) on miss.
+
+    Four production rules keep cache-aside safe: **scope every key by tenant** (`prod:{tenant}:{id}`), **never omit `ex`** (bounded staleness), **invalidate (`DEL key`) after DB writes**, and **do not blindly cache missing rows (`404`)** unless using explicit short-lived negative caching.
+
+    Prefer `DEL key` on write over `SET key new_payload` so two overlapping writers cannot overwrite Redis in reverse order relative to their SQL commit order.
+  figure:
+    kind: table
+    alt: "Four cache-aside pitfalls and fixes: unscoped key leaks data across tenants (fix: include tenant in key); missing DEL on write serves stale prices (fix: await r.delete after DB commit); caching 404 keeps rejecting newly created rows (fix: return 404 without caching None); omitting ex leaks memory forever (fix: always pass ex=TTL)."
+    caption: "Include tenant, attach TTL, delete on write, and skip caching absent rows."
+    tables:
+    - title: "cache-aside rules"
+      columns: [rule, bug when skipped, safe implementation]
+      highlight: [safe implementation]
+      rows:
+      - cells: ["tenant in key", "tenant B reads tenant A row", "f'prod:{tenant}:{item_id}'"]
+      - cells: ["invalidate on write", "stale prices until TTL expires", "await r.delete(key) after DB commit"]
+      - cells: ["skip caching 404", "newly added row stays 404", "raise 404 before calling r.set"]
+      - cells: ["explicit TTL ex", "cold keys fill memory forever", "await r.set(key, raw, ex=300)"]
+
+analogy:
+  text: |-
+    Think of sticky notes taped to a customer-service monitor beside the locked file cabinet. Looking at the sticky note skips walking back to the cabinet (`0` DB queries), yet whenever someone updates the master folder (`PUT`) they **tear off** the old sticky note immediately instead of hoping it fades later.
+
+    And if two clients share the office, label every sticky note with the client's folder tab (`tenant`) so one client never sees another's rate sheet.
+  breaks: Sticky notes don't expire on their own; Redis `ex=TTL` cleans up unused keys automatically and bounds staleness even if a crash ever skips an invalidation `DEL`.
+
+example:
+  text: |-
+    In an e-commerce product service (`GET /products/{pid}`), first request builds `key = f"prod:{tenant}:{pid}"`, misses Redis, runs `SELECT`, finds the row, calls `await r.set(key, json.dumps(item), ex=300)`, and returns JSON (`1` SQL query).
+
+    A second `GET` hits Redis directly (`0` SQL queries); a subsequent `PUT /products/{pid}` commits SQL and immediately runs `await r.delete(key)` so the next `GET` reloads fresh data.
+  figure:
+    kind: flow
+    alt: "GET /products checks Redis first: cache hit skips SQL completely; cache miss runs SELECT once and populates Redis with ex=300. PUT updates SQL and runs DEL key so future reads reload fresh state."
+    caption: "Cache hit skips SQL; write deletes the cache key right after SQL commit."
+    motion: dot
+    nodes:
+    - {id: req, label: GET /products/id, sub: "key=prod:ten:id"}
+    - {id: hit, label: Redis hit, sub: "0 SQL queries"}
+    - {id: mis, label: miss -> SQL SELECT, sub: "SET ex=300"}
+    - {id: put, label: PUT updates SQL, sub: "DEL prod:ten:id", accent: true}
+    edges:
+    - {from: req, to: hit, label: cached}
+    - {from: req, to: mis, label: miss}
+    - {from: mis, to: put, label: later write}
+
+annotated_example:
+  title: Tenant-scoped cache-aside product catalog in FastAPI
+  domain: e-commerce product catalog
+  lines:
+  - code: "import json"
+    note: Serializes cached SQL rows safely as JSON strings.
+  - code: "import redis.asyncio as redis"
+  - code: "from fastapi import FastAPI, Header, HTTPException, Query"
+  - code: "import labdb"
+  - code: "app = FastAPI()"
+  - code: "r = redis.Redis(decode_responses=True)"
+  - code: "TTL = 300"
+  - code: "@app.get(\"/products/{pid}\")"
+  - code: "async def get_product(pid: str, x_tenant: str = Header(...)):"
+    note: Scopes every lookup by caller tenant via X-Tenant header.
+  - code: "    key = f\"prod:{x_tenant}:{pid}\""
+  - code: "    cached = await r.get(key)"
+    note: Returns immediately on cache hit with zero SQL queries.
+  - code: "    if cached is not None:"
+    note: Deserializes cached JSON payload cleanly without calling SQLite.
+  - code: "        return json.loads(cached)"
+  - code: "    row = await labdb.fetchone("
+    note: Queries authoritative DB only on cache miss.
+  - code: "        \"SELECT id, name, price FROM products \""
+  - code: "        \"WHERE tenant = ? AND id = ?\","
+  - code: "        (x_tenant, pid),"
+  - code: "    )"
+  - code: "    if row is None:"
+    note: Returns 404 immediately without writing None to Redis.
+  - code: "        raise HTTPException(404, detail=\"product not found\")"
+  - code: "    data = {\"id\": row[0], \"name\": row[1], \"price\": row[2]}"
+    note: Shapes plain dict before serializing into Redis string value.
+  - code: "    await r.set(key, json.dumps(data), ex=TTL)"
+    note: Populates Redis with explicit 300s expiration TTL.
+  - code: "    return data"
+  - code: "@app.put(\"/products/{pid}\")"
+  - code: "async def update_price("
+  - code: "    pid: str, price: int = Query(ge=-2**63, lt=2**63),"
+    note: Bounds the number to SQLite's 64-bit INTEGER, so a 40-digit value answers 422 instead of an overflow 500.
+  - code: "    x_tenant: str = Header(...),"
+  - code: "):"
+    note: Updates SQL first, then invalidates cache via DEL.
+  - code: "    rc = await labdb.execute("
+  - code: "        \"UPDATE products SET price = ? \""
+  - code: "        \"WHERE tenant = ? AND id = ?\","
+  - code: "        (price, x_tenant, pid),"
+  - code: "    )"
+  - code: "    if rc == 0:"
+    note: Rejects updates cleanly for missing or foreign-tenant product IDs.
+  - code: "        raise HTTPException(404, detail=\"product not found\")"
+  - code: "    await r.delete(f\"prod:{x_tenant}:{pid}\")"
+    note: Deletes stale entry so next read reloads updated price.
+  - code: "    return {\"id\": pid, \"price\": price}"
+    note: Returns fresh updated price cleanly after invalidating cache.
+
+visual:
+  intro: "SQLite query counts (`labdb.stats.queries`) across sequential `GET -> GET -> PUT -> GET` on a cache-aside endpoint: hits eliminate the second `SELECT`, and write invalidation causes only one fresh reload."
+  figure:
+    kind: bars
+    alt: "Cumulative SQL queries for GET, second GET, PUT, and post-PUT GET: first GET runs 1 SELECT; repeated GET runs 0 SQL queries (total 1); PUT runs 1 UPDATE (total 2); post-invalidation GET runs 1 fresh SELECT (total 3 vs 4 without cache)."
+    caption: "Cumulative SQL queries across GET -> GET (hit) -> PUT (DEL) -> GET (reload)."
+    unit: plain
+    bars:
+    - {label: "1st GET (miss)", value: 1}
+    - {label: "2nd GET (hit)", value: 1}
+    - {label: "after PUT+GET", value: 3}
+  predict:
+  - prompt: "A cache-aside `GET /articles/{aid}` handler forgets `x_tenant` in the key (`key = f\"art:{aid}\"`). Tenant `t1` fetches `art-1` cleanly (`200 OK`, cached in Redis). Two seconds later, tenant `t2` requests `GET /articles/art-1`. What does tenant `t2` receive?"
+    choices:
+    - "`200 OK` returning tenant `t1`'s private article from Redis—a cross-tenant cache leak"
+    - "`404 Not Found` because SQLite still enforces tenant isolation"
+    - "`403 Forbidden` automatically from FastAPI"
+    answer: 0
+    reveal: "Because cache lookup happens before SQL runs, omitting `tenant` in the Redis key bypasses SQL's `WHERE tenant = ?` filter and leaks tenant `t1`'s cached data straight to tenant `t2`."
+
+real_life:
+  use: |-
+    Always treat Redis cache entries as disposable derived copies (`DEL` on write + explicit `ex` TTL) rather than durable truth. Put tenant/namespace prefixes in every key (`domain:tenant:id`), and validate query counts with `max_queries` in tests to prove hits actually skip SQL.
+
+    If your cache key includes query parameters or filters, hash or canonicalize them explicitly rather than colliding keys cleanly (DDIA Ch 6).
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative SaaS CMS service, a PR used `art:{id}` without tenant scoping, cached `"MISSING"` on `404` for 60s so newly created articles kept returning `404`, and forgot `r.delete(key)` on `PUT` updates.
+
+      Adding `{x_tenant}` to keys, returning `404` without writing sentinel keys, and invalidating via `r.delete` after SQL updates fixed all three bugs cleanly.
+
+engineer_note: 'Always include the tenant prefix in every cache key, attach an `ex` TTL, delete keys right after DB writes, and never cache missing 404 results indefinitely.'
+
+checks:
+- prompt: "Why prefer `await r.delete(key)` after updating the database instead of leaving the cache alone until TTL expires?"
+  choices:
+  - "Deleting immediately prevents stale old values from being served until TTL expiration and avoids race overwrites from concurrent writers"
+  - "`r.delete` automatically clears SQL rows too"
+  - "`r.set` ignores TTLs unless `r.delete` runs first"
+  answer: 0
+  explanation: "Write invalidation (`DEL`) lets subsequent reads load fresh committed state cleanly right after a mutation."
+- prompt: "Why is caching `404` responses without careful versioning or short negative TTLs dangerous when new records are created via `PUT`?"
+  choices:
+  - "Subsequent `GET` requests hit the cached negative sentinel and keep returning `404` even after the row exists in the database"
+  - "Redis converts strings like `'MISSING'` to HTTP `500`"
+  - "SQLite refuses to insert rows whose key was queried before"
+  answer: 0
+  explanation: "Unless `PUT`/`POST` also invalidates negative cache entries—or missing rows skip caching—new resources stay hidden behind stale `404`s."
+
+deck:
+- level: core
+  question: How does cache-aside work on reads and writes, and what are its four safety invariants?
+  weak: Cache-aside writes every row only to Redis and skips the database.
+  s15: "Reads check Redis first (`GET`) and populate (`SET ... EX`) only on miss from the DB; writes update the DB first then `DEL` the tenant-scoped key, skipping caching missing `404`s."
+  s45: |-
+    In cache-aside, the database remains the system of record while the application orchestrates Redis explicitly. On a read, check `r.get(key)` first; on miss, fetch from SQL, verify the row exists (never caching raw `404`s permanently), and write JSON back to Redis with an explicit TTL (`ex`). On writes, commit the DB mutation first and immediately invalidate `r.delete(key)`—always including tenant/namespace prefixes in keys so tenants stay strictly isolated.
+  followup:
+    question: What happens if a `PUT` invalidation `r.delete` fails transiently during a brief Redis hiccup?
+    answer: Existing stale entries remain bounded by their explicit `ex` TTL, which limits the worst-case staleness window automatically.
+- level: why
+  question: Why is `DEL key` on write usually safer than `SET key new_json` (write-through from app code)?
+  weak: "`DEL` is slower than `SET`."
+  s15: "Two concurrent writers finishing DB commit and Redis `SET` in opposite orders can leave the older writer's payload stuck in Redis until TTL expires; `DEL` triggers clean reload from latest SQL state."
+  s45: |-
+    Imagine Request A writes `price = 10` to SQL, Request B writes `price = 20` right after, yet OS scheduling delays Request A's `r.set(..., 10)` so it runs *after* Request B's `r.set(..., 20)`: Redis is now stuck showing stale `10` until TTL expiry. Issuing `r.delete(key)` after DB commit forces the next reader to load `20` cleanly from the database.
+  followup:
+    question: Can a rare race still occur between a concurrent reader's miss (`SELECT 10`) and a writer's `UPDATE 20 -> DEL`?
+    answer: Yes—keeping moderate TTLs (`ex`) or fencing versions avoids long-lived stale reads even in that narrow read-miss + write race window.
+- level: tradeoff
+  question: What is the trade-off of invalidating cache on every write vs short TTL-only caching?
+  weak: TTL-only caching gives strong read consistency immediately after writes.
+  s15: "Invalidation makes follow-up reads fresh right away while paying one DB miss per write; TTL-only caching skips invalidation plumbing at the cost of stale reads until TTL elapses."
+  s45: |-
+    For user profiles, pricing, and medical formularies where users expect edits to appear right after saving, explicit `r.delete(key)` invalidation gives near-immediate freshness. For high-churn analytics dashboards or view counters where 30-second staleness is harmless, short TTL-only caching avoids Redis invalidation chatter during bursts of writes.
+  followup:
+    question: When is short negative caching (`SET ... EX 10` for 404s) ever useful?
+    answer: Under heavy malicious scanning of nonexistent IDs—provided write/create paths also invalidate that negative key immediately.
+
+docs_card:
+  title: Redis Cache-Aside Commands
+  as_of: "2026-12"
+  entries:
+  - signature: "await r.get(key) / await r.set(key, raw, ex=seconds)"
+    params:
+    - name: ex
+      meaning: Bounded expiration in seconds so cache staleness and memory usage never grow unbounded.
+    gotcha: "Include `{tenant}` in every key (`res:{tenant}:{id}`) and skip `r.set` when SQL returns `None`."
+    url: https://redis.io/docs/latest/commands/set/
+  - signature: "await r.delete(key)"
+    params:
+    - name: key
+      meaning: Invalidates cached entry immediately after SQL write commits.
+    gotcha: "Invalidate after mutating writes (`PUT`/`PATCH`/`DELETE`), never leaving stale rows live."
+    url: https://redis.io/docs/latest/commands/del/
+
+resources:
+- title: 'Redis docs, "SET" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/set/
+  kind: docs
+  level: beginner
+  minutes: 8
+- title: 'Redis docs, "DEL" (read 16 Dec 2026)'
+  url: https://redis.io/docs/latest/commands/del/
+  kind: docs
+  level: beginner
+  minutes: 5
+
+deeper:
+  summary: Read-through vs write-behind vs cache-aside, and key versioning for schema upgrades.
+  minutes: 2
+  text: |-
+    **Schema-versioned cache keys.** Adding a version token (`prod:v2:{tenant}:{id}`) prevents old pickled/JSON payloads from crashing newly deployed handlers after a schema migration during rolling deploys.
+
+    **Negative caching.** Only cache missing IDs deliberately with very short TTLs (5–15s) and invalidate them in `POST` / `PUT` creation paths.
+
+practice:
+  signals:
+  - when: 'cache key omits tenant prefix'
+    think: cross-tenant cache leak; include tenant in key
+  - when: 'PUT/PATCH mutates SQL without calling r.delete(key)'
+    think: stale cache after write; DEL key after commit
+  - when: 'GET miss writes sentinel for 404 to Redis permanently or long TTL'
+    think: newly created row stays hidden behind cached 404
+  patterns: [caching-ratelimit-async]
+  asked: [lab-cache-formulary-aside, lab-cache-pr-cms]
+  first: lab-cache-formulary-aside
+  labs:
+    transfer: lab-cache-formulary-aside
+    review: lab-cache-pr-cms
+format: v3.1
+worked_scenario:
+  domain: bike-share stations
+  story:
+    label: illustrative
+    text: |-
+      A bike-share app cached station counts in Redis. After riders took two bikes from a station, the app showed the old count until the entry expired. A new station stayed missing for a minute.
+
+      The program below runs seven reads against a cache-aside lookup with a TTL, a delete on write and no caching of misses.
+  goal: "Seven reads of station counts: a miss, a hit, another city, after an update, a missing station, after it opens and after the TTL."
+  code: |-
+    import json
+
+    db = {("north", 7): {"bikes": 4}, ("south", 7): {"bikes": 9}}
+    cache, sql = {}, [0]  # cache: key -> [payload, expires_at]
+
+    def get_station(city, sid, now):
+        key = f"station:{city}:{sid}"  # city keeps tenants apart
+        hit = cache.get(key)
+        if hit and hit[1] > now:
+            return json.loads(hit[0])
+        sql[0] += 1
+        row = db.get((city, sid))
+        if row is not None:            # a missing row isn't cached
+            cache[key] = [json.dumps(row), now + 300]  # EX 300
+        return row
+
+    def set_bikes(city, sid, bikes):
+        db[(city, sid)] = {"bikes": bikes}        # commit first
+        cache.pop(f"station:{city}:{sid}", None)  # then DEL key
+
+    def read(city, sid, now):
+        before = sql[0]
+        return [get_station(city, sid, now), sql[0] - before]
+
+    def main():
+        log = [read("north", 7, 0), read("north", 7, 10),
+               read("south", 7, 20)]
+        set_bikes("north", 7, 2)
+        log += [read("north", 7, 30), read("north", 8, 40)]
+        db[("north", 8)] = {"bikes": 6}           # station 8 opens
+        log += [read("north", 8, 50), read("north", 7, 400)]
+        return log
+
+  walkthrough:
+  - line: 7
+    note: "The key includes the city, so two tenants with a station 7 never share an entry."
+  - line: 9
+    note: "A hit returns the cached JSON with no SQL. An entry past its expiry counts as a miss, as Redis drops a key once its `EX` runs out."
+  - line: 13
+    note: "A missing row returns `None` without writing the cache, so a station created later is found on the next read."
+  - line: 19
+    note: "The write commits first, then deletes the key, so the next read loads the new value. Deleting avoids two writers' `SET`s landing in the wrong order."
+  - line: 32
+    note: "Queries per read: 1, 0, 1 for the other city, 1 after the update, 1 for the missing station, 1 once it opens and 1 after the 300 s TTL."
+practice_scenario:
+  domain: library opening hours
+  story:
+    label: illustrative
+    text: |-
+      A city library site caches each branch's opening hours. Staff edit the hours now and then, and visitors read them all day.
+  task: |-
+    Write `db_reads(events, ttl)`, which returns how many database reads the gets make. Each event is `[time, op, key]`, where `op` is `"get"` or `"put"`, in time order.
+
+    A get hits while the key is cached and `time` is before its expiry. A missed get reads the database and caches the key until `time + ttl`. A put writes the database and deletes the cached key.
+  function:
+    name: db_reads
+    params: [events, ttl]
+  starter: |-
+    def db_reads(events, ttl):
+        expires, reads = {}, 0
+        for time, op, key in events:
+            if op == "get" and not (key in expires
+                                    and time <= expires[key]):
+                reads += 1
+                expires[key] = time + ttl
+        return reads
+  tests:
+  - name: the second get is a hit
+    args: [[[0, "get", "main"], [5, "get", "main"]], 60]
+    expected: 1
+  - name: a put deletes the cached key
+    args: [[[0, "get", "main"], [5, "put", "main"], [9, "get", "main"]], 60]
+    expected: 2
+  - name: an entry expires at time + ttl
+    args: [[[0, "get", "main"], [60, "get", "main"]], 60]
+    expected: 2
+  - name: keys are cached separately
+    args: [[[0, "get", "main"], [1, "get", "east"], [2, "get", "east"]], 60]
+    expected: 2
+  - name: a put on an uncached key
+    args: [[[0, "put", "west"], [1, "get", "west"]], 60]
+    expected: 1
+  - name: a miss after expiry caches the key again
+    args: [[[0, "get", "main"], [60, "get", "main"], [100, "get", "main"], [121, "get", "main"]], 60]
+    expected: 3
+  hints:
+  - "Keep a dict from key to expiry time. A put removes the key with `pop(key, None)`."
+  - "The entry is gone at `time + ttl` exactly, so a hit needs `time < expiry`."
+  solution: |-
+    def db_reads(events, ttl):
+        expires, reads = {}, 0
+        for time, op, key in events:
+            if op == "put":
+                expires.pop(key, None)
+            elif key in expires and time < expires[key]:
+                continue
+            else:
+                reads += 1
+                expires[key] = time + ttl
+        return reads

@@ -1,0 +1,182 @@
+slug: lab-depends-saas-tenant
+lc: 9847
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Compose a FastAPI dependency tree where multiple branch dependencies share one leaf lookup per request without global state."
+  brute_force: "Reading X-Tenant-ID and querying TENANTS inside every helper function and route manually."
+  brute_force_complexity: "Duplicates header parsing, validation, and lookups on every branch of a request."
+  key_insight: "Define get_tenant once, inject it with Depends(get_tenant) into both get_repo and get_audit, and rely on FastAPI's per-request cache."
+  real_world: "Multi-tenant SaaS APIs that resolve the caller's tenant once per request and pass it into repository, billing, and audit dependencies."
+statement:
+  clean: |-
+    A multi-tenant SaaS workspace API (illustrative) exposes a summary route built from a tenant lookup, a workspace repository helper, and an audit helper. Fill in the `core` slot so each incoming request resolves the tenant once, rejects missing or unknown tenants cleanly, and shares that tenant across both helpers.
+  oa_story: |-
+    Illustrative scenario: a SaaS team parsed `X-Tenant-ID` inside three separate helpers per route, running duplicate lookups and missing validation checks on new endpoints.
+  trigger_keywords:
+  - "tenant lookup"
+  - "shares that tenant"
+  examples:
+  - input: 'GET /workspaces/summary with X-Tenant-ID: t1'
+    output: '200 OK {"tenant_id": "t1", "plan": "pro", "seats": 10, "audit": "audit:t1"}'
+    explanation: Both helpers receive tenant t1 while /_stats records get_tenant == 1.
+  - input: 'GET /workspaces/summary with X-Tenant-ID: unknown'
+    output: '404 Not Found {"detail": "tenant not found"}'
+    explanation: Unknown tenant ids short-circuit before the repository or route runs.
+  constraints:
+  - "A missing X-Tenant-ID header answers 401"
+  - "An unknown X-Tenant-ID answers 404"
+  - "One GET /workspaces/summary call returns tenant_id, plan, seats, and audit while running the tenant lookup only once (/_stats shows get_tenant == 1, get_repo == 1, get_audit == 1)"
+  - "A second GET /workspaces/summary call in the same scenario runs the tenant lookup again (get_tenant == 2)"
+constraint_quiz:
+  prompt: Why must you pass `Depends(get_tenant)` rather than `Depends(get_tenant())` when defining `get_repo`?
+  options:
+  - "Because `Depends` expects the callable itself so FastAPI can invoke it per request instead of running it once at import time"
+  - "Because Python forbids calling functions inside default arguments"
+  - "Because `Depends(get_tenant())` disables HTTP 404 responses"
+  answer: 0
+  explanation: "Adding `()` invokes `get_tenant` immediately when the module loads instead of letting FastAPI resolve it on each request."
+pattern_quiz:
+  prompt: Why does `/_stats` show `get_tenant == 1` even though both `get_repo` and `get_audit` declare `Depends(get_tenant)`?
+  options:
+  - "FastAPI caches each dependency's return value per request by default (`use_cache=True`)"
+  - "FastAPI caches `get_tenant` globally across all future requests forever"
+  - "FastAPI skips `get_audit` whenever `get_repo` succeeds"
+  answer: 0
+  explanation: "Default per-request caching runs `get_tenant` once per request and feeds the same value to both branches, then clears when the request ends."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, Header, HTTPException, Depends
+
+  app = FastAPI()
+
+  TENANTS = {
+      "t1": {"plan": "pro", "seats": 10},
+      "t2": {"plan": "free", "seats": 3},
+  }
+  _counts = {"get_tenant": 0, "get_repo": 0, "get_audit": 0}
+
+
+  @app.get("/_stats")
+  async def get_stats():
+      return dict(_counts)
+
+
+  # TODO-BEGIN core
+  # TODO: Write the tenant lookup, the repository helper, the audit helper and GET /workspaces/summary,
+  #       updating _counts in each helper so /_stats can show how often each one ran.
+  pass
+  # TODO-END core
+hints:
+- "Which helper should validate the `X-Tenant-ID` header and update `_counts['get_tenant']` so the other two helpers can receive the validated id?"
+- "Declare one shared leaf dependency and wire both branch dependencies to it; the Docs tab on Sub-dependencies explains how per-request caching works."
+- "Read `x_tenant_id: str | None = Header(default=None)` in `get_tenant` (raising 401 when missing and 404 when not in `TENANTS`), inject `Depends(get_tenant)` into `get_repo` and `get_audit`, and inject both into `@app.get('/workspaces/summary')`."
+solution:
+  code: |
+    from fastapi import FastAPI, Header, HTTPException, Depends
+
+    app = FastAPI()
+
+    TENANTS = {
+        "t1": {"plan": "pro", "seats": 10},
+        "t2": {"plan": "free", "seats": 3},
+    }
+    _counts = {"get_tenant": 0, "get_repo": 0, "get_audit": 0}
+
+
+    @app.get("/_stats")
+    async def get_stats():
+        return dict(_counts)
+
+
+    # TODO-BEGIN core
+    def get_tenant(x_tenant_id: str | None = Header(default=None)) -> str:
+        if not x_tenant_id:
+            raise HTTPException(401, detail="missing tenant header")
+        if x_tenant_id not in TENANTS:
+            raise HTTPException(404, detail="tenant not found")
+        _counts["get_tenant"] += 1
+        return x_tenant_id
+
+
+    def get_repo(tenant_id: str = Depends(get_tenant)) -> dict:
+        _counts["get_repo"] += 1
+        return {"tenant_id": tenant_id, **TENANTS[tenant_id]}
+
+
+    def get_audit(tenant_id: str = Depends(get_tenant)) -> str:
+        _counts["get_audit"] += 1
+        return f"audit:{tenant_id}"
+
+
+    @app.get("/workspaces/summary")
+    async def workspace_summary(repo: dict = Depends(get_repo), audit: str = Depends(get_audit)):
+        return {**repo, "audit": audit}
+    # TODO-END core
+  explanation: "Passing `Depends(get_tenant)` into both `get_repo` and `get_audit` runs `get_tenant` once per request (`use_cache=True`), rejects missing or unknown headers before business helpers run, and keeps every request isolated."
+  time: O(1)
+  space: O(1)
+pitch_script: "I factored tenant header validation into a single `get_tenant` dependency and injected it into `get_repo` and `get_audit` via `Depends(get_tenant)`. FastAPI's per-request cache invokes `get_tenant` once per request and clears between requests."
+twist:
+  lc: 9848
+  title: Review a healthcare clinic PR with a global shared session, disabled caching, and an eagerly called dependency
+  why: Switching from building a dependency tree to spotting broken scopes and eager calls catches the bugs most teams miss in reviews.
+lab:
+  domain: multi-tenant saas
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: shared leaf runs once per request
+    steps:
+    - request:
+        method: GET
+        path: /workspaces/summary
+        headers: {X-Tenant-ID: t1}
+      expect:
+        status: 200
+        json_equals: {tenant_id: t1, plan: pro, seats: 10, audit: "audit:t1"}
+    - request:
+        method: GET
+        path: /_stats
+      expect:
+        status: 200
+        json_equals: {get_tenant: 1, get_repo: 1, get_audit: 1}
+  - name: second request runs leaf again
+    steps:
+    - request:
+        method: GET
+        path: /workspaces/summary
+        headers: {X-Tenant-ID: t1}
+      expect:
+        status: 200
+    - request:
+        method: GET
+        path: /workspaces/summary
+        headers: {X-Tenant-ID: t2}
+      expect:
+        status: 200
+        json_equals: {tenant_id: t2, plan: free, seats: 3, audit: "audit:t2"}
+    - request:
+        method: GET
+        path: /_stats
+      expect:
+        status: 200
+        json_equals: {get_tenant: 2, get_repo: 2, get_audit: 2}
+  - name: missing header answers 401
+    steps:
+    - request:
+        method: GET
+        path: /workspaces/summary
+      expect:
+        status: 401
+  - name: unknown tenant answers 404
+    hidden: true
+    steps:
+    - request:
+        method: GET
+        path: /workspaces/summary
+        headers: {X-Tenant-ID: nope}
+      expect:
+        status: 404

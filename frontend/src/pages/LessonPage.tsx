@@ -1,7 +1,7 @@
 import * as Accordion from '@radix-ui/react-accordion'
 import * as Dialog from '@radix-ui/react-dialog'
 import '@fontsource-variable/source-serif-4'
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ListTree, Lock, Maximize2, Minimize2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, ChevronDown, Code2, GitPullRequest, ListTree, Lock, Maximize2, Minimize2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
@@ -17,8 +17,10 @@ import LessonModel from '../components/learning/LessonModel'
 import { ErrorNote, Skeleton } from '../components/ui'
 import InlineCodeText from '../components/ui/InlineCodeText'
 import { DrawCheck } from '../design/motion'
+import { hostedAuthEnabled } from '../lib/auth'
 import { getCitadel, STUDIO_TRACKS } from '../lib/citadels'
 import { haptic } from '../lib/haptics'
+import { beginnerNudge } from '../lib/levels'
 
 export default function LessonPage() {
   const { lessonId = '' } = useParams()
@@ -48,7 +50,7 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
   const [lesson, setLesson] = useState<LessonDetail | null>(null)
   const [path, setPath] = useState<LearningPath | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [answers, setAnswers] = useState<Record<number, number>>({})
+  const [answers, setAnswers] = useState<Record<number, number | string>>({})
   const [results, setResults] = useState<Record<number, CheckResult>>({})
   const [busy, setBusy] = useState<number | null>(null)
   const [justMastered, setJustMastered] = useState(false)
@@ -143,14 +145,29 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
   }
 
   async function submit(index: number) {
-    if (answers[index] === undefined || !lesson) return
+    const val = answers[index]
+    if (val === undefined || (typeof val === 'string' && val.trim() === '') || !lesson) return
     setBusy(index)
     try {
-      const result = await api.checkLesson(lessonId, index, answers[index])
+      const result = await api.checkLesson(lessonId, index, val)
       setResults((current) => ({ ...current, [index]: result }))
       haptic(result.correct ? 'success' : 'error')
       if (result.mastered && !lesson.mastered) setJustMastered(true)
-      setLesson((current) => current && ({ ...current, passed_checks: result.passed_checks, mastered: result.mastered }))
+      setLesson((current) =>
+        current && {
+          ...current,
+          passed_checks: result.passed_checks,
+          mastered: result.mastered,
+          mastery: current.mastery
+            ? {
+                checks_done: result.checks_done ?? current.mastery.checks_done,
+                lab_done: result.mastered ? true : current.mastery.lab_done,
+              }
+            : result.checks_done !== undefined
+              ? { checks_done: result.checks_done, lab_done: result.mastered }
+              : current.mastery,
+        },
+      )
       if (result.mastered) setPracticeLessons((current) => current?.map((item) => item.id === lessonId ? { ...item, mastered: true } : item) ?? null)
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not check answer') }
     finally { setBusy(null) }
@@ -168,6 +185,7 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
   const track = lesson.citadel_id
   const trackName = STUDIO_TRACKS.find((t) => t.id === track)?.title ?? getCitadel(track).shortName
   const ordered = path?.modules.flatMap((m) => m.lessons) ?? []
+  const startHere = beginnerNudge(path, v3?.level)
   const at = ordered.findIndex((l) => l.id === lesson.id)
   const prev = at > 0 ? ordered[at - 1] : null
   const next = at >= 0 ? ordered[at + 1] ?? null : null
@@ -185,23 +203,54 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
     : next ? `Next: ${displayTitle(next.title)}` : 'Back to the module'
   const passed = lesson.passed_checks.length
 
+  const dependentLesson = ordered.find((l) => l.prerequisites.includes(lesson.id)) ?? null
+  const checksDone = lesson.mastery?.checks_done ?? (checkList.length > 0 ? passed >= checkList.length : true)
+  const labDone = lesson.mastery?.lab_done ?? Boolean(lesson.labs?.transfer.solved)
+
   const checksNode = (
     <>
-    <p className="text-[15px]" style={{ color: 'var(--ds-text-2)' }}>Pick an answer, then check it. You can retry; the explanation appears after each try.</p>
+    <p className="text-[15px]" style={{ color: 'var(--ds-text-2)' }}>Answer each check below. You can retry; the explanation appears after each try.</p>
     {checkList.map((check, index) => {
       const done = lesson.passed_checks.includes(index)
       const r = results[index]
+      const isTyped = 'typed' in check && check.typed === true
+      const curAnswer = answers[index]
+      const canSubmit = isTyped
+        ? typeof curAnswer === 'string' && curAnswer.trim().length > 0
+        : typeof curAnswer === 'number'
       return (
         <div key={index} className="mt-7">
           <h3 id={`check-${index}`} className="text-[19px] leading-snug">{index + 1}. <InlineCodeText text={check.prompt} /></h3>
-          <ChoiceGroup labelledBy={`check-${index}`} choices={check.choices} picked={answers[index]} disabled={done || busy === index}
-            result={r && answers[index] !== undefined ? (r.correct ? 'correct' : 'incorrect') : undefined}
-            onPick={(choice) => { setAnswers((a) => ({ ...a, [index]: choice })); setResults((r) => { const rest = { ...r }; delete rest[index]; return rest }) }} />
+          {isTyped ? (
+            <div className="mt-3 max-w-[34rem]">
+              <label htmlFor={`typed-check-${index}`} className="block text-[14px] mb-1.5" style={{ color: 'var(--ds-text-2)' }}>
+                Type the exact value, status code, or header
+              </label>
+              <input
+                id={`typed-check-${index}`}
+                type="text"
+                value={typeof curAnswer === 'string' ? curAnswer : ''}
+                disabled={busy === index}
+                placeholder="Type your answer..."
+                className="ds-input font-mono text-[14px]"
+                onChange={(e) => {
+                  const val = e.target.value
+                  setAnswers((a) => ({ ...a, [index]: val }))
+                  setResults((prev) => { const rest = { ...prev }; delete rest[index]; return rest })
+                }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && canSubmit && busy === null) void submit(index) }}
+              />
+            </div>
+          ) : (
+            <ChoiceGroup labelledBy={`check-${index}`} choices={check.choices ?? []} picked={typeof curAnswer === 'number' ? curAnswer : undefined} disabled={busy === index}
+              result={r && typeof curAnswer === 'number' ? (r.correct ? 'correct' : 'incorrect') : undefined}
+              onPick={(choice) => { setAnswers((a) => ({ ...a, [index]: choice })); setResults((prev) => { const rest = { ...prev }; delete rest[index]; return rest }) }} />
+          )}
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <button type="button" className="ds-btn ds-btn--primary ds-btn--s" disabled={answers[index] === undefined || busy !== null || done} onClick={() => submit(index)}>
-              {done ? 'Understood' : busy === index ? 'Checking…' : 'Check answer'}
+            <button type="button" className="ds-btn ds-btn--primary ds-btn--s" disabled={!canSubmit || busy !== null} onClick={() => submit(index)}>
+              {busy === index ? 'Checking…' : done && r?.correct ? 'Understood' : 'Check answer'}
             </button>
-            {done && !r && <span className="flex items-center gap-1.5 text-[14px]" style={{ color: 'var(--ds-success)' }}><Check size={15} aria-hidden /> Passed</span>}
+            {done && !r && <span className="flex items-center gap-1.5 text-[14px]" style={{ color: 'var(--ds-success)' }}><Check size={15} aria-hidden /> Passed earlier. Answer again to see why.</span>}
           </div>
           {r && (
             <p role="status" className="ds-reveal mt-3 max-w-[70ch] text-[15.5px] leading-relaxed" style={{ color: r.correct ? 'var(--ds-text)' : 'var(--ds-text-2)' }}>
@@ -256,6 +305,13 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
               Builds on: {lesson.prerequisite_details.map((p, i) => <span key={p.id}>{i > 0 && ', '}<Link to={`/tracks/${track}/${p.id}`} style={{ color: 'var(--ds-accent-text)' }}>{displayTitle(p.title)}</Link></span>)}
             </p>
           )}
+          {startHere && startHere.id !== lesson.id && (
+            // Soft gate (Phase 2): a note on advanced lessons for someone new to the track, never a lock.
+            <p className="mt-4 border-l-2 pl-3 text-[14px]" style={{ borderColor: 'var(--ds-line-strong)', color: 'var(--ds-text-2)' }}>
+              This is an advanced lesson. It assumes the beginner and core lessons of {trackName}. New here?{' '}
+              <Link to={`/tracks/${track}/${startHere.id}`} className="font-[600]" style={{ color: 'var(--ds-accent-text)' }}>Start with {displayTitle(startHere.title)}</Link>
+            </p>
+          )}
         </header>
 
         {!lesson.ready ? (
@@ -264,7 +320,7 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
             <h2 id="first-h" className="flex items-center gap-2 text-[24px]"><Lock size={18} aria-hidden style={{ color: 'var(--ds-text-3)' }} /> Learn these first</h2>
             <p className="mt-2 text-[16px]" style={{ color: 'var(--ds-text-2)' }}>This lesson builds on the ideas below. Follow them in order, then come back.</p>
             <ol className="ds-index ds-index--dense mt-5">
-              {lesson.prerequisite_details.map((p, i) => (
+              {lesson.prerequisite_details.filter((p) => p.gating !== false).map((p, i) => (
                 <li key={p.id} data-state={p.mastered ? 'done' : 'next'}>
                   <span className="ds-index-n" aria-hidden>{p.mastered ? <Check size={16} strokeWidth={2.25} /> : String(i + 1).padStart(2, '0')}</span>
                   <Link to={`/lesson/${p.id}${practiceQuery}`} className="ds-index-title">{displayTitle(p.title)}</Link>
@@ -272,9 +328,23 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
                 </li>
               ))}
             </ol>
+            {lesson.prerequisite_details.some((p) => p.gating === false) && (
+              // Fast-track rule: these add context but don't lock the lesson, so they aren't in the list above.
+              <p className="mt-4 text-[14px]" style={{ color: 'var(--ds-text-2)' }}>
+                Helpful but not required: {lesson.prerequisite_details.filter((p) => p.gating === false).map((p, i) => <span key={p.id}>{i > 0 && ', '}<Link to={`/lesson/${p.id}${practiceQuery}`} style={{ color: 'var(--ds-accent-text)' }}>{displayTitle(p.title)}</Link></span>)}
+              </p>
+            )}
           </section>
         ) : <>
-          {v3 ? <LessonV3Body c={v3} checks={checksNode} /> : c && <>
+          {v3 ? (
+            <LessonV3Body
+              c={v3}
+              checks={checksNode}
+              lessonId={lesson.id}
+              onLifecyclePredicted={(props) => void api.event('lifecycle_predicted', props)}
+              onDocsOpened={() => void api.event('docs_opened', { lesson_id: lesson.id.slice(0, 120) })}
+            />
+          ) : c && <>
           <Section id="scenario" n={1} title="Scenario">
             <span className="ds-badge mb-4">Illustrative scenario</span>
             <Prose text={c.situation} />
@@ -343,7 +413,7 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
           </>}
 
           <Section id="next" n={v3 ? undefined : sections.length} title="What's next">
-            {lesson.mastered ? (
+            {lesson.mastered && (!lesson.labs || (checksDone && labDone)) ? (
               <div className={`flex flex-wrap items-center gap-3 ${justMastered ? 'ds-reveal' : ''}`}>
                 <span className="grid place-items-center size-9 rounded-full" style={{ background: 'var(--ds-success-soft)' }}>
                   {justMastered ? <DrawCheck size={18} color="var(--ds-success)" /> : <Check size={18} aria-hidden style={{ color: 'var(--ds-success)' }} />}
@@ -354,11 +424,64 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
                 </span>
                 <Link to={nextUrl} className="ds-btn ds-btn--primary sm:ml-auto"><InlineCodeText text={nextLabel} /> <ArrowRight size={16} aria-hidden /></Link>
               </div>
+            ) : lesson.labs && checksDone && !labDone ? (
+              <div className="grid gap-2">
+                <span className="ds-badge w-fit">
+                  {hostedAuthEnabled ? 'Checks done · Labs need the local app' : 'Checks done · lab to go'}
+                </span>
+                <p className="text-[15.5px]" style={{ color: 'var(--ds-text-2)' }}>
+                  {hostedAuthEnabled
+                    ? 'Labs need the local app to execute your FastAPI handlers.'
+                    : dependentLesson
+                      ? `Build the lab to unlock ${displayTitle(dependentLesson.title)}.`
+                      : 'Solve the Build it lab below to finish this lesson.'}
+                </p>
+              </div>
             ) : (
               <p className="text-[16px]" style={{ color: 'var(--ds-text-2)' }}>
-                {checkList.length ? <>Pass the {checkList.length === 1 ? 'check' : `${checkList.length} checks`} above to complete this lesson ({passed} of {checkList.length} so far).</> : 'Read it through, then move on.'}
+                {checkList.length ? <>Pass the {checkList.length === 1 ? 'check' : `${checkList.length} checks`} above{lesson.labs ? ' and solve the Build it lab below' : ''} to complete this lesson ({passed} of {checkList.length} checks so far).</> : 'Read it through, then move on.'}
                 {practiceSlug && <> <Link to={nextUrl} style={{ color: 'var(--ds-accent-text)' }}>{nextLabel}</Link></>}
               </p>
+            )}
+
+            {lesson.labs && (
+              <div className="la-labs-grid mt-6">
+                <Link to={`/practice/${lesson.labs.transfer.slug}?from=${lesson.id}`} className="la-lab-card">
+                  <div className="la-lab-top">
+                    <span className="la-lab-kind">
+                      <Code2 size={14} aria-hidden />
+                      <span>Build it</span>
+                    </span>
+                    <span className={`la-lab-state${lesson.labs.transfer.solved ? ' is-solved' : lesson.labs.transfer.attempted ? ' is-attempted' : ''}`}>
+                      {lesson.labs.transfer.solved ? 'Solved' : lesson.labs.transfer.attempted ? 'Attempted' : 'Not started'}
+                    </span>
+                  </div>
+                  <h3 className="la-lab-title">{lesson.labs.transfer.title}</h3>
+                  <div className="la-lab-meta">
+                    {lesson.labs.transfer.domain ? <span className="lab-chip">{lesson.labs.transfer.domain}</span> : null}
+                    <span>15–30 line slot</span>
+                    <span className="la-lab-go">Open lab <ArrowRight size={14} aria-hidden /></span>
+                  </div>
+                </Link>
+
+                <Link to={`/practice/${lesson.labs.review.slug}?from=${lesson.id}`} className="la-lab-card">
+                  <div className="la-lab-top">
+                    <span className="la-lab-kind">
+                      <GitPullRequest size={14} aria-hidden />
+                      <span>Debug the PR</span>
+                    </span>
+                    <span className={`la-lab-state${lesson.labs.review.solved ? ' is-solved' : lesson.labs.review.attempted ? ' is-attempted' : ''}`}>
+                      {lesson.labs.review.solved ? 'Solved' : lesson.labs.review.attempted ? 'Attempted' : 'Not started'}
+                    </span>
+                  </div>
+                  <h3 className="la-lab-title">{lesson.labs.review.title}</h3>
+                  <div className="la-lab-meta">
+                    {lesson.labs.review.domain ? <span className="lab-chip">{lesson.labs.review.domain}</span> : null}
+                    <span>Find and patch the bugs</span>
+                    <span className="la-lab-go">Review PR <ArrowRight size={14} aria-hidden /></span>
+                  </div>
+                </Link>
+              </div>
             )}
             {lesson.practice_questions && lesson.practice_questions.length > 0 && (
               <div className="mt-8">

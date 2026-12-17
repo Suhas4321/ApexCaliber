@@ -1,0 +1,310 @@
+id: backend-m6-xss
+track: backend
+module: backend-m6
+title: 'XSS: when text from a user runs as code in your pages'
+summary: Cross-site scripting puts an attacker's script inside your own pages, where it acts as the user. Encode output for where it lands, avoid HTML sinks, and add a Content Security Policy as a backstop.
+tier: B
+level: builder
+fast_track: true
+position: 5
+minutes: 8
+prereqs: [backend-m1-cookies-vs-storage]
+see_also: [backend-m6-csrf-and-secure-headers, dbms-m3-sql-injection]
+legacy_ids: [backend-m3-xss]
+as_of: 2026-12
+sources:
+- title: MDN, Cross-site scripting (XSS)
+  url: https://developer.mozilla.org/en-US/docs/Web/Security/Attacks/XSS
+- title: MDN, Content Security Policy (CSP)
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP
+- title: OWASP Cheat Sheet Series, Cross Site Scripting Prevention
+  url: https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html
+- title: Wikipedia, Samy (computer worm)
+  url: https://en.wikipedia.org/wiki/Samy_(computer_worm)
+- title: Samy Kamkar, technical explanation of the MySpace worm
+  url: https://sa.my/myspace/tech.html
+
+question: "A user sets their display name to `<img src=x onerror=steal()>`. Now every visitor who opens a page showing that name runs the attacker's code, logged in as themselves. Where did your app go wrong, and how do you stop it?"
+
+idea:
+  text: |-
+    **Cross-site scripting (XSS)** happens when text from a user ends up in a page as code. The script then runs on your origin with everything your own code can do. It can read the page, call your API with the user's cookies, and read any CSRF token.
+
+    It comes in three kinds:
+
+    - **Stored**: the payload is saved, in a comment or a profile, and runs for everyone who views it.
+    - **Reflected**: the server copies it from the request into the reply, such as a search term from the URL. A victim must open a crafted link.
+    - **DOM-based**: your front-end code copies it into the page, for example with `innerHTML`, without the server's help.
+
+    The fix is to keep user text as text. **Output encoding** turns `<` into `&lt;` so the browser shows it instead of running it, and it must suit where the text lands. A **Content Security Policy (CSP)** is the backstop: a header that blocks scripts you did not approve.
+  figure:
+    kind: flow
+    alt: "Stored XSS. An attacker saves a profile name containing a script. The database stores it. A victim opens a page that prints the name without encoding, so the script runs in the victim's browser and calls the API with the victim's cookie."
+    caption: "Stored XSS: saved once, it runs for every viewer."
+    motion: dot
+    nodes:
+    - {id: attacker, label: Attacker, sub: saves a name}
+    - {id: db, label: Database, sub: stores it as is}
+    - {id: page, label: Profile page, sub: prints it raw, accent: true}
+    - {id: victim, label: Victim's browser, sub: runs the script}
+    - {id: api, label: Your API, sub: sees the victim}
+    edges:
+    - {from: attacker, to: db, label: POST /profile}
+    - {from: db, to: page}
+    - {from: page, to: victim, label: HTML}
+    - {from: victim, to: api, label: with cookie}
+
+analogy:
+  text: |-
+    A theatre lets the audience write questions on cards for the actor to read aloud. A card that says "Actor, now open the safe" should be read out as a funny question, not obeyed.
+
+    Output encoding is the actor reading every card in a "quoted" voice. CSP is the stage manager who stops any instruction not on the approved script.
+  breaks: |-
+    An actor understands every card the same way. A browser reads the same characters differently in HTML text, an attribute, a URL or a script, so escaping that is safe in one place can fail in another.
+
+example:
+  text: |-
+    FastAPI's `Jinja2Templates` escapes every `{{ value }}` in `.html` templates by default. When you build HTML by hand, escape each value yourself. Python's `html.escape` turns `<`, `>`, `&` and quotes into entities.
+
+    Never switch the escaping off to make formatting work, as `|safe` and `Markup()` do, for text a user wrote. If you must accept rich text, run it through a sanitizer such as DOMPurify, which keeps safe tags and drops scripts and event handlers.
+  figure:
+    kind: code
+    alt: "A FastAPI route returns HTML built with html.escape around the name parameter. A request with an img tag carrying an onerror handler comes back as harmless text with the angle brackets turned into entities."
+    caption: "Real output from FastAPI 0.168.1, 16 Dec 2026."
+    lang: python
+    code: |-
+      from html import escape
+
+      @app.get("/hello", response_class=HTMLResponse)
+      def hello(name: str):
+          # Unsafe: f"<h1>Hi {name}</h1>"
+          return f"<h1>Hi {escape(name)}</h1>"
+
+      # GET /hello?name=<img src=x onerror=alert(1)>
+      # <h1>Hi &lt;img src=x onerror=alert(1)&gt;</h1>
+
+visual:
+  intro: "The same text needs a different guard depending on where it lands. Match each place to its safe form."
+  figure:
+    kind: table
+    alt: "Where user text lands and how to keep it as text. HTML text: unsafe is an f-string into HTML; safe is a Jinja2 auto-escaped value. An attribute: unsafe is unquoted; safe is quoted and escaped. A link: unsafe is a javascript URL; safe is allowing only https URLs. Front-end code: unsafe is innerHTML; safe is textContent. React: unsafe is dangerouslySetInnerHTML; safe is a value in JSX braces. Rich text you must accept: unsafe is raw HTML; safe is a sanitizer such as DOMPurify."
+    caption: "Encoding depends on context; one escape function does not fit all six."
+    tables:
+    - title: where user text lands
+      columns: [place, unsafe, safe]
+      highlight: [safe]
+      rows:
+      - cells: [HTML text, "f\"<p>{name}</p>\"", "Jinja2 {{ name }}"]
+      - cells: [attribute, unquoted value, quoted and escaped]
+      - cells: [link href, "javascript: URL", allow only https URLs]
+      - cells: [browser code, el.innerHTML = name, el.textContent = name]
+      - cells: [React, dangerouslySetInnerHTML, "{name} in JSX"]
+      - cells: [rich text you allow, raw HTML, DOMPurify.sanitize]
+  predict:
+  - prompt: "Your React app renders comments with `<p>{comment.text}</p>`. One comment is `<script>alert(1)</script>`. What does a visitor see?"
+    choices:
+    - An alert box, because the script tag runs
+    - The text `<script>alert(1)</script>` shown on the page
+    - An empty comment, because React deletes script tags
+    answer: 1
+    reveal: "React escapes values placed in JSX braces, so the browser displays the characters instead of parsing a tag. The danger returns when code bypasses that, as `dangerouslySetInnerHTML` does."
+  - prompt: "You send `Content-Security-Policy: script-src 'nonce-r4nd0m'`. An attacker stores `<img src=x onerror=\"steal()\">` and you forgot to escape it. Does `steal()` run?"
+    choices:
+    - No, because a policy without 'unsafe-inline' blocks inline event handlers
+    - Yes, because image tags are not scripts
+    - Yes, because the nonce only applies to external files
+    answer: 0
+    reveal: "With `script-src` set and no `'unsafe-inline'`, the browser refuses inline handlers such as `onerror` and `javascript:` URLs. Only `<script>` tags carrying the right nonce run. The tag still shows up, so fix the escaping as well."
+
+real_life:
+  use: |-
+    XSS hides wherever user text meets HTML. Look at comment boxes with markdown, admin dashboards that show log lines, and error pages that echo a URL parameter. JSON placed inside a `<script>` tag is another trap, because a value containing `</script>` ends the tag early.
+  story:
+    label: cited
+    text: |-
+      On 4 October 2005, Samy Kamkar hid a script in his MySpace profile. Anyone who viewed it sent him a friend request and copied the script, with the line "but most of all, samy is my hero", into their own profile. Within 20 hours, over one million users had run it.
+
+      MySpace removed the word "javascript" from profiles, so he split it across a line break. He built `innerHTML` from two strings with `eval`, and read from the page the random hash MySpace used to stop forged posts. An XSS can read any CSRF token, so the worm passed every check.
+    source:
+      title: Wikipedia, Samy (computer worm)
+      url: https://en.wikipedia.org/wiki/Samy_(computer_worm)
+  figure:
+    kind: flow
+    alt: "The Samy worm loop. A viewer opens an infected profile; the script reads the form hash from the page, posts a friend request and copies itself into the viewer's profile, which infects the next viewer."
+    caption: "Each infected profile infected its viewers, so the worm spread on its own."
+    motion: dot
+    nodes:
+    - {id: view, label: Viewer opens, sub: infected profile}
+    - {id: token, label: Script reads, sub: form hash}
+    - {id: post, label: Posts as viewer, sub: friend + copy}
+    - {id: next, label: Viewer's profile, sub: now infected, accent: true}
+    edges:
+    - {from: view, to: token}
+    - {from: token, to: post}
+    - {from: post, to: next}
+    - {from: next, to: view, label: next viewer}
+
+engineer_note: Let templates and your front-end framework escape output, and treat every bypass (`|safe`, `Markup`, `innerHTML`, `dangerouslySetInnerHTML`) as a review red flag. Sanitize rich text with a maintained library, and add a nonce-based CSP, first in report-only mode.
+
+checks:
+- prompt: "A search page prints \"Results for ...\" using the `q` parameter from the URL, built with an f-string. Which kind of XSS is this, and who is at risk?"
+  choices:
+  - Stored XSS; every visitor to the search page
+  - DOM-based XSS; only users with JavaScript turned off
+  - Reflected XSS; anyone who opens a crafted link with a script in `q`
+  answer: 2
+  explanation: "It is easy to call every XSS stored, but nothing is saved here. The server copies `q` from the request into the reply, so the script runs only for someone who opens a link carrying it. Attackers spread such links by email and chat."
+- prompt: "A teammate says: \"Names may only contain letters, we validate that, so we don't need to escape them.\" Why should you still encode output?"
+  choices:
+  - Validation is slower than encoding
+  - Data reaches pages from old rows, imports and other services, and rules change, so encoding at output protects whatever arrives
+  - Browsers ignore validation
+  answer: 1
+  explanation: "Input validation is a good first filter, which is why it feels sufficient. But rows written before the rule, admin imports and partner APIs never pass through it, and real names include apostrophes, which leads to looser rules later. Encoding where text meets HTML works whatever arrives."
+
+deck:
+- level: core
+  question: What is XSS, and how do you prevent it?
+  weak: Remove script tags from user input.
+  s15: "XSS is user text running as script in your page. Prevent it by encoding output for its context, using auto-escaping templates and frameworks, sanitizing allowed HTML, and adding a CSP."
+  s45: |-
+    XSS happens when user-controlled text is inserted into a page as HTML or script. It runs on your origin, so it can read the page and call your API as the victim. Stored XSS is saved and served to everyone, reflected XSS comes back from a crafted request, and DOM-based XSS is written by your own front-end code. The main defence is contextual output encoding, which auto-escaping templates and React do for you. Sanitize the rich text you must accept, keep `innerHTML` out of reach, and add a strict CSP as a second layer.
+  followup:
+    question: Does an HttpOnly cookie stop XSS?
+    answer: No. It stops the script reading the cookie, but the script can still send requests that carry it while the page is open.
+- level: why
+  question: Why add a CSP if you already escape output?
+  weak: You don't need one.
+  s15: "Escaping has to be right everywhere, every time. A nonce-based CSP blocks scripts you did not approve, including inline handlers, so one missed escape does not become a working attack."
+  s45: |-
+    Escaping is the primary defence, but one forgotten template, one `|safe` or one third-party widget can reopen the hole. A strict CSP such as `script-src 'nonce-...'; object-src 'none'; base-uri 'none'` lets only `<script>` tags with that response's random nonce run. Inline event handlers, `javascript:` URLs and `eval` are blocked. MDN calls CSP a backup that does not replace sanitizing input. Roll it out with `Content-Security-Policy-Report-Only` first, so you see what it would block before it breaks anything.
+  followup:
+    question: Why must the nonce change on every response?
+    answer: A fixed nonce can be copied into the attacker's script tag. A fresh random value per response means injected markup cannot know it.
+- level: tradeoff
+  question: Why not just strip dangerous tags from input?
+  weak: Stripping script tags is enough.
+  s15: "Blocklists miss variants: event handlers, javascript URLs, odd encodings and browser quirks. Samy's MySpace worm beat a filter that removed the word javascript. Encode output by context instead, and sanitize with a maintained allow-list library."
+  s45: |-
+    A blocklist must predict every way a browser can be persuaded to run code. Script runs from event handlers like `onerror`, from `javascript:` links and from CSS in old browsers, and characters can be encoded many ways. MySpace stripped the word "javascript"; Samy split it with a line break and assembled `innerHTML` with `eval`. Stripping also corrupts real text, such as a maths question with `<`. Encoding output by context keeps every character and makes it inert. When users really need formatting, a maintained allow-list sanitizer like DOMPurify keeps known-safe tags only.
+  followup:
+    question: Where should encoding happen, on input or on output?
+    answer: On output, at the place where the text meets HTML, URL or script. Only there do you know which context's rules apply.
+
+resources:
+- title: OWASP, Cross Site Scripting Prevention Cheat Sheet
+  url: https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html
+  kind: docs
+  level: builder
+  minutes: 25
+- title: MDN, Content Security Policy (CSP)
+  url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CSP
+  kind: docs
+  level: builder
+  minutes: 20
+
+deeper:
+  summary: "A strict CSP header, report-only rollout, and Trusted Types for DOM-based XSS."
+  minutes: 4
+  text: |-
+    MDN's recommended strict policy is `script-src 'nonce-{RANDOM}'; object-src 'none'; base-uri 'none'`. The server makes a new unpredictable nonce for each response and puts the same value on every `<script>` it trusts. Avoid `'unsafe-inline'`, which MDN says defeats much of the purpose of a policy.
+
+    `Content-Security-Policy-Report-Only` applies a policy without enforcing it and reports what it would have blocked. Run it in production first, fix the reports, then switch to enforcing. A report-only policy cannot be set in a `<meta>` tag.
+
+    For DOM-based XSS, the Trusted Types API makes sinks such as `innerHTML` refuse plain strings. Your code must pass values through a policy function you wrote, usually a sanitizer. It does not sanitize anything itself; it guarantees your sanitizer was called.
+format: v3.1
+worked_scenario:
+  domain: recipe sharing site
+  story:
+    label: illustrative
+    text: |-
+      A recipe site showed each cook's display name on every recipe page. One cook set their name to an `<img>` tag with an `onerror` handler, and every visitor ran it.
+
+      The program below builds the same three page fragments, raw and encoded for where the text lands.
+  goal: "Put three attacker strings into a page body, an attribute and a script tag, raw and then encoded."
+  code: |-
+    import json
+    from html import escape
+
+    NAME = '<img src=x onerror=steal()>'
+    QUOTE = '" autofocus onfocus="steal()'
+    NOTE = '</script><script>steal()</script>'
+
+    def unsafe():
+        return {"body": f"<p>{NAME}</p>",
+                "attr": f'<input value="{QUOTE}">',
+                "tag": f"<script>d = {json.dumps(NOTE)}</script>"}
+
+    def for_script(value):
+        # json.dumps leaves "</" alone, so encode "<" as well
+        return json.dumps(value).replace("<", "\\u003c")
+
+    def encoded():
+        return {"body": f"<p>{escape(NAME)}</p>",
+                "attr": f'<input value="{escape(QUOTE)}">',
+                "tag": f"<script>d = {for_script(NOTE)}</script>"}
+
+    def main():
+        return {"unsafe": unsafe(), "encoded": encoded()}
+
+  walkthrough:
+  - line: 9
+    note: "Raw, the name becomes markup, so the browser builds an `<img>` whose `onerror` runs the script."
+  - line: 10
+    note: "In a quoted attribute, a `\"` ends the value early, and the rest of the text becomes new attributes."
+  - line: 11
+    note: "`json.dumps` makes a valid JavaScript string but keeps `</script>`, which closes the script tag early."
+  - line: 15
+    note: "Writing `<` as `\\u003c` keeps the same string in JavaScript, and `</script>` never appears in the HTML."
+  - line: 18
+    note: "`escape` turns `<`, `>`, `&` and both quote marks into entities, so the browser shows the text instead of running it."
+  - line: 23
+    note: "Encoded, the body shows `&lt;img`, the attribute keeps `&quot;` inside its value, and the script holds `\\u003c/script>`."
+practice_scenario:
+  domain: wedding invitation page
+  story:
+    label: illustrative
+    text: |-
+      A wedding invitation site prints each guest's name and message on a shared page. Guests type whatever they like.
+  task: |-
+    Write `escape_html(text)`, which makes text safe inside an HTML body or a quoted attribute.
+
+    Replace `&` with `&amp;`, `<` with `&lt;`, `>` with `&gt;`, `"` with `&quot;` and `'` with `&#x27;`. Leave every other character as it is.
+  function:
+    name: escape_html
+    params: [text]
+  starter: |-
+    def escape_html(text):
+        for raw, safe in [("<", "&lt;"), (">", "&gt;"),
+                          ('"', "&quot;"), ("&", "&amp;")]:
+            text = text.replace(raw, safe)
+        return text
+  tests:
+  - name: a tag becomes text
+    args: ["<b>Hi</b>"]
+    expected: "&lt;b&gt;Hi&lt;/b&gt;"
+  - name: an ampersand is escaped once
+    args: ["Tom & Ana"]
+    expected: "Tom &amp; Ana"
+  - name: quotes can't end an attribute
+    args: ["\" onfocus=\"x"]
+    expected: "&quot; onfocus=&quot;x"
+  - name: an apostrophe
+    args: ["Ana's"]
+    expected: "Ana&#x27;s"
+  - name: non-ASCII text stays
+    args: ["Zoë 🎉"]
+    expected: "Zoë 🎉"
+  - name: an empty name
+    args: [""]
+    expected: ""
+  hints:
+  - "Replace `&` first. Otherwise the `&` inside `&lt;` gets escaped a second time."
+  - "In real code, call `html.escape`, which makes the same five replacements."
+  solution: |-
+    def escape_html(text):
+        text = text.replace("&", "&amp;")  # first, or it doubles
+        for raw, safe in [("<", "&lt;"), (">", "&gt;"),
+                          ('"', "&quot;"), ("'", "&#x27;")]:
+            text = text.replace(raw, safe)
+        return text

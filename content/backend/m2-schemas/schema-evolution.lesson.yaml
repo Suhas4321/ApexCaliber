@@ -1,0 +1,301 @@
+id: backend-m2-schema-evolution
+track: backend
+module: backend-m2
+title: "Schema evolution: backward and forward compatibility"
+summary: "During rolling deploys, old and new clients run together. Give new fields defaults, accept legacy keys with AliasChoices, and leave extra='ignore' on evolving DTOs."
+tier: B
+level: builder
+fast_track: true
+position: 4
+minutes: 7
+prereqs: [backend-m2-response-model]
+legacy_ids: [backend-m2-versioning]
+as_of: "2026-12"
+sources:
+- title: 'Pydantic docs, "Alias" (undated page, read 16 Dec 2026)'
+  url: https://pydantic.dev/docs/validation/latest/concepts/alias/
+- title: 'Pydantic docs, "Configuration" (undated page, read 16 Dec 2026)'
+  url: https://pydantic.dev/docs/validation/latest/concepts/config/
+
+lifecycle: validation
+lifecycle_note: Tolerant request DTOs accept both older and newer client payloads during rolling rollouts.
+
+question: "Half your mobile clients send yesterday's JSON shape while newer ones send tomorrow's extra fields. How do you evolve an API without breaking either?"
+
+idea:
+  text: |-
+    Rolling deploys mean old and new code run side by side (DDIA 2E Chapter 5 covers encoding and evolution across services and clients). Breaking changes happen when a server suddenly renames a field, requires a brand-new key, or rejects unknown keys.
+
+    **Backward compatibility** lets newer server code read requests from older clients. Give every newly added field a sensible default (like `currency: str = "INR"`), and accept renamed keys using `AliasChoices("new_name", "old_name")` on `validation_alias`.
+
+    **Forward compatibility** lets existing server code tolerate payloads from newer clients carrying fields it does not understand yet. Keep Pydantic's default `ConfigDict(extra="ignore")` on evolvable request schemas—setting `extra="forbid"` rejects newer clients with `422`.
+  figure:
+    kind: table
+    alt: "Schema evolution rules: adding an optional field with a default preserves backward compatibility; renaming via AliasChoices keeps old keys working; keeping extra='ignore' preserves forward compatibility when newer clients add fields."
+    caption: "Three schema rules for rolling API upgrades."
+    tables:
+    - title: "backward vs forward changes"
+      columns: [change, breaks if..., safe rule]
+      highlight: [safe rule]
+      rows:
+      - cells: ["add field", "no default given", "default like currency='INR'"]
+      - cells: ["rename field", "old key rejected", "validation_alias=AliasChoices(...)"]
+      - cells: ["future client adds key", "extra='forbid' set", "keep default extra='ignore'"]
+
+analogy:
+  text: |-
+    Think of an airport check-in kiosk after a form update. Older travellers bring slips that still say "Price" instead of "Price in paise" and leave the new "Currency" box blank (`backward compatible`).
+
+    Meanwhile, travellers from an updated terminal hand in slips with an extra "Carbon Offset" line printed at the bottom: the desk reads the fields it knows and ignores the unfamiliar line (`forward compatible`) rather than turning them away.
+  breaks: Paper clerks can guess what an ambiguous blank box means; in code, missing defaults or `extra="forbid"` make FastAPI reject valid rolling-upgrade requests with `422` immediately.
+
+example:
+  text: |-
+    In an e-commerce catalog service, Product v2 renames `price` to `price_minor` and adds `currency: str = "INR"`. Setting `validation_alias=AliasChoices("price_minor", "price")` parses both `{"price": 1200}` and `{"price_minor": 1200, "currency": "USD"}`.
+
+    Keeping `extra="ignore"` lets a future client sending `"future_tag": "promo"` still succeed cleanly with `currency: "INR"` rather than crashing with `422`.
+
+annotated_example:
+  title: Evolvable product v1/v2 request model
+  domain: e-commerce catalog
+  lines:
+  - code: "from fastapi import FastAPI"
+  - code: "from pydantic import (AliasChoices, BaseModel,"
+  - code: "    ConfigDict, Field)"
+  - code: "app = FastAPI()"
+  - code: "class ProductIn(BaseModel):"
+  - code: "    model_config = ConfigDict("
+    note: Extra ignore preserves forward compatibility with newer payloads.
+  - code: "        extra=\"ignore\","
+  - code: "        populate_by_name=True,"
+    note: Allows constructing ProductIn in Python by field name too.
+  - code: "    )"
+  - code: "    name: str"
+  - code: "    price_minor: int = Field("
+    note: Renamed canonical field name used internally by v2 handlers.
+  - code: "        gt=0,"
+  - code: "        validation_alias=AliasChoices(\"price_minor\", \"price\"),"
+    note: Accepts either new price_minor or legacy price during rollout.
+  - code: "    )"
+  - code: "    currency: str = \"INR\""
+    note: Default lets v1 clients omit currency cleanly.
+  - code: "@app.post(\"/catalog/items\", status_code=201)"
+  - code: "async def add_item(body: ProductIn):"
+    note: Handler reads normalized body.price_minor regardless of client version.
+  - code: "    return body.model_dump()"
+    note: Serializes canonical field names (price_minor, currency).
+
+visual:
+  intro: Trace three client versions (`v1`, `v2`, and `v3` with an extra field) hitting one tolerant Pydantic v2 schema.
+  figure:
+    kind: flow
+    alt: "v1 sends price without currency, v2 sends price_minor and currency, and v3 sends an unknown future_tag. ProductIn with AliasChoices, default currency, and extra='ignore' normalizes all three to canonical price_minor and currency."
+    caption: "One model accepts older keys, defaults missing fields, and ignores unknown extras."
+    motion: dot
+    nodes:
+    - {id: v1, label: v1 payload, sub: "price=1200"}
+    - {id: v2, label: v2 payload, sub: "price_minor + INR"}
+    - {id: v3, label: v3 payload, sub: "+ future_tag"}
+    - {id: dto, label: ProductIn, sub: Alias + ignore, accent: true}
+    edges:
+    - {from: v1, to: dto, label: backward ok}
+    - {from: v2, to: dto, label: canonical}
+    - {from: v3, to: dto, label: forward ok}
+  predict:
+  - prompt: "A server renames `amount` to `amount_minor` with `AliasChoices(\"amount_minor\", \"amount\")` and sets `model_config = ConfigDict(extra=\"forbid\")`. A newer mobile app sends `{\"amount_minor\": 500, \"promo_tag\": \"winter\"}`. What happens?"
+    choices:
+    - "`422` Validation Error, because `extra=\"forbid\"` rejects unknown key `promo_tag`"
+    - "`200` OK, ignoring `promo_tag`"
+    - "`422` Validation Error, because `AliasChoices` only accepts `amount`"
+    answer: 0
+    reveal: "Using `AliasChoices` keeps v1 (`amount`) working, yet `ConfigDict(extra='forbid')` rejects any field not yet declared on the server, breaking forward compatibility with newer callers."
+
+real_life:
+  use: |-
+    During an expand-and-contract API rollout, **expand** first: add optional fields with defaults, accept both old and new field names with `AliasChoices`, and keep `extra="ignore"`. Only **contract** (remove legacy aliases) once monitoring confirms zero v1 traffic remains.
+
+    Do not return mismatched output field names without thinking about old consumers: if legacy readers still read `amount` in responses, keep both `amount` and `amount_minor` (or version the route) through the transition window.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative checkout upgrade, a team renamed `amount` to `amount_minor` and added `extra="forbid"` to clean up request models. Within minutes of deploying half the fleet, mobile apps on the previous release failed with `422` on `"amount"`, and canary web clients sending a new tracking tag were rejected too.
+
+      Restoring `AliasChoices` and switching back to `extra="ignore"` let rolling deploys finish with zero downtime.
+
+engineer_note: 'Evolve API schemas additively: give new fields defaults, accept renamed fields with `AliasChoices`, and keep `extra="ignore"` so old and new clients survive rolling deploys.'
+
+checks:
+- prompt: "Why should public request DTOs avoid `ConfigDict(extra='forbid')` when old and new client versions roll out gradually?"
+  choices:
+  - "Because `extra='forbid'` rejects any unfamiliar field added by a newer client with `422`, breaking forward compatibility"
+  - "Because `extra='forbid'` disables `AliasChoices` completely"
+  - "Because FastAPI forbids `ConfigDict` on `POST` routes"
+  answer: 0
+  explanation: "`extra='forbid'` sounds tidy because it blocks typos, which makes it tempting. However, in distributed rollouts newer clients often send additive fields that older servers have not added yet, and `'forbid'` breaks them."
+- prompt: "Name the Pydantic v2 helper passed to `Field(validation_alias=...)` so one model field accepts either an old name or a new name."
+  typed:
+    accept: ["^aliaschoices$"]
+    show: "AliasChoices"
+  explanation: "`validation_alias=AliasChoices('amount_minor', 'amount')` parses either the new canonical key or the legacy key into `body.amount_minor`."
+
+deck:
+- level: core
+  question: What are backward compatibility and forward compatibility in API schema evolution?
+  weak: Old apps work with new apps.
+  s15: "Backward compatibility means newer servers read older callers' payloads; forward compatibility means existing servers tolerate extra fields sent by newer callers."
+  s45: |-
+    In rolling upgrades, old and new versions run concurrently rather than switching over in one instant. Backward compatibility requires accepting old field names (via `AliasChoices`) and giving new fields defaults so v1 payloads still parse. Forward compatibility requires tolerating unfamiliar fields added by newer callers (keeping `extra="ignore"` instead of `"forbid"`).
+  followup:
+    question: When is it finally safe to delete a legacy alias like `"amount"`?
+    answer: Only after telemetry confirms no active older clients still send `"amount"`, completing the contract phase of expand-and-contract.
+- level: why
+  question: Why does renaming a field without an alias break rolling deployments?
+  weak: Because JSON keys are case-sensitive.
+  s15: "In-flight v1 mobile apps and old backend workers still send the old key name, causing Pydantic to reject every v1 call with `422`."
+  s45: |-
+    You rarely update all servers, mobile apps, and third-party webhooks at the exact same millisecond. If a server immediately swaps `amount` to `amount_minor` without an alias, every un-upgraded client suddenly sees `422` missing-field errors. Accepting both names via `AliasChoices` bridges the deployment window safely.
+  followup:
+    question: What happens when both `"amount"` and `"amount_minor"` appear in `AliasChoices("amount_minor", "amount")` and a client sends both?
+    answer: "`AliasChoices` picks the first matching key in the list—here `amount_minor`—so put the new canonical key first."
+- level: tradeoff
+  question: What is the trade-off between `extra="ignore"` and `extra="forbid"` on request DTOs?
+  weak: "`extra='ignore'` does less work."
+  s15: "`extra='ignore'` preserves forward compatibility with newer callers, yet silently drops misspelled optional fields; `extra='forbid'` catches typos at the cost of breaking additive client upgrades."
+  s45: |-
+    Strict validation (`extra="forbid"`) immediately flags client typos like `"curreny"` with a `422`, which is great for internal config or single-deploy CLIs. On public HTTP APIs or multi-version services, however, `extra="forbid"` turns every new field added by a canary client into a `422` outage until all servers upgrade first.
+  followup:
+    question: What does `populate_by_name=True` do when `validation_alias` is set?
+    answer: It ensures Pydantic still accepts the Python attribute name when validating data or dicts constructed internally.
+
+docs_card:
+  title: Pydantic Schema Evolution & Aliases
+  as_of: "2026-12"
+  entries:
+  - signature: "Field(validation_alias=AliasChoices('new_name', 'old_name'))"
+    params:
+    - name: AliasChoices
+      meaning: Ordered list of candidate input keys; Pydantic takes the first match present.
+    gotcha: "Put the new canonical field name first so payloads sending both keys resolve to the newer field."
+    url: https://pydantic.dev/docs/validation/latest/concepts/alias/
+  - signature: "model_config = ConfigDict(extra='ignore', populate_by_name=True)"
+    params:
+    - name: extra
+      meaning: "'ignore' skips unrecognized keys (forward compatible); 'forbid' rejects them with 422."
+    - name: populate_by_name
+      meaning: Allows initializing the model by its Python attribute name alongside aliases.
+    gotcha: "Keep `extra='ignore'` on evolvable request schemas so newer clients sending extra fields stay compatible."
+    url: https://pydantic.dev/docs/validation/latest/concepts/config/
+
+resources:
+- title: 'Pydantic docs, "Alias" (undated page, read 16 Dec 2026)'
+  url: https://pydantic.dev/docs/validation/latest/concepts/alias/
+  kind: docs
+  level: builder
+  minutes: 10
+- title: 'Pydantic docs, "Configuration" (undated page, read 16 Dec 2026)'
+  url: https://pydantic.dev/docs/validation/latest/concepts/config/
+  kind: docs
+  level: beginner
+  minutes: 8
+
+deeper:
+  summary: Expand-and-contract API rollouts and why `AliasChoices` beats hand-written pre-validators.
+  minutes: 2
+  text: |-
+    **Expand and contract.** First release the new server accepting both `amount` and `amount_minor` (`expand`). Next migrate clients to `amount_minor`. Only when logs show zero legacy `"amount"` hits do you remove the alias (`contract`).
+
+    **Output compatibility.** If older consumers read response keys too, either expose versioned endpoints or include transitional aliases cleanly without removing keys old clients still parse.
+
+practice:
+  signals:
+  - when: 'field renamed directly in request schema without alias'
+    think: v1 clients fail with 422
+  - when: 'new request field added without a default'
+    think: breaks backward compatibility
+  - when: '`ConfigDict(extra="forbid")` on an evolving public endpoint'
+    think: breaks forward compatibility for newer clients
+  - when: 'legacy `"amount"` and new `"amount_minor"` both arrive during rollout'
+    think: order AliasChoices with new field first
+  patterns: [api-contracts-encoding-evolution]
+  asked: [lab-evolution-wallet-statement, lab-evolution-pr-quotes]
+  first: lab-evolution-wallet-statement
+  labs:
+    transfer: lab-evolution-wallet-statement
+    review: lab-evolution-pr-quotes
+format: v3.1
+worked_scenario:
+  domain: profile sync across app versions
+  story:
+    label: illustrative
+    text: |-
+      Version 2 of an app renames `name` to `full_name` and adds `locale`. Old phones keep sending `name` for months, and newer phones may send keys the server doesn't know yet.
+
+      The program below reads both shapes with one model.
+  goal: Validate an old-shape and a new-shape body with the same model and compare the results.
+  code: |-
+    from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+    class Profile(BaseModel):
+        model_config = ConfigDict(extra="ignore")
+        full_name: str = Field(
+            validation_alias=AliasChoices("full_name", "name"))
+        locale: str = "en"
+
+    def main():
+        old_app = {"name": "Ana"}
+        new_app = {"full_name": "Ana Silva", "locale": "pt",
+                   "theme": "dark"}
+        return {
+            "old_app": Profile.model_validate(old_app).model_dump(),
+            "new_app": Profile.model_validate(new_app).model_dump(),
+        }
+  walkthrough:
+  - line: 4
+    note: "`extra=\"ignore\"` drops keys this server doesn't know, such as `theme` from a newer app."
+  - line: 6
+    note: "`AliasChoices` accepts either the new name or the old one, so a renamed field doesn't break old clients."
+  - line: 7
+    note: A new field gets a default, so a body without it still validates.
+  - line: 14
+    note: Both bodies give the same shape. The old one gets `locale` "en"; the new one keeps "pt" and loses `theme`.
+practice_scenario:
+  domain: fitness tracker sync
+  story:
+    label: illustrative
+    text: |-
+      A fitness tracker renamed `minutes` to `duration_min` and added `kind`. Old watches still sync the old shape, and the server rejects every one of them.
+  task: |-
+    Write `read_workout(payload)`. Return `{"duration_min": ..., "kind": ...}`.
+
+    Take `duration_min`, or the old `minutes` if `duration_min` is missing. `kind` defaults to `"walk"`. Ignore every other key.
+  function:
+    name: read_workout
+    params: [payload]
+  starter: |-
+    def read_workout(payload):
+        return {"duration_min": payload["duration_min"],
+                "kind": payload["kind"]}
+  tests:
+  - name: the new shape
+    args: [{"duration_min": 30, "kind": "run"}]
+    expected: {"duration_min": 30, "kind": "run"}
+  - name: the old name still works
+    args: [{"minutes": 45}]
+    expected: {"duration_min": 45, "kind": "walk"}
+  - name: the new name wins when both are sent
+    args: [{"duration_min": 20, "minutes": 99, "kind": "swim"}]
+    expected: {"duration_min": 20, "kind": "swim"}
+  - name: unknown keys are ignored
+    args: [{"duration_min": 15, "heart_rate": 120}]
+    expected: {"duration_min": 15, "kind": "walk"}
+  hints:
+  - Check for `"duration_min" in payload` before you fall back to `"minutes"`.
+  - "`payload.get(\"kind\", \"walk\")` gives the default."
+  solution: |-
+    def read_workout(payload):
+        if "duration_min" in payload:
+            duration = payload["duration_min"]
+        else:
+            duration = payload["minutes"]
+        return {"duration_min": duration,
+                "kind": payload.get("kind", "walk")}

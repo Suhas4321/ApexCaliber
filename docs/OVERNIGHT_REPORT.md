@@ -1,0 +1,126 @@
+# Overnight report
+
+Started 16 Dec 2026, 19:10 UTC, from the owner's overnight instructions. Every step gets its own
+branch and pull request. Each PR's base is the branch of the step before it, so the PRs stack on
+the joined backend line. Nothing is based on `main`, and nothing is pushed to `main` or
+`local-main`. No PR is merged by me.
+
+## NOW
+
+**Step 9a, Phase 8: Gen AI retrofit**, one Gen AI module per PR, stacked on 8c
+(`feat/phase7-genai-cleanup`). Step 8c (Phase 7 clean-up) is done: PR #36.
+
+## NEXT
+
+**Step 9b, Phase 8: DBMS retrofit and the 16 missing SQL problems**, one module per PR, stacked on the last 9a PR.
+
+## THEN
+
+| # | Step | Branch | PR base | Builds | Depends on |
+| :-: | :--- | :--- | :--- | :--- | :--- |
+| 3a | Phase 1 onto the joined line | `spike/phase1-tracer-test-joined` (new PR) | `fix/backend-local-seven-rules` | A new branch on the joined line with PR 9's commits merged in. PR 9 stays open and unchanged, with a comment linking the new PR. Scope unchanged | 2 |
+| 3b | Phase 2 onto the joined line | `feat/phase2-fast-track-levels-joined` (new PR) | `spike/phase1-tracer-test-joined` | Same for PR 8, which stays open and unchanged | 3a |
+| 4 | Phase 3: trace engine v2 | `feat/phase3-trace-engine-v2` | `feat/phase2-fast-track-levels-joined` | Program mode in the harness, async and thread lanes, output and HTTP log, stop at first failure; real practical traces; golden traces for the 5 spike programs | 3a (spike results) |
+| 5 | Phase 4: browser runner | `feat/phase4-browser-runner` | `feat/phase3-trace-engine-v2` | Pyodide in a Web Worker, today's step cap and time limit (D4) | 4 |
+| 6 | Phase 5: lesson format v3.1 | `feat/phase5-lesson-v3-1` | `feat/phase4-browser-runner` | `worked_scenario` and `practice` in the schema, validator and renderer; one golden lesson per coding track | 4 |
+| 7a | Phase 6: 504 streaming incident module | `feat/phase6-504-streaming` | `feat/phase5-lesson-v3-1` | Incident module "measure where the stream is held before changing config" | 6 |
+| 7b–7j | Phase 6: backend lessons to v3.1 | `feat/phase6-backend-v3-1-m1` … `-m9` (M10 is tier C only, no PR) | the PR before it | One local backend module per PR, converted to v3.1 | 7a |
+| 8a | Phase 7: Gen AI incidents | `feat/phase7-genai-incidents-projects` | `feat/phase6-backend-v3-1-m9` | New module `genai-m12`: 4 v3.1 incident lessons with traced programs, scripted model replies only (D3) | 6 |
+| 8b | Phase 7: Gen AI projects | `feat/phase7-genai-projects` | `feat/phase7-genai-incidents-projects` | New module `genai-m13`: 4 v3.1 project lessons (RAG service, streaming chatbot with memory, AI in a FastAPI service, ingestion pipeline), scripted replies only | 8a |
+| 8c | Phase 7 clean-up (in PHASED_PLAN Phase 7) | `feat/phase7-genai-cleanup` | `feat/phase7-genai-projects` | Link the 3 unlinked Gen AI labs, move the MCP lab to the current protocol version, remove unsourced company names | 8b |
+| 9a | Phase 8: Gen AI retrofit | `feat/phase8-genai-<module>` | the PR before it | One Gen AI module per PR | 8c |
+| 9b | Phase 8: DBMS retrofit and the 16 missing SQL problems | `feat/phase8-dbms-<module>` | the PR before it | One DBMS module per PR | 9a |
+| 9c | Phase 8: Python and Data | `feat/phase8-python-data-<module>` | the PR before it | One module per PR | 9b |
+| 9d | Phase 8: DSA story cards | `feat/phase8-dsa-story-cards-<topic>` | the PR before it | Story cards (D8/D9 naming rule) | 9c |
+| 9e | Phase 8: OS and Networking | `feat/phase8-os-<module>`, `feat/phase8-net-<module>` | the PR before it | Scenario and practice using their simulators | 9d |
+| 9f | Infra track (D5) | `feat/infra-<module>` | the PR before it | The 11 lessons and 2 simulators from 05 section 2, one module per PR | 9e |
+| 4b | SQL clause-by-clause traces (found during step 4) | with a later step, where it fits | – | Replace the SQL runner's three fixed steps with one step per clause | 4 |
+| 5b | Browser runner follow-ups (found during step 5) | with a later step, where it fits | – | A first-load wait message (NEEDS DESIGN PASS); a per-test stop in the browser (SharedArrayBuffer, needs COOP/COEP headers); SQL in the browser (sql.js) | 5 |
+| 7x | Question tests that expect `null` (found during step 7a) | with a later step, where it fits | – | The practical runner treats `expected: None` as "check nothing", so 20 question files have tests that pass any answer (contains-duplicate, mutex-protected-counter, LCA of a BST and others). Decide per test: a real expected value, or a sentinel for "no check" | 7a |
+| 7w | Hash-seed check for traces (found during step 7i) | with a later step, where it fits | – | A worked program that iterates a `set` of strings gives a different trace order in each process, because string hashes are random per run. `build_lesson_traces.py --check` passed or failed by chance. Run the check under two `PYTHONHASHSEED` values in CI, or warn on set iteration in worked code | 4 |
+| 7y | Deterministic async traces (found during step 7c) | with a later step, where it fits | – | The parity check's `asyncio-event-loop-semaphore` case differs about 1 run in 6 under load: `asyncio.sleep(0.001)` wakes by real time, so the order of resume events in the trace changes. Give traced asyncio a virtual clock so traces don't depend on load | 4 |
+| 7z | Older backend prose (found during step 7b) | owner decision | – | 29 older backend lessons fail `prose_check` in their existing teaching text (base state). The owner rule says not to rewrite teaching text, so they are left as they are | – |
+| 8d | Invented numbers and resume names in Gen AI lab stories (found during step 8c) | owner decision | – | Lab stories and concept text state percentages with no source (fallback router: 99.99% and 99.95% uptime, "cut wasted error traffic by 95%"; embeddings: 40% of latency). The rule against changing numbers while editing wording kept them. Several Gen AI lab stories name WisdomBot, Drizz and FitLabs, which come from the owner's resume; kept. The GEPA lab credits Promptbreeder to Microsoft; it is archived in 9a anyway | – |
+| 9g | Plans only | `docs/plans-system-design-python-capstones` | the PR before it | Plans, not builds, for System Design, Python and Data, and capstones | 9f |
+
+**If a step is blocked:** it opens as a draft titled "BLOCKED: <why>". The next step is based on
+the last READY branch, not the blocked one, unless it needs the blocked work; then it is skipped
+too, and this report says so. One comment on the joining PR, titled "Overnight PR list", is
+edited each time a PR opens or a step finishes.
+
+## Decisions used (owner defaults, marked ASSUMED in each PR)
+
+- D1: revise D12. Archive puzzle labs that copy a simulator; build and incident labs are the main practice. OS and Networking keep simulators.
+- D2: learner code runs in the browser first.
+- D3: scripted LLM replies only. No live calls, no keys, no spending.
+- D4: keep today's step cap and time limit.
+- D5: Infra is its own track.
+- D7: the fast-track list is generated as a draft for the owner.
+- D9: keep D8 (real names only with a public postmortem).
+
+## PRs so far
+
+| # | PR | Base | Status |
+| :-: | :--- | :--- | :--- |
+| 1 | [#17](https://github.com/Suhas4321/ApexCaliber/pull/17) `integrate/backend-local-leads` | `local-main` | ready |
+| 2 | [#18](https://github.com/Suhas4321/ApexCaliber/pull/18) `fix/backend-local-seven-rules` | `integrate/backend-local-leads` | ready |
+| 3a | [#19](https://github.com/Suhas4321/ApexCaliber/pull/19) `spike/phase1-tracer-test-joined` | `fix/backend-local-seven-rules` | ready |
+| 3b | [#20](https://github.com/Suhas4321/ApexCaliber/pull/20) `feat/phase2-fast-track-levels-joined` | `spike/phase1-tracer-test-joined` | ready |
+| 4 | [#21](https://github.com/Suhas4321/ApexCaliber/pull/21) `feat/phase3-trace-engine-v2` | `feat/phase2-fast-track-levels-joined` | ready |
+| 5 | [#22](https://github.com/Suhas4321/ApexCaliber/pull/22) `feat/phase4-browser-runner` | `feat/phase3-trace-engine-v2` | ready |
+| 6 | [#23](https://github.com/Suhas4321/ApexCaliber/pull/23) `feat/phase5-lesson-v3-1` | `feat/phase4-browser-runner` | ready |
+| 7a | [#24](https://github.com/Suhas4321/ApexCaliber/pull/24) `feat/phase6-504-streaming` | `feat/phase5-lesson-v3-1` | ready |
+| 7b | [#25](https://github.com/Suhas4321/ApexCaliber/pull/25) `feat/phase6-backend-v3-1-m1` | `feat/phase6-504-streaming` | ready |
+| 7c | [#26](https://github.com/Suhas4321/ApexCaliber/pull/26) `feat/phase6-backend-v3-1-m2` | `feat/phase6-backend-v3-1-m1` | ready |
+| 7d | [#27](https://github.com/Suhas4321/ApexCaliber/pull/27) `feat/phase6-backend-v3-1-m3` | `feat/phase6-backend-v3-1-m2` | ready |
+| 7e | [#28](https://github.com/Suhas4321/ApexCaliber/pull/28) `feat/phase6-backend-v3-1-m4` | `feat/phase6-backend-v3-1-m3` | ready |
+| 7f | [#29](https://github.com/Suhas4321/ApexCaliber/pull/29) `feat/phase6-backend-v3-1-m5` | `feat/phase6-backend-v3-1-m4` | ready |
+| 7g | [#30](https://github.com/Suhas4321/ApexCaliber/pull/30) `feat/phase6-backend-v3-1-m6` | `feat/phase6-backend-v3-1-m5` | ready |
+| 7h | [#31](https://github.com/Suhas4321/ApexCaliber/pull/31) `feat/phase6-backend-v3-1-m7` | `feat/phase6-backend-v3-1-m6` | ready |
+| 7i | [#32](https://github.com/Suhas4321/ApexCaliber/pull/32) `feat/phase6-backend-v3-1-m8` | `feat/phase6-backend-v3-1-m7` | ready |
+| 7j | [#33](https://github.com/Suhas4321/ApexCaliber/pull/33) `feat/phase6-backend-v3-1-m9` | `feat/phase6-backend-v3-1-m8` | ready |
+| 8a | [#34](https://github.com/Suhas4321/ApexCaliber/pull/34) `feat/phase7-genai-incidents-projects` | `feat/phase6-backend-v3-1-m9` | ready |
+| 8b | [#35](https://github.com/Suhas4321/ApexCaliber/pull/35) `feat/phase7-genai-projects` | `feat/phase7-genai-incidents-projects` | ready |
+| 8c | [#36](https://github.com/Suhas4321/ApexCaliber/pull/36) `feat/phase7-genai-cleanup` | `feat/phase7-genai-projects` | ready |
+
+## Log
+
+- 19:10 UTC: plan written. Step 1 under way.
+- 19:30 UTC: flaky lab test fixed. Cause: SIGALRM landing inside asyncio's own callback code was swallowed by `asyncio.Handle._run`, so the scenario hung until the runner's wall clock. Fix in `lab_harness.py` plus `tests/test_lab_harness_alarm.py`; 48 of 48 runs pass under load, about 1 in 4 failed before.
+- 19:50 UTC: step 1 PR opened, #17, base `local-main`, ready.
+- 20:20 UTC: step 2 done on `fix/backend-local-seven-rules`. 7 annotated examples answered 500 on a 40-digit number (or called an undefined helper); all fixed. 77 source links opened, titles and dates copied from each page, 4 moved links updated. 4 captions now say they ran in a separate install. New `scripts/check_example_bad_inputs.py`: 38 examples, 290 requests, 0 bad. `/code-review`: 9 findings, 9 fixed. All checks pass.
+- 20:22 UTC: step 2 PR opened, #18, base `integrate/backend-local-leads`, ready.
+- 20:28 UTC: step 3a merged on `spike/phase1-tracer-test-joined`; conflicts were in HANDOFF.md and MASTER_PLAN.md only. `/code-review`: 5 robustness gaps in the spike tracer (repr that raises, pooled threads keep the old tracer, the step cap can be swallowed, a cap hit in a thread reports ok, top-level errors escape) are left in the spike to keep PR 9's scope and fixed in the Phase 3 engine (step 4); 3 doc findings fixed here, 2 nits noted.
+- 20:32 UTC: step 3a PR opened, #19, base `fix/backend-local-seven-rules`, ready. Comment on PR 9 links it.
+- 21:03 UTC: step 3b merged on `feat/phase2-fast-track-levels-joined`. The merge broke 2 backend tests: the Data Systems views still locked a fast-track lesson that the lesson page opened (`dbms-m4-normal-forms`), and one test expected the old prerequisite shape. Both fixed; the unlock rule now lives in one place (`app/services/gating.py`). `/code-review`: 8 findings, 7 fixed, 1 kept as ASSUMED (a Backend essential still waits for a Networking or DBMS essential; 6 such gates, listed by `scripts/fast_track_report.py`). Accessibility review: segmented buttons and small buttons now 44 px tall under 520 px, small links get the tap class, and the essentials page gains a "See what comes first" link when every remaining essential is locked.
+- 21:10 UTC: step 3b PR opened, #20, base `spike/phase1-tracer-test-joined`, ready. Comment on PR 8 links it.
+- 21:18 UTC: step 4 built on `feat/phase3-trace-engine-v2`: trace engine v2, real practical traces, trace player lanes and printed output, golden traces for the 5 spike programs (31 tests). `/code-review`: 10 findings, 10 fixed. Left for later and added to THEN: SQL clause-by-clause traces.
+- 21:28 UTC: step 4 PR opened, #21, base `feat/phase2-fast-track-levels-joined`, ready. The PR body gives the spike's result for each of the 5 programs: FastAPI's thread pool for plain `def` endpoints does not work in Pyodide, so that trace is made on the server at build time and played in the browser.
+- 22:05 UTC: step 5 built on `feat/phase4-browser-runner`: DSA and practical code runs in Pyodide in a Web Worker first (D2), with the server's step cap and time limits (D4); `POST /api/questions/<slug>/browser-run` records the counts. Parity script: 1242 cases, 0 differ, 5 skipped as server-only. `/code-review`: 10 findings, 10 fixed. The hosted site stays paused (owner's call). Pyodide itself never ran here: not installed, and installing is not allowed.
+- 22:13 UTC: step 5 PR opened, #22, base `feat/phase3-trace-engine-v2`, ready. Checks: backend pytest 439 passed, 1 skipped; parity 1242 cases, 0 differ. Step 6 (Phase 5 lesson format v3.1) starts now.
+
+- 22:45 UTC: step 6 built on `feat/phase5-lesson-v3-1`: lesson format v3.1 (schema, build-time traces, practice runs browser first, renderer) with golden lessons for Gen AI, DBMS, Backend and DSA (standing in for Python, which has no lesson track). `/code-review`: 8 findings, 8 fixed. Accessibility pass: keyboard-scrollable code card, focus on new hints.
+- 22:48 UTC: step 6 PR opened, #23, base `feat/phase4-browser-runner`, ready. Step 7a starts now.
+- 23:05 UTC: step 7a built on `feat/phase6-504-streaming`: module `backend-m11`, two v3.1 lessons (the sync call that holds the loop before a stream starts; measure where a stream is held before changing config). `/code-review`: 7 findings, 7 fixed; the main one was that a blocking call inside a stream sends a 200 first, so a real uvicorn run now backs the lesson's timings table. Schema fix: a practice test can't expect `null`. Found work added to THEN as 7x.
+- 23:23 UTC: step 7a PR opened, #24, base `feat/phase5-lesson-v3-1`, ready. Checks: backend pytest 480 passed, 1 skipped; journey 194 pass; lint 116. Step 7b (backend M1 to v3.1) starts now.
+- 23:43 UTC: step 7b built on `feat/phase6-backend-v3-1-m1`: six M1 lessons in v3.1 (`headers` is tier C and stays v3), each worked program traced at build time and checked by a test. `/code-review`: 10 findings, 10 fixed. Checks: backend pytest 500 passed, 1 skipped; journey 194 pass; lint 116.
+- 23:53 UTC: step 7b PR opened, #25, base `feat/phase6-504-streaming`, ready. Full checks re-run after the review fixes: pytest 500 passed, 1 skipped; journey 194 pass; lint 116. Found on the way to 7c: the tracer compiles lesson and learner code with the engine file's `from __future__ import annotations`, so Pydantic models in traced code get string annotations and fail to build; the fix goes in step 7c. Step 7c (backend M2) starts now.
+- 00:31 UTC 17 Dec: step 7c PR opened, #26, base `feat/phase6-backend-v3-1-m1`, ready. Runner fix: traced and learner code keep real annotations (`dont_inherit=True`), with `typing` names kept in the practice sandbox. Full checks: pytest 515 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 1 timing flake (also on 7b, added to THEN as 7y). Step 7d (backend M3) starts now.
+- 01:00 UTC 17 Dec: step 7d PR opened, #27, base `feat/phase6-backend-v3-1-m2`, ready. Backend M3 in v3.1 (four lessons). Full checks: pytest 526 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7e (backend M4) starts now.
+- 01:25 UTC 17 Dec: step 7e PR opened, #28, base `feat/phase6-backend-v3-1-m3`, ready. Backend M4 (asyncio) in v3.1 (three lessons). Full checks: pytest 534 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7f (backend M5) starts now.
+- 01:47 UTC 17 Dec: step 7f PR opened, #29, base `feat/phase6-backend-v3-1-m4`, ready. Backend M5 (persistence) in v3.1 (seven lessons). Full checks: pytest 547 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7g (backend M6) starts now.
+- 02:10 UTC 17 Dec: step 7g PR opened, #30, base `feat/phase6-backend-v3-1-m5`, ready. Backend M6 (auth and security) in v3.1 (six lessons). Full checks: pytest 559 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7h (backend M7) starts now.
+- 02:30 UTC 17 Dec: step 7h PR opened, #31, base `feat/phase6-backend-v3-1-m6`, ready. Backend M7 (caching) in v3.1 (two lessons; `redis-data-model` stays v3). Full checks: pytest 567 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7i (backend M8) starts now.
+- 02:55 UTC 17 Dec: step 7i PR opened, #32, base `feat/phase6-backend-v3-1-m7`, ready. Backend M8 (rate limiting) in v3.1 (four lessons). Full checks: pytest 577 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7j (backend M9) starts now.
+- 03:22 UTC 17 Dec: step 7j PR opened, #33, base `feat/phase6-backend-v3-1-m8`, ready. Backend M9 (background work and queues) in v3.1 (four lessons). Full checks: pytest 587 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. `/code-review`: 8 findings, 8 fixed. The backend v3.1 conversion is complete. Step 8 (Phase 7 Gen AI) starts now.
+- 03:51 UTC 17 Dec: step 8a PR opened, #34, base `feat/phase6-backend-v3-1-m9`, ready. Gen AI M12 (incidents), a new module with four v3.1 lessons: agent loop with no exit, embedding model mismatch, lost reducer, pgvector filter. Full checks: pytest 600 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. `/code-review`: 10 findings, 10 fixed. Step 8 is split into 8a (incidents), 8b (projects) and 8c (clean-up). Step 8b starts now.
+- 04:05 UTC 17 Dec: CI image build fixed on the stack. The browser worker (`python.worker.ts`) bundles four backend runner files with `?raw` imports, but the Docker frontend stage copied only `frontend/`, so Vite failed on PRs #22 to #34. The Dockerfile now copies those four files (commit on `feat/phase4-browser-runner`, merged up through every branch above it). PRs #18 to #20 hit Docker Hub's rate limit (429), an outside service; their failed jobs were re-run once.
+- 04:30 UTC 17 Dec: step 8b PR opened, #35, base `feat/phase7-genai-incidents-projects`, ready. Gen AI M13 (projects), a new module with four v3.1 lessons: RAG service, streamed chat with memory, a model in an existing API, ingestion pipeline. Full checks: pytest 612 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. `/code-review`: 20 findings, 20 fixed. Step 8c starts now.
+- 04:55 UTC 17 Dec: step 8c built on `feat/phase7-genai-cleanup`: 3 Gen AI labs linked to lessons; the MCP lab moved to protocol revision 2026-07-28 (checked against modelcontextprotocol.io); unsourced company names removed from 4 lab stories, wording only. `/code-review`: 8 findings, 8 fixed; the main one was that the fallback router retried and failed over on a 400, against its own story and the lesson it now links to. Step 9a starts after the PR opens.
+
+## Questions for the owner (so far)
+
+- The oauth2 lesson's older `deeper` text credits RFC 9700 with "revoke the tokens already issued for a code that is redeemed twice". That rule is in RFC 6749 section 4.1.2; I couldn't open RFC 9700 from here to see whether it repeats it. Keep, or cite RFC 6749 (and add it to the sources)?
+- Should practice-scenario runs count toward mastery? Today they are not recorded (ASSUMED for Phase 5).
+- Gen AI lab stories name WisdomBot, Drizz and FitLabs, and state percentages like "99.95% uptime" with no source. Keep them as your own resume examples, or relabel them as illustrative and drop the numbers? (THEN 8d)
+- Turn the browser runner on for the hosted site? Today both `/run` and `/browser-run` answer 503 there. A browser pass can be faked, so on the hosted site it would mark practice done without proving it.

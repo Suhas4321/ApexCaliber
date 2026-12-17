@@ -1,0 +1,238 @@
+slug: lab-dlq-pr-webhooks
+lc: 9894
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Catch three webhook worker defects: acking msg_id before confirming target endpoint validity, omitting idempotent deduplication, and retrying failed deliveries past max attempts without DLQ eviction."
+  brute_force: "Sending one valid webhook once cleanly."
+  brute_force_complexity: "Drops failing deliveries after attempt 1 due to premature ack, double-processes duplicates, and loops poison deliveries indefinitely."
+  key_insight: "Record `processed_events` inside the same transaction as `deliveries` (rolling back on missing target), check for `rc == 0 -> duplicate_ack`, and insert into `dlq` at attempt `>= 3`."
+  real_world: "Webhook delivery consumers forwarding partner events without duplicates or stalled queues."
+statement:
+  clean: |-
+    An AI-assisted pull request implements a webhook consumer worker backed by SQLite (illustrative). Read the code, flag the risky lines, and patch the file so every scenario passes.
+  oa_story: |-
+    Illustrative PR review: partner redeliveries triggered duplicate event rows, one bad webhook disappeared after a transient 503 because the worker acked early, and poison payloads stalled the queue indefinitely.
+  trigger_keywords:
+  - "webhook consumer"
+  - "SQLite"
+  examples:
+  - input: 'Two POST /webhooks/consume {"event_id": "wh-1", "target": "billing", "payload": "paid"}'
+    output: 'First returns acked; second returns duplicate_ack; deliveries count == 1'
+    explanation: Transactional deduplication executes the delivery side effect once cleanly.
+  constraints:
+  - "Duplicate delivery of the same event_id applies its delivery side effect only once and returns duplicate_ack"
+  - "Failed deliveries (unknown target) do not mark the event as processed and retry cleanly as 503 before landing in dlq on attempt 3"
+  - "Exactly one dlq row records the poison event after 3 failures"
+constraint_quiz:
+  prompt: Why did delivering `"wh-missing"` on attempt 1 mark `"wh-missing"` as processed in `processed_events` in the starter PR?
+  options:
+  - "Because `INSERT OR IGNORE INTO processed_events` ran in its own autocommitted statement *before* checking whether target existed"
+  - "Because SQLite inserts into `processed_events` on HTTP `503`"
+  - "Because `deliveries` shares a table with `dlq`"
+  answer: 0
+  explanation: "Autocommitting the ack/processed row separately before validating and applying the effect silently loses failed events."
+pattern_quiz:
+  prompt: Why did attempt 3 on `"wh-missing"` return `503` forever instead of moving to `dlq`?
+  options:
+  - "Because the retry ceiling compared `tries >= 999` instead of `MAX_ATTEMPTS = 3`"
+  - "Because `dlq` accepts integers only"
+  - "Because `ON CONFLICT` deletes `msg_attempts`"
+  answer: 0
+  explanation: "Effectively unbounded retries (`999`) trap poison messages in endless retry loops."
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI, HTTPException
+  from pydantic import BaseModel
+  import labdb
+
+  app = FastAPI()
+  MAX_ATTEMPTS = 3
+
+
+  class WebhookMsg(BaseModel):
+      event_id: str
+      target: str
+      payload: str
+
+
+  @app.post("/webhooks/consume")
+  async def consume_webhook(body: WebhookMsg):
+      await labdb.execute("INSERT OR IGNORE INTO processed_events (event_id) VALUES (?)", (body.event_id,))
+      t_row = await labdb.fetchone("SELECT id FROM targets WHERE id = ?", (body.target,))
+      if t_row is not None:
+          await labdb.execute(
+              "INSERT INTO deliveries (event_id, target, payload) VALUES (?, ?, ?)",
+              (body.event_id, body.target, body.payload),
+          )
+          return {"status": "acked", "event_id": body.event_id}
+      async with labdb.transaction() as tx:
+          row = await tx.fetchone("SELECT tries FROM event_attempts WHERE event_id = ?", (body.event_id,))
+          tries = (row[0] + 1) if row else 1
+          await tx.execute(
+              "INSERT INTO event_attempts (event_id, tries) VALUES (?, ?) ON CONFLICT(event_id) DO UPDATE SET tries = ?",
+              (body.event_id, tries, tries),
+          )
+          if tries >= 999:
+              await tx.execute("INSERT INTO dlq (event_id, reason) VALUES (?, ?)", (body.event_id, "unknown target"))
+              return {"status": "dlq", "event_id": body.event_id}
+      raise HTTPException(503, detail="retry later")
+hints:
+- "Replay each constraint as a delivery and follow what the diff does with it."
+- "Verify uniqueness and perform the delivery inside a single transaction so failures roll back cleanly, and honor the configured retry ceiling; see the Docs tab."
+- "Wrap `INSERT OR IGNORE INTO processed_events` and target check + `INSERT INTO deliveries` inside one `async with labdb.transaction() as tx:` checking `rc == 0 -> duplicate_ack` and calling `await tx.rollback()` when target is absent; change `tries >= 999` to `tries >= MAX_ATTEMPTS`."
+solution:
+  code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+    MAX_ATTEMPTS = 3
+
+
+    class WebhookMsg(BaseModel):
+        event_id: str
+        target: str
+        payload: str
+
+
+    @app.post("/webhooks/consume")
+    async def consume_webhook(body: WebhookMsg):
+        async with labdb.transaction() as tx:
+            rc = await tx.execute("INSERT OR IGNORE INTO processed_events (event_id) VALUES (?)", (body.event_id,))
+            if rc == 0:
+                return {"status": "duplicate_ack", "event_id": body.event_id}
+            t_row = await tx.fetchone("SELECT id FROM targets WHERE id = ?", (body.target,))
+            if t_row is None:
+                await tx.rollback()
+            else:
+                await tx.execute(
+                    "INSERT INTO deliveries (event_id, target, payload) VALUES (?, ?, ?)",
+                    (body.event_id, body.target, body.payload),
+                )
+                return {"status": "acked", "event_id": body.event_id}
+        async with labdb.transaction() as tx:
+            row = await tx.fetchone("SELECT tries FROM event_attempts WHERE event_id = ?", (body.event_id,))
+            tries = (row[0] + 1) if row else 1
+            await tx.execute(
+                "INSERT INTO event_attempts (event_id, tries) VALUES (?, ?) ON CONFLICT(event_id) DO UPDATE SET tries = ?",
+                (body.event_id, tries, tries),
+            )
+            if tries >= MAX_ATTEMPTS:
+                await tx.execute("INSERT INTO dlq (event_id, reason) VALUES (?, ?)", (body.event_id, "unknown target"))
+                return {"status": "dlq", "event_id": body.event_id}
+        raise HTTPException(503, detail="retry later")
+  explanation: "Combining `processed_events` check/insert and `deliveries` write inside one `labdb.transaction()` stops both duplicate deliveries and premature acks, and checking `tries >= MAX_ATTEMPTS` parks poison messages cleanly in `dlq`."
+  time: O(1)
+  space: O(1)
+pitch_script: "I caught three webhook consumer bugs in the PR: moved `processed_events` insertion into the single delivery `labdb.transaction()` with an explicit `rc == 0` duplicate check and failure rollback, and lowered the unbounded retry ceiling `999` down to `MAX_ATTEMPTS = 3` so poison webhooks land in `dlq`."
+twist:
+  lc: 9893
+  title: Implement fintech payout queue consumer with transactional dedupe, retries, and DLQ
+  why: Building the transactional dedupe, attempt counter, and `/dlq` listing yourself cements queue reliability.
+review:
+  base_code: |
+    from fastapi import FastAPI, HTTPException
+    from pydantic import BaseModel
+    import labdb
+
+    app = FastAPI()
+    MAX_ATTEMPTS = 3
+
+
+    class WebhookMsg(BaseModel):
+        event_id: str
+        target: str
+        payload: str
+
+
+    @app.post("/webhooks/consume")
+    async def consume_webhook(body: WebhookMsg):
+        async with labdb.transaction() as tx:
+            rc = await tx.execute("INSERT OR IGNORE INTO processed_events (event_id) VALUES (?)", (body.event_id,))
+            if rc == 0:
+                return {"status": "duplicate_ack", "event_id": body.event_id}
+            t_row = await tx.fetchone("SELECT id FROM targets WHERE id = ?", (body.target,))
+            if t_row is None:
+                await tx.rollback()
+            else:
+                await tx.execute(
+                    "INSERT INTO deliveries (event_id, target, payload) VALUES (?, ?, ?)",
+                    (body.event_id, body.target, body.payload),
+                )
+                return {"status": "acked", "event_id": body.event_id}
+        async with labdb.transaction() as tx:
+            row = await tx.fetchone("SELECT tries FROM event_attempts WHERE event_id = ?", (body.event_id,))
+            tries = (row[0] + 1) if row else 1
+            await tx.execute(
+                "INSERT INTO event_attempts (event_id, tries) VALUES (?, ?) ON CONFLICT(event_id) DO UPDATE SET tries = ?",
+                (body.event_id, tries, tries),
+            )
+            if tries >= MAX_ATTEMPTS:
+                await tx.execute("INSERT INTO dlq (event_id, reason) VALUES (?, ?)", (body.event_id, "unknown target"))
+                return {"status": "dlq", "event_id": body.event_id}
+        raise HTTPException(503, detail="retry later")
+bugs:
+- line: 17
+  label: Inserts processed_events outside transaction without checking rc == 0 or rolling back on failure
+  fails: duplicate event executes delivery once
+- line: 19
+  label: Premature processed_events insert leaves failed delivery marked processed
+  fails: failed poison event does not mark processed and reaches dlq at 3
+- line: 32
+  label: Ceiling tries >= 999 retries poison webhook endlessly without DLQ routing
+  fails: failed poison event does not mark processed and reaches dlq at 3
+lab:
+  domain: webhook dispatcher
+  fixtures: [sqlite]
+  schema_sql: |
+    CREATE TABLE targets (
+        id TEXT PRIMARY KEY
+    );
+    CREATE TABLE processed_events (
+        event_id TEXT PRIMARY KEY
+    );
+    CREATE TABLE deliveries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL,
+        target TEXT NOT NULL,
+        payload TEXT NOT NULL
+    );
+    CREATE TABLE event_attempts (
+        event_id TEXT PRIMARY KEY,
+        tries INTEGER NOT NULL
+    );
+    CREATE TABLE dlq (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL,
+        reason TEXT NOT NULL
+    );
+  seed_sql: |
+    INSERT INTO targets (id) VALUES ('billing');
+  rules: []
+  scenarios:
+  - name: duplicate event executes delivery once
+    steps:
+    - request: {method: POST, path: /webhooks/consume, body: {event_id: wh-1, target: billing, payload: paid}}
+      expect: {status: 200, json_equals: {status: acked, event_id: wh-1}}
+    - request: {method: POST, path: /webhooks/consume, body: {event_id: wh-1, target: billing, payload: paid}}
+      expect: {status: 200, json_equals: {status: duplicate_ack, event_id: wh-1}}
+    db_expect:
+    - sql: SELECT COUNT(*) FROM deliveries WHERE event_id = 'wh-1'
+      rows: [[1]]
+  - name: failed poison event does not mark processed and reaches dlq at 3
+    steps:
+    - request: {method: POST, path: /webhooks/consume, body: {event_id: wh-bad, target: nope, payload: x}}
+      expect: {status: 503}
+    - request: {method: POST, path: /webhooks/consume, body: {event_id: wh-bad, target: nope, payload: x}}
+      expect: {status: 503}
+    - request: {method: POST, path: /webhooks/consume, body: {event_id: wh-bad, target: nope, payload: x}}
+      expect: {status: 200, json_equals: {status: dlq, event_id: wh-bad}}
+    db_expect:
+    - sql: SELECT COUNT(*) FROM processed_events
+      rows: [[0]]
+    - sql: SELECT COUNT(*) FROM dlq
+      rows: [[1]]

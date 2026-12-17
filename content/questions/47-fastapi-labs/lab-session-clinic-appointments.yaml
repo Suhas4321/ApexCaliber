@@ -1,0 +1,267 @@
+slug: lab-session-clinic-appointments
+lc: 9859
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Manage per-request SQLAlchemy sessions cleanly across CRUD and batch endpoints without DetachedInstanceError, partial commits, or leaked dirty state."
+  brute_force: "Opening a global session or calling db.commit() on every item inside a batch loop."
+  brute_force_complexity: "Persists half-written batches on error and wastes queries refreshing expired attributes."
+  key_insight: "Yield a fresh Session per request with rollback on exception and close in finally, use one commit boundary for batch writes, and serialize plain dicts before closing."
+  real_world: "Healthcare appointment scheduling APIs creating, updating, and cancelling clinic bookings atomically."
+statement:
+  clean: |-
+    A healthcare clinic service (illustrative) stores appointments in SQLite via SQLAlchemy ORM (`Appointment`). Fill in the `core` slot to provide a per-request session helper and endpoints for creating, reading, batch-booking, and deleting appointments so errors never leave half-written batches or dirty sessions behind.
+  oa_story: |-
+    Illustrative scenario: a clinic intake form booked multiple family appointments in one request, yet committed each row inside a loop and crashed with `DetachedInstanceError` when returning records.
+  trigger_keywords:
+  - "appointments"
+  - "batch-booking"
+  examples:
+  - input: 'POST /appointments {"patient": "Asha", "slot": "09:30"}'
+    output: '201 Created {"id": 1, "patient": "Asha", "slot": "09:30"}'
+    explanation: Creates and commits one appointment, returning plain JSON cleanly.
+  - input: 'POST /appointments/batch [{"patient": "Asha", "slot": "10:00"}, {"patient": "Ravi", "slot": "bad"}]'
+    output: '400 Bad Request (database retains 0 new rows)'
+    explanation: Rejecting any item in the batch rolls back the entire transaction atomically.
+  constraints:
+  - "POST /appointments returns 201 with id, patient, and slot without raising DetachedInstanceError"
+  - "GET /appointments/{id} returns 200 for existing appointments and 404 when missing"
+  - "POST /appointments/batch commits all items in one transaction, or saves zero rows if any item has slot == 'bad' (400)"
+  - "DELETE /appointments/{id} returns 204 when removed or 404 when missing"
+constraint_quiz:
+  prompt: Why must `POST /appointments/batch` call `db.commit()` once after the `for` loop instead of after each `db.add(row)`?
+  options:
+  - "So an invalid item later in the batch rolls back every earlier item instead of leaving partial bookings in SQLite"
+  - "Because SQLAlchemy forbids calling `db.commit()` more than once per process"
+  - "Because `db.add()` commits automatically"
+  answer: 0
+  explanation: "A single `commit()` after validating and staging the whole list keeps the batch atomic."
+pattern_quiz:
+  prompt: Why should `get_db()` call `db.rollback()` in `except` before `db.close()` in `finally`?
+  options:
+  - "To explicitly discard any flushed or uncommitted changes on error before returning the connection to the pool"
+  - "Because `db.close()` commits pending writes automatically"
+  - "Because SQLite deletes the table without `rollback()`"
+  answer: 0
+  explanation: "Rolling back on exception guarantees clean transaction state before closing and returning the pooled connection."
+function:
+  name: app
+starter_code: |
+  from fastapi import Depends, FastAPI, HTTPException
+  from pydantic import BaseModel
+  from sqlalchemy import Integer, String, select
+  from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+  import labdb
+
+  app = FastAPI()
+
+
+  class Base(DeclarativeBase):
+      pass
+
+
+  class Appointment(Base):
+      __tablename__ = "appointments"
+      id: Mapped[int] = mapped_column(Integer, primary_key=True)
+      patient: Mapped[str] = mapped_column(String)
+      slot: Mapped[str] = mapped_column(String)
+
+
+  class ApptIn(BaseModel):
+      patient: str
+      slot: str
+
+
+  # TODO-BEGIN core
+  # TODO: Provide the per-request database session and implement POST /appointments (201)
+  #       and POST /appointments/batch (201, all-or-nothing; 400 if any slot == "bad").
+  pass
+  # TODO-END core
+
+
+  @app.get("/appointments/{aid}")
+  def get_appt(aid: int):
+      with labdb.SessionLocal() as db:
+          row = db.get(Appointment, aid)
+          if not row:
+              raise HTTPException(404, detail="not found")
+          return {"id": row.id, "patient": row.patient, "slot": row.slot}
+
+
+  @app.delete("/appointments/{aid}", status_code=204)
+  def delete_appt(aid: int):
+      with labdb.SessionLocal() as db:
+          row = db.get(Appointment, aid)
+          if not row:
+              raise HTTPException(404, detail="not found")
+          db.delete(row)
+          db.commit()
+hints:
+- "Think about how many `Session` objects each request needs and where `db.commit()` belongs in the batch endpoint."
+- "A generator dependency lets code before the yield open the session and code after it run when the request ends, success or error; the Docs tab on SQLAlchemy Session Basics shows the pattern."
+- "Build plain dicts (`{'id': r.id, 'patient': r.patient, 'slot': r.slot}`) after `db.commit()` (using `db.flush()` or reading while `db` is still open), raise `HTTPException(400)` before committing if any batch item has `slot == 'bad'`, and use `db.get(Appointment, aid)` for GET/DELETE."
+solution:
+  code: |
+    from fastapi import Depends, FastAPI, HTTPException
+    from pydantic import BaseModel
+    from sqlalchemy import Integer, String, select
+    from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+    import labdb
+
+    app = FastAPI()
+
+
+    class Base(DeclarativeBase):
+        pass
+
+
+    class Appointment(Base):
+        __tablename__ = "appointments"
+        id: Mapped[int] = mapped_column(Integer, primary_key=True)
+        patient: Mapped[str] = mapped_column(String)
+        slot: Mapped[str] = mapped_column(String)
+
+
+    class ApptIn(BaseModel):
+        patient: str
+        slot: str
+
+
+    # TODO-BEGIN core
+    def get_db():
+        db = labdb.SessionLocal()
+        try:
+            yield db
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+
+    @app.post("/appointments", status_code=201)
+    def create_appt(body: ApptIn, db=Depends(get_db)):
+        row = Appointment(patient=body.patient, slot=body.slot)
+        db.add(row)
+        db.commit()
+        return {"id": row.id, "patient": row.patient, "slot": row.slot}
+
+
+    @app.post("/appointments/batch", status_code=201)
+    def batch_appts(items: list[ApptIn], db=Depends(get_db)):
+        rows = []
+        for item in items:
+            if item.slot == "bad":
+                raise HTTPException(400, detail="invalid slot")
+            row = Appointment(patient=item.patient, slot=item.slot)
+            db.add(row)
+            rows.append(row)
+        db.commit()
+        return [{"id": r.id, "patient": r.patient, "slot": r.slot} for r in rows]
+    # TODO-END core
+
+
+    @app.get("/appointments/{aid}")
+    def get_appt(aid: int):
+        with labdb.SessionLocal() as db:
+            row = db.get(Appointment, aid)
+            if not row:
+                raise HTTPException(404, detail="not found")
+            return {"id": row.id, "patient": row.patient, "slot": row.slot}
+
+
+    @app.delete("/appointments/{aid}", status_code=204)
+    def delete_appt(aid: int):
+        with labdb.SessionLocal() as db:
+            row = db.get(Appointment, aid)
+            if not row:
+                raise HTTPException(404, detail="not found")
+            db.delete(row)
+            db.commit()
+  explanation: "`get_db` isolates one `Session` per request with `rollback` on exception and `close` in `finally`, `batch_appts` commits once after staging all items, and plain dicts are serialized before the session closes."
+  time: O(N)
+  space: O(N)
+pitch_script: "I scoped one SQLAlchemy `Session` per request in `get_db` with `rollback()` on exception and `close()` in `finally`, kept `POST /appointments/batch` to one atomic `commit()` outside the loop, and serialized plain dicts before exit so `expire_on_commit` never causes `DetachedInstanceError`."
+twist:
+  lc: 9860
+  title: Review a fintech payouts PR with a shared session, loop commits, and missing rollback
+  why: Spotting session-lifecycle anti-patterns in an existing PR catches the exact bugs that corrupt production tables.
+lab:
+  domain: healthcare clinic
+  fixtures: [sqlite]
+  schema_sql: |
+    CREATE TABLE appointments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        patient TEXT NOT NULL,
+        slot TEXT NOT NULL
+    );
+  seed_sql: ""
+  rules: []
+  scenarios:
+  - name: create and read appointment
+    steps:
+    - request:
+        method: POST
+        path: /appointments
+        body: {patient: Asha, slot: "09:30"}
+      expect:
+        status: 201
+        json_equals: {id: 1, patient: Asha, slot: "09:30"}
+    - request:
+        method: GET
+        path: /appointments/1
+      expect:
+        status: 200
+        json_equals: {id: 1, patient: Asha, slot: "09:30"}
+    db_expect:
+    - sql: SELECT id, patient, slot FROM appointments ORDER BY id
+      rows: [[1, Asha, "09:30"]]
+  - name: batch failure leaves zero rows
+    steps:
+    - request:
+        method: POST
+        path: /appointments/batch
+        body:
+        - {patient: Asha, slot: "10:00"}
+        - {patient: Ravi, slot: bad}
+      expect:
+        status: 400
+    db_expect:
+    - sql: SELECT COUNT(*) FROM appointments
+      rows: [[0]]
+  - name: delete removes row and returns 204
+    steps:
+    - request:
+        method: POST
+        path: /appointments
+        body: {patient: Meera, slot: "11:00"}
+      expect:
+        status: 201
+    - request:
+        method: DELETE
+        path: /appointments/1
+      expect:
+        status: 204
+    - request:
+        method: GET
+        path: /appointments/1
+      expect:
+        status: 404
+    db_expect:
+    - sql: SELECT COUNT(*) FROM appointments
+      rows: [[0]]
+  - name: valid batch commits together
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /appointments/batch
+        body:
+        - {patient: Asha, slot: "10:00"}
+        - {patient: Ravi, slot: "10:30"}
+      expect:
+        status: 201
+    db_expect:
+    - sql: SELECT patient, slot FROM appointments ORDER BY id
+      rows: [[Asha, "10:00"], [Ravi, "10:30"]]

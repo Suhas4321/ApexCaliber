@@ -1,6 +1,7 @@
 import { CheckCircle2, Lightbulb, Play, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
-import { api } from '../../api/client'
+import { hostedAuthEnabled } from '../../lib/auth'
+import { runQuestionCode, runnerTypeOf } from '../../runner/runQuestionCode'
 import type { Drill, Progress, QuestionDetail, RunResult } from '../../api/types'
 import { useDraft } from '../../lib/useDraft'
 import CodeEditor from '../CodeEditor'
@@ -100,7 +101,13 @@ function DrillWorkspace({
     setRunning(true)
     setError(null)
     try {
-      const r = await api.run(question.slug, { code, target, visualize: false })
+      const r = await runQuestionCode({
+        slug: question.slug,
+        content: question.content!,
+        runnerType: runnerTypeOf(question),
+        hosted: hostedAuthEnabled,
+        body: { code, target, visualize: false },
+      })
       setResult(r)
       onProgress(r.progress)
     } catch (e) {

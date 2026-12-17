@@ -143,8 +143,9 @@ def test_db_path_starts_with_tables_not_joins(client):
         "dbms-m0-why-database", "dbms-m0-tables-rows", "dbms-m0-relations", "dbms-m0-first-query"]
     # The migration (blueprint 04 section 10.2) retired db-foundations, db-queries-and-storage and
     # db-data-correctness-and-storage: the path is now only the 10 v3 modules, 55 lessons.
-    assert [m["id"] for m in path["modules"]] == [f"dbms-m{i}" for i in range(10)]
-    assert sum(len(m["lessons"]) for m in path["modules"]) == 55
+    # Later modules (M10 and up, the data-systems modules) are added after the first ten; do not pin their count.
+    assert [m["id"] for m in path["modules"]][:10] == [f"dbms-m{i}" for i in range(10)]
+    assert sum(len(m["lessons"]) for m in path["modules"][:10]) == 55
     assert first["lessons"][0]["ready"] and not first["lessons"][2]["ready"]
     # Old lesson URLs open their replacement (legacy_ids).
     for old, new in [("db-table", "dbms-m0-tables-rows"), ("db-join", "dbms-m1-joins"), ("db-index", "dbms-m5-btree"),
@@ -188,18 +189,20 @@ def test_extended_paths_begin_with_foundations_and_gate_advanced_challenges(clie
                      ("net-dns", "net-m3-dns"), ("net-transport", "net-m2-tcp-vs-udp"), ("net-handshake", "net-m2-tcp-lifecycle")]:
         assert client.get(f"/api/lessons/{old}").json()["id"] == new
     assert client.get("/api/questions/virtual-memory-page-replacement").status_code == 404  # archived
-    # Backend v3: the first lesson builds on the networking URL walk-through, and the two old lessons open their v3 replacements.
+    # Backend (joined track, local layout leads): the first lesson is HTTP semantics, gated on the networking walk-through, and the old lessons open their v3 replacements.
     backend_first = client.get("/api/learning-paths/backend_apis").json()["modules"][0]["lessons"][0]
-    assert backend_first["id"] == "backend-m1-http-anatomy"
-    assert backend_first["prerequisite_details"] == [{"id": "net-m5-type-a-url", "title": "What happens when you type a URL", "mastered": False}]
-    for old, new in [("backend-http", "backend-m1-http-anatomy"), ("backend-status", "backend-m1-status-codes")]:
+    assert backend_first["id"] == "backend-m1-http-semantics"
+    assert backend_first["prerequisite_details"] == [{"id": "net-m0-client-server", "title": "What happens when you open a website", "mastered": False, "gating": True}]
+    for old, new in [("backend-http", "backend-m1-http-semantics"), ("backend-status", "backend-m1-status-codes"),
+                     ("backend-m1-http-anatomy", "backend-m1-http-semantics")]:
         assert client.get(f"/api/lessons/{old}").json()["id"] == new
 
 
 def test_coordination_and_storage_lessons_gate_matching_practice(client):
     # The v3 DBMS lessons replaced db-isolation and db-pages; practice problems now require them.
     db_modules = client.get("/api/learning-paths/sql_dbms").json()["modules"]
-    assert [lesson["id"] for lesson in db_modules[-1]["lessons"]] == [
+    m9 = next(m for m in db_modules if m["id"] == "dbms-m9")
+    assert [lesson["id"] for lesson in m9["lessons"]] == [
         "dbms-m9-sql-pattern-map", "dbms-m9-theory-map", "dbms-m9-design-schema"]
     lost_update = client.get("/api/questions/sql-lost-update-optimistic-lock").json()["required_lessons"]
     assert lost_update[-1]["id"] == "dbms-m7-isolation-levels"
@@ -300,7 +303,7 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
     curriculum_path = Path(__file__).resolve().parents[2] / "content" / "curriculum.json"
     curriculum = json.loads(curriculum_path.read_text())
     all_slugs = [q["slug"] for world in curriculum["worlds"] for q in world["questions"]]
-    assert len(all_slugs) == 288
+    assert len(all_slugs) >= 288  # 288 classic questions; fastapi labs (world 47) are added on top
     assert {
         "structured-llm-output-validator",
         "mcp-jsonrpc-stdio-server",
@@ -317,6 +320,8 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
     public_slugs = [q["slug"] for world in curriculum["worlds"] if world.get("status") != "archived" for q in world["questions"]]
     for slug in public_slugs:
         q = client.get(f"/api/questions/{slug}").json()
+        if q.get("runner_type") == "fastapi_lab":
+            continue  # labs carry a `lab` block, not field stories or a complexity story
         content = q["content"]
         # The Warm-up world (43) is short beginner drills: no field stories, by design.
         if q["world_id"] != 43:

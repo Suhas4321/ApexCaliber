@@ -1,0 +1,162 @@
+id: dbms-m10-shard-keys-hot-spots
+track: dbms
+module: dbms-m10
+title: "Shard keys, hot spots, and consistent hashing"
+summary: Range sharding keeps ordered scans cheap yet piles sequential keys onto one shard. Hashing scatters load evenly, and consistent hash rings or fixed slot counts avoid moving most keys when scaling out.
+tier: B
+level: advanced
+fast_track: false
+position: 5
+minutes: 8
+prereqs: [dbms-m8-sharding]
+as_of: "2026-12"
+sources:
+- title: Citus docs (distributed PostgreSQL)
+  url: https://docs.citusdata.com/en/stable/
+- title: Apache Cassandra docs, "Dynamo Architecture"
+  url: https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
+
+question: "Your database splits orders into four shards by timestamp range, yet 100 percent of today's inserts hammer Shard 1 while three other servers sit idle. Why does fixing that skew with plain `hash % N` trigger a massive migration when adding Shard 5?"
+
+idea:
+  text: |-
+    **Range sharding** assigns key intervals to each node. Range scans stay fast on one shard. However, sequential IDs or today's timestamps pile onto one hot shard.
+
+    **Hash sharding** spreads sequential keys across shards evenly, losing range scans. Never resize `% N` dynamically. Moving from `4` to `5` shifts `15` of `20` test keys.
+
+    A **consistent hash ring** moves only `4` of those `20` keys. Fixed slot spaces (like Redis `16384` slots) also migrate whole buckets cleanly.
+  figure:
+    kind: table
+    alt: "Comparison across 20 sequential keys ord-1001..ord-1020 on 4 shards: fixed range buckets place all 20 on Shard 1; sha256 % 4 spreads [4, 6, 3, 7] yet moves 15 keys when N becomes 5; sha256 vnode ring moves 4 keys when N becomes 5."
+    caption: "Deterministic runs of 20 keys (ord-1001..ord-1020) across range, hash % N, and ring."
+    tables:
+    - title: "range vs sha256 % N vs vnode ring"
+      columns: [strategy, 4-shard spread, moved 4 to 5]
+      highlight: [moved 4 to 5]
+      rows:
+      - cells: ["range (1000-wide)", "[0, 20, 0, 0] (hot spot)", "0 if upper bucket added"]
+      - cells: ["sha256(key) % N", "[4, 6, 3, 7] (even)", "15 of 20 moved"]
+      - cells: ["sha256 ring (32 vn)", "balanced across ring", "4 of 20 moved"]
+
+analogy:
+  text: |-
+    Imagine sorting 20 numbered books (`1001` to `1020`) across four branches by range. Every book lands in Branch 2 while three branches sit empty.
+
+    Deterministic hashes spread books evenly (`[4, 6, 3, 7]`). Changing modulo `4` to `5` moves `15` books. A clock-face ring lets Branch 5 take one small slice (`4` books).
+  breaks: Physical books stay static on wooden shelves once sorted. Production cluster nodes continually split hot ranges dynamically or migrate fixed logical partitions (like 16384 cluster slots) online without stopping reads or writes.
+
+example:
+  text: |-
+    Across `100` keys (`user-1`..`user-100`), scaling `sha256 % N` from `4` to `5` moves **`84` keys**.
+
+    On a `sha256` ring with `32` virtual points per server, only **`22` keys** move. The other `78` keys stay untouched on their existing servers.
+  figure:
+    kind: bars
+    alt: "Keys relocated out of 100 keys (user-1..user-100) when adding a fifth shard: sha256 % N moves 84 keys while consistent hash ring with 32 virtual nodes moves 22 keys."
+    caption: "Keys migrated (out of 100) when scaling from 4 shards to 5."
+    unit: plain
+    bars:
+    - {label: "sha256 % N (4->5)", value: 84}
+    - {label: "sha256 ring (4->5)", value: 22}
+
+visual:
+  intro: Even with perfect hashing, one extreme celebrity key can still overload a single shard.
+  figure:
+    kind: table
+    alt: "Skew mitigations: compound partition + sort key groups scans inside one shard; salting a celebrity key spreads one hot key across N buckets at the cost of scatter-gather reads; explicit isolation moves VIP tenants."
+    caption: "Handling skewed keys and time-range access patterns together."
+    tables:
+    - title: "skew and hot-spot mitigations"
+      columns: [pattern, how it helps, trade-off]
+      highlight: [how it helps]
+      rows:
+      - cells: ["compound (tenant, created_at)", "hash tenant, keep dates ordered inside shard", "queries must supply tenant"]
+      - cells: ["key salting (k#0..k#9)", "spreads one celebrity key over 10 shards", "reads must query all 10 salts"]
+      - cells: ["fixed slot partition count", "rebalance moves whole logical slots only", "cluster tracks slot-to-node table"]
+  predict:
+  - prompt: "A team shards `orders` across 4 servers with Python's built-in `hash(order_id) % 4` and later restarts one API container. Why do lookups suddenly hit the wrong shards?"
+    choices:
+    - "Python's built-in `hash()` uses a randomized per-process seed (`PYTHONHASHSEED`), producing different shard numbers across processes; use deterministic SHA-256 instead"
+    - "Python `hash()` only works on integer keys"
+    - "`% 4` wraps negative numbers to Shard 5"
+    answer: 0
+    reveal: "Since Python 3.3, built-in `hash()` changes randomly on every process startup. Any stable sharding router must use a deterministic hash like `hashlib.sha256` or Murmur/CRC."
+
+real_life:
+  use: |-
+    Choose a high-cardinality shard key with balanced traffic. Pair a hash partition key with a sorted range key when tenants run time queries. Never use built-in Python `hash()` or raw `% N` resizing.
+
+    Watch for celebrity hot keys receiving massive traffic. Add a short salt suffix (`user#0..#7`) to spread writes across shards when scatter reads are fine.
+  story:
+    label: illustrative
+    text: |-
+      In an illustrative event-tracking service, engineers sharded ingestion using date-prefix ranges across four shards. Peak morning traffic overwhelmed the newest shard while three nodes loafed, and switching to `md5 % N` later forced 80 percent data backfill on node additions.
+
+      Moving to compound keys (`tenant_id` hashed across 16384 fixed slots, ordered locally by `created_at`) eliminated hot writes and made shard expansion smooth.
+
+engineer_note: "Real-world note: Citus distributes shards via a fixed range of hash buckets tracked in metadata (`pg_dist_shard`), Cassandra places vnodes across a 64-bit token ring, and Redis Cluster maps keys across `16384` slots via `CRC16(key) mod 16384` rather than raw `% N`."
+
+checks:
+- prompt: "Why does choosing `created_at` date as the sole shard key often hurt write throughput?"
+  choices:
+  - "All current writes carry today's timestamp and hit the single shard owning the newest range, leaving older shards idle"
+  - "Hash functions reject date formats"
+  - "Timestamps prevent B-tree indexes inside shards"
+  answer: 0
+  explanation: "Range sharding on monotonic values concentrates all live inserts on the trailing active range partition."
+- prompt: "Why do systems like Redis Cluster (`16384` slots) and Cassandra (token rings with vnodes) outperform `sha256(key) % N` when scaling out from `4` to `5` servers?"
+  choices:
+  - "Only `~1/5` of keys need to move to Shard 5 (`22` of `100` in our vnode test), whereas `% N` changes buckets for almost every key (`84` of `100`)"
+  - "Consistent hashing avoids running any hash function on keys"
+  - "Slots disable primary key uniqueness constraints globally"
+  answer: 0
+  explanation: "Modular division `% N` shifts nearly every key's remainder when `N` changes, triggering huge network data migrations."
+
+deck:
+- level: core
+  question: How do range sharding and hash sharding differ, and why avoid dynamic `% N` hashing?
+  weak: Range sharding uses SQL `BETWEEN`, while hash sharding stores strings in memory.
+  s15: "Range sharding preserves ordered scans yet risks sequential write hot spots; hash sharding spreads writes evenly yet destroys sort order, and `% N` reshuffles most keys when `N` changes."
+  s45: |-
+    Range sharding puts adjacent keys together on one shard so range filters avoid scatter-gather, at the risk that time-ordered keys flood one active node. Hashing scatters sequential IDs cleanly across shards, yet turns range filters into full-cluster fan-outs. Because `hash % N` shifts almost every key when `N` grows from 4 to 5, production systems use consistent hash rings or fixed logical shard slots instead.
+  followup:
+    question: Can you combine hashing and ordering in one schema?
+    answer: Yes. A compound key hashes `tenant_id` to pick the shard and sorts locally by `created_at`, keeping per-tenant time scans on a single node.
+- level: why
+  question: Why does a consistent hash ring use virtual nodes (vnodes) instead of placing each physical server at just one point?
+  weak: Because cryptographic hashes require 32 servers minimum.
+  s15: "One point per server can leave large uneven gaps on the ring; giving each server many virtual points distributes ranges evenly and spreads rebalancing work across peers."
+  s45: |-
+    With only four physical points placed on a ring, random hash spacing easily leaves one node owning 45 percent of the circle and another owning 10 percent. Assigning 32 or more virtual nodes (`shard-0#v0`..`#v31`) averages out random variance for balanced load, and when adding a fifth shard or losing a node, its keys spread evenly across all remaining servers rather than overloading one neighbor.
+  followup:
+    question: Why never use Python's built-in `hash(key)` in a shard router?
+    answer: Built-in `hash()` uses a different random seed on every interpreter restart (`PYTHONHASHSEED`), routing the same key to different shards across servers.
+- level: tradeoff
+  question: What is the trade-off of key salting (appending `#0..#9` to a celebrity key) to fix an extreme hot spot?
+  weak: Salting improves both write throughput and single-shard point reads at zero cost.
+  s15: "Salting splits one hot celebrity key across multiple shards for write balance, at the cost of reading and merging across all salt buckets on reads."
+  s45: |-
+    If one celebrity account receives 80 percent of writes, even a SHA-256 hash sends all of them to one node. Appending a random or round-robin suffix (`celebrity#0`..`celebrity#7`) spreads writes across up to 8 shards cleanly. The trade-off hits reads: every query for that celebrity must scatter-gather across all 8 salted keys and merge results in application code.
+  followup:
+    question: How do you avoid salting normal cold keys unnecessarily?
+    answer: Apply salting selectively to known hot keys (tracked via a small config map or heavy-hitter list) so ordinary keys stay on one fast shard lookup.
+
+resources:
+- title: Citus docs (distributed PostgreSQL)
+  url: https://docs.citusdata.com/en/stable/
+  kind: docs
+  level: advanced
+  minutes: 15
+- title: Apache Cassandra docs, "Dynamo Architecture"
+  url: https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html
+  kind: docs
+  level: advanced
+  minutes: 15
+
+deeper:
+  summary: Book reading on sharding strategies, hot spots, and Redis hash slots.
+  minutes: 2
+  text: |-
+    Read *Designing Data-Intensive Applications* (2nd ed., Chapter 7) from your own copy for full coverage of key-range vs hash sharding, rebalancing strategies, and request routing tiers.
+
+    Notice Redis Cluster uses `16384` fixed hash slots (`CRC16(key) mod 16384`), letting operators migrate individual slot numbers cleanly between master nodes online.

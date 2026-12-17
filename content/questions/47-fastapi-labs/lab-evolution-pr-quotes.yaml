@@ -1,0 +1,173 @@
+slug: lab-evolution-pr-quotes
+lc: 9846
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Identify and fix three schema-evolution regressions in a logistics quotes PR: renaming weight without an alias, adding a required field without a default, and setting extra='forbid'."
+  brute_force: "Testing only the newest client payload against a freshly updated schema."
+  brute_force_complexity: "Breaks legacy v1 callers sending weight or omitting priority_tier, and breaks canary v3 callers sending extra tags."
+  key_insight: "Use ConfigDict(extra='ignore', populate_by_name=True), accept old and new names with AliasChoices, and default new attributes."
+  real_world: "Logistics shipping-quote APIs serving multiple client generations concurrently."
+statement:
+  clean: |-
+    An AI-assisted pull request updated a logistics shipping-quote schema (illustrative) to v2. Review the code, flag the risky lines, and patch the schema so old, current, and future client payloads all pass cleanly.
+  oa_story: |-
+    Illustrative PR review: an AI assistant upgraded a shipment quote schema in a way that rejected both older mobile clients and newer canary web clients with 422 errors.
+  trigger_keywords:
+  - "shipping-quote"
+  - "risky"
+  examples:
+  - input: 'POST /quotes {"origin": "DEL", "weight": 500}'
+    output: '201 Created {"origin": "DEL", "weight_grams": 500, "priority_tier": "standard"}'
+    explanation: Legacy weight key and omitted priority_tier remain valid alongside new v2 fields and unknown extra keys.
+  constraints:
+  - "Older v1 payloads using weight without priority_tier succeed with 201 and priority_tier='standard'"
+  - "Newer v2 payloads omitting priority_tier or sending weight_grams succeed with 201"
+  - "Future payloads including extra unrecognized fields succeed with 201"
+  - "Non-positive weights are rejected with 422"
+constraint_quiz:
+  prompt: 'Why did `POST /quotes` reject payloads carrying an unfamiliar `"carbon_tag": "low"` field?'
+  options:
+  - Because `model_config` set `extra='forbid'` instead of keeping `extra='ignore'`
+  - Because FastAPI rejects underscore keys
+  - Because `priority_tier` defaulted to `"standard"`
+  answer: 0
+  explanation: "`extra='forbid'` turns any new unknown field sent by newer clients into a `422` validation failure."
+pattern_quiz:
+  prompt: What broke v1 clients that still sent `"weight"` and omitted `"priority_tier"`?
+  options:
+  - Renaming `weight` without `AliasChoices` and adding `priority_tier` without a default value
+  - Returning `201` on `POST /quotes`
+  - Using `int` instead of `str`
+  answer: 0
+  explanation: Both backward-compatibility breaks (`weight` unrecognized and `priority_tier` required) cause `422` errors for older clients.
+function:
+  name: app
+starter_code: |
+  from fastapi import FastAPI
+  from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+  app = FastAPI()
+
+
+  class QuoteIn(BaseModel):
+      model_config = ConfigDict(extra="forbid")
+      origin: str
+      weight_grams: int = Field(gt=0)
+      priority_tier: str
+
+
+  @app.post("/quotes", status_code=201)
+  async def create_quote(body: QuoteIn):
+      return {
+          "origin": body.origin,
+          "weight_grams": body.weight_grams,
+          "priority_tier": body.priority_tier,
+      }
+hints:
+- "Replay each constraint as a payload against the schema and note which ones it would reject."
+- "Read the Alias and Configuration entries in the Docs tab."
+- "Switch `extra` to `'ignore'`, allow `weight_grams` to accept `'weight'` via `AliasChoices`, and give `priority_tier` a `'standard'` default."
+solution:
+  code: |
+    from fastapi import FastAPI
+    from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+    app = FastAPI()
+
+
+    class QuoteIn(BaseModel):
+        model_config = ConfigDict(extra="ignore", populate_by_name=True)
+        origin: str
+        weight_grams: int = Field(gt=0, validation_alias=AliasChoices("weight_grams", "weight"))
+        priority_tier: str = "standard"
+
+
+    @app.post("/quotes", status_code=201)
+    async def create_quote(body: QuoteIn):
+        return {
+            "origin": body.origin,
+            "weight_grams": body.weight_grams,
+            "priority_tier": body.priority_tier,
+        }
+  explanation: "Restored `extra='ignore'`, added `AliasChoices('weight_grams', 'weight')` so v1 `weight` payloads parse, and added default `'standard'` to `priority_tier`."
+  time: O(1)
+  space: O(1)
+pitch_script: "I fixed three compatibility regressions in the quote PR: changed `extra='forbid'` to `extra='ignore'` for forward compatibility, added `AliasChoices('weight_grams', 'weight')` for renamed keys, and gave `priority_tier` a default for backward compatibility."
+twist:
+  lc: 9845
+  title: Build a fintech wallet statement endpoint handling v1, v2, and v3 payloads cleanly
+  why: Designing backward- and forward-compatible DTOs from scratch solidifies rolling-upgrade discipline.
+review:
+  base_code: |
+    from fastapi import FastAPI
+    from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+
+    app = FastAPI()
+
+
+    class QuoteIn(BaseModel):
+        model_config = ConfigDict(extra="ignore", populate_by_name=True)
+        origin: str
+        weight_grams: int = Field(gt=0, validation_alias=AliasChoices("weight_grams", "weight"))
+        priority_tier: str = "standard"
+
+
+    @app.post("/quotes", status_code=201)
+    async def create_quote(body: QuoteIn):
+        return {
+            "origin": body.origin,
+            "weight_grams": body.weight_grams,
+            "priority_tier": body.priority_tier,
+        }
+bugs:
+- line: 8
+  label: extra='forbid' breaks forward compatibility when newer clients add fields
+  fails: future client extra key is tolerated
+- line: 10
+  label: Renamed weight_grams rejects v1 weight key without AliasChoices
+  fails: v1 client old field name passes
+- line: 11
+  label: New priority_tier field has no default, breaking older callers
+  fails: v1 client omitting new field passes
+lab:
+  domain: logistics shipments
+  fixtures: []
+  rules: []
+  scenarios:
+  - name: v1 client old field name passes
+    steps:
+    - request:
+        method: POST
+        path: /quotes
+        body: {origin: DEL, weight: 500}
+      expect:
+        status: 201
+        json_equals: {origin: DEL, weight_grams: 500, priority_tier: standard}
+  - name: v1 client omitting new field passes
+    steps:
+    - request:
+        method: POST
+        path: /quotes
+        body: {origin: DEL, weight_grams: 500}
+      expect:
+        status: 201
+        json_equals: {origin: DEL, weight_grams: 500, priority_tier: standard}
+  - name: future client extra key is tolerated
+    steps:
+    - request:
+        method: POST
+        path: /quotes
+        body: {origin: DEL, weight_grams: 500, priority_tier: air, carbon_tag: low}
+      expect:
+        status: 201
+        json_equals: {origin: DEL, weight_grams: 500, priority_tier: air}
+  - name: bad weight is 422
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /quotes
+        body: {origin: DEL, weight_grams: 0}
+      expect: {status: 422}

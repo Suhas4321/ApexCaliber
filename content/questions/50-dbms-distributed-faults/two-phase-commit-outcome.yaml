@@ -1,0 +1,194 @@
+slug: two-phase-commit-outcome
+lc: 9966
+citadel_id: sql_dbms
+brick_layer: 2
+runner_type: python_practical
+concept:
+  problem_it_solves: Several databases must commit one order together. After a coordinator crash an operator
+    needs to know which participants are stuck waiting.
+  brute_force: Assume the crash always leaves everyone aborted. A participant that voted yes cannot know
+    that.
+  brute_force_complexity: O(N), and wrong about who is blocked.
+  key_insight: A yes vote is a promise to follow the decision. If the coordinator dies before it records
+    a decision, every participant that voted yes must wait. A participant that voted no has already aborted.
+  real_world: Prepared transactions in PostgreSQL and why they should not be left open.
+statement:
+  clean: |
+    Model one round of two-phase commit: `commit_outcome(votes: list, crash: str) -> dict`.
+
+    `votes` holds one `"yes"` or `"no"` per participant. `crash` is one of:
+    - `"none"`: the coordinator works normally;
+    - `"before_decision"`: the coordinator crashes after collecting the votes and before recording any decision;
+    - `"after_decision"`: it crashes after recording the decision, and then recovers and resends it.
+
+    The decision is `"commit"` if every vote is `"yes"`, otherwise `"abort"`. If the coordinator crashes before it records a decision, there is no decision.
+
+    Return `{"decision": ..., "blocked": [...]}`: the decision (`None` if there is none) and the indices of participants that are blocked, waiting for a decision they cannot learn. A participant that voted `"no"` is never blocked.
+  oa_story: |
+    **Incident review: stuck prepared transactions**
+
+    A coordinator died during a cross-database order. Write the helper that says what was decided and which participants are still holding locks.
+  trigger_keywords:
+  - commit_outcome
+  - before_decision
+  - blocked
+  examples:
+  - input: votes = ['yes','yes','yes'], crash = 'before_decision'
+    output: '{''decision'': None, ''blocked'': [0, 1, 2]}'
+    explanation: Nobody knows the outcome.
+  - input: votes = ['yes','no','yes'], crash = 'none'
+    output: '{''decision'': ''abort'', ''blocked'': []}'
+    explanation: One no vote aborts the transaction.
+  constraints:
+  - 0 <= len(votes) <= 50
+  - crash is one of the three strings above
+constraint_quiz:
+  prompt: The coordinator recorded 'commit' and then crashed. What happens to the participants?
+  options:
+  - They learn 'commit' after it recovers
+  - They abort
+  - They stay blocked forever
+  - They decide by themselves
+  answer: 0
+  explanation: The recorded decision survives the crash and can be resent.
+pattern_quiz:
+  prompt: Why is a participant that voted yes blocked when there is no decision?
+  options:
+  - It promised to follow the decision, so it cannot commit or abort alone
+  - It lost its data
+  - It is slow
+  - It has no locks
+  answer: 0
+  explanation: Acting alone could contradict the others.
+function:
+  name: commit_outcome
+  params:
+  - name: votes
+  - name: crash
+starter_code: |
+  class Solution:
+      def commit_outcome(self, votes: list, crash: str) -> dict:
+          # Return the decision and the blocked participants.
+          pass
+tests:
+- args:
+  - - 'yes'
+    - 'yes'
+    - 'yes'
+  - none
+  expected:
+    decision: commit
+    blocked: []
+- args:
+  - - 'yes'
+    - 'yes'
+    - 'yes'
+  - before_decision
+  expected:
+    decision: null
+    blocked:
+    - 0
+    - 1
+    - 2
+- args:
+  - - 'yes'
+    - 'no'
+    - 'yes'
+  - none
+  expected:
+    decision: abort
+    blocked: []
+- args:
+  - - 'yes'
+    - 'no'
+    - 'yes'
+  - before_decision
+  expected:
+    decision: null
+    blocked:
+    - 0
+    - 2
+- args:
+  - - 'no'
+    - 'no'
+  - before_decision
+  expected:
+    decision: null
+    blocked: []
+- args:
+  - - 'yes'
+  - after_decision
+  expected:
+    decision: commit
+    blocked: []
+- args:
+  - []
+  - none
+  expected:
+    decision: commit
+    blocked: []
+visualize_test: 0
+hints:
+- The decision depends on every vote, but only when the coordinator records one.
+- A crash before the decision leaves no decision at all.
+- Blocked participants are exactly the ones that voted yes, and only when there is no decision.
+solution:
+  code: |
+    class Solution:
+        def commit_outcome(self, votes: list, crash: str) -> dict:
+            if crash == "before_decision":
+                blocked = [i for i, vote in enumerate(votes) if vote == "yes"]
+                return {"decision": None, "blocked": blocked}
+            decision = "commit" if all(vote == "yes" for vote in votes) else "abort"
+            return {"decision": decision, "blocked": []}
+  explanation: If the coordinator crashes before deciding, there is no decision and every yes-voter is
+    blocked. Otherwise the decision is commit only when all votes are yes, and nobody is blocked because
+    a recorded decision can be resent.
+  time: O(N)
+  space: O(N)
+pitch_script: |
+  **(Clarify)** "A decision only exists if it was recorded. Yes-voters wait for it."
+
+  **(Basement Insight)** "A yes vote is a promise, so a participant cannot act alone."
+
+  **(Solution)** "Check for the early crash first, then all-yes means commit."
+
+  **(Complexity)** "O(N)."
+twist:
+  lc: 9967
+  title: Presumed Abort
+  why: Some protocols abort when the coordinator log has no decision. The twist adds that rule and shows
+    which participants unblock.
+viz:
+  title: Two-phase commit
+stories:
+- id: pc-bug
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: Prepared Transactions Held Locks For Days
+  context: A cross-database transfer left prepared transactions after a coordinator crash.
+  trap: Their locks blocked other queries and held back cleanup.
+  resolution: The team found them in the prepared-transactions view and committed or rolled them back.
+  takeaway: Prepared transactions must not be left open.
+- id: pc-wrong
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: Letting A Participant Guess The Outcome
+  context: A participant timed out and aborted by itself.
+  trap: The coordinator had decided to commit, so the nodes disagreed.
+  resolution: Participants waited for the coordinator's log instead.
+  takeaway: A yes vote is a promise to follow the decision.
+- id: pc-win
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: A Saga Replaced A Distributed Lock
+  context: A team dropped cross-service commit for local steps and refunds.
+  trap: Services stopped holding locks while waiting on each other.
+  resolution: Failures were handled by compensations.
+  takeaway: Choose atomic commit only when you can afford blocking.
+complexity_story:
+  trigger: 0 <= len(votes) <= 50
+  title: Why the outcome depends on one early check
+  summary: Whether a decision exists depends on the crash point, and the blocked set is the yes-votes,
+    so one pass over `N` votes is `O(N)`.
+  rule: Check for a crash before the decision first, then commit only if every vote is yes.

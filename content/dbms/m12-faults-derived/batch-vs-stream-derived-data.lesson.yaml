@@ -1,0 +1,78 @@
+id: dbms-m12-batch-vs-stream-derived-data
+track: dbms
+module: dbms-m12
+title: "Batch, stream and derived data: rebuild, do not repair"
+summary: A batch job reads a fixed input and can be rerun. A stream job reads an unbounded log and must handle late events. Both derive data from a system of record, so a derived copy can be rebuilt instead of patched.
+tier: C
+level: advanced
+position: 6
+minutes: 4
+prereqs: [dbms-m12-cdc-and-change-streams]
+as_of: 2026-12
+sources:
+- title: 'Apache Flink docs, "Concepts: Overview"'
+  url: https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/overview/
+- title: PostgreSQL docs, "Logical Decoding Concepts"
+  url: https://www.postgresql.org/docs/current/logicaldecoding-explanation.html
+
+reference:
+  intro: Reports, search indexes and caches are derived from a system of record. The choice is how fresh they must be and how you fix them when they are wrong.
+  table:
+    columns: [Topic, Batch, Stream]
+    rows:
+    - [Input, "A bounded set, such as yesterday's files", "An unbounded log that keeps growing"]
+    - [Freshness, "As old as the last run", "Seconds behind the log"]
+    - [Rerun after a bug, "Run the job again on the same input", "Replay the log from an earlier position"]
+    - [Late data, "Arrives with the next run", "Needs rules for events that arrive after their window"]
+    - [Typical use, "Nightly reports, reconciliation, model training", "Alerts, live dashboards, keeping caches and indexes current"]
+    - [Main risk, "A rerun that double counts if the load is not idempotent", "Repeats and out-of-order events"]
+
+engineer_note: 'Say "a derived view is rebuilt from the system of record, by rerunning a batch job or replaying a log, and the load step must be idempotent so a rerun does not double count."'
+
+checks:
+- prompt: "A nightly job adds yesterday's totals to a summary table. It fails halfway and is rerun. What goes wrong if the load is not idempotent?"
+  choices:
+  - "The first half is counted twice"
+  - "Nothing, reruns are always safe"
+  - "The input is deleted"
+  answer: 0
+  explanation: Batch reruns look safe because the input is fixed. The output is not, so write by replacing a partition or upserting on a key, not by blind addition.
+- prompt: "A stream job sums events per minute. An event for 10:01 arrives at 10:03. What must the job decide?"
+  choices:
+  - "Whether to accept late events into a closed window, and for how long"
+  - "Nothing, it is added automatically"
+  - "To drop all events"
+  answer: 0
+  explanation: Event time and arrival time differ. Every windowed job needs a rule for events that arrive after their window, such as a grace period.
+
+deck:
+- level: core
+  question: What is the difference between batch and stream processing?
+  weak: Batch is old and stream is new.
+  s15: "Batch processes a bounded input in runs. Stream processes an unbounded log continuously."
+  s45: |-
+    A batch job reads a fixed set of data, writes a new output and can be rerun on the same input. A stream job reads events as they arrive and keeps its results up to date, and it must handle late and repeated events. Both turn a source of truth into derived data.
+  followup:
+    question: Which is simpler to reason about?
+    answer: Batch, because the input does not change during a run.
+- level: tradeoff
+  question: How do you fix a derived table that is wrong?
+  weak: Patch the bad rows.
+  s15: "Fix the code and rebuild it from the source, by rerunning the batch or replaying the log."
+  s45: |-
+    Patching rows leaves you unsure what else is wrong. If the derived data comes from a system of record, you can fix the logic and recompute, which gives a clean result you can compare with the old one. That needs the source or log to be retained and the rebuild to be idempotent.
+  followup:
+    question: What do you need to keep?
+    answer: The input or the change log long enough to replay it, or snapshots plus the log after them.
+
+resources:
+- title: 'Apache Flink docs, "Concepts: Overview"'
+  url: https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/overview/
+  kind: docs
+  level: advanced
+  minutes: 10
+- title: PostgreSQL docs, "Logical Decoding Concepts"
+  url: https://www.postgresql.org/docs/current/logicaldecoding-explanation.html
+  kind: docs
+  level: advanced
+  minutes: 10

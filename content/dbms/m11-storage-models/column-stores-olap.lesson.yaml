@@ -1,0 +1,161 @@
+id: dbms-m11-column-stores-olap
+track: dbms
+module: dbms-m11
+title: "Column stores: reading only the columns a report needs"
+summary: A row store keeps each row together, which is ideal for fetching one record. A column store keeps each column together, so a report over many rows reads far less and compresses repeated values well.
+tier: B
+level: advanced
+position: 2
+minutes: 7
+prereqs: [dbms-m5-pages-heap]
+as_of: 2026-12
+sources:
+- title: DuckDB docs, "Why DuckDB"
+  url: https://duckdb.org/why_duckdb
+- title: Apache Parquet documentation
+  url: https://parquet.apache.org/docs/
+
+question: "An analyst adds up one column, `amount`, across 50 million trades in a table with 40 columns. Why does a row-oriented database read all 40 columns' worth of data to answer?"
+
+idea:
+  text: |-
+    A **row store** writes the values of one row next to each other on a page. Reading a whole row is one page read, which suits an app that opens one customer at a time. PostgreSQL, MySQL and SQLite are row stores.
+
+    A **column store** writes all the values of one column together. A report that needs 2 of 40 columns reads only those 2, and similar neighbouring values compress well. DuckDB and the Parquet file format work this way.
+
+    This split is the usual line between **OLTP** (many small reads and writes) and **OLAP** (few large scans for reports).
+  figure:
+    kind: flow
+    alt: "The same table stored two ways. The row layout keeps id, amount and country of each row together. The column layout keeps all ids together, all amounts together and all countries together. A SUM(amount) query reads only the amount column in the column layout."
+    caption: "Same table, two layouts. SUM(amount) touches only the middle column in a column store."
+    motion: dot
+    nodes:
+    - {id: q, label: "SUM(amount)", sub: report query}
+    - {id: r, label: Row layout, sub: "whole rows together"}
+    - {id: c, label: Column layout, sub: "one run per column", accent: true}
+    edges:
+    - {from: q, to: r, label: reads every column}
+    - {from: q, to: c, label: reads one column}
+
+analogy:
+  text: |-
+    A school keeps one folder per student with every subject's marks inside. To find one student's marks, open one folder.
+
+    To find the class average in maths, you must open every folder. A second binder that lists only maths marks for all students answers that in one look.
+  breaks: The second binder must be updated every time any student's marks change. A column store pays the same price, because one new row means writing a value into every column.
+
+example:
+  text: |-
+    Here is the cost model with a made-up table: 1,000,000 rows, 10 columns, and a page that holds 1,000 values. All values are the same width, and nothing is compressed.
+
+    A row store must read all 10 million values to scan one column. A column store reads only the 1 million values of that column.
+  figure:
+    kind: code
+    lang: python
+    alt: "Python computes the pages read to sum one column of a 1,000,000 row, 10 column table in a row layout and in a column layout, with 1,000 values per page."
+    caption: "Run for this lesson (Python 3). It prints 10000 1000."
+    code: |-
+      rows, cols, per_page = 1_000_000, 10, 1000
+      row_store = rows * cols // per_page  # whole table is scanned
+      col_store = rows // per_page         # one column is scanned
+      print(row_store, col_store)
+
+visual:
+  intro: A column also holds one kind of value, so repeated values can be stored as a count. That is **run-length encoding**.
+  figure:
+    kind: table
+    alt: "A sorted country column of nine values becomes three pairs: IN with 3, UK with 2, US with 4."
+    caption: "Illustrative: a sorted column of 9 values stored as 3 (value, count) pairs."
+    tables:
+    - title: "run-length encoding of a sorted column"
+      columns: [stored as, values kept]
+      highlight: [values kept]
+      rows:
+      - cells: ["IN IN IN UK UK US US US US", "9 values"]
+      - cells: ["(IN, 3) (UK, 2) (US, 4)", "3 pairs"]
+  predict:
+  - prompt: "Same table as the example, but the report needs 3 of the 10 columns. How many pages does the column layout read?"
+    choices:
+    - "3,000"
+    - "1,000"
+    - "10,000"
+    answer: 0
+    reveal: "Each column is its own run of 1,000 pages in this model, so 3 columns cost 3 x 1,000 = 3,000 pages. The row layout still reads 10,000."
+  - prompt: "A login page runs `SELECT * FROM users WHERE id = 42`. Which layout reads fewer pages?"
+    choices:
+    - "Row layout: one row sits together, so about one page"
+    - "Column layout: columns are smaller"
+    - "They are the same"
+    answer: 0
+    reveal: "A column store must fetch the value for row 42 from every column, so every column costs a page read. Fetching whole rows is the job of a row store."
+
+real_life:
+  use: |-
+    Data warehouses and analytics engines use column layouts, and analytics tools often read **Parquet** files. Many teams keep the app on a row store such as PostgreSQL and copy data into a column store for reports.
+
+    This is why the answer to "is it fast?" depends on the question. A column store is slow at updating one row in place, and a row store is slow at scanning one column over millions of rows.
+  story:
+    label: illustrative
+    text: |-
+      A lending team ran a monthly report on a PostgreSQL table with many columns. The report only needed three of them, but the database read every column's pages, and the app slowed down while it ran.
+
+      They copied the table nightly into a column file and ran the report there. The app database was left to serve customers.
+
+engineer_note: Say "a row store keeps a row together for point reads and writes, a column store keeps a column together so reports read only what they need and compress repeats; I keep the app on the row store and copy to a column store for analytics." The page model here ignores compression, caching and mixed column widths.
+
+checks:
+- prompt: "Your table has 40 columns and a report sums 2 of them over every row. What does a column store save, in this model?"
+  choices:
+  - "It reads about 2 of 40 columns' worth of pages instead of all 40"
+  - "It reads fewer rows"
+  - "Nothing, the same pages are read"
+  answer: 0
+  explanation: A column store still scans every row, so "fewer rows" is tempting. It skips the columns the query does not touch.
+- prompt: "An app updates single customer rows all day. Is a column store the better main database?"
+  choices:
+  - "No, one row change writes into every column, so a row store fits better"
+  - "Yes, columns are always faster"
+  - "Yes, because rows are compressed"
+  answer: 0
+  explanation: Faster for scans sounds like faster overall. Single-row writes and reads are where a row store wins.
+
+deck:
+- level: core
+  question: What is the difference between a row store and a column store?
+  weak: Column stores are newer and faster.
+  s15: "A row store keeps each row together, good for one-record reads and writes. A column store keeps each column together, good for scans over many rows."
+  s45: |-
+    In a row store, all values of a row are stored next to each other, so fetching or updating one row touches little data. In a column store, each column is stored on its own, so a query reads only the columns it uses, and repeated values in a column compress well. The price is that rebuilding one whole row means reading every column.
+  followup:
+    question: Which is PostgreSQL?
+    answer: A row store. Its pages hold whole rows, so a scan of one column still reads the pages of the whole table.
+- level: why
+  question: Why do column stores compress better?
+  weak: They use a better algorithm.
+  s15: "A column holds one type of value, often repeated, so run-length and dictionary encoding work well."
+  s45: |-
+    Values in one column look alike: the same country code, the same status, numbers in a narrow range. Encodings such as run-length (store a value and its count) or a dictionary (store small codes) shrink such data a lot, especially when the column is sorted. A row mixes types and values, so it compresses less.
+  followup:
+    question: What does sorting have to do with it?
+    answer: Sorting puts equal values next to each other, so runs get longer and run-length encoding stores fewer pairs.
+- level: tradeoff
+  question: When do you put analytics on a column store instead of your main database?
+  weak: When the main database is slow.
+  s15: "When reports scan many rows but few columns, and you do not want them to slow down the app."
+  s45: |-
+    Reports over millions of rows and a few columns are exactly what column stores read least for. Running them on the app's row store competes with customer traffic for the same disk and memory. Teams therefore copy data into a column store or warehouse on a schedule or by change stream. The copy is slightly stale, which is usually fine for reports.
+  followup:
+    question: What do you give up?
+    answer: Freshness and simplicity. The copy lags, and you now run and monitor a second system.
+
+resources:
+- title: DuckDB docs, "Why DuckDB"
+  url: https://duckdb.org/why_duckdb
+  kind: docs
+  level: builder
+  minutes: 10
+- title: Apache Parquet documentation
+  url: https://parquet.apache.org/docs/
+  kind: docs
+  level: advanced
+  minutes: 15

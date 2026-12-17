@@ -1,0 +1,209 @@
+slug: lab-pagination-shipments-cursor
+lc: 9853
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: build
+concept:
+  problem_it_solves: "Implement bounded keyset cursor pagination over (created_at, id) using a FastAPI dependency and SQLite so pages never skip tied timestamps or allow unbounded limits."
+  brute_force: "Using unbounded limit and OFFSET without a cursor or tie-breaker."
+  brute_force_complexity: "Scans discarded rows on deep pages, fails on timestamp ties, and lets large limits dump the whole table."
+  key_insight: "Validate limit (1..50) and paired cursor fields in a dependency, then query WHERE (created_at, id) > (:after_ts, :after_id) ORDER BY created_at, id LIMIT :limit + 1."
+  real_world: "Logistics shipment tracking feeds where thousands of events share timestamps and callers scroll forward cleanly."
+statement:
+  clean: |-
+    A logistics shipments service (illustrative) stores shipments in SQLite with an index on `(created_at, id)` where several shipments share the same timestamp. Fill in the `core` slot to implement the pagination dependency and `GET /shipments` route so page sizes stay bounded, optional status filtering works, and cursor paging returns every row in stable order without skips or duplicates.
+  oa_story: |-
+    Illustrative scenario: a logistics dashboard paginated shipments by `created_at` alone and skipped rows whenever multiple carriers logged updates in the same second.
+  trigger_keywords:
+  - "shipments"
+  - "cursor paging"
+  examples:
+  - input: 'GET /shipments?limit=2'
+    output: '200 OK {"items": [...2 items...], "next_cursor": {"after_ts": "2026-01-10", "after_id": 2}}'
+    explanation: Returns the first two shipments ordered by (created_at, id) and a composite cursor for page 2.
+  - input: 'GET /shipments?limit=2&after_ts=2026-01-10&after_id=2'
+    output: '200 OK {"items": [...next 2 items starting at id=3 with same timestamp...], "next_cursor": {...}}'
+    explanation: Keyset comparison (created_at, id) > (after_ts, after_id) keeps tied timestamps in order.
+  constraints:
+  - "limit defaults to 2 and is bounded between 1 and 50 (out-of-range values answer 422)"
+  - "Passing only one of after_ts or after_id answers 422"
+  - "Items are ordered by (created_at, id), never skipping tied timestamps, and an optional status query filter narrows results"
+  - "next_cursor holds {after_ts, after_id} of the last returned item when more rows exist, or null on the final page"
+constraint_quiz:
+  prompt: Why must the SQL filter compare `(created_at, id) > (:after_ts, :after_id)` instead of `created_at > :after_ts`?
+  options:
+  - "Because multiple shipments can share the same `created_at` timestamp, so comparing only `created_at` skips tied rows"
+  - "Because SQLite forbids `>` on text columns alone"
+  - "Because `id` is always larger than `created_at`"
+  answer: 0
+  explanation: "Adding `id` as the second element of the tuple breaks ties deterministically so rows with identical timestamps appear in order across pages."
+pattern_quiz:
+  prompt: How do you know whether to populate `next_cursor` or return `null` without a separate `COUNT(*)` query?
+  options:
+  - "Fetch `limit + 1` rows; if more than `limit` arrive, slice to `limit` and set `next_cursor` from the last item"
+  - "Always set `next_cursor` unless `items` is empty"
+  - "Run `SELECT MAX(id)` on every request"
+  answer: 0
+  explanation: "Fetching `limit + 1` rows tells you in one query whether another page exists while returning at most `limit` items."
+function:
+  name: app
+starter_code: |
+  from fastapi import Depends, FastAPI, HTTPException, Query
+  from sqlalchemy import text
+  import labdb
+
+  app = FastAPI()
+
+
+  # TODO-BEGIN core
+  # TODO: Define CursorParams(limit: 1..50 default 2, after_ts, after_id, status)
+  #       raising 422 on half-specified cursor, and GET /shipments returning {"items", "next_cursor"}.
+  pass
+  # TODO-END core
+hints:
+- "Think about how to validate that `after_ts` and `after_id` are either both provided or both `None`, and how `limit + 1` detects whether another page exists."
+- "Bound the page size with the validation helpers FastAPI gives query parameters, and compare the pair (created_at, id) as a whole when continuing after a cursor; see the Docs tab on Query validations."
+- "Build `CursorParams` with `limit`, `after_ts`, `after_id`, and `status` (raising `HTTPException(422)` if `(after_ts is None) != (after_id is None)`), then query `labdb.SessionLocal()` ordered by `created_at, id` with `LIMIT :lim` (`limit + 1`) and return `{items, next_cursor}`."
+solution:
+  code: |
+    from fastapi import Depends, FastAPI, HTTPException, Query
+    from sqlalchemy import text
+    import labdb
+
+    app = FastAPI()
+
+
+    # TODO-BEGIN core
+    class CursorParams:
+        def __init__(
+            self,
+            limit: int = Query(default=2, ge=1, le=50),
+            after_ts: str | None = None,
+            after_id: int | None = None,
+            status: str | None = None,
+        ):
+            if (after_ts is None) != (after_id is None):
+                raise HTTPException(422, detail="after_ts and after_id must be paired")
+            self.limit, self.after_ts, self.after_id, self.status = limit, after_ts, after_id, status
+
+
+    @app.get("/shipments")
+    def list_shipments(p: CursorParams = Depends()):
+        clauses, params = [], {"lim": p.limit + 1}
+        if p.status is not None:
+            clauses.append("status = :status")
+            params["status"] = p.status
+        if p.after_ts is not None:
+            clauses.append("(created_at, id) > (:after_ts, :after_id)")
+            params.update({"after_ts": p.after_ts, "after_id": p.after_id})
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"SELECT id, carrier, status, created_at FROM shipments {where} ORDER BY created_at, id LIMIT :lim"
+        with labdb.SessionLocal() as s:
+            rows = [dict(r) for r in s.execute(text(sql), params).mappings().all()]
+        has_more = len(rows) > p.limit
+        items = rows[: p.limit]
+        nxt = {"after_ts": items[-1]["created_at"], "after_id": items[-1]["id"]} if has_more and items else None
+        return {"items": items, "next_cursor": nxt}
+    # TODO-END core
+  explanation: "`CursorParams` bounds `limit` via `Query(ge=1, le=50)` and rejects partial cursors with `422`, while the keyset `WHERE (created_at, id) > ... ORDER BY created_at, id LIMIT :lim` fetches `limit + 1` rows to compute `next_cursor` cleanly."
+  time: O(1)
+  space: O(limit)
+pitch_script: "I implemented `CursorParams` as a FastAPI dependency to cap `limit` at 50 and enforce paired `(after_ts, after_id)` cursors, then queried SQLite with `(created_at, id) > (:after_ts, :after_id) ORDER BY created_at, id LIMIT limit + 1` so tied timestamps never skip and no extra `COUNT(*)` is needed."
+twist:
+  lc: 9854
+  title: Review a multi-tenant SaaS audit-log PR with unbounded limit and unordered offset paging
+  why: Switching to PR review trains spotting the exact pagination bugs that cause OOMs and duplicate rows.
+lab:
+  domain: logistics shipments
+  fixtures: [sqlite]
+  schema_sql: |
+    CREATE TABLE shipments (
+        id INTEGER PRIMARY KEY,
+        carrier TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    CREATE INDEX idx_shipments_created_id ON shipments (created_at, id);
+  seed_sql: |
+    INSERT INTO shipments (id, carrier, status, created_at) VALUES
+      (1, 'fast', 'delivered', '2026-01-09'),
+      (2, 'air',  'in_transit', '2026-01-10'),
+      (3, 'rail', 'in_transit', '2026-01-10'),
+      (4, 'fast', 'in_transit', '2026-01-11'),
+      (5, 'air',  'delivered', '2026-01-12');
+  rules: []
+  scenarios:
+  - name: cursor traverses tied timestamps cleanly
+    steps:
+    - request:
+        method: GET
+        path: /shipments
+        params: {limit: "2"}
+      expect:
+        status: 200
+        json_equals:
+          items:
+          - {id: 1, carrier: fast, status: delivered, created_at: "2026-01-09"}
+          - {id: 2, carrier: air, status: in_transit, created_at: "2026-01-10"}
+          next_cursor: {after_ts: "2026-01-10", after_id: 2}
+    - request:
+        method: GET
+        path: /shipments
+        params: {limit: "2", after_ts: "2026-01-10", after_id: "2"}
+      expect:
+        status: 200
+        json_equals:
+          items:
+          - {id: 3, carrier: rail, status: in_transit, created_at: "2026-01-10"}
+          - {id: 4, carrier: fast, status: in_transit, created_at: "2026-01-11"}
+          next_cursor: {after_ts: "2026-01-11", after_id: 4}
+    - request:
+        method: GET
+        path: /shipments
+        params: {limit: "2", after_ts: "2026-01-11", after_id: "4"}
+      expect:
+        status: 200
+        json_equals:
+          items:
+          - {id: 5, carrier: air, status: delivered, created_at: "2026-01-12"}
+          next_cursor: null
+  - name: status filter narrows cursor pages
+    steps:
+    - request:
+        method: GET
+        path: /shipments
+        params: {status: in_transit, limit: "2"}
+      expect:
+        status: 200
+        json_equals:
+          items:
+          - {id: 2, carrier: air, status: in_transit, created_at: "2026-01-10"}
+          - {id: 3, carrier: rail, status: in_transit, created_at: "2026-01-10"}
+          next_cursor: {after_ts: "2026-01-10", after_id: 3}
+    - request:
+        method: GET
+        path: /shipments
+        params: {status: in_transit, limit: "2", after_ts: "2026-01-10", after_id: "3"}
+      expect:
+        status: 200
+        json_equals:
+          items:
+          - {id: 4, carrier: fast, status: in_transit, created_at: "2026-01-11"}
+          next_cursor: null
+  - name: excessive limit is rejected with 422
+    steps:
+    - request:
+        method: GET
+        path: /shipments
+        params: {limit: "200"}
+      expect:
+        status: 422
+  - name: half cursor is rejected with 422
+    hidden: true
+    steps:
+    - request:
+        method: GET
+        path: /shipments
+        params: {after_ts: "2026-01-10"}
+      expect:
+        status: 422

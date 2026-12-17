@@ -1,3 +1,8 @@
+import type { DocsCardView } from '../components/lab/DocsDrawer'
+import type { HttpEntry, LabScenarioView } from '../components/lab/HttpResultPanel'
+import type { RawProblem } from '../components/lab/labResult'
+import type { PrBugSpec } from '../components/lab/prReview'
+
 export type Difficulty = 'Easy' | 'Medium' | 'Hard'
 export type Rust = 'fresh' | 'dusty' | 'rusting' | 'rusted' | null
 export type Status = 'new' | 'in_progress' | 'solved' | 'review_due'
@@ -166,7 +171,8 @@ export interface QuestionContent {
   constraint_quiz: Quiz
   /** Step 1: how many steps the simple way takes at the biggest input (Python does ~10^7 per second). */
   speed_check?: { steps: number; note?: string | null }
-  scale?: { n: number; count_n: number; n_name?: string | null } | null
+  /** The big test. make, limit and seed are read by the runner (harness.run_scale). */
+  scale?: { n: number; count_n: number; n_name?: string | null; make?: string; limit?: number; seed?: number } | null
   ladder?: LadderRung[]
   pattern_quiz: Quiz
   function: FunctionSpec
@@ -269,6 +275,23 @@ export interface Pitch {
   updated_at?: string | null
 }
 
+export interface LabView {
+  kind: 'build' | 'review'
+  domain: string
+  fixtures: string[]
+  scenarios: LabScenarioView[]
+  rules: string[]
+  slots: Array<{ id: string; index: number }>
+  bugs: PrBugSpec[] | null
+  base_code?: string | null
+}
+
+export interface LabContextView {
+  lesson_id: string
+  role: 'transfer' | 'review'
+  docs_card: DocsCardView | null
+}
+
 export interface QuestionDetail extends QuestionSummary {
   world_name: string
   world_total: number
@@ -280,6 +303,8 @@ export interface QuestionDetail extends QuestionSummary {
   required_lessons: Array<{ id: string; title: string; mastered: boolean }>
   /** Python lessons that list this question as practice. Optional reading, never a lock. */
   python_lessons?: Array<{ id: string; title: string }>
+  lab_view?: LabView | null
+  lab_context?: LabContextView | null
 }
 
 export interface RunError {
@@ -296,6 +321,9 @@ export interface TestResult {
   error: RunError | null
   stdout: string
   runtime_ms: number
+  problems?: RawProblem[]
+  heartbeat?: { ticks: number; needed: number } | null
+  http?: HttpEntry[]
 }
 
 // ---- Trace (see backend/app/runner/harness.py) ----
@@ -329,7 +357,8 @@ export interface TraceFrame {
 }
 
 export interface TraceStep {
-  event: 'call' | 'line' | 'return' | 'exception' | 'pipeline_step'
+  /** suspend and resume: an await or a yield pausing and picking up again (trace engine v2). */
+  event: 'call' | 'line' | 'return' | 'exception' | 'pipeline_step' | 'suspend' | 'resume'
   line: number
   func: string
   depth: number
@@ -340,6 +369,10 @@ export interface TraceStep {
   exception?: string
   /** On call events: the function's parameter names (excludes closure variables). */
   params?: string[]
+  /** Trace engine v2: `main`, `task:<name>` or `thread:<name>`. */
+  lane?: string
+  /** Trace engine v2: the exception that ended this frame, on a return event. */
+  raised?: string
   sql_state?: any
   df_state?: any
   concurrency_state?: any
@@ -360,6 +393,20 @@ export interface Trace {
   }>
   truncated: boolean
   error: RunError | null
+  /** Trace engine v2 (practical runs): lanes in order, their labels, and what was printed. */
+  type?: string
+  /** Why a truncated trace stopped: the step cap or the time limit. */
+  stopped?: 'steps' | 'time' | null
+  lanes?: string[]
+  lane_labels?: Record<string, string>
+  output?: TraceOutputLine[]
+}
+
+export interface TraceOutputLine {
+  /** Number of steps recorded before this text was printed. */
+  step: number
+  lane: string
+  text: string
 }
 
 export interface RunResult {
@@ -375,6 +422,7 @@ export interface RunResult {
   custom: boolean
   /** The big generated test and the estimated growth (only when every normal test passed). */
   scale?: ScaleResult | null
+  unlocked_lessons?: string[]
 }
 
 export interface ScaleResult {

@@ -1,0 +1,258 @@
+slug: lab-rate-limit-pr-saas
+lc: 9832
+citadel_id: backend_apis
+runner_type: fastapi_lab
+kind: review
+concept:
+  problem_it_solves: "Spot and fix three rate-limiter regressions in a multi-tenant SaaS PR: a non-atomic get/set race, a global path-only key, and a 429 missing Retry-After."
+  brute_force: "Testing only single-tenant sequential happy paths against a PR."
+  brute_force_complexity: "Allows concurrent bursts to exceed the cap, lets one tenant exhaust everyone's quota, and omits backoff headers."
+  key_insight: "Key by tenant (`rl:{tenant}`), update atomically with an `INCR` + `EXPIRE NX` pipeline, and return `Retry-After` on 429."
+  real_world: "Multi-tenant SaaS export and reporting APIs where per-tenant quotas isolate noisy neighbors."
+statement:
+  clean: |-
+    An AI-assisted pull request adds a per-tenant rate limit to a multi-tenant SaaS export endpoint (illustrative). Read the diff, mark what looks risky, then patch the file so every check passes.
+  oa_story: |-
+    Illustrative PR review: an AI assistant refactored a SaaS `/export` endpoint, dropped `X-Tenant` from the Redis key, switched an atomic pipeline to `get`/`set`, and removed the `Retry-After` header. Fix all three regressions.
+  trigger_keywords:
+  - "per-tenant rate limit"
+  - "multi-tenant"
+  examples:
+  - input: '10 concurrent POST /export requests with X-Tenant: tenant-a'
+    output: '3 return 201, 7 return 429 with Retry-After'
+    explanation: Tenant keys isolate quotas and atomic increments stop burst overruns.
+  constraints:
+  - "A burst of 10 at once lets exactly 3 through"
+  - "One tenant using up its limit does not affect other tenants"
+  - "A 429 tells the client when to retry"
+constraint_quiz:
+  prompt: What happens in a multi-tenant SaaS API when the rate-limit key is `rl:/export` without the tenant ID?
+  options:
+  - One tenant sending 4 exports exhausts the limit and returns 429 for every other tenant
+  - Redis rejects colons or slashes in keys
+  - Each tenant gets 3 requests anyway because FastAPI isolates headers
+  answer: 0
+  explanation: Without the tenant ID in the Redis key, all tenants share one counter and starve each other.
+pattern_quiz:
+  prompt: Why must HTTP 429 responses carry a `Retry-After` header?
+  options:
+  - To tell callers how many seconds to wait before retrying instead of hammering the endpoint blindly
+  - Because Starlette drops 429 responses without headers
+  - Because Redis requires `Retry-After` to expire keys
+  answer: 0
+  explanation: "`Retry-After` communicates the remaining window TTL so well-behaved clients back off."
+function:
+  name: app
+starter_code: |
+  import redis.asyncio as redis
+  from fastapi import Depends, FastAPI, Header, HTTPException, Request
+
+  app = FastAPI()
+  r = redis.Redis(decode_responses=True)
+  LIMIT = 3
+  WINDOW = 60
+
+
+  async def tenant_rate_limit(
+      request: Request,
+      x_tenant: str = Header(..., alias="X-Tenant"),
+  ) -> int:
+      key = f"rl:{request.url.path}"
+      raw = await r.get(key)
+      count = int(raw or 0) + 1
+      await r.set(key, count, ex=WINDOW)
+      if count > LIMIT:
+          raise HTTPException(429, detail="tenant rate limit exceeded")
+      return count
+
+
+  @app.post("/export", status_code=201)
+  async def export_data(_: int = Depends(tenant_rate_limit)):
+      return {"status": "queued"}
+hints:
+- "Run the checks: each failing name is one broken guarantee."
+- "Two of the bugs are about the Redis key and how the counting is done; one is about the response headers."
+- "Count with one atomic command instead of read-then-write, build the key from the tenant, and add Retry-After from the key's remaining TTL."
+solution:
+  code: |
+    import redis.asyncio as redis
+    from fastapi import Depends, FastAPI, Header, HTTPException, Request
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    LIMIT = 3
+    WINDOW = 60
+
+
+    async def tenant_rate_limit(
+        request: Request,
+        x_tenant: str = Header(..., alias="X-Tenant"),
+    ) -> int:
+        key = f"rl:{x_tenant}"
+        async with r.pipeline(transaction=True) as pipe:
+            pipe.incr(key)
+            pipe.expire(key, WINDOW, nx=True)
+            count, _ = await pipe.execute()
+        if count > LIMIT:
+            ttl = await r.ttl(key)
+            retry_after = ttl if ttl > 0 else WINDOW
+            raise HTTPException(
+                status_code=429,
+                detail="tenant rate limit exceeded",
+                headers={"Retry-After": str(retry_after)},
+            )
+        return count
+
+
+    @app.post("/export", status_code=201)
+    async def export_data(_: int = Depends(tenant_rate_limit)):
+        return {"status": "queued"}
+  explanation: "Scoping the key by `x_tenant`, counting atomically via `pipeline` `incr` + `expire(..., nx=True)`, and returning `Retry-After` on 429 fixes all three bugs."
+  time: O(1)
+  space: O(1)
+pitch_script: "I fixed three defects in the rate-limiter PR: scoped the Redis key to `rl:{x_tenant}` instead of the shared route path, replaced the `get`/`set` race with an atomic `incr` + `expire(nx=True)` pipeline, and added the `Retry-After` header to the 429 exception."
+twist:
+  lc: 9831
+  title: Build a fintech wallet transfer limiter resistant to concurrent bursts and dropped EXPIRE faults
+  why: Switching from reviewing a SaaS PR to building a fault-tolerant limiter proves mastery of atomic Redis state updates.
+review:
+  base_code: |
+    import redis.asyncio as redis
+    from fastapi import Depends, FastAPI, Header, HTTPException, Request
+
+    app = FastAPI()
+    r = redis.Redis(decode_responses=True)
+    LIMIT = 3
+    WINDOW = 60
+
+
+    async def tenant_rate_limit(
+        request: Request,
+        x_tenant: str = Header(..., alias="X-Tenant"),
+    ) -> int:
+        key = f"rl:{x_tenant}"
+        async with r.pipeline(transaction=True) as pipe:
+            pipe.incr(key)
+            pipe.expire(key, WINDOW, nx=True)
+            count, _ = await pipe.execute()
+        if count > LIMIT:
+            ttl = await r.ttl(key)
+            retry_after = ttl if ttl > 0 else WINDOW
+            raise HTTPException(
+                status_code=429,
+                detail="tenant rate limit exceeded",
+                headers={"Retry-After": str(retry_after)},
+            )
+        return count
+
+
+    @app.post("/export", status_code=201)
+    async def export_data(_: int = Depends(tenant_rate_limit)):
+        return {"status": "queued"}
+bugs:
+- line: 14
+  label: Key uses route path instead of X-Tenant, sharing one quota across tenants
+  fails: tenants are independent
+- line: 15
+  label: Non-atomic r.get followed by r.set allows burst overrun
+  fails: burst lets exactly three through
+- line: 19
+  label: HTTPException(429) omits Retry-After header
+  fails: fourth is 429 with Retry-After
+lab:
+  domain: multi-tenant SaaS API
+  fixtures:
+  - fake_redis
+  rules: []
+  scenarios:
+  - name: burst lets exactly three through
+    concurrent: 10
+    status_counts: {"201": 3, "429": 7}
+    redis_ttl: {"rl:tenant-a": 60}
+    steps:
+    - request:
+        method: POST
+        path: /export
+        headers: {X-Tenant: tenant-a}
+      expect:
+        status_in: [201, 429]
+  - name: fourth is 429 with Retry-After
+    steps:
+    - request:
+        method: POST
+        path: /export
+        headers: {X-Tenant: tenant-a}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /export
+        headers: {X-Tenant: tenant-a}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /export
+        headers: {X-Tenant: tenant-a}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /export
+        headers: {X-Tenant: tenant-a}
+      expect:
+        status: 429
+        headers: {Retry-After: "60"}
+  - name: tenants are independent
+    steps:
+    - request:
+        method: POST
+        path: /export
+        headers: {X-Tenant: tenant-a}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /export
+        headers: {X-Tenant: tenant-a}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /export
+        headers: {X-Tenant: tenant-a}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /export
+        headers: {X-Tenant: tenant-a}
+      expect: {status: 429}
+    - request:
+        method: POST
+        path: /export
+        headers: {X-Tenant: tenant-b}
+      expect: {status: 201}
+  - name: limit resets after the window
+    hidden: true
+    steps:
+    - request:
+        method: POST
+        path: /export
+        headers: {X-Tenant: tenant-a}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /export
+        headers: {X-Tenant: tenant-a}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /export
+        headers: {X-Tenant: tenant-a}
+      expect: {status: 201}
+    - request:
+        method: POST
+        path: /export
+        headers: {X-Tenant: tenant-a}
+      expect: {status: 429}
+    - advance: 61
+    - request:
+        method: POST
+        path: /export
+        headers: {X-Tenant: tenant-a}
+      expect: {status: 201}
