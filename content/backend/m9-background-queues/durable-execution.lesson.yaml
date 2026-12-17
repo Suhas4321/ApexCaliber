@@ -249,3 +249,116 @@ practice:
   labs:
     transfer: lab-durable-payout-workflow
     review: lab-durable-pr-loan
+format: v3.1
+worked_scenario:
+  domain: craft marketplace payout
+  story:
+    label: illustrative
+    text: |-
+      A craft marketplace paid its sellers in three steps: a fraud check, a debit from the buyer and a credit to the seller. A worker died after the debit, and the retry started the payout again from the top.
+
+      The program below crashes the payout after the debit, then restarts it without and with the saved step history.
+  goal: "Crash a three-step payout after the debit, then restart it once from line 1 and once by replaying the saved history."
+  code: |-
+    def replayer(history, effects):   # history: durable storage
+        pos = [0]
+        def step(name, what):
+            i, pos[0] = pos[0], pos[0] + 1
+            if i < len(history):                 # replay
+                if history[i][0] != name:
+                    raise RuntimeError("non-deterministic workflow")
+                return history[i][1]             # saved result
+            effects.append(what)                 # the real call
+            history.append([name, f"ok: {what}"])  # record it
+            return history[i][1]
+        return step
+
+    def payout(step, crash):
+        step("check", "fraud check")
+        step("debit", "debit buyer 40")
+        if crash:
+            raise ConnectionError("worker lost")
+        step("credit", "credit seller 40")
+
+    def run(keep_history):
+        history, effects = [], []     # effects: calls that ran
+        try:
+            payout(replayer(history, effects), crash=True)
+        except ConnectionError:               # a new worker starts
+            restart = history if keep_history else []
+        payout(replayer(restart, effects), crash=False)
+        return effects
+
+    def main():
+        return {"restart from line 1": run(False),
+                "replay from history": run(True)}
+
+  walkthrough:
+  - line: 1
+    note: "`history` is the saved list of finished steps. A real engine keeps it in a database; here it is a list handed to the next run."
+  - line: 5
+    note: "On replay, `step` returns the saved result instead of calling out again. The name must match, or the workflow has changed its steps."
+  - line: 9
+    note: "Only a step past the end of the history makes the real call, then records `[name, result]` for the next replay."
+  - line: 17
+    note: "The crash comes after the debit, so the history holds `check` and `debit` but no `credit`."
+  - line: 26
+    note: "Without history the new worker starts from line 1: it runs the fraud check again and debits the buyer a second time."
+  - line: 31
+    note: "With history it replays the two saved steps and makes only the credit call: three calls in all and one debit."
+practice_scenario:
+  domain: drone delivery route plan
+  story:
+    label: illustrative
+    text: |-
+      A delivery service plans each drone flight as a workflow of named steps. After a code change, a restarted flight called its steps in a new order and reused saved results for the wrong steps.
+  task: |-
+    Write `replay(history, steps)`. `history` holds the saved `[name, result]` pairs in order, and `steps` are the step names the workflow calls this time. Return `"saved"` or `"run"` for each step.
+
+    A step is `"saved"` when the history has an entry at that position with the same name, and `"run"` when the history has ended. If the name differs, add `"mismatch"` and stop.
+  function:
+    name: replay
+    params: [history, steps]
+  starter: |-
+    def replay(history, steps):
+        out = []
+        for i, name in enumerate(steps):
+            if i >= len(history):
+                out.append("run")
+            else:
+                out.append("saved")
+        return out
+  tests:
+  - name: a fresh run runs every step
+    args: [[], ["plan", "load", "fly"]]
+    expected: ["run", "run", "run"]
+  - name: saved steps are not run again
+    args: [[["plan", "route A"], ["load", "ok"]], ["plan", "load", "fly"]]
+    expected: ["saved", "saved", "run"]
+  - name: a new first step stops the replay
+    args: [[["plan", "route A"]], ["weather", "plan"]]
+    expected: ["mismatch"]
+  - name: a mismatch after a match
+    args: [[["plan", "route A"], ["load", "ok"]], ["plan", "fly", "land"]]
+    expected: ["saved", "mismatch"]
+  - name: a full history replays every step
+    args: [[["plan", "route A"], ["load", "ok"]], ["plan", "load"]]
+    expected: ["saved", "saved"]
+  - name: no steps
+    args: [[], []]
+    expected: []
+  hints:
+  - "Compare `history[i][0]` with the step's name before you use the saved entry."
+  - "Use `break` after `\"mismatch\"` so the steps after it get nothing."
+  solution: |-
+    def replay(history, steps):
+        out = []
+        for i, name in enumerate(steps):
+            if i >= len(history):
+                out.append("run")
+            elif history[i][0] == name:
+                out.append("saved")
+            else:
+                out.append("mismatch")
+                break
+        return out
