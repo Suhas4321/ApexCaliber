@@ -1187,7 +1187,7 @@ def test_genai_m9_prompt_cache_prices_the_prefix_and_expires_after_a_gap():
     # 7 full prefixes against 2 writes and 5 reads; first token at 420 ms, last at 6,400 ms
     assert _genai_retro_result(m9, "cost-latency") == [42000, 18000, [420, 6400]]
     cl = _genai_retro_worked(m9, "cost-latency")
-    assert cl["prefix_cost"]([0, 5], True) == 7500 + 600        # exactly 5 minutes later still hits
+    assert cl["prefix_cost"]([0, 5], True) == 7500 + 600        # this program counts exactly 5 minutes as a hit
     assert cl["prefix_cost"]([0, 6], True) == 7500 * 2          # 6 minutes later, written again
     assert cl["prefix_cost"]([], True) == 0
     assert cl["reply_times"](400, 1, 20) == [420, 420]          # a one-token reply: first is last
@@ -1246,14 +1246,16 @@ GENAI_RETRO_BAD = [
     ("m7-evals-reliability-safety", "rag-metrics", "def context_precision(ranked, relevant):\n    return 1 / len(ranked)"),  # ZeroDivisionError
     ("m7-evals-reliability-safety", "prompt-injection", "def safe_link(url, allowed):\n    return url.hostname"),  # AttributeError
     ("m7-evals-reliability-safety", "evals", "def compare(old, new):\n    return old + new"),  # TypeError
-    ("m9-production-scale", "cost-latency", ""),                                            # empty code
-    ("m9-production-scale", "cost-latency", "def cache_plan(requests):\n    return ['café', 'ß']"),  # non-ASCII
-    ("m9-production-scale", "cost-latency", "def cache_plan(requests):\n    return requests[0][1].lower()"),  # IndexError on []
-    ("m9-production-scale", "cost-latency", "def cache_plan(requests):\n    return {requests: 1}"),  # TypeError: unhashable
     ("m8-customising-models", "lora-qlora", ""),                                            # empty code
     ("m8-customising-models", "lora-qlora", "def max_rank(d, matrices, budget_bytes, bytes_per_number):\n    return 'ранг'"),  # non-ASCII
     ("m8-customising-models", "lora-qlora", "def max_rank(d, matrices, budget_bytes, bytes_per_number):\n    return d + 'x'"),  # TypeError
     ("m8-customising-models", "lora-qlora", "def max_rank(d, matrices, budget_bytes, bytes_per_number):\n    r = 1\n    while True:\n        r *= 2"),  # never returns
+    ("m9-production-scale", "cost-latency", ""),                                            # empty code
+    ("m9-production-scale", "cost-latency", "def cache_plan(requests):\n    return ['café', 'ß']"),  # non-ASCII
+    ("m9-production-scale", "cost-latency", "def cache_plan(requests):\n    return requests[0][1].lower()"),  # IndexError on []
+    ("m9-production-scale", "cost-latency", "def cache_plan(requests):\n    return {requests: 1}"),  # TypeError: unhashable
+    ("m9-production-scale", "cost-latency", "def cache_plan(requests)\n    return [0, 0]"),     # SyntaxError
+    ("m9-production-scale", "cost-latency", "def cache_plan(requests):\n    while True:\n        pass"),  # never returns
 ]
 
 
