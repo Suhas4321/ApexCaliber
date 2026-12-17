@@ -461,6 +461,55 @@ STORY_ID_SNAPSHOTS: dict[int, dict[str, list[str]]] = {
         ],
         "alien-dictionary": ["alien-dictionary-1", "alien-dictionary-2", "alien-dictionary-3"],
     },
+    11: {
+        "assign-cookies": ["asck-overprovisioned-starve", "asck-unsorted-scan-wrong", "asck-exchange-win"],
+        "maximum-subarray": ["maxsub-zero-seed-bug", "maxsub-prefix-quad-wrong", "maxsub-streaming-win"],
+        "jump-game": ["jg1-deadzone-scan-bug", "jg1-memo-timeout-wrong", "jg1-backward-shrink-win"],
+        "jump-game-ii": ["jg2-phantom-last-hop-bug", "jg2-greedy-value-wrong", "jg2-implicit-bfs-win"],
+        "gas-station": ["gas-step-one-timeout", "gas-no-global-check-wrong", "gas-single-pass-win"],
+        "merge-intervals": ["mgiv-unsorted-feed-bug", "mgiv-overwrite-end-wrong", "mgiv-sort-sweep-win"],
+        "insert-interval": ["insiv-tail-drop-bug", "insiv-touching-semantic-wrong", "insiv-three-phase-win"],
+        "non-overlapping-intervals": [
+            "noiv-strict-touch-bug", "noiv-sort-start-wrong", "noiv-complement-win",
+        ],
+        "minimum-number-of-arrows-to-burst-balloons": [
+            "mnab-zero-sentinel-bug", "mnab-sort-start-wrong", "mnab-deadline-batch-win",
+        ],
+    },
+    12: {
+        "climbing-stairs": ["clst-lru-self-leak-bug", "clst-full-array-wrong", "clst-rolling-win"],
+        "min-cost-climbing-stairs": [
+            "mccs-last-stair-bug", "mccs-recursion-limit-wrong", "mccs-nonmutating-win",
+        ],
+        "house-robber": ["hr1-odd-even-bug", "hr1-dp1-base-wrong", "hr1-two-scalar-win"],
+        "house-robber-ii": ["hr2-singleton-slice-bug", "hr2-3d-state-wrong", "hr2-symm-split-win"],
+        "unique-paths": ["upath-shallow-row-bug", "upath-comb-only-wrong", "upath-rolling-row-win"],
+        "coin-change": ["cc1-greedy-trap-bug", "cc1-neg-sentinel-wrong", "cc1-range-guard-win"],
+        "coin-change-ii": ["cc2-loop-flip-bug", "cc2-backward-01-wrong", "cc2-canonical-sweep-win"],
+        "longest-increasing-subsequence": [
+            "lis-bisect-right-bug", "lis-tails-literal-wrong", "lis-patience-win",
+        ],
+        "word-break": ["wbrk-greedy-prefix-bug", "wbrk-list-scan-wrong", "wbrk-len-cap-win"],
+        "partition-equal-subset-sum": ["pess-forward-loop-bug", "pess-odd-total-wrong", "pess-bitset-win"],
+        "target-sum": ["tsum-zero-item-bug", "tsum-negative-index-wrong", "tsum-algebra-win"],
+        "longest-common-subsequence": ["lcs-unpadded-wrap-bug", "lcs-1d-overwrite-wrong", "lcs-min-dim-win"],
+        "best-time-to-buy-and-sell-stock-with-cooldown": [
+            "stcd-inplace-overwrite-bug", "stcd-greedy-peaks-wrong", "stcd-fsm-win",
+        ],
+        "edit-distance": ["edist-cur0-rollover-bug", "edist-zero-index-wrong", "edist-tworow-win"],
+        "maximum-product-subarray": [
+            "maximum-product-subarray-1", "maximum-product-subarray-2", "maximum-product-subarray-3",
+        ],
+        "longest-palindromic-subsequence": [
+            "longest-palindromic-subsequence-1", "longest-palindromic-subsequence-2",
+            "longest-palindromic-subsequence-3",
+        ],
+        "distinct-subsequences": [
+            "distinct-subsequences-1", "distinct-subsequences-2", "distinct-subsequences-3",
+        ],
+        "interleaving-string": ["interleaving-string-1", "interleaving-string-2", "interleaving-string-3"],
+        "burst-balloons": ["burst-balloons-1", "burst-balloons-2", "burst-balloons-3"],
+    },
     43: {
         "reverse-a-number": [],
         "palindrome-string": [],
@@ -488,6 +537,33 @@ STORY_ID_SNAPSHOTS: dict[int, dict[str, list[str]]] = {
         "number-pyramid": [],
         "hollow-square-pattern": [],
         "leap-year": [],
+    },
+    44: {
+        "implement-trie-prefix-tree": [
+            "implement-trie-prefix-tree-1", "implement-trie-prefix-tree-2", "implement-trie-prefix-tree-3",
+        ],
+        "design-add-and-search-words-data-structure": [
+            "design-add-and-search-words-data-structure-1", "design-add-and-search-words-data-structure-2",
+            "design-add-and-search-words-data-structure-3",
+        ],
+        "word-search-ii": ["word-search-ii-1", "word-search-ii-2", "word-search-ii-3"],
+    },
+    45: {
+        "single-number": ["single-number-1", "single-number-2", "single-number-3"],
+        "number-of-1-bits": ["number-of-1-bits-1", "number-of-1-bits-2", "number-of-1-bits-3"],
+        "counting-bits": ["counting-bits-1", "counting-bits-2", "counting-bits-3"],
+        "missing-number": ["missing-number-1", "missing-number-2", "missing-number-3"],
+        "reverse-bits": ["reverse-bits-1", "reverse-bits-2", "reverse-bits-3"],
+        "sum-of-two-integers": ["sum-of-two-integers-1", "sum-of-two-integers-2", "sum-of-two-integers-3"],
+    },
+    46: {
+        "rotate-image": ["rotate-image-1", "rotate-image-2", "rotate-image-3"],
+        "spiral-matrix": ["spiral-matrix-1", "spiral-matrix-2", "spiral-matrix-3"],
+        "set-matrix-zeroes": ["set-matrix-zeroes-1", "set-matrix-zeroes-2", "set-matrix-zeroes-3"],
+        "pascals-triangle": ["pascals-triangle-1", "pascals-triangle-2", "pascals-triangle-3"],
+        "powx-n": ["powx-n-1", "powx-n-2", "powx-n-3"],
+        "plus-one": ["plus-one-1", "plus-one-2", "plus-one-3"],
+        "happy-number": ["happy-number-1", "happy-number-2", "happy-number-3"],
     },
 }
 
