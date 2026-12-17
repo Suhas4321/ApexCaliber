@@ -572,3 +572,48 @@ def test_m6_practice_runs_bad_answers_are_results(client, slug, code):
     r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
     assert r.status_code == 200, r.text
     assert r.json()["passed"] is False
+
+
+CACHING = CONTENT / "backend/m7-caching"
+M7_V3_1 = ["cache-aside", "stampede-and-ttl"]
+
+
+def _m7_result(slug: str):
+    return _plain(json.loads(trace_path(CACHING / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_m7_worked_programs_end_with_the_results_the_lessons_describe():
+    # [row, SQL reads]: miss, hit, other city, miss after DEL, missing row not cached,
+    # new row read at once, expiry after the 300 s TTL
+    assert _m7_result("cache-aside") == [
+        [{"bikes": 4}, 1], [{"bikes": 4}, 0], [{"bikes": 9}, 1], [{"bikes": 2}, 1],
+        [None, 1], [{"bikes": 6}, 1], [{"bikes": 2}, 1]]
+    # five concurrent misses: five loads without the lock, one with it
+    assert _m7_result("stampede-and-ttl") == {
+        "plain": 5, "single flight": 1, "jittered ttls": [65, 62, 66, 70, 60]}
+
+
+@pytest.mark.parametrize("slug", M7_V3_1)
+def test_m7_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((CACHING / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("cache-aside", ""),                                                             # empty code
+    ("stampede-and-ttl", "def db_calls(arrivals, load_time, single_flight):\n    return 'ロード'"),  # non-ASCII
+    ("cache-aside", "def db_reads(events, ttl):\n    return events + 1"),           # TypeError
+    ("stampede-and-ttl", "def db_calls(arrivals, load_time, single_flight):\n    return 1 / 0"),  # ZeroDivisionError
+    ("cache-aside", "def db_reads(events, ttl)\n    return 0"),                     # SyntaxError
+])
+def test_m7_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((CACHING / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
