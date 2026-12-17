@@ -271,3 +271,118 @@ practice:
   labs:
     transfer: lab-refresh-wallet-mobile
     review: lab-refresh-pr-cloud
+format: v3.1
+worked_scenario:
+  domain: podcast app
+  story:
+    label: illustrative
+    text: |-
+      Malware copied a podcast app's refresh token from a user's laptop. The thief refreshed first, so the real app's token was the one refused, and the user just signed in again.
+
+      The program below replays that order against a server with rotation only and one that also detects reuse.
+  goal: "A thief refreshes with a copied token before the real app does, under rotation only and with reuse detection."
+  code: |-
+    from hashlib import sha256
+
+    def h(token):
+        return sha256(token.encode()).hexdigest()
+
+    def server(detect):
+        rows = {h("R1"): {"used": False, "n": 1}}
+        family = {"revoked": False}
+        def refresh(token):
+            row = rows.get(h(token))      # only hashes are stored
+            if row is None or family["revoked"]:
+                return 400, None
+            if row["used"]:
+                if detect:
+                    family["revoked"] = True
+                return 400, None
+            row["used"] = True
+            new = f"R{row['n'] + 1}"
+            rows[h(new)] = {"used": False, "n": row["n"] + 1}
+            return 200, new
+        return refresh
+
+    def thief_first(detect):
+        refresh = server(detect)
+        first, thief = refresh("R1")  # the copy is used first
+        real, _ = refresh("R1")       # the real app comes back
+        nxt, _ = refresh(thief)       # the thief refreshes again
+        return {"thief": first, "real app": real, "thief next": nxt}
+
+    def main():
+        return {"rotation only": thief_first(False),
+                "with detection": thief_first(True)}
+
+  walkthrough:
+  - line: 10
+    note: "The store holds only SHA-256 hashes, so a leaked table has no working tokens. The lookup hashes what the client sent."
+  - line: 13
+    note: "A token marked used came back, so two parties hold copies. The server can't tell which one is honest."
+  - line: 15
+    note: "With detection on, the whole family is revoked, including the newest token, which the thief holds."
+  - line: 17
+    note: "A good refresh marks the old token used but keeps its row. That row is what lets a later replay be recognised."
+  - line: 25
+    note: "The thief refreshes first with its copy of `R1` and gets `R2`, as in the lesson's thief-first scenario."
+  - line: 32
+    note: "Both servers refuse the real app's `R1` with `400`. Only detection also refuses the thief's next refresh; rotation alone lets the thief go on."
+practice_scenario:
+  domain: smart home app
+  story:
+    label: illustrative
+    text: |-
+      A smart home app's security team wants a quick model of its token server for tests. Each test lists the refresh tokens the server receives.
+  task: |-
+    Write `replay(tokens)`. Sign-in issued `"R1"`, and `tokens` lists the refresh tokens that arrive, in order.
+
+    While the family is live, the current token gets `200` and is replaced: `R1` by `R2`, and so on. A token already used revokes the family. Every other request gets `400`, and you return the list of codes.
+  function:
+    name: replay
+    params: [tokens]
+  starter: |-
+    def replay(tokens):
+        current, n, codes = "R1", 1, []
+        for token in tokens:
+            if token == current:
+                n += 1
+                current = f"R{n}"
+                codes.append(200)
+            else:
+                codes.append(400)
+        return codes
+  tests:
+  - name: normal use
+    args: [["R1", "R2", "R3"]]
+    expected: [200, 200, 200]
+  - name: an old token comes back later
+    args: [["R1", "R2", "R1", "R3"]]
+    expected: [200, 200, 400, 400]
+  - name: the thief refreshes first
+    args: [["R1", "R1", "R2"]]
+    expected: [200, 400, 400]
+  - name: unknown tokens don't revoke
+    args: [["", "R7", "R1"]]
+    expected: [400, 400, 200]
+  - name: no refreshes
+    args: [[]]
+    expected: []
+  hints:
+  - "Keep a set of used tokens, not just the current one."
+  - "Once the family is revoked, even the current token gets `400`."
+  solution: |-
+    def replay(tokens):
+        current, n, used = "R1", 1, set()
+        revoked, codes = False, []
+        for token in tokens:
+            if token == current and not revoked:
+                used.add(token)
+                n += 1
+                current = f"R{n}"
+                codes.append(200)
+                continue
+            if token in used:
+                revoked = True
+            codes.append(400)
+        return codes
