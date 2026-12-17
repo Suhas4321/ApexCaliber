@@ -169,3 +169,89 @@ deeper:
     The feed-forward network is FFN(x) = max(0, x·W₁ + b₁)·W₂ + b₂ in the original paper: widen, apply a simple non-linearity, narrow back. Newer models swap in other non-linearities, but the shape is the same.
 
     The original transformer had two stacks, an encoder and a decoder, built for translation. GPT-style chat models keep only the decoder stack, with the causal mask.
+format: v3.1
+worked_scenario:
+  domain: reading a model card
+  story:
+    label: illustrative
+    text: |-
+      An engineer reads a model card that lists the vector size and the number of layers, and wants the parameter count. One block is attention plus a feed-forward network, repeated once per layer.
+
+      The tiny block and the GPT-3 sizes are the ones from this lesson's example.
+  goal: Count the numbers in one tiny block, then use the same rule to estimate GPT-3's parameter count.
+  code: |-
+    def attention_params(width):
+        return 4 * width * width  # query, key, value, output
+
+    def feed_forward_params(width, wide):
+        return width * wide + wide * width  # out to wide and back
+
+    def block_params(width):
+        attention = attention_params(width)
+        return attention + feed_forward_params(width, 4 * width)
+
+    def model_params(width, layers):
+        return block_params(width) * layers
+
+    def main():
+        tiny = [attention_params(4), feed_forward_params(4, 16)]
+        tiny.append(block_params(4))
+        gpt3 = model_params(12_288, 96)
+        return [tiny, gpt3, round(gpt3 / 1_000_000_000)]
+  walkthrough:
+  - line: 2
+    note: Attention has four width × width matrices. For a width of 4 that is 4 × 16 = 64 numbers.
+  - line: 5
+    note: The feed-forward part widens each vector and narrows it back. For width 4 and wide 16, that is 64 + 64 = 128.
+  - line: 9
+    note: One block is 192 numbers, which is 12 × 4². Two thirds of it is the feed-forward part.
+  - line: 12
+    note: The model repeats the same block once per layer, so the count is the block size times the layers.
+  - line: 17
+    note: 12 × 12,288² × 96 is 173,946,175,488, about 174 billion, close to GPT-3's 175B. Biases and embeddings are left out.
+practice_scenario:
+  domain: model card checker
+  story:
+    label: illustrative
+    text: |-
+      A team compares open models by their model cards. Some cards list the feed-forward width, and some leave it out because it is the usual 4 × the vector width.
+
+      Write the function that estimates the parameters in the blocks from a card.
+  task: |-
+    Write `block_params_total(card)`. `card` is a dict with `layers` and `width`, and sometimes `ff_width`. If `ff_width` is missing, it is 4 × `width`.
+
+    Each block has 4 × width × width attention numbers and width × ff_width × 2 feed-forward numbers. Return the total for all layers, as a whole number.
+  function:
+    name: block_params_total
+    params: [card]
+  starter: |-
+    def block_params_total(card):
+        width = card["width"]
+        return 12 * width * width * card["layers"]
+  tests:
+  - name: the lesson's tiny block
+    args: [{"layers": 1, "width": 4, "ff_width": 16}]
+    expected: 192
+  - name: a missing ff_width means 4 times the width
+    args: [{"layers": 2, "width": 4}]
+    expected: 384
+  - name: a narrower feed-forward part
+    args: [{"layers": 1, "width": 4, "ff_width": 8}]
+    expected: 128
+  - name: GPT-3 sizes
+    args: [{"layers": 96, "width": 12288}]
+    expected: 173946175488
+  - name: no layers, no blocks
+    args: [{"layers": 0, "width": 4, "ff_width": 16}]
+    expected: 0
+  hints:
+  - The 12 × width² shortcut only holds when ff_width is exactly 4 × width.
+  - Use card.get("ff_width", 4 * width) for the default.
+  - Add the attention part and the feed-forward part for one block, then multiply by the layers.
+  solution: |-
+    def block_params_total(card):
+        width = card["width"]
+        ff_width = card.get("ff_width", 4 * width)
+        attention = 4 * width * width
+        feed_forward = width * ff_width * 2
+        return (attention + feed_forward) * card["layers"]

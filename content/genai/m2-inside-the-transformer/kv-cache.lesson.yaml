@@ -159,3 +159,97 @@ deeper:
     **Grouped-query attention** (Ainslie et al., 2023) lets a group of query heads share one key head and one value head. With 8 key-value heads instead of 64, the cache is 8 times smaller.
 
     **PagedAttention** (vLLM) stores each conversation's cache in fixed-size blocks that need not sit next to each other in memory, like virtual memory pages. That cuts the memory wasted by reserving space for the longest possible reply.
+format: v3.1
+worked_scenario:
+  domain: chat server memory
+  story:
+    label: illustrative
+    text: |-
+      Take the chatbot from this lesson's story, which slowed down under real load. Before changing anything, the team worked out what the KV cache costs and what it saves.
+
+      The model sizes are OPT-13B's, from the vLLM paper. The 24 GB of free memory is made up.
+  goal: Work out the KV cache size per token and per full chat, and count the keys and values decode computes with and without the cache.
+  code: |-
+    # OPT-13B from the vLLM paper: layers, vector size, bytes
+    LAYERS, WIDTH, BYTES = 40, 5_120, 2
+    FREE = 24_000_000_000  # made-up free GPU memory in bytes
+
+    def cache_per_token():
+        return 2 * WIDTH * LAYERS * BYTES  # a key and a value
+
+    def kv_computed(prompt, new_tokens, cache):
+        work = prompt  # prefill: every prompt token, once
+        for step in range(new_tokens):
+            if cache:
+                work += 1  # only the new token
+            else:
+                work += prompt + step + 1  # every token again
+        return work
+
+    def main():
+        per_token = cache_per_token()
+        full_chat = per_token * 2_048
+        chats = FREE // full_chat
+        cached = kv_computed(1_000, 10, cache=True)
+        uncached = kv_computed(1_000, 10, cache=False)
+        return [per_token, full_chat, chats, cached, uncached]
+  walkthrough:
+  - line: 6
+    note: Per token the cache keeps a key and a value (2) × 5,120 numbers × 40 layers × 2 bytes. That is 819,200 bytes, about 800 KB.
+  - line: 11
+    note: With the cache, decode computes a key and a value for the new token only.
+  - line: 14
+    note: Without it, every step recomputes all tokens so far. Watch work grow much faster on this branch.
+  - line: 20
+    note: A full 2,048-token chat needs 1,677,721,600 bytes of cache, so only 14 such chats fit in the made-up 24 GB.
+  - line: 21
+    note: For a 1,000-token prompt and 10 new tokens, the cache computes 1,010 keys and values. Without it, 11,055.
+practice_scenario:
+  domain: serving capacity planner
+  story:
+    label: illustrative
+    text: |-
+      A team rents GPUs for an open model and wants to know how many full-length chats each GPU can hold at once. The weights are already loaded; the rest of the memory goes to the KV cache.
+
+      Write the planner.
+  task: |-
+    Write `cache_plan(model, free_bytes, tokens)`. `model` is a dict with `layers`, `width` (numbers per vector) and `bytes` (bytes per number).
+
+    Each token keeps a key and a value in every layer. Return `[per_token, chats]`, where `per_token` is the cache bytes for one token and `chats` is how many whole chats of `tokens` tokens fit in `free_bytes`.
+
+    `tokens` is always at least 1.
+  function:
+    name: cache_plan
+    params: [model, free_bytes, tokens]
+  starter: |-
+    def cache_plan(model, free_bytes, tokens):
+        size = model["width"] * model["layers"] * model["bytes"]
+        per_token = size
+        chats = free_bytes // (per_token * tokens)
+        return [per_token, chats]
+  tests:
+  - name: OPT-13B in 32 GB
+    args: [{"layers": 40, "width": 5120, "bytes": 2}, 32000000000, 2048]
+    expected: [819200, 19]
+  - name: a tiny model
+    args: [{"layers": 2, "width": 4, "bytes": 2}, 1000, 10]
+    expected: [32, 3]
+  - name: an exact fit counts
+    args: [{"layers": 2, "width": 4, "bytes": 2}, 640, 10]
+    expected: [32, 2]
+  - name: not even one chat fits
+    args: [{"layers": 2, "width": 4, "bytes": 2}, 300, 10]
+    expected: [32, 0]
+  - name: 1-byte numbers halve the cache
+    args: [{"layers": 2, "width": 4, "bytes": 1}, 1000, 10]
+    expected: [16, 6]
+  hints:
+  - The cache keeps two vectors per token in each layer, a key and a value, so multiply by 2.
+  - Use floor division `//`, because half a chat does not fit.
+  - One chat needs per_token × tokens bytes.
+  solution: |-
+    def cache_plan(model, free_bytes, tokens):
+        size = model["width"] * model["layers"] * model["bytes"]
+        per_token = 2 * size
+        chats = free_bytes // (per_token * tokens)
+        return [per_token, chats]

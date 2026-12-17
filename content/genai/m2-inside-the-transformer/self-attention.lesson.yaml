@@ -189,3 +189,113 @@ deeper:
     The **causal mask** sets the score for every later token to minus infinity before softmax, so its weight becomes exactly 0. That is what lets a model train on a whole sentence at once while each position only uses the past.
 
     Encoder models such as BERT skip the mask, so each word sees both sides. That suits understanding tasks like classification and search, but not writing text one token at a time.
+format: v3.1
+worked_scenario:
+  domain: word sense in a search box
+  story:
+    label: illustrative
+    text: |-
+      A search box sees the word "bank" next to "river" in one query and next to "loan" in another. Self-attention lets "bank" mix in meaning from the earlier words.
+
+      The query and keys use this lesson's 3 numbers (nature, money, grammar); the values are made up. No model is called.
+  goal: Run one attention step for "bank" in two sentences, and show its new vector moving towards nature or money.
+  code: |-
+    import math
+
+    def attend(query, keys, values):
+        scale = math.sqrt(len(query))
+        scores = [sum(q * k for q, k in zip(query, key)) / scale
+                  for key in keys]
+        exps = [math.exp(s) for s in scores]
+        weights = [e / sum(exps) for e in exps]
+        mixed = [0.0] * len(values[0])
+        for w, value in zip(weights, values):
+            for i, v in enumerate(value):
+                mixed[i] += w * v
+        weights = [round(w, 2) for w in weights]
+        return [weights, [round(m, 2) for m in mixed]]
+
+    BANK_QUERY = [2, 2, 0]
+    THE = {"key": [0, 0, 1], "value": [0, 0, 1]}
+
+    def main():
+        river = {"key": [2, 0, 0], "value": [1, 0, 0]}
+        loan = {"key": [0, 2, 0], "value": [0, 1, 0]}
+        results = []
+        for other in (river, loan):
+            keys = [other["key"], THE["key"]]
+            values = [other["value"], THE["value"]]
+            results.append(attend(BANK_QUERY, keys, values))
+        return results
+  walkthrough:
+  - line: 5
+    note: Each score is a dot product divided by √3, the square root of the list length. bank·river is 4, so 4 ÷ 1.73 ≈ 2.31.
+  - line: 8
+    note: Softmax turns the scores into weights that add up to 1. Here that is 0.91 and 0.09, as in the lesson.
+  - line: 12
+    note: The new vector is a weighted mix of the values. Watch mixed fill in, one value at a time.
+  - line: 26
+    note: Next to "river", bank becomes [0.91, 0, 0.09], mostly nature. Next to "loan" it becomes [0, 0.91, 0.09], mostly money.
+practice_scenario:
+  domain: chat pronoun resolver
+  story:
+    label: illustrative
+    text: |-
+      A shopping chat needs to know which product "it" means. Each earlier word has a key and a value, and one attention step mixes them for "it".
+
+      Some scores were so large that the first version crashed. Write one attention step that works for any size of score.
+  task: |-
+    Write `attend(query, keys, values)`. Score each key by its dot product with `query`, divided by the square root of the length of `query`.
+
+    Turn the scores into weights with softmax, then return the weighted sum of `values` as a list, each number rounded to 2 places. Large scores must not crash.
+  function:
+    name: attend
+    params: [query, keys, values]
+  starter: |-
+    import math
+
+    def attend(query, keys, values):
+        scores = [sum(q * k for q, k in zip(query, key))
+                  for key in keys]
+        exps = [math.exp(s) for s in scores]
+        weights = [e / sum(exps) for e in exps]
+        mixed = [0.0] * len(values[0])
+        for w, value in zip(weights, values):
+            for i, v in enumerate(value):
+                mixed[i] += w * v
+        return [round(m, 2) for m in mixed]
+  tests:
+  - name: the lesson's example
+    args: [[2, 2, 0], [[2, 0, 0], [0, 0, 1]], [[1, 0, 0], [0, 0, 1]]]
+    expected: [0.91, 0.0, 0.09]
+  - name: one key gives its own value
+    args: [[1, 2], [[5, 5]], [[3, 7]]]
+    expected: [3.0, 7.0]
+  - name: equal scores average the values
+    args: [[3, 1], [[1, 0], [1, 0]], [[2, 4], [4, 0]]]
+    expected: [3.0, 2.0]
+  - name: scores are divided by the square root
+    args: [[1, 1, 1, 1], [[1, 1, 1, 1], [0, 0, 0, 0]], [[1], [0]]]
+    expected: [0.88]
+  - name: large scores do not crash
+    args: [[30, 30], [[30, 30], [29, 30]], [[1], [0]]]
+    expected: [1.0]
+  hints:
+  - Divide each dot product by math.sqrt(len(query)). Without it, long vectors give scores that are too sharp.
+  - Subtract the largest score from every score before math.exp. The weights come out the same, and nothing overflows.
+  - Keep the mixing loop from the starter. Only the scores and the softmax need to change.
+  solution: |-
+    import math
+
+    def attend(query, keys, values):
+        scale = math.sqrt(len(query))
+        scores = [sum(q * k for q, k in zip(query, key)) / scale
+                  for key in keys]
+        top = max(scores)
+        exps = [math.exp(s - top) for s in scores]
+        weights = [e / sum(exps) for e in exps]
+        mixed = [0.0] * len(values[0])
+        for w, value in zip(weights, values):
+            for i, v in enumerate(value):
+                mixed[i] += w * v
+        return [round(m, 2) for m in mixed]
