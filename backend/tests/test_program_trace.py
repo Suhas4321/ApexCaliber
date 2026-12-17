@@ -330,3 +330,16 @@ def test_learner_code_keeps_real_annotations():
     code = PYDANTIC_SUBCLASS.replace("def main():", "def solve(x):") + "\n"
     run = run_practical(code, {"name": "solve"}, [{"args": [1], "expected": True}])
     assert run["fatal_error"] is None and run["results"][0]["passed"], run
+
+
+def test_learner_code_keeps_unimported_typing_names_and_points_at_definition_errors():
+    # Real annotations are evaluated, so List/Optional must stay available without an import (as in
+    # harness.make_namespace), and a definition-time error must name the learner's line.
+    from app.runner import practical_core
+
+    spec = {"name": "solve", "params": ["nums"]}
+    target, early = practical_core.prepare(
+        "class Solution:\n    def solve(self, nums: List[int]) -> Optional[int]:\n        return len(nums)\n", spec)
+    assert early is None and target([1, 2]) == 2
+    _, early = practical_core.prepare("x = 1\ndef solve(n: Node):\n    return 1\nclass Node:\n    pass\n", spec)
+    assert early["fatal_error"] == {"type": "NameError", "message": "name 'Node' is not defined", "line": 2}

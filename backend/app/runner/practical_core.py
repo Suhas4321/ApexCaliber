@@ -18,6 +18,7 @@ import json
 import sys
 import time
 import traceback
+import typing
 from typing import Any
 
 try:
@@ -155,6 +156,9 @@ def _empty(compile_error=None, fatal_error=None) -> dict[str, Any]:
 def _sandbox() -> dict[str, Any]:
     """Globals the learner's code starts with: data and concurrency modules preloaded."""
     sandbox: dict[str, Any] = {"__name__": "__main__", "__doc__": None}
+    # Annotations are evaluated (see prepare), so typing names work unimported, as in harness.make_namespace.
+    for name in typing.__all__:
+        sandbox[name] = getattr(typing, name)
     try:
         import numpy as np
         import pandas as pd
@@ -183,6 +187,15 @@ def _sandbox() -> dict[str, Any]:
     return sandbox
 
 
+def _user_line(exc: BaseException) -> int | None:
+    """The last line of the learner's file in the traceback, or None."""
+    line = None
+    for frame in traceback.extract_tb(exc.__traceback__):
+        if frame.filename == "<user_code>":
+            line = frame.lineno
+    return line
+
+
 def prepare(code: str, function: dict[str, Any]):
     """Check and run the learner's file. Returns (callable, None) or (None, the early result)."""
     ast_err = validate_practical_ast(code)
@@ -196,7 +209,8 @@ def prepare(code: str, function: dict[str, Any]):
         return None, _empty(compile_error={"type": "SyntaxError", "message": exc.msg, "line": exc.lineno,
                                            "offset": exc.offset})
     except Exception as exc:  # noqa: BLE001 - a definition-time error is the learner's, reported
-        return None, _empty(fatal_error={"type": type(exc).__name__, "message": str(exc), "line": None})
+        return None, _empty(fatal_error={"type": type(exc).__name__, "message": str(exc),
+                                         "line": _user_line(exc)})
 
     func_name = function.get("name", "solve")
     target = sandbox.get(func_name)
@@ -204,7 +218,8 @@ def prepare(code: str, function: dict[str, Any]):
         try:
             inst = sandbox["Solution"]()
         except Exception as exc:  # noqa: BLE001 - a broken constructor is the learner's, reported
-            return None, _empty(fatal_error={"type": type(exc).__name__, "message": str(exc), "line": None})
+            return None, _empty(fatal_error={"type": type(exc).__name__, "message": str(exc),
+                                             "line": _user_line(exc)})
         target = getattr(inst, func_name, None)
     if target is None:
         return None, _empty(compile_error={
