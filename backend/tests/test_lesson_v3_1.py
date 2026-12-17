@@ -1513,6 +1513,11 @@ def test_dbms_m4_the_split_and_the_transaction_are_what_keep_facts_right():
     db.execute("INSERT INTO posts VALUES (1, 0)")
     dn["add_comment"](db, 10)
     assert dn["counts"](db) == [1, 1]                       # every write through add_comment stays in step
+    broken = sqlite3.connect(":memory:")                    # no posts table: the counter UPDATE fails
+    broken.execute("CREATE TABLE comments (id INT, post_id INT)")
+    with pytest.raises(sqlite3.OperationalError):
+        dn["add_comment"](broken, 11)
+    assert broken.execute("SELECT COUNT(*) FROM comments").fetchone() == (0,)   # the insert rolled back
 
 
 def test_dbms_m4_practice_starters_fail_for_the_reason_the_lesson_teaches():
