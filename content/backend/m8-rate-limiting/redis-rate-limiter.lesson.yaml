@@ -250,3 +250,109 @@ practice:
   labs:
     transfer: lab-rate-limit-transfers
     review: lab-rate-limit-pr-saas
+format: v3.1
+worked_scenario:
+  domain: sign-up form
+  story:
+    label: illustrative
+    text: |-
+      A sign-up form limited each IP address to 3 tries per minute. The limiter read the count and wrote it back as two commands, and a script sending ten requests at once got all ten through.
+
+      The program below runs ten requests through a read-then-write counter and through `INCR`, then checks the key at 61 s with and without its expiry.
+  goal: "Ten requests at once against a limit of 3, then one request at 61 s with and without the key's expiry."
+  code: |-
+    import asyncio
+    KEY, store, expiry = "ip:203.0.113.7", {}, {}  # Redis stand-in
+    async def get_then_set(limit, expire):
+        count = store.get(KEY, 0)            # GET
+        await asyncio.sleep(0)               # round trip to Redis
+        store[KEY] = count + 1               # SET
+        return 200 if count < limit else 429
+
+    async def incr(limit, expire):
+        store[KEY] = store.get(KEY, 0) + 1   # INCR: one command
+        if store[KEY] == 1 and expire:
+            expiry[KEY] = 60                 # EXPIRE KEY 60
+        return 200 if store[KEY] <= limit else 429
+
+    async def burst(check, expire=True):
+        for d in (store, expiry):
+            d.clear()
+        codes = await asyncio.gather(*(check(3, expire)
+                                       for _ in range(10)))
+        return codes.count(200)
+
+    def at(now):
+        if KEY in expiry and now >= expiry[KEY]:
+            del store[KEY]                   # the key expired
+        return 200 if store.get(KEY, 0) < 3 else 429
+
+    def main():
+        log = {"get then set": asyncio.run(burst(get_then_set)),
+               "incr": asyncio.run(burst(incr)), "at 61 s": at(61)}
+        asyncio.run(burst(incr, expire=False))   # EXPIRE was lost
+        log["at 61 s, expire lost"] = at(61)
+        return log
+
+  walkthrough:
+  - line: 5
+    note: "Every request reads 0, then waits for its reply while the other nine read 0 too. So all ten write 1 and all ten pass."
+  - line: 10
+    note: "`INCR` reads and adds in one command inside Redis, so the ten requests get 1 to 10 and only the first 3 pass."
+  - line: 12
+    note: "The first hit starts the 60 s window. Real code sends `EXPIRE key 60 NX` in the same pipeline as `INCR`, so a crash can't split them."
+  - line: 23
+    note: "At 61 s Redis has dropped the key, so the count starts again from 0 and the request passes."
+  - line: 30
+    note: "If `EXPIRE` never reached Redis, the key has no TTL, and this IP stays at 429 long after its window."
+practice_scenario:
+  domain: SMS sign-in codes
+  story:
+    label: illustrative
+    text: |-
+      A sign-in service texts one-time codes and limits how many it sends to each phone number per window. One number must not use up another number's limit.
+  task: |-
+    Write `send_codes(requests, limit, window)`. Each request is `[time, phone]`, and the function returns `200` or `429` for each one, in order.
+
+    Keep one counter per phone number per fixed window, keyed by the phone and `time // window`, as `INCR` would. A request passes while its counter is at most `limit`.
+  function:
+    name: send_codes
+    params: [requests, limit, window]
+  starter: |-
+    def send_codes(requests, limit, window):
+        counts, codes = {}, []
+        for time, phone in requests:
+            key = time // window
+            counts[key] = counts.get(key, 0) + 1
+            codes.append(200 if counts[key] <= limit else 429)
+        return codes
+  tests:
+  - name: the fourth in a window is refused
+    args: [[[0, "555-0100"], [1, "555-0100"], [2, "555-0100"], [3, "555-0100"]], 3, 60]
+    expected: [200, 200, 200, 429]
+  - name: each phone has its own counter
+    args: [[[0, "555-0100"], [1, "555-0101"], [2, "555-0100"]], 1, 60]
+    expected: [200, 200, 429]
+  - name: a new window starts at 60
+    args: [[[59, "555-0100"], [60, "555-0100"]], 1, 60]
+    expected: [200, 200]
+  - name: refused requests stay refused
+    args: [[[0, "555-0100"], [1, "555-0100"], [2, "555-0100"]], 1, 60]
+    expected: [200, 429, 429]
+  - name: the window edge lets a burst through
+    args: [[[59, "555-0100"], [59, "555-0100"], [61, "555-0100"], [61, "555-0100"]], 2, 60]
+    expected: [200, 200, 200, 200]
+  - name: no requests
+    args: [[], 3, 60]
+    expected: []
+  hints:
+  - "Build the key from both the phone and `time // window`, for example as a tuple."
+  - "Add 1 before you compare, because `INCR` returns the new count."
+  solution: |-
+    def send_codes(requests, limit, window):
+        counts, codes = {}, []
+        for time, phone in requests:
+            key = (phone, time // window)
+            counts[key] = counts.get(key, 0) + 1
+            codes.append(200 if counts[key] <= limit else 429)
+        return codes
