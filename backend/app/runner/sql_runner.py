@@ -131,6 +131,8 @@ def run_sql(
     ref_columns: list[str] = []
     ref_rows: list[list[Any]] = []
     if reference_sql:
+        # An explicit transaction, so any write in the reference (DML, a WITH ... UPDATE, DDL) is rolled back below.
+        test_conn.execute("BEGIN")
         try:
             _time_limit(test_conn, settings.run_timeout_seconds)
             ref_cur = test_conn.cursor()
@@ -142,7 +144,7 @@ def run_sql(
             fatal_error = {"type": "ReferenceError", "message": f"Reference SQL error: {exc}", "line": 1}
         test_conn.set_progress_handler(None, 0)
         if test_conn.in_transaction:
-            # A reference that writes (an upsert, a delete) must not change the rows the learner's statement sees.
+            # A reference that writes (an upsert, a delete, DDL) must not change the rows the learner's statement sees.
             test_conn.rollback()
 
     # Step 2: Execute User SQL

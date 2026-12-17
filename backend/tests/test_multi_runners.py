@@ -63,6 +63,22 @@ def test_sql_reference_that_writes_does_not_change_the_learners_data():
     assert res["trace"]["source_tables"]["t"]["rows"] == [["a", 4]]
 
 
+def test_sql_reference_with_cte_write_or_ddl_is_rolled_back_too():
+    # Python opens no transaction by itself for WITH ... UPDATE or DDL, so the runner begins one explicitly.
+    schema = "CREATE TABLE t (k TEXT PRIMARY KEY, n INTEGER NOT NULL);"
+    seed = "INSERT INTO t VALUES ('a', 4);"
+    for reference in (
+        "WITH x AS (SELECT 1) UPDATE t SET n = n + 100 RETURNING k, n",
+        "DROP TABLE t",
+        "CREATE TABLE u AS SELECT 1 AS one",
+    ):
+        res = run_sql(code="SELECT n FROM t", schema_sql=schema, seed_sql=seed,
+                      reference_sql=reference, tests=[{"args": [], "expected": [[4]]}])
+        assert res["fatal_error"] is None, reference
+        assert res["results"][0]["actual"] == [[4]], reference
+        assert "u" not in res["trace"]["source_tables"], reference
+
+
 def test_sql_runaway_recursive_query_is_stopped(monkeypatch):
     from app.runner import sql_runner
 
