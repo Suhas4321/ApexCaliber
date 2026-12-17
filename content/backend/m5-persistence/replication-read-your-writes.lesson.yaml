@@ -239,3 +239,101 @@ practice:
   labs:
     transfer: lab-replica-kyc-token
     review: lab-replica-pr-feed
+format: v3.1
+worked_scenario:
+  domain: profile settings
+  story:
+    label: illustrative
+    text: |-
+      On a social app, users changed their display name, saved, and refreshed the page, and the old name came back. The refresh had been read from a follower that hadn't applied the change yet.
+
+      The program below is a small model of one leader and one follower that replicates by hand.
+  goal: "Change a name, read it back from a lagging follower with and without a position token, then let the follower catch up."
+  code: |-
+    # A small model of one leader and one async follower.
+    leader = {"log": [], "data": {}}
+    follower = {"applied": 0, "data": {}}
+
+    def write(key, value):
+        leader["log"].append((key, value))
+        leader["data"][key] = value
+        return len(leader["log"])  # position token for this write
+
+    def replicate(n):
+        start = follower["applied"]
+        for key, value in leader["log"][start:start + n]:
+            follower["data"][key] = value
+            follower["applied"] += 1
+
+    def read(key, min_position=0):
+        if follower["applied"] >= min_position:
+            return ["follower", follower["data"].get(key, "none")]
+        return ["leader", leader["data"].get(key, "none")]
+
+    def main():
+        write("name:7", "Sam")
+        replicate(1)
+        token = write("name:7", "Sam Lee")  # follower is one behind
+        plain = read("name:7")
+        with_token = read("name:7", min_position=token)
+        replicate(1)
+        caught_up = read("name:7", min_position=token)
+        return {"plain": plain, "token": with_token,
+                "caught up": caught_up}
+
+  walkthrough:
+  - line: 8
+    note: "Each write returns its position in the leader's log. The app hands it to the client as a token."
+  - line: 12
+    note: "`replicate(n)` applies the next `n` log entries, so the program can make the follower lag on purpose."
+  - line: 17
+    note: "A follower may answer only if it has applied at least `min_position`. Otherwise the leader answers."
+  - line: 24
+    note: "The rename is entry 2, and the follower has applied only entry 1."
+  - line: 25
+    note: "A read with no token goes to the follower and returns the old name, `Sam`."
+  - line: 29
+    note: "With the token the leader answers `Sam Lee`. After one more replicate, the follower can answer it too."
+practice_scenario:
+  domain: food delivery tracking
+  story:
+    label: illustrative
+    text: |-
+      A delivery app reads order status from followers to spare the leader. After a driver updates an order, the customer's app sends the position it last saw.
+  task: |-
+    Write `choose(followers, min_position)`. Each follower is `[name, applied]`, where `applied` is how many log entries it has applied.
+
+    Return the name of the first follower in the list that has applied at least `min_position`. If none has, return `"leader"`.
+  function:
+    name: choose
+    params: [followers, min_position]
+  starter: |-
+    def choose(followers, min_position):
+        if followers:
+            return followers[0][0]
+        return "leader"
+  tests:
+  - name: the first follower is fresh enough
+    args: [[["f1", 9], ["f2", 7]], 8]
+    expected: "f1"
+  - name: the first follower lags
+    args: [[["f1", 5], ["f2", 9]], 8]
+    expected: "f2"
+  - name: every follower lags
+    args: [[["f1", 5], ["f2", 6]], 8]
+    expected: "leader"
+  - name: no followers
+    args: [[], 3]
+    expected: "leader"
+  - name: a read with no token
+    args: [[["f1", 0]], 0]
+    expected: "f1"
+  hints:
+  - "Compare each follower's `applied` with `min_position`, in list order."
+  - "Fall back to `\"leader\"` only after checking every follower."
+  solution: |-
+    def choose(followers, min_position):
+        for name, applied in followers:
+            if applied >= min_position:
+                return name
+        return "leader"
