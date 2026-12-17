@@ -514,3 +514,61 @@ def test_m5_practice_runs_bad_answers_are_results(client, slug, code):
     r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
     assert r.status_code == 200, r.text
     assert r.json()["passed"] is False
+
+
+AUTH = CONTENT / "backend/m6-auth-security"
+M6_V3_1 = ["sessions-and-tokens", "authz-rbac-idor", "refresh-rotation", "csrf-and-secure-headers",
+           "xss", "oauth2"]
+
+
+def _m6_result(slug: str):
+    return _plain(json.loads(trace_path(AUTH / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_m6_worked_programs_end_with_the_results_the_lessons_describe():
+    # all four flags; 200 signed in, 401 after logout, 401 once the TTL passes
+    assert _m6_result("sessions-and-tokens") == {
+        "set_cookie": "sid=sid-1; HttpOnly; Max-Age=1800; SameSite=Lax; Secure",
+        "codes": [200, 401, 401]}
+    assert _m6_result("authz-rbac-idor") == {
+        "naive": [200, 200, 200, 200, 404], "guarded": [200, 403, 200, 404, 404], "approve": 403}
+    # only reuse detection stops the thief who refreshed first
+    assert _m6_result("refresh-rotation") == {
+        "rotation only": {"thief": 200, "real app": 400, "thief next": 200},
+        "with detection": {"thief": 200, "real app": 400, "thief next": 400}}
+    assert _m6_result("csrf-and-secure-headers") == {
+        "codes": [200, 403, 403, 403, 200, 401],
+        "headers": {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY"}}
+    xss = _m6_result("xss")
+    assert xss["unsafe"]["tag"].count("</script>") == 3
+    assert xss["encoded"] == {
+        "body": "<p>&lt;img src=x onerror=steal()&gt;</p>",
+        "attr": '<input value="&quot; autofocus onfocus=&quot;steal()">',
+        "tag": '<script>d = "\\u003c/script>\\u003cscript>steal()\\u003c/script>"</script>'}
+    assert _m6_result("oauth2") == ["invalid_grant", "tokens", "invalid_grant"]
+
+
+@pytest.mark.parametrize("slug", M6_V3_1)
+def test_m6_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((AUTH / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("sessions-and-tokens", ""),                                                     # empty code
+    ("xss", "def escape_html(text):\n    return 'エスケープ済み'"),                        # non-ASCII
+    ("authz-rbac-idor", "def status(user, doc, action):\n    return user + 1"),     # TypeError
+    ("refresh-rotation", "def replay(tokens):\n    return 1 / 0"),                  # ZeroDivisionError
+    ("oauth2", "def exchange(stored, req)\n    return 'ok'"),                       # SyntaxError
+])
+def test_m6_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((AUTH / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
