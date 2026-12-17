@@ -1,0 +1,280 @@
+slug: sql-average-order-value-coalesce
+lc: 9354
+citadel_id: sql_dbms
+brick_layer: 6
+runner_type: sql_sqlite
+schema_sql: |-
+  CREATE TABLE customers (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL
+  );
+  CREATE TABLE orders (
+      id INTEGER PRIMARY KEY,
+      customer_id INTEGER NOT NULL,
+      amount INTEGER
+  );
+seed_sql: |-
+  INSERT INTO customers (id, name) VALUES
+    (1, 'Asha'), (2, 'Bram'), (3, 'Cleo'), (4, 'Dev');
+  INSERT INTO orders (id, customer_id, amount) VALUES
+    (1, 1, 300), (2, 1, 450), (3, 1, NULL),
+    (4, 2, 200), (5, 2, 125), (6, 2, 130),
+    (7, 3, NULL);
+concept:
+  problem_it_solves: A per-customer average must cover every customer, skip orders with no amount, and
+    show 0 instead of an empty value for customers with nothing to average.
+  brute_force: '`AVG(COALESCE(amount, 0))`. It turns a cancelled order with no amount into a real order
+    worth 0, which drags the average down.'
+  brute_force_complexity: O(C + O), but every customer with a cancelled order gets a lower average than
+    they really have.
+  key_insight: '`AVG` already skips `NULL` amounts. Put `COALESCE` around the result of `AVG`, not around
+    each amount, so only an empty average becomes 0.'
+  real_world: Average basket size, average ticket price, average response time per account. Each needs
+    a clear rule for missing values and for accounts with no activity.
+statement:
+  clean: |
+    `customers(id, name)` lists the members of a tea subscription shop. `orders(id, customer_id, amount)` lists their orders. An order cancelled before payment has `amount` `NULL`.
+
+    Return the average order value per customer, rounded to 2 decimal places. Orders with a `NULL` amount are not part of the average. Every customer appears, and a customer with no paid order gets 0. Make it `NULL`-safe with `COALESCE`, applied to the average and not to each amount.
+
+    Return `name` and `avg_order_value`, ordered by `name`.
+  oa_story: |
+    **Kettle Lane Tea Club: loyalty tiers**
+
+    Members move up a tier when their average order passes a threshold. Members who cancel an order before paying complained that they dropped a tier, and new members saw a blank value on their page.
+
+    Rebuild the average so cancelled orders are ignored and every member sees a number.
+  trigger_keywords:
+  - average order value per customer
+  - COALESCE
+  - orders
+  examples:
+  - input: 'orders for Ana: 100, 200, NULL'
+    output: Ana | 150.0
+    explanation: The `NULL` order is left out, so the average is (100 + 200) / 2.
+  - input: 'customer Bo with no orders'
+    output: Bo | 0.0
+    explanation: '`AVG` over no amounts is `NULL`, and `COALESCE` turns it into 0.'
+  constraints:
+  - customers and orders each hold between 0 and 10^5 rows
+  - amount is a positive integer or NULL
+constraint_quiz:
+  prompt: Asha's orders are 300, 450 and NULL. What does `AVG(COALESCE(amount, 0))` return for her?
+  options:
+  - 250, because the cancelled order counts as a 0 order
+  - 375, because NULL is skipped
+  - NULL, because one amount is NULL
+  - 750, the sum of the paid orders
+  answer: 0
+  explanation: '`COALESCE` runs first and turns `NULL` into 0, so `AVG` sees three orders: (300 + 450 +
+    0) / 3 = 250.'
+pattern_quiz:
+  prompt: Which expression averages paid orders and shows 0 for customers with none?
+  options:
+  - '`COALESCE(AVG(o.amount), 0)` after a `LEFT JOIN`'
+  - '`AVG(COALESCE(o.amount, 0))` after a `LEFT JOIN`'
+  - '`AVG(o.amount)` after an inner `JOIN`'
+  - '`SUM(o.amount) / COUNT(*)` after a `LEFT JOIN`'
+  answer: 0
+  explanation: The left join keeps every customer, `AVG` skips the `NULL` amounts, and `COALESCE` replaces
+    only an empty average.
+function:
+  name: execute_sql
+  params: []
+starter_code: |
+  -- Average paid order per customer, 0 when there is none
+  SELECT c.name,
+         ROUND(AVG(o.amount), 2) AS avg_order_value
+  FROM customers c
+  JOIN orders o ON o.customer_id = c.id
+  GROUP BY c.id, c.name
+  ORDER BY c.name;
+tests:
+- args: []
+  expected:
+  - - Asha
+    - 375.0
+  - - Bram
+    - 151.67
+  - - Cleo
+    - 0.0
+  - - Dev
+    - 0.0
+  note: Asha's cancelled order is skipped (375, not 250); Cleo has only a cancelled order and Dev has none,
+    so both show 0
+- args: []
+  expected: null
+  note: Reference verification
+- args: []
+  expected: null
+  note: Consistency check
+visualize_test: 0
+drills:
+- title: Keep every customer
+  skill: setup
+  goal: Use a left join so customers with no orders stay.
+  instructions: |
+    Return `c.name` and `COUNT(o.id) AS orders` for every customer, ordered by `c.name`. Dev has no orders and must appear with 0.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT c.name, COUNT(o.id) AS orders
+    FROM customers c
+    JOIN orders o ON o.customer_id = c.id
+    GROUP BY c.id, c.name
+    ORDER BY c.name;
+  tests:
+  - args: []
+    expected:
+    - - Asha
+      - 3
+    - - Bram
+      - 3
+    - - Cleo
+      - 1
+    - - Dev
+      - 0
+  solution: |
+    SELECT c.name, COUNT(o.id) AS orders
+    FROM customers c
+    LEFT JOIN orders o ON o.customer_id = c.id
+    GROUP BY c.id, c.name
+    ORDER BY c.name;
+  hint: An inner join drops Dev.
+- title: AVG skips NULL on its own
+  skill: core
+  goal: See that AVG divides by the number of non-NULL values.
+  instructions: |
+    Return `c.name`, `COUNT(o.amount) AS paid` and `AVG(o.amount) AS avg_raw` for every customer, ordered by `c.name`. Cleo and Dev get a `NULL` average.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT c.name, COUNT(*) AS paid, AVG(COALESCE(o.amount, 0)) AS avg_raw
+    FROM customers c
+    LEFT JOIN orders o ON o.customer_id = c.id
+    GROUP BY c.id, c.name
+    ORDER BY c.name;
+  tests:
+  - args: []
+    expected:
+    - - Asha
+      - 2
+      - 375.0
+    - - Bram
+      - 3
+      - 151.6667
+    - - Cleo
+      - 0
+      - null
+    - - Dev
+      - 0
+      - null
+  solution: |
+    SELECT c.name, COUNT(o.amount) AS paid, AVG(o.amount) AS avg_raw
+    FROM customers c
+    LEFT JOIN orders o ON o.customer_id = c.id
+    GROUP BY c.id, c.name
+    ORDER BY c.name;
+  hint: '`COUNT(o.amount)` and `AVG(o.amount)` both ignore `NULL` amounts.'
+- title: COALESCE the average, then round
+  skill: edge
+  goal: Replace only an empty average with 0.
+  instructions: |
+    Return `c.name` and the average paid order as `avg_order_value`, rounded to 2 places, with 0 for customers who have no paid order. Order by `c.name`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT c.name, ROUND(AVG(COALESCE(o.amount, 0)), 2) AS avg_order_value
+    FROM customers c
+    LEFT JOIN orders o ON o.customer_id = c.id
+    GROUP BY c.id, c.name
+    ORDER BY c.name;
+  tests:
+  - args: []
+    expected:
+    - - Asha
+      - 375.0
+    - - Bram
+      - 151.67
+    - - Cleo
+      - 0.0
+    - - Dev
+      - 0.0
+  solution: |
+    SELECT c.name, ROUND(COALESCE(AVG(o.amount), 0), 2) AS avg_order_value
+    FROM customers c
+    LEFT JOIN orders o ON o.customer_id = c.id
+    GROUP BY c.id, c.name
+    ORDER BY c.name;
+  hint: Move `COALESCE` outside `AVG`.
+hints:
+- Which customers would an inner join lose, and what does `AVG` do with a `NULL` amount?
+- Keep every customer with a left join, average the amounts as they are, then replace an empty average
+  with 0.
+- '`LEFT JOIN orders o ON o.customer_id = c.id`, `ROUND(COALESCE(AVG(o.amount), 0), 2)`, `GROUP BY c.id,
+  c.name`'
+solution:
+  code: |
+    SELECT c.name, ROUND(COALESCE(AVG(o.amount), 0), 2) AS avg_order_value
+    FROM customers c
+    LEFT JOIN orders o ON o.customer_id = c.id
+    GROUP BY c.id, c.name
+    ORDER BY c.name;
+  explanation: |
+    The left join keeps Dev, who has no orders. `AVG(o.amount)` skips `NULL` amounts, so Asha's average is (300 + 450) / 2 = 375 and Bram's is 455 / 3, rounded to 151.67.
+
+    Cleo has only a cancelled order and Dev has none, so their `AVG` is `NULL`. `COALESCE(..., 0)` turns that into 0. Putting `COALESCE` inside `AVG` instead would count the cancelled order as a 0 order and give Asha 250.
+
+    On PostgreSQL, `AVG` of an integer column is `numeric`, so `ROUND(..., 2)` works unchanged.
+  time: O(C + O) with a hash join
+  space: O(C) for one group per customer
+pitch_script: |
+  **(Clarify)** "Every customer, cancelled orders ignored, two decimals, and 0 when there is nothing to average."
+
+  **(Basement Insight)** "`AVG` already skips `NULL`. `COALESCE` inside it would turn a cancelled order into a 0 order, so it goes outside."
+
+  **(Solution)** "Left join, `GROUP BY` customer, `ROUND(COALESCE(AVG(o.amount), 0), 2)`."
+
+  **(Complexity)** "One hash join and one group pass."
+twist:
+  lc: 9355
+  title: Average Order Value Over the Last 90 Days
+  why: Add an order date and limit the average to a window. The date test goes in the `ON` clause of the
+    left join, so customers with no recent orders still appear with 0.
+viz:
+  title: Average paid order per customer
+  type: sql_pipeline
+stories:
+- id: avg-zero-orders
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: Cancelling an Order Cost a Loyalty Tier
+  context: The tier job averaged `COALESCE(amount, 0)`.
+  trap: Every cancelled order counted as a 0 order and lowered the member's average.
+  resolution: The job averaged the raw amounts and wrapped the result in `COALESCE`.
+  takeaway: Decide whether a missing value is "no data" or "zero" before you replace it.
+- id: avg-inner-join
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: New Members Had No Row at All
+  context: The member page read the average from a query with an inner join.
+  trap: Members with no orders had no row, and the page showed a blank.
+  resolution: A left join kept every member, and `COALESCE` gave them 0.
+  takeaway: Start from the table that must be complete.
+- id: avg-portable
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: The Same Query on Two Databases
+  context: The shop tested on SQLite and ran PostgreSQL in production.
+  trap: An earlier version used `IFNULL`, which PostgreSQL does not have.
+  resolution: '`COALESCE` is standard SQL and works on both.'
+  takeaway: Prefer standard functions in shared queries.
+complexity_story:
+  trigger: customers and orders each hold between 0 and 10^5 rows
+  title: Why the average is one pass
+  summary: The left join and the grouping each read 10^5 rows once, and `AVG` keeps a running sum and count
+    per customer.
+  rule: Let `AVG` skip `NULL`, then `COALESCE` the empty average.

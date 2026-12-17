@@ -1,0 +1,276 @@
+slug: sql-left-join-keep-unmatched
+lc: 9346
+citadel_id: sql_dbms
+brick_layer: 3
+runner_type: sql_sqlite
+schema_sql: |-
+  CREATE TABLE courses (
+      id INTEGER PRIMARY KEY,
+      title TEXT NOT NULL
+  );
+  CREATE TABLE bookings (
+      id INTEGER PRIMARY KEY,
+      course_id INTEGER NOT NULL,
+      status TEXT NOT NULL
+  );
+seed_sql: |-
+  INSERT INTO courses (id, title) VALUES
+    (1, 'Wheel Basics'), (2, 'Glazing'), (3, 'Hand Building'), (4, 'Raku Firing');
+  INSERT INTO bookings (id, course_id, status) VALUES
+    (1, 1, 'confirmed'), (2, 1, 'confirmed'), (3, 1, 'cancelled'),
+    (4, 2, 'cancelled'), (5, 3, 'confirmed'), (6, 3, 'cancelled');
+concept:
+  problem_it_solves: A report must list every row of one table with a count from another table, and rows
+    with nothing to count must still appear with 0.
+  brute_force: A `LEFT JOIN` followed by `WHERE b.status = 'confirmed'`. The `WHERE` runs after the join
+    and throws away the rows the left join kept, so courses with no confirmed booking vanish.
+  brute_force_complexity: O(C + B), but courses with no match disappear.
+  key_insight: A condition on the right table belongs in the `ON` clause of a left join. Then count a
+    column from the right table, which is `NULL` on unmatched rows, so they count as 0.
+  real_world: Dashboards that show every product, team or plan, including the ones with zero activity this
+    week.
+statement:
+  clean: |
+    `courses(id, title)` lists the classes of a pottery studio. `bookings(id, course_id, status)` lists the bookings, and `status` is `confirmed` or `cancelled`.
+
+    Build a left join that keeps unmatched rows: return every course with the number of confirmed bookings it has. A course with no bookings, or with only cancelled bookings, must still appear, with 0.
+
+    Return `title` and `confirmed`, ordered by `title`.
+  oa_story: |
+    **Kiln Corner Studio: weekly class sheet**
+
+    The studio pins a sheet on the door with every class and its confirmed seats. Last week the sheet left out two classes, and students thought those classes were cancelled.
+
+    Rebuild the sheet so every class is on it, even with zero seats taken.
+  trigger_keywords:
+  - left join
+  - keeps unmatched rows
+  - confirmed
+  examples:
+  - input: 'courses: (1, Clay 101), (2, Kiln Safety); bookings: (1, 1, confirmed)'
+    output: Clay 101 | 1 and Kiln Safety | 0
+    explanation: Kiln Safety has no bookings and still appears with 0.
+  - input: 'courses: (1, Clay 101); bookings: (1, 1, cancelled)'
+    output: Clay 101 | 0
+    explanation: A cancelled booking is not counted, but the course stays.
+  constraints:
+  - courses and bookings each hold between 0 and 10^5 rows
+  - status is either confirmed or cancelled
+constraint_quiz:
+  prompt: 'In `courses c LEFT JOIN bookings b ON b.course_id = c.id WHERE b.status = ''confirmed''`, what
+    happens to a course with no bookings?'
+  options:
+  - It is removed, because its `b.status` is NULL and the WHERE test is not true
+  - It stays with a count of 0
+  - It stays with a count of 1
+  - The query fails
+  answer: 0
+  explanation: The left join gives the course one row with `NULL` booking columns. `WHERE` runs next, `NULL
+    = 'confirmed'` is unknown, and the row is dropped. The left join has become an inner join.
+pattern_quiz:
+  prompt: Where does the `status = 'confirmed'` test go so that every course stays?
+  options:
+  - In the `ON` clause of the left join, with `COUNT(b.id)` to count matches
+  - In the `WHERE` clause, with `COUNT(*)`
+  - In `HAVING`, with `COUNT(*)`
+  - Nowhere; count all bookings
+  answer: 0
+  explanation: The `ON` clause decides which bookings match without removing any course. `COUNT(b.id)`
+    ignores the `NULL` of an unmatched course, so it gives 0.
+function:
+  name: execute_sql
+  params: []
+starter_code: |
+  -- Every course with its number of confirmed bookings
+  SELECT c.title,
+         COUNT(b.id) AS confirmed
+  FROM courses c
+  JOIN bookings b ON b.course_id = c.id
+  GROUP BY c.id, c.title
+  ORDER BY c.title;
+tests:
+- args: []
+  expected:
+  - - Glazing
+    - 0
+  - - Hand Building
+    - 1
+  - - Raku Firing
+    - 0
+  - - Wheel Basics
+    - 2
+  note: Raku Firing has no bookings and Glazing has only a cancelled one; both stay with 0
+- args: []
+  expected: null
+  note: Reference verification
+- args: []
+  expected: null
+  note: Consistency check
+visualize_test: 0
+drills:
+- title: See the NULLs a left join adds
+  skill: setup
+  goal: Watch a left join keep a row that has no match.
+  instructions: |
+    Return `c.title` and `b.id AS booking_id` for every course and its bookings of any status, ordered by `c.title`, then `b.id`. Raku Firing must appear once with a `NULL` booking id.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT c.title, b.id AS booking_id
+    FROM courses c
+    JOIN bookings b ON b.course_id = c.id
+    ORDER BY c.title, b.id;
+  tests:
+  - args: []
+    expected:
+    - - Glazing
+      - 4
+    - - Hand Building
+      - 5
+    - - Hand Building
+      - 6
+    - - Raku Firing
+      - null
+    - - Wheel Basics
+      - 1
+    - - Wheel Basics
+      - 2
+    - - Wheel Basics
+      - 3
+  solution: |
+    SELECT c.title, b.id AS booking_id
+    FROM courses c
+    LEFT JOIN bookings b ON b.course_id = c.id
+    ORDER BY c.title, b.id;
+  hint: '`LEFT JOIN` keeps every course; the booking columns are `NULL` when nothing matches.'
+- title: Filter in ON, not in WHERE
+  skill: core
+  goal: Move the right-table condition into the join so no course is lost.
+  instructions: |
+    Return `c.title` and `b.id AS booking_id`, keeping every course but matching only confirmed bookings, ordered by `c.title`, then `b.id`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT c.title, b.id AS booking_id
+    FROM courses c
+    LEFT JOIN bookings b ON b.course_id = c.id
+    WHERE b.status = 'confirmed'
+    ORDER BY c.title, b.id;
+  tests:
+  - args: []
+    expected:
+    - - Glazing
+      - null
+    - - Hand Building
+      - 5
+    - - Raku Firing
+      - null
+    - - Wheel Basics
+      - 1
+    - - Wheel Basics
+      - 2
+  solution: |
+    SELECT c.title, b.id AS booking_id
+    FROM courses c
+    LEFT JOIN bookings b ON b.course_id = c.id AND b.status = 'confirmed'
+    ORDER BY c.title, b.id;
+  hint: Put `AND b.status = 'confirmed'` inside the `ON` clause.
+- title: COUNT(column) gives 0, COUNT(*) gives 1
+  skill: edge
+  goal: Count the right table's column so unmatched rows count as 0.
+  instructions: |
+    Using the join from the last drill, return `c.title` and the number of confirmed bookings as `confirmed`, ordered by `c.title`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT c.title, COUNT(*) AS confirmed
+    FROM courses c
+    LEFT JOIN bookings b ON b.course_id = c.id AND b.status = 'confirmed'
+    GROUP BY c.id, c.title
+    ORDER BY c.title;
+  tests:
+  - args: []
+    expected:
+    - - Glazing
+      - 0
+    - - Hand Building
+      - 1
+    - - Raku Firing
+      - 0
+    - - Wheel Basics
+      - 2
+  solution: |
+    SELECT c.title, COUNT(b.id) AS confirmed
+    FROM courses c
+    LEFT JOIN bookings b ON b.course_id = c.id AND b.status = 'confirmed'
+    GROUP BY c.id, c.title
+    ORDER BY c.title;
+  hint: '`COUNT(*)` counts the one padded row of an unmatched course. `COUNT(b.id)` skips its `NULL`.'
+hints:
+- Which join keeps a course that has no matching booking?
+- A test on the bookings table in `WHERE` removes the padded rows. Where else can it go?
+- '`LEFT JOIN bookings b ON b.course_id = c.id AND b.status = ''confirmed''`, then `COUNT(b.id)` per course.'
+solution:
+  code: |
+    SELECT c.title, COUNT(b.id) AS confirmed
+    FROM courses c
+    LEFT JOIN bookings b ON b.course_id = c.id AND b.status = 'confirmed'
+    GROUP BY c.id, c.title
+    ORDER BY c.title;
+  explanation: |
+    The left join keeps every course. Because the status test is in `ON`, a cancelled booking simply does not match, and the course still gets one row with `NULL` booking columns.
+
+    `COUNT(b.id)` counts only non-`NULL` ids, so a course with no confirmed booking gets 0. `COUNT(*)` would count the padded row and report 1.
+  time: O(C + B) with a hash join
+  space: O(C) for one group per course
+pitch_script: |
+  **(Clarify)** "Every course, the count of confirmed bookings, and 0 when there are none."
+
+  **(Basement Insight)** "A right-table test in `WHERE` turns a left join into an inner join. The test goes in `ON`, and I count a right-table column so padded rows count as 0."
+
+  **(Solution)** "`LEFT JOIN ... ON b.course_id = c.id AND b.status = 'confirmed'`, `GROUP BY` course, `COUNT(b.id)`."
+
+  **(Complexity)** "One hash join and one group pass."
+twist:
+  lc: 9347
+  title: Confirmed and Cancelled Counts Side by Side
+  why: Ask for both counts in one row per course. Left join all bookings and use `SUM(CASE WHEN b.status
+    = 'confirmed' THEN 1 ELSE 0 END)` and the same for cancelled, which also gives 0 for courses with no
+    bookings.
+viz:
+  title: Every course, matched or not
+  type: sql_pipeline
+stories:
+- id: lj-where-bug
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: Two Classes Vanished From the Door Sheet
+  context: The class sheet used a left join and then `WHERE b.status = 'confirmed'`.
+  trap: Classes with no confirmed seats were filtered out, and students thought they were cancelled.
+  resolution: The status test moved into the `ON` clause.
+  takeaway: A right-table test in `WHERE` undoes a left join.
+- id: lj-count-star
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: An Empty Class Showed One Seat Taken
+  context: The fixed sheet counted rows with `COUNT(*)`.
+  trap: The padded row of an empty class was counted as a booking.
+  resolution: The query counted `b.id` instead.
+  takeaway: Count a column from the optional side.
+- id: lj-zero-rows
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: Zero Became a Useful Signal
+  context: With every class on the sheet, the owner could see which ones had no seats taken.
+  trap: Before, empty classes were invisible, so nobody promoted them.
+  resolution: Classes with 0 confirmed seats are now advertised first.
+  takeaway: Showing the zero rows is part of the answer.
+complexity_story:
+  trigger: courses and bookings each hold between 0 and 10^5 rows
+  title: Why one left join is enough
+  summary: A hash join of 10^5 courses with 10^5 bookings is one pass over each table, and the grouping
+    is one more pass.
+  rule: Put right-table filters in `ON`, and count a right-table column.

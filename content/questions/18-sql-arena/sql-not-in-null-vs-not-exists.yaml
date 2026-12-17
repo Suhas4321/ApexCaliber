@@ -1,0 +1,248 @@
+slug: sql-not-in-null-vs-not-exists
+lc: 9350
+citadel_id: sql_dbms
+brick_layer: 3
+runner_type: sql_sqlite
+schema_sql: |-
+  CREATE TABLE products (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL
+  );
+  CREATE TABLE returns (
+      id INTEGER PRIMARY KEY,
+      product_id INTEGER
+  );
+seed_sql: |-
+  INSERT INTO products (id, name) VALUES
+    (1, 'Meeple Pack'), (2, 'Dice Tower'), (3, 'Card Sleeves'), (4, 'Score Pad'), (5, 'Sand Timer');
+  INSERT INTO returns (id, product_id) VALUES
+    (1, 2), (2, NULL), (3, 2), (4, 5);
+concept:
+  problem_it_solves: You need the rows of one table that have no match in another table, and the other
+    table's column can hold `NULL`.
+  brute_force: '`WHERE id NOT IN (SELECT product_id FROM returns)`. One `NULL` in that list makes every
+    `NOT IN` test unknown, so the query returns no rows at all.'
+  brute_force_complexity: O((P + R) log R) on SQLite, which builds the list once into a temporary index,
+    but the answer is empty whenever the list holds a NULL.
+  key_insight: '`NOT EXISTS` asks "is there a matching row?", which is plainly true or false. A `NULL`
+    in the other table never matches, so it cannot poison the answer.'
+  real_world: Products never returned, users who never logged in, invoices never paid. The other table
+    often has a nullable column, for example a return logged without a product.
+statement:
+  clean: |
+    `products(id, name)` lists what a board-game café sells. `returns(id, product_id)` lists returns. A return logged at the till without a product has `product_id` `NULL`.
+
+    Return every product that was never returned. A product counts as returned when some row of `returns` has its `id` in `product_id`. The `NULL` row must not change the answer: `NOT IN` with a `NULL` in the list returns nothing, so use `NOT EXISTS` (or remove the `NULL`s).
+
+    Return `id` and `name`, ordered by `id`.
+  oa_story: |
+    **Two Dice Café: "never returned" shelf label**
+
+    Products that nobody has ever returned get a "customer favourite" label. The label report has printed nothing since a gift-card return was logged with no product.
+
+    Fix the report so it lists every product that has no return.
+  trigger_keywords:
+  - NOT IN
+  - NOT EXISTS
+  - never returned
+  examples:
+  - input: 'products: (1, A), (2, B); returns: (1, 2)'
+    output: 1 | A
+    explanation: Product 2 was returned; product 1 was not.
+  - input: 'products: (1, A), (2, B); returns: (1, 2), (2, NULL)'
+    output: 1 | A
+    explanation: The `NULL` return names no product, so product 1 is still never returned.
+  constraints:
+  - products and returns each hold between 0 and 10^5 rows
+  - returns.product_id may be NULL
+constraint_quiz:
+  prompt: The return list holds `(2, NULL, 2, 5)`. What is `1 NOT IN (2, NULL, 2, 5)`?
+  options:
+  - Unknown, so the WHERE clause drops the row
+  - True, because 1 is not in the list
+  - False, because NULL matches everything
+  - An error
+  answer: 0
+  explanation: '`NOT IN` means `1 <> 2 AND 1 <> NULL AND ...`. `1 <> NULL` is unknown, and `TRUE AND UNKNOWN`
+    is unknown. `WHERE` keeps only true rows.'
+pattern_quiz:
+  prompt: Which query is safe when `returns.product_id` can be `NULL`?
+  options:
+  - '`WHERE NOT EXISTS (SELECT 1 FROM returns r WHERE r.product_id = p.id)`'
+  - '`WHERE p.id NOT IN (SELECT product_id FROM returns)`'
+  - '`WHERE p.id <> ALL (SELECT product_id FROM returns)`'
+  - '`WHERE p.id NOT IN (SELECT product_id FROM returns) OR p.id IS NULL`'
+  answer: 0
+  explanation: '`NOT EXISTS` is true or false for every product. On PostgreSQL, `<> ALL` is the same
+    test as `NOT IN` and fails the same way; SQLite has no `ALL` subquery form and rejects it as a syntax
+    error.'
+function:
+  name: execute_sql
+  params: []
+starter_code: |
+  -- Products with no return at all
+  SELECT p.id,
+         p.name
+  FROM products p
+  WHERE p.id NOT IN (SELECT product_id FROM returns)
+  ORDER BY p.id;
+tests:
+- args: []
+  expected:
+  - - 1
+    - Meeple Pack
+  - - 3
+    - Card Sleeves
+  - - 4
+    - Score Pad
+  note: The NULL return must not empty the result; Dice Tower is returned twice and Sand Timer once
+- args: []
+  expected: null
+  note: Reference verification
+- args: []
+  expected: null
+  note: Consistency check
+visualize_test: 0
+drills:
+- title: See the NULL in the list
+  skill: setup
+  goal: Look at the subquery's values before using them.
+  instructions: |
+    Return `product_id` from `returns`, ordered by `id`. One value is `NULL`; that is the value that breaks `NOT IN`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT product_id
+    FROM returns
+    WHERE product_id IS NOT NULL
+    ORDER BY id;
+  tests:
+  - args: []
+    expected:
+    - - 2
+    - - null
+    - - 2
+    - - 5
+  solution: |
+    SELECT product_id
+    FROM returns
+    ORDER BY id;
+  hint: Return every row, including the one with no product.
+- title: Rewrite with NOT EXISTS
+  skill: core
+  goal: Replace a NOT IN list with a correlated NOT EXISTS test.
+  instructions: |
+    Return `p.id` of the products with no row in `returns`, ordered by `p.id`, using `NOT EXISTS`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT p.id
+    FROM products p
+    WHERE p.id NOT IN (SELECT product_id FROM returns)
+    ORDER BY p.id;
+  tests:
+  - args: []
+    expected:
+    - - 1
+    - - 3
+    - - 4
+  solution: |
+    SELECT p.id
+    FROM products p
+    WHERE NOT EXISTS (SELECT 1 FROM returns r WHERE r.product_id = p.id)
+    ORDER BY p.id;
+  hint: The inner query must refer to the outer row, `r.product_id = p.id`.
+- title: Make NOT IN safe
+  skill: edge
+  goal: Remove NULLs from the list so NOT IN behaves.
+  instructions: |
+    Keep `NOT IN`, but change the subquery so it cannot return `NULL`. Return `p.id`, ordered by `p.id`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT p.id
+    FROM products p
+    WHERE p.id NOT IN (SELECT product_id FROM returns)
+    ORDER BY p.id;
+  tests:
+  - args: []
+    expected:
+    - - 1
+    - - 3
+    - - 4
+  solution: |
+    SELECT p.id
+    FROM products p
+    WHERE p.id NOT IN (SELECT product_id FROM returns WHERE product_id IS NOT NULL)
+    ORDER BY p.id;
+  hint: Filter the inner query with `WHERE product_id IS NOT NULL`.
+hints:
+- What does `1 <> NULL` evaluate to, and what does `WHERE` do with that?
+- Ask "does a matching return exist?" for each product instead of comparing it with a list.
+- '`WHERE NOT EXISTS (SELECT 1 FROM returns r WHERE r.product_id = p.id) ORDER BY p.id`'
+solution:
+  code: |
+    SELECT p.id, p.name
+    FROM products p
+    WHERE NOT EXISTS (SELECT 1 FROM returns r WHERE r.product_id = p.id)
+    ORDER BY p.id;
+  explanation: |
+    For each product, the inner query looks for a return with that product's id. `NOT EXISTS` is true when it finds none. The `NULL` return never equals any id, so it is never found and never changes the answer.
+
+    `NOT IN` fails here because `p.id NOT IN (2, NULL, 2, 5)` expands to `p.id <> 2 AND p.id <> NULL AND ...`, and the `NULL` part is unknown for every product.
+  time: O(P + R) as PostgreSQL's hash anti join; on SQLite O(P log R) with an index on returns.product_id,
+    and O(P * R) when it scans returns once per product
+  space: O(R) for the hash table
+pitch_script: |
+  **(Clarify)** "Products with no return, and `returns.product_id` can be `NULL`."
+
+  **(Basement Insight)** "`NOT IN` against a list with a `NULL` is unknown for every row, so it returns nothing. `NOT EXISTS` is true or false."
+
+  **(Solution)** "`WHERE NOT EXISTS (SELECT 1 FROM returns r WHERE r.product_id = p.id)`."
+
+  **(Complexity)** "PostgreSQL runs it as a hash anti join, which is linear; SQLite runs the inner query per product, with an index on `product_id` when there is one."
+twist:
+  lc: 9351
+  title: Products Returned by Nobody This Month
+  why: Add a return date and ask about one month. The date test goes inside the `NOT EXISTS` subquery,
+    so products returned only in other months still count as never returned this month.
+viz:
+  title: Products with no return
+  type: sql_pipeline
+stories:
+- id: notin-empty
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: The Favourites Report Printed Nothing
+  context: The shelf-label report used `NOT IN (SELECT product_id FROM returns)`.
+  trap: A gift-card return logged with no product put a `NULL` in the list, and every product dropped
+    out.
+  resolution: The report switched to `NOT EXISTS`.
+  takeaway: One `NULL` in a `NOT IN` list empties the result.
+- id: notin-all
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: '"<> ALL" Had the Same Bug'
+  context: On PostgreSQL, a developer replaced `NOT IN` with `<> ALL (subquery)`. SQLite has no `ALL`
+    subquery form.
+  trap: Both mean "different from every value", so the `NULL` still made every test unknown.
+  resolution: The query used `NOT EXISTS` instead.
+  takeaway: Change the question, not the spelling.
+- id: notin-not-null
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: A NOT NULL Rule Where It Belongs
+  context: The team asked why a return could have no product at all.
+  trap: Gift-card returns needed a place of their own.
+  resolution: They moved to a separate table, and `returns.product_id` became `NOT NULL`.
+  takeaway: The query should be safe, and the schema should say what can be missing.
+complexity_story:
+  trigger: products and returns each hold between 0 and 10^5 rows
+  title: Why NOT EXISTS is also fast
+  summary: '`NOT EXISTS` stops at the first matching return. PostgreSQL plans it as a hash anti join. SQLite
+    runs the inner query once per product, so it needs an index on `returns.product_id` to make each of
+    10^5 products one short probe.'
+  rule: Use `NOT EXISTS` for "has no match", especially when the other column can be `NULL`.
