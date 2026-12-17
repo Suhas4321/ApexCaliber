@@ -1704,7 +1704,8 @@ def test_dbms_m8_worked_programs_end_with_the_results_the_lessons_describe():
         ["events_2026"], ["events_2025", "events_2026"], 2, "no partition for 2028-01-05"]
     # the replica lags at 1 ms; the pinned read and the caught-up replica see the new name
     assert _dbms_retro_result(m8, "replication") == ["Asha K", "Asha Kumar", "Asha Kumar", "A. Kumar", "replica"]
-    assert _dbms_retro_result(m8, "sharding") == [[3, 2, 1], [1, [1, 3]], [3, [1, 6, 4]], 6]
+    # tenant 12 is the only one a fourth server leaves in place
+    assert _dbms_retro_result(m8, "sharding") == [[4, 2, 1], [1, [1, 3]], [3, [1, 6, 4]], 6]
     # CP refuses the minority write and loses nothing; AP takes both and loses one
     assert _dbms_retro_result(m8, "sql-nosql-cap") == [
         [["ok", "refused"], [4, 5], 4, 0], [["ok", "ok"], [3, 4], 3, 1]]
@@ -1713,17 +1714,21 @@ def test_dbms_m8_worked_programs_end_with_the_results_the_lessons_describe():
 def test_dbms_m8_the_models_follow_the_rules_the_notes_give():
     part = _dbms_retro_worked("m8-scaling", "partitioning")
     assert part["route"]("2026-01-01") == "events_2026"            # lower bound included
-    assert part["route"]("2025-12-31") == "events_2025"            # upper bound left out
+    assert part["route"]("2027-01-01") == "events_2027"            # upper bound left out
+    assert part["route"]("2025-12-31") == "events_2025"
     assert part["prune"]("2026-01-01", "2027-01-01") == ["events_2026"]
     rep = _dbms_retro_worked("m8-scaling", "replication")
     assert rep["route"](4999, 0, 5000) == "primary" and rep["route"](5000, 0, 5000) == "replica"
     replica = {"name": "old", "lsn": 0}
-    rep["commit"]({}, "name", "one")
-    rep["commit"]({}, "name", "two")
-    rep["replay"](replica, 1)                                      # only as far as received
+    wal: list = []
+    rep["commit"]({}, wal, "name", "one")
+    rep["commit"]({}, wal, "name", "two")
+    rep["replay"](replica, wal, 1)                                 # only as far as received
     assert replica == {"name": "one", "lsn": 1}
     shard = _dbms_retro_worked("m8-scaling", "sharding")
     assert shard["query"](shard["place"](3), 2, "nobody@example.com") == [3, []]
+    cap = _dbms_retro_worked("m8-scaling", "sql-nosql-cap")
+    assert cap["heal"]({"A": 5}, []) is None                       # nothing accepted, nothing to merge
     cache = _dbms_retro_worked("m8-scaling", "caching")
     assert cache["hot_expiry"]({1: [500, 160]}, 101, 20, False) == 0   # not expired yet
 

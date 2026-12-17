@@ -182,15 +182,13 @@ worked_scenario:
       The program is a small model, not PostgreSQL's code. A list stands in for the WAL, and each record carries an LSN (its position in the log). The names and times are made up.
   goal: "Show the stale read, then two fixes: pin the user to the primary, or wait for the standby with remote_apply."
   code: |-
-    WAL = []                            # [lsn, key, value]
-
-    def commit(primary, key, value):
+    def commit(primary, wal, key, value):
         primary[key] = value
-        WAL.append([len(WAL) + 1, key, value])
-        return len(WAL)                 # this commit's LSN
+        wal.append([len(wal) + 1, key, value])  # [lsn, key, value]
+        return len(wal)                 # this commit's LSN
 
-    def replay(replica, upto):
-        for lsn, key, value in WAL:
+    def replay(replica, wal, upto):
+        for lsn, key, value in wal:
             if replica["lsn"] < lsn <= upto:
                 replica[key] = value
                 replica["lsn"] = lsn
@@ -204,27 +202,28 @@ worked_scenario:
         primary = {"name": "Asha K"}
         replica = {"name": "Asha K", "lsn": 0}
         servers = {"primary": primary, "replica": replica}
-        lsn = commit(primary, "name", "Asha Kumar")   # 0 ms
+        wal = []
+        lsn = commit(primary, wal, "name", "Asha Kumar")   # 0 ms
         at_1ms = replica["name"]
         pinned = servers[route(1, 0, 5000)]["name"]
-        replay(replica, lsn)                          # 5 ms
+        replay(replica, wal, lsn)                          # 5 ms
         at_5ms = replica["name"]
-        lsn = commit(primary, "name", "A. Kumar")
-        replay(replica, lsn)        # remote_apply waits for this
+        lsn = commit(primary, wal, "name", "A. Kumar")
+        replay(replica, wal, lsn)   # remote_apply waits
         return [at_1ms, pinned, at_5ms, replica["name"],
                 route(6000, 0, 5000)]
   walkthrough:
-  - line: 5
+  - line: 3
     note: "The primary commits and adds a WAL record. With async replication, COMMIT returns without waiting for any replica."
-  - line: 10
+  - line: 8
     note: "The replica replays records in log order, up to the position it has received."
-  - line: 15
+  - line: 13
     note: "Read-your-writes: for 5 seconds after a write, as in the lesson's story, this user's reads go to the primary."
-  - line: 24
+  - line: 23
     note: "At 1 ms the replica hasn't replayed the record, so it still says Asha K. The write wasn't lost; the replica is behind."
-  - line: 25
+  - line: 24
     note: "The same read through the router goes to the primary and sees Asha Kumar."
-  - line: 29
+  - line: 28
     note: "With synchronous_commit set to remote_apply and a synchronous standby, COMMIT returns only after the standby has replayed it, so a read there sees A. Kumar."
 practice_scenario:
   domain: notes app
