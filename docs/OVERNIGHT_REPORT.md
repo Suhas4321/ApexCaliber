@@ -7,11 +7,11 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9d, Phase 8: DSA story cards, worlds 1 to 5 and 43** on `feat/phase8-dsa-story-cards-w01-05`, stacked on the guard PR. The 192 stories of worlds 1 to 5 were read (43 has none). The JDK `Arrays.binarySearch` overflow story now cites Joshua Bloch's 2006 Google Research post, read today, and gives the page's figures (2^30 elements, 32-bit `int` indexes) where it said "~1.1B elements in 32-bit systems". The one company story (Datadog and Grafana named as dashboard users) is now generic and tagged ILLUSTRATIVE. Eight product mentions the docs did not back were reworded (Kafka in three stories, JVM/V8, Rust pdqsort and Java dual-pivot, Prometheus in two, Git's "skips writing the blob"); nine kept as uses, each with the doc page read named in the test's `KEEP_AS_USE`. Story ids unchanged (snapshot recorded before the edits). Worlds 1 to 5 left `PENDING_WORLDS`, so the guard now checks them. 7 owner questions in HANDOFF § 4.49 (the "300,000 days" story, 9 unsourced figures).
+**Step 9d, Phase 8: DSA story cards, worlds 6 to 10** on `feat/phase8-dsa-story-cards-w06-10`, stacked on the worlds 1 to 5 PR. The 193 stories of worlds 6 to 10 were read. The two world 9 stories that compared an invented solver to Cloudflare's July 2019 regex outage keep the comparison without the company, lose their undated link and are tagged ILLUSTRATIVE (the Cloudflare page, re-read today, backs the comparison; owner question 1 offers citing it instead). Product claims the docs did not back were reworded: Redis's "16-entry eviction pool" and lock contention (the Redis page gives memory as the reason and no pool size), Git in a lockstep-comparison title, RocksDB runs "that exceed main memory", Airflow and `npm` rejecting cycles. Five kept as uses (Redis, RocksDB twice with LevelDB once, H3, Terraform), each with the doc page read named in `KEEP_AS_USE`. Story ids unchanged (snapshot recorded before the edits). Worlds 6 to 10 left `PENDING_WORLDS`; a new test proves the company list on the old Cloudflare trap text. 8 owner questions in HANDOFF § 4.50 (the Cloudflare choice, the removed "16", 7 unsourced figures).
 
 ## NEXT
 
-**Step 9d, Phase 8: DSA story cards, worlds 6 to 10 (`feat/phase8-dsa-story-cards-w06-10`)**, stacked on this branch.
+**Step 9d, Phase 8: DSA story cards, worlds 11, 12 and 44 to 46 (`feat/phase8-dsa-story-cards-w11-46`)**, which empties `PENDING_WORLDS`, stacked on this branch.
 
 ## THEN
 
@@ -115,6 +115,7 @@ edited each time a PR opens or a step finishes.
 | 9c-w16 | Python and Data w16 PR (number in the Overnight PR list) `feat/phase8-python-data-w16` | `feat/phase8-python-data-w15` | ready |
 | 9d-guard | DSA story cards guard PR (number in the Overnight PR list) `feat/phase8-dsa-story-cards-guard` | `feat/phase8-python-data-w16` | ready |
 | 9d-w01-05 | DSA story cards worlds 1 to 5 PR (number in the Overnight PR list) `feat/phase8-dsa-story-cards-w01-05` | `feat/phase8-dsa-story-cards-guard` | ready |
+| 9d-w06-10 | DSA story cards worlds 6 to 10 PR (number in the Overnight PR list) `feat/phase8-dsa-story-cards-w06-10` | `feat/phase8-dsa-story-cards-w01-05` | ready |
 
 ## Log
 
