@@ -7,8 +7,8 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9a, Phase 8: Gen AI retrofit, module 9** (`feat/phase8-genai-m9`, base `feat/phase8-genai-m8`).
-Modules 0 to 8 are done: PRs #37, #38, #40, #41, #42, #43, #44, #45 and #46. Module 9 is built and reviewed; its checks and PR follow. DBMS modules 0 to 2 are built and reviewed, waiting behind it.
+**Step 9b, Phase 8: DBMS retrofit** (`feat/phase8-dbms-m0` onward, stacked on `feat/phase8-genai-m9`).
+The Gen AI retrofit is complete: modules 0 to 9 are PRs #37, #38, #40, #41, #42, #43, #44, #45, #46 and #47. DBMS modules 0 to 4 are built and reviewed; their PRs open next, one per module. Module 5 is being drafted.
 
 ## NEXT
 
@@ -91,6 +91,7 @@ edited each time a PR opens or a step finishes.
 | 9a-m6 | [#44](https://github.com/Suhas4321/ApexCaliber/pull/44) `feat/phase8-genai-m6` | `feat/phase8-genai-m5` | ready |
 | 9a-m7 | [#45](https://github.com/Suhas4321/ApexCaliber/pull/45) `feat/phase8-genai-m7` | `feat/phase8-genai-m6` | ready |
 | 9a-m8 | [#46](https://github.com/Suhas4321/ApexCaliber/pull/46) `feat/phase8-genai-m8` | `feat/phase8-genai-m7` | ready |
+| 9a-m9 | [#47](https://github.com/Suhas4321/ApexCaliber/pull/47) `feat/phase8-genai-m9` | `feat/phase8-genai-m8` | ready |
 
 ## Log
 
@@ -137,6 +138,7 @@ edited each time a PR opens or a step finishes.
 - 07:43 UTC 17 Dec: step 9a, module 6 built on `feat/phase8-genai-m6`: agent patterns, MCP, memory and state, and workflows vs agents move to v3.1. MCP results checked against the spec's Tools page (revision 2026-07-28). `/code-review`: 10 findings, 10 fixed (the important one: the MCP host now asks before every call). Full checks: pytest 686 passed, 1 skipped; journey 194 pass; lint 116; tsc and build pass. PR #44 into `feat/phase8-genai-m5`.
 - 08:01 UTC 17 Dec: step 9a, module 7 built (evals, RAG metrics, hallucination, prompt injection to v3.1). `/code-review`: 5 findings, 5 fixed; the important one was an `@` bypass in the link filter. All checks pass: pytest 697 passed, journey 194/0, lint 116. PR #45, base `feat/phase8-genai-m6`, ready.
 - 08:25 UTC 17 Dec: step 9a, module 8 built (LoRA and QLoRA to v3.1). `/code-review`: 6 findings, 6 fixed. All checks pass: pytest 703 passed, journey 194/0, lint 116. PR #46, base `feat/phase8-genai-m7`, ready.
+- 08:45 UTC 17 Dec: step 9a, module 9 built (cost and latency to v3.1). `/code-review`: 6 findings, 6 fixed. All checks pass: pytest 711 passed, journey 194/0, lint 116. PR #47, base `feat/phase8-genai-m8`, ready. The Gen AI retrofit is complete.
 
 ## Questions for the owner (so far)
 
