@@ -1,0 +1,298 @@
+slug: sql-first-purchase-per-user
+lc: 9360
+citadel_id: sql_dbms
+brick_layer: 3
+runner_type: sql_sqlite
+schema_sql: |-
+  CREATE TABLE orders (
+      id INTEGER PRIMARY KEY,
+      customer TEXT NOT NULL,
+      ordered_on TEXT NOT NULL,
+      amount INTEGER NOT NULL,
+      status TEXT NOT NULL
+  );
+seed_sql: |-
+  INSERT INTO orders (id, customer, ordered_on, amount, status) VALUES
+    (1, 'asha@example.com', '2026-02-03', 18, 'paid'),
+    (2, 'asha@example.com', '2026-01-28', 42, 'paid'),
+    (3, 'bram@example.com', '2026-01-15', 25, 'paid'),
+    (4, 'bram@example.com', '2026-01-15', 9, 'paid'),
+    (5, 'bram@example.com', '2026-01-20', 31, 'paid'),
+    (6, 'cleo@example.com', '2026-01-05', 60, 'cancelled'),
+    (7, 'cleo@example.com', '2026-01-09', 22, 'paid'),
+    (8, 'dev@example.com', '2026-03-01', 14, 'cancelled'),
+    (9, 'ezra@example.com', '2025-12-30', 75, 'paid'),
+    (10, 'asha@example.com', '2026-03-10', 12, 'cancelled');
+concept:
+  problem_it_solves: You need exactly one row per customer, their first real purchase, even when two
+    orders share the first day and some orders were cancelled.
+  brute_force: Find each customer's earliest date with `MIN(ordered_on)`, then join back to the orders
+    on that date. Two orders on the first day both match, so the customer appears twice.
+  brute_force_complexity: O(N) for the grouping plus the join, but ties on the first day give extra rows.
+  key_insight: Number each customer's paid orders with `ROW_NUMBER() OVER (PARTITION BY customer ORDER
+    BY ordered_on, id)` and keep number 1. The `id` breaks a tie on the day, so there is always exactly
+    one first order.
+  real_world: First purchase per customer, first error per device, latest price per product and
+    "current row" lookups in history tables all keep one row per group by a ranked order.
+statement:
+  clean: |
+    `orders(id, customer, ordered_on, amount, status)` lists the orders of an online shop. `customer` is the customer's email, `ordered_on` is the order date as ISO text (`YYYY-MM-DD`), and `status` is `'paid'` or `'cancelled'`. A cancelled order is not a purchase.
+
+    For every customer with at least one paid order, return their first paid order: the one with the earliest `ordered_on`. When two paid orders share that date, the one with the smaller `id` is first. A customer whose orders were all cancelled does not appear.
+
+    Return the columns `customer`, `order_id`, `ordered_on` and `amount`, ordered by `customer`.
+  oa_story: |
+    **Pebble & Fern Plant Shop: welcome-back notes**
+
+    The shop writes a short note about each customer's first plant. A customer who placed two orders on the same morning got two notes, and a customer whose first order was cancelled got a note about a plant they never received.
+
+    Pick exactly one first paid order per customer.
+  trigger_keywords:
+  - first paid order
+  - smaller `id` is first
+  - orders
+  examples:
+  - input: 'orders of one customer: (3, 2026-01-15, paid), (4, 2026-01-15, paid)'
+    output: order 3
+    explanation: Both orders share the first date, so the smaller id wins.
+  - input: 'orders of one customer: (6, 2026-01-05, cancelled), (7, 2026-01-09, paid)'
+    output: order 7
+    explanation: The cancelled order is not a purchase.
+  constraints:
+  - orders holds between 0 and 10^5 rows
+  - ordered_on is always a valid ISO date, so text order is date order
+constraint_quiz:
+  prompt: A query finds each customer's `MIN(ordered_on)` and joins back to `orders` on customer and date.
+    One customer has two paid orders on their first day. What happens?
+  options:
+  - The customer appears twice, once per order on that day
+  - The join keeps the order with the smaller id
+  - The customer disappears
+  - The query fails because of the tie
+  answer: 0
+  explanation: Both orders match the date, and the join keeps every match. A date alone cannot pick one
+    row; a tie-breaker such as `id` can.
+pattern_quiz:
+  prompt: Where must the `status = 'paid'` filter go to get the first paid order?
+  options:
+  - In the inner query, before `ROW_NUMBER()` numbers the rows
+  - In the outer query, after keeping row number 1
+  - In the `ORDER BY` of the window
+  - Nowhere, because cancelled orders are rare
+  answer: 0
+  explanation: If the cancelled order is numbered first and filtered out afterwards, the customer has
+    no row number 1 left and disappears.
+function:
+  name: execute_sql
+  params: []
+starter_code: |
+  -- One first paid order per customer
+  SELECT customer, id AS order_id, ordered_on, amount
+  FROM orders
+  WHERE status = 'paid'
+  ORDER BY customer;
+tests:
+- args: []
+  expected:
+  - - asha@example.com
+    - 2
+    - '2026-01-28'
+    - 42
+  - - bram@example.com
+    - 3
+    - '2026-01-15'
+    - 25
+  - - cleo@example.com
+    - 7
+    - '2026-01-09'
+    - 22
+  - - ezra@example.com
+    - 9
+    - '2025-12-30'
+    - 75
+  note: bram has two paid orders on 2026-01-15 (order 3 wins on id); cleo's first order was cancelled;
+    dev has only a cancelled order; asha's first order is not her smallest id
+- args: []
+  expected: null
+  note: Reference verification
+- args: []
+  expected: null
+  note: Consistency check
+visualize_test: 0
+drills:
+- title: The first paid day
+  skill: setup
+  goal: Find the earliest paid date per customer.
+  instructions: |
+    Return `customer` and `first_day`, the earliest `ordered_on` of their paid orders, ordered by `customer`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT customer, MIN(ordered_on) AS first_day
+    FROM orders
+    GROUP BY customer
+    ORDER BY customer;
+  tests:
+  - args: []
+    expected:
+    - - asha@example.com
+      - '2026-01-28'
+    - - bram@example.com
+      - '2026-01-15'
+    - - cleo@example.com
+      - '2026-01-09'
+    - - ezra@example.com
+      - '2025-12-30'
+  solution: |
+    SELECT customer, MIN(ordered_on) AS first_day
+    FROM orders
+    WHERE status = 'paid'
+    GROUP BY customer
+    ORDER BY customer;
+  hint: ISO dates sort correctly as text, so `MIN` works on them. Filter the cancelled orders first.
+- title: Number the paid orders
+  skill: core
+  goal: Give every paid order its place in the customer's history, with a tie-breaker.
+  instructions: |
+    Return `customer`, `id` and `rn = ROW_NUMBER() OVER (PARTITION BY customer ORDER BY ordered_on, id)` for every paid order, ordered by `customer`, then `rn`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT customer, id,
+           ROW_NUMBER() OVER (PARTITION BY customer ORDER BY id) AS rn
+    FROM orders
+    WHERE status = 'paid'
+    ORDER BY customer, rn;
+  tests:
+  - args: []
+    expected:
+    - - asha@example.com
+      - 2
+      - 1
+    - - asha@example.com
+      - 1
+      - 2
+    - - bram@example.com
+      - 3
+      - 1
+    - - bram@example.com
+      - 4
+      - 2
+    - - bram@example.com
+      - 5
+      - 3
+    - - cleo@example.com
+      - 7
+      - 1
+    - - ezra@example.com
+      - 9
+      - 1
+  solution: |
+    SELECT customer, id,
+           ROW_NUMBER() OVER (PARTITION BY customer ORDER BY ordered_on, id) AS rn
+    FROM orders
+    WHERE status = 'paid'
+    ORDER BY customer, rn;
+  hint: Ids are not given out in date order. asha's order 2 is earlier than her order 1.
+- title: Where the filter goes
+  skill: edge
+  goal: See which customers vanish when the filter runs after the numbering.
+  instructions: |
+    Number all orders of each customer (any status) by `ordered_on`, then `id`, and return the `customer` of every first order that was cancelled. Ordered by `customer`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT customer
+    FROM orders
+    WHERE status = 'cancelled'
+    ORDER BY customer;
+  tests:
+  - args: []
+    expected:
+    - - cleo@example.com
+    - - dev@example.com
+  solution: |
+    SELECT customer
+    FROM (
+      SELECT customer, status,
+             ROW_NUMBER() OVER (PARTITION BY customer ORDER BY ordered_on, id) AS rn
+      FROM orders
+    ) numbered
+    WHERE rn = 1 AND status = 'cancelled'
+    ORDER BY customer;
+  hint: These are the customers a "number first, filter later" query would lose. cleo has a paid order
+    and must still appear in the real answer.
+hints:
+- What decides which of two orders on the same day is first?
+- Number each customer's paid orders by date and id, then keep number 1.
+- '`ROW_NUMBER() OVER (PARTITION BY customer ORDER BY ordered_on, id)` inside a subquery that already
+  has `WHERE status = ''paid''`.'
+solution:
+  code: |
+    SELECT customer, id AS order_id, ordered_on, amount
+    FROM (
+      SELECT customer, id, ordered_on, amount,
+             ROW_NUMBER() OVER (PARTITION BY customer ORDER BY ordered_on, id) AS rn
+      FROM orders
+      WHERE status = 'paid'
+    ) ranked
+    WHERE rn = 1
+    ORDER BY customer;
+  explanation: |
+    The inner query keeps paid orders only, so a cancelled first order is never numbered. `ROW_NUMBER()` then numbers each customer's paid orders by date, and `id` breaks a tie on the same date, so exactly one order gets number 1.
+
+    Joining back on `MIN(ordered_on)` would return both of bram's orders from 2026-01-15. `RANK()` in place of `ROW_NUMBER()` would do the same, because tied rows share rank 1.
+
+    `ordered_on` is ISO text, so text order is date order and no date function is needed. The query runs unchanged on PostgreSQL; there, `DISTINCT ON (customer) ... ORDER BY customer, ordered_on, id` is a shorter PostgreSQL-only form, not run here.
+  time: O(N log N) to sort each customer's orders
+  space: O(N) for the numbered rows
+pitch_script: |
+  **(Clarify)** "One row per customer, paid orders only, the earliest date wins, and the smaller id breaks a tie."
+
+  **(Basement Insight)** "Joining back on the minimum date returns every order on that date. I number the rows with a tie-breaker instead."
+
+  **(Solution)** "Filter to paid, `ROW_NUMBER()` per customer ordered by date then id, keep number 1."
+
+  **(Complexity)** "One sort per customer, one pass to keep the first row."
+twist:
+  lc: 9361
+  title: First and Second Purchase Side by Side
+  why: Ask for the gap between a customer's first and second paid orders. Keep row numbers 1 and 2 and
+    pivot them with `MAX(CASE WHEN rn = 1 ...)` and `MAX(CASE WHEN rn = 2 ...)`.
+viz:
+  title: First paid order per customer
+  type: sql_pipeline
+stories:
+- id: first-tie
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: Two Welcome Notes for One Customer
+  context: The welcome job joined orders back to each customer's earliest date.
+  trap: A customer had placed two orders that morning, and both matched.
+  resolution: The job switched to `ROW_NUMBER()` with `id` as the tie-breaker.
+  takeaway: A date alone does not pick one row. Add a unique tie-breaker.
+- id: first-filter-late
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: The Customer Who Vanished
+  context: A report numbered every order and dropped cancelled ones at the end.
+  trap: A customer whose first order was cancelled had no row number 1 left.
+  resolution: The cancelled orders were removed before numbering.
+  takeaway: Filter first, then number.
+- id: first-history-pattern
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: One Shape for "Current Row" Lookups
+  context: The shop also needed the latest price of each plant from a price history table.
+  trap: Each lookup was written differently and some returned two prices.
+  resolution: All of them used "number per group with a tie-breaker, keep 1".
+  takeaway: Top-1 per group is one pattern; reuse it.
+complexity_story:
+  trigger: orders holds between 0 and 10^5 rows
+  title: Why one numbered pass is enough
+  summary: Sorting 10^5 orders by customer, date and id once gives every first order, and an index on
+    (customer, ordered_on, id) lets the engine read them already in order.
+  rule: Number rows per group with a unique tie-breaker, then keep number 1.

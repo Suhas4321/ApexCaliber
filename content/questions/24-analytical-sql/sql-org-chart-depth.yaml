@@ -1,0 +1,302 @@
+slug: sql-org-chart-depth
+lc: 9366
+citadel_id: sql_dbms
+brick_layer: 6
+runner_type: sql_sqlite
+schema_sql: |-
+  CREATE TABLE people (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      manager_id INTEGER
+  );
+seed_sql: |-
+  INSERT INTO people (id, name, manager_id) VALUES
+    (1, 'Ines', NULL),
+    (2, 'Tomas', 1), (3, 'Wren', 1),
+    (4, 'Yusuf', 2), (5, 'Zara', 2), (6, 'Pilar', 3),
+    (7, 'Kofi', 4), (8, 'Lena', 7),
+    (9, 'Mirela', NULL), (10, 'Noor', 9),
+    (11, 'Otto', 42);
+concept:
+  problem_it_solves: You need how far each person sits below the top of an org chart, when the chart
+    can be any number of levels deep.
+  brute_force: Join the table to itself once per level (person, manager, manager's manager, ...). Every
+    extra level needs another join, and anyone deeper than the joins you wrote gets a wrong depth.
+  brute_force_complexity: O(N) per join, but the query is only right up to the depth you wrote by hand.
+  key_insight: 'A recursive CTE starts from the people at the top (depth 0) and repeats one step: everyone
+    whose manager is already in the result is one level deeper. It stops by itself when a step finds
+    no new rows.'
+  real_world: Org charts, folder trees, category trees, bills of materials and comment threads are all
+    parent-pointer tables that need a recursive query.
+statement:
+  clean: |
+    `people(id, name, manager_id)` lists the staff of a small company. `manager_id` points to the person's manager, and it is `NULL` for a person at the top of a chart. The company has two co-founders, so there are two charts. One row has a `manager_id` that points to no one in the table; that person is not part of any chart.
+
+    Use `WITH RECURSIVE` to find each person's depth: 0 for a person at the top, 1 for their direct reports, and so on. Leave out anyone who cannot be reached from a top person.
+
+    Return the columns `name` and `depth`, ordered by `depth`, then by `name`.
+  oa_story: |
+    **Brightside Repairs: the seating plan**
+
+    The office wants to seat each level of the company together. The old script joined people to managers twice, so anyone three or more levels down was put on the wrong floor.
+
+    Find every person's real depth, however deep the chart goes.
+  trigger_keywords:
+  - WITH RECURSIVE
+  - depth
+  - manager_id
+  examples:
+  - input: 'people: (1, A, NULL), (2, B, 1), (3, C, 2), (4, D, 3)'
+    output: A | 0, B | 1, C | 2, D | 3
+    explanation: Each step adds one level.
+  - input: 'people: (1, A, NULL), (2, B, 99)'
+    output: A | 0
+    explanation: Manager 99 does not exist, so B is not reached from the top.
+  constraints:
+  - people holds between 0 and 10^4 rows
+  - the charts have no cycles (nobody manages their own manager)
+constraint_quiz:
+  prompt: A query works out depth with two self joins (person, manager, manager's manager). What depth
+    does it give someone four levels below the top?
+  options:
+  - '2, because the query stops looking after two managers'
+  - '4'
+  - '3'
+  - It fails with an error
+  answer: 0
+  explanation: Two joins can only tell depths 0, 1 and 2 apart. Everyone deeper is lumped into the last
+    case. A recursive CTE has no such limit.
+pattern_quiz:
+  prompt: What makes a recursive CTE stop?
+  options:
+  - A step that adds no new rows
+  - A LIMIT inside the anchor query
+  - Reaching depth 10
+  - The UNION ALL keyword
+  answer: 0
+  explanation: Each step joins the rows found in the step before. When nobody reports to the newest rows,
+    the step is empty and the recursion ends. With a cycle in the data it would never be empty, so real
+    systems add a depth limit as a guard.
+function:
+  name: execute_sql
+  params: []
+starter_code: |
+  -- Depth of every person below the top of their chart
+  WITH RECURSIVE chart (id, name, depth) AS (
+    SELECT id, name, 0
+    FROM people
+    WHERE manager_id IS NULL
+  )
+  SELECT name, depth
+  FROM chart
+  ORDER BY depth, name;
+tests:
+- args: []
+  expected:
+  - - Ines
+    - 0
+  - - Mirela
+    - 0
+  - - Noor
+    - 1
+  - - Tomas
+    - 1
+  - - Wren
+    - 1
+  - - Pilar
+    - 2
+  - - Yusuf
+    - 2
+  - - Zara
+    - 2
+  - - Kofi
+    - 3
+  - - Lena
+    - 4
+  note: Two charts (Ines and Mirela at depth 0); Kofi and Lena sit deeper than any fixed pair of joins
+    can see; Otto's manager 42 does not exist, so he is left out
+- args: []
+  expected: null
+  note: Reference verification
+- args: []
+  expected: null
+  note: Consistency check
+visualize_test: 0
+drills:
+- title: Find the top of every chart
+  skill: setup
+  goal: Write the anchor rows the recursion starts from.
+  instructions: |
+    Return the `name` of every person with no manager, ordered by `name`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT name
+    FROM people
+    WHERE manager_id = NULL
+    ORDER BY name;
+  tests:
+  - args: []
+    expected:
+    - - Ines
+    - - Mirela
+  solution: |
+    SELECT name
+    FROM people
+    WHERE manager_id IS NULL
+    ORDER BY name;
+  hint: '`manager_id = NULL` is never true. Use `IS NULL`.'
+- title: One step down
+  skill: core
+  goal: Write the join that the recursive step repeats.
+  instructions: |
+    Return each manager's `name` as `manager` and their number of direct reports as `direct_reports`, for people who have at least one report. Ordered by `manager`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT m.name AS manager, COUNT(*) AS direct_reports
+    FROM people m
+    JOIN people p ON p.id = m.manager_id
+    GROUP BY m.id, m.name
+    ORDER BY m.name;
+  tests:
+  - args: []
+    expected:
+    - - Ines
+      - 2
+    - - Kofi
+      - 1
+    - - Mirela
+      - 1
+    - - Tomas
+      - 2
+    - - Wren
+      - 1
+    - - Yusuf
+      - 1
+  solution: |
+    SELECT m.name AS manager, COUNT(*) AS direct_reports
+    FROM people m
+    JOIN people p ON p.manager_id = m.id
+    GROUP BY m.id, m.name
+    ORDER BY m.name;
+  hint: A report is a row whose `manager_id` is the manager's `id`. The starter joins the wrong way round
+    and counts each person's own manager.
+- title: Everyone under one manager
+  skill: edge
+  goal: Start the recursion from one person instead of the top.
+  instructions: |
+    Return the `name` and `levels_below` of everyone below Tomas, at any depth (his direct reports are 1). Ordered by `levels_below`, then `name`. Leave Tomas himself out.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT p.name, 1 AS levels_below
+    FROM people p
+    JOIN people t ON p.manager_id = t.id
+    WHERE t.name = 'Tomas'
+    ORDER BY levels_below, p.name;
+  tests:
+  - args: []
+    expected:
+    - - Yusuf
+      - 1
+    - - Zara
+      - 1
+    - - Kofi
+      - 2
+    - - Lena
+      - 3
+  solution: |
+    WITH RECURSIVE below (id, name, levels_below) AS (
+      SELECT id, name, 0
+      FROM people
+      WHERE name = 'Tomas'
+      UNION ALL
+      SELECT p.id, p.name, b.levels_below + 1
+      FROM people p
+      JOIN below b ON p.manager_id = b.id
+    )
+    SELECT name, levels_below
+    FROM below
+    WHERE levels_below > 0
+    ORDER BY levels_below, name;
+  hint: The anchor picks Tomas at 0. The step is the same as in the main problem.
+hints:
+- Where does the chart start, and how do you get from one level to the next?
+- 'The anchor query is the people with `manager_id IS NULL` at depth 0. The recursive step joins `people`
+  to the rows already found: `p.manager_id = c.id`.'
+- '`WITH RECURSIVE chart (id, name, depth) AS (anchor UNION ALL SELECT p.id, p.name, c.depth + 1 FROM
+  people p JOIN chart c ON p.manager_id = c.id)`.'
+solution:
+  code: |
+    WITH RECURSIVE chart (id, name, depth) AS (
+      SELECT id, name, 0
+      FROM people
+      WHERE manager_id IS NULL
+      UNION ALL
+      SELECT p.id, p.name, c.depth + 1
+      FROM people p
+      JOIN chart c ON p.manager_id = c.id
+    )
+    SELECT name, depth
+    FROM chart
+    ORDER BY depth, name;
+  explanation: |
+    The anchor query returns the two co-founders at depth 0. The recursive step joins `people` to the rows found so far and adds 1 to the depth. The first step finds Tomas, Wren and Noor; later steps go down to Lena at depth 4. When a step finds nobody new, the recursion stops.
+
+    Otto's manager id 42 matches no row, so no step ever reaches him, and he is left out. A query with a fixed number of self joins would give Kofi and Lena depth 2 and would put Otto at depth 1.
+
+    The data has no cycles. If it could, add `WHERE c.depth < 50` (or any safe limit) to the recursive step so a loop ends; PostgreSQL 14 and later also has a `CYCLE` clause, not run here. In this runner a query that never ends is stopped after a few seconds. `WITH RECURSIVE` with a column list runs the same on SQLite and PostgreSQL.
+  time: O(N) rows produced, one join lookup each (with an index on manager_id)
+  space: O(N) for the result
+pitch_script: |
+  **(Clarify)** "Depth 0 at the top, several charts, people who cannot be reached are left out, and no cycles."
+
+  **(Basement Insight)** "A fixed number of self joins only sees a fixed depth. A recursive CTE repeats one step until it finds nobody new."
+
+  **(Solution)** "Anchor on `manager_id IS NULL` at depth 0, then `JOIN chart c ON p.manager_id = c.id` with `c.depth + 1`."
+
+  **(Complexity)** "Each person is produced once; with an index on `manager_id` each step is a lookup."
+twist:
+  lc: 9367
+  title: Headcount Under Every Manager
+  why: Count everyone below each manager at any depth. Carry the starting manager's id through the
+    recursion (anchor = every person with a report), then `GROUP BY` that id.
+viz:
+  title: Recursive org chart depth
+  type: sql_pipeline
+stories:
+- id: org-two-joins
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: The Fourth Floor Sat on the Third
+  context: A seating script found depth with two self joins.
+  trap: When the company grew a fourth level, everyone below the third was given depth 2.
+  resolution: The script was rewritten as a recursive CTE.
+  takeaway: A tree of unknown depth needs recursion, not a fixed set of joins.
+- id: org-orphan
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: A Manager Who Left the Table
+  context: A person's manager row was deleted, but their `manager_id` stayed.
+  trap: A join-based report still listed them under a depth, as if their manager existed.
+  resolution: The recursive query only reaches people linked from the top, and a weekly check lists the
+    unreachable ones.
+  takeaway: Start from the roots, then look separately for rows the roots never reach.
+- id: org-depth-guard
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: A Depth Limit as a Seat Belt
+  context: An import once made two people each other's manager.
+  trap: A recursive query with no limit would never stop on a loop.
+  resolution: The team added `WHERE c.depth < 50` to the recursive step.
+  takeaway: Real trees can have bad links; guard recursion with a limit.
+complexity_story:
+  trigger: people holds between 0 and 10^4 rows
+  title: Why each person costs one lookup
+  summary: Each recursive step joins only the newest rows, so 10^4 people are produced once each, and
+    an index on `manager_id` makes each step a lookup instead of a scan.
+  rule: Index the parent pointer that the recursive step joins on.

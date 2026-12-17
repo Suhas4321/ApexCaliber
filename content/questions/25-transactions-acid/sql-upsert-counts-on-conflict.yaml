@@ -1,0 +1,268 @@
+slug: sql-upsert-counts-on-conflict
+lc: 9370
+citadel_id: sql_dbms
+brick_layer: 4
+runner_type: sql_sqlite
+schema_sql: |-
+  CREATE TABLE page_totals (
+      page TEXT NOT NULL PRIMARY KEY,
+      views INTEGER NOT NULL
+  );
+  CREATE TABLE view_events (
+      id INTEGER PRIMARY KEY,
+      page TEXT
+  );
+seed_sql: |-
+  INSERT INTO page_totals (page, views) VALUES
+    ('/menu', 120), ('/hours', 45), ('/catering', 8);
+  INSERT INTO view_events (id, page) VALUES
+    (1, '/menu'), (2, '/menu'), (3, '/hours'), (4, '/gift-cards'),
+    (5, '/menu'), (6, '/gift-cards'), (7, NULL), (8, '/jobs');
+concept:
+  problem_it_solves: You need to add a batch of new counts to a totals table in one statement, inserting
+    pages that are new and adding to pages that already have a row.
+  brute_force: For every page in the batch, run a `SELECT` to see whether it exists, then an `UPDATE` or
+    an `INSERT`. That is two round trips per page, and two jobs running at once can both decide to insert
+    the same new page.
+  brute_force_complexity: O(P) round trips for P pages, and a race between the check and the write.
+  key_insight: '`INSERT ... ON CONFLICT (page) DO UPDATE SET views = page_totals.views + excluded.views`
+    lets the unique key decide. `excluded` is the row that was about to be inserted. Group the batch first
+    so each page arrives once.'
+  real_world: Page view counters, daily metric rollups, inventory receipts and "last seen" tables are
+    all kept up to date with upserts.
+statement:
+  clean: |
+    `page_totals(page, views)` holds the all-time view count of each page of a café's website; `page` is the primary key. `view_events(id, page)` holds today's new page views, one row per view. A view whose page could not be read has `page` set to `NULL`; skip it.
+
+    Write **one** `INSERT ... ON CONFLICT` statement that adds today's views to the totals: a page that already has a row gets today's count added to its `views`, and a new page gets a row with today's count. End the statement with `RETURNING page, views` so it returns every row it inserted or changed, with the new total. Pages that had no views today are not touched and not returned.
+
+    The statement is graded on the rows it returns, in any order.
+  oa_story: |
+    **Kettle & Crumb Café: nightly page counts**
+
+    A nightly job adds the day's page views to the all-time totals. The old job looked up each page and then chose between `UPDATE` and `INSERT`; on a busy night two copies of the job ran and created the same new page twice.
+
+    Replace it with one statement that lets the primary key decide.
+  trigger_keywords:
+  - ON CONFLICT
+  - RETURNING page, views
+  - page_totals
+  examples:
+  - input: 'page_totals: (/menu, 10); view_events: /menu, /menu, /about'
+    output: /menu | 12 and /about | 1
+    explanation: /menu existed, so 2 is added; /about is new and starts at 1.
+  - input: 'view_events: NULL'
+    output: no rows
+    explanation: A view with no page is skipped; `page` cannot be NULL in the totals.
+  constraints:
+  - view_events holds between 0 and 10^5 rows
+  - page in view_events may be NULL; page_totals.page is the primary key and NOT NULL
+constraint_quiz:
+  prompt: 'The batch is not grouped: `SELECT page, 1 FROM view_events WHERE page IS NOT NULL` feeds the
+    upsert, and /menu appears three times. What happens?'
+  options:
+  - SQLite updates /menu three times and returns it three times; PostgreSQL stops with an error
+  - Both engines add 3 once and return /menu once
+  - Only the first /menu row is used
+  - The statement inserts three /menu rows
+  answer: 0
+  explanation: Each incoming row conflicts on its own. SQLite applies the update once per row, so
+    `RETURNING` lists /menu at 121, 122 and 123. PostgreSQL refuses to change the same row twice in one
+    statement. Grouping the batch first gives one row per page on both.
+pattern_quiz:
+  prompt: In `DO UPDATE SET views = page_totals.views + excluded.views`, what is `excluded.views`?
+  options:
+  - The views value of the row that was about to be inserted, here today's count
+  - The old value stored in page_totals
+  - The views of rows that were skipped
+  - A column of view_events
+  answer: 0
+  explanation: '`excluded` is the proposed row that hit the conflict. `page_totals.views` is the stored
+    row. Writing `SET views = excluded.views` would replace the all-time total with today''s count.'
+function:
+  name: execute_sql
+  params: []
+starter_code: |
+  -- Add today's views to the totals in one statement
+  INSERT INTO page_totals (page, views)
+  SELECT page, COUNT(*)
+  FROM view_events
+  WHERE page IS NOT NULL
+  GROUP BY page
+  RETURNING page, views;
+tests:
+- args: []
+  expected:
+  - - /gift-cards
+    - 2
+  - - /hours
+    - 46
+  - - /jobs
+    - 1
+  - - /menu
+    - 123
+  note: /menu and /hours already exist (120 + 3, 45 + 1); /gift-cards (twice) and /jobs are new; the view
+    with no page is skipped; /catering had no views and is not returned
+- args: []
+  expected: null
+  note: Reference verification
+- args: []
+  expected: null
+  note: Consistency check
+visualize_test: 0
+drills:
+- title: Today's count per page
+  skill: setup
+  goal: Group the batch so each page arrives once.
+  instructions: |
+    Return `page` and `new_views` (today's views) for every page with views today, skipping views with no page. Ordered by `page`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT page, COUNT(*) AS new_views
+    FROM view_events
+    GROUP BY page
+    ORDER BY page;
+  tests:
+  - args: []
+    expected:
+    - - /gift-cards
+      - 2
+    - - /hours
+      - 1
+    - - /jobs
+      - 1
+    - - /menu
+      - 3
+  solution: |
+    SELECT page, COUNT(*) AS new_views
+    FROM view_events
+    WHERE page IS NOT NULL
+    GROUP BY page
+    ORDER BY page;
+  hint: '`GROUP BY` puts all `NULL` pages in one group of their own. Filter them out first.'
+- title: Insert only the new pages
+  skill: core
+  goal: See what DO NOTHING does on a conflict.
+  instructions: |
+    Write one `INSERT ... SELECT ... ON CONFLICT (page) DO NOTHING RETURNING page, views` that inserts today's grouped counts. Only pages that were not in the totals yet are inserted and returned.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    INSERT INTO page_totals (page, views)
+    SELECT page, COUNT(*)
+    FROM view_events
+    WHERE page IS NOT NULL
+    GROUP BY page
+    RETURNING page, views;
+  tests:
+  - args: []
+    expected:
+    - - /gift-cards
+      - 2
+    - - /jobs
+      - 1
+  solution: |
+    INSERT INTO page_totals (page, views)
+    SELECT page, COUNT(*)
+    FROM view_events
+    WHERE page IS NOT NULL
+    GROUP BY page
+    ON CONFLICT (page) DO NOTHING
+    RETURNING page, views;
+  hint: Without `ON CONFLICT`, the first existing page stops the whole statement with a UNIQUE constraint
+    error. `DO NOTHING` skips it, so /menu keeps 120.
+- title: Add, do not overwrite
+  skill: edge
+  goal: Use the stored row and the excluded row together.
+  instructions: |
+    Upsert one row: `('/hours', 5)`. If `/hours` exists, add 5 to its views. Return `page, views` with `RETURNING`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    INSERT INTO page_totals (page, views) VALUES ('/hours', 5)
+    ON CONFLICT (page) DO UPDATE SET views = excluded.views
+    RETURNING page, views;
+  tests:
+  - args: []
+    expected:
+    - - /hours
+      - 50
+  solution: |
+    INSERT INTO page_totals (page, views) VALUES ('/hours', 5)
+    ON CONFLICT (page) DO UPDATE SET views = page_totals.views + excluded.views
+    RETURNING page, views;
+  hint: '`excluded.views` is 5, the proposed value. The stored value is `page_totals.views`, 45.'
+hints:
+- Each page must arrive once, and pages with no name must not arrive at all. What do you do to the batch
+  first?
+- After `INSERT ... SELECT`, add `ON CONFLICT (page) DO UPDATE SET ...` and decide which two values to add.
+- '`SET views = page_totals.views + excluded.views`, then `RETURNING page, views`.'
+solution:
+  code: |
+    INSERT INTO page_totals (page, views)
+    SELECT page, COUNT(*)
+    FROM view_events
+    WHERE page IS NOT NULL
+    GROUP BY page
+    ON CONFLICT (page) DO UPDATE SET views = page_totals.views + excluded.views
+    RETURNING page, views;
+  explanation: |
+    The `SELECT` turns today's events into one row per page and skips views with no page. Without that `WHERE`, the `NULL` page would break the `NOT NULL` rule on `page_totals.page` and stop the whole statement.
+
+    Each grouped row is inserted. When its page already exists, the primary key raises a conflict, and `DO UPDATE` adds `excluded.views` (today's count) to `page_totals.views` (the stored total). `RETURNING` lists each row written, with its new total. Without the `GROUP BY`, SQLite would update /menu three times and return it three times, and PostgreSQL would refuse to change the same row twice in one statement.
+
+    `ON CONFLICT ... DO UPDATE`, `excluded` and `RETURNING` are PostgreSQL syntax; SQLite accepts them from version 3.35 (`RETURNING`) and 3.24 (upsert). On PostgreSQL the same statement is also safe when two jobs run at once, because the conflict is decided by the unique index, not by an earlier `SELECT`; that concurrency was not run here. This runner runs your statement on a fresh copy of the tables, so running it twice does not add the views twice.
+  time: O(E log P) for E events and P pages, one index probe per grouped page
+  space: O(P) for the grouped batch
+pitch_script: |
+  **(Clarify)** "Add today's counts to existing pages, insert new pages, skip views with no page, in one statement, returning what changed."
+
+  **(Basement Insight)** "Check-then-write races and costs two round trips per page. `ON CONFLICT` lets the primary key decide, and grouping first means each page conflicts at most once."
+
+  **(Solution)** "`INSERT ... SELECT page, COUNT(*) ... GROUP BY page ON CONFLICT (page) DO UPDATE SET views = page_totals.views + excluded.views RETURNING page, views`."
+
+  **(Complexity)** "One grouping pass and one index probe per page."
+twist:
+  lc: 9371
+  title: Replay-Safe Upsert With a Batch Number
+  why: The nightly job may run twice for the same day. Store the last batch number per page and add
+    `WHERE page_totals.last_batch < excluded.last_batch` to the `DO UPDATE`, so a replayed batch changes
+    nothing.
+viz:
+  title: Upsert counts with ON CONFLICT
+  type: sql_pipeline
+stories:
+- id: upsert-race
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: Two Jobs, One New Page, Two Rows
+  context: The nightly job checked whether a page existed and then inserted or updated it.
+  trap: Two copies ran at once; both saw no /gift-cards row and both tried to insert it.
+  resolution: The job became one `INSERT ... ON CONFLICT DO UPDATE` statement.
+  takeaway: Let the unique key decide instead of a check before the write.
+- id: upsert-overwrite
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: All-Time Totals Reset Every Night
+  context: An upsert used `DO UPDATE SET views = excluded.views`.
+  trap: Every existing page's all-time count was replaced with today's count.
+  resolution: The update became `page_totals.views + excluded.views`.
+  takeaway: '`excluded` is the new row; add it to the stored row when you keep a running total.'
+- id: upsert-group-first
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: Group the Batch, Then Upsert
+  context: Moving from SQLite to PostgreSQL, the ungrouped upsert started failing.
+  trap: PostgreSQL will not change the same row twice in one statement.
+  resolution: The batch was grouped by page before the insert, which also made the statement faster.
+  takeaway: One incoming row per key keeps an upsert portable.
+complexity_story:
+  trigger: view_events holds between 0 and 10^5 rows
+  title: Why the batch is grouped before the upsert
+  summary: Grouping 10^5 events gives one row per page, so the upsert probes the primary key once per
+    page instead of once per event.
+  rule: Reduce the batch to one row per key, then upsert.
