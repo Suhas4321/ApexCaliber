@@ -7,14 +7,14 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 8b, Phase 7: Gen AI projects** (module `genai-m13`), scripted model replies only (D3), on
-`feat/phase7-genai-projects`, base `feat/phase7-genai-incidents-projects`. Depends on 8a.
-Step 8a (Gen AI incidents, module `genai-m12`) is done: PR #34.
+**Step 8c, Phase 7 clean-up**, on `feat/phase7-genai-cleanup`, base `feat/phase7-genai-projects`:
+link the 3 unlinked Gen AI labs, move the MCP lab to the current protocol version, remove
+unsourced company names. Depends on 8b. Step 8b (Gen AI projects, module `genai-m13`) is done:
+PR #35.
 
 ## NEXT
 
-**Step 8c, Phase 7 clean-up**: link the 3 unlinked Gen AI labs, move the MCP lab to the current
-protocol version, remove unsourced company names. Then step 9a, Phase 8: Gen AI retrofit.
+**Step 9a, Phase 8: Gen AI retrofit**, one Gen AI module per PR, stacked on 8c.
 
 ## THEN
 
@@ -81,6 +81,7 @@ edited each time a PR opens or a step finishes.
 | 7i | [#32](https://github.com/Suhas4321/ApexCaliber/pull/32) `feat/phase6-backend-v3-1-m8` | `feat/phase6-backend-v3-1-m7` | ready |
 | 7j | [#33](https://github.com/Suhas4321/ApexCaliber/pull/33) `feat/phase6-backend-v3-1-m9` | `feat/phase6-backend-v3-1-m8` | ready |
 | 8a | [#34](https://github.com/Suhas4321/ApexCaliber/pull/34) `feat/phase7-genai-incidents-projects` | `feat/phase6-backend-v3-1-m9` | ready |
+| 8b | [#35](https://github.com/Suhas4321/ApexCaliber/pull/35) `feat/phase7-genai-projects` | `feat/phase7-genai-incidents-projects` | ready |
 
 ## Log
 
@@ -113,6 +114,8 @@ edited each time a PR opens or a step finishes.
 - 02:55 UTC 17 Dec: step 7i PR opened, #32, base `feat/phase6-backend-v3-1-m7`, ready. Backend M8 (rate limiting) in v3.1 (four lessons). Full checks: pytest 577 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7j (backend M9) starts now.
 - 03:22 UTC 17 Dec: step 7j PR opened, #33, base `feat/phase6-backend-v3-1-m8`, ready. Backend M9 (background work and queues) in v3.1 (four lessons). Full checks: pytest 587 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. `/code-review`: 8 findings, 8 fixed. The backend v3.1 conversion is complete. Step 8 (Phase 7 Gen AI) starts now.
 - 03:51 UTC 17 Dec: step 8a PR opened, #34, base `feat/phase6-backend-v3-1-m9`, ready. Gen AI M12 (incidents), a new module with four v3.1 lessons: agent loop with no exit, embedding model mismatch, lost reducer, pgvector filter. Full checks: pytest 600 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. `/code-review`: 10 findings, 10 fixed. Step 8 is split into 8a (incidents), 8b (projects) and 8c (clean-up). Step 8b starts now.
+- 04:05 UTC 17 Dec: CI image build fixed on the stack. The browser worker (`python.worker.ts`) bundles four backend runner files with `?raw` imports, but the Docker frontend stage copied only `frontend/`, so Vite failed on PRs #22 to #34. The Dockerfile now copies those four files (commit on `feat/phase4-browser-runner`, merged up through every branch above it). PRs #18 to #20 hit Docker Hub's rate limit (429), an outside service; their failed jobs were re-run once.
+- 04:30 UTC 17 Dec: step 8b PR opened, #35, base `feat/phase7-genai-incidents-projects`, ready. Gen AI M13 (projects), a new module with four v3.1 lessons: RAG service, streamed chat with memory, a model in an existing API, ingestion pipeline. Full checks: pytest 612 passed, 1 skipped; journey 194 pass; lint 116; parity see PR. `/code-review`: 20 findings, 20 fixed. Step 8c starts now.
 
 ## Questions for the owner (so far)
 
