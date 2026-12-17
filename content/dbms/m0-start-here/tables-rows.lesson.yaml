@@ -151,3 +151,125 @@ resources:
   kind: docs
   level: beginner
   minutes: 5
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: customer support tool
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example. The customers table has two Bens, and the support tool must delete one account.
+
+      Then someone tries to add three more customers. The table's rules decide which ones are saved.
+  goal: Delete one Ben by name and by id, then try three inserts and record what the table's rules say about each.
+  code: |-
+    import sqlite3
+
+    ROWS = [(1, "Asha", "asha@example.com"),
+            (2, "Ben", "ben@example.com"),
+            (3, "Chen", "chen@example.com"),
+            (4, "Ben", "ben.k@example.com")]
+    INSERT = "INSERT INTO customers VALUES (?, ?, ?)"
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY,"
+                   " name TEXT NOT NULL, email TEXT UNIQUE)")
+        db.executemany(INSERT, ROWS)
+        return db
+
+    def try_insert(db, row):
+        try:
+            db.execute(INSERT, row)
+            return "saved"
+        except sqlite3.IntegrityError as err:
+            return str(err)
+
+    def main():
+        by_name = setup().execute(
+            "DELETE FROM customers WHERE name = 'Ben'").rowcount
+        by_id = setup().execute(
+            "DELETE FROM customers WHERE id = 4").rowcount
+        db = setup()
+        tries = [(2, "Bea", "bea@example.com"),
+                 (5, "Eve", "asha@example.com"),
+                 (5, "Eve", "eve@example.com")]
+        return [by_name, by_id, [try_insert(db, r) for r in tries]]
+  walkthrough:
+  - line: 12
+    note: The primary key, NOT NULL and UNIQUE are rules in the table, so the database checks them on every insert.
+  - line: 25
+    note: Deleting by name matches both Bens, so `rowcount` is 2. Deleting by id 4 matches exactly one row.
+  - line: 29
+    note: Id 2 is taken, so the database refuses Bea and names the rule that failed. Nothing is replaced.
+  - line: 30
+    note: Eve's first try reuses Asha's email and is refused. Her second try has a new id and email, so it's saved.
+practice_scenario:
+  domain: library cards
+  story:
+    label: illustrative
+    text: |-
+      A town library is moving its member list from a spreadsheet into a table. Some rows in the sheet are typos: a card number used twice, a phone number used twice, a member with no name.
+
+      The table should refuse those rows by itself.
+  task: |-
+    Fix `load_members(rows)`. Each row is `[card, name, phone]`. Make `card` the primary key, make `name` required with `NOT NULL`, and make `phone` `UNIQUE`.
+
+    Insert the rows in order. When the database refuses one, catch `sqlite3.IntegrityError` and skip it.
+
+    Return `[saved, refused]`: the card numbers saved, sorted, and how many rows were refused.
+  function:
+    name: load_members
+    params: [rows]
+  starter: |-
+    import sqlite3
+
+    def load_members(rows):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE members (card INTEGER,"
+                   " name TEXT, phone TEXT)")
+        refused = 0
+        for row in rows:
+            db.execute("INSERT INTO members VALUES (?, ?, ?)", row)
+        saved = [r[0] for r in
+                 db.execute("SELECT card FROM members"
+                            " ORDER BY card")]
+        return [saved, refused]
+  tests:
+  - name: clean rows are all saved
+    args: [[[7, Ana, "555-0101"], [3, Raj, "555-0102"]]]
+    expected: [[3, 7], 0]
+  - name: a card number used twice
+    args: [[[7, Ana, "555-0101"], [7, Raj, "555-0102"]]]
+    expected: [[7], 1]
+  - name: a phone used twice and a missing name
+    args: [[[1, Ana, "555-0101"], [2, Raj, "555-0101"], [3, null, "555-0103"]]]
+    expected: [[1], 2]
+  - name: a name with an accent
+    args: [[[4, Zoë, "555-0104"]]]
+    expected: [[4], 0]
+  - name: no rows at all
+    args: [[]]
+    expected: [[], 0]
+  hints:
+  - 'Write the rules into `CREATE TABLE`: `card INTEGER PRIMARY KEY`, `name TEXT NOT NULL`, `phone TEXT UNIQUE`.'
+  - Wrap the `INSERT` in `try` and add 1 to `refused` in `except sqlite3.IntegrityError`.
+  solution: |-
+    import sqlite3
+
+    def load_members(rows):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE members (card INTEGER PRIMARY KEY,"
+                   " name TEXT NOT NULL, phone TEXT UNIQUE)")
+        refused = 0
+        for row in rows:
+            try:
+                db.execute("INSERT INTO members VALUES (?, ?, ?)",
+                           row)
+            except sqlite3.IntegrityError:
+                refused += 1
+        saved = [r[0] for r in
+                 db.execute("SELECT card FROM members"
+                            " ORDER BY card")]
+        return [saved, refused]

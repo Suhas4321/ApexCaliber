@@ -1265,3 +1265,88 @@ def test_genai_retro_practice_runs_bad_answers_are_results(client, folder, slug,
     r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
     assert r.status_code == 200, r.text
     assert r.json()["passed"] is False
+
+
+# ── Phase 8, DBMS retrofit: tier A/B lessons move to v3.1 (one module per PR); programs use sqlite3 in memory ──
+DBMS = CONTENT / "dbms"
+DBMS_RETRO = {
+    "m0-start-here": ["why-database", "tables-rows", "relations", "first-query"],
+}
+DBMS_RETRO_LESSONS = [(folder, slug) for folder, slugs in DBMS_RETRO.items() for slug in slugs]
+
+
+def _dbms_retro(folder: str, slug: str) -> dict:
+    return yaml.safe_load((DBMS / folder / f"{slug}.lesson.yaml").read_text())
+
+
+def _dbms_retro_result(folder: str, slug: str):
+    return _plain(json.loads(trace_path(DBMS / folder / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def _dbms_retro_worked(folder: str, slug: str) -> dict:
+    ns: dict = {}
+    exec(_dbms_retro(folder, slug)["worked_scenario"]["code"], ns)
+    return ns
+
+
+def test_dbms_m0_worked_programs_end_with_the_results_the_lessons_describe():
+    # the file way sells the last book twice; the CHECK rule refuses Ben's sale
+    assert _dbms_retro_result("m0-start-here", "why-database") == {"file": [2, 0], "database": [1, 1, 0]}
+    # name matches both Bens, id matches one; a taken id and a taken email are refused
+    assert _dbms_retro_result("m0-start-here", "tables-rows") == [
+        2, 1, ["UNIQUE constraint failed: customers.id", "UNIQUE constraint failed: customers.email", "saved"]]
+    # Ben's two orders; order 15 for customer 9 is refused only with foreign keys on
+    assert _dbms_retro_result("m0-start-here", "relations") == [[11, 12], "refused", "saved"]
+    # orders 10 (300) and 14 (200), and the loop agrees
+    assert _dbms_retro_result("m0-start-here", "first-query") == [[[10, 300], [14, 200]], True]
+
+
+def test_dbms_m0_the_rules_are_what_change_the_outcome():
+    why = _dbms_retro_worked("m0-start-here", "why-database")
+    assert why["database_way"](["Asha"]) == [1, 0, 0]
+    assert why["database_way"]([]) == [0, 0, 1]
+    assert why["file_way"](["Asha", "Ben", "Chen"]) == [3, 0]     # every reader saw "1 left"
+    tables = _dbms_retro_worked("m0-start-here", "tables-rows")
+    db = tables["setup"]()
+    assert tables["try_insert"](db, (6, None, "f@example.com")) == "NOT NULL constraint failed: customers.name"
+    assert tables["try_insert"](db, (7, "Zoë", None)) == "saved"   # UNIQUE allows several NULL emails
+    assert tables["try_insert"](db, (8, "Ana", None)) == "saved"
+    rel = _dbms_retro_worked("m0-start-here", "relations")
+    on = rel["setup"](check_keys=True)
+    assert rel["add_order"](on, (16, None, 5)) == "saved"           # a foreign key allows NULL
+    assert rel["add_order"](on, (17, 4, 5)) == "saved"
+    first = _dbms_retro_worked("m0-start-here", "first-query")
+    assert first["with_sql"]([]) == [] == first["with_python"]([])
+    assert first["with_sql"]([(1, 99), (2, 100)]) == [[2, 100]]     # 100 is "at least 100"
+
+
+@pytest.mark.parametrize("folder, slug", DBMS_RETRO_LESSONS)
+def test_dbms_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
+    raw = _dbms_retro(folder, slug)
+    assert raw["format"] == "v3.1"
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+DBMS_RETRO_BAD = [
+    ("m0-start-here", "why-database", ""),                                                  # empty code
+    ("m0-start-here", "tables-rows", "def load_members(rows):\n    return [['ñ'], 'é']"),   # non-ASCII
+    ("m0-start-here", "relations", "import sqlite3\ndef enrol(pairs):\n    db = sqlite3.connect(':memory:')\n"
+     "    return db.execute('SELEC 1').fetchall()"),                                      # sqlite3.OperationalError
+    ("m0-start-here", "first-query", "def top_scores(rows, minimum, n):\n    return rows + minimum"),  # TypeError
+    ("m0-start-here", "why-database", "def sell(buyers, seats)\n    return []"),          # SyntaxError
+    ("m0-start-here", "first-query", "def top_scores(rows, minimum, n):\n    while True:\n        pass"),  # never returns
+]
+
+
+@pytest.mark.parametrize("folder, slug, code", DBMS_RETRO_BAD)
+def test_dbms_retro_practice_runs_bad_answers_are_results(client, folder, slug, code):
+    raw = _dbms_retro(folder, slug)
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
