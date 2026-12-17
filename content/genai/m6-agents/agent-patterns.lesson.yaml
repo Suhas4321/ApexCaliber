@@ -158,3 +158,116 @@ deeper:
     Anthropic reports that token use alone explained most of the variance in their browsing eval. Parallel helpers are a way to spend more tokens on a question at once.
 
     That only helps when the extra effort finds new information. If helpers repeat each other or need constant syncing, you pay the tokens without the gain.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: research agent briefs
+  story:
+    label: illustrative
+    text: |-
+      Take the 12 pricing pages from this lesson's first question. A lead agent sends three helpers to look them up, once with a vague brief and once with a clear one. The names and the lookups are made up; no model is called.
+
+      The program also picks a shape for three tasks, using the lesson's "stop at the first yes" rule.
+  goal: Pick a shape for three tasks, then count the lookups when three helpers get a vague brief and when each gets its own part.
+  code: |-
+    PAGES = [f"P{i}" for i in range(1, 13)]  # 12 made-up pages
+
+    def shape(splits, steps_known):
+        if splits:
+            return "multi-agent"
+        if steps_known:
+            return "planner-executor"
+        return "one ReAct loop"
+
+    def vague_briefs(helpers):
+        return [PAGES for _ in range(helpers)]  # "research them"
+
+    def clear_briefs(helpers):
+        return [PAGES[i::helpers] for i in range(helpers)]
+
+    def run(briefs):
+        lookups, found = 0, []
+        for brief in briefs:  # each helper works alone
+            for page in brief:
+                lookups += 1
+                if page not in found:
+                    found.append(page)
+        return [lookups, len(found)]
+
+    TASKS = [["12 pricing pages", True, False],
+             ["refactor a module", False, False],
+             ["monthly report", False, True]]
+
+    def main():
+        shapes = [shape(s, k) for _, s, k in TASKS]
+        return [shapes, run(vague_briefs(3)), run(clear_briefs(3))]
+  walkthrough:
+  - line: 4
+    note: The first yes wins. Work that splits into independent parts goes to helpers.
+  - line: 11
+    note: A vague brief gives every helper the whole list, because a helper only knows what its brief says.
+  - line: 14
+    note: A clear brief gives each helper its own part. PAGES[i::3] takes every third page, starting at page i.
+  - line: 20
+    note: Every lookup costs tokens, found or not. The vague briefs make 36 lookups to find 12 pages.
+  - line: 31
+    note: The clear briefs find the same 12 pages with 12 lookups, a third of the work.
+practice_scenario:
+  domain: hotel deal helpers
+  story:
+    label: illustrative
+    text: |-
+      A travel site sends helper agents to collect hotel prices, and the lead merges their reports. Helpers sometimes report the same hotel, and sometimes with a different price.
+
+      Write the merge, so the lead keeps one price per hotel and can see the overlap.
+  task: |-
+    Write `merge(reports)`. Each report is one helper's list of `[hotel, price]` pairs. Keep the first price seen for each hotel, going through the reports in order.
+
+    Return `[prices, repeats, conflicts]`. `prices` is a list of `[hotel, price]` sorted by hotel name. `repeats` counts pairs whose hotel was already seen.
+
+    `conflicts` lists, sorted and each once, the hotels where a later price differs from the first one.
+  function:
+    name: merge
+    params: [reports]
+  starter: |-
+    def merge(reports):
+        prices = {}
+        for report in reports:
+            for hotel, price in report:
+                prices[hotel] = price
+        pairs = [[h, prices[h]] for h in sorted(prices)]
+        return [pairs, 0, []]
+  tests:
+  - name: no overlap
+    args: [[[["Alba", 120], ["Bow", 90]], [["Cove", 150]]]]
+    expected: [[["Alba", 120], ["Bow", 90], ["Cove", 150]], 0, []]
+  - name: the same hotel at the same price
+    args: [[[["Alba", 120]], [["Alba", 120]]]]
+    expected: [[["Alba", 120]], 1, []]
+  - name: later prices differ, and the first one stays
+    args: [[[["Alba", 120]], [["Alba", 125]], [["Alba", 130]]]]
+    expected: [[["Alba", 120]], 2, ["Alba"]]
+  - name: a helper found nothing
+    args: [[[], [["Bow", 90]]]]
+    expected: [[["Bow", 90]], 0, []]
+  - name: accented names sort by Python's string order
+    args: [[[["Élan", 80], ["Zest", 70]], [["Élan", 82], ["Ånd", 60]]]]
+    expected: [[["Zest", 70], ["Ånd", 60], ["Élan", 80]], 1, ["Élan"]]
+  hints:
+  - Store the first price in a dict, and never overwrite it.
+  - Any pair after the first one for a hotel is a repeat, whether or not its price matches.
+  - sorted(first) gives the hotel names in order; build the pairs from that.
+  solution: |-
+    def merge(reports):
+        first, repeats, conflicts = {}, 0, []
+        for report in reports:
+            for hotel, price in report:
+                if hotel not in first:
+                    first[hotel] = price
+                    continue
+                repeats += 1
+                if price != first[hotel] and hotel not in conflicts:
+                    conflicts.append(hotel)
+        pairs = [[h, first[h]] for h in sorted(first)]
+        return [pairs, repeats, sorted(conflicts)]
