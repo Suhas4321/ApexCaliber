@@ -185,3 +185,114 @@ deeper:
     FastAPI's docs recommend `pydantic-settings`: a `BaseSettings` class reads environment variables, case-insensitively, and can load a `.env` file during development. Wrap it in a cached `get_settings()` dependency so it is read once.
 
     Plain text streaming works with `fetch` and a stream reader. If you need named events, send `text/event-stream` in server-sent events format, which is what the providers themselves use.
+format: v3.1
+worked_scenario:
+  domain: question answering endpoint
+  story:
+    label: illustrative
+    text: |-
+      Take the endpoint from this lesson's example and put a scripted provider behind it. It answers at once, or raises TimeoutError when the question mentions "slow".
+
+      There is no key and no network. The app runs with FastAPI's TestClient.
+  goal: Send four requests to one FastAPI route and see which are stopped before the model, which reach it, and what a timeout becomes.
+  code: |-
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+    from pydantic import BaseModel, Field
+
+    class Ask(BaseModel):
+        question: str = Field(min_length=1, max_length=2000)
+
+    class Answer(BaseModel):
+        answer: str
+
+    def scripted_model(question):  # no key, no network
+        if "slow" in question:
+            raise TimeoutError("no reply within 30 s")
+        return "Plain def routes run in a thread pool."
+
+    app = FastAPI()
+
+    @app.post("/ask")
+    def ask(body: Ask) -> Answer:
+        try:
+            text = scripted_model(body.question)
+        except TimeoutError:
+            raise HTTPException(504, "The model took too long.")
+        return Answer(answer=text)
+
+    def main():
+        client = TestClient(app)
+        out = []
+        for q in ["def routes?", "", "x" * 2001, "a slow one"]:
+            r = client.post("/ask", json={"question": q})
+            out.append([r.status_code, r.json().get("answer")])
+        return out
+  walkthrough:
+  - line: 6
+    note: Ask rejects an empty or a 2,001-character question with a 422, before any model call is made or paid for.
+  - line: 19
+    note: A plain def route runs in FastAPI's thread pool, so a blocking call here does not freeze the other requests.
+  - line: 23
+    note: A timeout becomes a clear 504 for the caller, not a 500 with a stack trace.
+  - line: 24
+    note: The return value is checked against Answer on the way out.
+  - line: 31
+    note: The results are 200 with the answer, 422, 422 and 504. Only the first and last requests reached the model.
+practice_scenario:
+  domain: plant care chat
+  story:
+    label: illustrative
+    text: |-
+      A plant care app sends a user's question to its backend, which asks a model. The provider's result is scripted: a reply, the text "TIMEOUT", or something broken.
+
+      Write the handler's decision as a plain function, so it can be tested without a server.
+  task: |-
+    Write `handle(question, reply)` and return `[status, body]`. First check the question: if, with spaces removed from both ends, it is empty or longer than 200 characters, return `[422, "Ask a question of 1 to 200 characters."]`.
+
+    Then the model's result: `"TIMEOUT"` gives `[504, "The model took too long. Try again."]`. Anything that is not text, or is empty after removing spaces, gives `[502, "The model sent a broken reply."]`.
+
+    Otherwise return `[200, reply]` with spaces removed from both ends.
+  function:
+    name: handle
+    params: [question, reply]
+  starter: |-
+    def handle(question, reply):
+        if len(question) == 0 or len(question) > 200:
+            return [422, "Ask a question of 1 to 200 characters."]
+        if reply == "TIMEOUT":
+            return [504, "The model took too long. Try again."]
+        return [200, reply]
+  tests:
+  - name: a normal question
+    args: ["How often should I water a fern?", " Once a week. "]
+    expected: [200, "Once a week."]
+  - name: only spaces is empty
+    args: ["   ", "Once a week."]
+    expected: [422, "Ask a question of 1 to 200 characters."]
+  - name: the question is checked before the reply
+    args: ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "TIMEOUT"]
+    expected: [422, "Ask a question of 1 to 200 characters."]
+  - name: a timeout
+    args: ["Why are the leaves yellow?", "TIMEOUT"]
+    expected: [504, "The model took too long. Try again."]
+  - name: an empty reply
+    args: ["¿Cuánta luz necesita?", "  "]
+    expected: [502, "The model sent a broken reply."]
+  - name: a reply that is not text
+    args: ["Hi", 42]
+    expected: [502, "The model sent a broken reply."]
+  hints:
+  - Use question.strip() for the length check, so "   " counts as empty.
+  - Check isinstance(reply, str) before you call reply.strip().
+  - Follow the task's order. The question is checked first, so a bad question never reaches the model.
+  solution: |-
+    def handle(question, reply):
+        asked = question.strip()
+        if not 1 <= len(asked) <= 200:
+            return [422, "Ask a question of 1 to 200 characters."]
+        if reply == "TIMEOUT":
+            return [504, "The model took too long. Try again."]
+        if not isinstance(reply, str) or not reply.strip():
+            return [502, "The model sent a broken reply."]
+        return [200, reply.strip()]
