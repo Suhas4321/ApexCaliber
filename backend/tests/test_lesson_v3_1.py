@@ -740,3 +740,73 @@ def test_m9_practice_runs_bad_answers_are_results(client, slug, code):
     r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
     assert r.status_code == 200, r.text
     assert r.json()["passed"] is False
+
+
+GENAI_INCIDENTS = CONTENT / "genai/m12-incidents"
+M12_V3_1 = ["agent-loop-no-exit", "embedding-model-mismatch", "lost-tool-call",
+            "pgvector-filter-few-rows"]
+
+
+def _genai_m12_result(slug: str):
+    return _plain(json.loads(trace_path(GENAI_INCIDENTS / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_genai_m12_worked_programs_end_with_the_results_the_lessons_describe():
+    # plain edges both ways hit the limit; a conditional edge ends after 3 steps
+    assert _genai_m12_result("agent-loop-no-exit") == [
+        "GraphRecursionError('5 model calls')", "answered after 3 steps"]
+    # a model b query matches the wrong article with no error; the guard refuses it
+    assert _genai_m12_result("embedding-model-mismatch") == {
+        "query with model b": "delays", "query with model a": "refunds",
+        "model b, guarded": "refused: index uses model_a"}
+    # overwrite leaves the tool result alone; add_messages keeps the pairing
+    assert _genai_m12_result("lost-tool-call") == {
+        "no reducer": [["tool"], "rejected: tool result with no tool call"],
+        "add_messages": [["user", "assistant", "tool"], "accepted"]}
+    # 1 row in 10 matches and ef_search is 40: 4 rows unless the scan goes on
+    assert _genai_m12_result("pgvector-filter-few-rows") == {
+        "iterative off": {"rows": [3, 13, 23, 33], "scanned": 40},
+        "iterative on": {"rows": [3, 13, 23, 33, 43], "scanned": 80},
+        "on, max_scan 40": {"rows": [3, 13, 23, 33], "scanned": 40}}
+
+
+def test_genai_m12_the_edge_is_what_loops_and_the_reducer_is_what_drops():
+    # swapping one routing function, or one reducer, changes the outcome
+    loop = yaml.safe_load((GENAI_INCIDENTS / "agent-loop-no-exit.lesson.yaml").read_text())
+    ns: dict = {}
+    exec(loop["worked_scenario"]["code"], ns)
+    assert ns["run"](ns["tools_or_end"], limit=10) == "answered after 3 steps"
+    with pytest.raises(ns["GraphRecursionError"]):
+        ns["run"](ns["both_ways"], limit=1000)
+    lost = yaml.safe_load((GENAI_INCIDENTS / "lost-tool-call.lesson.yaml").read_text())
+    ns = {}
+    exec(lost["worked_scenario"]["code"], ns)
+    assert ns["run"](ns["overwrite"])[1].startswith("rejected")
+    assert ns["run"](ns["add_messages"])[1] == "accepted"
+
+
+@pytest.mark.parametrize("slug", M12_V3_1)
+def test_genai_m12_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((GENAI_INCIDENTS / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("agent-loop-no-exit", ""),                                                       # empty code
+    ("lost-tool-call", "def add_messages(left, right):\n    return [{'id': 'm1', 'text': '水やり'}]"),  # non-ASCII
+    ("embedding-model-mismatch", "def search(index, query, k):\n    return query['vec'] + 1"),  # TypeError
+    ("pgvector-filter-few-rows", "def filtered_search(rows, shelf, limit, settings):\n    return 1 / 0"),  # ZeroDivisionError
+    ("agent-loop-no-exit", "def trace_route(replies, limit)\n    return []"),        # SyntaxError
+    ("agent-loop-no-exit", "def trace_route(replies, limit):\n    while True:\n        pass"),  # never returns
+])
+def test_genai_m12_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((GENAI_INCIDENTS / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
