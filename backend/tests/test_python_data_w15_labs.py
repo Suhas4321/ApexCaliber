@@ -47,14 +47,18 @@ WRONG = {
         # Case-sensitive booleans: "TRUE" and "False" stay strings.
         [("low = v.lower()", "low = v")],
     ],
-    # Catches KeyError and IndexError but not TypeError: an explicit null mid-path crashes,
-    # and Python's negative index reads "items.-1" from the end.
-    "safe-nested-json-resolver": [[(
-        "        for token in tokens:\n            if isinstance(current, dict):\n",
-        "        for token in tokens:\n            try:\n"
-        "                current = current[int(token)] if isinstance(current, list) else current[token]\n"
-        "            except (KeyError, IndexError, ValueError):\n                return default\n"
-        "            continue\n            if isinstance(current, dict):\n")]],
+    "safe-nested-json-resolver": [
+        # Catches KeyError and IndexError but not TypeError: an explicit null mid-path crashes,
+        # and Python's negative index reads "items.-1" from the end.
+        [(
+            "        for token in tokens:\n            if isinstance(current, dict):\n",
+            "        for token in tokens:\n            try:\n"
+            "                current = current[int(token)] if isinstance(current, list) else current[token]\n"
+            "            except (KeyError, IndexError, ValueError):\n                return default\n"
+            "            continue\n            if isinstance(current, dict):\n")],
+        # isdigit() in place of isdecimal(): "²" passes it, and int("²") raises ValueError.
+        [("if token.isdecimal():", "if token.isdigit():")],
+    ],
     "xml-lca-sibling-pruning": [
         # Removes children while iterating the live element: the sibling after a removed one is skipped.
         [("for child in list(node):", "for child in node:")],
