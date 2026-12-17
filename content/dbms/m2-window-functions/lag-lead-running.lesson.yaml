@@ -167,3 +167,103 @@ resources:
   kind: docs
   level: builder
   minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: bank payments
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example: four payments, and payments 2 and 3 share the date 2 December.
+
+      The program builds the running balance with and without a tie-breaker, then reads each payment's neighbours with `LAG` and `LEAD`.
+  goal: "Build a running total with and without a tie-breaker, then read the previous and next amounts."
+  code: |-
+    import sqlite3
+
+    PAYMENTS = [(1, "2026-12-01", 100), (2, "2026-12-02", 150),
+                (3, "2026-12-02", 50), (4, "2026-12-03", 200)]
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE payments (id INT, paid_on TEXT,"
+                   " amount INT)")
+        db.executemany("INSERT INTO payments VALUES (?, ?, ?)",
+                       PAYMENTS)
+        return db
+
+    def column(db, expr):
+        sql = "SELECT " + expr + " FROM payments ORDER BY id"
+        return [row[0] for row in db.execute(sql)]
+
+    def main():
+        db = setup()
+        tied = column(db, "SUM(amount) OVER (ORDER BY paid_on)")
+        fixed = column(db, "SUM(amount) OVER"
+                           " (ORDER BY paid_on, id)")
+        prev = column(db, "LAG(amount) OVER (ORDER BY paid_on, id)")
+        nxt = column(db, "LEAD(amount) OVER (ORDER BY paid_on, id)")
+        return [tied, fixed, prev, nxt]
+  walkthrough:
+  - line: 20
+    note: "With only `paid_on` in the order, the default frame takes every row tied with the current date. Payments 2 and 3 both show 300."
+  - line: 22
+    note: "Adding `id` gives each row its own place, so the totals become 100, 250, 300 and 500."
+  - line: 23
+    note: "LAG reads the previous row's amount. Payment 1 has no previous row, so it gets NULL."
+  - line: 24
+    note: "LEAD reads the next row, so the last payment gets NULL."
+practice_scenario:
+  domain: school canteen card
+  story:
+    label: illustrative
+    text: |-
+      A canteen card shows its balance after every top-up and every lunch. When a student tops up twice on one day, both lines show the day's final balance.
+  task: |-
+    Fix the SQL in `running_balance(entries)`. Each entry is `[id, day, amount]`; a top-up is positive and a lunch is negative. Ids are unique.
+
+    Return `[id, balance]` for every entry, ordered by day and then id. The `balance` is the sum of all amounts up to and including that entry, in the same order.
+  function:
+    name: running_balance
+    params: [entries]
+  starter: |-
+    import sqlite3
+
+    def running_balance(entries):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE entries (id INT, day TEXT,"
+                   " amount INT)")
+        db.executemany("INSERT INTO entries VALUES (?, ?, ?)",
+                       entries)
+        sql = ("SELECT id, SUM(amount) OVER (ORDER BY day)"
+               " FROM entries ORDER BY day, id")
+        return [list(row) for row in db.execute(sql)]
+  tests:
+  - name: "one entry a day"
+    args: [[[1, "2026-09-01", 500], [2, "2026-09-02", -120], [3, "2026-09-03", -80]]]
+    expected: [[1, 500], [2, 380], [3, 300]]
+  - name: "two top-ups on one day"
+    args: [[[1, "2026-09-01", 500], [2, "2026-09-02", 200], [3, "2026-09-02", 100]]]
+    expected: [[1, 500], [2, 700], [3, 800]]
+  - name: "entries given out of order"
+    args: [[[3, "2026-09-02", -50], [1, "2026-09-01", 300], [2, "2026-09-02", -100]]]
+    expected: [[1, 300], [2, 200], [3, 150]]
+  - name: "no entries"
+    args: [[]]
+    expected: []
+  hints:
+  - "With `ORDER BY day` alone, the default frame includes every row from the same day."
+  - "Add `id` to the window's `ORDER BY` so each entry has its own place."
+  solution: |-
+    import sqlite3
+
+    def running_balance(entries):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE entries (id INT, day TEXT,"
+                   " amount INT)")
+        db.executemany("INSERT INTO entries VALUES (?, ?, ?)",
+                       entries)
+        sql = ("SELECT id, SUM(amount) OVER (ORDER BY day, id)"
+               " FROM entries ORDER BY day, id")
+        return [list(row) for row in db.execute(sql)]
