@@ -13,19 +13,34 @@ concept:
     from single-vendor outages.
   real_world: LLM proxies and AI gateways that sit in front of several model vendors, and multi-provider routers inside agent frameworks.
 statement:
-  clean: "Implement a multi-provider gateway with retry and fallback routing:\n`route_request(self, prompt: str, primary_provider:\
-    \ str, secondary_provider: str, mock_responses: dict, max_retries: int = 2) -> dict`.\n\nInputs:\n- `prompt`: request\
-    \ string\n- `primary_provider`: name of primary LLM vendor (e.g. `'anthropic'`)\n- `secondary_provider`: name of fallback\
-    \ LLM vendor (e.g. `'gemini'`)\n- `mock_responses`: dict mapping provider name to a list of sequential response dicts:\n\
-    \  `{'status_code': int, 'text': str | None, 'error': str | None}`\n- `max_retries`: maximum retry attempts on primary\
-    \ provider (`max_retries >= 0`). Total attempts allowed on primary is `1 + max_retries`.\n\nRouting Rules:\n1. Attempt\
-    \ `primary_provider` up to `1 + max_retries` times.\n2. If primary returns `status_code == 200`:\n   return immediately:\n\
-    \   `{'status': 'success', 'provider_used': primary_provider, 'attempts': total_attempts, 'response': text, 'fallback_triggered':\
-    \ False}`.\n3. If primary fails across all attempts (all non-200 status codes):\n   trigger fallback to `secondary_provider`.\n\
-    4. Attempt `secondary_provider` (1 attempt).\n   - If secondary succeeds (`status_code == 200`):\n     return:\n     `{'status':\
-    \ 'success', 'provider_used': secondary_provider, 'attempts': total_attempts, 'response': text, 'fallback_triggered':\
-    \ True}`.\n   - If secondary also fails (non-200):\n     return:\n     `{'status': 'failed', 'provider_used': None, 'attempts':\
-    \ total_attempts, 'response': None, 'fallback_triggered': True}`."
+  clean: |
+    Implement a multi-provider gateway with retry and fallback routing:
+    `route_request(self, prompt: str, primary_provider: str, secondary_provider: str, mock_responses: dict, max_retries: int = 2) -> dict`.
+
+    Inputs:
+    - `prompt`: request string
+    - `primary_provider`: name of primary LLM vendor (e.g. `'anthropic'`)
+    - `secondary_provider`: name of fallback LLM vendor (e.g. `'gemini'`)
+    - `mock_responses`: dict mapping provider name to a list of sequential response dicts:
+      `{'status_code': int, 'text': str | None, 'error': str | None}`
+    - `max_retries`: maximum retry attempts on primary provider (`max_retries >= 0`). Total attempts allowed on primary is `1 + max_retries`.
+
+    Routing Rules:
+    1. Attempt `primary_provider` up to `1 + max_retries` times.
+    2. If primary returns `status_code == 200`:
+       return immediately:
+       `{'status': 'success', 'provider_used': primary_provider, 'attempts': total_attempts, 'response': text, 'fallback_triggered': False}`.
+    3. Only `429` and `5xx` (`status_code >= 500`) are worth retrying. If primary returns any other non-200 code (such as `400` or `401`),
+       stop at once without fallback, because the same request would most likely fail on the backup too:
+       `{'status': 'failed', 'provider_used': None, 'attempts': total_attempts, 'response': None, 'fallback_triggered': False}`.
+       If primary fails with `429`/`5xx` across all attempts: trigger fallback to `secondary_provider`.
+    4. Attempt `secondary_provider` (1 attempt).
+       - If secondary succeeds (`status_code == 200`):
+         return:
+         `{'status': 'success', 'provider_used': secondary_provider, 'attempts': total_attempts, 'response': text, 'fallback_triggered': True}`.
+       - If secondary also fails (non-200):
+         return:
+         `{'status': 'failed', 'provider_used': None, 'attempts': total_attempts, 'response': None, 'fallback_triggered': True}`.
   oa_story: '**Grocery AI Catalog (illustrative) — High-Availability LLM Ingestion Gateway**
 
 
@@ -159,6 +174,26 @@ tests:
     response: null
     fallback_triggered: true
   note: Both primary and secondary fail
+- args:
+  - Summarize a very long contract
+  - anthropic
+  - gemini
+  - anthropic:
+    - status_code: 400
+      error: context length exceeded
+    - status_code: 200
+      text: Too late
+    gemini:
+    - status_code: 200
+      text: Should not be called
+  - 2
+  expected:
+    status: failed
+    provider_used: null
+    attempts: 1
+    response: null
+    fallback_triggered: false
+  note: A 400 fails fast, with no retry and no fallback
 visualize_test: 0
 drills:
 - title: Evaluate HTTP Status
@@ -238,24 +273,59 @@ drills:
   hint: Assemble the 5 gateway response keys.
 hints:
 - Calculate max primary attempts as 1 + max_retries.
-- Iterate through primary responses; return immediately if status_code == 200.
+- Iterate through primary responses; return immediately on 200, and stop without fallback on a code that is not 429 or 5xx.
 - If all primary attempts fail, attempt secondary once and format fallback_triggered = True.
 solution:
-  code: "class Solution:\n    def route_request(self, prompt: str, primary_provider: str, secondary_provider: str, mock_responses:\
-    \ dict, max_retries: int = 2) -> dict:\n        total_attempts = 0\n        primary_list = mock_responses.get(primary_provider,\
-    \ [])\n        secondary_list = mock_responses.get(secondary_provider, [])\n        \n        # Primary attempts (1 initial\
-    \ + up to max_retries)\n        max_primary = 1 + max_retries\n        for i in range(max_primary):\n            total_attempts\
-    \ += 1\n            resp = primary_list[i] if i < len(primary_list) else {\"status_code\": 500, \"error\": \"No response\"\
-    }\n            if resp.get(\"status_code\") == 200:\n                return {\n                    \"status\": \"success\"\
-    ,\n                    \"provider_used\": primary_provider,\n                    \"attempts\": total_attempts,\n     \
-    \               \"response\": resp.get(\"text\"),\n                    \"fallback_triggered\": False,\n              \
-    \  }\n        \n        # Fallback to secondary\n        total_attempts += 1\n        sec_resp = secondary_list[0] if\
-    \ len(secondary_list) > 0 else {\"status_code\": 500, \"error\": \"No response\"}\n        if sec_resp.get(\"status_code\"\
-    ) == 200:\n            return {\n                \"status\": \"success\",\n                \"provider_used\": secondary_provider,\n\
-    \                \"attempts\": total_attempts,\n                \"response\": sec_resp.get(\"text\"),\n              \
-    \  \"fallback_triggered\": True,\n            }\n        \n        return {\n            \"status\": \"failed\",\n   \
-    \         \"provider_used\": None,\n            \"attempts\": total_attempts,\n            \"response\": None,\n     \
-    \       \"fallback_triggered\": True,\n        }\n"
+  code: |
+    class Solution:
+        def route_request(self, prompt: str, primary_provider: str, secondary_provider: str, mock_responses: dict, max_retries: int = 2) -> dict:
+            total_attempts = 0
+            primary_list = mock_responses.get(primary_provider, [])
+            secondary_list = mock_responses.get(secondary_provider, [])
+
+            # Primary attempts (1 initial + up to max_retries)
+            max_primary = 1 + max_retries
+            for i in range(max_primary):
+                total_attempts += 1
+                resp = primary_list[i] if i < len(primary_list) else {"status_code": 500, "error": "No response"}
+                if resp.get("status_code") == 200:
+                    return {
+                        "status": "success",
+                        "provider_used": primary_provider,
+                        "attempts": total_attempts,
+                        "response": resp.get("text"),
+                        "fallback_triggered": False,
+                    }
+                code = resp.get("status_code")
+                if code != 429 and not (isinstance(code, int) and code >= 500):
+                    # 400/401 fail the same way everywhere: no retry, no fallback
+                    return {
+                        "status": "failed",
+                        "provider_used": None,
+                        "attempts": total_attempts,
+                        "response": None,
+                        "fallback_triggered": False,
+                    }
+
+            # Fallback to secondary
+            total_attempts += 1
+            sec_resp = secondary_list[0] if len(secondary_list) > 0 else {"status_code": 500, "error": "No response"}
+            if sec_resp.get("status_code") == 200:
+                return {
+                    "status": "success",
+                    "provider_used": secondary_provider,
+                    "attempts": total_attempts,
+                    "response": sec_resp.get("text"),
+                    "fallback_triggered": True,
+                }
+
+            return {
+                "status": "failed",
+                "provider_used": None,
+                "attempts": total_attempts,
+                "response": None,
+                "fallback_triggered": True,
+            }
   explanation: Executes bounded retries on the primary vendor before falling back to the backup provider, returning a normalized
     response payload.
   time: O(R) where R is max_retries (typically <= 5 attempts)
@@ -268,8 +338,8 @@ pitch_script: '**(Clarify)** "We need to design a multi-provider gateway routing
   429 or 503 errors. A multi-vendor routing gateway provides immediate failover protection."
 
 
-  **(Solution)** "We attempt the primary model up to 1 + max_retries times. If any call succeeds with 200 OK, we return. If
-  all primary attempts fail, we immediately dispatch the request to the secondary provider."
+  **(Solution)** "We attempt the primary model up to 1 + max_retries times. If any call succeeds with 200 OK, we return. A 400 or
+  401 stops at once, since retrying cannot fix it. If all primary attempts fail with 429 or 5xx, we immediately dispatch the request to the secondary provider."
 
 
   **(Complexity)** "Executes in O(R) time bounded by retries, using O(1) space."
@@ -296,8 +366,8 @@ stories:
   kind: production-bug
   tag: 2 AM BUG
   title: Router Retried `400 Context Length Exceeded` 5x Across Primary AND Backup Models
-  context: An LLM wrapper caught every `APIError` identically and retried 5 times on the primary vendor before failing over
-    to 5 more attempts on the backup vendor.
+  context: 'Illustrative: an LLM wrapper caught every `APIError` identically and retried 5 times on the primary vendor before failing over
+    to 5 more attempts on the backup vendor.'
   trap: A prompt exceeding max context length failed `10` times identically—wasting latency, spiking alert noise,
     and hitting burst quotas for zero chance of success!
   resolution: Restricting retries strictly to transient codes (`429`, `500`, `502`, `503`) and failing fast on `400`/`401`
@@ -308,7 +378,7 @@ stories:
   kind: wrong-pattern
   tag: WRONG PATTERN
   title: Coupling Production Chat SLA to One Single Inference Provider With Zero Fallback
-  context: During a 45-minute regional outage at its only model vendor, an AI SaaS had one vendor's endpoints hard-configured.
+  context: 'Illustrative: during a 45-minute regional outage at its model vendor, an AI SaaS had only that vendor''s endpoints hard-configured.'
   trap: Every single paying customer saw spinner crashes across the product for nearly an hour despite backup capacity at other
     vendors sitting idle!
   resolution: Configuring automated primary -> backup provider routing on transient failure kept chat features alive
