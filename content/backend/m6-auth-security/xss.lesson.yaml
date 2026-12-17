@@ -212,3 +212,99 @@ deeper:
     `Content-Security-Policy-Report-Only` applies a policy without enforcing it and reports what it would have blocked. Run it in production first, fix the reports, then switch to enforcing. A report-only policy cannot be set in a `<meta>` tag.
 
     For DOM-based XSS, the Trusted Types API makes sinks such as `innerHTML` refuse plain strings. Your code must pass values through a policy function you wrote, usually a sanitizer. It does not sanitize anything itself; it guarantees your sanitizer was called.
+format: v3.1
+worked_scenario:
+  domain: recipe sharing site
+  story:
+    label: illustrative
+    text: |-
+      A recipe site showed each cook's display name on every recipe page. One cook set their name to an `<img>` tag with an `onerror` handler, and every visitor ran it.
+
+      The program below builds the same three page fragments, raw and encoded for where the text lands.
+  goal: "Put three attacker strings into a page body, an attribute and a script tag, raw and then encoded."
+  code: |-
+    import json
+    from html import escape
+
+    NAME = '<img src=x onerror=steal()>'
+    QUOTE = '" autofocus onfocus="steal()'
+    NOTE = '</script><script>steal()</script>'
+
+    def unsafe():
+        return {"body": f"<p>{NAME}</p>",
+                "attr": f'<input value="{QUOTE}">',
+                "tag": f"<script>d = {json.dumps(NOTE)}</script>"}
+
+    def for_script(value):
+        # json.dumps leaves "</" alone, so encode "<" as well
+        return json.dumps(value).replace("<", "\\u003c")
+
+    def encoded():
+        return {"body": f"<p>{escape(NAME)}</p>",
+                "attr": f'<input value="{escape(QUOTE)}">',
+                "tag": f"<script>d = {for_script(NOTE)}</script>"}
+
+    def main():
+        return {"unsafe": unsafe(), "encoded": encoded()}
+
+  walkthrough:
+  - line: 9
+    note: "Raw, the name becomes markup, so the browser builds an `<img>` whose `onerror` runs the script."
+  - line: 10
+    note: "In a quoted attribute, a `\"` ends the value early, and the rest of the text becomes new attributes."
+  - line: 11
+    note: "`json.dumps` makes a valid JavaScript string but keeps `</script>`, which closes the script tag early."
+  - line: 15
+    note: "Writing `<` as `\\u003c` keeps the same string in JavaScript, and `</script>` never appears in the HTML."
+  - line: 18
+    note: "`escape` turns `<`, `>`, `&` and both quote marks into entities, so the browser shows the text instead of running it."
+  - line: 23
+    note: "Encoded, the body shows `&lt;img`, the attribute keeps `&quot;` inside its value, and the script holds `\\u003c/script>`."
+practice_scenario:
+  domain: wedding invitation page
+  story:
+    label: illustrative
+    text: |-
+      A wedding invitation site prints each guest's name and message on a shared page. Guests type whatever they like.
+  task: |-
+    Write `escape_html(text)`, which makes text safe inside an HTML body or a quoted attribute.
+
+    Replace `&` with `&amp;`, `<` with `&lt;`, `>` with `&gt;`, `"` with `&quot;` and `'` with `&#x27;`. Leave every other character as it is.
+  function:
+    name: escape_html
+    params: [text]
+  starter: |-
+    def escape_html(text):
+        for raw, safe in [("<", "&lt;"), (">", "&gt;"),
+                          ('"', "&quot;"), ("&", "&amp;")]:
+            text = text.replace(raw, safe)
+        return text
+  tests:
+  - name: a tag becomes text
+    args: ["<b>Hi</b>"]
+    expected: "&lt;b&gt;Hi&lt;/b&gt;"
+  - name: an ampersand is escaped once
+    args: ["Tom & Ana"]
+    expected: "Tom &amp; Ana"
+  - name: quotes can't end an attribute
+    args: ["\" onfocus=\"x"]
+    expected: "&quot; onfocus=&quot;x"
+  - name: an apostrophe
+    args: ["Ana's"]
+    expected: "Ana&#x27;s"
+  - name: non-ASCII text stays
+    args: ["Zo\u00eb \ud83c\udf89"]
+    expected: "Zo\u00eb \ud83c\udf89"
+  - name: an empty name
+    args: [""]
+    expected: ""
+  hints:
+  - "Replace `&` first. Otherwise the `&` inside `&lt;` gets escaped a second time."
+  - "In real code, call `html.escape`, which makes the same five replacements."
+  solution: |-
+    def escape_html(text):
+        text = text.replace("&", "&amp;")  # first, or it doubles
+        for raw, safe in [("<", "&lt;"), (">", "&gt;"),
+                          ('"', "&quot;"), ("'", "&#x27;")]:
+            text = text.replace(raw, safe)
+        return text
