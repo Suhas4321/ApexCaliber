@@ -7,11 +7,11 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9c, Phase 8: Python and Data retrofit, world 16** on `feat/phase8-python-data-w16`, stacked on world 15. The 6 pandas labs (boolean `.loc` filter, cleaning and median imputation, groupby leaderboard, three-table merge, dense rank per department, merge plus p95) were run through the real practical runner on pandas 3.1.2: each solution passes, each starter fails, every drill solution passes, and 16 classic wrong answers fail. 7 of them passed at first, so 5 labs got 6 new tests (none removed or changed). Every traced test fits the 200-step learner cap and is the same under PYTHONHASHSEED 1, 2 and 3. A new test file proves bad input (empty code, non-ASCII data, wrong types) never gives a 500. One text fix for pandas 3 (the cleaning lab named `SettingWithCopyWarning`, which pandas 3 no longer has); the p95 lab still sorts with `inplace=True`, deprecated in pandas 3.1 but working. 7 owner questions in HANDOFF § 4.47.
+**Step 9d, Phase 8: DSA story cards, PR 1 (guard)** on `feat/phase8-dsa-story-cards-guard`, stacked on Python and Data world 16. A new test, `backend/tests/test_dsa_story_cards.py`, checks the D8/D9 rule on the 517 DSA stories: the source fields come together as a plain https link (no shortener, no tracking query) and no ILLUSTRATIVE story has a link, on every DSA world now; a story naming a real company needs a cited page and one naming a product a source or a recorded reason, on each world once its content PR removes it from the pending set (all 15 story worlds are pending today). A self-test proves the checker catches made-up bad stories. The story cards now show the Illustrative badge only on stories with no cited page and link a cited one's source; screen readers hear "Illustrative scenario" or "Source: <label>". `docs/CONTENT_GUIDE.md` gains the stories rule. No story text changed. `test_learning_paths.py::test_vertical_slice_stories_and_complexity_metadata` fails here and on the base (a world 15 trigger, not this PR). 6 owner questions in HANDOFF § 4.48.
 
 ## NEXT
 
-**Step 9d, Phase 8: DSA story cards**: a guard test that a story naming a real company cites a page, then one PR per group of DSA worlds (16 worlds, 517 stories), stacked on this branch.
+**Step 9d, Phase 8: DSA story cards, worlds 1 to 5**: one content PR per group of worlds (plan: world 1 with 43, then 2 and 3, then 4 and 5), each citing or generalising the named stories and removing its worlds from `PENDING_WORLDS`, stacked on this branch.
 
 ## THEN
 
@@ -113,6 +113,7 @@ edited each time a PR opens or a step finishes.
 | 9c-w14 | Python and Data w14 PR (number in the Overnight PR list) `feat/phase8-python-data-w14` | `feat/phase8-python-data-w13` | ready |
 | 9c-w15 | Python and Data w15 PR (number in the Overnight PR list) `feat/phase8-python-data-w15` | `feat/phase8-python-data-w14` | ready |
 | 9c-w16 | Python and Data w16 PR (number in the Overnight PR list) `feat/phase8-python-data-w16` | `feat/phase8-python-data-w15` | ready |
+| 9d-guard | DSA story cards guard PR (number in the Overnight PR list) `feat/phase8-dsa-story-cards-guard` | `feat/phase8-python-data-w16` | ready |
 
 ## Log
 
