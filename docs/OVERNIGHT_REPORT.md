@@ -7,7 +7,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Phase 8 rule 1 fix** on `feat/phase8-rule1-read-dates`, stacked on `feat/phase8-dbms-m3` (the newest top of the stack). Every source and resource in the 53 Phase 8 lessons now carries its exact page title and the date it was read; 61 sources were added where a claim had none, 21 lessons gained `as_of`, and 20 lines that their page did not support were reworded. The owner asked for this before DBMS module 4. After it, the DBMS module 4 PR opens, then modules 5 to 10.
+**Phase 8 rule 1 fix** on `feat/phase8-rule1-read-dates`, stacked on `feat/phase8-dbms-m3` (the newest top of the stack). Every source and resource in the 53 Phase 8 lessons now carries its exact page title and the date it was read (52 files changed; backend `indexes-btree-lsm` already had dates); 64 sources were added where a claim had none, 22 lessons gained `as_of`, and 19 lines that their page did not support were reworded. The owner asked for this before DBMS module 4. After it, the DBMS module 4 PR opens, then modules 5 to 10.
 
 ## NEXT
 
@@ -147,7 +147,7 @@ edited each time a PR opens or a step finishes.
 - 09:27 UTC 17 Dec: DBMS module 1 full checks pass after merging module 0 (pytest 738 passed, 1 skipped; journey 194/0; lint 116). PR opens into `feat/phase8-dbms-m0`.
 - 09:48 UTC 17 Dec: DBMS module 2 full checks pass after merging module 1 (pytest 750 passed, 1 skipped; journey 194/0; lint 116). PR opens into `feat/phase8-dbms-m1`.
 - 10:09 UTC 17 Dec: DBMS module 3 full checks pass after merging module 2 (pytest 761 passed, 1 skipped; journey 194/0; lint 116). PR opens into `feat/phase8-dbms-m2`.
-- 10:55 UTC 17 Dec: rule 1 fix built on `feat/phase8-rule1-read-dates` (on `feat/phase8-dbms-m3`): exact titles and read dates on all 53 Phase 8 lessons, 61 sources added, 21 `as_of`, 20 lines reworded. PR #37 moved to base `main` through the API (no comments lost); it now conflicts with `main` in 3 files from the owner's PRs #39 and #47.
+- 10:55 UTC 17 Dec: rule 1 fix built on `feat/phase8-rule1-read-dates` (on `feat/phase8-dbms-m3`): exact titles and read dates on 52 of the 53 Phase 8 lessons (the 53rd already had them), 64 sources added, 22 `as_of`, 19 lines reworded. PR #37 moved to base `main` through the API (no comments lost); it now conflicts with `main` in 3 files from the owner's PRs #39 and #47.
 
 ## Questions for the owner (so far)
 
@@ -156,6 +156,7 @@ edited each time a PR opens or a step finishes.
 - `case-union` says MySQL has no `FILTER` clause. MySQL's aggregate page does not list it, but no page says so outright. Keep, or drop the MySQL remark?
 - Some DBMS claims rest on a test I ran rather than a page (SQLite allows a SELECT alias in WHERE; SQLite returns NULL for 1/0; SQLite's duplicate-key error names the column). Keep them labelled as tested, or cite nothing and keep them?
 - Spoken claims in YouTube talks and the resource `minutes` values are not on any text page. Keep them?
+- `writes` says `DELETE` with no `WHERE` removes every row "one by one". That is true for PostgreSQL, but SQLite's DELETE page describes a truncate optimisation that empties the table without visiting each row. Reword it?
 - The SQLAlchemy docs now show 2.1 as current; the backend lessons cite 2.0. Move them to 2.1 later?
 - The oauth2 lesson's older `deeper` text credits RFC 9700 with "revoke the tokens already issued for a code that is redeemed twice". That rule is in RFC 6749 section 4.1.2; I couldn't open RFC 9700 from here to see whether it repeats it. Keep, or cite RFC 6749 (and add it to the sources)?
 - Should practice-scenario runs count toward mastery? Today they are not recorded (ASSUMED for Phase 5).
