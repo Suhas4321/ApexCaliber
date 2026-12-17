@@ -7,11 +7,11 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9b, Phase 8: Core SQL practice problems** on `feat/phase8-dbms-sql-core`, stacked on DBMS module 12. The 8 new M1 problems of 04_DBMS_AND_SQL.md § 7.2 (top earner per department with ties, managers with 5 or more reports, duplicate values, left join keeping unmatched rows, day-over-day self join, `NOT IN` with a `NULL` against `NOT EXISTS`, `UNION` against `UNION ALL` counts, `NULL`-safe average order value) are `sql_sqlite` questions in world 18, written from scratch with internal numbers 9340 to 9355. Each seed holds the traps its problem names; a new test proves each reference passes, a classic wrong query fails, and bad SQL never gives a 500.
+**Step 9b, Phase 8: Analytical SQL and upsert practice problems** on `feat/phase8-dbms-sql-analytical`, stacked on the Core SQL problems. The last 8 of the 16 problems of 04_DBMS_AND_SQL.md § 7.2 are `sql_sqlite` questions written from scratch with internal numbers 9356 to 9371: 7-day rolling sum, login streaks, first paid order per customer, `ROW_NUMBER` against `RANK` against `DENSE_RANK`, median by the middle rows, recursive org-chart depth and readers active in back-to-back months in world 24, and the `ON CONFLICT` upsert in world 25, graded on its `RETURNING` rows. The SQL runner now rolls back a reference that writes before the learner's statement runs, and stops a runaway query after `run_timeout_seconds` (5 s) or 10000 rows. A new test proves each reference passes, two to four classic wrong queries fail, and bad SQL never gives a 500.
 
 ## NEXT
 
-**Step 9b, Phase 8: DBMS retrofit and the 16 missing SQL problems**, one module per PR, stacked on the last 9a PR.
+**Step 9c, Phase 8: Python and Data**, one world per PR (worlds 13 to 16), stacked on this branch: stronger tests where a wrong answer passed, text fixed for Python 3.13 and pandas 3.1.2, and bad-input tests.
 
 ## THEN
 
@@ -107,7 +107,8 @@ edited each time a PR opens or a step finishes.
 | 9b-m10 | [#65](https://github.com/Suhas4321/ApexCaliber/pull/65) `feat/phase8-dbms-m10` | `feat/phase8-dbms-m9` | ready |
 | 9b-m11 | [#66](https://github.com/Suhas4321/ApexCaliber/pull/66) `feat/phase8-dbms-m11` | `feat/phase8-dbms-m10` | ready |
 | 9b-m12 | [#67](https://github.com/Suhas4321/ApexCaliber/pull/67) `feat/phase8-dbms-m12` | `feat/phase8-dbms-m11` | ready |
-| 9b-sql-core | DBMS SQL problems PR (number in the Overnight PR list) `feat/phase8-dbms-sql-core` | `feat/phase8-dbms-m12` | ready |
+| 9b-sql-core | [#68](https://github.com/Suhas4321/ApexCaliber/pull/68) `feat/phase8-dbms-sql-core` | `feat/phase8-dbms-m12` | ready |
+| 9b-sql-analytical | DBMS SQL problems PR (number in the Overnight PR list) `feat/phase8-dbms-sql-analytical` | `feat/phase8-dbms-sql-core` | ready |
 
 ## Log
 

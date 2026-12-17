@@ -1,0 +1,327 @@
+slug: sql-row-number-rank-dense-rank
+lc: 9362
+citadel_id: sql_dbms
+brick_layer: 2
+runner_type: sql_sqlite
+schema_sql: |-
+  CREATE TABLE players (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      rating INTEGER
+  );
+seed_sql: |-
+  INSERT INTO players (id, name, rating) VALUES
+    (1, 'Okafor', 1850), (2, 'Lindqvist', 1920), (3, 'Mehta', 1850),
+    (4, 'Haddad', 1850), (5, 'Sato', 1790), (6, 'Novak', 1720),
+    (7, 'Bianchi', 1720), (8, 'Reyes', NULL), (9, 'Tamm', 1650);
+concept:
+  problem_it_solves: You need to number rows by a score that has ties, and you must know which of the
+    three numbering functions gives which numbers.
+  brute_force: Use one function for everything, usually `ROW_NUMBER()`, and hope there are no ties. With
+    ties it gives tied players different places, and which one comes first is up to the engine.
+  brute_force_complexity: O(N log N) for the sort, but tied rows get arbitrary different numbers.
+  key_insight: '`ROW_NUMBER()` gives every row its own number (add a tie-breaker to make it repeatable).
+    `RANK()` gives tied rows the same number and then skips. `DENSE_RANK()` gives tied rows the same
+    number and does not skip.'
+  real_world: Leaderboards ("joint 2nd"), top-N reports that must keep ties, and deduplication, which
+    needs exactly one row per group, each need a different one of the three.
+statement:
+  clean: |
+    `players(id, name, rating)` lists the members of a chess club. `rating` is `NULL` for a new member who has not played a rated game yet; leave those members out.
+
+    Order the rated players by `rating`, highest first, and show three numbers for each player side by side:
+
+    - `row_num`: `ROW_NUMBER()`, where players with the same rating are put in order of `name`
+    - `rank_num`: `RANK()`
+    - `dense_num`: `DENSE_RANK()`
+
+    Return the columns `name`, `rating`, `row_num`, `rank_num` and `dense_num`, ordered by `rating` (highest first), then by `name`.
+  oa_story: |
+    **Hilltop Chess Club: the noticeboard ladder**
+
+    The club prints its ladder every month. Three players share the same rating, and members argued about whether the next player is 3rd or 5th.
+
+    Print all three numberings so the committee can pick one with the facts in front of it.
+  trigger_keywords:
+  - ROW_NUMBER()
+  - RANK()
+  - DENSE_RANK()
+  examples:
+  - input: 'ratings: 2000, 1900, 1900, 1800'
+    output: row_num 1, 2, 3, 4; rank_num 1, 2, 2, 4; dense_num 1, 2, 2, 3
+    explanation: '`RANK` skips 3 after the tie; `DENSE_RANK` does not.'
+  - input: 'ratings: 1500, NULL'
+    output: one row, 1500 | 1 | 1 | 1
+    explanation: The unrated player is left out.
+  constraints:
+  - players holds between 0 and 10^5 rows
+  - rating may be NULL; names are unique
+constraint_quiz:
+  prompt: Ratings are 1920, 1850, 1850, 1850, 1790. What `RANK()` does the 1790 player get?
+  options:
+  - '5'
+  - '3'
+  - '2'
+  - '4'
+  answer: 0
+  explanation: '`RANK()` is one more than the number of rows before it. Four players are rated higher,
+    so it is 5. `DENSE_RANK()` would give 3.'
+pattern_quiz:
+  prompt: You must keep every player in the top three rating levels, ties included. Which filter is right?
+  options:
+  - '`DENSE_RANK() OVER (ORDER BY rating DESC) <= 3`'
+  - '`ROW_NUMBER() OVER (ORDER BY rating DESC) <= 3`'
+  - '`RANK() OVER (ORDER BY rating DESC) <= 3`'
+  - '`ORDER BY rating DESC LIMIT 3`'
+  answer: 0
+  explanation: Levels are distinct ratings, so the third level is `DENSE_RANK` 3. `RANK() <= 3` stops
+    after the three-way tie at rank 2 and misses the next level, and `ROW_NUMBER` or `LIMIT` cuts a tie.
+function:
+  name: execute_sql
+  params: []
+starter_code: |
+  -- Three numberings side by side
+  SELECT name, rating,
+         ROW_NUMBER() OVER (ORDER BY rating DESC, name) AS row_num,
+         ROW_NUMBER() OVER (ORDER BY rating DESC, name) AS rank_num,
+         ROW_NUMBER() OVER (ORDER BY rating DESC, name) AS dense_num
+  FROM players
+  WHERE rating IS NOT NULL
+  ORDER BY rating DESC, name;
+tests:
+- args: []
+  expected:
+  - - Lindqvist
+    - 1920
+    - 1
+    - 1
+    - 1
+  - - Haddad
+    - 1850
+    - 2
+    - 2
+    - 2
+  - - Mehta
+    - 1850
+    - 3
+    - 2
+    - 2
+  - - Okafor
+    - 1850
+    - 4
+    - 2
+    - 2
+  - - Sato
+    - 1790
+    - 5
+    - 5
+    - 3
+  - - Bianchi
+    - 1720
+    - 6
+    - 6
+    - 4
+  - - Novak
+    - 1720
+    - 7
+    - 6
+    - 4
+  - - Tamm
+    - 1650
+    - 8
+    - 8
+    - 5
+  note: A three-way tie at 1850 and a two-way tie at 1720; RANK jumps from 2 to 5 and from 6 to 8, DENSE_RANK
+    does not; Reyes has no rating and is left out
+- args: []
+  expected: null
+  note: Reference verification
+- args: []
+  expected: null
+  note: Consistency check
+visualize_test: 0
+drills:
+- title: A repeatable ROW_NUMBER
+  skill: setup
+  goal: Make ROW_NUMBER give the same answer every run by adding a tie-breaker.
+  instructions: |
+    Return `name` and `row_num` for rated players, numbering by `rating` (highest first) and then `name`. Ordered by `row_num`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT name, ROW_NUMBER() OVER (ORDER BY rating DESC) AS row_num
+    FROM players
+    ORDER BY row_num;
+  tests:
+  - args: []
+    expected:
+    - - Lindqvist
+      - 1
+    - - Haddad
+      - 2
+    - - Mehta
+      - 3
+    - - Okafor
+      - 4
+    - - Sato
+      - 5
+    - - Bianchi
+      - 6
+    - - Novak
+      - 7
+    - - Tamm
+      - 8
+  solution: |
+    SELECT name, ROW_NUMBER() OVER (ORDER BY rating DESC, name) AS row_num
+    FROM players
+    WHERE rating IS NOT NULL
+    ORDER BY row_num;
+  hint: Without `name` in the window's order, the three 1850 players can come out in any order.
+- title: RANK skips after a tie
+  skill: core
+  goal: See the gap RANK leaves after tied rows.
+  instructions: |
+    Return `name` and `rank_num = RANK() OVER (ORDER BY rating DESC)` for rated players, ordered by `rank_num`, then `name`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT name, DENSE_RANK() OVER (ORDER BY rating DESC) AS rank_num
+    FROM players
+    WHERE rating IS NOT NULL
+    ORDER BY rank_num, name;
+  tests:
+  - args: []
+    expected:
+    - - Lindqvist
+      - 1
+    - - Haddad
+      - 2
+    - - Mehta
+      - 2
+    - - Okafor
+      - 2
+    - - Sato
+      - 5
+    - - Bianchi
+      - 6
+    - - Novak
+      - 6
+    - - Tamm
+      - 8
+  solution: |
+    SELECT name, RANK() OVER (ORDER BY rating DESC) AS rank_num
+    FROM players
+    WHERE rating IS NOT NULL
+    ORDER BY rank_num, name;
+  hint: After three players share rank 2, the next rank is 2 + 3 = 5.
+- title: Top three rating levels
+  skill: edge
+  goal: Filter on DENSE_RANK to keep whole levels, ties included.
+  instructions: |
+    Return `name` and `rating` of every rated player in the top three distinct ratings, ordered by `rating` (highest first), then `name`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT name, rating
+    FROM (
+      SELECT name, rating, RANK() OVER (ORDER BY rating DESC) AS pos
+      FROM players
+      WHERE rating IS NOT NULL
+    ) ranked
+    WHERE pos <= 3
+    ORDER BY rating DESC, name;
+  tests:
+  - args: []
+    expected:
+    - - Lindqvist
+      - 1920
+    - - Haddad
+      - 1850
+    - - Mehta
+      - 1850
+    - - Okafor
+      - 1850
+    - - Sato
+      - 1790
+  solution: |
+    SELECT name, rating
+    FROM (
+      SELECT name, rating, DENSE_RANK() OVER (ORDER BY rating DESC) AS pos
+      FROM players
+      WHERE rating IS NOT NULL
+    ) ranked
+    WHERE pos <= 3
+    ORDER BY rating DESC, name;
+  hint: A window result cannot go in the same query's `WHERE`, so rank in a subquery and filter outside.
+    `RANK() <= 3` stops before Sato.
+hints:
+- Which of the three functions can give two rows the same number?
+- '`RANK` is 1 plus the number of players rated higher; `DENSE_RANK` is 1 plus the number of distinct higher ratings.'
+- Use one window per column, all ordered by `rating DESC`; only `ROW_NUMBER` needs `name` as a tie-breaker.
+solution:
+  code: |
+    SELECT name, rating,
+           ROW_NUMBER() OVER (ORDER BY rating DESC, name) AS row_num,
+           RANK() OVER (ORDER BY rating DESC) AS rank_num,
+           DENSE_RANK() OVER (ORDER BY rating DESC) AS dense_num
+    FROM players
+    WHERE rating IS NOT NULL
+    ORDER BY rating DESC, name;
+  explanation: |
+    All three functions read the same order, `rating DESC`. `ROW_NUMBER()` never repeats, so it needs `name` as a tie-breaker to give the same numbers on every run. `RANK()` is 1 plus the number of rows rated higher, so after three players at rank 2 the next is 5. `DENSE_RANK()` is 1 plus the number of distinct higher ratings, so the next is 3.
+
+    `WHERE rating IS NOT NULL` keeps unrated members out. It also keeps the answer the same on PostgreSQL, which puts `NULL` first in a descending order, while SQLite puts it last.
+
+    Pick by the question: one row per group is `ROW_NUMBER`, sports-style places are `RANK`, and "top N levels" is `DENSE_RANK`.
+  time: O(N log N), the cost of sorting by rating
+  space: O(N)
+pitch_script: |
+  **(Clarify)** "Rated players only, highest first, and ties broken by name only for `ROW_NUMBER`."
+
+  **(Basement Insight)** "`ROW_NUMBER` never ties, `RANK` ties and skips, `DENSE_RANK` ties without skipping."
+
+  **(Solution)** "Three windows over `rating DESC` in one select, with `name` added only to the `ROW_NUMBER` order."
+
+  **(Complexity)** "Sorting by rating is the main cost, O(N log N)."
+twist:
+  lc: 9363
+  title: Joint Places on a Leaderboard
+  why: Print "=2" for tied places. Compare `RANK()` with `COUNT(*) OVER (PARTITION BY rating)`, and add
+    the "=" when more than one player shares the rating.
+viz:
+  title: Three numberings on ties
+  type: sql_pipeline
+stories:
+- id: rank-row-number-prize
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: A Prize Decided by the Query Planner
+  context: A club gave a prize to the top three by `ROW_NUMBER()` with no tie-breaker.
+  trap: Two members tied for third, and the one listed first changed between runs.
+  resolution: The club switched to `RANK()` and gave both a prize.
+  takeaway: '`ROW_NUMBER` is for one row per group, not for places.'
+- id: rank-levels
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: The Missing Third Level
+  context: A report kept `RANK() <= 3` to show the top three rating levels.
+  trap: A three-way tie at rank 2 made the next rank 5, and the third level was never shown.
+  resolution: The filter moved to `DENSE_RANK() <= 3`.
+  takeaway: Levels are distinct values, so count them with `DENSE_RANK`.
+- id: rank-side-by-side
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: Three Numbers in One Query
+  context: The committee wanted to compare numberings before choosing.
+  trap: Three separate reports disagreed on who was rated.
+  resolution: One query showed all three numbers over the same filtered rows.
+  takeaway: Put the choices side by side, then decide.
+complexity_story:
+  trigger: players holds between 0 and 10^5 rows
+  title: Why sorting is the main cost
+  summary: Each window reads the 10^5 rows in rating order, so the work is a sort, O(N log N), plus one
+    pass to hand out the numbers. On SQLite 3.45.1 the query plan shows two temporary sorts for this query.
+  rule: A window function costs a sort on its ORDER BY; the numbering itself is one pass.
