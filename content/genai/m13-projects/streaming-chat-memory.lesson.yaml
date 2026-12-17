@@ -50,7 +50,7 @@ example:
   text: |-
     FastAPI's Stream Data page shows a path operation with `response_class=StreamingResponse` that uses `yield` to send each chunk. Each yield below is one SSE message.
 
-    The save comes after the loop, so it runs only if every event was sent.
+    The save comes after the loop, so it runs only when the loop finishes. A piece with a line break is sent as several `data:` lines, which the browser joins back together.
   figure:
     kind: code
     alt: "An async generator endpoint that yields each piece of the model's reply as a data line followed by a blank line, then saves the whole reply to memory after the loop."
@@ -63,14 +63,16 @@ example:
           reply = ""
           async for piece in llm.stream(memory, q):
               reply += piece
-              yield f"data: {piece}\n\n"
+              for line in piece.split("\n"):
+                  yield f"data: {line}\n"
+              yield "\n"            # a blank line ends the message
           save_turn(q, reply)  # only after the last event
 
 visual:
   intro: The worked program below streams the same scripted reply twice. The first client leaves after one event; the second stays to the end.
   figure:
     kind: table
-    alt: "When the client leaves after 1 of 3 events, memory holds the system message and the question, and no reply is saved. When all 3 events are sent, the whole reply is saved and memory holds 3 messages."
+    alt: "When the client leaves after 1 of 3 events, memory still holds only the system message: neither the question nor the reply is saved. When all 3 events are sent, the whole reply is saved and memory holds 3 messages."
     caption: Only the finished stream reaches memory.
     tables:
     - title: one scripted reply of 3 events
@@ -86,8 +88,8 @@ visual:
     - No reply at all
     - The whole reply, because the model finished it
     answer: 1
-    reveal: The reply is saved only after the last event is sent. The question with no answer is removed too, so the next request starts clean.
-  - prompt: The budget is 12 words. Dropping only the oldest question would fit, leaving its answer first. What should trim do?
+    reveal: The reply is saved only after the last event is sent. The question is saved together with its answer, so a dropped turn leaves nothing behind.
+  - prompt: Before the next request, memory is over its 12-word budget. Dropping only the oldest question would fit, but would leave its answer first. What should trimming do?
     choices:
     - Drop just the question, because that fits the budget
     - Drop the question and its answer together
@@ -129,7 +131,7 @@ deck:
   weak: As each token arrives, so nothing is lost.
   s15: After the last event is sent. A client that leaves mid-stream would otherwise leave half a reply in memory for the next turn.
   s45: |-
-    Streaming and memory pull in different directions. You want each piece on screen at once, but you want memory to hold only finished turns. So send each piece as it comes, as a `data:` line ended by a blank line, and build the reply in a local variable. Save it only after the loop ends; if the stream stops early, save nothing and drop the unanswered question. Before each request, trim the oldest turns in pairs until the history fits your budget, always keeping the system message.
+    Streaming and memory pull in different directions. You want each piece on screen at once, but you want memory to hold only finished turns. So send each piece as it comes, as a `data:` line ended by a blank line, and build the reply in a local variable. Save it only after the loop ends; if the stream stops early, save nothing, not even the question. Before each request, trim the oldest turns in pairs until the history fits your budget, always keeping the system message.
   followup:
     question: What sets the size of the memory budget?
     answer: The model's context window, minus room for the system message, any retrieved chunks and the longest reply you allow.
@@ -150,7 +152,7 @@ deeper:
   summary: What the event-stream format allows.
   minutes: 2
   text: |-
-    The server must reply with the MIME type `text/event-stream`. When several `data:` lines arrive in a row, the browser's EventSource joins them with a newline.
+    The server must reply with the MIME type `text/event-stream`, so set that media type on the response. When several `data:` lines arrive in a row, the browser's EventSource joins them with a newline.
 
     A line that starts with a colon is a comment and is ignored. A server can send one now and then to keep the connection alive.
 
@@ -173,21 +175,20 @@ worked_scenario:
             yield f"data: {tok}\n\n"
 
     def chat(memory, text, drop_after):
-        memory.append({"role": "user", "text": text})
+        ask = {"role": "user", "text": text}
         sent, reply = 0, ""
-        for event in sse(model(memory)):
+        for event in sse(model(memory + [ask])):
             if sent == drop_after:
                 return f"client left; {sent} of 3 sent"
             sent += 1
             reply += event[len("data: "):-2]
-        memory.append({"role": "assistant", "text": reply})
+        memory += [ask, {"role": "assistant", "text": reply}]
         return f"saved: {reply}"
 
     def main():
         memory = [{"role": "system", "text": "Teach Spanish."}]
         first = chat(memory, "What is hola?", drop_after=1)
         roles = [m["role"] for m in memory]
-        memory.pop()              # forget the unanswered question
         second = chat(memory, "What is hola?", drop_after=-1)
         return [first, roles, second, len(memory)]
 
@@ -199,10 +200,10 @@ worked_scenario:
   - line: 12
     note: "The client leaving is simulated with a counter. Here the run stops after one event."
   - line: 16
-    note: "The reply is saved only after the loop ends, so a client that leaves early never leaves a half reply in memory."
+    note: "The question and the reply are saved together, only after the loop ends, so a client that leaves early leaves nothing in memory."
   - line: 22
-    note: "After the first run, memory ends with the user's question and no answer."
-  - line: 24
+    note: "After the first run, memory still holds only the system message."
+  - line: 23
     note: "The second run streams all three events and saves the whole reply, so memory has three messages."
 practice_scenario:
   domain: gym membership chatbot
