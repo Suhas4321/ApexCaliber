@@ -66,7 +66,181 @@ KEEP_AS_USE: dict[str, str] = {}
 
 # world id -> {question slug: [story ids in order]}. Each content PR records its worlds before it
 # edits a story, so the ids and the count per question are proved unchanged.
-STORY_ID_SNAPSHOTS: dict[int, dict[str, list[str]]] = {}
+STORY_ID_SNAPSHOTS: dict[int, dict[str, list[str]]] = {
+    1: {
+        "contains-duplicate": [
+            "cd-idempotency", "cd-kafka-redelivery", "cd-insert-first-wrong", "cd-git-blobs",
+        ],
+        "valid-anagram": ["va-set-bug", "va-sorting-wrong", "va-unicode-win", "va-search-reconcile"],
+        "two-sum": ["ts-self-match-bug", "ts-sort-index-loss", "ts-fintech-recon"],
+        "majority-element": ["maj-order-bug", "maj-no-verify-wrong", "maj-cdn-heavy-hitter"],
+        "group-anagrams": ["ga-list-key-crash", "ga-frozenset-wrong", "ga-mapreduce-shuffle"],
+        "top-k-frequent-elements": ["tkf-shared-buckets-bug", "tkf-full-sort-wrong", "tkf-redis-topk"],
+        "product-of-array-except-self": [
+            "paes-zero-div-bug", "paes-extra-arrays-wrong", "paes-feature-ablation-map",
+        ],
+        "longest-consecutive-sequence": [
+            "lcs-duplicate-walk-bug", "lcs-inner-scan-wrong", "lcs-streak-kafka-map",
+        ],
+        "subarray-sum-equals-k": [
+            "sse-sliding-window-bug", "sse-missing-zero-seed-wrong", "sse-insert-before-lookup-bug",
+            "sse-fintech-ledger-map",
+        ],
+        "next-permutation": ["np-gte-eq-bug", "np-gen-all-wrong", "np-qa-combinatorial-map"],
+        "bubble-sort": ["bs-bound-off-by-one-bug", "bs-large-array-wrong", "bs-sorted-sensor-win"],
+        "insertion-sort": ["insertion-sort-1", "insertion-sort-2", "insertion-sort-3"],
+        "selection-sort": ["selection-sort-1", "selection-sort-2", "selection-sort-3"],
+        "merge-sorted-array": ["merge-sorted-array-1", "merge-sorted-array-2", "merge-sorted-array-3"],
+        "sort-an-array": ["sort-an-array-1", "sort-an-array-2", "sort-an-array-3"],
+        "count-inversions": ["count-inversions-1", "count-inversions-2", "count-inversions-3"],
+        "longest-common-prefix": [
+            "longest-common-prefix-1", "longest-common-prefix-2", "longest-common-prefix-3",
+        ],
+        "string-to-integer-atoi": [
+            "string-to-integer-atoi-1", "string-to-integer-atoi-2", "string-to-integer-atoi-3",
+        ],
+        "encode-and-decode-strings": [
+            "encode-and-decode-strings-1", "encode-and-decode-strings-2", "encode-and-decode-strings-3",
+        ],
+        "set-mismatch": ["set-mismatch-1", "set-mismatch-2", "set-mismatch-3"],
+        "longest-subarray-with-sum-k": [
+            "longest-subarray-with-sum-k-1", "longest-subarray-with-sum-k-2",
+            "longest-subarray-with-sum-k-3",
+        ],
+        "leaders-in-an-array": ["leaders-in-an-array-1", "leaders-in-an-array-2", "leaders-in-an-array-3"],
+    },
+    2: {
+        "valid-palindrome": ["vp-inner-while-bug", "vp-regex-underscore-wrong", "vp-copy-ram-win"],
+        "move-zeroes": ["mz-opposite-ends-wrong", "mz-missing-swap-bug", "mz-gc-compaction-map"],
+        "two-sum-ii-input-array-is-sorted": [
+            "ts2-zero-index-bug", "ts2-hashmap-wrong", "ts2-sort-merge-join",
+        ],
+        "rearrange-array-elements-by-sign": [
+            "ra-swap-order-bug", "ra-split-concat-wrong", "ra-feed-blending-map",
+        ],
+        "sort-colors": ["sc-mid-advance-bug", "sc-overwrite-payload-wrong", "sc-pdqsort-threeway"],
+        "3sum": ["3s-lookahead-skip-bug", "3s-set-tuple-wrong", "3s-recon-band-join"],
+        "container-with-most-water": ["cwmw-sort-wrong", "cwmw-taller-move-bug", "cwmw-logistics-bay-map"],
+        "trapping-rain-water": ["trw-negative-water-bug", "trw-global-max-wrong", "trw-dem-hydrology-map"],
+        "longest-palindromic-substring": [
+            "longest-palindromic-substring-1", "longest-palindromic-substring-2",
+            "longest-palindromic-substring-3",
+        ],
+        "reverse-words-in-a-string": [
+            "reverse-words-in-a-string-1", "reverse-words-in-a-string-2", "reverse-words-in-a-string-3",
+        ],
+        "find-the-index-of-the-first-occurrence-in-a-string": [
+            "find-the-index-of-the-first-occurrence-in-a-string-1",
+            "find-the-index-of-the-first-occurrence-in-a-string-2",
+            "find-the-index-of-the-first-occurrence-in-a-string-3",
+        ],
+        "rotate-array": ["rotate-array-1", "rotate-array-2", "rotate-array-3"],
+    },
+    3: {
+        "maximum-average-subarray-i": [
+            "mas-zero-seed-bug", "mas-slice-sum-wrong", "mas-prometheus-rolling-avg",
+        ],
+        "best-time-to-buy-and-sell-stock": [
+            "stock-global-min-wrong", "stock-negative-best-bug", "stock-zerodha-streaming",
+        ],
+        "max-consecutive-ones-iii": [
+            "mco-score-before-shrink-bug", "mco-greedy-first-k-wrong", "mco-sre-error-budget-map",
+        ],
+        "fruit-into-baskets": ["fib-zero-key-bug", "fib-global-two-wrong", "fib-lru-session-map"],
+        "longest-substring-without-repeating-characters": [
+            "lswrc-stale-index-bug", "lswrc-full-reset-wrong", "lswrc-stream-dedup-win",
+        ],
+        "longest-repeating-character-replacement": [
+            "lrcr-stale-maxfreq-bug", "lrcr-anchor-first-wrong", "lrcr-telemetry-burst-win",
+        ],
+        "permutation-in-string": ["pis-off-by-one-window", "pis-subset-check-wrong", "pis-matches-26-win"],
+        "minimum-window-substring": [
+            "mws-surplus-decrement-bug", "mws-missing-sentinel-wrong", "mws-record-inside-shrink-win",
+        ],
+    },
+    4: {
+        "valid-parentheses": ["vp-count-only-wrong", "vp-empty-pop-bug", "vp-compiler-delimiter-win"],
+        "next-greater-element-i": [
+            "nge1-value-map-dup-trap", "nge1-rescan-nums2-wrong", "nge1-partial-map-default-win",
+        ],
+        "min-stack": ["ms-tie-pop-bug", "ms-min-heap-wrong", "ms-undo-snapshot-win"],
+        "evaluate-reverse-polish-notation": [
+            "rpn-operand-order-bug", "rpn-isdigit-negative-wrong", "rpn-floor-div-trap",
+        ],
+        "daily-temperatures": ["dt-value-not-index-bug", "dt-lte-equal-wrong", "dt-sla-wait-win"],
+        "asteroid-collision": ["ac-sign-symmetry-bug", "ac-tie-push-wrong", "ac-chain-stack-win"],
+        "car-fleet": ["cf-previous-car-not-fleet-bug", "cf-int-floor-div-wrong", "cf-sort-from-back-win"],
+        "largest-rectangle-in-histogram": [
+            "lrh-missing-end-flush-bug", "lrh-wrong-width-from-popped-index", "lrh-matrix-row-pipeline-win",
+        ],
+        "implement-queue-using-stacks": [
+            "implement-queue-using-stacks-1", "implement-queue-using-stacks-2",
+            "implement-queue-using-stacks-3",
+        ],
+        "generate-parentheses": [
+            "generate-parentheses-1", "generate-parentheses-2", "generate-parentheses-3",
+        ],
+        "sliding-window-maximum": [
+            "sliding-window-maximum-1", "sliding-window-maximum-2", "sliding-window-maximum-3",
+        ],
+    },
+    5: {
+        "binary-search": ["bs-bloch-overflow-bug", "bs-missing-plus-minus-one-wrong", "bs-sstable-kafka-win"],
+        "search-insert-position": [
+            "sip-end-of-array-bug", "sip-two-pass-fallback-wrong", "sip-bisect-rate-tier-win",
+        ],
+        "search-a-2d-matrix": ["s2d-divide-by-rows-bug", "s2d-flatten-alloc-wrong", "s2d-sst-partition-win"],
+        "find-first-and-last-position-of-element-in-sorted-array": [
+            "fflp-scan-outward-wrong", "fflp-missing-target-bug", "fflp-equal-biased-win",
+        ],
+        "find-minimum-in-rotated-sorted-array": [
+            "fmrsa-compare-nums0-bug", "fmrsa-plus-one-wrong", "fmrsa-wal-ring-win",
+        ],
+        "search-in-rotated-sorted-array": [
+            "srsa-strict-lt-wrong", "srsa-missing-range-check-wrong", "srsa-one-pass-win",
+        ],
+        "koko-eating-bananas": [
+            "koko-hi-mid-minus-one-bug", "koko-sum-overflow-ceil-wrong", "koko-worker-autoscaler-win",
+        ],
+        "capacity-to-ship-packages-within-d-days": [
+            "cspd-lo-one-bug", "cspd-sort-weights-wrong", "cspd-shard-batch-win",
+        ],
+        "split-array-largest-sum": [
+            "sals-zero-weight-trap", "sals-greedy-dp-choice-wrong", "sals-load-partition-win",
+        ],
+        "median-of-two-sorted-arrays": [
+            "mtsa-search-longer-bug", "mtsa-edge-empty-wrong", "mtsa-quantile-federation-win",
+        ],
+    },
+    43: {
+        "reverse-a-number": [],
+        "palindrome-string": [],
+        "nth-fibonacci": [],
+        "factorial": [],
+        "primes-up-to-n": [],
+        "gcd-and-lcm": [],
+        "armstrong-number": [],
+        "sum-of-digits": [],
+        "character-frequency": [],
+        "first-unique-character": [],
+        "second-largest": [],
+        "remove-duplicates-keep-order": [],
+        "decimal-to-binary": [],
+        "binary-to-decimal": [],
+        "compress-string": [],
+        "reverse-words": [],
+        "matrix-transpose": [],
+        "matrix-multiplication": [],
+        "right-triangle-pattern": [],
+        "pyramid-pattern": [],
+        "inverted-pyramid-pattern": [],
+        "diamond-pattern": [],
+        "floyds-triangle": [],
+        "number-pyramid": [],
+        "hollow-square-pattern": [],
+        "leap-year": [],
+    },
+}
 
 STORY_TEXT_FIELDS = ("title", "context", "trap", "resolution", "takeaway")
 # Hosts that hide where a link goes: shorteners and click-redirect services.
