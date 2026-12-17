@@ -21,7 +21,7 @@ idea:
   text: |-
     An ingestion pipeline turns documents into chunks and embeds each chunk. Splitters break large documents into chunks that can be retrieved one at a time and fit a model's context window.
 
-    Embedding costs time and money, so the job should embed only what changed. A **hash** of the text is a short fingerprint: the same text always gives the same hash. Store it with the chunks, and skip a document whose hash matches.
+    Embedding costs time and money, so the job should embed only what changed. A **hash** of the text is a fingerprint: the same text always gives the same hash. Store it with the chunks, and skip a document whose hash matches.
 
     The job must also delete. A document that is gone from the source should lose its chunks, or search keeps returning it.
   figure:
@@ -66,14 +66,14 @@ example:
                   continue
               chunks = splitter.split_text(text)
               index.replace(doc_id, embed(chunks), digest)
-          for doc_id in index.doc_ids() - docs.keys():
+          for doc_id in sorted(index.doc_ids() - docs.keys()):
               index.delete(doc_id)
 
 visual:
   intro: The worked program below ingests two notices, then runs again after one is edited and the other is removed. Its stand-in embedder counts calls.
   figure:
     kind: table
-    alt: "The first run embeds 4 chunks and stores both notices. The second run embeds 2 chunks for the edited notice, skips nothing else, and deletes the removed notice, leaving only parking."
+    alt: "The first run embeds 4 chunks and stores both notices. The second run embeds 2 chunks for the edited notice and deletes the removed notice, leaving only parking."
     caption: The second run embeds only the edited notice.
     tables:
     - title: two runs of the same job
@@ -96,11 +96,11 @@ visual:
     - Delete them, so search can't return the notice
     - Embed them again with the new model
     answer: 1
-    reveal: Chunks of a deleted document still match questions. Deleting them is the only way to stop the answers.
+    reveal: Chunks of a deleted document still match questions. Deleting them is the simplest way to stop the answers.
 
 real_life:
   use: |-
-    Every RAG system needs this job, and most first versions forget the delete step. Run it on a schedule or when the source changes, and log how many documents it skipped, changed and deleted.
+    Every RAG system needs this job, and first versions often forget the delete step. Run it on a schedule or when the source changes, and log how many documents it skipped, changed and deleted.
   story:
     label: illustrative
     text: |-
@@ -108,7 +108,7 @@ real_life:
 
       Worse, a withdrawn parking rule kept appearing in answers. Hashing each notice cut the nightly calls, and a delete step removed the old rule.
 
-engineer_note: Store the hash, the chunk ids and the embedding model's name with each document. Any one of them changing is a reason to re-embed.
+engineer_note: Store the hash, the chunk settings and the embedding model's name with each document, and re-embed when any of them changes. Keep the chunk ids too, so old chunks can be deleted.
 
 checks:
 - prompt: Why store a hash of each document's text?
@@ -153,7 +153,7 @@ deeper:
   summary: Picking a chunk size and overlap.
   minutes: 2
   text: |-
-    The LangChain splitters take a chunk size and a chunk overlap, for example `chunk_size=100, chunk_overlap=0`. Bigger chunks keep more context but match questions less sharply.
+    The LangChain splitters take a chunk size and a chunk overlap, for example `chunk_size=100, chunk_overlap=0`.
 
     Overlap repeats words at each cut. Too much overlap stores the same text many times and costs more embedding calls.
 
@@ -176,13 +176,13 @@ worked_scenario:
 
     def chunks(text, size=4, overlap=1):
         words = text.split()
-        last = max(len(words) - overlap, 1)
+        last = max(len(words) - overlap, 1) if words else 0
         return [" ".join(words[i:i + size])
                 for i in range(0, last, size - overlap)]
 
     def ingest(docs, store, calls):
         for doc_id, text in docs.items():
-            digest = hashlib.sha256(text.encode()).hexdigest()[:8]
+            digest = hashlib.sha256(text.encode()).hexdigest()
             if store.get(doc_id, {}).get("hash") == digest:
                 continue          # unchanged: no new embeddings
             vecs = [embed(c, calls) for c in chunks(text)]
@@ -207,7 +207,7 @@ worked_scenario:
   - line: 10
     note: "Chunks are windows of 4 words, and each shares 1 word with the window before, so the word at each cut appears in both chunks."
   - line: 15
-    note: "A SHA-256 digest of the text is a short fingerprint. The same text always gives the same digest."
+    note: "A SHA-256 digest of the text is a fingerprint. The same text always gives the same digest."
   - line: 16
     note: "If the stored digest matches, the document hasn't changed and the loop skips it, with no embedding calls."
   - line: 20
@@ -240,12 +240,12 @@ practice_scenario:
   - name: two chunks share a word
     args: ["Checkout is at eleven every day", 4, 1]
     expected: ["Checkout is at eleven", "eleven every day"]
-  - name: no overlap
-    args: ["Pool opens at nine and closes at eight", 4, 0]
-    expected: ["Pool opens at nine", "and closes at eight"]
-  - name: extra spaces
-    args: ["  Towels   by the pool  ", 3, 1]
-    expected: ["Towels by the", "the pool"]
+  - name: a negative overlap
+    args: ["Pool opens at nine", 2, -1]
+    expected: "bad sizes"
+  - name: extra spaces, no overlap
+    args: ["  Towels   by the pool  ", 2, 0]
+    expected: ["Towels by", "the pool"]
   - name: an empty text
     args: ["", 4, 1]
     expected: []
