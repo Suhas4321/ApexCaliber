@@ -1176,7 +1176,9 @@ def test_genai_m8_lora_counts_the_update_and_adds_it_to_the_frozen_path():
     lq = _genai_retro_worked(m8, "lora-qlora")
     assert lq["lora_numbers"](4096, 16)[1] == 131072                          # the count grows with the rank
     assert lq["forward"]([0.0, 0.0, 3.0], lq["B_TRAINED"]) == [0.0, 0.0, 3.0]  # A ignores the last input
-    assert lq["W"] == [[1, 0, 0], [0, 1, 0], [0, 0, 1]]                       # training never touched W
+    w_before = [row[:] for row in lq["W"]]
+    lq["main"]()
+    assert lq["W"] == w_before                                                 # running the layer never changes W
 
 
 @pytest.mark.parametrize("folder, slug", GENAI_RETRO_LESSONS)
