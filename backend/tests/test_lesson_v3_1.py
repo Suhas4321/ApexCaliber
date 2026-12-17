@@ -1096,7 +1096,7 @@ def test_genai_m6_worked_programs_end_with_the_results_the_lessons_describe():
     # the decision path picks three shapes; vague briefs cost 36 lookups for 12 pages, clear ones 12
     assert _genai_retro_result(m6, "agent-patterns") == [
         ["multi-agent", "one ReAct loop", "planner-executor"], [36, 12], [12, 12]]
-    # ok, a tool error, the spec's -32602 for an unknown tool, and a write the user didn't allow
+    # ok, a tool error, the spec's -32602 for an unknown tool, and a call the user refused
     assert _genai_retro_result(m6, "mcp") == [
         ["ok", "18°C, sunny"], ["tool error", "No data"], ["protocol error", -32602],
         ["not sent", "the user said no"]]
@@ -1116,14 +1116,17 @@ def test_genai_m6_the_rules_are_what_change_the_outcome():
     assert ap["run"](ap["clear_briefs"](1)) == [12, 12]                   # one helper, no overlap
     assert ap["run"](ap["vague_briefs"](0)) == [0, 0]
     mcp = _genai_retro_worked(m6, "mcp")
-    assert mcp["call"](5, "book_room", {"room": "B2"}, user_allows=True) == ["ok", "Booked B2"]
+    mcp["REFUSED"].remove("book_room")                                    # the user says yes this time
+    assert mcp["call"](5, "book_room", {"room": "B2"}) == ["ok", "Booked B2"]
     assert mcp["server"]({"id": 9, "params": {"name": "x", "arguments": {}}})["error"]["code"] == -32602
     ms = _genai_retro_worked(m6, "memory-state")
     world = ms["new_world"]()
     assert ms["run"](world, False) == "finished" and len(world["refunds"]) == 1   # no crash, one refund
     assert ms["run"](world, False) == "finished" and len(world["refunds"]) == 1   # all saved: nothing reruns
     wf = _genai_retro_worked(m6, "workflows-vs-agents")
-    assert wf["handle"]("The app crashes when I log in") == ["tech", "drafted", 2]
+    assert wf["handle"]("Can I bring my dog to the store?") == ["other", "to a person", 1]
+    wf["ROUTES"].append("refunds")                                        # a new fixed label
+    assert wf["handle"]("I was charged twice this month") == ["refunds", "drafted", 2]
 
 
 @pytest.mark.parametrize("folder, slug", GENAI_RETRO_LESSONS)

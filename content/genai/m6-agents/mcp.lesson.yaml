@@ -188,7 +188,7 @@ worked_scenario:
     WEATHER = {"Lisbon": "18°C, sunny"}  # made-up data
     TOOLS = {"get_weather": lambda a: WEATHER.get(a["location"]),
              "book_room": lambda a: f"Booked {a['room']}"}
-    WRITES = ["book_room"]  # changes things: ask the user first
+    REFUSED = ["book_room"]  # the user's made-up answers
 
     def server(req):
         p, rid = req["params"], req["id"]
@@ -201,8 +201,8 @@ worked_scenario:
         result = {"content": content, "isError": text is None}
         return {"jsonrpc": "2.0", "id": rid, "result": result}
 
-    def call(req_id, name, args, user_allows=False):
-        if name in WRITES and not user_allows:
+    def call(req_id, name, args):
+        if name in REFUSED:  # the host asks before every call
             return ["not sent", "the user said no"]
         params = {"name": name, "arguments": args}
         r = server({"jsonrpc": "2.0", "id": req_id,
@@ -221,9 +221,9 @@ worked_scenario:
   - line: 8
     note: An unknown tool name is a protocol error. The spec's own example uses code -32602, "Unknown tool".
   - line: 14
-    note: A tool that ran but failed is a result with isError set to true, so the model can read the message and try again.
+    note: A tool that ran but failed is a result with isError set to true, so the model can read the message. Here a None return counts as that failure.
   - line: 18
-    note: A tool that changes things waits for the user's yes. The spec says a person should be able to deny a tool call, so this one never reaches the server.
+    note: The host asks the user before every call, as this lesson says hosts must. The user said no to the booking, so it never reaches the server.
   - line: 21
     note: Every call is a JSON-RPC 2.0 request with method tools/call and the tool's name and arguments, as in the lesson's example.
   - line: 29
@@ -241,9 +241,9 @@ practice_scenario:
 
     A valid name is 1 to 128 characters, all of them ASCII letters, digits, `_`, `-` or `.`. Skip any other name.
 
-    A valid name offered by only one server keeps its name. A valid name offered by two or more servers becomes `server_id.name` for each of them.
+    A valid name offered by only one server keeps its name, even if that server lists it twice. A valid name offered by two or more servers becomes `server_id.name` for each of them.
 
-    Return the names in the order the servers and their tools are given.
+    Return the names in the order the servers and their tools are given. This simple merge does not check the prefixed names again.
   function:
     name: merge_tools
     params: [servers]
@@ -269,11 +269,11 @@ practice_scenario:
   - name: no servers
     args: [[]]
     expected: []
-  - name: an empty name is skipped, a dotted one is kept
-    args: [[["a", ["", "v2.list"]]]]
-    expected: ["v2.list"]
+  - name: empty name skipped, one server listing twice is fine
+    args: [[["a", ["", "v2.list", "v2.list"]]]]
+    expected: ["v2.list", "v2.list"]
   hints:
-  - Count how many servers offer each valid name first, then build the list in a second pass.
+  - Count how many servers offer each valid name first, then build the list in a second pass. A set per server counts a name once.
   - re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", name) checks the whole name; \w would also accept accented letters.
   - Only valid names go into the count, so an invalid one can never make a valid one clash.
   solution: |-
@@ -285,7 +285,7 @@ practice_scenario:
     def merge_tools(servers):
         count = {}
         for _, names in servers:
-            for name in names:
+            for name in set(names):
                 if valid(name):
                     count[name] = count.get(name, 0) + 1
         merged = []
