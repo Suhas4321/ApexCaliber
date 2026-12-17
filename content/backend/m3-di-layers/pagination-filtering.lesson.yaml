@@ -243,3 +243,95 @@ practice:
   labs:
     transfer: lab-pagination-shipments-cursor
     review: lab-pagination-pr-audit
+format: v3.1
+worked_scenario:
+  domain: social media feed
+  story:
+    label: illustrative
+    text: |-
+      A social app's feed showed some posts twice when users scrolled. The feed paged with `OFFSET`, newest first, and new posts kept arriving at the top while people read.
+
+      The program below reads page 1, adds a new post, then reads page 2 two ways: with `OFFSET` and with a keyset cursor.
+  goal: Read page 2 of a newest-first feed after a new post arrives, once with `OFFSET` and once with a `(ts, id)` cursor.
+  code: |-
+    import sqlite3
+    
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE posts (id INTEGER, ts INTEGER)")
+    rows = [(1, 10), (2, 20), (3, 20), (4, 30), (5, 40)]
+    db.executemany("INSERT INTO posts VALUES (?, ?)", rows)
+    NEWEST = "ORDER BY ts DESC, id DESC LIMIT 2"
+    
+    def by_offset(offset):
+        sql = f"SELECT id FROM posts {NEWEST} OFFSET ?"
+        return [r[0] for r in db.execute(sql, (offset,))]
+    
+    def by_cursor(ts, id_):
+        sql = ("SELECT id FROM posts WHERE (ts, id) < (?, ?) "
+               + NEWEST)
+        return [r[0] for r in db.execute(sql, (ts, id_))]
+    
+    def main():
+        page1 = by_offset(0)
+        db.execute("INSERT INTO posts VALUES (6, 50)")
+        return {"page1": page1,
+                "offset_page2": by_offset(2),
+                "cursor_page2": by_cursor(30, 4)}
+
+  walkthrough:
+  - line: 7
+    note: "Newest first, with `id` as the tie-breaker: posts 2 and 3 share `ts` 20, and their order still stays fixed."
+  - line: 9
+    note: "`OFFSET` reads and drops the rows above the page, so a page depends on everything above it."
+  - line: 13
+    note: The cursor is the last row already shown, as `(ts, id)`. The row-value compare starts right after it, ties included.
+  - line: 20
+    note: A new post arrives between page 1 and page 2, at the top of the feed.
+  - line: 23
+    note: Page 1 was [5, 4]. The `OFFSET` page 2 is [4, 3] and shows post 4 again. The cursor page 2 is [3, 2].
+practice_scenario:
+  domain: support ticket inbox
+  story:
+    label: illustrative
+    text: |-
+      A support inbox lists tickets oldest first. Two tickets often share a creation time, and the old code skipped one of them whenever a page ended between them.
+  task: |-
+    Write `next_page(rows, after, limit)`. `rows` holds `[created_at, id]` pairs in any order, and `after` is the cursor: the last pair already shown, or `None` for the first page.
+
+    If `limit` is below 1 or above 50, return `{"status": 422}`. Otherwise return `{"status": 200, "rows": page}`, where `page` holds at most `limit` pairs that come after the cursor in `(created_at, id)` order.
+  function:
+    name: next_page
+    params: [rows, after, limit]
+  starter: |-
+    def next_page(rows, after, limit):
+        ordered = sorted(rows, key=lambda row: row[0])
+        if after is not None:
+            ordered = [row for row in ordered if row[0] > after[0]]
+        return {"status": 200, "rows": ordered[:limit]}
+  tests:
+  - name: the first page starts at the oldest ticket
+    args: [[[20, 2], [10, 1], [20, 3]], null, 2]
+    expected: {"status": 200, "rows": [[10, 1], [20, 2]]}
+  - name: a ticket with the same time as the cursor is not skipped
+    args: [[[20, 2], [10, 1], [20, 3]], [20, 2], 2]
+    expected: {"status": 200, "rows": [[20, 3]]}
+  - name: past the last ticket the page is empty
+    args: [[[20, 2], [10, 1], [20, 3]], [20, 3], 2]
+    expected: {"status": 200, "rows": []}
+  - name: a limit of 0 is rejected
+    args: [[[10, 1]], null, 0]
+    expected: {"status": 422}
+  - name: a limit above 50 is rejected
+    args: [[[10, 1]], null, 51]
+    expected: {"status": 422}
+  hints:
+  - Sort by the whole pair, not by `created_at` alone, so `id` breaks ties.
+  - Lists compare item by item in Python, so `row > after` works for `[created_at, id]` pairs.
+  solution: |-
+    def next_page(rows, after, limit):
+        if not 1 <= limit <= 50:
+            return {"status": 422}
+        ordered = sorted(rows)
+        if after is not None:
+            ordered = [row for row in ordered if row > after]
+        return {"status": 200, "rows": ordered[:limit]}
