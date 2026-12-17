@@ -7,8 +7,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9b, Phase 8: DBMS retrofit** (`feat/phase8-dbms-m0` onward, stacked on `feat/phase8-genai-m9`).
-The Gen AI retrofit is complete: modules 0 to 9 are PRs #37, #38, #40, #41, #42, #43, #44, #45, #46 and #48. DBMS modules 0 to 3 are ready for review (see the 9b rows). Modules 4 to 9 are built and reviewed; their PRs open next, one per module. Module 10 (replication and sharding) is being built.
+**Phase 8 rule 1 fix** on `feat/phase8-rule1-read-dates`, stacked on `feat/phase8-dbms-m3` (the newest top of the stack). Every source and resource in the 53 Phase 8 lessons now carries its exact page title and the date it was read; 61 sources were added where a claim had none, 21 lessons gained `as_of`, and 20 lines that their page did not support were reworded. The owner asked for this before DBMS module 4. After it, the DBMS module 4 PR opens, then modules 5 to 10.
 
 ## NEXT
 
@@ -82,7 +81,7 @@ edited each time a PR opens or a step finishes.
 | 8a | [#34](https://github.com/Suhas4321/ApexCaliber/pull/34) `feat/phase7-genai-incidents-projects` | `feat/phase6-backend-v3-1-m9` | ready |
 | 8b | [#35](https://github.com/Suhas4321/ApexCaliber/pull/35) `feat/phase7-genai-projects` | `feat/phase7-genai-incidents-projects` | ready |
 | 8c | [#36](https://github.com/Suhas4321/ApexCaliber/pull/36) `feat/phase7-genai-cleanup` | `feat/phase7-genai-projects` | ready |
-| 9a-m0 | [#37](https://github.com/Suhas4321/ApexCaliber/pull/37) `feat/phase8-genai-m0` | `feat/phase7-genai-cleanup` | ready |
+| 9a-m0 | [#37](https://github.com/Suhas4321/ApexCaliber/pull/37) `feat/phase8-genai-m0` | `main` (moved from `feat/phase7-genai-cleanup` on 17 Dec, which is already in `main`) | ready; conflicts with `main` in 3 files |
 | 9a-m1 | [#38](https://github.com/Suhas4321/ApexCaliber/pull/38) `feat/phase8-genai-m1` | `feat/phase8-genai-m0` | ready |
 | 9a-m2 | [#40](https://github.com/Suhas4321/ApexCaliber/pull/40) `feat/phase8-genai-m2` | `feat/phase8-genai-m1` | ready |
 | 9a-m3 | [#41](https://github.com/Suhas4321/ApexCaliber/pull/41) `feat/phase8-genai-m3` | `feat/phase8-genai-m2` | ready |
@@ -96,6 +95,7 @@ edited each time a PR opens or a step finishes.
 | 9b-m1 | [#50](https://github.com/Suhas4321/ApexCaliber/pull/50) `feat/phase8-dbms-m1` | `feat/phase8-dbms-m0` | ready |
 | 9b-m2 | [#51](https://github.com/Suhas4321/ApexCaliber/pull/51) `feat/phase8-dbms-m2` | `feat/phase8-dbms-m1` | ready |
 | 9b-m3 | DBMS module 3 PR (number in the Overnight PR list) `feat/phase8-dbms-m3` | `feat/phase8-dbms-m2` | ready |
+| 9b-r1 | Rule 1 fix PR (number in the Overnight PR list) `feat/phase8-rule1-read-dates` | `feat/phase8-dbms-m3` | ready |
 
 ## Log
 
@@ -147,9 +147,16 @@ edited each time a PR opens or a step finishes.
 - 09:27 UTC 17 Dec: DBMS module 1 full checks pass after merging module 0 (pytest 738 passed, 1 skipped; journey 194/0; lint 116). PR opens into `feat/phase8-dbms-m0`.
 - 09:48 UTC 17 Dec: DBMS module 2 full checks pass after merging module 1 (pytest 750 passed, 1 skipped; journey 194/0; lint 116). PR opens into `feat/phase8-dbms-m1`.
 - 10:09 UTC 17 Dec: DBMS module 3 full checks pass after merging module 2 (pytest 761 passed, 1 skipped; journey 194/0; lint 116). PR opens into `feat/phase8-dbms-m2`.
+- 10:55 UTC 17 Dec: rule 1 fix built on `feat/phase8-rule1-read-dates` (on `feat/phase8-dbms-m3`): exact titles and read dates on all 53 Phase 8 lessons, 61 sources added, 21 `as_of`, 20 lines reworded. PR #37 moved to base `main` through the API (no comments lost); it now conflicts with `main` in 3 files from the owner's PRs #39 and #47.
 
 ## Questions for the owner (so far)
 
+- Read dates: I opened every page on 17 Dec, but for some pages the fetch tool served a stored copy that is older (YouTube and MCP pages from October, several arXiv PDFs from October and November). I dated them 17 Dec, the day I read them. Would you rather show the copy date? The PR lists each one.
+- `pretraining` says LLaMA's table gives Wikipedia "about 2.4" epochs; the table says 2.45. Keep "about 2.4" or write 2.45?
+- `case-union` says MySQL has no `FILTER` clause. MySQL's aggregate page does not list it, but no page says so outright. Keep, or drop the MySQL remark?
+- Some DBMS claims rest on a test I ran rather than a page (SQLite allows a SELECT alias in WHERE; SQLite returns NULL for 1/0; SQLite's duplicate-key error names the column). Keep them labelled as tested, or cite nothing and keep them?
+- Spoken claims in YouTube talks and the resource `minutes` values are not on any text page. Keep them?
+- The SQLAlchemy docs now show 2.1 as current; the backend lessons cite 2.0. Move them to 2.1 later?
 - The oauth2 lesson's older `deeper` text credits RFC 9700 with "revoke the tokens already issued for a code that is redeemed twice". That rule is in RFC 6749 section 4.1.2; I couldn't open RFC 9700 from here to see whether it repeats it. Keep, or cite RFC 6749 (and add it to the sources)?
 - Should practice-scenario runs count toward mastery? Today they are not recorded (ASSUMED for Phase 5).
 - Gen AI lab stories name WisdomBot, Drizz and FitLabs, and state percentages like "99.95% uptime" with no source. Keep them as your own resume examples, or relabel them as illustrative and drop the numbers? (THEN 8d)
