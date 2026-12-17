@@ -8,7 +8,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 ## NOW
 
 **Step 9b, Phase 8: DBMS retrofit** (`feat/phase8-dbms-m0` onward, stacked on `feat/phase8-genai-m9`).
-The Gen AI retrofit is complete: modules 0 to 9 are PRs #37, #38, #40, #41, #42, #43, #44, #45, #46 and #48. DBMS modules 0 and 1 are ready for review (see the 9b rows). Modules 2 to 6 are built and reviewed; their PRs open next, one per module. Module 7 (transactions) is being built.
+The Gen AI retrofit is complete: modules 0 to 9 are PRs #37, #38, #40, #41, #42, #43, #44, #45, #46 and #48. DBMS modules 0 to 2 are ready for review (see the 9b rows). Modules 3 to 8 are built and reviewed; their PRs open next, one per module. Module 9 (interview prep) is being built.
 
 ## NEXT
 
@@ -93,7 +93,8 @@ edited each time a PR opens or a step finishes.
 | 9a-m8 | [#46](https://github.com/Suhas4321/ApexCaliber/pull/46) `feat/phase8-genai-m8` | `feat/phase8-genai-m7` | ready |
 | 9a-m9 | [#48](https://github.com/Suhas4321/ApexCaliber/pull/48) `feat/phase8-genai-m9` | `feat/phase8-genai-m8` | ready |
 | 9b-m0 | [#49](https://github.com/Suhas4321/ApexCaliber/pull/49) `feat/phase8-dbms-m0` | `feat/phase8-genai-m9` | ready |
-| 9b-m1 | DBMS module 1 PR (number in the Overnight PR list) `feat/phase8-dbms-m1` | `feat/phase8-dbms-m0` | ready |
+| 9b-m1 | [#50](https://github.com/Suhas4321/ApexCaliber/pull/50) `feat/phase8-dbms-m1` | `feat/phase8-dbms-m0` | ready |
+| 9b-m2 | DBMS module 2 PR (number in the Overnight PR list) `feat/phase8-dbms-m2` | `feat/phase8-dbms-m1` | ready |
 
 ## Log
 
@@ -143,6 +144,7 @@ edited each time a PR opens or a step finishes.
 - 08:45 UTC 17 Dec: step 9a, module 9 built (cost and latency to v3.1). `/code-review`: 6 findings, 6 fixed. All checks pass: pytest 711 passed, journey 194/0, lint 116. PR #48, base `feat/phase8-genai-m8`, ready. The Gen AI retrofit is complete.
 - 09:02 UTC 17 Dec: step 9b, DBMS module 0 (4 lessons) to v3.1. `/code-review`: 9 findings, 9 fixed. All checks pass: pytest 723 passed, journey 194/0, lint 116. PR opened into `feat/phase8-genai-m9`, ready.
 - 09:27 UTC 17 Dec: DBMS module 1 full checks pass after merging module 0 (pytest 738 passed, 1 skipped; journey 194/0; lint 116). PR opens into `feat/phase8-dbms-m0`.
+- 09:48 UTC 17 Dec: DBMS module 2 full checks pass after merging module 1 (pytest 750 passed, 1 skipped; journey 194/0; lint 116). PR opens into `feat/phase8-dbms-m1`.
 
 ## Questions for the owner (so far)
 
