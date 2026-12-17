@@ -1798,8 +1798,8 @@ def test_dbms_m10_worked_programs_end_with_the_results_the_lessons_describe():
         [2, 2, 2], [1, 0], [1, []], [2, ["n2"]], {"n1": 2, "n2": 2, "n3": 2}]
     assert _dbms_retro_result(m10, "replication-lag-guarantees") == [
         ["c1"], "f3", [3, 1], [3, 3], ["Yes, 1 pm"], ["Lunch?", "Yes, 1 pm"]]
-    # the lesson's numbers: all 20 on one range shard; 4, 6, 3, 7 by hash; 15 move by modulo, 4 on the ring
-    assert _dbms_retro_result(m10, "shard-keys-hot-spots") == [[20, 0, 0, 0], [4, 6, 3, 7], 15, 4]
+    # the lesson's numbers: all 20 on range shard 1; 4, 6, 3, 7 by hash; 15 move by modulo, 4 on the ring
+    assert _dbms_retro_result(m10, "shard-keys-hot-spots") == [[0, 20, 0, 0], [4, 6, 3, 7], 15, 4]
 
 
 def test_dbms_m10_practice_starters_fail_for_the_reason_the_lesson_teaches():
@@ -1813,7 +1813,7 @@ def test_dbms_m10_practice_starters_fail_for_the_reason_the_lesson_teaches():
     # merging in the other order picks the other copy on a tie
     a, b = [21, 100, "mira"], [24, 100, "ravi"]
     assert starter("multi-leader-conflicts-crdt")(a, b) != starter("multi-leader-conflicts-crdt")(b, a)
-    # an old number that sorts later wins, and the newer replica isn't even marked stale
+    # an old number that sorts later wins, and no reply is marked stale
     assert starter("quorums-leaderless")([["a", 1, "555-0199"], ["b", 2, "555-0105"]], 2) == ["555-0199", []]
     # one fan's three refreshes hit three replicas
     assert starter("replication-lag-guarantees")([7, 7, 7], ["r0", "r1", "r2"]) == ["r0", "r1", "r2"]
