@@ -1,7 +1,7 @@
 """World 16 (practical pandas) labs, Phase 8 retrofit: each reference passes, the starter and a classic
 wrong answer fail, the traced test fits the learner step cap and does not change with the hash seed,
-and bad input comes back as a result, never a 500 (owner rule 4). Run on pandas 3.1.2 (copy-on-write
-and the string dtype are the defaults there)."""
+and bad input comes back as a result, never a 500 (owner rule 4). The expected values were checked on
+pandas 3.1.2 (copy-on-write and the string dtype are the defaults there); nothing here pins that version."""
 
 import json
 import re
@@ -149,7 +149,10 @@ def test_reference_passes_and_wrong_answers_fail(slug):
     assert all(r["passed"] for r in ref["results"]), ref["results"]
     for code in [content.starter_code, *(_wrong(content.solution.code, edits) for edits in WRONG[slug])]:
         res = _run(content, code)
+        assert res["compile_error"] is None and res["fatal_error"] is None, code  # it ran: no crash or time-out
         assert res["results"] and not all(r["passed"] for r in res["results"]), code
+        # At least one test fails on a wrong value, not only on an exception.
+        assert any(not r["passed"] and r["error"] is None for r in res["results"]), (code, res["results"])
 
 
 @pytest.mark.parametrize("slug", sorted(WRONG))
