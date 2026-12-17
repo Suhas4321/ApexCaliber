@@ -7,7 +7,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Phase 8 rule 1 fix** on `feat/phase8-rule1-read-dates`, stacked on `feat/phase8-dbms-m3` (the newest top of the stack). Every source and resource in the 53 Phase 8 lessons now carries its exact page title and the date it was read (52 files changed; backend `indexes-btree-lsm` already had dates); 64 sources were added where a claim had none, 22 lessons gained `as_of`, and 19 lines that their page did not support were reworded. The owner asked for this before DBMS module 4. After it, the DBMS module 4 PR opens, then modules 5 to 10.
+**Step 9b, Phase 8: DBMS retrofit, module 4** on `feat/phase8-dbms-m4`, stacked on the rule 1 fix (#53). Its five lessons got the rule 1 treatment before the PR: every page opened, exact titles with read dates, 12 sources added. Modules 5 to 10 are built and get the same pass, one PR each.
 
 ## NEXT
 
@@ -95,7 +95,8 @@ edited each time a PR opens or a step finishes.
 | 9b-m1 | [#50](https://github.com/Suhas4321/ApexCaliber/pull/50) `feat/phase8-dbms-m1` | `feat/phase8-dbms-m0` | ready |
 | 9b-m2 | [#51](https://github.com/Suhas4321/ApexCaliber/pull/51) `feat/phase8-dbms-m2` | `feat/phase8-dbms-m1` | ready |
 | 9b-m3 | DBMS module 3 PR (number in the Overnight PR list) `feat/phase8-dbms-m3` | `feat/phase8-dbms-m2` | ready |
-| 9b-r1 | Rule 1 fix PR (number in the Overnight PR list) `feat/phase8-rule1-read-dates` | `feat/phase8-dbms-m3` | ready |
+| 9b-r1 | [#53](https://github.com/Suhas4321/ApexCaliber/pull/53) `feat/phase8-rule1-read-dates` | `feat/phase8-dbms-m3` | ready |
+| 9b-m4 | DBMS module 4 PR (number in the Overnight PR list) `feat/phase8-dbms-m4` | `feat/phase8-rule1-read-dates` | ready |
 
 ## Log
 

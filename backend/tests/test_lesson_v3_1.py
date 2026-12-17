@@ -1277,6 +1277,7 @@ DBMS_RETRO = {
     "m2-window-functions": ["window-basics", "ranking", "lag-lead-running", "duplicates",
                             "gaps-islands", "recursive-cte"],
     "m3-writing-data": ["writes", "constraints", "data-types"],
+    "m4-schema-design": ["anomalies", "normal-forms", "denormalization", "modeling", "views"],
 }
 DBMS_RETRO_LESSONS = [(folder, slug) for folder, slugs in DBMS_RETRO.items() for slug in slugs]
 
@@ -1488,6 +1489,53 @@ def test_dbms_m3_practice_starters_fail_for_the_reason_the_lesson_teaches():
     assert starter("data-types")(["0.29"]) == 28                              # float truncates
 
 
+def test_dbms_m4_worked_programs_end_with_the_results_the_lessons_describe():
+    m4 = "m4-schema-design"
+    # one customer, two emails; Ben's only order took his email with it
+    assert _dbms_retro_result(m4, "anomalies") == [["asha.new@example.com", "asha@example.com"], 0]
+    assert _dbms_retro_result(m4, "normal-forms") == [
+        [["Asha", "asha.new@example.com", "Pen", 10], ["Asha", "asha.new@example.com", "Book", 50],
+         ["Ben", "ben@example.com", "Pen", 10], ["Chen", "chen@example.com", "Pen", 10]], "Ben"]
+    assert _dbms_retro_result(m4, "denormalization") == [[2, 2], [2, 1]]
+    assert _dbms_retro_result(m4, "modeling") == [
+        3, 2, ["sql", "tips"], "UNIQUE constraint failed: post_tags.post_id, post_tags.tag_id"]
+    assert _dbms_retro_result(m4, "views") == [
+        [["Asha", 150], ["Ben", 350]], [["Asha", 150], ["Ben", 150]], [["Asha", 150], ["Ben", 350]]]
+
+
+def test_dbms_m4_the_split_and_the_transaction_are_what_keep_facts_right():
+    nf = _dbms_retro_worked("m4-schema-design", "normal-forms")
+    assert nf["main"]()[0][0][1] == nf["main"]()[0][1][1] == "asha.new@example.com"  # one update, both lines
+    dn = _dbms_retro_worked("m4-schema-design", "denormalization")
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE posts (id INT, comment_count INT)")
+    db.execute("CREATE TABLE comments (id INT, post_id INT)")
+    db.execute("INSERT INTO posts VALUES (1, 0)")
+    dn["add_comment"](db, 10)
+    assert dn["counts"](db) == [1, 1]                       # every write through add_comment stays in step
+    broken = sqlite3.connect(":memory:")                    # no posts table: the counter UPDATE fails
+    broken.execute("CREATE TABLE comments (id INT, post_id INT)")
+    with pytest.raises(sqlite3.OperationalError):
+        dn["add_comment"](broken, 11)
+    assert broken.execute("SELECT COUNT(*) FROM comments").fetchone() == (0,)   # the insert rolled back
+
+
+def test_dbms_m4_practice_starters_fail_for_the_reason_the_lesson_teaches():
+    def starter(slug):
+        block = _dbms_retro("m4-schema-design", slug)["practice_scenario"]
+        ns: dict = {}
+        exec(block["starter"], ns)
+        return ns[block["function"]["name"]]
+    same = [[1, "Mia", "555-0101"], [2, "Mia", "555-0101"]]
+    assert starter("anomalies")(same) == ["Mia"]                                 # two rows, not two phones
+    with pytest.raises(sqlite3.IntegrityError):                                  # the title stored twice
+        starter("normal-forms")([["Ana", "M1", "Maths"], ["Raj", "M1", "Maths"]])
+    assert starter("denormalization")([["like", "ana"], ["unlike", "ana"]]) == [1, 0]   # the copy drifts
+    assert starter("modeling")([[1, "Ana", None], [2, "Raj", "2026-11-02"]],
+                               [[1, "Hills"], [2, "Hills"]], "Hills") == ["Ana", "Raj"]   # left still shows
+    assert starter("views")([["ana", 5]], [["ana", 3]]) == [["ana", 5]]           # the copy is stale
+
+
 @pytest.mark.parametrize("folder, slug", DBMS_RETRO_LESSONS)
 def test_dbms_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _dbms_retro(folder, slug)
@@ -1520,6 +1568,9 @@ DBMS_RETRO_BAD = [
     ("m3-writing-data", "writes", ""),                                                     # empty code
     ("m3-writing-data", "constraints", "def book_seats(requests):\n    return ['ñ']"),    # non-ASCII
     ("m3-writing-data", "data-types", "def total_paise(prices):\n    return prices + 1"),  # TypeError
+    ("m4-schema-design", "anomalies", ""),                                                 # empty code
+    ("m4-schema-design", "views", "def leaderboard(scores, later):\n    return [['ñ', 1]]"),  # non-ASCII
+    ("m4-schema-design", "denormalization", "def apply(events):\n    return events - 1"),  # TypeError
 ]
 
 
