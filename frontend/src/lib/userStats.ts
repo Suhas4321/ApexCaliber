@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { ActivityEvent, World } from '../api/types'
+import { dayKey } from './streak'
 
 export interface UserStats {
   level: number
@@ -21,10 +22,8 @@ export interface UserStats {
 const STREAK_KEY = 'pf-streak-days'
 const DAILY_CLAIMED_KEY_PREFIX = 'pf-daily-claimed-'
 
-function getTodayKey(): string {
-  const now = new Date()
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-}
+/** Today's IST day key, the same day the server and streak.ts use. */
+const getTodayKey = (): string => dayKey(new Date())
 
 export function useUserStats(worlds?: World[] | null): UserStats {
   const todayKey = getTodayKey()
