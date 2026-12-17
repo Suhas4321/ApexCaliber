@@ -134,7 +134,7 @@ export function AccountCard({ stats }: { stats: StatsResponse | null }) {
   const name = session?.user.name || session?.user.email || 'You'
   const initial = session ? name.charAt(0).toUpperCase() : ''
   const rank = stats ? computeRankSummary(stats.xp, sd.solved) : null
-  const link = 'ds-row-link flex w-full items-center gap-2.5 px-2.5 h-9 rounded-[var(--ds-radius-s)] no-underline text-[14px] text-left'
+  const link = 'ds-row-link flex w-full items-center gap-2.5 px-2.5 h-11 sm:h-9 rounded-[var(--ds-radius-s)] no-underline text-[14px] text-left'
   const avatar = (size: number) => (
     <span className="grid place-items-center rounded-full font-[700] shrink-0" aria-hidden
       style={{ width: size, height: size, fontSize: size * 0.42, background: 'var(--ds-accent-soft)', color: 'var(--ds-accent-text)' }}>
@@ -150,7 +150,7 @@ export function AccountCard({ stats }: { stats: StatsResponse | null }) {
       onFocus={(e) => { if ((e.target as HTMLElement).matches(':focus-visible')) later(true, 0) }}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) later(false, 0) }}
       onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false) }}>
-      <Link to="/progress" onClick={() => setOpen(false)} className="grid place-items-center size-9 rounded-full no-underline" aria-label={`Your progress, ${name}`}>
+      <Link to="/progress" onClick={() => setOpen(false)} className="grid place-items-center size-11 sm:size-9 rounded-full no-underline" aria-label={`Your progress, ${name}`}>
         {avatar(30)}
       </Link>
 

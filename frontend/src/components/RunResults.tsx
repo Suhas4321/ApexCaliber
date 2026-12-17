@@ -94,13 +94,13 @@ export default function RunResults({ result, tests, spec, tracedIndex, onVisuali
       )}
 
       {!result.passed && !result.custom && onOpenHints && (
-        <button type="button" onClick={onOpenHints} className="inline-flex min-h-[32px] items-center self-start text-xs font-semibold text-[var(--study-accent)] hover:underline">
+        <button type="button" onClick={onOpenHints} className="inline-flex min-h-[44px] sm:min-h-[32px] items-center self-start text-xs font-semibold text-[var(--study-accent)] hover:underline">
           Stuck? Open a hint
         </button>
       )}
 
       {result.passed && !result.custom && nextHref && (
-        <Link to={nextHref} className="inline-flex min-h-[32px] items-center gap-1.5 self-start text-xs font-semibold text-[var(--study-accent)] hover:underline">
+        <Link to={nextHref} className="inline-flex min-h-[44px] sm:min-h-[32px] items-center gap-1.5 self-start text-xs font-semibold text-[var(--study-accent)] hover:underline">
           Next question <ArrowRight size={13} aria-hidden />
         </Link>
       )}
@@ -144,7 +144,7 @@ export default function RunResults({ result, tests, spec, tracedIndex, onVisuali
               key={r.index}
               type="button"
               onClick={() => setOpen(r.index)}
-              className={`inline-flex min-h-[32px] items-center gap-1 rounded-md border px-2.5 py-0.5 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
+              className={`inline-flex min-h-[44px] sm:min-h-[32px] items-center gap-1 rounded-md border px-2.5 py-0.5 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)] ${
                 open === r.index ? 'border-chalk/40 bg-panel-2' : 'border-line bg-panel'
               } ${r.passed ? 'text-emerald' : 'text-crimson'}`}
             >
@@ -193,7 +193,7 @@ export default function RunResults({ result, tests, spec, tracedIndex, onVisuali
               type="button"
               onClick={() => onVisualize(selectedResult.index)}
               disabled={tracedIndex === selectedResult.index}
-              className="mt-2 inline-flex min-h-[32px] items-center gap-1.5 font-sans text-xs text-[var(--study-accent)] hover:underline disabled:text-faint disabled:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
+              className="mt-2 inline-flex min-h-[44px] sm:min-h-[32px] items-center gap-1.5 font-sans text-xs text-[var(--study-accent)] hover:underline disabled:text-faint disabled:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
             >
               <Eye size={13} />
               {tracedIndex === selectedResult.index
