@@ -7,7 +7,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9c, Phase 8: Python and Data retrofit, world 13** on `feat/phase8-python-data-w13`, stacked on the Analytical SQL problems. The 6 Python internals labs (mutable defaults, generators, context manager, two retry labs, closures) were run through the real practical runner: each solution passes and each starter fails, and one or two classic wrong answers per lab fail. Two wrong answers passed at first, so tests were added: two calls that leave `store` out, and a set, delete, abort rollback. Every traced test fits the 200-step learner cap and is the same under PYTHONHASHSEED 1, 2 and 3. A new test file proves bad input (empty code, non-ASCII data, wrong types) never gives a 500. Two Python 3.13 text fixes (`lv_tag`, a writable closure cell); 8 owner questions in HANDOFF § 4.44.
+**Step 9c, Phase 8: Python and Data retrofit, world 14** on `feat/phase8-python-data-w14`, stacked on world 13. The 12 OOP pattern labs (abstract base class, encapsulation, command, composition, dunder methods, factory, strategy, observer, polymorphic splits, rate limiter strategy, SOLID, state machine) were run through the real practical runner: each solution passes, each starter fails, every drill solution passes, and 20 classic wrong answers fail. 13 of them passed at first, so 9 labs got one new test each (none removed or changed). Every traced test fits the 200-step learner cap and is the same under PYTHONHASHSEED 1, 2 and 3. A new test file proves bad input (empty code, non-ASCII data, wrong types) never gives a 500. Three Python 3.13 text fixes (the abstract-class `TypeError` text, no `__req__`, `OSError: [Errno 24]`); 7 owner questions in HANDOFF § 4.45.
 
 ## NEXT
 
@@ -110,6 +110,7 @@ edited each time a PR opens or a step finishes.
 | 9b-sql-core | DBMS SQL problems PR (number in the Overnight PR list) `feat/phase8-dbms-sql-core` | `feat/phase8-dbms-m12` | ready |
 | 9b-sql-analytical | DBMS SQL problems PR (number in the Overnight PR list) `feat/phase8-dbms-sql-analytical` | `feat/phase8-dbms-sql-core` | ready |
 | 9c-w13 | Python and Data w13 PR (number in the Overnight PR list) `feat/phase8-python-data-w13` | `feat/phase8-dbms-sql-analytical` | ready |
+| 9c-w14 | Python and Data w14 PR (number in the Overnight PR list) `feat/phase8-python-data-w14` | `feat/phase8-python-data-w13` | ready |
 
 ## Log
 
