@@ -901,6 +901,7 @@ GENAI_RETRO = {
     "m4-working-with-models": ["llm-apis", "prompt-engineering", "structured-outputs", "ai-service-fastapi"],
     "m5-giving-models-knowledge": ["parsing-chunking", "vector-search", "prompt-rag-finetune",
                                    "rag-end-to-end", "hybrid-retrieval"],
+    "m6-agents": ["agent-patterns", "mcp", "memory-state", "workflows-vs-agents"],
 }
 GENAI_RETRO_LESSONS = [(folder, slug) for folder, slugs in GENAI_RETRO.items() for slug in slugs]
 
@@ -1089,6 +1090,45 @@ def test_genai_m5_the_rules_are_what_change_the_outcome():
     assert hy["main"]() == hy["main"]()                                              # the fix works on a copy
 
 
+
+def test_genai_m6_worked_programs_end_with_the_results_the_lessons_describe():
+    m6 = "m6-agents"
+    # the decision path picks three shapes; vague briefs cost 36 lookups for 12 pages, clear ones 12
+    assert _genai_retro_result(m6, "agent-patterns") == [
+        ["multi-agent", "one ReAct loop", "planner-executor"], [36, 12], [12, 12]]
+    # ok, a tool error, the spec's -32602 for an unknown tool, and a call the user refused
+    assert _genai_retro_result(m6, "mcp") == [
+        ["ok", "18°C, sunny"], ["tool error", "No data"], ["protocol error", -32602],
+        ["not sent", "the user said no"]]
+    # both runs crash after the refund and resume at step 3; only the key stops a second refund
+    assert _genai_retro_result(m6, "memory-state") == [
+        [False, "crashed", 2, "finished", 2], [True, "crashed", 2, "finished", 1]]
+    # two routed emails cost 2 calls each, two go to a person; 6 calls against the agent's 16
+    assert _genai_retro_result(m6, "workflows-vs-agents") == [
+        [["billing", "drafted", 2], ["tech", "drafted", 2], ["other", "to a person", 1],
+         ["refunds", "to a person", 1]], 6, 16]
+
+
+def test_genai_m6_the_rules_are_what_change_the_outcome():
+    m6 = "m6-agents"
+    ap = _genai_retro_worked(m6, "agent-patterns")
+    assert ap["shape"](True, True) == "multi-agent"                       # the first yes wins
+    assert ap["run"](ap["clear_briefs"](1)) == [12, 12]                   # one helper, no overlap
+    assert ap["run"](ap["vague_briefs"](0)) == [0, 0]
+    mcp = _genai_retro_worked(m6, "mcp")
+    mcp["REFUSED"].remove("book_room")                                    # the user says yes this time
+    assert mcp["call"](5, "book_room", {"room": "B2"}) == ["ok", "Booked B2"]
+    assert mcp["server"]({"id": 9, "params": {"name": "x", "arguments": {}}})["error"]["code"] == -32602
+    ms = _genai_retro_worked(m6, "memory-state")
+    world = ms["new_world"]()
+    assert ms["run"](world, False) == "finished" and len(world["refunds"]) == 1   # no crash, one refund
+    assert ms["run"](world, False) == "finished" and len(world["refunds"]) == 1   # all saved: nothing reruns
+    wf = _genai_retro_worked(m6, "workflows-vs-agents")
+    assert wf["handle"]("Can I bring my dog to the store?") == ["other", "to a person", 1]
+    wf["ROUTES"].append("refunds")                                        # a new fixed label
+    assert wf["handle"]("I was charged twice this month") == ["refunds", "drafted", 2]
+
+
 @pytest.mark.parametrize("folder, slug", GENAI_RETRO_LESSONS)
 def test_genai_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _genai_retro(folder, slug)
@@ -1133,6 +1173,10 @@ GENAI_RETRO_BAD = [
     ("m5-giving-models-knowledge", "prompt-rag-finetune", "def plan(tokens, changes_per_month, needs_sources, needs_tone):\n    return tokens + 'x'"),  # TypeError
     ("m5-giving-models-knowledge", "rag-end-to-end", "import re\ndef citation_problems(answer, sent_ids):\n    return re.findall('[', answer)"),  # re.error
     ("m5-giving-models-knowledge", "hybrid-retrieval", "def fuse(lists, weights, k):\n    return fuse(lists, weights, k)"),  # RecursionError
+    ("m6-agents", "agent-patterns", ""),                                                     # empty code
+    ("m6-agents", "mcp", "def merge_tools(servers):\n    return ['naïve', 'ñ']"),             # non-ASCII
+    ("m6-agents", "memory-state", "def send_batch(recipients, sent_keys, campaign):\n    return recipients + 1"),  # TypeError
+    ("m6-agents", "workflows-vs-agents", "def plan_builds(jobs):\n    return jobs[0][9]"),  # IndexError
 ]
 
 

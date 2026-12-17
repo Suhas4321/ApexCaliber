@@ -164,3 +164,120 @@ deeper:
     Anthropic suggests putting as much care into the tools an agent sees as into a user interface. Clear names, descriptions with examples and arguments that are hard to misuse matter more than clever prompts.
 
     Test tools the way the model uses them: run many example inputs, read the calls it makes, and fix the tool when it keeps making the same mistake.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: support email routing
+  story:
+    label: illustrative
+    text: |-
+      Take the routing workflow from this lesson's example. Four made-up emails get scripted labels from the classifier, and one label is not on the fixed list.
+
+      The program counts the model calls the workflow makes, next to a made-up agent that takes 4 steps per email. No model is called.
+  goal: Route four emails with one classify call each, send unknown labels to a person, and count model calls against an agent.
+  code: |-
+    ROUTES = ["billing", "tech"]  # the fixed labels
+    SCRIPTED = {  # made-up classifier replies
+        "Refund for order 88, please": "billing",
+        "The app crashes when I log in": "tech",
+        "Can I bring my dog to the store?": "other",
+        "I was charged twice this month": "refunds",
+    }
+    AGENT_STEPS = 4  # made-up: think, search, read, draft
+
+    def classify(email):
+        return SCRIPTED[email]  # one model call
+
+    def handle(email):
+        label = classify(email)
+        calls = 1
+        if label in ROUTES:
+            calls += 1  # draft with that route's prompt
+            return [label, "drafted", calls]
+        return [label, "to a person", calls]
+
+    def main():
+        rows = [handle(email) for email in SCRIPTED]
+        workflow = sum(row[2] for row in rows)
+        agent = AGENT_STEPS * len(SCRIPTED)
+        return [rows, workflow, agent]
+  walkthrough:
+  - line: 11
+    note: The model only labels the email. It never picks the next step; the code does.
+  - line: 16
+    note: Only a label on the fixed list picks a route. "refunds" is not on it, so it can't pick one by accident.
+  - line: 17
+    note: A routed email costs a second call, to draft with that route's prompt.
+  - line: 19
+    note: Anything else goes to a person, as in the lesson's example. That includes a label the code didn't expect.
+  - line: 23
+    note: The workflow makes 6 calls for 4 emails. The made-up agent would make 16, and each run could take a different path.
+practice_scenario:
+  domain: school office assistant
+  story:
+    label: illustrative
+    text: |-
+      A school office lists jobs it wants help with and asks which build each one needs. The rule is the lesson's: stop at the first yes, and give any agent a limit.
+
+      Write the function that picks the build for each job.
+  task: |-
+    Write `plan_builds(jobs)`. Each job is `[name, calls, steps_known, step_limit]`. Pick `"single call"` if `calls` is 1, or else `"workflow"` if `steps_known` is true.
+
+    Otherwise pick `"agent"` when `step_limit` is a whole number above 0. A `bool` or a decimal does not count, so pick `"agent: set a step limit"` for those and anything else.
+
+    Return `[name, build]` pairs in the order given.
+  function:
+    name: plan_builds
+    params: [jobs]
+  starter: |-
+    def plan_builds(jobs):
+        out = []
+        for name, calls, steps_known, step_limit in jobs:
+            if calls == 1:
+                out.append([name, "single call"])
+            elif steps_known:
+                out.append([name, "workflow"])
+            else:
+                out.append([name, "agent"])
+        return out
+  tests:
+  - name: one of each
+    args: [[["summarise a letter", 1, true, 0], ["translate then check length", 2, true, 0], ["fix the timetable clash", 5, false, 8]]]
+    expected: [["summarise a letter", "single call"], ["translate then check length", "workflow"], ["fix the timetable clash", "agent"]]
+  - name: an agent with no limit
+    args: [[["plan the trip", 6, false, 0]]]
+    expected: [["plan the trip", "agent: set a step limit"]]
+  - name: true is not a limit
+    args: [[["sort the inbox", 3, false, true]]]
+    expected: [["sort the inbox", "agent: set a step limit"]]
+  - name: a decimal or a missing limit
+    args: [[["a", 3, false, 2.5], ["b", 3, false, null]]]
+    expected: [["a", "agent: set a step limit"], ["b", "agent: set a step limit"]]
+  - name: an accented name
+    args: [[["menú del café", 1, false, 0]]]
+    expected: [["menú del café", "single call"]]
+  - name: an empty list
+    args: [[]]
+    expected: []
+  hints:
+  - Check the rules in order and stop at the first one that matches, like the lesson's decision path.
+  - type(step_limit) is int is false for True, because a bool has its own type; isinstance would accept it.
+  - Compare the limit with 0 only after you know it is an int.
+  solution: |-
+    def has_limit(step_limit):
+        return type(step_limit) is int and step_limit > 0
+
+    def plan_builds(jobs):
+        out = []
+        for name, calls, steps_known, step_limit in jobs:
+            if calls == 1:
+                build = "single call"
+            elif steps_known:
+                build = "workflow"
+            elif has_limit(step_limit):
+                build = "agent"
+            else:
+                build = "agent: set a step limit"
+            out.append([name, build])
+        return out

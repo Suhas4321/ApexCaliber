@@ -172,3 +172,128 @@ deeper:
     Each tool has a name, a description and an `inputSchema`, a JSON Schema the arguments must match. It may also declare an `outputSchema` and return `structuredContent` alongside the text.
 
     Tool errors come back as results with `isError: true`, so the model can react. Protocol errors, such as an unknown tool name, are JSON-RPC errors the host handles.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: weather tool server
+  story:
+    label: illustrative
+    text: |-
+      Take the `tools/call` request from this lesson's example. A tiny server answers in the same process, with made-up weather, and a host sends it four calls.
+
+      One call works and one fails inside the tool. One names a tool that doesn't exist, and one would book a room the user hasn't allowed. No network is used.
+  goal: Send four tools/call requests and see which come back as a result, a tool error, a protocol error, or never leave the host.
+  code: |-
+    WEATHER = {"Lisbon": "18°C, sunny"}  # made-up data
+    TOOLS = {"get_weather": lambda a: WEATHER.get(a["location"]),
+             "book_room": lambda a: f"Booked {a['room']}"}
+    REFUSED = ["book_room"]  # the user's made-up answers
+
+    def server(req):
+        p, rid = req["params"], req["id"]
+        if p["name"] not in TOOLS:
+            msg = f"Unknown tool: {p['name']}"
+            err = {"code": -32602, "message": msg}
+            return {"jsonrpc": "2.0", "id": rid, "error": err}
+        text = TOOLS[p["name"]](p["arguments"])
+        content = [{"type": "text", "text": text or "No data"}]
+        result = {"content": content, "isError": text is None}
+        return {"jsonrpc": "2.0", "id": rid, "result": result}
+
+    def call(req_id, name, args):
+        if name in REFUSED:  # the host asks before every call
+            return ["not sent", "the user said no"]
+        params = {"name": name, "arguments": args}
+        r = server({"jsonrpc": "2.0", "id": req_id,
+                    "method": "tools/call", "params": params})
+        if "error" in r:
+            return ["protocol error", r["error"]["code"]]
+        kind = "tool error" if r["result"]["isError"] else "ok"
+        return [kind, r["result"]["content"][0]["text"]]
+
+    def main():
+        return [call(1, "get_weather", {"location": "Lisbon"}),
+                call(2, "get_weather", {"location": "Atlantis"}),
+                call(3, "get_wether", {"location": "Lisbon"}),
+                call(4, "book_room", {"room": "B2"})]
+  walkthrough:
+  - line: 8
+    note: An unknown tool name is a protocol error. The spec's own example uses code -32602, "Unknown tool".
+  - line: 14
+    note: A tool that ran but failed is a result with isError set to true, so the model can read the message. Here a None return counts as that failure.
+  - line: 18
+    note: The host asks the user before every call, as this lesson says hosts must. The user said no to the booking, so it never reaches the server.
+  - line: 21
+    note: Every call is a JSON-RPC 2.0 request with method tools/call and the tool's name and arguments, as in the lesson's example.
+  - line: 29
+    note: 'Four calls, four outcomes: ok, a tool error, a protocol error with code -32602, and a write that was never sent.'
+practice_scenario:
+  domain: IDE plugin hub
+  story:
+    label: illustrative
+    text: |-
+      An editor plugin connects to several MCP servers at once and shows the model one list of tools. Two servers both offer a tool called `search`, and one server has a tool name with a space in it.
+
+      The MCP Tools page says clients that combine servers should tell clashing names apart, for example with a server prefix. Write that merge.
+  task: |-
+    Write `merge_tools(servers)`. Each server is `[server_id, names]`.
+
+    A valid name is 1 to 128 characters, all of them ASCII letters, digits, `_`, `-` or `.`. Skip any other name.
+
+    A valid name offered by only one server keeps its name, even if that server lists it twice. A valid name offered by two or more servers becomes `server_id.name` for each of them.
+
+    Return the names in the order the servers and their tools are given. This simple merge does not check the prefixed names again.
+  function:
+    name: merge_tools
+    params: [servers]
+  starter: |-
+    def merge_tools(servers):
+        merged = []
+        for server_id, names in servers:
+            merged.extend(names)
+        return merged
+  tests:
+  - name: no clashes
+    args: [[["git", ["status", "log"]], ["jira", ["search"]]]]
+    expected: ["status", "log", "search"]
+  - name: a clash gets a prefix on both sides
+    args: [[["docs", ["search"]], ["tickets", ["search", "create"]]]]
+    expected: ["docs.search", "tickets.search", "create"]
+  - name: names with a space or an accent are skipped
+    args: [[["a", ["ok_tool", "bad tool", "naïve"]]]]
+    expected: ["ok_tool"]
+  - name: a skipped name never causes a clash
+    args: [[["a", ["bad name"]], ["b", ["bad name", "x"]]]]
+    expected: ["x"]
+  - name: no servers
+    args: [[]]
+    expected: []
+  - name: empty name skipped, one server listing twice is fine
+    args: [[["a", ["", "v2.list", "v2.list"]]]]
+    expected: ["v2.list", "v2.list"]
+  hints:
+  - Count how many servers offer each valid name first, then build the list in a second pass. A set per server counts a name once.
+  - re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", name) checks the whole name; \w would also accept accented letters.
+  - Only valid names go into the count, so an invalid one can never make a valid one clash.
+  solution: |-
+    import re
+
+    def valid(name):
+        return re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", name)
+
+    def merge_tools(servers):
+        count = {}
+        for _, names in servers:
+            for name in set(names):
+                if valid(name):
+                    count[name] = count.get(name, 0) + 1
+        merged = []
+        for server_id, names in servers:
+            for name in names:
+                if not valid(name):
+                    continue
+                if count[name] > 1:
+                    name = f"{server_id}.{name}"
+                merged.append(name)
+        return merged
