@@ -1334,12 +1334,20 @@ def test_dbms_m1_worked_programs_end_with_the_results_the_lessons_describe():
     assert _dbms_retro_result(m1, "case-union") == [[3, 2], [
         ["UNION", [1, 2, 3, 4]], ["UNION ALL", [1, 1, 2, 2, 2, 3, 4, 4]],
         ["INTERSECT", [1, 2, 4]], ["EXCEPT", [3]]]]
-    # NOT IN meets a NULL and returns nobody; NOT EXISTS finds Chen
-    assert _dbms_retro_result(m1, "null-logic") == [[], ["Chen"], [0], [25, 0]]
+    # NOT IN meets a NULL and returns nobody; NOT EXISTS finds Chen; SQLite's x / 0 is NULL
+    assert _dbms_retro_result(m1, "null-logic") == [[], ["Chen"], [0], [25, None], [25, 0]]
     assert _dbms_retro_result(m1, "self-anti-semi") == [
         [["Asha", "Ben"], ["Ben", None], ["Chen", "Eli"], ["Dina", "Eli"], ["Eli", "Ben"], ["Faye", "Ben"]],
         ["Asha", "Ben", "Ben", "Dina"], ["Asha", "Ben", "Dina"]]
     assert _dbms_retro_result(m1, "subqueries-ctes") == [["Ben", "Faye"], ["Ben", "Dina", "Eli"], True]
+
+
+def test_dbms_m1_full_join_keeps_both_sides():
+    joins = _dbms_retro_worked("m1-core-sql", "joins")
+    rows = joins["pairs"](joins["setup"](), "SELECT c.name, o.id FROM customers c"
+                          " FULL JOIN orders o" + joins["ON"] + joins["BY"])
+    assert len(rows) == 6                                   # 4 pairs + Chen + order 13, as the line-27 note says
+    assert ["Chen", None] in rows and [None, 13] in rows
 
 
 def test_dbms_m1_the_null_is_what_empties_not_in():
@@ -1365,6 +1373,16 @@ def test_dbms_m1_practice_starters_fail_for_the_reason_the_lesson_teaches():
     exec(cu["solution"], solution)
     args = cu["tests"][0]["args"]
     assert starter["ticket_counts"](*args) != solution["ticket_counts"](*args)   # COUNT counts the 0s too
+    nl = _dbms_retro("m1-core-sql", "null-logic")["practice_scenario"]
+    ns = {}
+    exec(nl["starter"], ns)
+    assert ns["open_rates"]([["draft", 0, 0]]) == [["draft", None]]          # 0 / 0 shows nothing
+    assert ns["open_rates"]([["autumn", 40, None]]) == [["autumn", None]]    # a missing count shows nothing
+    jn = _dbms_retro("m1-core-sql", "joins")["practice_scenario"]
+    half = jn["starter"].replace(" JOIN bookings", " LEFT JOIN bookings")   # LEFT JOIN but COUNT(*) kept
+    ns = {}
+    exec(half, ns)
+    assert ns["bookings_per_room"]([101, 102], [[1, 101]]) == [[101, 1], [102, 1]]   # the empty room counts 1
 
 
 @pytest.mark.parametrize("folder, slug", DBMS_RETRO_LESSONS)
