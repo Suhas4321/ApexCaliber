@@ -140,7 +140,8 @@ export function useStudyTimer(userId: string | null, pathname: string): StudyTim
     const t = new StudyTimer(clock, id, studyContextFromPath(window.location.pathname))
     timer.current = t
     const sync = new StudySync(t, { post: postBeats, mono: clock.mono })
-    if (localStorage.getItem(pausedKey(userId)) === '1') t.pause()
+    // Tracking has no on-screen pause any more (the corner clock is separate), so an old pause is cleared.
+    localStorage.removeItem(pausedKey(userId))
     t.setSignals({ visible: document.visibilityState === 'visible', focused: document.hasFocus() })
 
     const save = () => {

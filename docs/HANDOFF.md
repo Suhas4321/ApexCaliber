@@ -75,6 +75,10 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.12 Corner clock replaces the header chip (17 Dec)
+
+Owner saw the header chip and wanted something simpler: a small clock in the bottom-right corner with a stopwatch and a countdown of any length (mockup approved in chat 17 Dec). `frontend/src/components/CornerClock.tsx` + pure logic `src/lib/cornerClock.ts` (tests `tests/cornerClock.test.mjs`). It is motivation only and never feeds the dashboard. The background tracker (`StudyTracker.tsx`, same `useStudyTimer`) still counts time per track for /progress, with no on-screen controls; the header chip, its pause and the "Reading the book" button are gone (book time no longer gets added). Browser-checked on a scratch DB at 390 px and desktop. Merged to `main` on the owner's word.
+
 ### 4.11 Study timer A2 to A6 (17 Dec), stacked on A1
 
 Branch `feat/study-timer`, PR into `fix/a1-ist-day-boundary` (merge that first), not merged. Owner decisions taken in chat 17 Dec: a small versioned migration module (`backend/app/migrations.py`, upgrade + downgrade, no Alembic); time from monotonic timestamps, a gap over 5 s never counts.
@@ -492,3 +496,4 @@ Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-m
 - 17 Dec 2026 · Claude · Study timer A1: one day boundary (Asia/Kolkata) in stats.py, streak.ts and userStats.ts; red test committed before the fix. Branch `fix/a1-ist-day-boundary`, PR into `main`, not merged.
 - 17 Dec 2026 · Claude · Study timer A2 to A6 on `feat/study-timer` (stacked on A1): table + migration, API, engine, header chip, /progress section, 25-minute streak rule. `/code-review`: 7 findings, 6 fixed in code, this doc entry fixes the 7th. Browser-checked on a scratch DB. PR not merged.
 - 17 Dec 2026 · Claude · Phone sweep of DBMS m1 to m6 (35 lessons, PRs 50 to 56 tip) at 390, 768 and 1440 px (branch fix/phone-radio-next-44): found 3 shared CSS gaps, none in lesson text. (1) .cv-win__radio and .cv-join__radio labels stayed 36 px on phones because their base rule comes after the 44 px phone rule; (2) the lesson footer "Next" link (#next .ds-btn) was 40 px on phones; (3) the schema figure's wide table pushed dbms-m4-modeling 3 px past the viewport at 768 px. Fixed with three CSS rules; re-measured: 44 px, 44 px, no overflow. Rule 2 done; rules 3, 6: no change. Not tested: dark mode on every lesson.
+- 17 Dec 2026 · Claude · Corner clock (stopwatch + custom-minute timer, bottom right) replaces the header timer chip; background tracking kept. 232 frontend tests, tsc, build, lint 116 (same). Browser-checked 390 px + desktop. Merged to `main` (owner said implement and merge).
