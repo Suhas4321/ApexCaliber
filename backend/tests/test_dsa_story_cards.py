@@ -56,13 +56,51 @@ PRODUCTS = (
     "Terraform", "Timsort", "UPI", "V8",
 )
 
-# DSA worlds not yet reviewed for rules 1 and 4: every DSA world that has stories (43, the
-# warm-up, has none by design). Each content PR of step 9d removes its worlds; the last one
-# deletes this set.
-PENDING_WORLDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 44, 45, 46}
+# DSA worlds not yet reviewed for rules 1 and 4 (43, the warm-up, has no stories by design).
+# Each content PR of step 9d removes its worlds; the last one deletes this set. Worlds 1 to 5:
+# HANDOFF § 4.49.
+PENDING_WORLDS = {6, 7, 8, 9, 10, 11, 12, 44, 45, 46}
 
 # story id -> why the product it names stays without a source (a use, not an incident).
-KEEP_AS_USE: dict[str, str] = {}
+KEEP_AS_USE: dict[str, str] = {
+    # World 1
+    "cd-idempotency": (
+        "Redis SET NX as a seen-set for idempotency keys; "
+        "redis.io 'SET' (read 17 Dec 2026): NX sets the key only if it does not exist"
+    ),
+    "cd-git-blobs": (
+        "Git as a content-addressed store; "
+        "Pro Git '10.2 Git Internals - Git Objects' (read 17 Dec 2026): a key-value store keyed by a hash of the content"
+    ),
+    "ga-mapreduce-shuffle": (
+        "Spark and MapReduce named as the shuffle that groups records by key; "
+        "Spark 4.1.0 'RDD Programming Guide' (read 17 Dec 2026), Shuffle operations"
+    ),
+    "sse-fintech-ledger-map": "UPI names the payment setting only; the story claims nothing about UPI itself",
+    "bs-large-array-wrong": (
+        "Timsort as the built-in sort; "
+        "Python 3.13 'Sorting Techniques' (read 17 Dec 2026): the Timsort algorithm used in Python"
+    ),
+    # World 2
+    "ts2-sort-merge-join": (
+        "Postgres merge join and work_mem; "
+        "PostgreSQL 19 '51.5. Planner/Optimizer' and '19.4. Resource Consumption' (read 17 Dec 2026)"
+    ),
+    # World 3
+    "stock-zerodha-streaming": (
+        "Flink named as a stream processor keeping a running minimum; "
+        "Flink docs 'Operators' (read 17 Dec 2026): a rolling reduce on a keyed stream"
+    ),
+    # World 5
+    "bs-sstable-kafka-win": (
+        "RocksDB SSTable index blocks searched by halving; "
+        "rocksdb.org 'Interpolation search for SST index blocks' (read 17 Dec 2026): binary search is the default"
+    ),
+    "sip-bisect-rate-tier-win": (
+        "Prometheus classic histograms as sorted bucket boundaries; "
+        "prometheus.io 'Histograms and summaries' (read 17 Dec 2026): fixed boundaries, le upper bound"
+    ),
+}
 
 # world id -> {question slug: [story ids in order]}. Each content PR records its worlds before it
 # edits a story, so the ids and the count per question are proved unchanged.
@@ -372,6 +410,17 @@ def test_named_companies_and_products_are_cited_or_kept():
     assert not problems, "\n".join(problems)
 
 
+def test_worlds_1_to_5_named_stories_are_resolved():
+    # The two stories the 17 Dec 2026 scan singled out in worlds 1 to 5: the Datadog/Grafana use
+    # is now generic and tagged ILLUSTRATIVE; the JDK binary-search story cites Bloch's 2006 post.
+    stories = {s.id: s for wid, _, c in DSA_QUESTIONS if wid in {1, 5} for s in c.stories}
+    topk = stories["tkf-redis-topk"]
+    assert topk.tag == "ILLUSTRATIVE" and not topk.source_url and not COMPANY_RE.search(story_text(topk))
+    bloch = stories["bs-bloch-overflow-bug"]
+    assert is_cited(bloch) and bloch.source_url.startswith("https://research.google/blog/")
+    assert not name_problems(bloch, {}) and not source_problems(bloch)
+
+
 def test_story_ids_match_their_snapshot():
     for world_id, expected in STORY_ID_SNAPSHOTS.items():
         assert story_ids_by_slug(world_id) == expected, f"world {world_id}: story ids or count changed"
@@ -439,6 +488,7 @@ def test_rule_1_and_4_would_flag_the_named_stories_in_pending_worlds():
         for story in content.stories
         if name_problems(story, KEEP_AS_USE)
     }
-    assert {"tkf-redis-topk", "bs-bloch-overflow-bug", "lru-redis-approx-map"} <= flagged
+    # World 6 (Redis, RocksDB/LevelDB) and world 7 (Git) are still pending.
+    assert {"lru-redis-approx-map", "mtsl-sstable-compaction-win", "st-merkle-subtree-win"} <= flagged
     # The two Cloudflare stories cite a page but their label has no read date yet (step 9d, world 9).
     assert {"cs2-tle-hundred-ones-bug", "ws-aaa-redos-wrong"} <= flagged
