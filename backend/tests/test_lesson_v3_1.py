@@ -810,3 +810,78 @@ def test_genai_m12_practice_runs_bad_answers_are_results(client, slug, code):
     r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
     assert r.status_code == 200, r.text
     assert r.json()["passed"] is False
+
+
+GENAI_PROJECTS = CONTENT / "genai/m13-projects"
+M13_V3_1 = ["rag-service", "streaming-chat-memory", "ai-in-existing-service",
+            "ingestion-pipeline"]
+
+
+def _genai_m13_result(slug: str):
+    return _plain(json.loads(trace_path(GENAI_PROJECTS / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def _genai_m13_worked(slug: str) -> dict:
+    raw = yaml.safe_load((GENAI_PROJECTS / f"{slug}.lesson.yaml").read_text())
+    ns: dict = {}
+    exec(raw["worked_scenario"]["code"], ns)
+    return ns
+
+
+def test_genai_m13_worked_programs_end_with_the_results_the_lessons_describe():
+    # no chunk passes 0.9; 0.8 keeps chunk 1; 0.7 sends 1 and 2 and the reply cites 5
+    assert _genai_m13_result("rag-service") == [
+        "I don't know: no source matched", "Unlock it with the app [1].",
+        "retracted: cites [5], never sent"]
+    # the dropped stream leaves the question with no reply; the full one saves it
+    assert _genai_m13_result("streaming-chat-memory") == [
+        "client left; 1 of 3 sent", ["system", "user"], "saved: Hola means hello.", 3]
+    # the timeout and the unlisted label both fall back to the old rules
+    assert _genai_m13_result("ai-in-existing-service") == [
+        ["billing", "model"], ["general", "rules: model timed out"],
+        ["general", "rules: label not allowed"]]
+    # 2 docs make 4 chunks; one edit re-embeds 2; the removed doc leaves the store
+    assert _genai_m13_result("ingestion-pipeline") == [4, 2, ["parking"]]
+
+
+def test_genai_m13_the_checks_are_what_change_the_outcome():
+    # a reply with only known citations is sent; an unchanged doc embeds nothing
+    rag = _genai_m13_worked("rag-service")
+    assert rag["answer"](0.0).startswith("retracted")
+    assert rag["answer"](0.75) == "Unlock it with the app [1]."
+    ingest = _genai_m13_worked("ingestion-pipeline")
+    store, calls = {}, []
+    docs = {"a": "one two three four five"}
+    ingest["ingest"](docs, store, calls)
+    first = len(calls)
+    ingest["ingest"](docs, store, calls)
+    assert first == 2 and len(calls) == first
+    triage = _genai_m13_worked("ai-in-existing-service")
+    assert triage["triage"]("reset my password over VPN") == ["access", "rules: model timed out"]
+
+
+@pytest.mark.parametrize("slug", M13_V3_1)
+def test_genai_m13_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((GENAI_PROJECTS / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("rag-service", ""),                                                              # empty code
+    ("streaming-chat-memory", "def trim(memory, budget):\n    return [{'role': 'user', 'text': 'こんにちは'}]"),  # non-ASCII
+    ("ai-in-existing-service", "def safe_tags(reply, allowed, limit):\n    return reply + 1"),  # TypeError
+    ("ingestion-pipeline", "def chunk(text, size, overlap):\n    return 1 / 0"),     # ZeroDivisionError
+    ("rag-service", "def check_citations(reply, sent)\n    return 'ok'"),            # SyntaxError
+    ("ingestion-pipeline", "def chunk(text, size, overlap):\n    while True:\n        pass"),  # never returns
+])
+def test_genai_m13_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((GENAI_PROJECTS / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
