@@ -256,3 +256,114 @@ practice:
   labs:
     transfer: lab-cache-formulary-aside
     review: lab-cache-pr-cms
+format: v3.1
+worked_scenario:
+  domain: bike-share stations
+  story:
+    label: illustrative
+    text: |-
+      A bike-share app cached station counts in Redis. After a rider docked a bike, the app showed the old count until the entry expired. A new station stayed missing for a minute.
+
+      The program below runs seven reads against a cache-aside lookup with a TTL, a delete on write and no caching of misses.
+  goal: "Seven reads of station counts: a miss, a hit, another city, after an update, a missing station, after it opens and after the TTL."
+  code: |-
+    import json
+
+    db = {("north", 7): {"bikes": 4}, ("south", 7): {"bikes": 9}}
+    cache, sql = {}, [0]  # cache: key -> [payload, expires_at]
+
+    def get_station(city, sid, now):
+        key = f"station:{city}:{sid}"  # city keeps tenants apart
+        hit = cache.get(key)
+        if hit and hit[1] > now:
+            return json.loads(hit[0])
+        sql[0] += 1
+        row = db.get((city, sid))
+        if row is not None:            # a missing row isn't cached
+            cache[key] = [json.dumps(row), now + 300]  # EX 300
+        return row
+
+    def set_bikes(city, sid, bikes):
+        db[(city, sid)] = {"bikes": bikes}        # commit first
+        cache.pop(f"station:{city}:{sid}", None)  # then DEL key
+
+    def read(city, sid, now):
+        before = sql[0]
+        return [get_station(city, sid, now), sql[0] - before]
+
+    def main():
+        log = [read("north", 7, 0), read("north", 7, 10),
+               read("south", 7, 20)]
+        set_bikes("north", 7, 2)
+        log += [read("north", 7, 30), read("north", 8, 40)]
+        db[("north", 8)] = {"bikes": 6}           # station 8 opens
+        log += [read("north", 8, 50), read("north", 7, 400)]
+        return log
+
+  walkthrough:
+  - line: 7
+    note: "The key includes the city, so two tenants with a station 7 never share an entry."
+  - line: 9
+    note: "A hit returns the cached JSON with no SQL. An entry past its expiry counts as a miss, as Redis drops a key once its `EX` runs out."
+  - line: 13
+    note: "A missing row returns `None` without writing the cache, so a station created later is found on the next read."
+  - line: 19
+    note: "The write commits first, then deletes the key, so the next read loads the new value. Deleting avoids two writers' `SET`s landing in the wrong order."
+  - line: 32
+    note: "Queries per read: 1, 0, 1 for the other city, 1 after the update, 1 for the missing station, 1 once it opens and 1 after the 300 s TTL."
+practice_scenario:
+  domain: library opening hours
+  story:
+    label: illustrative
+    text: |-
+      A city library site caches each branch's opening hours. Staff edit the hours now and then, and visitors read them all day.
+  task: |-
+    Write `db_reads(events, ttl)`, which returns how many database reads the gets make. Each event is `[time, op, key]`, where `op` is `"get"` or `"put"`, in time order.
+
+    A get hits while the key is cached and `time` is before its expiry. A missed get reads the database and caches the key until `time + ttl`. A put writes the database and deletes the cached key.
+  function:
+    name: db_reads
+    params: [events, ttl]
+  starter: |-
+    def db_reads(events, ttl):
+        expires, reads = {}, 0
+        for time, op, key in events:
+            if op == "get" and not (key in expires
+                                    and time <= expires[key]):
+                reads += 1
+                expires[key] = time + ttl
+        return reads
+  tests:
+  - name: the second get is a hit
+    args: [[[0, "get", "main"], [5, "get", "main"]], 60]
+    expected: 1
+  - name: a put deletes the cached key
+    args: [[[0, "get", "main"], [5, "put", "main"], [9, "get", "main"]], 60]
+    expected: 2
+  - name: an entry expires at time + ttl
+    args: [[[0, "get", "main"], [60, "get", "main"]], 60]
+    expected: 2
+  - name: keys are cached separately
+    args: [[[0, "get", "main"], [1, "get", "east"], [2, "get", "east"]], 60]
+    expected: 2
+  - name: a put on an uncached key
+    args: [[[0, "put", "west"], [1, "get", "west"]], 60]
+    expected: 1
+  - name: no events
+    args: [[], 60]
+    expected: 0
+  hints:
+  - "Keep a dict from key to expiry time. A put removes the key with `pop(key, None)`."
+  - "The entry is gone at `time + ttl` exactly, so a hit needs `time < expiry`."
+  solution: |-
+    def db_reads(events, ttl):
+        expires, reads = {}, 0
+        for time, op, key in events:
+            if op == "put":
+                expires.pop(key, None)
+            elif key in expires and time < expires[key]:
+                continue
+            else:
+                reads += 1
+                expires[key] = time + ttl
+        return reads
