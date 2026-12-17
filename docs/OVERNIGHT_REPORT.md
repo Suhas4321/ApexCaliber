@@ -7,8 +7,8 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9a, Phase 8: Gen AI retrofit, module 6** (`feat/phase8-genai-m6`, base `feat/phase8-genai-m5`).
-Modules 0 to 5 are done: PRs #37, #38, #40, #41, #42 and #43. Modules 7 to 9 follow, one PR each.
+**Step 9a, Phase 8: Gen AI retrofit, module 8** (`feat/phase8-genai-m8`, base `feat/phase8-genai-m7`).
+Modules 0 to 7 are done: PRs #37, #38, #40, #41, #42, #43, #44 and #45. Modules 8 and 9 are built and reviewed; their checks and PRs follow, one each.
 
 ## NEXT
 
@@ -88,6 +88,8 @@ edited each time a PR opens or a step finishes.
 | 9a-m3 | [#41](https://github.com/Suhas4321/ApexCaliber/pull/41) `feat/phase8-genai-m3` | `feat/phase8-genai-m2` | ready |
 | 9a-m4 | [#42](https://github.com/Suhas4321/ApexCaliber/pull/42) `feat/phase8-genai-m4` | `feat/phase8-genai-m3` | ready |
 | 9a-m5 | [#43](https://github.com/Suhas4321/ApexCaliber/pull/43) `feat/phase8-genai-m5` | `feat/phase8-genai-m4` | ready |
+| 9a-m6 | [#44](https://github.com/Suhas4321/ApexCaliber/pull/44) `feat/phase8-genai-m6` | `feat/phase8-genai-m5` | ready |
+| 9a-m7 | [#45](https://github.com/Suhas4321/ApexCaliber/pull/45) `feat/phase8-genai-m7` | `feat/phase8-genai-m6` | ready |
 
 ## Log
 
@@ -131,6 +133,8 @@ edited each time a PR opens or a step finishes.
 - 06:50 UTC 17 Dec: step 9a, module 3 built on `feat/phase8-genai-m3`: pre-training, SFT and preference tuning move to v3.1. `/code-review`: 6 findings, 6 fixed. Full checks after the merges: pytest 653 passed, 1 skipped; journey 194 pass; lint 116. PR #41 into `feat/phase8-genai-m2`. Module 4 starts now.
 - 07:05 UTC 17 Dec: step 9a, module 4 built on `feat/phase8-genai-m4`: model APIs, prompt engineering, structured outputs and an AI service in FastAPI move to v3.1, all with scripted replies. `/code-review`: 8 findings, 8 fixed. Full checks: pytest 664 passed, 1 skipped; journey 194 pass; lint 116. PR #42 into `feat/phase8-genai-m3`. Module 5 starts now.
 - 07:20 UTC 17 Dec: step 9a, module 5 built on `feat/phase8-genai-m5`: parsing and chunking, vector search, prompt vs RAG vs fine-tune, RAG end to end and hybrid retrieval move to v3.1. `/code-review`: 8 findings, 8 fixed. Full checks: pytest 676 passed, 1 skipped; journey 194 pass; lint 116; tsc and build pass. PR #43 into `feat/phase8-genai-m4`. Module 6 is built and reviewed; its checks run next.
+- 07:43 UTC 17 Dec: step 9a, module 6 built on `feat/phase8-genai-m6`: agent patterns, MCP, memory and state, and workflows vs agents move to v3.1. MCP results checked against the spec's Tools page (revision 2026-07-28). `/code-review`: 10 findings, 10 fixed (the important one: the MCP host now asks before every call). Full checks: pytest 686 passed, 1 skipped; journey 194 pass; lint 116; tsc and build pass. PR #44 into `feat/phase8-genai-m5`.
+- 08:01 UTC 17 Dec: step 9a, module 7 built (evals, RAG metrics, hallucination, prompt injection to v3.1). `/code-review`: 5 findings, 5 fixed; the important one was an `@` bypass in the link filter. All checks pass: pytest 697 passed, journey 194/0, lint 116. PR #45, base `feat/phase8-genai-m6`, ready.
 
 ## Questions for the owner (so far)
 
