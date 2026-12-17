@@ -247,3 +247,115 @@ practice:
   labs:
     transfer: lab-stampede-fx-singleflight
     review: lab-stampede-pr-leaderboard
+format: v3.1
+worked_scenario:
+  domain: sports results site
+  story:
+    label: illustrative
+    text: |-
+      A sports site cached the cup final's table. When the entry expired during the match, every request missed at once and each one rebuilt the table from the database.
+
+      The program below sends five requests for the same cold key, without and with a single-flight lock, then picks jittered TTLs.
+  goal: "Five requests for one cold key, without and with single flight, and five TTLs with up to 12 seconds of jitter."
+  code: |-
+    import asyncio, random
+
+    cache, locks, calls = {}, set(), {"db": 0}
+
+    async def load(key):
+        calls["db"] += 1
+        await asyncio.sleep(0)            # the slow query
+        return f"table for {key}"
+
+    async def get(key, single_flight):
+        while key not in cache:
+            if single_flight and key in locks:
+                await asyncio.sleep(0)    # wait, then look again
+                continue
+            locks.add(key)                # like SET lock NX EX 5
+            cache[key] = await load(key)
+            locks.discard(key)            # like DEL lock
+        return cache[key]
+
+    async def herd(single_flight):
+        cache.clear()
+        calls["db"] = 0
+        await asyncio.gather(*(get("cup", single_flight)
+                               for _ in range(5)))
+        return calls["db"]
+
+    def main():
+        rng = random.Random(7)  # fixed seed, so the run repeats
+        return {"plain": asyncio.run(herd(False)),
+                "single flight": asyncio.run(herd(True)),
+                "jittered ttls": [60 + rng.randint(0, 12)
+                                  for _ in range(5)]}
+
+  walkthrough:
+  - line: 7
+    note: "`sleep(0)` hands control to the other requests, as a real query's wait would, so all five overlap."
+  - line: 12
+    note: "With single flight, a request that finds the lock held waits and looks again instead of querying."
+  - line: 15
+    note: "Without single flight every request reaches this line; with it, only the first. A real lock has `EX`, so a crashed leader can't hold the key forever."
+  - line: 23
+    note: "Five requests for the same cold key arrive at once."
+  - line: 31
+    note: "Plain sends 5 queries for one key, single flight sends 1. Jittered TTLs of 60 to 72 seconds expire at different moments instead of all at 60."
+practice_scenario:
+  domain: train departures board
+  story:
+    label: illustrative
+    text: |-
+      A railway's departures board caches one key that every screen in the station reads. When it expires at rush hour, the database sees every screen at once.
+  task: |-
+    Write `db_calls(arrivals, load_time, single_flight)`. The key starts empty, and `arrivals` lists request times in order. The first load starts at the first request and makes the value ready `load_time` later.
+
+    A request at or after that time is a hit. Before it, a request joins the running load when `single_flight` is true, and starts its own load when it is false. Return the number of loads.
+  function:
+    name: db_calls
+    params: [arrivals, load_time, single_flight]
+  starter: |-
+    def db_calls(arrivals, load_time, single_flight):
+        ready, loads = None, 0
+        for t in arrivals:
+            if ready is not None and t >= ready:
+                continue
+            loads += 1
+            if ready is None:
+                ready = t + load_time
+        return loads
+  tests:
+  - name: "no lock: every early request loads"
+    args: [[0, 1, 2, 3], 5, false]
+    expected: 4
+  - name: "single flight: one load"
+    args: [[0, 1, 2, 3], 5, true]
+    expected: 1
+  - name: later requests are hits
+    args: [[0, 6, 7], 5, false]
+    expected: 1
+  - name: a request exactly at ready time is a hit
+    args: [[0, 4, 5], 5, false]
+    expected: 2
+  - name: an instant load
+    args: [[0, 1, 2], 0, false]
+    expected: 1
+  - name: no requests
+    args: [[], 5, true]
+    expected: 0
+  hints:
+  - "Only the first request decides when the value is ready, because arrivals come in order."
+  - "With `single_flight`, any request before the ready time adds no load once a load is running."
+  solution: |-
+    def db_calls(arrivals, load_time, single_flight):
+        ready, loads = None, 0
+        for t in arrivals:
+            if ready is not None and t >= ready:
+                continue
+            if single_flight and ready is not None:
+                continue
+            loads += 1
+            if ready is None:
+                ready = t + load_time
+        return loads
