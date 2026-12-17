@@ -175,3 +175,117 @@ resources:
   kind: docs
   level: builder
   minutes: 8
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: company staff
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example: the top 2 salaries in each department. Asha and Cara tie at 52000 in Sales, and Dina and Faye tie at 45000 in Support.
+
+      The program keeps the top 2 with `ROW_NUMBER` and then with `DENSE_RANK`, and asks what each function gives Gus, the lowest paid.
+  goal: "Keep the top 2 per department with ROW_NUMBER and with DENSE_RANK, then compare the three numbers for Gus."
+  code: |-
+    import sqlite3
+
+    STAFF = [("Asha", "Sales", 52000), ("Ben", "Sales", 61000),
+             ("Cara", "Sales", 52000), ("Dina", "Support", 45000),
+             ("Eli", "Support", 47000), ("Faye", "Support", 45000),
+             ("Gus", "Support", 39000)]
+    RANKED = ("SELECT name, dept, ROW_NUMBER() OVER"
+              " (PARTITION BY dept ORDER BY salary DESC, id) AS rn,"
+              " DENSE_RANK() OVER"
+              " (PARTITION BY dept ORDER BY salary DESC) AS dr"
+              " FROM staff")
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE staff (id INTEGER PRIMARY KEY,"
+                   " name TEXT, dept TEXT, salary INT)")
+        db.executemany("INSERT INTO staff (name, dept, salary)"
+                       " VALUES (?, ?, ?)", STAFF)
+        return db
+
+    def top(db, column):
+        sql = ("SELECT name FROM (" + RANKED + ") WHERE "
+               + column + " <= 2 ORDER BY dept, name")
+        return [row[0] for row in db.execute(sql)]
+
+    def main():
+        db = setup()
+        gus = db.execute("SELECT ROW_NUMBER() OVER w,"
+                         " RANK() OVER w, DENSE_RANK() OVER w"
+                         " FROM staff WINDOW w AS"
+                         " (ORDER BY salary DESC) ORDER BY salary")
+        return [top(db, "rn"), top(db, "dr"), list(gus.fetchone())]
+  walkthrough:
+  - line: 8
+    note: "ROW_NUMBER never repeats a number. Asha and Cara tie, so `id` decides. Asha was inserted first, so she is 2 and Cara is 3."
+  - line: 10
+    note: "DENSE_RANK gives tied rows the same number and never skips, so Asha and Cara are both 2."
+  - line: 22
+    note: "The rank is filtered in an outer query, because WHERE runs first. `rn <= 2` keeps 4 people, and `dr <= 2` keeps 6, ties included."
+  - line: 28
+    note: "Over the whole company Gus, the lowest paid, gets 7 from ROW_NUMBER, 7 from RANK (it skips after ties) and 5 from DENSE_RANK."
+practice_scenario:
+  domain: online shop
+  story:
+    label: illustrative
+    text: |-
+      A shop shows the top sellers in each category. Two products often sell the same number of units, and the current list drops one of them at random.
+  task: |-
+    Fix the SQL in `top_sellers(sales, n)`. Each sale row is `[category, product, units]`, one row per product.
+
+    Return `[category, product]` for every product whose units are among the `n` highest distinct unit counts in its category. Products that tie must all stay. Order by category, then units from high to low, then product name.
+  function:
+    name: top_sellers
+    params: [sales, n]
+  starter: |-
+    import sqlite3
+
+    def top_sellers(sales, n):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE sales (category TEXT,"
+                   " product TEXT, units INT)")
+        db.executemany("INSERT INTO sales VALUES (?, ?, ?)", sales)
+        sql = ("SELECT category, product FROM ("
+               " SELECT *, ROW_NUMBER() OVER (PARTITION BY category"
+               " ORDER BY units DESC, product) AS pos FROM sales)"
+               " WHERE pos <= ?"
+               " ORDER BY category, units DESC, product")
+        return [list(row) for row in db.execute(sql, (n,))]
+  tests:
+  - name: "no ties: the top 2 per category"
+    args: [[["books", "Atlas", 30], ["books", "Bible", 50], ["books", "Comic", 10], ["toys", "Yo-yo", 8], ["toys", "Kite", 12]], 2]
+    expected: [["books", "Bible"], ["books", "Atlas"], ["toys", "Kite"], ["toys", "Yo-yo"]]
+  - name: "a tie for second keeps both"
+    args: [[["books", "Atlas", 30], ["books", "Bible", 50], ["books", "Comic", 30], ["books", "Diary", 5]], 2]
+    expected: [["books", "Bible"], ["books", "Atlas"], ["books", "Comic"]]
+  - name: "a tie for first still counts as one place"
+    args: [[["toys", "Kite", 12], ["toys", "Ball", 12], ["toys", "Yo-yo", 8], ["toys", "Top", 1]], 2]
+    expected: [["toys", "Ball"], ["toys", "Kite"], ["toys", "Yo-yo"]]
+  - name: "n larger than the category"
+    args: [[["pens", "Blue", 3]], 5]
+    expected: [["pens", "Blue"]]
+  - name: "no sales at all"
+    args: [[], 3]
+    expected: []
+  hints:
+  - "ROW_NUMBER gives tied products different numbers, so one of them falls past `n`."
+  - "DENSE_RANK gives tied products the same number and never skips, so `pos <= n` means the `n` highest distinct counts."
+  solution: |-
+    import sqlite3
+
+    def top_sellers(sales, n):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE sales (category TEXT,"
+                   " product TEXT, units INT)")
+        db.executemany("INSERT INTO sales VALUES (?, ?, ?)", sales)
+        sql = ("SELECT category, product FROM ("
+               " SELECT *, DENSE_RANK() OVER (PARTITION BY category"
+               " ORDER BY units DESC) AS pos FROM sales)"
+               " WHERE pos <= ?"
+               " ORDER BY category, units DESC, product")
+        return [list(row) for row in db.execute(sql, (n,))]

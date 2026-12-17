@@ -1274,6 +1274,8 @@ DBMS_RETRO = {
     "m0-start-here": ["why-database", "tables-rows", "relations", "first-query"],
     "m1-core-sql": ["logical-order", "joins", "aggregates", "case-union", "null-logic",
                     "self-anti-semi", "subqueries-ctes"],
+    "m2-window-functions": ["window-basics", "ranking", "lag-lead-running", "duplicates",
+                            "gaps-islands", "recursive-cte"],
 }
 DBMS_RETRO_LESSONS = [(folder, slug) for folder, slugs in DBMS_RETRO.items() for slug in slugs]
 
@@ -1385,6 +1387,54 @@ def test_dbms_m1_practice_starters_fail_for_the_reason_the_lesson_teaches():
     assert ns["bookings_per_room"]([101, 102], [[1, 101]]) == [[101, 1], [102, 1]]   # the empty room counts 1
 
 
+def test_dbms_m2_worked_programs_end_with_the_results_the_lessons_describe():
+    m2 = "m2-window-functions"
+    # GROUP BY gives 2 rows, the window keeps all 7; ranks restart per department
+    assert _dbms_retro_result(m2, "window-basics") == [
+        [["Sales", 55000.0], ["Support", 44000.0]],
+        [["Ben", 55000.0, 1], ["Asha", 55000.0, 2], ["Cara", 55000.0, 2], ["Eli", 44000.0, 1],
+         ["Dina", 44000.0, 2], ["Faye", 44000.0, 2], ["Gus", 44000.0, 4]], 7, 48714.0]
+    # ROW_NUMBER drops Cara and Faye, DENSE_RANK keeps them; Gus gets 7, 7 and 5 (the lesson's chart)
+    assert _dbms_retro_result(m2, "ranking") == [
+        ["Asha", "Ben", "Dina", "Eli"], ["Asha", "Ben", "Cara", "Dina", "Eli", "Faye"], [7, 7, 5]]
+    # the lesson's 300, 300 without a tie-breaker and 250, 300 with one
+    assert _dbms_retro_result(m2, "lag-lead-running") == [
+        [100, 300, 300, 500], [100, 250, 300, 500], [None, 100, 150, 50], [150, 50, 200, None]]
+    assert _dbms_retro_result(m2, "duplicates") == [
+        [["a@example.com", 3], ["b@example.com", 2]], "UNIQUE constraint failed: users.email", [1, 2, 4]]
+    assert _dbms_retro_result(m2, "gaps-islands") == [
+        [0, 0, 0, 1, 1, 3], [[1, 3, 3], [5, 6, 2], [9, 9, 1]], [[4, 4], [7, 8]], 3]
+    assert _dbms_retro_result(m2, "recursive-cte") == [
+        [["Asha", 0], ["Ben", 1], ["Cara", 1], ["Dina", 2], ["Eli", 2], ["Faye", 3]],
+        ["Faye", "Dina", "Ben", "Asha"]]
+
+
+def test_dbms_m2_the_tie_breaker_and_the_partition_are_what_change_the_outcome():
+    ll = _dbms_retro_worked("m2-window-functions", "lag-lead-running")
+    db = ll["setup"]()
+    framed = ll["column"](db, "SUM(amount) OVER (ORDER BY paid_on"
+                          " ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)")
+    assert framed[0] == 100 and framed[3] == 500             # ROWS counts each row once
+    wb = _dbms_retro_worked("m2-window-functions", "window-basics")
+    rows = wb["setup"]().execute("SELECT COUNT(*) FROM (SELECT AVG(salary) OVER () FROM staff)").fetchone()
+    assert rows == (7,)                                     # an empty OVER () keeps every row
+    rk = _dbms_retro_worked("m2-window-functions", "ranking")
+    assert len(rk["top"](rk["setup"](), "rn")) == 4         # exactly 2 per department
+
+
+def test_dbms_m2_practice_starters_fail_for_the_reason_the_lesson_teaches():
+    def starter(slug):
+        block = _dbms_retro("m2-window-functions", slug)["practice_scenario"]
+        ns: dict = {}
+        exec(block["starter"], ns)
+        return ns[block["function"]["name"]]
+    assert len(starter("window-basics")([["Ann", "7A", 80], ["Raj", "7A", 70]])) == 1    # GROUP BY collapses
+    assert starter("ranking")([["t", "A", 5], ["t", "B", 5]], 1) == [["t", "A"]]        # the tie loses B
+    assert starter("lag-lead-running")([[1, "d", 5], [2, "d", 7]]) == [[1, 12], [2, 12]]  # tied day
+    assert starter("duplicates")([[1, "A@x.example"], [2, "a@x.example"]]) == [1, 2]     # case splits the group
+    assert starter("recursive-cte")([[1, None], [2, 1], [3, None]], 2) == [[1, 0], [3, 0], [2, 1]]  # wrong anchor
+
+
 @pytest.mark.parametrize("folder, slug", DBMS_RETRO_LESSONS)
 def test_dbms_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _dbms_retro(folder, slug)
@@ -1411,6 +1461,9 @@ DBMS_RETRO_BAD = [
     ("m1-core-sql", "aggregates", "def badge_users(workouts):\n    return workouts / 2"),  # TypeError
     ("m1-core-sql", "subqueries-ctes", "import sqlite3\ndef beat_city_average(drivers):\n"
      "    return sqlite3.connect(':memory:').execute('SELECT AVG(').fetchall()"),        # sqlite3 syntax error
+    ("m2-window-functions", "ranking", ""),                                                 # empty code
+    ("m2-window-functions", "duplicates", "def dedupe(signups):\n    return ['ñ']"),        # non-ASCII
+    ("m2-window-functions", "gaps-islands", "def free_blocks(seats):\n    return seats + 1"),  # TypeError
 ]
 
 

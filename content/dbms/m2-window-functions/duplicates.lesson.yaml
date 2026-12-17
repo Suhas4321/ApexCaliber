@@ -165,3 +165,113 @@ resources:
   kind: docs
   level: builder
   minutes: 8
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: user accounts
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example: an import loaded `a@example.com` three times and `b@example.com` twice.
+
+      The program finds the copies, sees `UNIQUE` refused, keeps the lowest id per email and then adds the rule.
+  goal: "Find duplicate emails, delete every copy but the first, then add the UNIQUE rule."
+  code: |-
+    import sqlite3
+
+    USERS = [(1, "a@example.com"), (2, "b@example.com"),
+             (3, "a@example.com"), (4, "c@example.com"),
+             (5, "b@example.com"), (6, "a@example.com")]
+    UNIQUE = "CREATE UNIQUE INDEX one_email ON users (email)"
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE users (id INT, email TEXT)")
+        db.executemany("INSERT INTO users VALUES (?, ?)", USERS)
+        return db
+
+    def main():
+        db = setup()
+        dupes = db.execute("SELECT email, COUNT(*) FROM users"
+                           " GROUP BY email HAVING COUNT(*) > 1"
+                           " ORDER BY email").fetchall()
+        refused = "accepted"
+        try:
+            db.execute(UNIQUE)
+        except sqlite3.IntegrityError as err:
+            refused = str(err)
+        db.execute("DELETE FROM users WHERE id IN (SELECT id FROM"
+                   " (SELECT id, ROW_NUMBER() OVER (PARTITION BY"
+                   " email ORDER BY id) AS rn FROM users)"
+                   " WHERE rn > 1)")
+        kept = [r[0] for r in db.execute("SELECT id FROM users"
+                                         " ORDER BY id")]
+        db.execute(UNIQUE)
+        return [[list(r) for r in dupes], refused, kept]
+  walkthrough:
+  - line: 17
+    note: "GROUP BY with HAVING finds the copies: `a@example.com` 3 times and `b@example.com` 2 times."
+  - line: 23
+    note: "The UNIQUE index is refused while copies exist. SQLite names the column in its error."
+  - line: 24
+    note: "ROW_NUMBER numbers each email's rows by id, so the first copy is 1. The window sits in a subquery, and rows above 1 are deleted: ids 3, 5 and 6."
+  - line: 28
+    note: "Ids 1, 2 and 4 are left, one per email."
+  - line: 30
+    note: "With the copies gone, the UNIQUE index is accepted, so a later import can't add them again."
+practice_scenario:
+  domain: newsletter sign-ups
+  story:
+    label: illustrative
+    text: |-
+      A newsletter form saved some people twice, sometimes with different capital letters, such as `Ana@Example.com` and `ana@example.com`. The newsletter team counts those as one person.
+  task: |-
+    Fix the SQL in `dedupe(signups)`. Each sign-up is `[id, email]`, and ids are unique.
+
+    Treat two emails as the same when they match after converting to lower case. Keep the sign-up with the lowest id for each email, delete the rest, and return the ids that are left, in ascending order.
+  function:
+    name: dedupe
+    params: [signups]
+  starter: |-
+    import sqlite3
+
+    def dedupe(signups):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE signups (id INT, email TEXT)")
+        db.executemany("INSERT INTO signups VALUES (?, ?)", signups)
+        db.execute("DELETE FROM signups WHERE id IN (SELECT id"
+                   " FROM (SELECT id, ROW_NUMBER() OVER"
+                   " (PARTITION BY email ORDER BY id) AS rn"
+                   " FROM signups) WHERE rn > 1)")
+        sql = "SELECT id FROM signups ORDER BY id"
+        return [row[0] for row in db.execute(sql)]
+  tests:
+  - name: "exact copies keep the lowest id"
+    args: [[[4, "ana@example.com"], [2, "ana@example.com"], [7, "bo@example.com"]]]
+    expected: [2, 7]
+  - name: "capital letters still match"
+    args: [[[1, "Ana@Example.com"], [2, "ana@example.com"], [3, "ANA@EXAMPLE.COM"]]]
+    expected: [1]
+  - name: "no copies at all"
+    args: [[[1, "a@example.com"], [2, "b@example.com"]]]
+    expected: [1, 2]
+  - name: "no sign-ups"
+    args: [[]]
+    expected: []
+  hints:
+  - "PARTITION BY puts rows in one group only when the values are exactly equal, letter case included."
+  - "Partition by `lower(email)` so rows that differ only in case land in one group."
+  solution: |-
+    import sqlite3
+
+    def dedupe(signups):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE signups (id INT, email TEXT)")
+        db.executemany("INSERT INTO signups VALUES (?, ?)", signups)
+        db.execute("DELETE FROM signups WHERE id IN (SELECT id"
+                   " FROM (SELECT id, ROW_NUMBER() OVER"
+                   " (PARTITION BY lower(email) ORDER BY id) AS rn"
+                   " FROM signups) WHERE rn > 1)")
+        sql = "SELECT id FROM signups ORDER BY id"
+        return [row[0] for row in db.execute(sql)]
