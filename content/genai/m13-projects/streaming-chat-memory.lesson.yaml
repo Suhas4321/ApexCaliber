@@ -1,0 +1,256 @@
+id: genai-m13-streaming-chat-memory
+track: genai
+module: genai-m13
+title: 'Project: a streaming chatbot that remembers only finished replies'
+summary: Stream a scripted reply as Server-Sent Events, save it to memory only after the last event, and trim old turns in pairs so the history stays under a word budget.
+tier: B
+level: builder
+position: 2
+minutes: 8
+prereqs: [genai-m6-memory-state, backend-m11-stream-504-blocking]
+as_of: 2026-12
+sources:
+- title: 'MDN Web Docs, "Using server-sent events" (last modified 3 Sep 2026)'
+  url: https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events
+- title: 'FastAPI docs, "Stream Data" (undated page, read 17 Dec 2026)'
+  url: https://fastapi.tiangolo.com/advanced/stream-data/
+
+question: A learner closes the tab halfway through a streamed reply. The next answer builds on half a sentence. When should the chat save a reply to memory?
+
+idea:
+  text: |-
+    A streaming chat sends each piece of the reply as soon as the model makes it. With Server-Sent Events, each piece is a `data:` line, and a blank line ends the message.
+
+    Memory is the list of turns sent with the next request. If the server saves the reply while it streams, a client that leaves early leaves half a reply in memory. So save the reply only after the last event is sent.
+
+    Memory also grows with every turn. Trim the oldest turns in user and assistant pairs, so the history never starts with an answer to a question that's gone.
+  figure:
+    kind: flow
+    alt: "The model's pieces go to the event stream, then to the client. When the stream ends, the reply is saved to memory. Memory is trimmed in pairs before the next request."
+    caption: The reply reaches memory only after the stream ends.
+    motion: dot
+    nodes:
+    - {id: model, label: model, sub: pieces of text}
+    - {id: sse, label: event stream, sub: "data: lines"}
+    - {id: client, label: client, sub: shows each piece}
+    - {id: save, label: save reply, sub: after last event}
+    - {id: trim, label: trim memory, sub: oldest pair first, accent: true}
+    edges:
+    - {from: model, to: sse}
+    - {from: sse, to: client}
+    - {from: sse, to: save, label: stream ended}
+    - {from: save, to: trim}
+
+analogy:
+  text: |-
+    Think of a secretary taking minutes during a phone call. They write a decision into the minutes only once the caller has finished the sentence. If the line drops mid-sentence, nothing half-said goes in the book.
+  breaks: A secretary can phone back and ask. The server has only what was streamed, so it drops the half reply and lets the user ask again.
+
+example:
+  text: |-
+    FastAPI's Stream Data page shows a path operation with `response_class=StreamingResponse` that uses `yield` to send each chunk. Each yield below is one SSE message.
+
+    The save comes after the loop, so it runs only if every event was sent.
+  figure:
+    kind: code
+    alt: "An async generator endpoint that yields each piece of the model's reply as a data line followed by a blank line, then saves the whole reply to memory after the loop."
+    caption: Yield each piece, then save once the loop ends.
+    lang: python
+    code: |-
+      @app.get("/chat", response_class=StreamingResponse)
+      async def chat(q: str) -> AsyncIterable[str]:
+          memory = trim(load_memory(), BUDGET)
+          reply = ""
+          async for piece in llm.stream(memory, q):
+              reply += piece
+              yield f"data: {piece}\n\n"
+          save_turn(q, reply)  # only after the last event
+
+visual:
+  intro: The worked program below streams the same scripted reply twice. The first client leaves after one event; the second stays to the end.
+  figure:
+    kind: table
+    alt: "When the client leaves after 1 of 3 events, memory holds the system message and the question, and no reply is saved. When all 3 events are sent, the whole reply is saved and memory holds 3 messages."
+    caption: Only the finished stream reaches memory.
+    tables:
+    - title: one scripted reply of 3 events
+      columns: [client, events sent, saved to memory]
+      highlight: [saved to memory]
+      rows:
+      - cells: ["leaves early", "1 of 3", "nothing"]
+      - cells: ["stays", "3 of 3", "Hola means hello."]
+  predict:
+  - prompt: The client leaves after the first event. What should memory hold for this turn?
+    choices:
+    - The first piece of the reply
+    - No reply at all
+    - The whole reply, because the model finished it
+    answer: 1
+    reveal: The reply is saved only after the last event is sent. The question with no answer is removed too, so the next request starts clean.
+  - prompt: The budget is 12 words. Dropping only the oldest question would fit, leaving its answer first. What should trim do?
+    choices:
+    - Drop just the question, because that fits the budget
+    - Drop the question and its answer together
+    - Drop the system message instead
+    answer: 1
+    reveal: An answer with no question before it confuses the model. Trimming in pairs keeps every answer next to its question.
+
+real_life:
+  use: |-
+    Any chat that streams has to decide what a dropped connection means. MDN notes that a server can send a comment line, starting with a colon, to keep a connection from timing out.
+  story:
+    label: illustrative
+    text: |-
+      A language tutor app saved each piece of a reply as it streamed. Learners on trains often lost signal mid-reply, and their next answers built on broken sentences.
+
+      Moving the save after the stream fixed it. Trimming in pairs stopped the model from answering questions nobody had asked.
+
+engineer_note: Treat a stream that ends early as a failed turn, not a short reply. Save nothing from it and let the user ask again.
+
+checks:
+- prompt: How are messages separated in an event stream?
+  choices:
+  - By a comma
+  - By a pair of newline characters
+  - By a closing brace
+  answer: 1
+  explanation: MDN says messages in the event stream are separated by a pair of newline characters.
+- prompt: Why trim memory two messages at a time?
+  choices:
+  - It is twice as fast
+  - So the history never starts with an answer whose question was dropped
+  - The model can only read an even number of messages
+  answer: 1
+  explanation: Users and the assistant take turns. Dropping a whole pair keeps each answer with its question.
+
+deck:
+- level: core
+  question: When should a streaming chat save the assistant's reply to memory?
+  weak: As each token arrives, so nothing is lost.
+  s15: After the last event is sent. A client that leaves mid-stream would otherwise leave half a reply in memory for the next turn.
+  s45: |-
+    Streaming and memory pull in different directions. You want each piece on screen at once, but you want memory to hold only finished turns. So send each piece as it comes, as a `data:` line ended by a blank line, and build the reply in a local variable. Save it only after the loop ends; if the stream stops early, save nothing and drop the unanswered question. Before each request, trim the oldest turns in pairs until the history fits your budget, always keeping the system message.
+  followup:
+    question: What sets the size of the memory budget?
+    answer: The model's context window, minus room for the system message, any retrieved chunks and the longest reply you allow.
+
+resources:
+- title: 'MDN Web Docs, "Using server-sent events" (last modified 3 Sep 2026)'
+  url: https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events
+  kind: docs
+  level: builder
+  minutes: 15
+- title: 'FastAPI docs, "Stream Data" (undated page, read 17 Dec 2026)'
+  url: https://fastapi.tiangolo.com/advanced/stream-data/
+  kind: docs
+  level: builder
+  minutes: 10
+
+deeper:
+  summary: What the event-stream format allows.
+  minutes: 2
+  text: |-
+    The server must reply with the MIME type `text/event-stream`. When several `data:` lines arrive in a row, the browser's EventSource joins them with a newline.
+
+    A line that starts with a colon is a comment and is ignored. A server can send one now and then to keep the connection alive.
+
+format: v3.1
+worked_scenario:
+  domain: language tutor chat
+  story:
+    label: illustrative
+    text: |-
+      A language tutor app streamed its replies word by word. When a learner closed the tab mid-reply, the app still saved the half reply, and the next answer built on it.
+
+      The program below streams one reply twice: once to a client that leaves after the first event, and once to the end.
+  goal: "Stream a scripted reply as Server-Sent Events, and save it to memory only after the last event is sent."
+  code: |-
+    def model(prompt):            # scripted reply: no live model
+        return ["Hola", " means", " hello."]
+
+    def sse(tokens):              # one Server-Sent Events message
+        for tok in tokens:
+            yield f"data: {tok}\n\n"
+
+    def chat(memory, text, drop_after):
+        memory.append({"role": "user", "text": text})
+        sent, reply = 0, ""
+        for event in sse(model(memory)):
+            if sent == drop_after:
+                return f"client left; {sent} of 3 sent"
+            sent += 1
+            reply += event[len("data: "):-2]
+        memory.append({"role": "assistant", "text": reply})
+        return f"saved: {reply}"
+
+    def main():
+        memory = [{"role": "system", "text": "Teach Spanish."}]
+        first = chat(memory, "What is hola?", drop_after=1)
+        roles = [m["role"] for m in memory]
+        memory.pop()              # forget the unanswered question
+        second = chat(memory, "What is hola?", drop_after=-1)
+        return [first, roles, second, len(memory)]
+
+  walkthrough:
+  - line: 1
+    note: "The model is scripted: it returns three pieces of text. No live model is called."
+  - line: 6
+    note: "Each piece becomes one event: a `data:` line ended by a blank line, which is how the event-stream format separates messages."
+  - line: 12
+    note: "The client leaving is simulated with a counter. Here the run stops after one event."
+  - line: 16
+    note: "The reply is saved only after the loop ends, so a client that leaves early never leaves a half reply in memory."
+  - line: 22
+    note: "After the first run, memory ends with the user's question and no answer."
+  - line: 24
+    note: "The second run streams all three events and saves the whole reply, so memory has three messages."
+practice_scenario:
+  domain: gym membership chatbot
+  story:
+    label: illustrative
+    text: |-
+      A gym's chatbot sends its whole history with every request. Long chats grew past the limit the team had set for each request.
+  task: |-
+    Write `trim(memory, budget)`. `memory[0]` is the system message, and the rest are user and assistant messages in pairs, oldest first.
+
+    Always keep the system message, and don't count it. Drop the oldest pair, both messages together, until the other messages hold at most `budget` words. Count words with `text.split()`.
+  function:
+    name: trim
+    params: [memory, budget]
+  starter: |-
+    def words(msgs):
+        return sum(len(m["text"].split()) for m in msgs)
+
+    def trim(memory, budget):
+        kept = memory[1:]
+        while kept and words(kept) > budget:
+            kept = kept[1:]
+        return memory[:1] + kept
+  tests:
+  - name: everything fits
+    args: [[{"role": "system", "text": "Be brief."}, {"role": "user", "text": "Opening hours?"}, {"role": "assistant", "text": "From six in the morning to ten."}, {"role": "user", "text": "Sauna open?"}, {"role": "assistant", "text": "Yes, until nine."}], 20]
+    expected: [{"role": "system", "text": "Be brief."}, {"role": "user", "text": "Opening hours?"}, {"role": "assistant", "text": "From six in the morning to ten."}, {"role": "user", "text": "Sauna open?"}, {"role": "assistant", "text": "Yes, until nine."}]
+  - name: drop the oldest pair, not one message
+    args: [[{"role": "system", "text": "Be brief."}, {"role": "user", "text": "Opening hours?"}, {"role": "assistant", "text": "From six in the morning to ten."}, {"role": "user", "text": "Sauna open?"}, {"role": "assistant", "text": "Yes, until nine."}], 12]
+    expected: [{"role": "system", "text": "Be brief."}, {"role": "user", "text": "Sauna open?"}, {"role": "assistant", "text": "Yes, until nine."}]
+  - name: not even the last pair fits
+    args: [[{"role": "system", "text": "Be brief."}, {"role": "user", "text": "Sauna open?"}, {"role": "assistant", "text": "Yes, until nine."}], 4]
+    expected: [{"role": "system", "text": "Be brief."}]
+  - name: a budget of 0
+    args: [[{"role": "system", "text": "Be brief."}, {"role": "user", "text": "Sauna open?"}, {"role": "assistant", "text": "Yes, until nine."}], 0]
+    expected: [{"role": "system", "text": "Be brief."}]
+  - name: only the system message
+    args: [[{"role": "system", "text": "Be brief."}], 5]
+    expected: [{"role": "system", "text": "Be brief."}]
+  hints:
+  - "Dropping one message at a time can leave an assistant reply with no question before it."
+  - "Slice off two messages at a time: `kept = kept[2:]`."
+  solution: |-
+    def words(msgs):
+        return sum(len(m["text"].split()) for m in msgs)
+
+    def trim(memory, budget):
+        kept = memory[1:]
+        while kept and words(kept) > budget:
+            kept = kept[2:]
+        return memory[:1] + kept
