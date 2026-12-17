@@ -102,11 +102,11 @@ edited each time a PR opens or a step finishes.
 | 9b-m5 | [#55](https://github.com/Suhas4321/ApexCaliber/pull/55) `feat/phase8-dbms-m5` | `feat/phase8-dbms-m4` | ready |
 | 9b-m6 | [#56](https://github.com/Suhas4321/ApexCaliber/pull/56) `feat/phase8-dbms-m6` | `feat/phase8-dbms-m5` | ready |
 | 9b-m7 | [#58](https://github.com/Suhas4321/ApexCaliber/pull/58) `feat/phase8-dbms-m7` | `feat/phase8-dbms-m6` | ready |
-| 9b-m8 | [#PREV](https://github.com/Suhas4321/ApexCaliber/pull/PREV) `feat/phase8-dbms-m8` | `feat/phase8-dbms-m7` | ready |
-| 9b-m9 | [#PREV](https://github.com/Suhas4321/ApexCaliber/pull/PREV) `feat/phase8-dbms-m9` | `feat/phase8-dbms-m8` | ready |
-| 9b-m10 | DBMS module 10 PR (number in the Overnight PR list) `feat/phase8-dbms-m10` | `feat/phase8-dbms-m9` | ready |
-| 9b-m11 | DBMS module 11 PR (number in the Overnight PR list) `feat/phase8-dbms-m11` | `feat/phase8-dbms-m10` | ready |
-| 9b-m12 | DBMS module 12 PR (number in the Overnight PR list) `feat/phase8-dbms-m12` | `feat/phase8-dbms-m11` | ready |
+| 9b-m8 | [#62](https://github.com/Suhas4321/ApexCaliber/pull/62) `feat/phase8-dbms-m8` | `feat/phase8-dbms-m7` | ready |
+| 9b-m9 | [#64](https://github.com/Suhas4321/ApexCaliber/pull/64) `feat/phase8-dbms-m9` | `feat/phase8-dbms-m8` | ready |
+| 9b-m10 | [#65](https://github.com/Suhas4321/ApexCaliber/pull/65) `feat/phase8-dbms-m10` | `feat/phase8-dbms-m9` | ready |
+| 9b-m11 | [#66](https://github.com/Suhas4321/ApexCaliber/pull/66) `feat/phase8-dbms-m11` | `feat/phase8-dbms-m10` | ready |
+| 9b-m12 | [#67](https://github.com/Suhas4321/ApexCaliber/pull/67) `feat/phase8-dbms-m12` | `feat/phase8-dbms-m11` | ready |
 | 9b-sql-core | DBMS SQL problems PR (number in the Overnight PR list) `feat/phase8-dbms-sql-core` | `feat/phase8-dbms-m12` | ready |
 
 ## Log
@@ -161,6 +161,13 @@ edited each time a PR opens or a step finishes.
 - 10:09 UTC 17 Dec: DBMS module 3 full checks pass after merging module 2 (pytest 761 passed, 1 skipped; journey 194/0; lint 116). PR opens into `feat/phase8-dbms-m2`.
 - 10:55 UTC 17 Dec: rule 1 fix built on `feat/phase8-rule1-read-dates` (on `feat/phase8-dbms-m3`): exact titles and read dates on 52 of the 53 Phase 8 lessons (the 53rd already had them), 64 sources added, 22 `as_of`, 19 lines reworded. PR #37 moved to base `main` through the API (no comments lost); it now conflicts with `main` in 3 files from the owner's PRs #39 and #47.
 - 11:40 UTC 17 Dec: DBMS module 4 PR #54 opened, base `feat/phase8-rule1-read-dates`, ready. Rule 1 passes done on modules 5 to 10, each reviewed (5 problems found and fixed).
+
+- 12:22 UTC 17 Dec: DBMS module 5 PR #55 and module 6 PR #56 opened, each on the module before, ready (pytest 786 and 800 passed; journey 194/0; lint 116).
+- 12:40 UTC 17 Dec: DBMS module 7 PR #58 opened, base `feat/phase8-dbms-m6`, ready (pytest 817 passed). The study timer (Part A) moved to a separate Claude Code session; rows 10a and 10b added.
+- 13:30 UTC 17 Dec: the owner's SQLite trace fix on modules 5 and 6 pulled; one more trace (`index-types`, COVERING) fixed on module 5 and merged up through modules 6 to 12 with merges, no force-push.
+- 13:52 UTC 17 Dec: DBMS module 8 PR #62 opened, base `feat/phase8-dbms-m7`, ready (pytest 830 passed).
+- 14:24 UTC 17 Dec: DBMS module 9 PR #64 opened, base `feat/phase8-dbms-m8`, ready (pytest 839 passed).
+- 14:43 UTC 17 Dec: DBMS module 10 PR #65 opened, base `feat/phase8-dbms-m9`, ready (pytest 851 passed). Modules 11 and 12 built and reviewed; the 16 SQL problems built on `feat/phase8-dbms-sql-core` and `feat/phase8-dbms-sql-analytical`.
 
 ## Questions for the owner (so far)
 
