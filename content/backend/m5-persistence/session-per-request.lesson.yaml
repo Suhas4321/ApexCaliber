@@ -247,3 +247,103 @@ practice:
   labs:
     transfer: lab-session-clinic-appointments
     review: lab-session-pr-payouts
+format: v3.1
+worked_scenario:
+  domain: newsletter signups
+  story:
+    label: illustrative
+    text: |-
+      A newsletter tool imported a list of signups and committed after every row. When row 3 repeated an email, the import stopped with an error. Rows 1 and 2 stayed saved, so a retry of the fixed file failed on row 1.
+
+      The program below imports the same three rows twice: committing per row, and committing once.
+  goal: "Import three emails where the third repeats the first, committing per row and committing once."
+  code: |-
+    import sqlalchemy as sa
+    from sqlalchemy import orm
+
+    class Base(orm.DeclarativeBase):
+        pass
+
+    class Subscriber(Base):
+        __tablename__ = "subscribers"
+        email: orm.Mapped[str] = orm.mapped_column(primary_key=True)
+
+    rows = ["a@example.com", "b@example.com", "a@example.com"]
+
+    def import_rows(commit_each):
+        engine = sa.create_engine("sqlite://")
+        Base.metadata.create_all(engine)
+        with orm.Session(engine) as db:  # one session per request
+            try:
+                for email in rows:
+                    db.add(Subscriber(email=email))
+                    db.flush()  # the INSERT is sent here
+                    if commit_each:
+                        db.commit()
+                db.commit()
+                return ["201 imported", rows]
+            except sa.exc.IntegrityError:
+                db.rollback()  # undoes everything not yet committed
+            saved = db.scalars(sa.select(Subscriber.email)).all()
+            return ["409 duplicate", saved]
+
+    def main():
+        return {"commit per row": import_rows(commit_each=True),
+                "commit once": import_rows(commit_each=False)}
+
+  walkthrough:
+  - line: 16
+    note: "One `Session` serves the whole request, and `with` closes it at the end, whatever happens."
+  - line: 20
+    note: "`flush()` sends the `INSERT` inside the open transaction. Nothing is permanent until `commit()`."
+  - line: 22
+    note: "Committing per row makes each row permanent on its own, so a later failure can't undo it."
+  - line: 26
+    note: "The repeated email raises `IntegrityError`, and `rollback()` undoes every row since the last commit."
+  - line: 31
+    note: "Per row, two rows stayed saved and the import is half done. Committing once saved nothing, so the fixed file can be imported again."
+practice_scenario:
+  domain: school library import
+  story:
+    label: illustrative
+    text: |-
+      A school library imports book barcodes in batches. A barcode that appears twice stops the import, and the librarian wants to know how many books stayed saved.
+  task: |-
+    Write `saved_after_import(rows, commit_every)`. Rows are added in order, and a row that repeats an earlier barcode fails, which rolls back every row since the last commit.
+
+    The import commits after every `commit_every` rows, or only once at the end when `commit_every` is 0. Return how many rows stay saved.
+  function:
+    name: saved_after_import
+    params: [rows, commit_every]
+  starter: |-
+    def saved_after_import(rows, commit_every):
+        return len(set(rows))
+  tests:
+  - name: commit per row
+    args: [["b1", "b2", "b1", "b3"], 1]
+    expected: 2
+  - name: commit once
+    args: [["b1", "b2", "b1", "b3"], 0]
+    expected: 0
+  - name: commit every two rows
+    args: [["b1", "b2", "b3", "b4", "b2"], 2]
+    expected: 4
+  - name: no repeats, final commit saves all
+    args: [["b1", "b2", "b3"], 2]
+    expected: 3
+  - name: an empty file
+    args: [[], 0]
+    expected: 0
+  hints:
+  - "Keep a count of rows that a commit made permanent, apart from the rows added so far."
+  - "When no barcode repeats, the final commit saves every row."
+  solution: |-
+    def saved_after_import(rows, commit_every):
+        seen, saved = set(), 0
+        for count, row in enumerate(rows, start=1):
+            if row in seen:
+                return saved
+            seen.add(row)
+            if commit_every and count % commit_every == 0:
+                saved = count
+        return len(rows)
