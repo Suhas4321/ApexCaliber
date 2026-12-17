@@ -7,14 +7,12 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 8c, Phase 7 clean-up**, on `feat/phase7-genai-cleanup`, base `feat/phase7-genai-projects`:
-link the 3 unlinked Gen AI labs, move the MCP lab to the current protocol version, remove
-unsourced company names. Depends on 8b. Step 8b (Gen AI projects, module `genai-m13`) is done:
-PR #35.
+**Step 9a, Phase 8: Gen AI retrofit**, one Gen AI module per PR, stacked on 8c
+(`feat/phase7-genai-cleanup`). Step 8c (Phase 7 clean-up) is done: PR #36.
 
 ## NEXT
 
-**Step 9a, Phase 8: Gen AI retrofit**, one Gen AI module per PR, stacked on 8c.
+**Step 9b, Phase 8: DBMS retrofit and the 16 missing SQL problems**, one module per PR, stacked on the last 9a PR.
 
 ## THEN
 
@@ -42,6 +40,7 @@ PR #35.
 | 7w | Hash-seed check for traces (found during step 7i) | with a later step, where it fits | – | A worked program that iterates a `set` of strings gives a different trace order in each process, because string hashes are random per run. `build_lesson_traces.py --check` passed or failed by chance. Run the check under two `PYTHONHASHSEED` values in CI, or warn on set iteration in worked code | 4 |
 | 7y | Deterministic async traces (found during step 7c) | with a later step, where it fits | – | The parity check's `asyncio-event-loop-semaphore` case differs about 1 run in 6 under load: `asyncio.sleep(0.001)` wakes by real time, so the order of resume events in the trace changes. Give traced asyncio a virtual clock so traces don't depend on load | 4 |
 | 7z | Older backend prose (found during step 7b) | owner decision | – | 29 older backend lessons fail `prose_check` in their existing teaching text (base state). The owner rule says not to rewrite teaching text, so they are left as they are | – |
+| 8d | Invented numbers and resume names in Gen AI lab stories (found during step 8c) | owner decision | – | Lab stories and concept text state percentages with no source (fallback router: 99.99% and 99.95% uptime, "cut wasted error traffic by 95%"; embeddings: 40% of latency). The rule against changing numbers while editing wording kept them. Several Gen AI lab stories name WisdomBot, Drizz and FitLabs, which come from the owner's resume; kept. The GEPA lab credits Promptbreeder to Microsoft; it is archived in 9a anyway | – |
 | 9g | Plans only | `docs/plans-system-design-python-capstones` | the PR before it | Plans, not builds, for System Design, Python and Data, and capstones | 9f |
 
 **If a step is blocked:** it opens as a draft titled "BLOCKED: <why>". The next step is based on
@@ -82,6 +81,7 @@ edited each time a PR opens or a step finishes.
 | 7j | [#33](https://github.com/Suhas4321/ApexCaliber/pull/33) `feat/phase6-backend-v3-1-m9` | `feat/phase6-backend-v3-1-m8` | ready |
 | 8a | [#34](https://github.com/Suhas4321/ApexCaliber/pull/34) `feat/phase7-genai-incidents-projects` | `feat/phase6-backend-v3-1-m9` | ready |
 | 8b | [#35](https://github.com/Suhas4321/ApexCaliber/pull/35) `feat/phase7-genai-projects` | `feat/phase7-genai-incidents-projects` | ready |
+| 8c | [#36](https://github.com/Suhas4321/ApexCaliber/pull/36) `feat/phase7-genai-cleanup` | `feat/phase7-genai-projects` | ready |
 
 ## Log
 
@@ -116,9 +116,11 @@ edited each time a PR opens or a step finishes.
 - 03:51 UTC 17 Dec: step 8a PR opened, #34, base `feat/phase6-backend-v3-1-m9`, ready. Gen AI M12 (incidents), a new module with four v3.1 lessons: agent loop with no exit, embedding model mismatch, lost reducer, pgvector filter. Full checks: pytest 600 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. `/code-review`: 10 findings, 10 fixed. Step 8 is split into 8a (incidents), 8b (projects) and 8c (clean-up). Step 8b starts now.
 - 04:05 UTC 17 Dec: CI image build fixed on the stack. The browser worker (`python.worker.ts`) bundles four backend runner files with `?raw` imports, but the Docker frontend stage copied only `frontend/`, so Vite failed on PRs #22 to #34. The Dockerfile now copies those four files (commit on `feat/phase4-browser-runner`, merged up through every branch above it). PRs #18 to #20 hit Docker Hub's rate limit (429), an outside service; their failed jobs were re-run once.
 - 04:30 UTC 17 Dec: step 8b PR opened, #35, base `feat/phase7-genai-incidents-projects`, ready. Gen AI M13 (projects), a new module with four v3.1 lessons: RAG service, streamed chat with memory, a model in an existing API, ingestion pipeline. Full checks: pytest 612 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. `/code-review`: 20 findings, 20 fixed. Step 8c starts now.
+- 04:55 UTC 17 Dec: step 8c built on `feat/phase7-genai-cleanup`: 3 Gen AI labs linked to lessons; the MCP lab moved to protocol revision 2026-07-28 (checked against modelcontextprotocol.io); unsourced company names removed from 4 lab stories, wording only. `/code-review`: 8 findings, 8 fixed; the main one was that the fallback router retried and failed over on a 400, against its own story and the lesson it now links to. Step 9a starts after the PR opens.
 
 ## Questions for the owner (so far)
 
 - The oauth2 lesson's older `deeper` text credits RFC 9700 with "revoke the tokens already issued for a code that is redeemed twice". That rule is in RFC 6749 section 4.1.2; I couldn't open RFC 9700 from here to see whether it repeats it. Keep, or cite RFC 6749 (and add it to the sources)?
 - Should practice-scenario runs count toward mastery? Today they are not recorded (ASSUMED for Phase 5).
+- Gen AI lab stories name WisdomBot, Drizz and FitLabs, and state percentages like "99.95% uptime" with no source. Keep them as your own resume examples, or relabel them as illustrative and drop the numbers? (THEN 8d)
 - Turn the browser runner on for the hosted site? Today both `/run` and `/browser-run` answer 503 there. A browser pass can be faked, so on the hosted site it would mark practice done without proving it.
