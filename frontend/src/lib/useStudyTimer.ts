@@ -49,10 +49,12 @@ export function studyTrackLabel(track: string): string {
   return CITADELS.some((c) => c.id === track) ? getCitadel(track).shortName : track
 }
 
-/** 0m, 12m, 1h 05m. Minutes only: the chip changes once a minute, not every second. */
+/** 0m, <1m, 12m, 2h, 1h 05m. Minutes only: the chip changes once a minute, not every second. */
 export function formatStudyTime(ms: number): string {
+  if (ms > 0 && ms < 60_000) return '<1m'
   const m = Math.floor(ms / 60_000)
-  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`
+  if (m < 60) return `${m}m`
+  return m % 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m / 60}h`
 }
 
 async function postBeats(beats: Beat[], keepalive = false) {
@@ -202,7 +204,8 @@ export function useStudyTimer(userId: string | null, pathname: string): StudyTim
 
     let lastState: string | null = null
     const tick = window.setInterval(() => {
-      t.tick()
+      // Re-read focus and visibility each second too, in case an event was missed (embedded panes, OS switches).
+      t.setSignals({ visible: document.visibilityState === 'visible', focused: document.hasFocus() })
       if (t.takeBookTimeout()) setBookTimedOut(true)
       const next = t.snapshot()
       // Say a state change once, politely; never read the clock out every second.
