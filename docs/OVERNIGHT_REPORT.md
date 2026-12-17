@@ -8,8 +8,8 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 ## NOW
 
 **Steps 7b to 7j, Phase 6: backend lessons to v3.1**, one local backend module per PR, each based
-on the PR before it. 7b (M1) is PR #25; 7c (M2, schemas) is PR #26. 7d (M3) is under way on
-`feat/phase6-backend-v3-1-m3`, base `feat/phase6-backend-v3-1-m2`. Then M4 to M9. M10 has only tier C lessons, which stay v3, so it gets
+on the PR before it. 7b (M1) is PR #25, 7c (M2) is PR #26, 7d (M3) is PR #27. 7e (M4) is under way
+on `feat/phase6-backend-v3-1-m4`, base `feat/phase6-backend-v3-1-m3`. Then M5 to M9. M10 has only tier C lessons, which stay v3, so it gets
 no PR; M11 is already v3.1. Depends on 7a.
 
 ## NEXT
@@ -71,6 +71,7 @@ edited each time a PR opens or a step finishes.
 | 7a | [#24](https://github.com/Suhas4321/ApexCaliber/pull/24) `feat/phase6-504-streaming` | `feat/phase5-lesson-v3-1` | ready |
 | 7b | [#25](https://github.com/Suhas4321/ApexCaliber/pull/25) `feat/phase6-backend-v3-1-m1` | `feat/phase6-504-streaming` | ready |
 | 7c | [#26](https://github.com/Suhas4321/ApexCaliber/pull/26) `feat/phase6-backend-v3-1-m2` | `feat/phase6-backend-v3-1-m1` | ready |
+| 7d | [#27](https://github.com/Suhas4321/ApexCaliber/pull/27) `feat/phase6-backend-v3-1-m3` | `feat/phase6-backend-v3-1-m2` | ready |
 
 ## Log
 
@@ -95,6 +96,7 @@ edited each time a PR opens or a step finishes.
 - 23:43 UTC: step 7b built on `feat/phase6-backend-v3-1-m1`: six M1 lessons in v3.1 (`headers` is tier C and stays v3), each worked program traced at build time and checked by a test. `/code-review`: 10 findings, 10 fixed. Checks: backend pytest 500 passed, 1 skipped; journey 194 pass; lint 116.
 - 23:53 UTC: step 7b PR opened, #25, base `feat/phase6-504-streaming`, ready. Full checks re-run after the review fixes: pytest 500 passed, 1 skipped; journey 194 pass; lint 116. Found on the way to 7c: the tracer compiles lesson and learner code with the engine file's `from __future__ import annotations`, so Pydantic models in traced code get string annotations and fail to build; the fix goes in step 7c. Step 7c (backend M2) starts now.
 - 00:31 UTC 17 Dec: step 7c PR opened, #26, base `feat/phase6-backend-v3-1-m1`, ready. Runner fix: traced and learner code keep real annotations (`dont_inherit=True`), with `typing` names kept in the practice sandbox. Full checks: pytest 515 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 1 timing flake (also on 7b, added to THEN as 7y). Step 7d (backend M3) starts now.
+- 01:00 UTC 17 Dec: step 7d PR opened, #27, base `feat/phase6-backend-v3-1-m2`, ready. Backend M3 in v3.1 (four lessons). Full checks: pytest 526 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7e (backend M4) starts now.
 
 ## Questions for the owner (so far)
 
