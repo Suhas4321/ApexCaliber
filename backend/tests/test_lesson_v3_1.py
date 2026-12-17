@@ -450,3 +450,67 @@ def test_m4_practice_runs_bad_answers_are_results(client, slug, code):
     r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
     assert r.status_code == 200, r.text
     assert r.json()["passed"] is False
+
+
+# ── step 7f: backend M5 (persistence) in v3.1 ──
+
+PERSISTENCE = CONTENT / "backend/m5-persistence"
+M5_V3_1 = ["transactions-acid", "lost-update-locking", "write-skew-isolation", "replication-read-your-writes",
+           "indexes-btree-lsm", "n-plus-one", "session-per-request"]
+
+
+def _m5_result(slug: str):
+    return _plain(json.loads(trace_path(PERSISTENCE / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_m5_worked_programs_end_with_the_results_the_lessons_describe():
+    # autocommit keeps the debit; one transaction rolls it back
+    assert _m5_result("transactions-acid") == {
+        "autocommit": ["failed: no wallet 'bne'", {"ana": 70, "ben": 0}],
+        "one transaction": ["failed: no wallet 'bne'", {"ana": 100, "ben": 0}]}
+    assert _m5_result("lost-update-locking") == {
+        "blind": {"units": 7, "codes": [200, 200]},
+        "atomic": {"units": 9, "codes": [200, 200]},
+        "optimistic": {"units": 7, "codes": [200, 409]}}
+    assert _m5_result("write-skew-isolation") == {
+        "snapshot": {"log": {"ana": "committed", "ben": "committed"}, "on call": 0},
+        "serializable": {"log": {"ana": "committed", "ben": "aborted, retried"}, "on call": 1}}
+    assert _m5_result("replication-read-your-writes") == {
+        "plain": ["follower", "Sam"], "token": ["leader", "Sam Lee"], "caught up": ["follower", "Sam Lee"]}
+    plans = _m5_result("indexes-btree-lsm")
+    assert plans["email ="].startswith("SEARCH users USING INDEX by_email")
+    assert plans["lower(email) ="] == plans["LIKE '%...'"] == plans["active only"] == "SCAN users"
+    assert plans["tenant, active"].startswith("SEARCH users USING INDEX by_tenant")
+    assert plans["covered"].startswith("SEARCH users USING COVERING INDEX by_tenant")
+    # 1 + 5 lazy loads, against 1 + 1 with selectinload
+    assert _m5_result("n-plus-one") == {"lazy": {"items": [1] * 5, "queries": 6},
+                                        "eager": {"items": [1] * 5, "queries": 2}}
+    assert _m5_result("session-per-request") == {
+        "commit per row": ["409 duplicate", ["a@example.com", "b@example.com"]],
+        "commit once": ["409 duplicate", []]}
+
+
+@pytest.mark.parametrize("slug", M5_V3_1)
+def test_m5_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((PERSISTENCE / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("transactions-acid", ""),                                                                   # empty code
+    ("replication-read-your-writes", "def choose(followers, min_position):\n    return 'フォロワー'"),  # non-ASCII
+    ("lost-update-locking", "def replay(qty, version, writes):\n    return qty + 'x'"),            # TypeError
+    ("n-plus-one", "def query_count(parents, collections, strategy):\n    return 1 / 0"),          # ZeroDivisionError
+    ("indexes-btree-lsm", "def usable_columns(index, equal, ranged)\n    return 0"),             # SyntaxError
+])
+def test_m5_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((PERSISTENCE / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
