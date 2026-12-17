@@ -176,3 +176,107 @@ deeper:
   minutes: 2
   text: |-
     **Event sourcing** records every state change in an append-only event log rather than updating rows in place. **CQRS** splits the write log from derived read tables or materialized views built by replaying those events asynchronously.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: shop dashboard
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example. Asha has orders worth 150 and Ben 150, and the dashboard shows each customer's total.
+
+      SQLite has no materialized views, so a copied table stands in for one: a stored snapshot of the totals.
+  goal: "Compare a view with a stored snapshot after a new order, then refresh the snapshot."
+  code: |-
+    import sqlite3
+
+    TOTALS = ("SELECT customer, SUM(amount) AS total FROM orders"
+              " GROUP BY customer")
+    READ = " ORDER BY customer"
+
+    def rows(db, name):
+        sql = f"SELECT customer, total FROM {name}" + READ
+        return [list(r) for r in db.execute(sql)]
+
+    def main():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE orders"
+                   " (customer TEXT, amount INT)")
+        db.executemany("INSERT INTO orders VALUES (?, ?)",
+                       [("Asha", 150), ("Ben", 150)])
+        db.execute("CREATE VIEW spend AS " + TOTALS)
+        db.execute("CREATE TABLE snapshot AS " + TOTALS)
+        db.execute("INSERT INTO orders VALUES ('Ben', 200)")
+        view, stale = rows(db, "spend"), rows(db, "snapshot")
+        db.execute("DELETE FROM snapshot")
+        db.execute("INSERT INTO snapshot " + TOTALS)
+        return [view, stale, rows(db, "snapshot")]
+  walkthrough:
+  - line: 17
+    note: "A view stores the query, not its result, and runs it again on every read."
+  - line: 18
+    note: "The snapshot stores the result now: Asha 150, Ben 150. This is what a materialized view does."
+  - line: 20
+    note: "After Ben's new order of 200, the view shows 350 for Ben. The snapshot still shows 150."
+  - line: 22
+    note: "Rebuilding the snapshot plays the part of PostgreSQL's REFRESH MATERIALIZED VIEW: now it shows 350 too."
+practice_scenario:
+  domain: game leaderboard
+  story:
+    label: illustrative
+    text: |-
+      A game shows a leaderboard of each player's total score. It was built once as a copied table when the season started.
+
+      Scores posted later never show up on the board.
+  task: |-
+    Fix the SQL in `leaderboard(scores, later)`. Each score is `[player, points]`. `scores` are loaded first, the board is created, and then `later` scores are added.
+
+    Make the board always current. Return `[player, total]` rows sorted by total, highest first, then by player.
+  function:
+    name: leaderboard
+    params: [scores, later]
+  starter: |-
+    import sqlite3
+
+    def leaderboard(scores, later):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE scores (player TEXT, points INT)")
+        db.executemany("INSERT INTO scores VALUES (?, ?)", scores)
+        db.execute("CREATE TABLE board AS SELECT player,"
+                   " SUM(points) AS total FROM scores"
+                   " GROUP BY player")
+        db.executemany("INSERT INTO scores VALUES (?, ?)", later)
+        rows = db.execute("SELECT player, total FROM board"
+                          " ORDER BY total DESC, player")
+        return [list(row) for row in rows]
+  tests:
+  - name: "a later score counts"
+    args: [[["ana", 5]], [["ana", 3]]]
+    expected: [["ana", 8]]
+  - name: "a new player appears"
+    args: [[["ana", 5]], [["raj", 9]]]
+    expected: [["raj", 9], ["ana", 5]]
+  - name: "ties sort by name"
+    args: [[["raj", 4], ["ana", 4]], []]
+    expected: [["ana", 4], ["raj", 4]]
+  - name: "nothing scored yet"
+    args: [[], []]
+    expected: []
+  hints:
+  - "`CREATE TABLE ... AS SELECT` copies the result once, so later scores never reach it."
+  - "Make `board` a view with `CREATE VIEW board AS SELECT ...`, which runs the query on every read."
+  solution: |-
+    import sqlite3
+
+    def leaderboard(scores, later):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE scores (player TEXT, points INT)")
+        db.executemany("INSERT INTO scores VALUES (?, ?)", scores)
+        db.execute("CREATE VIEW board AS SELECT player,"
+                   " SUM(points) AS total FROM scores"
+                   " GROUP BY player")
+        db.executemany("INSERT INTO scores VALUES (?, ?)", later)
+        rows = db.execute("SELECT player, total FROM board"
+                          " ORDER BY total DESC, player")
+        return [list(row) for row in rows]

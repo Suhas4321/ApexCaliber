@@ -177,3 +177,128 @@ resources:
   kind: docs
   level: beginner
   minutes: 5
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: online shop orders
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example. The wide order table is split so each fact has one home: customers, products, orders and order lines.
+
+      The program changes Asha's email once, deletes Ben's order and adds a Ruler that nobody has bought.
+  goal: "Show that after the split, one update, one delete and one insert each touch one fact."
+  code: |-
+    import sqlite3
+
+    SCHEMA = """
+    CREATE TABLE customers (id INT PRIMARY KEY, name, email);
+    CREATE TABLE products (id INT PRIMARY KEY, name, price);
+    CREATE TABLE orders (id INT PRIMARY KEY, customer_id INT);
+    CREATE TABLE order_items (order_id INT, product_id INT);"""
+    DATA = {"customers": [(1, "Asha", "asha@example.com"),
+                          (2, "Ben", "ben@example.com"),
+                          (3, "Chen", "chen@example.com")],
+            "products": [(7, "Pen", 10), (8, "Book", 50)],
+            "orders": [(1, 1), (2, 1), (3, 2), (4, 3)],
+            "order_items": [(1, 7), (2, 8), (3, 7), (4, 7)]}
+    JOIN = ("SELECT c.name, c.email, p.name, p.price"
+            " FROM order_items i JOIN orders o ON o.id = i.order_id"
+            " JOIN customers c ON c.id = o.customer_id"
+            " JOIN products p ON p.id = i.product_id ORDER BY o.id")
+
+    def main():
+        db = sqlite3.connect(":memory:")
+        db.executescript(SCHEMA)
+        for table, data in DATA.items():
+            qs = ", ".join("?" * len(data[0]))
+            db.executemany(f"INSERT INTO {table} VALUES ({qs})",
+                           data)
+        db.execute("UPDATE customers SET email = ? WHERE id = 1",
+                   ["asha.new@example.com"])
+        joined = [list(r) for r in db.execute(JOIN)]
+        db.execute("DELETE FROM order_items WHERE order_id = 3")
+        db.execute("INSERT INTO products VALUES (9, 'Ruler', 5)")
+        ben = db.execute("SELECT name FROM customers WHERE id = 2")
+        return [joined, ben.fetchone()[0]]
+  walkthrough:
+  - line: 4
+    note: "Each table holds one kind of fact. A customer's email is stored in one row of `customers`."
+  - line: 26
+    note: "Asha's email changes in exactly one row."
+  - line: 28
+    note: "The join rebuilds the wide view, and both of Asha's lines show the new email."
+  - line: 29
+    note: "Deleting Ben's order line touches only `order_items`."
+  - line: 30
+    note: "A Ruler can be stored with no order at all."
+  - line: 31
+    note: "Ben is still in `customers`. All three anomalies are gone."
+practice_scenario:
+  domain: school courses
+  story:
+    label: illustrative
+    text: |-
+      A school exported enrolments as one wide list: student, course code and course title. The title depends only on the course code, so it repeats on every row.
+
+      The new `courses` table should hold each title once, but loading it crashes.
+  task: |-
+    Fix the SQL in `split_courses(rows)`. Each row is `[student, code, title]`, and a code always has the same title.
+
+    Fill `courses` with each course once and `enrolments` with every row. Return `[courses, count]`, where `courses` is `[code, title]` sorted by code and `count` is the number of enrolments.
+  function:
+    name: split_courses
+    params: [rows]
+  starter: |-
+    import sqlite3
+
+    def split_courses(rows):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE wide (student, code, title)")
+        db.executemany("INSERT INTO wide VALUES (?, ?, ?)", rows)
+        db.execute("CREATE TABLE courses"
+                   " (code TEXT PRIMARY KEY, title TEXT)")
+        db.execute("CREATE TABLE enrolments (student, code)")
+        db.execute("INSERT INTO courses"
+                   " SELECT code, title FROM wide")
+        db.execute("INSERT INTO enrolments SELECT student, code"
+                   " FROM wide")
+        courses = db.execute("SELECT code, title FROM courses"
+                             " ORDER BY code")
+        count = db.execute("SELECT COUNT(*) FROM enrolments")
+        return [[list(c) for c in courses], count.fetchone()[0]]
+  tests:
+  - name: "one course, two students"
+    args: [[["Ana", "M1", "Maths"], ["Raj", "M1", "Maths"]]]
+    expected: [[["M1", "Maths"]], 2]
+  - name: "two courses"
+    args: [[["Ana", "M1", "Maths"], ["Ana", "A2", "Art"], ["Raj", "M1", "Maths"]]]
+    expected: [[["A2", "Art"], ["M1", "Maths"]], 3]
+  - name: "each course once already"
+    args: [[["Ana", "M1", "Maths"]]]
+    expected: [[["M1", "Maths"]], 1]
+  - name: "no rows"
+    args: [[]]
+    expected: [[], 0]
+  hints:
+  - "Copying every row's title tries to store the same course twice, and the primary key refuses the second copy."
+  - "Use `SELECT DISTINCT code, title` so each course goes into `courses` once."
+  solution: |-
+    import sqlite3
+
+    def split_courses(rows):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE wide (student, code, title)")
+        db.executemany("INSERT INTO wide VALUES (?, ?, ?)", rows)
+        db.execute("CREATE TABLE courses"
+                   " (code TEXT PRIMARY KEY, title TEXT)")
+        db.execute("CREATE TABLE enrolments (student, code)")
+        db.execute("INSERT INTO courses"
+                   " SELECT DISTINCT code, title FROM wide")
+        db.execute("INSERT INTO enrolments SELECT student, code"
+                   " FROM wide")
+        courses = db.execute("SELECT code, title FROM courses"
+                             " ORDER BY code")
+        count = db.execute("SELECT COUNT(*) FROM enrolments")
+        return [[list(c) for c in courses], count.fetchone()[0]]

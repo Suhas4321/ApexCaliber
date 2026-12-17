@@ -166,3 +166,128 @@ resources:
   kind: docs
   level: beginner
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: news feed
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example. Each post stores a copy of its comment count, so the feed doesn't count comments on every read.
+
+      The program adds two comments and keeps the copy in step, then a careless delete forgets it.
+  goal: "See a cached counter drift when one code path forgets it, and stay right when every write updates it."
+  code: |-
+    import sqlite3
+
+    def counts(db):
+        copy = db.execute("SELECT comment_count FROM posts"
+                          " WHERE id = 1").fetchone()[0]
+        real = db.execute("SELECT COUNT(*) FROM comments"
+                          " WHERE post_id = 1").fetchone()[0]
+        return [copy, real]
+
+    def add_comment(db, comment_id):
+        with db:
+            db.execute("INSERT INTO comments VALUES (?, 1)",
+                       (comment_id,))
+            db.execute("UPDATE posts SET comment_count ="
+                       " comment_count + 1 WHERE id = 1")
+
+    def main():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE posts (id INT, comment_count INT)")
+        db.execute("CREATE TABLE comments (id INT, post_id INT)")
+        db.execute("INSERT INTO posts VALUES (1, 0)")
+        add_comment(db, 10)
+        add_comment(db, 11)
+        before = counts(db)
+        db.execute("DELETE FROM comments WHERE id = 11")
+        after = counts(db)
+        return [before, after]
+  walkthrough:
+  - line: 6
+    note: "`counts` reads the stored copy and counts the real rows, so the two can be compared."
+  - line: 11
+    note: "The comment and the counter change in one transaction: both happen or neither does."
+  - line: 24
+    note: "After two comments added this way, the copy and the count agree: 2 and 2."
+  - line: 25
+    note: "This delete forgets the counter. Nothing fails."
+  - line: 26
+    note: "The page would still show 2, but only 1 comment exists. The copy has drifted from the truth."
+practice_scenario:
+  domain: video likes
+  story:
+    label: illustrative
+    text: |-
+      A video site stores each like as a row and also keeps `like_count` on the video, so the page loads fast.
+
+      After people unlike videos, the shown count is too high.
+  task: |-
+    Fix `apply(events)`. Each event is `["like", user]` or `["unlike", user]` for video 1, in order, and an unlike always follows that user's like.
+
+    Keep the like rows and `like_count` in step, changing both in one transaction. Return `[like_count, rows]`, where `rows` is the number of like rows.
+  function:
+    name: apply
+    params: [events]
+  starter: |-
+    import sqlite3
+
+    def apply(events):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE videos (id INT, like_count INT)")
+        db.execute("CREATE TABLE likes (video_id INT, user TEXT)")
+        db.execute("INSERT INTO videos VALUES (1, 0)")
+        for kind, user in events:
+            with db:
+                if kind == "like":
+                    db.execute("INSERT INTO likes VALUES (1, ?)",
+                               (user,))
+                    db.execute("UPDATE videos SET like_count ="
+                               " like_count + 1 WHERE id = 1")
+                else:
+                    db.execute("DELETE FROM likes WHERE user = ?",
+                               (user,))
+        copy = db.execute("SELECT like_count FROM videos")
+        rows = db.execute("SELECT COUNT(*) FROM likes")
+        return [copy.fetchone()[0], rows.fetchone()[0]]
+  tests:
+  - name: "likes only"
+    args: [[["like", "ana"], ["like", "raj"]]]
+    expected: [2, 2]
+  - name: "an unlike lowers the count"
+    args: [[["like", "ana"], ["unlike", "ana"]]]
+    expected: [0, 0]
+  - name: "mixed events stay in step"
+    args: [[["like", "ana"], ["like", "raj"], ["unlike", "ana"], ["like", "mo"]]]
+    expected: [2, 2]
+  - name: "no events"
+    args: [[]]
+    expected: [0, 0]
+  hints:
+  - "Every write to `likes` must also change `like_count`, and the unlike branch doesn't."
+  - "Work out `step` as 1 or -1 and run one `UPDATE` after either branch, inside the same `with db:`."
+  solution: |-
+    import sqlite3
+
+    def apply(events):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE videos (id INT, like_count INT)")
+        db.execute("CREATE TABLE likes (video_id INT, user TEXT)")
+        db.execute("INSERT INTO videos VALUES (1, 0)")
+        for kind, user in events:
+            step = 1 if kind == "like" else -1
+            with db:
+                if kind == "like":
+                    db.execute("INSERT INTO likes VALUES (1, ?)",
+                               (user,))
+                else:
+                    db.execute("DELETE FROM likes WHERE user = ?",
+                               (user,))
+                db.execute("UPDATE videos SET like_count ="
+                           " like_count + ? WHERE id = 1", (step,))
+        copy = db.execute("SELECT like_count FROM videos")
+        rows = db.execute("SELECT COUNT(*) FROM likes")
+        return [copy.fetchone()[0], rows.fetchone()[0]]
