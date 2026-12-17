@@ -7,7 +7,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9c, Phase 8: Python and Data retrofit, world 15** on `feat/phase8-python-data-w15`, stacked on world 14. The 5 file processing labs (flatten nested JSON, PDF text chunker, resilient CSV stream, safe JSON path resolver, XML pruner) were run through the real practical runner: each solution passes, each starter fails, every drill solution passes, and 10 classic wrong answers fail. 7 of them passed at first, so each lab got one new test and the JSON resolver two (none removed or changed). Every traced test fits the 200-step learner cap and is the same under PYTHONHASHSEED 1, 2 and 3. A new test file proves bad input (empty code, non-ASCII data, wrong types) never gives a 500. No text needed a fix; 7 owner questions in HANDOFF § 4.46.
+**Step 9c, Phase 8: Python and Data retrofit, world 16** on `feat/phase8-python-data-w16`, stacked on world 15. The 6 pandas labs (boolean `.loc` filter, cleaning and median imputation, groupby leaderboard, three-table merge, dense rank per department, merge plus p95) were run through the real practical runner on pandas 3.1.2: each solution passes, each starter fails, every drill solution passes, and 16 classic wrong answers fail. 7 of them passed at first, so 5 labs got 6 new tests (none removed or changed). Every traced test fits the 200-step learner cap and is the same under PYTHONHASHSEED 1, 2 and 3. A new test file proves bad input (empty code, non-ASCII data, wrong types) never gives a 500. One text fix for pandas 3 (the cleaning lab named `SettingWithCopyWarning`, which pandas 3 no longer has); the p95 lab still sorts with `inplace=True`, deprecated in pandas 3.1 but working. 7 owner questions in HANDOFF § 4.47.
 
 ## NEXT
 
@@ -112,6 +112,7 @@ edited each time a PR opens or a step finishes.
 | 9c-w13 | Python and Data w13 PR (number in the Overnight PR list) `feat/phase8-python-data-w13` | `feat/phase8-dbms-sql-analytical` | ready |
 | 9c-w14 | Python and Data w14 PR (number in the Overnight PR list) `feat/phase8-python-data-w14` | `feat/phase8-python-data-w13` | ready |
 | 9c-w15 | Python and Data w15 PR (number in the Overnight PR list) `feat/phase8-python-data-w15` | `feat/phase8-python-data-w14` | ready |
+| 9c-w16 | Python and Data w16 PR (number in the Overnight PR list) `feat/phase8-python-data-w16` | `feat/phase8-python-data-w15` | ready |
 
 ## Log
 
