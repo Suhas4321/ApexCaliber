@@ -159,3 +159,113 @@ deeper:
     The 2020 RAG paper paired a model's **parametric** memory, the knowledge stored in its weights, with a **non-parametric** memory: a dense vector index of Wikipedia, searched by a neural retriever. The paper named giving sources and updating knowledge as open problems for weights-only models.
 
     That split is the whole idea. Weights hold skills and general knowledge; the index holds facts you can change, filter and cite.
+
+format: v3.1
+worked_scenario:
+  domain: support knowledge plan
+  story:
+    label: illustrative
+    text: |-
+      A support bot needs three things. There is a 12-page refund policy and the 2,000-page help centre from this lesson's example. There is also the team's tone, shown in 3,000 pages of past chats.
+
+      The page counts are made up. The program applies the lesson's first cut to each and counts the knowledge tokens sent with every question.
+  goal: Choose prompt, RAG or fine-tuning for each case with the lesson's first cut, and compare the tokens sent per question.
+  code: |-
+    TOKENS_PER_PAGE = 200_000 // 500  # Anthropic's rough rate
+    PROMPT_LIMIT = 200_000
+    TOP_K, CHUNK_TOKENS = 5, 400
+
+    def choose(pages, need):
+        if pages * TOKENS_PER_PAGE <= PROMPT_LIMIT:
+            return "prompt"
+        if need == "facts":
+            return "RAG"
+        return "fine-tune"
+
+    def tokens_per_question(pages, approach):
+        if approach == "prompt":
+            return pages * TOKENS_PER_PAGE
+        if approach == "RAG":
+            return TOP_K * CHUNK_TOKENS
+        return 0  # the behaviour is in the weights
+
+    CASES = [["refund policy", 12, "facts"],
+             ["help centre", 2_000, "facts"],
+             ["support tone", 3_000, "behaviour"]]
+
+    def main():
+        plan = []
+        for name, pages, need in CASES:
+            whole = pages * TOKENS_PER_PAGE
+            approach = choose(pages, need)
+            sent = tokens_per_question(pages, approach)
+            plan.append([name, whole, approach, sent])
+        return plan
+  walkthrough:
+  - line: 1
+    note: 500 pages per 200,000 tokens is 400 tokens a page, the rough rate from Anthropic's write-up.
+  - line: 6
+    note: The first question is whether it all fits. The 12-page policy is 4,800 tokens, so it simply goes in the prompt.
+  - line: 8
+    note: The help centre is 800,000 tokens, too much for every question, and it is facts, so RAG.
+  - line: 17
+    note: A fine-tuned tone adds no knowledge tokens to each question; it was paid for once, in training.
+  - line: 28
+    note: RAG sends 2,000 tokens per question instead of 800,000. A tone that fitted in 500 pages would have gone in the prompt as examples.
+practice_scenario:
+  domain: museum audio guide
+  story:
+    label: illustrative
+    text: |-
+      A museum's audio guide answers visitors' questions. Some exhibits change every week, and some answers must cite the label text. The guide should also sound like the museum's own guides.
+
+      Write the planning rule the team agreed on.
+  task: |-
+    Write `plan(tokens, changes_per_month, needs_sources, needs_tone)` and return a list of approaches.
+
+    For the facts, if `tokens` is 0 there are none. Otherwise use `"RAG"` when the facts are over 200,000 tokens, change more than once a month, or need sources; if not, use `"prompt"`.
+
+    Then add `"fine-tune"` if `needs_tone` is true. The facts approach always comes first.
+  function:
+    name: plan
+    params: [tokens, changes_per_month, needs_sources, needs_tone]
+  starter: |-
+    def plan(tokens, changes_per_month, needs_sources, needs_tone):
+        if tokens > 200_000:
+            return ["RAG"]
+        return ["prompt"]
+  tests:
+  - name: small, stable, no sources
+    args: [150000, 0, false, false]
+    expected: ["prompt"]
+  - name: labels must be cited
+    args: [150000, 0, true, false]
+    expected: ["RAG"]
+  - name: large facts and the museum's tone
+    args: [800000, 0, false, true]
+    expected: ["RAG", "fine-tune"]
+  - name: exactly 200,000 tokens, changing weekly
+    args: [200000, 4, false, false]
+    expected: ["RAG"]
+  - name: exactly 200,000 tokens, changing monthly
+    args: [200000, 1, false, false]
+    expected: ["prompt"]
+  - name: tone only, no facts
+    args: [0, 0, false, true]
+    expected: ["fine-tune"]
+  hints:
+  - Build the list step by step. Decide the facts approach first, then append "fine-tune" if needed.
+  - Exactly 200,000 tokens still fits, and one change a month is not more than once.
+  - Check tokens == 0 first, so a tone-only guide gets no facts approach.
+  solution: |-
+    def plan(tokens, changes_per_month, needs_sources, needs_tone):
+        approaches = []
+        if tokens > 0:
+            if (tokens > 200_000 or changes_per_month > 1
+                    or needs_sources):
+                approaches.append("RAG")
+            else:
+                approaches.append("prompt")
+        if needs_tone:
+            approaches.append("fine-tune")
+        return approaches

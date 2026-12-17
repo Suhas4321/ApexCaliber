@@ -197,3 +197,116 @@ deeper:
     BM25 gives each query word a weight that is higher for rare words, then adds a term-frequency part that saturates (k1) and is normalised for document length (b). That is why one mention of "E42" in a short chunk scores well.
 
     Filters can run before search, inside it, or after it. After is simplest but can leave too few results, as with approximate vector indexes; before or inside is safer for permissions. Never rely on the model to ignore chunks the user may not see.
+
+format: v3.1
+worked_scenario:
+  domain: HR bot retrieval log
+  story:
+    label: illustrative
+    text: |-
+      Take the HR bot from this lesson's real-life story. Two searches return made-up ranked chunks, RRF merges them, a filter keeps only "HR policy" chunks, and made-up re-ranker scores pick the top 3.
+
+      D1 is the 2026 leave policy, wrongly tagged "Wiki". The program logs every stage and finds the first one that lost D1.
+  goal: Merge two ranked lists with RRF, log each stage, find where the answer chunk dropped out, then fix the tag and run again.
+  code: |-
+    K = 60
+    KEYWORD = ["D2", "D4", "D1", "D3"]  # made-up ranked results
+    VECTOR = ["D1", "D2", "D5", "D3"]
+    TAGS = {"D1": "Wiki", "D2": "HR policy", "D3": "HR policy",
+            "D4": "HR policy", "D5": "HR policy"}
+    RERANK = {"D1": .92, "D2": .7, "D3": .35, "D4": .3, "D5": .2}
+
+    def rrf(*ranked_lists):
+        scores = {}
+        for ranked in ranked_lists:
+            for rank, c in enumerate(ranked, start=1):
+                scores[c] = scores.get(c, 0) + 1 / (K + rank)
+        return sorted(scores, key=lambda c: -scores[c])
+
+    def stages(tag):
+        merged = rrf(KEYWORD, VECTOR)
+        kept = [c for c in merged if TAGS[c] == tag]
+        top = sorted(kept, key=lambda c: -RERANK[c])[:3]
+        return {"keyword": KEYWORD, "vector": VECTOR,
+                "merged": merged, "filtered": kept, "top 3": top}
+
+    def lost_at(log):
+        for stage, chunks in log.items():
+            if "D1" not in chunks:  # the 2026 policy
+                return stage
+
+    def main():
+        before = stages("HR policy")
+        TAGS["D1"] = "HR policy"  # fix the tag, not the filter
+        after = stages("HR policy")
+        return [before["merged"], lost_at(before),
+                before["top 3"], after["top 3"], lost_at(after)]
+  walkthrough:
+  - line: 12
+    note: Each list adds 1 ÷ (60 + rank). D1 is 3rd by keywords and 1st by vectors, so it scores 1/63 + 1/61 ≈ 0.0323, as in the lesson's example.
+  - line: 17
+    note: The filter keeps only "HR policy" chunks, so D1, tagged "Wiki", is dropped here.
+  - line: 18
+    note: The re-ranker orders the shortlist and the top 3 go to the model. Without D1, they hold only older policies.
+  - line: 24
+    note: The log is checked stage by stage. D1 is in both searches and in the merge, so the first stage without it is the filter.
+  - line: 29
+    note: The fix is the tag, not the filter. After it, D1 has the highest re-ranker score and comes first, and no stage loses it.
+practice_scenario:
+  domain: bookshop search
+  story:
+    label: illustrative
+    text: |-
+      An online bookshop merges three result lists: title keywords, description vectors and the shop's best-seller list. The team trusts title matches most, so each list gets a weight.
+
+      Write the weighted RRF merge.
+  task: |-
+    Write `fuse(lists, weights, k)`. Each list is ranked best first, and its weight is at the same position in `weights`. An item's rank is its position in a list, counting from 1.
+
+    Each list adds `weight / (k + rank)` to an item's score. If an item appears again later in the same list, ignore the later one.
+
+    Return `[item, score]` pairs with scores rounded to 4 decimals, highest score first. Break ties by the item's name, A to Z.
+  function:
+    name: fuse
+    params: [lists, weights, k]
+  starter: |-
+    def fuse(lists, weights, k):
+        scores = {}
+        for ranked in lists:
+            for rank, item in enumerate(ranked, start=1):
+                scores[item] = scores.get(item, 0) + 1 / (k + rank)
+        order = sorted(scores, key=lambda i: -scores[i])
+        return [[i, round(scores[i], 4)] for i in order]
+  tests:
+  - name: equal weights
+    args: [[["b1", "b2"], ["b2", "b3"]], [1, 1], 60]
+    expected: [["b2", 0.0325], ["b1", 0.0164], ["b3", 0.0161]]
+  - name: title matches count double
+    args: [[["b1", "b2"], ["b2", "b1"]], [2, 1], 60]
+    expected: [["b1", 0.0489], ["b2", 0.0487]]
+  - name: a tie is broken by name
+    args: [[["b2"], ["b1"]], [1, 1], 60]
+    expected: [["b1", 0.0164], ["b2", 0.0164]]
+  - name: a repeat in one list counts once
+    args: [[["b1", "b1", "b2"]], [1], 60]
+    expected: [["b1", 0.0164], ["b2", 0.0159]]
+  - name: a small k and an empty list
+    args: [[[], ["a"], ["b", "a"]], [1, 1, 1], 1]
+    expected: [["a", 0.8333], ["b", 0.5]]
+  hints:
+  - Loop over zip(lists, weights), so each list keeps its own weight.
+  - Keep a list of the items already seen in the current list, and skip them, but let the rank keep counting.
+  - Sort with key=lambda i:(-scores[i], i) to put high scores first and break ties by name.
+  solution: |-
+    def fuse(lists, weights, k):
+        scores = {}
+        for ranked, weight in zip(lists, weights):
+            seen = []
+            for rank, item in enumerate(ranked, start=1):
+                if item in seen:
+                    continue
+                seen.append(item)
+                gain = weight / (k + rank)
+                scores[item] = scores.get(item, 0) + gain
+        order = sorted(scores, key=lambda i: (-scores[i], i))
+        return [[i, round(scores[i], 4)] for i in order]
