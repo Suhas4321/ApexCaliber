@@ -1061,12 +1061,13 @@ def test_genai_m5_worked_programs_end_with_the_results_the_lessons_describe():
     assert _genai_retro_result(m5, "prompt-rag-finetune") == [
         ["refund policy", 4800, "prompt", 4800], ["help centre", 800000, "RAG", 2000],
         ["support tone", 1200000, "fine-tune", 0]]
-    # S7 is rejected; the retry is accepted on attempt 2; the prompt has 4 lines
+    # S7 is rejected; the retry is accepted on attempt 2; the prompt has 5 lines
     assert _genai_retro_result(m5, "rag-end-to-end") == [
-        4, "No. Opened software cannot be refunded [S2], even within the 30-day window [S1].", 2]
-    # the filter loses D1; after the tag fix D1 comes first and no stage loses it
+        5, "No. Opened software cannot be refunded [S2], even within the 30-day window [S1].", 2]
+    # the lesson's "Missing answer" ranks: D1 ties D2 and wins on name; the filter loses D1;
+    # after the tag fix D1 comes first and no stage loses it
     assert _genai_retro_result(m5, "hybrid-retrieval") == [
-        ["D2", "D1", "D3", "D4", "D5"], "filtered", ["D2", "D3", "D4"], ["D1", "D2", "D3"], None]
+        ["D1", "D2", "D3", "D4", "D5", "D6"], "filtered", ["D2", "D3", "D4"], ["D1", "D2", "D3"], None]
 
 
 def test_genai_m5_the_rules_are_what_change_the_outcome():
@@ -1085,6 +1086,7 @@ def test_genai_m5_the_rules_are_what_change_the_outcome():
     hy = _genai_retro_worked(m5, "hybrid-retrieval")
     assert hy["rrf"](["x"], ["y", "x"]) == ["x", "y"]                                 # found by both wins
     assert hy["lost_at"]({"keyword": ["D1"], "vector": []}) == "vector"
+    assert hy["main"]() == hy["main"]()                                              # the fix works on a copy
 
 
 @pytest.mark.parametrize("folder, slug", GENAI_RETRO_LESSONS)
