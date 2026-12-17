@@ -273,3 +273,109 @@ practice:
   labs:
     transfer: lab-retry-payout-client
     review: lab-retry-pr-claims
+format: v3.1
+worked_scenario:
+  domain: flight price partner
+  story:
+    label: illustrative
+    text: |-
+      A travel site asked a partner for flight prices. When the partner slowed down, every page retried three times at once, and the partner stayed down for longer.
+
+      The program below makes three calls with a retry policy: no retry on a 4xx, full-jitter backoff and a shared budget of 2 retries.
+  goal: "Three calls to a scripted partner: a 422, a timeout then 503 then 200, and a timeout once the budget is spent."
+  code: |-
+    import random
+    rng = random.Random(4)           # seeded, so the run repeats
+    budget = {"retries": 2}          # shared by every call
+    RETRYABLE = {"timeout", 429, 502, 503, 504}
+
+    def call(replies, tries=3, base=100, cap=800):
+        waits = []
+        for attempt in range(1, tries + 1):
+            status = replies.pop(0)  # one request to the partner
+            if status not in RETRYABLE:
+                break                # done, or a 4xx it can't fix
+            if attempt == tries or budget["retries"] == 0:
+                break                # out of tries or out of budget
+            budget["retries"] -= 1
+            ceiling = min(cap, base * 2 ** attempt)    # ms
+            waits.append(rng.randint(0, ceiling))      # full jitter
+        return {"status": status, "attempts": attempt,
+                "waits ms": waits}
+
+    def main():
+        return [call([422, 200]),
+                call(["timeout", 503, 200]),
+                call(["timeout", 200]),
+                budget["retries"]]
+
+  walkthrough:
+  - line: 4
+    note: "Timeouts, 429 and some 5xx replies may pass on a retry. A 4xx like 422 means the request itself is wrong, so it fails the same way again."
+  - line: 9
+    note: "Replies are scripted. `\"timeout\"` stands for the `TimeoutError` that `asyncio.wait_for` raises, so the run never waits."
+  - line: 12
+    note: "The loop stops after 3 tries or when the shared budget has no retries left, so a failing partner gets fewer extra requests."
+  - line: 15
+    note: "Full jitter: a random wait from 0 up to 200 ms, then 400 ms, capped at 800. The seeded `Random(4)` makes the waits repeat: 60 and 155 ms."
+  - line: 21
+    note: "The 422 stops after 1 attempt. The second call retries twice and gets 200. The third times out once and stops, as the budget is spent."
+practice_scenario:
+  domain: museum ticket partner
+  story:
+    label: illustrative
+    text: |-
+      A ticket site calls a museum's booking partner. When the partner struggles, the site must cap how many extra requests its retries add.
+  task: |-
+    Write `attempts_sent(calls, max_tries, budget)`. Each call is a list of scripted replies, a status code or `"timeout"`, used in order. Return how many requests all the calls send.
+
+    A call retries after `"timeout"`, `429` or a 5xx, and stops on any other reply. It also stops after `max_tries` requests, or when `budget`, shared by all calls, has no retries left; each retry uses one.
+  function:
+    name: attempts_sent
+    params: [calls, max_tries, budget]
+  starter: |-
+    def attempts_sent(calls, max_tries, budget):
+        sent = 0
+        for replies in calls:
+            for tries, reply in enumerate(replies, 1):
+                sent += 1
+                if reply == 200:
+                    break
+                if tries == max_tries or budget == 0:
+                    break
+                budget -= 1
+        return sent
+  tests:
+  - name: a 200 needs one request
+    args: [[[200]], 3, 5]
+    expected: 1
+  - name: a 4xx is not retried
+    args: [[[422, 200]], 3, 5]
+    expected: 1
+  - name: timeouts stop at max_tries
+    args: [[["timeout", "timeout", "timeout", "timeout"]], 3, 5]
+    expected: 3
+  - name: 429 and 503 are retried
+    args: [[[429, 503, 200]], 3, 5]
+    expected: 3
+  - name: the budget is shared
+    args: [[["timeout", 200], ["timeout", 200]], 3, 1]
+    expected: 3
+  - name: no calls
+    args: [[], 3, 5]
+    expected: 0
+  hints:
+  - "Retry only after `\"timeout\"`, `429` or a status from 500 to 599."
+  - "Count each request before you decide whether to retry, and take one from `budget` for each retry."
+  solution: |-
+    def attempts_sent(calls, max_tries, budget):
+        sent = 0
+        for replies in calls:
+            for tries, reply in enumerate(replies, 1):
+                sent += 1
+                retry = reply == "timeout" or reply == 429 or (
+                    isinstance(reply, int) and 500 <= reply < 600)
+                if not retry or tries == max_tries or budget == 0:
+                    break
+                budget -= 1
+        return sent
