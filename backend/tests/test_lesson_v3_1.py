@@ -935,8 +935,8 @@ def test_genai_m0_the_limits_are_what_change_the_outcome():
     assert tvi["infer"](model, "a") == "b"          # a tie keeps the word seen first
     assert tvi["infer"](model, "") == "?" and tvi["infer"](model, "日本") == "?"
     params = _genai_retro_worked("m0-start-here", "parameters")
-    assert params["fits"](7_000_000_000, "16-bit", 16, 2) is True
-    assert params["fits"](7_000_000_000, "16-bit", 15, 2) is False
+    assert params["fits"](7_000_000_000, "8-bit", 9, 2) is True       # an exact fit counts
+    assert params["fits"](7_000_000_000, "8-bit", 8, 2) is False
 
 
 @pytest.mark.parametrize("folder, slug", GENAI_RETRO_LESSONS)
