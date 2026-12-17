@@ -1666,7 +1666,7 @@ def test_dbms_m7_the_models_follow_the_rules_the_notes_give():
     assert not dl["has_cycle"]({"A": "B", "B": "C"}) and not dl["has_cycle"]({})
     vac = _dbms_retro_worked("m7-transactions", "vacuum")
     assert vac["trigger"](0) == 50 and vac["trigger"](10**10) == 100_000_000
-    assert vac["vacuum"]([[0, 1, 5], [0, 5, None]], oldest_open=5) == 0   # 5 can still see it
+    assert vac["vacuum"]([[0, 1, 5], [0, 5, None]], oldest_open=5) == 0   # 5 replaced it but is still open
     iso = _dbms_retro_worked("m7-transactions", "isolation-levels")
     assert iso["latest"]([[0, "a"], [2, "b"], [5, "c"]], 4) == "b"
 
