@@ -734,8 +734,9 @@ CLOUDFLARE_TRAP_BEFORE = (
 
 def test_company_list_fires_on_real_story_text():
     # No pending story names a company any more, so rule 1 is proved on a story that did: the old
-    # Cloudflare trap, put into a real pending-world story (world 12) with no source.
-    story = next(s for wid, _, c in DSA_QUESTIONS if wid == 12 for s in c.stories if not is_cited(s))
+    # Cloudflare trap, put into a real DSA story that has no source.
+    story = next((s for _, _, c in DSA_QUESTIONS for s in c.stories if not is_cited(s)), None)
+    assert story is not None, "no uncited DSA story left to carry the old Cloudflare trap"
     assert not COMPANY_RE.search(story_text(story))
     named = story.model_copy(update={"trap": CLOUDFLARE_TRAP_BEFORE})
     assert COMPANY_RE.findall(story_text(named)) == ["Cloudflare"]
