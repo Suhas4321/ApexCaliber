@@ -505,7 +505,9 @@ def get_stats(session: Session = Depends(get_session), user_id: str | None = Dep
     day_item_counts = {d: len(items) for d, items in day_items.items()}
     # From the first study-timer day on, a day needs 25 active minutes (study_streak.py).
     streak_dates = streak_days(session, user_id, active_dates) if user_id else active_dates
-    streak_info = calculate_streak_details(streak_dates, day_item_counts, today_date)
+    # Overclock days (5+ items) only show and earn freezes when the day itself counts.
+    streak_item_counts = {d: c for d, c in day_item_counts.items() if d in streak_dates}
+    streak_info = calculate_streak_details(streak_dates, streak_item_counts, today_date)
     streak = streak_info["streak"]
 
     # 140 days heatmap (20 weeks)

@@ -443,17 +443,25 @@ export class StudySync {
 // --- which track gets the time ----------------------------------------------------------------
 
 /** What's open, from the URL. The server has the last word on lessons and questions. */
+const decode = (segment: string) => {
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return segment // a malformed escape such as %E0 must never crash the page
+  }
+}
+
 export function studyContextFromPath(pathname: string): StudyContext {
   const path = pathname.replace(/\/+$/, '') || '/'
   if (/^\/tracks\/system-design(?:\/|$)/.test(path)) return { track: 'system_design' }
   let m = /^\/tracks\/([^/]+)\/([^/]+)$/.exec(path)
-  if (m && m[2] !== 'lessons') return { track: m[1], lessonId: decodeURIComponent(m[2]) }
+  if (m && m[2] !== 'lessons') return { track: m[1], lessonId: decode(m[2]) }
   m = /^\/tracks\/([^/]+)/.exec(path)
   if (m) return { track: m[1] }
   m = /^\/practice\/([^/]+)$/.exec(path)
-  if (m) return { track: 'dsa', questionSlug: decodeURIComponent(m[1]) }
+  if (m) return { track: 'dsa', questionSlug: decode(m[1]) }
   m = /^\/lesson\/([^/]+)$/.exec(path)
-  if (m) return { track: 'planning', lessonId: decodeURIComponent(m[1]) }
+  if (m) return { track: 'planning', lessonId: decode(m[1]) }
   m = /^\/mixed-review\/([^/]+)$/.exec(path)
   if (m) return { track: m[1] }
   if (path === '/private/resume') return { track: 'interview_prep' }

@@ -79,13 +79,11 @@ async function fetchToday(): Promise<StudySummaryToday | null> {
   }
 }
 
-function clientId(): string {
-  let id = sessionStorage.getItem('apex-study-client')
-  if (!id) {
-    id = crypto.randomUUID()
-    sessionStorage.setItem('apex-study-client', id)
-  }
-  return id
+/** A new id per page load: a duplicated tab copies sessionStorage, and two tabs sharing an id would
+ *  overwrite each other's minutes on the server. A refreshed tab's old rows go out via sendOrphans. */
+function newClientId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID() // secure contexts only
+  return `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
 }
 
 const clock = { mono: () => performance.now(), wall: () => Date.now() }
@@ -138,13 +136,10 @@ export function useStudyTimer(userId: string | null, pathname: string): StudyTim
 
   useEffect(() => {
     if (!userId) return
-    const id = clientId()
+    const id = newClientId()
     const t = new StudyTimer(clock, id, studyContextFromPath(window.location.pathname))
     timer.current = t
     const sync = new StudySync(t, { post: postBeats, mono: clock.mono })
-    try {
-      t.restore(JSON.parse(localStorage.getItem(rowsKey(userId, id)) ?? 'null')?.rows ?? null)
-    } catch { /* bad storage: start empty */ }
     if (localStorage.getItem(pausedKey(userId)) === '1') t.pause()
     t.setSignals({ visible: document.visibilityState === 'visible', focused: document.hasFocus() })
 
@@ -158,10 +153,10 @@ export function useStudyTimer(userId: string | null, pathname: string): StudyTim
       if (today) setBaseline({ server: today.by_track, localAt: { ...t.snapshot().todayByTrack } })
     }
     const flush = async (force = false) => {
-      if ((await sync.flush(force)) === 'sent') {
-        save()
-        await refreshBaseline()
-      }
+      const result = await sync.flush(force)
+      if (result === 'sent') save()
+      // Refresh only once nothing local is unsent, so the chip never subtracts time the server lacks.
+      if (result === 'sent' || result === 'idle') await refreshBaseline()
     }
     const flushOnExit = () => {
       const beats = t.beatsToSend()
@@ -173,9 +168,9 @@ export function useStudyTimer(userId: string | null, pathname: string): StudyTim
       const visible = document.visibilityState === 'visible'
       t.setSignals({ visible, focused: document.hasFocus() })
       if (!visible) flushOnExit()
-      else void refreshBaseline()
+      else void flush(true)
     }
-    const onFocus = () => { t.setSignals({ focused: true }); void refreshBaseline() }
+    const onFocus = () => { t.setSignals({ focused: true }); void flush(true) }
     const onBlur = () => t.setSignals({ focused: false })
     let lastInput = 0
     const onInput = () => {

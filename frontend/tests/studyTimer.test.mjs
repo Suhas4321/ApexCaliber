@@ -334,3 +334,8 @@ test('track from the URL', () => {
   assert.deepEqual(studyContextFromPath('/private/resume'), { track: 'interview_prep' })
   for (const p of ['/home', '/progress', '/essentials', '/finder', '/curriculum', '/']) assert.deepEqual(studyContextFromPath(p), { track: 'planning' })
 })
+
+test('a malformed URL escape never throws', () => {
+  assert.deepEqual(studyContextFromPath('/tracks/dsa/%E0'), { track: 'dsa', lessonId: '%E0' })
+  assert.deepEqual(studyContextFromPath('/practice/%'), { track: 'dsa', questionSlug: '%' })
+})

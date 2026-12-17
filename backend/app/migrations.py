@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy import Column, DateTime, Engine, MetaData, String, Table, inspect, select
+from sqlalchemy.exc import IntegrityError
 
 from app.models import StudyMinute, utcnow
 
@@ -67,8 +68,11 @@ def upgrade(engine: Engine) -> list[str]:
         if m.version in done:
             continue
         m.upgrade(engine)
-        with engine.begin() as conn:
-            conn.execute(schema_migrations.insert().values(version=m.version, applied_at=utcnow()))
+        try:
+            with engine.begin() as conn:
+                conn.execute(schema_migrations.insert().values(version=m.version, applied_at=utcnow()))
+        except IntegrityError:
+            continue  # another instance starting at the same moment recorded it first
         ran.append(m.version)
     return ran
 

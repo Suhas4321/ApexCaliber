@@ -274,6 +274,9 @@ def test_streak_rule_switches_to_25_minutes_from_the_first_timer_day(client: Tes
         slug = db.query(Question.slug).first()[0]
         for d in (1, 2, 3, 5):
             db.add(Submission(user_id=user, question_slug=slug, target="code", code="x", passed=False, passed_count=0, total_count=1, created_at=ist(d)))
+        # Day 5 also solves 5 different questions: once an "overclock" day, but under 25 minutes it must not count.
+        for other in [r[0] for r in db.query(Question.slug).limit(5)]:
+            db.add(Submission(user_id=user, question_slug=other, target="code", code="x", passed=True, passed_count=1, total_count=1, created_at=ist(5, 11)))
         def minutes(day: int, n: int, track: str = "dsa", start_h: int = 10):
             for i in range(n):
                 db.add(StudyMinute(user_id=user, minute_start=ist(day, start_h) + timedelta(minutes=i), client_id="c", track=track, item="", active_seconds=60))
@@ -299,3 +302,13 @@ def test_streak_rule_switches_to_25_minutes_from_the_first_timer_day(client: Tes
     week = {d["date"]: d for d in data["monthly_calendar"]}
     assert week["2025-06-05"]["status"] == "idle"
     assert week["2025-06-04"]["status"] == "active"
+
+
+def test_two_instances_starting_together_do_not_crash(scratch_engine, monkeypatch):
+    import app.migrations as migrations
+
+    assert migrations.upgrade(scratch_engine) == ["0001_study_minutes"]
+    # The second instance read "nothing applied" just before the first one wrote its row.
+    monkeypatch.setattr(migrations, "applied_versions", lambda _engine: set())
+    assert migrations.upgrade(scratch_engine) == []
+
