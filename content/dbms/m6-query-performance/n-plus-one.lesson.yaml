@@ -15,6 +15,8 @@ sources:
   url: https://www.postgresql.org/docs/current/using-explain.html
 - title: PostgreSQL docs, "Table Expressions (joins)"
   url: https://www.postgresql.org/docs/current/queries-table-expressions.html
+- title: 'Python docs, "sqlite3 — DB-API 2.0 interface for SQLite databases"'
+  url: https://docs.python.org/3/library/sqlite3.html
 
 question: "A page lists authors with their books. It is instant with 10 authors, but takes seconds with 500, and every logged query looks fast. What is going wrong?"
 
@@ -156,3 +158,105 @@ resources:
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: authors page
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example: 10 authors with 50 books, listed on one page. The data is made up.
+
+      The program loads the page twice, with a loop and with a join, and counts every statement it sends to SQLite with a trace callback. SQLite runs inside the program, so the time saved is small here. With a network between app and database, each statement is a round trip.
+  goal: "Count the statements a loop sends against a join, for the same page and the same rows."
+  code: |-
+    import sqlite3
+
+    BOOKS = "SELECT * FROM books WHERE author = ?"
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.executescript("""
+        CREATE TABLE authors (id INTEGER PRIMARY KEY);
+        CREATE TABLE books (author INT, title TEXT);
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL
+            SELECT i + 1 FROM n WHERE i < 50)
+        INSERT INTO books SELECT i % 10 + 1, 'B' || i FROM n;
+        INSERT INTO authors SELECT DISTINCT author FROM books;""")
+        sent = []
+        db.set_trace_callback(sent.append)  # logs each statement
+        return db, sent
+
+    def with_loop():
+        db, sent = setup()
+        rows = []
+        for (a,) in db.execute("SELECT id FROM authors").fetchall():
+            rows += db.execute(BOOKS, [a]).fetchall()
+        return [len(sent), len(rows)]
+
+    def with_join():
+        db, sent = setup()
+        rows = db.execute("SELECT b.* FROM authors a JOIN books b"
+                          " ON b.author = a.id").fetchall()
+        return [len(sent), len(rows)]
+
+    def main():
+        return [with_loop(), with_join()]
+  walkthrough:
+  - line: 15
+    note: "sqlite3 calls this for each statement SQLite actually runs. Plain SELECTs start no transaction here, so `sent` counts only the queries."
+  - line: 21
+    note: "One query fetches the 10 authors. Then the loop sends one more query for each author: the N in N+1."
+  - line: 27
+    note: "The join asks once for every author's books, and the database matches them up."
+  - line: 32
+    note: "The loop sent 11 statements and the join 1, as in the lesson's table. Both pages got the same 50 books."
+practice_scenario:
+  domain: photo album tags
+  story:
+    label: illustrative
+    text: |-
+      A photo app shows each album with its tags. The team replaced one query per album with a single LEFT JOIN, so albums with no tags still show.
+
+      The page now lists a tag called None under empty albums.
+  task: |-
+    Write `group_tags(rows)`. Each row comes from `albums LEFT JOIN tags`, sorted by album: `[album, tag]`, where `tag` is `None` for an album with no tags.
+
+    Return `[album, tags]` pairs in the order the albums first appear. `tags` lists that album's tags in row order, and is empty for an album whose only row has `None`.
+  function:
+    name: group_tags
+    params: [rows]
+  starter: |-
+    def group_tags(rows):
+        albums = {}
+        for album, tag in rows:
+            albums.setdefault(album, []).append(tag)
+        return [[album, tags] for album, tags in albums.items()]
+  tests:
+  - name: "two albums with tags"
+    args: [[["Goa", "beach"], ["Goa", "sunset"], ["Ooty", "tea"]]]
+    expected: [["Goa", ["beach", "sunset"]], ["Ooty", ["tea"]]]
+  - name: "an album with no tags"
+    args: [[["Goa", "beach"], ["Pune", null]]]
+    expected: [["Goa", ["beach"]], ["Pune", []]]
+  - name: "only empty albums"
+    args: [[["A", null], ["B", null]]]
+    expected: [["A", []], ["B", []]]
+  - name: "non-ASCII names"
+    args: [[["Café", "été"]]]
+    expected: [["Café", ["été"]]]
+  - name: "no rows"
+    args: [[]]
+    expected: []
+  hints:
+  - "A LEFT JOIN gives an album with no tags one row whose tag is NULL, which Python sees as None."
+  - "Create the album's list first, then add the tag only when it is not None."
+  solution: |-
+    def group_tags(rows):
+        albums = {}
+        for album, tag in rows:
+            tags = albums.setdefault(album, [])
+            if tag is not None:
+                tags.append(tag)
+        return [[album, tags] for album, tags in albums.items()]

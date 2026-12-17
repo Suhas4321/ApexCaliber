@@ -14,6 +14,8 @@ sources:
   url: https://www.postgresql.org/docs/current/using-explain.html
 - title: PostgreSQL docs, "EXPLAIN"
   url: https://www.postgresql.org/docs/current/sql-explain.html
+- title: 'SQLite docs, "EXPLAIN QUERY PLAN"'
+  url: https://www.sqlite.org/eqp.html
 
 question: "An endpoint got slow last week and three people each have a theory: missing index, too many joins, a busy server. How can the database tell you, in one command, what it actually did?"
 
@@ -159,3 +161,116 @@ resources:
   kind: tool
   level: builder
   minutes: 5
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: reading a query plan
+  story:
+    label: illustrative
+    text: |-
+      Take the plan from this lesson's example, copied from the PostgreSQL docs: four nodes, each with estimated rows, actual rows and loops. A second plan is made up: a scan where statistics expected 1 row and got 50,000.
+
+      The program reads both plans the way the lesson says: compare the estimate with the actual rows on each node. Then it asks SQLite for its plan for the same kind of join.
+  goal: "Find the nodes whose estimate is far from the actual rows, count what a looped node really returns, and read a join plan in SQLite."
+  code: |-
+    import sqlite3
+
+    DOCS = [["Nested Loop", 10, 10, 1],       # name, est, actual,
+            ["Bitmap Heap Scan", 10, 10, 1],  # loops
+            ["Bitmap Index Scan", 10, 10, 1],
+            ["Index Scan", 1, 1, 10]]
+    STALE = [["Seq Scan", 1, 50000, 1]]       # made up
+
+    def suspects(plan, factor=10):
+        bad = []
+        for name, est, actual, loops in plan:
+            ratio = max(est, actual) / max(min(est, actual), 1)
+            if ratio >= factor:
+                bad.append([name, est, actual])
+        return bad
+
+    def node_rows(plan):
+        return [actual * loops for _, _, actual, loops in plan]
+
+    def sqlite_plan():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE t1 (unique1 INT, unique2 INT)")
+        db.execute("CREATE TABLE t2 (unique2 INT PRIMARY KEY)")
+        sql = ("SELECT * FROM t1 JOIN t2 USING (unique2)"
+               " WHERE t1.unique1 < 10")
+        rows = db.execute("EXPLAIN QUERY PLAN " + sql).fetchall()
+        return [" ".join(row[3].split()[:2]) for row in rows]
+
+    def main():
+        return [suspects(DOCS), node_rows(DOCS), suspects(STALE),
+                sqlite_plan()]
+  walkthrough:
+  - line: 3
+    note: "The plan from the docs, top node first. Each node has the estimated rows, the actual rows and how many times it ran."
+  - line: 12
+    note: "Compare the estimate with the actual rows per run. A gap of 10 times or more means the planner's picture is wrong."
+  - line: 18
+    note: "Actual rows are per loop. The Index Scan returned 1 row in each of its 10 runs, so 10 rows in all."
+  - line: 24
+    note: "The same join shape in SQLite: filter t1, then look each row up in t2."
+  - line: 27
+    note: "The first record is the outer loop: scan t1. Then search t2 once per t1 row. SQLite's docs say every join is a nested loop."
+  - line: 30
+    note: "No node of the docs plan is off. The made-up scan is off by 50,000 times: a sign to refresh statistics."
+practice_scenario:
+  domain: ride app plan report
+  story:
+    label: illustrative
+    text: |-
+      A ride app's team pastes `EXPLAIN ANALYZE` nodes into a report tool. The tool flags the node with the worst estimate.
+
+      It keeps flagging an index scan that ran 200 times and was right on every run.
+  task: |-
+    Write `worst_node(plan)`. Each node is `[name, est_rows, actual_rows, loops]`, where `actual_rows` is the average per loop, as PostgreSQL prints it.
+
+    A node's error is the larger of `est_rows` and `actual_rows` divided by the smaller. Count a 0 as 1, and round down to a whole number.
+
+    Return `[name, error]` for the node with the largest error. On a tie, keep the first. Return `[]` for an empty plan.
+  function:
+    name: worst_node
+    params: [plan]
+  starter: |-
+    def worst_node(plan):
+        best = []
+        for name, est, actual, loops in plan:
+            total = actual * loops
+            error = max(est, total) // max(min(est, total), 1)
+            if not best or error > best[1]:
+                best = [name, error]
+        return best
+  tests:
+  - name: "a looped index scan is right"
+    args: [[["Hash Join", 50, 400, 1], ["Index Scan", 1, 1, 200]]]
+    expected: ["Hash Join", 8]
+  - name: "an overestimate"
+    args: [[["Seq Scan", 500, 2, 1], ["Sort", 2, 2, 1]]]
+    expected: ["Seq Scan", 250]
+  - name: "zero actual rows counts as 1"
+    args: [[["Index Scan", 40, 0, 1]]]
+    expected: ["Index Scan", 40]
+  - name: "a tie keeps the first"
+    args: [[["A", 1, 5, 1], ["B", 5, 1, 1]]]
+    expected: ["A", 5]
+  - name: "a nested loop's inner side"
+    args: [[["Nested Loop", 100, 120, 1], ["Index Scan", 2, 3, 100]]]
+    expected: ["Nested Loop", 1]
+  - name: "an empty plan"
+    args: [[]]
+    expected: []
+  hints:
+  - "PostgreSQL prints actual rows per loop, so compare them with the estimate as they are."
+  - "Multiplying by loops gives the node's total rows, which is not what the estimate describes."
+  solution: |-
+    def worst_node(plan):
+        best = []
+        for name, est, actual, loops in plan:
+            error = max(est, actual) // max(min(est, actual), 1)
+            if not best or error > best[1]:
+                best = [name, error]
+        return best

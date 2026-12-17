@@ -13,6 +13,12 @@ sources:
   url: https://www.postgresql.org/docs/current/planner-stats.html
 - title: PostgreSQL docs, "pg_stat_statements"
   url: https://www.postgresql.org/docs/current/pgstatstatements.html
+- title: 'PostgreSQL docs, "Row Estimation Examples"'
+  url: https://www.postgresql.org/docs/current/row-estimation-examples.html
+- title: 'SQLite docs, "ANALYZE"'
+  url: https://www.sqlite.org/lang_analyze.html
+- title: 'SQLite docs, "Database File Format"'
+  url: https://www.sqlite.org/fileformat2.html
 
 question: "You created the perfect index, yet EXPLAIN still shows a sequential scan. Is the planner broken, or is it making a choice you can explain?"
 
@@ -152,3 +158,99 @@ resources:
   kind: docs
   level: advanced
   minutes: 12
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: order status filter
+  story:
+    label: illustrative
+    text: |-
+      Take the lesson's puzzle: an index exists, yet the plan scans. Here a made-up orders table has 1,000 rows: 990 are shipped and 10 are open, with an index on status.
+
+      The program asks SQLite for its plan before and after `ANALYZE`. Then it reads the statistics SQLite stored, and counts the real matches.
+  goal: "See the planner change its choice once statistics exist, and read the numbers it based the choice on."
+  code: |-
+    import sqlite3
+
+    FILL = ("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL"
+            " SELECT i + 1 FROM n WHERE i < 1000)"
+            " INSERT INTO orders SELECT i, CASE WHEN i <= 990"
+            " THEN 'shipped' ELSE 'open' END, i FROM n")
+    ASK = "SELECT * FROM orders WHERE status = 'shipped'"
+
+    def plan(db):
+        row = db.execute("EXPLAIN QUERY PLAN " + ASK).fetchone()
+        return row[3].split()[0]          # SCAN or SEARCH
+
+    def main():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY,"
+                   " status TEXT, total INT)")
+        db.execute("CREATE INDEX idx_status ON orders (status)")
+        db.execute(FILL)
+        guess = plan(db)                  # no statistics yet
+        db.execute("ANALYZE")
+        stat = db.execute("SELECT stat FROM sqlite_stat1")
+        count = db.execute(ASK.replace("*", "COUNT(*)"))
+        return [guess, stat.fetchone()[0], plan(db),
+                count.fetchone()[0]]
+  walkthrough:
+  - line: 6
+    note: "Made-up data: 990 shipped orders and 10 open ones. The index on status exists from the start."
+  - line: 19
+    note: "With no statistics yet, SQLite picks a SEARCH using the index on status."
+  - line: 20
+    note: "ANALYZE gathers statistics about tables and indexes, and SQLite's planner uses them for later plans."
+  - line: 21
+    note: "sqlite_stat1 says the index has about 1,000 rows, and about 500 rows share each status value."
+  - line: 23
+    note: "Now each value looks like half the table, and SQLite picks a SCAN. Shipped matches 990 rows, so reading the table in order skips 990 index lookups."
+practice_scenario:
+  domain: library loans by branch
+  story:
+    label: illustrative
+    text: |-
+      A library's loans table has a branch column, and the planner's estimates for it look odd. Its statistics list the most common branches with their share of rows, and how many distinct branches there are.
+
+      The first estimator assumed every branch has the same share.
+  task: |-
+    Write `estimate(rows, mcv, n_distinct, value)`, the way PostgreSQL's docs describe it. `mcv` maps each most common value to its share of rows, such as `0.4`.
+
+    If `value` is in `mcv`, the estimate is `rows` times its share. Otherwise, share out what the common values leave, `1` minus their total, evenly over the other `n_distinct - len(mcv)` values.
+
+    Return the estimate rounded to a whole number. If no other values are left, return `0`.
+  function:
+    name: estimate
+    params: [rows, mcv, n_distinct, value]
+  starter: |-
+    def estimate(rows, mcv, n_distinct, value):
+        return round(rows / n_distinct)
+  tests:
+  - name: "the docs' common value"
+    args: [10000, {"CRAAAA": 0.003}, 676, "CRAAAA"]
+    expected: 30
+  - name: "a busy branch"
+    args: [10000, {"central": 0.5, "north": 0.2}, 12, "central"]
+    expected: 5000
+  - name: "a quiet branch shares the rest"
+    args: [10000, {"central": 0.5, "north": 0.2}, 12, "harbour"]
+    expected: 300
+  - name: "no common values"
+    args: [9000, {}, 3, "east"]
+    expected: 3000
+  - name: "every value is common"
+    args: [100, {"a": 0.6, "b": 0.4}, 2, "c"]
+    expected: 0
+  hints:
+  - "A value in the list has a known share, so the estimate is just rows times that share."
+  - "For any other value, take what the common values leave and split it evenly over the values not in the list."
+  solution: |-
+    def estimate(rows, mcv, n_distinct, value):
+        if value in mcv:
+            return round(rows * mcv[value])
+        others = n_distinct - len(mcv)
+        if others <= 0:
+            return 0
+        rest = 1 - sum(mcv.values())
+        return round(rows * rest / others)

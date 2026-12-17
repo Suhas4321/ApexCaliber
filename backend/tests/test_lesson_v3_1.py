@@ -1279,6 +1279,8 @@ DBMS_RETRO = {
     "m3-writing-data": ["writes", "constraints", "data-types"],
     "m4-schema-design": ["anomalies", "normal-forms", "denormalization", "modeling", "views"],
     "m5-storage-indexes": ["pages-heap", "btree", "composite-covering", "index-types", "index-costs"],
+    "m6-query-performance": ["explain", "planner-stats", "n-plus-one", "pagination",
+                             "connection-pooling"],
 }
 DBMS_RETRO_LESSONS = [(folder, slug) for folder, slugs in DBMS_RETRO.items() for slug in slugs]
 
@@ -1581,6 +1583,51 @@ def test_dbms_m5_practice_starters_fail_for_the_reason_the_lesson_teaches():
     assert starter("index-costs")([["idx_email", "unique"]], {}, []) == ["idx_email"]  # drops a rule
 
 
+
+def test_dbms_m6_worked_programs_end_with_the_results_the_lessons_describe():
+    m6 = "m6-query-performance"
+    # the docs' plan has no bad estimate; 1 row x 10 loops = 10; a stale estimate is flagged
+    assert _dbms_retro_result(m6, "explain") == [
+        [], [10, 10, 10, 10], [["Seq Scan", 1, 50000]], ["SCAN t1", "SEARCH t2"]]
+    # 990 shipped of 1000: an index search before ANALYZE, a full scan after it
+    assert _dbms_retro_result(m6, "planner-stats") == ["SEARCH", "1000 500", "SCAN", 990]
+    # the loop sends 1 + 10 queries, the join 1, for the same 50 books
+    assert _dbms_retro_result(m6, "n-plus-one") == [[11, 50], [1, 50]]
+    # after post 2 is deleted, OFFSET skips post 4; the keyset page does not
+    assert _dbms_retro_result(m6, "pagination") == [[1, 2, 3], [5, 6, 7], [4, 5, 6], ["SCAN", "SEARCH"]]
+    # 10 sessions against a cap of 8: 2 refused; transactions overlap at most 2 at a time
+    assert _dbms_retro_result(m6, "connection-pooling") == [10, 2, 2]
+
+
+def test_dbms_m6_the_helpers_follow_the_rules_the_notes_give():
+    ex = _dbms_retro_worked("m6-query-performance", "explain")
+    assert ex["suspects"]([["A", 10, 100, 1]]) == [["A", 10, 100]]      # exactly 10 times off is flagged
+    assert ex["suspects"]([["A", 10, 99, 1]]) == []
+    assert ex["suspects"]([["A", 5, 0, 1]]) == []                        # 0 actual rows counts as 1
+    assert ex["node_rows"]([["Index Scan", 1, 1, 10]]) == [10]           # per loop times loops
+    pool = _dbms_retro_worked("m6-query-performance", "connection-pooling")
+    assert pool["peak"]([(0, 1), (1, 2)]) == 1                          # an end frees its slot first
+    assert pool["peak"]([(0, 2), (1, 3)]) == 2
+    assert pool["peak"]([]) == 0
+
+
+def test_dbms_m6_practice_starters_fail_for_the_reason_the_lesson_teaches():
+    def starter(slug):
+        block = _dbms_retro("m6-query-performance", slug)["practice_scenario"]
+        ns: dict = {}
+        exec(block["starter"], ns)
+        return ns[block["function"]["name"]]
+    # multiplies by loops, so an accurate per-loop estimate looks 100 times off
+    assert starter("explain")([["Index Scan", 2, 3, 100]]) == ["Index Scan", 150]
+    # ignores the common values the planner keeps
+    assert starter("planner-stats")(10000, {"CRAAAA": 0.003}, 676, "CRAAAA") == 15
+    # keeps None as a tag for an album with no tags
+    assert starter("n-plus-one")([["Pune", None]]) == [["Pune", [None]]]
+    # compares only placed_at, so the order that ties the cursor is skipped
+    assert starter("pagination")([[1, 10], [1, 11], [1, 12]], [1, 11], 2) == []
+    # keeps statement mode for a SET, though statement mode is stricter
+    assert starter("connection-pooling")(["SET search_path = app"]) == ["session", "statement"]
+
 @pytest.mark.parametrize("folder, slug", DBMS_RETRO_LESSONS)
 def test_dbms_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _dbms_retro(folder, slug)
@@ -1622,6 +1669,13 @@ DBMS_RETRO_BAD = [
     ("m5-storage-indexes", "composite-covering", "def seek_columns(index, filters):\n    return index + 1"),  # TypeError
     ("m5-storage-indexes", "index-types", "def usable(indexes, query)\n    return -1"),     # SyntaxError
     ("m5-storage-indexes", "index-costs", "def drop_candidates(indexes, scans, keep):\n    while True:\n        pass"),  # never returns
+    ("m6-query-performance", "explain", ""),                                               # empty code
+    ("m6-query-performance", "n-plus-one", "def group_tags(rows):\n    return [['ñ', ['é']]]"),  # non-ASCII
+    ("m6-query-performance", "planner-stats", "def estimate(rows, mcv, n_distinct, value):\n"
+     "    return rows / 0"),                                                                  # ZeroDivisionError
+    ("m6-query-performance", "pagination", "def next_page(orders, cursor, size):\n    return orders + size"),  # TypeError
+    ("m6-query-performance", "connection-pooling", "def pool_modes(statements)\n    return []"),  # SyntaxError
+    ("m6-query-performance", "explain", "def worst_node(plan):\n    while True:\n        pass"),  # never returns
 ]
 
 

@@ -154,3 +154,112 @@ resources:
   kind: docs
   level: builder
   minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: event ticket API
+  story:
+    label: illustrative
+    text: |-
+      A ticket API runs as serverless functions, and each function keeps a database connection open for its whole 10-minute life. Here 10 made-up functions are open at once. Each runs two one-minute transactions, 5 minutes apart.
+
+      The program counts the server connections needed at the busiest moment in session mode and in transaction mode, against a made-up cap of 8.
+  goal: "Count the peak server connections in session mode and in transaction mode, and how many functions the cap of 8 refuses."
+  code: |-
+    CAP = 8
+
+    def peak(spans):
+        """Most spans open at the same minute. Ends sort first."""
+        events = [(start, 1) for start, end in spans]
+        events += [(end, -1) for start, end in spans]
+        now = best = 0
+        for minute, step in sorted(events):
+            now += step
+            best = max(best, now)
+        return best
+
+    def main():
+        sessions, transactions = [], []
+        for i in range(10):
+            sessions.append((0, 10))
+            m = i % 5
+            transactions.append((m, m + 1))
+            transactions.append((m + 5, m + 6))
+        held_for_session = peak(sessions)
+        held_for_transactions = peak(transactions)
+        refused = max(0, held_for_session - CAP)
+        return [held_for_session, refused, held_for_transactions]
+  walkthrough:
+  - line: 1
+    note: "A made-up cap, kept small so the trace stays short. The lesson's real default, max_connections, is typically 100."
+  - line: 8
+    note: "A sweep over start and end events. At the same minute an end (-1) sorts before a start (+1), so a span that ends frees its slot first."
+  - line: 16
+    note: "Session mode holds a server connection for the whole client connection, so every function holds one for all 10 minutes."
+  - line: 18
+    note: "Transaction mode holds one only during a transaction. Two functions share each value of i % 5, so two transactions overlap."
+  - line: 22
+    note: "10 sessions against a cap of 8 means 2 functions are refused, while the database is mostly idle."
+  - line: 23
+    note: "Session mode needs 10 server connections at its peak, transaction mode only 2. Sharing between transactions is what saves them."
+practice_scenario:
+  domain: job queue workers
+  story:
+    label: illustrative
+    text: |-
+      A team runs job queue workers behind PgBouncer and wants to pick a pool mode. Each worker sends the same statements over its connection.
+
+      Some workers wait on `LISTEN jobs`, and some set `search_path` when they connect.
+  task: |-
+    Write `pool_modes(statements)`. `statements` is the list of SQL statements one worker sends, and the first word of each says what it is (any case). Ignore blank statements.
+
+    Return the modes from the lesson's table that work for it, in the order `"session"`, `"transaction"`, `"statement"`.
+
+    Session mode always works. A `SET` or `LISTEN` statement rules out transaction and statement mode. A `BEGIN` statement also rules out statement mode.
+  function:
+    name: pool_modes
+    params: [statements]
+  starter: |-
+    def pool_modes(statements):
+        words = [s.split()[0].upper()
+                 for s in statements if s.strip()]
+        modes = ["session", "transaction", "statement"]
+        if "SET" in words or "LISTEN" in words:
+            modes.remove("transaction")
+        if "BEGIN" in words:
+            modes.remove("statement")
+        return modes
+  tests:
+  - name: "single statements only"
+    args: [["SELECT 1", "SELECT 2"]]
+    expected: ["session", "transaction", "statement"]
+  - name: "a transaction with BEGIN"
+    args: [["BEGIN", "UPDATE jobs SET done = 1", "COMMIT"]]
+    expected: ["session", "transaction"]
+  - name: "a lower-case set"
+    args: [["set search_path = app", "SELECT 1"]]
+    expected: ["session"]
+  - name: "a worker that listens"
+    args: [["LISTEN jobs"]]
+    expected: ["session"]
+  - name: "no statements"
+    args: [[]]
+    expected: ["session", "transaction", "statement"]
+  - name: "blank statements are ignored"
+    args: [["", "  ", "SELECT 1"]]
+    expected: ["session", "transaction", "statement"]
+  hints:
+  - "Statement mode is the strictest: anything that breaks transaction mode breaks it too."
+  - "Only the first word of a statement counts, so `UPDATE jobs SET done = 1` is an UPDATE."
+  solution: |-
+    def pool_modes(statements):
+        words = [s.split()[0].upper()
+                 for s in statements if s.strip()]
+        modes = ["session"]
+        if "SET" in words or "LISTEN" in words:
+            return modes
+        modes.append("transaction")
+        if "BEGIN" not in words:
+            modes.append("statement")
+        return modes
