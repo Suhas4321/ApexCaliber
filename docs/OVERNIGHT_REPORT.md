@@ -8,8 +8,8 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 ## NOW
 
 **Steps 7b to 7j, Phase 6: backend lessons to v3.1**, one local backend module per PR, each based
-on the PR before it. 7b (M1) is PR #25, 7c (M2) is PR #26, 7d (M3) is PR #27, 7e (M4) is PR #28, 7f (M5) is PR #29, 7g (M6) is PR #30, 7h (M7) is PR #31. 7i (M8) is under way
-on `feat/phase6-backend-v3-1-m8`, base `feat/phase6-backend-v3-1-m7`. Then M9. M10 has only tier C lessons, which stay v3, so it gets
+on the PR before it. 7b (M1) is PR #25, 7c (M2) is PR #26, 7d (M3) is PR #27, 7e (M4) is PR #28, 7f (M5) is PR #29, 7g (M6) is PR #30, 7h (M7) is PR #31, 7i (M8) is PR #32. 7j (M9) is under way
+on `feat/phase6-backend-v3-1-m9`, base `feat/phase6-backend-v3-1-m8`. M10 has only tier C lessons, which stay v3, so it gets
 no PR; M11 is already v3.1. Depends on 7a.
 
 ## NEXT
@@ -38,6 +38,7 @@ step 6 and stacks on the last step 7 branch.
 | 4b | SQL clause-by-clause traces (found during step 4) | with a later step, where it fits | – | Replace the SQL runner's three fixed steps with one step per clause | 4 |
 | 5b | Browser runner follow-ups (found during step 5) | with a later step, where it fits | – | A first-load wait message (NEEDS DESIGN PASS); a per-test stop in the browser (SharedArrayBuffer, needs COOP/COEP headers); SQL in the browser (sql.js) | 5 |
 | 7x | Question tests that expect `null` (found during step 7a) | with a later step, where it fits | – | The practical runner treats `expected: None` as "check nothing", so 20 question files have tests that pass any answer (contains-duplicate, mutex-protected-counter, LCA of a BST and others). Decide per test: a real expected value, or a sentinel for "no check" | 7a |
+| 7w | Hash-seed check for traces (found during step 7i) | with a later step, where it fits | – | A worked program that iterates a `set` of strings gives a different trace order in each process, because string hashes are random per run. `build_lesson_traces.py --check` passed or failed by chance. Run the check under two `PYTHONHASHSEED` values in CI, or warn on set iteration in worked code | 4 |
 | 7y | Deterministic async traces (found during step 7c) | with a later step, where it fits | – | The parity check's `asyncio-event-loop-semaphore` case differs about 1 run in 6 under load: `asyncio.sleep(0.001)` wakes by real time, so the order of resume events in the trace changes. Give traced asyncio a virtual clock so traces don't depend on load | 4 |
 | 7z | Older backend prose (found during step 7b) | owner decision | – | 29 older backend lessons fail `prose_check` in their existing teaching text (base state). The owner rule says not to rewrite teaching text, so they are left as they are | – |
 | 9g | Plans only | `docs/plans-system-design-python-capstones` | the PR before it | Plans, not builds, for System Design, Python and Data, and capstones | 9f |
@@ -76,6 +77,7 @@ edited each time a PR opens or a step finishes.
 | 7f | [#29](https://github.com/Suhas4321/ApexCaliber/pull/29) `feat/phase6-backend-v3-1-m5` | `feat/phase6-backend-v3-1-m4` | ready |
 | 7g | [#30](https://github.com/Suhas4321/ApexCaliber/pull/30) `feat/phase6-backend-v3-1-m6` | `feat/phase6-backend-v3-1-m5` | ready |
 | 7h | [#31](https://github.com/Suhas4321/ApexCaliber/pull/31) `feat/phase6-backend-v3-1-m7` | `feat/phase6-backend-v3-1-m6` | ready |
+| 7i | [#32](https://github.com/Suhas4321/ApexCaliber/pull/32) `feat/phase6-backend-v3-1-m8` | `feat/phase6-backend-v3-1-m7` | ready |
 
 ## Log
 
@@ -105,6 +107,7 @@ edited each time a PR opens or a step finishes.
 - 01:47 UTC 17 Dec: step 7f PR opened, #29, base `feat/phase6-backend-v3-1-m4`, ready. Backend M5 (persistence) in v3.1 (seven lessons). Full checks: pytest 547 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7g (backend M6) starts now.
 - 02:10 UTC 17 Dec: step 7g PR opened, #30, base `feat/phase6-backend-v3-1-m5`, ready. Backend M6 (auth and security) in v3.1 (six lessons). Full checks: pytest 559 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7h (backend M7) starts now.
 - 02:30 UTC 17 Dec: step 7h PR opened, #31, base `feat/phase6-backend-v3-1-m6`, ready. Backend M7 (caching) in v3.1 (two lessons; `redis-data-model` stays v3). Full checks: pytest 567 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7i (backend M8) starts now.
+- 02:55 UTC 17 Dec: step 7i PR opened, #32, base `feat/phase6-backend-v3-1-m7`, ready. Backend M8 (rate limiting) in v3.1 (four lessons). Full checks: pytest 577 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7j (backend M9) starts now.
 
 ## Questions for the owner (so far)
 

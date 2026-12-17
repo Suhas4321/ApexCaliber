@@ -272,8 +272,8 @@ worked_scenario:
         return fence[0]
 
     def write(text, token, fenced):
-        if fenced and token < report.get("token", 0):
-            return "rejected"          # older than a token seen
+        if fenced and token <= report.get("token", 0):
+            return "rejected"          # not newer than one seen
         report.update(text=text, token=token)
         return "written"
 
@@ -301,7 +301,7 @@ worked_scenario:
   - line: 6
     note: "Each grant takes the next number from an `INCR` counter, so B's token is always higher than A's."
   - line: 11
-    note: "With fencing, storage keeps the highest token it has seen and refuses a lower one, so A's late write is rejected."
+    note: "With fencing, storage keeps the highest token it has seen and refuses any token at or below it, so A's late write is rejected."
   - line: 17
     note: "A checked release deletes the lock only if it still holds A's token. Real code does the compare and the `DEL` in one Lua script."
   - line: 29
@@ -315,7 +315,7 @@ practice_scenario:
   task: |-
     Write `accepted(writes)`. Each write is `[token, spaces]`, in arrival order, and the function returns `True` or `False` for each one.
 
-    The sign accepts a write whose token is at least the highest token it has accepted, so one holder can write twice. It refuses a write with a lower token.
+    The sign accepts a write only when its token is higher than every token it has accepted. It refuses a token that is the same or lower, as the lesson's `last_fence < ?` check does.
   function:
     name: accepted
     params: [writes]
@@ -323,10 +323,8 @@ practice_scenario:
     def accepted(writes):
         highest, out = 0, []
         for token, spaces in writes:
-            ok = token > highest
-            if ok:
-                highest = token
-            out.append(ok)
+            out.append(token > highest)
+            highest = token
         return out
   tests:
   - name: newer tokens are accepted
@@ -335,12 +333,12 @@ practice_scenario:
   - name: an older token is refused
     args: [[[2, 38], [1, 40]]]
     expected: [true, false]
-  - name: one holder writes twice
+  - name: a repeated token is refused
     args: [[[3, 12], [3, 11]]]
-    expected: [true, true]
-  - name: a refused write doesn't raise the bar
-    args: [[[5, 9], [4, 10], [5, 8]]]
-    expected: [true, false, true]
+    expected: [true, false]
+  - name: a refused write doesn't lower the bar
+    args: [[[5, 9], [3, 10], [4, 8]]]
+    expected: [true, false, false]
   - name: tokens can skip numbers
     args: [[[1, 50], [7, 49], [6, 51]]]
     expected: [true, true, false]
@@ -349,12 +347,12 @@ practice_scenario:
     expected: []
   hints:
   - "Keep the highest accepted token in one variable, starting at 0."
-  - "Compare with `>=`, and raise the highest token only when a write is accepted."
+  - "Compare with `>`, and change the highest token only when a write is accepted."
   solution: |-
     def accepted(writes):
         highest, out = 0, []
         for token, spaces in writes:
-            ok = token >= highest
+            ok = token > highest
             if ok:
                 highest = token
             out.append(ok)

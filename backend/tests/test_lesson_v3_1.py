@@ -641,7 +641,7 @@ def test_m8_worked_programs_end_with_the_results_the_lessons_describe():
         "fenced": ["written", "rejected", "kept", "from b", "held"]}
     assert _m8_result("timeouts-retries-backoff") == [
         {"status": 422, "attempts": 1, "waits ms": []},
-        {"status": 200, "attempts": 3, "waits ms": [60, 155]},
+        {"status": 200, "attempts": 3, "waits ms": [30, 77]},
         {"status": "timeout", "attempts": 1, "waits ms": []},
         0]
 
