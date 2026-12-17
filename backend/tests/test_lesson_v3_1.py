@@ -897,6 +897,7 @@ GENAI_RETRO = {
     "m0-start-here": ["what-an-llm-does", "training-vs-inference", "parameters"],
     "m1-reads-and-writes": ["tokenization", "context-window", "embeddings", "sampling"],
     "m2-inside-the-transformer": ["self-attention", "kv-cache", "transformer-block"],
+    "m3-how-a-model-is-made": ["pretraining", "sft", "rlhf-dpo"],
 }
 GENAI_RETRO_LESSONS = [(folder, slug) for folder, slugs in GENAI_RETRO.items() for slug in slugs]
 
@@ -994,6 +995,29 @@ def test_genai_m2_the_rules_are_what_change_the_outcome():
     assert blk["block_params"](1) == 12                                 # 12 × width² holds at width 1
 
 
+def test_genai_m3_worked_programs_end_with_the_results_the_lessons_describe():
+    # 4 lines give 12 questions; the old call gets 75% after "call"; losses 0.29 and 1.39
+    assert _genai_retro_result("m3-how-a-model-is-made", "pretraining") == [12, 75, [0.29, 1.39]]
+    # 10 tokens, 4 of them graded: the answer and the end marker
+    assert _genai_retro_result("m3-how-a-model-is-made", "sft") == [
+        "<|user|> Where is my order? <|assistant|> It ships today. <|end|>",
+        ["It", "ships", "today.", "<|end|>"], 4, 10]
+    # the lesson's 82%; losses 0.2 and 1.7; the longer answer won 4 of 5 votes
+    assert _genai_retro_result("m3-how-a-model-is-made", "rlhf-dpo") == [82, [0.2, 1.7], 80]
+
+
+def test_genai_m3_the_rules_are_what_change_the_outcome():
+    pre = _genai_retro_worked("m3-how-a-model-is-made", "pretraining")
+    assert pre["questions"]("one") == []                                # one token, no question
+    assert pre["questions"]("a b c") == [[["a"], "b"], [["a", "b"], "c"]]
+    sft = _genai_retro_worked("m3-how-a-model-is-made", "sft")
+    tokens, graded = sft["to_tokens"]([["user", "Hi"]])
+    assert graded == [False, False, True]                               # only the end marker is graded
+    rl = _genai_retro_worked("m3-how-a-model-is-made", "rlhf-dpo")
+    assert rl["chance_wins"](1.0, 1.0) == 0.5                           # equal scores, a coin toss
+    assert rl["longer_share"]([["a", "bb"]]) == 0                       # a shorter winner is not counted
+
+
 @pytest.mark.parametrize("folder, slug", GENAI_RETRO_LESSONS)
 def test_genai_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _genai_retro(folder, slug)
@@ -1023,6 +1047,11 @@ GENAI_RETRO_BAD = [
     ("m2-inside-the-transformer", "kv-cache", "def cache_plan(model, free_bytes, lengths):\n    return [1, free_bytes // 0]"),  # ZeroDivisionError
     ("m2-inside-the-transformer", "kv-cache", "def cache_plan(model, free_bytes, lengths):\n    return model['width']"),  # KeyError
     ("m2-inside-the-transformer", "transformer-block", "def max_layers(width, ff_width, budget):\n    return [width + 'x']"),  # TypeError
+    ("m3-how-a-model-is-made", "pretraining", ""),                                          # empty code
+    ("m3-how-a-model-is-made", "sft", "def curate(examples, outdated):\n    return [['çа', 'ü']]"),  # non-ASCII
+    ("m3-how-a-model-is-made", "rlhf-dpo", "import math\ndef mean_pair_loss(scores, pairs):\n    return math.log(0)"),  # ValueError
+    ("m3-how-a-model-is-made", "pretraining", "def make_examples(tokens, context):\n    return tokens[context:] + 1"),  # TypeError
+    ("m3-how-a-model-is-made", "rlhf-dpo", "def mean_pair_loss(scores, pairs):\n    return scores['missing']"),  # KeyError
 ]
 
 
