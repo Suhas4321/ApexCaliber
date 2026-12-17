@@ -109,7 +109,7 @@ edited each time a PR opens or a step finishes.
 | 9b-m12 | [#67](https://github.com/Suhas4321/ApexCaliber/pull/67) `feat/phase8-dbms-m12` | `feat/phase8-dbms-m11` | ready |
 | 9b-sql-core | [#68](https://github.com/Suhas4321/ApexCaliber/pull/68) `feat/phase8-dbms-sql-core` | `feat/phase8-dbms-m12` | ready |
 | 9b-sql-analytical | [#69](https://github.com/Suhas4321/ApexCaliber/pull/69) `feat/phase8-dbms-sql-analytical` | `feat/phase8-dbms-sql-core` | ready |
-| 9c-w13 | Python and Data w13 PR (number in the Overnight PR list) `feat/phase8-python-data-w13` | `feat/phase8-dbms-sql-analytical` | ready |
+| 9c-w13 | [#70](https://github.com/Suhas4321/ApexCaliber/pull/70) `feat/phase8-python-data-w13` | `feat/phase8-dbms-sql-analytical` | ready |
 | 9c-w14 | Python and Data w14 PR (number in the Overnight PR list) `feat/phase8-python-data-w14` | `feat/phase8-python-data-w13` | ready |
 
 ## Log
@@ -172,6 +172,7 @@ edited each time a PR opens or a step finishes.
 - 14:24 UTC 17 Dec: DBMS module 9 PR #64 opened, base `feat/phase8-dbms-m8`, ready (pytest 839 passed).
 - 14:43 UTC 17 Dec: DBMS module 10 PR #65 opened, base `feat/phase8-dbms-m9`, ready (pytest 851 passed). Modules 11 and 12 built and reviewed; the 16 SQL problems built on `feat/phase8-dbms-sql-core` and `feat/phase8-dbms-sql-analytical`.
 - 18:37 UTC 17 Dec: Analytical SQL PR #69 opened, base `feat/phase8-dbms-sql-core`, ready (pytest 985 passed). Python and Data worlds 13 to 16 built and code-reviewed.
+- 19:05 UTC 17 Dec: Python and Data world 13 PR #70 opened, base `feat/phase8-dbms-sql-analytical`, ready (pytest 1011 passed).
 
 ## Questions for the owner (so far)
 
