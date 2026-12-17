@@ -259,22 +259,22 @@ worked_scenario:
   goal: "Five requests for one cold key, without and with single flight, and five TTLs with up to 12 seconds of jitter."
   code: |-
     import asyncio, random
-
     cache, locks, calls = {}, set(), {"db": 0}
 
     async def load(key):
         calls["db"] += 1
         await asyncio.sleep(0)            # the slow query
-        return f"table for {key}"
+        cache[key] = f"table for {key}"
 
     async def get(key, single_flight):
-        while key not in cache:
-            if single_flight and key in locks:
-                await asyncio.sleep(0)    # wait, then look again
-                continue
-            locks.add(key)                # like SET lock NX EX 5
-            cache[key] = await load(key)
-            locks.discard(key)            # like DEL lock
+        while single_flight and key in locks:
+            await asyncio.sleep(0)        # wait, then look again
+        if key not in cache:
+            locks.add(key)          # like SET lock token NX EX 5
+            try:
+                await load(key)
+            finally:
+                locks.discard(key)  # like DEL lock, if still ours
         return cache[key]
 
     async def herd(single_flight):
@@ -292,16 +292,18 @@ worked_scenario:
                                   for _ in range(5)]}
 
   walkthrough:
-  - line: 7
+  - line: 6
     note: "`sleep(0)` hands control to the other requests, as a real query's wait would, so all five overlap."
-  - line: 12
-    note: "With single flight, a request that finds the lock held waits and looks again instead of querying."
-  - line: 15
+  - line: 10
+    note: "With single flight, a request that finds the lock held waits and looks again. This model waits without a limit; real waiters give up after a timeout."
+  - line: 13
     note: "Without single flight every request reaches this line; with it, only the first. A real lock has `EX`, so a crashed leader can't hold the key forever."
-  - line: 23
-    note: "Five requests for the same cold key arrive at once."
+  - line: 17
+    note: "`finally` frees the lock even if the load fails. Real code deletes the lock only if its token still matches, since `EX` may have expired it."
+  - line: 29
+    note: "Plain sends 5 queries for one key, and single flight sends 1."
   - line: 31
-    note: "Plain sends 5 queries for one key, single flight sends 1. Jittered TTLs of 60 to 72 seconds expire at different moments instead of all at 60."
+    note: "Jittered TTLs of 60 to 72 seconds expire at different moments instead of all at 60."
 practice_scenario:
   domain: train departures board
   story:
