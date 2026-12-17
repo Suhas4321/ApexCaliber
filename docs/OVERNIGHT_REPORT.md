@@ -7,7 +7,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9b, Phase 8: DBMS retrofit, module 7** on `feat/phase8-dbms-m7`, stacked on module 6 (#PREV). Its lessons got the rule 1 treatment before the PR: every page opened, exact titles with read dates. Module 7 renames the vacuum source to its real title and adds 19 sources.
+**Step 9b, Phase 8: DBMS retrofit, module 8** on `feat/phase8-dbms-m8`, stacked on module 7 (#PREV). Its lessons got the rule 1 treatment before the PR: every page opened, exact titles with read dates. Module 8 adds 21 sources and rewords the CAP and partition-drop lines to match the pages.
 
 ## NEXT
 
@@ -99,7 +99,8 @@ edited each time a PR opens or a step finishes.
 | 9b-m4 | [#54](https://github.com/Suhas4321/ApexCaliber/pull/54) `feat/phase8-dbms-m4` | `feat/phase8-rule1-read-dates` | ready |
 | 9b-m5 | [#PREV](https://github.com/Suhas4321/ApexCaliber/pull/PREV) `feat/phase8-dbms-m5` | `feat/phase8-dbms-m4` | ready |
 | 9b-m6 | [#PREV](https://github.com/Suhas4321/ApexCaliber/pull/PREV) `feat/phase8-dbms-m6` | `feat/phase8-dbms-m5` | ready |
-| 9b-m7 | DBMS module 7 PR (number in the Overnight PR list) `feat/phase8-dbms-m7` | `feat/phase8-dbms-m6` | ready |
+| 9b-m7 | [#PREV](https://github.com/Suhas4321/ApexCaliber/pull/PREV) `feat/phase8-dbms-m7` | `feat/phase8-dbms-m6` | ready |
+| 9b-m8 | DBMS module 8 PR (number in the Overnight PR list) `feat/phase8-dbms-m8` | `feat/phase8-dbms-m7` | ready |
 
 ## Log
 
