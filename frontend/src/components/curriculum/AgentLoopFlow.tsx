@@ -67,7 +67,8 @@ export default function AgentLoopFlow({ config, alt }: { config: AgentConfig; al
         <label className="cv-check"><input type="checkbox" checked={set.approval} onChange={(e) => change({ approval: e.target.checked })} /> Ask a person before risky tools</label>
         <label className="cv-agent__field">
           <span>The person says</span>
-          <select value={set.approve ? 'yes' : 'no'} disabled={!set.approval} onChange={(e) => change({ approve: e.target.value === 'yes' })}>
+          <select value={set.approval ? (set.approve ? 'yes' : 'no') : 'none'} disabled={!set.approval} onChange={(e) => change({ approve: e.target.value === 'yes' })}>
+            {!set.approval && <option value="none">Nobody is asked</option>}
             <option value="yes">Approve</option>
             <option value="no">Deny</option>
           </select>
