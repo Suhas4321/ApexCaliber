@@ -7,7 +7,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9b, Phase 8: DBMS retrofit, module 4** on `feat/phase8-dbms-m4`, stacked on the rule 1 fix (#53). Its five lessons got the rule 1 treatment before the PR: every page opened, exact titles with read dates, 12 sources added. Modules 5 to 10 are built and get the same pass, one PR each.
+**Step 9b, Phase 8: DBMS retrofit, module 5** on `feat/phase8-dbms-m5`, stacked on module 4 (#54). Its lessons got the rule 1 treatment before the PR: every page opened, exact titles with read dates. Module 5 adds 23 sources and rewords 6 lines that no page backed.
 
 ## NEXT
 
@@ -96,7 +96,8 @@ edited each time a PR opens or a step finishes.
 | 9b-m2 | [#51](https://github.com/Suhas4321/ApexCaliber/pull/51) `feat/phase8-dbms-m2` | `feat/phase8-dbms-m1` | ready |
 | 9b-m3 | DBMS module 3 PR (number in the Overnight PR list) `feat/phase8-dbms-m3` | `feat/phase8-dbms-m2` | ready |
 | 9b-r1 | [#53](https://github.com/Suhas4321/ApexCaliber/pull/53) `feat/phase8-rule1-read-dates` | `feat/phase8-dbms-m3` | ready |
-| 9b-m4 | DBMS module 4 PR (number in the Overnight PR list) `feat/phase8-dbms-m4` | `feat/phase8-rule1-read-dates` | ready |
+| 9b-m4 | [#54](https://github.com/Suhas4321/ApexCaliber/pull/54) `feat/phase8-dbms-m4` | `feat/phase8-rule1-read-dates` | ready |
+| 9b-m5 | DBMS module 5 PR (number in the Overnight PR list) `feat/phase8-dbms-m5` | `feat/phase8-dbms-m4` | ready |
 
 ## Log
 
@@ -163,3 +164,4 @@ edited each time a PR opens or a step finishes.
 - Should practice-scenario runs count toward mastery? Today they are not recorded (ASSUMED for Phase 5).
 - Gen AI lab stories name WisdomBot, Drizz and FitLabs, and state percentages like "99.95% uptime" with no source. Keep them as your own resume examples, or relabel them as illustrative and drop the numbers? (THEN 8d)
 - Turn the browser runner on for the hosted site? Today both `/run` and `/browser-run` answer 503 there. A browser pass can be faked, so on the hosted site it would mark practice done without proving it.
+- 11:40 UTC 17 Dec: DBMS module 4 PR #54 opened, base `feat/phase8-rule1-read-dates`, ready. Rule 1 passes done on modules 5 to 10, each reviewed (5 problems found and fixed).
