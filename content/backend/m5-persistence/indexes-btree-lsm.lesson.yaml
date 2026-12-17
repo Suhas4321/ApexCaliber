@@ -250,3 +250,99 @@ practice:
   labs:
     transfer: lab-indexes-shipments-plan
     review: lab-indexes-pr-saas
+format: v3.1
+worked_scenario:
+  domain: support desk sign-in
+  story:
+    label: illustrative
+    text: |-
+      A support desk's sign-in page looked up agents with `WHERE lower(email) = ?`. It had an index on `email`, yet every sign-in still read the whole table.
+
+      The program below asks SQLite for its query plan on six queries over the same table and indexes.
+  goal: "Ask SQLite how it would run six queries, and see which of them can use an index."
+  code: |-
+    import sqlite3
+
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY,"
+               " tenant INT, active INT, email TEXT, name TEXT)")
+    db.execute("CREATE INDEX by_email ON users (email)")
+    db.execute("CREATE INDEX by_tenant"
+               " ON users (tenant, active, email)")
+
+    def plan(columns, where):
+        sql = f"SELECT {columns} FROM users WHERE {where}"
+        rows = db.execute("EXPLAIN QUERY PLAN " + sql).fetchall()
+        return rows[0][3]
+
+    def main():
+        mail = "'a@example.com'"
+        pair = "tenant = 3 AND active = 1"
+        return {
+            "email =": plan("*", f"email = {mail}"),
+            "lower(email) =": plan("*", f"lower(email) = {mail}"),
+            "LIKE '%...'": plan("*", "email LIKE '%@example.com'"),
+            "active only": plan("*", "active = 1"),
+            "tenant, active": plan("*", pair),
+            "covered": plan("email", pair),
+        }
+
+  walkthrough:
+  - line: 7
+    note: "`by_tenant` lists `tenant`, then `active`, then `email`. A query can use it only from the left, starting with `tenant`."
+  - line: 12
+    note: "`EXPLAIN QUERY PLAN` shows how SQLite would run the query, without running it. `SEARCH` uses an index; `SCAN` reads every row."
+  - line: 20
+    note: "Wrapping the column in `lower()` hides it from the index on `email`, so SQLite scans."
+  - line: 21
+    note: "A leading `%` gives the pattern no fixed start, so the index on `email` can't narrow the search."
+  - line: 22
+    note: "`active` alone skips `tenant`, the index's first column, so SQLite scans the table."
+  - line: 24
+    note: "Every column this query needs is in `by_tenant`, so SQLite answers from the index alone (`COVERING INDEX`)."
+practice_scenario:
+  domain: order history search
+  story:
+    label: illustrative
+    text: |-
+      An order history page filters by shop, status and date. Before a new filter ships, the team checks how much of an index it can use.
+  task: |-
+    Write `usable_columns(index, equal, ranged)`. `index` lists the index's columns in order. `equal` lists the columns the query tests with `=`, and `ranged` the ones it tests with `<`, `>` or `BETWEEN`.
+
+    Walk the index from the left, counting each column tested with `=`. At the first column that isn't, count it too if it is ranged, then stop and return the count.
+  function:
+    name: usable_columns
+    params: [index, equal, ranged]
+  starter: |-
+    def usable_columns(index, equal, ranged):
+        return len([c for c in index if c in equal or c in ranged])
+  tests:
+  - name: equal, equal, then a range
+    args: [["shop", "status", "day"], ["shop", "status"], ["day"]]
+    expected: 3
+  - name: a gap stops the walk
+    args: [["shop", "status", "day"], ["shop"], ["day"]]
+    expected: 1
+  - name: the first column is missing
+    args: [["shop", "status", "day"], ["status"], []]
+    expected: 0
+  - name: a range ends the walk
+    args: [["shop", "day", "status"], ["shop", "status"], ["day"]]
+    expected: 2
+  - name: a range right after the first column
+    args: [["shop", "status", "day"], ["shop"], ["status"]]
+    expected: 2
+  hints:
+  - "Only a column tested with `=` lets the walk go on to the next column."
+  - "A ranged column counts, but nothing after it does."
+  solution: |-
+    def usable_columns(index, equal, ranged):
+        count = 0
+        for column in index:
+            if column in equal:
+                count += 1
+                continue
+            if column in ranged:
+                count += 1
+            break
+        return count
