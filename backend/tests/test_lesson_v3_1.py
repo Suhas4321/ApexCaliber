@@ -833,9 +833,9 @@ def test_genai_m13_worked_programs_end_with_the_results_the_lessons_describe():
     assert _genai_m13_result("rag-service") == [
         "I don't know: no source matched", "Unlock it with the app [1].",
         "retracted: cites [5], never sent"]
-    # the dropped stream leaves the question with no reply; the full one saves it
+    # the dropped stream saves nothing; the full one saves the question and reply
     assert _genai_m13_result("streaming-chat-memory") == [
-        "client left; 1 of 3 sent", ["system", "user"], "saved: Hola means hello.", 3]
+        "client left; 1 of 3 sent", ["system"], "saved: Hola means hello.", 3]
     # the timeout and the unlisted label both fall back to the old rules
     assert _genai_m13_result("ai-in-existing-service") == [
         ["billing", "model"], ["general", "rules: model timed out"],
@@ -856,8 +856,12 @@ def test_genai_m13_the_checks_are_what_change_the_outcome():
     first = len(calls)
     ingest["ingest"](docs, store, calls)
     assert first == 2 and len(calls) == first
+    assert ingest["chunks"]("") == [] and ingest["chunks"]("   ") == []
     triage = _genai_m13_worked("ai-in-existing-service")
     assert triage["triage"]("reset my password over VPN") == ["access", "rules: model timed out"]
+    # a reply with no citation is retracted, not shown without a source
+    rag["model"] = lambda prompt: "Unlock it with the app."
+    assert rag["answer"](0.8) == "retracted: no source cited"
 
 
 @pytest.mark.parametrize("slug", M13_V3_1)
