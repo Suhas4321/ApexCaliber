@@ -2,6 +2,7 @@
 query fails, and bad input comes back as a result, never a 500 (owner rule 4)."""
 
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -87,8 +88,24 @@ def test_bad_sql_is_a_result_not_a_crash(slug):
         assert not any(r["passed"] for r in res["results"]), code
 
 
+@pytest.fixture
+def own_student():
+    # A student of its own, so these failed runs do not change the shared student's stats.
+    from app.auth import optional_student, require_student
+    from app.main import app
+
+    user = str(uuid4())
+    app.dependency_overrides[optional_student] = lambda: user
+    app.dependency_overrides[require_student] = lambda: user
+    try:
+        yield user
+    finally:
+        app.dependency_overrides.pop(optional_student, None)
+        app.dependency_overrides.pop(require_student, None)
+
+
 @pytest.mark.parametrize("slug", sorted(WRONG))
-def test_bad_sql_over_the_api_never_answers_500(client, slug):
+def test_bad_sql_over_the_api_never_answers_500(client, own_student, slug):
     url = f"/api/questions/{slug}/run"
     for code in BAD_INPUTS:
         r = client.post(url, json={"code": code, "language": "sql"})
