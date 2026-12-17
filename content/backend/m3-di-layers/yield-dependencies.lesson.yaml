@@ -248,3 +248,103 @@ practice:
   labs:
     transfer: lab-yield-clinic-uow
     review: lab-yield-pr-ledger
+format: v3.1
+worked_scenario:
+  domain: airline seat booking
+  story:
+    label: illustrative
+    text: |-
+      A seat booking service opened a database session per request, closed it on the line after `yield`, and had no `finally`. Every seat that was already taken raised a `409`, skipped the close, and kept one pool connection.
+
+      The program below books one free seat and one taken seat with the pattern from the lesson, and logs every step of the session.
+  goal: Book a free seat and a taken seat, and read which session steps ran for each request.
+  code: |-
+    from fastapi import Depends, FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+    
+    log = []
+    class Session:
+        def commit(self): log.append("commit")
+        def rollback(self): log.append("rollback")
+        def close(self): log.append("close")
+    
+    def get_db():
+        db = Session()
+        log.append("open")
+        try:
+            yield db
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+    
+    app = FastAPI()
+    @app.post("/seats/{seat}")
+    def book(seat: str, db: Session = Depends(get_db)):
+        if seat == "12A":
+            raise HTTPException(409, "seat taken")
+        return {"booked": seat}
+    
+    def main():
+        post = TestClient(app).post
+        ok, taken = post("/seats/14C"), post("/seats/12A")
+        return [ok.status_code, taken.status_code, log]
+
+  walkthrough:
+  - line: 12
+    note: "Setup runs before `yield`: one fresh session for each request."
+  - line: 15
+    note: "`commit()` sits right after `yield`, so it runs only when the handler returned without an error."
+  - line: 17
+    note: "When the handler raises, FastAPI throws that error into the generator. `rollback()` runs and `raise` passes the error on."
+  - line: 20
+    note: "`finally` closes the session on both paths. Without it, each `409` would keep a connection open."
+  - line: 32
+    note: The codes are 200 and 409. The log reads open, commit, close for seat 14C, then open, rollback, close for seat 12A.
+practice_scenario:
+  domain: photo upload service
+  story:
+    label: illustrative
+    text: |-
+      A photo upload service has a small connection pool. Its database dependency closes the connection after `yield` but not in `finally`. A request that fails keeps its connection, and the team wants to know when the pool runs dry.
+  task: |-
+    Write `first_stuck(statuses, pool_size, closes_in_finally)`. Each request takes one connection from the pool, and `statuses` lists the response code of each request in order.
+
+    A request with a code below 400 always gives its connection back. A request with a code of 400 or more gives it back only if `closes_in_finally` is true. Return the number (counting from 1) of the first request that finds no free connection, or 0 if none does.
+  function:
+    name: first_stuck
+    params: [statuses, pool_size, closes_in_finally]
+  starter: |-
+    def first_stuck(statuses, pool_size, closes_in_finally):
+        free = pool_size
+        for number, status in enumerate(statuses, start=1):
+            if free == 0:
+                return number
+        return 0
+  tests:
+  - name: with finally, errors give their connection back
+    args: [[200, 409, 409, 200], 2, true]
+    expected: 0
+  - name: without finally, two errors empty a pool of two
+    args: [[409, 409, 200], 2, false]
+    expected: 3
+  - name: successes in between don't help
+    args: [[409, 200, 500, 200], 2, false]
+    expected: 4
+  - name: successes alone never run out
+    args: [[200, 201, 204, 200], 1, false]
+    expected: 0
+  hints:
+  - Keep a count of free connections. A request that gives its connection back leaves the count as it was.
+  - Check for an empty pool before the request takes a connection, not after.
+  solution: |-
+    def first_stuck(statuses, pool_size, closes_in_finally):
+        free = pool_size
+        for number, status in enumerate(statuses, start=1):
+            if free == 0:
+                return number
+            if status >= 400 and not closes_in_finally:
+                free -= 1
+        return 0
