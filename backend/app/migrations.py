@@ -1,0 +1,121 @@
+"""Small versioned migrations for tables that need an upgrade and a downgrade path.
+
+Most tables are still made by Base.metadata.create_all at start-up. Tables named in
+MIGRATION_TABLES are left out of create_all and made here instead, so each one has a
+recorded version and a way back. Applied versions live in the schema_migrations table.
+
+    python -m app.migrations status
+    python -m app.migrations upgrade
+    python -m app.migrations downgrade 0001_study_minutes --yes   # drops the study timer table
+
+Every step is additive or a drop of its own new table: no existing table is changed.
+"""
+
+import argparse
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from sqlalchemy import Column, DateTime, Engine, MetaData, String, Table, inspect, select
+
+from app.models import StudyMinute, utcnow
+
+
+@dataclass(frozen=True)
+class Migration:
+    version: str
+    upgrade: Callable[[Engine], None]
+    downgrade: Callable[[Engine], None]
+    tables: tuple[str, ...]
+
+
+_meta = MetaData()
+schema_migrations = Table(
+    "schema_migrations", _meta,
+    Column("version", String(64), primary_key=True),
+    Column("applied_at", DateTime, nullable=False),
+)
+
+
+def _up_0001(engine: Engine) -> None:
+    StudyMinute.__table__.create(engine, checkfirst=True)
+
+
+def _down_0001(engine: Engine) -> None:
+    StudyMinute.__table__.drop(engine, checkfirst=True)
+
+
+MIGRATIONS: tuple[Migration, ...] = (
+    Migration("0001_study_minutes", _up_0001, _down_0001, ("study_minutes",)),
+)
+MIGRATION_TABLES = frozenset(t for m in MIGRATIONS for t in m.tables)
+
+
+def applied_versions(engine: Engine) -> set[str]:
+    if not inspect(engine).has_table("schema_migrations"):
+        return set()
+    with engine.connect() as conn:
+        return set(conn.scalars(select(schema_migrations.c.version)))
+
+
+def upgrade(engine: Engine) -> list[str]:
+    """Apply every pending migration in order. Safe to run on every start-up."""
+    _meta.create_all(engine)
+    done = applied_versions(engine)
+    ran = []
+    for m in MIGRATIONS:
+        if m.version in done:
+            continue
+        m.upgrade(engine)
+        with engine.begin() as conn:
+            conn.execute(schema_migrations.insert().values(version=m.version, applied_at=utcnow()))
+        ran.append(m.version)
+    return ran
+
+
+def downgrade(engine: Engine, version: str) -> list[str]:
+    """Undo `version` and every migration after it, newest first."""
+    versions = [m.version for m in MIGRATIONS]
+    if version not in versions:
+        raise ValueError(f"unknown migration {version!r}")
+    done = applied_versions(engine)
+    undone = []
+    for m in reversed(MIGRATIONS[versions.index(version):]):
+        if m.version not in done:
+            continue
+        m.downgrade(engine)
+        with engine.begin() as conn:
+            conn.execute(schema_migrations.delete().where(schema_migrations.c.version == m.version))
+        undone.append(m.version)
+    return undone
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m app.migrations")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("status")
+    sub.add_parser("upgrade")
+    down = sub.add_parser("downgrade")
+    down.add_argument("version")
+    down.add_argument("--yes", action="store_true", help="confirm: this drops the tables the migration made")
+    args = parser.parse_args(argv)
+
+    from app.db import engine
+
+    if args.cmd == "status":
+        done = applied_versions(engine)
+        for m in MIGRATIONS:
+            print(f"{'applied' if m.version in done else 'pending'}  {m.version}")
+    elif args.cmd == "upgrade":
+        print("applied:", ", ".join(upgrade(engine)) or "nothing pending")
+    else:
+        if not args.yes:
+            tables = sorted({t for m in MIGRATIONS for t in m.tables})
+            print(f"Refusing: downgrade drops {tables} and their data. Back up first, then add --yes.", file=sys.stderr)
+            return 2
+        print("undone:", ", ".join(downgrade(engine, args.version)) or "nothing to undo")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
