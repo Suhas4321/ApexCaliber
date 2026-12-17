@@ -10,8 +10,10 @@ concept:
     latency per model provider using Pandas relational joins and group-by quantiles.
   brute_force: Writing custom Python nested loops with sorting to manually compute quantiles across disparate relational lists.
   brute_force_complexity: High memory consumption and slow non-vectorized Python execution.
-  key_insight: Combining pd.merge with groupby(['model_name', 'provider']).apply(quantile(0.95)) computes vectorized statistical
-    percentiles at C-speed.
+  key_insight: Combining pd.merge with groupby(['model_name', 'provider']) and quantile(0.95) computes per-model
+    percentiles without hand-written loops. The built-in groupby(...)['latency_ms'].quantile(0.95) runs in compiled
+    code; .apply(func), as in the reference solution, calls a Python function once per group, which is fine for
+    about 100 models.
   real_world: Datadog APM metrics, Langfuse LLM observability dashboards, and Arize AI model monitoring.
 statement:
   clean: "Implement Pandas relational merge and group-by percentile latency aggregation:\n`compute_model_p95_latencies(self,\
@@ -133,6 +135,29 @@ tests:
     p95_latency: 100.0
     mean_latency: 100.0
   note: Single request computes exact latency as P95 and mean
+- args:
+  - - request_id: r1
+      model_id: m1
+      latency_ms: 100.0
+    - request_id: r2
+      model_id: m1
+      latency_ms: 200.0
+    - request_id: r3
+      model_id: m9
+      latency_ms: 5000.0
+  - - model_id: m1
+      model_name: Gemini-Flash
+      provider: Google
+    - model_id: m2
+      model_name: Mistral-Large
+      provider: Mistral
+  expected:
+  - model_name: Gemini-Flash
+    provider: Google
+    request_count: 2
+    p95_latency: 195.0
+    mean_latency: 150.0
+  note: Inner merge drops a request with an unknown model_id and a model with no requests
 visualize_test: 0
 drills:
 - title: Inner Merge DataFrames
@@ -202,7 +227,7 @@ drills:
     - model_name: B
       p95_latency: 100.0
   solution: "import pandas as pd\nclass Solution:\n    def sort_metrics(self, records: list) -> list:\n        df = pd.DataFrame(records)\n\
-    \        df.sort_values(by=[\"p95_latency\", \"model_name\"], ascending=[False, True], inplace=True)\n        return df.to_dict(orient=\"\
+    \        df = df.sort_values(by=[\"p95_latency\", \"model_name\"], ascending=[False, True])\n        return df.to_dict(orient=\"\
     records\")\n"
   hint: Sort by p95_latency desc, model_name asc.
 hints:
@@ -217,8 +242,8 @@ solution:
     \    \n        def agg_stats(group):\n            return pd.Series({\n                \"request_count\": int(len(group)),\n\
     \                \"p95_latency\": round(float(group[\"latency_ms\"].quantile(0.95)), 2),\n                \"mean_latency\"\
     : round(float(group[\"latency_ms\"].mean()), 2),\n            })\n            \n        grouped = merged.groupby([\"model_name\"\
-    , \"provider\"], as_index=False).apply(agg_stats)\n        grouped.sort_values(by=[\"p95_latency\", \"model_name\"], ascending=[False,\
-    \ True], inplace=True)\n        \n        result = []\n        for _, row in grouped.iterrows():\n            result.append({\n\
+    , \"provider\"], as_index=False).apply(agg_stats)\n        grouped = grouped.sort_values(by=[\"p95_latency\", \"model_name\"], ascending=[False,\
+    \ True])\n        \n        result = []\n        for _, row in grouped.iterrows():\n            result.append({\n\
     \                \"model_name\": str(row[\"model_name\"]),\n                \"provider\": str(row[\"provider\"]),\n  \
     \              \"request_count\": int(row[\"request_count\"]),\n                \"p95_latency\": float(row[\"p95_latency\"\
     ]),\n                \"mean_latency\": float(row[\"mean_latency\"]),\n            })\n        return result\n"
@@ -259,11 +284,11 @@ stories:
 - id: pdmrg95-dup-bug
   kind: production-bug
   tag: 2 AM BUG
-  title: Duplicate Config Rows in `models` Table Multiplied Request Counts 3x in Reports
+  title: Duplicate Config Rows in `models` Table Doubled Request Counts in Reports
   context: A config deploy left two rows for `gpt-4o-mini` inside the dimensions table before joining against `10,000`
     logs.
   trap: Because `pd.merge()` silently performed a many-to-many join, P95 latency stayed similar while request volumes
-    tripled cleanly past alerts!
+    doubled cleanly past alerts!
   resolution: Passing `validate='many_to_one'` to `pd.merge` turned silent duplication into an immediate schema
     error.
   takeaway: Always pass `validate='many_to_one'` or `'one_to_one'` when enriching logs with dimension tables.

@@ -7,11 +7,11 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9c, Phase 8: Python and Data retrofit, world 15** on `feat/phase8-python-data-w15`, stacked on world 14. The 5 file processing labs (flatten nested JSON, PDF text chunker, resilient CSV stream, safe JSON path resolver, XML pruner) were run through the real practical runner: each solution passes, each starter fails, every drill solution passes, and 10 classic wrong answers fail. 7 of them passed at first, so each lab got one new test and the JSON resolver two (none removed or changed). Every traced test fits the 200-step learner cap and is the same under PYTHONHASHSEED 1, 2 and 3. A new test file proves bad input (empty code, non-ASCII data, wrong types) never gives a 500. No text needed a fix; 7 owner questions in HANDOFF § 4.46.
+**Step 9c, Phase 8: Python and Data retrofit, world 16** on `feat/phase8-python-data-w16`, stacked on world 15. The 6 pandas labs (boolean `.loc` filter, cleaning and median imputation, groupby leaderboard, three-table merge, dense rank per department, merge plus p95) were run through the real practical runner on pandas 3.1.2: each solution passes, each starter fails, every drill solution passes, and 16 classic wrong answers fail. 7 of them passed at first, so 5 labs got 6 new tests (none removed or changed). Every traced test fits the 200-step learner cap and is the same under PYTHONHASHSEED 1, 2 and 3. A new test file proves bad input (empty code, non-ASCII data, wrong types) never gives a 500. One text fix for pandas 3 (the cleaning lab named `SettingWithCopyWarning`, which pandas 3 no longer has); the p95 lab still sorts with `inplace=True`, deprecated in pandas 3.1 but working. 7 owner questions in HANDOFF § 4.47.
 
 ## NEXT
 
-**Step 9c, Phase 8: Python and Data, world 16** (6 pandas labs) on `feat/phase8-python-data-w16`, stacked on this branch; then step 9d, DSA story cards.
+**Step 9d, Phase 8: DSA story cards**: a guard test that a story naming a real company cites a page, then one PR per group of DSA worlds (16 worlds, 517 stories), stacked on this branch.
 
 ## THEN
 
@@ -111,7 +111,8 @@ edited each time a PR opens or a step finishes.
 | 9b-sql-analytical | [#69](https://github.com/Suhas4321/ApexCaliber/pull/69) `feat/phase8-dbms-sql-analytical` | `feat/phase8-dbms-sql-core` | ready |
 | 9c-w13 | [#70](https://github.com/Suhas4321/ApexCaliber/pull/70) `feat/phase8-python-data-w13` | `feat/phase8-dbms-sql-analytical` | ready |
 | 9c-w14 | [#71](https://github.com/Suhas4321/ApexCaliber/pull/71) `feat/phase8-python-data-w14` | `feat/phase8-python-data-w13` | ready |
-| 9c-w15 | Python and Data w15 PR (number in the Overnight PR list) `feat/phase8-python-data-w15` | `feat/phase8-python-data-w14` | ready |
+| 9c-w15 | [#72](https://github.com/Suhas4321/ApexCaliber/pull/72) `feat/phase8-python-data-w15` | `feat/phase8-python-data-w14` | ready |
+| 9c-w16 | Python and Data w16 PR (number in the Overnight PR list) `feat/phase8-python-data-w16` | `feat/phase8-python-data-w15` | ready |
 
 ## Log
 
@@ -175,6 +176,7 @@ edited each time a PR opens or a step finishes.
 - 18:37 UTC 17 Dec: Analytical SQL PR #69 opened, base `feat/phase8-dbms-sql-core`, ready (pytest 985 passed). Python and Data worlds 13 to 16 built and code-reviewed.
 - 19:05 UTC 17 Dec: Python and Data world 13 PR #70 opened, base `feat/phase8-dbms-sql-analytical`, ready (pytest 1011 passed).
 - 19:50 UTC 17 Dec: Python and Data world 14 PR #71 opened, base `feat/phase8-python-data-w13`, ready (pytest 1072 passed).
+- 20:18 UTC 17 Dec: Python and Data world 15 PR #72 opened, base `feat/phase8-python-data-w14`, ready (pytest 1098 passed).
 
 ## Questions for the owner (so far)
 
