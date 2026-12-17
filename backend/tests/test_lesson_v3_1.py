@@ -1278,6 +1278,7 @@ DBMS_RETRO = {
                             "gaps-islands", "recursive-cte"],
     "m3-writing-data": ["writes", "constraints", "data-types"],
     "m4-schema-design": ["anomalies", "normal-forms", "denormalization", "modeling", "views"],
+    "m5-storage-indexes": ["pages-heap", "btree", "composite-covering", "index-types", "index-costs"],
 }
 DBMS_RETRO_LESSONS = [(folder, slug) for folder, slugs in DBMS_RETRO.items() for slug in slugs]
 
@@ -1536,6 +1537,50 @@ def test_dbms_m4_practice_starters_fail_for_the_reason_the_lesson_teaches():
     assert starter("views")([["ana", 5]], [["ana", 3]]) == [["ana", 5]]           # the copy is stale
 
 
+def test_dbms_m5_worked_programs_end_with_the_results_the_lessons_describe():
+    m5 = "m5-storage-indexes"
+    # 100,000 rows at 80 a page; the scan reads all 3 heap pages; no index scans, the index seeks
+    assert _dbms_retro_result(m5, "pages-heap") == [1250, [3, ["c@example.com"]], ["SCAN", "SEARCH"]]
+    # key 8 in 3 reads; 4 to 8 reads 5 pages; 100 million keys at 300 a page need 4 levels
+    assert _dbms_retro_result(m5, "btree") == [[["root", "B", 3], True], [[4, 5, 6, 7, 8], 5], 4]
+    assert _dbms_retro_result(m5, "composite-covering") == [
+        ["SEARCH", False, True], ["SCAN", False, False], ["SEARCH", True, True], ["SCAN", True, True]]
+    assert _dbms_retro_result(m5, "index-types") == [["SCAN", "SEARCH idx_lname"], ["SEARCH idx_open", "SCAN"]]
+    assert _dbms_retro_result(m5, "index-costs") == [[1, 2, 4, 6], 6000]
+
+
+def test_dbms_m5_the_tree_and_the_counts_follow_the_rules_the_notes_give():
+    bt = _dbms_retro_worked("m5-storage-indexes", "btree")
+    for key in range(1, 11):                                   # every key is found, always in 3 reads
+        path, found = bt["lookup"](key)
+        assert found and len(path) == 3 and key in bt["LEAF"][path[2]]
+    assert bt["lookup"](7)[0] == ["root", "B", 3]              # equal to a separator: go right
+    assert bt["lookup"](0) == [["root", "A", 0], False]
+    assert bt["range_scan"](9, 30) == [[9, 10], 3]             # past the last leaf, the scan just ends
+    assert bt["levels"](300, 300) == 1 and bt["levels"](301, 300) == 2
+    assert bt["levels"](300 ** 3, 300) == 3 and bt["levels"](10**8, 300) == 4
+    heap = _dbms_retro_worked("m5-storage-indexes", "pages-heap")
+    assert heap["scan"]([["x"], ["y"], ["x"]], "x") == [3, ["x", "x"]]   # a match never stops the scan
+    assert heap["scan"]([], "x") == [0, []]
+    costs = _dbms_retro_worked("m5-storage-indexes", "index-costs")
+    assert [costs["insert_writes"](costs["build"](n)) for n in range(6)] == [1, 2, 3, 4, 5, 6]
+
+
+def test_dbms_m5_practice_starters_fail_for_the_reason_the_lesson_teaches():
+    def starter(slug):
+        block = _dbms_retro("m5-storage-indexes", slug)["practice_scenario"]
+        ns: dict = {}
+        exec(block["starter"], ns)
+        return ns[block["function"]["name"]]
+    assert starter("pages-heap")(100000, 120, 8192) == 100000 * 120 / 8192            # a fraction of a page
+    tree = {"root": {"keys": ["moon"], "kids": ["L1", "L2"]},
+            "L1": {"keys": ["calm"]}, "L2": {"keys": ["moon"]}}
+    assert starter("btree")(tree, "moon") == [["root", "L1"], False]                  # equal goes left
+    assert starter("composite-covering")(["origin", "dest"], {"dest": "eq"}) == 1     # order ignored
+    assert starter("index-types")([["title", None]], ["lower(title)", []]) == 0       # the plain index
+    assert starter("index-costs")([["idx_email", "unique"]], {}, []) == ["idx_email"]  # drops a rule
+
+
 @pytest.mark.parametrize("folder, slug", DBMS_RETRO_LESSONS)
 def test_dbms_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _dbms_retro(folder, slug)
@@ -1571,6 +1616,12 @@ DBMS_RETRO_BAD = [
     ("m4-schema-design", "anomalies", ""),                                                 # empty code
     ("m4-schema-design", "views", "def leaderboard(scores, later):\n    return [['ñ', 1]]"),  # non-ASCII
     ("m4-schema-design", "denormalization", "def apply(events):\n    return events - 1"),  # TypeError
+    ("m5-storage-indexes", "pages-heap", ""),                                              # empty code
+    ("m5-storage-indexes", "btree", "def search(pages, key):\n    return [['ñ'], 'é']"),     # non-ASCII
+    ("m5-storage-indexes", "btree", "def search(pages, key):\n    return pages['nope']"),   # KeyError
+    ("m5-storage-indexes", "composite-covering", "def seek_columns(index, filters):\n    return index + 1"),  # TypeError
+    ("m5-storage-indexes", "index-types", "def usable(indexes, query)\n    return -1"),     # SyntaxError
+    ("m5-storage-indexes", "index-costs", "def drop_candidates(indexes, scans, keep):\n    while True:\n        pass"),  # never returns
 ]
 
 

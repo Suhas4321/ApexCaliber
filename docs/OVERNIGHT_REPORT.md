@@ -7,7 +7,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9b, Phase 8: DBMS retrofit, module 4** on `feat/phase8-dbms-m4`, stacked on the rule 1 fix (#53). Its five lessons got the rule 1 treatment before the PR: every page opened, exact titles with read dates, 12 sources added. Modules 5 to 10 are built and get the same pass, one PR each.
+**Step 9b, Phase 8: DBMS retrofit, module 5** on `feat/phase8-dbms-m5`, stacked on module 4 (#54). Its lessons got the rule 1 treatment before the PR: every page opened, exact titles with read dates. Module 5 adds 23 sources and rewords 6 lines that no page backed.
 
 ## NEXT
 
@@ -94,9 +94,10 @@ edited each time a PR opens or a step finishes.
 | 9b-m0 | [#49](https://github.com/Suhas4321/ApexCaliber/pull/49) `feat/phase8-dbms-m0` | `feat/phase8-genai-m9` | ready |
 | 9b-m1 | [#50](https://github.com/Suhas4321/ApexCaliber/pull/50) `feat/phase8-dbms-m1` | `feat/phase8-dbms-m0` | ready |
 | 9b-m2 | [#51](https://github.com/Suhas4321/ApexCaliber/pull/51) `feat/phase8-dbms-m2` | `feat/phase8-dbms-m1` | ready |
-| 9b-m3 | DBMS module 3 PR (number in the Overnight PR list) `feat/phase8-dbms-m3` | `feat/phase8-dbms-m2` | ready |
+| 9b-m3 | [#52](https://github.com/Suhas4321/ApexCaliber/pull/52) `feat/phase8-dbms-m3` | `feat/phase8-dbms-m2` | ready |
 | 9b-r1 | [#53](https://github.com/Suhas4321/ApexCaliber/pull/53) `feat/phase8-rule1-read-dates` | `feat/phase8-dbms-m3` | ready |
-| 9b-m4 | DBMS module 4 PR (number in the Overnight PR list) `feat/phase8-dbms-m4` | `feat/phase8-rule1-read-dates` | ready |
+| 9b-m4 | [#54](https://github.com/Suhas4321/ApexCaliber/pull/54) `feat/phase8-dbms-m4` | `feat/phase8-rule1-read-dates` | ready |
+| 9b-m5 | DBMS module 5 PR (number in the Overnight PR list) `feat/phase8-dbms-m5` | `feat/phase8-dbms-m4` | ready |
 
 ## Log
 
@@ -149,6 +150,7 @@ edited each time a PR opens or a step finishes.
 - 09:48 UTC 17 Dec: DBMS module 2 full checks pass after merging module 1 (pytest 750 passed, 1 skipped; journey 194/0; lint 116). PR opens into `feat/phase8-dbms-m1`.
 - 10:09 UTC 17 Dec: DBMS module 3 full checks pass after merging module 2 (pytest 761 passed, 1 skipped; journey 194/0; lint 116). PR opens into `feat/phase8-dbms-m2`.
 - 10:55 UTC 17 Dec: rule 1 fix built on `feat/phase8-rule1-read-dates` (on `feat/phase8-dbms-m3`): exact titles and read dates on 52 of the 53 Phase 8 lessons (the 53rd already had them), 64 sources added, 22 `as_of`, 19 lines reworded. PR #37 moved to base `main` through the API (no comments lost); it now conflicts with `main` in 3 files from the owner's PRs #39 and #47.
+- 11:40 UTC 17 Dec: DBMS module 4 PR #54 opened, base `feat/phase8-rule1-read-dates`, ready. Rule 1 passes done on modules 5 to 10, each reviewed (5 problems found and fixed).
 
 ## Questions for the owner (so far)
 

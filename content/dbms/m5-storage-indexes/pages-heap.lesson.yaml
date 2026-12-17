@@ -10,11 +10,18 @@ position: 1
 minutes: 7
 prereqs: [dbms-m4-triggers-procedures]
 legacy_ids: [db-pages]
+as_of: "2026-12"
 sources:
-- title: PostgreSQL docs, "Database Page Layout"
+- title: 'PostgreSQL docs, "Database Page Layout" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/storage-page-layout.html
-- title: PostgreSQL docs, "Using EXPLAIN"
+- title: 'PostgreSQL docs, "Using EXPLAIN" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/using-explain.html
+- title: 'SQLite docs, "EXPLAIN QUERY PLAN" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/eqp.html
+- title: 'MySQL docs, "File Space Management" (read 17 Dec 2026)'
+  url: https://dev.mysql.com/doc/refman/8.4/en/innodb-file-space.html
+- title: 'Wikipedia, "Block (data storage)" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/Block_(data_storage)
 
 question: "A login page runs `SELECT * FROM users WHERE email = 'asha@example.com'` and the answer is one row. Why can the database still touch every part of a 100,000-row table to find it?"
 
@@ -155,13 +162,111 @@ deck:
     answer: Put `EXPLAIN` in front of the query. A plan line that starts with Seq Scan means a sequential scan.
 
 resources:
-- title: PostgreSQL docs, "Database Page Layout"
+- title: 'PostgreSQL docs, "Database Page Layout" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/storage-page-layout.html
   kind: docs
   level: beginner
   minutes: 8
-- title: PostgreSQL docs, "Using EXPLAIN"
+- title: 'PostgreSQL docs, "Using EXPLAIN" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/using-explain.html
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: login lookup
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own login page. It looks up one email in a users table with no index.
+
+      The program first does the lesson's page arithmetic. Then it scans a tiny heap of three pages, and asks SQLite for its plan before and after an index on email.
+  goal: "Count the pages a sequential scan reads, then see the plan change from a scan to an index search."
+  code: |-
+    import math, sqlite3
+
+    ROWS, PER_PAGE = 100_000, 80   # the lesson's sizes
+    HEAP = [["a@example.com", "b@example.com"],
+            ["c@example.com", "d@example.com"],
+            ["e@example.com"]]       # rows in arrival order
+
+    def scan(pages, email):
+        reads, found = 0, []
+        for page in pages:            # no index: every page
+            reads += 1
+            found += [row for row in page if row == email]
+        return [reads, found]
+
+    def plan(db, email):
+        sql = ("EXPLAIN QUERY PLAN"
+               " SELECT * FROM users WHERE email = ?")
+        detail = db.execute(sql, [email]).fetchone()[3]
+        return detail.split()[0]      # SCAN or SEARCH
+
+    def main():
+        pages = math.ceil(ROWS / PER_PAGE)
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY,"
+                   " email TEXT, name TEXT)")
+        before = plan(db, "c@example.com")
+        db.execute("CREATE INDEX idx_email ON users (email)")
+        after = plan(db, "c@example.com")
+        return [pages, scan(HEAP, "c@example.com"), [before, after]]
+  walkthrough:
+  - line: 3
+    note: "The lesson's sizes: 100,000 rows of about 100 bytes, so about 80 rows fit in one 8 kB page."
+  - line: 4
+    note: "A heap keeps rows in the order they arrived. Nothing says which page holds an email."
+  - line: 10
+    note: "With no index the scan reads every page. It keeps going after a match, because another row could match too."
+  - line: 19
+    note: "SQLite's docs say the plan starts with SCAN for a full pass or SEARCH when only some rows are visited. They warn the output format may change."
+  - line: 22
+    note: "100,000 rows at 80 a page is 1,250 pages, and a scan reads all of them to return one row."
+  - line: 28
+    note: "With an index on email, the same query becomes SEARCH: the database seeks instead of scanning."
+practice_scenario:
+  domain: bike-share trip log
+  story:
+    label: illustrative
+    text: |-
+      A bike-share app keeps a log of trips, and a report needs the size of a full scan.
+
+      Someone divided the total bytes by the page size and got a fraction of a page. A real page holds only whole rows.
+  task: |-
+    Write `scan_pages(rows, row_bytes, page_bytes)`. Return how many pages a sequential scan reads.
+
+    A page holds as many whole rows as fit in `page_bytes`; a row never spans two pages. Every page but the last is full, and zero rows need zero pages.
+
+    This model ignores page headers, and every row fits in one page.
+  function:
+    name: scan_pages
+    params: [rows, row_bytes, page_bytes]
+  starter: |-
+    def scan_pages(rows, row_bytes, page_bytes):
+        return rows * row_bytes / page_bytes
+  tests:
+  - name: "8 kB pages, 120-byte rows"
+    args: [100000, 120, 8192]
+    expected: 1471
+  - name: "rows that fill pages exactly"
+    args: [160, 100, 8000]
+    expected: 2
+  - name: "one row more needs a new page"
+    args: [161, 100, 8000]
+    expected: 3
+  - name: "a row too big to share a page"
+    args: [3, 5000, 8192]
+    expected: 3
+  - name: "no rows"
+    args: [0, 100, 8192]
+    expected: 0
+  hints:
+  - "`page_bytes // row_bytes` is how many whole rows fit in one page."
+  - "Round the page count up: `-(-rows // per_page)` divides and rounds up with whole numbers."
+  solution: |-
+    def scan_pages(rows, row_bytes, page_bytes):
+        per_page = page_bytes // row_bytes
+        return -(-rows // per_page)
