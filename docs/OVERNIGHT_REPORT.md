@@ -113,8 +113,8 @@ edited each time a PR opens or a step finishes.
 | 9c-w14 | [#71](https://github.com/Suhas4321/ApexCaliber/pull/71) `feat/phase8-python-data-w14` | `feat/phase8-python-data-w13` | ready |
 | 9c-w15 | [#72](https://github.com/Suhas4321/ApexCaliber/pull/72) `feat/phase8-python-data-w15` | `feat/phase8-python-data-w14` | ready |
 | 9c-w16 | [#74](https://github.com/Suhas4321/ApexCaliber/pull/74) `feat/phase8-python-data-w16` | `feat/phase8-python-data-w15` | ready |
-| 9d-guard | DSA story cards guard PR (number in the Overnight PR list) `feat/phase8-dsa-story-cards-guard` | `feat/phase8-python-data-w16` | ready |
-| 9d-w01-05 | DSA story cards worlds 1 to 5 PR (number in the Overnight PR list) `feat/phase8-dsa-story-cards-w01-05` | `feat/phase8-dsa-story-cards-guard` | ready |
+| 9d-guard | [#76](https://github.com/Suhas4321/ApexCaliber/pull/76) `feat/phase8-dsa-story-cards-guard` | `feat/phase8-python-data-w16` | ready |
+| 9d-w01-05 | [#77](https://github.com/Suhas4321/ApexCaliber/pull/77) `feat/phase8-dsa-story-cards-w01-05` | `feat/phase8-dsa-story-cards-guard` | ready |
 | 9d-w06-10 | DSA story cards worlds 6 to 10 PR (number in the Overnight PR list) `feat/phase8-dsa-story-cards-w06-10` | `feat/phase8-dsa-story-cards-w01-05` | ready |
 
 ## Log
@@ -181,6 +181,7 @@ edited each time a PR opens or a step finishes.
 - 19:50 UTC 17 Dec: Python and Data world 14 PR #71 opened, base `feat/phase8-python-data-w13`, ready (pytest 1072 passed).
 - 20:18 UTC 17 Dec: Python and Data world 15 PR #72 opened, base `feat/phase8-python-data-w14`, ready (pytest 1098 passed).
 - 20:52 UTC 17 Dec: Python and Data world 16 PR #74 opened, base `feat/phase8-python-data-w15`, ready (pytest 1129 passed). The owner asked to stop once OS and Networking is open as PRs: no Infra, plans or book additions this run.
+- 22:56 UTC 17 Dec: DSA story cards guard PR #76 (base `feat/phase8-python-data-w16`) and worlds 1 to 5 PR #77 (base `feat/phase8-dsa-story-cards-guard`) are open, ready (pytest 1137 and 1138 passed).
 
 ## Questions for the owner (so far)
 
