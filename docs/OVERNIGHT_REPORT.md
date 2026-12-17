@@ -8,8 +8,8 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 ## NOW
 
 **Steps 7b to 7j, Phase 6: backend lessons to v3.1**, one local backend module per PR, each based
-on the PR before it. 7b (M1) is PR #25, 7c (M2) is PR #26, 7d (M3) is PR #27, 7e (M4) is PR #28, 7f (M5) is PR #29. 7g (M6) is under way
-on `feat/phase6-backend-v3-1-m6`, base `feat/phase6-backend-v3-1-m5`. Then M7 to M9. M10 has only tier C lessons, which stay v3, so it gets
+on the PR before it. 7b (M1) is PR #25, 7c (M2) is PR #26, 7d (M3) is PR #27, 7e (M4) is PR #28, 7f (M5) is PR #29, 7g (M6) is PR #30. 7h (M7) is under way
+on `feat/phase6-backend-v3-1-m7`, base `feat/phase6-backend-v3-1-m6`. Then M8 and M9. M10 has only tier C lessons, which stay v3, so it gets
 no PR; M11 is already v3.1. Depends on 7a.
 
 ## NEXT
@@ -74,6 +74,7 @@ edited each time a PR opens or a step finishes.
 | 7d | [#27](https://github.com/Suhas4321/ApexCaliber/pull/27) `feat/phase6-backend-v3-1-m3` | `feat/phase6-backend-v3-1-m2` | ready |
 | 7e | [#28](https://github.com/Suhas4321/ApexCaliber/pull/28) `feat/phase6-backend-v3-1-m4` | `feat/phase6-backend-v3-1-m3` | ready |
 | 7f | [#29](https://github.com/Suhas4321/ApexCaliber/pull/29) `feat/phase6-backend-v3-1-m5` | `feat/phase6-backend-v3-1-m4` | ready |
+| 7g | [#30](https://github.com/Suhas4321/ApexCaliber/pull/30) `feat/phase6-backend-v3-1-m6` | `feat/phase6-backend-v3-1-m5` | ready |
 
 ## Log
 
@@ -101,8 +102,10 @@ edited each time a PR opens or a step finishes.
 - 01:00 UTC 17 Dec: step 7d PR opened, #27, base `feat/phase6-backend-v3-1-m2`, ready. Backend M3 in v3.1 (four lessons). Full checks: pytest 526 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7e (backend M4) starts now.
 - 01:25 UTC 17 Dec: step 7e PR opened, #28, base `feat/phase6-backend-v3-1-m3`, ready. Backend M4 (asyncio) in v3.1 (three lessons). Full checks: pytest 534 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7f (backend M5) starts now.
 - 01:47 UTC 17 Dec: step 7f PR opened, #29, base `feat/phase6-backend-v3-1-m4`, ready. Backend M5 (persistence) in v3.1 (seven lessons). Full checks: pytest 547 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7g (backend M6) starts now.
+- 02:10 UTC 17 Dec: step 7g PR opened, #30, base `feat/phase6-backend-v3-1-m5`, ready. Backend M6 (auth and security) in v3.1 (six lessons). Full checks: pytest 559 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7h (backend M7) starts now.
 
 ## Questions for the owner (so far)
 
+- The oauth2 lesson's older `deeper` text credits RFC 9700 with "revoke the tokens already issued for a code that is redeemed twice". That rule is in RFC 6749 section 4.1.2; I couldn't open RFC 9700 from here to see whether it repeats it. Keep, or cite RFC 6749 (and add it to the sources)?
 - Should practice-scenario runs count toward mastery? Today they are not recorded (ASSUMED for Phase 5).
 - Turn the browser runner on for the hosted site? Today both `/run` and `/browser-run` answer 503 there. A browser pass can be faked, so on the hosted site it would mark practice done without proving it.
