@@ -15,6 +15,8 @@ sources:
   url: https://www.postgresql.org/docs/current/indexes-partial.html
 - title: PostgreSQL docs, "Indexes on Expressions"
   url: https://www.postgresql.org/docs/current/indexes-expressional.html
+- title: SQLite docs, "EXPLAIN QUERY PLAN"
+  url: https://www.sqlite.org/eqp.html
 
 question: "A tag filter asks for every post whose `tags` array contains 'postgres', and a log table with a billion rows is queried by date range. Would a plain B-tree be the right tool for both?"
 
@@ -157,3 +159,112 @@ resources:
   kind: docs
   level: advanced
   minutes: 8
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: user search and open orders
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's case-insensitive search: `WHERE lower(name) = 'n5'` on a table of users. A plain index on `name` exists, but it holds the original text.
+
+      Then a made-up orders table, where only open orders are ever queried, gets a partial index. SQLite supports both tricks, so the program asks SQLite for its plans.
+  goal: "Show that lower(name) skips a plain index until an expression index exists, and that a partial index serves only the rows it covers."
+  code: |-
+    import sqlite3
+
+    def plan(db, sql):
+        row = db.execute("EXPLAIN QUERY PLAN " + sql).fetchone()
+        words = row[3].split()
+        if "INDEX" not in words:
+            return words[0]             # SCAN with no index
+        return words[0] + " " + words[words.index("INDEX") + 1]
+
+    def main():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY,"
+                   " name TEXT)")
+        db.execute("CREATE INDEX idx_name ON users (name)")
+        find = "SELECT id FROM users WHERE lower(name) = 'n5'"
+        before = plan(db, find)
+        db.execute("CREATE INDEX idx_lname ON users (lower(name))")
+        after = plan(db, find)
+        db.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY,"
+                   " customer TEXT, status TEXT)")
+        db.execute("CREATE INDEX idx_open ON orders (customer)"
+                   " WHERE status = 'open'")
+        ask = "SELECT id FROM orders WHERE customer = 'C7' AND "
+        hot = plan(db, ask + "status = 'open'")
+        cold = plan(db, ask + "status = 'done'")
+        return [[before, after], [hot, cold]]
+  walkthrough:
+  - line: 8
+    note: "Keep the plan's first word and the index it names. SQLite warns the rest of the format may change between releases."
+  - line: 16
+    note: "The index on name is sorted by the stored text, and lower() changes it. So SQLite scans the table."
+  - line: 18
+    note: "The expression index stores lower(name), so the same query becomes a SEARCH using idx_lname."
+  - line: 22
+    note: "A partial index holds only rows that match its WHERE. Here that is the open orders, a small share of the table."
+  - line: 24
+    note: "A query that asks for open orders matches the index's condition, so SQLite can seek with idx_open."
+  - line: 25
+    note: "Done orders are not in the partial index, so it cannot answer for them. SQLite scans the table."
+practice_scenario:
+  domain: recipe site search
+  story:
+    label: illustrative
+    text: |-
+      A recipe site keeps a list of its indexes, each with the column or expression it holds and an optional condition. The team wants a quick check of whether a query can use any of them.
+
+      The first version only compared column names.
+  task: |-
+    Write `usable(indexes, query)`. Each index is `[key, where]`, and `query` is `[key, conditions]`.
+
+    A key is a column name such as `"title"` or an expression such as `"lower(title)"`. `where` is a condition string, or `None` for a full index. `conditions` is the list of extra conditions in the query.
+
+    Return the position of the first index the query can use, or `-1`. An index fits when its key equals the query's key exactly, and its `where` is `None` or is one of the query's conditions.
+
+    Real planners can also prove some conditions from others; this check does not.
+  function:
+    name: usable
+    params: [indexes, query]
+  starter: |-
+    def usable(indexes, query):
+        key, conditions = query
+        for i, (index_key, where) in enumerate(indexes):
+            if index_key in key:
+                return i
+        return -1
+  tests:
+  - name: "a plain column"
+    args: [[["title", null]], ["title", []]]
+    expected: 0
+  - name: "lower() needs the expression index"
+    args: [[["title", null], ["lower(title)", null]], ["lower(title)", []]]
+    expected: 1
+  - name: "no expression index"
+    args: [[["title", null]], ["lower(title)", []]]
+    expected: -1
+  - name: "a partial index whose condition is asked"
+    args: [[["author", "vegan = 1"]], ["author", ["vegan = 1"]]]
+    expected: 0
+  - name: "a partial index whose condition is missing"
+    args: [[["author", "vegan = 1"]], ["author", ["vegan = 0"]]]
+    expected: -1
+  - name: "no indexes"
+    args: [[], ["title", []]]
+    expected: -1
+  hints:
+  - "An index on `title` holds the stored text, so it does not fit `lower(title)`. Compare the keys with `==`, not `in`."
+  - "A partial index fits only when the query asks for its condition too."
+  solution: |-
+    def usable(indexes, query):
+        key, conditions = query
+        for i, (index_key, where) in enumerate(indexes):
+            if index_key != key:
+                continue
+            if where is None or where in conditions:
+                return i
+        return -1

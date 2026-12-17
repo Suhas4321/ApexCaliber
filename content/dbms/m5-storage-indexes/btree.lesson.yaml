@@ -173,3 +173,115 @@ deeper:
   minutes: 2
   text: |-
     While B-trees update fixed pages in place, **LSM-trees** buffer writes in memory and flush sorted immutable runs later in the background. Write-heavy engines choose that append-only design to avoid random in-place page updates, accepting extra compaction and multi-file read work.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: card catalogue index
+  story:
+    label: illustrative
+    text: |-
+      This is the tree from the lesson's figure: keys 1 to 10 inserted with at most 3 keys per page. The root holds 7, the inner pages hold 3 and 5, and 9, and five leaves hold the keys.
+
+      The program looks a key up, runs a range scan along the leaf links, and counts levels for a big table. The 300 keys per page is a made-up round number.
+  goal: "Follow a lookup from root to leaf, scan a range along the leaf links, and see why a tree for 100 million keys stays shallow."
+  code: |-
+    ROOT = {"keys": [7], "kids": ["A", "B"]}
+    INNER = {"A": {"keys": [3, 5], "kids": [0, 1, 2]},
+             "B": {"keys": [9], "kids": [3, 4]}}
+    LEAF = [[1, 2], [3, 4], [5, 6], [7, 8], [9, 10]]  # linked
+
+    def child(page, key):
+        i = sum(1 for k in page["keys"] if key >= k)
+        return page["kids"][i]
+
+    def lookup(key):
+        inner = child(ROOT, key)
+        leaf = child(INNER[inner], key)
+        return [["root", inner, leaf], key in LEAF[leaf]]
+
+    def range_scan(lo, hi):
+        first = lookup(lo)[0][2]
+        found, reads = [], 2          # root and inner page
+        for leaf in LEAF[first:]:     # follow the leaf links
+            reads += 1
+            found += [k for k in leaf if lo <= k <= hi]
+            if leaf[-1] >= hi:
+                break
+        return [found, reads]
+
+    def levels(n, per_page):
+        depth = 1
+        while per_page ** depth < n:
+            depth += 1
+        return depth
+
+    def main():
+        return [lookup(8), range_scan(4, 8), levels(10**8, 300)]
+  walkthrough:
+  - line: 1
+    note: "The lesson's tree after inserting 1 to 10, at most 3 keys a page: root 7, inner pages 3 5 and 9, and five linked leaves, 0 to 4."
+  - line: 7
+    note: "Count the separators that are at most the key. A key equal to a separator goes right: a separator is the smallest key in the subtree to its right."
+  - line: 13
+    note: "A lookup reads one page per level: root, inner page, leaf. Key 8 takes 3 page reads and ends in leaf 3, as in the lesson."
+  - line: 16
+    note: "A range scan descends once, to the leaf holding 4. After that it never reads the inner pages again."
+  - line: 18
+    note: "The scan walks sideways along the leaf links and stops at the first leaf that reaches the high key: 4 to 8 reads 5 pages."
+  - line: 27
+    note: "Each level multiplies the reach by the keys per page. With 300 a page, 3 levels reach 27 million keys and 4 reach 8.1 billion, so 100 million need 4."
+practice_scenario:
+  domain: music app song index
+  story:
+    label: illustrative
+    text: |-
+      A music app indexes song titles in a B+ tree. Each page is a record in a dict: inner pages have `keys` and `kids`, and leaves have only `keys`.
+
+      The search finds most songs, but misses any title that is also a separator key.
+  task: |-
+    Write `search(pages, key)`. Start at the page `"root"` and return `[path, found]`: the page ids read, in order, and whether `key` is in the leaf you reach.
+
+    On an inner page, follow `kids[i]`, where `i` is how many of its keys are less than or equal to `key`. A page with no `kids` is a leaf.
+  function:
+    name: search
+    params: [pages, key]
+  starter: |-
+    def search(pages, key):
+        page_id, path = "root", []
+        while True:
+            page = pages[page_id]
+            path.append(page_id)
+            if "kids" not in page:
+                return [path, key in page["keys"]]
+            i = sum(1 for k in page["keys"] if key > k)
+            page_id = page["kids"][i]
+  tests:
+  - name: "a tree that is one leaf"
+    args: [{"root": {"keys": ["blue", "dawn"]}}, "dawn"]
+    expected: [["root"], true]
+  - name: "a title below the separator"
+    args: [{"root": {"keys": ["moon"], "kids": ["L1", "L2"]}, "L1": {"keys": ["calm", "hope"]}, "L2": {"keys": ["moon", "tide"]}}, "hope"]
+    expected: [["root", "L1"], true]
+  - name: "a title equal to the separator"
+    args: [{"root": {"keys": ["moon"], "kids": ["L1", "L2"]}, "L1": {"keys": ["calm", "hope"]}, "L2": {"keys": ["moon", "tide"]}}, "moon"]
+    expected: [["root", "L2"], true]
+  - name: "a missing title"
+    args: [{"root": {"keys": ["moon"], "kids": ["L1", "L2"]}, "L1": {"keys": ["calm", "hope"]}, "L2": {"keys": ["moon", "tide"]}}, "zest"]
+    expected: [["root", "L2"], false]
+  - name: "three levels deep"
+    args: [{"root": {"keys": ["m"], "kids": ["A", "B"]}, "A": {"keys": ["f"], "kids": ["L1", "L2"]}, "B": {"keys": ["s"], "kids": ["L3", "L4"]}, "L1": {"keys": ["a"]}, "L2": {"keys": ["f", "g"]}, "L3": {"keys": ["m"]}, "L4": {"keys": ["s", "x"]}}, "s"]
+    expected: [["root", "B", "L4"], true]
+  hints:
+  - "A separator is the first key of the page to its right, so a key equal to it belongs on the right."
+  - "Count keys with `key >= k`, not `key > k`."
+  solution: |-
+    def search(pages, key):
+        page_id, path = "root", []
+        while True:
+            page = pages[page_id]
+            path.append(page_id)
+            if "kids" not in page:
+                return [path, key in page["keys"]]
+            i = sum(1 for k in page["keys"] if key >= k)
+            page_id = page["kids"][i]

@@ -13,6 +13,8 @@ sources:
   url: https://www.postgresql.org/docs/current/indexes-multicolumn.html
 - title: PostgreSQL docs, "Index-Only Scans and Covering Indexes"
   url: https://www.postgresql.org/docs/current/indexes-index-only-scans.html
+- title: SQLite docs, "EXPLAIN QUERY PLAN"
+  url: https://www.sqlite.org/eqp.html
 
 question: "You add an index on `(city, age)`. The query `WHERE city = 'Mumbai' AND age > 30` flies, but `WHERE age = 30` is slow. Both use columns from the same index, so why does only one of them benefit?"
 
@@ -157,3 +159,107 @@ resources:
   kind: docs
   level: builder
   minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: user search by city and age
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own setup: 1,000 users and one index on `(city, age)`. The cities and ages are made up.
+
+      The program asks SQLite for its plan for four queries. It keeps only the parts of each plan that every recent SQLite version writes the same way.
+  goal: "See which queries can seek into a composite index, which must scan, and when the index alone answers the query."
+  code: |-
+    import sqlite3
+
+    FILL = ("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL"
+            " SELECT i + 1 FROM n WHERE i < 1000)"
+            " INSERT INTO users SELECT i, 'user' || i,"
+            " CASE i % 3 WHEN 0 THEN 'Delhi'"
+            " WHEN 1 THEN 'Mumbai' ELSE 'Pune' END,"
+            " 20 + i % 40 FROM n")
+    ASKS = [("*", "city = 'Mumbai' AND age > 30"),
+            ("*", "age = 30"),
+            ("city, age", "city = 'Mumbai'"),
+            ("city, age", "age = 30")]
+
+    def plan(db, cols, where):
+        sql = f"SELECT {cols} FROM users WHERE {where}"
+        row = db.execute("EXPLAIN QUERY PLAN " + sql).fetchone()
+        words = row[3].split()
+        return [words[0], "COVERING" in words, "idx_ca" in words]
+
+    def main():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY,"
+                   " name TEXT, city TEXT, age INT)")
+        db.execute(FILL)
+        db.execute("CREATE INDEX idx_ca ON users (city, age)")
+        return [plan(db, c, w) for c, w in ASKS]
+  walkthrough:
+  - line: 9
+    note: "city is the leftmost column, and age is sorted inside each city. So this query seeks one stretch of the index: SEARCH using idx_ca."
+  - line: 10
+    note: "age alone has no stretch to seek, because every city has its own run of ages. SQLite scans the table."
+  - line: 11
+    note: "The index holds city and age, so it covers this query. SQLite answers from the index and never visits the table."
+  - line: 12
+    note: "Covered but not seekable: SQLite reads every index entry instead of the table. That is still a full scan, of a smaller structure."
+  - line: 18
+    note: "Keep the plan's first word, whether it says COVERING, and whether it names idx_ca. SQLite warns the rest of the format may change between releases."
+  - line: 25
+    note: "One index on (city, age). The four plans come back as SEARCH, SCAN, covering SEARCH and covering SCAN."
+practice_scenario:
+  domain: flight search
+  story:
+    label: illustrative
+    text: |-
+      A flight search table has an index on `(origin, dest, day)`. The team wants a quick check of how much of that index each search can seek on.
+
+      The first version counted every filtered column that is in the index, in any order.
+  task: |-
+    Write `seek_columns(index, filters)`. `index` is the list of index columns in order. `filters` maps a column to `"eq"` (compared with `=`) or `"range"` (compared with `<`, `>` or `BETWEEN`).
+
+    Return how many leading index columns the search can seek on. Walk the index columns in order, and stop at the first column with no filter.
+
+    An `"eq"` column counts and the walk goes on. A `"range"` column counts and the walk stops.
+  function:
+    name: seek_columns
+    params: [index, filters]
+  starter: |-
+    def seek_columns(index, filters):
+        return len([col for col in index if col in filters])
+  tests:
+  - name: "origin and destination"
+    args: [["origin", "dest", "day"], {"origin": "eq", "dest": "eq"}]
+    expected: 2
+  - name: "no filter on the first column"
+    args: [["origin", "dest", "day"], {"dest": "eq", "day": "eq"}]
+    expected: 0
+  - name: "a gap in the middle"
+    args: [["origin", "dest", "day"], {"origin": "eq", "day": "range"}]
+    expected: 1
+  - name: "a range stops the walk"
+    args: [["origin", "dest", "day"], {"origin": "range", "dest": "eq"}]
+    expected: 1
+  - name: "all three, range last"
+    args: [["origin", "dest", "day"], {"origin": "eq", "dest": "eq", "day": "range"}]
+    expected: 3
+  - name: "no filters"
+    args: [["origin", "dest", "day"], {}]
+    expected: 0
+  hints:
+  - "Keys are sorted by the first column, then the second inside it. A missing column breaks the sort for everything after it."
+  - "After a range, the next column is no longer in one sorted run, so stop counting there."
+  solution: |-
+    def seek_columns(index, filters):
+        used = 0
+        for col in index:
+            if col not in filters:
+                break
+            used += 1
+            if filters[col] == "range":
+                break
+        return used
