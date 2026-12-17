@@ -240,3 +240,21 @@ class LearningEvent(Base):
     name: Mapped[str] = mapped_column(String(48), index=True)
     props: Mapped[dict] = mapped_column(JSON, default=dict)
     at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class StudyMinute(Base):
+    """Active study seconds in one UTC minute, for one tab (client_id), track and lesson/question.
+
+    One row per minute keeps midnight splits and track switches trivial: a minute never spans two
+    days, and a switch starts a new row. Retries are safe because the server keeps the larger value
+    for an existing key instead of adding. Created by migration 0001 (app/migrations.py), not create_all.
+    """
+    __tablename__ = "study_minutes"
+
+    user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    minute_start: Mapped[datetime] = mapped_column(DateTime, primary_key=True)  # naive UTC, seconds = 0
+    client_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    track: Mapped[str] = mapped_column(String(32), primary_key=True)          # a citadel id, system_design, planning or book
+    item: Mapped[str] = mapped_column(String(160), primary_key=True, default="")  # "lesson:<id>", "question:<slug>" or ""
+    active_seconds: Mapped[int] = mapped_column(Integer)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

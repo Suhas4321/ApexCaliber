@@ -6,15 +6,22 @@ export const MILESTONES = [3, 7, 14, 30, 60, 100, 200, 365]
 
 const points = (e: ActivityEvent) => (e.passed ? (e.kind === 'solve' ? 3 : 1) : 0)
 
-/** Local calendar date key, e.g. 2026-10-15. */
-export const dayKey = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+/** The app's day is the Asia/Kolkata day (the owner's zone), the same as the server's stats.py. */
+export const APP_TIME_ZONE = 'Asia/Kolkata'
 
-const addDays = (d: Date, n: number) => {
-  const x = new Date(d)
-  x.setDate(x.getDate() + n)
-  return x
-}
+const keyFormat = new Intl.DateTimeFormat('en-CA', { timeZone: APP_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' })
+const weekdayFormat = new Intl.DateTimeFormat('en-US', { timeZone: APP_TIME_ZONE, weekday: 'short' })
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const DAY_MS = 86_400_000
+
+/** IST calendar date key, e.g. 2026-10-15, whatever zone the browser is set to. */
+export const dayKey = (d: Date) => keyFormat.format(d)
+
+/** Day of the week in IST, 0 = Sunday. */
+const istWeekday = (d: Date) => WEEKDAYS.indexOf(weekdayFormat.format(d))
+
+// Asia/Kolkata has no daylight saving, so whole 24 h steps always land on the next IST day.
+const addDays = (d: Date, n: number) => new Date(d.getTime() + n * DAY_MS)
 
 export interface DayStat {
   runs: number
@@ -39,7 +46,17 @@ export interface StreakStats {
  * A day counts towards the streak when you ran any code. One missed day in any 7 is covered by a
  * free streak freeze (slack keeps people going better than a strict chain).
  */
-export function computeStreak(events: ActivityEvent[], now = new Date()): StreakStats {
+/** From the study timer (GET /api/study/summary): its first IST day and the days with 25+ minutes. */
+export interface TimerStreak {
+  firstDay: string | null
+  days: Set<string>
+}
+
+/**
+ * Owner decision, 17 Dec 2026: from the first day the study timer ran, a day counts once it has 25
+ * active minutes. Days before keep the old rule (any run), and the first timer day counts under either.
+ */
+export function computeStreak(events: ActivityEvent[], now = new Date(), timer?: TimerStreak): StreakStats {
   const byDay = new Map<string, DayStat>()
   for (const e of events) {
     const k = dayKey(new Date(e.t))
@@ -49,7 +66,12 @@ export function computeStreak(events: ActivityEvent[], now = new Date()): Streak
     if (e.kind === 'solve' && e.passed) s.solves++
     byDay.set(k, s)
   }
-  const active = (d: Date) => (byDay.get(dayKey(d))?.runs ?? 0) > 0
+  const ran = (k: string) => (byDay.get(k)?.runs ?? 0) > 0
+  const active = (d: Date) => {
+    const k = dayKey(d)
+    if (!timer?.firstDay || k < timer.firstDay) return ran(k)
+    return timer.days.has(k) || (k === timer.firstDay && ran(k))
+  }
   const today = byDay.get(dayKey(now)) ?? { runs: 0, points: 0, solves: 0 }
 
   const streakEndingAt = (end: Date) => {
@@ -75,9 +97,9 @@ export function computeStreak(events: ActivityEvent[], now = new Date()): Streak
 
   // best streak over all history (same freeze rule)
   let best = cur.count
-  const keys = [...byDay.keys()].sort()
+  const keys = [...byDay.keys(), ...(timer?.days ?? [])].sort()
   if (keys.length) {
-    const first = new Date(keys[0] + 'T12:00:00')
+    const first = new Date(keys[0] + 'T12:00:00+05:30')
     for (let d = new Date(first); d <= now; d = addDays(d, 1)) {
       if (active(d) && !active(addDays(d, 1))) best = Math.max(best, streakEndingAt(d).count)
     }
@@ -91,13 +113,13 @@ export function computeStreak(events: ActivityEvent[], now = new Date()): Streak
     atRisk,
     freezesUsed: cur.freezes,
     nextMilestone: MILESTONES.find((m) => m > cur.count) ?? null,
-    totalDays: [...byDay.values()].filter((s) => s.runs > 0).length,
+    totalDays: [...new Set(keys)].filter((k) => active(new Date(k + 'T12:00:00+05:30'))).length,
   }
 }
 
 /** Last `weeks` weeks as columns of 7 days (Sunday first), ending with the current week. */
 export function heatmapWeeks(weeks: number, now = new Date()): Date[][] {
-  const end = addDays(now, 6 - now.getDay()) // Saturday of this week
+  const end = addDays(now, 6 - istWeekday(now)) // Saturday of this IST week
   const start = addDays(end, -(weeks * 7 - 1))
   const cols: Date[][] = []
   for (let w = 0; w < weeks; w++) cols.push(Array.from({ length: 7 }, (_, i) => addDays(start, w * 7 + i)))

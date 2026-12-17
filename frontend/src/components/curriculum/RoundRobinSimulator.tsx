@@ -38,8 +38,8 @@ export default function RoundRobinSimulator({ config, alt }: { config: RRConfig;
 
       <div className="cv-sim__controls">
         <label className="cv-slider">
-          <span className="cv-slider__top"><span>Time slice (quantum)</span><output className="cv-mono">{quantum}</output></span>
-          <input type="range" min={1} max={maxBurst + 2} step={1} value={quantum} disabled={algo !== 'rr'}
+          <span className="cv-slider__top"><span>Time slice (quantum)</span><output className="cv-mono">{algo === 'rr' ? quantum : 'Not used'}</output></span>
+          <input type="range" min={1} max={maxBurst + 2} step={1} value={algo === 'rr' ? quantum : 1} disabled={algo !== 'rr'}
             onChange={(e) => setQuantum(Number(e.target.value))} aria-describedby={`${id}-qh`} />
           <span id={`${id}-qh`} className="cv-slider__hint">{algo !== 'rr' ? 'Only Round Robin uses a time slice' : quantum >= maxBurst ? 'Every job fits in one slice' : 'A job runs at most this long, then waits its turn again'}</span>
         </label>

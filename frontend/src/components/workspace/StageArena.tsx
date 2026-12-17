@@ -403,7 +403,7 @@ export default function StageArena({ question, progress, blind, onProgress, onCo
               <button
                 type="button"
                 onClick={handleAssembleSolution}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-md text-2xs font-semibold text-emerald bg-emerald/10 hover:bg-emerald/20 transition-colors border border-emerald/30 shadow-xs"
+                className="ds-phone-tap flex items-center gap-1 px-2.5 py-1 rounded-md text-2xs font-semibold text-emerald bg-emerald/10 hover:bg-emerald/20 transition-colors border border-emerald/30 shadow-xs"
                 title="Assemble canonical solution from drills"
               >
                 <Sparkles size={12} className="text-emerald" />
