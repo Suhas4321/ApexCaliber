@@ -7,11 +7,11 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9b, Phase 8: Analytical SQL and upsert practice problems** on `feat/phase8-dbms-sql-analytical`, stacked on the Core SQL problems. The last 8 of the 16 problems of 04_DBMS_AND_SQL.md § 7.2 are `sql_sqlite` questions written from scratch with internal numbers 9356 to 9371: 7-day rolling sum, login streaks, first paid order per customer, `ROW_NUMBER` against `RANK` against `DENSE_RANK`, median by the middle rows, recursive org-chart depth and readers active in back-to-back months in world 24, and the `ON CONFLICT` upsert in world 25, graded on its `RETURNING` rows. The SQL runner now rolls back a reference that writes before the learner's statement runs, and stops a runaway query after `run_timeout_seconds` (5 s) or 10000 rows. A new test proves each reference passes, two to four classic wrong queries fail, and bad SQL never gives a 500.
+**Step 9c, Phase 8: Python and Data retrofit, world 13** on `feat/phase8-python-data-w13`, stacked on the Analytical SQL problems. The 6 Python internals labs (mutable defaults, generators, context manager, two retry labs, closures) were run through the real practical runner: each solution passes and each starter fails, and one or two classic wrong answers per lab fail. Two wrong answers passed at first, so tests were added: two calls that leave `store` out, and a set, delete, abort rollback. Every traced test fits the 200-step learner cap and is the same under PYTHONHASHSEED 1, 2 and 3. A new test file proves bad input (empty code, non-ASCII data, wrong types) never gives a 500. Two Python 3.13 text fixes (`lv_tag`, a writable closure cell); 8 owner questions in HANDOFF § 4.44.
 
 ## NEXT
 
-**Step 9c, Phase 8: Python and Data**, one world per PR (worlds 13 to 16), stacked on this branch: stronger tests where a wrong answer passed, text fixed for Python 3.13 and pandas 3.1.2, and bad-input tests.
+**Step 9c, Phase 8: Python and Data, world 14** (12 OOP and design pattern labs) on `feat/phase8-python-data-w14`, stacked on this branch; then worlds 15 and 16.
 
 ## THEN
 
@@ -108,7 +108,8 @@ edited each time a PR opens or a step finishes.
 | 9b-m11 | [#66](https://github.com/Suhas4321/ApexCaliber/pull/66) `feat/phase8-dbms-m11` | `feat/phase8-dbms-m10` | ready |
 | 9b-m12 | [#67](https://github.com/Suhas4321/ApexCaliber/pull/67) `feat/phase8-dbms-m12` | `feat/phase8-dbms-m11` | ready |
 | 9b-sql-core | [#68](https://github.com/Suhas4321/ApexCaliber/pull/68) `feat/phase8-dbms-sql-core` | `feat/phase8-dbms-m12` | ready |
-| 9b-sql-analytical | DBMS SQL problems PR (number in the Overnight PR list) `feat/phase8-dbms-sql-analytical` | `feat/phase8-dbms-sql-core` | ready |
+| 9b-sql-analytical | [#69](https://github.com/Suhas4321/ApexCaliber/pull/69) `feat/phase8-dbms-sql-analytical` | `feat/phase8-dbms-sql-core` | ready |
+| 9c-w13 | Python and Data w13 PR (number in the Overnight PR list) `feat/phase8-python-data-w13` | `feat/phase8-dbms-sql-analytical` | ready |
 
 ## Log
 
@@ -169,6 +170,7 @@ edited each time a PR opens or a step finishes.
 - 13:52 UTC 17 Dec: DBMS module 8 PR #62 opened, base `feat/phase8-dbms-m7`, ready (pytest 830 passed).
 - 14:24 UTC 17 Dec: DBMS module 9 PR #64 opened, base `feat/phase8-dbms-m8`, ready (pytest 839 passed).
 - 14:43 UTC 17 Dec: DBMS module 10 PR #65 opened, base `feat/phase8-dbms-m9`, ready (pytest 851 passed). Modules 11 and 12 built and reviewed; the 16 SQL problems built on `feat/phase8-dbms-sql-core` and `feat/phase8-dbms-sql-analytical`.
+- 18:37 UTC 17 Dec: Analytical SQL PR #69 opened, base `feat/phase8-dbms-sql-core`, ready (pytest 985 passed). Python and Data worlds 13 to 16 built and code-reviewed.
 
 ## Questions for the owner (so far)
 
