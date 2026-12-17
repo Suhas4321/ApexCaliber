@@ -7,14 +7,14 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 8, Phase 7: Gen AI incidents and projects**, scripted model replies only (D3), on
-`feat/phase7-genai-incidents-projects`, base `feat/phase6-backend-v3-1-m9`. Depends on step 6.
-Steps 7b to 7j (backend lessons to v3.1) are done: PRs #25 to #33, one module each. M10 has only
-tier C lessons, which stay v3, so it gets no PR; M11 is already v3.1.
+**Step 8b, Phase 7: Gen AI projects** (module `genai-m13`), scripted model replies only (D3), on
+`feat/phase7-genai-projects`, base `feat/phase7-genai-incidents-projects`. Depends on 8a.
+Step 8a (Gen AI incidents, module `genai-m12`) is done: PR #34.
 
 ## NEXT
 
-**Step 9a, Phase 8: Gen AI retrofit**, one module per PR, stacked on step 8.
+**Step 8c, Phase 7 clean-up**: link the 3 unlinked Gen AI labs, move the MCP lab to the current
+protocol version, remove unsourced company names. Then step 9a, Phase 8: Gen AI retrofit.
 
 ## THEN
 
@@ -27,8 +27,10 @@ tier C lessons, which stay v3, so it gets no PR; M11 is already v3.1.
 | 6 | Phase 5: lesson format v3.1 | `feat/phase5-lesson-v3-1` | `feat/phase4-browser-runner` | `worked_scenario` and `practice` in the schema, validator and renderer; one golden lesson per coding track | 4 |
 | 7a | Phase 6: 504 streaming incident module | `feat/phase6-504-streaming` | `feat/phase5-lesson-v3-1` | Incident module "measure where the stream is held before changing config" | 6 |
 | 7b–7j | Phase 6: backend lessons to v3.1 | `feat/phase6-backend-v3-1-m1` … `-m9` (M10 is tier C only, no PR) | the PR before it | One local backend module per PR, converted to v3.1 | 7a |
-| 8 | Phase 7: Gen AI incidents and projects | `feat/phase7-genai-incidents-projects` | last 7 branch | 4 traced incidents and 4 projects, scripted model replies only (D3) | 6 |
-| 9a | Phase 8: Gen AI retrofit | `feat/phase8-genai-<module>` | the PR before it | One Gen AI module per PR | 8 |
+| 8a | Phase 7: Gen AI incidents | `feat/phase7-genai-incidents-projects` | `feat/phase6-backend-v3-1-m9` | New module `genai-m12`: 4 v3.1 incident lessons with traced programs, scripted model replies only (D3) | 6 |
+| 8b | Phase 7: Gen AI projects | `feat/phase7-genai-projects` | `feat/phase7-genai-incidents-projects` | New module `genai-m13`: 4 v3.1 project lessons (RAG service, streaming chatbot with memory, AI in a FastAPI service, ingestion pipeline), scripted replies only | 8a |
+| 8c | Phase 7 clean-up (in PHASED_PLAN Phase 7) | `feat/phase7-genai-cleanup` | `feat/phase7-genai-projects` | Link the 3 unlinked Gen AI labs, move the MCP lab to the current protocol version, remove unsourced company names | 8b |
+| 9a | Phase 8: Gen AI retrofit | `feat/phase8-genai-<module>` | the PR before it | One Gen AI module per PR | 8c |
 | 9b | Phase 8: DBMS retrofit and the 16 missing SQL problems | `feat/phase8-dbms-<module>` | the PR before it | One DBMS module per PR | 9a |
 | 9c | Phase 8: Python and Data | `feat/phase8-python-data-<module>` | the PR before it | One module per PR | 9b |
 | 9d | Phase 8: DSA story cards | `feat/phase8-dsa-story-cards-<topic>` | the PR before it | Story cards (D8/D9 naming rule) | 9c |
@@ -78,6 +80,7 @@ edited each time a PR opens or a step finishes.
 | 7h | [#31](https://github.com/Suhas4321/ApexCaliber/pull/31) `feat/phase6-backend-v3-1-m7` | `feat/phase6-backend-v3-1-m6` | ready |
 | 7i | [#32](https://github.com/Suhas4321/ApexCaliber/pull/32) `feat/phase6-backend-v3-1-m8` | `feat/phase6-backend-v3-1-m7` | ready |
 | 7j | [#33](https://github.com/Suhas4321/ApexCaliber/pull/33) `feat/phase6-backend-v3-1-m9` | `feat/phase6-backend-v3-1-m8` | ready |
+| 8a | [#34](https://github.com/Suhas4321/ApexCaliber/pull/34) `feat/phase7-genai-incidents-projects` | `feat/phase6-backend-v3-1-m9` | ready |
 
 ## Log
 
@@ -108,7 +111,8 @@ edited each time a PR opens or a step finishes.
 - 02:10 UTC 17 Dec: step 7g PR opened, #30, base `feat/phase6-backend-v3-1-m5`, ready. Backend M6 (auth and security) in v3.1 (six lessons). Full checks: pytest 559 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7h (backend M7) starts now.
 - 02:30 UTC 17 Dec: step 7h PR opened, #31, base `feat/phase6-backend-v3-1-m6`, ready. Backend M7 (caching) in v3.1 (two lessons; `redis-data-model` stays v3). Full checks: pytest 567 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7i (backend M8) starts now.
 - 02:55 UTC 17 Dec: step 7i PR opened, #32, base `feat/phase6-backend-v3-1-m7`, ready. Backend M8 (rate limiting) in v3.1 (four lessons). Full checks: pytest 577 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. Step 7j (backend M9) starts now.
-- 03:25 UTC 17 Dec: step 7j PR opened, #33, base `feat/phase6-backend-v3-1-m8`, ready. Backend M9 (background work and queues) in v3.1 (four lessons). Full checks: pytest 587 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. `/code-review`: 8 findings, 8 fixed. The backend v3.1 conversion is complete. Step 8 (Phase 7 Gen AI) starts now.
+- 03:22 UTC 17 Dec: step 7j PR opened, #33, base `feat/phase6-backend-v3-1-m8`, ready. Backend M9 (background work and queues) in v3.1 (four lessons). Full checks: pytest 587 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. `/code-review`: 8 findings, 8 fixed. The backend v3.1 conversion is complete. Step 8 (Phase 7 Gen AI) starts now.
+- 03:51 UTC 17 Dec: step 8a PR opened, #34, base `feat/phase6-backend-v3-1-m9`, ready. Gen AI M12 (incidents), a new module with four v3.1 lessons: agent loop with no exit, embedding model mismatch, lost reducer, pgvector filter. Full checks: pytest 600 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. `/code-review`: 10 findings, 10 fixed. Step 8 is split into 8a (incidents), 8b (projects) and 8c (clean-up). Step 8b starts now.
 
 ## Questions for the owner (so far)
 

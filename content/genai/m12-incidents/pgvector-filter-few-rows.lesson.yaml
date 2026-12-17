@@ -172,11 +172,12 @@ worked_scenario:
     # so the WHERE keeps rows 3, 13, 23 and so on.
     def search(limit, ef_search, iterative, max_scan):
         hits, scanned = [], 0
-        while scanned < max_scan:
+        while True:
             batch = range(scanned, scanned + ef_search)
             scanned += ef_search
             hits += [r for r in batch if r % 10 == 3]  # WHERE
-            if not iterative or len(hits) >= limit:
+            enough = len(hits) >= limit or scanned >= max_scan
+            if not iterative or enough:
                 break
         return {"rows": hits[:limit], "scanned": scanned}
 
@@ -198,10 +199,10 @@ worked_scenario:
   - line: 8
     note: "The WHERE runs after the index has found the batch. pgvector's README says filtering is applied after the index is scanned."
   - line: 9
-    note: "With iterative scans off, the search stops after one batch even when it has too few rows."
-  - line: 14
+    note: "With iterative scans off, the search stops after one batch. The cap is checked only after a batch, so `max_scan` never stops the first one."
+  - line: 15
     note: "1 match in 10 rows and 40 rows scanned gives 4 rows, the same numbers as the README's example."
-  - line: 18
+  - line: 19
     note: "With iterative scans on, the scan goes on until it has 5 rows or reaches `max_scan`. A cap of 40 stops it at 4 rows."
 practice_scenario:
   domain: second-hand bookshop search
@@ -214,7 +215,9 @@ practice_scenario:
 
     Scan the rows in batches of `ef_search`, keeping the books on `shelf`. Stop after one batch unless `iterative` is true.
 
-    Otherwise stop when you have `limit` books, the rows run out, or you have scanned `max_scan` rows. Return `[books, scanned]`, with at most `limit` books. An `ef_search` below 1 returns `[[], 0]`.
+    Otherwise stop when you have `limit` books, the rows run out, or you have scanned `max_scan` rows or more.
+
+    Check the cap only after a batch, so the first batch always runs and no batch is cut short. Return `[books, scanned]`, with at most `limit` books. An `ef_search` below 1 returns `[[], 0]`.
   function:
     name: filtered_search
     params: [rows, shelf, limit, settings]
@@ -230,20 +233,20 @@ practice_scenario:
   - name: iterative scans until the limit
     args: [[["b1", "poetry"], ["b2", "maps"], ["b3", "maps"], ["b4", "poetry"], ["b5", "maps"], ["b6", "poetry"], ["b7", "poetry"]], "poetry", 3, {"ef_search": 2, "iterative": true, "max_scan": 100}]
     expected: [["b1", "b4", "b6"], 6]
-  - name: max_scan stops the scan
-    args: [[["b1", "poetry"], ["b2", "maps"], ["b3", "maps"], ["b4", "poetry"], ["b5", "maps"], ["b6", "poetry"], ["b7", "poetry"]], "poetry", 3, {"ef_search": 2, "iterative": true, "max_scan": 4}]
-    expected: [["b1", "b4"], 4]
+  - name: max_scan stops after a whole batch
+    args: [[["b1", "poetry"], ["b2", "maps"], ["b3", "maps"], ["b4", "poetry"], ["b5", "maps"], ["b6", "poetry"], ["b7", "poetry"]], "poetry", 4, {"ef_search": 3, "iterative": true, "max_scan": 4}]
+    expected: [["b1", "b4", "b6"], 6]
   - name: the rows run out
     args: [[["b1", "poetry"], ["b2", "maps"], ["b3", "maps"], ["b4", "poetry"], ["b5", "maps"], ["b6", "poetry"], ["b7", "poetry"]], "maps", 5, {"ef_search": 3, "iterative": true, "max_scan": 100}]
     expected: [["b2", "b3", "b5"], 7]
-  - name: no book on the shelf
-    args: [[["b1", "poetry"], ["b2", "maps"]], "atlases", 2, {"ef_search": 1, "iterative": true, "max_scan": 100}]
-    expected: [[], 2]
+  - name: max_scan 0 still scans one batch
+    args: [[["b1", "poetry"], ["b2", "maps"], ["b3", "poetry"]], "poetry", 2, {"ef_search": 2, "iterative": true, "max_scan": 0}]
+    expected: [["b1"], 2]
   - name: an ef_search of 0
     args: [[["b1", "poetry"]], "poetry", 1, {"ef_search": 0, "iterative": true, "max_scan": 100}]
     expected: [[], 0]
   hints:
-  - "Loop while `scanned` is below both `max_scan` and `len(rows)`, and slice the next batch from `scanned`."
+  - "Loop while rows are left, slice the next batch from `scanned`, and check `max_scan` at the end of the loop."
   - "Add the batch's real length to `scanned`, since the last batch can be short."
   solution: |-
     def filtered_search(rows, shelf, limit, settings):
@@ -251,11 +254,12 @@ practice_scenario:
         if ef < 1:
             return [[], 0]
         books, scanned = [], 0
-        end = min(settings["max_scan"], len(rows))
-        while scanned < end:
+        while scanned < len(rows):
             batch = rows[scanned:scanned + ef]
             scanned += len(batch)
             books += [book for book, s in batch if s == shelf]
             if not settings["iterative"] or len(books) >= limit:
+                break
+            if scanned >= settings["max_scan"]:
                 break
         return [books[:limit], scanned]

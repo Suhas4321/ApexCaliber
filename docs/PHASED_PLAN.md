@@ -176,7 +176,7 @@ Read from GitHub and this repo on 16 Dec 2026. Use it to check where each PR sit
 | 4 Browser runner | Built on `feat/phase4-browser-runner` (overnight step 5), not merged; the hosted site stays paused |
 | 5 Lesson format v3.1 | Built on `feat/phase5-lesson-v3-1` (16 Dec 2026), in review: schema, build-time traces, practice runs, renderer, 4 golden lessons |
 | 6 Backend track | Lessons only, in the v3 format: M1–M2 (PR #10, merged into main). M3, M4 and M5 (PRs #11 to #13) were merged into the branch below each one, so main does not have them yet. M6 is PR #14, open. 504 streaming incident module: built on `feat/phase6-504-streaming` (overnight step 7a, module `backend-m11`, 2 v3.1 lessons), not merged. Backend lessons to v3.1: M1 on `feat/phase6-backend-v3-1-m1` (step 7b), M2 on `feat/phase6-backend-v3-1-m2` (step 7c), M3 on `feat/phase6-backend-v3-1-m3` (step 7d), M4 on `feat/phase6-backend-v3-1-m4` (step 7e), M5 on `feat/phase6-backend-v3-1-m5` (step 7f), M6 on `feat/phase6-backend-v3-1-m6` (step 7g), M7 on `feat/phase6-backend-v3-1-m7` (step 7h) M8 on `feat/phase6-backend-v3-1-m8` (step 7i) and M9 on `feat/phase6-backend-v3-1-m9` (step 7j), not merged; M10 is tier C only and M11 is already v3.1, so the backend conversion is complete. Not done: the real FastAPI labs, the D12 lab rewrite and archive |
-| 7 Gen AI incidents and projects | Not started |
+| 7 Gen AI incidents and projects | Incidents built on `feat/phase7-genai-incidents-projects` (overnight step 8a, module `genai-m12`, 4 v3.1 lessons), not merged. Projects (step 8b) and clean-up (step 8c) next |
 | 8 Retrofit, Infra, new tracks | Not started; Infra waits on D6 |
 
 Where the build differs from the plan, for the reviewer to weigh:
