@@ -2,14 +2,14 @@
 "Honesty in content", PHASED_PLAN decision 9). Step 9d, plan in HANDOFF § 4.48.
 
 Rules, checked on each story's title, context, trap, resolution and takeaway (never its id):
-1. A story that names a company in COMPANIES carries both source_url and source_label.
+1. A story that names a company in COMPANIES carries both source_url and source_label. A cited story
+   also ends its label with "(read <d> <Mon> <yyyy>)" (docs/CONTENT_GUIDE.md, stories rule).
 2. source_url and source_label come together; source_url starts with https://, is not a link
    shortener or redirect host, and carries no tracking query.
 3. A story tagged ILLUSTRATIVE carries no source_url.
 4. A story that names a product in PRODUCTS carries a source, or is in KEEP_AS_USE with a reason
    (a product named as a use, not as an incident), so each kept mention is a recorded decision. A
    kept story is kept only for the products its reason names.
-   A cited story also ends its label with "(read <d> <Mon> <yyyy>)" (docs/CONTENT_GUIDE.md, stories rule).
 5. At least 3 stories per question outside world 43: already checked in
    tests/test_learning_paths.py::test_vertical_slice_stories_and_complexity_metadata, not repeated.
 6. A world's story ids and count stay as recorded in STORY_ID_SNAPSHOTS, so a rewrite never drops,
@@ -792,7 +792,10 @@ def test_worlds_11_12_44_to_46_named_story_is_resolved():
     # The one named story the 17 Dec 2026 scan found in worlds 11, 12 and 44 to 46: CPython's default
     # recursion limit, kept as a use whose reason names the CPython source read (HANDOFF § 4.51). Rule 4
     # still flags it once its reason is taken away, so the keep-list, not a blind checker, passes it.
-    story = next(s for wid, _, c in DSA_QUESTIONS if wid == 12 for s in c.stories if s.id == "mccs-recursion-limit-wrong")
+    story = next(
+        (s for wid, _, c in DSA_QUESTIONS if wid == 12 for s in c.stories if s.id == "mccs-recursion-limit-wrong"), None
+    )
+    assert story is not None, "mccs-recursion-limit-wrong not found in world 12"
     assert "CPython" in story.context and not is_cited(story) and not name_problems(story, KEEP_AS_USE)
     without = {k: v for k, v in KEEP_AS_USE.items() if k != story.id}
     assert any(p.startswith("rule 4") and "CPython" in p for p in name_problems(story, without))

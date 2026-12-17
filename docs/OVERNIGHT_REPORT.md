@@ -7,7 +7,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9d, Phase 8: DSA story cards, worlds 11, 12 and 44 to 46** on `feat/phase8-dsa-story-cards-w11-46`, stacked on the worlds 6 to 10 PR; the last DSA story group. The 132 stories of worlds 11, 12 and 44 to 46 were read; none names a company. The one product claim, CPython's default recursion limit of 1000 in a world 12 story, is backed by the CPython source read today and by a run, and is kept as a use with that page named in `KEEP_AS_USE`; no story text changed. Story ids unchanged (snapshot recorded first). `PENDING_WORLDS` is removed, so the guard checks every DSA world; new tests prove rules 1 and 4 fire in each of the 15 story worlds. 5 owner questions in HANDOFF § 4.51 (unsourced figures, among them "over ten minutes" for a scan a run puts at about 20 s).
+**Step 9d, Phase 8: DSA story cards, worlds 11, 12 and 44 to 46** on `feat/phase8-dsa-story-cards-w11-46`, stacked on the worlds 6 to 10 PR; the last DSA story group. The 132 stories of worlds 11, 12 and 44 to 46 were read; none names a company. The one product claim, CPython's default recursion limit of 1000 in a world 12 story, is backed by the CPython source read today and by a run, and is kept as a use with that page named in `KEEP_AS_USE`; no story text changed. Story ids unchanged (snapshot recorded first). `PENDING_WORLDS` is removed, so the guard checks every DSA world; new tests prove rules 1 and 4 fire in each of the 15 story worlds. 5 owner questions in HANDOFF § 4.51 (unsourced figures, among them "over ten minutes" for a scan a run puts at about 15 to 22 s).
 
 ## NEXT
 
