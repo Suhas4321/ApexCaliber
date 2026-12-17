@@ -142,11 +142,14 @@ class Solution:
 BAD_ARGS = {
     "mutability-and-default-args": ([{"événement": "connexion", "user": "Zoë 日本"}, None], ["not a dict", 7]),
     "custom-context-manager": ([{"name": "Zoë"}, [{"op": "set", "key": "ville", "val": "Zürich ✓"}]], [42, "abc"]),
-    "generators-memory-streaming": ([["2026-10-15T10:00:00 503 /api/日本 7", "2026-10-15T10:00:01 50x /é 1"]], [None]),
+    "generators-memory-streaming": ([["2026-10-15T10:00:00 503 /api/日本 7", "2026-10-15T10:00:01 404 /é 1"]], [None]),
     "python-closures-late-binding": ([[2, 3], "é✓", "default_arg"], ["abc", "x", "late_binding"]),
     "retry-backoff-injected-sleep": (["二", 3, 1.0, 2.0], [None, "three", [], {}]),
     "retry-with-backoff-decorator": (["три", 3], [None, "x"]),
 }
+
+# These labs take only numbers, so their non-ASCII string stands where a number goes: a wrong type too.
+NON_ASCII_IS_A_WRONG_TYPE = {"retry-backoff-injected-sleep", "retry-with-backoff-decorator"}
 
 ADDRESS = re.compile(r"0x[0-9a-fA-F]{4,}")
 
@@ -223,6 +226,11 @@ def test_bad_input_is_a_result_not_a_crash(slug):
             assert res["trace"] is not None  # the traced run comes back too, crash or not
     ref = _run(content, content.solution.code, tests=[{"args": wrong_type, "expected": "?"}])
     assert ref["results"][0]["error"]["message"]  # a wrong type comes back as an error message
+    ref = _run(content, content.solution.code, tests=[{"args": non_ascii, "expected": "?"}])["results"][0]
+    if slug in NON_ASCII_IS_A_WRONG_TYPE:
+        assert ref["error"]["message"]
+    else:  # non-ASCII data is valid input: the reference returns a value, not an error
+        assert ref["error"] is None and ref["actual"], ref
 
 
 def test_the_store_left_out_tests_are_what_catch_a_shared_default():
@@ -260,7 +268,11 @@ def test_bad_input_over_the_api_never_answers_500(client, own_student, slug):
     for args in (non_ascii, wrong_type):
         # Custom input runs the reference first; input it cannot take is a 400 with a message.
         r = client.post(url, json={"code": content.solution.code, "custom_args": args})
-        assert r.status_code in (200, 400), (args, r.status_code, r.text[:200])
-        assert r.json()  # a body with a result or a message
+        if args is non_ascii and slug not in NON_ASCII_IS_A_WRONG_TYPE:
+            assert r.status_code == 200, (args, r.status_code, r.text[:200])
+            assert r.json()["passed"] is True  # the reference against its own answer
+        else:
+            assert r.status_code == 400, (args, r.status_code, r.text[:200])
+            assert r.json()["detail"].startswith("invalid custom input: "), r.text[:200]
     assert client.post(url, json={"code": 42}).status_code == 422  # code of the wrong type
     assert client.post(url, json={"code": ["x = 1"]}).status_code == 422
