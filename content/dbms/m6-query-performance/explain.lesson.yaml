@@ -9,11 +9,16 @@ fast_track: true
 position: 1
 minutes: 8
 prereqs: [dbms-m5-clustered]
+as_of: "2026-12"
 sources:
-- title: PostgreSQL docs, "Using EXPLAIN"
+- title: 'PostgreSQL docs, "Using EXPLAIN" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/using-explain.html
-- title: PostgreSQL docs, "EXPLAIN"
+- title: 'PostgreSQL docs, "EXPLAIN" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-explain.html
+- title: 'SQLite docs, "EXPLAIN QUERY PLAN" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/eqp.html
+- title: 'PostgreSQL docs, "Planner/Optimizer" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/planner-optimizer.html
 
 question: "An endpoint got slow last week and three people each have a theory: missing index, too many joins, a busy server. How can the database tell you, in one command, what it actually did?"
 
@@ -68,14 +73,14 @@ visual:
   intro: The plan tree above reads bottom-up. The main habit is to compare estimated and actual rows on each node, and to notice which node takes most of the time.
   figure:
     kind: table
-    alt: "Common plan nodes and what each does: Seq Scan reads every page, Index Scan walks an index, Bitmap Heap Scan fetches many rows by page order, Nested Loop, Hash Join and Merge Join combine two inputs."
+    alt: "Common plan nodes and what each does: Seq Scan reads every row, Index Scan walks an index, Bitmap Heap Scan fetches many rows by page order, Nested Loop, Hash Join and Merge Join combine two inputs."
     caption: "The nodes you meet most often."
     tables:
     - title: "plan nodes"
       columns: [node, what it does]
       highlight: [what it does]
       rows:
-      - cells: [Seq Scan, "reads every page of the table"]
+      - cells: [Seq Scan, "reads every row of the table"]
       - cells: [Index Scan, "walks an index, then fetches rows"]
       - cells: [Bitmap Heap Scan, "gathers row locations, reads pages in order"]
       - cells: [Nested Loop, "runs the inner side once per outer row"]
@@ -137,25 +142,138 @@ deck:
     `EXPLAIN` prints the planner's chosen steps with estimated cost and rows. `EXPLAIN ANALYZE` runs the query and adds actual time, actual rows and loops per node. Read from the most indented node outwards, since child output feeds the parent. Look for sequential scans on large tables, nodes with the largest time, and estimates far from actuals.
   followup:
     question: What do Seq Scan, Index Scan and Bitmap Heap Scan mean?
-    answer: Seq Scan reads every page. Index Scan walks the index and fetches rows one by one. Bitmap Heap Scan collects many matching row locations from an index first, then reads those table pages in order.
+    answer: Seq Scan reads every row. Index Scan walks the index and fetches rows one by one. Bitmap Heap Scan collects many matching row locations from an index first, then reads those table pages in order.
 - level: tradeoff
   question: What are Nested Loop, Hash Join and Merge Join good for?
   weak: Different ways to join.
-  s15: "Nested Loop suits few outer rows with an index on the inner side. Hash Join builds a hash table and suits large unsorted inputs. Merge Join suits inputs already sorted on the join key."
+  s15: "Nested Loop suits few outer rows with an index on the inner side. Hash Join loads one input into a hash table and probes it with the other. Merge Join suits inputs already sorted on the join key."
   s45: |-
-    A Nested Loop runs the inner side once per outer row, so it is excellent when the outer side is small and the inner side is indexed, and terrible when the outer side is huge. A Hash Join builds an in-memory hash table of one input and probes it with the other, which suits big equality joins. A Merge Join walks two sorted inputs together. The planner picks by estimated row counts, so bad estimates lead to bad join choices.
+    A Nested Loop runs the inner side once per outer row, so it is excellent when the outer side is small and the inner side is indexed, and terrible when the outer side is huge. A Hash Join builds an in-memory hash table of one input and probes it with the other, using the join keys as hash keys. A Merge Join walks two sorted inputs together. The planner picks by estimated row counts, so bad estimates lead to bad join choices.
   followup:
     question: Why can EXPLAIN ANALYZE time differ from your app's time?
     answer: It measures only the database's execution. Network time, serialising rows and your application code are not included.
 
 resources:
-- title: PostgreSQL docs, "Using EXPLAIN"
+- title: 'PostgreSQL docs, "Using EXPLAIN" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/using-explain.html
   kind: docs
   level: builder
   minutes: 20
-- title: explain.dalibo.com (paste a plan and see the tree)
+- title: 'explain.dalibo.com, "PostgreSQL execution plan visualizer" (undated page, read 17 Dec 2026)'
   url: https://explain.dalibo.com/
   kind: tool
   level: builder
   minutes: 5
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: reading a query plan
+  story:
+    label: illustrative
+    text: |-
+      Take the plan from this lesson's example, copied from the PostgreSQL docs: four nodes, each with estimated rows, actual rows and loops. A second plan is made up: a scan where statistics expected 1 row and got 50,000.
+
+      The program reads both plans the way the lesson says: compare the estimate with the actual rows on each node. Then it asks SQLite for its plan for the same kind of join.
+  goal: "Find the nodes whose estimate is far from the actual rows, count what a looped node really returns, and read a join plan in SQLite."
+  code: |-
+    import sqlite3
+
+    DOCS = [["Nested Loop", 10, 10, 1],       # name, est, actual,
+            ["Bitmap Heap Scan", 10, 10, 1],  # loops
+            ["Bitmap Index Scan", 10, 10, 1],
+            ["Index Scan", 1, 1, 10]]
+    STALE = [["Seq Scan", 1, 50000, 1]]       # made up
+
+    def suspects(plan, factor=10):
+        bad = []
+        for name, est, actual, loops in plan:
+            ratio = max(est, actual) / max(min(est, actual), 1)
+            if ratio >= factor:
+                bad.append([name, est, actual])
+        return bad
+
+    def node_rows(plan):
+        return [actual * loops for _, _, actual, loops in plan]
+
+    def sqlite_plan():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE t1 (unique1 INT, unique2 INT)")
+        db.execute("CREATE TABLE t2 (unique2 INT PRIMARY KEY)")
+        sql = ("SELECT * FROM t1 JOIN t2 USING (unique2)"
+               " WHERE t1.unique1 < 10")
+        qp = db.execute("EXPLAIN QUERY PLAN " + sql)
+        return [" ".join(w.split()[:2]) for w in [*zip(*qp)][3]]
+
+    def main():
+        return [suspects(DOCS), node_rows(DOCS), suspects(STALE),
+                sqlite_plan()]
+  walkthrough:
+  - line: 3
+    note: "The plan from the docs, top node first. Each node has the estimated rows, the actual rows and how many times it ran."
+  - line: 12
+    note: "Compare the estimate with the actual rows per run. A gap of 10 times or more means the planner's picture is wrong."
+  - line: 18
+    note: "Actual rows are per loop. The Index Scan returned 1 row in each of its 10 runs, so 10 rows in all."
+  - line: 24
+    note: "The same join shape in SQLite: filter t1, then look each row up in t2."
+  - line: 27
+    note: "The first record is the outer loop: scan t1. Then search t2 once per t1 row. SQLite's docs say every join is a nested loop."
+  - line: 30
+    note: "No node of the docs plan is off. The made-up scan is off by 50,000 times: a sign to refresh statistics."
+practice_scenario:
+  domain: ride app plan report
+  story:
+    label: illustrative
+    text: |-
+      A ride app's team pastes `EXPLAIN ANALYZE` nodes into a report tool. The tool flags the node with the worst estimate.
+
+      It keeps flagging an index scan that ran 200 times and was right on every run.
+  task: |-
+    Write `worst_node(plan)`. Each node is `[name, est_rows, actual_rows, loops]`, where `actual_rows` is the average per loop, as PostgreSQL prints it.
+
+    A node's error is the larger of `est_rows` and `actual_rows` divided by the smaller. Count a 0 as 1, and round down to a whole number.
+
+    Return `[name, error]` for the node with the largest error. On a tie, keep the first. Return `[]` for an empty plan.
+  function:
+    name: worst_node
+    params: [plan]
+  starter: |-
+    def worst_node(plan):
+        best = []
+        for name, est, actual, loops in plan:
+            total = actual * loops
+            error = max(est, total) // max(min(est, total), 1)
+            if not best or error > best[1]:
+                best = [name, error]
+        return best
+  tests:
+  - name: "a looped index scan is right"
+    args: [[["Hash Join", 50, 400, 1], ["Index Scan", 1, 1, 200]]]
+    expected: ["Hash Join", 8]
+  - name: "an overestimate"
+    args: [[["Seq Scan", 500, 2, 1], ["Sort", 2, 2, 1]]]
+    expected: ["Seq Scan", 250]
+  - name: "zero actual rows counts as 1"
+    args: [[["Index Scan", 40, 0, 1]]]
+    expected: ["Index Scan", 40]
+  - name: "a tie keeps the first"
+    args: [[["A", 1, 5, 1], ["B", 5, 1, 1]]]
+    expected: ["A", 5]
+  - name: "a nested loop's inner side"
+    args: [[["Nested Loop", 100, 120, 1], ["Index Scan", 2, 3, 100]]]
+    expected: ["Nested Loop", 1]
+  - name: "an empty plan"
+    args: [[]]
+    expected: []
+  hints:
+  - "PostgreSQL prints actual rows per loop, so compare them with the estimate as they are."
+  - "Multiplying by loops gives the node's total rows, which is not what the estimate describes."
+  solution: |-
+    def worst_node(plan):
+        best = []
+        for name, est, actual, loops in plan:
+            error = max(est, actual) // max(min(est, actual), 1)
+            if not best or error > best[1]:
+                best = [name, error]
+        return best

@@ -7,7 +7,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9b, Phase 8: DBMS retrofit, module 5** on `feat/phase8-dbms-m5`, stacked on module 4 (#54). Its lessons got the rule 1 treatment before the PR: every page opened, exact titles with read dates. Module 5 adds 23 sources and rewords 6 lines that no page backed.
+**Step 9b, Phase 8: DBMS retrofit, module 6** on `feat/phase8-dbms-m6`, stacked on module 5 (#55). Its lessons got the rule 1 treatment before the PR: every page opened, exact titles with read dates. Module 6 fixes 4 titles, adds 18 sources and corrects the selectivity line.
 
 ## NEXT
 
@@ -97,7 +97,8 @@ edited each time a PR opens or a step finishes.
 | 9b-m3 | [#52](https://github.com/Suhas4321/ApexCaliber/pull/52) `feat/phase8-dbms-m3` | `feat/phase8-dbms-m2` | ready |
 | 9b-r1 | [#53](https://github.com/Suhas4321/ApexCaliber/pull/53) `feat/phase8-rule1-read-dates` | `feat/phase8-dbms-m3` | ready |
 | 9b-m4 | [#54](https://github.com/Suhas4321/ApexCaliber/pull/54) `feat/phase8-dbms-m4` | `feat/phase8-rule1-read-dates` | ready |
-| 9b-m5 | DBMS module 5 PR (number in the Overnight PR list) `feat/phase8-dbms-m5` | `feat/phase8-dbms-m4` | ready |
+| 9b-m5 | [#55](https://github.com/Suhas4321/ApexCaliber/pull/55) `feat/phase8-dbms-m5` | `feat/phase8-dbms-m4` | ready |
+| 9b-m6 | DBMS module 6 PR (number in the Overnight PR list) `feat/phase8-dbms-m6` | `feat/phase8-dbms-m5` | ready |
 
 ## Log
 
