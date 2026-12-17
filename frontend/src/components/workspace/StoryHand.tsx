@@ -2,7 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowRight, Bug, Check, CircleCheck, CircleX, Map as MapIcon, X, type LucideIcon } from 'lucide-react'
 import { useRef, useState, type CSSProperties } from 'react'
 import type { StoryCase } from '../../api/types'
-import { storyCitation, storyProvenance } from '../../lib/storySeeds'
+import { isIllustrative, storyCitation, storyProvenance } from '../../lib/storySeeds'
 import InlineCodeText from '../ui/InlineCodeText'
 import './stories.css'
 
@@ -109,8 +109,8 @@ export default function StoryHand({ slug, stories }: { slug: string; stories: St
               <div className="flex items-center gap-3 border-b px-4 py-3 sm:px-5" style={{ borderColor: 'var(--ds-glass-edge)' }}>
                 <span className="ds-hand__icon !size-8 !rounded-[9px]"><kind.Icon size={16} aria-hidden /></span>
                 <span className="text-[14.5px] font-[650]">{kind.label}</span>
-                {/* Only a story with no cited page is labelled illustrative; a cited one links its page below. */}
-                {!cited && <><span className="ds-badge hidden sm:inline-flex">Illustrative scenario</span><span className="sr-only sm:hidden">Illustrative scenario</span></>}
+                {/* A story is illustrative unless it cites a page it was read from; any linked page shows below. */}
+                {isIllustrative(s) && <><span className="ds-badge hidden sm:inline-flex">Illustrative scenario</span><span className="sr-only sm:hidden">Illustrative scenario</span></>}
                 <span className="ds-num ml-auto text-[13px]" style={{ color: 'var(--ds-text-3)' }}>{openIdx! + 1} / {n}</span>
                 <Dialog.Close className="ds-btn ds-btn--ghost ds-btn--s !px-2" aria-label="Close story">
                   <X size={16} aria-hidden />
@@ -134,7 +134,7 @@ export default function StoryHand({ slug, stories }: { slug: string; stories: St
                 {cited && (
                   <p className="mt-3 text-[13.5px]" style={{ color: 'var(--ds-text-3)' }}>
                     Source:{' '}
-                    <a href={cited.url} target="_blank" rel="noopener noreferrer" aria-label={`Source: ${cited.label} (opens in a new tab)`}
+                    <a href={cited.url} target="_blank" rel="noopener noreferrer" aria-label={`${cited.label} (opens in a new tab)`}
                       className="inline-flex min-h-[44px] items-center underline underline-offset-2" style={{ color: 'var(--ds-accent-text)' }}>
                       {cited.label}
                     </a>
