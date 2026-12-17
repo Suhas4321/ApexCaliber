@@ -8,7 +8,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 ## NOW
 
 **Step 9a, Phase 8: Gen AI retrofit, module 3** (`feat/phase8-genai-m3`, base `feat/phase8-genai-m2`).
-Modules 0 to 2 are done: PRs #37, #38 and #39. Modules 4 to 9 follow, one PR each.
+Modules 0 to 2 are done: PRs #37, #38 and #40. Modules 4 to 9 follow, one PR each.
 
 ## NEXT
 
@@ -84,7 +84,7 @@ edited each time a PR opens or a step finishes.
 | 8c | [#36](https://github.com/Suhas4321/ApexCaliber/pull/36) `feat/phase7-genai-cleanup` | `feat/phase7-genai-projects` | ready |
 | 9a-m0 | [#37](https://github.com/Suhas4321/ApexCaliber/pull/37) `feat/phase8-genai-m0` | `feat/phase7-genai-cleanup` | ready |
 | 9a-m1 | [#38](https://github.com/Suhas4321/ApexCaliber/pull/38) `feat/phase8-genai-m1` | `feat/phase8-genai-m0` | ready |
-| 9a-m2 | [#39](https://github.com/Suhas4321/ApexCaliber/pull/39) `feat/phase8-genai-m2` | `feat/phase8-genai-m1` | ready |
+| 9a-m2 | [#40](https://github.com/Suhas4321/ApexCaliber/pull/40) `feat/phase8-genai-m2` | `feat/phase8-genai-m1` | ready |
 
 ## Log
 
@@ -123,7 +123,8 @@ edited each time a PR opens or a step finishes.
 - 05:08 UTC 17 Dec: step 8c PR opened, #36, base `feat/phase7-genai-projects`, ready. Full checks: pytest 612 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ.
 - 05:30 UTC 17 Dec: step 9a, module 0 built on `feat/phase8-genai-m0`: the 3 tier B lessons of `genai-m0` move to v3.1 (scripted scores, standard library only). Full checks: pytest 622 passed, 1 skipped; journey 194 pass; lint 116. `/code-review`: 9 findings, 9 fixed. PR #37 into `feat/phase7-genai-cleanup`. Module 1 starts now.
 - 05:59 UTC 17 Dec: step 9a, module 1 built on `feat/phase8-genai-m1`: tokenization, context window, embeddings and sampling move to v3.1. `/code-review`: 8 findings, 8 fixed. PR #38 into `feat/phase8-genai-m0`. Module 2 starts now.
-- 06:10 UTC 17 Dec: step 9a, module 2 built on `feat/phase8-genai-m2`: self-attention, KV cache and transformer block move to v3.1. `/code-review`: 6 findings, 6 fixed. PR #39 into `feat/phase8-genai-m1`. Module 3 starts now.
+- 06:10 UTC 17 Dec: step 9a, module 2 built on `feat/phase8-genai-m2`: self-attention, KV cache and transformer block move to v3.1. `/code-review`: 6 findings, 6 fixed. PR #40 into `feat/phase8-genai-m1` (#39 is the owner's merge PR into `main`). Module 3 starts now.
+- 06:35 UTC 17 Dec: the owner's PR #39 (`fix/merge-prep` into `main`) carries a reviewer's fixes on top of PR 36: 44 px reveal, segment and checkbox buttons on phones, and an m5 indexes trace fix. Merged into `feat/phase8-genai-m0` and up the Phase 8 stack. That trace was still stale here (SQLite 3.45.1): the list comprehension kept each whole `EXPLAIN QUERY PLAN` row as a local, and the row's third column changes with the SQLite version. Fixed on `feat/phase8-genai-m0` with `fetchone()[3]`; PR #39 still has the old line.
 
 ## Questions for the owner (so far)
 
