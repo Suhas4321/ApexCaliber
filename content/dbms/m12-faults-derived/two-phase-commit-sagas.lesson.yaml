@@ -11,10 +11,16 @@ prereqs: [dbms-m7-acid]
 see_also: [dbms-m12-unreliable-networks-timeouts]
 as_of: 2026-12
 sources:
-- title: PostgreSQL docs, "PREPARE TRANSACTION"
+- title: 'PostgreSQL docs, "PREPARE TRANSACTION" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-prepare-transaction.html
-- title: 'microservices.io, "Pattern: Saga"'
+- title: 'microservices.io, "Pattern: Saga" (read 17 Dec 2026)'
   url: https://microservices.io/patterns/data/saga.html
+- title: 'Wikipedia, "Two-phase commit protocol" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/Two-phase_commit_protocol
+- title: 'Microsoft Learn, "Compensating Transaction pattern" (read 17 Dec 2026)'
+  url: https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction
+- title: 'Stripe docs, "Place a hold on a payment method" (read 17 Dec 2026)'
+  url: https://docs.stripe.com/payments/place-a-hold-on-a-payment-method
 
 question: "An order must reserve stock in one service and charge a card in another. If the charge works and the reservation fails, who undoes the charge, and what if the coordinator dies in the middle?"
 
@@ -102,7 +108,7 @@ real_life:
   use: |-
     PostgreSQL supports the participant side of 2PC with `PREPARE TRANSACTION`. Its docs warn against leaving transactions prepared for a long time, because they keep their locks and hold back cleanup by VACUUM. The docs suggest keeping the feature off with `max_prepared_transactions` set to 0 unless an external transaction manager needs it.
 
-    Most service-to-service systems use sagas instead, with every step and every compensation safe to repeat (see the lesson on timeouts), often driven by a durable workflow.
+    Across services, two-phase commit is often not an option, so teams use sagas instead. Every step and every compensation is made safe to repeat (see the lesson on timeouts), often driven by a durable workflow.
   story:
     label: illustrative
     text: |-
@@ -137,7 +143,7 @@ deck:
     In phase one each participant makes its changes durable and votes. In phase two the coordinator sends the decision, which must be recorded durably before it is sent. A participant that voted yes has promised to follow the decision, so if the coordinator disappears first, it must wait, holding locks, until it learns the outcome.
   followup:
     question: What fixes the blocking?
-    answer: A recovered coordinator that reads its log and resends the decision, or a replicated coordinator built on consensus.
+    answer: A recovered coordinator that reads its log and resends the decision.
 - level: why
   question: What is a saga and what does it give up?
   weak: A long transaction.
@@ -158,13 +164,117 @@ deck:
     answer: Idempotent steps, since messages can be repeated.
 
 resources:
-- title: PostgreSQL docs, "PREPARE TRANSACTION"
+- title: 'PostgreSQL docs, "PREPARE TRANSACTION" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-prepare-transaction.html
   kind: docs
   level: advanced
   minutes: 10
-- title: 'microservices.io, "Pattern: Saga"'
+- title: 'microservices.io, "Pattern: Saga" (read 17 Dec 2026)'
   url: https://microservices.io/patterns/data/saga.html
   kind: article
   level: builder
   minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: an online order across services
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's order. First, three participants vote yes and the coordinator crashes before it records a decision. Then a round with a no vote, and a round with three yes votes, both without a crash.
+
+      Last, the order saga runs reserve, charge and ship, and ship fails. It's a small model: no network, recovery log or timeouts.
+  goal: "Show which participants are left blocked, what the coordinator decides, and which compensations the saga runs and in what order."
+  code: |-
+    def commit_round(votes, crash_before_decision):
+        if crash_before_decision:
+            blocked = [i for i, v in enumerate(votes) if v == "yes"]
+            return [None, blocked]
+        ok = all(v == "yes" for v in votes)
+        return ["commit" if ok else "abort", []]
+
+    def run_saga(steps, failing):
+        done, log = [], []
+        for step, undo in steps:
+            if step == failing:
+                log.append(step + " failed")
+                for compensation in reversed(done):
+                    log.append(compensation)
+                return log
+            log.append(step + " done")
+            done.append(undo)
+        return log
+
+    def main():
+        stuck = commit_round(["yes", "yes", "yes"], True)
+        vetoed = commit_round(["yes", "no"], False)
+        agreed = commit_round(["yes", "yes", "yes"], False)
+        order = [["reserve stock", "undo_reserve"],
+                 ["charge card", "undo_charge"],
+                 ["ship", "undo_ship"]]
+        saga = run_saga(order, "ship")
+        return [stuck, vetoed, agreed, saga]
+  walkthrough:
+  - line: 3
+    note: "With no decision, every participant that voted yes must wait, holding its locks."
+  - line: 5
+    note: "With a decision, commit needs every vote to be yes. One no is enough to abort."
+  - line: 13
+    note: "Only finished steps are in done, and they are undone newest first."
+  - line: 21
+    note: "Three yes votes and an early crash: no decision, and participants 0, 1 and 2 are blocked, as the lesson prints."
+  - line: 22
+    note: "A no vote without a crash: the coordinator decides abort, and nobody is left waiting."
+  - line: 27
+    note: "Ship fails, so the saga runs undo_charge and then undo_reserve. Ship never finished, so it has nothing to undo."
+practice_scenario:
+  domain: a gym sign-up
+  story:
+    label: illustrative
+    text: |-
+      A gym signs up a member in steps run by different services: create the member, charge the first month, issue a key card. Each step commits on its own and has a compensation.
+
+      When a step fails, a plan lists the compensations to run. The first version also undid the step that failed, so it cancelled key cards that were never issued.
+  task: |-
+    Write `undo_plan(steps, failed)`. `steps` is a list of `[step, compensation]` in the order they run, and `failed` is the name of the step that failed.
+
+    Return the compensations to run: one for each step that finished before the failure, newest first. If `failed` is not one of the steps, nothing failed, so return `[]`.
+  function:
+    name: undo_plan
+    params: [steps, failed]
+  starter: |-
+    def undo_plan(steps, failed):
+        plan = []
+        for step, undo in steps:
+            plan.append(undo)
+            if step == failed:
+                return plan[::-1]
+        return []
+  tests:
+  - name: "the key card fails"
+    args: [[["create member", "delete member"], ["charge first month", "refund first month"], ["issue key card", "cancel key card"]], "issue key card"]
+    expected: ["refund first month", "delete member"]
+  - name: "the charge fails"
+    args: [[["create member", "delete member"], ["charge first month", "refund first month"], ["issue key card", "cancel key card"]], "charge first month"]
+    expected: ["delete member"]
+  - name: "the first step fails"
+    args: [[["create member", "delete member"], ["charge first month", "refund first month"]], "create member"]
+    expected: []
+  - name: "nothing fails"
+    args: [[["create member", "delete member"], ["charge first month", "refund first month"]], ""]
+    expected: []
+  - name: "a two-step booking"
+    args: [[["book class", "cancel class"], ["send reminder", "send correction"]], "send reminder"]
+    expected: ["cancel class"]
+  hints:
+  - "The failed step didn't finish, so there is nothing of it to undo."
+  - "Collect the compensation of each step only after you know that step did not fail, then reverse the list."
+  solution: |-
+    def undo_plan(steps, failed):
+        plan = []
+        for step, undo in steps:
+            if step == failed:
+                return plan[::-1]
+            plan.append(undo)
+        return []

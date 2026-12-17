@@ -7,7 +7,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9b, Phase 8: DBMS retrofit, module 11** on `feat/phase8-dbms-m11`, stacked on module 10 (#65). Its three tier B lessons (column stores, event sourcing, LSM trees) move to v3.1 with traced programs that reproduce each lesson's numbers, practice and tests; rule 1 done with them (14 sources added); an independent review found 1 small problem, fixed.
+**Step 9b, Phase 8: DBMS retrofit, module 12** on `feat/phase8-dbms-m12`, stacked on module 11 (#66). Its four tier B lessons (timeouts and retries, clocks, two-phase commit and sagas, change data capture) move to v3.1 with SQLite programs and small models, practice and tests; rule 1 done with them (16 sources added); an independent review found 1 weak practice test, fixed.
 
 ## NEXT
 
@@ -105,7 +105,8 @@ edited each time a PR opens or a step finishes.
 | 9b-m8 | [#62](https://github.com/Suhas4321/ApexCaliber/pull/62) `feat/phase8-dbms-m8` | `feat/phase8-dbms-m7` | ready |
 | 9b-m9 | [#64](https://github.com/Suhas4321/ApexCaliber/pull/64) `feat/phase8-dbms-m9` | `feat/phase8-dbms-m8` | ready |
 | 9b-m10 | [#65](https://github.com/Suhas4321/ApexCaliber/pull/65) `feat/phase8-dbms-m10` | `feat/phase8-dbms-m9` | ready |
-| 9b-m11 | DBMS module 11 PR (number in the Overnight PR list) `feat/phase8-dbms-m11` | `feat/phase8-dbms-m10` | ready |
+| 9b-m11 | [#66](https://github.com/Suhas4321/ApexCaliber/pull/66) `feat/phase8-dbms-m11` | `feat/phase8-dbms-m10` | ready |
+| 9b-m12 | DBMS module 12 PR (number in the Overnight PR list) `feat/phase8-dbms-m12` | `feat/phase8-dbms-m11` | ready |
 
 ## Log
 
