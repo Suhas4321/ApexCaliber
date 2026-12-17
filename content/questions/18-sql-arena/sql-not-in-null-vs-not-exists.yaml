@@ -22,8 +22,8 @@ concept:
     table's column can hold `NULL`.
   brute_force: '`WHERE id NOT IN (SELECT product_id FROM returns)`. One `NULL` in that list makes every
     `NOT IN` test unknown, so the query returns no rows at all.'
-  brute_force_complexity: O(P * R) without an index, and the answer is empty whenever the list holds a
-    NULL.
+  brute_force_complexity: O((P + R) log R) on SQLite, which builds the list once into a temporary index,
+    but the answer is empty whenever the list holds a NULL.
   key_insight: '`NOT EXISTS` asks "is there a matching row?", which is plainly true or false. A `NULL`
     in the other table never matches, so it cannot poison the answer.'
   real_world: Products never returned, users who never logged in, invoices never paid. The other table
@@ -73,8 +73,9 @@ pattern_quiz:
   - '`WHERE p.id <> ALL (SELECT product_id FROM returns)`'
   - '`WHERE p.id NOT IN (SELECT product_id FROM returns) OR p.id IS NULL`'
   answer: 0
-  explanation: '`NOT EXISTS` is true or false for every product. `<> ALL` is the same test as `NOT IN`
-    and fails the same way.'
+  explanation: '`NOT EXISTS` is true or false for every product. On PostgreSQL, `<> ALL` is the same
+    test as `NOT IN` and fails the same way; SQLite has no `ALL` subquery form and rejects it as a syntax
+    error.'
 function:
   name: execute_sql
   params: []
@@ -192,7 +193,8 @@ solution:
     For each product, the inner query looks for a return with that product's id. `NOT EXISTS` is true when it finds none. The `NULL` return never equals any id, so it is never found and never changes the answer.
 
     `NOT IN` fails here because `p.id NOT IN (2, NULL, 2, 5)` expands to `p.id <> 2 AND p.id <> NULL AND ...`, and the `NULL` part is unknown for every product.
-  time: O(P + R) as a hash anti join, or O(P log R) with an index on returns.product_id
+  time: O(P + R) as PostgreSQL's hash anti join; on SQLite O(P log R) with an index on returns.product_id,
+    and O(P * R) when it scans returns once per product
   space: O(R) for the hash table
 pitch_script: |
   **(Clarify)** "Products with no return, and `returns.product_id` can be `NULL`."
@@ -224,7 +226,8 @@ stories:
   kind: wrong-pattern
   tag: ILLUSTRATIVE
   title: '"<> ALL" Had the Same Bug'
-  context: A developer replaced `NOT IN` with `<> ALL (subquery)`.
+  context: On PostgreSQL, a developer replaced `NOT IN` with `<> ALL (subquery)`. SQLite has no `ALL`
+    subquery form.
   trap: Both mean "different from every value", so the `NULL` still made every test unknown.
   resolution: The query used `NOT EXISTS` instead.
   takeaway: Change the question, not the spelling.
@@ -239,6 +242,7 @@ stories:
 complexity_story:
   trigger: products and returns each hold between 0 and 10^5 rows
   title: Why NOT EXISTS is also fast
-  summary: '`NOT EXISTS` stops at the first matching return. PostgreSQL plans it as a hash anti join, and
-    with an index on `returns.product_id` each of 10^5 products needs one short probe.'
+  summary: '`NOT EXISTS` stops at the first matching return. PostgreSQL plans it as a hash anti join. SQLite
+    runs the inner query once per product, so it needs an index on `returns.product_id` to make each of
+    10^5 products one short probe.'
   rule: Use `NOT EXISTS` for "has no match", especially when the other column can be `NULL`.
