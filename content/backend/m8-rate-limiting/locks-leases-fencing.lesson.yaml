@@ -251,3 +251,111 @@ practice:
   labs:
     transfer: lab-fencing-payout-lease
     review: lab-fencing-pr-inventory
+format: v3.1
+worked_scenario:
+  domain: museum visitor report
+  story:
+    label: illustrative
+    text: |-
+      Two workers took turns rebuilding a museum's daily visitor report under a Redis lock with a 30 s lease. One worker paused for 40 s, woke up and overwrote the newer report with old numbers.
+
+      The program below replays that pause without and with fencing tokens and a checked release.
+  goal: "Worker A pauses past its 30 s lease while B takes the lock; both write the report, then A releases the lock."
+  code: |-
+    lock, fence = {}, [0]      # Redis lock key; INCR fence counter
+    report = {}                # the file both workers write
+    def acquire(now, lease=30):
+        if lock and now < lock["until"]:
+            return None                # SET NX failed: still held
+        fence[0] += 1                  # INCR fence
+        lock.update(token=fence[0], until=now + lease)
+        return fence[0]
+
+    def write(text, token, fenced):
+        if fenced and token < report.get("token", 0):
+            return "rejected"          # older than a token seen
+        report.update(text=text, token=token)
+        return "written"
+
+    def release(token, checked):
+        if checked and lock.get("token") != token:
+            return "kept"              # someone else's lease now
+        lock.clear()                   # DEL lock
+        return "deleted"
+
+    def run(fenced, checked):
+        lock.clear()
+        report.clear()
+        a, b = acquire(0), acquire(31)  # A pauses 0 to 40 s
+        log = [write("from b", b, fenced),
+               write("from a", a, fenced),  # A wakes at 40
+               release(a, checked)]
+        return log + [report["text"], "held" if lock else "free"]
+    def main():
+        return {"no fencing": run(False, False),
+                "fenced": run(True, True)}
+
+  walkthrough:
+  - line: 4
+    note: "The lease ends at `until`, like `SET lock token NX EX 30`. At 31 s A's lease has run out, so B gets the lock while A is still paused."
+  - line: 6
+    note: "Each grant takes the next number from an `INCR` counter, so B's token is always higher than A's."
+  - line: 11
+    note: "With fencing, storage keeps the highest token it has seen and refuses a lower one, so A's late write is rejected."
+  - line: 17
+    note: "A checked release deletes the lock only if it still holds A's token. Real code does the compare and the `DEL` in one Lua script."
+  - line: 29
+    note: "Without fencing, A overwrites B's report and frees B's lock. With it, B's report stays and B still holds the lock."
+practice_scenario:
+  domain: parking garage sign
+  story:
+    label: illustrative
+    text: |-
+      A garage's entrance sign shows free spaces. Counting workers send updates with the fencing token from their lock, and the sign must ignore a worker whose lock is older.
+  task: |-
+    Write `accepted(writes)`. Each write is `[token, spaces]`, in arrival order, and the function returns `True` or `False` for each one.
+
+    The sign accepts a write whose token is at least the highest token it has accepted, so one holder can write twice. It refuses a write with a lower token.
+  function:
+    name: accepted
+    params: [writes]
+  starter: |-
+    def accepted(writes):
+        highest, out = 0, []
+        for token, spaces in writes:
+            ok = token > highest
+            if ok:
+                highest = token
+            out.append(ok)
+        return out
+  tests:
+  - name: newer tokens are accepted
+    args: [[[1, 40], [2, 38]]]
+    expected: [true, true]
+  - name: an older token is refused
+    args: [[[2, 38], [1, 40]]]
+    expected: [true, false]
+  - name: one holder writes twice
+    args: [[[3, 12], [3, 11]]]
+    expected: [true, true]
+  - name: a refused write doesn't raise the bar
+    args: [[[5, 9], [4, 10], [5, 8]]]
+    expected: [true, false, true]
+  - name: tokens can skip numbers
+    args: [[[1, 50], [7, 49], [6, 51]]]
+    expected: [true, true, false]
+  - name: no writes
+    args: [[]]
+    expected: []
+  hints:
+  - "Keep the highest accepted token in one variable, starting at 0."
+  - "Compare with `>=`, and raise the highest token only when a write is accepted."
+  solution: |-
+    def accepted(writes):
+        highest, out = 0, []
+        for token, spaces in writes:
+            ok = token >= highest
+            if ok:
+                highest = token
+            out.append(ok)
+        return out
