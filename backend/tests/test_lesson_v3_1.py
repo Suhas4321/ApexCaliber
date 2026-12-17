@@ -895,6 +895,7 @@ def test_genai_m13_practice_runs_bad_answers_are_results(client, slug, code):
 GENAI = CONTENT / "genai"
 GENAI_RETRO = {
     "m0-start-here": ["what-an-llm-does", "training-vs-inference", "parameters"],
+    "m1-reads-and-writes": ["tokenization", "context-window", "embeddings", "sampling"],
 }
 GENAI_RETRO_LESSONS = [(folder, slug) for folder, slugs in GENAI_RETRO.items() for slug in slugs]
 
@@ -939,6 +940,35 @@ def test_genai_m0_the_limits_are_what_change_the_outcome():
     assert params["fits"](7_000_000_000, "8-bit", 8, 2) is False
 
 
+def test_genai_m1_worked_programs_end_with_the_results_the_lessons_describe():
+    # 5 English tokens, 15 Spanish (only " ya" and "ped" match); $15 and $45 per million replies
+    assert _genai_retro_result("m1-reads-and-writes", "tokenization") == [5, 15, [15, 45]]
+    # 55,000 tokens over 10 turns ($0.165); a 4,000-token window sends 34,000 and drops 6 turns
+    assert _genai_retro_result("m1-reads-and-writes", "context-window") == [10000, 55000, 0.165, 34000, 6]
+    # same topic, opposite intent at the top; doubling a vector keeps its cosine
+    assert _genai_retro_result("m1-reads-and-writes", "embeddings") == [
+        [["Pause your plan", 0.99], ["How to cancel your plan", 0.97]], 0.97]
+    # the lesson's own numbers: 98, 88, 73; top-p 80 keeps one token, 90 keeps both
+    assert _genai_retro_result("m1-reads-and-writes", "sampling") == [
+        [{" bold": 98, " quiet": 2}, {" bold": 88, " quiet": 12}, {" bold": 73, " quiet": 27}],
+        [" bold"], [" bold", " quiet"]]
+
+
+def test_genai_m1_the_rules_are_what_change_the_outcome():
+    tok = _genai_retro_worked("m1-reads-and-writes", "tokenization")
+    assert tok["tokenize"]("") == []
+    assert tok["tokenize"]("日") == ["<e6>", "<97>", "<a5>"]        # 3 bytes, 3 tokens
+    assert tok["tokenize"](" shipped") == [" ship", "ped"]
+    ctx = _genai_retro_worked("m1-reads-and-writes", "context-window")
+    assert ctx["session"](3, 3_000) == ([1000, 2000, 3000], 0)        # an exact fit drops nothing
+    assert ctx["session"](3, 999) == ([0, 0, 0], 3)                    # a turn bigger than the window
+    emb = _genai_retro_worked("m1-reads-and-writes", "embeddings")
+    assert emb["search"]([9, 1, 0], k=1) == [["Reset your password", 1.0]]
+    samp = _genai_retro_worked("m1-reads-and-writes", "sampling")
+    assert samp["top_p"]({"a": 50, "b": 50}, 50) == ["a"]               # a tie keeps the first token
+    assert samp["top_p"]({"a": 60, "b": 40}, 100) == ["a", "b"]
+
+
 @pytest.mark.parametrize("folder, slug", GENAI_RETRO_LESSONS)
 def test_genai_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _genai_retro(folder, slug)
@@ -958,6 +988,11 @@ GENAI_RETRO_BAD = [
     ("m0-start-here", "parameters", "def pick_precision(params, memory_gb, extra_gb):\n    return params + 'GB'"),  # TypeError
     ("m0-start-here", "what-an-llm-does", "def complete(table, start, max_tokens)\n    return 1"),  # SyntaxError
     ("m0-start-here", "parameters", "def pick_precision(params, memory_gb, extra_gb):\n    while True:\n        pass"),  # never returns
+    ("m1-reads-and-writes", "tokenization", ""),                                            # empty code
+    ("m1-reads-and-writes", "context-window", "def pack(instructions, chunks, window, reply_budget):\n    return [['é'], 'x']"),  # non-ASCII
+    ("m1-reads-and-writes", "embeddings", "def top_k(query, songs, k):\n    return songs[k] + 1"),  # IndexError or TypeError
+    ("m1-reads-and-writes", "sampling", "import math\ndef chances(scores, temperature):\n    return math.exp(1e9)"),  # OverflowError
+    ("m1-reads-and-writes", "tokenization", "def apply_merges(text, merges):\n    return apply_merges(text, merges)"),  # RecursionError
 ]
 
 
