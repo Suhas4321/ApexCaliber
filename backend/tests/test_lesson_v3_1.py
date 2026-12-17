@@ -403,3 +403,50 @@ def test_m3_practice_runs_bad_answers_are_results(client, slug, code):
     r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
     assert r.status_code == 200, r.text
     assert r.json()["passed"] is False
+
+
+# ── step 7e: backend M4 (asyncio) in v3.1 ──
+
+ASYNCIO = CONTENT / "backend/m4-asyncio"
+M4_V3_1 = ["def-vs-async-def", "gather-timeouts-partial-failure", "async-http-client"]
+
+
+def _m4_result(slug: str):
+    return _plain(json.loads(trace_path(ASYNCIO / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_m4_worked_programs_end_with_the_results_the_lessons_describe():
+    # a blocking call holds the loop; await or a thread lets the health check answer first
+    assert _m4_result("def-vs-async-def") == {
+        "blocking": ["report done", "health ok"],
+        "awaiting": ["health ok", "report done"],
+        "thread": ["health ok", "report done"]}
+    assert _m4_result("gather-timeouts-partial-failure") == [
+        "page failed: RuntimeError", {"data": ["flights", "hotels"], "warnings": ["RuntimeError", "TimeoutError"]}]
+    # the GET is retried once after a 503; the POST times out once and is not retried
+    assert _m4_result("async-http-client") == {"status": 200, "charge": 504, "hits": {"GET": 2, "POST": 1}}
+
+
+@pytest.mark.parametrize("slug", M4_V3_1)
+def test_m4_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((ASYNCIO / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("def-vs-async-def", ""),                                                                     # empty code
+    ("gather-timeouts-partial-failure", "def page_response(results):\n    return ['天気', 200]"),  # non-ASCII
+    ("async-http-client", "def may_retry(method, has_key, outcome):\n    return method + 1"),      # TypeError
+    ("def-vs-async-def", "async def health_wait(routes):\n    return 0"),                         # returns a coroutine
+])
+def test_m4_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((ASYNCIO / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
