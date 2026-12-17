@@ -899,6 +899,8 @@ GENAI_RETRO = {
     "m2-inside-the-transformer": ["self-attention", "kv-cache", "transformer-block"],
     "m3-how-a-model-is-made": ["pretraining", "sft", "rlhf-dpo"],
     "m4-working-with-models": ["llm-apis", "prompt-engineering", "structured-outputs", "ai-service-fastapi"],
+    "m5-giving-models-knowledge": ["parsing-chunking", "vector-search", "prompt-rag-finetune",
+                                   "rag-end-to-end", "hybrid-retrieval"],
 }
 GENAI_RETRO_LESSONS = [(folder, slug) for folder, slugs in GENAI_RETRO.items() for slug in slugs]
 
@@ -1046,6 +1048,47 @@ def test_genai_m4_the_rules_are_what_change_the_outcome():
     assert so["extract"](["x", "y", '{"vendor": "V", "amount": 5}']) == [None, "failed"]  # no second repair
 
 
+
+def test_genai_m5_worked_programs_end_with_the_results_the_lessons_describe():
+    m5 = "m5-giving-models-knowledge"
+    # 23 chunks, the last at 9,900; overlap stores 1,100 extra tokens; the second card repeats "of delivery."
+    assert _genai_retro_result(m5, "parsing-chunking") == [23, 9900, 1100, [
+        {"page": 3, "text": "Refunds are allowed within 30 days of delivery."},
+        {"page": 3, "text": "of delivery. Opened software cannot be refunded."}]]
+    # ef = 1 stops at "c" for [4, 1] (2 of 3); ef = 2 reaches "f" (3 of 3)
+    assert _genai_retro_result(m5, "vector-search") == [[1, ["c", "e", "d"], 2], [2, ["f", "e", "d"], 3]]
+    # 12 pages fit (4,800 tokens); the help centre is 800,000, so RAG sends 2,000; tone is fine-tuned
+    assert _genai_retro_result(m5, "prompt-rag-finetune") == [
+        ["refund policy", 4800, "prompt", 4800], ["help centre", 800000, "RAG", 2000],
+        ["support tone", 1200000, "fine-tune", 0]]
+    # S7 is rejected; the retry is accepted on attempt 2; the prompt has 5 lines
+    assert _genai_retro_result(m5, "rag-end-to-end") == [
+        5, "No. Opened software cannot be refunded [S2], even within the 30-day window [S1].", 2]
+    # the lesson's "Missing answer" ranks: D1 ties D2 and wins on name; the filter loses D1;
+    # after the tag fix D1 comes first and no stage loses it
+    assert _genai_retro_result(m5, "hybrid-retrieval") == [
+        ["D1", "D2", "D3", "D4", "D5", "D6"], "filtered", ["D2", "D3", "D4"], ["D1", "D2", "D3"], None]
+
+
+def test_genai_m5_the_rules_are_what_change_the_outcome():
+    m5 = "m5-giving-models-knowledge"
+    ch = _genai_retro_worked(m5, "parsing-chunking")
+    assert ch["chunk_starts"](500) == [0] and ch["chunk_starts"](501) == [0, 450]   # one token over adds a chunk
+    assert ch["stored_tokens"](1000, 500, 0) == 1000                                # no overlap, no extra
+    vs = _genai_retro_worked(m5, "vector-search")
+    assert vs["graph_search"]([4, 1], 6) == vs["exact"]([4, 1]) == "f"              # a big enough ef is exact here
+    pr = _genai_retro_worked(m5, "prompt-rag-finetune")
+    assert pr["choose"](500, "facts") == "prompt" and pr["choose"](501, "facts") == "RAG"
+    assert pr["choose"](501, "behaviour") == "fine-tune"
+    rag = _genai_retro_worked(m5, "rag-end-to-end")
+    assert rag["unknown_ids"]("[S1] [S2] [S3] [S3]") == ["S3", "S3"]
+    assert rag["unknown_ids"]("No citation at all.") == []
+    hy = _genai_retro_worked(m5, "hybrid-retrieval")
+    assert hy["rrf"](["x"], ["y", "x"]) == ["x", "y"]                                 # found by both wins
+    assert hy["lost_at"]({"keyword": ["D1"], "vector": []}) == "vector"
+    assert hy["main"]() == hy["main"]()                                              # the fix works on a copy
+
+
 @pytest.mark.parametrize("folder, slug", GENAI_RETRO_LESSONS)
 def test_genai_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _genai_retro(folder, slug)
@@ -1085,6 +1128,11 @@ GENAI_RETRO_BAD = [
     ("m4-working-with-models", "structured-outputs", "import json\ndef label_problems(reply):\n    return json.loads(reply)['x']"),  # JSONDecodeError or KeyError
     ("m4-working-with-models", "ai-service-fastapi", "def handle(question, reply):\n    return [200, reply.strip()]"),  # AttributeError on 42
     ("m4-working-with-models", "llm-apis", "def retry_plan(replies, deadline):\n    return len(replies) / 0"),  # ZeroDivisionError
+    ("m5-giving-models-knowledge", "parsing-chunking", ""),                                 # empty code
+    ("m5-giving-models-knowledge", "vector-search", "def recall_at_k(exact, approx, k):\n    return ['ñ', 'é']"),  # non-ASCII
+    ("m5-giving-models-knowledge", "prompt-rag-finetune", "def plan(tokens, changes_per_month, needs_sources, needs_tone):\n    return tokens + 'x'"),  # TypeError
+    ("m5-giving-models-knowledge", "rag-end-to-end", "import re\ndef citation_problems(answer, sent_ids):\n    return re.findall('[', answer)"),  # re.error
+    ("m5-giving-models-knowledge", "hybrid-retrieval", "def fuse(lists, weights, k):\n    return fuse(lists, weights, k)"),  # RecursionError
 ]
 
 

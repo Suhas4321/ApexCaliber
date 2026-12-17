@@ -166,3 +166,110 @@ deeper:
     pgvector offers `<->` for Euclidean distance, `<#>` for negative inner product and `<=>` for cosine distance. Use the one your embedding model was trained for; for vectors normalised to length 1, all three rank results the same way.
 
     Its other index, IVFFlat, groups vectors into clusters and searches only the clusters nearest the query. It builds faster and uses less memory than HNSW, and usually gives lower recall at the same speed.
+
+format: v3.1
+worked_scenario:
+  domain: graph search recall
+  story:
+    label: illustrative
+    text: |-
+      Six made-up chunk vectors with 2 numbers each, linked in a small graph like one layer of HNSW. The search starts at "a" and follows links to closer points, keeping at most `ef` candidates.
+
+      Exact search checks all six. The program measures how often the graph search finds the same nearest point.
+  goal: Search a small graph with ef = 1 and ef = 2, and measure recall against exact search.
+  code: |-
+    import math
+
+    POINTS = {"a": [0, 0], "b": [1, 0], "c": [2, 1],
+              "d": [3, 3], "e": [0, 3], "f": [4, 0]}
+    LINKS = {"a": ["b", "e"], "b": ["a", "c"], "c": ["b", "d"],
+             "d": ["c", "e", "f"], "e": ["a", "d"], "f": ["d"]}
+
+    def exact(q):
+        return min(POINTS, key=lambda p: math.dist(q, POINTS[p]))
+
+    def graph_search(query, ef):
+        found, checked = ["a"], []
+        while True:
+            todo = [p for p in found if p not in checked]
+            if not todo:
+                return found[0]
+            checked.append(todo[0])
+            for near in LINKS[todo[0]]:
+                if near not in found:
+                    found.append(near)
+            found.sort(key=lambda p: math.dist(query, POINTS[p]))
+            found = found[:ef]
+
+    def main():
+        queries = [[4, 1], [0, 2], [3, 2]]
+        truth = [exact(q) for q in queries]
+        recall = []
+        for ef in [1, 2]:
+            got = [graph_search(q, ef) for q in queries]
+            hits = sum(g == t for g, t in zip(got, truth))
+            recall.append([ef, got, hits])
+        return recall
+  walkthrough:
+  - line: 9
+    note: Exact search measures the distance to every point. It never misses, but its work grows with the collection.
+  - line: 18
+    note: Each step looks only at the links of the closest unchecked candidate, not at every point.
+  - line: 22
+    note: The candidate list is cut to ef. With ef = 1, the search for [4, 1] stops at "c" and never reaches "f".
+  - line: 30
+    note: Recall counts how often the graph search agrees with exact search.
+  - line: 32
+    note: ef = 1 finds 2 of 3. ef = 2 keeps "d" as a second candidate, reaches "f" and finds 3 of 3.
+practice_scenario:
+  domain: photo search
+  story:
+    label: illustrative
+    text: |-
+      A photo app moved its image search to an approximate index. Before shipping, the team compares the new top results with exact search on a sample of real queries.
+
+      Some queries come back with fewer than k photos, because a filter removed the rest.
+  task: |-
+    Write `recall_at_k(exact, approx, k)`. Both are lists with one entry per query, and each entry is that query's ranked list of photo ids.
+
+    For each query, count the ids in `approx[:k]` that are also in `exact[:k]`, and divide by `k`, so missing results count as misses. Order inside the top k does not matter.
+
+    Return the mean over all queries, rounded to 2 decimals. There is always at least one query.
+  function:
+    name: recall_at_k
+    params: [exact, approx, k]
+  starter: |-
+    def recall_at_k(exact, approx, k):
+        scores = []
+        for want, got in zip(exact, approx):
+            pairs = zip(want[:k], got[:k])
+            same = sum(1 for a, b in pairs if a == b)
+            scores.append(same / len(got[:k]))
+        return round(sum(scores) / len(scores), 2)
+  tests:
+  - name: a perfect match
+    args: [[["p1", "p2", "p3"]], [["p1", "p2", "p3"]], 3]
+    expected: 1.0
+  - name: same photos in another order
+    args: [[["p1", "p2", "p3"]], [["p3", "p1", "p2"]], 3]
+    expected: 1.0
+  - name: one miss in each of two queries
+    args: [[["p1", "p2"], ["q1", "q2"]], [["p1", "p9"], ["q8", "q2"]], 2]
+    expected: 0.5
+  - name: a filter left only one photo
+    args: [[["p1", "p2", "p3", "p4"]], [["p1"]], 4]
+    expected: 0.25
+  - name: only the top k count
+    args: [[["p1", "p2", "p3"]], [["p3", "p9", "p1"]], 2]
+    expected: 0.0
+  hints:
+  - Compare sets of ids, not positions, so a reordered top k still counts fully.
+  - Divide by k, not by the number of results returned, so a short list is not rewarded.
+  - Cut both lists with [:k] before comparing.
+  solution: |-
+    def recall_at_k(exact, approx, k):
+        scores = []
+        for want, got in zip(exact, approx):
+            found = set(got[:k]) & set(want[:k])
+            scores.append(len(found) / k)
+        return round(sum(scores) / len(scores), 2)

@@ -152,3 +152,119 @@ deeper:
     For each chunk, a model is given the whole document and the chunk, and asked for a short note placing the chunk in context. That note is prepended before the chunk is embedded and before it goes into the BM25 keyword index.
 
     It costs one model call per chunk at indexing time, not per question. Anthropic used prompt caching so the document is not paid for in full on every call.
+
+format: v3.1
+worked_scenario:
+  domain: refund policy index
+  story:
+    label: illustrative
+    text: |-
+      Take the chunker from this lesson's example. First run it on the 10,000-token document, counting only where each chunk starts and how many tokens get stored.
+
+      Then cut a two-sentence refund policy into word cards of 8 words with an overlap of 2, each labelled with its page.
+  goal: Count the chunks and the extra tokens that overlap costs, then see what overlap and metadata look like on real text.
+  code: |-
+    def chunk_starts(n_tokens, size=500, overlap=50):
+        step = size - overlap
+        starts = []
+        for start in range(0, n_tokens, step):
+            starts.append(start)
+            if start + size >= n_tokens:
+                break
+        return starts
+
+    def stored_tokens(n_tokens, size=500, overlap=50):
+        starts = chunk_starts(n_tokens, size, overlap)
+        return sum(min(size, n_tokens - s) for s in starts)
+
+    def cards(text, size, overlap, page):
+        words = text.split()
+        out = []
+        for start in chunk_starts(len(words), size, overlap):
+            piece = " ".join(words[start:start + size])
+            out.append({"page": page, "text": piece})
+        return out
+
+    POLICY = ("Refunds are allowed within 30 days of delivery. "
+              "Opened software cannot be refunded.")
+
+    def main():
+        starts = chunk_starts(10_000)
+        extra = stored_tokens(10_000) - 10_000
+        small = cards(POLICY, 8, 2, page=3)
+        return [len(starts), starts[-1], extra, small]
+  walkthrough:
+  - line: 2
+    note: With 500 and 50, each new chunk starts 450 tokens after the one before.
+  - line: 6
+    note: The loop stops once a chunk reaches the end, so no tiny chunk is left over.
+  - line: 12
+    note: Every chunk but the last holds 500 tokens; the last one starts at 9,900 and holds 100.
+  - line: 19
+    note: Each card carries its page, so a filter or a citation can use it later.
+  - line: 27
+    note: 23 chunks store 11,100 tokens, 1,100 more than the document, the lesson's "about 10%".
+  - line: 28
+    note: The second card repeats "of delivery." from the first, so no sentence is cut without context.
+practice_scenario:
+  domain: meeting notes search
+  story:
+    label: illustrative
+    text: |-
+      A team indexes its meeting notes for search. Fixed-size chunks kept mixing the end of one agenda item with the start of the next, and the headings were lost.
+
+      Write a splitter that cuts at headings first and keeps each heading with its chunks.
+  task: |-
+    Write `split_notes(lines, max_words)`. A line that starts with `"# "` is a heading, and the first line is always one. The heading's name is the rest of the line, with whitespace (spaces, tabs) removed from both ends.
+
+    Every other line adds its words to the section above it. Split words on any whitespace, so tabs, extra spaces and blank lines add nothing.
+
+    Cut each section's words into chunks of at most `max_words`, in order, with no overlap. Return a list of `[heading, text]`, where `text` is the chunk's words joined by one space. A section with no words gives no chunk.
+  function:
+    name: split_notes
+    params: [lines, max_words]
+  starter: |-
+    def split_notes(lines, max_words):
+        words = " ".join(lines).split()
+        chunks = []
+        for start in range(0, len(words), max_words):
+            text = " ".join(words[start:start + max_words])
+            chunks.append(["notes", text])
+        return chunks
+  tests:
+  - name: two short sections
+    args: [["# Budget", "We spend 40k.", "# Hiring", "Two new roles."], 10]
+    expected: [["Budget", "We spend 40k."], ["Hiring", "Two new roles."]]
+  - name: a long section is split
+    args: [["# Plan", "a b c d e"], 2]
+    expected: [["Plan", "a b"], ["Plan", "c d"], ["Plan", "e"]]
+  - name: a heading with nothing under it
+    args: [["# Empty", "# Next", "ok"], 5]
+    expected: [["Next", "ok"]]
+  - name: accents and a split at 3 words
+    args: [["# Café ", "Réunion à 9 h."], 3]
+    expected: [["Café", "Réunion à 9"], ["Café", "h."]]
+  - name: blank lines and extra spaces
+    args: [["# Risks", "  ", "late  vendor ", "", "budget"], 5]
+    expected: [["Risks", "late vendor budget"]]
+  - name: tabs count as whitespace
+    args: [["# Plan\t", "a\tb"], 5]
+    expected: [["Plan", "a b"]]
+  hints:
+  - Keep a list of [heading, words] and add each text line's words to the last entry.
+  - line.split() with no argument drops tabs and extra spaces, so a blank line adds no words.
+  - Step through each section's words with range(0, len(words), max_words). An empty section gives no chunk.
+  solution: |-
+    def split_notes(lines, max_words):
+        sections = []
+        for line in lines:
+            if line.startswith("# "):
+                sections.append([line[2:].strip(), []])
+            else:
+                sections[-1][1].extend(line.split())
+        chunks = []
+        for heading, words in sections:
+            for start in range(0, len(words), max_words):
+                text = " ".join(words[start:start + max_words])
+                chunks.append([heading, text])
+        return chunks
