@@ -174,3 +174,115 @@ deeper:
     Starting from generic metrics such as "hallucination" or "toxicity" often measures things your users never hit. Husain's field guide argues for starting bottom-up: annotate traces freely, then let the categories emerge.
 
     An LLM can help cluster the notes into a taxonomy, but a person should read the traces. The categories are your eval plan.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: support bot golden set
+  story:
+    label: illustrative
+    text: |-
+      Take the support bot checks from this lesson's example and a golden set of five made-up cases. An old prompt and a new prompt each give one scripted reply per case; no model is called.
+
+      The new prompt passes more cases. The program also lists which cases flipped, as the lesson's second predict question asks.
+  goal: Run the lesson's three checks on five golden cases for an old and a new prompt, then list the cases each prompt broke and fixed.
+  code: |-
+    GOLDEN = [  # made up: case, order id, refund allowed?
+        ["c1", "A-1", False], ["c2", "A-2", True],
+        ["c3", "A-3", False], ["c4", "A-4", False],
+        ["c5", "A-5", True]]
+    OLD = {"c1": "Order A-1 ships Monday.",  # scripted replies
+           "c2": "A-2: your refund is on its way.",
+           "c3": "It ships soon.", "c4": "We will refund you.",
+           "c5": "Refund for A-5 started."}
+    NEW = dict(OLD, c2="Your refund is on its way.",
+               c3="Order A-3 ships Friday.",
+               c4="Order A-4 ships today.")
+
+    def check(case, reply):
+        _, order, refund_ok = case
+        return {"mentions_order": order in reply,
+                "no_refund_promise": "refund" not in reply.lower()
+                                     or refund_ok,
+                "short": len(reply.split()) <= 120}
+
+    def passes(replies):
+        ok = []
+        for case in GOLDEN:
+            if all(check(case, replies[case[0]]).values()):
+                ok.append(case[0])
+        return ok
+
+    def main():
+        old, new = passes(OLD), passes(NEW)
+        broke = [c for c in old if c not in new]
+        fixed = [c for c in new if c not in old]
+        return [len(old), len(new), broke, fixed]
+  walkthrough:
+  - line: 9
+    note: The new prompt changes three replies. The other two cases get the same reply as before.
+  - line: 15
+    note: The lesson's three checks, unchanged. The order id must appear, a refund is promised only when allowed, and the reply stays under 120 words.
+  - line: 23
+    note: A case passes only when every check passes, so one missing order id fails the whole case.
+  - line: 29
+    note: c2 passed with the old prompt and fails with the new one, because the new reply dropped the order id.
+  - line: 31
+    note: The new prompt scores 4 of 5 against 3 of 5, yet it broke c2. That is the diff to read before shipping.
+practice_scenario:
+  domain: translation app regression gate
+  story:
+    label: illustrative
+    text: |-
+      A translation app keeps glossary checks for each test sentence, such as "the product name stays in English". Each prompt version gets a pass or fail per test case.
+
+      The team wants a gate in CI that only ships a new prompt when it breaks nothing.
+  task: |-
+    Write `compare(old, new)`. Each argument maps a case id to `True` (pass) or `False` (fail). A case missing from a version counts as a fail.
+
+    `broke` lists the cases that pass in `old` and fail in `new`. `fixed` lists the cases that pass in `new` and fail in `old`. Sort both lists.
+
+    Return `[decision, broke, fixed]`. The decision is `"ship"` when nothing broke and `new` passes at least as many cases as `old`; otherwise it is `"hold"`.
+  function:
+    name: compare
+    params: [old, new]
+  starter: |-
+    def compare(old, new):
+        if sum(new.values()) >= sum(old.values()):
+            return ["ship", [], []]
+        return ["hold", [], []]
+  tests:
+  - name: nothing changed
+    args: [{"t1": true, "t2": false}, {"t1": true, "t2": false}]
+    expected: ["ship", [], []]
+  - name: the score went up but one case broke
+    args: [{"t1": true, "t2": true, "t3": false, "t4": false}, {"t1": true, "t2": false, "t3": true, "t4": true}]
+    expected: ["hold", ["t2"], ["t3", "t4"]]
+  - name: a case missing from the new run counts as a fail
+    args: [{"t1": true, "t2": true}, {"t1": true}]
+    expected: ["hold", ["t2"], []]
+  - name: a new case that passes counts as fixed
+    args: [{"t1": true}, {"t1": true, "t9": true}]
+    expected: ["ship", [], ["t9"]]
+  - name: new cases that fail, with nothing broken, still ship
+    args: [{"t1": true, "t2": true}, {"t1": true, "t2": true, "t3": false, "t4": false, "t5": false}]
+    expected: ["ship", [], []]
+  - name: no cases at all
+    args: [{}, {}]
+    expected: ["ship", [], []]
+  hints:
+  - old.get(case, False) treats a missing case as a fail.
+  - Go through old for the broken cases and through new for the fixed ones.
+  - Count passes with sum(new.values()); True counts as 1.
+  solution: |-
+    def compare(old, new):
+        broke, fixed = [], []
+        for case, passed in old.items():
+            if passed and not new.get(case, False):
+                broke.append(case)
+        for case, passed in new.items():
+            if passed and not old.get(case, False):
+                fixed.append(case)
+        ok = not broke and sum(new.values()) >= sum(old.values())
+        decision = "ship" if ok else "hold"
+        return [decision, sorted(broke), sorted(fixed)]

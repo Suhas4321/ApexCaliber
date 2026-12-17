@@ -152,3 +152,110 @@ deeper:
     Ragas context precision averages precision at each position where a relevant chunk appears. A relevant chunk at rank 1 counts for more than the same chunk at rank 5.
 
     That matches how models read prompts: content near the top is more likely to be used, so ranking matters, not just whether a chunk was fetched.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: library hours bot
+  story:
+    label: illustrative
+    text: |-
+      A library bot answers "When are you open, and can I bring my dog?" The reference answer has three claims. Two made-up runs fail in different ways, like this lesson's two predict questions.
+
+      Each claim is tagged with the chunk that holds it. That tag stands in for a judge model, so no model is called.
+  goal: Score context recall and faithfulness for two runs, then follow the lesson's decision chain to say which half to fix.
+  code: |-
+    REFERENCE = {"opens at 8": "C1", "closes at 6": "C2",
+                 "no pets": "C3"}  # claim -> chunk holding it
+    RUNS = {  # made up: [retrieved, [claim, source] pairs]
+        "A": [["C1", "C7"], [["opens at 8", "C1"]]],
+        "B": [["C1", "C2", "C3"], [["opens at 8", "C1"],
+              ["closes at 9", None], ["dogs welcome", None]]]}
+
+    def recall(retrieved):
+        found = [c for c in REFERENCE.values() if c in retrieved]
+        return round(len(found) / len(REFERENCE), 2)
+
+    def faithfulness(retrieved, claims):
+        backed = [s for _, s in claims if s in retrieved]
+        return round(len(backed) / len(claims), 2)
+
+    def diagnose(rec, faith, bar=0.7):  # a made-up bar
+        if rec < bar:
+            return "fix retrieval"
+        if faith < bar:
+            return "fix the prompt"
+        return "check relevancy"
+
+    def main():
+        out = []
+        for name, (retrieved, claims) in RUNS.items():
+            rec = recall(retrieved)
+            faith = faithfulness(retrieved, claims)
+            out.append([name, rec, faith, diagnose(rec, faith)])
+        return out
+  walkthrough:
+  - line: 9
+    note: Context recall is the share of the reference's claims whose chunk was retrieved, as Ragas defines it.
+  - line: 13
+    note: Faithfulness is the share of the answer's claims backed by a retrieved chunk. A claim from memory has no source.
+  - line: 16
+    note: Read the metrics in order and stop at the first low one, as in the lesson's decision chain.
+  - line: 28
+    note: Run A gets recall 0.33 and faithfulness 1.0, so fix retrieval. Run B gets recall 1.0 and faithfulness 0.33, so fix the prompt.
+practice_scenario:
+  domain: travel FAQ search
+  story:
+    label: illustrative
+    text: |-
+      A travel site's FAQ search returns ranked chunks. A person has labelled which ones are relevant to each test question. The team wants the score to drop when a useful chunk sits low.
+
+      Write Ragas-style context precision, which rewards ranking the useful chunks first.
+  task: |-
+    Write `context_precision(ranked, relevant)`. `ranked` is the list of retrieved chunk ids in rank order, and `relevant` lists the ids a person marked as relevant.
+
+    Count ranks from 1. At each rank k that holds a relevant chunk, work out precision@k: the relevant chunks in the top k, divided by k. Average these values.
+
+    Return the average rounded to 2 places, or `0.0` when no relevant chunk was retrieved.
+  function:
+    name: context_precision
+    params: [ranked, relevant]
+  starter: |-
+    def context_precision(ranked, relevant):
+        if not ranked:
+            return 0.0
+        hits = [c for c in ranked if c in relevant]
+        return round(len(hits) / len(ranked), 2)
+  tests:
+  - name: the useful chunk first scores 1.0
+    args: [["F1", "X"], ["F1"]]
+    expected: 1.0
+  - name: the same chunk second scores 0.5
+    args: [["X", "F1"], ["F1"]]
+    expected: 0.5
+  - name: two useful chunks at ranks 2 and 4
+    args: [["X", "F1", "Y", "F2"], ["F1", "F2"]]
+    expected: 0.5
+  - name: two useful chunks at the top
+    args: [["F1", "F2", "X", "Y"], ["F1", "F2"]]
+    expected: 1.0
+  - name: nothing relevant was retrieved
+    args: [["X", "Y"], ["F1"]]
+    expected: 0.0
+  - name: nothing was retrieved
+    args: [[], ["F1"]]
+    expected: 0.0
+  hints:
+  - enumerate(ranked, start=1) gives each chunk with its rank k.
+  - Keep a running count of relevant chunks seen so far; precision@k is that count divided by k.
+  - The starter ignores order, so "F1" first and "F1" second score the same. The rank is the point.
+  solution: |-
+    def context_precision(ranked, relevant):
+        seen, total = 0, 0.0
+        for k, chunk in enumerate(ranked, start=1):
+            if chunk in relevant:
+                seen += 1
+                total += seen / k
+        if seen == 0:
+            return 0.0
+        return round(total / seen, 2)

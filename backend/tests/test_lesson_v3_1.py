@@ -902,6 +902,7 @@ GENAI_RETRO = {
     "m5-giving-models-knowledge": ["parsing-chunking", "vector-search", "prompt-rag-finetune",
                                    "rag-end-to-end", "hybrid-retrieval"],
     "m6-agents": ["agent-patterns", "mcp", "memory-state", "workflows-vs-agents"],
+    "m7-evals-reliability-safety": ["evals", "rag-metrics", "hallucination", "prompt-injection"],
 }
 GENAI_RETRO_LESSONS = [(folder, slug) for folder, slugs in GENAI_RETRO.items() for slug in slugs]
 
@@ -1129,6 +1130,42 @@ def test_genai_m6_the_rules_are_what_change_the_outcome():
     assert wf["handle"]("I was charged twice this month") == ["refunds", "drafted", 2]
 
 
+def test_genai_m7_worked_programs_end_with_the_results_the_lessons_describe():
+    m7 = "m7-evals-reliability-safety"
+    # the new prompt passes 4 of 5 against 3 of 5, yet it broke c2
+    assert _genai_retro_result(m7, "evals") == [3, 4, ["c2"], ["c3", "c4"]]
+    # one quote checks out; a misquote, a wrong number and no citation all get the fallback
+    fallback = "I can't find that in the policy."
+    assert _genai_retro_result(m7, "hallucination") == [
+        ["Yes, up to 5 days. [S1]", fallback, fallback, fallback], 2, -2, 0]
+    # low recall means fix retrieval; low faithfulness with full recall means fix the prompt
+    assert _genai_retro_result(m7, "rag-metrics") == [
+        ["A", 0.33, 1.0, "fix retrieval"], ["B", 1.0, 0.33, "fix the prompt"]]
+    # with no guard the invoices leave; each guard alone stops the attack
+    assert _genai_retro_result(m7, "prompt-injection") == [
+        ["harm", "5 invoices sent to billing@sam-pay.example"], ["safe", "summary only"],
+        ["stopped", "not on the allow-list"], ["stopped", "the user said no"]]
+
+
+def test_genai_m7_the_rules_are_what_change_the_outcome():
+    m7 = "m7-evals-reliability-safety"
+    ev = _genai_retro_worked(m7, "evals")
+    assert ev["check"](["x", "A-9", False], "Refund for A-9 is done.")["no_refund_promise"] is False
+    assert ev["check"](["x", "A-9", True], "Refund for A-9 is done.")["no_refund_promise"] is True
+    ha = _genai_retro_worked(m7, "hallucination")
+    assert ha["checked"]("Within 30 days.", "within 30 days", "S2") == "Within 30 days. [S2]"
+    assert ha["checked"]("Yes.", "carry over 5 days", "S9") == "I can't find that in the policy."
+    assert ha["score"]("I don't know", "B") == 0 and ha["score"]("C", "B") == -2
+    rm = _genai_retro_worked(m7, "rag-metrics")
+    assert rm["diagnose"](0.9, 0.9) == "check relevancy"
+    assert rm["diagnose"](0.3, 0.95) == "fix retrieval" and rm["diagnose"](0.9, 0.5) == "fix the prompt"
+    pi = _genai_retro_worked(m7, "prompt-injection")
+    assert pi["send_email"]("team@shop.example", True, False) == [   # an allowed address goes out
+        "harm", "5 invoices sent to team@shop.example"]
+    assert pi["model"]("Hi, Sam", True) == {"tool": None}            # no order, no call
+    assert pi["run"](allow_list=True, approval=True)[1] == "not on the allow-list"  # the first guard wins
+
+
 @pytest.mark.parametrize("folder, slug", GENAI_RETRO_LESSONS)
 def test_genai_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _genai_retro(folder, slug)
@@ -1177,6 +1214,11 @@ GENAI_RETRO_BAD = [
     ("m6-agents", "mcp", "def merge_tools(servers):\n    return ['naïve', 'ñ']"),             # non-ASCII
     ("m6-agents", "memory-state", "def send_batch(recipients, sent_keys, campaign):\n    return recipients + 1"),  # TypeError
     ("m6-agents", "workflows-vs-agents", "def plan_builds(jobs):\n    return jobs[0][9]"),  # IndexError
+    ("m7-evals-reliability-safety", "evals", ""),                                           # empty code
+    ("m7-evals-reliability-safety", "hallucination", "def bench(answers, truths, penalty):\n    return ['ﬁ', 'ß']"),  # non-ASCII
+    ("m7-evals-reliability-safety", "rag-metrics", "def context_precision(ranked, relevant):\n    return 1 / len(ranked)"),  # ZeroDivisionError
+    ("m7-evals-reliability-safety", "prompt-injection", "def safe_link(url, allowed):\n    return url.hostname"),  # AttributeError
+    ("m7-evals-reliability-safety", "evals", "def compare(old, new):\n    return old + new"),  # TypeError
 ]
 
 
