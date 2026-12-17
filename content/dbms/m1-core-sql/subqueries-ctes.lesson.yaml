@@ -181,3 +181,116 @@ resources:
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: company payroll
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example: six employees, two departments, and Faye with no department.
+
+      The program asks "who earns more than average?" three ways. First against the whole company, then against their own department. Last, the department check again with a named `WITH` block.
+  goal: Compare each salary with the company average, then with the employee's own department average, with and without a CTE.
+  code: |-
+    import sqlite3
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE employees (name TEXT,"
+                   " dept_id INTEGER, salary INTEGER)")
+        db.executemany("INSERT INTO employees VALUES (?, ?, ?)",
+                       [("Asha", 1, 52000), ("Ben", 1, 61000),
+                        ("Chen", 2, 38000), ("Dina", 2, 45000),
+                        ("Eli", 2, 47000), ("Faye", None, 70000)])
+        return db
+
+    def names(db, sql):
+        return [row[0] for row in db.execute(sql)]
+
+    def main():
+        db = setup()
+        company = names(db, "SELECT name FROM employees"
+                            " WHERE salary >"
+                            " (SELECT AVG(salary) FROM employees)")
+        own = names(db, "SELECT name FROM employees e"
+                        " WHERE salary >"
+                        " (SELECT AVG(salary) FROM employees i"
+                        " WHERE i.dept_id = e.dept_id)")
+        cte = names(db, "WITH dept_avg AS (SELECT dept_id,"
+                        " AVG(salary) AS avg_pay FROM employees"
+                        " GROUP BY dept_id)"
+                        " SELECT e.name FROM employees e"
+                        " JOIN dept_avg d ON d.dept_id = e.dept_id"
+                        " WHERE e.salary > d.avg_pay")
+        return [company, own, sorted(cte) == sorted(own)]
+  walkthrough:
+  - line: 18
+    note: The inner query runs once and gives one number, about 52167. Ben (61000) and Faye (70000) beat it.
+  - line: 21
+    note: This inner query is correlated. It uses `e.dept_id`, so it is worked out again for each employee's own department.
+  - line: 24
+    note: For Faye, `i.dept_id = NULL` is never true, so her average is NULL and she drops out. Ben, Dina and Eli stay.
+  - line: 25
+    note: The CTE names the department averages once. Joining to it gives the same three names as the correlated query.
+practice_scenario:
+  domain: delivery drivers
+  story:
+    label: illustrative
+    text: |-
+      A delivery company praises drivers who beat their city's average number of deliveries. The report compares everyone with the national average, so drivers in quiet cities never make it.
+
+      Compare each driver with their own city.
+  task: |-
+    Fix the SQL in `beat_city_average(drivers)`. Each driver is `[name, city, deliveries]`.
+
+    Return the names of drivers whose deliveries are above the average for their own city, sorted by name. A `WITH` block that works out each city's average is one way to do it.
+  function:
+    name: beat_city_average
+    params: [drivers]
+  starter: |-
+    import sqlite3
+
+    def beat_city_average(drivers):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE drivers (name TEXT, city TEXT,"
+                   " deliveries INTEGER)")
+        db.executemany("INSERT INTO drivers VALUES (?, ?, ?)",
+                       drivers)
+        sql = ("SELECT name FROM drivers WHERE deliveries >"
+               " (SELECT AVG(deliveries) FROM drivers)"
+               " ORDER BY name")
+        return [r[0] for r in db.execute(sql)]
+  tests:
+  - name: a quiet city still has a winner
+    args: [[[Ana, Pune, 40], [Raj, Pune, 50], [Mei, Oslo, 10], [Tom, Oslo, 14]]]
+    expected: [Raj, Tom]
+  - name: equal to the average is not above it
+    args: [[[Ana, Pune, 20], [Raj, Pune, 20]]]
+    expected: []
+  - name: a city with one driver has no winner
+    args: [[[Ana, Lima, 99], [Raj, Pune, 5], [Mei, Pune, 9]]]
+    expected: [Mei]
+  - name: no drivers at all
+    args: [[]]
+    expected: []
+  hints:
+  - 'Work out each city''s average first: `WITH city_avg AS (SELECT city, AVG(deliveries) AS avg_d FROM drivers GROUP BY city)`.'
+  - Join each driver to their city's row and keep `deliveries > avg_d`. A correlated subquery on `city` works too.
+  solution: |-
+    import sqlite3
+
+    def beat_city_average(drivers):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE drivers (name TEXT, city TEXT,"
+                   " deliveries INTEGER)")
+        db.executemany("INSERT INTO drivers VALUES (?, ?, ?)",
+                       drivers)
+        sql = ("WITH city_avg AS (SELECT city,"
+               " AVG(deliveries) AS avg_d FROM drivers"
+               " GROUP BY city)"
+               " SELECT d.name FROM drivers d"
+               " JOIN city_avg c ON c.city = d.city"
+               " WHERE d.deliveries > c.avg_d ORDER BY d.name")
+        return [r[0] for r in db.execute(sql)]

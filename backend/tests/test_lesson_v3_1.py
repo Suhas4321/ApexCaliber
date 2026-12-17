@@ -1,6 +1,7 @@
 """Lesson format v3.1 (Phase 5): the two scenario blocks, their build-time checks and the practice run."""
 import importlib.util
 import json
+import sqlite3
 from copy import deepcopy
 from pathlib import Path
 
@@ -1271,6 +1272,8 @@ def test_genai_retro_practice_runs_bad_answers_are_results(client, folder, slug,
 DBMS = CONTENT / "dbms"
 DBMS_RETRO = {
     "m0-start-here": ["why-database", "tables-rows", "relations", "first-query"],
+    "m1-core-sql": ["logical-order", "joins", "aggregates", "case-union", "null-logic",
+                    "self-anti-semi", "subqueries-ctes"],
 }
 DBMS_RETRO_LESSONS = [(folder, slug) for folder, slugs in DBMS_RETRO.items() for slug in slugs]
 
@@ -1320,6 +1323,50 @@ def test_dbms_m0_the_rules_are_what_change_the_outcome():
     assert first["with_sql"]([(1, 99), (2, 100)]) == [[2, 100]]     # 100 is "at least 100"
 
 
+def test_dbms_m1_worked_programs_end_with_the_results_the_lessons_describe():
+    m1 = "m1-core-sql"
+    # join keeps 5 (Faye's NULL department), WHERE keeps 4, 2 groups, Sales tops at 56500
+    assert _dbms_retro_result(m1, "logical-order") == [5, 4, 2, [["Sales", 2, 56500.0]]]
+    # inner 4 pairs; the left join adds Chen, the swapped one adds order 13; cross 4 x 5
+    assert _dbms_retro_result(m1, "joins") == [
+        [["Asha", 10], ["Ben", 11], ["Ben", 12], ["Dina", 14]], [["Chen", None]], [[None, 13]], 20]
+    assert _dbms_retro_result(m1, "aggregates") == [[5, 4], 3, [[1, 300], [4, 200]]]
+    assert _dbms_retro_result(m1, "case-union") == [[3, 2], [
+        ["UNION", [1, 2, 3, 4]], ["UNION ALL", [1, 1, 2, 2, 2, 3, 4, 4]],
+        ["INTERSECT", [1, 2, 4]], ["EXCEPT", [3]]]]
+    # NOT IN meets a NULL and returns nobody; NOT EXISTS finds Chen
+    assert _dbms_retro_result(m1, "null-logic") == [[], ["Chen"], [0], [25, 0]]
+    assert _dbms_retro_result(m1, "self-anti-semi") == [
+        [["Asha", "Ben"], ["Ben", None], ["Chen", "Eli"], ["Dina", "Eli"], ["Eli", "Ben"], ["Faye", "Ben"]],
+        ["Asha", "Ben", "Ben", "Dina"], ["Asha", "Ben", "Dina"]]
+    assert _dbms_retro_result(m1, "subqueries-ctes") == [["Ben", "Faye"], ["Ben", "Dina", "Eli"], True]
+
+
+def test_dbms_m1_the_null_is_what_empties_not_in():
+    nl = _dbms_retro_worked("m1-core-sql", "null-logic")
+    db = nl["setup"]()
+    sql = "SELECT name FROM customers WHERE id NOT IN (SELECT customer_id FROM orders)"
+    assert nl["ask"](db, sql) == []
+    db.execute("DELETE FROM orders WHERE customer_id IS NULL")
+    assert nl["ask"](db, sql) == ["Chen"]                   # without the NULL, NOT IN agrees with NOT EXISTS
+
+
+def test_dbms_m1_practice_starters_fail_for_the_reason_the_lesson_teaches():
+    lo = _dbms_retro("m1-core-sql", "logical-order")["practice_scenario"]
+    ns: dict = {}
+    exec(lo["starter"], ns)
+    first = lo["tests"][0]["args"]
+    with pytest.raises(sqlite3.Error):                      # an aggregate in WHERE is refused
+        ns["busy_authors"](*first)
+    cu = _dbms_retro("m1-core-sql", "case-union")["practice_scenario"]
+    starter: dict = {}
+    solution: dict = {}
+    exec(cu["starter"], starter)
+    exec(cu["solution"], solution)
+    args = cu["tests"][0]["args"]
+    assert starter["ticket_counts"](*args) != solution["ticket_counts"](*args)   # COUNT counts the 0s too
+
+
 @pytest.mark.parametrize("folder, slug", DBMS_RETRO_LESSONS)
 def test_dbms_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _dbms_retro(folder, slug)
@@ -1341,6 +1388,11 @@ DBMS_RETRO_BAD = [
     ("m0-start-here", "first-query", "def top_scores(rows, minimum, n):\n    return rows + minimum"),  # TypeError
     ("m0-start-here", "why-database", "def sell(buyers, seats)\n    return []"),          # SyntaxError
     ("m0-start-here", "first-query", "def top_scores(rows, minimum, n):\n    while True:\n        pass"),  # never returns
+    ("m1-core-sql", "joins", ""),                                                           # empty code
+    ("m1-core-sql", "null-logic", "def open_rates(campaigns):\n    return ['ñ%']"),        # non-ASCII
+    ("m1-core-sql", "aggregates", "def badge_users(workouts):\n    return workouts / 2"),  # TypeError
+    ("m1-core-sql", "subqueries-ctes", "import sqlite3\ndef beat_city_average(drivers):\n"
+     "    return sqlite3.connect(':memory:').execute('SELECT AVG(').fetchall()"),        # sqlite3 syntax error
 ]
 
 
