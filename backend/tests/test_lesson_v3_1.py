@@ -1287,6 +1287,8 @@ DBMS_RETRO = {
     "m9-interview-prep": ["design-schema", "sql-pattern-map", "theory-map"],
     "m10-replication-sharding": ["failover-split-brain", "multi-leader-conflicts-crdt", "quorums-leaderless",
                                  "replication-lag-guarantees", "shard-keys-hot-spots"],
+    "m12-faults-derived": ["cdc-and-change-streams", "clocks-and-ordering", "two-phase-commit-sagas",
+                           "unreliable-networks-timeouts"],
 }
 DBMS_RETRO_LESSONS = [(folder, slug) for folder, slugs in DBMS_RETRO.items() for slug in slugs]
 
@@ -1822,6 +1824,46 @@ def test_dbms_m10_practice_starters_fail_for_the_reason_the_lesson_teaches():
     assert keys == {"post:7#3"}
 
 
+def test_dbms_m12_worked_programs_end_with_the_results_the_lessons_describe():
+    m12 = "m12-faults-derived"
+    # 8 change records; the fold gives the lesson's projection and matches the table
+    count, log, projection, matches = _dbms_retro_result(m12, "cdc-and-change-streams")
+    assert count == 8 and [row[2] for row in log] == [
+        "insert", "insert", "insert", "update", "update", "update", "delete", "insert"]
+    assert log[6] == [7, 2, "delete", None]
+    assert projection == [[1, "shipped"], [3, "placed"], [4, "placed"]] and matches is True
+    # the lesson's counters {'A': 5, 'B': 4}; LWW keeps A's older write; the vectors are concurrent
+    assert _dbms_retro_result(m12, "clocks-and-ordering") == [
+        {"A": 5, "B": 4}, [2, 4], ["A", "B"], "concurrent"]
+    # (None, [0, 1, 2]) and ('abort', []) as the lesson prints; the saga undoes charge, then reserve
+    assert _dbms_retro_result(m12, "two-phase-commit-sagas") == [
+        [None, [0, 1, 2]], ["abort", []], ["commit", []],
+        ["reserve stock done", "charge card done", "ship failed", "undo_charge", "undo_reserve"]]
+    # 3 charges without a key, 1 with k1 (the lesson's "3 1")
+    without, keyed = _dbms_retro_result(m12, "unreliable-networks-timeouts")
+    assert without == [3, ["ran the charge"] * 3]
+    assert keyed == [1, ["ran the charge, stored k1"] + ["found k1, returned stored result"] * 2]
+
+
+def test_dbms_m12_practice_starters_fail_for_the_reason_the_lesson_teaches():
+    def starter(slug):
+        block = _dbms_retro("m12-faults-derived", slug)["practice_scenario"]
+        ns: dict = {}
+        exec(block["starter"], ns)
+        return ns[block["function"]["name"]]
+    # a resent old change moves the parcel back to "packed"
+    assert starter("cdc-and-change-streams")([[1, "P1", "packed"], [2, "P1", "shipped"], [1, "P1", "packed"]]) == [
+        {"P1": "packed"}, []]
+    # one total per copy calls a clash "b is newer", and equal totals "same"
+    assert starter("clocks-and-ordering")({"mum": 2, "dad": 1}, {"mum": 1, "dad": 3}) == "b"
+    assert starter("clocks-and-ordering")({"mum": 2}, {"dad": 2}) == "same"
+    # the failed step is undone too
+    steps = [["create member", "delete member"], ["charge first month", "refund first month"]]
+    assert starter("two-phase-commit-sagas")(steps, "create member") == ["delete member"]
+    # a retry is turned away instead of getting the reply it missed
+    assert starter("unreliable-networks-timeouts")([["t1", 30], ["t1", 30]]) == [30, "duplicate"]
+
+
 @pytest.mark.parametrize("folder, slug", DBMS_RETRO_LESSONS)
 def test_dbms_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _dbms_retro(folder, slug)
@@ -1897,6 +1939,20 @@ DBMS_RETRO_BAD = [
     ("m10-replication-sharding", "replication-lag-guarantees", "def route_reads(user_ids, replicas):\n"
      "    return [replicas[u % 0] for u in user_ids]"),                                    # ZeroDivisionError
     ("m10-replication-sharding", "shard-keys-hot-spots", "def salted_key(post_id, user_id, buckets)\n    return ''"),  # SyntaxError
+    ("m12-faults-derived", "cdc-and-change-streams", ""),                                  # empty code
+    ("m12-faults-derived", "cdc-and-change-streams", "def follow(records):\n    return [{'ñ': 'é'}, []]"),  # non-ASCII
+    ("m12-faults-derived", "cdc-and-change-streams", "def follow(records):\n    return records + 1"),  # TypeError
+    ("m12-faults-derived", "cdc-and-change-streams", "def follow(records)\n    return []"),  # SyntaxError
+    ("m12-faults-derived", "clocks-and-ordering", ""),                                     # empty code
+    ("m12-faults-derived", "clocks-and-ordering", "def which_newer(a, b):\n    return 'ñé'"),  # non-ASCII
+    ("m12-faults-derived", "clocks-and-ordering", "def which_newer(a, b):\n    return a + b"),  # TypeError
+    ("m12-faults-derived", "two-phase-commit-sagas", ""),                                  # empty code
+    ("m12-faults-derived", "two-phase-commit-sagas", "def undo_plan(steps, failed):\n    return ['ñ']"),  # non-ASCII
+    ("m12-faults-derived", "two-phase-commit-sagas", "def undo_plan(steps, failed):\n    return steps + failed"),  # TypeError
+    ("m12-faults-derived", "unreliable-networks-timeouts", ""),                            # empty code
+    ("m12-faults-derived", "unreliable-networks-timeouts", "def top_up(requests):\n    return ['ñ']"),  # non-ASCII
+    ("m12-faults-derived", "unreliable-networks-timeouts", "def top_up(requests):\n    return requests + 'x'"),  # TypeError
+    ("m12-faults-derived", "unreliable-networks-timeouts", "def top_up(requests):\n    return [1 / 0]"),  # ZeroDivisionError
 ]
 
 

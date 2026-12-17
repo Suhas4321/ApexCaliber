@@ -175,3 +175,110 @@ resources:
   kind: docs
   level: builder
   minutes: 8
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: an order table and its change log
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's run: four orders, a few updates and one delete. One trigger per kind of write copies each change into `order_changes`.
+
+      Then the log is folded by taking each order's latest record, as the lesson's projection does. It runs in SQLite in memory.
+  goal: "Capture every write to orders as a numbered change record, then fold the log into the lesson's projection and check it against the table."
+  code: |-
+    import sqlite3
+
+    SCHEMA = """CREATE TABLE orders (id INTEGER PRIMARY KEY,
+      status); CREATE TABLE order_changes (change_id INTEGER
+      PRIMARY KEY, order_id, op, status);"""
+    TRIGGER = """CREATE TRIGGER orders_{0} AFTER {0} ON orders
+      BEGIN INSERT INTO order_changes (order_id, op, status)
+      VALUES ({1}.id, '{0}', {2}); END;"""
+    WRITES = """INSERT INTO orders VALUES (1, 'placed'),
+      (2, 'placed'), (3, 'placed');
+    UPDATE orders SET status = 'paid' WHERE id IN (1, 2);
+    UPDATE orders SET status = 'shipped' WHERE id = 1;
+    DELETE FROM orders WHERE id = 2;
+    INSERT INTO orders VALUES (4, 'placed');"""
+    FOLD = """SELECT order_id, status FROM order_changes AS c
+      WHERE op != 'delete' AND change_id = (SELECT MAX(change_id)
+      FROM order_changes WHERE order_id = c.order_id)
+      ORDER BY order_id"""
+
+    def main():
+        db = sqlite3.connect(":memory:")
+        db.row_factory = lambda cursor, row: list(row)
+        db.executescript(SCHEMA)
+        db.execute(TRIGGER.format("insert", "NEW", "NEW.status"))
+        db.execute(TRIGGER.format("update", "NEW", "NEW.status"))
+        db.execute(TRIGGER.format("delete", "OLD", "NULL"))
+        db.executescript(WRITES)
+        log = db.execute("SELECT * FROM order_changes").fetchall()
+        projection = db.execute(FOLD).fetchall()
+        table = db.execute("SELECT * FROM orders").fetchall()
+        return [len(log), log, projection, projection == table]
+  walkthrough:
+  - line: 7
+    note: "Each trigger adds one change record after a write. The run numbers the records 1 to 8 in the order the writes happen."
+  - line: 25
+    note: "The lesson's update trigger, named orders_update here: after each updated row, log its id and new status."
+  - line: 26
+    note: "A delete has no NEW row, so the trigger reads OLD.id and logs NULL as the status."
+  - line: 27
+    note: "Three orders placed, two paid, one shipped, one deleted and one more placed: 8 writes, so 8 change records."
+  - line: 29
+    note: "The fold keeps each order's latest record and drops an order whose latest record is a delete: 1 shipped, 3 placed, 4 placed."
+  - line: 31
+    note: "The folded log matches the orders table row for row, so a follower can rebuild the table from the stream alone."
+practice_scenario:
+  domain: parcel tracking
+  story:
+    label: illustrative
+    text: |-
+      A parcel tracking page follows a change stream from the courier's database. Each record is `[change_id, parcel, status]`, and change ids grow in the order the changes were made.
+
+      After the follower restarts, the stream resends from an earlier position. The first version applied every record it received, so a resent "packed" overwrote "shipped".
+  task: |-
+    Write `follow(records)`. Apply the records in arrival order, but skip any record whose `change_id` is not higher than the last one applied for that parcel.
+
+    Return `[statuses, skipped]`: a dict of each parcel's current status, and the list of skipped change ids in arrival order.
+  function:
+    name: follow
+    params: [records]
+  starter: |-
+    def follow(records):
+        statuses, skipped = {}, []
+        for change_id, parcel, status in records:
+            statuses[parcel] = status
+        return [statuses, skipped]
+  tests:
+  - name: "changes in order"
+    args: [[[1, "P1", "packed"], [2, "P1", "shipped"]]]
+    expected: [{"P1": "shipped"}, []]
+  - name: "a resent old change is skipped"
+    args: [[[1, "P1", "packed"], [2, "P1", "shipped"], [1, "P1", "packed"]]]
+    expected: [{"P1": "shipped"}, [1]]
+  - name: "each parcel keeps its own position"
+    args: [[[1, "P1", "packed"], [2, "P2", "packed"], [3, "P1", "shipped"], [2, "P2", "packed"]]]
+    expected: [{"P1": "shipped", "P2": "packed"}, [2]]
+  - name: "the same change twice in a row"
+    args: [[[5, "P3", "delivered"], [5, "P3", "delivered"]]]
+    expected: [{"P3": "delivered"}, [5]]
+  - name: "no records"
+    args: [[]]
+    expected: [{}, []]
+  hints:
+  - "Delivery is at least once, so a record can arrive again after a restart. Applying it again can move a parcel backwards."
+  - "Keep the last change_id applied per parcel, and skip a record whose id is not higher than that."
+  solution: |-
+    def follow(records):
+        statuses, skipped, last = {}, [], {}
+        for change_id, parcel, status in records:
+            if change_id <= last.get(parcel, 0):
+                skipped.append(change_id)
+                continue
+            last[parcel] = change_id
+            statuses[parcel] = status
+        return [statuses, skipped]
