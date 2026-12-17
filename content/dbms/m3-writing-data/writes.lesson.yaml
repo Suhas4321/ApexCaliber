@@ -167,3 +167,122 @@ resources:
   kind: docs
   level: beginner
   minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: bookshop stock
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example. Stock is B1 Dune with 2 copies, B2 Emma with 5 and B3 Ulysses with 2.
+
+      The import file brings 10 more copies of B1 and a new book, B4 Hamlet with 4. The program runs it as an upsert, then asks what a second run would do.
+  goal: "Upsert the import, then see which file and upsert give the same stock when run twice."
+  code: |-
+    import sqlite3
+
+    STOCK = [("B1", "Dune", 2), ("B2", "Emma", 5),
+             ("B3", "Ulysses", 2)]
+    MORE = [("B1", "Dune", 10), ("B4", "Hamlet", 4)]
+    TOTALS = [("B1", "Dune", 12), ("B4", "Hamlet", 4)]
+    INSERT = "INSERT INTO inventory VALUES (?, ?, ?)"
+    UPSERT = INSERT + " ON CONFLICT (sku) DO UPDATE SET qty = "
+    ADD = UPSERT + "inventory.qty + excluded.qty"
+    SET = UPSERT + "excluded.qty"
+
+    def stock(sql, rows, runs):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE inventory"
+                   " (sku TEXT PRIMARY KEY, title TEXT, qty INT)")
+        db.executemany(INSERT, STOCK)
+        for _ in range(runs):
+            db.executemany(sql, rows)
+        return db
+
+    def main():
+        db = stock(ADD, MORE, 1)
+        after = [list(r) for r in db.execute("SELECT sku, qty"
+                 " FROM inventory ORDER BY sku")]
+        b1 = "SELECT qty FROM inventory WHERE sku = 'B1'"
+        twice = [stock(ADD, MORE, 2).execute(b1).fetchone()[0],
+                 stock(SET, TOTALS, 2).execute(b1).fetchone()[0]]
+        sold = db.execute("UPDATE inventory SET qty = qty - 1"
+                          " WHERE sku = 'B1' RETURNING sku, qty")
+        sold = [list(row) for row in sold.fetchall()]
+        wiped = db.execute("UPDATE inventory SET qty = 0").rowcount
+        return [after, twice, sold, wiped]
+  walkthrough:
+  - line: 8
+    note: "ON CONFLICT (sku) names the primary key. A row whose sku already exists runs the DO UPDATE branch instead of failing."
+  - line: 9
+    note: "This is the lesson's upsert: the old qty plus `excluded.qty`, the 10 from the file."
+  - line: 22
+    note: "One run: B1 goes from 2 to 12, B4 is inserted with 4, and B2 and B3 are untouched."
+  - line: 26
+    note: "No run crashes, but adding counts the 10 again: B1 ends at 22. A file of totals with `SET qty = excluded.qty` gives 12 on every run."
+  - line: 29
+    note: "RETURNING hands back the changed row, B1 with 11, so no second SELECT is needed."
+  - line: 31
+    note: "With no WHERE, the UPDATE changes every row: all 4."
+practice_scenario:
+  domain: cafe loyalty cards
+  story:
+    label: illustrative
+    text: |-
+      A cafe gives one point per visit. The till sends a list of card ids at closing time, and a card it has never seen should start with its first point.
+
+      Today regular customers get no points at all.
+  task: |-
+    Fix the SQL in `add_visits(cards, visits)`. Each card is `[card, points]`, and `visits` is a list of card ids, one per visit, possibly repeated.
+
+    Each visit adds 1 point to its card. A card that isn't in `cards` yet is added with its visits as points. Return every card as `[card, points]`, sorted by card.
+  function:
+    name: add_visits
+    params: [cards, visits]
+  starter: |-
+    import sqlite3
+
+    def add_visits(cards, visits):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE cards"
+                   " (card TEXT PRIMARY KEY, points INT)")
+        db.executemany("INSERT INTO cards VALUES (?, ?)", cards)
+        for card in visits:
+            db.execute("INSERT INTO cards VALUES (?, 1)"
+                       " ON CONFLICT (card) DO NOTHING", (card,))
+        rows = db.execute("SELECT card, points FROM cards"
+                          " ORDER BY card")
+        return [list(row) for row in rows]
+  tests:
+  - name: "a known card gains a point"
+    args: [[["C1", 3]], ["C1"]]
+    expected: [["C1", 4]]
+  - name: "a new card starts with 1"
+    args: [[["C1", 3]], ["C2"]]
+    expected: [["C1", 3], ["C2", 1]]
+  - name: "repeat visits all count"
+    args: [[], ["C1", "C1", "C2"]]
+    expected: [["C1", 2], ["C2", 1]]
+  - name: "no visits changes nothing"
+    args: [[["C1", 3]], []]
+    expected: [["C1", 3]]
+  hints:
+  - "`DO NOTHING` skips the row when the card already exists, so a regular's visit is lost."
+  - "Use `DO UPDATE SET points = cards.points + excluded.points`. `excluded` is the row you tried to insert."
+  solution: |-
+    import sqlite3
+
+    def add_visits(cards, visits):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE cards"
+                   " (card TEXT PRIMARY KEY, points INT)")
+        db.executemany("INSERT INTO cards VALUES (?, ?)", cards)
+        for card in visits:
+            db.execute("INSERT INTO cards VALUES (?, 1)"
+                       " ON CONFLICT (card) DO UPDATE SET"
+                       " points = cards.points + excluded.points",
+                       (card,))
+        rows = db.execute("SELECT card, points FROM cards"
+                          " ORDER BY card")
+        return [list(row) for row in rows]

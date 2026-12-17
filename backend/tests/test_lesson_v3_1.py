@@ -1276,6 +1276,7 @@ DBMS_RETRO = {
                     "self-anti-semi", "subqueries-ctes"],
     "m2-window-functions": ["window-basics", "ranking", "lag-lead-running", "duplicates",
                             "gaps-islands", "recursive-cte"],
+    "m3-writing-data": ["writes", "constraints", "data-types"],
 }
 DBMS_RETRO_LESSONS = [(folder, slug) for folder, slugs in DBMS_RETRO.items() for slug in slugs]
 
@@ -1440,6 +1441,53 @@ def test_dbms_m2_practice_starters_fail_for_the_reason_the_lesson_teaches():
     assert starter("recursive-cte")([[1, None], [2, 1], [3, None]], 2) == [[1, 0], [3, 0], [2, 1]]  # wrong anchor
 
 
+def test_dbms_m3_worked_programs_end_with_the_results_the_lessons_describe():
+    m3 = "m3-writing-data"
+    # one upsert run: B1 2 -> 12, B4 added; run twice, adding gives 22 and a file of totals gives 12
+    assert _dbms_retro_result(m3, "writes") == [
+        [["B1", 12], ["B2", 5], ["B3", 2], ["B4", 4]], [22, 12], [["B1", 11]], 4]
+    assert _dbms_retro_result(m3, "constraints") == [
+        ["UNIQUE constraint failed: members.email", "NOT NULL constraint failed: members.email",
+         "CHECK constraint failed: age >= 13", "FOREIGN KEY constraint failed"], 0]
+    assert _dbms_retro_result(m3, "data-types") == [[0.30000000000000004, 0], "real", 30, "0.30"]
+
+
+def test_dbms_m3_constraints_without_the_pragma_sqlite_skips_the_foreign_key():
+    code = _dbms_retro("m3-writing-data", "constraints")["worked_scenario"]["code"]
+    assert 'db.execute("PRAGMA foreign_keys = ON")' in code
+    ns: dict = {}
+    exec(code.replace('db.execute("PRAGMA foreign_keys = ON")', "pass"), ns)
+    refused, loans_left = ns["main"]()
+    assert "FOREIGN KEY constraint failed" not in refused and len(refused) == 3   # the loan for 99 got in
+    assert loans_left == 2                                                       # and nothing cascaded
+
+
+def test_dbms_m3_writes_a_file_of_totals_is_right_after_one_run_and_after_two():
+    wr = _dbms_retro_worked("m3-writing-data", "writes")
+    b1 = "SELECT qty FROM inventory WHERE sku = 'B1'"
+    for runs in (1, 2):
+        assert wr["stock"](wr["SET"], wr["TOTALS"], runs).execute(b1).fetchone() == (12,)
+    assert wr["stock"](wr["ADD"], wr["MORE"], 1).execute(b1).fetchone() == (12,)
+
+
+def test_dbms_m3_practice_a_text_primary_key_still_lets_null_in():
+    block = _dbms_retro("m3-writing-data", "constraints")["practice_scenario"]
+    ns: dict = {}
+    exec(block["solution"].replace("(seat TEXT UNIQUE NOT NULL,", "(seat TEXT PRIMARY KEY,"), ns)
+    assert ns["book_seats"]([[None, 20]]) == ["ok"]                  # why the hint asks for NOT NULL
+
+
+def test_dbms_m3_practice_starters_fail_for_the_reason_the_lesson_teaches():
+    def starter(slug):
+        block = _dbms_retro("m3-writing-data", slug)["practice_scenario"]
+        ns: dict = {}
+        exec(block["starter"], ns)
+        return ns[block["function"]["name"]]
+    assert starter("writes")([["C1", 3]], ["C1"]) == [["C1", 3]]            # DO NOTHING loses the visit
+    assert starter("constraints")([["A1", 50], ["A1", 50]]) == ["ok", "ok"]  # no UNIQUE, sold twice
+    assert starter("data-types")(["0.29"]) == 28                              # float truncates
+
+
 @pytest.mark.parametrize("folder, slug", DBMS_RETRO_LESSONS)
 def test_dbms_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _dbms_retro(folder, slug)
@@ -1469,6 +1517,9 @@ DBMS_RETRO_BAD = [
     ("m2-window-functions", "ranking", ""),                                                 # empty code
     ("m2-window-functions", "duplicates", "def dedupe(signups):\n    return ['ñ']"),        # non-ASCII
     ("m2-window-functions", "gaps-islands", "def free_blocks(seats):\n    return seats + 1"),  # TypeError
+    ("m3-writing-data", "writes", ""),                                                     # empty code
+    ("m3-writing-data", "constraints", "def book_seats(requests):\n    return ['ñ']"),    # non-ASCII
+    ("m3-writing-data", "data-types", "def total_paise(prices):\n    return prices + 1"),  # TypeError
 ]
 
 
