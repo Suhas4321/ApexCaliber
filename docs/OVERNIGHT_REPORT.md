@@ -7,11 +7,11 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9d, Phase 8: DSA story cards, worlds 6 to 10** on `feat/phase8-dsa-story-cards-w06-10`, stacked on the worlds 1 to 5 PR. The 193 stories of worlds 6 to 10 were read. The two world 9 stories that compared an invented solver to Cloudflare's July 2019 regex outage keep the comparison without the company, lose their undated link and are tagged ILLUSTRATIVE (the Cloudflare page, re-read today, backs the comparison; owner question 1 offers citing it instead). Product claims the docs did not back were reworded: Redis's "16-entry eviction pool" and lock contention (the Redis page gives memory as the reason and no pool size), Git in a lockstep-comparison title, RocksDB runs "that exceed main memory", Airflow and `npm` rejecting cycles. Five kept as uses (Redis, RocksDB twice with LevelDB once, H3, Terraform), each with the doc page read named in `KEEP_AS_USE`. Story ids unchanged (snapshot recorded before the edits). Worlds 6 to 10 left `PENDING_WORLDS`; a new test proves the company list on the old Cloudflare trap text. 9 owner questions in HANDOFF § 4.50 (the Cloudflare choice, the removed "16", 7 unsourced figures, a title and context that name different words).
+**Step 9d, Phase 8: DSA story cards, worlds 11, 12 and 44 to 46** on `feat/phase8-dsa-story-cards-w11-46`, stacked on the worlds 6 to 10 PR; the last DSA story group. The 132 stories of worlds 11, 12 and 44 to 46 were read; none names a company. The one product claim, CPython's default recursion limit of 1000 in a world 12 story, is backed by the CPython source read today and by a run, and is kept as a use with that page named in `KEEP_AS_USE`; no story text changed. Story ids unchanged (snapshot recorded first). `PENDING_WORLDS` is removed, so the guard checks every DSA world; new tests prove rules 1 and 4 fire in each of the 15 story worlds. 5 owner questions in HANDOFF § 4.51 (unsourced figures, among them "over ten minutes" for a scan a run puts at about 15 to 22 s).
 
 ## NEXT
 
-**Step 9d, Phase 8: DSA story cards, worlds 11, 12 and 44 to 46 (`feat/phase8-dsa-story-cards-w11-46`)**, which empties `PENDING_WORLDS`, stacked on this branch.
+**Step 9e, Phase 8: OS and Networking retrofit (simulators kept per D1), one PR per module**, stacked on this branch.
 
 ## THEN
 
@@ -115,7 +115,8 @@ edited each time a PR opens or a step finishes.
 | 9c-w16 | [#74](https://github.com/Suhas4321/ApexCaliber/pull/74) `feat/phase8-python-data-w16` | `feat/phase8-python-data-w15` | ready |
 | 9d-guard | [#76](https://github.com/Suhas4321/ApexCaliber/pull/76) `feat/phase8-dsa-story-cards-guard` | `feat/phase8-python-data-w16` | ready |
 | 9d-w01-05 | [#77](https://github.com/Suhas4321/ApexCaliber/pull/77) `feat/phase8-dsa-story-cards-w01-05` | `feat/phase8-dsa-story-cards-guard` | ready |
-| 9d-w06-10 | DSA story cards worlds 6 to 10 PR (number in the Overnight PR list) `feat/phase8-dsa-story-cards-w06-10` | `feat/phase8-dsa-story-cards-w01-05` | ready |
+| 9d-w06-10 | [#78](https://github.com/Suhas4321/ApexCaliber/pull/78) `feat/phase8-dsa-story-cards-w06-10` | `feat/phase8-dsa-story-cards-w01-05` | ready |
+| 9d-w11-46 | DSA story cards worlds 11, 12 and 44 to 46 PR (number in the Overnight PR list) `feat/phase8-dsa-story-cards-w11-46` | `feat/phase8-dsa-story-cards-w06-10` | ready |
 
 ## Log
 
@@ -182,6 +183,7 @@ edited each time a PR opens or a step finishes.
 - 20:18 UTC 17 Dec: Python and Data world 15 PR #72 opened, base `feat/phase8-python-data-w14`, ready (pytest 1098 passed).
 - 20:52 UTC 17 Dec: Python and Data world 16 PR #74 opened, base `feat/phase8-python-data-w15`, ready (pytest 1129 passed). The owner asked to stop once OS and Networking is open as PRs: no Infra, plans or book additions this run.
 - 22:56 UTC 17 Dec: DSA story cards guard PR #76 (base `feat/phase8-python-data-w16`) and worlds 1 to 5 PR #77 (base `feat/phase8-dsa-story-cards-guard`) are open, ready (pytest 1137 and 1138 passed).
+- 23:05 UTC 17 Dec: DSA story cards worlds 6 to 10 PR #78 opened, base `feat/phase8-dsa-story-cards-w01-05`, ready (pytest 1140 passed).
 
 ## Questions for the owner (so far)
 

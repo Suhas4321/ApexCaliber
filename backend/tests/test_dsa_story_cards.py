@@ -2,22 +2,22 @@
 "Honesty in content", PHASED_PLAN decision 9). Step 9d, plan in HANDOFF § 4.48.
 
 Rules, checked on each story's title, context, trap, resolution and takeaway (never its id):
-1. A story that names a company in COMPANIES carries both source_url and source_label.
+1. A story that names a company in COMPANIES carries both source_url and source_label. A cited story
+   also ends its label with "(read <d> <Mon> <yyyy>)" (docs/CONTENT_GUIDE.md, stories rule).
 2. source_url and source_label come together; source_url starts with https://, is not a link
    shortener or redirect host, and carries no tracking query.
 3. A story tagged ILLUSTRATIVE carries no source_url.
 4. A story that names a product in PRODUCTS carries a source, or is in KEEP_AS_USE with a reason
    (a product named as a use, not as an incident), so each kept mention is a recorded decision. A
    kept story is kept only for the products its reason names.
-   A cited story outside PENDING_WORLDS also ends its label with "(read <d> <Mon> <yyyy>)"
-   (docs/CONTENT_GUIDE.md, stories rule).
 5. At least 3 stories per question outside world 43: already checked in
    tests/test_learning_paths.py::test_vertical_slice_stories_and_complexity_metadata, not repeated.
 6. A world's story ids and count stay as recorded in STORY_ID_SNAPSHOTS, so a rewrite never drops,
    renames or renumbers a story. Each content PR adds its worlds there.
 
-Worlds in PENDING_WORLDS are skipped for rules 1 and 4 (and the read date) until their content PR
-lands; each content PR removes its worlds. Rules 2 and 3 already hold for every DSA world.
+All six rules run on every DSA world. Until step 9d's last content PR (worlds 11, 12 and 44 to 46,
+HANDOFF § 4.51) a PENDING_WORLDS set skipped the worlds not yet reviewed for rules 1 and 4; that PR
+emptied and removed it.
 """
 
 import re
@@ -57,12 +57,8 @@ PRODUCTS = (
     "Terraform", "Timsort", "UPI", "V8",
 )
 
-# DSA worlds not yet reviewed for rules 1 and 4 (43, the warm-up, has no stories by design).
-# Each content PR of step 9d removes its worlds; the last one deletes this set. Worlds 1 to 5:
-# HANDOFF § 4.49; worlds 6 to 10: § 4.50.
-PENDING_WORLDS = {11, 12, 44, 45, 46}
-
-# story id -> why the product it names stays without a source (a use, not an incident).
+# story id -> why the product it names stays without a source (a use, not an incident). Reviewed by step
+# 9d: worlds 1 to 5 in HANDOFF § 4.49, 6 to 10 in § 4.50, 11, 12 and 44 to 46 in § 4.51.
 KEEP_AS_USE: dict[str, str] = {
     # World 1
     "cd-idempotency": (
@@ -128,6 +124,11 @@ KEEP_AS_USE: dict[str, str] = {
         "Terraform's resource dependency graph; developer.hashicorp.com 'Dependency Graph | Terraform | "
         "HashiCorp Developer' (read 17 Dec 2026): validates the graph has no cycles, walks a node once its "
         "dependencies are walked"
+    ),
+    # World 12
+    "mccs-recursion-limit-wrong": (
+        "CPython's default recursion limit of 1000; github.com python/cpython 'cpython/Include/internal/"
+        "pycore_ceval.h at 3.13' (read 17 Dec 2026): # define Py_DEFAULT_RECURSION_LIMIT 1000"
     ),
 }
 
@@ -461,6 +462,55 @@ STORY_ID_SNAPSHOTS: dict[int, dict[str, list[str]]] = {
         ],
         "alien-dictionary": ["alien-dictionary-1", "alien-dictionary-2", "alien-dictionary-3"],
     },
+    11: {
+        "assign-cookies": ["asck-overprovisioned-starve", "asck-unsorted-scan-wrong", "asck-exchange-win"],
+        "maximum-subarray": ["maxsub-zero-seed-bug", "maxsub-prefix-quad-wrong", "maxsub-streaming-win"],
+        "jump-game": ["jg1-deadzone-scan-bug", "jg1-memo-timeout-wrong", "jg1-backward-shrink-win"],
+        "jump-game-ii": ["jg2-phantom-last-hop-bug", "jg2-greedy-value-wrong", "jg2-implicit-bfs-win"],
+        "gas-station": ["gas-step-one-timeout", "gas-no-global-check-wrong", "gas-single-pass-win"],
+        "merge-intervals": ["mgiv-unsorted-feed-bug", "mgiv-overwrite-end-wrong", "mgiv-sort-sweep-win"],
+        "insert-interval": ["insiv-tail-drop-bug", "insiv-touching-semantic-wrong", "insiv-three-phase-win"],
+        "non-overlapping-intervals": [
+            "noiv-strict-touch-bug", "noiv-sort-start-wrong", "noiv-complement-win",
+        ],
+        "minimum-number-of-arrows-to-burst-balloons": [
+            "mnab-zero-sentinel-bug", "mnab-sort-start-wrong", "mnab-deadline-batch-win",
+        ],
+    },
+    12: {
+        "climbing-stairs": ["clst-lru-self-leak-bug", "clst-full-array-wrong", "clst-rolling-win"],
+        "min-cost-climbing-stairs": [
+            "mccs-last-stair-bug", "mccs-recursion-limit-wrong", "mccs-nonmutating-win",
+        ],
+        "house-robber": ["hr1-odd-even-bug", "hr1-dp1-base-wrong", "hr1-two-scalar-win"],
+        "house-robber-ii": ["hr2-singleton-slice-bug", "hr2-3d-state-wrong", "hr2-symm-split-win"],
+        "unique-paths": ["upath-shallow-row-bug", "upath-comb-only-wrong", "upath-rolling-row-win"],
+        "coin-change": ["cc1-greedy-trap-bug", "cc1-neg-sentinel-wrong", "cc1-range-guard-win"],
+        "coin-change-ii": ["cc2-loop-flip-bug", "cc2-backward-01-wrong", "cc2-canonical-sweep-win"],
+        "longest-increasing-subsequence": [
+            "lis-bisect-right-bug", "lis-tails-literal-wrong", "lis-patience-win",
+        ],
+        "word-break": ["wbrk-greedy-prefix-bug", "wbrk-list-scan-wrong", "wbrk-len-cap-win"],
+        "partition-equal-subset-sum": ["pess-forward-loop-bug", "pess-odd-total-wrong", "pess-bitset-win"],
+        "target-sum": ["tsum-zero-item-bug", "tsum-negative-index-wrong", "tsum-algebra-win"],
+        "longest-common-subsequence": ["lcs-unpadded-wrap-bug", "lcs-1d-overwrite-wrong", "lcs-min-dim-win"],
+        "best-time-to-buy-and-sell-stock-with-cooldown": [
+            "stcd-inplace-overwrite-bug", "stcd-greedy-peaks-wrong", "stcd-fsm-win",
+        ],
+        "edit-distance": ["edist-cur0-rollover-bug", "edist-zero-index-wrong", "edist-tworow-win"],
+        "maximum-product-subarray": [
+            "maximum-product-subarray-1", "maximum-product-subarray-2", "maximum-product-subarray-3",
+        ],
+        "longest-palindromic-subsequence": [
+            "longest-palindromic-subsequence-1", "longest-palindromic-subsequence-2",
+            "longest-palindromic-subsequence-3",
+        ],
+        "distinct-subsequences": [
+            "distinct-subsequences-1", "distinct-subsequences-2", "distinct-subsequences-3",
+        ],
+        "interleaving-string": ["interleaving-string-1", "interleaving-string-2", "interleaving-string-3"],
+        "burst-balloons": ["burst-balloons-1", "burst-balloons-2", "burst-balloons-3"],
+    },
     43: {
         "reverse-a-number": [],
         "palindrome-string": [],
@@ -488,6 +538,33 @@ STORY_ID_SNAPSHOTS: dict[int, dict[str, list[str]]] = {
         "number-pyramid": [],
         "hollow-square-pattern": [],
         "leap-year": [],
+    },
+    44: {
+        "implement-trie-prefix-tree": [
+            "implement-trie-prefix-tree-1", "implement-trie-prefix-tree-2", "implement-trie-prefix-tree-3",
+        ],
+        "design-add-and-search-words-data-structure": [
+            "design-add-and-search-words-data-structure-1", "design-add-and-search-words-data-structure-2",
+            "design-add-and-search-words-data-structure-3",
+        ],
+        "word-search-ii": ["word-search-ii-1", "word-search-ii-2", "word-search-ii-3"],
+    },
+    45: {
+        "single-number": ["single-number-1", "single-number-2", "single-number-3"],
+        "number-of-1-bits": ["number-of-1-bits-1", "number-of-1-bits-2", "number-of-1-bits-3"],
+        "counting-bits": ["counting-bits-1", "counting-bits-2", "counting-bits-3"],
+        "missing-number": ["missing-number-1", "missing-number-2", "missing-number-3"],
+        "reverse-bits": ["reverse-bits-1", "reverse-bits-2", "reverse-bits-3"],
+        "sum-of-two-integers": ["sum-of-two-integers-1", "sum-of-two-integers-2", "sum-of-two-integers-3"],
+    },
+    46: {
+        "rotate-image": ["rotate-image-1", "rotate-image-2", "rotate-image-3"],
+        "spiral-matrix": ["spiral-matrix-1", "spiral-matrix-2", "spiral-matrix-3"],
+        "set-matrix-zeroes": ["set-matrix-zeroes-1", "set-matrix-zeroes-2", "set-matrix-zeroes-3"],
+        "pascals-triangle": ["pascals-triangle-1", "pascals-triangle-2", "pascals-triangle-3"],
+        "powx-n": ["powx-n-1", "powx-n-2", "powx-n-3"],
+        "plus-one": ["plus-one-1", "plus-one-2", "plus-one-3"],
+        "happy-number": ["happy-number-1", "happy-number-2", "happy-number-3"],
     },
 }
 
@@ -598,15 +675,17 @@ def test_dsa_worlds_come_from_the_curriculum():
     assert STORY_WORLDS == DSA_WORLDS - {43}
 
 
-def test_pending_worlds_and_keep_list_are_not_stale():
-    assert PENDING_WORLDS <= STORY_WORLDS, "PENDING_WORLDS names a world that is not a DSA story world"
+def test_keep_list_is_not_stale():
+    stories = {s.id: s for _, _, c in DSA_QUESTIONS for s in c.stories}
     for story_id, reason in KEEP_AS_USE.items():
         assert story_id in DSA_STORY_IDS, f"KEEP_AS_USE names {story_id}, which is not a DSA story id"
         assert reason.strip(), f"KEEP_AS_USE[{story_id!r}] needs a one-line reason"
+        # A kept story still names a product, so a story reworded to drop it also drops its entry.
+        assert PRODUCT_RE.search(story_text(stories[story_id])), f"KEEP_AS_USE[{story_id!r}]: the story names no product"
 
 
 def test_sources_are_well_formed_in_every_dsa_world():
-    # Rules 2 and 3 hold today for all 517 DSA stories, so no world is pending for them.
+    # Rules 2 and 3 hold for all 517 DSA stories.
     problems = [
         f"W{world_id:02d} {slug} {story.id}: {p}"
         for world_id, slug, content in DSA_QUESTIONS
@@ -620,7 +699,6 @@ def test_named_companies_and_products_are_cited_or_kept():
     problems = [
         f"W{world_id:02d} {slug} {story.id}: {p}"
         for world_id, slug, content in DSA_QUESTIONS
-        if world_id not in PENDING_WORLDS
         for story in content.stories
         for p in name_problems(story, KEEP_AS_USE)
     ]
@@ -710,18 +788,34 @@ def test_checker_catches_made_up_bad_stories():
     assert name_problems(_story(context="Cloudflare.", **(CITED | {"source_label": "Cloudflare outage report"})), {})
 
 
-def test_rule_1_and_4_would_flag_the_named_stories_in_pending_worlds():
-    # Proves PENDING_WORLDS is what keeps this file green today, not a blind checker: the story the
-    # 17 Dec 2026 scan found naming a product in a world still pending.
-    flagged = {
-        story.id
-        for world_id, _, content in DSA_QUESTIONS
-        if world_id in PENDING_WORLDS
-        for story in content.stories
-        if name_problems(story, KEEP_AS_USE)
-    }
-    # World 12 (CPython's recursion limit) is still pending.
-    assert "mccs-recursion-limit-wrong" in flagged
+def test_worlds_11_12_44_to_46_named_story_is_resolved():
+    # The one named story the 17 Dec 2026 scan found in worlds 11, 12 and 44 to 46: CPython's default
+    # recursion limit, kept as a use whose reason names the CPython source read (HANDOFF § 4.51). Rule 4
+    # still flags it once its reason is taken away, so the keep-list, not a blind checker, passes it.
+    story = next(
+        (s for wid, _, c in DSA_QUESTIONS if wid == 12 for s in c.stories if s.id == "mccs-recursion-limit-wrong"), None
+    )
+    assert story is not None, "mccs-recursion-limit-wrong not found in world 12"
+    assert "CPython" in story.context and not is_cited(story) and not name_problems(story, KEEP_AS_USE)
+    without = {k: v for k, v in KEEP_AS_USE.items() if k != story.id}
+    assert any(p.startswith("rule 4") and "CPython" in p for p in name_problems(story, without))
+
+
+def test_rules_1_and_4_run_on_every_story_world():
+    # With no world pending any more, prove the scan is not blind in any DSA story world: in each one, a
+    # real uncited story that passes today is flagged by rule 1 and rule 4 once a company and a product
+    # are put into its text.
+    for world_id in sorted(STORY_WORLDS):
+        story = next(
+            (s for wid, _, c in DSA_QUESTIONS if wid == world_id for s in c.stories
+             if not is_cited(s) and s.id not in KEEP_AS_USE and not name_problems(s, KEEP_AS_USE)),
+            None,
+        )
+        assert story is not None, f"world {world_id}: no uncited story left to test the scan on"
+        named = story.model_copy(update={"context": f"{story.context} Swiggy ran it on Kafka."})
+        problems = name_problems(named, KEEP_AS_USE)
+        assert any(p.startswith("rule 1") and "Swiggy" in p for p in problems), (world_id, problems)
+        assert any(p.startswith("rule 4") and "Kafka" in p for p in problems), (world_id, problems)
 
 
 # The trap of world 9's cs2-tle-hundred-ones-bug as it read before step 9d worlds 6 to 10 removed the
@@ -733,7 +827,7 @@ CLOUDFLARE_TRAP_BEFORE = (
 
 
 def test_company_list_fires_on_real_story_text():
-    # No pending story names a company any more, so rule 1 is proved on a story that did: the old
+    # No DSA story names a company any more, so rule 1 is proved on a story that did: the old
     # Cloudflare trap, put into a real DSA story that has no source.
     story = next((s for _, _, c in DSA_QUESTIONS for s in c.stories if not is_cited(s)), None)
     assert story is not None, "no uncited DSA story left to carry the old Cloudflare trap"
