@@ -15,6 +15,15 @@ from app.models import Question, StudyMinute
 from app.services import backup_manager
 
 
+@pytest.fixture(autouse=True)
+def _forget_study_rows():
+    """Timer rows switch the shared test user to the 25-minute streak rule; other test files expect the old one."""
+    yield
+    with SessionLocal() as db:
+        db.query(StudyMinute).delete()
+        db.commit()
+
+
 def freeze(monkeypatch, now: datetime) -> None:
     import app.routers.study as study
 
@@ -244,3 +253,49 @@ def test_restoring_an_older_backup_keeps_study_time(client: TestClient, monkeypa
         del dump["tables"]["study_minutes"]  # what a backup from before the timer looks like
         backup_manager.import_user_data(db, dump)
         assert db.get(StudyMinute, ("local", m, "old-backup", "dsa", "")).active_seconds == 21
+
+
+# --- A6 streak rule: a day counts at 25 active minutes, from the first day the timer ran ---
+
+def test_streak_rule_switches_to_25_minutes_from_the_first_timer_day(client: TestClient, monkeypatch):
+    """Old days keep the old rule (any activity); from the first timer day on, 25 minutes are needed.
+    The first timer day itself counts under either rule, since the timer only ran for part of it."""
+    import app.routers.stats as stats
+    from app.models import Submission
+    from app.services.study_streak import streak_days
+
+    user = "streak-user"
+    # IST days 2025-06-01 .. 06-05. Day 1 and 2: old-rule activity only. Day 3: timer starts (10 min)
+    # plus a submission. Day 4: 30 timer minutes (20 active + 10 book). Day 5: a submission and 10 minutes.
+    def ist(day: int, hh: int = 10) -> datetime:
+        return datetime(2025, 6, day, hh, 0) - timedelta(hours=5, minutes=30)
+
+    with SessionLocal() as db:
+        slug = db.query(Question.slug).first()[0]
+        for d in (1, 2, 3, 5):
+            db.add(Submission(user_id=user, question_slug=slug, target="code", code="x", passed=False, passed_count=0, total_count=1, created_at=ist(d)))
+        def minutes(day: int, n: int, track: str = "dsa", start_h: int = 10):
+            for i in range(n):
+                db.add(StudyMinute(user_id=user, minute_start=ist(day, start_h) + timedelta(minutes=i), client_id="c", track=track, item="", active_seconds=60))
+        minutes(3, 10)
+        minutes(4, 20)
+        minutes(4, 10, track="book", start_h=12)
+        minutes(5, 10)
+        db.commit()
+
+        old_rule = {"2025-06-01", "2025-06-02", "2025-06-03", "2025-06-05"}
+        assert streak_days(db, user, old_rule) == {"2025-06-01", "2025-06-02", "2025-06-03", "2025-06-04"}
+        assert streak_days(db, "nobody-with-a-timer", old_rule) == old_rule
+
+    monkeypatch.setattr(stats, "utcnow", lambda: ist(5, 20))
+    from app.auth import optional_student
+    app.dependency_overrides[optional_student] = lambda: user
+    try:
+        data = client.get("/api/stats").json()
+    finally:
+        app.dependency_overrides.pop(optional_student, None)
+    # Day 5 has only 10 minutes, so today isn't active yet; the streak runs back from day 4.
+    assert data["streak"] == 4
+    week = {d["date"]: d for d in data["monthly_calendar"]}
+    assert week["2025-06-05"]["status"] == "idle"
+    assert week["2025-06-04"]["status"] == "active"

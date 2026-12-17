@@ -19,6 +19,7 @@ from app.db import get_session
 from app.models import LearningModule, Lesson, Question, StudyMinute, World, utcnow
 from app.schemas import StudyBeatIn, StudyBeatRejected, StudyBeatsIn, StudyBeatsOut, StudyDayOut, StudyItemOut, StudySummaryOut
 from app.services.app_day import APP_TIMEZONE, APP_TZ, ist_day, ist_day_key
+from app.services.study_streak import STREAK_MINUTES, study_seconds_by_day
 
 router = APIRouter(prefix="/api/study", tags=["study"])
 
@@ -175,6 +176,7 @@ def get_summary(
         tracks = dict(per_day.get(key, {}))
         return StudyDayOut(date=key, total_seconds=sum(tracks.values()), by_track=tracks)
 
+    all_days = study_seconds_by_day(session, user_id)
     day_list = [day_out(first + timedelta(days=n)) for n in range(days)]
     top = sorted(per_item.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_ITEMS]
     return StudySummaryOut(
@@ -183,4 +185,6 @@ def get_summary(
         days=day_list,
         by_track=dict(sorted(per_track.items(), key=lambda kv: -kv[1])),
         top_items=[StudyItemOut(track=t, item=i, seconds=s) for (t, i), s in top],
+        streak_first_day=min(all_days) if all_days else None,
+        streak_days=sorted(d for d, s in all_days.items() if s >= STREAK_MINUTES * 60),
     )

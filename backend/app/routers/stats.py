@@ -16,6 +16,7 @@ from app.auth import optional_student
 from app.models import LearningModule, Lesson, LessonProgress, Progress, Question, Submission, World, utcnow
 from app.services.app_day import ist_day, ist_day_key
 from app.services.content_loader import is_archived_question
+from app.services.study_streak import streak_days
 from app.services.spaced_repetition import rust_level
 
 router = APIRouter(prefix="/api/stats", tags=["stats"])
@@ -502,7 +503,9 @@ def get_stats(session: Session = Depends(get_session), user_id: str | None = Dep
             day_items[d_str].add(f"q:{qslug}")
 
     day_item_counts = {d: len(items) for d, items in day_items.items()}
-    streak_info = calculate_streak_details(active_dates, day_item_counts, today_date)
+    # From the first study-timer day on, a day needs 25 active minutes (study_streak.py).
+    streak_dates = streak_days(session, user_id, active_dates) if user_id else active_dates
+    streak_info = calculate_streak_details(streak_dates, day_item_counts, today_date)
     streak = streak_info["streak"]
 
     # 140 days heatmap (20 weeks)
