@@ -164,8 +164,8 @@ worked_scenario:
     text: |-
       A ticket API runs as serverless functions, and each function keeps a database connection open for its whole 10-minute life. Here 10 made-up functions are open at once. Each runs two one-minute transactions, 5 minutes apart.
 
-      The program counts the server connections needed at the busiest moment in session mode and in transaction mode, against a made-up cap of 8.
-  goal: "Count the peak server connections in session mode and in transaction mode, and how many functions the cap of 8 refuses."
+      The program counts the server connections needed at the busiest moment in two ways. Either each function holds one for its whole life (a direct connection, or PgBouncer's session mode), or only while a transaction runs. The cap is a made-up 8.
+  goal: "Count the peak server connections held for whole connections and held per transaction, and how many direct connections the cap of 8 refuses."
   code: |-
     CAP = 8
 
@@ -196,13 +196,13 @@ worked_scenario:
   - line: 8
     note: "A sweep over start and end events. At the same minute an end (-1) sorts before a start (+1), so a span that ends frees its slot first."
   - line: 16
-    note: "Session mode holds a server connection for the whole client connection, so every function holds one for all 10 minutes."
+    note: "Connected directly, or in session mode, a function holds a server connection for its whole life, all 10 minutes."
   - line: 18
     note: "Transaction mode holds one only during a transaction. Two functions share each value of i % 5, so two transactions overlap."
   - line: 22
-    note: "10 sessions against a cap of 8 means 2 functions are refused, while the database is mostly idle."
+    note: "Connected directly, 10 functions against a cap of 8 means 2 are refused while the database is mostly idle. A session-mode pool makes them wait instead."
   - line: 23
-    note: "Session mode needs 10 server connections at its peak, transaction mode only 2. Sharing between transactions is what saves them."
+    note: "Held for whole connections, 10 server connections are needed at the peak. Held per transaction, only 2 are, and sharing them is what saves the rest."
 practice_scenario:
   domain: job queue workers
   story:
@@ -216,18 +216,17 @@ practice_scenario:
 
     Return the modes from the lesson's table that work for it, in the order `"session"`, `"transaction"`, `"statement"`.
 
-    Session mode always works. A `SET` or `LISTEN` statement rules out transaction and statement mode. A `BEGIN` statement also rules out statement mode.
+    Session mode always works. A `LISTEN` or a session-level `SET` rules out transaction and statement mode. `BEGIN`, and `SET LOCAL`, which lasts only until its transaction ends, rule out only statement mode.
   function:
     name: pool_modes
     params: [statements]
   starter: |-
     def pool_modes(statements):
-        words = [s.split()[0].upper()
-                 for s in statements if s.strip()]
+        lines = [s.upper().split() for s in statements if s.strip()]
         modes = ["session", "transaction", "statement"]
-        if "SET" in words or "LISTEN" in words:
+        if any(w[0] in ("SET", "LISTEN") for w in lines):
             modes.remove("transaction")
-        if "BEGIN" in words:
+        if any(w[0] == "BEGIN" for w in lines):
             modes.remove("statement")
         return modes
   tests:
@@ -243,23 +242,24 @@ practice_scenario:
   - name: "a worker that listens"
     args: [["LISTEN jobs"]]
     expected: ["session"]
-  - name: "no statements"
-    args: [[]]
-    expected: ["session", "transaction", "statement"]
+  - name: "SET LOCAL inside a transaction"
+    args: [["BEGIN", "SET LOCAL search_path = app", "SELECT 1", "COMMIT"]]
+    expected: ["session", "transaction"]
   - name: "blank statements are ignored"
     args: [["", "  ", "SELECT 1"]]
     expected: ["session", "transaction", "statement"]
   hints:
   - "Statement mode is the strictest: anything that breaks transaction mode breaks it too."
   - "Only the first word of a statement counts, so `UPDATE jobs SET done = 1` is an UPDATE."
+  - "`SET LOCAL` ends with its transaction, so the next transaction landing on another connection doesn't matter."
   solution: |-
     def pool_modes(statements):
-        words = [s.split()[0].upper()
-                 for s in statements if s.strip()]
-        modes = ["session"]
-        if "SET" in words or "LISTEN" in words:
-            return modes
-        modes.append("transaction")
-        if "BEGIN" not in words:
+        lines = [s.upper().split() for s in statements if s.strip()]
+        session_set = any(w[0] == "SET" and w[1:2] != ["LOCAL"]
+                          for w in lines)
+        if session_set or any(w[0] == "LISTEN" for w in lines):
+            return ["session"]
+        modes = ["session", "transaction"]
+        if not any(w[0] in ("BEGIN", "SET") for w in lines):
             modes.append("statement")
         return modes

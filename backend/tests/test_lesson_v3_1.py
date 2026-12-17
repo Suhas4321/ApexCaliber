@@ -1583,7 +1583,6 @@ def test_dbms_m5_practice_starters_fail_for_the_reason_the_lesson_teaches():
     assert starter("index-costs")([["idx_email", "unique"]], {}, []) == ["idx_email"]  # drops a rule
 
 
-
 def test_dbms_m6_worked_programs_end_with_the_results_the_lessons_describe():
     m6 = "m6-query-performance"
     # the docs' plan has no bad estimate; 1 row x 10 loops = 10; a stale estimate is flagged
@@ -1609,6 +1608,10 @@ def test_dbms_m6_the_helpers_follow_the_rules_the_notes_give():
     assert pool["peak"]([(0, 1), (1, 2)]) == 1                          # an end frees its slot first
     assert pool["peak"]([(0, 2), (1, 3)]) == 2
     assert pool["peak"]([]) == 0
+    pm = {}
+    exec(_dbms_retro("m6-query-performance", "connection-pooling")["practice_scenario"]["solution"], pm)
+    assert pm["pool_modes"](["SET LOCAL x = 1"]) == ["session", "transaction"]   # no statement mode
+    assert pm["pool_modes"](["set  local x = 1", "listen q"]) == ["session"]
 
 
 def test_dbms_m6_practice_starters_fail_for_the_reason_the_lesson_teaches():
@@ -1617,8 +1620,8 @@ def test_dbms_m6_practice_starters_fail_for_the_reason_the_lesson_teaches():
         ns: dict = {}
         exec(block["starter"], ns)
         return ns[block["function"]["name"]]
-    # multiplies by loops, so an accurate per-loop estimate looks 100 times off
-    assert starter("explain")([["Index Scan", 2, 3, 100]]) == ["Index Scan", 150]
+    # multiplies by loops, so an exact per-loop estimate looks 100 times off
+    assert starter("explain")([["Index Scan", 3, 3, 100]]) == ["Index Scan", 100]
     # ignores the common values the planner keeps
     assert starter("planner-stats")(10000, {"CRAAAA": 0.003}, 676, "CRAAAA") == 15
     # keeps None as a tag for an album with no tags
@@ -1627,6 +1630,9 @@ def test_dbms_m6_practice_starters_fail_for_the_reason_the_lesson_teaches():
     assert starter("pagination")([[1, 10], [1, 11], [1, 12]], [1, 11], 2) == []
     # keeps statement mode for a SET, though statement mode is stricter
     assert starter("connection-pooling")(["SET search_path = app"]) == ["session", "statement"]
+    # treats SET LOCAL like a session-level SET
+    assert starter("connection-pooling")(["BEGIN", "SET LOCAL x = 1", "COMMIT"]) == ["session"]
+
 
 @pytest.mark.parametrize("folder, slug", DBMS_RETRO_LESSONS)
 def test_dbms_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
