@@ -248,3 +248,117 @@ practice:
   labs:
     transfer: lab-dlq-payout-consumer
     review: lab-dlq-pr-webhooks
+format: v3.1
+worked_scenario:
+  domain: book club reminders
+  story:
+    label: illustrative
+    text: |-
+      A book club sent meeting reminders through a queue. The broker sometimes delivered a message twice, and one entry with a broken address failed again and again.
+
+      The program below consumes the same four messages twice: once with no dedupe and 6 tries, and once with dedupe and 3 tries.
+  goal: "Consume four messages, one repeated and one with a bad address, without dedupe at 6 tries and with dedupe at 3 tries."
+  code: |-
+    def consume(messages, dedupe, max_attempts):
+        queue, deliveries = list(messages), 0
+        done, sent, dlq, fails = set(), [], [], {}
+        while queue:
+            msg_id, to = queue.pop(0)
+            deliveries += 1
+            if dedupe and msg_id in done:
+                continue                  # seen before: ack, skip
+            try:
+                if "@" not in to:
+                    raise ValueError("no address")
+                sent.append(to)           # send, then...
+                done.add(msg_id)          # ...record the id
+            except ValueError:
+                fails[msg_id] = fails.get(msg_id, 0) + 1
+                if fails[msg_id] >= max_attempts:
+                    dlq.append(msg_id)    # stop retrying it
+                else:
+                    queue.append([msg_id, to])  # broker redelivers
+        return {"sent": sent, "dead letters": dlq,
+                "deliveries": deliveries}
+
+    MESSAGES = [["m-1", "ana@example.com"],
+                ["m-2", "not an address"],    # a poison message
+                ["m-1", "ana@example.com"],    # redelivered
+                ["m-3", "ben@example.org"]]
+
+    def main():
+        return {"no dedupe, 6 tries": consume(MESSAGES, False, 6),
+                "dedupe, 3 tries": consume(MESSAGES, True, 3)}
+
+  walkthrough:
+  - line: 7
+    note: "With dedupe, an id that was handled before is acknowledged and skipped, so the second m-1 sends nothing."
+  - line: 12
+    note: "The send comes before the id is recorded. The lesson's consumer records the id in the same transaction as its write."
+  - line: 16
+    note: "After `max_attempts` failures the message goes to the dead-letter list instead of back into the queue."
+  - line: 19
+    note: "A failed message goes to the back of the queue, as a broker redelivers a message nobody acknowledged."
+  - line: 24
+    note: "m-2 has no address, so it fails on every try. It is a poison message: retries never help."
+  - line: 29
+    note: "No dedupe: Ana gets two reminders and m-2 is tried 6 times, 9 deliveries. With dedupe and 3 tries: one each, 6 deliveries."
+practice_scenario:
+  domain: parcel locker notifications
+  story:
+    label: illustrative
+    text: |-
+      Parcel lockers text a pickup code when a parcel arrives. The queue delivers at least once, so a customer must not get the same text twice, and a broken message must not be retried forever.
+  task: |-
+    Write `deliveries(events, max_attempts)`. Each event is `[msg_id, ok]`, one delivery and whether handling it worked. Return `[processed, dead]`, two lists of ids in the order they were added.
+
+    Skip any event for an id already processed or dead. A message goes to `dead` on its `max_attempts`-th failure.
+  function:
+    name: deliveries
+    params: [events, max_attempts]
+  starter: |-
+    def deliveries(events, max_attempts):
+        processed, dead, fails = [], [], {}
+        for msg_id, ok in events:
+            if ok:
+                processed.append(msg_id)
+                continue
+            fails[msg_id] = fails.get(msg_id, 0) + 1
+            if fails[msg_id] >= max_attempts:
+                dead.append(msg_id)
+        return [processed, dead]
+  tests:
+  - name: each message is processed once
+    args: [[["p-1", true], ["p-1", true]], 3]
+    expected: [["p-1"], []]
+  - name: a failure then a success
+    args: [[["p-1", false], ["p-1", true]], 3]
+    expected: [["p-1"], []]
+  - name: the third failure goes to dead
+    args: [[["p-2", false], ["p-2", false], ["p-2", false]], 3]
+    expected: [[], ["p-2"]]
+  - name: a poison message doesn't block others
+    args: [[["p-2", false], ["p-3", true], ["p-2", false], ["p-2", false], ["p-4", true]], 3]
+    expected: [["p-3", "p-4"], ["p-2"]]
+  - name: a dead message is not counted again
+    args: [[["p-2", false], ["p-2", false], ["p-2", false]], 2]
+    expected: [[], ["p-2"]]
+  - name: no events
+    args: [[], 3]
+    expected: [[], []]
+  hints:
+  - "Check both lists before you handle an event, and `continue` if the id is in either."
+  - "Count failures per id in a dict, and compare with `>=` after adding 1."
+  solution: |-
+    def deliveries(events, max_attempts):
+        processed, dead, fails = [], [], {}
+        for msg_id, ok in events:
+            if msg_id in processed or msg_id in dead:
+                continue                    # duplicate: skip
+            if ok:
+                processed.append(msg_id)
+                continue
+            fails[msg_id] = fails.get(msg_id, 0) + 1
+            if fails[msg_id] >= max_attempts:
+                dead.append(msg_id)
+        return [processed, dead]
