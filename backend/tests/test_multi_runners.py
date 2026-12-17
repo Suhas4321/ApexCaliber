@@ -47,6 +47,34 @@ def test_sql_runner_syntax_error():
     assert "OperationalError" in res["results"][0]["error"]["type"]
 
 
+def test_sql_reference_that_writes_does_not_change_the_learners_data():
+    # The reference runs first on the same connection; its upsert is rolled back before the learner's statement.
+    upsert = "INSERT INTO t (k, n) VALUES ('a', 1) ON CONFLICT (k) DO UPDATE SET n = t.n + excluded.n RETURNING k, n"
+    res = run_sql(
+        code=upsert,
+        schema_sql="CREATE TABLE t (k TEXT PRIMARY KEY, n INTEGER NOT NULL);",
+        seed_sql="INSERT INTO t VALUES ('a', 4);",
+        reference_sql=upsert,
+        tests=[{"args": [], "expected": None}],
+    )
+    assert res["fatal_error"] is None
+    assert res["results"][0]["passed"] is True
+    assert res["results"][0]["actual"] == [["a", 5]]  # 4 + 1 once, not 4 + 1 + 1
+    assert res["trace"]["source_tables"]["t"]["rows"] == [["a", 4]]
+
+
+def test_sql_runaway_recursive_query_is_stopped(monkeypatch):
+    from app.runner import sql_runner
+
+    monkeypatch.setattr(sql_runner.settings, "run_timeout_seconds", 0.5)
+    endless = "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) "
+    timed_out = run_sql(code=endless + "SELECT COUNT(*) FROM n", reference_sql="SELECT 1")
+    assert "ran longer than 0.5 s" in timed_out["results"][0]["error"]["message"]
+    too_many = run_sql(code=endless + "SELECT x FROM n", reference_sql="SELECT 1")
+    assert "more than 10000 rows" in too_many["results"][0]["error"]["message"]
+    assert timed_out["fatal_error"] is None and too_many["fatal_error"] is None
+
+
 def test_practical_runner_pandas():
     code = """
 import pandas as pd

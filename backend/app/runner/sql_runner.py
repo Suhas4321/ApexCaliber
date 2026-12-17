@@ -12,6 +12,36 @@ import sqlite3
 import time
 from typing import Any
 
+from app.config import settings
+
+MAX_ROWS = 10_000  # a runaway query, such as a recursive CTE with no stop, ends with an error
+
+
+class TooManyRows(Exception):
+    pass
+
+
+def _time_limit(conn: sqlite3.Connection, seconds: float) -> None:
+    """Interrupt the next statement once it runs longer than `seconds` (SQLite raises "interrupted")."""
+    deadline = time.monotonic() + seconds
+    conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10_000)
+
+
+def _fetch_rows(cur: sqlite3.Cursor) -> list[list[Any]]:
+    rows: list[list[Any]] = []
+    while chunk := cur.fetchmany(1000):
+        rows.extend(_normalize_row(r) for r in chunk)
+        if len(rows) > MAX_ROWS:
+            raise TooManyRows(f"The query returned more than {MAX_ROWS} rows, so it was stopped.")
+    return rows
+
+
+def _stopped_message(msg: str) -> str:
+    if msg == "interrupted":
+        return (f"The query ran longer than {settings.run_timeout_seconds:g} s and was stopped. "
+                "A recursive CTE needs a condition that ends it.")
+    return msg
+
 
 def _normalize_row(row: tuple | list) -> list[Any]:
     norm = []
@@ -102,13 +132,18 @@ def run_sql(
     ref_rows: list[list[Any]] = []
     if reference_sql:
         try:
+            _time_limit(test_conn, settings.run_timeout_seconds)
             ref_cur = test_conn.cursor()
             ref_cur.execute(reference_sql.strip())
             if ref_cur.description:
                 ref_columns = [d[0] for d in ref_cur.description]
-            ref_rows = [_normalize_row(r) for r in ref_cur.fetchall()]
+            ref_rows = _fetch_rows(ref_cur)
         except Exception as exc:
             fatal_error = {"type": "ReferenceError", "message": f"Reference SQL error: {exc}", "line": 1}
+        test_conn.set_progress_handler(None, 0)
+        if test_conn.in_transaction:
+            # A reference that writes (an upsert, a delete) must not change the rows the learner's statement sees.
+            test_conn.rollback()
 
     # Step 2: Execute User SQL
     source_dump = _extract_source_tables(test_conn)
@@ -118,15 +153,16 @@ def run_sql(
     user_error = None
 
     try:
+        _time_limit(test_conn, settings.run_timeout_seconds)
         user_cur = test_conn.cursor()
         # Clean user query
         clean_code = code.strip().rstrip(";")
         user_cur.execute(clean_code)
         if user_cur.description:
             user_columns = [d[0] for d in user_cur.description]
-        user_rows = [_normalize_row(r) for r in user_cur.fetchall()]
+        user_rows = _fetch_rows(user_cur)
     except sqlite3.OperationalError as exc:
-        msg = str(exc)
+        msg = _stopped_message(str(exc))
         line = 1
         line_match = re.search(r"line (\d+)", msg)
         if line_match:
