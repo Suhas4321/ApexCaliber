@@ -253,3 +253,112 @@ practice:
   labs:
     transfer: lab-sessions-saas-login
     review: lab-sessions-pr-storefront
+format: v3.1
+worked_scenario:
+  domain: gym membership app
+  story:
+    label: illustrative
+    text: |-
+      A gym's members app kept people signed in with a session cookie. After a member logged out on a shared tablet, the next person who copied the cookie could still open their account.
+
+      The program below logs in, replays the cookie after logout, and checks a session after it expires.
+  goal: "Sign in with a flagged cookie, replay it after logout, and use a second session after 30 minutes."
+  code: |-
+    from http.cookies import SimpleCookie
+
+    TTL = 1800
+    store = {}  # what Redis holds: sid -> [user, expires_at]
+
+    def login(user, sid, now):
+        store[sid] = [user, now + TTL]   # like r.set(key, ex=TTL)
+        jar = SimpleCookie()
+        jar["sid"] = sid
+        flags = jar["sid"]
+        flags["httponly"] = True   # page scripts can't read it
+        flags["secure"] = True     # only sent over HTTPS
+        flags["samesite"] = "Lax"
+        flags["max-age"] = TTL
+        return jar.output(header="").strip()
+
+    def me(sid, now):
+        row = store.get(sid)
+        if row is None or row[1] <= now:
+            return 401
+        return 200
+
+    def main():
+        header = login("maya", "sid-1", now=0)
+        codes = [me("sid-1", 60)]
+        store.pop("sid-1", None)        # logout, like r.delete(key)
+        codes.append(me("sid-1", 120))  # a copied cookie, replayed
+        login("maya", "sid-2", now=0)
+        codes.append(me("sid-2", 1800)) # 30 minutes later
+        return {"set_cookie": header, "codes": codes}
+
+  walkthrough:
+  - line: 7
+    note: "The server stores the session with an expiry, as Redis `SET` with `ex` does. Real IDs come from `secrets.token_urlsafe(32)`; these are fixed so the run repeats."
+  - line: 11
+    note: "`HttpOnly` keeps the cookie out of `document.cookie`, so a script injected into the page can't read it."
+  - line: 14
+    note: "`Max-Age` matches the server's TTL, so the browser and the store forget the session at the same time."
+  - line: 19
+    note: "An unknown or expired ID gets `401`. The server decides with its own clock, not the cookie's."
+  - line: 26
+    note: "Logout deletes the server's record. A copied cookie still exists, but it no longer points at a session."
+  - line: 30
+    note: "The header carries all four flags. The codes are `200` while signed in, `401` after logout and `401` once 30 minutes pass."
+practice_scenario:
+  domain: e-book library app
+  story:
+    label: illustrative
+    text: |-
+      An e-book library app is adding a check to its tests. Each login reply's `Set-Cookie` value must carry the flags the team agreed on.
+  task: |-
+    Write `cookie_problems(header)`. Return, in this order, the names from `["HttpOnly", "Max-Age", "SameSite", "Secure"]` that `header` doesn't set.
+
+    Match attribute names in any case. `SameSite` counts only as `Lax` or `Strict`, and `Expires` counts as `Max-Age`. The first part, `name=value`, is the cookie itself, not an attribute.
+  function:
+    name: cookie_problems
+    params: [header]
+  starter: |-
+    def cookie_problems(header):
+        wanted = ["HttpOnly", "Max-Age", "SameSite", "Secure"]
+        return [w for w in wanted if w not in header]
+  tests:
+  - name: all four flags set
+    args: ["sid=a1; HttpOnly; Secure; SameSite=Lax; Max-Age=1800"]
+    expected: []
+  - name: lower-case names still count
+    args: ["sid=a1; secure; httponly; samesite=strict; max-age=600"]
+    expected: []
+  - name: a bare cookie misses everything
+    args: ["sid=a1"]
+    expected: ["HttpOnly", "Max-Age", "SameSite", "Secure"]
+  - name: SameSite=None and Expires
+    args: ["sid=a1; HttpOnly; Secure; SameSite=None; Expires=Wed, 21 Oct 2026 07:28:00 GMT"]
+    expected: ["SameSite"]
+  - name: a cookie named secure is not the flag
+    args: ["secure=1; HttpOnly; Max-Age=60; SameSite=Lax"]
+    expected: ["Secure"]
+  - name: an empty header
+    args: [""]
+    expected: ["HttpOnly", "Max-Age", "SameSite", "Secure"]
+  hints:
+  - "Split on `;`, skip the first part, and split each attribute once on `=`."
+  - "Lower-case the names before you compare, and keep the answer in the order of the wanted list."
+  solution: |-
+    def cookie_problems(header):
+        seen = set()
+        for part in header.split(";")[1:]:
+            name, _, value = part.partition("=")
+            name = name.strip().lower()
+            value = value.strip().lower()
+            weak = value not in ("lax", "strict")
+            if name == "samesite" and weak:
+                continue
+            if name == "expires":
+                name = "max-age"
+            seen.add(name)
+        wanted = ["HttpOnly", "Max-Age", "SameSite", "Secure"]
+        return [w for w in wanted if w.lower() not in seen]
