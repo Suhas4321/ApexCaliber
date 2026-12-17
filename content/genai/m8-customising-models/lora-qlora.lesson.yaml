@@ -169,3 +169,106 @@ deeper:
     The LoRA authors' hypothesis is that the change a fine-tune needs has low "intrinsic rank": it lives in far fewer directions than the matrix has rows. So a rank of 8 or 16 can capture most of it.
 
     If a task needs a larger change, raise the rank or target more layers, and watch the eval scores and memory together.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: one LoRA layer
+  story:
+    label: illustrative
+    text: |-
+      Take the 4,096 × 4,096 matrix from this lesson's example. Count what a rank-8 LoRA update trains. Then run a tiny 3 × 3 layer with a rank-1 update, before and after made-up training.
+
+      Last, compare a 65B model's weights at 16 and 4 bits. That is the size in this lesson's QLoRA question.
+  goal: Count LoRA's trainable numbers, run a frozen layer plus a low-rank update, and compare 16-bit and 4-bit weights for a 65B model.
+  code: |-
+    def lora_numbers(d, r):
+        full = d * d
+        lora = d * r + r * d  # A is r x d, B is d x r
+        return [full, lora, round(100 * lora / full, 2)]
+
+    def matvec(m, x):
+        return [sum(a * b for a, b in zip(row, x)) for row in m]
+
+    W = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]  # frozen, made up
+    A = [[0.5, 0.5, 0.0]]                  # rank 1: 1 x 3
+    B_START = [[0.0], [0.0], [0.0]]        # 3 x 1, all zero
+    B_TRAINED = [[0.0], [0.0], [2.0]]      # made-up training
+
+    def forward(x, B):
+        base = matvec(W, x)                # the frozen path
+        update = matvec(B, matvec(A, x))   # B·A·x
+        return [b + u for b, u in zip(base, update)]
+
+    def weights_gb(billions, bits):
+        return billions * bits / 8
+
+    def main():
+        x = [2.0, 4.0, 1.0]
+        before = forward(x, B_START)
+        after = forward(x, B_TRAINED)
+        memory = [weights_gb(65, 16), weights_gb(65, 4)]
+        return [lora_numbers(4096, 8), before, after, memory]
+  walkthrough:
+  - line: 3
+    note: A rank-8 update trains 65,536 numbers against 16,777,216 for the full matrix, 0.39%, as in the lesson's example.
+  - line: 11
+    note: This program starts B at zero, so B·A·x is zero and the layer first gives exactly what the frozen W gives.
+  - line: 17
+    note: The paths are added. A·x is 3, and the trained B adds 6 to the last output. Real LoRA scales B·A·x by alpha / r; here that scale is 1.
+  - line: 20
+    note: 65 billion weights take 130 GB at 16 bits and 32.5 GB at 4 bits, a quarter. That leaves room on a 48 GB GPU for adapters and training state.
+practice_scenario:
+  domain: caption service adapters
+  story:
+    label: illustrative
+    text: |-
+      A photo caption service keeps one LoRA adapter per customer on a shared base model. Each adapter must fit a fixed storage budget.
+
+      Pick the largest power-of-two rank that fits. Ranks are kept to powers of two so every adapter has a familiar size.
+  task: |-
+    Write `max_rank(d, matrices, budget_bytes, bytes_per_number)`. Each adapted matrix is `d × d`. A rank-r adapter for it stores `d × r + r × d` numbers.
+
+    The adapter covers `matrices` such matrices. Each number takes `bytes_per_number` bytes. Try ranks 1, 2, 4, 8 and so on, up to and including `d`.
+
+    Return the largest of these ranks whose adapter fits within `budget_bytes`, or 0 if even rank 1 does not fit.
+  function:
+    name: max_rank
+    params: [d, matrices, budget_bytes, bytes_per_number]
+  starter: |-
+    def max_rank(d, matrices, budget_bytes, bytes_per_number):
+        full = matrices * d * d * bytes_per_number
+        return budget_bytes // full
+  tests:
+  - name: 64 matrices of 4,096 in a 64 MiB budget
+    args: [4096, 64, 67108864, 2]
+    expected: 64
+  - name: 4-byte numbers halve the rank
+    args: [4096, 64, 67108864, 4]
+    expected: 32
+  - name: an exact fit counts
+    args: [8, 1, 128, 2]
+    expected: 4
+  - name: the rank stays a power of two and at most d
+    args: [6, 1, 1000000, 2]
+    expected: 4
+  - name: a budget between two sizes rounds down to a power of two
+    args: [4096, 64, 50331648, 2]
+    expected: 32
+  - name: not even rank 1 fits
+    args: [4096, 64, 1000, 2]
+    expected: 0
+  hints:
+  - One rank-r adapter for one matrix is 2 * d * r numbers.
+  - Start at r = 1 and double it while the next rank still fits and stays at most d.
+  - The starter counts a full fine-tune; LoRA stores far less.
+  solution: |-
+    def max_rank(d, matrices, budget_bytes, bytes_per_number):
+        def size(r):
+            return matrices * 2 * d * r * bytes_per_number
+        if d < 1 or size(1) > budget_bytes:
+            return 0
+        r = 1
+        while r * 2 <= d and size(r * 2) <= budget_bytes:
+            r *= 2
+        return r

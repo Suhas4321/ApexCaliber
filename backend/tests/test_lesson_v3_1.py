@@ -903,6 +903,7 @@ GENAI_RETRO = {
                                    "rag-end-to-end", "hybrid-retrieval"],
     "m6-agents": ["agent-patterns", "mcp", "memory-state", "workflows-vs-agents"],
     "m7-evals-reliability-safety": ["evals", "rag-metrics", "hallucination", "prompt-injection"],
+    "m8-customising-models": ["lora-qlora"],
 }
 GENAI_RETRO_LESSONS = [(folder, slug) for folder, slugs in GENAI_RETRO.items() for slug in slugs]
 
@@ -1167,6 +1168,19 @@ def test_genai_m7_the_rules_are_what_change_the_outcome():
     assert pi["run"](allow_list=True, approval=True)[1] == "not on the allow-list"  # the first guard wins
 
 
+def test_genai_m8_lora_counts_the_update_and_adds_it_to_the_frozen_path():
+    m8 = "m8-customising-models"
+    # 0.39% of the numbers; B at zero gives the frozen output; trained B changes only the last output
+    assert _genai_retro_result(m8, "lora-qlora") == [
+        [16777216, 65536, 0.39], [2.0, 4.0, 1.0], [2.0, 4.0, 7.0], [130.0, 32.5]]
+    lq = _genai_retro_worked(m8, "lora-qlora")
+    assert lq["lora_numbers"](4096, 16)[1] == 131072                          # the count grows with the rank
+    assert lq["forward"]([0.0, 0.0, 3.0], lq["B_TRAINED"]) == [0.0, 0.0, 3.0]  # A ignores the last input
+    w_before = [row[:] for row in lq["W"]]
+    lq["main"]()
+    assert lq["W"] == w_before                                                 # running the layer never changes W
+
+
 @pytest.mark.parametrize("folder, slug", GENAI_RETRO_LESSONS)
 def test_genai_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _genai_retro(folder, slug)
@@ -1220,6 +1234,10 @@ GENAI_RETRO_BAD = [
     ("m7-evals-reliability-safety", "rag-metrics", "def context_precision(ranked, relevant):\n    return 1 / len(ranked)"),  # ZeroDivisionError
     ("m7-evals-reliability-safety", "prompt-injection", "def safe_link(url, allowed):\n    return url.hostname"),  # AttributeError
     ("m7-evals-reliability-safety", "evals", "def compare(old, new):\n    return old + new"),  # TypeError
+    ("m8-customising-models", "lora-qlora", ""),                                            # empty code
+    ("m8-customising-models", "lora-qlora", "def max_rank(d, matrices, budget_bytes, bytes_per_number):\n    return 'ранг'"),  # non-ASCII
+    ("m8-customising-models", "lora-qlora", "def max_rank(d, matrices, budget_bytes, bytes_per_number):\n    return d + 'x'"),  # TypeError
+    ("m8-customising-models", "lora-qlora", "def max_rank(d, matrices, budget_bytes, bytes_per_number):\n    r = 1\n    while True:\n        r *= 2"),  # never returns
 ]
 
 
