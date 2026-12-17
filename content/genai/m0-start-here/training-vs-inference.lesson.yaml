@@ -154,3 +154,124 @@ deeper:
     **Supervised fine-tuning (SFT)** then trains on example conversations, so the model learns to answer like an assistant. **Preference training** (such as RLHF or DPO) teaches it which of two answers people prefer.
 
     Module 3 covers each stage. For now, remember that all three change the weights, and all three happen before you ever send a request.
+format: v3.1
+worked_scenario:
+  domain: travel visa assistant
+  story:
+    label: illustrative
+    text: |-
+      A travel assistant answers visa questions. Its training text was collected up to March, and a new travel permit started in May.
+
+      The model below is a tiny word counter, not a real LLM, so no live model is called. It shows where training ends and inference begins.
+  goal: Train a tiny next-word model once, then answer with it and show that answering never changes it.
+  code: |-
+    # Text collected up to March: the training cutoff.
+    MARCH_TEXT = "visa needs passport . visa costs 40 ."
+
+    def train(text):
+        model = {}
+        words = text.split()
+        for a, b in zip(words, words[1:]):
+            nexts = model.setdefault(a, {})
+            nexts[b] = nexts.get(b, 0) + 1
+        return model
+
+    def infer(model, word):
+        nexts = model.get(word, {})
+        if not nexts:
+            return "?"
+        return max(nexts, key=nexts.get)
+
+    def main():
+        model = train(MARCH_TEXT)
+        before = repr(model)
+        answers = [infer(model, "costs"), infer(model, "permit")]
+        for _ in range(3):
+            infer(model, "visa")
+        return answers + [repr(model) == before]
+  walkthrough:
+  - line: 9
+    note: Training reads the text and adjusts the counts. This is the only place in the program where the model changes.
+  - line: 13
+    note: Inference only reads the counts. Watch model stay the same size on every call.
+  - line: 15
+    note: The word "permit" came after March, so training never saw it. This toy says "?"; a real model would still write something that sounds sure.
+  - line: 21
+    note: Answering from frozen counts gives "40" for "costs", the March fact.
+  - line: 24
+    note: Three more answers later the model is unchanged, so the last value is True. Chatting does not train the model.
+practice_scenario:
+  domain: language-learning chat app
+  story:
+    label: illustrative
+    text: |-
+      A language-learning app greets learners by name. Learners were surprised when a brand-new chat had forgotten them, because the model learns nothing from a chat.
+
+      Write the app code that keeps names in its own notes, outside the model, and uses them in later chats.
+  task: |-
+    Write `run_chats(chats)`. `chats` is a list of chats in order, and each chat is a list of `[user, message]` pairs.
+
+    Keep one notes store for all chats, keyed by user. If a message starts with "my name is " in any case, save the rest, trimmed, as that user's name. Then reply "Nice to meet you, NAME".
+
+    If a message is "what is my name?" in any case, reply "You are NAME" from the notes, or "I don't know yet". Reply "OK" to anything else, and return every reply in one list.
+  function:
+    name: run_chats
+    params: [chats]
+  starter: |-
+    def reply(notes, user, message):
+        text = message.lower()
+        if text.startswith("my name is "):
+            notes[user] = message[11:].strip()
+            return "Nice to meet you, " + notes[user]
+        if text == "what is my name?":
+            if user in notes:
+                return "You are " + notes[user]
+            return "I don't know yet"
+        return "OK"
+
+    def run_chats(chats):
+        replies = []
+        for chat in chats:
+            notes = {}
+            for user, message in chat:
+                replies.append(reply(notes, user, message))
+        return replies
+  tests:
+  - name: a new chat still knows the name
+    args: [[[["asha", "My name is Asha"]], [["asha", "What is my name?"]]]]
+    expected: ["Nice to meet you, Asha", "You are Asha"]
+  - name: one user's name is not shared
+    args: [[[["asha", "my name is Asha"]], [["ben", "what is my name?"]]]]
+    expected: ["Nice to meet you, Asha", "I don't know yet"]
+  - name: other messages get OK
+    args: [[[["ben", "hello"], ["ben", "what is my name?"]]]]
+    expected: ["OK", "I don't know yet"]
+  - name: a later name replaces the old one
+    args: [[[["ben", "my name is Ben"], ["ben", "MY NAME IS  Benji "]], [["ben", "What is my name?"]]]]
+    expected: ["Nice to meet you, Ben", "Nice to meet you, Benji", "You are Benji"]
+  - name: a name in another script works
+    args: [[[["mei", "My name is 美玲"]], [["mei", "what is my name?"]]]]
+    expected: ["Nice to meet you, 美玲", "You are 美玲"]
+  hints:
+  - Create the notes dict once, before the loop over chats, so it outlives every chat.
+  - The model forgets each chat, but your app's notes do not. Pass the same notes to reply() in every chat.
+  - Look at where the starter sets notes to an empty dict. That line runs again at the start of each chat.
+  solution: |-
+    def reply(notes, user, message):
+        text = message.lower()
+        if text.startswith("my name is "):
+            notes[user] = message[11:].strip()
+            return "Nice to meet you, " + notes[user]
+        if text == "what is my name?":
+            if user in notes:
+                return "You are " + notes[user]
+            return "I don't know yet"
+        return "OK"
+
+    def run_chats(chats):
+        notes = {}
+        replies = []
+        for chat in chats:
+            for user, message in chat:
+                replies.append(reply(notes, user, message))
+        return replies
