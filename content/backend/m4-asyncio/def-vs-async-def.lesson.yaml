@@ -316,3 +316,96 @@ practice:
   labs:
     transfer: lab-async-availability-clinic
     review: lab-async-pr-courier
+format: v3.1
+worked_scenario:
+  domain: reporting service
+  story:
+    label: illustrative
+    text: |-
+      A reporting service built monthly reports inside an `async def` route and called a slow chart library that never awaits. While a report was being drawn, even the health check stopped answering.
+
+      The program below plays one report and one health check on an event loop three ways: blocking, awaiting, and in a thread.
+  goal: Run a slow report beside a quick health check three ways, and see which one answers first each time.
+  code: |-
+    import asyncio
+    import time
+    
+    log = []
+    
+    async def report_blocking():
+        time.sleep(0.2)  # holds the event loop
+        log.append("report done")
+    
+    async def report_awaiting():
+        await asyncio.sleep(0.2)  # gives the loop back
+        log.append("report done")
+    
+    async def report_in_thread():
+        await asyncio.to_thread(time.sleep, 0.2)
+        log.append("report done")
+    
+    async def health():
+        await asyncio.sleep(0.01)
+        log.append("health ok")
+    
+    async def serve(report):
+        log.clear()
+        await asyncio.gather(report(), health())
+        return list(log)
+    
+    def main():
+        return {"blocking": asyncio.run(serve(report_blocking)),
+                "awaiting": asyncio.run(serve(report_awaiting)),
+                "thread": asyncio.run(serve(report_in_thread))}
+
+  walkthrough:
+  - line: 7
+    note: "`time.sleep` never awaits, so the event loop's one thread is stuck here for 0.2 s and runs nothing else."
+  - line: 11
+    note: "`await asyncio.sleep` hands the loop back while it waits, so other tasks run in the meantime."
+  - line: 15
+    note: "`asyncio.to_thread` runs the blocking call on a worker thread, as FastAPI does with a plain `def` route. The loop stays free."
+  - line: 24
+    note: "`gather` starts the report first, then the health check, which needs only 0.01 s of waiting."
+  - line: 28
+    note: With the blocking report, health answers second. It waited for the whole 0.2 s report.
+  - line: 30
+    note: With `await` or with a thread, health answers first, while the report is still waiting.
+practice_scenario:
+  domain: image resize service
+  story:
+    label: illustrative
+    text: |-
+      An image resize service runs on one worker. Several resize requests arrive at once, then a health check that needs no work at all. The team wants to know how long the health check waits.
+  task: |-
+    Write `health_wait(routes)`. Each item of `routes` is `[kind, seconds]` for a request that arrived just before the health check.
+
+    `"async_blocking"` is an `async def` route whose slow call never awaits, and `"async_await"` awaits its slow call. `"def"` is a plain `def` route.
+
+    Only blocking calls inside `async def` hold the event loop, one after another. Return how many seconds the health check waits.
+  function:
+    name: health_wait
+    params: [routes]
+  starter: |-
+    def health_wait(routes):
+        return sum(seconds for kind, seconds in routes)
+  tests:
+  - name: three blocking routes add up
+    args: [[["async_blocking", 1], ["async_blocking", 1], ["async_blocking", 1]]]
+    expected: 3
+  - name: plain def routes run in the thread pool
+    args: [[["def", 1], ["def", 1], ["def", 1]]]
+    expected: 0
+  - name: an awaiting route doesn't hold the loop
+    args: [[["async_await", 2], ["async_blocking", 0.5]]]
+    expected: 0.5
+  - name: no requests ahead means no wait
+    args: [[]]
+    expected: 0
+  hints:
+  - Ask of each route whether it holds the event loop's thread, not how long it takes.
+  - "`def` routes go to a thread pool, and `await` gives the loop back, so neither adds to the wait."
+  solution: |-
+    def health_wait(routes):
+        return sum(seconds for kind, seconds in routes
+                   if kind == "async_blocking")
