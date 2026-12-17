@@ -63,6 +63,11 @@ WRONG = {
                   RANK() OVER (ORDER BY rating DESC) AS rank_num,
                   DENSE_RANK() OVER (ORDER BY rating DESC) AS dense_num
            FROM players ORDER BY rating DESC, name""",  # the unrated member is kept
+        """SELECT name, rating,
+                  ROW_NUMBER() OVER (ORDER BY rating DESC) AS row_num,
+                  RANK() OVER (ORDER BY rating DESC) AS rank_num,
+                  DENSE_RANK() OVER (ORDER BY rating DESC) AS dense_num
+           FROM players WHERE rating IS NOT NULL ORDER BY rating DESC, name""",  # no tie-breaker (caught on SQLite 3.45.1)
     ]),
     "sql-median-middle-rows": (9364, "24-analytical-sql", [
         """SELECT zone, ROUND(AVG(minutes), 1) AS median_minutes FROM (
