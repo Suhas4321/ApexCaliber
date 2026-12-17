@@ -75,6 +75,10 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.10 Study timer: day boundary fix (A1, 17 Dec)
+
+Plan: the Claude Doc "ApexCaliber: book vs syllabus, and a study timer" (section 7, Part A). Owner chose 2 PRs: this day fix alone, then the whole timer (A2 to A6) stacked on it. `backend/app/routers/stats.py` named "today" and every activity day in UTC, so a session between 00:00 and 05:29 IST landed on the day before; `frontend/src/lib/streak.ts` and `userStats.ts` used the machine's zone. Both now use the Asia/Kolkata day (`backend/app/services/app_day.py`; `Intl` with `timeZone` in `streak.ts`). Red tests first (`backend/tests/test_day_boundary.py`, `frontend/tests/day-boundary.test.mjs`), then the fix. Branch `fix/a1-ist-day-boundary`, PR into `main`, not merged.
+
 ### 4.00 Two backend tracks: local leads (16 Dec)
 
 GitHub `main` now holds Duet's backend M1–M5 (25 lessons, 3 simulators, merged via PRs 10 and 15). This local line (43 lessons, labs) was never pushed; it is now on GitHub as branch `local-main`. The owner chose **local leads**. See `docs/BACKEND_TRACK_COMPARE.md`; its worker prompt has Duet join the tracks on `integrate/backend-local-leads` with a PR into `local-main`. Duet's M6 is stopped. **Do not restart the backend** until the joined track passes the checks on a scratch DB.
@@ -473,3 +477,4 @@ Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-m
 - 17 Dec 2026 · Claude · Pre-merge fixes on top of PR 36: the m5 indexes worked program kept a SQLite EXPLAIN column that changes with the SQLite version (0 vs 62), so its trace was stale on another install; it now keeps only the plan text and the trace is rebuilt. Local check venv is Python 3.13 (`backend/.venv313`), the same as CI and Docker; the 3.14 venv fails 3 trace tests. Phone: 44 px fix for reveal buttons, segment buttons and checkboxes (PR 17 branch).
 - 17 Dec 2026 · Claude · PR 17 phone check on a scratch DB: all 54 backend lessons have no sideways scroll; 4 simulators work; 27 old ids open live lessons. Rule 2 gap fixed: lifecycle "Reveal the answer" (38 lessons) and the Gen AI tool-loop simulator (segment buttons, checkbox) were under 44 px; now 44 px under 520 px.
 - 17 Dec 2026 · Claude · Fixes for Antigravity's review of main (branch fix/antigravity-findings): rule 6 in two simulators (os-m2-scheduling quantum shows "Not used" off Round Robin; genai-m6-tool-calling-loop approval select shows "Nobody is asked" when approval is off), rule 2 (.cv-attn__word 44 px on phones), and the lab scenario time limit 3 s to 5 s (write-skew lab failed once in 12 under 12x CPU load; infinite-loop stop still tested). Checked on .venv313: lab harness + lab tests 81 passed; tsc clean; 390 px browser check of all three lessons, no sideways scroll. Rules 1-5 and 7: not affected / done. Not merged.
+- 17 Dec 2026 · Claude · Study timer A1: one day boundary (Asia/Kolkata) in stats.py, streak.ts and userStats.ts; red test committed before the fix. Branch `fix/a1-ist-day-boundary`, PR into `main`, not merged.
