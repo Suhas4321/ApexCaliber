@@ -1020,9 +1020,9 @@ GENAI_RETRO_BAD = [
     ("m1-reads-and-writes", "tokenization", "def apply_merges(text, merges):\n    return apply_merges(text, merges)"),  # RecursionError
     ("m2-inside-the-transformer", "self-attention", ""),                                    # empty code
     ("m2-inside-the-transformer", "self-attention", "def attend(query, keys, values):\n    return ['ü']"),  # non-ASCII
-    ("m2-inside-the-transformer", "kv-cache", "def cache_plan(model, free_bytes, tokens):\n    return [1, free_bytes // 0]"),  # ZeroDivisionError
-    ("m2-inside-the-transformer", "transformer-block", "def block_params_total(card):\n    return card['depth']"),  # KeyError
-    ("m2-inside-the-transformer", "transformer-block", "def block_params_total(card):\n    return card + 1"),  # TypeError
+    ("m2-inside-the-transformer", "kv-cache", "def cache_plan(model, free_bytes, lengths):\n    return [1, free_bytes // 0]"),  # ZeroDivisionError
+    ("m2-inside-the-transformer", "kv-cache", "def cache_plan(model, free_bytes, lengths):\n    return model['width']"),  # KeyError
+    ("m2-inside-the-transformer", "transformer-block", "def max_layers(width, ff_width, budget):\n    return [width + 'x']"),  # TypeError
 ]
 
 

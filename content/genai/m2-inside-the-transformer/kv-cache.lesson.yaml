@@ -196,60 +196,71 @@ worked_scenario:
   walkthrough:
   - line: 6
     note: Per token the cache keeps a key and a value (2) × 5,120 numbers × 40 layers × 2 bytes. That is 819,200 bytes, about 800 KB.
-  - line: 11
+  - line: 12
     note: With the cache, decode computes a key and a value for the new token only.
   - line: 14
     note: Without it, every step recomputes all tokens so far. Watch work grow much faster on this branch.
   - line: 20
-    note: A full 2,048-token chat needs 1,677,721,600 bytes of cache, so only 14 such chats fit in the made-up 24 GB.
+    note: A full 2,048-token chat needs 1,677,721,600 bytes, about 1.68 GB (the lesson rounds to 1.6), so 14 fit in the made-up 24 GB.
   - line: 21
     note: For a 1,000-token prompt and 10 new tokens, the cache computes 1,010 keys and values. Without it, 11,055.
 practice_scenario:
-  domain: serving capacity planner
+  domain: chat admission queue
   story:
     label: illustrative
     text: |-
-      A team rents GPUs for an open model and wants to know how many full-length chats each GPU can hold at once. The weights are already loaded; the rest of the memory goes to the KV cache.
+      A chat server keeps a queue of waiting conversations. Before it starts one, it sets aside enough KV cache for the whole chat.
 
-      Write the planner.
+      The new model uses grouped-query attention, so it stores fewer key and value heads than it has query heads. Write the planner.
   task: |-
-    Write `cache_plan(model, free_bytes, tokens)`. `model` is a dict with `layers`, `width` (numbers per vector) and `bytes` (bytes per number).
+    Write `cache_plan(model, free_bytes, lengths)`. `model` has `layers`, `kv_heads`, `head_size` and `bytes`. Per token the cache keeps a key and a value in every layer, each `kv_heads` × `head_size` numbers.
 
-    Each token keeps a key and a value in every layer. Return `[per_token, chats]`, where `per_token` is the cache bytes for one token and `chats` is how many whole chats of `tokens` tokens fit in `free_bytes`.
+    `lengths` lists the waiting chats' token counts, in arrival order. Start chats in that order while their cache fits in `free_bytes`. The first chat that does not fit waits, and so do all chats behind it.
 
-    `tokens` is always at least 1.
+    Return `[per_token, started]`: the cache bytes for one token and how many chats start.
   function:
     name: cache_plan
-    params: [model, free_bytes, tokens]
+    params: [model, free_bytes, lengths]
   starter: |-
-    def cache_plan(model, free_bytes, tokens):
-        size = model["width"] * model["layers"] * model["bytes"]
-        per_token = size
-        chats = free_bytes // (per_token * tokens)
-        return [per_token, chats]
+    def cache_plan(model, free_bytes, lengths):
+        heads = model["kv_heads"] * model["head_size"]
+        per_token = heads * model["layers"] * model["bytes"]
+        started = 0
+        for length in lengths:
+            need = per_token * length
+            if need <= free_bytes:
+                free_bytes -= need
+                started += 1
+        return [per_token, started]
   tests:
-  - name: OPT-13B in 32 GB
-    args: [{"layers": 40, "width": 5120, "bytes": 2}, 32000000000, 2048]
-    expected: [819200, 19]
-  - name: a tiny model
-    args: [{"layers": 2, "width": 4, "bytes": 2}, 1000, 10]
-    expected: [32, 3]
-  - name: an exact fit counts
-    args: [{"layers": 2, "width": 4, "bytes": 2}, 640, 10]
+  - name: the OPT-13B shape in 16 GB
+    args: [{"layers": 40, "kv_heads": 40, "head_size": 128, "bytes": 2}, 16000000000, [2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048]]
+    expected: [819200, 9]
+  - name: fewer key and value heads, smaller cache
+    args: [{"layers": 40, "kv_heads": 8, "head_size": 128, "bytes": 2}, 16000000000, [2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048]]
+    expected: [163840, 10]
+  - name: an exact fit starts
+    args: [{"layers": 2, "kv_heads": 1, "head_size": 4, "bytes": 2}, 640, [10, 10]]
     expected: [32, 2]
-  - name: not even one chat fits
-    args: [{"layers": 2, "width": 4, "bytes": 2}, 300, 10]
+  - name: a long chat blocks the ones behind it
+    args: [{"layers": 2, "kv_heads": 1, "head_size": 4, "bytes": 2}, 500, [10, 30, 1]]
+    expected: [32, 1]
+  - name: an empty queue
+    args: [{"layers": 2, "kv_heads": 1, "head_size": 4, "bytes": 2}, 500, []]
     expected: [32, 0]
-  - name: 1-byte numbers halve the cache
-    args: [{"layers": 2, "width": 4, "bytes": 1}, 1000, 10]
-    expected: [16, 6]
   hints:
   - The cache keeps two vectors per token in each layer, a key and a value, so multiply by 2.
-  - Use floor division `//`, because half a chat does not fit.
-  - One chat needs per_token × tokens bytes.
+  - With grouped-query attention, a key is kv_heads × head_size numbers, not the full vector size.
+  - When a chat does not fit, stop the loop with break. Skipping it would let later chats jump the queue.
   solution: |-
-    def cache_plan(model, free_bytes, tokens):
-        size = model["width"] * model["layers"] * model["bytes"]
-        per_token = 2 * size
-        chats = free_bytes // (per_token * tokens)
-        return [per_token, chats]
+    def cache_plan(model, free_bytes, lengths):
+        heads = model["kv_heads"] * model["head_size"]
+        per_token = 2 * heads * model["layers"] * model["bytes"]
+        started = 0
+        for length in lengths:
+            need = per_token * length
+            if need > free_bytes:
+                break
+            free_bytes -= need
+            started += 1
+        return [per_token, started]
