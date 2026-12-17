@@ -1415,11 +1415,13 @@ def test_dbms_m2_the_tie_breaker_and_the_partition_are_what_change_the_outcome()
     framed = ll["column"](db, "SUM(amount) OVER (ORDER BY paid_on"
                           " ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)")
     assert framed[0] == 100 and framed[3] == 500             # ROWS counts each row once
+    assert framed[1] != framed[2]                           # the tied day no longer shares a total
+    assert sorted(framed[1:3]) in ([250, 300], [200, 300])  # either tied row may come first
     wb = _dbms_retro_worked("m2-window-functions", "window-basics")
     rows = wb["setup"]().execute("SELECT COUNT(*) FROM (SELECT AVG(salary) OVER () FROM staff)").fetchone()
     assert rows == (7,)                                     # an empty OVER () keeps every row
     rk = _dbms_retro_worked("m2-window-functions", "ranking")
-    assert len(rk["top"](rk["setup"](), "rn")) == 4         # exactly 2 per department
+    assert rk["top"](rk["setup"](), "rn") == ["Asha", "Ben", "Dina", "Eli"]   # exactly 2 per department
 
 
 def test_dbms_m2_practice_starters_fail_for_the_reason_the_lesson_teaches():
@@ -1428,10 +1430,13 @@ def test_dbms_m2_practice_starters_fail_for_the_reason_the_lesson_teaches():
         ns: dict = {}
         exec(block["starter"], ns)
         return ns[block["function"]["name"]]
-    assert len(starter("window-basics")([["Ann", "7A", 80], ["Raj", "7A", 70]])) == 1    # GROUP BY collapses
+    assert starter("window-basics")([["Ann", "7A", 80], ["Raj", "7A", 70]]) == [
+        ["Ann", "7A", 80, 80.0], ["Raj", "7A", 70, 70.0]]       # each group is one student
     assert starter("ranking")([["t", "A", 5], ["t", "B", 5]], 1) == [["t", "A"]]        # the tie loses B
     assert starter("lag-lead-running")([[1, "d", 5], [2, "d", 7]]) == [[1, 12], [2, 12]]  # tied day
     assert starter("duplicates")([[1, "A@x.example"], [2, "a@x.example"]]) == [1, 2]     # case splits the group
+    assert starter("gaps-islands")([10, 4, 9, 3, 5]) == [
+        [3, 3, 1], [4, 4, 1], [5, 5, 1], [9, 9, 1], [10, 10, 1]]   # no ORDER BY, so no blocks form
     assert starter("recursive-cte")([[1, None], [2, 1], [3, None]], 2) == [[1, 0], [3, 0], [2, 1]]  # wrong anchor
 
 
