@@ -128,7 +128,7 @@ export default function LeetCodeRightPanel({
             <select
               value={activeTarget}
               onChange={(e) => onSelectTarget(e.target.value)}
-              className="min-w-0 max-w-[150px] sm:max-w-[240px] rounded-md border border-line bg-panel-2 px-2 py-0.5 font-mono text-2xs text-chalk"
+              className="ds-phone-tap min-w-0 max-w-[150px] sm:max-w-[240px] rounded-md border border-line bg-panel-2 px-2 py-0.5 font-mono text-2xs text-chalk"
               aria-label="Target function"
             >
               <option value="main">Main: {content.function.name}()</option>
@@ -145,7 +145,7 @@ export default function LeetCodeRightPanel({
           <button
             type="button"
             onClick={copyCode}
-            className="flex items-center gap-1 rounded px-2 py-1 text-2xs text-muted hover:bg-panel-2 hover:text-chalk"
+            className="ds-phone-tap flex items-center gap-1 rounded px-2 py-1 text-2xs text-muted hover:bg-panel-2 hover:text-chalk"
             title="Copy code"
           >
             {copied ? <Check size={12} className="text-emerald" /> : <Copy size={12} />}
@@ -154,7 +154,7 @@ export default function LeetCodeRightPanel({
           <button
             type="button"
             onClick={onResetCode}
-            className="flex items-center gap-1 rounded px-2 py-1 text-2xs text-muted hover:bg-panel-2 hover:text-chalk"
+            className="ds-phone-tap flex items-center gap-1 rounded px-2 py-1 text-2xs text-muted hover:bg-panel-2 hover:text-chalk"
             title="Reset to starter code"
           >
             <RotateCcw size={12} />
@@ -181,7 +181,7 @@ export default function LeetCodeRightPanel({
 
   const bottomConsolePane = (
     <div className="flex h-full w-full flex-col overflow-hidden bg-panel">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-line bg-panel-2 px-3 text-xs select-none">
+      <div className="flex min-h-9 shrink-0 items-center justify-between border-b border-line bg-panel-2 px-3 text-xs select-none">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -189,7 +189,7 @@ export default function LeetCodeRightPanel({
               setConsoleCollapsed(false)
               setConsoleTab('testcase')
             }}
-            className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium ${
+            className={`ds-phone-tap flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium ${
               consoleTab === 'testcase' && !consoleCollapsed ? 'bg-panel-3 text-chalk font-semibold' : 'text-muted hover:text-chalk'
             }`}
           >
@@ -203,7 +203,7 @@ export default function LeetCodeRightPanel({
               setConsoleCollapsed(false)
               setConsoleTab('result')
             }}
-            className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium ${
+            className={`ds-phone-tap flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium ${
               consoleTab === 'result' && !consoleCollapsed ? 'bg-panel-3 text-chalk font-semibold' : 'text-muted hover:text-chalk'
             }`}
           >
@@ -224,7 +224,7 @@ export default function LeetCodeRightPanel({
         <button
           type="button"
           onClick={() => setConsoleCollapsed((c) => !c)}
-          className="flex items-center gap-1 rounded px-2 py-1 text-2xs text-muted hover:bg-panel-3 hover:text-chalk"
+          className="ds-phone-tap flex items-center gap-1 rounded px-2 py-1 text-2xs text-muted hover:bg-panel-3 hover:text-chalk"
         >
           <span>{consoleCollapsed ? 'Expand Console' : 'Hide Console'}</span>
           {consoleCollapsed ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
@@ -240,7 +240,7 @@ export default function LeetCodeRightPanel({
                     key={idx}
                     type="button"
                     onClick={() => setSelectedCase(idx)}
-                    className={`rounded-lg border px-2.5 py-1 font-mono text-xs ${
+                    className={`ds-phone-tap rounded-lg border px-2.5 py-1 font-mono text-xs ${
                       selectedCase === idx ? 'border-cyan/50 bg-cyan/15 font-semibold text-cyan' : 'border-line bg-panel-2 text-muted hover:text-chalk'
                     }`}
                   >
@@ -250,7 +250,7 @@ export default function LeetCodeRightPanel({
                 <button
                   type="button"
                   onClick={() => setSelectedCase('custom')}
-                  className={`rounded-lg border px-2.5 py-1 font-mono text-xs ${
+                  className={`ds-phone-tap rounded-lg border px-2.5 py-1 font-mono text-xs ${
                     selectedCase === 'custom' ? 'border-cyan/50 bg-cyan/15 font-semibold text-cyan' : 'border-line bg-panel-2 text-muted hover:text-chalk'
                   }`}
                 >

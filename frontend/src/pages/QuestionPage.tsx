@@ -383,7 +383,9 @@ function QuestionWorkspace() {
         setLocalFailedRuns((prev) => prev + 1)
       }
 
-      if (r.trace && r.trace.steps && r.trace.steps.length > 0) {
+      // An SQL run returns a table pipeline (steps with tables, no call frames). The step player reads frames and
+      // crashed on it, so only a call-frame trace goes to the player; the test results above still show.
+      if (r.trace && r.trace.steps && r.trace.steps.length > 0 && Array.isArray(r.trace.steps[0].frames)) {
         const crashStep = r.trace.steps.findIndex((s) => s.event === 'exception')
         const startAtCrash = Boolean(r.trace.error || crashStep >= 0)
         const initialIdx =
@@ -874,7 +876,7 @@ function QuestionWorkspace() {
   )
 }
 
-const menuItem = 'ds-row-link flex w-full items-center gap-2.5 px-2.5 h-9 rounded-[var(--ds-radius-s)] no-underline text-[14px] text-left'
+const menuItem = 'ds-row-link flex w-full items-center gap-2.5 px-2.5 h-11 sm:h-9 rounded-[var(--ds-radius-s)] no-underline text-[14px] text-left'
 
 /** Slim top bar (UI-4b): where you are, the page's own controls, then theme and account like the app header. */
 function TopBar({ question, fromLesson, children }: { question: QuestionDetail; fromLesson: string | null; children?: ReactNode }) {
@@ -891,7 +893,7 @@ function TopBar({ question, fromLesson, children }: { question: QuestionDetail; 
             <ChevronRight size={14} aria-hidden style={{ color: 'var(--ds-text-3)' }} />
           </li>
           <li className="flex items-center gap-1 min-w-0">
-            <Link to={topicPath(question.world_id)} className={`${crumb} flex items-center gap-1 min-w-0`} style={{ color: 'var(--ds-text-2)' }} aria-label={`Back to ${question.world_name}`}>
+            <Link to={topicPath(question.world_id)} className={`${crumb} flex items-center justify-center sm:justify-start gap-1 min-w-11 min-h-11 sm:min-w-0 sm:min-h-0`} style={{ color: 'var(--ds-text-2)' }} aria-label={`Back to ${question.world_name}`}>
               <ArrowLeft size={16} aria-hidden className="md:hidden shrink-0" />
               <span className="hidden sm:block truncate max-w-[200px]">{question.world_name}</span>
             </Link>
@@ -920,7 +922,7 @@ function ToolsMenu({ children }: { children: (close: () => void) => ReactNode })
   const [open, setOpen] = useState(false)
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger className="ds-btn ds-btn--ghost ds-btn--s !px-2" aria-label="More tools" style={{ color: 'var(--ds-text-2)' }}>
+      <Popover.Trigger className="ds-btn ds-btn--ghost ds-btn--s !px-2 min-w-11 sm:min-w-0" aria-label="More tools" style={{ color: 'var(--ds-text-2)' }}>
         <MoreHorizontal size={18} aria-hidden />
       </Popover.Trigger>
       <Popover.Portal container={document.querySelector<HTMLElement>('[data-ds]')}>

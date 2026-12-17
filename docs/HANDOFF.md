@@ -301,6 +301,14 @@ Branch `wo/13-m1-basics` (5 commits) merged into `feat`; M1 switched on (`track.
 
 Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-mismatch leaders-in-an-array plus-one search-insert-position maximum-average-subarray-i find-the-index-of-the-first-occurrence-in-a-string`); `version: 2`; refreshers `dsa-m1-pattern-printing`. `validate_prep_sets.py` passes again.
 
+### 4.47 Phone targets on practice pages, and the SQL Run crash (18 Dec 2026)
+
+Branch `fix/phone-44-practice-chrome`, PR into `main`. At 390 px every control on a practice page is now 44 px by 44 px or taller (measured on a SQL problem and its editor, the interview guide and the result chips): the back arrow, profile circle and its menu rows, "More tools", "Continue to building blocks", "Python you'll use" links, the interview guide (outline, pacer, reset, confidence buttons, Previous and Next), the editor tabs, Copy and Reset, console tabs, test case chips, the target selector and the "Test N" chips. Desktop sizes are unchanged (`sm:` classes and a 520 px media query).
+
+**Bug found while measuring (not new, fixed):** pressing Run on any SQL problem crashed the workspace into "Reset view". The SQL runner's trace is a table pipeline (steps with tables, no call frames) and the step player reads frames. Only a trace with call frames now goes to the player (`QuestionPage.tsx`, with guards in `lib/trace.ts` and `PersistentVisualAnchor.tsx`). Test results show as before. **Not done:** the SQL pipeline picture is still not shown for a learner's run; that needs its own small step (owner decides).
+
+Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, measured as above, no sideways scroll. 3 Screen readers: done (no new text; the same controls). 4 Bad input: done (the SQL Run crash was the only one found). 5 Versions: done (Python 3.13.14 venv for the backend). 6 Disabled controls: done (no new controls). 7 This list: done.
+
 ### 4.4 Owner tasks (remind them; don't do them yourself)
 
 - **Review the 19 signals** (Claude drafted all 19 on 11 Dec; edit any you disagree with, in each lesson's `practice.signals`). `validate_dsa.py content/dsa --final` now passes. When you are happy, set the modules to `status: done` in `plan.yaml` (and keep `track.yaml` in step, rule D26).
@@ -497,3 +505,4 @@ Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-m
 - 17 Dec 2026 · Claude · Study timer A2 to A6 on `feat/study-timer` (stacked on A1): table + migration, API, engine, header chip, /progress section, 25-minute streak rule. `/code-review`: 7 findings, 6 fixed in code, this doc entry fixes the 7th. Browser-checked on a scratch DB. PR not merged.
 - 17 Dec 2026 · Claude · Phone sweep of DBMS m1 to m6 (35 lessons, PRs 50 to 56 tip) at 390, 768 and 1440 px (branch fix/phone-radio-next-44): found 3 shared CSS gaps, none in lesson text. (1) .cv-win__radio and .cv-join__radio labels stayed 36 px on phones because their base rule comes after the 44 px phone rule; (2) the lesson footer "Next" link (#next .ds-btn) was 40 px on phones; (3) the schema figure's wide table pushed dbms-m4-modeling 3 px past the viewport at 768 px. Fixed with three CSS rules; re-measured: 44 px, 44 px, no overflow. Rule 2 done; rules 3, 6: no change. Not tested: dark mode on every lesson.
 - 17 Dec 2026 · Claude · Corner clock (stopwatch + custom-minute timer, bottom right) replaces the header timer chip; background tracking kept. 232 frontend tests, tsc, build, lint 116 (same). Browser-checked 390 px + desktop. Merged to `main` (owner said implement and merge).
+- 18 Dec 2026 · Claude · Phone targets: every control on practice pages is 44 px at 390 px; fixed a crash when running any SQL problem (the step player got a table trace with no frames). `tsc` clean, 232 frontend tests pass (§4.47).

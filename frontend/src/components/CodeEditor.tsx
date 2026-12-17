@@ -97,7 +97,7 @@ export default function CodeEditor({
           <button
             type="button"
             onClick={() => setActiveTab('code')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-2xs font-semibold transition-colors ${
+            className={`ds-phone-tap flex items-center gap-1.5 px-2.5 py-1 rounded-md text-2xs font-semibold transition-colors ${
               activeTab === 'code'
                 ? 'bg-panel border border-line-strong text-chalk shadow-xs'
                 : 'text-muted hover:text-chalk'
@@ -110,7 +110,7 @@ export default function CodeEditor({
           <button
             type="button"
             onClick={() => setActiveTab('variables')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-2xs font-semibold transition-colors ${
+            className={`ds-phone-tap flex items-center gap-1.5 px-2.5 py-1 rounded-md text-2xs font-semibold transition-colors ${
               activeTab === 'variables'
                 ? 'bg-panel border border-line-strong text-chalk shadow-xs'
                 : 'text-muted hover:text-chalk'
@@ -128,7 +128,7 @@ export default function CodeEditor({
           <button
             type="button"
             onClick={() => setActiveTab('memory')}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-2xs font-semibold transition-colors ${
+            className={`ds-phone-tap flex items-center gap-1.5 px-2.5 py-1 rounded text-2xs font-semibold transition-colors ${
               activeTab === 'memory'
                 ? 'bg-panel border border-line-strong text-chalk'
                 : 'text-muted hover:text-chalk'
