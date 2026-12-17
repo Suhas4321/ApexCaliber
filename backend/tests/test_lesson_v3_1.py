@@ -336,10 +336,12 @@ def test_m2_worked_programs_end_with_the_results_the_lessons_describe():
 def test_m2_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
     raw = yaml.safe_load((SCHEMAS / f"{slug}.lesson.yaml").read_text())
     block = raw["practice_scenario"]
-    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]}).json()
-    assert solved["passed"] is True and solved["passed_count"] == solved["total_count"]
-    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]}).json()
-    assert started["passed"] is False
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
 
 
 @pytest.mark.parametrize("slug, code", [
