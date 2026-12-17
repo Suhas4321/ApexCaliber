@@ -112,7 +112,7 @@ edited each time a PR opens or a step finishes.
 | 9c-w13 | [#70](https://github.com/Suhas4321/ApexCaliber/pull/70) `feat/phase8-python-data-w13` | `feat/phase8-dbms-sql-analytical` | ready |
 | 9c-w14 | [#71](https://github.com/Suhas4321/ApexCaliber/pull/71) `feat/phase8-python-data-w14` | `feat/phase8-python-data-w13` | ready |
 | 9c-w15 | [#72](https://github.com/Suhas4321/ApexCaliber/pull/72) `feat/phase8-python-data-w15` | `feat/phase8-python-data-w14` | ready |
-| 9c-w16 | Python and Data w16 PR (number in the Overnight PR list) `feat/phase8-python-data-w16` | `feat/phase8-python-data-w15` | ready |
+| 9c-w16 | [#74](https://github.com/Suhas4321/ApexCaliber/pull/74) `feat/phase8-python-data-w16` | `feat/phase8-python-data-w15` | ready |
 | 9d-guard | DSA story cards guard PR (number in the Overnight PR list) `feat/phase8-dsa-story-cards-guard` | `feat/phase8-python-data-w16` | ready |
 
 ## Log
@@ -178,6 +178,7 @@ edited each time a PR opens or a step finishes.
 - 19:05 UTC 17 Dec: Python and Data world 13 PR #70 opened, base `feat/phase8-dbms-sql-analytical`, ready (pytest 1011 passed).
 - 19:50 UTC 17 Dec: Python and Data world 14 PR #71 opened, base `feat/phase8-python-data-w13`, ready (pytest 1072 passed).
 - 20:18 UTC 17 Dec: Python and Data world 15 PR #72 opened, base `feat/phase8-python-data-w14`, ready (pytest 1098 passed).
+- 20:52 UTC 17 Dec: Python and Data world 16 PR #74 opened, base `feat/phase8-python-data-w15`, ready (pytest 1129 passed). The owner asked to stop once OS and Networking is open as PRs: no Infra, plans or book additions this run.
 
 ## Questions for the owner (so far)
 
