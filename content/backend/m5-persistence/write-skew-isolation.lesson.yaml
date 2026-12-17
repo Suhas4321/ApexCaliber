@@ -230,3 +230,92 @@ practice:
   labs:
     transfer: lab-write-skew-credit-group
     review: lab-write-skew-pr-cluster
+format: v3.1
+worked_scenario:
+  domain: hospital on-call rota
+  story:
+    label: illustrative
+    text: |-
+      A hospital rota lets a doctor go off call only while at least two are on call. Ana and Ben checked at the same moment, both saw two doctors, and both left.
+
+      The program below is a small model, not a real database. It runs the two requests under snapshot isolation and under a serializable check.
+  goal: "Two doctors go off call at once, under snapshot isolation and under a serializable check that retries."
+  code: |-
+    # A small model of two isolation levels (not a real database).
+
+    def go_off_call(view, me):
+        if sum(view.values()) >= 2:  # rule: keep one doctor on call
+            return {me: False}
+        return {}
+
+    def run(isolation):
+        db = {"ana": True, "ben": True}
+        snapshots = {me: dict(db) for me in db}  # both start now
+        log = {}
+        for me in ("ana", "ben"):
+            writes = go_off_call(snapshots[me], me)
+            stale = snapshots[me] != db  # a row it read has changed
+            if isolation == "serializable" and stale:
+                log[me] = "aborted, retried"
+                writes = go_off_call(dict(db), me)
+            else:
+                log[me] = "committed"
+            db.update(writes)
+        return {"log": log, "on call": sum(db.values())}
+
+    def main():
+        return {level: run(level)
+                for level in ("snapshot", "serializable")}
+
+  walkthrough:
+  - line: 4
+    note: "The rule reads both rows (the sum), but each request writes only its own row."
+  - line: 10
+    note: "Both requests take their snapshot before either writes, like two transactions that start together."
+  - line: 14
+    note: "In this model a transaction is stale when a row it read has changed since its snapshot."
+  - line: 17
+    note: "The serializable check aborts Ben's request. PostgreSQL reports this as error `40001`, and the app retries on fresh data."
+  - line: 20
+    note: "Under snapshot isolation the two writes touch different rows, so nothing conflicts and both commit."
+  - line: 24
+    note: "Snapshot ends with nobody on call. Serializable ends with one, because Ben's retry saw that Ana had already left."
+practice_scenario:
+  domain: volunteer rota
+  story:
+    label: illustrative
+    text: |-
+      A volunteer rota app has many rules that span rows. Before relying on snapshot isolation for a pair of requests, the team wants to know whether the pair can cause write skew.
+  task: |-
+    Write `skew_possible(a, b)`. Each transaction is `{"reads": [...], "writes": [...]}`, listing row ids.
+
+    Under snapshot isolation, two transactions that write the same row can't both commit. Write skew needs two that write no row in common, where each writes a row the other read. Return `True` in that case, else `False`.
+  function:
+    name: skew_possible
+    params: [a, b]
+  starter: |-
+    def skew_possible(a, b):
+        return not set(a["writes"]) & set(b["writes"])
+  tests:
+  - name: two doctors read both rows, write their own
+    args: [{"reads": ["ana", "ben"], "writes": ["ana"]}, {"reads": ["ana", "ben"], "writes": ["ben"]}]
+    expected: true
+  - name: both write the same row
+    args: [{"reads": ["ana", "ben"], "writes": ["ana"]}, {"reads": ["ana", "ben"], "writes": ["ana"]}]
+    expected: false
+  - name: only one reads the other's row
+    args: [{"reads": ["ana", "ben"], "writes": ["ana"]}, {"reads": ["ben"], "writes": ["ben"]}]
+    expected: false
+  - name: rows don't overlap at all
+    args: [{"reads": ["ana"], "writes": ["ana"]}, {"reads": ["ben"], "writes": ["ben"]}]
+    expected: false
+  hints:
+  - "Two things must both hold: no shared written row, and a crossing in both directions."
+  - "Check `a`'s writes against `b`'s reads, then `b`'s writes against `a`'s reads."
+  solution: |-
+    def skew_possible(a, b):
+        if set(a["writes"]) & set(b["writes"]):
+            return False
+        a_hits_b = set(a["writes"]) & set(b["reads"])
+        b_hits_a = set(b["writes"]) & set(a["reads"])
+        return bool(a_hits_b and b_hits_a)
