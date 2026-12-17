@@ -180,7 +180,7 @@ def _drills():
 def _run_drill(content, i: int, code: str) -> dict:
     d = content.drills[i]
     return dispatch_run(
-        runner_type="sql_sqlite", code=code, content=content.model_dump(), spec=d.function.model_dump(),
+        runner_type="sql_sqlite", code=code, content=content.model_copy(update={"hidden_seeds": None}).model_dump(), spec=d.function.model_dump(),
         tests=[t.model_dump() for t in d.tests], reference_code=d.solution, visualize=False,
     )
 
@@ -234,7 +234,7 @@ def test_bad_sql_is_a_result_not_a_crash(slug):
     for code in BAD_INPUTS:
         res = _run(content, code)
         assert res["fatal_error"] is None
-        assert len(res["results"]) == len(content.tests)
+        assert len(content.tests) <= len(res["results"]) <= len(content.tests) + len(content.hidden_seeds or [])
         assert not any(r["passed"] for r in res["results"]), code
 
 
