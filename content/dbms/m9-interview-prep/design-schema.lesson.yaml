@@ -13,6 +13,8 @@ sources:
   url: https://www.postgresql.org/docs/current/ddl-constraints.html
 - title: Use The Index, Luke, "Concatenated Keys"
   url: https://use-the-index-luke.com/sql/where-clause/the-equals-operator/concatenated-keys
+- title: SQLite docs, "Transaction"
+  url: https://www.sqlite.org/lang_transaction.html
 
 question: "An interviewer asks: 'Design the tables, constraints and indexes for a small hotel room-booking app.' Where do you start, and how do you stop two guests from booking the same room for overlapping nights?"
 
@@ -177,3 +179,110 @@ resources:
   kind: article
   level: builder
   minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: hotel bookings
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own room 10. Booking 101 is confirmed for 20 to 23 December, and booking 102 for 24 to 26 December was cancelled. Every new stay goes through one function that checks for overlap and inserts inside a single write transaction.
+
+      It runs in SQLite. PostgreSQL can also refuse overlaps with an exclusion constraint; SQLite has none, so the check runs inside the transaction.
+  goal: "Try four stays on room 10 in December and see which are blocked, booked or refused by the schema."
+  code: |-
+    import sqlite3
+
+    SCHEMA = """CREATE TABLE bookings (id INTEGER PRIMARY KEY,
+      room_id INT NOT NULL, start_date TEXT, end_date TEXT,
+      status TEXT, CHECK (end_date > start_date));
+    INSERT INTO bookings VALUES
+      (101, 10, '2026-12-20', '2026-12-23', 'confirmed'),
+      (102, 10, '2026-12-24', '2026-12-26', 'cancelled');"""
+    OVERLAP = ("SELECT id FROM bookings WHERE room_id = ?"
+               " AND status = 'confirmed'"
+               " AND start_date < ? AND end_date > ?")
+    ADD = "INSERT INTO bookings VALUES (NULL, ?, ?, ?, 'confirmed')"
+
+    def book(db, room, first, last):
+        start, end = [f"2026-12-{day}" for day in (first, last)]
+        db.execute("BEGIN IMMEDIATE")    # one writer at a time
+        clash = db.execute(OVERLAP, (room, end, start)).fetchone()
+        try:
+            if clash:
+                return ["blocked", clash[0]]
+            new = db.execute(ADD, (room, start, end)).lastrowid
+            return ["booked", new]
+        except sqlite3.IntegrityError as err:
+            return ["refused", str(err).split(":")[0]]
+        finally:
+            db.execute("COMMIT")
+
+    def main():
+        db = sqlite3.connect(":memory:", isolation_level=None)
+        db.executescript(SCHEMA)
+        stays = [[21, 24], [24, 26], [25, 27], [30, 28]]
+        return [book(db, 10, first, last) for first, last in stays]
+  walkthrough:
+  - line: 5
+    note: "The CHECK makes the database refuse a stay that ends on or before its first day, whatever code sends it."
+  - line: 11
+    note: "The lesson's overlap test for half-open stays: an existing stay clashes if it starts before the new end and ends after the new start."
+  - line: 16
+    note: "IMMEDIATE starts the write at once, so another connection can't start a write of its own until this one commits."
+  - line: 20
+    note: "21 to 24 December overlaps booking 101, so it is blocked. The cancelled 102 never counts."
+  - line: 24
+    note: "A stay from the 30th to the 28th passes the overlap check but fails the CHECK constraint."
+  - line: 32
+    note: "24 to 26 December is free, so it becomes booking 103. Then 25 to 27 clashes with 103."
+practice_scenario:
+  domain: parking spots
+  story:
+    label: illustrative
+    text: |-
+      An office books parking spots by the hour, and each booking covers `[start, end)`: from `start` up to, but not including, `end`. A driver leaving at 12 and another arriving at 12 can share a spot.
+
+      The first version of the app called those two bookings a clash and showed the spot as taken.
+  task: |-
+    Write `free_spots(spots, bookings, start, end)`. Each booking is `[spot, start, end, status]`, and only `"active"` bookings count.
+
+    Return the spots, in the order given, that have no active booking overlapping `[start, end)`.
+  function:
+    name: free_spots
+    params: [spots, bookings, start, end]
+  starter: |-
+    def free_spots(spots, bookings, start, end):
+        taken = {spot for spot, b_start, b_end, status in bookings
+                 if status == "active"
+                 and b_start <= end and b_end >= start}
+        return [spot for spot in spots if spot not in taken]
+  tests:
+  - name: "an overlapping booking takes the spot"
+    args: [["A", "B"], [["A", 9, 12, "active"]], 10, 11]
+    expected: ["B"]
+  - name: "leaving at 12 and arriving at 12 is fine"
+    args: [["A"], [["A", 9, 12, "active"]], 12, 14]
+    expected: ["A"]
+  - name: "a booking that starts at your end is fine"
+    args: [["A"], [["A", 14, 16, "active"]], 12, 14]
+    expected: ["A"]
+  - name: "cancelled bookings don't count"
+    args: [["A"], [["A", 9, 17, "cancelled"]], 10, 11]
+    expected: ["A"]
+  - name: "a booking inside your hours takes the spot"
+    args: [["A"], [["A", 11, 12, "active"]], 9, 17]
+    expected: []
+  - name: "no spots"
+    args: [[], [], 9, 10]
+    expected: []
+  hints:
+  - "With `[start, end)` hours, a booking that ends at 12 has already left when yours starts at 12."
+  - "Two ranges overlap when each starts before the other ends: use `<` and `>`, not `<=` and `>=`."
+  solution: |-
+    def free_spots(spots, bookings, start, end):
+        taken = {spot for spot, b_start, b_end, status in bookings
+                 if status == "active"
+                 and b_start < end and b_end > start}
+        return [spot for spot in spots if spot not in taken]

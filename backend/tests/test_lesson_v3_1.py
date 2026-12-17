@@ -1284,6 +1284,7 @@ DBMS_RETRO = {
     "m7-transactions": ["acid", "wal-recovery", "mvcc", "isolation-levels", "locking",
                         "deadlocks", "vacuum"],
     "m8-scaling": ["caching", "partitioning", "replication", "sharding", "sql-nosql-cap"],
+    "m9-interview-prep": ["design-schema", "sql-pattern-map", "theory-map"],
 }
 DBMS_RETRO_LESSONS = [(folder, slug) for folder, slugs in DBMS_RETRO.items() for slug in slugs]
 
@@ -1752,6 +1753,36 @@ def test_dbms_m8_practice_starters_fail_for_the_reason_the_lesson_teaches():
     assert starter("sql-nosql-cap")({"pen": 3}, {"pen": 1}) == {"pen": 1}
 
 
+def test_dbms_m9_worked_programs_end_with_the_results_the_lessons_describe():
+    m9 = "m9-interview-prep"
+    # 21 to 24 clashes with 101; 24 to 26 is free (102 was cancelled); 25 to 27 clashes with 103; 30 to 28 fails CHECK
+    assert _dbms_retro_result(m9, "design-schema") == [
+        ["blocked", 101], ["booked", 103], ["blocked", 103], ["refused", "CHECK constraint failed"]]
+    # the window filter in WHERE is refused; the CTE keeps the 90 tie; HR's second salary is NULL
+    assert _dbms_retro_result(m9, "sql-pattern-map") == [
+        "misuse of window function DENSE_RANK()",
+        [["Eng", "Asha", 90, 1], ["Eng", "Ben", 90, 1], ["Eng", "Chen", 70, 2],
+         ["HR", "Fay", 55, 1], ["Ops", "Diya", 80, 1], ["Ops", "Eli", 60, 2]],
+        [70, None]]
+    # customer_id decides city, not the reverse; 4 orders and 3 customers join back to the same rows
+    assert _dbms_retro_result(m9, "theory-map") == [[True, True, False], 4, 3, True]
+
+
+def test_dbms_m9_practice_starters_fail_for_the_reason_the_lesson_teaches():
+    def starter(slug):
+        block = _dbms_retro("m9-interview-prep", slug)["practice_scenario"]
+        ns: dict = {}
+        exec(block["starter"], ns)
+        return ns[block["function"]["name"]]
+    # leaving at 12 and arriving at 12 is called a clash
+    assert starter("design-schema")(["A"], [["A", 9, 12, "active"]], 12, 14) == []
+    # a second workout on day 4 stretches the streak
+    assert starter("sql-pattern-map")([4, 4, 5, 6]) == 4
+    # a clash in the third row is never looked at
+    rows = [{"isbn": "1", "title": "Dune"}, {"isbn": "2", "title": "Emma"}, {"isbn": "1", "title": "Dune 2"}]
+    assert starter("theory-map")(rows, "isbn", "title") is True
+
+
 @pytest.mark.parametrize("folder, slug", DBMS_RETRO_LESSONS)
 def test_dbms_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _dbms_retro(folder, slug)
@@ -1816,6 +1847,11 @@ DBMS_RETRO_BAD = [
      "    return replicas[0][0] + needed_lsn"),                                              # TypeError
     ("m8-scaling", "sharding", "def shards_to_hit(where, n):\n    return [1 % 0]"),       # ZeroDivisionError
     ("m8-scaling", "sql-nosql-cap", "def merge_carts(a, b)\n    return a"),               # SyntaxError
+    ("m9-interview-prep", "design-schema", ""),                                           # empty code
+    ("m9-interview-prep", "sql-pattern-map", "def longest_streak(days):\n    return 'ñ'"),  # non-ASCII
+    ("m9-interview-prep", "theory-map", "def holds(rows, lhs, rhs):\n    return rows[0][lhs]"),  # IndexError
+    ("m9-interview-prep", "design-schema", "def free_spots(spots, bookings, start, end):\n"
+     "    return spots + start"),                                                           # TypeError
 ]
 
 
