@@ -249,3 +249,117 @@ practice:
   labs:
     transfer: lab-outbox-transfers
     review: lab-outbox-pr-loyalty
+format: v3.1
+worked_scenario:
+  domain: community garden bookings
+  story:
+    label: illustrative
+    text: |-
+      A community garden let members book plots online. The site saved the booking and then called the notice service, and a crash between the two left bookings nobody was told about.
+
+      The program below writes each booking and its outbox row in one transaction, then runs a relay that crashes once.
+  goal: "Book two plots, one with no holder, then run the relay once with a crash before marking and once without."
+  code: |-
+    import contextlib, sqlite3
+    db, broker = sqlite3.connect(":memory:"), []  # broker: sent
+    db.execute("CREATE TABLE plots (id PRIMARY KEY, who NOT NULL)")
+    db.execute("CREATE TABLE outbox (evt PRIMARY KEY, status)")
+
+    def book(plot_id, who):
+        with db:                    # one transaction: both or none
+            db.execute("INSERT INTO outbox VALUES (?, 'pending')",
+                       (f"evt-{plot_id}",))
+            db.execute("INSERT INTO plots VALUES (?, ?)",
+                       (plot_id, who))  # NOT NULL can fail here
+
+    def relay(crash_before_mark):
+        rows = db.execute("SELECT evt FROM outbox"
+                          " WHERE status = 'pending'").fetchall()
+        for (evt,) in rows:
+            broker.append(evt)               # publish first
+            if crash_before_mark:
+                return                       # relay dies here
+            with db:
+                db.execute("UPDATE outbox SET status = 'sent'"
+                           " WHERE evt = ?", (evt,))
+
+    def main():
+        book(1, "Rosa")
+        with contextlib.suppress(sqlite3.IntegrityError):
+            book(2, None)        # fails: its outbox row rolls back
+        relay(crash_before_mark=True)
+        relay(crash_before_mark=False)
+        plots = db.execute("SELECT id FROM plots").fetchall()
+        return {"plots": plots, "published": broker,
+                "consumer handles": sorted(set(broker))}
+
+  walkthrough:
+  - line: 4
+    note: "The outbox table is in the same database as the bookings, so one transaction can write to both."
+  - line: 7
+    note: "`with db:` commits both inserts together, or rolls both back if either one fails."
+  - line: 11
+    note: "Plot 2 has no holder, so `NOT NULL` fails. Its outbox row was inserted first, and the rollback removes it too."
+  - line: 17
+    note: "The relay publishes first and marks the row `sent` only afterwards, so a crash in between leaves it `pending`."
+  - line: 19
+    note: "This relay dies after publishing evt-1. The next run finds it still pending and publishes it again."
+  - line: 31
+    note: "One plot is booked. evt-1 is published twice and evt-2 never; the consumer dedupes by event id and handles evt-1 once."
+practice_scenario:
+  domain: library hold notices
+  story:
+    label: illustrative
+    text: |-
+      A library emails readers when a book they held comes in. Notices go through an outbox, and the relay must never mark a notice sent that the mail broker didn't take.
+  task: |-
+    Write `relay_once(outbox, publishes_ok)`. Each outbox row is `[event_id, status]`, and the function returns `[published, outbox]`.
+
+    Go through the `"pending"` rows in order: publish each, then set it to `"sent"`. Only the first `publishes_ok` publishes work. The broker is down after that, so stop and leave the rest pending.
+  function:
+    name: relay_once
+    params: [outbox, publishes_ok]
+  starter: |-
+    def relay_once(outbox, publishes_ok):
+        published = []
+        for row in outbox:
+            if row[1] != "pending":
+                continue
+            row[1] = "sent"
+            if len(published) == publishes_ok:
+                break                   # broker is down
+            published.append(row[0])
+        return [published, outbox]
+  tests:
+  - name: all pending rows are sent
+    args: [[["h-1", "pending"], ["h-2", "pending"]], 5]
+    expected: [["h-1", "h-2"], [["h-1", "sent"], ["h-2", "sent"]]]
+  - name: sent rows are skipped
+    args: [[["h-1", "sent"], ["h-2", "pending"]], 5]
+    expected: [["h-2"], [["h-1", "sent"], ["h-2", "sent"]]]
+  - name: a failed publish stays pending
+    args: [[["h-1", "pending"], ["h-2", "pending"]], 1]
+    expected: [["h-1"], [["h-1", "sent"], ["h-2", "pending"]]]
+  - name: the broker is down from the start
+    args: [[["h-1", "pending"]], 0]
+    expected: [[], [["h-1", "pending"]]]
+  - name: rows keep their order
+    args: [[["h-3", "pending"], ["h-1", "sent"], ["h-4", "pending"]], 1]
+    expected: [["h-3"], [["h-3", "sent"], ["h-1", "sent"], ["h-4", "pending"]]]
+  - name: an empty outbox
+    args: [[], 2]
+    expected: [[], []]
+  hints:
+  - "Check whether the broker can take another publish before you change the row."
+  - "Set `row[1] = \"sent\"` only after the id is in `published`."
+  solution: |-
+    def relay_once(outbox, publishes_ok):
+        published = []
+        for row in outbox:
+            if row[1] != "pending":
+                continue
+            if len(published) == publishes_ok:
+                break                   # broker is down
+            published.append(row[0])    # publish first
+            row[1] = "sent"             # then mark it
+        return [published, outbox]
