@@ -13,6 +13,8 @@ sources:
   url: https://www.postgresql.org/docs/current/datatype-numeric.html
 - title: PostgreSQL docs, "Date/Time Types"
   url: https://www.postgresql.org/docs/current/datatype-datetime.html
+- title: SQLite docs, "Datatypes In SQLite"
+  url: https://www.sqlite.org/datatype3.html
 
 question: "An invoice adds three items of 10 paise each and shows a total of 0.30000000000000004 rupees. The code is correct. What did the column type do to the number?"
 
@@ -158,3 +160,98 @@ resources:
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: shop invoices
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example. Three items cost 10 paise each, and the invoice must add them up exactly.
+
+      The program tries floating point, SQLite's `NUMERIC` column and whole paise in an `INT` column.
+  goal: "See which column type keeps 10 + 10 + 10 paise exact."
+  code: |-
+    import sqlite3
+
+    def main():
+        db = sqlite3.connect(":memory:")
+        floats = db.execute("SELECT 0.1 + 0.2,"
+                            " 0.1 + 0.2 = 0.3").fetchone()
+        db.execute("CREATE TABLE prices (amount NUMERIC)")
+        db.execute("INSERT INTO prices VALUES ('19.99')")
+        stored = db.execute("SELECT typeof(amount)"
+                            " FROM prices").fetchone()[0]
+        db.execute("CREATE TABLE items (paise INT)")
+        db.executemany("INSERT INTO items VALUES (?)",
+                       [(10,), (10,), (10,)])
+        total = db.execute("SELECT SUM(paise)"
+                           " FROM items").fetchone()[0]
+        shown = f"{total // 100}.{total % 100:02d}"
+        return [list(floats), stored, total, shown]
+  walkthrough:
+  - line: 5
+    note: "Floating point stores a close binary value. 0.1 + 0.2 is 0.30000000000000004, so comparing it with 0.3 gives 0, false."
+  - line: 9
+    note: "SQLite differs from PostgreSQL here. Its NUMERIC column turns '19.99' into a REAL, a float, so it is not exact."
+  - line: 14
+    note: "Whole paise in an INT column add up exactly: 10 + 10 + 10 is 30."
+  - line: 16
+    note: "Convert to rupees only for display: 30 paise is shown as 0.30."
+practice_scenario:
+  domain: expense splitting
+  story:
+    label: illustrative
+    text: |-
+      A trip app adds up shared expenses. Prices come in as text with two decimal places, such as `"0.29"`.
+
+      A friend's bill for one 29-paise sweet came out as 28 paise.
+  task: |-
+    Fix `total_paise(prices)`. Each price is a string with exactly two decimal places, such as `"19.99"`.
+
+    Store each price as a whole number of paise in the `INT` column. Add them up in SQL and return the total in paise as an integer. Return 0 when there are no prices.
+  function:
+    name: total_paise
+    params: [prices]
+  starter: |-
+    import sqlite3
+
+    def total_paise(prices):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE expenses (paise INT)")
+        rows = [(int(float(p) * 100),) for p in prices]
+        db.executemany("INSERT INTO expenses VALUES (?)", rows)
+        total = db.execute("SELECT SUM(paise)"
+                           " FROM expenses").fetchone()[0]
+        return total or 0
+  tests:
+  - name: "one sweet at 0.29 is 29 paise"
+    args: [["0.29"]]
+    expected: 29
+  - name: "1.15 is 115 paise"
+    args: [["1.15"]]
+    expected: 115
+  - name: "several prices add up"
+    args: [["19.99", "5.01", "0.10"]]
+    expected: 2510
+  - name: "no prices"
+    args: [[]]
+    expected: 0
+  hints:
+  - "`float(\"0.29\") * 100` is 28.999999999999996, and `int()` cuts it to 28."
+  - "Split the text at the dot and build paise from the two whole numbers: rupees times 100, plus paise."
+  solution: |-
+    import sqlite3
+
+    def total_paise(prices):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE expenses (paise INT)")
+        rows = []
+        for p in prices:
+            rupees, paise = p.split(".")
+            rows.append((int(rupees) * 100 + int(paise),))
+        db.executemany("INSERT INTO expenses VALUES (?)", rows)
+        total = db.execute("SELECT SUM(paise)"
+                           " FROM expenses").fetchone()[0]
+        return total or 0
