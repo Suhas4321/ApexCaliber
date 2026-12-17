@@ -242,3 +242,134 @@ practice:
   labs:
     transfer: lab-bg-reports-202
     review: lab-bg-pr-exports
+format: v3.1
+worked_scenario:
+  domain: school report cards
+  story:
+    label: illustrative
+    text: |-
+      A school portal built each term's report-card PDFs inside the request. A build took a minute, so the proxy gave up first, and parents clicked again and started a second build.
+
+      The program below answers 202 with a status URL instead and polls the job. Then it loses a job that was kept only in the web process.
+  goal: "Post two report-card jobs, one queued durably and one kept in process, poll them, and restart the web process before the worker runs."
+  code: |-
+    jobs, queue = {}, []          # jobs table and a durable queue
+    in_memory = []                # BackgroundTasks: one process
+
+    def post_report_cards(term, durable):
+        job_id = f"job-{len(jobs) + 1}"
+        jobs[job_id] = {"term": term, "status": "pending"}
+        (queue if durable else in_memory).append(job_id)
+        return [202, {"Location": f"/jobs/{job_id}"}]
+
+    def get_job(job_id):
+        job = jobs.get(job_id)
+        if job is None:
+            return [404, {"detail": "no such job"}]
+        return [200, dict(job)]
+
+    def worker():                 # a separate process in real life
+        while queue:
+            job_id = queue.pop(0)
+            jobs[job_id].update(status="done",
+                                url=f"/files/{job_id}.pdf")
+
+    def main():
+        log = [post_report_cards("spring", durable=True),
+               get_job("job-1")]
+        worker()
+        log += [get_job("job-1"), get_job("job-9")]
+        post_report_cards("summer", durable=False)
+        in_memory.clear()         # the web process restarts
+        worker()
+        return log + [get_job("job-2")]
+
+  walkthrough:
+  - line: 1
+    note: "The jobs dict and the queue stand in for durable storage, such as a database table, that outlives one web process."
+  - line: 6
+    note: "The job is saved as `pending` before it is queued, so a GET that comes before the worker finds it instead of a 404."
+  - line: 8
+    note: "202 Accepted says the work is taken on but not finished. MDN's example sends the status URL in the body; this API sends it in `Location`."
+  - line: 19
+    note: "The worker marks the job `done` and adds its file URL. Until then, `GET /jobs/job-1` answers `pending`."
+  - line: 28
+    note: "Clearing `in_memory` models a restart. The summer job was kept only in that list, so no worker ever picks it up."
+  - line: 30
+    note: "job-1 goes from pending to done and job-9 is a 404. job-2 stays pending for good, because nothing durable held it."
+practice_scenario:
+  domain: photo album export
+  story:
+    label: illustrative
+    text: |-
+      A photo site exports whole albums as zip files in the background. Its app polls the status URL right after posting, and some users saw a 404 for a job they had just started.
+  task: |-
+    Write `run_ops(ops)`, which plays a list of operations against an export API and returns one result for each, in order.
+
+    `["post"]` starts job `job-N` (N counts the posts) and returns `[202, "/exports/job-N"]`. `["get", id]` returns `[200, status]`, or `[404, "no such job"]` for an unknown id. `["work"]` marks the oldest queued job `"done"` and returns its id, or `"idle"` when the queue is empty.
+  function:
+    name: run_ops
+    params: [ops]
+  starter: |-
+    def run_ops(ops):
+        jobs, queue, out, posted = {}, [], [], 0
+        for op in ops:
+            if op[0] == "post":
+                posted += 1
+                job_id = f"job-{posted}"
+                queue.append(job_id)
+                out.append([202, f"/exports/{job_id}"])
+            elif op[0] == "get":
+                status = jobs.get(op[1])
+                out.append([404, "no such job"] if status is None
+                           else [200, status])
+            elif queue:
+                job_id = queue.pop(0)
+                jobs[job_id] = "done"
+                out.append(job_id)
+            else:
+                out.append("idle")
+        return out
+  tests:
+  - name: a new job is pending
+    args: [[["post"], ["get", "job-1"]]]
+    expected: [[202, "/exports/job-1"], [200, "pending"]]
+  - name: work finishes the oldest job
+    args: [[["post"], ["post"], ["work"], ["get", "job-1"], ["get", "job-2"]]]
+    expected: [[202, "/exports/job-1"], [202, "/exports/job-2"], "job-1", [200, "done"], [200, "pending"]]
+  - name: an unknown job is a 404
+    args: [[["get", "job-7"]]]
+    expected: [[404, "no such job"]]
+  - name: work with an empty queue
+    args: [[["work"]]]
+    expected: ["idle"]
+  - name: ids keep counting after work
+    args: [[["post"], ["work"], ["post"], ["get", "job-2"]]]
+    expected: [[202, "/exports/job-1"], "job-1", [202, "/exports/job-2"], [200, "pending"]]
+  - name: no operations
+    args: [[]]
+    expected: []
+  hints:
+  - "Save the job as `\"pending\"` in `jobs` when it is posted, before anything else can ask for it."
+  - "The worker changes the status of a job that already exists; it doesn't create the job."
+  solution: |-
+    def run_ops(ops):
+        jobs, queue, out, posted = {}, [], [], 0
+        for op in ops:
+            if op[0] == "post":
+                posted += 1
+                job_id = f"job-{posted}"
+                jobs[job_id] = "pending"
+                queue.append(job_id)
+                out.append([202, f"/exports/{job_id}"])
+            elif op[0] == "get":
+                status = jobs.get(op[1])
+                out.append([404, "no such job"] if status is None
+                           else [200, status])
+            elif queue:
+                job_id = queue.pop(0)
+                jobs[job_id] = "done"
+                out.append(job_id)
+            else:
+                out.append("idle")
+        return out
