@@ -7,7 +7,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9b, Phase 8: DBMS retrofit, module 11** on `feat/phase8-dbms-m11`, stacked on module 10 (#PREV). Its three tier B lessons (column stores, event sourcing, LSM trees) move to v3.1 with traced programs that reproduce each lesson's numbers, practice and tests; rule 1 done with them (14 sources added); an independent review found 1 small problem, fixed.
+**Step 9b, Phase 8: DBMS retrofit, module 11** on `feat/phase8-dbms-m11`, stacked on module 10 (#65). Its three tier B lessons (column stores, event sourcing, LSM trees) move to v3.1 with traced programs that reproduce each lesson's numbers, practice and tests; rule 1 done with them (14 sources added); an independent review found 1 small problem, fixed.
 
 ## NEXT
 
@@ -102,9 +102,9 @@ edited each time a PR opens or a step finishes.
 | 9b-m5 | [#55](https://github.com/Suhas4321/ApexCaliber/pull/55) `feat/phase8-dbms-m5` | `feat/phase8-dbms-m4` | ready |
 | 9b-m6 | [#56](https://github.com/Suhas4321/ApexCaliber/pull/56) `feat/phase8-dbms-m6` | `feat/phase8-dbms-m5` | ready |
 | 9b-m7 | [#58](https://github.com/Suhas4321/ApexCaliber/pull/58) `feat/phase8-dbms-m7` | `feat/phase8-dbms-m6` | ready |
-| 9b-m8 | [#PREV](https://github.com/Suhas4321/ApexCaliber/pull/PREV) `feat/phase8-dbms-m8` | `feat/phase8-dbms-m7` | ready |
-| 9b-m9 | [#PREV](https://github.com/Suhas4321/ApexCaliber/pull/PREV) `feat/phase8-dbms-m9` | `feat/phase8-dbms-m8` | ready |
-| 9b-m10 | DBMS module 10 PR (number in the Overnight PR list) `feat/phase8-dbms-m10` | `feat/phase8-dbms-m9` | ready |
+| 9b-m8 | [#62](https://github.com/Suhas4321/ApexCaliber/pull/62) `feat/phase8-dbms-m8` | `feat/phase8-dbms-m7` | ready |
+| 9b-m9 | [#64](https://github.com/Suhas4321/ApexCaliber/pull/64) `feat/phase8-dbms-m9` | `feat/phase8-dbms-m8` | ready |
+| 9b-m10 | [#65](https://github.com/Suhas4321/ApexCaliber/pull/65) `feat/phase8-dbms-m10` | `feat/phase8-dbms-m9` | ready |
 | 9b-m11 | DBMS module 11 PR (number in the Overnight PR list) `feat/phase8-dbms-m11` | `feat/phase8-dbms-m10` | ready |
 
 ## Log
