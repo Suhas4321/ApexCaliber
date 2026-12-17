@@ -898,6 +898,7 @@ GENAI_RETRO = {
     "m1-reads-and-writes": ["tokenization", "context-window", "embeddings", "sampling"],
     "m2-inside-the-transformer": ["self-attention", "kv-cache", "transformer-block"],
     "m3-how-a-model-is-made": ["pretraining", "sft", "rlhf-dpo"],
+    "m4-working-with-models": ["llm-apis", "prompt-engineering", "structured-outputs", "ai-service-fastapi"],
 }
 GENAI_RETRO_LESSONS = [(folder, slug) for folder, slugs in GENAI_RETRO.items() for slug in slugs]
 
@@ -1019,6 +1020,32 @@ def test_genai_m3_the_rules_are_what_change_the_outcome():
     assert rl["longer_share"]([["a", "bb"]]) == 0                       # a shorter winner is not counted
 
 
+def test_genai_m4_worked_programs_end_with_the_results_the_lessons_describe():
+    # waits 0.5 and 1 s; a bad key is not retried; 500s give up after 4 retries; 5 × 3 = 15 calls
+    assert _genai_retro_result("m4-working-with-models", "llm-apis") == [
+        ["ok", [0.5, 1.0]], ["failed 401", []], ["failed 500", [0.5, 1.0, 2.0, 4.0]], 15]
+    # both versions get every label; only v1 passes the format check every time
+    assert _genai_retro_result("m4-working-with-models", "prompt-engineering") == [["v1", 3, 3], ["v2", 3, 1]]
+    # first try, one repair, then a counted failure instead of 0
+    assert _genai_retro_result("m4-working-with-models", "structured-outputs") == [
+        [[1200.0, 0], [90.0, 1], [None, "failed"]], 1]
+    # 200, two 422s before the model, a 504 for the timeout
+    assert _genai_retro_result("m4-working-with-models", "ai-service-fastapi") == [
+        [200, "Plain def routes run in a thread pool."], [422, None], [422, None], [504, None]]
+
+
+def test_genai_m4_the_rules_are_what_change_the_outcome():
+    api = _genai_retro_worked("m4-working-with-models", "llm-apis")
+    assert api["backoff"](10) == 8                                     # capped
+    assert api["worth_retrying"](429) and api["worth_retrying"](529) and not api["worth_retrying"](400)
+    assert api["call_with_retries"]([]) == ["no more replies", []]
+    pe = _genai_retro_worked("m4-working-with-models", "prompt-engineering")
+    assert pe["format_ok"]("billing") and not pe["format_ok"]("billing ")
+    so = _genai_retro_worked("m4-working-with-models", "structured-outputs")
+    assert so["extract"](['{"vendor": "V", "amount": "5"}', '{"vendor": "V", "amount": 5}']) == [5.0, 1]
+    assert so["extract"](["x", "y", '{"vendor": "V", "amount": 5}']) == [None, "failed"]  # no second repair
+
+
 @pytest.mark.parametrize("folder, slug", GENAI_RETRO_LESSONS)
 def test_genai_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _genai_retro(folder, slug)
@@ -1053,6 +1080,11 @@ GENAI_RETRO_BAD = [
     ("m3-how-a-model-is-made", "rlhf-dpo", "import math\ndef mean_pair_loss(scores, pairs):\n    return math.log(0)"),  # ValueError
     ("m3-how-a-model-is-made", "pretraining", "def make_examples(lines, context):\n    return lines[context:] + 1"),  # TypeError
     ("m3-how-a-model-is-made", "rlhf-dpo", "def mean_pair_loss(scores, pairs):\n    return scores['missing']"),  # KeyError
+    ("m4-working-with-models", "llm-apis", ""),                                             # empty code
+    ("m4-working-with-models", "prompt-engineering", "def compare(expected, old, new):\n    return ['nuevo', 'ñ']"),  # non-ASCII
+    ("m4-working-with-models", "structured-outputs", "import json\ndef label_problems(reply):\n    return json.loads(reply)['x']"),  # JSONDecodeError or KeyError
+    ("m4-working-with-models", "ai-service-fastapi", "def handle(question, reply):\n    return [200, reply.strip()]"),  # AttributeError on 42
+    ("m4-working-with-models", "llm-apis", "def retry_plan(statuses, deadline):\n    return statuses[0] / 0"),  # ZeroDivisionError
 ]
 
 
