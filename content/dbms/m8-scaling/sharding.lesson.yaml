@@ -158,3 +158,109 @@ resources:
   kind: docs
   level: advanced
   minutes: 20
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: orders by tenant
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example: orders sharded by `tenant_id` across three servers. A lookup by tenant hits one shard, and a lookup by email has to ask all three.
+
+      It is a small model, not Citus's code. The tenant id stands in for a hash, and the orders and email addresses are made up.
+  goal: "Place orders on shards by tenant, count the shards each query must ask, and see how many rows move when a fourth server joins."
+  code: |-
+    ORDERS = [[1, 42, "a@example.com"], [2, 7, "b@example.com"],
+              [3, 42, "c@example.com"], [4, 8, "a@example.com"],
+              [5, 15, "d@example.com"], [6, 7, "a@example.com"]]
+
+    def shard_of(tenant, servers):
+        return tenant % servers     # a made-up hash: the id itself
+
+    def place(servers):
+        shards = [[] for _ in range(servers)]
+        for order in ORDERS:
+            shards[shard_of(order[1], servers)].append(order)
+        return shards
+
+    def query(shards, column, value):
+        if column == 1:             # the shard key, tenant_id
+            asked = [shard_of(value, len(shards))]
+        else:                       # any other column: ask all
+            asked = list(range(len(shards)))
+        ids = [row[0] for i in asked for row in shards[i]
+               if row[column] == value]
+        return [len(asked), ids]
+
+    def main():
+        shards = place(3)
+        sizes = [len(rows) for rows in shards]
+        by_tenant = query(shards, 1, 42)
+        by_email = query(shards, 2, "a@example.com")
+        moved = sum(shard_of(order[1], 3) != shard_of(order[1], 4)
+                    for order in ORDERS)
+        return [sizes, by_tenant, by_email, moved]
+  walkthrough:
+  - line: 6
+    note: "The shard key decides which server owns each row: here tenant 42 goes to shard 0, 7 to shard 1 and 8 to shard 2."
+  - line: 15
+    note: "A filter on the shard key needs one shard, so the query stays on one server."
+  - line: 18
+    note: "Without the shard key, the router can't tell where rows live, so it asks every shard and merges the answers."
+  - line: 26
+    note: "Tenant 42's two orders come from one shard."
+  - line: 27
+    note: "The email lookup asks all 3 shards to find orders 1, 6 and 4, one from each."
+  - line: 30
+    note: "With a plain modulo, a fourth server changes the home of all 6 rows. Rebalancing moves live data, as the lesson warns."
+practice_scenario:
+  domain: chat messages
+  story:
+    label: illustrative
+    text: |-
+      A chat app shards its messages table by `room_id` across `n` servers, with `room_id % n` as the shard. A query router reads each query's filters and picks the shards to ask.
+
+      The first router treated room 0 as "no room given" and sent its queries to every server.
+  task: |-
+    Write `shards_to_hit(where, n)`. `where` maps column names to a value, or to a list of values for an `IN` filter.
+
+    If `where` has `room_id`, return the sorted shard numbers its rooms live on, each once. Otherwise return every shard, `0` to `n - 1`.
+  function:
+    name: shards_to_hit
+    params: [where, n]
+  starter: |-
+    def shards_to_hit(where, n):
+        if where.get("room_id"):
+            return [where["room_id"] % n]
+        return list(range(n))
+  tests:
+  - name: "one room asks one shard"
+    args: [{"room_id": 10}, 4]
+    expected: [2]
+  - name: "no room id asks every shard"
+    args: [{"user_id": 3}, 3]
+    expected: [0, 1, 2]
+  - name: "room 0 still has one shard"
+    args: [{"room_id": 0}, 4]
+    expected: [0]
+  - name: "a list of rooms, each shard once"
+    args: [{"room_id": [1, 5, 6]}, 4]
+    expected: [1, 2]
+  - name: "room id beside other filters"
+    args: [{"room_id": 7, "user_id": 2}, 3]
+    expected: [1]
+  - name: "no filters at all"
+    args: [{}, 2]
+    expected: [0, 1]
+  hints:
+  - "Check whether the key is present, not whether its value is truthy: room 0 is a real room."
+  - "For a list of rooms, collect `room % n` for each into a set, then sort it."
+  solution: |-
+    def shards_to_hit(where, n):
+        if "room_id" not in where:
+            return list(range(n))
+        rooms = where["room_id"]
+        if not isinstance(rooms, list):
+            rooms = [rooms]
+        return sorted({room % n for room in rooms})

@@ -148,3 +148,102 @@ resources:
   kind: article
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: shop stock
+  story:
+    label: illustrative
+    text: |-
+      Three nodes, A, B and C, hold a shop's stock count of 5. A network split cuts C off from A and B. During the split, a customer on A's side buys 1 (stock 4), and a customer on C's side buys 2 (stock 3).
+
+      The program is a small model, not any store's code. The CP store needs a majority of nodes on its side to accept a write. The AP store accepts on both sides and, when the split heals, keeps the last write.
+  goal: "Run the same two writes through a CP store and an AP store, and see what each answers and keeps."
+  code: |-
+    SIDES = [["A", "B"], ["C"]]      # the network split
+
+    def write(stock, mode, node, value, log, t):
+        side = next(s for s in SIDES if node in s)
+        if mode == "CP" and len(side) * 2 <= len(stock):
+            return "refused"         # no majority on this side
+        for name in side:
+            stock[name] = value
+        log.append([t, value])
+        return "ok"
+
+    def heal(stock, log):
+        latest = max(log)[1]         # the last write wins
+        for name in stock:
+            stock[name] = latest
+        return latest
+
+    def run(mode):
+        stock = {"A": 5, "B": 5, "C": 5}
+        log = []
+        answers = [write(stock, mode, "A", 4, log, 1),
+                   write(stock, mode, "C", 3, log, 2)]
+        during = sorted(set(stock.values()))
+        final = heal(stock, log)
+        return [answers, during, final, len(log) - 1]
+
+    def main():
+        return [run("CP"), run("AP")]
+  walkthrough:
+  - line: 5
+    note: "A CP store accepts a write only on the side with a majority, so the two sides can never disagree on a new value."
+  - line: 9
+    note: "An AP store writes on whichever side it can reach. Both sides keep answering."
+  - line: 13
+    note: "When the split heals, this AP store keeps the newest write. That is one simple merge rule; real stores offer others."
+  - line: 23
+    note: "During the split, CP leaves C on the old 5, so to stay consistent it must not answer reads there either. AP has two answers, 4 and 3."
+  - line: 24
+    note: "After healing, CP has 4 and lost nothing, but refused C's customer. AP has 3: the sale on A's side is gone."
+  - line: 28
+    note: "Neither is wrong. CAP says that during a split you choose between refusing some requests and accepting answers that can conflict."
+practice_scenario:
+  domain: shopping carts
+  story:
+    label: illustrative
+    text: |-
+      A store keeps carts in an AP key-value store with two replicas. During a network split, a shopper added items on both sides, and after the merge their cart was missing things.
+
+      The merge kept the second replica's cart whole. In this app, items are only added while split; removals wait until the split heals.
+  task: |-
+    Write `merge_carts(a, b)`. Each cart maps an item to a quantity, and both came from the same cart before the split.
+
+    Return one cart with every item from either side, at the larger of its two quantities, so no item a shopper added is lost.
+  function:
+    name: merge_carts
+    params: [a, b]
+  starter: |-
+    def merge_carts(a, b):
+        merged = dict(a)
+        merged.update(b)
+        return merged
+  tests:
+  - name: "items from both sides are kept"
+    args: [{"pen": 1}, {"ink": 2}]
+    expected: {"pen": 1, "ink": 2}
+  - name: "the larger quantity wins"
+    args: [{"pen": 3}, {"pen": 1}]
+    expected: {"pen": 3}
+  - name: "the second side's larger quantity wins"
+    args: [{"cup": 1}, {"cup": 2}]
+    expected: {"cup": 2}
+  - name: "one side is empty"
+    args: [{}, {"cup": 1}]
+    expected: {"cup": 1}
+  - name: "both are empty"
+    args: [{}, {}]
+    expected: {}
+  hints:
+  - "Letting one side overwrite the other is a last-write-wins merge: the other side's additions disappear."
+  - "For each item in either cart, keep the larger quantity."
+  solution: |-
+    def merge_carts(a, b):
+        merged = dict(a)
+        for item, qty in b.items():
+            merged[item] = max(qty, merged.get(item, 0))
+        return merged

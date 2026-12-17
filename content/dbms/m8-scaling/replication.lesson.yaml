@@ -169,3 +169,109 @@ resources:
   kind: docs
   level: advanced
   minutes: 20
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: user profiles
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own race. A user renames themselves on the primary and refreshes 1 ms later. The read lands on an async replica that hasn't replayed the WAL record yet.
+
+      The program is a small model, not PostgreSQL's code. A list stands in for the WAL, and each record carries an LSN (its position in the log). The names and times are made up.
+  goal: "Show the stale read, then two fixes: pin the user to the primary, or wait for the standby with remote_apply."
+  code: |-
+    WAL = []                            # [lsn, key, value]
+
+    def commit(primary, key, value):
+        primary[key] = value
+        WAL.append([len(WAL) + 1, key, value])
+        return len(WAL)                 # this commit's LSN
+
+    def replay(replica, upto):
+        for lsn, key, value in WAL:
+            if replica["lsn"] < lsn <= upto:
+                replica[key] = value
+                replica["lsn"] = lsn
+
+    def route(now, last_write, pin_ms):
+        if now - last_write < pin_ms:
+            return "primary"
+        return "replica"
+
+    def main():
+        primary = {"name": "Asha K"}
+        replica = {"name": "Asha K", "lsn": 0}
+        servers = {"primary": primary, "replica": replica}
+        lsn = commit(primary, "name", "Asha Kumar")   # 0 ms
+        at_1ms = replica["name"]
+        pinned = servers[route(1, 0, 5000)]["name"]
+        replay(replica, lsn)                          # 5 ms
+        at_5ms = replica["name"]
+        lsn = commit(primary, "name", "A. Kumar")
+        replay(replica, lsn)        # remote_apply waits for this
+        return [at_1ms, pinned, at_5ms, replica["name"],
+                route(6000, 0, 5000)]
+  walkthrough:
+  - line: 5
+    note: "The primary commits and adds a WAL record. With async replication, COMMIT returns without waiting for any replica."
+  - line: 10
+    note: "The replica replays records in log order, up to the position it has received."
+  - line: 15
+    note: "Read-your-writes: for 5 seconds after a write, as in the lesson's story, this user's reads go to the primary."
+  - line: 24
+    note: "At 1 ms the replica hasn't replayed the record, so it still says Asha K. The write wasn't lost; the replica is behind."
+  - line: 25
+    note: "The same read through the router goes to the primary and sees Asha Kumar."
+  - line: 29
+    note: "With synchronous_commit set to remote_apply and a synchronous standby, COMMIT returns only after the standby has replayed it, so a read there sees A. Kumar."
+practice_scenario:
+  domain: notes app
+  story:
+    label: illustrative
+    text: |-
+      A notes app remembers the LSN of each user's last write. Before reading from a replica, it checks that the replica has replayed at least that far.
+
+      The first version sent a read to the primary whenever a replica was exactly at the needed LSN, which put needless load on the primary.
+  task: |-
+    Write `pick_server(replicas, needed_lsn)`. `replicas` is a list of `[name, replayed_lsn]` in order of preference.
+
+    Return the name of the first replica whose replayed LSN is at least `needed_lsn`. If none has caught up, return `"primary"`.
+  function:
+    name: pick_server
+    params: [replicas, needed_lsn]
+  starter: |-
+    def pick_server(replicas, needed_lsn):
+        for name, replayed in replicas:
+            if replayed > needed_lsn:
+                return name
+        return "primary"
+  tests:
+  - name: "a replica that caught up"
+    args: [[["r1", 120], ["r2", 90]], 100]
+    expected: "r1"
+  - name: "the first replica is behind"
+    args: [[["r1", 80], ["r2", 130]], 100]
+    expected: "r2"
+  - name: "exactly at the needed position"
+    args: [[["r1", 100]], 100]
+    expected: "r1"
+  - name: "every replica is behind"
+    args: [[["r1", 10]], 100]
+    expected: "primary"
+  - name: "no replicas"
+    args: [[], 5]
+    expected: "primary"
+  - name: "no write yet"
+    args: [[["r1", 0]], 0]
+    expected: "r1"
+  hints:
+  - "A replica that has replayed up to the write's own LSN already has that write."
+  - "Compare with `>=`, and fall back to the primary only when no replica qualifies."
+  solution: |-
+    def pick_server(replicas, needed_lsn):
+        for name, replayed in replicas:
+            if replayed >= needed_lsn:
+                return name
+        return "primary"
