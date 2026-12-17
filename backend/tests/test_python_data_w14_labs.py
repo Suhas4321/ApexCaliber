@@ -105,10 +105,11 @@ BAD_ARGS = {
                                           {"op": "transition", "next_status": "CONFIRMÉ"}]], ["not a list"]),
     "command-undo-history-editor": ([[{"op": "append", "text": "héllo 世界"}, {"op": "delete", "count": 2},
                                       {"op": "undo"}]], [42]),
-    "composition-food-addon-pricing": ([[{"base": "burger", "addons": ["jalapeños"]}]], [None]),
+    "composition-food-addon-pricing": ([[{"base": "burger", "addons": ["jalapenos"], "note": "sans jalapeños ✓"}]],
+                                       [None]),
     "dunder-methods-evaluator": ([[{"model": "Модель-α", "latency": 100.0, "accuracy": 0.9}], 0.5], ["records", "high"]),
-    "llm-provider-factory": ([[{"provider": "openai", "prompt": "Résumé ✓ 日本"}, {"provider": "öpenai", "prompt": "x"}]],
-                             [7]),
+    "llm-provider-factory": ([[{"provider": "openai", "prompt": "Résumé ✓ 日本"},
+                              {"provider": "anthropic", "prompt": "Zusammenfassung ✓"}]], [7]),
     "oop-llm-provider-strategy": (["openai", "Analyse le sentiment ✓", {"model": "gpt-4o-mini"}], [42, None, "cfg"]),
     "oop-observer-event-bus": ([[{"action": "subscribe", "event_type": "commande_créée", "listener_id": "e-mail ✓"},
                                  {"action": "publish", "event_type": "commande_créée", "payload": {"note": "日本"}}]],
@@ -123,6 +124,12 @@ BAD_ARGS = {
     "state-machine-vending-controller": ([{"café": {"price": 30, "stock": 1}},
                                           [{"type": "insert", "amount": 30}, {"type": "select", "item": "café"}]],
                                          [["cola"], None]),
+}
+
+# slug -> (args with a non-ASCII name the reference rejects, text its error message must hold)
+NON_ASCII_ERRORS = {
+    "composition-food-addon-pricing": ([[{"base": "burger", "addons": ["jalapeños"]}]], "jalapeños"),
+    "llm-provider-factory": ([[{"provider": "öpenai", "prompt": "x"}]], "öpenai"),
 }
 
 ADDRESS = re.compile(r"0x[0-9a-fA-F]{4,}")
@@ -162,7 +169,8 @@ def _run(content, code: str, tests=None, trace: int | None = None) -> dict:
 
 
 def test_every_world_14_lab_is_covered():
-    labs = {p.stem for p in FOLDER.glob("*.yaml") if "runner_type: python_practical" in p.read_text()}
+    labs = {p.stem for p in FOLDER.glob("*.yaml")
+            if yaml.safe_load(p.read_text()).get("runner_type") == "python_practical"}
     assert labs == set(WRONG) == set(BAD_ARGS)
 
 
@@ -220,6 +228,13 @@ def test_bad_input_is_a_result_not_a_crash(slug):
             assert res["trace"] is not None  # the traced run comes back too, crash or not
     ref = _run(content, content.solution.code, tests=[{"args": wrong_type, "expected": "?"}])
     assert ref["results"][0]["error"]["message"]  # a wrong type comes back as an error message
+    ref = _run(content, content.solution.code, tests=[{"args": non_ascii, "expected": "?"}])
+    assert ref["results"][0]["error"] is None and ref["results"][0]["actual"] is not None  # non-ASCII data runs through
+    if slug in NON_ASCII_ERRORS:
+        args, word = NON_ASCII_ERRORS[slug]
+        ref = _run(content, content.solution.code, tests=[{"args": args, "expected": "?"}], trace=0)
+        assert ref["compile_error"] is None and ref["fatal_error"] is None and ref["trace"] is not None
+        assert word in ref["results"][0]["error"]["message"]  # a non-ASCII name survives into the message
 
 
 @pytest.fixture
@@ -257,7 +272,11 @@ def test_bad_input_over_the_api_never_answers_500(client, own_student, slug, mon
     for args in (non_ascii, wrong_type):
         # Custom input runs the reference first; input it cannot take is a 400 with a message.
         r = client.post(url, json={"code": content.solution.code, "custom_args": args})
-        assert r.status_code in (200, 400), (args, r.status_code, r.text[:200])
-        assert r.json()  # a body with a result or a message
+        assert r.status_code in ((200,) if args is non_ascii else (200, 400)), (args, r.status_code, r.text[:200])
+        body = r.json()
+        if r.status_code == 400:
+            assert body["detail"].startswith("invalid custom input"), body
+        else:  # the reference against its own output on this input: one result, passed
+            assert body["custom"] is True and len(body["results"]) == 1 and body["passed"] is True, body
     assert client.post(url, json={"code": 42}).status_code == 422  # code of the wrong type
     assert client.post(url, json={"code": ["x = 1"]}).status_code == 422
