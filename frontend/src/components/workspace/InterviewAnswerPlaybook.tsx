@@ -85,8 +85,8 @@ export default function InterviewAnswerPlaybook({ question, progress, onProgress
       <h2 className="text-3xl font-semibold">Explain your approach first.</h2>
       <p className="max-w-2xl text-base leading-relaxed text-muted">Try describing the problem, your first solution, a better approach, and its trade-offs. The reference answer includes the solution code, so reveal it when you are ready to compare.</p>
       <div className="flex flex-wrap gap-3">
-        {onOpenTerminal && <button type="button" className="rounded-lg border border-line-strong bg-panel px-4 py-2.5 text-sm font-medium hover:bg-panel-2" onClick={onOpenTerminal}>Practice in the editor</button>}
-        <button type="button" className="rounded-lg bg-action px-4 py-2.5 text-sm font-semibold text-void" onClick={async () => {
+        {onOpenTerminal && <button type="button" className="rounded-lg border border-line-strong bg-panel min-h-11 px-4 py-2.5 text-sm font-medium hover:bg-panel-2" onClick={onOpenTerminal}>Practice in the editor</button>}
+        <button type="button" className="rounded-lg bg-action min-h-11 px-4 py-2.5 text-sm font-semibold text-void" onClick={async () => {
           try {
             const next = await api.patchProgress(question.slug, { studied_solution: true })
             onProgress(next)
@@ -113,7 +113,7 @@ export default function InterviewAnswerPlaybook({ question, progress, onProgress
                   if (timerSec === 0) setTimerSec(60)
                   setTimerRunning((r) => !r)
                 }}
-                className="rounded bg-panel-3 px-2 py-0.5 text-2xs font-medium text-chalk hover:opacity-90"
+                className="ds-phone-tap rounded bg-panel-3 px-2 py-0.5 text-2xs font-medium text-chalk hover:opacity-90"
               >
                 {timerRunning ? 'Pause' : '60s Pacer'}
               </button>
@@ -123,7 +123,7 @@ export default function InterviewAnswerPlaybook({ question, progress, onProgress
                   setTimerRunning(false)
                   setTimerSec(60)
                 }}
-                className="text-muted hover:text-chalk"
+                className="ds-phone-tap inline-flex items-center text-muted hover:text-chalk"
                 title="Reset 60s timer"
                 aria-label="Reset 60s timer"
               >
@@ -246,7 +246,7 @@ export default function InterviewAnswerPlaybook({ question, progress, onProgress
                   key={opt.value}
                   type="button"
                   onClick={() => rateConfidence(opt.value)}
-                  className={`rounded px-2.5 py-1 font-medium transition-colors border ${
+                  className={`ds-phone-tap rounded px-2.5 py-1 font-medium transition-colors border ${
                     active
                       ? 'border-chalk bg-chalk text-void font-semibold'
                       : 'border-line bg-panel-2 text-muted hover:text-chalk'

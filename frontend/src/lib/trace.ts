@@ -50,7 +50,8 @@ export interface ScopedValue {
  */
 export function visibleLocals(step: TraceStep | undefined): Record<string, ScopedValue> {
   const out: Record<string, ScopedValue> = {}
-  if (!step) return out
+  // An SQL or DataFrame pipeline trace has steps with no call frames (just tables), so there are no locals.
+  if (!step || !Array.isArray(step.frames)) return out
   for (let i = step.frames.length - 1; i >= 0; i--) {
     const f = step.frames[i]
     for (const [name, value] of Object.entries(f.locals)) {

@@ -2,7 +2,8 @@ import { Flame, Snowflake, Target } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api/client'
 import type { ActivityEvent } from '../api/types'
-import { computeStreak, DAILY_GOAL, dayKey, heatmapWeeks } from '../lib/streak'
+import { computeStreak, DAILY_GOAL, dayKey, heatmapWeeks, type TimerStreak } from '../lib/streak'
+import { useAuth } from '../lib/auth'
 import { NumberTicker } from './effects'
 import { ProgressRing } from './ui'
 
@@ -22,10 +23,16 @@ const LEVEL_BG = [
 /** Streak, today's goal and a 20-week activity heatmap. */
 export default function PracticeCard() {
   const [events, setEvents] = useState<ActivityEvent[] | null>(null)
+  const { session } = useAuth()
+  const [timer, setTimer] = useState<TimerStreak | undefined>(undefined)
   useEffect(() => {
     api.activity().then((r) => setEvents(r.events)).catch(() => setEvents([]))
   }, [])
-  const stats = useMemo(() => (events ? computeStreak(events) : null), [events])
+  useEffect(() => {
+    if (!session) return // the summary needs a signed-in learner; without it the old rule applies
+    api.studySummary(1).then((r) => setTimer({ firstDay: r.streak_first_day, days: new Set(r.streak_days) }), () => {})
+  }, [session])
+  const stats = useMemo(() => (events ? computeStreak(events, undefined, timer) : null), [events, timer])
   const weeks = useMemo(() => heatmapWeeks(WEEKS), [])
   // A month name over the first week of each month, at least three columns apart so they never collide.
   const monthLabels = useMemo(() => {

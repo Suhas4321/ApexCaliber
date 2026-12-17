@@ -123,7 +123,7 @@ export default function Step1ProblemView({
               <span className={label}>Python you'll use</span>
               {pyLessons.map((l, i) => (
                 <span key={l.id}>
-                  <Link to={`/lesson/${l.id}?practice=${encodeURIComponent(question.slug)}`} style={{ color: 'var(--ds-accent-text)' }}>{l.title}</Link>
+                  <Link to={`/lesson/${l.id}?practice=${encodeURIComponent(question.slug)}`} className="inline-flex min-h-11 items-center sm:inline sm:min-h-0" style={{ color: 'var(--ds-accent-text)' }}>{l.title}</Link>
                   {i < pyLessons.length - 1 && <span aria-hidden> ·</span>}
                 </span>
               ))}

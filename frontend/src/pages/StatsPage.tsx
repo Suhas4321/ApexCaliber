@@ -19,6 +19,7 @@ import { api } from '../api/client'
 import type { StatsResponse } from '../api/types'
 import LastSevenDays from '../components/learn/LastSevenDays'
 import Overview from '../components/learn/Overview'
+import StudyTimeSection from '../components/learn/StudyTimeSection'
 import { ErrorNote, Skeleton } from '../components/ui'
 import { useAuth } from '../lib/auth'
 import { getCitadel } from '../lib/citadels'
@@ -344,6 +345,10 @@ export default function StatsPage() {
           label={itemLabel}
           footer={weekFooter}
         />
+      </div>
+
+      <div className="mt-6">
+        <StudyTimeSection />
       </div>
 
       {/* Global Rank Ladder */}

@@ -98,7 +98,9 @@ export default function PersistentVisualAnchor({
   const content = question.content!
   const [revealedHints, setRevealedHints] = useState(progress.hints_used)
 
-  const hasUserTrace = Boolean(userTrace && userTrace.steps.length > 0)
+  // The SQL runner's trace is a table pipeline (steps with a name and tables, no call frames); this player
+  // steps through call frames, so it shows only traces that have them. Test results still show for SQL.
+  const hasUserTrace = Boolean(userTrace && userTrace.steps.length > 0 && Array.isArray(userTrace.steps[0].frames))
   const refSteps = useMemo(() => referenceTrace?.steps ?? [], [referenceTrace])
   const safeRefIdx = Math.max(0, Math.min(stepIndex, Math.max(0, refSteps.length - 1)))
 

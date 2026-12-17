@@ -11,8 +11,9 @@ from sqlalchemy import MetaData, Table, func, inspect, select
 from app.auth import LOCAL_USER_ID, require_student, validate_hosted_settings
 from app.config import PROJECT_DIR, settings
 from app.db import Base, SessionLocal, engine
+from app.migrations import MIGRATION_TABLES, upgrade as run_migrations
 from app.models import Draft, LessonProgress, PitchNote, Progress, Submission
-from app.routers import backup, data_systems, events, learning, local_auth, patterns, playground, prep_sets, private, questions, stats, student, worlds
+from app.routers import backup, data_systems, events, learning, local_auth, patterns, playground, prep_sets, private, questions, stats, student, study, worlds
 from app.services import backup_manager
 from app.services.content_loader import sync_content
 from app.services.learning_paths import sync_learning_paths
@@ -25,7 +26,9 @@ FRONTEND_DIST = PROJECT_DIR / "frontend" / "dist"
 
 def startup() -> None:
     validate_hosted_settings()
-    Base.metadata.create_all(engine)
+    # Tables owned by a versioned migration (app/migrations.py) are made there, with a downgrade path.
+    Base.metadata.create_all(engine, tables=[t for t in Base.metadata.sorted_tables if t.name not in MIGRATION_TABLES])
+    run_migrations(engine)
     with SessionLocal() as session:
         sync_content(session, settings.content_dir)
         if settings.app_mode == "local":
@@ -81,6 +84,7 @@ app.include_router(data_systems.router)
 app.include_router(events.router)
 app.include_router(questions.router)
 app.include_router(stats.router)
+app.include_router(study.router)
 app.include_router(student.router)
 if settings.app_mode == "local":
     app.include_router(local_auth.router)

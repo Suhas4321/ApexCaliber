@@ -4,6 +4,17 @@ import type { CheckResult, LearningPath, LearningSummary, LessonDetail, Practice
 import type { GuessIn, GuessOut, MixedReview, OutcomeIn, Patterns, PrepChoiceIn, PrepSets } from './prepTypes'
 import { accessToken } from '../lib/auth'
 
+export interface StudyDay { date: string; total_seconds: number; by_track: Record<string, number> }
+export interface StudySummary {
+  timezone: string
+  today: StudyDay
+  days: StudyDay[]
+  by_track: Record<string, number>
+  top_items: { track: string; item: string; seconds: number }[]
+  streak_first_day: string | null
+  streak_days: string[]
+}
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -73,6 +84,7 @@ export const api = {
     }
   },
   worlds: () => request<World[]>('/api/worlds'),
+  studySummary: (days = 30) => request<StudySummary>(`/api/study/summary?days=${days}`),
   patterns: (track: string) => request<Patterns>(`/api/patterns/${track}`),
   prepSets: (track: string) => request<PrepSets>(`/api/prep-sets/${track}`),
   choosePrepSet: (track: string, body: PrepChoiceIn) =>
