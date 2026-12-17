@@ -7,7 +7,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9b, Phase 8: DBMS retrofit, module 7** on `feat/phase8-dbms-m7`, stacked on module 6 (#56). Its lessons got the rule 1 treatment before the PR: every page opened, exact titles with read dates. Module 7 renames the vacuum source to its real title and adds 19 sources.
+**Step 9b, Phase 8: DBMS retrofit, module 8** on `feat/phase8-dbms-m8`, stacked on module 7 (#58). Its lessons got the rule 1 treatment before the PR: every page opened, exact titles with read dates. Module 8 adds 21 sources and rewords the CAP and partition-drop lines to match the pages.
 
 ## NEXT
 
@@ -41,6 +41,8 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 | 7z | Older backend prose (found during step 7b) | owner decision | – | 29 older backend lessons fail `prose_check` in their existing teaching text (base state). The owner rule says not to rewrite teaching text, so they are left as they are | – |
 | 8d | Invented numbers and resume names in Gen AI lab stories (found during step 8c) | owner decision | – | Lab stories and concept text state percentages with no source (fallback router: 99.99% and 99.95% uptime, "cut wasted error traffic by 95%"; embeddings: 40% of latency). The rule against changing numbers while editing wording kept them. Several Gen AI lab stories name WisdomBot, Drizz and FitLabs, which come from the owner's resume; kept. The GEPA lab credits Promptbreeder to Microsoft; it was already archived (world 38, owner-only) before tonight | – |
 | 9g | Plans only | `docs/plans-system-design-python-capstones` | the PR before it | Plans, not builds, for System Design, Python and Data, and capstones | 9f |
+| 10a | Study timer, Part A (A1 to A6) | built in the owner's own Claude Code session, from `main` | – | Moved off this list on 17 Dec at the owner's word. I don't touch its files (`stats.py`, `streak.ts`, the study table, the backup change) | – |
+| 10b | Book additions, Part B (the 9 items, ranked order of section 4) | `feat/book-<item>` | `main`, or the last Phase 9 branch if that isn't merged | One item per PR, after Phase 9; gap checks re-run against the newest `main` first | 9g |
 
 **If a step is blocked:** it opens as a draft titled "BLOCKED: <why>". The next step is based on
 the last READY branch, not the blocked one, unless it needs the blocked work; then it is skipped
@@ -99,7 +101,8 @@ edited each time a PR opens or a step finishes.
 | 9b-m4 | [#54](https://github.com/Suhas4321/ApexCaliber/pull/54) `feat/phase8-dbms-m4` | `feat/phase8-rule1-read-dates` | ready |
 | 9b-m5 | [#55](https://github.com/Suhas4321/ApexCaliber/pull/55) `feat/phase8-dbms-m5` | `feat/phase8-dbms-m4` | ready |
 | 9b-m6 | [#56](https://github.com/Suhas4321/ApexCaliber/pull/56) `feat/phase8-dbms-m6` | `feat/phase8-dbms-m5` | ready |
-| 9b-m7 | DBMS module 7 PR (number in the Overnight PR list) `feat/phase8-dbms-m7` | `feat/phase8-dbms-m6` | ready |
+| 9b-m7 | [#58](https://github.com/Suhas4321/ApexCaliber/pull/58) `feat/phase8-dbms-m7` | `feat/phase8-dbms-m6` | ready |
+| 9b-m8 | DBMS module 8 PR (number in the Overnight PR list) `feat/phase8-dbms-m8` | `feat/phase8-dbms-m7` | ready |
 
 ## Log
 

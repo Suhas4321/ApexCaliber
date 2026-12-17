@@ -1283,6 +1283,7 @@ DBMS_RETRO = {
                              "connection-pooling"],
     "m7-transactions": ["acid", "wal-recovery", "mvcc", "isolation-levels", "locking",
                         "deadlocks", "vacuum"],
+    "m8-scaling": ["caching", "partitioning", "replication", "sharding", "sql-nosql-cap"],
 }
 DBMS_RETRO_LESSONS = [(folder, slug) for folder, slugs in DBMS_RETRO.items() for slug in slugs]
 
@@ -1694,6 +1695,63 @@ def test_dbms_m7_practice_starters_fail_for_the_reason_the_lesson_teaches():
     assert starter("vacuum")([["flags", 10, 5]], 50, 0.2, 10**8) == ["flags"]
 
 
+def test_dbms_m8_worked_programs_end_with_the_results_the_lessons_describe():
+    m8 = "m8-scaling"
+    # three reads, one query; a stale 500 until the key is deleted; 20 queries at expiry, 1 with a lock
+    assert _dbms_retro_result(m8, "caching") == [[500, 500, 500], 500, 450, 2, [20, 1]]
+    assert _dbms_retro_result(m8, "partitioning") == [
+        {"events_2026": ["2026-01-01", "2026-03-14"], "events_2027": ["2027-02-02"]},
+        ["events_2026"], ["events_2025", "events_2026"], 2, "no partition for 2028-01-05"]
+    # the replica lags at 1 ms; the pinned read and the caught-up replica see the new name
+    assert _dbms_retro_result(m8, "replication") == ["Asha K", "Asha Kumar", "Asha Kumar", "A. Kumar", "replica"]
+    # tenant 12 is the only one a fourth server leaves in place
+    assert _dbms_retro_result(m8, "sharding") == [[4, 2, 1], [1, [1, 3]], [3, [1, 6, 4]], 6]
+    # CP refuses the minority write and loses nothing; AP takes both and loses one
+    assert _dbms_retro_result(m8, "sql-nosql-cap") == [
+        [["ok", "refused"], [4, 5], 4, 0], [["ok", "ok"], [3, 4], 3, 1]]
+
+
+def test_dbms_m8_the_models_follow_the_rules_the_notes_give():
+    part = _dbms_retro_worked("m8-scaling", "partitioning")
+    assert part["route"]("2026-01-01") == "events_2026"            # lower bound included
+    assert part["route"]("2027-01-01") == "events_2027"            # upper bound left out
+    assert part["route"]("2025-12-31") == "events_2025"
+    assert part["prune"]("2026-01-01", "2027-01-01") == ["events_2026"]
+    rep = _dbms_retro_worked("m8-scaling", "replication")
+    assert rep["route"](4999, 0, 5000) == "primary" and rep["route"](5000, 0, 5000) == "replica"
+    replica = {"name": "old", "lsn": 0}
+    wal: list = []
+    rep["commit"]({}, wal, "name", "one")
+    rep["commit"]({}, wal, "name", "two")
+    rep["replay"](replica, wal, 1)                                 # only as far as received
+    assert replica == {"name": "one", "lsn": 1}
+    shard = _dbms_retro_worked("m8-scaling", "sharding")
+    assert shard["query"](shard["place"](3), 2, "nobody@example.com") == [3, []]
+    cap = _dbms_retro_worked("m8-scaling", "sql-nosql-cap")
+    assert cap["heal"]({"A": 5}, []) is None                       # nothing accepted, nothing to merge
+    cache = _dbms_retro_worked("m8-scaling", "caching")
+    assert cache["hot_expiry"]({1: [500, 160]}, 101, 20, False) == 0   # not expired yet
+
+
+def test_dbms_m8_practice_starters_fail_for_the_reason_the_lesson_teaches():
+    def starter(slug):
+        block = _dbms_retro("m8-scaling", slug)["practice_scenario"]
+        ns: dict = {}
+        exec(block["starter"], ns)
+        return ns[block["function"]["name"]]
+    # the write leaves the cached city, so the friend sees Pune
+    events = [["read", "ana", 0], ["write", "ana", "Goa", 5], ["read", "ana", 6]]
+    assert starter("caching")({"ana": "Pune"}, events, 60) == [["Pune", "Pune"], 1]
+    # the last digit sends 16 to partition 2, not 0
+    assert starter("partitioning")([16], 4) == [[], [], [16], []]
+    # a replica exactly at the needed LSN is skipped
+    assert starter("replication")([["r1", 100]], 100) == "primary"
+    # room 0 is treated as no room
+    assert starter("sharding")({"room_id": 0}, 4) == [0, 1, 2, 3]
+    # last write wins: the first side's larger quantity is lost
+    assert starter("sql-nosql-cap")({"pen": 3}, {"pen": 1}) == {"pen": 1}
+
+
 @pytest.mark.parametrize("folder, slug", DBMS_RETRO_LESSONS)
 def test_dbms_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _dbms_retro(folder, slug)
@@ -1751,6 +1809,13 @@ DBMS_RETRO_BAD = [
     ("m7-transactions", "deadlocks", "def find_cycle(waits):\n    while True:\n        pass"),  # never returns
     ("m7-transactions", "vacuum", "import sqlite3\ndef needs_vacuum(tables, base, scale, cap):\n"
      "    return sqlite3.connect(':memory:').execute('VACUUM x').fetchall()"),               # sqlite3 error
+    ("m8-scaling", "caching", ""),                                                         # empty code
+    ("m8-scaling", "partitioning", "def hash_partition(rider_ids, modulus):\n"
+     "    return [['é'] * modulus]"),                                                       # non-ASCII
+    ("m8-scaling", "replication", "def pick_server(replicas, needed_lsn):\n"
+     "    return replicas[0][0] + needed_lsn"),                                              # TypeError
+    ("m8-scaling", "sharding", "def shards_to_hit(where, n):\n    return [1 % 0]"),       # ZeroDivisionError
+    ("m8-scaling", "sql-nosql-cap", "def merge_carts(a, b)\n    return a"),               # SyntaxError
 ]
 
 
