@@ -75,6 +75,7 @@ REDIRECT_HOSTS = {
     "l.facebook.com", "lm.facebook.com", "lnkd.in", "ow.ly", "rb.gy", "rebrand.ly", "shorturl.at",
     "t.co", "t.ly", "tiny.cc", "tinyurl.com", "youtu.be",
 }
+GOOGLE_HOST = re.compile(r"(^|\.)google(\.[a-z]{2,3}){1,2}$")
 TRACKING_KEYS = ("utm_", "fbclid", "gclid", "mc_cid", "mc_eid", "ref_src")
 READ_DATE = re.compile(r"\(read \d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}\)$")
 
@@ -97,6 +98,13 @@ def is_cited(story: StoryCase) -> bool:
     return bool(story.source_url and story.source_label)
 
 
+def is_redirect(host: str, path: str) -> bool:
+    if any(host == h or host.endswith("." + h) for h in REDIRECT_HOSTS):
+        return True
+    # Google's click redirect, on any country domain: google.com/url, www.google.co.in/url.
+    return bool(GOOGLE_HOST.search(host)) and path == "/url"
+
+
 def source_problems(story: StoryCase) -> list[str]:
     """Rules 2 and 3: the shape of a story's source, checked on every DSA world."""
     problems = []
@@ -105,11 +113,12 @@ def source_problems(story: StoryCase) -> list[str]:
     if story.source_url:
         parts = urlsplit(story.source_url)
         host = (parts.hostname or "").lower()
-        if parts.scheme != "https" or not host or parts.username or parts.port:
+        # A literal lowercase "https://", as the frontend's storyCitation reads it.
+        if not story.source_url.startswith("https://") or not host or parts.username or parts.port:
             problems.append(f"rule 2: source_url must be a plain https:// address: {story.source_url}")
-        if host in REDIRECT_HOSTS or (host.endswith("google.com") and parts.path == "/url"):
+        if is_redirect(host, parts.path):
             problems.append(f"rule 2: source_url is a shortener or redirect: {story.source_url}")
-        if any(key.lower().startswith(TRACKING_KEYS) for key, _ in parse_qsl(parts.query)):
+        if any(key.lower().startswith(TRACKING_KEYS) for key, _ in parse_qsl(parts.query, keep_blank_values=True)):
             problems.append(f"rule 2: source_url carries a tracking query: {story.source_url}")
         if story.tag.strip().upper() == "ILLUSTRATIVE":
             problems.append("rule 3: an ILLUSTRATIVE story carries no source_url")
@@ -228,8 +237,12 @@ def test_checker_catches_made_up_bad_stories():
     assert source_problems(_story(source_label="Some page (read 17 Dec 2026)"))
     assert source_problems(_story(source_url="https://example.com/postmortem"))
     assert any("https" in p for p in source_problems(_story(**(CITED | {"source_url": "http://blog.cloudflare.com/x/"}))))
-    assert any("shortener" in p for p in source_problems(_story(**(CITED | {"source_url": "https://bit.ly/3xyz"}))))
-    assert any("tracking" in p for p in source_problems(_story(**(CITED | {"source_url": CITED["source_url"] + "?utm_source=x"}))))
+    for redirect in ("https://bit.ly/3xyz", "https://www.bit.ly/3xyz", "https://www.google.co.in/url?q=x"):
+        assert any("shortener" in p for p in source_problems(_story(**(CITED | {"source_url": redirect})))), redirect
+    assert not source_problems(_story(**(CITED | {"source_url": "https://notgoogle.com/url"})))
+    for query in ("?utm_source=x", "?fbclid=", "?utm_medium"):
+        assert any("tracking" in p for p in source_problems(_story(**(CITED | {"source_url": CITED["source_url"] + query})))), query
+    assert source_problems(_story(**(CITED | {"source_url": "HTTPS://blog.cloudflare.com/x/"})))
     # Rule 3: an ILLUSTRATIVE story with a source.
     assert any(p.startswith("rule 3") for p in source_problems(_story(tag="ILLUSTRATIVE", **CITED)))
     # Rule 4: a product with no source is caught unless kept as a use.
