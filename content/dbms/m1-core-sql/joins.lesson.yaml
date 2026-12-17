@@ -169,3 +169,121 @@ resources:
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: shop orders page
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example: four customers and five orders. Ben placed two orders, Chen placed none, and order 13 has no customer.
+
+      The program runs each kind of join and records which rows it adds beyond the matching pairs.
+  goal: Join customers to orders in each way and record the matching pairs, the extra rows each join adds, and the pair count.
+  code: |-
+    import sqlite3
+
+    ON = " ON c.id = o.customer_id"
+    BY = " ORDER BY c.id, o.id"
+    NAMES = [(1, "Asha"), (2, "Ben"), (3, "Chen"), (4, "Dina")]
+    ORDERS = [(10, 1), (11, 2), (12, 2), (13, None), (14, 4)]
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE customers (id INT, name TEXT)")
+        db.execute("CREATE TABLE orders (id INT, customer_id INT)")
+        db.executemany("INSERT INTO customers VALUES (?, ?)", NAMES)
+        db.executemany("INSERT INTO orders VALUES (?, ?)", ORDERS)
+        return db
+
+    def pairs(db, sql):
+        return [list(row) for row in db.execute(sql)]
+
+    def main():
+        db = setup()
+        inner = pairs(db, "SELECT c.name, o.id FROM customers c"
+                          " JOIN orders o" + ON + BY)
+        left = pairs(db, "SELECT c.name, o.id FROM customers c"
+                         " LEFT JOIN orders o" + ON + BY)
+        right = pairs(db, "SELECT c.name, o.id FROM orders o"
+                          " LEFT JOIN customers c" + ON + BY)
+        extra_left = [p for p in left if p not in inner]
+        extra_right = [p for p in right if p not in inner]
+        cross = pairs(db, "SELECT * FROM customers"
+                          " CROSS JOIN orders")
+        return [inner, extra_left, extra_right, len(cross)]
+  walkthrough:
+  - line: 3
+    note: The ON test keeps a pair only when the ids are equal. NULL never equals anything, so order 13 matches nobody.
+  - line: 21
+    note: The inner join keeps four pairs, and Ben appears twice because two of his orders match.
+  - line: 25
+    note: Swapping the tables in a LEFT JOIN gives the rows a RIGHT JOIN would. Order 13 comes back with no name.
+  - line: 27
+    note: The left join adds Chen with no order, the swapped one adds order 13. A FULL JOIN keeps both, so 4 + 1 + 1 = 6 rows.
+  - line: 29
+    note: A CROSS JOIN has no ON test, so it keeps every pair, 4 times 5 = 20 rows.
+practice_scenario:
+  domain: hotel bookings
+  story:
+    label: illustrative
+    text: |-
+      A small hotel's report shows how many bookings each room has. Rooms with no bookings are missing from it, and the manager wants to see them with 0.
+
+      Fix the join and the count.
+  task: |-
+    Fix the SQL in `bookings_per_room(rooms, bookings)`. `rooms` is a list of room numbers, and each booking is `[booking_id, room]`.
+
+    Return `[room, count]` for every room, sorted by room number, where `count` is that room's number of bookings. A room with no bookings must show 0.
+  function:
+    name: bookings_per_room
+    params: [rooms, bookings]
+  starter: |-
+    import sqlite3
+
+    def bookings_per_room(rooms, bookings):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE rooms (number INTEGER)")
+        db.execute("CREATE TABLE bookings (id INTEGER,"
+                   " room INTEGER)")
+        db.executemany("INSERT INTO rooms VALUES (?)",
+                       [(r,) for r in rooms])
+        db.executemany("INSERT INTO bookings VALUES (?, ?)",
+                       bookings)
+        sql = ("SELECT r.number, COUNT(*) FROM rooms r"
+               " JOIN bookings b ON r.number = b.room"
+               " GROUP BY r.number ORDER BY r.number")
+        return [list(row) for row in db.execute(sql)]
+  tests:
+  - name: one empty room among three
+    args: [[101, 102, 103], [[1, 101], [2, 101], [3, 103]]]
+    expected: [[101, 2], [102, 0], [103, 1]]
+  - name: a booking for a room not on the list is ignored
+    args: [[101], [[1, 101], [2, 999]]]
+    expected: [[101, 1]]
+  - name: no bookings at all
+    args: [[101, 102], []]
+    expected: [[101, 0], [102, 0]]
+  - name: no rooms at all
+    args: [[], [[1, 101]]]
+    expected: []
+  hints:
+  - A plain JOIN drops rooms with no match. `LEFT JOIN` keeps every room and fills the booking columns with NULL.
+  - "`COUNT(*)` counts that NULL row as 1. `COUNT(b.id)` skips NULLs, so an empty room counts 0."
+  solution: |-
+    import sqlite3
+
+    def bookings_per_room(rooms, bookings):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE rooms (number INTEGER)")
+        db.execute("CREATE TABLE bookings (id INTEGER,"
+                   " room INTEGER)")
+        db.executemany("INSERT INTO rooms VALUES (?)",
+                       [(r,) for r in rooms])
+        db.executemany("INSERT INTO bookings VALUES (?, ?)",
+                       bookings)
+        sql = ("SELECT r.number, COUNT(b.id) FROM rooms r"
+               " LEFT JOIN bookings b ON r.number = b.room"
+               " GROUP BY r.number ORDER BY r.number")
+        return [list(row) for row in db.execute(sql)]

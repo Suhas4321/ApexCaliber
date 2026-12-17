@@ -174,3 +174,116 @@ resources:
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: company and shop
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example. Each employee row holds a `manager_id` that points at another row of the same table, and Ben has no manager.
+
+      Then the shop's customers: who ordered, first with a join and then without printing Ben twice.
+  goal: List each employee with their manager through a self join, then list customers who ordered, with a join and with EXISTS.
+  code: |-
+    import sqlite3
+
+    STAFF = [(1, "Asha", 2), (2, "Ben", None), (3, "Chen", 5),
+             (4, "Dina", 5), (5, "Eli", 2), (6, "Faye", 2)]
+    NAMES = [(1, "Asha"), (2, "Ben"), (3, "Chen"), (4, "Dina")]
+    ORDERS = [(10, 1), (11, 2), (12, 2), (13, None), (14, 4)]
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE employees (id INT, name TEXT,"
+                   " manager_id INT)")
+        db.execute("CREATE TABLE customers (id INT, name TEXT)")
+        db.execute("CREATE TABLE orders (id INT, customer_id INT)")
+        db.executemany("INSERT INTO employees VALUES (?, ?, ?)",
+                       STAFF)
+        db.executemany("INSERT INTO customers VALUES (?, ?)", NAMES)
+        db.executemany("INSERT INTO orders VALUES (?, ?)", ORDERS)
+        return db
+
+    def main():
+        db = setup()
+        bosses = db.execute("SELECT e.name, m.name FROM employees e"
+                            " LEFT JOIN employees m"
+                            " ON e.manager_id = m.id ORDER BY e.id")
+        joined = db.execute("SELECT c.name FROM customers c JOIN"
+                            " orders o ON o.customer_id = c.id")
+        ordered = db.execute("SELECT name FROM customers c WHERE"
+                             " EXISTS (SELECT 1 FROM orders o"
+                             " WHERE o.customer_id = c.id)")
+        return [[list(r) for r in bosses],
+                sorted(r[0] for r in joined),
+                sorted(r[0] for r in ordered)]
+  walkthrough:
+  - line: 22
+    note: The same table appears twice, as `e` for the employee and `m` for the manager. LEFT JOIN keeps Ben, whose manager is NULL.
+  - line: 25
+    note: A plain join gives one row per matching order, so Ben appears twice.
+  - line: 27
+    note: EXISTS asks only whether some order matches. Each customer comes back once, so Ben appears once. NOT EXISTS would keep only Chen.
+practice_scenario:
+  domain: yoga studio
+  story:
+    label: illustrative
+    text: |-
+      A yoga studio emails members who booked at least one class this month. The list repeats a member once for every class they booked.
+
+      Each member should get one email.
+  task: |-
+    Fix the SQL in `members_to_email(members, bookings)`. Each member is `[id, name]`, and each booking is `[class_id, member_id]`.
+
+    Return the names of members with at least one booking, each once, sorted by name.
+  function:
+    name: members_to_email
+    params: [members, bookings]
+  starter: |-
+    import sqlite3
+
+    def members_to_email(members, bookings):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE members (id INTEGER, name TEXT)")
+        db.execute("CREATE TABLE bookings (class_id INTEGER,"
+                   " member_id INTEGER)")
+        db.executemany("INSERT INTO members VALUES (?, ?)", members)
+        db.executemany("INSERT INTO bookings VALUES (?, ?)",
+                       bookings)
+        sql = ("SELECT m.name FROM members m JOIN bookings b"
+               " ON b.member_id = m.id ORDER BY m.name")
+        return [r[0] for r in db.execute(sql)]
+  tests:
+  - name: a member with three classes appears once
+    args: [[[1, Ana], [2, Raj], [3, Mei]], [[7, 1], [8, 1], [9, 1], [7, 3]]]
+    expected: [Ana, Mei]
+  - name: two members who share a name both appear
+    args: [[[1, Ana], [2, Ana]], [[7, 1], [8, 2]]]
+    expected: [Ana, Ana]
+  - name: nobody booked
+    args: [[[1, Ana]], []]
+    expected: []
+  - name: names with accents
+    args: [[[1, Zoë], [2, José]], [[7, 2], [7, 1], [8, 2]]]
+    expected: [José, Zoë]
+  hints:
+  - A join makes one row per booking. `WHERE EXISTS (...)` asks only whether a booking exists.
+  - 'Inside it, match on the member: `SELECT 1 FROM bookings b WHERE b.member_id = m.id`.'
+  solution: |-
+    import sqlite3
+
+    def members_to_email(members, bookings):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE members (id INTEGER, name TEXT)")
+        db.execute("CREATE TABLE bookings (class_id INTEGER,"
+                   " member_id INTEGER)")
+        db.executemany("INSERT INTO members VALUES (?, ?)", members)
+        db.executemany("INSERT INTO bookings VALUES (?, ?)",
+                       bookings)
+        sql = ("SELECT m.name FROM members m WHERE EXISTS"
+               " (SELECT 1 FROM bookings b"
+               " WHERE b.member_id = m.id)"
+               " ORDER BY m.name")
+        return [r[0] for r in db.execute(sql)]

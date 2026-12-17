@@ -175,3 +175,112 @@ resources:
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: company payroll
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example: six employees, departments with at least two staff earning over 40000, best average pay first, top one kept.
+
+      The program runs the query one clause at a time, in the order SQL reads it, and counts the rows left after each step.
+  goal: Run the lesson's query clause by clause in SQL's reading order and count the rows left after each step.
+  code: |-
+    import sqlite3
+
+    STEPS = [
+        " FROM employees e JOIN depts d ON e.dept_id = d.id",
+        " WHERE e.salary > 40000",
+        " GROUP BY d.name HAVING COUNT(*) >= 2",
+        " ORDER BY avg_pay DESC LIMIT 1",
+    ]
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE depts (id INTEGER, name TEXT)")
+        db.execute("CREATE TABLE employees (name TEXT,"
+                   " dept_id INTEGER, salary INTEGER)")
+        db.executemany("INSERT INTO depts VALUES (?, ?)",
+                       [(1, "Sales"), (2, "Support")])
+        db.executemany("INSERT INTO employees VALUES (?, ?, ?)",
+                       [("Asha", 1, 52000), ("Ben", 1, 61000),
+                        ("Chen", 2, 38000), ("Dina", 2, 45000),
+                        ("Eli", 2, 47000), ("Faye", None, 70000)])
+        return db
+
+    def main():
+        db = setup()
+        joined = db.execute("SELECT COUNT(*)" + STEPS[0])
+        kept = db.execute("SELECT COUNT(*)" + "".join(STEPS[:2]))
+        groups = db.execute("SELECT d.name" + "".join(STEPS[:3]))
+        final = ("SELECT d.name, COUNT(*), AVG(e.salary) AS avg_pay"
+                 + "".join(STEPS))
+        top = [list(row) for row in db.execute(final)]
+        return [joined.fetchone()[0], kept.fetchone()[0],
+                len(groups.fetchall()), top]
+  walkthrough:
+  - line: 4
+    note: SQL reads FROM and JOIN first. Faye's department is NULL, which matches nothing, so the join keeps 5 rows.
+  - line: 5
+    note: WHERE runs next and drops Chen (38000), leaving 4 rows. SELECT hasn't run yet. SQLite still accepts an alias here, PostgreSQL doesn't.
+  - line: 6
+    note: GROUP BY and HAVING make one row per department. Sales and Support both have 2 staff left, so both stay.
+  - line: 7
+    note: ORDER BY runs after SELECT, so it can use the alias `avg_pay`. LIMIT 1 keeps Sales (56500).
+practice_scenario:
+  domain: library loans
+  story:
+    label: illustrative
+    text: |-
+      A library wants its busiest authors since a given year. The query filters on the loan count in WHERE, and the database refuses to run it.
+
+      Move each test to the clause that runs at the right moment.
+  task: |-
+    Fix the SQL in `busy_authors(loans, since, n)`. Each loan is `[author, year]`. Count each author's loans in or after `since`, and keep authors with at least 2 such loans.
+
+    Return up to `n` rows of `[author, total]`, most loans first. When totals tie, sort by author.
+  function:
+    name: busy_authors
+    params: [loans, since, n]
+  starter: |-
+    import sqlite3
+
+    def busy_authors(loans, since, n):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE loans (author TEXT, year INTEGER)")
+        db.executemany("INSERT INTO loans VALUES (?, ?)", loans)
+        sql = ("SELECT author, COUNT(*) AS total FROM loans"
+               " WHERE year >= ? AND COUNT(*) >= 2"
+               " GROUP BY author"
+               " ORDER BY total DESC, author LIMIT ?")
+        return [list(r) for r in db.execute(sql, (since, n))]
+  tests:
+  - name: two authors with enough loans
+    args: [[[Adichie, 2024], [Adichie, 2025], [Rowe, 2025], [Rowe, 2025], [Rowe, 2026], [Ito, 2025]], 2024, 5]
+    expected: [[Rowe, 3], [Adichie, 2]]
+  - name: old loans don't count
+    args: [[[Adichie, 2019], [Adichie, 2025], [Ito, 2025], [Ito, 2026]], 2024, 5]
+    expected: [[Ito, 2]]
+  - name: a tie is sorted by author
+    args: [[[Rowe, 2025], [Rowe, 2025], [Ito, 2025], [Ito, 2025]], 2024, 1]
+    expected: [[Ito, 2]]
+  - name: no loans at all
+    args: [[], 2024, 3]
+    expected: []
+  hints:
+  - WHERE runs before GROUP BY, so it can't see a group's count. Keep only `year >= ?` there.
+  - 'Put the count test after `GROUP BY author`: `HAVING COUNT(*) >= 2`. ORDER BY can still use the alias `total`.'
+  solution: |-
+    import sqlite3
+
+    def busy_authors(loans, since, n):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE loans (author TEXT, year INTEGER)")
+        db.executemany("INSERT INTO loans VALUES (?, ?)", loans)
+        sql = ("SELECT author, COUNT(*) AS total FROM loans"
+               " WHERE year >= ?"
+               " GROUP BY author HAVING COUNT(*) >= 2"
+               " ORDER BY total DESC, author LIMIT ?")
+        return [list(r) for r in db.execute(sql, (since, n))]
