@@ -1,5 +1,6 @@
 """Analytical SQL and upsert practice problems (04_DBMS_AND_SQL.md § 7.2, M2 and Writes): each reference
-passes, classic wrong queries fail, and bad input comes back as a result, never a 500 (owner rule 4)."""
+passes, classic wrong queries fail, each drill's solution passes and its starter fails, and bad input comes back
+as a result, never a 500 (owner rule 4)."""
 
 from pathlib import Path
 from uuid import uuid4
@@ -67,7 +68,9 @@ WRONG = {
                   ROW_NUMBER() OVER (ORDER BY rating DESC) AS row_num,
                   RANK() OVER (ORDER BY rating DESC) AS rank_num,
                   DENSE_RANK() OVER (ORDER BY rating DESC) AS dense_num
-           FROM players WHERE rating IS NOT NULL ORDER BY rating DESC, name""",  # no tie-breaker (caught on SQLite 3.45.1)
+           FROM players WHERE rating IS NOT NULL ORDER BY rating DESC, name""",
+        # No tie-breaker. Tied players are inserted in reverse name order (Okafor, Mehta, Haddad; Novak, Bianchi),
+        # so an engine that keeps read order for ties numbers them out of name order (checked on SQLite 3.45.1).
     ]),
     "sql-median-middle-rows": (9364, "24-analytical-sql", [
         """SELECT zone, ROUND(AVG(minutes), 1) AS median_minutes FROM (
@@ -124,6 +127,13 @@ WRONG = {
     ]),
 }
 
+# (slug, drill index) -> a classic wrong answer that the drill must catch, beyond its starter code.
+DRILL_WRONG = {
+    ("sql-row-number-rank-dense-rank", 0): """
+        SELECT name, ROW_NUMBER() OVER (ORDER BY rating DESC) AS row_num
+        FROM players WHERE rating IS NOT NULL ORDER BY row_num""",  # rated only, but no tie-breaker
+}
+
 BAD_INPUTS = [
     "",  # empty
     "SELECT 'é✓日本' AS naïve",  # non-ASCII
@@ -160,6 +170,37 @@ def test_reference_passes_and_wrong_answers_fail(slug):
     assert content.tests[0].expected  # the first test names its rows, not only "same as the reference"
     for code in (*WRONG[slug][2], content.starter_code):
         res = _run(content, code)
+        assert not all(r["passed"] for r in res["results"]), code
+
+
+def _drills():
+    return [(slug, i) for slug in sorted(WRONG) for i in range(len(_load(slug).drills))]
+
+
+def _run_drill(content, i: int, code: str) -> dict:
+    d = content.drills[i]
+    return dispatch_run(
+        runner_type="sql_sqlite", code=code, content=content.model_dump(), spec=d.function.model_dump(),
+        tests=[t.model_dump() for t in d.tests], reference_code=d.solution, visualize=False,
+    )
+
+
+def test_every_problem_has_three_drills():
+    assert {slug: len(_load(slug).drills) for slug in WRONG} == {slug: 3 for slug in WRONG}
+
+
+@pytest.mark.parametrize(("slug", "i"), _drills())
+def test_drill_solution_passes_and_starter_fails(slug, i):
+    # The API grades a drill against its own solution and tests (questions._target_spec), so run it the same way.
+    content = _load(slug)
+    sol = _run_drill(content, i, content.drills[i].solution)
+    assert sol["fatal_error"] is None and sol["results"]
+    assert all(r["passed"] for r in sol["results"]), sol["results"]
+    assert all(t.expected for t in content.drills[i].tests)  # each drill test names its rows
+    for code in (content.drills[i].starter_code, DRILL_WRONG.get((slug, i))):
+        if code is None:
+            continue
+        res = _run_drill(content, i, code)
         assert not all(r["passed"] for r in res["results"]), code
 
 

@@ -78,6 +78,42 @@ def test_reference_passes_and_wrong_answers_fail(slug):
         assert not all(r["passed"] for r in res["results"]), code
 
 
+# (slug, drill index) -> a classic wrong answer that the drill must catch, beyond its starter code.
+DRILL_WRONG = {
+    ("sql-highest-salary-per-department-ties", 2): """
+        SELECT department, employee, salary FROM (
+          SELECT d.name AS department, s.name AS employee, s.salary,
+                 RANK() OVER (PARTITION BY s.dept_id ORDER BY s.salary DESC NULLS FIRST) AS rnk
+          FROM staff s JOIN departments d ON d.id = s.dept_id
+        ) ranked WHERE rnk = 1 ORDER BY department, employee""",  # no salary filter: Gopal's NULL ranks first
+}
+
+def _drills():
+    return [(slug, i) for slug in sorted(WRONG) for i in range(len(_load(slug).drills))]
+
+
+def _run_drill(content, i: int, code: str) -> dict:
+    d = content.drills[i]
+    return dispatch_run(
+        runner_type="sql_sqlite", code=code, content=content.model_dump(), spec=d.function.model_dump(),
+        tests=[t.model_dump() for t in d.tests], reference_code=d.solution, visualize=False,
+    )
+
+
+@pytest.mark.parametrize(("slug", "i"), _drills())
+def test_drill_solution_passes_and_starter_fails(slug, i):
+    # The API grades a drill against its own solution and tests (questions._target_spec), so run it the same way.
+    content = _load(slug)
+    sol = _run_drill(content, i, content.drills[i].solution)
+    assert sol["fatal_error"] is None and sol["results"]
+    assert all(r["passed"] for r in sol["results"]), sol["results"]
+    for code in (content.drills[i].starter_code, DRILL_WRONG.get((slug, i))):
+        if code is None:
+            continue
+        res = _run_drill(content, i, code)
+        assert not all(r["passed"] for r in res["results"]), code
+
+
 @pytest.mark.parametrize("slug", sorted(WRONG))
 def test_bad_sql_is_a_result_not_a_crash(slug):
     content = _load(slug)
