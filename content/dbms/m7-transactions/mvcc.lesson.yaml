@@ -10,10 +10,18 @@ position: 3
 minutes: 7
 prereqs: [dbms-m7-wal-recovery]
 sources:
-- title: "PostgreSQL docs, Concurrency Control: Introduction"
+- title: 'PostgreSQL docs, "Introduction" (Concurrency Control) (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/mvcc-intro.html
-- title: PostgreSQL docs, "System Columns"
+- title: 'PostgreSQL docs, "System Columns" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/ddl-system-columns.html
+- title: 'PostgreSQL docs, "Routine Vacuuming" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/routine-vacuuming.html
+- title: 'PostgreSQL docs, "Explicit Locking" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/explicit-locking.html
+- title: 'PostgreSQL docs, "Client Connection Defaults" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/runtime-config-client.html
+- title: 'MySQL docs, "InnoDB Multi-Versioning" (read 17 Dec 2026)'
+  url: https://dev.mysql.com/doc/refman/8.4/en/innodb-multi-versioning.html
 
 question: "A long report is reading the accounts table while customers keep updating balances. The report does not freeze, and the customers do not wait for it. How can both touch the same rows at once?"
 
@@ -145,13 +153,112 @@ deck:
     answer: InnoDB also keeps old versions for snapshots, but it stores them in undo logs and keeps the latest version in the table. The details differ, so say which engine you mean.
 
 resources:
-- title: "PostgreSQL docs, Concurrency Control: Introduction"
+- title: 'PostgreSQL docs, "Introduction" (Concurrency Control) (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/mvcc-intro.html
   kind: docs
   level: builder
   minutes: 5
-- title: "Phil Eaton, Implementing MVCC and major SQL isolation levels"
+- title: 'Phil Eaton, "Implementing MVCC and major SQL transaction isolation levels" (2024) (read 17 Dec 2026)'
   url: https://notes.eatonphil.com/2024-05-16-mvcc.html
   kind: article
   level: advanced
   minutes: 20
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: account balance report
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example. Asha's row has two versions: 100, made by transaction 101 and replaced by 102, and 70, made by 102. The transaction numbers are illustrative.
+
+      A report takes its snapshot while 102 is still running. The program reads Asha's balance for the report before and after 102 commits, then for a report that starts later.
+  goal: "Use xmin, xmax and a snapshot to work out which row version each reader sees, with no reader waiting for the writer."
+  code: |-
+    ROWS = [            # balance, xmin, xmax
+        [100, 101, 102],
+        [70, 102, None],
+    ]
+
+    def visible(row, snapshot):
+        value, xmin, xmax = row
+        made = xmin in snapshot
+        gone = xmax is not None and xmax in snapshot
+        return made and not gone
+
+    def read(snapshot):
+        return [row[0] for row in ROWS if visible(row, snapshot)]
+
+    def main():
+        committed = {101}
+        report = set(committed)          # the report's snapshot
+        during = read(report)            # 102 has not committed yet
+        committed.add(102)
+        after = read(report)
+        later = read(set(committed))     # a report started now
+        return [during, after, later]
+  walkthrough:
+  - line: 2
+    note: "The old version: transaction 101 made it and 102 replaced it. Both versions exist while 102 runs."
+  - line: 8
+    note: "A version counts only if the transaction that made it had committed when the snapshot was taken."
+  - line: 9
+    note: "It is hidden if the transaction that replaced it had also committed by then."
+  - line: 18
+    note: "102 has written 70 but not committed, so the report sees 100 and does not wait for the writer."
+  - line: 20
+    note: "102 has now committed, but the report's snapshot is older, so it still sees 100."
+  - line: 21
+    note: "A report started after the commit sees 70, as in the lesson's table."
+practice_scenario:
+  domain: warehouse stock
+  story:
+    label: illustrative
+    text: |-
+      A warehouse app keeps row versions for its stock counts. Each version records the transaction that made it and the one that replaced or deleted it. A stock screen reads through one snapshot.
+
+      The first version showed only rows with no xmax. The screen flashed counts from updates that hadn't committed and dropped rows whose delete hadn't committed.
+  task: |-
+    Write `visible_rows(versions, snapshot)`. Each version is `[item, qty, xmin, xmax]`, where `xmax` is `None` if nothing replaced or deleted it. `snapshot` lists the transactions that had committed when the snapshot was taken.
+
+    A version is visible if `xmin` is in the snapshot and `xmax` is not. Return `[item, qty]` for each visible version, in the order given.
+  function:
+    name: visible_rows
+    params: [versions, snapshot]
+  starter: |-
+    def visible_rows(versions, snapshot):
+        rows = []
+        for item, qty, xmin, xmax in versions:
+            if xmax is None:
+                rows.append([item, qty])
+        return rows
+  tests:
+  - name: "a committed update"
+    args: [[["bolt", 5, 1, 2], ["bolt", 3, 2, null]], [1, 2]]
+    expected: [["bolt", 3]]
+  - name: "an update not yet committed"
+    args: [[["bolt", 5, 1, 2], ["bolt", 3, 2, null]], [1]]
+    expected: [["bolt", 5]]
+  - name: "a committed delete"
+    args: [[["nut", 9, 1, 3]], [1, 3]]
+    expected: []
+  - name: "a delete not yet committed"
+    args: [[["nut", 9, 1, 3]], [1]]
+    expected: [["nut", 9]]
+  - name: "an insert not yet committed"
+    args: [[["pin", 4, 5, null]], [1]]
+    expected: []
+  - name: "no versions"
+    args: [[], [1]]
+    expected: []
+  hints:
+  - "Ask two questions of each version: had its maker committed, and had its replacer committed, when the snapshot was taken?"
+  - "`None` is never in the snapshot, so `xmax not in snapshot` also covers versions that nothing replaced."
+  solution: |-
+    def visible_rows(versions, snapshot):
+        rows = []
+        for item, qty, xmin, xmax in versions:
+            if xmin in snapshot and xmax not in snapshot:
+                rows.append([item, qty])
+        return rows

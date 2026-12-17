@@ -1281,6 +1281,8 @@ DBMS_RETRO = {
     "m5-storage-indexes": ["pages-heap", "btree", "composite-covering", "index-types", "index-costs"],
     "m6-query-performance": ["explain", "planner-stats", "n-plus-one", "pagination",
                              "connection-pooling"],
+    "m7-transactions": ["acid", "wal-recovery", "mvcc", "isolation-levels", "locking",
+                        "deadlocks", "vacuum"],
 }
 DBMS_RETRO_LESSONS = [(folder, slug) for folder, slugs in DBMS_RETRO.items() for slug in slugs]
 
@@ -1634,6 +1636,64 @@ def test_dbms_m6_practice_starters_fail_for_the_reason_the_lesson_teaches():
     assert starter("connection-pooling")(["BEGIN", "SET LOCAL x = 1", "COMMIT"]) == ["session"]
 
 
+def test_dbms_m7_worked_programs_end_with_the_results_the_lessons_describe():
+    m7 = "m7-transactions"
+    # committed 30/120; failed transfer rolled back to 30/120; no transaction: Ben stuck at 100
+    assert _dbms_retro_result(m7, "acid") == [[30, 120], [30, 120], [30, 100]]
+    # t1 and t2 committed; C (t3, no commit record) is not kept
+    assert _dbms_retro_result(m7, "wal-recovery") == [["t1", "t2"], [["A", 5], ["B", 9]]]
+    # the old snapshot sees 100 during and after 102's commit; a later one sees 70
+    assert _dbms_retro_result(m7, "mvcc") == [[100], [100], [70]]
+    # non-repeatable read at Read Committed only; write skew leaves nobody on call
+    assert _dbms_retro_result(m7, "isolation-levels") == [[100, 70], [100, 100], 0]
+    assert _dbms_retro_result(m7, "locking") == [
+        [["A", 1, 2], ["B", 0, 2]], [["w1", 101], ["w2", 102], ["w3", 103]]]
+    assert _dbms_retro_result(m7, "deadlocks") == [{"T1": "T2", "T2": "T1"}, True, {"T2": "T1"}, False]
+    # an open report blocks all cleanup; 50 + 0.2 x 100,000 = 20,050
+    assert _dbms_retro_result(m7, "vacuum") == [10, 0, 20050]
+
+
+def test_dbms_m7_the_models_follow_the_rules_the_notes_give():
+    wal = _dbms_retro_worked("m7-transactions", "wal-recovery")
+    log = [["t1", "set", "A", 1], ["t2", "set", "A", 2], ["t2", "commit"], ["t1", "commit"]]
+    assert wal["replay"]({}, log) == {"A": 2}                      # log order, not commit order
+    assert wal["replay"]({"A": 0}, [["t1", "set", "A", 1]]) == {"A": 0}
+    mv = _dbms_retro_worked("m7-transactions", "mvcc")
+    assert mv["visible"]([5, 1, None], {1}) and not mv["visible"]([5, 1, 2], {1, 2})
+    assert not mv["visible"]([5, 3, None], {1})                    # made by a running transaction
+    dl = _dbms_retro_worked("m7-transactions", "deadlocks")
+    assert dl["has_cycle"]({"A": "B", "B": "C", "C": "A"})
+    assert not dl["has_cycle"]({"A": "B", "B": "C"}) and not dl["has_cycle"]({})
+    vac = _dbms_retro_worked("m7-transactions", "vacuum")
+    assert vac["trigger"](0) == 50 and vac["trigger"](10**10) == 100_000_000
+    assert vac["vacuum"]([[0, 1, 5], [0, 5, None]], oldest_open=5) == 0   # 5 replaced it but is still open
+    iso = _dbms_retro_worked("m7-transactions", "isolation-levels")
+    assert iso["latest"]([[0, "a"], [2, "b"], [5, "c"]], 4) == "b"
+
+
+def test_dbms_m7_practice_starters_fail_for_the_reason_the_lesson_teaches():
+    def starter(slug):
+        block = _dbms_retro("m7-transactions", slug)["practice_scenario"]
+        ns: dict = {}
+        exec(block["starter"], ns)
+        return ns[block["function"]["name"]]
+    # keeps the first half of a batch that failed
+    assert starter("acid")({"gold": 10, "gems": 0}, [[["gold", -5], ["gems", -1]]]) == {"gold": 5, "gems": 0}
+    # replays a change whose transaction never committed
+    assert starter("wal-recovery")({"temp": 20}, [["t1", "set", "temp", 18]]) == {"temp": 18}
+    # shows an update that has not committed
+    assert starter("mvcc")([["bolt", 5, 1, 2], ["bolt", 3, 2, None]], [1]) == [["bolt", 3]]
+    # Repeatable Read behaves like Read Committed
+    events = [["read", "seats"], ["commit", "seats", 4], ["read", "seats"]]
+    assert starter("isolation-levels")({"seats": 5}, events, "repeatable read") == [5, 4]
+    # takes a job another sender holds, as plain FOR UPDATE would wait for
+    assert starter("locking")([[1, "ready"], [2, "ready"]], [1], 1) == [1]
+    # misses a ring of three
+    assert starter("deadlocks")({"r1": "r2", "r2": "r3", "r3": "r1"}) == []
+    # drops the fixed base, so a tiny table is flagged
+    assert starter("vacuum")([["flags", 10, 5]], 50, 0.2, 10**8) == ["flags"]
+
+
 @pytest.mark.parametrize("folder, slug", DBMS_RETRO_LESSONS)
 def test_dbms_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _dbms_retro(folder, slug)
@@ -1682,6 +1742,15 @@ DBMS_RETRO_BAD = [
     ("m6-query-performance", "pagination", "def next_page(orders, cursor, size):\n    return orders + size"),  # TypeError
     ("m6-query-performance", "connection-pooling", "def pool_modes(statements)\n    return []"),  # SyntaxError
     ("m6-query-performance", "explain", "def worst_node(plan):\n    while True:\n        pass"),  # never returns
+    ("m7-transactions", "acid", ""),                                                       # empty code
+    ("m7-transactions", "mvcc", "def visible_rows(versions, snapshot):\n    return [['ñ', 1]]"),  # non-ASCII
+    ("m7-transactions", "wal-recovery", "def rebuild(settings, log):\n    return settings[0]"),  # KeyError
+    ("m7-transactions", "isolation-levels", "def session_reads(start, events, level):\n"
+     "    return events + 1"),                                                              # TypeError
+    ("m7-transactions", "locking", "def claim(jobs, locked, n)\n    return []"),          # SyntaxError
+    ("m7-transactions", "deadlocks", "def find_cycle(waits):\n    while True:\n        pass"),  # never returns
+    ("m7-transactions", "vacuum", "import sqlite3\ndef needs_vacuum(tables, base, scale, cap):\n"
+     "    return sqlite3.connect(':memory:').execute('VACUUM x').fetchall()"),               # sqlite3 error
 ]
 
 

@@ -11,10 +11,20 @@ minutes: 7
 prereqs: [dbms-m6-connection-pooling]
 legacy_ids: [db-transaction]
 sources:
-- title: PostgreSQL docs, "Transactions" (tutorial)
+- title: 'PostgreSQL docs, "Transactions" (tutorial) (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/tutorial-transactions.html
-- title: PostgreSQL docs, "Transaction Isolation"
+- title: 'PostgreSQL docs, "Transaction Isolation" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/transaction-iso.html
+- title: 'Python docs, "sqlite3 — DB-API 2.0 interface for SQLite databases" (read 17 Dec 2026)'
+  url: https://docs.python.org/3/library/sqlite3.html
+- title: 'SQLite docs, "Transaction" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/lang_transaction.html
+- title: 'Wikipedia, "ACID" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/ACID
+- title: 'PostgreSQL docs, "Explicit Locking" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/explicit-locking.html
+- title: 'PostgreSQL docs, "Client Connection Defaults" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/runtime-config-client.html
 
 question: "A money transfer subtracts 70 from Asha and then adds 70 to Ben. The server crashes between the two statements. Where did the 70 go, and how does a database make sure it never disappears?"
 
@@ -151,13 +161,127 @@ deck:
     answer: Yes. Outside an explicit BEGIN, each statement is its own transaction and commits when it finishes.
 
 resources:
-- title: PostgreSQL docs, "Transactions" (tutorial)
+- title: 'PostgreSQL docs, "Transactions" (tutorial) (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/tutorial-transactions.html
   kind: docs
   level: beginner
   minutes: 8
-- title: PostgreSQL docs, "Transaction Isolation"
+- title: 'PostgreSQL docs, "Transaction Isolation" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/transaction-iso.html
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: bank transfer
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example: Asha has 100, Ben has 50, and no balance may go below zero. The data is made up.
+
+      The program runs the lesson's three cases in SQLite. One transfer of 70 commits, and one breaks the rule and rolls back. A third runs with no transaction and stops after its first half, as if the server crashed.
+  goal: "Show that a transaction keeps both halves or neither, and that without one a crash keeps half a transfer."
+  code: |-
+    import sqlite3
+
+    TAKE = "UPDATE acct SET bal = bal - ? WHERE name = ?"
+    GIVE = "UPDATE acct SET bal = bal + ? WHERE name = ?"
+
+    def bank():
+        db = sqlite3.connect(":memory:", isolation_level=None)
+        db.executescript("""
+            CREATE TABLE acct (name TEXT, bal INT CHECK (bal >= 0));
+            INSERT INTO acct VALUES ('asha', 100), ('ben', 50);""")
+        return db
+
+    def balances(db):
+        rows = db.execute("SELECT bal FROM acct ORDER BY name")
+        return [row[0] for row in rows]
+
+    def main():
+        db = bank()
+        db.execute("BEGIN")
+        db.execute(TAKE, (70, "asha"))
+        db.execute(GIVE, (70, "ben"))
+        db.execute("COMMIT")
+        committed = balances(db)
+        db.execute("BEGIN")
+        try:
+            db.execute(TAKE, (20, "ben"))
+            db.execute(TAKE, (50, "asha"))
+        except sqlite3.IntegrityError:
+            db.execute("ROLLBACK")
+        rolled_back = balances(db)
+        db.execute(TAKE, (20, "ben"))
+        return [committed, rolled_back, balances(db)]
+  walkthrough:
+  - line: 7
+    note: "With isolation_level=None, sqlite3 opens no transaction by itself, so each statement commits on its own unless the program says BEGIN."
+  - line: 22
+    note: "COMMIT keeps both updates together: Asha has 30 and Ben has 120."
+  - line: 27
+    note: "Asha has 30, so taking 50 breaks the CHECK and SQLite refuses the statement with an IntegrityError."
+  - line: 29
+    note: "ROLLBACK undoes the whole transaction, so Ben gets back the 20 taken from him at the start of the transaction."
+  - line: 31
+    note: "No BEGIN this time, so the update is kept at once. The program stops here, as a crash would, before any second half runs."
+  - line: 32
+    note: "Both transaction cases end at 30 and 120. Without a transaction, Ben is at 100 and the 20 belongs to nobody."
+practice_scenario:
+  domain: game inventory trades
+  story:
+    label: illustrative
+    text: |-
+      A game lets players trade items in batches, such as 5 gold for 1 gem. Each batch is a list of changes to the player's counts, and no count may go below zero.
+
+      The first version applied changes one by one and stopped at the one that failed. Players kept the first half of trades that never finished.
+  task: |-
+    Write `apply_batches(stock, batches)`. `stock` maps each item to its count. Each batch is a list of `[item, change]` pairs, applied in order, and an item not in `stock` starts at `0`.
+
+    If any change in a batch would make a count negative, undo the whole batch. Otherwise keep it. Return the counts after every batch.
+  function:
+    name: apply_batches
+    params: [stock, batches]
+  starter: |-
+    def apply_batches(stock, batches):
+        stock = dict(stock)
+        for batch in batches:
+            for item, change in batch:
+                if stock.get(item, 0) + change < 0:
+                    break
+                stock[item] = stock.get(item, 0) + change
+        return stock
+  tests:
+  - name: "a batch that fits"
+    args: [{"gold": 10, "gems": 2}, [[["gold", -5], ["gems", 1]]]]
+    expected: {"gold": 5, "gems": 3}
+  - name: "a failed batch is undone"
+    args: [{"gold": 10, "gems": 0}, [[["gold", -5], ["gems", -1]]]]
+    expected: {"gold": 10, "gems": 0}
+  - name: "later batches still run"
+    args: [{"gold": 3}, [[["gold", -5]], [["gold", -2]]]]
+    expected: {"gold": 1}
+  - name: "a new item starts at 0"
+    args: [{}, [[["wood", 4]]]]
+    expected: {"wood": 4}
+  - name: "no batches"
+    args: [{"gold": 1}, []]
+    expected: {"gold": 1}
+  hints:
+  - "Work on a copy of the counts for each batch, and keep the copy only if every change in the batch was fine."
+  - "A batch is one transaction: one failed change means none of its changes count."
+  solution: |-
+    def apply_batches(stock, batches):
+        for batch in batches:
+            trial = dict(stock)
+            ok = True
+            for item, change in batch:
+                trial[item] = trial.get(item, 0) + change
+                if trial[item] < 0:
+                    ok = False
+                    break
+            if ok:
+                stock = trial
+        return stock

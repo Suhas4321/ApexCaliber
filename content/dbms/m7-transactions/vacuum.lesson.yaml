@@ -8,11 +8,18 @@ level: advanced
 position: 7
 minutes: 7
 prereqs: [dbms-m7-deadlocks]
+as_of: "2026-12"
 sources:
-- title: PostgreSQL docs, "Routine Vacuuming"
+- title: 'PostgreSQL docs, "Routine Vacuuming" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/routine-vacuuming.html
-- title: PostgreSQL docs, "Autovacuum"
+- title: 'PostgreSQL docs, "Vacuuming" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/runtime-config-autovacuum.html
+- title: 'PostgreSQL docs, "Release 18" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/release/18.0/
+- title: 'PostgreSQL docs, "The Cumulative Statistics System" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/monitoring-stats.html
+- title: 'PostgreSQL docs, "Client Connection Defaults" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/runtime-config-client.html
 
 question: "A table holds 1 million live rows, but its files on disk keep growing, and queries on it slowly get slower. Nobody inserted more rows. What is taking the space?"
 
@@ -20,7 +27,7 @@ idea:
   text: |-
     Because of MVCC, an `UPDATE` leaves the old row version behind and a `DELETE` only marks it. These are **dead row versions**.
 
-    They take space and make scans read pages that hold nothing useful. That wasted space is called **bloat**.
+    They take space, which must be reclaimed to stop the table growing without limit. That wasted space is called **bloat**.
 
     **VACUUM** finds dead versions that no running transaction can still need, and marks their space reusable. **Autovacuum** is a background process that runs it automatically. By default it starts for a table once about 20 percent of its rows are dead, plus a small fixed amount.
 
@@ -44,7 +51,7 @@ analogy:
     When a catalogue page is replaced, the old page goes into a recycling bin. The librarian empties the bin only when no reader could still be holding that old page.
 
     One reader who sits with an old page all night means the bin cannot be emptied, and it overflows.
-  breaks: Paper in a bin is gone for good. Vacuumed space stays in the same table file for reuse, so the file does not usually shrink. Only VACUUM FULL, which locks the table, hands space back to the operating system.
+  breaks: Paper in a bin is gone for good. Vacuumed space stays in the same table file for reuse, so the file does not usually shrink. Only a table rewrite such as VACUUM FULL, which locks the table, hands space back to the operating system.
 
 example:
   text: |-
@@ -130,7 +137,7 @@ deck:
   weak: It cleans the database.
   s15: "MVCC leaves dead row versions after updates and deletes. VACUUM marks their space reusable. Autovacuum runs it automatically."
   s45: |-
-    Because updates write a new row version and deletes only mark the old one, dead versions pile up and take space. VACUUM removes the ones no transaction can see and frees their space for reuse inside the same file. Autovacuum triggers it automatically, by default when about 20 percent of a table's rows are dead. Without it, tables bloat and scans slow down.
+    Because updates write a new row version and deletes only mark the old one, dead versions pile up and take space. VACUUM removes the ones no transaction can see and frees their space for reuse inside the same file. Autovacuum triggers it automatically, by default when about 20 percent of a table's rows are dead. Without it, tables bloat and their disk use keeps growing.
   followup:
     question: What does VACUUM FULL do?
     answer: It rewrites the whole table to a new file and returns space to the operating system, but it takes a strong lock and blocks reads and writes while it runs.
@@ -142,16 +149,115 @@ deck:
     A transaction with an old snapshot may still need old row versions, so the database must keep them. Everything dead after that snapshot waits too. A forgotten session, a stuck job or a report left open can hold back cleanup for the whole table. Monitor the age of open transactions and time them out.
   followup:
     question: How do you find long transactions?
-    answer: Query pg_stat_activity and look at transaction start times, or set idle_in_transaction_session_timeout to cancel sessions that sit idle inside a transaction.
+    answer: Query pg_stat_activity and look at transaction start times, or set idle_in_transaction_session_timeout to end sessions that sit idle inside a transaction.
 
 resources:
-- title: PostgreSQL docs, "Routine Vacuuming"
+- title: 'PostgreSQL docs, "Routine Vacuuming" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/routine-vacuuming.html
   kind: docs
   level: advanced
   minutes: 20
-- title: PostgreSQL docs, "Autovacuum"
+- title: 'PostgreSQL docs, "Vacuuming" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/runtime-config-autovacuum.html
   kind: docs
   level: advanced
   minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: table cleanup
+  story:
+    label: illustrative
+    text: |-
+      A made-up table has 10 rows, and transaction 200 updates every row once, leaving 10 dead versions. The program runs a small model of VACUUM twice: with no other transaction open, and with a report open since transaction 150.
+
+      Then it works out when autovacuum would start on the lesson's 100,000-row table, using PostgreSQL's formula and default settings.
+  goal: "See an open transaction hold back cleanup, and compute autovacuum's default trigger for 100,000 rows."
+  code: |-
+    BASE, SCALE, MAX = 50, 0.2, 100_000_000   # PostgreSQL defaults
+
+    def trigger(tuples):
+        return min(MAX, BASE + SCALE * tuples)
+
+    def updated_table(rows):
+        versions = []                  # [row, xmin, xmax]
+        for row in range(rows):
+            versions.append([row, 100, 200])   # replaced by 200
+            versions.append([row, 200, None])  # the live version
+        return versions
+
+    def vacuum(versions, oldest_open):
+        keep = [v for v in versions
+                if v[2] is None or v[2] >= oldest_open]
+        return len(versions) - len(keep)
+
+    def main():
+        table = updated_table(10)
+        no_one_open = vacuum(table, oldest_open=201)
+        report_open = vacuum(table, oldest_open=150)
+        return [no_one_open, report_open, int(trigger(100_000))]
+  walkthrough:
+  - line: 1
+    note: "autovacuum_vacuum_threshold (50), autovacuum_vacuum_scale_factor (0.2) and autovacuum_vacuum_max_threshold (100 million), at their defaults."
+  - line: 4
+    note: "The vacuum threshold: base plus scale times the row count. PostgreSQL 18 added the cap at the max; 17 and older have none."
+  - line: 9
+    note: "Each update leaves the old version behind with xmax 200, the transaction that replaced it."
+  - line: 15
+    note: "A model of the rule: a dead version can go only once no open transaction could still see it. A report from before 200 still can."
+  - line: 21
+    note: "With the report open since 150, no dead version is removed, and the table keeps growing. With nothing open, all 10 were."
+  - line: 22
+    note: "Autovacuum starts on 100,000 rows once more than 20,050 are dead: the lesson's 20 percent plus a small fixed amount."
+practice_scenario:
+  domain: analytics tables
+  story:
+    label: illustrative
+    text: |-
+      An analytics team wants a daily report of tables that autovacuum should be cleaning. Each table has a row count and a count of rows made dead since its last vacuum.
+
+      The first check used only the scale factor. It flagged tiny lookup tables after a handful of updates.
+  task: |-
+    Write `needs_vacuum(tables, base, scale, cap)`. Each table is `[name, tuples, dead]`. Its threshold is `base + scale * tuples`, but never more than `cap`.
+
+    Return the names of the tables whose `dead` count is more than their threshold, in the order given.
+  function:
+    name: needs_vacuum
+    params: [tables, base, scale, cap]
+  starter: |-
+    def needs_vacuum(tables, base, scale, cap):
+        names = []
+        for name, tuples, dead in tables:
+            if dead > min(cap, scale * tuples):
+                names.append(name)
+        return names
+  tests:
+  - name: "a busy big table"
+    args: [[["orders", 100000, 30000]], 50, 0.2, 100000000]
+    expected: ["orders"]
+  - name: "just under the threshold"
+    args: [[["orders", 100000, 20000]], 50, 0.2, 100000000]
+    expected: []
+  - name: "a small lookup table"
+    args: [[["flags", 10, 5]], 50, 0.2, 100000000]
+    expected: []
+  - name: "the cap on a huge table"
+    args: [[["events", 1000000000, 150000000]], 50, 0.2, 100000000]
+    expected: ["events"]
+  - name: "equal is not more"
+    args: [[["tags", 1000, 250]], 50, 0.2, 100000000]
+    expected: []
+  - name: "no tables"
+    args: [[], 50, 0.2, 100000000]
+    expected: []
+  hints:
+  - "The fixed base keeps small tables from being vacuumed after only a few changes."
+  - "PostgreSQL vacuums when the dead count exceeds the threshold, so a count equal to it is not enough."
+  solution: |-
+    def needs_vacuum(tables, base, scale, cap):
+        names = []
+        for name, tuples, dead in tables:
+            if dead > min(cap, base + scale * tuples):
+                names.append(name)
+        return names
