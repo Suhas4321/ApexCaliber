@@ -17,7 +17,7 @@ question: Your ticket API worked fine with keyword rules. You add a model to pic
 
 idea:
   text: |-
-    When you add a model to an API that already works, the old code doesn't go away. It becomes the **fallback**, so every request still gets an answer.
+    When you add a model to an API that already works, the old code doesn't go away. It becomes the **fallback**, so a request still gets an answer when the model can't give one.
 
     Two things send a request to the fallback. The call can time out, which HTTPX reports by raising `TimeoutException`. Or the reply can be text your API can't use, such as a sentence where you expected one label.
 
@@ -61,12 +61,13 @@ example:
       async def create(t: Ticket):
           try:
               raw = await llm.label(t.text, timeout=2.0)
-              label = raw.strip().lower()
+              label = str(raw).strip().lower()
               source = "model"
           except httpx.TimeoutException:
-              label, source = rules(t.text), "rules: timeout"
+              label, source = rules(t.text), "rules: model timed out"
           if label not in LABELS:
-              label, source = rules(t.text), "rules: bad label"
+              label = rules(t.text)
+              source = "rules: label not allowed"
           return await save(t, label, source)
 
 visual:
@@ -81,8 +82,8 @@ visual:
       highlight: [source]
       rows:
       - cells: ["charged twice", "billing", "model"]
-      - cells: ["VPN drops", "general", "rules: timed out"]
-      - cells: ["printer jams", "general", "rules: not allowed"]
+      - cells: ["VPN drops", "general", "rules: model timed out"]
+      - cells: ["printer jams", "general", "rules: label not allowed"]
   predict:
   - prompt: The model replies "Hardware issue (probably)". What should the API store?
     choices:
@@ -181,7 +182,7 @@ worked_scenario:
 
     def triage(text):
         try:
-            label = model(text).strip().lower()
+            label = str(model(text)).strip().lower()
         except TimeoutException:
             return [rules(text), "rules: model timed out"]
         if label not in LABELS:
@@ -201,7 +202,7 @@ worked_scenario:
   - line: 9
     note: "The model is scripted: one reply is good, one times out, and one is a sentence instead of a label."
   - line: 18
-    note: "The reply is cleaned before it is checked: spaces trimmed and lower case."
+    note: "The reply is cleaned before it is checked: turned into text, spaces trimmed and lower case. A reply of `None` becomes \"none\" and fails the check."
   - line: 21
     note: "A reply outside the allowed labels is never stored. The old rules pick the label instead."
   - line: 23
@@ -230,9 +231,9 @@ practice_scenario:
   - name: mixed case, spaces and a repeat
     args: [" Science ,HISTORY, science", ["history", "science", "sport"], 3]
     expected: [["science", "history"], "model"]
-  - name: a tag that isn't allowed
-    args: ["science, aliens", ["history", "science", "sport"], 3]
-    expected: [["science"], "model"]
+  - name: a tag that isn't allowed, before the limit
+    args: ["aliens, science, history", ["history", "science", "sport"], 2]
+    expected: [["science", "history"], "model"]
   - name: more tags than the limit
     args: ["history, science, sport", ["history", "science", "sport"], 2]
     expected: [["history", "science"], "model"]
