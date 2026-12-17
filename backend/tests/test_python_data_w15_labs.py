@@ -35,7 +35,11 @@ WRONG = {
         # No stop once a window reaches the end: an extra chunk that the one before already holds.
         [("            if start + chunk_size >= len(tokens):\n                break\n", "")],
         # Joins only "-\n": a break followed by indentation ("trans-\n  action") stays split.
-        [("re.sub(r'(\\w+)-\\s*\\n\\s*(\\w+)', r'\\1\\2', raw_text)", "raw_text.replace('-\\n', '')")],
+        [("re.sub(r'(?<=\\w)-\\s*\\n\\s*(?=\\w)', '', raw_text)", "raw_text.replace('-\\n', '')")],
+        # Captures the word before the hyphen: the match uses up the middle of "multi-\nline-\nbreak",
+        # so the second break stays split.
+        [("re.sub(r'(?<=\\w)-\\s*\\n\\s*(?=\\w)', '', raw_text)",
+          "re.sub(r'(\\w+)-\\s*\\n\\s*(\\w+)', r'\\1\\2', raw_text)")],
     ],
     "resilient-csv-stream-pipeline": [
         # Only short rows are skipped: a row with an extra comma is zipped down and kept.
