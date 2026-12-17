@@ -168,3 +168,140 @@ deeper:
     Constrained decoding turns your JSON Schema into a grammar. At each step, any token that would make the output impossible to finish validly gets a probability of zero, so the model picks among the rest.
 
     Repair still matters for models or schemas without strict mode, and for business rules. Keep it bounded and send the exact validation error, so the model knows what to fix.
+format: v3.1
+worked_scenario:
+  domain: invoice extractor
+  story:
+    label: illustrative
+    text: |-
+      Take the invoice extractor from this lesson's real-life story, where a text amount like "1,200.00" once became 0. Here a Pydantic model is the schema, and every reply is checked against it.
+
+      The replies are scripted: the model's first reply, then its reply to one repair request. No model is called.
+  goal: Validate three scripted replies, allow one repair, and count the failures instead of hiding them behind a default.
+  code: |-
+    from pydantic import BaseModel, ConfigDict, ValidationError
+
+    class Invoice(BaseModel):
+        model_config = ConfigDict(strict=True)
+        vendor: str
+        amount: float
+
+    REPLIES = [  # scripted: the first reply, then the repaired one
+        ['{"vendor": "Acme", "amount": 1200.0}'],
+        ['Sure! {"vendor": "Acme", "amount": 90}',
+         '{"vendor": "Acme", "amount": 90}'],
+        ['{"vendor": "Bolt", "amount": "1,200.00"}',
+         '{"vendor": "Bolt", "amount": "1200"}'],
+    ]
+    MAX_REPAIRS = 1
+
+    def extract(tries):
+        for attempt, reply in enumerate(tries[:MAX_REPAIRS + 1]):
+            try:
+                invoice = Invoice.model_validate_json(reply)
+            except ValidationError:
+                continue  # next scripted reply = the repair
+            return [invoice.amount, attempt]
+        return [None, "failed"]
+
+    def main():
+        results = [extract(tries) for tries in REPLIES]
+        failures = sum(1 for amount, _ in results if amount is None)
+        return [results, failures]
+  walkthrough:
+  - line: 4
+    note: 'Pydantic''s strict validation (not the API''s strict schema mode) refuses a text amount instead of turning "1200" into 1200.0.'
+  - line: 18
+    note: At most one repair. A third try is never made, so a bad reply cannot loop forever.
+  - line: 20
+    note: model_validate_json parses and checks the reply in one step, and raises ValidationError if it does not fit.
+  - line: 27
+    note: The good reply passes first time. The chatty one passes after one repair. The text amount still fails after its repair.
+  - line: 28
+    note: The failure is counted, 1 of 3, rather than recorded as an amount of 0.
+practice_scenario:
+  domain: shipping label parser
+  story:
+    label: illustrative
+    text: |-
+      A warehouse app asks a model to read handwritten shipping labels and reply in JSON. When a reply is wrong, the app sends back a list of problems with its one repair request.
+
+      Write the checker that builds that list, with only the standard library.
+  task: |-
+    Write `label_problems(reply)`. If `reply` is not valid JSON, return `["not JSON"]`; if it is not a JSON object, return `["not an object"]`.
+
+    Otherwise check the fields in this order. `name` must be text, `weight_kg` a number above 0 (not true or false), and `country` exactly 2 capital letters A to Z.
+
+    A missing field gives `"<field> is missing"`; a wrong one gives `"name must be text"`, `"weight_kg must be a positive number"` or `"country must be 2 capital letters"`. Then add `"unexpected field <key>"` for every other key, in the reply's order. Return the list, empty if the label is fine.
+  function:
+    name: label_problems
+    params: [reply]
+  starter: |-
+    import json
+
+    def label_problems(reply):
+        data = json.loads(reply)
+        problems = []
+        if not isinstance(data.get("name"), str):
+            problems.append("name must be text")
+        if not isinstance(data.get("weight_kg"), (int, float)):
+            problems.append("weight_kg must be a positive number")
+        if len(data.get("country", "")) != 2:
+            problems.append("country must be 2 capital letters")
+        return problems
+  tests:
+  - name: a good label
+    args: ['{"name": "Ana", "weight_kg": 2.5, "country": "PT"}']
+    expected: []
+  - name: text before the JSON
+    args: ['Here you go: {"name": "Ana"}']
+    expected: ["not JSON"]
+  - name: a zero weight and a lower-case country
+    args: ['{"name": "Ana", "weight_kg": 0, "country": "pt"}']
+    expected: ["weight_kg must be a positive number", "country must be 2 capital letters"]
+  - name: true is not a weight, and extra fields are named
+    args: ['{"name": "Zoë", "weight_kg": true, "country": "DE", "notes": "fragile"}']
+    expected: ["weight_kg must be a positive number", "unexpected field notes"]
+  - name: fields are checked in order
+    args: ['{"name": 5}']
+    expected: ["name must be text", "weight_kg is missing", "country is missing"]
+  - name: a list is not an object
+    args: ['[1, 2]']
+    expected: ["not an object"]
+  hints:
+  - Wrap json.loads in try and except json.JSONDecodeError, and check isinstance(data, dict) before reading fields.
+  - In Python, True is an int, so rule out bool before checking for int or float.
+  - Check "A" <= ch <= "Z" for each character, since "É".isupper() is also True.
+  solution: |-
+    import json
+
+    def is_weight(kg):
+        return type(kg) in (int, float) and kg > 0
+
+    def is_country(code):
+        two = isinstance(code, str) and len(code) == 2
+        return two and all("A" <= ch <= "Z" for ch in code)
+
+    WRONG = {
+        "name": "name must be text",
+        "weight_kg": "weight_kg must be a positive number",
+        "country": "country must be 2 capital letters",
+    }
+    CHECKS = {"name": lambda v: isinstance(v, str),
+              "weight_kg": is_weight, "country": is_country}
+
+    def label_problems(reply):
+        try:
+            data = json.loads(reply)
+        except json.JSONDecodeError:
+            return ["not JSON"]
+        if not isinstance(data, dict):
+            return ["not an object"]
+        problems = []
+        for key, ok in CHECKS.items():
+            if key not in data:
+                problems.append(f"{key} is missing")
+            elif not ok(data[key]):
+                problems.append(WRONG[key])
+        extra = [k for k in data if k not in CHECKS]
+        return problems + [f"unexpected field {k}" for k in extra]

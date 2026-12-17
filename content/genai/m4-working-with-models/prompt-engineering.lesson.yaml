@@ -173,3 +173,107 @@ deeper:
     The GPT-3 paper showed that a big enough model can pick up a task from demonstrations given purely as text, with no change to its weights. That is why a few examples in the prompt work.
 
     Other levers in Anthropic's guide include wrapping parts of the prompt in XML tags, giving the model a role, letting it think before answering, and splitting a big task into a chain of smaller prompts. Each one is a change to test, not a rule to apply blindly.
+format: v3.1
+worked_scenario:
+  domain: ticket sorter test set
+  story:
+    label: illustrative
+    text: |-
+      Take the bike shop ticket sorter from this lesson's example. Its parser wants one bare label, not JSON. A friendlier prompt, like the one in the real-life story, breaks it the same way: chat before the answer.
+
+      Both prompt versions run on the same three test cases. The model replies are scripted for each version; no model is called.
+  goal: Score two prompt versions on a test set, once on the labels only and once on the exact format the parser needs.
+  code: |-
+    LABELS = ["billing", "repair", "delivery", "other"]
+    CASES = [
+        ["I was charged twice", "billing"],
+        ["My wheel still wobbles", "repair"],
+        ["Where is my new helmet?", "delivery"],
+    ]
+    REPLIES = {  # scripted; v2 is the friendlier prompt
+        "v1": ["billing", "repair", "delivery"],
+        "v2": ["Sure! billing", "repair", "Glad to help: delivery"],
+    }
+
+    def label_found(reply, expected):
+        return expected in reply
+
+    def format_ok(reply):
+        return reply in LABELS
+
+    def score(version):
+        replies = REPLIES[version]
+        labels = 0
+        formats = 0
+        for reply, (ticket, expected) in zip(replies, CASES):
+            labels += label_found(reply, expected)
+            formats += format_ok(reply)
+        return [version, labels, formats]
+
+    def main():
+        return [score("v1"), score("v2")]
+  walkthrough:
+  - line: 13
+    note: The old test only asked whether the right label appears somewhere in the reply.
+  - line: 16
+    note: The parser needs the reply to be exactly one allowed label, nothing before or after it.
+  - line: 23
+    note: Each case adds to both scores. Watch labels and formats part ways on the friendlier version.
+  - line: 28
+    note: Both versions get 3 of 3 labels, but v2 passes the format check only once. The label-only test would have shipped it.
+practice_scenario:
+  domain: recipe tagger prompt
+  story:
+    label: illustrative
+    text: |-
+      A recipe site tags each recipe with one word, such as "vegan" or "dessert". The team keeps a prompt change only if it scores at least as well as the old prompt on their test set.
+
+      Write the check that compares the old and new replies.
+  task: |-
+    Write `compare(expected, old, new)`. All three lists line up case by case. A reply passes when, with spaces and newlines removed from both ends, it equals the expected tag exactly.
+
+    Return `[keep, old_score, new_score, broken]`. `keep` is `"new"` if the new score is at least the old score, else `"old"`. `broken` lists the positions where the old reply passed and the new one failed.
+  function:
+    name: compare
+    params: [expected, old, new]
+  starter: |-
+    def compare(expected, old, new):
+        old_score = sum(e in r for e, r in zip(expected, old))
+        new_score = sum(e in r for e, r in zip(expected, new))
+        keep = "new" if new_score > old_score else "old"
+        return [keep, old_score, new_score, []]
+  tests:
+  - name: the new prompt fixes a case
+    args: [["vegan", "dessert"], ["vegan", "soup"], ["vegan", "dessert"]]
+    expected: ["new", 1, 2, []]
+  - name: chatty replies fail the format
+    args: [["vegan", "dessert"], ["vegan", "dessert"], ["vegan", "Sure: dessert"]]
+    expected: ["old", 2, 1, [1]]
+  - name: an equal score keeps the new prompt but lists what broke
+    args: [["a", "b"], ["a", "x"], ["x", "b"]]
+    expected: ["new", 1, 1, [0]]
+  - name: spaces at the ends do not count
+    args: [["vegan"], [" vegan\n"], ["vegan"]]
+    expected: ["new", 1, 1, []]
+  - name: an empty test set
+    args: [[], [], []]
+    expected: ["new", 0, 0, []]
+  hints:
+  - 'Use reply.strip() == tag, not tag in reply. "Sure: dessert" contains the tag but would break a parser.'
+  - The new prompt stays when its score is equal too, so compare with >=.
+  - Walk the three lists together with zip, and enumerate them to get the positions that broke.
+  solution: |-
+    def compare(expected, old, new):
+        old_score = 0
+        new_score = 0
+        broken = []
+        cases = zip(expected, old, new)
+        for i, (tag, was, now) in enumerate(cases):
+            old_ok = was.strip() == tag
+            new_ok = now.strip() == tag
+            old_score += old_ok
+            new_score += new_ok
+            if old_ok and not new_ok:
+                broken.append(i)
+        keep = "new" if new_score >= old_score else "old"
+        return [keep, old_score, new_score, broken]
