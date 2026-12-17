@@ -1287,6 +1287,7 @@ DBMS_RETRO = {
     "m9-interview-prep": ["design-schema", "sql-pattern-map", "theory-map"],
     "m10-replication-sharding": ["failover-split-brain", "multi-leader-conflicts-crdt", "quorums-leaderless",
                                  "replication-lag-guarantees", "shard-keys-hot-spots"],
+    "m11-storage-models": ["column-stores-olap", "event-sourcing-cqrs-ledger", "lsm-trees-sstables"],
     "m12-faults-derived": ["cdc-and-change-streams", "clocks-and-ordering", "two-phase-commit-sagas",
                            "unreliable-networks-timeouts"],
 }
@@ -1824,6 +1825,33 @@ def test_dbms_m10_practice_starters_fail_for_the_reason_the_lesson_teaches():
     assert keys == {"post:7#3"}
 
 
+def test_dbms_m11_worked_programs_end_with_the_results_the_lessons_describe():
+    m11 = "m11-storage-models"
+    # 10,000 vs 1,000 pages for one column, 3,000 for three; row 42 costs 1 page vs 10; 3 runs sorted, 9 unsorted
+    assert _dbms_retro_result(m11, "column-stores-olap") == [
+        [10000, 1000], [10000, 3000], [1, 10], [["IN", 3], ["UK", 2], ["US", 4]], [3, 9]]
+    # A 850 and B 400 at event 5; A 550 and B 1100 at event 7; the delete is refused; replay gives the same
+    assert _dbms_retro_result(m11, "event-sourcing-cqrs-ledger") == [
+        {"A": 850, "B": 400}, {"A": 550, "B": 1100}, {"A": 550, "B": 1100}, "append only"]
+    # the lesson's printed reads; compaction keeps b, c and d, and a stays deleted
+    assert _dbms_retro_result(m11, "lsm-trees-sstables") == [
+        2, [[20, 1], [3, 2], [None, 1], [None, 2]], {"b": 20, "c": 3, "d": 4}, [None, 1]]
+
+
+def test_dbms_m11_practice_starters_fail_for_the_reason_the_lesson_teaches():
+    def starter(slug):
+        block = _dbms_retro("m11-storage-models", slug)["practice_scenario"]
+        ns: dict = {}
+        exec(block["starter"], ns)
+        return ns[block["function"]["name"]]
+    # counting each value over the whole column loses the run that comes back, so hour 4 decodes as rain
+    assert starter("column-stores-olap")(["sun", "sun", "rain", "sun"]) == [["sun", 3], ["rain", 1]]
+    # reading the list as it came turns the sale away before the bake it depends on
+    assert starter("event-sourcing-cqrs-ledger")([[2, "sold", 20], [1, "baked", 50]], 2) == [50, [2]]
+    # skipping the tombstone brings the dropped chai back at its old price
+    assert starter("lsm-trees-sstables")([[["chai", None]], [["chai", 3]]], "chai") == [3, 2]
+
+
 def test_dbms_m12_worked_programs_end_with_the_results_the_lessons_describe():
     m12 = "m12-faults-derived"
     # 8 change records; the fold gives the lesson's projection and matches the table
@@ -1939,6 +1967,10 @@ DBMS_RETRO_BAD = [
     ("m10-replication-sharding", "replication-lag-guarantees", "def route_reads(user_ids, replicas):\n"
      "    return [replicas[u % 0] for u in user_ids]"),                                    # ZeroDivisionError
     ("m10-replication-sharding", "shard-keys-hot-spots", "def salted_key(post_id, user_id, buckets)\n    return ''"),  # SyntaxError
+    ("m11-storage-models", "column-stores-olap", ""),                                    # empty code
+    ("m11-storage-models", "lsm-trees-sstables", "def find_price(files, item):\n    return ['café', 'ñ']"),  # non-ASCII
+    ("m11-storage-models", "event-sourcing-cqrs-ledger", "def loaves_at(events, upto):\n"
+     "    return events[0][2] + upto + 'x'"),                                              # TypeError
     ("m12-faults-derived", "cdc-and-change-streams", ""),                                  # empty code
     ("m12-faults-derived", "cdc-and-change-streams", "def follow(records):\n    return [{'ñ': 'é'}, []]"),  # non-ASCII
     ("m12-faults-derived", "cdc-and-change-streams", "def follow(records):\n    return records + 1"),  # TypeError
