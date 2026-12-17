@@ -1,0 +1,268 @@
+id: genai-m12-lost-tool-call
+track: genai
+module: genai-m12
+title: 'Incident: a lost reducer drops the tool call'
+summary: The messages key in an agent's state lost its reducer, so each node's update replaced the whole list. The tool result was left without its tool call, and the next model request broke the API's rules.
+tier: B
+level: builder
+position: 3
+minutes: 7
+prereqs: [genai-m6-tool-calling-loop, genai-m6-memory-state]
+as_of: 2026-12
+sources:
+- title: 'LangGraph docs, "Graph API overview" (undated page, read 17 Dec 2026)'
+  url: https://docs.langchain.com/oss/python/langgraph/graph-api
+- title: 'Claude docs, "Handle tool calls" (undated page, read 17 Dec 2026)'
+  url: https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
+
+question: After a refactor of your agent's state class, the second model call in every run fails with an error about tool results. The prompt and tools are unchanged. What did the refactor remove?
+
+idea:
+  text: |-
+    In LangGraph, each node returns an update, and a **reducer** decides how that update joins the state. The docs say that with no reducer, an update overwrites the previous value.
+
+    A messages key needs a reducer such as `add_messages`, which appends new messages and updates existing ones by id. Without it, the tool node's update replaces the whole conversation with one tool result.
+
+    Claude's docs require each tool result to come right after the tool use it answers. A tool result whose tool call is gone breaks that rule, so the next model request fails.
+  figure:
+    kind: flow
+    alt: "The user message and the agent's tool call are in state. The tool node returns a tool result. With a reducer it is appended after the tool call. With no reducer it replaces the list, so the tool call is lost."
+    caption: The reducer decides whether the tool call survives the tool node's update.
+    nodes:
+    - {id: state, label: state, sub: user + tool call}
+    - {id: tool, label: tools node, sub: returns result}
+    - {id: keep, label: add_messages, sub: appends result, accent: true}
+    - {id: lose, label: no reducer, sub: replaces list}
+    edges:
+    - {from: state, to: tool}
+    - {from: tool, to: keep}
+    - {from: tool, to: lose}
+
+analogy:
+  text: |-
+    A case file collects every letter in order. A new clerk files each reply by emptying the folder and putting in only the newest letter. The reply is there, but the letter it answers is gone.
+  breaks: A person reading the file would notice the reply makes no sense alone. The model API checks the pairing strictly and refuses the request.
+
+example:
+  text: |-
+    The broken state declares `messages` as a plain list. The fixed one wraps the type in `Annotated` with `add_messages` as its reducer.
+
+    Nothing else changes, because each node already returns only its new messages. That pattern is right, as long as the key has a reducer.
+  figure:
+    kind: code
+    alt: "Two state classes. The broken one declares messages as a plain list. The fixed one declares messages as Annotated list with add_messages as the reducer."
+    caption: One annotation is the whole fix.
+    lang: python
+    code: |-
+      from typing import Annotated
+      from typing_extensions import TypedDict
+      from langgraph.graph.message import add_messages
+
+      class Broken(TypedDict):
+          messages: list            # each update overwrites
+
+      class Fixed(TypedDict):
+          messages: Annotated[list, add_messages]
+
+visual:
+  intro: The worked program below runs an agent node and a tool node over one conversation, once with an overwriting key and once with a reducer that appends. Its check models the rule from Claude's docs.
+  figure:
+    kind: table
+    alt: "With no reducer, only the tool message is left and the check rejects it. With add_messages, the user, assistant and tool messages stay in order and the check accepts them."
+    caption: Same nodes, same replies; only the reducer changes.
+    tables:
+    - title: messages after the tool node
+      columns: [reducer, messages left, check]
+      highlight: [check]
+      rows:
+      - cells: ["none (overwrite)", "tool", "rejected"]
+      - cells: ["add_messages", "user, assistant, tool", "accepted"]
+  predict:
+  - prompt: With no reducer, the tool node returns one tool message. What is in state afterwards?
+    choices:
+    - The user message, the tool call and the tool result
+    - Only the tool result
+    - Nothing, because the update is ignored
+    answer: 1
+    reveal: With no reducer, an update overwrites the previous value. The tool node's list of one message replaces the whole conversation.
+  - prompt: With add_messages, a node returns a message whose id is already in state. What happens?
+    choices:
+    - A second copy is added at the end
+    - The message with that id is replaced
+    - The update is ignored
+    answer: 1
+    reveal: The LangGraph docs say add_messages appends new messages and updates existing ones by id. That is how an edited message replaces the old one instead of adding a copy.
+
+real_life:
+  use: |-
+    Treat the reducer on a messages key as part of the contract, not a detail. Add a test that runs one tool round trip. It checks that the tool call and its result are both in state, side by side.
+
+    The same rule holds outside LangGraph. Whatever builds your message list must keep every tool use and put its result right after it.
+  story:
+    label: illustrative
+    text: |-
+      A ticket assistant's state class was rewritten to add a field, and the `Annotated` wrapper on messages was dropped by mistake. Every run with a tool call failed on the next model request.
+
+      Runs without tools still worked, so the bug hid for a day. A one-round-trip test now guards the reducer.
+
+engineer_note: Give every list key that nodes add to a reducer, and test one full tool round trip. With no reducer, an update replaces the value.
+
+checks:
+- prompt: A LangGraph state key has no reducer. A node returns a new value for it. What happens?
+  choices:
+  - The new value is appended to the old one
+  - The new value overwrites the old one
+  - LangGraph raises an error
+  answer: 1
+  explanation: The LangGraph docs say that with no reducer, updates overwrite the previous value. Appending needs a reducer.
+- prompt: What does add_messages do that plain list addition does not?
+  choices:
+  - It updates a message that has the same id, instead of adding a copy
+  - It sorts messages by time
+  - It removes tool messages
+  answer: 0
+  explanation: The docs describe add_messages as appending new messages and updating existing ones by id. Plain addition only appends.
+
+deck:
+- level: core
+  question: Why does a LangGraph agent's messages key need a reducer?
+  weak: To make the state faster.
+  s15: Without a reducer, each node's update overwrites the key. A reducer like add_messages appends new messages and updates existing ones by id, so the history survives.
+  s45: |-
+    Nodes in LangGraph return updates, not whole states, and a reducer says how an update merges in. With no reducer, the update replaces the old value. For a messages key that means each node wipes the conversation, so the tool node's result ends up alone, without the tool call it answers. Model APIs pair tool calls and results strictly, and Claude's docs require each result right after its tool use, so the next request fails. Annotating the key with add_messages fixes it.
+  followup:
+    question: Why not use plain list addition as the reducer?
+    answer: The LangGraph docs note that plain addition only appends, so it can't update an existing message in place, which edits such as human review need.
+- level: why
+  question: Why did this bug fail only on runs that used a tool?
+  weak: Because tools are slow.
+  s15: A run with no tool call has one node update, so overwriting loses little. A tool round trip needs the call and its result side by side, and the overwrite separates them.
+  s45: |-
+    In a run with no tools, the agent node's update overwrites the user's message with the answer, which may still look fine to a user. With a tool, the tool node's update replaces the assistant's tool call with the result, and the next model request carries a result that answers nothing. That breaks the API's pairing rule. This is why a test of one full tool round trip catches it, while a plain chat test does not.
+  followup:
+    question: What would a good regression test assert?
+    answer: After one tool round trip, state holds the user message, the assistant's tool call and the tool result, in that order, with matching call ids.
+
+resources:
+- title: 'LangGraph docs, "Graph API overview" (undated page, read 17 Dec 2026)'
+  url: https://docs.langchain.com/oss/python/langgraph/graph-api
+  kind: docs
+  level: builder
+  minutes: 20
+- title: 'Claude docs, "Handle tool calls" (undated page, read 17 Dec 2026)'
+  url: https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls
+  kind: docs
+  level: builder
+  minutes: 15
+
+deeper:
+  summary: Updating a message by id.
+  minutes: 2
+  text: |-
+    Because add_messages matches on id, a node can return a message with an existing id to replace it, for example after a person edits a draft.
+
+    The practice asks you to write that reducer: append new ids, replace known ones in place, and keep the order.
+format: v3.1
+worked_scenario:
+  domain: train ticket assistant
+  story:
+    label: illustrative
+    text: |-
+      A train company's assistant checked seat counts with a tool. After a refactor, its state's messages key lost its reducer, and the next model call was rejected.
+
+      The program below runs the same two nodes twice: once with a key that is overwritten and once with an `add_messages`-style reducer.
+  goal: "Run an agent node and a tool node over one conversation, once with an overwriting key and once with a reducer that appends."
+  code: |-
+    def add_messages(old, new):   # LangGraph's reducer, simplified
+        return old + new
+
+    def overwrite(old, new):      # what a key with no reducer does
+        return new
+
+    def agent(msgs):              # scripted reply: no live model
+        return [{"role": "assistant", "tool_call": "c1"}]
+
+    def tool(msgs):
+        return [{"role": "tool", "call_id": "c1", "text": "2 left"}]
+
+    def api_check(msgs):          # the docs' rule on tool results
+        for i, m in enumerate(msgs):
+            if m["role"] != "tool":
+                continue
+            before = msgs[i - 1] if i else {}
+            if before.get("tool_call") != m["call_id"]:
+                return "rejected: tool result with no tool call"
+        return "accepted"
+
+    def run(reducer):
+        msgs = [{"role": "user", "text": "Seats on the 9:10?"}]
+        for node in (agent, tool):
+            msgs = reducer(msgs, node(msgs))
+        return [[m["role"] for m in msgs], api_check(msgs)]
+
+    def main():
+        return {"no reducer": run(overwrite),
+                "add_messages": run(add_messages)}
+
+  walkthrough:
+  - line: 1
+    note: "A reducer decides how a node's update joins the state. This one appends. LangGraph's `add_messages` also replaces a message with the same id."
+  - line: 4
+    note: "LangGraph's docs say that with no reducer, an update overwrites the previous value. Here the tool's message replaces the whole list."
+  - line: 7
+    note: "The agent's reply is scripted: it asks for a tool with call id `c1`. No live model is called."
+  - line: 13
+    note: "This check models the rule in Claude's docs: a tool result must come right after the tool use it answers."
+  - line: 25
+    note: "Each node returns only its new messages, as LangGraph nodes do. The reducer joins them to the list."
+  - line: 29
+    note: "With overwrite, only the tool message is left, so it answers a call that is gone. With the reducer, all three messages stay in order."
+practice_scenario:
+  domain: garden centre plant-care chat
+  story:
+    label: illustrative
+    text: |-
+      A garden centre's chat answers plant-care questions with a watering-schedule tool. It sometimes edits a message it already sent, and that edit must replace the old message, not add a copy.
+  task: |-
+    Write `add_messages(left, right)`, a reducer for a list of messages. Each message is a dict with an `"id"`.
+
+    Return a new list: `left`, then each message of `right` in order. A message whose id is already in the list replaces that message where it stands instead of being added. Don't change `left`.
+  function:
+    name: add_messages
+    params: [left, right]
+  starter: |-
+    def add_messages(left, right):
+        # no reducer: the update overwrites the list
+        return list(right)
+  tests:
+  - name: a new message is added
+    args: [[{"id": "m1", "text": "Is it too sunny?"}], [{"id": "m2", "text": "Move it to shade."}]]
+    expected: [{"id": "m1", "text": "Is it too sunny?"}, {"id": "m2", "text": "Move it to shade."}]
+  - name: order is kept
+    args: [[{"id": "m1", "text": "a"}, {"id": "m2", "text": "b"}], [{"id": "m3", "text": "c"}, {"id": "m4", "text": "d"}]]
+    expected: [{"id": "m1", "text": "a"}, {"id": "m2", "text": "b"}, {"id": "m3", "text": "c"}, {"id": "m4", "text": "d"}]
+  - name: the same id replaces in place
+    args: [[{"id": "m1", "text": "a"}, {"id": "m2", "text": "water daily"}], [{"id": "m2", "text": "water weekly"}]]
+    expected: [{"id": "m1", "text": "a"}, {"id": "m2", "text": "water weekly"}]
+  - name: a repeated id in the update
+    args: [[{"id": "m1", "text": "a"}], [{"id": "m2", "text": "draft"}, {"id": "m2", "text": "final"}]]
+    expected: [{"id": "m1", "text": "a"}, {"id": "m2", "text": "final"}]
+  - name: an empty update
+    args: [[{"id": "m1", "text": "a"}], []]
+    expected: [{"id": "m1", "text": "a"}]
+  - name: both empty
+    args: [[], []]
+    expected: []
+  hints:
+  - "Start from a copy of `left`, then go through `right` one message at a time."
+  - "Look the id up in the list you are building, not only in `left`, so a repeated id in `right` replaces too."
+  solution: |-
+    def add_messages(left, right):
+        merged = list(left)
+        for msg in right:
+            ids = [m["id"] for m in merged]
+            if msg["id"] in ids:
+                merged[ids.index(msg["id"])] = msg
+            else:
+                merged.append(msg)
+        return merged
