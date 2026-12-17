@@ -17,7 +17,7 @@ const cited = {
 }
 // The API sends null for a story with no source.
 const illustrative = { source_label: null, source_url: null }
-// A linked page with no read date, like the two world 9 Cloudflare stories today.
+// A linked page with no read date, like the two world 9 Cloudflare stories before step 9d worlds 6 to 10.
 const undated = {
   source_label: 'Cloudflare outage report, 2 July 2019 (regex backtracking)',
   source_url: 'https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/',

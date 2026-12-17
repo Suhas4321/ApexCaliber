@@ -59,8 +59,8 @@ PRODUCTS = (
 
 # DSA worlds not yet reviewed for rules 1 and 4 (43, the warm-up, has no stories by design).
 # Each content PR of step 9d removes its worlds; the last one deletes this set. Worlds 1 to 5:
-# HANDOFF § 4.49.
-PENDING_WORLDS = {6, 7, 8, 9, 10, 11, 12, 44, 45, 46}
+# HANDOFF § 4.49; worlds 6 to 10: § 4.50.
+PENDING_WORLDS = {11, 12, 44, 45, 46}
 
 # story id -> why the product it names stays without a source (a use, not an incident).
 KEEP_AS_USE: dict[str, str] = {
@@ -103,6 +103,31 @@ KEEP_AS_USE: dict[str, str] = {
     "sip-bisect-rate-tier-win": (
         "Prometheus classic histograms as sorted bucket boundaries; "
         "prometheus.io 'Histograms and summaries' (read 17 Dec 2026): fixed boundaries, le upper bound"
+    ),
+    # World 6
+    "mtsl-sstable-compaction-win": (
+        "RocksDB and LevelDB named as LSM engines whose compaction merges sorted files; "
+        "RocksDB wiki 'RocksDB Overview' (read 17 Dec 2026): memtable flushed to a sorted sstfile, files read in "
+        "and merged; LevelDB 'doc/impl.md' (read 17 Dec 2026): a compaction merges the picked files"
+    ),
+    "lru-redis-approx-map": (
+        "Redis eviction as an approximated LRU; redis.io 'Key eviction | Docs' (read 17 Dec 2026): samples a "
+        "few keys (maxmemory-samples), a pool of good candidates, no true LRU because it costs more memory"
+    ),
+    # World 8
+    "kcp-geo-spatial-win": (
+        "H3 named as a spatial cell index that narrows candidates; h3geo.org 'Introduction | H3' "
+        "(read 17 Dec 2026): a geospatial indexing system that partitions the world into hexagonal cells"
+    ),
+    "mksl-sstable-compaction-win": (
+        "RocksDB compaction as a merge of sorted runs; "
+        "RocksDB wiki 'RocksDB Overview' (read 17 Dec 2026): files periodically read in and merged"
+    ),
+    # World 10
+    "csch-terraform-airflow-win": (
+        "Terraform's resource dependency graph; developer.hashicorp.com 'Dependency Graph | Terraform | "
+        "HashiCorp Developer' (read 17 Dec 2026): validates the graph has no cycles, walks a node once its "
+        "dependencies are walked"
     ),
 }
 
@@ -613,13 +638,25 @@ def test_worlds_1_to_5_named_stories_are_resolved():
     assert not name_problems(bloch, {}) and not source_problems(bloch)
 
 
+def test_worlds_6_to_10_named_stories_are_resolved():
+    # The two world 9 stories compared an invented solver to the Cloudflare outage of 2 July 2019; the
+    # incident they tell is invented, so they keep the comparison without the company and are tagged
+    # ILLUSTRATIVE with no link (HANDOFF § 4.48 owner question 1, § 4.50).
+    stories = {s.id: s for wid, _, c in DSA_QUESTIONS if wid == 9 for s in c.stories}
+    for story_id in ("cs2-tle-hundred-ones-bug", "ws-aaa-redos-wrong"):
+        story = stories[story_id]
+        assert story.tag == "ILLUSTRATIVE" and not story.source_url and not story.source_label
+        assert not COMPANY_RE.search(story_text(story)) and "regex backtracking" in story.trap
+
+
 def test_story_ids_match_their_snapshot():
     for world_id, expected in STORY_ID_SNAPSHOTS.items():
         assert story_ids_by_slug(world_id) == expected, f"world {world_id}: story ids or count changed"
 
 
 def test_snapshot_helper_reads_real_story_ids():
-    # The helper later PRs paste from: world 9 holds the two Cloudflare-cited stories.
+    # The helper later PRs paste from: world 9 holds the two stories that cited Cloudflare until
+    # step 9d worlds 6 to 10 made them generic.
     world9 = story_ids_by_slug(9)
     assert "ws-aaa-redos-wrong" in world9["word-search"]
     assert "cs2-tle-hundred-ones-bug" in world9["combination-sum-ii"]
@@ -674,8 +711,8 @@ def test_checker_catches_made_up_bad_stories():
 
 
 def test_rule_1_and_4_would_flag_the_named_stories_in_pending_worlds():
-    # Proves PENDING_WORLDS is what keeps this file green today, not a blind checker: the stories
-    # the 17 Dec 2026 scan found naming a company without a source, or a product.
+    # Proves PENDING_WORLDS is what keeps this file green today, not a blind checker: the story the
+    # 17 Dec 2026 scan found naming a product in a world still pending.
     flagged = {
         story.id
         for world_id, _, content in DSA_QUESTIONS
@@ -683,14 +720,23 @@ def test_rule_1_and_4_would_flag_the_named_stories_in_pending_worlds():
         for story in content.stories
         if name_problems(story, KEEP_AS_USE)
     }
-    # World 6 (Redis, RocksDB/LevelDB) and world 7 (Git) are still pending.
-    assert {"lru-redis-approx-map", "mtsl-sstable-compaction-win", "st-merkle-subtree-win"} <= flagged
-    # No pending story names a company without a source any more, so prove the company list still
-    # fires on real text: both Cloudflare stories name Cloudflare.
-    cloudflare = [
-        s for wid, _, c in DSA_QUESTIONS if wid == 9 for s in c.stories
-        if s.id in {"cs2-tle-hundred-ones-bug", "ws-aaa-redos-wrong"}
-    ]
-    assert len(cloudflare) == 2 and all("Cloudflare" in COMPANY_RE.findall(story_text(s)) for s in cloudflare)
-    # The two Cloudflare stories cite a page but their label has no read date yet (step 9d, world 9).
-    assert {"cs2-tle-hundred-ones-bug", "ws-aaa-redos-wrong"} <= flagged
+    # World 12 (CPython's recursion limit) is still pending.
+    assert "mccs-recursion-limit-wrong" in flagged
+
+
+# The trap of world 9's cs2-tle-hundred-ones-bug as it read before step 9d worlds 6 to 10 removed the
+# company: real story text, kept here so the company list is still proved on it.
+CLOUDFLARE_TRAP_BEFORE = (
+    "Much like catastrophic regex backtracking (Cloudflare 2019), 100 duplicate `1`s triggered `2^100` "
+    "identical paths before any leaf could return—hanging workers with CPU 100%."
+)
+
+
+def test_company_list_fires_on_real_story_text():
+    # No pending story names a company any more, so rule 1 is proved on a story that did: the old
+    # Cloudflare trap, put into a real pending-world story (world 12) with no source.
+    story = next(s for wid, _, c in DSA_QUESTIONS if wid == 12 for s in c.stories if not is_cited(s))
+    assert not COMPANY_RE.search(story_text(story))
+    named = story.model_copy(update={"trap": CLOUDFLARE_TRAP_BEFORE})
+    assert COMPANY_RE.findall(story_text(named)) == ["Cloudflare"]
+    assert any(p.startswith("rule 1") and "Cloudflare" in p for p in name_problems(named, KEEP_AS_USE))
