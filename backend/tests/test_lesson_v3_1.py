@@ -1572,7 +1572,7 @@ def test_dbms_m5_practice_starters_fail_for_the_reason_the_lesson_teaches():
         ns: dict = {}
         exec(block["starter"], ns)
         return ns[block["function"]["name"]]
-    assert starter("pages-heap")(100000, 100, 8192) == 100000 * 100 / 8192            # a fraction of a page
+    assert starter("pages-heap")(100000, 120, 8192) == 100000 * 120 / 8192            # a fraction of a page
     tree = {"root": {"keys": ["moon"], "kids": ["L1", "L2"]},
             "L1": {"keys": ["calm"]}, "L2": {"keys": ["moon"]}}
     assert starter("btree")(tree, "moon") == [["root", "L1"], False]                  # equal goes left
