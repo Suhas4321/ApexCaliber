@@ -170,6 +170,7 @@ edited each time a PR opens or a step finishes.
 - 13:52 UTC 17 Dec: DBMS module 8 PR #62 opened, base `feat/phase8-dbms-m7`, ready (pytest 830 passed).
 - 14:24 UTC 17 Dec: DBMS module 9 PR #64 opened, base `feat/phase8-dbms-m8`, ready (pytest 839 passed).
 - 14:43 UTC 17 Dec: DBMS module 10 PR #65 opened, base `feat/phase8-dbms-m9`, ready (pytest 851 passed). Modules 11 and 12 built and reviewed; the 16 SQL problems built on `feat/phase8-dbms-sql-core` and `feat/phase8-dbms-sql-analytical`.
+- 18:37 UTC 17 Dec: Analytical SQL PR #69 opened, base `feat/phase8-dbms-sql-core`, ready (pytest 985 passed). Python and Data worlds 13 to 16 built and code-reviewed.
 
 ## Questions for the owner (so far)
 
@@ -184,4 +185,3 @@ edited each time a PR opens or a step finishes.
 - Should practice-scenario runs count toward mastery? Today they are not recorded (ASSUMED for Phase 5).
 - Gen AI lab stories name WisdomBot, Drizz and FitLabs, and state percentages like "99.95% uptime" with no source. Keep them as your own resume examples, or relabel them as illustrative and drop the numbers? (THEN 8d)
 - Turn the browser runner on for the hosted site? Today both `/run` and `/browser-run` answer 503 there. A browser pass can be faked, so on the hosted site it would mark practice done without proving it.
-- 18:37 UTC 17 Dec: Analytical SQL PR #69 opened, base `feat/phase8-dbms-sql-core`, ready (pytest 985 passed). Python and Data worlds 13 to 16 built and code-reviewed.
