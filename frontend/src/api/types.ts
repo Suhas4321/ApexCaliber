@@ -123,9 +123,9 @@ export interface StoryCase {
   trap: string
   resolution: string
   takeaway?: string
-  /** A public write-up the story refers to (postmortem, engineering blog). */
-  source_label?: string
-  source_url?: string
+  /** A public write-up the story refers to (postmortem, engineering blog). The API sends null when there is none. */
+  source_label?: string | null
+  source_url?: string | null
 }
 
 export interface ComplexityStory {

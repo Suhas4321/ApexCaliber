@@ -1,0 +1,270 @@
+"""DSA story cards name a real company only with a cited public page (MASTER_PLAN D8/D9, AGENTS.md
+"Honesty in content", PHASED_PLAN decision 9). Step 9d, plan in HANDOFF § 4.48.
+
+Rules, checked on each story's title, context, trap, resolution and takeaway (never its id):
+1. A story that names a company in COMPANIES carries both source_url and source_label.
+2. source_url and source_label come together; source_url starts with https://, is not a link
+   shortener or redirect host, and carries no tracking query.
+3. A story tagged ILLUSTRATIVE carries no source_url.
+4. A story that names a product in PRODUCTS carries a source, or is in KEEP_AS_USE with a reason
+   (a product named as a use, not as an incident), so each kept mention is a recorded decision.
+   A cited story outside PENDING_WORLDS also ends its label with "(read <d> <Mon> <yyyy>)"
+   (docs/CONTENT_GUIDE.md, stories rule).
+5. At least 3 stories per question outside world 43: already checked in
+   tests/test_learning_paths.py::test_vertical_slice_stories_and_complexity_metadata, not repeated.
+6. A world's story ids and count stay as recorded in STORY_ID_SNAPSHOTS, so a rewrite never drops,
+   renames or renumbers a story. Each content PR adds its worlds there.
+
+Worlds in PENDING_WORLDS are skipped for rules 1 and 4 (and the read date) until their content PR
+lands; each content PR removes its worlds. Rules 2 and 3 already hold for every DSA world.
+"""
+
+import re
+from pathlib import Path
+from urllib.parse import parse_qsl, urlsplit
+
+import pytest
+
+from app.content_schema import QuestionContent, StoryCase
+from app.services.content_loader import content_path, load_curriculum, read_question_content
+
+CONTENT = Path(__file__).resolve().parents[2] / "content"
+
+# Real companies (case-sensitive, whole word). Seeded from every company name found in worlds 1 to 16
+# (17 Dec 2026 scan) plus the usual Indian and US tech names; common English words (Target, Booking,
+# Notion, Zoom) are left out so a plain sentence never needs a source.
+COMPANIES = (
+    "Airbnb", "Airtel", "Akamai", "Alibaba", "Amazon", "Anthropic", "Apple", "Atlassian", "AWS",
+    "BigBasket", "Binance", "Blinkit", "ByteDance", "Cloudflare", "Coinbase", "Confluent", "CRED",
+    "Databricks", "Datadog", "Delhivery", "Discord", "DoorDash", "Dropbox", "Duolingo", "eBay",
+    "Expedia", "Facebook", "Fastly", "Figma", "Flipkart", "GitHub", "GitLab", "Google", "Grafana",
+    "Grafana Labs", "HashiCorp", "Heroku", "Hotstar", "IBM", "Instacart", "Instagram", "Intel",
+    "IRCTC", "LinkedIn", "Lyft", "MakeMyTrip", "Mastercard", "Meesho", "Meta", "Microsoft",
+    "MongoDB", "Myntra", "Netflix", "Nvidia", "NVIDIA", "Okta", "OpenAI", "Oracle", "PagerDuty",
+    "PayPal", "Paytm", "PhonePe", "Pinterest", "Razorpay", "Reddit", "Robinhood", "Salesforce",
+    "Samsung", "Shiprocket", "Shopify", "Skyscanner", "Slack", "Snowflake", "Splitwise", "Spotify",
+    "Stripe", "Swiggy", "Tencent", "Tesla", "TikTok", "Twilio", "Twitter", "Uber", "Vercel",
+    "Walmart", "WhatsApp", "YouTube", "Zepto", "Zerodha", "Zomato",
+)
+
+# Real products, projects and libraries (case-sensitive, whole word). A claim about one is either a
+# cited fact or a recorded use in KEEP_AS_USE. Plain language names (Java, Rust, C++) are not here:
+# a story about a language's own rule (integer division, `long` overflow) is not a product claim.
+PRODUCTS = (
+    "Airflow", "CPython", "Flink", "Git", "H3", "ipnsort", "JDK", "JVM", "Kafka", "LevelDB",
+    "MapReduce", "pdqsort", "Postgres", "PostgreSQL", "Prometheus", "Redis", "RocksDB", "Spark",
+    "Terraform", "Timsort", "UPI", "V8",
+)
+
+# DSA worlds not yet reviewed for rules 1 and 4: every DSA world that has stories (43, the
+# warm-up, has none by design). Each content PR of step 9d removes its worlds; the last one
+# deletes this set.
+PENDING_WORLDS = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 44, 45, 46}
+
+# story id -> why the product it names stays without a source (a use, not an incident).
+KEEP_AS_USE: dict[str, str] = {}
+
+# world id -> {question slug: [story ids in order]}. Each content PR records its worlds before it
+# edits a story, so the ids and the count per question are proved unchanged.
+STORY_ID_SNAPSHOTS: dict[int, dict[str, list[str]]] = {}
+
+STORY_TEXT_FIELDS = ("title", "context", "trap", "resolution", "takeaway")
+# Hosts that hide where a link goes: shorteners and click-redirect services.
+REDIRECT_HOSTS = {
+    "aka.ms", "amzn.to", "bit.ly", "buff.ly", "cutt.ly", "dlvr.it", "goo.gl", "href.li", "is.gd",
+    "l.facebook.com", "lm.facebook.com", "lnkd.in", "ow.ly", "rb.gy", "rebrand.ly", "shorturl.at",
+    "t.co", "t.ly", "tiny.cc", "tinyurl.com", "youtu.be",
+}
+GOOGLE_HOST = re.compile(r"(^|\.)google(\.[a-z]{2,3}){1,2}$")
+TRACKING_KEYS = ("utm_", "fbclid", "gclid", "mc_cid", "mc_eid", "ref_src")
+READ_DATE = re.compile(r"\(read \d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}\)$")
+
+
+def _names(words: tuple[str, ...]) -> re.Pattern[str]:
+    # Longest first, so "Grafana Labs" is reported as itself rather than as "Grafana".
+    alternatives = "|".join(re.escape(w) for w in sorted(words, key=len, reverse=True))
+    return re.compile(rf"\b({alternatives})\b")
+
+
+COMPANY_RE = _names(COMPANIES)
+PRODUCT_RE = _names(PRODUCTS)
+
+
+def story_text(story: StoryCase) -> str:
+    return "\n".join(getattr(story, f) or "" for f in STORY_TEXT_FIELDS)
+
+
+def is_cited(story: StoryCase) -> bool:
+    return bool(story.source_url and story.source_label)
+
+
+def is_redirect(host: str, path: str) -> bool:
+    if any(host == h or host.endswith("." + h) for h in REDIRECT_HOSTS):
+        return True
+    # Google's click redirect, on any country domain: google.com/url, www.google.co.in/url.
+    return bool(GOOGLE_HOST.search(host)) and path == "/url"
+
+
+def source_problems(story: StoryCase) -> list[str]:
+    """Rules 2 and 3: the shape of a story's source, checked on every DSA world."""
+    problems = []
+    if bool(story.source_url) != bool(story.source_label):
+        problems.append("rule 2: source_url and source_label must come together")
+    if story.source_url:
+        parts = urlsplit(story.source_url)
+        host = (parts.hostname or "").lower()
+        # A literal lowercase "https://", as the frontend's storyCitation reads it.
+        if not story.source_url.startswith("https://") or not host or parts.username or parts.port:
+            problems.append(f"rule 2: source_url must be a plain https:// address: {story.source_url}")
+        if is_redirect(host, parts.path):
+            problems.append(f"rule 2: source_url is a shortener or redirect: {story.source_url}")
+        if any(key.lower().startswith(TRACKING_KEYS) for key, _ in parse_qsl(parts.query, keep_blank_values=True)):
+            problems.append(f"rule 2: source_url carries a tracking query: {story.source_url}")
+        if story.tag.strip().upper() == "ILLUSTRATIVE":
+            problems.append("rule 3: an ILLUSTRATIVE story carries no source_url")
+    return problems
+
+
+def name_problems(story: StoryCase, keep_as_use: dict[str, str]) -> list[str]:
+    """Rules 1 and 4: a named company needs a source; a named product a source or a recorded use."""
+    text = story_text(story)
+    problems = []
+    companies = sorted(set(COMPANY_RE.findall(text)))
+    if companies and not is_cited(story):
+        problems.append(f"rule 1: names {', '.join(companies)} with no source")
+    products = sorted(set(PRODUCT_RE.findall(text)))
+    if products and not is_cited(story) and story.id not in keep_as_use:
+        problems.append(f"rule 4: names {', '.join(products)} with no source and no KEEP_AS_USE reason")
+    if is_cited(story) and not READ_DATE.search(story.source_label.strip()):
+        problems.append(f"rule 1: source_label must end with '(read <d> <Mon> <yyyy>)': {story.source_label}")
+    return problems
+
+
+def _dsa_questions() -> list[tuple[int, str, QuestionContent]]:
+    curriculum = load_curriculum(CONTENT)
+    out = []
+    for world in curriculum["worlds"]:
+        if world.get("citadel_id") != "dsa":
+            continue
+        for q in world["questions"]:
+            path = content_path(CONTENT, world["id"], world["slug"], q["slug"])
+            out.append((world["id"], q["slug"], read_question_content(path, q["slug"], q["lc"])))
+    return out
+
+
+DSA_QUESTIONS = _dsa_questions()
+DSA_WORLDS = {world_id for world_id, _, _ in DSA_QUESTIONS}
+STORY_WORLDS = {world_id for world_id, _, content in DSA_QUESTIONS if content.stories}
+DSA_STORY_IDS = {s.id for _, _, content in DSA_QUESTIONS for s in content.stories}
+
+
+def story_ids_by_slug(world_id: int) -> dict[str, list[str]]:
+    """The snapshot shape for STORY_ID_SNAPSHOTS: question slug -> its story ids in order."""
+    return {slug: [s.id for s in content.stories] for wid, slug, content in DSA_QUESTIONS if wid == world_id}
+
+
+def test_dsa_worlds_come_from_the_curriculum():
+    # The 16 DSA worlds of citadel "dsa" (plan § 0); 43 is the warm-up and has no stories.
+    assert DSA_WORLDS == {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 43, 44, 45, 46}
+    assert STORY_WORLDS == DSA_WORLDS - {43}
+
+
+def test_pending_worlds_and_keep_list_are_not_stale():
+    assert PENDING_WORLDS <= STORY_WORLDS, "PENDING_WORLDS names a world that is not a DSA story world"
+    for story_id, reason in KEEP_AS_USE.items():
+        assert story_id in DSA_STORY_IDS, f"KEEP_AS_USE names {story_id}, which is not a DSA story id"
+        assert reason.strip(), f"KEEP_AS_USE[{story_id!r}] needs a one-line reason"
+
+
+def test_sources_are_well_formed_in_every_dsa_world():
+    # Rules 2 and 3 hold today for all 517 DSA stories, so no world is pending for them.
+    problems = [
+        f"W{world_id:02d} {slug} {story.id}: {p}"
+        for world_id, slug, content in DSA_QUESTIONS
+        for story in content.stories
+        for p in source_problems(story)
+    ]
+    assert not problems, "\n".join(problems)
+
+
+def test_named_companies_and_products_are_cited_or_kept():
+    problems = [
+        f"W{world_id:02d} {slug} {story.id}: {p}"
+        for world_id, slug, content in DSA_QUESTIONS
+        if world_id not in PENDING_WORLDS
+        for story in content.stories
+        for p in name_problems(story, KEEP_AS_USE)
+    ]
+    assert not problems, "\n".join(problems)
+
+
+def test_story_ids_match_their_snapshot():
+    for world_id, expected in STORY_ID_SNAPSHOTS.items():
+        assert story_ids_by_slug(world_id) == expected, f"world {world_id}: story ids or count changed"
+
+
+def test_snapshot_helper_reads_real_story_ids():
+    # The helper later PRs paste from: world 9 holds the two Cloudflare-cited stories.
+    world9 = story_ids_by_slug(9)
+    assert "ws-aaa-redos-wrong" in world9["word-search"]
+    assert "cs2-tle-hundred-ones-bug" in world9["combination-sum-ii"]
+    assert all(len(ids) == len(set(ids)) for ids in world9.values())
+
+
+def _story(**overrides) -> StoryCase:
+    base = dict(
+        id="made-up", kind="production-bug", tag="2 AM BUG", title="A queue backs up",
+        context="An invented payments team at PayNest saw the queue grow.", trap="It retried forever.",
+        resolution="It capped retries.", takeaway="Cap retries.",
+    )
+    return StoryCase.model_validate(base | overrides)
+
+
+CITED = dict(
+    source_label="Details of the Cloudflare outage on July 2, 2019 (read 17 Dec 2026)",
+    source_url="https://blog.cloudflare.com/details-of-the-cloudflare-outage-on-july-2-2019/",
+)
+
+
+def test_checker_catches_made_up_bad_stories():
+    # Rule 1: a real company with no source.
+    assert any(p.startswith("rule 1") for p in name_problems(_story(context="Swiggy saw the queue grow."), {}))
+    # Rule 1 counts a name in any text field, not only the context.
+    assert name_problems(_story(takeaway="Stripe caps retries."), {})
+    # A word that only contains a name is not that name.
+    assert not name_problems(_story(context="Metadata and Googlebot logs grew; stripes of rows."), {})
+    # Rule 2: one field without the other, a plain http link, a shortener, a tracking query.
+    assert source_problems(_story(source_label="Some page (read 17 Dec 2026)"))
+    assert source_problems(_story(source_url="https://example.com/postmortem"))
+    assert any("https" in p for p in source_problems(_story(**(CITED | {"source_url": "http://blog.cloudflare.com/x/"}))))
+    for redirect in ("https://bit.ly/3xyz", "https://www.bit.ly/3xyz", "https://www.google.co.in/url?q=x"):
+        assert any("shortener" in p for p in source_problems(_story(**(CITED | {"source_url": redirect})))), redirect
+    assert not source_problems(_story(**(CITED | {"source_url": "https://notgoogle.com/url"})))
+    for query in ("?utm_source=x", "?fbclid=", "?utm_medium"):
+        assert any("tracking" in p for p in source_problems(_story(**(CITED | {"source_url": CITED["source_url"] + query})))), query
+    assert source_problems(_story(**(CITED | {"source_url": "HTTPS://blog.cloudflare.com/x/"})))
+    # Rule 3: an ILLUSTRATIVE story with a source.
+    assert any(p.startswith("rule 3") for p in source_problems(_story(tag="ILLUSTRATIVE", **CITED)))
+    # Rule 4: a product with no source is caught unless kept as a use.
+    redis = _story(id="made-up-redis", context="A Redis cache sampled keys.")
+    assert any(p.startswith("rule 4") for p in name_problems(redis, {}))
+    assert not name_problems(redis, {"made-up-redis": "Redis named as a use"})
+    # A cited story passes every rule; a cited label with no read date does not.
+    good = _story(context="Cloudflare's WAF regex backtracked.", **CITED)
+    assert not source_problems(good) and not name_problems(good, {})
+    assert name_problems(_story(context="Cloudflare.", **(CITED | {"source_label": "Cloudflare outage report"})), {})
+
+
+def test_rule_1_and_4_would_flag_the_named_stories_in_pending_worlds():
+    # Proves PENDING_WORLDS is what keeps this file green today, not a blind checker: the stories
+    # the 17 Dec 2026 scan found naming a company without a source, or a product.
+    flagged = {
+        story.id
+        for world_id, _, content in DSA_QUESTIONS
+        if world_id in PENDING_WORLDS
+        for story in content.stories
+        if name_problems(story, KEEP_AS_USE)
+    }
+    assert {"tkf-redis-topk", "bs-bloch-overflow-bug", "lru-redis-approx-map"} <= flagged
+    # The two Cloudflare stories cite a page but their label has no read date yet (step 9d, world 9).
+    assert {"cs2-tle-hundred-ones-bug", "ws-aaa-redos-wrong"} <= flagged
