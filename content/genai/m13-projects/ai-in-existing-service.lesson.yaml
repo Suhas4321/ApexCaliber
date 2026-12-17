@@ -1,0 +1,259 @@
+id: genai-m13-ai-in-existing-service
+track: genai
+module: genai-m13
+title: 'Project: adding a model to an API that already works'
+summary: Add a model to a ticket API without breaking it. Keep the old rules as the fallback, use it when the call times out or the reply isn't an allowed label, and record where each label came from.
+tier: B
+level: builder
+position: 3
+minutes: 8
+prereqs: [genai-m4-ai-service-fastapi, backend-m8-timeouts-retries-backoff]
+as_of: 2026-12
+sources:
+- title: 'HTTPX docs, "Timeouts" (undated page, read 17 Dec 2026)'
+  url: https://www.python-httpx.org/advanced/timeouts/
+
+question: Your ticket API worked fine with keyword rules. You add a model to pick the label, and a slow reply leaves tickets with no label. What should happen when the model can't help?
+
+idea:
+  text: |-
+    When you add a model to an API that already works, the old code doesn't go away. It becomes the **fallback**, so every request still gets an answer.
+
+    Two things send a request to the fallback. The call can time out, which HTTPX reports by raising `TimeoutException`. Or the reply can be text your API can't use, such as a sentence where you expected one label.
+
+    So check the reply against the values you allow before you store it. Record where each answer came from, model or fallback, so you can see how often the model really helps.
+  figure:
+    kind: flow
+    alt: "The ticket goes to the model call. A timeout goes to the old rules. A reply goes to a check against the allowed labels: an allowed label is stored as from the model, and anything else goes to the old rules."
+    caption: Every path ends with a label the API allows.
+    motion: dot
+    nodes:
+    - {id: t, label: ticket}
+    - {id: call, label: model call, sub: with a timeout}
+    - {id: check, label: "allowed label?", sub: trim and lower}
+    - {id: rules, label: old rules, sub: the fallback}
+    - {id: out, label: stored label, sub: and its source, accent: true}
+    edges:
+    - {from: t, to: call}
+    - {from: call, to: rules, label: timed out}
+    - {from: call, to: check, label: reply}
+    - {from: check, to: out, label: "yes"}
+    - {from: check, to: rules, label: "no"}
+    - {from: rules, to: out}
+
+analogy:
+  text: |-
+    Think of a shop that adds a self-checkout next to the staffed till. When the machine jams or can't read an item, the customer goes to the till. Nobody leaves without paying because the machine failed.
+  breaks: A jammed machine is easy to see. A model reply can look fine and still be a label your system doesn't have, so you have to check it.
+
+example:
+  text: |-
+    The model call sits inside the endpoint with its own timeout. HTTPX raises `TimeoutException` after 5 seconds of network inactivity by default, so set a timeout that suits your endpoint.
+
+    The rules function is the code the endpoint ran before. It isn't deleted, only moved behind the model.
+  figure:
+    kind: code
+    alt: "An async endpoint that calls the model with a timeout. On TimeoutException it uses the old rules. If the cleaned reply is not an allowed label, it uses the old rules too. It stores the label with its source."
+    caption: The old rules stay as the fallback.
+    lang: python
+    code: |-
+      @app.post("/tickets")
+      async def create(t: Ticket):
+          try:
+              raw = await llm.label(t.text, timeout=2.0)
+              label = raw.strip().lower()
+              source = "model"
+          except httpx.TimeoutException:
+              label, source = rules(t.text), "rules: timeout"
+          if label not in LABELS:
+              label, source = rules(t.text), "rules: bad label"
+          return await save(t, label, source)
+
+visual:
+  intro: The worked program below labels three tickets with a scripted model. One reply is good, one call times out, and one reply is a sentence.
+  figure:
+    kind: table
+    alt: "The billing ticket gets billing from the model. The VPN ticket's call times out, so the rules give general. The printer ticket's reply is not an allowed label, so the rules give general."
+    caption: Each ticket gets an allowed label and a source.
+    tables:
+    - title: three tickets, one scripted model
+      columns: [ticket, label, source]
+      highlight: [source]
+      rows:
+      - cells: ["charged twice", "billing", "model"]
+      - cells: ["VPN drops", "general", "rules: timed out"]
+      - cells: ["printer jams", "general", "rules: not allowed"]
+  predict:
+  - prompt: The model replies "Hardware issue (probably)". What should the API store?
+    choices:
+    - The reply as it is, because the model knows best
+    - The old rules' label, because the reply isn't an allowed label
+    - Nothing, and return a 500 error
+    answer: 1
+    reveal: The API allows four labels. A sentence isn't one of them, so the fallback picks the label, and the source says why.
+  - prompt: A week of logs shows "rules" as the source for 40% of tickets. What does that tell you?
+    choices:
+    - The model is helping on every ticket
+    - The model is timing out or giving unusable replies often enough to look into
+    - The rules should be deleted
+    answer: 1
+    reveal: Recording the source is how you find out. A high fallback rate points you to the timeout setting or the prompt.
+
+real_life:
+  use: |-
+    This pattern fits any API where a model adds a guess on top of working code: tagging, routing, triage or ranking. The endpoint's promise to its callers stays the same, with or without the model.
+  story:
+    label: illustrative
+    text: |-
+      An IT team's ticket API waited on the model with no timeout of its own. On a slow afternoon tickets piled up unlabelled, and the night shift sorted them by hand.
+
+      The fix kept the old keyword rules as the fallback. The team also learned that a third of the model's labels had been sentences.
+
+engineer_note: Never let a model call be the only way your endpoint can answer. Keep the old path as the fallback and log which path each request took.
+
+checks:
+- prompt: Why check the model's reply against the allowed labels before storing it?
+  choices:
+  - A reply can be text your API can't use, such as a sentence
+  - Checking makes the model faster
+  - The model always returns invalid labels
+  answer: 0
+  explanation: The reply is free text. Only a value from your list is safe to store.
+- prompt: What does HTTPX do by default when a call goes quiet for too long?
+  choices:
+  - Waits forever
+  - Raises TimeoutException after 5 seconds of network inactivity
+  - Retries the call three times
+  answer: 1
+  explanation: The HTTPX Timeouts page says the default is to raise TimeoutException after 5 seconds of network inactivity.
+
+deck:
+- level: core
+  question: How do you add a model to an endpoint without breaking the endpoint?
+  weak: Call the model and return what it says.
+  s15: Keep the old code as the fallback. Use it when the call times out or the reply isn't a value you allow, and record which path answered.
+  s45: |-
+    Treat the model as an optional upgrade on top of code that already works. Call it with a timeout that suits the endpoint. Clean the reply and check it against the values your API accepts. On a timeout or an unusable reply, run the old code instead, so callers always get a valid answer. Store where each answer came from. That one field tells you how often the model really helps, and it shows a spike in timeouts or bad replies before users report it.
+  followup:
+    question: Should you retry the model call before falling back?
+    answer: Only if the endpoint's time budget allows it. One quick fallback often beats a retry that makes the caller wait twice as long.
+
+resources:
+- title: 'HTTPX docs, "Timeouts" (undated page, read 17 Dec 2026)'
+  url: https://www.python-httpx.org/advanced/timeouts/
+  kind: docs
+  level: builder
+  minutes: 5
+
+deeper:
+  summary: The four kinds of timeout in HTTPX.
+  minutes: 2
+  text: |-
+    HTTPX splits timeouts into four kinds. A connect timeout covers opening the connection, and a read timeout covers waiting for data.
+
+    A write timeout covers sending data, and a pool timeout covers waiting for a free connection from the pool. A model that goes quiet before sending the next piece of its reply hits the read timeout.
+
+format: v3.1
+worked_scenario:
+  domain: IT helpdesk ticket API
+  story:
+    label: illustrative
+    text: |-
+      An IT team's ticket API sorted tickets with a few keyword rules. The team added a model to pick the label, and the first slow reply left tickets with no label at all.
+
+      The program below labels three tickets. The model gets one right, times out on one, and answers the third with a label the API doesn't have.
+  goal: "Let the model label a ticket, but fall back to the old rules when the call times out or the reply isn't an allowed label."
+  code: |-
+    class TimeoutException(Exception):  # HTTPX raises this
+        pass
+
+    LABELS = ("billing", "access", "hardware", "general")
+
+    def rules(text):              # what the service did before AI
+        return "access" if "password" in text else "general"
+
+    def model(text):              # scripted replies: no live model
+        if "VPN" in text:
+            raise TimeoutException("no reply in 5 seconds")
+        if "printer" in text:
+            return "Hardware issue (probably)"
+        return "billing"
+
+    def triage(text):
+        try:
+            label = model(text).strip().lower()
+        except TimeoutException:
+            return [rules(text), "rules: model timed out"]
+        if label not in LABELS:
+            return [rules(text), "rules: label not allowed"]
+        return [label, "model"]
+
+    def main():
+        tickets = ["Charged twice in May", "VPN drops hourly",
+                   "printer jams on floor 3"]
+        return [triage(t) for t in tickets]
+
+  walkthrough:
+  - line: 1
+    note: "HTTPX raises `TimeoutException` when a call is slow. This class stands in for it, so the program runs without a network."
+  - line: 6
+    note: "The rules are the code that ran before the model. They stay as the fallback, so the endpoint still returns a label."
+  - line: 9
+    note: "The model is scripted: one reply is good, one times out, and one is a sentence instead of a label."
+  - line: 18
+    note: "The reply is cleaned before it is checked: spaces trimmed and lower case."
+  - line: 21
+    note: "A reply outside the allowed labels is never stored. The old rules pick the label instead."
+  - line: 23
+    note: "Each result says where the label came from, so the team can count how often the fallback runs."
+practice_scenario:
+  domain: podcast episode tagging
+  story:
+    label: illustrative
+    text: |-
+      A podcast app added a model that suggests tags for each new episode. Some episodes got tags that weren't in the app's list, and a timeout broke the upload page.
+  task: |-
+    Write `safe_tags(reply, allowed, limit)`. `reply` is the model's comma-separated text, or `None` when the call timed out.
+
+    Split the reply on commas, trim spaces and lower-case each tag. Keep only tags in `allowed`, drop repeats, and keep at most `limit`, in reply order. Return `[tags, "model"]`, or `[[], "fallback"]` when the call timed out or no tag is left.
+  function:
+    name: safe_tags
+    params: [reply, allowed, limit]
+  starter: |-
+    def safe_tags(reply, allowed, limit):
+        tags = [t.strip() for t in reply.split(",")]
+        return [tags[:limit], "model"]
+  tests:
+  - name: a clean reply
+    args: ["history, science", ["history", "science", "sport"], 3]
+    expected: [["history", "science"], "model"]
+  - name: mixed case, spaces and a repeat
+    args: [" Science ,HISTORY, science", ["history", "science", "sport"], 3]
+    expected: [["science", "history"], "model"]
+  - name: a tag that isn't allowed
+    args: ["science, aliens", ["history", "science", "sport"], 3]
+    expected: [["science"], "model"]
+  - name: more tags than the limit
+    args: ["history, science, sport", ["history", "science", "sport"], 2]
+    expected: [["history", "science"], "model"]
+  - name: the call timed out
+    args: [null, ["history", "science", "sport"], 3]
+    expected: [[], "fallback"]
+  - name: no allowed tag at all
+    args: ["Probably about aliens", ["history", "science", "sport"], 3]
+    expected: [[], "fallback"]
+  hints:
+  - "Check for `None` before you call `reply.split`."
+  - "Build the list in a loop, and skip a tag that is already in it or not in `allowed`."
+  solution: |-
+    def safe_tags(reply, allowed, limit):
+        if reply is None:
+            return [[], "fallback"]
+        tags = []
+        for raw in reply.split(","):
+            tag = raw.strip().lower()
+            if tag in allowed and tag not in tags:
+                tags.append(tag)
+        if not tags:
+            return [[], "fallback"]
+        return [tags[:limit], "model"]
