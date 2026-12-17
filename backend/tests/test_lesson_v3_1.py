@@ -357,3 +357,49 @@ def test_m2_practice_runs_bad_answers_are_results(client, slug, code):
     r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
     assert r.status_code == 200, r.text
     assert r.json()["passed"] is False
+
+
+# ── step 7d: backend M3 (dependencies and layers) in v3.1 ──
+
+LAYERS = CONTENT / "backend/m3-di-layers"
+M3_V3_1 = ["depends-tree", "yield-dependencies", "layers-router-service-repo", "pagination-filtering"]
+
+
+def _m3_result(slug: str):
+    return _plain(json.loads(trace_path(LAYERS / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_m3_worked_programs_end_with_the_results_the_lessons_describe():
+    # one lookup per request, a fresh cache per request
+    assert _m3_result("depends-tree") == [{"basket": "basket of rider-7", "audit": "audit by rider-7"}, 1, 2]
+    assert _m3_result("yield-dependencies") == [
+        200, 409, ["open", "commit", "close", "open", "rollback", "close"]]
+    assert _m3_result("layers-router-service-repo") == [{"event": "gig-1", "price": 30}, 409, {"detail": "sold out"}]
+    # OFFSET repeats post 4 after a new post arrives; the cursor does not
+    assert _m3_result("pagination-filtering") == {"page1": [5, 4], "offset_page2": [4, 3], "cursor_page2": [3, 2]}
+
+
+@pytest.mark.parametrize("slug", M3_V3_1)
+def test_m3_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((LAYERS / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("depends-tree", ""),                                                                          # empty code
+    ("yield-dependencies", "def first_stuck(statuses, pool_size, closes_in_finally):\n    return 'ü'"),  # non-ASCII
+    ("layers-router-service-repo", "def to_response(outcome):\n    return outcome['missing']"),    # raises KeyError
+    ("pagination-filtering", "def next_page(rows, after, limit):\n    return sorted(rows) + limit"),  # TypeError
+    ("depends-tree", "def run_counts(graph):\n    return {}"),                                    # wrong signature
+])
+def test_m3_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((LAYERS / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
