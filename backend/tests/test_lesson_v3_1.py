@@ -1011,8 +1011,9 @@ def test_genai_m3_the_rules_are_what_change_the_outcome():
     assert pre["questions"]("one") == []                                # one token, no question
     assert pre["questions"]("a b c") == [[["a"], "b"], [["a", "b"], "c"]]
     sft = _genai_retro_worked("m3-how-a-model-is-made", "sft")
-    tokens, graded = sft["to_tokens"]([["user", "Hi"]])
-    assert graded == [False, False, True]                               # only the end marker is graded
+    assert sft["to_tokens"]([["user", "Hi"]]) == [["<|user|>", "Hi"], [False, False]]  # no reply, nothing graded
+    tokens, graded = sft["to_tokens"]([["user", "A"], ["assistant", "B"], ["user", "C"], ["assistant", "D"]])
+    assert tokens.count("<|end|>") == 2 and sum(graded) == 4             # every reply closes with a graded end marker
     rl = _genai_retro_worked("m3-how-a-model-is-made", "rlhf-dpo")
     assert rl["chance_wins"](1.0, 1.0) == 0.5                           # equal scores, a coin toss
     assert rl["longer_share"]([["a", "bb"]]) == 0                       # a shorter winner is not counted
@@ -1050,7 +1051,7 @@ GENAI_RETRO_BAD = [
     ("m3-how-a-model-is-made", "pretraining", ""),                                          # empty code
     ("m3-how-a-model-is-made", "sft", "def curate(examples, outdated):\n    return [['çа', 'ü']]"),  # non-ASCII
     ("m3-how-a-model-is-made", "rlhf-dpo", "import math\ndef mean_pair_loss(scores, pairs):\n    return math.log(0)"),  # ValueError
-    ("m3-how-a-model-is-made", "pretraining", "def make_examples(tokens, context):\n    return tokens[context:] + 1"),  # TypeError
+    ("m3-how-a-model-is-made", "pretraining", "def make_examples(lines, context):\n    return lines[context:] + 1"),  # TypeError
     ("m3-how-a-model-is-made", "rlhf-dpo", "def mean_pair_loss(scores, pairs):\n    return scores['missing']"),  # KeyError
 ]
 
