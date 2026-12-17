@@ -108,7 +108,7 @@ edited each time a PR opens or a step finishes.
 | 9b-m11 | [#66](https://github.com/Suhas4321/ApexCaliber/pull/66) `feat/phase8-dbms-m11` | `feat/phase8-dbms-m10` | ready |
 | 9b-m12 | [#67](https://github.com/Suhas4321/ApexCaliber/pull/67) `feat/phase8-dbms-m12` | `feat/phase8-dbms-m11` | ready |
 | 9b-sql-core | [#68](https://github.com/Suhas4321/ApexCaliber/pull/68) `feat/phase8-dbms-sql-core` | `feat/phase8-dbms-m12` | ready |
-| 9b-sql-analytical | DBMS SQL problems PR (number in the Overnight PR list) `feat/phase8-dbms-sql-analytical` | `feat/phase8-dbms-sql-core` | ready |
+| 9b-sql-analytical | [#69](https://github.com/Suhas4321/ApexCaliber/pull/69) `feat/phase8-dbms-sql-analytical` | `feat/phase8-dbms-sql-core` | ready |
 | 9c-w13 | Python and Data w13 PR (number in the Overnight PR list) `feat/phase8-python-data-w13` | `feat/phase8-dbms-sql-analytical` | ready |
 
 ## Log
@@ -184,3 +184,4 @@ edited each time a PR opens or a step finishes.
 - Should practice-scenario runs count toward mastery? Today they are not recorded (ASSUMED for Phase 5).
 - Gen AI lab stories name WisdomBot, Drizz and FitLabs, and state percentages like "99.95% uptime" with no source. Keep them as your own resume examples, or relabel them as illustrative and drop the numbers? (THEN 8d)
 - Turn the browser runner on for the hosted site? Today both `/run` and `/browser-run` answer 503 there. A browser pass can be faked, so on the hosted site it would mark practice done without proving it.
+- 18:37 UTC 17 Dec: Analytical SQL PR #69 opened, base `feat/phase8-dbms-sql-core`, ready (pytest 985 passed). Python and Data worlds 13 to 16 built and code-reviewed.
