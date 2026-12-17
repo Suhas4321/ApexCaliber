@@ -241,3 +241,111 @@ practice:
   labs:
     transfer: lab-ratelimit-algos-apikey
     review: lab-ratelimit-pr-iot
+format: v3.1
+worked_scenario:
+  domain: public weather API
+  story:
+    label: illustrative
+    text: |-
+      A public weather API allowed 3 requests per 10 seconds per key, counted in fixed clock windows. A hobby app sent 3 requests just before a window ended and 3 just after, so the API saw twice the limit in two seconds.
+
+      The program below sends the same six requests through a fixed window, a token bucket and a sliding log.
+  goal: "Six requests at 9 s and 11 s against a limit of 3 per 10 s, through three limiters."
+  code: |-
+    ARRIVALS = [9, 9, 9, 11, 11, 11]    # seconds; limit 3 per 10 s
+    def fixed_window(limit=3, window=10):
+        counts, codes = {}, []
+        for t in ARRIVALS:
+            slot = t // window             # resets at 0, 10, 20...
+            counts[slot] = counts.get(slot, 0) + 1
+            codes.append(200 if counts[slot] <= limit else 429)
+        return codes
+
+    def token_bucket(capacity=3, rate=0.5):
+        tokens, last, codes = capacity, 0, []
+        for t in ARRIVALS:
+            tokens = min(capacity, tokens + (t - last) * rate)
+            last = t                       # lazy refill, no timer
+            ok = tokens >= 1
+            tokens -= 1 if ok else 0
+            codes.append(200 if ok else 429)
+        return codes
+
+    def sliding_log(limit=3, window=10):
+        log, codes = [], []
+        for t in ARRIVALS:
+            log = [s for s in log if s > t - window]  # drop old
+            ok = len(log) < limit                 # ZCARD
+            log += [t] if ok else []              # ZADD
+            codes.append(200 if ok else 429)
+        return codes
+
+    def main():
+        return {"fixed window": fixed_window(),
+                "token bucket": token_bucket(),
+                "sliding log": sliding_log()}
+
+  walkthrough:
+  - line: 1
+    note: "Three requests at 9 s and three at 11 s: two seconds apart, but on either side of the 10 s window edge."
+  - line: 5
+    note: "`t // window` puts 9 s in window 0 and 11 s in window 1. Each window counts only 3, so all 6 pass."
+  - line: 13
+    note: "The bucket refills lazily: 2 s at 0.5 tokens per second adds 1 token at 11 s, so one more request passes. No timer runs between requests."
+  - line: 23
+    note: "The log keeps only times inside the last 10 s, like `ZREMRANGEBYSCORE`. At 11 s the three at 9 s still count, so all three are refused."
+  - line: 30
+    note: "In two seconds the fixed window lets 6 requests through, the token bucket 4 and the sliding log 3."
+practice_scenario:
+  domain: postcode lookup API
+  story:
+    label: illustrative
+    text: |-
+      A postcode lookup service limits how often each delivery form can call it. The limit has to hold over any stretch of `window` seconds, not only clock windows.
+  task: |-
+    Write `admit(times, limit, window)`, which returns `200` or `429` for each request time in `times`, in order.
+
+    A request gets `200` when fewer than `limit` admitted requests have a time greater than `time - window`. Refused requests are not logged, so they never count.
+  function:
+    name: admit
+    params: [times, limit, window]
+  starter: |-
+    def admit(times, limit, window):
+        log, codes = [], []
+        for t in times:
+            log = [s for s in log if s > t - window]
+            codes.append(200 if len(log) < limit else 429)
+            log.append(t)
+        return codes
+  tests:
+  - name: within the limit
+    args: [[0, 1, 2], 3, 10]
+    expected: [200, 200, 200]
+  - name: the fourth in a window is refused
+    args: [[0, 1, 2, 3], 3, 10]
+    expected: [200, 200, 200, 429]
+  - name: the window slides
+    args: [[0, 1, 2, 10], 3, 10]
+    expected: [200, 200, 200, 200]
+  - name: refused requests don't count
+    args: [[0, 0, 5, 5, 10], 2, 10]
+    expected: [200, 200, 429, 429, 200]
+  - name: the fixed-window edge
+    args: [[9, 9, 9, 11, 11, 11], 3, 10]
+    expected: [200, 200, 200, 429, 429, 429]
+  - name: no requests
+    args: [[], 3, 10]
+    expected: []
+  hints:
+  - "Drop logged times at or before `time - window` before you count."
+  - "Append the time only when the request gets `200`."
+  solution: |-
+    def admit(times, limit, window):
+        log, codes = [], []
+        for t in times:
+            log = [s for s in log if s > t - window]
+            ok = len(log) < limit
+            if ok:
+                log.append(t)
+            codes.append(200 if ok else 429)
+        return codes
