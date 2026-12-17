@@ -176,3 +176,117 @@ deeper:
     A prompt cache matches a prefix: everything from the start up to a point. If you put the user's question or a timestamp before the long instructions, the prefix changes on every call and nothing is reused.
 
     So order prompts from most stable to least stable: tool definitions, system instructions, reference documents, conversation history, then the new question.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: support bot prompt cache
+  story:
+    label: illustrative
+    text: |-
+      Take the support bot from this lesson's example. It sends a 6,000-token prefix with every question. Seven questions arrive at made-up minutes, with one quiet gap of 7 minutes.
+
+      The program prices the prefix with and without Anthropic's caching rates from the lesson. Then it times one streamed reply. Prices are in "token units" at the normal input price, and no API is called.
+  goal: Price a cached prefix across seven calls, including one cache expiry, and compare time to first token with total time for a streamed reply.
+  code: |-
+    PREFIX = 6000          # tokens sent before every question
+    WRITE, READ = 1.25, 0.1  # Anthropic's rates from the lesson
+    TTL = 5                # minutes, refreshed by each use
+    CALLS = [0, 1, 2, 4, 8, 15, 16]  # made-up minutes
+
+    def prefix_cost(times, cached):
+        cost, last = 0.0, None
+        for t in times:
+            if not cached:
+                cost += PREFIX
+            elif last is not None and t - last <= TTL:
+                cost += PREFIX * READ   # a hit; the cache lives on
+            else:
+                cost += PREFIX * WRITE  # first call, or expired
+            last = t
+        return round(cost)
+
+    def reply_times(prompt_ms, out_tokens, ms_per_token):
+        first = prompt_ms + ms_per_token  # what streaming shows
+        total = prompt_ms + out_tokens * ms_per_token
+        return [first, total]
+
+    def main():
+        plain = prefix_cost(CALLS, cached=False)
+        cached = prefix_cost(CALLS, cached=True)
+        times = reply_times(400, 300, 20)  # made-up timings
+        return [plain, cached, times]
+  walkthrough:
+  - line: 12
+    note: Each call within 5 minutes of the last one reads the cache at 0.1 times the price and keeps it alive. This program counts exactly 5 minutes as a hit.
+  - line: 14
+    note: The first call writes the cache at 1.25 times. The 7-minute gap from minute 8 to 15 lets it expire, so it is written again.
+  - line: 19
+    note: Streaming shows the first token after the prompt is read. The rest arrive one at a time.
+  - line: 27
+    note: 'The prefix costs 42,000 units plain against 18,000 cached. The first words show at 420 ms; the reply ends at 6,400 ms.'
+practice_scenario:
+  domain: travel FAQ answer cache
+  story:
+    label: illustrative
+    text: |-
+      A travel FAQ bot caches whole answers, so a repeated question skips the model. This lesson's story shows the trap: one country's refund rules were served to a user from another country.
+
+      Write the cache plan with the country in the key, and never cache personal questions.
+  task: |-
+    Write `cache_plan(requests)`. Each request is `[country, question, personal]`. Go through them in order and return `[model_calls, cache_hits]`.
+
+    A personal request always calls the model and is never stored. Any other request uses a key made of the country in lower case and the question in lower case. In the question, first drop a final `?`, then make each run of whitespace a single space and remove outer whitespace.
+
+    A key seen before is a cache hit. Otherwise the model is called and the key is stored.
+  function:
+    name: cache_plan
+    params: [requests]
+  starter: |-
+    def cache_plan(requests):
+        seen, calls, hits = [], 0, 0
+        for country, question, personal in requests:
+            if question in seen:
+                hits += 1
+            else:
+                seen.append(question)
+                calls += 1
+        return [calls, hits]
+  tests:
+  - name: the same question twice is one call and one hit
+    args: [[["FR", "Can I get a refund?", false], ["FR", "Can I get a refund?", false]]]
+    expected: [1, 1]
+  - name: the same question from two countries is two calls
+    args: [[["FR", "Can I get a refund?", false], ["DE", "Can I get a refund?", false]]]
+    expected: [2, 0]
+  - name: case, spaces, tabs and the final ? don't matter
+    args: [[["fr", "Can I\tget a refund ?", false], ["FR", " can i get a refund ", false]]]
+    expected: [1, 1]
+  - name: personal questions always call the model
+    args: [[["FR", "Where is my booking?", true], ["FR", "Where is my booking?", true]]]
+    expected: [2, 0]
+  - name: a personal question never fills the cache
+    args: [[["FR", "Opening hours?", true], ["FR", "Opening hours?", false]]]
+    expected: [2, 0]
+  - name: no requests
+    args: [[]]
+    expected: [0, 0]
+  hints:
+  - question.removesuffix("?") drops a final "?" and leaves any other "?" alone.
+  - '" ".join(text.split()) turns every run of whitespace into one space and drops the outer ones.'
+  - Check personal first, and skip both the lookup and the store for it.
+  solution: |-
+    def cache_plan(requests):
+        seen, calls, hits = set(), 0, 0
+        for country, question, personal in requests:
+            if personal:
+                calls += 1
+                continue
+            text = question.lower().removesuffix("?")
+            key = (country.lower(), " ".join(text.split()))
+            if key in seen:
+                hits += 1
+            else:
+                seen.add(key)
+                calls += 1
+        return [calls, hits]
