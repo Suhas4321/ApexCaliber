@@ -617,3 +617,56 @@ def test_m7_practice_runs_bad_answers_are_results(client, slug, code):
     r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
     assert r.status_code == 200, r.text
     assert r.json()["passed"] is False
+
+
+RATE = CONTENT / "backend/m8-rate-limiting"
+M8_V3_1 = ["rate-limit-algorithms", "redis-rate-limiter", "locks-leases-fencing",
+           "timeouts-retries-backoff"]
+
+
+def _m8_result(slug: str):
+    return _plain(json.loads(trace_path(RATE / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_m8_worked_programs_end_with_the_results_the_lessons_describe():
+    # 3 at 9 s and 3 at 11 s, limit 3 per 10 s: 6, 4 and 3 get through
+    assert _m8_result("rate-limit-algorithms") == {
+        "fixed window": [200] * 6,
+        "token bucket": [200, 200, 200, 200, 429, 429],
+        "sliding log": [200, 200, 200, 429, 429, 429]}
+    assert _m8_result("redis-rate-limiter") == {
+        "get then set": 10, "incr": 3, "at 61 s": 200, "at 61 s, expire lost": 429}
+    assert _m8_result("locks-leases-fencing") == {
+        "no fencing": ["written", "written", "deleted", "from a", "free"],
+        "fenced": ["written", "rejected", "kept", "from b", "held"]}
+    assert _m8_result("timeouts-retries-backoff") == [
+        {"status": 422, "attempts": 1, "waits ms": []},
+        {"status": 200, "attempts": 3, "waits ms": [60, 155]},
+        {"status": "timeout", "attempts": 1, "waits ms": []},
+        0]
+
+
+@pytest.mark.parametrize("slug", M8_V3_1)
+def test_m8_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((RATE / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("rate-limit-algorithms", ""),                                                   # empty code
+    ("locks-leases-fencing", "def accepted(writes):\n    return ['受理']"),               # non-ASCII
+    ("redis-rate-limiter", "def send_codes(requests, limit, window):\n    return requests + 1"),  # TypeError
+    ("timeouts-retries-backoff", "def attempts_sent(calls, max_tries, budget):\n    return 1 / 0"),  # ZeroDivisionError
+    ("rate-limit-algorithms", "def admit(times, limit, window)\n    return []"),   # SyntaxError
+])
+def test_m8_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((RATE / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
