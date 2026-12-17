@@ -150,3 +150,106 @@ deeper:
     InstructGPT (Ouyang et al., 2022) started with exactly this step: labellers wrote demonstrations of the desired behaviour, and GPT-3 was fine-tuned on them with supervised learning. Preference tuning came after, as the next lesson shows.
 
     Fine-tuning code often counts the loss only on the answer tokens, not the prompt. The model still reads the prompt, but it is graded only on what it should write.
+format: v3.1
+worked_scenario:
+  domain: support chat fine-tuning
+  story:
+    label: illustrative
+    text: |-
+      Take the support team from this lesson's real-life story, fine-tuning an open model on their transcripts. Each transcript becomes one stream of tokens with role markers, and only the answer is graded.
+
+      The markers are made up, as in the lesson, and words stand in for tokens.
+  goal: Turn one support chat into training tokens, and mark which tokens the model is graded on.
+  code: |-
+    # made-up markers; each model family has its own
+    MARKERS = {"user": "<|user|>",
+               "assistant": "<|assistant|>"}
+    END = "<|end|>"
+
+    def to_tokens(chat):
+        tokens = []
+        graded = []
+        for role, text in chat:
+            tokens.append(MARKERS[role])
+            graded.append(False)
+            for word in text.split():
+                tokens.append(word)
+                graded.append(role == "assistant")
+            if role == "assistant":
+                tokens.append(END)
+                graded.append(True)
+        return [tokens, graded]
+
+    def main():
+        chat = [
+            ["user", "Where is my order?"],
+            ["assistant", "It ships today."],
+        ]
+        tokens, graded = to_tokens(chat)
+        answer = [t for t, g in zip(tokens, graded) if g]
+        return [" ".join(tokens), answer, len(answer), len(tokens)]
+  walkthrough:
+  - line: 10
+    note: Each turn starts with its role marker, so the model can tell who is speaking.
+  - line: 14
+    note: Only the assistant's words are graded. The model still reads the question, but is not graded on writing it.
+  - line: 16
+    note: Each assistant turn closes with the end marker, which is graded too, so the model learns when to stop.
+  - line: 25
+    note: The chat becomes 10 tokens, with its role markers and one end marker.
+  - line: 26
+    note: The model is graded on 4 of them, "It ships today." and the end marker.
+practice_scenario:
+  domain: HR policy assistant
+  story:
+    label: illustrative
+    text: |-
+      An HR team collects example answers to fine-tune a policy assistant. Some old answers quote a leave rule that has changed, and some examples were pasted in twice.
+
+      SFT copies its examples, errors included, so the data is cleaned first.
+  task: |-
+    Write `curate(examples, outdated)`. Each example is `[prompt, answer]`. Drop an example if its answer contains any phrase in `outdated`, ignoring upper and lower case.
+
+    Also drop an example that repeats an earlier kept example exactly. Return the kept examples in their original order.
+  function:
+    name: curate
+    params: [examples, outdated]
+  starter: |-
+    def curate(examples, outdated):
+        kept = []
+        for prompt, answer in examples:
+            if any(phrase in answer for phrase in outdated):
+                continue
+            kept.append([prompt, answer])
+        return kept
+  tests:
+  - name: the old rule is dropped
+    args: [[["Leave?", "You get 10 days."], ["Leave?", "You get 15 days."]], ["10 days"]]
+    expected: [["Leave?", "You get 15 days."]]
+  - name: case does not matter
+    args: [[["Leave?", "You get 10 DAYS."]], ["10 days"]]
+    expected: []
+  - name: an exact repeat is dropped
+    args: [[["a", "x"], ["a", "x"], ["a", "y"]], []]
+    expected: [["a", "x"], ["a", "y"]]
+  - name: case does not matter in other languages either
+    args: [[["¿Permiso?", "Tienes 10 DÍAS."], ["¿Permiso?", "Tienes 15 días."]], ["10 días"]]
+    expected: [["¿Permiso?", "Tienes 15 días."]]
+  - name: no examples
+    args: [[], ["10 days"]]
+    expected: []
+  hints:
+  - Compare answer.lower() with phrase.lower(), so "10 DAYS" matches "10 days".
+  - Before keeping an example, check whether the same [prompt, answer] is already in kept.
+  - Check the outdated phrases first, then the repeat, then append.
+  solution: |-
+    def curate(examples, outdated):
+        kept = []
+        for prompt, answer in examples:
+            text = answer.lower()
+            if any(phrase.lower() in text for phrase in outdated):
+                continue
+            if [prompt, answer] in kept:
+                continue
+            kept.append([prompt, answer])
+        return kept

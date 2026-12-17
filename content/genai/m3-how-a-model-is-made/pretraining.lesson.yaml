@@ -159,3 +159,112 @@ deeper:
     The training loss is the average of −log(chance given to the real next token). A guess that gave the real token 50% costs about 0.69; one that gave it 1% costs about 4.6. Lowering this number across trillions of tokens is the whole objective.
 
     Data is deduplicated because repeated text gets memorised and over-weighted. LLaMA's table lists how many passes (epochs) each source got: about 1.1 for the web crawl, but about 2.4 for Wikipedia and 2.2 for books, so higher-quality text is deliberately seen more than once.
+format: v3.1
+worked_scenario:
+  domain: coding assistant training text
+  story:
+    label: illustrative
+    text: |-
+      Take the coding assistant from this lesson's story, which kept suggesting an old API. Here its training text is shrunk to four made-up lines, where the old call appears three times and the new one once.
+
+      The toy model only looks at the last word. It shows why a model leans towards what it read most.
+  goal: Turn four lines into free practice questions, count which word follows "call", and see the loss for each answer.
+  code: |-
+    import math
+
+    DOCS = ["call fetch_v1 to load", "call fetch_v1 to read",
+            "call fetch_v1 to save", "call fetch_v2 to load"]
+
+    def questions(line):
+        tokens = line.split()
+        pairs = []
+        for i in range(1, len(tokens)):
+            pairs.append([tokens[:i], tokens[i]])
+        return pairs
+
+    def train(docs):
+        counts = {}
+        for line in docs:
+            for context, answer in questions(line):
+                seen = counts.setdefault(context[-1], {})
+                seen[answer] = seen.get(answer, 0) + 1
+        return counts
+
+    def chance(counts, word, answer):
+        seen = counts[word]
+        return seen.get(answer, 0) / sum(seen.values())
+
+    def main():
+        total = sum(len(questions(line)) for line in DOCS)
+        model = train(DOCS)
+        old = chance(model, "call", "fetch_v1")
+        new = chance(model, "call", "fetch_v2")
+        losses = [round(-math.log(p), 2) for p in (old, new)]
+        return [total, round(old * 100), losses]
+  walkthrough:
+  - line: 10
+    note: Each token after the first is the answer to one question, so a 4-token line gives 3. No one labels anything.
+  - line: 18
+    note: Training here is counting which word followed which. Watch counts fill in as each question is read.
+  - line: 26
+    note: The four lines give 12 free questions in all.
+  - line: 28
+    note: After "call", fetch_v1 has a 75% chance, only because the old call is more common in the text.
+  - line: 29
+    note: fetch_v2 gets the other 25%. The new call is just as correct, but it was read once.
+  - line: 30
+    note: The loss is −log(chance of the real token). If the real answer is fetch_v1 it is 0.29; if it is fetch_v2, 1.39.
+practice_scenario:
+  domain: song lyric autocomplete
+  story:
+    label: illustrative
+    text: |-
+      A lyrics app trains a small model to suggest the next word. The model reads only a few words back, and each line of a song is trained on its own.
+
+      Write the function that turns a song's lines into training questions.
+  task: |-
+    Write `make_examples(lines, context)`. Each line is a list of tokens. In every line, each token after the first is the answer to one question.
+
+    Its context is the tokens just before it in the same line, at most `context` of them, keeping the most recent ones. A question never reaches back into an earlier line.
+
+    Return a list of `[context_tokens, answer]` pairs, in order. `context` is always at least 1.
+  function:
+    name: make_examples
+    params: [lines, context]
+  starter: |-
+    def make_examples(lines, context):
+        tokens = []
+        for line in lines:
+            tokens.extend(line)
+        examples = []
+        for i in range(1, len(tokens)):
+            examples.append([tokens[:i], tokens[i]])
+        return examples
+  tests:
+  - name: one line, a wide enough window
+    args: [[["The", "cat", "sat"]], 2]
+    expected: [[["The"], "cat"], [["The", "cat"], "sat"]]
+  - name: a one-word window
+    args: [[["a", "b", "c", "d"]], 1]
+    expected: [[["a"], "b"], [["b"], "c"], [["c"], "d"]]
+  - name: lines do not run into each other
+    args: [[["la", "la"], ["oh", "no"]], 3]
+    expected: [[["la"], "la"], [["oh"], "no"]]
+  - name: short and empty lines give no questions
+    args: [[["Hi"], []], 2]
+    expected: []
+  - name: no lines
+    args: [[], 2]
+    expected: []
+  hints:
+  - Loop over the lines and build the questions for each line on its own, so no context crosses a line break.
+  - In each line, start at the second token, because the first has nothing before it.
+  - Keep only the last `context` tokens before position i, for example from max(0, i - context).
+  solution: |-
+    def make_examples(lines, context):
+        examples = []
+        for line in lines:
+            for i in range(1, len(line)):
+                start = max(0, i - context)
+                examples.append([line[start:i], line[i]])
+        return examples
