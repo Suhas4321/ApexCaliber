@@ -46,7 +46,17 @@ export interface StreakStats {
  * A day counts towards the streak when you ran any code. One missed day in any 7 is covered by a
  * free streak freeze (slack keeps people going better than a strict chain).
  */
-export function computeStreak(events: ActivityEvent[], now = new Date()): StreakStats {
+/** From the study timer (GET /api/study/summary): its first IST day and the days with 25+ minutes. */
+export interface TimerStreak {
+  firstDay: string | null
+  days: Set<string>
+}
+
+/**
+ * Owner decision, 17 Dec 2026: from the first day the study timer ran, a day counts once it has 25
+ * active minutes. Days before keep the old rule (any run), and the first timer day counts under either.
+ */
+export function computeStreak(events: ActivityEvent[], now = new Date(), timer?: TimerStreak): StreakStats {
   const byDay = new Map<string, DayStat>()
   for (const e of events) {
     const k = dayKey(new Date(e.t))
@@ -56,7 +66,12 @@ export function computeStreak(events: ActivityEvent[], now = new Date()): Streak
     if (e.kind === 'solve' && e.passed) s.solves++
     byDay.set(k, s)
   }
-  const active = (d: Date) => (byDay.get(dayKey(d))?.runs ?? 0) > 0
+  const ran = (k: string) => (byDay.get(k)?.runs ?? 0) > 0
+  const active = (d: Date) => {
+    const k = dayKey(d)
+    if (!timer?.firstDay || k < timer.firstDay) return ran(k)
+    return timer.days.has(k) || (k === timer.firstDay && ran(k))
+  }
   const today = byDay.get(dayKey(now)) ?? { runs: 0, points: 0, solves: 0 }
 
   const streakEndingAt = (end: Date) => {
@@ -82,7 +97,7 @@ export function computeStreak(events: ActivityEvent[], now = new Date()): Streak
 
   // best streak over all history (same freeze rule)
   let best = cur.count
-  const keys = [...byDay.keys()].sort()
+  const keys = [...byDay.keys(), ...(timer?.days ?? [])].sort()
   if (keys.length) {
     const first = new Date(keys[0] + 'T12:00:00+05:30')
     for (let d = new Date(first); d <= now; d = addDays(d, 1)) {
@@ -98,7 +113,7 @@ export function computeStreak(events: ActivityEvent[], now = new Date()): Streak
     atRisk,
     freezesUsed: cur.freezes,
     nextMilestone: MILESTONES.find((m) => m > cur.count) ?? null,
-    totalDays: [...byDay.values()].filter((s) => s.runs > 0).length,
+    totalDays: [...new Set(keys)].filter((k) => active(new Date(k + 'T12:00:00+05:30'))).length,
   }
 }
 

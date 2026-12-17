@@ -421,3 +421,51 @@ class DsChapterOut(BaseModel):
     title: str
     lesson_count: int
     lessons: list[str]
+
+
+# --- Study timer (A2) ---
+
+class StudyBeatIn(BaseModel):
+    minute_start: datetime  # UTC; any seconds are dropped
+    active_seconds: int = Field(ge=0, le=60)
+    client_id: str = Field(min_length=1, max_length=64)
+    track: str = Field(min_length=1, max_length=32)
+    lesson_id: str | None = Field(default=None, max_length=128)
+    question_slug: str | None = Field(default=None, max_length=128)
+
+
+class StudyBeatsIn(BaseModel):
+    beats: list[StudyBeatIn] = Field(max_length=500)
+
+
+class StudyBeatRejected(BaseModel):
+    index: int
+    reason: Literal["future", "too_old", "unknown_track", "day_cap"]
+
+
+class StudyBeatsOut(BaseModel):
+    accepted: int
+    rejected: list[StudyBeatRejected]
+
+
+class StudyDayOut(BaseModel):
+    date: str
+    total_seconds: int
+    by_track: dict[str, int]
+
+
+class StudyItemOut(BaseModel):
+    track: str
+    item: str
+    seconds: int
+
+
+class StudySummaryOut(BaseModel):
+    timezone: str
+    today: StudyDayOut
+    days: list[StudyDayOut]
+    by_track: dict[str, int]
+    top_items: list[StudyItemOut]
+    # A6: the first IST day the timer recorded time, and every day with 25+ minutes (all time).
+    streak_first_day: str | None
+    streak_days: list[str]

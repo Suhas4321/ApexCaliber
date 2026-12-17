@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.auth import LOCAL_USER_ID
-from app.models import Draft, InterviewOutcome, Lesson, LessonProgress, PatternGuess, PitchNote, PrepChoice, Progress, Question, Submission, utcnow
+from app.models import Draft, InterviewOutcome, Lesson, LessonProgress, PatternGuess, PitchNote, PrepChoice, Progress, Question, StudyMinute, Submission, utcnow
 from app.services.learning_paths import carried_progress, lesson_aliases
 
 log = logging.getLogger(__name__)
@@ -33,7 +33,11 @@ USER_TABLES = {
     "prep_choice": PrepChoice,
     "interview_outcome": InterviewOutcome,
     "pattern_guess": PatternGuess,
+    "study_minutes": StudyMinute,
 }
+# Added after format 1 shipped: a backup made before it has no such key, and restoring that
+# backup must keep the study time already in the database instead of wiping it.
+KEEP_WHEN_ABSENT = {"study_minutes"}
 
 
 def _row_to_dict(row) -> dict:
@@ -111,9 +115,13 @@ def import_user_data(session: Session, data: dict) -> dict[str, int]:
 
     counts: dict[str, int] = {}
     # Delete children first (all reference questions only, so order among them doesn't matter).
-    for model in USER_TABLES.values():
+    for name, model in USER_TABLES.items():
+        if name in KEEP_WHEN_ABSENT and name not in tables:
+            continue
         session.execute(delete(model).where(model.user_id == LOCAL_USER_ID))
     for name, model in USER_TABLES.items():
+        if name in KEEP_WHEN_ABSENT and name not in tables:
+            continue
         if name == "lesson_progress":
             rows = [r for r in _with_new_lesson_ids(session, tables.get(name, [])) if r.get("lesson_id") in known_lessons]
         elif "question_slug" in model.__table__.columns:

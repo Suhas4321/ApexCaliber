@@ -54,3 +54,16 @@ test('heatmap ends on the Saturday of the IST week and contains today', () => {
   assert.ok(keys.includes('2025-03-16'))
   assert.equal(new Set(keys).size, 14, 'no day repeats or is skipped')
 })
+
+// A6: from the first study-timer day, a day needs 25 active minutes; earlier days keep the old rule.
+test('streak rule: old days by runs, timer days by 25 minutes, first timer day by either', () => {
+  const now = new Date('2025-06-05T14:00:00Z') // 19:30 IST, 5 Jun
+  const run = (day) => ({ t: Date.parse(`2025-06-0${day}T05:00:00Z`), kind: 'drill', passed: true })
+  const events = [run(1), run(2), run(3), run(5)]
+  const timer = { firstDay: '2025-06-03', days: new Set(['2025-06-04']) }
+  const s = computeStreak(events, now, timer)
+  assert.equal(s.atRisk, true, 'day 5 has a run but under 25 timer minutes, so today is not done yet')
+  assert.equal(s.current, 4) // days 4, 3 (first timer day, by its run), 2, 1
+  assert.equal(s.totalDays, 4)
+  assert.equal(computeStreak(events, now).atRisk, false, 'without the timer the old rule is unchanged: a run is enough')
+})

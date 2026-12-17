@@ -75,6 +75,18 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.11 Study timer A2 to A6 (17 Dec), stacked on A1
+
+Branch `feat/study-timer`, PR into `fix/a1-ist-day-boundary` (merge that first), not merged. Owner decisions taken in chat 17 Dec: a small versioned migration module (`backend/app/migrations.py`, upgrade + downgrade, no Alembic); time from monotonic timestamps, a gap over 5 s never counts.
+
+- Table `study_minutes` (one row per UTC minute, tab, track, lesson/question), made by migration `0001_study_minutes`, not `create_all`. Downgrade: `python -m app.migrations downgrade 0001_study_minutes --yes` (drops only timer data).
+- API `POST /api/study/beats` (keeps the larger value on retry, 60 s per user per minute, rejects rows >10 min ahead, >7 days old, unknown track, or past 16 h in an IST day) and `GET /api/study/summary?days=1..90`.
+- Backup includes `study_minutes`; restoring an older backup keeps them.
+- Engine `frontend/src/lib/studyTimer.ts` (pure, fake-clock tests), browser hook `useStudyTimer.ts`, header chip `StudyTimerChip.tsx`, /progress section `learn/StudyTimeSection.tsx`.
+- Streak: from a learner's first timer day, a day counts at 25 active minutes (`backend/app/services/study_streak.py`, `streak.ts`); earlier days keep the old rule.
+- **Checked:** browser on a scratch DB (localhost): counting, sync to the server, pause kept after reload and across routes, keyboard open/resume/Escape, 390 px / 768 px / 1024 px, light and dark, every panel control 44 px on phones.
+- **Not checked:** Safari, Firefox, a real phone, real laptop sleep, two real devices. "Watching something play" needs trace players and simulators to dispatch `apex:study-playing`; none does yet. Lines traced per track (plan § 5) not built.
+
 ### 4.10 Study timer: day boundary fix (A1, 17 Dec)
 
 Plan: the Claude Doc "ApexCaliber: book vs syllabus, and a study timer" (section 7, Part A). Owner chose 2 PRs: this day fix alone, then the whole timer (A2 to A6) stacked on it. `backend/app/routers/stats.py` named "today" and every activity day in UTC, so a session between 00:00 and 05:29 IST landed on the day before; `frontend/src/lib/streak.ts` and `userStats.ts` used the machine's zone. Both now use the Asia/Kolkata day (`backend/app/services/app_day.py`; `Intl` with `timeZone` in `streak.ts`). Red tests first (`backend/tests/test_day_boundary.py`, `frontend/tests/day-boundary.test.mjs`), then the fix. Branch `fix/a1-ist-day-boundary`, PR into `main`, not merged.
@@ -478,3 +490,4 @@ Owner chose option A: the 6 star problems replace 6 non-warm-up problems (`set-m
 - 17 Dec 2026 · Claude · PR 17 phone check on a scratch DB: all 54 backend lessons have no sideways scroll; 4 simulators work; 27 old ids open live lessons. Rule 2 gap fixed: lifecycle "Reveal the answer" (38 lessons) and the Gen AI tool-loop simulator (segment buttons, checkbox) were under 44 px; now 44 px under 520 px.
 - 17 Dec 2026 · Claude · Fixes for Antigravity's review of main (branch fix/antigravity-findings): rule 6 in two simulators (os-m2-scheduling quantum shows "Not used" off Round Robin; genai-m6-tool-calling-loop approval select shows "Nobody is asked" when approval is off), rule 2 (.cv-attn__word 44 px on phones), and the lab scenario time limit 3 s to 5 s (write-skew lab failed once in 12 under 12x CPU load; infinite-loop stop still tested). Checked on .venv313: lab harness + lab tests 81 passed; tsc clean; 390 px browser check of all three lessons, no sideways scroll. Rules 1-5 and 7: not affected / done. Not merged.
 - 17 Dec 2026 · Claude · Study timer A1: one day boundary (Asia/Kolkata) in stats.py, streak.ts and userStats.ts; red test committed before the fix. Branch `fix/a1-ist-day-boundary`, PR into `main`, not merged.
+- 17 Dec 2026 · Claude · Study timer A2 to A6 on `feat/study-timer` (stacked on A1): table + migration, API, engine, header chip, /progress section, 25-minute streak rule. `/code-review`: 7 findings, 6 fixed in code, this doc entry fixes the 7th. Browser-checked on a scratch DB. PR not merged.
