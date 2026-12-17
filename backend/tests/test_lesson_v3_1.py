@@ -670,3 +670,61 @@ def test_m8_practice_runs_bad_answers_are_results(client, slug, code):
     r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
     assert r.status_code == 200, r.text
     assert r.json()["passed"] is False
+
+
+QUEUES = CONTENT / "backend/m9-background-queues"
+M9_V3_1 = ["background-tasks-202", "durable-execution", "retries-dlq-at-least-once",
+           "transactional-outbox"]
+
+
+def _m9_result(slug: str):
+    return _plain(json.loads(trace_path(QUEUES / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def test_m9_worked_programs_end_with_the_results_the_lessons_describe():
+    # the durable job goes pending -> done; the in-process one is lost on restart
+    assert _m9_result("background-tasks-202") == [
+        [202, {"Location": "/jobs/job-1"}],
+        [200, {"term": "spring", "status": "pending"}],
+        [200, {"term": "spring", "status": "done", "url": "/files/job-1.pdf"}],
+        [404, {"detail": "no such job"}],
+        [200, {"term": "summer", "status": "pending"}]]
+    # restarting from line 1 debits twice; replaying history debits once
+    assert _m9_result("durable-execution") == {
+        "restart from line 1": ["fraud check", "debit buyer 40", "fraud check",
+                                "debit buyer 40", "credit seller 40"],
+        "replay from history": ["fraud check", "debit buyer 40", "credit seller 40"]}
+    assert _m9_result("retries-dlq-at-least-once") == {
+        "no dedupe, 6 tries": {"sent": ["ana@example.com", "ana@example.com", "ben@example.org"],
+                               "dead letters": ["m-2"], "deliveries": 9},
+        "dedupe, 3 tries": {"sent": ["ana@example.com", "ben@example.org"],
+                            "dead letters": ["m-2"], "deliveries": 6}}
+    # plot 2's failed insert rolls back its outbox row; evt-1 is published twice
+    assert _m9_result("transactional-outbox") == {
+        "plots": [{"$tuple": [1]}], "published": ["evt-1", "evt-1"], "consumer handles": ["evt-1"]}
+
+
+@pytest.mark.parametrize("slug", M9_V3_1)
+def test_m9_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
+    raw = yaml.safe_load((QUEUES / f"{slug}.lesson.yaml").read_text())
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+@pytest.mark.parametrize("slug, code", [
+    ("background-tasks-202", ""),                                                    # empty code
+    ("retries-dlq-at-least-once", "def deliveries(events, max_attempts):\n    return ['配達']"),  # non-ASCII
+    ("durable-execution", "def replay(history, steps):\n    return history + 1"),     # TypeError
+    ("transactional-outbox", "def relay_once(outbox, publishes_ok):\n    return 1 / 0"),  # ZeroDivisionError
+    ("background-tasks-202", "def run_ops(ops)\n    return []"),                     # SyntaxError
+])
+def test_m9_practice_runs_bad_answers_are_results(client, slug, code):
+    raw = yaml.safe_load((QUEUES / f"{slug}.lesson.yaml").read_text())
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
