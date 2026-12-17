@@ -443,7 +443,7 @@ def test_m4_practice_runs_pass_the_solution_and_fail_the_starter(client, slug):
     ("def-vs-async-def", ""),                                                                     # empty code
     ("gather-timeouts-partial-failure", "def page_response(results):\n    return ['天気', 200]"),  # non-ASCII
     ("async-http-client", "def may_retry(method, has_key, outcome):\n    return method + 1"),      # TypeError
-    ("def-vs-async-def", "async def health_wait(routes):\n    return 0"),                         # returns a coroutine
+    ("def-vs-async-def", "async def health_wait(routes):\n    return 0"),                         # async def answer: awaited, returns 0
 ])
 def test_m4_practice_runs_bad_answers_are_results(client, slug, code):
     raw = yaml.safe_load((ASYNCIO / f"{slug}.lesson.yaml").read_text())
