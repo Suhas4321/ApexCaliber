@@ -8,12 +8,24 @@ level: advanced
 position: 2
 minutes: 7
 prereqs: [dbms-m5-pages-heap]
-as_of: 2026-12
+as_of: "2026-12"
 sources:
-- title: DuckDB docs, "Why DuckDB"
+- title: 'DuckDB docs, "Why DuckDB" (read 17 Dec 2026)'
   url: https://duckdb.org/why_duckdb
-- title: Apache Parquet documentation
+- title: 'Apache Parquet docs, "Documentation" (read 17 Dec 2026)'
   url: https://parquet.apache.org/docs/
+- title: 'Apache Parquet docs, "Overview" (read 17 Dec 2026)'
+  url: https://parquet.apache.org/docs/overview/
+- title: 'Apache Parquet docs, "Encodings" (read 17 Dec 2026)'
+  url: https://parquet.apache.org/docs/file-format/data-pages/encodings/
+- title: 'Wikipedia, "Data orientation" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/Column-oriented_DBMS
+- title: 'PostgreSQL docs, "Database Page Layout" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/storage-page-layout.html
+- title: 'SQLite docs, "Database File Format" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/fileformat2.html
+- title: 'MySQL docs, "InnoDB Row Formats" (read 17 Dec 2026)'
+  url: https://dev.mysql.com/doc/refman/8.4/en/innodb-row-format.html
 
 question: "An analyst adds up one column, `amount`, across 50 million trades in a table with 40 columns. Why does a row-oriented database read all 40 columns' worth of data to answer?"
 
@@ -21,7 +33,7 @@ idea:
   text: |-
     A **row store** writes the values of one row next to each other on a page. Reading a whole row is one page read, which suits an app that opens one customer at a time. PostgreSQL, MySQL and SQLite are row stores.
 
-    A **column store** writes all the values of one column together. A report that needs 2 of 40 columns reads only those 2, and similar neighbouring values compress well. DuckDB and the Parquet file format work this way.
+    A **column store** writes all the values of one column together. A report that needs 2 of 40 columns reads only those 2, and similar neighbouring values compress well. The Parquet file format is column-oriented, and DuckDB runs its queries column by column.
 
     This split is the usual line between **OLTP** (many small reads and writes) and **OLAP** (few large scans for reports).
   figure:
@@ -149,13 +161,115 @@ deck:
     answer: Freshness and simplicity. The copy lags, and you now run and monitor a second system.
 
 resources:
-- title: DuckDB docs, "Why DuckDB"
+- title: 'DuckDB docs, "Why DuckDB" (read 17 Dec 2026)'
   url: https://duckdb.org/why_duckdb
   kind: docs
   level: builder
   minutes: 10
-- title: Apache Parquet documentation
+- title: 'Apache Parquet docs, "Documentation" (read 17 Dec 2026)'
   url: https://parquet.apache.org/docs/
   kind: docs
   level: advanced
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a report over a wide table
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's cost model: 1,000,000 rows, 10 columns and 1,000 values per page, with no compression. The program counts the pages each layout reads for `SUM(amount)`, for a report on 3 columns, and for the login page's `SELECT *` of row 42.
+
+      Then it run-length encodes the lesson's 9 country values, sorted and in row order. It's a small model of page reads, not a real engine.
+  goal: "Count the pages each layout reads for a scan and for one row, and see what sorting does to run-length encoding."
+  code: |-
+    from itertools import groupby
+
+    ROWS, COLS, PER_PAGE = 1_000_000, 10, 1000
+
+    def scan_pages(layout, cols_used):
+        if layout == "row":
+            return ROWS * COLS // PER_PAGE  # all pages
+        return cols_used * (ROWS // PER_PAGE)
+
+    def one_row_pages(layout):
+        if layout == "row":
+            return 1                # the row sits on one page
+        return COLS                 # one page from every column
+
+    def run_length(column):
+        return [[value, len(list(run))]
+                for value, run in groupby(column)]
+
+    def main():
+        sum_one = [scan_pages("row", 1), scan_pages("column", 1)]
+        three = [scan_pages("row", 3), scan_pages("column", 3)]
+        row_42 = [one_row_pages("row"), one_row_pages("column")]
+        mixed = ["US", "IN", "US", "UK", "IN", "US", "UK", "IN",
+                 "US"]                     # 9 values in row order
+        pairs = run_length(sorted(mixed))  # sorted: repeats meet
+        runs = [len(pairs), len(run_length(mixed))]
+        return [sum_one, three, row_42, pairs, runs]
+  walkthrough:
+  - line: 7
+    note: "A row layout keeps whole rows on every page, so any scan reads all 10,000 pages, whatever the query needs."
+  - line: 8
+    note: "A column layout reads 1,000 pages per column used: 1,000 for SUM(amount) and 3,000 for a report on 3 columns."
+  - line: 13
+    note: "Fetching row 42 whole costs one page from each of the 10 columns, against 1 page in the row layout."
+  - line: 16
+    note: "Run-length encoding stores each run of equal neighbours as a value and its count."
+  - line: 25
+    note: "Sorted, the 9 values form 3 pairs: IN 3, UK 2, US 4, as in the lesson's table."
+  - line: 26
+    note: "In row order no value sits next to itself, so the same 9 values need 9 pairs. Sorting is what makes the runs long."
+practice_scenario:
+  domain: a weather station log
+  story:
+    label: illustrative
+    text: |-
+      A weather station stores its hourly log column by column. Row `i` of the `sky` column is hour `i`, and every other column lines up with it by position.
+
+      The first encoder counted each value across the whole column. That shrank the column, but decoding it put the hours in the wrong order.
+  task: |-
+    Write `encode(column)` for run-length encoding. Return a list of `[value, count]` pairs, one for each run of equal values that sit next to each other, in the column's order.
+
+    Writing out each value `count` times, pair by pair, must give back the column exactly. An empty column gives `[]`.
+  function:
+    name: encode
+    params: [column]
+  starter: |-
+    def encode(column):
+        counts = {}
+        for value in column:
+            counts[value] = counts.get(value, 0) + 1
+        return [[value, n] for value, n in counts.items()]
+  tests:
+  - name: "one run per value"
+    args: [["sun", "sun", "rain"]]
+    expected: [["sun", 2], ["rain", 1]]
+  - name: "a value that comes back starts a new run"
+    args: [["sun", "sun", "rain", "sun"]]
+    expected: [["sun", 2], ["rain", 1], ["sun", 1]]
+  - name: "every hour the same"
+    args: [["fog", "fog", "fog", "fog"]]
+    expected: [["fog", 4]]
+  - name: "no neighbours repeat"
+    args: [["sun", "rain", "sun", "rain"]]
+    expected: [["sun", 1], ["rain", 1], ["sun", 1], ["rain", 1]]
+  - name: "an empty log"
+    args: [[]]
+    expected: []
+  hints:
+  - "Decode the starter's answer for the second test: it gives sun, sun, sun, rain, so hour 4 says rain. Position is the row."
+  - "Walk the column once. If the value equals the last run's value, add 1 to that run; otherwise start a new run with count 1."
+  solution: |-
+    def encode(column):
+        runs = []
+        for value in column:
+            if runs and runs[-1][0] == value:
+                runs[-1][1] += 1
+            else:
+                runs.append([value, 1])
+        return runs
