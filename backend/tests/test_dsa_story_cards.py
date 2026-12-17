@@ -254,6 +254,188 @@ STORY_ID_SNAPSHOTS: dict[int, dict[str, list[str]]] = {
             "mtsa-search-longer-bug", "mtsa-edge-empty-wrong", "mtsa-quantile-federation-win",
         ],
     },
+    6: {
+        "reverse-linked-list": [
+            "rll-recursion-limit-bug", "rll-overwrite-next-wrong", "rll-empty-single-win",
+        ],
+        "merge-two-sorted-lists": [
+            "mtsl-alloc-new-nodes-bug", "mtsl-no-dummy-head-wrong", "mtsl-sstable-compaction-win",
+        ],
+        "middle-of-the-linked-list": [
+            "mll-infinite-split-bug", "mll-unsafe-fastnext-wrong", "mll-pipeline-split-win",
+        ],
+        "linked-list-cycle": ["llc-val-equality-bug", "llc-visited-set-wrong", "llc-redirect-loop-win"],
+        "remove-nth-node-from-end-of-list": [
+            "rnfe-no-dummy-head-crash-bug", "rnfe-off-by-one-gap-wrong", "rnfe-return-head-win",
+        ],
+        "reorder-list": ["rl-cycle-cut-bug", "rl-array-space-wrong", "rl-zip-loop-win"],
+        "copy-list-with-random-pointer": [
+            "clrp-missing-none-key-bug", "clrp-shallow-alias-wrong", "clrp-interleave-o1-win",
+        ],
+        "lru-cache": [
+            "lru-pointer-cycle-bug", "lru-overwrite-missing-evict-wrong",
+            "lru-delete-dict-before-unlink-bug", "lru-redis-approx-map",
+        ],
+        "reverse-nodes-in-k-group": [
+            "rnkg-reverse-short-tail-bug", "rnkg-lost-group-tail-wrong", "rnkg-intrusive-splice-win",
+        ],
+        "find-the-duplicate-number": [
+            "find-the-duplicate-number-1", "find-the-duplicate-number-2", "find-the-duplicate-number-3",
+        ],
+        "add-two-numbers": ["add-two-numbers-1", "add-two-numbers-2", "add-two-numbers-3"],
+        "palindrome-linked-list": [
+            "palindrome-linked-list-1", "palindrome-linked-list-2", "palindrome-linked-list-3",
+        ],
+        "intersection-of-two-linked-lists": [
+            "intersection-of-two-linked-lists-1", "intersection-of-two-linked-lists-2",
+            "intersection-of-two-linked-lists-3",
+        ],
+    },
+    7: {
+        "maximum-depth-of-binary-tree": [
+            "mdbt-recursion-skewed-bug", "mdbt-zero-vs-neg-min-wrong", "mdbt-bottom-up-postorder-win",
+        ],
+        "invert-binary-tree": [
+            "ibt-sequential-assign-bug", "ibt-missing-return-assign-wrong", "ibt-bfs-shallow-skewed-win",
+        ],
+        "same-tree": ["st-null-marker-omission-bug", "st-single-null-guard-wrong", "st-merkle-subtree-win"],
+        "subtree-of-another-tree": [
+            "sat-substring-digit-bug", "sat-shortcircuit-on-val-wrong", "sat-merkle-dom-win",
+        ],
+        "diameter-of-binary-tree": [
+            "dbt-assume-root-bug", "dbt-recompute-heights-wrong", "dbt-edges-not-nodes-win",
+        ],
+        "balanced-binary-tree": ["bbt-root-only-bug", "bbt-topdown-on2-wrong", "bbt-sentinel-early-exit-win"],
+        "binary-tree-level-order-traversal": [
+            "btlot-aliasing-level-bug", "btlot-empty-double-bracket-wrong", "btlot-len-snapshot-win",
+        ],
+        "binary-tree-right-side-view": [
+            "btrsv-follow-right-only-bug", "btrsv-null-root-wrong", "btrsv-right-dfs-depth-win",
+        ],
+        "lowest-common-ancestor-of-a-binary-search-tree": [
+            "lcabst-ancestor-self-bug", "lcabst-recursive-skew-wrong", "lcabst-trie-routing-win",
+        ],
+        "count-good-nodes-in-binary-tree": [
+            "cgn-zero-seed-bug", "cgn-shared-mutated-max-wrong", "cgn-tie-equality-win",
+        ],
+        "validate-binary-search-tree": [
+            "vbst-local-child-bug", "vbst-int32-sentinel-wrong", "vbst-inorder-monotonic-win",
+        ],
+        "binary-tree-maximum-path-sum": [
+            "btmps-zero-init-negative-bug", "btmps-return-split-wrong", "btmps-single-pass-win",
+        ],
+        "binary-tree-inorder-traversal": [
+            "binary-tree-inorder-traversal-1", "binary-tree-inorder-traversal-2",
+            "binary-tree-inorder-traversal-3",
+        ],
+        "binary-tree-preorder-traversal": [
+            "binary-tree-preorder-traversal-1", "binary-tree-preorder-traversal-2",
+            "binary-tree-preorder-traversal-3",
+        ],
+        "binary-tree-postorder-traversal": [
+            "binary-tree-postorder-traversal-1", "binary-tree-postorder-traversal-2",
+            "binary-tree-postorder-traversal-3",
+        ],
+        "kth-smallest-element-in-a-bst": [
+            "kth-smallest-element-in-a-bst-1", "kth-smallest-element-in-a-bst-2",
+            "kth-smallest-element-in-a-bst-3",
+        ],
+        "construct-binary-tree-from-preorder-and-inorder-traversal": [
+            "construct-binary-tree-from-preorder-and-inorder-traversal-1",
+            "construct-binary-tree-from-preorder-and-inorder-traversal-2",
+            "construct-binary-tree-from-preorder-and-inorder-traversal-3",
+        ],
+        "serialize-and-deserialize-binary-tree": [
+            "serialize-and-deserialize-binary-tree-1", "serialize-and-deserialize-binary-tree-2",
+            "serialize-and-deserialize-binary-tree-3",
+        ],
+        "insert-into-a-binary-search-tree": [
+            "insert-into-a-binary-search-tree-1", "insert-into-a-binary-search-tree-2",
+            "insert-into-a-binary-search-tree-3",
+        ],
+        "delete-node-in-a-bst": [
+            "delete-node-in-a-bst-1", "delete-node-in-a-bst-2", "delete-node-in-a-bst-3",
+        ],
+    },
+    8: {
+        "kth-largest-element-in-a-stream": [
+            "kles-max-heap-wrong-end-bug", "kles-constructor-over-k-wrong", "kles-k-minus-one-init-win",
+        ],
+        "last-stone-weight": [
+            "lsw-double-negation-bug", "lsw-all-smashed-index-wrong", "lsw-greedy-sort-shift-win",
+        ],
+        "kth-largest-element-in-an-array": [
+            "klea-quickselect-dup-bug", "klea-distinct-set-wrong", "klea-threshold-push-win",
+        ],
+        "k-closest-points-to-origin": [
+            "kcp-tie-tuple-crash-bug", "kcp-min-heap-k-wrong", "kcp-geo-spatial-win",
+        ],
+        "task-scheduler": [
+            "ts-off-by-one-cooldown-bug", "ts-zero-idle-floor-wrong", "ts-cfs-kernel-queue-map",
+        ],
+        "merge-k-sorted-lists": [
+            "mksl-python-listnode-typeerror-bug", "mksl-missing-empty-filter-wrong",
+            "mksl-sstable-compaction-win",
+        ],
+        "find-median-from-data-stream": [
+            "fmfds-direct-half-push-bug", "fmfds-int-floor-median-wrong", "fmfds-streaming-quantile-win",
+        ],
+    },
+    9: {
+        "subsets": ["sub-mutable-alias-bug", "sub-shared-pop-missing-wrong", "sub-bitmask-lex-win"],
+        "subsets-ii": ["sub2-forgot-sort-bug", "sub2-skip-global-index-wrong", "sub2-sort-prune-win"],
+        "permutations": ["perm-append-alias-bug", "perm-start-index-wrong", "perm-used-vs-in-win"],
+        "combination-sum": [
+            "cs-zero-reuse-dup-bug", "cs-unpruned-loop-wrong", "cs-reuse-plus-one-contrast-win",
+        ],
+        "combination-sum-ii": [
+            "cs2-tle-hundred-ones-bug", "cs2-reuse-same-index-wrong", "cs2-early-break-win",
+        ],
+        "palindrome-partitioning": [
+            "pp-slice-alias-bug", "pp-min-cut-confusion-wrong", "pp-dp-pal-table-win",
+        ],
+        "word-search": ["ws-forgot-unmark-bug", "ws-aaa-redos-wrong", "ws-inplace-vs-set-win"],
+        "n-queens": ["nq-shared-board-ref-bug", "nq-scan-board-wrong", "nq-csp-row-win"],
+    },
+    10: {
+        "flood-fill": ["ff-same-color-inf-bug", "ff-visited-after-pop-wrong", "ff-stale-start-color-win"],
+        "number-of-islands": [
+            "noi-dfs-stack-overflow-bug", "noi-str-vs-int-grid-wrong", "noi-enqueue-mark-win",
+        ],
+        "max-area-of-island": ["mai-recursion-cap-bug", "mai-bfs-dup-area-wrong", "mai-sentinel-return-win"],
+        "rotting-oranges": [
+            "ro-phantom-last-minute-bug", "ro-zero-fresh-minus-one-wrong", "ro-enqueue-rot-win",
+        ],
+        "number-of-provinces": [
+            "nop-reincrement-uf-bug", "nop-direct-parent-array-wrong", "nop-vpc-partition-win",
+        ],
+        "clone-graph": ["cg-register-after-bug", "cg-shallow-list-wrong", "cg-empty-none-win"],
+        "pacific-atlantic-water-flow": [
+            "pawf-strict-inequality-bug", "pawf-per-cell-flood-wrong", "pawf-corner-dual-seed-win",
+        ],
+        "course-schedule": [
+            "csch-two-color-dfs-bug", "csch-isolated-node-drop-wrong", "csch-terraform-airflow-win",
+        ],
+        "course-schedule-ii": [
+            "cs2-reversed-edge-bug", "cs2-partial-order-wrong", "cs2-kahn-vs-postorder-win",
+        ],
+        "network-delay-time": ["ndt-stale-pop-bug", "ndt-bfs-weighted-wrong", "ndt-early-unreachable-win"],
+        "cheapest-flights-within-k-stops": [
+            "cfwks-in-place-bf-bug", "cfwks-naive-dijkstra-wrong", "cfwks-stop-to-edge-win",
+        ],
+        "word-ladder": ["wl-pairwise-n2-bug", "wl-revisit-wordset-wrong", "wl-bidir-bfs-win"],
+        "min-cost-to-connect-all-points": [
+            "min-cost-to-connect-all-points-1", "min-cost-to-connect-all-points-2",
+            "min-cost-to-connect-all-points-3",
+        ],
+        "redundant-connection": [
+            "redundant-connection-1", "redundant-connection-2", "redundant-connection-3",
+        ],
+        "swim-in-rising-water": [
+            "swim-in-rising-water-1", "swim-in-rising-water-2", "swim-in-rising-water-3",
+        ],
+        "alien-dictionary": ["alien-dictionary-1", "alien-dictionary-2", "alien-dictionary-3"],
+    },
     43: {
         "reverse-a-number": [],
         "palindrome-string": [],
