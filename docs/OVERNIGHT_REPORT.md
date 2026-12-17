@@ -161,7 +161,7 @@ edited each time a PR opens or a step finishes.
 - 11:40 UTC 17 Dec: DBMS module 4 PR #54 opened, base `feat/phase8-rule1-read-dates`, ready. Rule 1 passes done on modules 5 to 10, each reviewed (5 problems found and fixed).
 
 - 12:22 UTC 17 Dec: DBMS module 5 PR #55 and module 6 PR #56 opened, each on the module before, ready (pytest 786 and 800 passed; journey 194/0; lint 116).
-- 12:40 UTC 17 Dec: DBMS module 7 PR #58 opened, base `feat/phase8-dbms-m6`, ready (pytest 817 passed). The owner moved the study timer (Part A) to her own session; rows 10a and 10b added.
+- 12:40 UTC 17 Dec: DBMS module 7 PR #58 opened, base `feat/phase8-dbms-m6`, ready (pytest 817 passed). The study timer (Part A) moved to a separate Claude Code session; rows 10a and 10b added.
 - 13:30 UTC 17 Dec: the owner's SQLite trace fix on modules 5 and 6 pulled; one more trace (`index-types`, COVERING) fixed on module 5 and merged up through modules 6 to 12 with merges, no force-push.
 - 13:52 UTC 17 Dec: DBMS module 8 PR #62 opened, base `feat/phase8-dbms-m7`, ready (pytest 830 passed).
 - 14:24 UTC 17 Dec: DBMS module 9 PR #64 opened, base `feat/phase8-dbms-m8`, ready (pytest 839 passed).
