@@ -198,3 +198,117 @@ deeper:
     Codes are single use. RFC 9700 says a server should revoke the tokens already issued for a code that is redeemed twice, because the second use suggests it leaked.
 
     Access tokens should name their audience, the API they are for, so one API cannot replay them against another. Sender-constrained tokens bind a token to a key the client holds, using DPoP (RFC 9449) or mutual TLS (RFC 8705). The refresh rotation lesson covers the other half of keeping tokens safe.
+format: v3.1
+worked_scenario:
+  domain: fitness app calendar link
+  story:
+    label: illustrative
+    text: |-
+      A fitness app links to the user's calendar to add workouts. The authorization code came back in the address bar, where a browser extension could copy it.
+
+      The program below models an authorization server that ties each code to a PKCE challenge and lets it be used once.
+  goal: "Send a copied code without the verifier, then the real exchange, then the same code again."
+  code: |-
+    import hashlib
+    from base64 import urlsafe_b64encode
+
+    def s256(verifier):
+        digest = hashlib.sha256(verifier.encode()).digest()
+        return urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+    VERIFIER = "fixed-for-this-run-x0Hq7Lm2Vt9Rw4Zb6Nd1Kc8Pg"
+    codes = {}  # what the authorization server remembers
+    def authorize(challenge, redirect_uri):
+        codes["c-1"] = {"challenge": challenge, "used": False,
+                        "redirect_uri": redirect_uri}
+        return "c-1"                # sent back in the address bar
+
+    def token(code, verifier, redirect_uri):
+        row = codes.get(code)
+        if row is None or row["used"]:
+            return "invalid_grant"
+        if row["redirect_uri"] != redirect_uri:
+            return "invalid_grant"
+        if verifier is None or s256(verifier) != row["challenge"]:
+            return "invalid_grant"
+        row["used"] = True
+        return "tokens"
+
+    def main():
+        back = "https://app.example.com/cb"
+        code = authorize(s256(VERIFIER), back)
+        copied = token(code, None, back)    # leaked, no verifier
+        real = token(code, VERIFIER, back)
+        again = token(code, VERIFIER, back)  # second use
+        return [copied, real, again]
+
+  walkthrough:
+  - line: 6
+    note: "The challenge is the base64url SHA-256 of the verifier with the `=` padding removed, which RFC 7636 calls `S256`."
+  - line: 8
+    note: "Real apps make the verifier with `secrets.token_urlsafe(32)`. This one is fixed so the run repeats; it has 44 characters, within RFC 7636's 43 to 128."
+  - line: 11
+    note: "The server stores the challenge and the redirect URI with the code. It never sees the verifier until the token request."
+  - line: 21
+    note: "Only someone holding the verifier can produce a matching hash, so a copied code fails on its own."
+  - line: 23
+    note: "Marking the code used makes it single use. RFC 9700 says a server should also revoke tokens it already issued for a reused code."
+  - line: 32
+    note: "The copied code gets `invalid_grant`, the real exchange gets tokens, and the second use gets `invalid_grant`."
+practice_scenario:
+  domain: photo printing service
+  story:
+    label: illustrative
+    text: |-
+      A photo printing service imports pictures from a cloud drive with OAuth. Its test server needs to check token requests the way a real one does.
+  task: |-
+    Write `exchange(stored, req)`. `stored` holds the issued `code`, `challenge`, `redirect_uri` and `used`. `req` holds `code`, `redirect_uri` and `code_verifier`, which may be `None`.
+
+    Return `"ok"` when the codes match, the code is unused and the redirect URIs are equal. The S256 hash of the verifier must also equal the challenge. Otherwise return `"invalid_grant"`.
+  function:
+    name: exchange
+    params: [stored, req]
+  starter: |-
+    def exchange(stored, req):
+        if req["code"] != stored["code"] or stored["used"]:
+            return "invalid_grant"
+        return "ok"
+  tests:
+  - name: the right verifier
+    args: [{"code": "c-9", "challenge": "7l2FxnrJcUAHmGanE58gsexJKw9_vdok7Kv8h7FRB1k", "redirect_uri": "https://print.example.net/cb", "used": false}, {"code": "c-9", "redirect_uri": "https://print.example.net/cb", "code_verifier": "print-shop-verifier-0123456789-abcdefghijkl"}]
+    expected: "ok"
+  - name: no verifier
+    args: [{"code": "c-9", "challenge": "7l2FxnrJcUAHmGanE58gsexJKw9_vdok7Kv8h7FRB1k", "redirect_uri": "https://print.example.net/cb", "used": false}, {"code": "c-9", "redirect_uri": "https://print.example.net/cb", "code_verifier": null}]
+    expected: "invalid_grant"
+  - name: a different verifier
+    args: [{"code": "c-9", "challenge": "7l2FxnrJcUAHmGanE58gsexJKw9_vdok7Kv8h7FRB1k", "redirect_uri": "https://print.example.net/cb", "used": false}, {"code": "c-9", "redirect_uri": "https://print.example.net/cb", "code_verifier": "print-shop-verifier-0123456789-abcdefghijkX"}]
+    expected: "invalid_grant"
+  - name: the challenge sent as the verifier
+    args: [{"code": "c-9", "challenge": "7l2FxnrJcUAHmGanE58gsexJKw9_vdok7Kv8h7FRB1k", "redirect_uri": "https://print.example.net/cb", "used": false}, {"code": "c-9", "redirect_uri": "https://print.example.net/cb", "code_verifier": "7l2FxnrJcUAHmGanE58gsexJKw9_vdok7Kv8h7FRB1k"}]
+    expected: "invalid_grant"
+  - name: another redirect URI
+    args: [{"code": "c-9", "challenge": "7l2FxnrJcUAHmGanE58gsexJKw9_vdok7Kv8h7FRB1k", "redirect_uri": "https://print.example.net/cb", "used": false}, {"code": "c-9", "redirect_uri": "https://evil.example.org/cb", "code_verifier": "print-shop-verifier-0123456789-abcdefghijkl"}]
+    expected: "invalid_grant"
+  - name: a code already used
+    args: [{"code": "c-9", "challenge": "7l2FxnrJcUAHmGanE58gsexJKw9_vdok7Kv8h7FRB1k", "redirect_uri": "https://print.example.net/cb", "used": true}, {"code": "c-9", "redirect_uri": "https://print.example.net/cb", "code_verifier": "print-shop-verifier-0123456789-abcdefghijkl"}]
+    expected: "invalid_grant"
+  hints:
+  - "S256 is `urlsafe_b64encode(sha256(verifier).digest())` with the trailing `=` removed."
+  - "Check the cheap things first (code, used, redirect URI), then hash the verifier."
+  solution: |-
+    import hashlib
+    from base64 import urlsafe_b64encode
+
+    def exchange(stored, req):
+        if req["code"] != stored["code"] or stored["used"]:
+            return "invalid_grant"
+        if req["redirect_uri"] != stored["redirect_uri"]:
+            return "invalid_grant"
+        verifier = req["code_verifier"]
+        if not verifier:
+            return "invalid_grant"
+        digest = hashlib.sha256(verifier.encode()).digest()
+        challenge = urlsafe_b64encode(digest).rstrip(b"=").decode()
+        if challenge != stored["challenge"]:
+            return "invalid_grant"
+        return "ok"
