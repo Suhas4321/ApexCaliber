@@ -7,8 +7,8 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 
 ## NOW
 
-**Step 9a, Phase 8: Gen AI retrofit**, one Gen AI module per PR, stacked on 8c
-(`feat/phase7-genai-cleanup`). Step 8c (Phase 7 clean-up) is done: PR #36.
+**Step 9a, Phase 8: Gen AI retrofit, module 1** (`feat/phase8-genai-m1`, base `feat/phase8-genai-m0`).
+Module 0 is done: PR #37. Modules 2 to 9 follow, one PR each.
 
 ## NEXT
 
@@ -28,7 +28,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 | 8a | Phase 7: Gen AI incidents | `feat/phase7-genai-incidents-projects` | `feat/phase6-backend-v3-1-m9` | New module `genai-m12`: 4 v3.1 incident lessons with traced programs, scripted model replies only (D3) | 6 |
 | 8b | Phase 7: Gen AI projects | `feat/phase7-genai-projects` | `feat/phase7-genai-incidents-projects` | New module `genai-m13`: 4 v3.1 project lessons (RAG service, streaming chatbot with memory, AI in a FastAPI service, ingestion pipeline), scripted replies only | 8a |
 | 8c | Phase 7 clean-up (in PHASED_PLAN Phase 7) | `feat/phase7-genai-cleanup` | `feat/phase7-genai-projects` | Link the 3 unlinked Gen AI labs, move the MCP lab to the current protocol version, remove unsourced company names | 8b |
-| 9a | Phase 8: Gen AI retrofit | `feat/phase8-genai-<module>` | the PR before it | One Gen AI module per PR | 8c |
+| 9a | Phase 8: Gen AI retrofit | `feat/phase8-genai-<module>` | the PR before it | One Gen AI module per PR: tier A/B lessons in m0 to m9 move to v3.1 (m10 and m11 are tier C only). The 01_GENAI § 9.3 archive items were already done (GEPA and resume-grill in world 38) | 8c |
 | 9b | Phase 8: DBMS retrofit and the 16 missing SQL problems | `feat/phase8-dbms-<module>` | the PR before it | One DBMS module per PR | 9a |
 | 9c | Phase 8: Python and Data | `feat/phase8-python-data-<module>` | the PR before it | One module per PR | 9b |
 | 9d | Phase 8: DSA story cards | `feat/phase8-dsa-story-cards-<topic>` | the PR before it | Story cards (D8/D9 naming rule) | 9c |
@@ -40,7 +40,7 @@ the joined backend line. Nothing is based on `main`, and nothing is pushed to `m
 | 7w | Hash-seed check for traces (found during step 7i) | with a later step, where it fits | – | A worked program that iterates a `set` of strings gives a different trace order in each process, because string hashes are random per run. `build_lesson_traces.py --check` passed or failed by chance. Run the check under two `PYTHONHASHSEED` values in CI, or warn on set iteration in worked code | 4 |
 | 7y | Deterministic async traces (found during step 7c) | with a later step, where it fits | – | The parity check's `asyncio-event-loop-semaphore` case differs about 1 run in 6 under load: `asyncio.sleep(0.001)` wakes by real time, so the order of resume events in the trace changes. Give traced asyncio a virtual clock so traces don't depend on load | 4 |
 | 7z | Older backend prose (found during step 7b) | owner decision | – | 29 older backend lessons fail `prose_check` in their existing teaching text (base state). The owner rule says not to rewrite teaching text, so they are left as they are | – |
-| 8d | Invented numbers and resume names in Gen AI lab stories (found during step 8c) | owner decision | – | Lab stories and concept text state percentages with no source (fallback router: 99.99% and 99.95% uptime, "cut wasted error traffic by 95%"; embeddings: 40% of latency). The rule against changing numbers while editing wording kept them. Several Gen AI lab stories name WisdomBot, Drizz and FitLabs, which come from the owner's resume; kept. The GEPA lab credits Promptbreeder to Microsoft; it is archived in 9a anyway | – |
+| 8d | Invented numbers and resume names in Gen AI lab stories (found during step 8c) | owner decision | – | Lab stories and concept text state percentages with no source (fallback router: 99.99% and 99.95% uptime, "cut wasted error traffic by 95%"; embeddings: 40% of latency). The rule against changing numbers while editing wording kept them. Several Gen AI lab stories name WisdomBot, Drizz and FitLabs, which come from the owner's resume; kept. The GEPA lab credits Promptbreeder to Microsoft; it was already archived (world 38, owner-only) before tonight | – |
 | 9g | Plans only | `docs/plans-system-design-python-capstones` | the PR before it | Plans, not builds, for System Design, Python and Data, and capstones | 9f |
 
 **If a step is blocked:** it opens as a draft titled "BLOCKED: <why>". The next step is based on
@@ -82,6 +82,7 @@ edited each time a PR opens or a step finishes.
 | 8a | [#34](https://github.com/Suhas4321/ApexCaliber/pull/34) `feat/phase7-genai-incidents-projects` | `feat/phase6-backend-v3-1-m9` | ready |
 | 8b | [#35](https://github.com/Suhas4321/ApexCaliber/pull/35) `feat/phase7-genai-projects` | `feat/phase7-genai-incidents-projects` | ready |
 | 8c | [#36](https://github.com/Suhas4321/ApexCaliber/pull/36) `feat/phase7-genai-cleanup` | `feat/phase7-genai-projects` | ready |
+| 9a-m0 | [#37](https://github.com/Suhas4321/ApexCaliber/pull/37) `feat/phase8-genai-m0` | `feat/phase7-genai-cleanup` | ready |
 
 ## Log
 
@@ -117,6 +118,8 @@ edited each time a PR opens or a step finishes.
 - 04:05 UTC 17 Dec: CI image build fixed on the stack. The browser worker (`python.worker.ts`) bundles four backend runner files with `?raw` imports, but the Docker frontend stage copied only `frontend/`, so Vite failed on PRs #22 to #34. The Dockerfile now copies those four files (commit on `feat/phase4-browser-runner`, merged up through every branch above it). PRs #18 to #20 hit Docker Hub's rate limit (429), an outside service; their failed jobs were re-run once.
 - 04:30 UTC 17 Dec: step 8b PR opened, #35, base `feat/phase7-genai-incidents-projects`, ready. Gen AI M13 (projects), a new module with four v3.1 lessons: RAG service, streamed chat with memory, a model in an existing API, ingestion pipeline. Full checks: pytest 612 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ. `/code-review`: 20 findings, 20 fixed. Step 8c starts now.
 - 04:55 UTC 17 Dec: step 8c built on `feat/phase7-genai-cleanup`: 3 Gen AI labs linked to lessons; the MCP lab moved to protocol revision 2026-07-28 (checked against modelcontextprotocol.io); unsourced company names removed from 4 lab stories, wording only. `/code-review`: 8 findings, 8 fixed; the main one was that the fallback router retried and failed over on a 400, against its own story and the lesson it now links to. Step 9a starts after the PR opens.
+- 05:08 UTC 17 Dec: step 8c PR opened, #36, base `feat/phase7-genai-projects`, ready. Full checks: pytest 612 passed, 1 skipped; journey 194 pass; lint 116; parity 1242 cases, 0 differ.
+- 05:30 UTC 17 Dec: step 9a, module 0 built on `feat/phase8-genai-m0`: the 3 tier B lessons of `genai-m0` move to v3.1 (scripted scores, standard library only). Full checks: pytest 622 passed, 1 skipped; journey 194 pass; lint 116. `/code-review`: 9 findings, 9 fixed. PR #37 into `feat/phase7-genai-cleanup`. Module 1 starts now.
 
 ## Questions for the owner (so far)
 
