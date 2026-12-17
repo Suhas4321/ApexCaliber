@@ -250,3 +250,113 @@ practice:
   labs:
     transfer: lab-csrf-patient-portal
     review: lab-csrf-pr-banking
+format: v3.1
+worked_scenario:
+  domain: charity donations
+  story:
+    label: illustrative
+    text: |-
+      A charity's donation site let signed-in donors change their monthly gift with a POST that checked only the session cookie. A page on another site could submit that form, and the browser added the cookie.
+
+      The program below sends six requests to a handler that checks the method, the session and a session-bound token.
+  goal: "Six requests reach a donation handler: a read, a forged form, another session's token, a non-ASCII header, the right token and an unknown session."
+  code: |-
+    import hmac
+
+    SAFE = {"GET", "HEAD", "OPTIONS"}
+    SESSIONS = {"s-ana": {"csrf": "k7Qx"},
+                "s-eve": {"csrf": "Zp2m"}}
+    HEADERS = {"X-Content-Type-Options": "nosniff",
+               "X-Frame-Options": "DENY"}
+
+    def same(a, b):
+        # bytes, because compare_digest refuses non-ASCII str
+        return hmac.compare_digest(a.encode(), b.encode())
+
+    def handle(method, sid, header_token):
+        if method in SAFE:
+            return 200            # reads only, so no data changes
+        session = SESSIONS.get(sid)
+        if session is None:
+            return 401
+        if header_token is None or not same(header_token,
+                                            session["csrf"]):
+            return 403
+        return 200
+
+    def main():
+        tries = [("GET", "s-ana", None),
+                 ("POST", "s-ana", None),    # forged form
+                 ("POST", "s-ana", "Zp2m"),  # eve's own token
+                 ("POST", "s-ana", "ké"),    # non-ASCII header
+                 ("POST", "s-ana", "k7Qx"),
+                 ("POST", "s-old", "k7Qx")]
+        codes = [handle(*t) for t in tries]
+        return {"codes": codes, "headers": HEADERS}
+
+  walkthrough:
+  - line: 6
+    note: "Every response gets these headers. `nosniff` stops content-type guessing, and `DENY` keeps the page out of frames."
+  - line: 11
+    note: "`compare_digest` takes the same time wherever the values differ. It raised `TypeError` on a non-ASCII `str` in our run, so both sides become bytes."
+  - line: 14
+    note: "Safe methods pass without a token. That is only safe because these routes never change data."
+  - line: 19
+    note: "The header must match the token stored in this session. The browser sends cookies with forged requests too, so a cookie alone proves nothing."
+  - line: 27
+    note: "Eve's real token fails on Ana's session, because the check is bound to the session, not to any valid token."
+  - line: 32
+    note: "The codes: `200` for the read, `403` for the forged form, Eve's token and the non-ASCII header, `200` for Ana's token, `401` for the unknown session."
+practice_scenario:
+  domain: coworking desk booking
+  story:
+    label: illustrative
+    text: |-
+      A coworking space's booking site uses cookie sessions. Every change to a booking must carry the session's CSRF token in a header.
+  task: |-
+    Write `csrf_status(method, sid, header, sessions)`. `sessions` maps each session ID to its CSRF token, and `header` may be `None`.
+
+    `GET`, `HEAD` and `OPTIONS` return `200`. Otherwise, an unknown session returns `401`, and a missing or different header returns `403`. A match returns `200`.
+  function:
+    name: csrf_status
+    params: [method, sid, header, sessions]
+  starter: |-
+    def csrf_status(method, sid, header, sessions):
+        if header == sessions.get(sid):
+            return 200
+        return 403
+  tests:
+  - name: a read needs no token
+    args: ["GET", "s1", null, {"s1": "t1"}]
+    expected: 200
+  - name: the right token
+    args: ["POST", "s1", "t1", {"s1": "t1"}]
+    expected: 200
+  - name: no header on a change
+    args: ["POST", "s1", null, {"s1": "t1"}]
+    expected: 403
+  - name: another session's token
+    args: ["POST", "s1", "t2", {"s1": "t1", "s2": "t2"}]
+    expected: 403
+  - name: an unknown session
+    args: ["DELETE", "s9", null, {"s1": "t1"}]
+    expected: 401
+  - name: a non-ASCII header
+    args: ["POST", "s1", "t\u00f6", {"s1": "t1"}]
+    expected: 403
+  hints:
+  - "Check the session before the token, so an unknown session gets `401`."
+  - "Compare with `hmac.compare_digest` on bytes (`.encode()`), so a non-ASCII header can't raise `TypeError`."
+  solution: |-
+    import hmac
+
+    def csrf_status(method, sid, header, sessions):
+        if method in ("GET", "HEAD", "OPTIONS"):
+            return 200
+        if sid not in sessions:
+            return 401
+        if header is None:
+            return 403
+        ok = hmac.compare_digest(header.encode(),
+                                 sessions[sid].encode())
+        return 200 if ok else 403
