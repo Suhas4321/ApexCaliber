@@ -244,3 +244,104 @@ practice:
   labs:
     transfer: lab-transactions-wallet-transfer
     review: lab-transactions-pr-depots
+format: v3.1
+worked_scenario:
+  domain: campus meal cards
+  story:
+    label: illustrative
+    text: |-
+      A campus meal-card app moved credit between student cards with two separate updates. When a transfer named a card that didn't exist, the sender lost the credit and nobody received it.
+
+      The program below runs the same failing transfer twice: once in autocommit mode, and once inside one transaction.
+  goal: "Send 30 cents to a card that doesn't exist, with and without one transaction, and compare the balances."
+  code: |-
+    import sqlite3
+
+    def wallets():
+        db = sqlite3.connect(":memory:", isolation_level=None)
+        db.execute("CREATE TABLE wallets (id TEXT, cents INT)")
+        db.execute("INSERT INTO wallets VALUES ('ana', 100)")
+        db.execute("INSERT INTO wallets VALUES ('ben', 0)")
+        return db
+
+    def transfer(db, to, amount, one_tx):
+        if one_tx:
+            db.execute("BEGIN")
+        db.execute("UPDATE wallets SET cents = cents - ?"
+                   " WHERE id = 'ana'", (amount,))
+        cur = db.execute("UPDATE wallets SET cents = cents + ?"
+                         " WHERE id = ?", (amount, to))
+        if cur.rowcount == 0:
+            if one_tx:
+                db.execute("ROLLBACK")
+            return f"failed: no wallet {to!r}"
+        if one_tx:
+            db.execute("COMMIT")
+        return "sent"
+
+    def main():
+        out = {}
+        for mode in ("autocommit", "one transaction"):
+            db = wallets()
+            status = transfer(db, "bne", 30, mode != "autocommit")
+            cents = dict(db.execute("SELECT * FROM wallets"))
+            out[mode] = [status, cents]
+        return out
+
+  walkthrough:
+  - line: 4
+    note: "`isolation_level=None` puts Python's `sqlite3` in autocommit mode: each statement commits on its own unless you send `BEGIN`."
+  - line: 13
+    note: "The debit runs first. In autocommit mode it is already committed when the next line runs."
+  - line: 17
+    note: "`rowcount` is 0 because no wallet `'bne'` exists, so the credit changed nothing."
+  - line: 19
+    note: "`ROLLBACK` undoes the debit too, because both updates belong to the transaction that `BEGIN` opened."
+  - line: 31
+    note: "Autocommit leaves ana with 70 and ben with 0, so 30 cents are gone. One transaction leaves both balances as they were."
+practice_scenario:
+  domain: online bakery orders
+  story:
+    label: illustrative
+    text: |-
+      An online bakery reserves stock for every item in an order. When the last item was out of stock, the earlier items stayed reserved, and the shelf count drifted away from the real one.
+  task: |-
+    Write `place_order(stock, order)`. `stock` maps each item to the units on the shelf, and `order` maps each item to the units wanted.
+
+    If every item has enough stock, return `[201, new_stock]` with the units taken off. If any item is short or unknown, return `[409, stock]` with the stock unchanged, as a rolled-back transaction leaves it.
+  function:
+    name: place_order
+    params: [stock, order]
+  starter: |-
+    def place_order(stock, order):
+        stock = dict(stock)
+        for item, units in order.items():
+            if stock.get(item, 0) < units:
+                return [409, stock]
+            stock[item] -= units
+        return [201, stock]
+  tests:
+  - name: every item in stock
+    args: [{"bread": 4, "buns": 10}, {"bread": 1, "buns": 6}]
+    expected: [201, {"bread": 3, "buns": 4}]
+  - name: a short second item changes nothing
+    args: [{"bread": 4, "buns": 10}, {"bread": 2, "buns": 12}]
+    expected: [409, {"bread": 4, "buns": 10}]
+  - name: an unknown item changes nothing
+    args: [{"bread": 4}, {"cake": 1, "bread": 1}]
+    expected: [409, {"bread": 4}]
+  - name: an empty order is fine
+    args: [{"bread": 4}, {}]
+    expected: [201, {"bread": 4}]
+  hints:
+  - "Check every item before you change anything, the way a transaction keeps nothing until it commits."
+  - "Work on a copy (`dict(stock)`) so a `409` can return the stock exactly as it came in."
+  solution: |-
+    def place_order(stock, order):
+        for item, units in order.items():
+            if stock.get(item, 0) < units:
+                return [409, stock]
+        new_stock = dict(stock)
+        for item, units in order.items():
+            new_stock[item] -= units
+        return [201, new_stock]
