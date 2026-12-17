@@ -889,3 +889,81 @@ def test_genai_m13_practice_runs_bad_answers_are_results(client, slug, code):
     r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
     assert r.status_code == 200, r.text
     assert r.json()["passed"] is False
+
+
+# ── Phase 8, Gen AI retrofit: tier A/B lessons in modules 0 to 9 move to v3.1 (one module per PR) ──
+GENAI = CONTENT / "genai"
+GENAI_RETRO = {
+    "m0-start-here": ["what-an-llm-does", "training-vs-inference", "parameters"],
+}
+GENAI_RETRO_LESSONS = [(folder, slug) for folder, slugs in GENAI_RETRO.items() for slug in slugs]
+
+
+def _genai_retro(folder: str, slug: str) -> dict:
+    return yaml.safe_load((GENAI / folder / f"{slug}.lesson.yaml").read_text())
+
+
+def _genai_retro_result(folder: str, slug: str):
+    return _plain(json.loads(trace_path(GENAI / folder / f"{slug}.lesson.yaml").read_text())["result"])
+
+
+def _genai_retro_worked(folder: str, slug: str) -> dict:
+    ns: dict = {}
+    exec(_genai_retro(folder, slug)["worked_scenario"]["code"], ns)
+    return ns
+
+
+def test_genai_m0_worked_programs_end_with_the_results_the_lessons_describe():
+    # the stop token ends one reply; max_tokens=2 cuts the other mid-sentence
+    assert _genai_retro_result("m0-start-here", "what-an-llm-does") == [
+        ["Your order has shipped.", "stop"], ["Your order has", "length"]]
+    # the March fact, "?" for a word after the cutoff, and a model unchanged by answering
+    assert _genai_retro_result("m0-start-here", "training-vs-inference") == ["40", "?", True]
+    # only the 7B rows fit on a 24 GB card with 2 GB extra
+    plans = _genai_retro_result("m0-start-here", "parameters")
+    assert [p[2] for p in plans] == [140.0, 70.0, 35.0, 14.0, 7.0, 3.5]
+    assert [p[3] for p in plans] == [False, False, False, True, True, True]
+
+
+def test_genai_m0_the_limits_are_what_change_the_outcome():
+    gen = _genai_retro_worked("m0-start-here", "what-an-llm-does")
+    assert gen["generate"]("Your", 0) == ["Your", "length"]
+    assert gen["generate"]("Your", 4) == ["Your order has shipped.", "length"]
+    assert gen["generate"]("Your", 5) == ["Your order has shipped.", "stop"]
+    tvi = _genai_retro_worked("m0-start-here", "training-vs-inference")
+    model = tvi["train"]("a b a c")
+    assert tvi["infer"](model, "a") == "b"          # a tie keeps the word seen first
+    assert tvi["infer"](model, "") == "?" and tvi["infer"](model, "日本") == "?"
+    params = _genai_retro_worked("m0-start-here", "parameters")
+    assert params["fits"](7_000_000_000, "16-bit", 16, 2) is True
+    assert params["fits"](7_000_000_000, "16-bit", 15, 2) is False
+
+
+@pytest.mark.parametrize("folder, slug", GENAI_RETRO_LESSONS)
+def test_genai_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
+    raw = _genai_retro(folder, slug)
+    assert raw["format"] == "v3.1"
+    block = raw["practice_scenario"]
+    solved = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["solution"]})
+    assert solved.status_code == 200, solved.text
+    assert solved.json()["passed"] is True and solved.json()["passed_count"] == solved.json()["total_count"]
+    started = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": block["starter"]})
+    assert started.status_code == 200, started.text
+    assert started.json()["passed"] is False
+
+
+GENAI_RETRO_BAD = [
+    ("m0-start-here", "what-an-llm-does", ""),                                              # empty code
+    ("m0-start-here", "training-vs-inference", "def run_chats(chats):\n    return ['こんにちは']"),  # non-ASCII
+    ("m0-start-here", "parameters", "def pick_precision(params, memory_gb, extra_gb):\n    return params + 'GB'"),  # TypeError
+    ("m0-start-here", "what-an-llm-does", "def complete(table, start, max_tokens)\n    return 1"),  # SyntaxError
+    ("m0-start-here", "parameters", "def pick_precision(params, memory_gb, extra_gb):\n    while True:\n        pass"),  # never returns
+]
+
+
+@pytest.mark.parametrize("folder, slug, code", GENAI_RETRO_BAD)
+def test_genai_retro_practice_runs_bad_answers_are_results(client, folder, slug, code):
+    raw = _genai_retro(folder, slug)
+    r = client.post(f"/api/lessons/{raw['id']}/practice-run", json={"code": code})
+    assert r.status_code == 200, r.text
+    assert r.json()["passed"] is False
