@@ -189,7 +189,7 @@ worked_scenario:
     text: |-
       This is the lesson's own room 10. Booking 101 is confirmed for 20 to 23 December, and booking 102 for 24 to 26 December was cancelled. Every new stay goes through one function that checks for overlap and inserts inside a single write transaction.
 
-      It runs in SQLite. PostgreSQL can also refuse overlaps with an exclusion constraint; SQLite has none, so the check runs inside the transaction.
+      It runs in SQLite, where `BEGIN IMMEDIATE` lets one writer in at a time, so the check and the insert can't race. In PostgreSQL the same check-then-insert still races; it needs an exclusion constraint, a lock on the room or SERIALIZABLE.
   goal: "Try four stays on room 10 in December and see which are blocked, booked or refused by the schema."
   code: |-
     import sqlite3
@@ -206,12 +206,12 @@ worked_scenario:
     ADD = "INSERT INTO bookings VALUES (NULL, ?, ?, ?, 'confirmed')"
 
     def book(db, room, first, last):
-        start, end = [f"2026-12-{day}" for day in (first, last)]
+        start, end = [f"2026-12-{day:02d}" for day in (first, last)]
         db.execute("BEGIN IMMEDIATE")    # one writer at a time
-        clash = db.execute(OVERLAP, (room, end, start)).fetchone()
         try:
-            if clash:
-                return ["blocked", clash[0]]
+            hit = db.execute(OVERLAP, (room, end, start)).fetchone()
+            if hit:
+                return ["blocked", hit[0]]
             new = db.execute(ADD, (room, start, end)).lastrowid
             return ["booked", new]
         except sqlite3.IntegrityError as err:
