@@ -896,6 +896,7 @@ GENAI = CONTENT / "genai"
 GENAI_RETRO = {
     "m0-start-here": ["what-an-llm-does", "training-vs-inference", "parameters"],
     "m1-reads-and-writes": ["tokenization", "context-window", "embeddings", "sampling"],
+    "m2-inside-the-transformer": ["self-attention", "kv-cache", "transformer-block"],
 }
 GENAI_RETRO_LESSONS = [(folder, slug) for folder, slugs in GENAI_RETRO.items() for slug in slugs]
 
@@ -969,6 +970,30 @@ def test_genai_m1_the_rules_are_what_change_the_outcome():
     assert samp["top_p"]({"a": 60, "b": 40}, 100) == ["a", "b"]
 
 
+def test_genai_m2_worked_programs_end_with_the_results_the_lessons_describe():
+    # the lesson's 91% and 9%: bank moves towards nature next to river, towards money next to loan
+    assert _genai_retro_result("m2-inside-the-transformer", "self-attention") == [
+        [[0.91, 0.09], [0.91, 0.0, 0.09]], [[0.91, 0.09], [0.0, 0.91, 0.09]]]
+    # OPT-13B: 819,200 bytes a token, 14 full chats in 24 GB; 1,010 keys and values with the cache, 11,055 without
+    assert _genai_retro_result("m2-inside-the-transformer", "kv-cache") == [
+        819200, 1677721600, 14, 1010, 11055]
+    # the tiny block is 64 + 128 = 192; GPT-3 sizes give about 174 billion
+    assert _genai_retro_result("m2-inside-the-transformer", "transformer-block") == [
+        [64, 128, 192], 173946175488, 174]
+
+
+def test_genai_m2_the_rules_are_what_change_the_outcome():
+    att = _genai_retro_worked("m2-inside-the-transformer", "self-attention")
+    assert att["attend"]([1, 1], [[1, 0], [1, 0]], [[2], [4]]) == [[0.5, 0.5], [3.0]]   # equal scores average
+    assert att["attend"]([0, 0, 0], [[5, 5, 5]], [[7, 1, 2]]) == [[1.0], [7.0, 1.0, 2.0]]  # one key, its own value
+    kv = _genai_retro_worked("m2-inside-the-transformer", "kv-cache")
+    assert kv["kv_computed"](5, 0, cache=True) == kv["kv_computed"](5, 0, cache=False) == 5  # prefill only
+    assert kv["kv_computed"](5, 2, cache=True) == 7 and kv["kv_computed"](5, 2, cache=False) == 18
+    blk = _genai_retro_worked("m2-inside-the-transformer", "transformer-block")
+    assert blk["model_params"](4, 0) == 0
+    assert blk["block_params"](1) == 12                                 # 12 × width² holds at width 1
+
+
 @pytest.mark.parametrize("folder, slug", GENAI_RETRO_LESSONS)
 def test_genai_retro_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _genai_retro(folder, slug)
@@ -993,6 +1018,11 @@ GENAI_RETRO_BAD = [
     ("m1-reads-and-writes", "embeddings", "def top_k(query, songs, k):\n    return songs[k] + 1"),  # IndexError or TypeError
     ("m1-reads-and-writes", "sampling", "import math\ndef chances(scores, temperature):\n    return math.exp(1e9)"),  # OverflowError
     ("m1-reads-and-writes", "tokenization", "def apply_merges(text, merges):\n    return apply_merges(text, merges)"),  # RecursionError
+    ("m2-inside-the-transformer", "self-attention", ""),                                    # empty code
+    ("m2-inside-the-transformer", "self-attention", "def attend(query, keys, values):\n    return ['ü']"),  # non-ASCII
+    ("m2-inside-the-transformer", "kv-cache", "def cache_plan(model, free_bytes, lengths):\n    return [1, free_bytes // 0]"),  # ZeroDivisionError
+    ("m2-inside-the-transformer", "kv-cache", "def cache_plan(model, free_bytes, lengths):\n    return model['width']"),  # KeyError
+    ("m2-inside-the-transformer", "transformer-block", "def max_layers(width, ff_width, budget):\n    return [width + 'x']"),  # TypeError
 ]
 
 

@@ -159,3 +159,108 @@ deeper:
     **Grouped-query attention** (Ainslie et al., 2023) lets a group of query heads share one key head and one value head. With 8 key-value heads instead of 64, the cache is 8 times smaller.
 
     **PagedAttention** (vLLM) stores each conversation's cache in fixed-size blocks that need not sit next to each other in memory, like virtual memory pages. That cuts the memory wasted by reserving space for the longest possible reply.
+format: v3.1
+worked_scenario:
+  domain: chat server memory
+  story:
+    label: illustrative
+    text: |-
+      Take the chatbot from this lesson's story, which slowed down under real load. Before changing anything, the team worked out what the KV cache costs and what it saves.
+
+      The model sizes are OPT-13B's, from the vLLM paper. The 24 GB of free memory is made up.
+  goal: Work out the KV cache size per token and per full chat, and count the keys and values decode computes with and without the cache.
+  code: |-
+    # OPT-13B from the vLLM paper: layers, vector size, bytes
+    LAYERS, WIDTH, BYTES = 40, 5_120, 2
+    FREE = 24_000_000_000  # made-up free GPU memory in bytes
+
+    def cache_per_token():
+        return 2 * WIDTH * LAYERS * BYTES  # a key and a value
+
+    def kv_computed(prompt, new_tokens, cache):
+        work = prompt  # prefill: every prompt token, once
+        for step in range(new_tokens):
+            if cache:
+                work += 1  # only the new token
+            else:
+                work += prompt + step + 1  # every token again
+        return work
+
+    def main():
+        per_token = cache_per_token()
+        full_chat = per_token * 2_048
+        chats = FREE // full_chat
+        cached = kv_computed(1_000, 10, cache=True)
+        uncached = kv_computed(1_000, 10, cache=False)
+        return [per_token, full_chat, chats, cached, uncached]
+  walkthrough:
+  - line: 6
+    note: Per token the cache keeps a key and a value (2) × 5,120 numbers × 40 layers × 2 bytes. That is 819,200 bytes, about 800 KB.
+  - line: 12
+    note: With the cache, decode computes a key and a value for the new token only.
+  - line: 14
+    note: Without it, every step recomputes all tokens so far. Watch work grow much faster on this branch.
+  - line: 20
+    note: A full 2,048-token chat needs 1,677,721,600 bytes, about 1.68 GB (the lesson rounds to 1.6), so 14 fit in the made-up 24 GB.
+  - line: 21
+    note: For a 1,000-token prompt and 10 new tokens, the cache computes 1,010 keys and values. Without it, 11,055.
+practice_scenario:
+  domain: chat admission queue
+  story:
+    label: illustrative
+    text: |-
+      A chat server keeps a queue of waiting conversations. Before it starts one, it sets aside enough KV cache for the whole chat.
+
+      The new model uses grouped-query attention, so it stores fewer key and value heads than it has query heads. Write the planner.
+  task: |-
+    Write `cache_plan(model, free_bytes, lengths)`. `model` has `layers`, `kv_heads`, `head_size` and `bytes`. Per token the cache keeps a key and a value in every layer, each `kv_heads` × `head_size` numbers.
+
+    `lengths` lists the waiting chats' token counts, in arrival order. Start chats in that order while their cache fits in `free_bytes`. The first chat that does not fit waits, and so do all chats behind it.
+
+    Return `[per_token, started]`: the cache bytes for one token and how many chats start.
+  function:
+    name: cache_plan
+    params: [model, free_bytes, lengths]
+  starter: |-
+    def cache_plan(model, free_bytes, lengths):
+        heads = model["kv_heads"] * model["head_size"]
+        per_token = heads * model["layers"] * model["bytes"]
+        started = 0
+        for length in lengths:
+            need = per_token * length
+            if need <= free_bytes:
+                free_bytes -= need
+                started += 1
+        return [per_token, started]
+  tests:
+  - name: the OPT-13B shape in 16 GB
+    args: [{"layers": 40, "kv_heads": 40, "head_size": 128, "bytes": 2}, 16000000000, [2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048]]
+    expected: [819200, 9]
+  - name: fewer key and value heads, smaller cache
+    args: [{"layers": 40, "kv_heads": 8, "head_size": 128, "bytes": 2}, 16000000000, [2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048, 2048]]
+    expected: [163840, 10]
+  - name: an exact fit starts
+    args: [{"layers": 2, "kv_heads": 1, "head_size": 4, "bytes": 2}, 640, [10, 10]]
+    expected: [32, 2]
+  - name: a long chat blocks the ones behind it
+    args: [{"layers": 2, "kv_heads": 1, "head_size": 4, "bytes": 2}, 500, [10, 30, 1]]
+    expected: [32, 1]
+  - name: an empty queue
+    args: [{"layers": 2, "kv_heads": 1, "head_size": 4, "bytes": 2}, 500, []]
+    expected: [32, 0]
+  hints:
+  - The cache keeps two vectors per token in each layer, a key and a value, so multiply by 2.
+  - With grouped-query attention, a key is kv_heads × head_size numbers, not the full vector size.
+  - When a chat does not fit, stop the loop with break. Skipping it would let later chats jump the queue.
+  solution: |-
+    def cache_plan(model, free_bytes, lengths):
+        heads = model["kv_heads"] * model["head_size"]
+        per_token = 2 * heads * model["layers"] * model["bytes"]
+        started = 0
+        for length in lengths:
+            need = per_token * length
+            if need > free_bytes:
+                break
+            free_bytes -= need
+            started += 1
+        return [per_token, started]
