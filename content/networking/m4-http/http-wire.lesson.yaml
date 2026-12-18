@@ -11,11 +11,11 @@ minutes: 7
 prereqs: [net-m2-tcp-lifecycle]
 see_also: [backend-m1-http-semantics, backend-m1-status-codes]
 sources:
-- title: MDN — An overview of HTTP
+- title: 'MDN, "Overview of HTTP" (read 18 Dec 2026)'
   url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
-- title: RFC 9110 — HTTP Semantics
+- title: 'RFC 9110, "HTTP Semantics" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc9110
-- title: RFC 9112 — HTTP/1.1
+- title: 'RFC 9112, "HTTP/1.1" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc9112
 
 question: "Your browser just finished the TCP handshake with a web server. What exact bytes travel over that open pipe to ask for `/orders/42` and get JSON back?"
@@ -140,12 +140,12 @@ deck:
     answer: HTTPS wraps HTTP inside TLS encryption before it hits the network, so everyone on the wire sees only encrypted records. Plain unencrypted `http://` really does send headers and passwords in readable text.
 
 resources:
-- title: MDN — An overview of HTTP
+- title: 'MDN, "Overview of HTTP" (read 18 Dec 2026)'
   url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
   kind: article
   level: beginner
   minutes: 20
-- title: RFC 9110 — HTTP Semantics
+- title: 'RFC 9110, "HTTP Semantics" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc9110
   kind: docs
   level: advanced
@@ -158,3 +158,110 @@ deeper:
     When an API streams generated output before knowing the final byte count, it omits `Content-Length` and sends `Transfer-Encoding: chunked`. Each piece starts with its hex byte size on its own line, ending with `0` and a blank line.
 
     Never send both `Content-Length` and `Transfer-Encoding` in one message. RFC 9112 flags that combination as malformed (`400 Bad Request`) because proxies and origin servers that pick different headers can be tricked into **request smuggling**.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a raw health check that gets 400
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's health-check script: a raw `GET /health HTTP/1.1` without a `Host` line, which nginx rejects with 400. The program builds the request text, then parses it the way a server does.
+
+      It also reads two responses back to back on one connection, using `Content-Length` to know where the first ends.
+  goal: Build and parse a raw HTTP/1.1 request, then split two responses using Content-Length.
+  code: |-
+    def request(path, host=None):
+        lines = [f"GET {path} HTTP/1.1"]
+        if host:
+            lines.append(f"Host: {host}")
+        return "\r\n".join(lines) + "\r\n\r\n"
+
+    def server(raw):
+        head = raw.split("\r\n\r\n")[0].split("\r\n")
+        headers = [h.split(":")[0].lower() for h in head[1:]]
+        if "host" not in headers:           # required in HTTP/1.1
+            return 400
+        return 200
+
+    def split_bodies(stream):
+        out = []
+        while stream:
+            head, rest = stream.split("\r\n\r\n", 1)
+            size = int(head.split("Content-Length: ")[1])
+            out.append(rest[:size])         # exactly size bytes
+            stream = rest[size:]
+        return out
+
+    def main():
+        two = ("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+               "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nfine")
+        return [server(request("/health")),
+                server(request("/health", "api.example.com")),
+                split_bodies(two)]
+  walkthrough:
+  - line: 5
+    note: Each line ends with CRLF, and an empty line ends the headers.
+  - line: 10
+    note: 'HTTP/1.1 requires a Host header: one IP can serve many sites, so the server must know which.'
+  - line: 19
+    note: Content-Length says exactly how many bytes the body has, so the next response starts right after.
+  - line: 28
+    note: 'Without Host: 400. With it: 200. The stream splits into "ok" and "fine".'
+practice_scenario:
+  domain: parsing a status line and headers
+  story:
+    label: illustrative
+    text: |-
+      A small client reads a response's head: the status line, then `Name: value` lines. Header names are case-insensitive, and a value may itself contain `:`, like a URL.
+
+      The team's parser splits each header line at every `:`, which cuts `Location: https://...` in half.
+  task: |-
+    Write `parse_head(text)`. `text` is the head of a response, lines joined by `"\r\n"`. Return `[status, headers]`: the status code as an int, and a dict of lower-case names to values.
+
+    Split each header line at the first `:` only, and strip spaces around the value.
+  function:
+    name: parse_head
+    params:
+    - text
+  starter: |-
+    def parse_head(text):
+        lines = text.split("\r\n")
+        status = int(lines[0].split()[1])
+        headers = {}
+        for line in lines[1:]:
+            parts = line.split(":")
+            headers[parts[0].lower()] = parts[1].strip()
+        return [status, headers]
+  tests:
+  - name: a redirect
+    args:
+    - "HTTP/1.1 301 Moved Permanently\r\nLocation: https://example.com/new"
+    expected:
+    - 301
+    - location: https://example.com/new
+  - name: names in any case
+    args:
+    - "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCONTENT-LENGTH: 26"
+    expected:
+    - 200
+    - content-type: application/json
+      content-length: '26'
+  - name: no headers
+    args:
+    - HTTP/1.1 204 No Content
+    expected:
+    - 204
+    - {}
+  hints:
+  - '`line.split(":", 1)` splits at the first colon only.'
+  - '`str.partition(":")` also works.'
+  solution: |-
+    def parse_head(text):
+        lines = text.split("\r\n")
+        status = int(lines[0].split()[1])
+        headers = {}
+        for line in lines[1:]:
+            name, _, value = line.partition(":")
+            headers[name.lower()] = value.strip()
+        return [status, headers]

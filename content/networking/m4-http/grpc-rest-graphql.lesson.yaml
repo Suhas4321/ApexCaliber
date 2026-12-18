@@ -9,9 +9,9 @@ position: 4
 minutes: 7
 prereqs: [net-m4-http-versions]
 sources:
-- title: gRPC — Core concepts
+- title: 'gRPC docs, "Core concepts, architecture and lifecycle" (read 18 Dec 2026)'
   url: https://grpc.io/docs/what-is-grpc/core-concepts/
-- title: MDN — An overview of HTTP
+- title: 'MDN, "Overview of HTTP" (read 18 Dec 2026)'
   url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
 
 question: "Three teams build the same user lookup: one fetches JSON from `/users/42`, one posts a tiny field list to `/graphql`, and one sends binary bytes over HTTP/2. What actually crosses the wire in each, and how do you choose?"
@@ -136,12 +136,12 @@ deck:
     answer: Fetching a list of N parents in 1 database query, then running a separate database query per parent to resolve a nested child field. Batching lookups together with a DataLoader solves it.
 
 resources:
-- title: gRPC — Core concepts
+- title: 'gRPC docs, "Core concepts, architecture and lifecycle" (read 18 Dec 2026)'
   url: https://grpc.io/docs/what-is-grpc/core-concepts/
   kind: docs
   level: builder
   minutes: 15
-- title: MDN — An overview of HTTP
+- title: 'MDN, "Overview of HTTP" (read 18 Dec 2026)'
   url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
   kind: article
   level: beginner
@@ -154,3 +154,112 @@ deeper:
     Unlike REST, where the status code (`200`, `500`) sits at the start before the body, gRPC servers often start streaming before knowing whether the whole call succeeded. So gRPC sends HTTP `200` upfront and puts the real **`grpc-status`** (`0` = OK) inside HTTP/2 **trailers** sent after the body.
 
     Quick rule of thumb: **REST** for public APIs and caching, **GraphQL** for flexible multi-entity UIs, and **gRPC** for fast, strongly typed internal services.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: gRPC behind a layer-4 balancer
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's gRPC story. A layer-4 balancer picks a pod once, when a connection opens; gRPC keeps one HTTP/2 connection and sends every call over it. A layer-7 proxy picks a pod per call.
+
+      The program sends 9 calls from one client through each balancer to 3 pods and counts the calls per pod.
+  goal: Count where 9 gRPC calls land behind an L4 balancer and an L7 proxy.
+  code: |-
+    PODS = ["pod-a", "pod-b", "pod-c"]
+
+    def l4(calls):
+        counts = {p: 0 for p in PODS}
+        pod = PODS[0]                       # chosen at connect time
+        for _ in range(calls):
+            counts[pod] += 1                # same connection
+        return counts
+
+    def l7(calls):
+        counts = {p: 0 for p in PODS}
+        for i in range(calls):
+            counts[PODS[i % len(PODS)]] += 1   # chosen per call
+        return counts
+
+    def main():
+        return {"L4": l4(9), "L7": l7(9)}
+  walkthrough:
+  - line: 5
+    note: An L4 balancer only sees the connection open, and picks a pod then.
+  - line: 7
+    note: gRPC sends every call as a stream on that one connection, so they all reach the same pod.
+  - line: 13
+    note: An L7 proxy reads each HTTP/2 stream and can send each call to a different pod.
+practice_scenario:
+  domain: GraphQL field selection
+  story:
+    label: illustrative
+    text: |-
+      REST returns the whole object; GraphQL returns only the fields the query asks for, including fields inside nested objects. The lesson's query asks for Ada's `name` only.
+
+      The team's toy server handles only top-level fields and returns nested objects whole.
+  task: |-
+    Write `select(obj, fields)`. `fields` is a list of field names, or `[name, subfields]` pairs for nested objects.
+
+    Return a new dict with only the asked fields, and apply `subfields` to nested objects the same way. Skip fields `obj` does not have.
+  function:
+    name: select
+    params:
+    - obj
+    - fields
+  starter: |-
+    def select(obj, fields):
+        out = {}
+        for f in fields:
+            name = f if isinstance(f, str) else f[0]
+            if name in obj:
+                out[name] = obj[name]
+        return out
+  tests:
+  - name: just the name
+    args:
+    - id: 42
+      name: Ada
+      email: a@x
+    - - name
+    expected:
+      name: Ada
+  - name: a nested field
+    args:
+    - name: Ada
+      team:
+        name: core
+        size: 9
+    - - name
+      - - team
+        - - name
+    expected:
+      name: Ada
+      team:
+        name: core
+  - name: a missing field
+    args:
+    - name: Ada
+    - - name
+      - age
+    expected:
+      name: Ada
+  - name: nothing asked
+    args:
+    - name: Ada
+    - []
+    expected: {}
+  hints:
+  - 'A pair means: select from `obj[name]` with the pair''s own list.'
+  - 'Call `select` again on the nested object: recursion.'
+  solution: |-
+    def select(obj, fields):
+        out = {}
+        for f in fields:
+            if isinstance(f, str):
+                if f in obj:
+                    out[f] = obj[f]
+            elif f[0] in obj:
+                out[f[0]] = select(obj[f[0]], f[1])
+        return out
