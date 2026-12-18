@@ -9,9 +9,9 @@ position: 3
 minutes: 6
 prereqs: [os-m2-concurrency-vs-parallelism, os-m1-process-states]
 sources:
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 6 (Limited Direct Execution)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 6 (Limited Direct Execution) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-- title: Core Dumped, "How Hardware Assist Software When Multitasking"
+- title: 'Core Dumped, "How Hardware Assist Software When Multitasking" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=1HHeyUVz43k
 
 question: A team raised their server's thread pool from 50 to 2,000 threads, hoping for more speed. It got slower. How can more workers mean less work done?
@@ -112,8 +112,128 @@ deck:
     answer: Size thread pools near the core count for CPU work, use async I/O instead of a thread per connection, reduce lock contention, and pin hot threads to cores if needed. Measure with `vmstat` or `pidstat -w` before and after.
 
 resources:
-- title: Core Dumped, "How Hardware Assist Software When Multitasking"
+- title: 'Core Dumped, "How Hardware Assist Software When Multitasking" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=1HHeyUVz43k
   kind: video
   level: builder
   minutes: 14
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: an oversized thread pool
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's thread pool story, made small. A switch plus the cache warm-up costs about 5 µs (the lesson's figure). Each core also switches when a 10 ms slice ends.
+
+      Every thread wakes 25 times a second to find a shared lock taken, and goes back to sleep: two switches each time. The wake rate is made up. The program compares 50 threads on 1 core, 2,000 on 8, and 64 on 8.
+  goal: Count context switches per second for three pool sizes and the share of CPU they cost.
+  code: |-
+    SWITCH_US = 5     # save, load and cache warm-up
+    SLICE_MS = 10
+
+    def switches(threads, cores, lock_wakeups):
+        by_slice = cores * (1000 // SLICE_MS)
+        by_lock = threads * lock_wakeups * 2   # wake, then sleep
+        return by_slice + by_lock
+
+    def cost_percent(per_s, cores):
+        busy_us = per_s * SWITCH_US
+        return round(100 * busy_us / (cores * 1_000_000), 2)
+
+    def main():
+        out = {}
+        for name, threads, cores, wakes in [("small", 50, 1, 0),
+                                            ("huge", 2000, 8, 25),
+                                            ("sized", 64, 8, 25)]:
+            per_s = switches(threads, cores, wakes)
+            out[name] = [per_s, cost_percent(per_s, cores)]
+        return out
+  walkthrough:
+  - line: 5
+    note: Slices alone cause 100 switches a second per core. That is cheap.
+  - line: 6
+    note: Lock contention adds two switches per wake-up, for every thread. This grows with the pool.
+  - line: 10
+    note: Each switch costs about 5 µs, mostly in cold caches afterwards.
+  - line: 19
+    note: 2,000 threads spend 6.3% of 8 cores just switching; 64 threads spend 0.25%.
+practice_scenario:
+  domain: reading a CPU timeline
+  story:
+    label: illustrative
+    text: |-
+      A profiler records which thread ran on one core in each millisecond. The team wants the number of context switches and their cost.
+
+      Their script counts the different threads instead, so two threads taking turns many times look like a single switch.
+  task: |-
+    Write `switch_cost(timeline, cost_us)`. `timeline` lists which thread ran on the core in each millisecond, in order. A context switch happens each time the thread changes from one millisecond to the next.
+
+    Return `[switches, switches * cost_us]`.
+  function:
+    name: switch_cost
+    params:
+    - timeline
+    - cost_us
+  starter: |-
+    def switch_cost(timeline, cost_us):
+        switches = max(len(set(timeline)) - 1, 0)
+        return [switches, switches * cost_us]
+  tests:
+  - name: two threads taking turns
+    args:
+    - - A
+      - B
+      - A
+      - B
+    - 5
+    expected:
+    - 3
+    - 15
+  - name: long runs, one change
+    args:
+    - - A
+      - A
+      - A
+      - B
+      - B
+    - 5
+    expected:
+    - 1
+    - 5
+  - name: back to the first thread
+    args:
+    - - A
+      - A
+      - B
+      - A
+    - 4
+    expected:
+    - 2
+    - 8
+  - name: one thread only
+    args:
+    - - A
+      - A
+    - 5
+    expected:
+    - 0
+    - 0
+  - name: an empty timeline
+    args:
+    - []
+    - 5
+    expected:
+    - 0
+    - 0
+  hints:
+  - Compare each millisecond with the one before it.
+  - A thread that comes back later causes another switch, even though it ran before.
+  solution: |-
+    def switch_cost(timeline, cost_us):
+        switches = 0
+        for before, now in zip(timeline, timeline[1:]):
+            if before != now:
+                switches += 1
+        return [switches, switches * cost_us]

@@ -10,9 +10,9 @@ position: 2
 minutes: 6
 prereqs: [os-m2-process-vs-thread]
 sources:
-- title: Rob Pike, "Concurrency is not Parallelism" (talk slides)
+- title: 'Rob Pike, "Concurrency is not Parallelism" (talk slides) (read 18 Dec 2026)'
   url: https://go.dev/talks/2012/waza.slide
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 26
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 26 (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
 
 question: One asyncio process can handle thousands of connections on a single core. So why do people still buy 32-core servers?
@@ -110,8 +110,128 @@ deck:
     answer: asyncio and threads give concurrency, good for I/O-bound work. multiprocessing (or a process pool) gives parallelism for CPU-bound Python code, because the GIL lets only one thread run Python bytecode at a time in a standard build.
 
 resources:
-- title: Core Dumped, "Threads On Multicore Systems"
+- title: 'Core Dumped, "Threads On Multicore Systems" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=5sw9XJokAqw
   kind: video
   level: beginner
   minutes: 12
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: database calls vs image resizing
+  story:
+    label: illustrative
+    text: |-
+      These are the lesson's two kinds of request. A database call needs 5 ms of CPU and 95 ms of waiting; an image resize needs 100 ms of CPU and no waiting. Ten of each arrive at once.
+
+      The program is a rough model, not a real server: waits can overlap each other, but CPU work on one core cannot. The total can never be shorter than the longest single request.
+  goal: Time ten waiting-heavy and ten CPU-heavy requests one by one, concurrently on 1 core, and on 4 cores.
+  code: |-
+    def one_by_one(reqs):
+        return sum(cpu + wait for cpu, wait in reqs)
+
+    def concurrent(reqs, cores):
+        cpu_total = sum(cpu for cpu, wait in reqs)
+        longest = max(cpu + wait for cpu, wait in reqs)
+        return max(-(-cpu_total // cores), longest)
+
+    def main():
+        db_calls = [(5, 95)] * 10
+        resizes = [(100, 0)] * 10
+        out = {}
+        for name, reqs in [("db", db_calls), ("resize", resizes)]:
+            out[name] = [one_by_one(reqs), concurrent(reqs, 1),
+                         concurrent(reqs, 4)]
+        return out
+  walkthrough:
+  - line: 2
+    note: 'One at a time, every wait is dead time: 10 requests of 100 ms take 1,000 ms.'
+  - line: 5
+    note: Concurrency overlaps the waits, but the CPU parts still need the core one after another.
+  - line: 7
+    note: More cores split the CPU total (rounded up). Nothing finishes before the longest request does.
+  - line: 14
+    note: Database calls drop to 100 ms on one core. Resizes stay at 1,000 ms until 4 cores bring them to 250.
+practice_scenario:
+  domain: a nightly batch of jobs
+  story:
+    label: illustrative
+    text: |-
+      A batch runs thumbnails (pure CPU) and uploads (mostly waiting) at the same time. The team's planner says the batch finishes when its longest job does, as if concurrency made CPU work free.
+
+      On one core, four 100 ms thumbnails cannot all finish in 100 ms.
+  task: |-
+    Write `finish_ms(jobs, cores)`. Each job is `[cpu_ms, wait_ms]`. Use the same model as the lesson: waits overlap, but the CPU work is shared out over `cores` cores.
+
+    Return the larger of two numbers: the total CPU time divided by `cores` (rounded up to a whole ms), and the longest single job (`cpu_ms + wait_ms`). Return 0 for no jobs.
+  function:
+    name: finish_ms
+    params:
+    - jobs
+    - cores
+  starter: |-
+    def finish_ms(jobs, cores):
+        if not jobs:
+            return 0
+        return max(cpu + wait for cpu, wait in jobs)
+  tests:
+  - name: four thumbnails on one core
+    args:
+    - - - 100
+        - 0
+      - - 100
+        - 0
+      - - 100
+        - 0
+      - - 100
+        - 0
+    - 1
+    expected: 400
+  - name: four thumbnails on four cores
+    args:
+    - - - 100
+        - 0
+      - - 100
+        - 0
+      - - 100
+        - 0
+      - - 100
+        - 0
+    - 4
+    expected: 100
+  - name: uploads overlap their waits
+    args:
+    - - - 5
+        - 95
+      - - 5
+        - 95
+      - - 5
+        - 95
+    - 1
+    expected: 100
+  - name: CPU total rounds up
+    args:
+    - - - 10
+        - 0
+      - - 10
+        - 0
+      - - 10
+        - 0
+    - 2
+    expected: 15
+  - name: no jobs
+    args:
+    - []
+    - 2
+    expected: 0
+  hints:
+  - Waiting overlaps; CPU work on a core does not. Add up the CPU part.
+  - '`-(-a // b)` divides and rounds up with whole numbers.'
+  solution: |-
+    def finish_ms(jobs, cores):
+        if not jobs:
+            return 0
+        cpu_total = sum(cpu for cpu, wait in jobs)
+        longest = max(cpu + wait for cpu, wait in jobs)
+        return max(-(-cpu_total // cores), longest)
