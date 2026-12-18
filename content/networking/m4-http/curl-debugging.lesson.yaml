@@ -9,9 +9,9 @@ position: 5
 minutes: 7
 prereqs: [net-m4-http-wire]
 sources:
-- title: curl manual
+- title: 'curl, "curl man page" (read 18 Dec 2026)'
   url: https://curl.se/docs/manpage.html
-- title: MDN — An overview of HTTP
+- title: 'MDN, "Overview of HTTP" (read 18 Dec 2026)'
   url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
 
 question: "A user says your API took 1.8 seconds to respond, yet your server logs show the Python handler finished in 15 milliseconds. How do you split that 1.8 seconds into DNS, TCP, TLS and server time from one terminal command?"
@@ -161,12 +161,12 @@ deck:
     answer: Use `curl --resolve api.example.com:443:203.0.113.10 https://api.example.com/health`, which connects straight to the test IP while still sending the real `Host` header and TLS server name.
 
 resources:
-- title: curl manual
+- title: 'curl, "curl man page" (read 18 Dec 2026)'
   url: https://curl.se/docs/manpage.html
   kind: docs
   level: builder
   minutes: 20
-- title: MDN — An overview of HTTP
+- title: 'MDN, "Overview of HTTP" (read 18 Dec 2026)'
   url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
   kind: article
   level: beginner
@@ -179,3 +179,118 @@ deeper:
     When testing a new load balancer IP before updating DNS, avoid editing `/etc/hosts`. Pass `--resolve api.example.com:443:203.0.113.10` to `curl`, and it routes to `203.0.113.10` while keeping the `Host` header and TLS hostname intact.
 
     Watch one `curl -w` quirk: on plain `http://` (no TLS), `time_appconnect` is `0`. Only subtract `time_appconnect` for `https://`; for plain HTTP, server wait is `time_starttransfer - time_connect`.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: 750 ms calls from overseas
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's story. `curl -w` printed cumulative times: name lookup at 0.010 s, connect at 0.240, TLS done at 0.490, first byte at 0.740. The server's handler took 12 ms.
+
+      The program turns those running totals into the time each phase took, then names the biggest one.
+  goal: Turn curl's cumulative timings into per-phase times and find where the time went.
+  code: |-
+    PHASES = ["dns", "tcp", "tls", "wait"]
+
+    def phase_ms(namelookup, connect, appconnect, starttransfer):
+        marks = [0, namelookup, connect, appconnect, starttransfer]
+        ms = [round((b - a) * 1000)
+              for a, b in zip(marks, marks[1:])]
+        return dict(zip(PHASES, ms))
+
+    def biggest(phases):
+        return max(phases, key=phases.get)
+
+    def main():
+        p = phase_ms(0.010, 0.240, 0.490, 0.740)
+        server_ms = 12
+        network_ms = sum(p.values()) - server_ms
+        return {"phases": p, "biggest": biggest(p),
+                "network ms": network_ms}
+  walkthrough:
+  - line: 4
+    note: curl's -w times are totals since the start, not durations, so each phase is the gap between two marks.
+  - line: 5
+    note: 'TCP took 230 ms, TLS 250 and the wait for the first byte 250: each about one round trip.'
+  - line: 15
+    note: Of 740 ms, only 12 were the server. The rest is round trips across continents.
+practice_scenario:
+  domain: a slow-phase alarm
+  story:
+    label: illustrative
+    text: |-
+      A monitoring script runs `curl -w` every minute and alerts on the phase that grew most compared to a normal day. It gets the four cumulative times, in seconds.
+
+      The team's script compares the cumulative numbers, so the last phase always looks the worst.
+  task: |-
+    Write `worst_growth(normal, now)`. Each is `[namelookup, connect, appconnect, starttransfer]`, cumulative seconds. Turn each into phase durations: dns, tcp, tls and wait.
+
+    Return the name of the phase whose duration grew most, in ms, and that growth rounded to a whole ms, as `[name, ms]`.
+  function:
+    name: worst_growth
+    params:
+    - normal
+    - now
+  starter: |-
+    def worst_growth(normal, now):
+        names = ["dns", "tcp", "tls", "wait"]
+        growth = [round((b - a) * 1000)
+                  for a, b in zip(normal, now)]
+        i = growth.index(max(growth))
+        return [names[i], growth[i]]
+  tests:
+  - name: slow DNS, slightly slow server
+    args:
+    - - 0.01
+      - 0.05
+      - 0.1
+      - 0.15
+    - - 0.51
+      - 0.55
+      - 0.6
+      - 0.75
+    expected:
+    - dns
+    - 500
+  - name: a slow server
+    args:
+    - - 0.01
+      - 0.05
+      - 0.1
+      - 0.15
+    - - 0.01
+      - 0.05
+      - 0.1
+      - 0.95
+    expected:
+    - wait
+    - 800
+  - name: slow TLS
+    args:
+    - - 0.01
+      - 0.05
+      - 0.1
+      - 0.15
+    - - 0.01
+      - 0.05
+      - 0.4
+      - 0.45
+    expected:
+    - tls
+    - 300
+  hints:
+  - 'First turn each list into durations: the gaps between marks, starting from 0.'
+  - Then compare duration with duration, phase by phase.
+  solution: |-
+    def durations(marks):
+        marks = [0] + marks
+        return [b - a for a, b in zip(marks, marks[1:])]
+
+    def worst_growth(normal, now):
+        names = ["dns", "tcp", "tls", "wait"]
+        old, new = durations(normal), durations(now)
+        growth = [round((b - a) * 1000) for a, b in zip(old, new)]
+        i = growth.index(max(growth))
+        return [names[i], growth[i]]

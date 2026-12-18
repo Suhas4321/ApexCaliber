@@ -11,11 +11,11 @@ minutes: 7
 prereqs: [net-m4-http-versions]
 see_also: [genai-m4-ai-service-fastapi]
 sources:
-- title: MDN — Server-sent events
+- title: 'MDN, "Server-sent events" (read 18 Dec 2026)'
   url: https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events
-- title: MDN — WebSockets API
+- title: 'MDN, "WebSocket API (WebSockets)" (read 18 Dec 2026)'
   url: https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API
-- title: RFC 6455 — The WebSocket Protocol
+- title: 'RFC 6455, "The WebSocket Protocol" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc6455
 
 question: "Plain HTTP waits for the client to ask first; the server cannot speak uninvited. So how do live chat rooms, stock feeds and AI token streams push data to your screen the instant it exists?"
@@ -140,12 +140,12 @@ deck:
     answer: No. The standard browser `EventSource` API only supports cookies and URL parameters, not custom `Authorization` headers. That is why many AI web apps read SSE streams using `fetch()` and a `ReadableStream` instead.
 
 resources:
-- title: MDN — Server-sent events
+- title: 'MDN, "Server-sent events" (read 18 Dec 2026)'
   url: https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events
   kind: docs
   level: beginner
   minutes: 15
-- title: MDN — WebSockets API
+- title: 'MDN, "WebSocket API (WebSockets)" (read 18 Dec 2026)'
   url: https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API
   kind: docs
   level: builder
@@ -158,3 +158,127 @@ deeper:
     In RFC 6455, every WebSocket frame sent from a client to a server is XOR-masked with a random 32-bit key (to prevent buggy old proxies from misreading frame bytes as HTTP requests), while server-to-client frames are unmasked.
 
     For SSE, browsers' built-in `EventSource` can only make `GET` requests without custom headers. Because LLM APIs usually take a `POST` body and an `Authorization` header, frontends typically call `fetch()` and parse the `text/event-stream` chunks manually.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: WebSockets that drop after 60 seconds
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's nginx story. nginx closes an upstream connection after 60 seconds with no bytes read. A quiet WebSocket sends nothing, so it is cut.
+
+      The program plays out a connection over time, with no heartbeat and with a ping every 25 seconds. The message times are made up.
+  goal: Find when a quiet WebSocket is cut by a 60-second idle timeout, with and without heartbeats.
+  code: |-
+    def survives(messages, heartbeat, timeout, until):
+        sends = list(messages)
+        if heartbeat:
+            sends += list(range(heartbeat, until + 1, heartbeat))
+        last = 0
+        for t in sorted(sends) + [until]:
+            if t - last > timeout:
+                return f"closed at {last + timeout} s"
+            last = t
+        return f"open at {until} s"
+
+    def main():
+        chat = [5, 20, 30]                  # seconds, then quiet
+        return {"no heartbeat": survives(chat, 0, 60, 300),
+                "ping every 25 s": survives(chat, 25, 60, 300),
+                "busy chat": survives(list(range(0, 301, 40)),
+                                      0, 60, 300)}
+  walkthrough:
+  - line: 4
+    note: A heartbeat adds a small ping every 25 seconds, quiet or not.
+  - line: 7
+    note: If more than 60 seconds pass without a byte, the proxy closes the connection.
+  - line: 14
+    note: The last message is at 30 s, so the proxy cuts the connection at 90 s.
+  - line: 15
+    note: 'With pings, no gap is ever longer than 25 s: the connection stays open.'
+practice_scenario:
+  domain: parsing a server-sent events stream
+  story:
+    label: illustrative
+    text: |-
+      The lesson's chat assistant streams tokens with SSE: each event is a few `data:` lines and ends with a blank line. Several `data:` lines in one event are joined with newlines.
+
+      The team's client treats every `data:` line as its own event.
+  task: |-
+    Write `sse_events(text)`. `text` is the stream so far, lines joined by `"\n"`. Each event's `data:` lines (text after `data:` with one leading space removed) are joined with `"\n"`.
+
+    An event ends at a blank line; ignore lines that do not start with `data:`. Return the complete events, in order.
+  function:
+    name: sse_events
+    params:
+    - text
+  starter: |-
+    def sse_events(text):
+        out = []
+        for line in text.split("\n"):
+            if line.startswith("data:"):
+                out.append(line[5:].strip())
+        return out
+  tests:
+  - name: two tokens
+    args:
+    - 'data: Hel
+
+
+      data: lo
+
+
+      '
+    expected:
+    - Hel
+    - lo
+  - name: a two-line event
+    args:
+    - 'data: line one
+
+      data: line two
+
+
+      '
+    expected:
+    - 'line one
+
+      line two'
+  - name: other fields are ignored
+    args:
+    - 'event: token
+
+      data: hi
+
+      id: 7
+
+
+      '
+    expected:
+    - hi
+  - name: not finished yet
+    args:
+    - 'data: Hel
+
+
+      data: lo'
+    expected:
+    - Hel
+  hints:
+  - Collect `data:` lines in a list until you see a blank line.
+  - An event that has not reached its blank line is not complete yet.
+  solution: |-
+    def sse_events(text):
+        out, lines = [], []
+        for line in text.split("\n"):
+            if line == "":
+                if lines:
+                    out.append("\n".join(lines))
+                lines = []
+            elif line.startswith("data:"):
+                value = line[5:]
+                if value[:1] == " ":
+                    value = value[1:]
+                lines.append(value)
+        return out

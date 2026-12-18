@@ -11,13 +11,13 @@ minutes: 8
 as_of: 2026-12
 prereqs: [net-m4-http-wire, net-m2-reliability]
 sources:
-- title: RFC 9113 — HTTP/2
+- title: 'RFC 9113, "HTTP/2" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc9113
-- title: "RFC 9000 — QUIC: A UDP-Based Multiplexed and Secure Transport"
+- title: 'RFC 9000, "QUIC: A UDP-Based Multiplexed and Secure Transport" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc9000
-- title: RFC 9114 — HTTP/3
+- title: 'RFC 9114, "HTTP/3" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc9114
-- title: MDN — An overview of HTTP
+- title: 'MDN, "Overview of HTTP" (read 18 Dec 2026)'
   url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
 
 question: "A web page needs three files at once: HTML, styles and JSON. HTTP/1.1 opens several connections to load them together, yet HTTP/2 stalls all three files when a single packet drops on train Wi-Fi. Why?"
@@ -144,12 +144,12 @@ deck:
     answer: In HTTP/1.1, bundling avoided per-file request queues. Under HTTP/2 or HTTP/3, requesting separate small assets in parallel is cheap and lets each file be cached independently without invalidating the whole bundle on one edit.
 
 resources:
-- title: RFC 9114 — HTTP/3
+- title: 'RFC 9114, "HTTP/3" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc9114
   kind: docs
   level: advanced
   minutes: 25
-- title: MDN — An overview of HTTP
+- title: 'MDN, "Overview of HTTP" (read 18 Dec 2026)'
   url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Overview
   kind: article
   level: beginner
@@ -162,3 +162,112 @@ deeper:
     In HTTP/2 over TLS, the client must finish a 1-RTT TCP handshake first and then run the TLS handshake on top. QUIC integrates TLS 1.3 directly inside its initial packets (RFC 9001), setting up transport and encryption together in 1 round trip.
 
     For HTTP/1.1, RFC 9112 asks clients to limit parallel connections to one server. Chrome and Firefox allow 6 per host.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: three files and one lost packet
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's example. A browser fetches R1, R2 and R3 after a one-round-trip handshake; each takes one round trip, and a packet of R1 is lost, costing one more.
+
+      The program works out when each file finishes under HTTP/1.1 (three connections), HTTP/2 (one TCP stream) and HTTP/3 (QUIC streams). Times are in round trips.
+  goal: Find when each file finishes under HTTP/1.1, HTTP/2 and HTTP/3, and how many handshakes each needs.
+  code: |-
+    FILES = ["R1", "R2", "R3"]
+    LOST = "R1"                             # one packet of R1 drops
+
+    def finish(version):
+        handshake, done = 1, {}
+        for f in FILES:
+            own = handshake + 1 + (1 if f == LOST else 0)
+            if version == "HTTP/2":
+                own = handshake + 1 + 1     # the TCP stream stalls
+            done[f] = own
+        conns = 3 if version == "HTTP/1.1" else 1
+        return {"done": done, "handshakes": conns}
+
+    def main():
+        return {v: finish(v)
+                for v in ["HTTP/1.1", "HTTP/2", "HTTP/3"]}
+  walkthrough:
+  - line: 7
+    note: With separate connections or QUIC streams, only the file that lost a packet pays the resend.
+  - line: 9
+    note: 'HTTP/2 shares one TCP byte stream, so every file waits behind R1''s gap: head-of-line blocking.'
+  - line: 11
+    note: HTTP/1.1 avoids that by opening three connections, and pays three handshakes for it.
+  - line: 15
+    note: 'HTTP/3 gets both: one handshake, and only R1 waits until round trip 3.'
+practice_scenario:
+  domain: streams on a lossy train
+  story:
+    label: illustrative
+    text: |-
+      On the lesson's commuter train, many requests share one connection and a few packets are lost. Under HTTP/2, a loss holds up every stream sent after it until the resend. Under HTTP/3, only the stream that lost the packet waits.
+
+      The team's estimate assumes HTTP/3 behaves like HTTP/2.
+  task: |-
+    Write `delays(streams, lost, version)`. `streams` lists stream names in send order, and `lost` names the stream that lost a packet.
+
+    Return the streams that are delayed: under `"HTTP/2"`, the lost stream and every stream after it; under `"HTTP/3"`, only the lost stream.
+  function:
+    name: delays
+    params:
+    - streams
+    - lost
+    - version
+  starter: |-
+    def delays(streams, lost, version):
+        i = streams.index(lost)
+        return streams[i:]
+  tests:
+  - name: HTTP/2 stalls the rest
+    args:
+    - - img
+      - api
+      - css
+    - img
+    - HTTP/2
+    expected:
+    - img
+    - api
+    - css
+  - name: HTTP/3 isolates it
+    args:
+    - - img
+      - api
+      - css
+    - img
+    - HTTP/3
+    expected:
+    - img
+  - name: a late loss on HTTP/2
+    args:
+    - - img
+      - api
+      - css
+    - api
+    - HTTP/2
+    expected:
+    - api
+    - css
+  - name: a late loss on HTTP/3
+    args:
+    - - img
+      - api
+      - css
+    - css
+    - HTTP/3
+    expected:
+    - css
+  hints:
+  - The two versions need two different answers.
+  - For HTTP/3, return a list holding only the lost stream.
+  solution: |-
+    def delays(streams, lost, version):
+        if version == "HTTP/3":
+            return [lost]
+        i = streams.index(lost)
+        return streams[i:]
