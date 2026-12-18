@@ -12,13 +12,13 @@ prereqs: [os-m7-choose-model, os-m6-io-models-epoll]
 legacy_ids: [os-async]
 see_also: [os-m6-io-models-epoll]
 sources:
-- title: Python docs, Event Loop (SelectorEventLoop)
+- title: 'Python docs, "Event loop" (SelectorEventLoop) (read 18 Dec 2026)'
   url: https://docs.python.org/3/library/asyncio-eventloop.html
-- title: Python docs, selectors
+- title: 'Python docs, selectors (read 18 Dec 2026)'
   url: https://docs.python.org/3/library/selectors.html
-- title: Python docs, Developing with asyncio (debug mode)
+- title: 'Python docs, Developing with asyncio (debug mode) (read 18 Dec 2026)'
   url: https://docs.python.org/3/library/asyncio-dev.html
-- title: Uvicorn docs, Settings (--loop)
+- title: 'Uvicorn docs, Settings (--loop) (read 18 Dec 2026)'
   url: https://uvicorn.dev/settings/
 
 question: One Uvicorn worker is a single thread, yet it serves hundreds of requests at once. Where does each request wait while the others run?
@@ -140,13 +140,154 @@ deck:
     answer: Each worker has its own loop, so more workers spread the damage, but every one still freezes whenever it hits the blocking call. Throughput rises a little; tail latency stays bad until the blocking code is fixed.
 
 resources:
-- title: ArjanCodes, "Asyncio Finally Explained, What the Event Loop Really Does"
+- title: 'ArjanCodes, "Asyncio Finally Explained: What the Event Loop Really Does" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=RIVcqT2OGPA
   kind: video
   level: builder
   minutes: 14
-- title: Bit Shift, "Why Epoll Scales While Select Crashes"
+- title: 'Bit Shift, "Why Epoll Scales While Select Crashes (C10K Linux Kernel Internals)" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=qEwRlsFwkoM
   kind: video
   level: builder
   minutes: 2
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: one Uvicorn worker
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's example: three requests reach one worker together, and each waits 1 second. One version calls `time.sleep(1)`, the other `await asyncio.sleep(1)`. A `/health` check arrives at the same moment.
+
+      The program is a model of the loop with a list of timers, not asyncio itself, so the times are exact.
+  goal: Serve three one-second waits with a blocking sleep and with a timer, and see when each request and the health check finish.
+  code: |-
+    def run(kind):
+        clock, timers, finish = 0, [], {}
+        for req in ["r1", "r2", "r3"]:
+            if kind == "time.sleep":
+                clock += 1                    # the thread sleeps
+                finish[req] = clock
+            else:
+                timers.append((clock + 1, req))   # park a timer
+        finish["/health"] = clock             # loop is free again
+        while timers:                         # epoll_wait until due
+            timers.sort()
+            due, req = timers.pop(0)
+            clock = max(clock, due)
+            finish[req] = clock
+        return finish
+
+    def main():
+        return [run("time.sleep"), run("asyncio.sleep")]
+  walkthrough:
+  - line: 5
+    note: time.sleep holds the only thread. Nothing else runs until it returns.
+  - line: 8
+    note: await asyncio.sleep parks the coroutine as a timer and hands control back to the loop.
+  - line: 9
+    note: 'The health check runs when the loop gets control back: at 3 s after blocking sleeps, at once with timers.'
+  - line: 13
+    note: The loop sleeps in epoll_wait until the next timer is due, then wakes that coroutine.
+  - line: 18
+    note: 'Blocking: 1, 2 and 3 s. Timers: all three at 1 s.'
+practice_scenario:
+  domain: an API with a sync S3 call
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's S3 story. Handlers start one after another on one event loop at time 0. A handler that awaits parks a timer; a handler that makes a blocking call holds the loop for its whole duration.
+
+      The team's model treats blocking calls like awaits, so it never shows other handlers being delayed.
+  task: |-
+    Write `finish_times(handlers)`. Each handler is `[name, kind, seconds]`, with kind `"await"` or `"block"`, started in list order.
+
+    A block moves the clock forward by its seconds and finishes then. An await started at the current clock finishes at clock + seconds.
+
+    Return `[name, finish]` pairs in the order given.
+  function:
+    name: finish_times
+    params:
+    - handlers
+  starter: |-
+    def finish_times(handlers):
+        clock, out = 0, []
+        for name, kind, seconds in handlers:
+            out.append([name, clock + seconds])
+        return out
+  tests:
+  - name: a block delays the next start
+    args:
+    - - - upload
+        - block
+        - 2
+      - - health
+        - await
+        - 0
+    expected:
+    - - upload
+      - 2
+    - - health
+      - 2
+  - name: awaits overlap
+    args:
+    - - - a
+        - await
+        - 1
+      - - b
+        - await
+        - 1
+    expected:
+    - - a
+      - 1
+    - - b
+      - 1
+  - name: an await started before a block
+    args:
+    - - - a
+        - await
+        - 2
+      - - b
+        - block
+        - 1
+    expected:
+    - - a
+      - 2
+    - - b
+      - 1
+  - name: two blocks in a row
+    args:
+    - - - a
+        - block
+        - 1
+      - - b
+        - block
+        - 1
+      - - c
+        - await
+        - 1
+    expected:
+    - - a
+      - 1
+    - - b
+      - 2
+    - - c
+      - 3
+  - name: no handlers
+    args:
+    - []
+    expected: []
+  hints:
+  - Only blocking calls move the clock while handlers are being started.
+  - An await's finish is the clock at its start plus its seconds.
+  solution: |-
+    def finish_times(handlers):
+        clock, out = 0, []
+        for name, kind, seconds in handlers:
+            if kind == "block":
+                clock += seconds
+                out.append([name, clock])
+            else:
+                out.append([name, clock + seconds])
+        return out

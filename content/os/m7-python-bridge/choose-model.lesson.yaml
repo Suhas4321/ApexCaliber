@@ -11,11 +11,11 @@ minutes: 7
 as_of: 2026-12
 prereqs: [os-m7-gil, os-m6-io-models-epoll]
 sources:
-- title: Python docs, concurrent.futures
+- title: 'Python docs, concurrent.futures (read 18 Dec 2026)'
   url: https://docs.python.org/3/library/concurrent.futures.html
-- title: Python docs, Coroutines and Tasks (asyncio.to_thread)
+- title: 'Python docs, "Coroutines and tasks" (asyncio.to_thread) (read 18 Dec 2026)'
   url: https://docs.python.org/3/library/asyncio-task.html
-- title: FastAPI docs, Concurrency and async / await
+- title: 'FastAPI docs, Concurrency and async / await (read 18 Dec 2026)'
   url: https://fastapi.tiangolo.com/async/
 
 question: Your FastAPI service calls a partner API, resizes images and talks to a database. Should it use threads, processes or asyncio?
@@ -136,13 +136,124 @@ deck:
     answer: Run asyncio in debug mode, which logs callbacks that take longer than 100 ms, or watch for latency rising across all endpoints at once while CPU on one core sits at 100%.
 
 resources:
-- title: ArjanCodes, "Asyncio Finally Explained, What the Event Loop Really Does"
+- title: 'ArjanCodes, "Asyncio Finally Explained: What the Event Loop Really Does" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=RIVcqT2OGPA
   kind: video
   level: builder
   minutes: 14
-- title: FastAPI docs, Concurrency and async / await
+- title: 'FastAPI docs, Concurrency and async / await (read 18 Dec 2026)'
   url: https://fastapi.tiangolo.com/async/
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: one FastAPI service
+  story:
+    label: illustrative
+    text: |-
+      These are the lesson's three jobs in one FastAPI service: a partner API call through httpx, a legacy database driver that only blocks, and a pure-Python image resize.
+
+      The program asks the lesson's questions in order: computing or waiting, and if waiting, is the library async? The timings are made up, to label each job.
+  goal: Pick asyncio, a thread or a process for each of three jobs by asking the lesson's two questions.
+  code: |-
+    def choose(job):
+        if job["cpu_ms"] > job["wait_ms"]:
+            return "process pool"     # computing: needs its own GIL
+        if job["async_lib"]:
+            return "async def"        # waiting, async library
+        return "thread"               # waiting, blocking library
+
+    def main():
+        jobs = [
+            {"name": "partner API", "cpu_ms": 2, "wait_ms": 300,
+             "async_lib": True},
+            {"name": "legacy DB", "cpu_ms": 3, "wait_ms": 40,
+             "async_lib": False},
+            {"name": "image resize", "cpu_ms": 900, "wait_ms": 0,
+             "async_lib": False},
+        ]
+        return {job["name"]: choose(job) for job in jobs}
+  walkthrough:
+  - line: 2
+    note: 'First question: mostly computing? Pure-Python CPU work needs processes, each with its own GIL.'
+  - line: 4
+    note: 'Mostly waiting with an async library: asyncio is the cheapest per connection.'
+  - line: 6
+    note: 'Waiting on a library that only blocks: a thread, which gives up the GIL while it waits.'
+  - line: 17
+    note: 'httpx call: async def. Legacy driver: thread. Resize: process pool.'
+practice_scenario:
+  domain: reviewing a service
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's async-everything story. A reviewer wants a list of the endpoints that will stall the event loop.
+
+      An endpoint stalls the loop if it is `async def` and either calls a blocking library or does CPU work over 50 ms. Plain `def` endpoints run in FastAPI's thread pool. The team's checker flags the plain `def` endpoints instead.
+  task: |-
+    Write `blocks_loop(endpoints)`. Each endpoint is `[name, is_async, blocking_call, cpu_ms]`.
+
+    Return, in the order given, the names of the endpoints that are `async def` and either make a blocking call or have `cpu_ms` over 50.
+  function:
+    name: blocks_loop
+    params:
+    - endpoints
+  starter: |-
+    def blocks_loop(endpoints):
+        out = []
+        for name, is_async, blocking_call, cpu_ms in endpoints:
+            if not is_async and blocking_call:
+                out.append(name)
+        return out
+  tests:
+  - name: a sync driver in async def
+    args:
+    - - - orders
+        - true
+        - true
+        - 5
+      - - users
+        - false
+        - true
+        - 5
+    expected:
+    - orders
+  - name: CPU work in async def
+    args:
+    - - - resize
+        - true
+        - false
+        - 900
+    expected:
+    - resize
+  - name: short CPU work is fine
+    args:
+    - - - ping
+        - true
+        - false
+        - 1
+    expected: []
+  - name: plain def runs in the pool
+    args:
+    - - - report
+        - false
+        - true
+        - 900
+    expected: []
+  - name: no endpoints
+    args:
+    - []
+    expected: []
+  hints:
+  - Only `async def` endpoints run on the event loop itself.
+  - Flag them if they block or compute for more than 50 ms.
+  solution: |-
+    def blocks_loop(endpoints):
+        out = []
+        for name, is_async, blocking_call, cpu_ms in endpoints:
+            if is_async and (blocking_call or cpu_ms > 50):
+                out.append(name)
+        return out

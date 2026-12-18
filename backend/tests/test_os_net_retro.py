@@ -20,6 +20,7 @@ RETRO = {
     "os/m4-deadlocks": ["deadlock", "priority-inversion"],
     "os/m5-memory": ["virtual-memory", "paging-tlb", "page-replacement", "copy-on-write", "oom-and-leaks"],
     "os/m6-files-io": ["file-descriptors", "io-models-epoll", "ipc", "page-cache-fsync"],
+    "os/m7-python-bridge": ["asyncio-event-loop", "choose-model", "gil"],
     "os/m1-processes": ["program-vs-process", "memory-layout", "fork-exec-wait", "process-states", "signals"],
 }
 LESSONS = [(folder, slug) for folder, slugs in RETRO.items() for slug in slugs]
@@ -238,6 +239,23 @@ def test_os_m6_the_rules_are_what_change_the_outcome():
     assert cache["run"]([(0, "write", "a"), (30, "power cut", None)]) == ["a"]   # written back at 30 s
 
 
+def test_os_m7_worked_programs_end_with_the_results_the_lessons_describe():
+    m7 = "os/m7-python-bridge"
+    assert _result(m7, "asyncio-event-loop") == [
+        {"r1": 1, "r2": 2, "r3": 3, "/health": 3}, {"/health": 0, "r1": 1, "r2": 1, "r3": 1}]
+    assert _result(m7, "choose-model") == {
+        "partner API": "async def", "legacy DB": "thread", "image resize": "process pool"}
+    assert _result(m7, "gil") == {"api": [900, 300, 300], "resize": [3000, 3000, 1000]}
+
+
+def test_os_m7_the_rules_are_what_change_the_outcome():
+    m7 = "os/m7-python-bridge"
+    choose = _worked(m7, "choose-model")["choose"]
+    assert choose({"cpu_ms": 50, "wait_ms": 50, "async_lib": False}) == "thread"   # a tie counts as waiting
+    gil = _worked(m7, "gil")["elapsed"]
+    assert gil([(100, 500), (100, 0)], "threads") == 600      # the longest job still bounds it
+
+
 @pytest.mark.parametrize("folder, slug", LESSONS)
 def test_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _raw(folder, slug)
@@ -282,6 +300,9 @@ BAD = [
     ("os/m6-files-io", "io-models-epoll", "def socket_checks(n_conns, ready_counts, use_epoll):\n    return ['ñ']"),  # non-ASCII
     ("os/m6-files-io", "ipc", "def wire(commands):\n    return commands[5]"),               # IndexError
     ("os/m6-files-io", "page-cache-fsync", "def fsync_count(commit_ms, window_ms)\n    return 0"),  # SyntaxError
+    ("os/m7-python-bridge", "asyncio-event-loop", ""),                                      # empty code
+    ("os/m7-python-bridge", "choose-model", "def blocks_loop(endpoints):\n    return ['ñ']"),   # non-ASCII
+    ("os/m7-python-bridge", "gil", "def batch_ms(report_ms, workers, kind):\n    return 1 / 0"),  # ZeroDivisionError
     ("os/m1-processes", "signals", "def shutdown_report(seconds_left, grace):\n    return seconds_left[99]"),  # IndexError
 ]
 
