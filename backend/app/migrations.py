@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from sqlalchemy import Column, DateTime, Engine, MetaData, String, Table, inspect, select
 from sqlalchemy.exc import IntegrityError
 
-from app.models import StudyMinute, utcnow
+from app.models import LessonKnown, StudyMinute, utcnow
 
 
 @dataclass(frozen=True)
@@ -46,8 +46,17 @@ def _down_0001(engine: Engine) -> None:
     StudyMinute.__table__.drop(engine, checkfirst=True)
 
 
+def _up_0002(engine: Engine) -> None:
+    LessonKnown.__table__.create(engine, checkfirst=True)
+
+
+def _down_0002(engine: Engine) -> None:
+    LessonKnown.__table__.drop(engine, checkfirst=True)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration("0001_study_minutes", _up_0001, _down_0001, ("study_minutes",)),
+    Migration("0002_lesson_known", _up_0002, _down_0002, ("lesson_known",)),
 )
 MIGRATION_TABLES = frozenset(t for m in MIGRATIONS for t in m.tables)
 

@@ -15,6 +15,9 @@ from app.models import Question, StudyMinute
 from app.services import backup_manager
 
 
+ALL_MIGRATIONS = ["0001_study_minutes", "0002_lesson_known"]
+
+
 @pytest.fixture(autouse=True)
 def _forget_study_rows():
     """Timer rows switch the shared test user to the 25-minute streak rule; other test files expect the old one."""
@@ -182,18 +185,19 @@ def test_migration_upgrade_is_idempotent_and_downgrade_drops_only_its_table(scra
         conn.execute(text("CREATE TABLE student_progress (id INTEGER PRIMARY KEY, v TEXT)"))
         conn.execute(text("INSERT INTO student_progress (v) VALUES ('keep me')"))
 
-    assert upgrade(scratch_engine) == ["0001_study_minutes"]
+    assert upgrade(scratch_engine) == ALL_MIGRATIONS
     assert upgrade(scratch_engine) == []
-    assert inspect(scratch_engine).has_table("study_minutes")
-    assert applied_versions(scratch_engine) == {"0001_study_minutes"}
+    assert inspect(scratch_engine).has_table("study_minutes") and inspect(scratch_engine).has_table("lesson_known")
+    assert applied_versions(scratch_engine) == set(ALL_MIGRATIONS)
 
-    assert downgrade(scratch_engine, "0001_study_minutes") == ["0001_study_minutes"]
+    assert downgrade(scratch_engine, "0001_study_minutes") == ALL_MIGRATIONS[::-1]  # newest first
     assert not inspect(scratch_engine).has_table("study_minutes")
+    assert not inspect(scratch_engine).has_table("lesson_known")
     assert applied_versions(scratch_engine) == set()
     with scratch_engine.connect() as conn:
         assert conn.scalar(text("SELECT v FROM student_progress")) == "keep me"
 
-    assert upgrade(scratch_engine) == ["0001_study_minutes"]  # and back up again
+    assert upgrade(scratch_engine) == ALL_MIGRATIONS  # and back up again
 
 
 def test_migration_keeps_a_table_a_script_already_made(scratch_engine):
@@ -205,7 +209,7 @@ def test_migration_keeps_a_table_a_script_already_made(scratch_engine):
         conn.execute(StudyMinute.__table__.insert().values(
             user_id="local", minute_start=datetime(2025, 1, 1), client_id="c", track="dsa", item="", active_seconds=9, updated_at=datetime(2025, 1, 1),
         ))
-    assert upgrade(scratch_engine) == ["0001_study_minutes"]
+    assert upgrade(scratch_engine) == ALL_MIGRATIONS
     with scratch_engine.connect() as conn:
         assert conn.scalar(text("SELECT active_seconds FROM study_minutes")) == 9
 
@@ -307,7 +311,7 @@ def test_streak_rule_switches_to_25_minutes_from_the_first_timer_day(client: Tes
 def test_two_instances_starting_together_do_not_crash(scratch_engine, monkeypatch):
     import app.migrations as migrations
 
-    assert migrations.upgrade(scratch_engine) == ["0001_study_minutes"]
+    assert migrations.upgrade(scratch_engine) == ALL_MIGRATIONS
     # The second instance read "nothing applied" just before the first one wrote its row.
     monkeypatch.setattr(migrations, "applied_versions", lambda _engine: set())
     assert migrations.upgrade(scratch_engine) == []

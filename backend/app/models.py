@@ -119,6 +119,19 @@ class LessonProgress(Base):
     mastered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class LessonKnown(Base):
+    """A lesson the learner said they already know ("I know this" on a question's lesson card).
+
+    Kept apart from LessonProgress: it hides the card and the list prompts but never counts as
+    mastered, so progress stays honest. Created by migration 0002 (app/migrations.py), not create_all.
+    """
+    __tablename__ = "lesson_known"
+
+    user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    lesson_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    marked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Progress(Base):
     __tablename__ = "student_progress"
 

@@ -1,5 +1,5 @@
 import { ArrowRight } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { Progress, QuestionDetail } from '../../api/types'
 import { resolveConstraintExplanation } from '../../features/workspace/constraintExplainer'
@@ -22,6 +22,8 @@ interface Step1ProblemViewProps {
   onSelectStep: (step: WorkspaceStep) => void
   onCompleteStep1: () => void
   onJumpToCode: () => void
+  /** TAG-1 "Before you start" card: at the side from 1024 px, under the title below that. */
+  lessonCard?: { side: ReactNode; strip: ReactNode }
 }
 
 const label = 'text-[13px] font-[600]'
@@ -36,6 +38,7 @@ export default function Step1ProblemView({
   onSelectStep,
   onCompleteStep1,
   onJumpToCode,
+  lessonCard,
 }: Step1ProblemViewProps) {
   const content = question.content!
   // Optional brush-up lessons for this problem (soft links; the lesson page never locks the question).
@@ -62,6 +65,7 @@ export default function Step1ProblemView({
     <>
       <p className={label} style={{ color: 'var(--ds-text-3)' }}>Step 1 · Read the problem and size the limit</p>
       <h2 className="mt-1 text-[26px] sm:text-[30px] font-[650] leading-tight" style={{ fontFamily: 'var(--ds-font-display)' }}>{question.title}</h2>
+      {lessonCard && <div className="lg:hidden">{lessonCard.strip}</div>}
     </>
   )
 
@@ -78,7 +82,8 @@ export default function Step1ProblemView({
       />
 
       <div className="flex-1 min-h-0 overflow-y-auto px-5 py-7 sm:px-8 sm:py-10">
-        <div className="mx-auto w-full max-w-[70ch]">
+        <div className={lessonCard ? 'mx-auto flex w-full max-w-[calc(70ch+332px)] items-start gap-8' : 'contents'}>
+        <div className="mx-auto w-full max-w-[70ch] min-w-0">
           {/* The story is a ribbon + drop-down (owner-approved 9 Dec 2026): visible, optional, read in place. */}
           {story ? (
             <StoryRibbon slug={question.slug} story={story}>{heading}</StoryRibbon>
@@ -227,6 +232,8 @@ export default function Step1ProblemView({
               {hasDrills ? 'Continue to building blocks' : 'Continue to the core trick'} <ArrowRight size={16} aria-hidden />
             </button>
           </footer>
+        </div>
+        {lessonCard && <aside className="hidden lg:block shrink-0 sticky top-0" aria-label="Lessons for this question">{lessonCard.side}</aside>}
         </div>
       </div>
     </div>

@@ -32,6 +32,8 @@ import PersistentVisualAnchor, {
 } from '../components/workspace/PersistentVisualAnchor'
 import ResizableSplit from '../components/workspace/ResizableSplit'
 import Step1ProblemView from '../components/workspace/Step1ProblemView'
+import { LessonCard, LessonsChip } from '../components/workspace/LessonCard'
+import { isOpenLesson } from '../lib/lessonTags'
 import UnifiedRightStage from '../components/workspace/UnifiedRightStage'
 import {
   canUnlockReferenceWalkthrough,
@@ -97,6 +99,10 @@ function QuestionWorkspace() {
   // Opened from Interview sets or Patterns: lessons are offered, never required (owner decision, 11 Dec 2026).
   const viaPrep = search.get('via') === 'prep'
   const [skipLessons, setSkipLessons] = useState(false)
+  // TAG-1 "Before you start" card: × hides it for this question until the page is left.
+  const [lessonCardHiddenFor, setLessonCardHiddenFor] = useState<string | null>(null)
+  const [knowBusy, setKnowBusy] = useState(false)
+  const [knowError, setKnowError] = useState<string | null>(null)
 
   const [question, setQuestion] = useState<QuestionDetail | null>(null)
   const [progress, setProgress] = useState<Progress | null>(null)
@@ -575,8 +581,29 @@ function QuestionWorkspace() {
     }
   }
 
+  const lessonTags = question.lesson_tags ?? []
+  const showLessonCard = lessonTags.some(isOpenLesson) && lessonCardHiddenFor !== slug
+  const handleKnowLessons = async () => {
+    setKnowBusy(true)
+    setKnowError(null)
+    try {
+      await api.markLessonsKnown(lessonTags.filter(isOpenLesson).map((l) => l.id))
+      const refreshed = await api.question(slug)
+      setQuestion(refreshed)
+    } catch (e) {
+      setKnowError(e instanceof Error ? e.message : 'Could not save. Try again.')
+    } finally {
+      setKnowBusy(false)
+    }
+  }
+  const lessonCardProps = {
+    slug, lessons: lessonTags, pythonBasicsStarted: question.python_basics_started ?? true,
+    busy: knowBusy, error: knowError, onKnow: handleKnowLessons, onHide: () => setLessonCardHiddenFor(slug),
+  }
+
   const prerequisiteLessons = question.required_lessons
-  const missingLessons = progress.solved || skipLessons ? [] : prerequisiteLessons.filter((lesson) => !lesson.mastered)
+  // Owner decision (18 Dec 2026): DSA questions are never locked; the card above offers the lessons instead.
+  const missingLessons = progress.solved || skipLessons || question.citadel_id === 'dsa' ? [] : prerequisiteLessons.filter((lesson) => !lesson.mastered)
   if (missingLessons.length > 0 && viaPrep) {
     const direct = missingLessons[missingLessons.length - 1] // prerequisites come in order; the last is the one this problem uses
     return (
@@ -671,6 +698,9 @@ function QuestionWorkspace() {
   return (
     <div className="question-workspace flex h-dvh w-full flex-col overflow-hidden">
       <TopBar question={question} fromLesson={fromLesson}>
+        {lessonTags.length > 0 && !(showLessonCard && studioMode === 'studio' && workspaceStep === 1) && (
+          <LessonsChip slug={slug} lessons={lessonTags} />
+        )}
         {!isFastApiLab && (
           <div role="group" aria-label="Workspace mode" className="ds-seg">
             <button type="button" aria-pressed={studioMode === 'studio'} onClick={() => setStudioMode('studio')}>Guided</button>
@@ -752,6 +782,10 @@ function QuestionWorkspace() {
           onSelectStep={handleSelectWorkspaceStep}
           onCompleteStep1={handleCompleteStep1}
           onJumpToCode={() => handleSelectWorkspaceStep(4)}
+          lessonCard={showLessonCard ? {
+            side: <LessonCard {...lessonCardProps} variant="side" />,
+            strip: <LessonCard {...lessonCardProps} variant="strip" />,
+          } : undefined}
         />
       ) : (
         /* STATE 2 (Steps 2-4): Adaptive Split-Pane Workspace */

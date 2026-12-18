@@ -8,6 +8,8 @@ import { CITADELS, topicPath } from '../lib/citadels'
 import { questUrl } from '../lib/journey'
 import { useTrackProgress } from '../lib/useTrackProgress'
 import DifficultyTag from '../components/learn/DifficultyTag'
+import TopicLessons from '../components/learn/TopicLessons'
+import { useDsaTopicLessons } from '../lib/lessonTags'
 
 const DIFFICULTIES = ['Easy', 'Medium', 'Hard'] as const
 const STATUSES: [Status, string][] = [['new', 'Not started'], ['in_progress', 'In progress'], ['review_due', 'Review due'], ['solved', 'Solved']]
@@ -37,6 +39,7 @@ export default function PracticePage() {
   const [params, setParams] = useSearchParams()
   const { worlds, error } = useTrackProgress()
   const searchBox = useRef<HTMLInputElement>(null)
+  const { topics: dsaLessons, reload: reloadDsaLessons } = useDsaTopicLessons()
   const track = params.get('track') ?? ''
   const difficulty = params.get('difficulty') ?? ''
   const status = params.get('status') ?? ''
@@ -131,6 +134,7 @@ export default function PracticePage() {
                 <h3 className="text-[16px] font-[650]"><Link to={topicPath(world.id)} className="underline-offset-4 hover:underline" style={{ color: 'var(--ds-text)' }}>{topicName(world.name)}</Link></h3>
                 <span className="ds-num text-[13.5px]" style={{ color: 'var(--ds-text-3)' }}>{world.solved} of {world.total} solved</span>
               </div>
+              {citadel.id === 'dsa' && <TopicLessons topic={topicName(world.name)} lessons={dsaLessons[String(world.id)] ?? []} onChanged={reloadDsaLessons} />}
               <ol className="ds-index ds-index--dense">{questions.map((x, i) => <LessonRow key={x.slug} n={i + 1} lesson={row(x)} />)}</ol>
             </div>
           ))}

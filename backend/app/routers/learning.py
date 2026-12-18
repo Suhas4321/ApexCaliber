@@ -9,10 +9,11 @@ from app.config import settings
 from app.curriculum_schema import grade_typed_check
 from app.db import get_session
 from app.auth import LOCAL_USER_ID, optional_student, require_student
-from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonPrerequisite, LessonProgress, Progress, Question, World, utcnow
+from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonKnown, LessonPrerequisite, LessonProgress, Progress, Question, World, utcnow
 from app.services.backup_manager import auto_dump
 from app.services.gating import _fast_track_ids, _gating_chain, _gating_parents, _prerequisite_edges
 from app.services.learning_paths import lesson_aliases
+from app.services.problem_lessons import lesson_states, topic_lessons
 from app.services.progress_service import lab_gate_open, lesson_labs
 
 router = APIRouter(prefix="/api", tags=["learning"])
@@ -330,3 +331,39 @@ def fast_track_citadel(citadel_id: str, session: Session = Depends(get_session),
     session.commit()
     auto_dump(session)
     return {"citadel_id": citadel_id, "mastered_count": len(lessons), "unlocked": True}
+
+
+class LessonKnownIn(BaseModel):
+    lesson_ids: list[str] = Field(min_length=1, max_length=10)
+
+
+@router.post("/lesson-known")
+def mark_lessons_known(body: LessonKnownIn, session: Session = Depends(get_session), user_id: str = Depends(require_student)):
+    """"I know this": hide the lesson card and list prompts for these lessons. Not mastery."""
+    ids = list(dict.fromkeys(body.lesson_ids))
+    found = set(session.scalars(select(Lesson.id).where(Lesson.id.in_(ids))))
+    missing = [i for i in ids if i not in found]
+    if missing:
+        raise HTTPException(404, f"Unknown lesson: {', '.join(missing)}")
+    now = utcnow()
+    for lesson_id in ids:
+        if session.get(LessonKnown, (user_id, lesson_id)) is None:
+            session.add(LessonKnown(user_id=user_id, lesson_id=lesson_id, marked_at=now))
+    session.commit()
+    auto_dump(session)
+    return {"known": ids}
+
+
+@router.get("/topic-lessons/dsa")
+def dsa_topic_lessons(session: Session = Depends(get_session), user_id: str | None = Depends(optional_student)):
+    """For each DSA world: the main lessons its problems need (at most 4), with the learner's state.
+    The practice list shows them as the "<Topic> starts here" divider."""
+    rows = session.execute(select(Question.world_id, Question.slug).where(Question.citadel_id == "dsa")).all()
+    by_world: dict[int, list[str]] = {}
+    for world_id, slug in rows:
+        by_world.setdefault(world_id, []).append(slug)
+    picked = {world_id: topic_lessons(slugs) for world_id, slugs in by_world.items()}
+    states = lesson_states(session, {i for ids in picked.values() for i in ids}, user_id)
+    return {"topics": {str(world_id): [states[i] for i in ids if i in states]
+                       for world_id, ids in picked.items() if ids}}
+

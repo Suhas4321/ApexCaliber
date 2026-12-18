@@ -303,6 +303,9 @@ export interface QuestionDetail extends QuestionSummary {
   required_lessons: Array<{ id: string; title: string; mastered: boolean }>
   /** Python lessons that list this question as practice. Optional reading, never a lock. */
   python_lessons?: Array<{ id: string; title: string }>
+  /** DSA: lessons this problem needs, main lesson last (content/dsa/problem_lessons.yaml). Never a lock. */
+  lesson_tags?: LessonTag[]
+  python_basics_started?: boolean
   lab_view?: LabView | null
   lab_context?: LabContextView | null
 }
@@ -648,3 +651,6 @@ export interface StatsResponse {
   seals: CitadelSeal[]
   badges: AchievementBadge[]
 }
+
+/** A lesson tagged on a problem or topic, with the learner's state. `known` = "I know this" (not mastery). */
+export interface LessonTag { id: string; title: string; mastered: boolean; known: boolean }

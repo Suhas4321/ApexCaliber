@@ -36,6 +36,7 @@ from app.services.progress_service import get_or_create_progress, progress_out, 
 from app.services.spaced_repetition import next_review_interval
 from app.routers.learning import practice_lessons, required_lessons
 from app.services.prep_sets import in_any_prep_set
+from app.services.problem_lessons import problem_lessons, python_basics_started
 
 router = APIRouter(prefix="/api/questions", tags=["questions"])
 
@@ -138,6 +139,8 @@ def get_question(slug: str, session: Session = Depends(get_session), user_id: st
         next_slug=next_slug,
         required_lessons=required_lessons(session, slug, user_id),
         python_lessons=practice_lessons(session, slug),
+        lesson_tags=problem_lessons(session, slug, user_id) if question.citadel_id == "dsa" else [],
+        python_basics_started=python_basics_started(session, user_id) if question.citadel_id == "dsa" else True,
         lab_view=lab_view,
         lab_context=lab_context,
         archived=archived_info,
@@ -159,6 +162,8 @@ def _target_spec(content: dict, target: str) -> tuple[dict, list[dict], str, int
 def _require_lessons(session: Session, question: Question, slug: str, user_id: str) -> None:
     required = required_lessons(session, slug, user_id)
     old_progress = session.get(Progress, (user_id, slug))
+    if question.citadel_id == "dsa":
+        return  # Owner decision (18 Dec 2026): DSA lessons are offered on the question page, never required.
     if required and not all(item["mastered"] for item in required) and not (old_progress and old_progress.solved) \
             and not in_any_prep_set(question.citadel_id, slug):
         # Owner decision (11 Dec 2026): lessons are offered, never required, for interview-set problems.

@@ -8,7 +8,8 @@ Exit 0 = pass, 1 = at least one rule failed. Rule codes:
   L02 every DSA problem (content/patterns/dsa.yaml) has an entry, and every entry is one of them
   L03 each problem has 1 to 3 lessons, no repeats
   L04 every lesson id is a lesson in content/dsa/plan.yaml
-  L05 (warning) an interview-set refresher (content/prep_sets/dsa.yaml) is not among the problem's tags
+  L05 (info) an interview-set refresher (content/prep_sets/dsa.yaml) is not among the problem's tags. Expected:
+      set refreshers name a building block (e.g. Stack for graph DFS) so they never reveal the hidden pattern
 """
 from __future__ import annotations
 
@@ -72,10 +73,10 @@ def check() -> tuple[list[str], list[str]]:
 def main() -> int:
     errs, warns = check()
     for w in warns:
-        print("warn", w)
+        print("info", w)
     for e in errs:
         print("FAIL", e)
-    print(f"{TAGS.relative_to(ROOT)}: {'FAIL' if errs else 'ok'} ({len(errs)} errors, {len(warns)} warnings)")
+    print(f"{TAGS.relative_to(ROOT)}: {'FAIL' if errs else 'ok'} ({len(errs)} errors, {len(warns)} info notes)")
     return 1 if errs else 0
 
 
