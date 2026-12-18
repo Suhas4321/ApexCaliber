@@ -10,9 +10,9 @@ position: 2
 minutes: 7
 prereqs: [net-m4-http-wire]
 sources:
-- title: Nginx — ngx_http_proxy_module documentation
+- title: 'nginx docs, "Module ngx_http_proxy_module" (read 18 Dec 2026)'
   url: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
-- title: Nginx — ngx_http_core_module (client_max_body_size)
+- title: 'nginx docs, "Module ngx_http_core_module" (client_max_body_size) (read 18 Dec 2026)'
   url: https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size
 
 question: "You write a Python FastAPI server running on Uvicorn at port `8000`. Why do production teams almost always place Nginx or Envoy on port `443` in front of it instead of exposing Uvicorn directly to the internet?"
@@ -136,7 +136,7 @@ deck:
     answer: "Setting `proxy_buffering off;` in Nginx (or sending `X-Accel-Buffering: no` from the app) flushes each SSE token chunk to the client immediately."
 
 resources:
-- title: Nginx — ngx_http_proxy_module
+- title: 'nginx docs, "Module ngx_http_proxy_module" (read 18 Dec 2026)'
   url: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
   kind: docs
   level: builder
@@ -149,3 +149,103 @@ deeper:
     When traffic crosses CDN -> Load Balancer -> Nginx, each proxy appends the socket IP it saw onto `X-Forwarded-For` (`<spoofed?>, <real-client>, <cdn-ip>`).
 
     Because any malicious user can attach `X-Forwarded-For: 192.0.2.99` on their initial HTTP request, reading the leftmost IP lets attackers spoof rate limits or auth checks. Always walk from the **right** and strip only IPs belonging to proxies you control.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: uploads rejected before reaching the app
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's upload story. nginx checks the body size against `client_max_body_size`, 1 MB by default, before the app sees anything. If it passes, nginx forwards the request with `X-Forwarded-For` and `X-Forwarded-Proto` set.
+
+      The program runs a 2 MB upload under the default and under `10M`. The addresses are the lesson's.
+  goal: Pass uploads through a model nginx, with the default body limit and with 10M, and see what the app receives.
+  code: |-
+    MB = 1024 * 1024
+
+    def nginx(req, max_body):
+        if req["size"] > max_body:
+            return {"status": 413, "app saw": None}
+        headers = {"X-Forwarded-For": req["client_ip"],
+                   "X-Forwarded-Proto": "https"}
+        app = {"peer": "127.0.0.1", "headers": headers}
+        return {"status": 200, "app saw": app}
+
+    def client_ip(app):
+        return app["headers"].get("X-Forwarded-For", app["peer"])
+
+    def main():
+        scan = {"client_ip": "203.0.113.50", "size": 2 * MB}
+        default = nginx(scan, 1 * MB)
+        raised = nginx(scan, 10 * MB)
+        return {"1M": default["status"],
+                "10M": raised["status"],
+                "app logs": client_ip(raised["app saw"])}
+  walkthrough:
+  - line: 4
+    note: nginx answers 413 itself. The app never sees the request, so its logs stay empty.
+  - line: 6
+    note: The app's peer is now nginx at 127.0.0.1, so nginx passes the real client on in a header.
+  - line: 12
+    note: The app reads the header to log the real client, not 127.0.0.1.
+practice_scenario:
+  domain: trusting X-Forwarded-For
+  story:
+    label: illustrative
+    text: |-
+      `X-Forwarded-For` grows by one address per proxy: `client, proxy1, proxy2`. Anyone can send a fake first entry, so the app trusts only entries added by its own proxies.
+
+      The team's app takes the first entry, which the client controls.
+  task: |-
+    Write `real_client(xff, peer, trusted)`. The full chain is the addresses in `xff` (comma-separated, may be empty) followed by `peer`, the address that connected.
+
+    Walk from the right, skipping addresses in `trusted`, and return the first one not in it. If all are trusted, return the leftmost address.
+  function:
+    name: real_client
+    params:
+    - xff
+    - peer
+    - trusted
+  starter: |-
+    def real_client(xff, peer, trusted):
+        chain = [a.strip() for a in xff.split(",") if a.strip()]
+        return chain[0] if chain else peer
+  tests:
+  - name: a spoofed first entry
+    args:
+    - 6.6.6.6, 203.0.113.50
+    - 10.0.1.5
+    - - 10.0.1.5
+    expected: 203.0.113.50
+  - name: two proxies
+    args:
+    - 203.0.113.50, 10.0.1.4
+    - 10.0.1.5
+    - - 10.0.1.4
+      - 10.0.1.5
+    expected: 203.0.113.50
+  - name: no proxy
+    args:
+    - ''
+    - 198.51.100.7
+    - - 10.0.1.5
+    expected: 198.51.100.7
+  - name: all trusted
+    args:
+    - 10.0.1.4
+    - 10.0.1.5
+    - - 10.0.1.4
+      - 10.0.1.5
+    expected: 10.0.1.4
+  hints:
+  - Put `peer` on the end of the list, then loop over it backwards.
+  - '`reversed(chain)` walks it from the right.'
+  solution: |-
+    def real_client(xff, peer, trusted):
+        chain = [a.strip() for a in xff.split(",") if a.strip()]
+        chain.append(peer)
+        for addr in reversed(chain):
+            if addr not in trusted:
+                return addr
+        return chain[0]
