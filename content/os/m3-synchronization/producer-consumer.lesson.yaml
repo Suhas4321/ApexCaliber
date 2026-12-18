@@ -9,9 +9,9 @@ position: 6
 minutes: 8
 prereqs: [os-m3-semaphore]
 sources:
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 30 and 31 (bounded buffer)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 30 and 31 (bounded buffer) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-- title: Python docs, queue (A synchronized queue class)
+- title: 'Python docs, queue (A synchronized queue class) (read 18 Dec 2026)'
   url: https://docs.python.org/3/library/queue.html
 
 question: Your API takes uploads fast, but processing each one is slow. How do you hand work from the fast part to the slow part without losing any, and without running out of memory?
@@ -141,12 +141,12 @@ deck:
     answer: Give it its own queue and consumer pool, or route by job type, so heavy jobs only compete with each other. Add per-job timeouts so a stuck job doesn't hold a worker forever.
 
 resources:
-- title: Python docs, queue (A synchronized queue class)
+- title: 'Python docs, queue (A synchronized queue class) (read 18 Dec 2026)'
   url: https://docs.python.org/3/library/queue.html
   kind: docs
   level: builder
   minutes: 10
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 30 (free book)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 30 (free book) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
   kind: article
   level: advanced
@@ -161,3 +161,157 @@ deeper:
     Swap the first two lines in the producer and you get a deadlock when the buffer is full: the producer holds the mutex while sleeping on empty, and the consumer can't get the mutex to make space.
 
     Python's `queue.Queue` implements exactly this with one lock and two condition variables (`not_full`, `not_empty`).
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: an upload queue
+  story:
+    label: illustrative
+    text: |-
+      These are the lesson's two problems, made small. First, two producers fill a 3-slot buffer: each claims the next free slot, then writes into it. Without a mutex the two steps can interleave.
+
+      Second, a queue with room for 3 jobs meets 4 uploads and answers "busy" instead of growing without limit. The steps are written out by hand; this is a model, not `queue.Queue`.
+  goal: Show a lost item when claim and write interleave, and a bounded queue pushing back when full.
+  code: |-
+    SLOTS = 3
+
+    def produce(schedule, mutex):
+        buf, in_ptr, mine = [None] * SLOTS, 0, {}
+        for who, step in schedule:
+            if step == "claim":
+                mine[who] = in_ptr      # the next free slot
+                if mutex:               # claim and fill as one step
+                    buf[in_ptr], in_ptr = who, in_ptr + 1
+            elif not mutex:
+                buf[mine[who]] = who
+                in_ptr = mine[who] + 1
+        return buf
+
+    def accept(uploads, maxsize):
+        queue, answers = [], []
+        for upload in uploads:
+            if len(queue) == maxsize:
+                answers.append("busy, retry later")
+            else:
+                queue.append(upload)
+                answers.append("queued")
+        return answers
+
+    def main():
+        steps = [("P1", "claim"), ("P2", "claim"),
+                 ("P1", "write"), ("P2", "write")]
+        return [produce(steps, False), produce(steps, True),
+                accept(["a", "b", "c", "d"], 3)]
+  walkthrough:
+  - line: 7
+    note: 'Without a mutex, both producers look at the pointer before either moves it: both pick slot 0.'
+  - line: 9
+    note: With the mutex, a producer claims and fills before the other can look, so the pointer moves on.
+  - line: 11
+    note: P2 writes over P1's item in slot 0. P1's item is lost.
+  - line: 19
+    note: A full queue says no at once, instead of growing until memory runs out.
+practice_scenario:
+  domain: an order queue
+  story:
+    label: illustrative
+    text: |-
+      A shop puts new orders in a bounded queue and a packing worker takes them out. Orders must be packed in the order they came in.
+
+      The team's model takes the newest order first, so early customers wait behind every late one.
+  task: |-
+    Write `run_queue(events, maxsize)`. Each event is `["put", order]` or `["get"]`. A put adds the order if there is room and logs `"ok"`, or logs `"full"`.
+
+    A get removes the oldest order and logs it, or logs `"empty"`.
+
+    Return the log, one entry per event.
+  function:
+    name: run_queue
+    params:
+    - events
+    - maxsize
+  starter: |-
+    def run_queue(events, maxsize):
+        queue, log = [], []
+        for event in events:
+            if event[0] == "put":
+                if len(queue) == maxsize:
+                    log.append("full")
+                else:
+                    queue.append(event[1])
+                    log.append("ok")
+            elif queue:
+                log.append(queue.pop())
+            else:
+                log.append("empty")
+        return log
+  tests:
+  - name: oldest order first
+    args:
+    - - - put
+        - o1
+      - - put
+        - o2
+      - - get
+      - - get
+    - 5
+    expected:
+    - ok
+    - ok
+    - o1
+    - o2
+  - name: a full queue refuses
+    args:
+    - - - put
+        - a
+      - - put
+        - b
+      - - put
+        - c
+    - 2
+    expected:
+    - ok
+    - ok
+    - full
+  - name: an empty queue
+    args:
+    - - - get
+    - 2
+    expected:
+    - empty
+  - name: room again after a get
+    args:
+    - - - put
+        - a
+      - - put
+        - b
+      - - get
+      - - put
+        - c
+      - - get
+    - 2
+    expected:
+    - ok
+    - ok
+    - a
+    - ok
+    - b
+  hints:
+  - A queue is first in, first out. `pop()` takes from the wrong end.
+  - '`pop(0)` removes the oldest item.'
+  solution: |-
+    def run_queue(events, maxsize):
+        queue, log = [], []
+        for event in events:
+            if event[0] == "put":
+                if len(queue) == maxsize:
+                    log.append("full")
+                else:
+                    queue.append(event[1])
+                    log.append("ok")
+            elif queue:
+                log.append(queue.pop(0))
+            else:
+                log.append("empty")
+        return log
