@@ -15,6 +15,7 @@ CONTENT = Path(__file__).resolve().parents[2] / "content"
 
 RETRO = {
     "os/m0-start-here": ["what-an-os-does", "user-kernel-mode", "syscalls"],
+    "os/m2-threads-scheduling": ["concurrency-vs-parallelism", "context-switch", "process-vs-thread", "scheduling"],
     "os/m1-processes": ["program-vs-process", "memory-layout", "fork-exec-wait", "process-states", "signals"],
 }
 LESSONS = [(folder, slug) for folder, slugs in RETRO.items() for slug in slugs]
@@ -112,6 +113,37 @@ def test_os_m1_the_rules_are_what_change_the_outcome():
     assert sig["stop"](on_time, 2)["cut_off"] == 0
 
 
+def test_os_m2_worked_programs_end_with_the_results_the_lessons_describe():
+    m2 = "os/m2-threads-scheduling"
+    # waits overlap on one core; CPU work needs more cores
+    assert _result(m2, "concurrency-vs-parallelism") == {"db": [1000, 100, 100], "resize": [1000, 1000, 250]}
+    assert _result(m2, "context-switch") == {"small": [100, 0.05], "huge": [100800, 6.3], "sized": [4000, 0.25]}
+    # processes: 3 copies, the bug stays in worker 2; threads: 1 copy, everyone loses their sessions
+    assert _result(m2, "process-vs-thread") == {
+        "processes": [240, [["asha", "ben"], ["asha"], []]], "threads": [80, [[], [], []]]}
+    assert _result(m2, "scheduling") == {
+        "fcfs": [{"P1": 0, "P2": 24, "P3": 27}, 17.0],
+        "sjf": [{"P2": 0, "P3": 3, "P1": 6}, 3.0],
+        "rr": [{"P1": 6, "P2": 4, "P3": 7}, 5.67]}
+
+
+def test_os_m2_the_rules_are_what_change_the_outcome():
+    m2 = "os/m2-threads-scheduling"
+    conc = _worked(m2, "concurrency-vs-parallelism")
+    assert conc["concurrent"]([(10, 0)] * 3, 2) == 15           # 30 ms of CPU over 2 cores, rounded up
+    ctx = _worked(m2, "context-switch")
+    assert ctx["switches"](10, 2, 0) == 200                      # slices only
+    pvt = _worked(m2, "process-vs-thread")
+    app = {"x": []}
+    shared = pvt["start"]("threads", app, 2)
+    assert shared[0] is shared[1] is app
+    copies = pvt["start"]("processes", app, 2)
+    assert copies[0] is not copies[1] and copies[0] == app
+    sched = _worked(m2, "scheduling")
+    assert sched["round_robin"]([("a", 5), ("b", 2)], 2) == {"a": 2, "b": 2}   # b ends at 4, a at 7
+    assert sched["round_robin"]([("a", 3)], 100) == {"a": 0}
+
+
 @pytest.mark.parametrize("folder, slug", LESSONS)
 def test_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _raw(folder, slug)
@@ -136,6 +168,10 @@ BAD = [
     ("os/m1-processes", "memory-layout", "def frames_needed(tree):\n    return frames_needed(tree)"),  # RecursionError
     ("os/m1-processes", "fork-exec-wait", "def pipeline(steps):\n    return ['ñ']"),            # non-ASCII
     ("os/m1-processes", "process-states", "def summarize(states)\n    return []"),             # SyntaxError
+    ("os/m2-threads-scheduling", "concurrency-vs-parallelism", ""),                           # empty code
+    ("os/m2-threads-scheduling", "context-switch", "def switch_cost(timeline, cost_us):\n    return timeline * 'x'"),  # TypeError
+    ("os/m2-threads-scheduling", "process-vs-thread", "def scores_seen(kind, points):\n    return ['ñ']"),  # non-ASCII
+    ("os/m2-threads-scheduling", "scheduling", "def rr_finish(jobs, quantum):\n    while jobs:\n        pass"),  # never returns
     ("os/m1-processes", "signals", "def shutdown_report(seconds_left, grace):\n    return seconds_left[99]"),  # IndexError
 ]
 
