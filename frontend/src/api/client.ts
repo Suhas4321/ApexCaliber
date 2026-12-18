@@ -59,6 +59,9 @@ export type AnalyticsEventProps = Record<string, string | number | boolean | nul
 export const api = {
   learningSummary: () => request<LearningSummary>('/api/learning-paths/summary'),
   learningPath: (citadelId: string) => request<LearningPath>(`/api/learning-paths/${citadelId}`),
+  markLessonsKnown: (lessonIds: string[]) =>
+    request<{ known: string[] }>('/api/lesson-known', { method: 'POST', body: json({ lesson_ids: lessonIds }) }),
+  dsaTopicLessons: () => request<{ topics: Record<string, import('./types').LessonTag[]> }>('/api/topic-lessons/dsa'),
   fastTrackPath: (citadelId: string) =>
     request<{ citadel_id: string; mastered_count: number; unlocked: boolean }>(
       `/api/learning-paths/${citadelId}/fast-track`,

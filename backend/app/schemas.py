@@ -81,6 +81,9 @@ class QuestionDetail(QuestionSummary):
     next_slug: str | None
     required_lessons: list[dict[str, Any]] = Field(default_factory=list)
     python_lessons: list[dict[str, Any]] = Field(default_factory=list)
+    # DSA: lessons this problem needs (content/dsa/problem_lessons.yaml), main lesson last; never a lock.
+    lesson_tags: list[dict[str, Any]] = Field(default_factory=list)
+    python_basics_started: bool = True
     lab_view: dict[str, Any] | None = None
     lab_context: dict[str, Any] | None = None
 

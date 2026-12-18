@@ -1,12 +1,13 @@
 import { ArrowRight, BookOpen, Check, ChevronDown, EyeOff, History, X } from 'lucide-react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../../api/client'
 import type { InterviewWindow, OutcomeIn, Patterns, PrepChoiceIn, PrepSet, PrepSetItem, PrepSets } from '../../api/prepTypes'
 import { ErrorNote, Skeleton } from '../ui'
 import { shortName } from './patternNames'
 import './prep.css'
+import '../workspace/lessonTags.css'
 
 const TONE: Record<string, string> = { Easy: 'var(--ds-success)', Medium: 'var(--ds-warning)', Hard: 'var(--ds-danger)' }
 const TOP_N = ['top-30', 'top-50', 'top-75', 'top-100', 'top-120']
@@ -288,6 +289,8 @@ function Active({ data, set, patterns, onSave, onRepick }: { data: PrepSets; set
   const coreIn = core.filter((p) => p.problems.some((s) => inSet.has(s)))
   const coreStarted = coreIn.filter((p) => p.problems.some((s) => solvedSlugs.has(s))).length
 
+  const firstWithLesson = new Map<string, string>()
+  for (const p of ['A', 'B', 'C'] as const) for (const it of items) if (it.pass === p && it.refresher && !firstWithLesson.has(it.refresher.id)) firstWithLesson.set(it.refresher.id, it.slug)
   const concepts = [...new Map(items.flatMap((i) => (i.refresher ? [[i.refresher.id, i.refresher] as const] : []))).values()]
 
   return (
@@ -355,6 +358,7 @@ function Active({ data, set, patterns, onSave, onRepick }: { data: PrepSets; set
       )}
 
       <div className="prep-list">
+        {/* TAG-1: a thin "New idea" line where a lesson first shows up in the set (passes in order). */}
         {(['A', 'B', 'C'] as const).map((p) => {
           const rows = items.filter((i) => i.pass === p)
           if (!rows.length) return null
@@ -366,7 +370,12 @@ function Active({ data, set, patterns, onSave, onRepick }: { data: PrepSets; set
                 <span className="prep-faint ds-num">{rows.filter((r) => r.solved).length}/{rows.length}</span>
                 <ChevronDown size={18} aria-hidden className="chev" />
               </summary>
-              <ol aria-label={`Pass ${p}: ${data.pass_names[p]}`}>{rows.map((it) => <ItemRow key={it.slug} it={it} isNext={it.slug === next?.slug} patterns={patterns} />)}</ol>
+              <ol aria-label={`Pass ${p}: ${data.pass_names[p]}`}>{rows.map((it) => <Fragment key={it.slug}>
+                {it.refresher && firstWithLesson.get(it.refresher.id) === it.slug && (
+                  <li className="set-new-idea"><BookOpen size={13} aria-hidden /><span><b>New idea:</b> <Link to={`/lesson/${it.refresher.id}`}>{it.refresher.title}</Link></span></li>
+                )}
+                <ItemRow it={it} isNext={it.slug === next?.slug} patterns={patterns} />
+              </Fragment>)}</ol>
             </details>
           )
         })}

@@ -75,6 +75,31 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.49 Pattern printing lesson reworked (18 Dec)
+
+Owner said the pattern lesson's code was not clear, and asked for 2-3 pattern examples, a variation task and a clue. Done in `content/dsa/m1-coding-round-basics/pattern-printing.lesson.yaml` (now format v3.1, 6 min):
+- Example code is now real nested loops (outer = row, inner 1 = spaces, inner 2 = stars), then the one-line `" " * (n - i) + "*" * (2 * i - 1)` form is explained.
+- "See it" shows 3 patterns for n = 4 with their row formulas: right triangle, upside-down pyramid, hollow square (all run with `python3 -I`).
+- Worked scenario: upside-down pyramid (shop banner), traced, 51 steps, 4 line notes. Trace file `pattern-printing.trace.json` added.
+- Your turn: `staircase(n, ch)`, right-aligned steps. Starter fails 2 of 4 tests; 3 hints; solution passes 4/4 in the real runner; a trailing-space answer fails 3/4.
+Checks done: validate_dsa ok, validate_curriculum ok (368 lessons), build_lesson_traces --check ok (57 lessons, 0 stale), browser 1440 + 390 px (no sideways scroll, hint opens). Not done: real phone. Note: practice test results show strings with runs of spaces squeezed (HTML whitespace), e.g. `"  #"` looks like `" #"`; app display bug, not the lesson.
+
+### 4.48 Lessons tagged on every DSA problem (18 Dec)
+
+Owner wants each question (Top 30/50/…, full roadmap, or opened directly) to show the lessons it needs, skippable. Agreed design (chat + voice, 18 Dec): on the question page a small side card shows **only if** the needed lessons are not done or skipped, with "Read lesson" and "I know this" (saved as a separate *known* state, not mastered); the question is never blocked; once done/skipped the card hides for good and a small "Lessons" chip stays in the question header. Lists get a "Trees start here" divider. Python basics are not tagged on every problem: the app follows plan.yaml prereqs.
+
+- **Step 1 done** (branch `feat/problem-lesson-tags`, not pushed): `content/dsa/problem_lessons.yaml` (197 problems), `scripts/validate_problem_lessons.py`, `backend/tests/test_problem_lessons.py`. 86 L05 warnings list where old interview-set refreshers differ.
+- **Step 3 mockups done (18 Dec)**, owner said go to mockups (no reference round): `docs/ui/mockups/lesson-tags/` (open `index.html` via the `mockups` launch config, port 8091). Question page: state 1 side card (phone: strip under the title), state 2 "Lessons n/m" chip, state 3 chip open (popover / phone sheet); lists: "Trees start here" box, quiet line once done, thin divider in sets. Checked 1440 + 390 px, light + dark, no sideways scroll, phone buttons 44 px.
+- **Found:** the question page today has a hard lock ("Learn these first", `QuestionPage.tsx` ~line 612; server `_require_lessons` in `routers/questions.py` returns 409 for problems not in a set). It lists the whole prereq chain (11 lessons for contains-duplicate). The new card replaces it; needs owner yes.
+- **Built 18 Dec** (owner: "Approve, replace lock"):
+  - Backend: `services/problem_lessons.py` reads the tag file. `GET /api/questions/{slug}` adds `lesson_tags` (id, title, mastered, known) and `python_basics_started` for DSA. `POST /api/lesson-known` saves "I know this" in the new table `lesson_known` (migration `0002_lesson_known`, in backups, never counts as mastered). `GET /api/topic-lessons/dsa` gives each topic's lessons: a base lesson at least half its problems start from, plus main lessons of 2+ problems, max 4.
+  - **Lock removed for DSA**: `_require_lessons` returns early for `citadel_id == "dsa"`; the page's "Learn these first" and "Quick idea first?" screens no longer show for DSA. Other tracks keep their lock.
+  - Frontend: `components/workspace/LessonCard.tsx` (card + chip; Radix Popover on desktop, Radix Dialog sheet under 768 px), `lessonTags.css`, `lib/lessonTags.ts`, `components/learn/TopicLessons.tsx` on /practice, thin "New idea" line in `SetsView`.
+  - **Not changed on purpose:** interview-set refreshers stay as they are. They name a building block (Stack for graph DFS, Numbers for binary search), so a row marked "Pattern hidden" never names its pattern. Pointing them at the tag file's main lesson gave the pattern away; tried and reverted. L05 is now an info note, not a warning.
+  - Checked: scratch DB at 1440 and 390 px, dark and light: card, × hide, "I know this" → chip 0/2, popover, phone sheet, /practice boxes, sets "New idea" lines; no sideways scroll; phone buttons 44 px. `tsc`, build, frontend tests pass; lint: no new warnings.
+  - Not checked: Safari, Firefox, a real phone. Owner has not yet reviewed the 197 tags.
+- **Next:** owner tries it and reviews tags. Real DB gets table `lesson_known` from migration 0002 at the next backend start (additive only).
+
 ### 4.12 Corner clock replaces the header chip (17 Dec)
 
 Owner saw the header chip and wanted something simpler: a small clock in the bottom-right corner with a stopwatch and a countdown of any length (mockup approved in chat 17 Dec). `frontend/src/components/CornerClock.tsx` + pure logic `src/lib/cornerClock.ts` (tests `tests/cornerClock.test.mjs`). It is motivation only and never feeds the dashboard. The background tracker (`StudyTracker.tsx`, same `useStudyTimer`) still counts time per track for /progress, with no on-screen controls; the header chip, its pause and the "Reading the book" button are gone (book time no longer gets added). Browser-checked on a scratch DB at 390 px and desktop. Merged to `main` on the owner's word.
@@ -506,3 +531,8 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 17 Dec 2026 · Claude · Phone sweep of DBMS m1 to m6 (35 lessons, PRs 50 to 56 tip) at 390, 768 and 1440 px (branch fix/phone-radio-next-44): found 3 shared CSS gaps, none in lesson text. (1) .cv-win__radio and .cv-join__radio labels stayed 36 px on phones because their base rule comes after the 44 px phone rule; (2) the lesson footer "Next" link (#next .ds-btn) was 40 px on phones; (3) the schema figure's wide table pushed dbms-m4-modeling 3 px past the viewport at 768 px. Fixed with three CSS rules; re-measured: 44 px, 44 px, no overflow. Rule 2 done; rules 3, 6: no change. Not tested: dark mode on every lesson.
 - 17 Dec 2026 · Claude · Corner clock (stopwatch + custom-minute timer, bottom right) replaces the header timer chip; background tracking kept. 232 frontend tests, tsc, build, lint 116 (same). Browser-checked 390 px + desktop. Merged to `main` (owner said implement and merge).
 - 18 Dec 2026 · Claude · Phone targets: every control on practice pages is 44 px at 390 px; fixed a crash when running any SQL problem (the step player got a table trace with no frames). `tsc` clean, 232 frontend tests pass (§4.47).
+- 18 Dec 2026 · Claude · TAG-1: lesson tags for all 197 DSA problems (`content/dsa/problem_lessons.yaml`) + check script L01-L05 + backend test; 0 errors, 86 refresher warnings. Branch `feat/problem-lesson-tags`. Waiting for owner tag review (§4.48).
+- 18 Dec 2026 · Claude · TAG-1 mockups in `docs/ui/mockups/lesson-tags/` (card, chip, popover/sheet, list divider; 1440/390, light/dark). Found the existing hard "Learn these first" lock; proposed replacing it. Waiting for owner approval (§4.48).
+- 18 Dec 2026 · Claude · TAG-1 built: lesson card + Lessons chip on DSA questions, "<Topic> starts here" on /practice, "New idea" line in sets, "I know this" state (table `lesson_known`, migration 0002), DSA lesson lock removed (owner yes). Set refreshers left as they are (spoiler-free). Browser-checked on scratch DB (§4.48).
+- 18 Dec 2026 · Claude · Pattern printing lesson reworked: nested-loop code, 3 example patterns, v3.1 worked scenario (upside-down pyramid) + staircase practice with hints. All checks ok, browser 1440/390 (§4.49).
+- 18 Dec 2026 · Claude · Pushed `feat/problem-lesson-tags` (TAG-1 + pattern lesson) to GitHub (owner yes). No PR yet, not merged.
