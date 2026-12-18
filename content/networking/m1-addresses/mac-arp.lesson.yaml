@@ -9,9 +9,9 @@ position: 3
 minutes: 7
 prereqs: [net-m1-ip-addresses, net-m0-packets]
 sources:
-- title: Kurose & Ross, Computer Networking lecture slides and videos (Ch. 6)
+- title: 'Kurose and Ross, "Computer Networking 9E" (lecture videos and slides) (Ch. 6) (read 18 Dec 2026)'
   url: https://gaia.cs.umass.edu/kurose_ross/lectures.php
-- title: RFC 826 — An Ethernet Address Resolution Protocol
+- title: 'RFC 826, "An Ethernet Address Resolution Protocol" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc826
 
 question: |-
@@ -126,12 +126,12 @@ deck:
     answer: Neighbor Discovery Protocol (NDP), which runs on top of ICMPv6 and uses targeted multicast rather than local broadcast frames.
 
 resources:
-- title: Kurose & Ross, Computer Networking lecture videos and slides (Ch. 6)
+- title: 'Kurose and Ross, "Computer Networking 9E" (lecture videos and slides) (Ch. 6) (read 18 Dec 2026)'
   url: https://gaia.cs.umass.edu/kurose_ross/lectures.php
   kind: course
   level: beginner
   minutes: 45
-- title: RFC 826 — An Ethernet Address Resolution Protocol
+- title: 'RFC 826, "An Ethernet Address Resolution Protocol" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc826
   kind: docs
   level: advanced
@@ -144,3 +144,117 @@ deeper:
     When a switch receives a frame whose destination MAC is not yet in its table, it floods the frame out of all ports except the one it arrived on. As soon as the target replies, the switch records its port and stops flooding.
 
     On Linux, running `ip neigh` prints your local ARP cache, showing IP addresses, the interface (`dev`), the learned MAC (`lladdr`), and states like `REACHABLE` or `STALE`.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a load balancer failover
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's failover story. App servers keep an ARP cache: the shared IP `10.0.4.10` maps to the primary's MAC. When the standby takes over the IP, those caches are stale.
+
+      The program sends frames before the crash, after it, and after the standby sends a gratuitous ARP. The MACs are shortened and made up.
+  goal: Follow one app server's ARP cache through a failover, with and without a gratuitous ARP.
+  code: |-
+    def send(cache, ip, net):
+        if ip not in cache:          # ask everyone, keep answer
+            cache[ip] = net["owner"][ip]
+        mac = cache[ip]
+        if mac in net["alive"]:
+            return f"to {mac}: delivered"
+        return f"to {mac}: lost"
+
+    def gratuitous_arp(caches, ip, mac):
+        for cache in caches:               # "10.0.4.10 is at mac"
+            cache[ip] = mac
+
+    def main():
+        vip = "10.0.4.10"
+        net = {"owner": {vip: "aa:01"}, "alive": ["aa:01", "bb:02"]}
+        cache, log = {}, []
+        log.append(send(cache, vip, net))
+        net["alive"].remove("aa:01")       # primary crashes
+        net["owner"][vip] = "bb:02"        # standby takes the IP
+        log.append(send(cache, vip, net))
+        gratuitous_arp([cache], vip, "bb:02")
+        log.append(send(cache, vip, net))
+        return log
+  walkthrough:
+  - line: 3
+    note: Only the first frame needs an ARP question. The answer is cached for later frames.
+  - line: 17
+    note: 'Before the crash: the cached MAC is alive, so frames arrive.'
+  - line: 19
+    note: The IP moves, but the app server's cache still says aa:01, so frames go to a dead machine.
+  - line: 21
+    note: The standby announces the new mapping unasked, and every cache updates at once.
+practice_scenario:
+  domain: ARP cache entries that expire
+  story:
+    label: illustrative
+    text: |-
+      Real ARP caches forget entries after a while, so a stale mapping fixes itself eventually. That is why the outage in the story ended after about a minute.
+
+      The team's toy cache never forgets.
+  task: |-
+    Write `arp_lookup(cache, ip, now, ttl)`. `cache` maps an IP to `[mac, learned_at]`, in seconds.
+
+    Return the MAC if the entry exists and `now - learned_at` is less than `ttl`. Otherwise return `"ask"`, meaning send a new ARP question.
+  function:
+    name: arp_lookup
+    params:
+    - cache
+    - ip
+    - now
+    - ttl
+  starter: |-
+    def arp_lookup(cache, ip, now, ttl):
+        if ip in cache:
+            return cache[ip][0]
+        return "ask"
+  tests:
+  - name: fresh entry
+    args:
+    - 10.0.4.10:
+      - aa:01
+      - 100
+    - 10.0.4.10
+    - 130
+    - 60
+    expected: aa:01
+  - name: expired entry
+    args:
+    - 10.0.4.10:
+      - aa:01
+      - 100
+    - 10.0.4.10
+    - 170
+    - 60
+    expected: ask
+  - name: exactly at ttl
+    args:
+    - 10.0.4.10:
+      - aa:01
+      - 100
+    - 10.0.4.10
+    - 160
+    - 60
+    expected: ask
+  - name: never seen
+    args:
+    - {}
+    - 10.0.4.11
+    - 0
+    - 60
+    expected: ask
+  hints:
+  - An entry's age is `now - learned_at`.
+  - Fresh means age below `ttl`; at exactly `ttl` it has expired.
+  solution: |-
+    def arp_lookup(cache, ip, now, ttl):
+        if ip in cache:
+            mac, learned_at = cache[ip]
+            if now - learned_at < ttl:
+                return mac
+        return "ask"

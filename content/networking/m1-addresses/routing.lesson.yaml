@@ -9,9 +9,9 @@ position: 4
 minutes: 7
 prereqs: [net-m1-cidr-subnets]
 sources:
-- title: Kurose & Ross, Computer Networking lecture slides and videos (Ch. 4)
+- title: 'Kurose and Ross, "Computer Networking 9E" (lecture videos and slides) (Ch. 4) (read 18 Dec 2026)'
   url: https://gaia.cs.umass.edu/kurose_ross/lectures.php
-- title: Linux man-pages, ip-route(8)
+- title: 'Linux man-pages, ip-route(8) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man8/ip-route.8.html
 
 question: |-
@@ -125,12 +125,12 @@ deck:
     answer: Two DHCP interfaces or a VPN can install competing default routes, sending reply packets out a different interface than requests arrived on (asymmetric routing), which firewalls or cloud routers often drop.
 
 resources:
-- title: Linux man-pages, ip-route(8)
+- title: 'Linux man-pages, ip-route(8) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man8/ip-route.8.html
   kind: docs
   level: builder
   minutes: 15
-- title: Kurose & Ross, Computer Networking lecture videos and slides (Ch. 4)
+- title: 'Kurose and Ross, "Computer Networking 9E" (lecture videos and slides) (Ch. 4) (read 18 Dec 2026)'
   url: https://gaia.cs.umass.edu/kurose_ross/lectures.php
   kind: course
   level: beginner
@@ -143,3 +143,132 @@ deeper:
     When a server has two interfaces (`eth0` and `eth1`) and traffic arrives on `eth1`, the kernel still looks up the client's IP in the main routing table to send replies. If the default route points out `eth0`, replies leave the wrong door and stateful firewalls drop them.
 
     `ip route get 198.51.100.10` asks the Linux kernel directly without sending a packet, printing the exact next hop (`via ... dev ... src ...`) it would choose.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a VPN that took over the default route
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's VPN story. The routing table picks the most specific prefix; among equal prefixes, the lowest metric wins.
+
+      The VPN pushed its own default route with a lower metric, so replies to the cloud console left through the tunnel. The addresses and metrics are made up.
+  goal: Choose routes by longest prefix, then metric, before and after a VPN adds a default route.
+  code: |-
+    def to_int(ip):
+        a, b, c, d = map(int, ip.split("."))
+        return (a << 24) | (b << 16) | (c << 8) | d
+
+    def matches(ip, prefix):
+        net, bits = prefix.split("/")
+        shift = 32 - int(bits)
+        return to_int(ip) >> shift == to_int(net) >> shift
+
+    def route(table, ip):
+        hits = [r for r in table if matches(ip, r[0])]
+        best = max(hits, key=lambda r: (int(r[0].split("/")[1]),
+                                        -r[2]))
+        return best[1]
+
+    def main():
+        cloud = [("0.0.0.0/0", "eth0", 100),
+                 ("10.0.1.0/24", "eth1", 0)]
+        hijacked = cloud + [("0.0.0.0/0", "vpn0", 50)]
+        fixed = cloud + [("10.20.0.0/16", "vpn0", 50)]
+        console, office = "203.0.113.5", "10.20.3.4"
+        return {"before": route(cloud, console),
+                "hijacked": route(hijacked, console),
+                "fixed": [route(fixed, console),
+                          route(fixed, office)],
+                "database": route(fixed, "10.0.1.42")}
+  walkthrough:
+  - line: 8
+    note: A prefix matches when the first `bits` bits are the same. /0 has no bits, so it matches everything.
+  - line: 12
+    note: Longest prefix first; between two equal prefixes, the lower metric wins.
+  - line: 19
+    note: 'Two default routes: the VPN''s metric 50 beats eth0''s 100, so console replies go into the tunnel.'
+  - line: 20
+    note: 'A VPN route for the office /16 only: the office goes through vpn0, everything else through eth0.'
+practice_scenario:
+  domain: a router's choice
+  story:
+    label: illustrative
+    text: |-
+      A router holds rules like `10.0.1.0/24 -> card 1`, `10.0.0.0/16 -> card 2` and `0.0.0.0/0 -> card 0`. A packet for `10.0.1.42` matches all three.
+
+      The team's router uses the first rule that matches, so the order of the list decides instead of the prefix.
+  task: |-
+    Write `next_hop(table, ip)`. Each rule is `[prefix, card]`. Return the card of the matching rule with the longest prefix.
+
+    Return `"no route"` if nothing matches.
+  function:
+    name: next_hop
+    params:
+    - table
+    - ip
+  starter: |-
+    def to_int(ip):
+        a, b, c, d = map(int, ip.split("."))
+        return (a << 24) | (b << 16) | (c << 8) | d
+
+    def next_hop(table, ip):
+        for prefix, card in table:
+            net, bits = prefix.split("/")
+            shift = 32 - int(bits)
+            if to_int(ip) >> shift == to_int(net) >> shift:
+                return card
+        return "no route"
+  tests:
+  - name: the /24 wins
+    args:
+    - - - 0.0.0.0/0
+        - card 0
+      - - 10.0.0.0/16
+        - card 2
+      - - 10.0.1.0/24
+        - card 1
+    - 10.0.1.42
+    expected: card 1
+  - name: the /16 wins
+    args:
+    - - - 0.0.0.0/0
+        - card 0
+      - - 10.0.0.0/16
+        - card 2
+      - - 10.0.1.0/24
+        - card 1
+    - 10.0.9.9
+    expected: card 2
+  - name: only the default
+    args:
+    - - - 0.0.0.0/0
+        - card 0
+      - - 10.0.0.0/16
+        - card 2
+    - 8.8.8.8
+    expected: card 0
+  - name: no default
+    args:
+    - - - 10.0.0.0/16
+        - card 2
+    - 8.8.8.8
+    expected: no route
+  hints:
+  - Check every rule instead of stopping at the first match.
+  - Remember the match with the most bits so far.
+  solution: |-
+    def to_int(ip):
+        a, b, c, d = map(int, ip.split("."))
+        return (a << 24) | (b << 16) | (c << 8) | d
+
+    def next_hop(table, ip):
+        best, best_bits = "no route", -1
+        for prefix, card in table:
+            net, bits = prefix.split("/")
+            shift = 32 - int(bits)
+            same = to_int(ip) >> shift == to_int(net) >> shift
+            if same and int(bits) > best_bits:
+                best, best_bits = card, int(bits)
+        return best
