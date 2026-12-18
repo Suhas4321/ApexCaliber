@@ -30,6 +30,7 @@ RETRO = {
     "networking/m3-dns": ["dns", "ttl-caching", "dns-debugging"],
     "networking/m4-http": ["http-versions", "http-wire", "curl-debugging", "grpc-rest-graphql", "realtime"],
     "networking/m5-tls-journey": ["certificates", "tls", "type-a-url"],
+    "networking/m6-traffic-cloud": ["cdn", "load-balancers", "proxies", "vpc-subnets"],
     "os/m1-processes": ["program-vs-process", "memory-layout", "fork-exec-wait", "process-states", "signals"],
 }
 LESSONS = [(folder, slug) for folder, slugs in RETRO.items() for slug in slugs]
@@ -450,6 +451,28 @@ def test_net_m5_the_rules_are_what_change_the_outcome():
     assert url(False, True) == [["DNS", "HTTP"], 312]
 
 
+def test_net_m6_worked_programs_end_with_the_results_the_lessons_describe():
+    F = 'networking/m6-traffic-cloud'
+    assert _result(F, 'cdn') == {'public': ['/account for ann', '/account for ann (from cache)', '/account for cy'], 'private': ['/account for ann', '/account for bo', '/account for cy']}
+    assert _result(F, 'load-balancers') == {'tcp check': [200, 200, 500, 200, 200, 500], 'http check': [200, 200, 200, 200, 200, 200]}
+    assert _result(F, 'proxies') == {'1M': 413, '10M': 200, 'app logs': '203.0.113.50'}
+    assert _result(F, 'vpc-subnets') == {'test db': [True, 'out through the internet gateway'], 'api pod': [False, 'out through the NAT gateway'], 'lb': [True, 'out through the internet gateway']}
+
+
+def test_net_m6_the_rules_are_what_change_the_outcome():
+    F = 'networking/m6-traffic-cloud'
+    cdn = _worked(F, "cdn")["edge"]
+    cache: dict = {}
+    assert cdn(cache, "/p", "ann", 0, "public, max-age=60") == "/p for ann"
+    assert cdn(cache, "/p", "bo", 60, "public, max-age=60") == "/p for bo"     # expired at exactly 60 s
+    lb = _worked(F, "load-balancers")
+    assert lb["healthy"]({"port_open": False, "db_ok": True}, "http") is False
+    px = _worked(F, "proxies")
+    assert px["client_ip"]({"peer": "10.0.1.5", "headers": {}}) == "10.0.1.5"
+    vpc = _worked(F, "vpc-subnets")
+    assert vpc["outbound"]({"subnet": "public", "public_ip": False}) == "no way out"
+
+
 @pytest.mark.parametrize("folder, slug", LESSONS)
 def test_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _raw(folder, slug)
@@ -533,6 +556,10 @@ BAD = [
     ('networking/m5-tls-journey', 'certificates', ""),  # empty code
     ('networking/m5-tls-journey', 'tls', "def choose_suite(client, server):\n    return ['ñ']"),  # non-ASCII
     ('networking/m5-tls-journey', 'type-a-url', "def setup_rtts(urls)\n    return 0"),  # SyntaxError
+    ('networking/m6-traffic-cloud', 'cdn', ""),  # empty code
+    ('networking/m6-traffic-cloud', 'load-balancers', "def assign(open_counts, new):\n    return ['ñ']"),  # non-ASCII
+    ('networking/m6-traffic-cloud', 'proxies', "def real_client(xff, peer, trusted)\n    return 0"),  # SyntaxError
+    ('networking/m6-traffic-cloud', 'vpc-subnets', "def risks(hosts, routes):\n    while True:\n        pass"),  # never returns
     ("os/m1-processes", "signals", "def shutdown_report(seconds_left, grace):\n    return seconds_left[99]"),  # IndexError
 ]
 
