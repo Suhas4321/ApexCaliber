@@ -11,13 +11,13 @@ minutes: 8
 as_of: 2026-12
 prereqs: [os-m3-race-conditions, os-m2-concurrency-vs-parallelism]
 sources:
-- title: Python docs, Glossary (global interpreter lock)
+- title: 'Python docs, Glossary (global interpreter lock) (read 18 Dec 2026)'
   url: https://docs.python.org/3/glossary.html
-- title: PEP 703, Making the Global Interpreter Lock Optional in CPython
+- title: 'PEP 703, Making the Global Interpreter Lock Optional in CPython (read 18 Dec 2026)'
   url: https://peps.python.org/pep-0703/
-- title: PEP 779, Criteria for supported status for free-threaded Python
+- title: 'PEP 779, Criteria for supported status for free-threaded Python (read 18 Dec 2026)'
   url: https://peps.python.org/pep-0779/
-- title: Python docs, Python support for free threading
+- title: 'Python docs, Python support for free threading (read 18 Dec 2026)'
   url: https://docs.python.org/3/howto/free-threading-python.html
 
 question: Your laptop has 8 cores. You split a slow number-crunching loop across 4 Python threads, and it runs no faster, sometimes slower. Are Python threads fake?
@@ -130,13 +130,118 @@ deeper:
     The result is a separate build, installed as `python3.14t` or `python3.15t`, that runs threads truly in parallel. Single-threaded code pays some overhead, and extensions must declare support or the interpreter turns the GIL back on.
 
 resources:
-- title: Core Dumped, "Why Python Is Removing The GIL"
+- title: 'Core Dumped, "Why Python Is Removing The GIL" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=UXwoAKB-SvE
   kind: video
   level: builder
   minutes: 14
-- title: Python docs, Python support for free threading
+- title: 'Python docs, Python support for free threading (read 18 Dec 2026)'
   url: https://docs.python.org/3/howto/free-threading-python.html
   kind: docs
   level: advanced
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: slow jobs in a FastAPI service
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's example. Three partner API calls each wait about 300 ms; three image resizes each compute for about 1 second in pure Python. Each set runs on one thread, on three threads, and on three processes.
+
+      The program is a model of the GIL's rule: waits overlap, but only one thread runs Python at a time. Each process has its own GIL.
+  goal: Time three waiting jobs and three computing jobs on one thread, three threads and three processes.
+  code: |-
+    def elapsed(jobs, model):
+        longest = max(cpu + wait for cpu, wait in jobs)
+        if model == "one thread":
+            return sum(cpu + wait for cpu, wait in jobs)
+        if model == "threads":            # one GIL: CPU in turns
+            cpu_total = sum(cpu for cpu, wait in jobs)
+            return max(cpu_total, longest)
+        return longest                    # a GIL per process
+
+    def main():
+        api_calls = [(0, 300)] * 3        # ms of CPU, ms of waiting
+        resizes = [(1000, 0)] * 3
+        models = ["one thread", "threads", "processes"]
+        return {"api": [elapsed(api_calls, m) for m in models],
+                "resize": [elapsed(resizes, m) for m in models]}
+  walkthrough:
+  - line: 3
+    note: 'One thread does everything in turn: 900 ms of calls, 3 s of resizing.'
+  - line: 6
+    note: Threads share one GIL, so their Python work still runs one at a time. Only the waits overlap.
+  - line: 8
+    note: Processes each have their own interpreter and GIL, so the resizes run side by side.
+  - line: 14
+    note: 'API calls: threads and processes both 300 ms. Resizes: threads stay at 3 s; processes take 1 s.'
+practice_scenario:
+  domain: report generation
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's PDF report story. Reports are pure Python and CPU-heavy. The team compares threads with a process pool, handing reports to workers in turn (report 0 to worker 0, report 1 to worker 1, and so on).
+
+      Their estimate treats threads like processes, as if every thread could compute at once.
+  task: |-
+    Write `batch_ms(report_ms, workers, kind)`. With `kind` `"threads"`, only one thread computes at a time, so the batch takes the sum of all reports.
+
+    With `"processes"`, report `i` goes to worker `i % workers`; each worker does its reports one after another, and the batch ends when the busiest worker ends. Return the batch time in ms.
+  function:
+    name: batch_ms
+    params:
+    - report_ms
+    - workers
+    - kind
+  starter: |-
+    def batch_ms(report_ms, workers, kind):
+        load = [0] * workers
+        for i, ms in enumerate(report_ms):
+            load[i % workers] += ms
+        return max(load) if report_ms else 0
+  tests:
+  - name: eight threads, one GIL
+    args:
+    - - 100
+      - 100
+      - 100
+      - 100
+    - 8
+    - threads
+    expected: 400
+  - name: four processes
+    args:
+    - - 100
+      - 100
+      - 100
+      - 100
+    - 4
+    - processes
+    expected: 100
+  - name: uneven sharing
+    args:
+    - - 100
+      - 100
+      - 100
+    - 2
+    - processes
+    expected: 200
+  - name: no reports
+    args:
+    - []
+    - 4
+    - processes
+    expected: 0
+  hints:
+  - Threads in one process take turns holding the GIL for Python code.
+  - For threads, the work simply adds up.
+  solution: |-
+    def batch_ms(report_ms, workers, kind):
+        if kind == "threads":
+            return sum(report_ms)
+        load = [0] * workers
+        for i, ms in enumerate(report_ms):
+            load[i % workers] += ms
+        return max(load) if report_ms else 0
