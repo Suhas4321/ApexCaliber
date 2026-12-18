@@ -9,9 +9,9 @@ position: 3
 minutes: 6
 prereqs: [os-m1-program-vs-process]
 sources:
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 4 (The Abstraction - The Process)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 4 (The Abstraction - The Process) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-- title: Linux man-pages, proc(5) (process state codes)
+- title: 'Linux man-pages, proc(5) (process state codes) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man5/proc.5.html
 
 question: Your server has 200 processes but only 8 CPU cores, and the CPU is 10% busy. What are all those processes doing?
@@ -113,8 +113,130 @@ deck:
     answer: S is interruptible sleep, where a signal can wake the process. D is uninterruptible sleep, usually waiting on disk or a network filesystem, and even `kill -9` waits until the I/O finishes. Many D processes point to a storage problem.
 
 resources:
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 4 (free book)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 4 (free book) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
   kind: article
   level: beginner
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: API workers and the database
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's API, made small. Three workers each run for 1 tick, then wait 3 ticks for the database, then run again. The program records each worker's state per tick, first on 1 core, then on 4.
+
+      It is a model of the ready, running and waiting states, not the Linux scheduler. In the output, R is running, W is waiting and - is ready.
+  goal: Step three workers through running, waiting and ready, and see that more cores barely help.
+  code: |-
+    DB_TICKS = 3
+    LETTER = {"running": "R", "waiting": "W", "ready": "-"}
+
+    def tick(procs, cores):
+        free = cores
+        for p in procs:
+            if p["state"] == "waiting":
+                p["left"] -= 1
+                if p["left"] == 0:
+                    p["state"] = "ready"
+        for p in procs:
+            if p["state"] == "running":
+                p["state"], p["left"] = "waiting", DB_TICKS
+            elif p["state"] == "ready" and free:
+                p["state"], free = "running", free - 1
+        return "".join(LETTER[p["state"]] for p in procs)
+
+    def timeline(cores):
+        procs = [{"state": "ready", "left": 0} for _ in range(3)]
+        return [tick(procs, cores) for _ in range(5)]
+
+    def main():
+        return [timeline(1), timeline(4)]
+  walkthrough:
+  - line: 10
+    note: When the database answers, a waiting worker becomes ready. It still needs a free core.
+  - line: 13
+    note: A running worker sends its query and blocks. It uses no CPU while it waits.
+  - line: 14
+    note: A ready worker runs only if a core is free. On 1 core, the others queue.
+  - line: 23
+    note: 'With 4 cores, all three run at once and then all wait: most ticks are still waiting.'
+practice_scenario:
+  domain: reading ps output
+  story:
+    label: illustrative
+    text: |-
+      An on-call engineer pastes the STAT letters from `ps` for a busy server and wants a quick count: how many processes want a CPU, how many are waiting, and how many are zombies.
+
+      The team's helper counts `D` as running, so a server stuck on a slow disk looks CPU-bound.
+  task: |-
+    Write `summarize(states)`. `states` is a list of `ps` state letters. As in the proc(5) manual: `R` is running or ready to run, `S` is sleeping (waiting for an event), `D` is waiting on disk and cannot be interrupted, `Z` is a zombie.
+
+    Return `[cpu, waiting, zombies]`: how many are `R`, how many are `S` or `D`, and how many are `Z`.
+  function:
+    name: summarize
+    params:
+    - states
+  starter: |-
+    def summarize(states):
+        cpu = waiting = zombies = 0
+        for s in states:
+            if s in ("R", "D"):
+                cpu += 1
+            elif s == "S":
+                waiting += 1
+            elif s == "Z":
+                zombies += 1
+        return [cpu, waiting, zombies]
+  tests:
+  - name: a slow disk
+    args:
+    - - D
+      - D
+      - R
+      - S
+    expected:
+    - 1
+    - 3
+    - 0
+  - name: an idle web server
+    args:
+    - - S
+      - S
+      - S
+      - R
+    expected:
+    - 1
+    - 3
+    - 0
+  - name: one zombie
+    args:
+    - - R
+      - Z
+    expected:
+    - 1
+    - 0
+    - 1
+  - name: nothing listed
+    args:
+    - []
+    expected:
+    - 0
+    - 0
+    - 0
+  hints:
+  - 'D is a waiting state: the process cannot run until the disk answers.'
+  - Only R wants a CPU right now.
+  solution: |-
+    def summarize(states):
+        cpu = waiting = zombies = 0
+        for s in states:
+            if s == "R":
+                cpu += 1
+            elif s in ("S", "D"):
+                waiting += 1
+            elif s == "Z":
+                zombies += 1
+        return [cpu, waiting, zombies]
