@@ -161,3 +161,113 @@ deeper:
     Your API call can also stop it early. A **max tokens** setting cuts the reply at a fixed length, and **stop sequences** end it when a chosen string appears.
 
     If a reply ends mid-sentence, check the stop reason the API returns. It usually says the length limit was hit.
+format: v3.1
+worked_scenario:
+  domain: support reply autocomplete
+  story:
+    label: illustrative
+    text: |-
+      A support tool drafts the first line of a reply, one token at a time. A support worker saw a draft that stopped mid-sentence and thought the model had crashed.
+
+      The scores below are a scripted stand-in, so no live model is called. Two runs show two of the ways an answer can end.
+  goal: Generate a reply one token at a time, and show how a stop token and a max_tokens limit each end it.
+  code: |-
+    # Scripted scores: no live model is called.
+    SCORES = {
+        "Your": {" order": 7, " refund": 2},
+        " order": {" has": 6, " is": 3},
+        " has": {" shipped": 8, " left": 1},
+        " shipped": {".": 9, " today": 4},
+        ".": {"<end>": 9, " Thanks": 2},
+    }
+
+    def next_token(tokens):
+        options = SCORES[tokens[-1]]
+        return max(options, key=options.get)
+
+    def generate(start, max_tokens):
+        tokens = [start]
+        for step in range(max_tokens):
+            token = next_token(tokens)
+            if token == "<end>":
+                return ["".join(tokens), "stop"]
+            tokens.append(token)
+        return ["".join(tokens), "length"]
+
+    def main():
+        full = generate("Your", max_tokens=10)
+        cut = generate("Your", max_tokens=2)
+        return [full, cut]
+  walkthrough:
+  - line: 11
+    note: This toy scores the next token from the last one only. A real model scores every token in its vocabulary using the whole text.
+  - line: 12
+    note: The highest score wins, so " order" follows "Your". Real apps often sample instead of always taking the top token.
+  - line: 17
+    note: One pass picks one token. Watch tokens grow by one each time round the loop, until the stop token.
+  - line: 18
+    note: The stop token is picked like any other token. When it comes up, the run ends with the stop reason "stop".
+  - line: 21
+    note: With max_tokens=2 the loop runs out first, so the reply is cut mid-sentence and the stop reason is "length".
+practice_scenario:
+  domain: recipe step autocomplete
+  story:
+    label: illustrative
+    text: |-
+      A recipe app suggests the next words of a cooking step as you type. Its scores come from a small table, and some drafts crashed on a word the table did not know.
+
+      Write the loop that reads the table and says why each draft ended.
+  task: |-
+    Write `complete(table, start, max_tokens)`. `table` maps a token to a dict of possible next tokens and their scores.
+
+    Start from `start` and add the highest-scoring next token, one at a time. If two scores tie, the token listed first wins.
+
+    Return `[text, reason]`, where `text` is the tokens joined together. The reason is "stop" when the picked token is "<end>", which stays out of the text.
+
+    Check the limit first. After `max_tokens` new tokens the reason is "length", even if the last token is not in `table`. Otherwise the reason is "no options" when the last token is not in `table` or has no scores.
+  function:
+    name: complete
+    params: [table, start, max_tokens]
+  starter: |-
+    def complete(table, start, max_tokens):
+        tokens = [start]
+        for step in range(max_tokens):
+            options = table[tokens[-1]]
+            token = max(options, key=options.get)
+            tokens.append(token)
+        return ["".join(tokens), "length"]
+  tests:
+  - name: the stop token ends the draft
+    args: [{"Boil": {" water": 5}, " water": {".": 4, " now": 1}, ".": {"<end>": 3}}, "Boil", 10]
+    expected: ["Boil water.", "stop"]
+  - name: the limit cuts the draft
+    args: [{"Boil": {" water": 5}, " water": {".": 4, " now": 1}, ".": {"<end>": 3}}, "Boil", 1]
+    expected: ["Boil water", "length"]
+  - name: a tie goes to the token listed first
+    args: [{"Stir": {" well": 2, " gently": 2}, " well": {"<end>": 1}}, "Stir", 5]
+    expected: ["Stir well", "stop"]
+  - name: an unknown token has no options
+    args: [{"Add": {" salt": 3}}, "Add", 5]
+    expected: ["Add salt", "no options"]
+  - name: the limit is checked first
+    args: [{"Add": {" salt": 3}}, "Add", 1]
+    expected: ["Add salt", "length"]
+  - name: a zero limit adds nothing
+    args: [{"Add": {" salt": 3}}, "Add", 0]
+    expected: ["Add", "length"]
+  hints:
+  - Use `table.get(tokens[-1])` so a token with no scores gives None instead of raising a KeyError.
+  - Pick with `max(options, key=options.get)`. On a tie it keeps the token that was listed first.
+  - Check for "<end>" before you append, so the stop token never shows up in the text.
+  solution: |-
+    def complete(table, start, max_tokens):
+        tokens = [start]
+        for step in range(max_tokens):
+            options = table.get(tokens[-1])
+            if not options:
+                return ["".join(tokens), "no options"]
+            token = max(options, key=options.get)
+            if token == "<end>":
+                return ["".join(tokens), "stop"]
+            tokens.append(token)
+        return ["".join(tokens), "length"]
