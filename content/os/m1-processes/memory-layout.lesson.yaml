@@ -9,9 +9,9 @@ position: 2
 minutes: 7
 prereqs: [os-m1-program-vs-process]
 sources:
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 13 (Address Spaces) and ch. 14 (Memory API)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 13 (Address Spaces) and ch. 14 (Memory API) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-- title: Core Dumped, "WHY IS THE HEAP SO SLOW?"
+- title: 'Core Dumped, "WHY IS THE HEAP SO SLOW?" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=ioJkA7Mw2-U
 
 question: Why does a function that calls itself too many times crash with "stack overflow", while a list that grows to millions of items is fine?
@@ -117,8 +117,124 @@ deck:
     answer: The collector frees only objects that nothing references. A global list, an unbounded cache or a listener never removed keeps objects reachable, so they are never freed, and memory grows.
 
 resources:
-- title: Core Dumped, "WHY IS THE HEAP SO SLOW?"
+- title: 'Core Dumped, "WHY IS THE HEAP SO SLOW?" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=ioJkA7Mw2-U
   kind: video
   level: builder
   minutes: 18
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: runaway recursion
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's recursion example, made small. A model stack holds 20 frames, far fewer than a real one, so the trace stays short; Python's own guard stops at about 1,000.
+
+      The program builds a big list on the model's heap, runs a short recursion that fits, then one that does not.
+  goal: Show a big heap list is fine, a short recursion fits the stack, and a deep one runs out of frames.
+  code: |-
+    STACK_FRAMES = 20   # a tiny stack, so the trace stays short
+
+    def push(stack, n):
+        if len(stack) == STACK_FRAMES:
+            raise RecursionError("stack full at n=" + str(n))
+        stack.append(n)
+
+    def count_down(stack, n):
+        push(stack, n)              # a call adds a frame
+        if n > 0:
+            count_down(stack, n - 1)
+        stack.pop()                 # a return removes it
+
+    def main():
+        heap = list(range(100_000))   # big, and fine
+        stack = []
+        count_down(stack, 5)
+        after = len(stack)
+        try:
+            count_down([], 80)
+            deep = "ok"
+        except RecursionError as err:
+            deep = str(err)
+        return [len(heap), after, deep]
+  walkthrough:
+  - line: 5
+    note: A full stack has no room for one more frame. Python raises RecursionError; C would crash.
+  - line: 9
+    note: Every call pushes a frame with its local variables. The frames pile up until the calls start returning.
+  - line: 12
+    note: Each return pops its frame, so after the short run the stack is empty again.
+  - line: 15
+    note: 100,000 numbers live on the heap, which grows as needed. Size alone is not the problem.
+  - line: 20
+    note: 81 nested calls need 81 frames. The 21st call finds the stack full.
+practice_scenario:
+  domain: folder scanner
+  story:
+    label: illustrative
+    text: |-
+      A backup tool walks folders with a recursive function: one call per folder, and each call loops over its subfolders. The team wants to know how many stack frames a walk needs at most.
+
+      Their estimate counts every folder, as if all the calls were alive at once.
+  task: |-
+    Write `frames_needed(tree)`. A folder is `{"name": ..., "children": [...]}`, where children are folders too. Walking it calls itself once per child, and a call returns before the next sibling's call starts.
+
+    Return the most frames on the stack at one time, counting the call for `tree` itself.
+  function:
+    name: frames_needed
+    params:
+    - tree
+  starter: |-
+    def frames_needed(tree):
+        total = 1
+        for child in tree["children"]:
+            total += frames_needed(child)
+        return total
+  tests:
+  - name: one folder
+    args:
+    - name: a
+      children: []
+    expected: 1
+  - name: a chain of three
+    args:
+    - name: a
+      children:
+      - name: b
+        children:
+        - name: c
+          children: []
+    expected: 3
+  - name: siblings reuse the same depth
+    args:
+    - name: a
+      children:
+      - name: b
+        children: []
+      - name: c
+        children: []
+      - name: d
+        children: []
+    expected: 2
+  - name: the deepest branch decides
+    args:
+    - name: a
+      children:
+      - name: b
+        children: []
+      - name: c
+        children:
+        - name: d
+          children: []
+    expected: 3
+  hints:
+  - 'Siblings never share the stack: one returns before the next is called.'
+  - The answer is 1 plus the largest answer among the children.
+  solution: |-
+    def frames_needed(tree):
+        deepest = 0
+        for child in tree["children"]:
+            deepest = max(deepest, frames_needed(child))
+        return 1 + deepest

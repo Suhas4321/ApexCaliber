@@ -11,9 +11,9 @@ minutes: 6
 prereqs: [os-m0-syscalls]
 legacy_ids: [os-process]
 sources:
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 4 (The Abstraction - The Process)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 4 (The Abstraction - The Process) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-- title: Core Dumped, "A PROGRAM is not a PROCESS."
+- title: 'Core Dumped, "A PROGRAM is not a PROCESS." (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=7ge7u5VUSbE
 
 question: You start your FastAPI app with 4 workers, and `ps` shows 5 entries for the same code. How can one program be 5 things?
@@ -114,8 +114,125 @@ deck:
     answer: The PID and parent PID, the process state, saved CPU registers and program counter, the memory map (page tables), the list of open files, scheduling information and resource limits.
 
 resources:
-- title: Core Dumped, "A PROGRAM is not a PROCESS."
+- title: 'Core Dumped, "A PROGRAM is not a PROCESS." (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=7ge7u5VUSbE
   kind: video
   level: beginner
   minutes: 9
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: login rate limit
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's login limit, made small. One program, `app.py`, runs as 4 worker processes, and each keeps its own count of password tries. The limit is 3 tries.
+
+      A user makes 12 tries, spread over the workers in turn. The program is a model: a dict stands for each process's own memory, and one more dict stands for a shared store like Redis.
+  goal: Count login tries in 4 separate processes, then in one shared store, and compare what the limit lets through.
+  code: |-
+    LIMIT = 3
+
+    def make_process(pid):
+        return {"pid": pid, "tries": {}}   # its own memory
+
+    def allowed(store, user):
+        store[user] = store.get(user, 0) + 1
+        return store[user] <= LIMIT
+
+    def main():
+        workers = [make_process(4101 + i) for i in range(4)]
+        own = 0
+        for attempt in range(12):
+            worker = workers[attempt % 4]
+            own += allowed(worker["tries"], "asha")
+        shared, redis = 0, {}
+        for attempt in range(12):
+            shared += allowed(redis, "asha")
+        pids = [w["pid"] for w in workers]
+        return [pids, own, shared]
+  walkthrough:
+  - line: 4
+    note: Each process gets its own dict. Same code, four separate memories.
+  - line: 15
+    note: 'Each worker sees only the tries it served, so each one lets 3 through: 12 in all.'
+  - line: 18
+    note: With one shared store, every try counts against the same number, and only 3 get through.
+  - line: 20
+    note: Four PIDs for one program; 12 tries allowed with separate memory, 3 with shared.
+practice_scenario:
+  domain: page view counter
+  story:
+    label: illustrative
+    text: |-
+      A web app runs as several worker processes. Each worker keeps a page-view counter in a normal Python variable, and the dashboard asks one worker for its number.
+
+      The team's model of this treats all workers as one, so it predicts every worker shows the full total.
+  task: |-
+    Write `view_counts(hits)`. `hits` lists the PID of the worker process that served each page view, in order. Each process counts only the views it served, in its own memory.
+
+    Return a list of `[pid, count]` pairs, one per PID, in the order each PID first appears.
+  function:
+    name: view_counts
+    params:
+    - hits
+  starter: |-
+    def view_counts(hits):
+        total = 0
+        order = []
+        for pid in hits:
+            total += 1
+            if pid not in order:
+                order.append(pid)
+        return [[pid, total] for pid in order]
+  tests:
+  - name: two workers
+    args:
+    - - 4101
+      - 4102
+      - 4101
+    expected:
+    - - 4101
+      - 2
+    - - 4102
+      - 1
+  - name: one worker sees everything
+    args:
+    - - 7
+      - 7
+      - 7
+    expected:
+    - - 7
+      - 3
+  - name: order of first appearance
+    args:
+    - - 9
+      - 3
+      - 3
+      - 9
+      - 5
+    expected:
+    - - 9
+      - 2
+    - - 3
+      - 2
+    - - 5
+      - 1
+  - name: no views yet
+    args:
+    - []
+    expected: []
+  hints:
+  - Each process has its own memory, so each needs its own counter.
+  - A dict from PID to count works; keep a list for the order PIDs first appear.
+  solution: |-
+    def view_counts(hits):
+        counts = {}
+        order = []
+        for pid in hits:
+            if pid not in counts:
+                counts[pid] = 0
+                order.append(pid)
+            counts[pid] += 1
+        return [[pid, counts[pid]] for pid in order]
