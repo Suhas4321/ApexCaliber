@@ -9,11 +9,11 @@ position: 7
 minutes: 7
 prereqs: [net-m1-routing]
 sources:
-- title: RFC 792 — Internet Control Message Protocol (ICMP)
+- title: 'RFC 792, "Internet Control Message Protocol" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc792
-- title: Linux man-pages, ping(8)
+- title: 'Linux man-pages, ping(8) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man8/ping.8.html
-- title: Linux man-pages, traceroute(8)
+- title: 'Linux man-pages, traceroute(8) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man8/traceroute.8.html
 
 question: "You cannot reach an API server, so you run `ping` and `traceroute`. How do those two commands find out whether packets reach the server, and why do rows of `* * *` in `traceroute` not always mean the network is down?"
@@ -139,12 +139,12 @@ deck:
     answer: Test the actual transport port with a TCP connect check such as `nc -vz host 443` or `curl -v https://host/`, which tests routing, firewall rules for that port and whether the service is listening.
 
 resources:
-- title: RFC 792 — Internet Control Message Protocol (ICMP)
+- title: 'RFC 792, "Internet Control Message Protocol" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc792
   kind: docs
   level: advanced
   minutes: 20
-- title: Linux man-pages, traceroute(8)
+- title: 'Linux man-pages, traceroute(8) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man8/traceroute.8.html
   kind: docs
   level: builder
@@ -157,3 +157,105 @@ deeper:
     TTL was not invented for `traceroute`; it exists to stop routing loops. If two misconfigured routers bounce a packet back and forth forever, TTL hits 0 within at most 255 hops (often starting at 64 on Linux) and drops the packet safely.
 
     On servers, `mtr` combines `ping` and `traceroute` in one continuously updated table, making intermittent packet loss at one hop much easier to spot than a single `traceroute` run.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a webhook timeout blamed on the network
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's webhook story: `ping` shows 100% loss, yet port 443 answers. The program models a four-hop path where some hops do not reply to ICMP.
+
+      traceroute sends packets with TTL 1, 2, 3 and so on. Each router that drops a packet to TTL 0 may reply, or may stay silent. The hop names are made up.
+  goal: Run a model traceroute, ping and TCP check over one path, and see why ping's loss proves nothing here.
+  code: |-
+    PATH = [{"name": "office router", "icmp": True},
+            {"name": "isp edge", "icmp": False},
+            {"name": "backbone", "icmp": True},
+            {"name": "partner lb", "icmp": False, "ports": [443]}]
+
+    def traceroute(path):
+        lines = []
+        for ttl in range(1, len(path) + 1):
+            hop = path[ttl - 1]            # TTL runs out here
+            if hop["icmp"]:
+                lines.append(f"{ttl} {hop['name']}")
+            else:
+                lines.append(f"{ttl} * * *")
+        return lines
+
+    def ping(path):
+        return "reply" if path[-1]["icmp"] else "100% loss"
+
+    def tcp_check(path, port):
+        ok = port in path[-1].get("ports", [])
+        return "connected" if ok else "refused"
+
+    def main():
+        return [traceroute(PATH), ping(PATH), tcp_check(PATH, 443)]
+  walkthrough:
+  - line: 9
+    note: A packet with TTL n dies at hop n, and that router may send back an ICMP "time exceeded".
+  - line: 13
+    note: A silent hop prints * * *, but the packets with a bigger TTL still get past it.
+  - line: 17
+    note: The partner's balancer drops ping, so ping shows total loss.
+  - line: 24
+    note: 'Yet a TCP connection to 443 works: the network is fine, and the timeout is in the app.'
+practice_scenario:
+  domain: summing up a ping run
+  story:
+    label: illustrative
+    text: |-
+      `ping -c N` ends with a summary: how many packets were lost and the average round trip. A dashboard rebuilds that line from the reply times.
+
+      The team's version reports the share that came back as the loss.
+  task: |-
+    Write `ping_summary(times_ms, sent)`. `times_ms` holds one round-trip time per reply. Return `[loss_percent, avg_ms]`.
+
+    `loss_percent` is the share of `sent` with no reply, as a whole number rounded down. `avg_ms` is rounded to 1 decimal, or 0 if nothing came back.
+  function:
+    name: ping_summary
+    params:
+    - times_ms
+    - sent
+  starter: |-
+    def ping_summary(times_ms, sent):
+        loss = len(times_ms) * 100 // sent
+        avg = sum(times_ms) / len(times_ms) if times_ms else 0
+        return [loss, round(avg, 1)]
+  tests:
+  - name: all came back
+    args:
+    - - 24.1
+      - 25.0
+      - 23.9
+    - 3
+    expected:
+    - 0
+    - 24.3
+  - name: one lost
+    args:
+    - - 30.0
+      - 32.0
+    - 3
+    expected:
+    - 33
+    - 31.0
+  - name: blocked ICMP
+    args:
+    - []
+    - 4
+    expected:
+    - 100
+    - 0
+  hints:
+  - Lost packets are `sent - len(times_ms)`.
+  - Multiply by 100 before dividing with `//`.
+  solution: |-
+    def ping_summary(times_ms, sent):
+        lost = sent - len(times_ms)
+        loss = lost * 100 // sent
+        avg = sum(times_ms) / len(times_ms) if times_ms else 0
+        return [loss, round(avg, 1)]

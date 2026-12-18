@@ -11,9 +11,9 @@ minutes: 7
 prereqs: [net-m1-ip-addresses]
 see_also: [net-m2-ports-sockets]
 sources:
-- title: RFC 3022 — Traditional IP Network Address Translator (Traditional NAT)
+- title: 'RFC 3022, "Traditional IP Network Address Translator (Traditional NAT)" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc3022
-- title: Docker docs — Networking overview and published ports
+- title: 'Docker docs, "Networking overview" (read 18 Dec 2026)'
   url: https://docs.docker.com/engine/network/
 
 question: Every phone and laptop in your home shares one public IP from your internet provider, yet none of them gets someone else's web page. Meanwhile, nobody on the internet can connect to your laptop — and Docker needs `-p 8080:8000` to expose your container. How does that work?
@@ -129,12 +129,12 @@ deck:
     answer: No. Containers on the same user-defined Docker bridge network reach each other directly over their private container IPs and internal service names, without publishing anything to the host.
 
 resources:
-- title: RFC 3022 — Traditional IP Network Address Translator (Traditional NAT)
+- title: 'RFC 3022, "Traditional IP Network Address Translator (Traditional NAT)" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc3022
   kind: docs
   level: advanced
   minutes: 25
-- title: Docker docs — Networking overview and published ports
+- title: 'Docker docs, "Networking overview" (read 18 Dec 2026)'
   url: https://docs.docker.com/engine/network/
   kind: docs
   level: builder
@@ -147,3 +147,110 @@ deeper:
     Outbound sharing ("rewrite my private source IP to our public IP") is called **SNAT** (Source NAT, or masquerading). Inbound port forwarding (`docker run -p` or a cloud load balancer mapping public port 443 to a private server) is **DNAT** (Destination NAT).
 
     Video calls and peer-to-peer games often use **NAT traversal** (like STUN and ICE): both peers make outbound packets toward a helper server so their NAT routers open temporary port mappings, then send packets directly to each other's discovered public ports.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a database port open to the internet
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's Postgres story. `docker run -p 5432:5432` binds every host address, so scanners on the internet reach the database. With `-p 127.0.0.1:5432:5432`, only the host itself can.
+
+      The program turns `-p` specs into forwarding rules and checks who gets through. It is a model of the rule, not of Docker.
+  goal: Turn -p specs into NAT rules and see which callers reach the container through each one.
+  code: |-
+    CONTAINER = "172.17.0.2"
+
+    def rule(spec):
+        parts = spec.split(":")
+        bind = parts[0] if len(parts) == 3 else "0.0.0.0"
+        return {"bind": bind, "host_port": int(parts[-2]),
+                "to": f"{CONTAINER}:{parts[-1]}"}
+
+    def arrive(r, caller, port):
+        if port != r["host_port"]:
+            return "dropped"
+        if r["bind"] == "0.0.0.0" or caller == "the host itself":
+            return f"forwarded to {r['to']}"
+        return "dropped"
+
+    def main():
+        wide = rule("5432:5432")
+        local = rule("127.0.0.1:5432:5432")
+        out = {}
+        for spec, r in [("5432:5432", wide),
+                        ("127.0.0.1:5432:5432", local)]:
+            out[spec] = [arrive(r, "a scanner", 5432),
+                         arrive(r, "the host itself", 5432)]
+        return out
+  walkthrough:
+  - line: 5
+    note: Without an address in front, Docker binds every address the host has.
+  - line: 7
+    note: 'The rule rewrites the destination: host port in, container address and port out.'
+  - line: 12
+    note: A rule bound to 127.0.0.1 only matches traffic from the host itself.
+  - line: 22
+    note: Bound to 0.0.0.0, the scanner reaches Postgres. Bound to 127.0.0.1, it is dropped.
+practice_scenario:
+  domain: a home router's NAT table
+  story:
+    label: illustrative
+    text: |-
+      Two laptops at home both open connections from port 5000. The router sends both out from its one public IP, so it must give each connection its own public port.
+
+      The team's toy router reuses the laptop's port, so both connections get port 5000 and replies go to the wrong laptop.
+  task: |-
+    Write `translate(conns, public_ip)`. Each connection is `[private_ip, private_port]`. Give public ports from 40000 up, in order, and reuse the same port when the same pair appears again.
+
+    Return `"public_ip:port"` for each connection.
+  function:
+    name: translate
+    params:
+    - conns
+    - public_ip
+  starter: |-
+    def translate(conns, public_ip):
+        return [f"{public_ip}:{port}" for ip, port in conns]
+  tests:
+  - name: same port, two laptops
+    args:
+    - - - 192.168.1.10
+        - 5000
+      - - 192.168.1.11
+        - 5000
+    - 203.0.113.7
+    expected:
+    - 203.0.113.7:40000
+    - 203.0.113.7:40001
+  - name: a repeat reuses its port
+    args:
+    - - - 192.168.1.10
+        - 5000
+      - - 192.168.1.11
+        - 6000
+      - - 192.168.1.10
+        - 5000
+    - 198.51.100.1
+    expected:
+    - 198.51.100.1:40000
+    - 198.51.100.1:40001
+    - 198.51.100.1:40000
+  - name: no connections
+    args:
+    - []
+    - 203.0.113.7
+    expected: []
+  hints:
+  - Keep a dict from (ip, port) to the public port you gave it.
+  - The next new pair gets 40000 plus the number of pairs seen so far.
+  solution: |-
+    def translate(conns, public_ip):
+        table, out = {}, []
+        for ip, port in conns:
+            key = (ip, port)
+            if key not in table:
+                table[key] = 40000 + len(table)
+            out.append(f"{public_ip}:{table[key]}")
+        return out
