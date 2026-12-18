@@ -16,6 +16,7 @@ CONTENT = Path(__file__).resolve().parents[2] / "content"
 RETRO = {
     "os/m0-start-here": ["what-an-os-does", "user-kernel-mode", "syscalls"],
     "os/m2-threads-scheduling": ["concurrency-vs-parallelism", "context-switch", "process-vs-thread", "scheduling"],
+    "os/m3-synchronization": ["race-conditions", "producer-consumer", "mutex", "semaphore", "atomics-cas"],
     "os/m1-processes": ["program-vs-process", "memory-layout", "fork-exec-wait", "process-states", "signals"],
 }
 LESSONS = [(folder, slug) for folder, slugs in RETRO.items() for slug in slugs]
@@ -144,6 +145,32 @@ def test_os_m2_the_rules_are_what_change_the_outcome():
     assert sched["round_robin"]([("a", 3)], 100) == {"a": 0}
 
 
+def test_os_m3_worked_programs_end_with_the_results_the_lessons_describe():
+    m3 = "os/m3-synchronization"
+    assert _result(m3, "race-conditions") == [7, 6]                 # interleaved: a lost update
+    assert _result(m3, "producer-consumer") == [
+        ["P2", None, None], ["P1", "P2", None], ["queued", "queued", "queued", "busy, retry later"]]
+    assert _result(m3, "mutex") == [[6, 0], [7, 4]]                   # the lock costs B 4 waits
+    assert _result(m3, "semaphore") == [[3, 3, [[0, 1, 2], [3, 4, 5], [6]]], [7, 1, [[0, 1, 2, 3, 4, 5, 6]]]]
+    assert _result(m3, "atomics-cas") == [7, [["A", True], ["B", False], ["B", True]]]
+
+
+def test_os_m3_the_rules_are_what_change_the_outcome():
+    m3 = "os/m3-synchronization"
+    race = _worked(m3, "race-conditions")
+    assert race["run"]([("A", "read"), ("A", "add"), ("B", "read"), ("A", "write"),
+                        ("B", "add"), ("B", "write")], 0) == 1          # B read before A wrote
+    pc = _worked(m3, "producer-consumer")
+    assert pc["accept"](["a"], 0) == ["busy, retry later"]
+    mutex = _worked(m3, "mutex")
+    assert mutex["run"](list("AAAAABBBBB"), True) == [7, 0]             # no overlap, no waits
+    sem = _worked(m3, "semaphore")
+    assert sem["run"](4, 2)[:2] == [2, 2]
+    cas = _worked(m3, "atomics-cas")
+    mem = {"value": 1}
+    assert cas["cas"](mem, 2, 3) is False and mem == {"value": 1}
+
+
 @pytest.mark.parametrize("folder, slug", LESSONS)
 def test_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _raw(folder, slug)
@@ -172,6 +199,11 @@ BAD = [
     ("os/m2-threads-scheduling", "context-switch", "def switch_cost(timeline, cost_us):\n    return timeline * 'x'"),  # TypeError
     ("os/m2-threads-scheduling", "process-vs-thread", "def scores_seen(kind, points):\n    return ['ñ']"),  # non-ASCII
     ("os/m2-threads-scheduling", "scheduling", "def rr_finish(jobs, quantum):\n    while jobs:\n        pass"),  # never returns
+    ("os/m3-synchronization", "race-conditions", ""),                                        # empty code
+    ("os/m3-synchronization", "producer-consumer", "def run_queue(events, maxsize):\n    return events[0][5]"),  # IndexError
+    ("os/m3-synchronization", "mutex", "def lock_waits(hold_times):\n    return ['ñ']"),         # non-ASCII
+    ("os/m3-synchronization", "semaphore", "def semaphore_log(events, permits)\n    return []"),  # SyntaxError
+    ("os/m3-synchronization", "atomics-cas", "def save_all(version, edits):\n    return version + 'x'"),  # TypeError
     ("os/m1-processes", "signals", "def shutdown_report(seconds_left, grace):\n    return seconds_left[99]"),  # IndexError
 ]
 
