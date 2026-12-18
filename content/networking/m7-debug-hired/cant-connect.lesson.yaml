@@ -11,13 +11,13 @@ minutes: 8
 prereqs: [net-m5-type-a-url, net-m4-curl-debugging]
 see_also: [os-m8-slow-server-first-minute]
 sources:
-- title: BIND 9 manual — dig
+- title: 'BIND 9 docs, "Manual Pages" (dig) (read 18 Dec 2026)'
   url: https://bind9.readthedocs.io/en/latest/manpages.html
-- title: OpenBSD manual — nc(1)
+- title: 'OpenBSD manual pages, nc(1) (read 18 Dec 2026)'
   url: https://man.openbsd.org/nc.1
-- title: OpenSSL manual — openssl-s_client
-  url: https://www.openssl.org/docs/manmaster/man1/openssl-s_client.html
-- title: curl manual
+- title: 'OpenSSL docs, "openssl-s_client" (read 18 Dec 2026)'
+  url: https://docs.openssl.org/master/man1/openssl-s_client
+- title: 'curl, "curl man page" (read 18 Dec 2026)'
   url: https://curl.se/docs/manpage.html
 
 question: "You curl `https://api.example.com/health` from a terminal and get an error. Before guessing app bugs or rebooting the host, how do you pinpoint DNS, TCP, TLS or HTTP in four fast checks?"
@@ -149,12 +149,12 @@ deck:
     answer: "Many hosts serve dozens of TLS domains behind one IP address; without `-servername` (SNI), the server may return the wrong default certificate and fail hostname checks."
 
 resources:
-- title: BIND 9 manual — dig
+- title: 'BIND 9 docs, "Manual Pages" (dig) (read 18 Dec 2026)'
   url: https://bind9.readthedocs.io/en/latest/manpages.html
   kind: docs
   level: builder
   minutes: 15
-- title: curl manual
+- title: 'curl, "curl man page" (read 18 Dec 2026)'
   url: https://curl.se/docs/manpage.html
   kind: docs
   level: builder
@@ -167,3 +167,101 @@ deeper:
     In a hurry, **`curl -v https://api.example.com/health`** prints DNS + TCP (`* Connected to ... port 443`), TLS negotiation (`* Server certificate:`), sent HTTP headers (`>`), and response headers (`<`) in a single run.
 
     Keep `dig`, `nc -vz -w 3`, and `openssl s_client` nearby for when `curl` times out silently or proxies obscure which IP failed.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a failed health check after a deploy
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's staging story. The on-call engineer suspected the firewall, but `nc -vz` said "Connection refused" in 2 ms. A refusal is a reply: the host is reachable and nothing listens on the port.
+
+      The program reads each check's result in order, DNS, TCP, TLS, HTTP, and says what it means. The results are made up.
+  goal: Read the four checks in order and turn the first bad result into a diagnosis.
+  code: |-
+    MEANING = {
+        "NXDOMAIN": "DNS: the name does not exist; fix the record",
+        "refused": "TCP: reached, nothing listening; check the app",
+        "timed out": "TCP: dropped; check firewalls and routes",
+        "expired": "TLS: certificate expired; renew it",
+        "502": "HTTP: the proxy is up, the app behind it is not",
+    }
+
+    def diagnose(checks):
+        for step in ["dns", "tcp", "tls", "http"]:
+            result = checks[step]
+            if result in MEANING:
+                return MEANING[result]
+        return "all four steps pass; look at the app's own logs"
+
+    def main():
+        ok = {"dns": "198.51.100.10", "tcp": "open",
+              "tls": "ok", "http": "200"}
+        staging = dict(ok, tcp="refused")
+        firewall = dict(ok, tcp="timed out")
+        return [diagnose(staging), diagnose(firewall), diagnose(ok)]
+  walkthrough:
+  - line: 3
+    note: 'A refusal means the host sent back a reset: the network works, and no program listens there.'
+  - line: 4
+    note: Silence means something dropped the packets on the way, which is what firewalls do.
+  - line: 10
+    note: 'Check in order and stop at the first failure: a later step cannot work if an earlier one fails.'
+  - line: 21
+    note: Staging was refused, so the app was not running. The firewall was never the problem.
+practice_scenario:
+  domain: reading nc and curl errors
+  story:
+    label: illustrative
+    text: |-
+      An on-call bot reads the error text from `nc` or `curl` and suggests the layer to look at. Each message has a phrase that gives it away.
+
+      The team's bot sends every failure to "network", even when DNS or TLS is at fault.
+  task: |-
+    Write `layer_for(error)`. Return `"dns"` if the text contains `"Could not resolve host"`, `"app"` if it contains `"Connection refused"`, `"network"` if it contains `"timed out"`, and `"tls"` if it contains `"certificate"`.
+
+    Return `"unknown"` otherwise. Matching ignores upper and lower case.
+  function:
+    name: layer_for
+    params:
+    - error
+  starter: |-
+    def layer_for(error):
+        return "network"
+  tests:
+  - name: a typo in the name
+    args:
+    - 'curl: (6) Could not resolve host: api.exmaple.com'
+    expected: dns
+  - name: nothing listening
+    args:
+    - 'nc: connect to 198.51.100.10 port 443 (tcp) failed: Connection refused'
+    expected: app
+  - name: a firewall
+    args:
+    - 'curl: (28) Connection timed out after 3001 ms'
+    expected: network
+  - name: an old cert
+    args:
+    - 'curl: (60) SSL certificate problem: certificate has expired'
+    expected: tls
+  - name: something else
+    args:
+    - 'curl: (52) Empty reply from server'
+    expected: unknown
+  hints:
+  - Lower-case both the error and each phrase before comparing.
+  - Check the phrases one by one with `in`.
+  solution: |-
+    RULES = [("could not resolve host", "dns"),
+             ("connection refused", "app"),
+             ("timed out", "network"),
+             ("certificate", "tls")]
+
+    def layer_for(error):
+        text = error.lower()
+        for phrase, layer in RULES:
+            if phrase in text:
+                return layer
+        return "unknown"
