@@ -31,6 +31,7 @@ RETRO = {
     "networking/m4-http": ["http-versions", "http-wire", "curl-debugging", "grpc-rest-graphql", "realtime"],
     "networking/m5-tls-journey": ["certificates", "tls", "type-a-url"],
     "networking/m6-traffic-cloud": ["cdn", "load-balancers", "proxies", "vpc-subnets"],
+    "networking/m7-debug-hired": ["cant-connect", "interview-map", "numericals"],
     "os/m1-processes": ["program-vs-process", "memory-layout", "fork-exec-wait", "process-states", "signals"],
 }
 LESSONS = [(folder, slug) for folder, slugs in RETRO.items() for slug in slugs]
@@ -473,6 +474,24 @@ def test_net_m6_the_rules_are_what_change_the_outcome():
     assert vpc["outbound"]({"subnet": "public", "public_ip": False}) == "no way out"
 
 
+def test_net_m7_worked_programs_end_with_the_results_the_lessons_describe():
+    F = 'networking/m7-debug-hired'
+    assert _result(F, 'cant-connect') == ['TCP: reached, nothing listening; check the app', 'TCP: dropped; check firewalls and routes', "all four steps pass; look at the app's own logs"]
+    assert _result(F, 'interview-map') == {'hang': ['dns: dig api.example.com', 'tcp: nc -vz -w 3 api.example.com 443'], 'dns': ['dns: dig api.example.com']}
+    assert _result(F, 'numericals') == {'/26': {'total': 64, 'usable': 62, 'aws usable': 59}, '10 MB': 850.0, 'https cold, warm': [160, 40], '4,000 km floor': 40.0}
+
+
+def test_net_m7_the_rules_are_what_change_the_outcome():
+    F = 'networking/m7-debug-hired'
+    cc = _worked(F, "cant-connect")["diagnose"]
+    assert cc({"dns": "NXDOMAIN", "tcp": "refused", "tls": "ok", "http": "200"}).startswith("DNS")   # first failure wins
+    im = _worked(F, "interview-map")["walk"]
+    assert len(im("something odd")) == 4 and len(im("certificate error")) == 3
+    num = _worked(F, "numericals")
+    assert num["subnet"](28) == {"total": 16, "usable": 14, "aws usable": 11}
+    assert num["https_ms"](150, True) == 600
+
+
 @pytest.mark.parametrize("folder, slug", LESSONS)
 def test_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _raw(folder, slug)
@@ -560,6 +579,9 @@ BAD = [
     ('networking/m6-traffic-cloud', 'load-balancers', "def assign(open_counts, new):\n    return ['ñ']"),  # non-ASCII
     ('networking/m6-traffic-cloud', 'proxies', "def real_client(xff, peer, trusted)\n    return 0"),  # SyntaxError
     ('networking/m6-traffic-cloud', 'vpc-subnets', "def risks(hosts, routes):\n    while True:\n        pass"),  # never returns
+    ('networking/m7-debug-hired', 'cant-connect', ""),  # empty code
+    ('networking/m7-debug-hired', 'interview-map', "def feedback(parts):\n    return ['ñ']"),  # non-ASCII
+    ('networking/m7-debug-hired', 'numericals', "def bdp(mbps, rtt_ms, mss)\n    return 0"),  # SyntaxError
     ("os/m1-processes", "signals", "def shutdown_report(seconds_left, grace):\n    return seconds_left[99]"),  # IndexError
 ]
 
