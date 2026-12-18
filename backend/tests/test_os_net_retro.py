@@ -29,6 +29,7 @@ RETRO = {
     "networking/m2-transport": ["connection-reuse", "flow-congestion", "ports-sockets", "reliability", "tcp-vs-udp", "timeouts", "tcp-lifecycle"],
     "networking/m3-dns": ["dns", "ttl-caching", "dns-debugging"],
     "networking/m4-http": ["http-versions", "http-wire", "curl-debugging", "grpc-rest-graphql", "realtime"],
+    "networking/m5-tls-journey": ["certificates", "tls", "type-a-url"],
     "os/m1-processes": ["program-vs-process", "memory-layout", "fork-exec-wait", "process-states", "signals"],
 }
 LESSONS = [(folder, slug) for folder, slugs in RETRO.items() for slug in slugs]
@@ -430,6 +431,25 @@ def test_net_m4_the_rules_are_what_change_the_outcome():
     assert rt([], 0, 60, 60) == "open at 60 s" and rt([], 0, 60, 61) == "closed at 60 s"
 
 
+def test_net_m5_worked_programs_end_with_the_results_the_lessons_describe():
+    F = 'networking/m5-tls-journey'
+    assert _result(F, 'certificates') == ['ok', 'ok', 'name mismatch', 'certificate has expired']
+    assert _result(F, 'tls') == {'round trips': {'1.2': 3, '1.3': 2, '0-RTT': 1}, 'accept all': 2, 'safe only': 0}
+    assert _result(F, 'type-a-url') == {'cold': [['DNS', 'TCP', 'TLS 1.3', 'HTTP'], 612], 'Connection: close': [['TCP', 'TLS 1.3', 'HTTP'], 462], 'keep-alive': [['HTTP'], 162]}
+
+
+def test_net_m5_the_rules_are_what_change_the_outcome():
+    F = 'networking/m5-tls-journey'
+    certs = _worked(F, "certificates")
+    assert certs["handshake"]("api.example.com", 400) == "ok" and certs["handshake"]("api.example.com", 401) != "ok"
+    certs["CHAIN"].clear()                            # without the intermediate, "Inter CA" is not a trusted root
+    assert certs["handshake"]("api.example.com", 1) == "unknown issuer"
+    tls = _worked(F, "tls")
+    assert tls["server"]([("GET", "/menu"), ("POST", "/charge")], "safe only", []) == 0
+    url = _worked(F, "type-a-url")["wait_ms"]
+    assert url(False, True) == [["DNS", "HTTP"], 312]
+
+
 @pytest.mark.parametrize("folder, slug", LESSONS)
 def test_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _raw(folder, slug)
@@ -510,6 +530,9 @@ BAD = [
     ('networking/m4-http', 'curl-debugging', "def worst_growth(normal, now)\n    return 0"),  # SyntaxError
     ('networking/m4-http', 'grpc-rest-graphql', "def select(obj, fields):\n    while True:\n        pass"),  # never returns
     ('networking/m4-http', 'realtime', "def sse_events(text):\n    return undefined_name"),  # NameError
+    ('networking/m5-tls-journey', 'certificates', ""),  # empty code
+    ('networking/m5-tls-journey', 'tls', "def choose_suite(client, server):\n    return ['ñ']"),  # non-ASCII
+    ('networking/m5-tls-journey', 'type-a-url', "def setup_rtts(urls)\n    return 0"),  # SyntaxError
     ("os/m1-processes", "signals", "def shutdown_report(seconds_left, grace):\n    return seconds_left[99]"),  # IndexError
 ]
 
