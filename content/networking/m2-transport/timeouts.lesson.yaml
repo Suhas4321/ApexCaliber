@@ -10,8 +10,8 @@ position: 7
 minutes: 7
 prereqs: [net-m2-tcp-lifecycle]
 sources:
-- title: AWS Builders' Library — Timeouts, retries and backoff with jitter
-  url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+- title: 'AWS Builder Center, "Timeouts, retries, and backoff with jitter" (read 18 Dec 2026)'
+  url: https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter
 
 question: A downstream recommendation API stops answering packets silently. Suddenly your *entire* checkout service — even routes that never touch recommendations — grinds to a halt and returns 502 errors. How did one slow dependency freeze everything?
 
@@ -136,8 +136,8 @@ deck:
     answer: A `read=5` timeout is usually **per socket read operation** (resetting every time a chunk arrives!), NOT total request duration — an attacker dribbling 1 byte every 4 seconds stays under `read=5` forever unless you enforce an overall deadline!
 
 resources:
-- title: AWS Builders' Library — Timeouts, retries and backoff with jitter
-  url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+- title: 'AWS Builder Center, "Timeouts, retries, and backoff with jitter" (read 18 Dec 2026)'
+  url: https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter
   kind: article
   level: builder
   minutes: 25
@@ -149,3 +149,102 @@ deeper:
     AWS Builders' Library compares three backoff patterns: no jitter (synchronized spikes), **equal jitter** (`half fixed + half random`, guaranteeing minimum delay while spreading spikes), and **full jitter** (`random` from `0` up to the exponential cap, cutting total retry contention dramatically).
 
     Pair jittered retries with a **circuit breaker** or retry budget (`e.g., max 10% extra retry load`): when downstream error rates exceed threshold, stop calling an overloaded dependency briefly instead of wasting queues.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a payment wrapper that charged twice
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's payment story. The program applies the safe rules: retry only failures that may pass on a second try, and a `POST` only with an `Idempotency-Key`.
+
+      Waits use full jitter: a random share of `min(cap, base × 2^attempt)`. The random numbers are fixed here so the run is the same each time.
+  goal: Decide which failed requests may be retried, and compute full-jitter waits for each attempt.
+  code: |-
+    RETRYABLE = ["timeout", 502, 503, 504]
+    SAFE = ["GET", "PUT", "DELETE"]         # idempotent methods
+
+    def may_retry(method, failure, has_key):
+        if failure not in RETRYABLE:
+            return False
+        return method in SAFE or has_key
+
+    def ceiling(attempt, base, cap):
+        return min(cap, base * 2 ** attempt)
+
+    def jitter_wait(attempt, base, cap, r):
+        return int(r * ceiling(attempt, base, cap))
+
+    def main():
+        rules = [may_retry("GET", 503, False),
+                 may_retry("POST", "timeout", False),
+                 may_retry("POST", "timeout", True),
+                 may_retry("GET", 404, False)]
+        caps = [ceiling(a, 100, 2000) for a in range(6)]
+        rands = [0.5, 0.9, 0.1]
+        waits = [jitter_wait(a, 100, 2000, r)
+                 for a, r in enumerate(rands)]
+        return {"retry?": rules, "ceilings": caps, "waits": waits}
+  walkthrough:
+  - line: 7
+    note: A POST that timed out may already have charged the card. Without a key, never retry it.
+  - line: 10
+    note: 'The ceiling doubles each attempt, up to the cap: 100, 200, 400, 800, 1,600, 2,000.'
+  - line: 13
+    note: Full jitter waits a random share of the ceiling, so clients do not retry in step.
+  - line: 24
+    note: Retry the GET 503 and the keyed POST; never the bare POST or the 404.
+practice_scenario:
+  domain: a retry budget
+  story:
+    label: illustrative
+    text: |-
+      Retries add load exactly when a service is struggling. A retry budget caps them: retries may be at most a fixed share of normal requests in the same window.
+
+      The team's client retries every failure, however many there are.
+  task: |-
+    Write `allowed_retries(requests, failures, budget_pct)`. In one window there were `requests` first tries, and `failures` of them failed.
+
+    Return how many failures may be retried: at most `budget_pct` percent of `requests`, rounded down, and never more than `failures`.
+  function:
+    name: allowed_retries
+    params:
+    - requests
+    - failures
+    - budget_pct
+  starter: |-
+    def allowed_retries(requests, failures, budget_pct):
+        return failures
+  tests:
+  - name: an outage
+    args:
+    - 1000
+    - 600
+    - 10
+    expected: 100
+  - name: a few failures
+    args:
+    - 1000
+    - 30
+    - 10
+    expected: 30
+  - name: rounding down
+    args:
+    - 95
+    - 50
+    - 10
+    expected: 9
+  - name: a quiet window
+    args:
+    - 0
+    - 0
+    - 10
+    expected: 0
+  hints:
+  - The budget is `requests * budget_pct // 100`.
+  - Return the smaller of the budget and the failures.
+  solution: |-
+    def allowed_retries(requests, failures, budget_pct):
+        budget = requests * budget_pct // 100
+        return min(budget, failures)

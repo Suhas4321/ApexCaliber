@@ -10,7 +10,7 @@ position: 6
 minutes: 7
 prereqs: [net-m2-tcp-lifecycle, net-m0-latency-bandwidth]
 sources:
-- title: High Performance Browser Networking (Ilya Grigorik)
+- title: 'Ilya Grigorik, "High Performance Browser Networking" (read 18 Dec 2026)'
   url: https://hpbn.co/
 
 question: Your Python FastAPI route calls an internal payments service that logs `5 ms` execution time. Yet your API takes `155 ms` on every call (`50 ms` network RTT) — because your route creates `async with httpx.AsyncClient() as client:` inside every request! Why?
@@ -127,7 +127,7 @@ deck:
     answer: Because HTTP/2 multiplexes dozens of parallel streams over a **single** warm TCP + TLS socket, whereas HTTP/1.1 needs one separate idle socket per concurrent in-flight request!
 
 resources:
-- title: High Performance Browser Networking (Ilya Grigorik)
+- title: 'Ilya Grigorik, "High Performance Browser Networking" (read 18 Dec 2026)'
   url: https://hpbn.co/
   kind: article
   level: builder
@@ -140,3 +140,126 @@ deeper:
     When a reverse proxy has an idle timeout of `60` seconds and your `httpx` client also holds idle sockets for `60` seconds, an HTTP request sent at `59.999` seconds can collide in flight with the proxy's `FIN`!
 
     Rule of thumb: always set client pool idle expiry (`e.g., 30 s`) shorter than the upstream load balancer's idle timeout (`60 s+`) so the client retires quiet sockets cleanly before a race occurs.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: an aggregator calling a payments service
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's aggregator: each call to the payments service crosses a 50 ms round trip, and the service works for 5 ms. A new connection costs a TCP handshake and a TLS 1.3 handshake, one round trip each.
+
+      The program makes 10 calls with a new client each time, then with one shared client, and counts the sockets left in TIME_WAIT.
+  goal: 'Compare 10 calls with a client per request and with one shared pool: time spent and sockets closed.'
+  code: |-
+    RTT = 50                                # ms
+
+    def call(pool, host):
+        cost = 0
+        if host not in pool:
+            cost += 2 * RTT                 # TCP + TLS 1.3
+            pool[host] = "open"
+        return cost + RTT + 5               # request + 5 ms work
+
+    def client_per_request(n):
+        total, closed = 0, 0
+        for _ in range(n):
+            total += call({}, "payments")   # a fresh, empty pool
+            closed += 1                     # closed: TIME_WAIT
+        return {"ms": total, "TIME_WAIT": closed}
+
+    def shared_client(n):
+        pool = {}
+        total = sum(call(pool, "payments") for _ in range(n))
+        return {"ms": total, "TIME_WAIT": 0}
+
+    def main():
+        return [client_per_request(10), shared_client(10)]
+  walkthrough:
+  - line: 6
+    note: 'Only a new connection pays the two handshakes: 100 ms before the request even leaves.'
+  - line: 13
+    note: A client created per request starts with an empty pool, so every call pays 155 ms.
+  - line: 14
+    note: Each throwaway connection is closed by us, so each sits in TIME_WAIT for a while.
+  - line: 19
+    note: 'With one shared pool, only the first call pays the handshakes: 155 + 9 × 55 = 650 ms.'
+practice_scenario:
+  domain: a pool with a size limit
+  story:
+    label: illustrative
+    text: |-
+      A shared HTTP client keeps idle connections to several hosts, up to a limit. When it is full and a new host is needed, it closes the one used longest ago.
+
+      The team's model keeps only the last connection, so alternating between two hosts pays a handshake every time.
+  task: |-
+    Write `handshakes(hosts, max_idle)`. `hosts` lists the host of each request, in order. The pool keeps up to `max_idle` connections; a request to a host not in the pool costs one handshake.
+
+    When a new connection would go over the limit, drop the least recently used one first. Return the number of handshakes.
+  function:
+    name: handshakes
+    params:
+    - hosts
+    - max_idle
+  starter: |-
+    def handshakes(hosts, max_idle):
+        count, last = 0, None
+        for host in hosts:
+            if host != last:
+                count += 1
+            last = host
+        return count
+  tests:
+  - name: two hosts fit
+    args:
+    - - a
+      - b
+      - a
+      - b
+    - 2
+    expected: 2
+  - name: the oldest is dropped
+    args:
+    - - a
+      - b
+      - c
+      - a
+    - 2
+    expected: 4
+  - name: a recent use keeps it
+    args:
+    - - a
+      - b
+      - a
+      - c
+      - a
+    - 2
+    expected: 3
+  - name: one host
+    args:
+    - - a
+      - a
+      - a
+    - 1
+    expected: 1
+  - name: no requests
+    args:
+    - []
+    - 3
+    expected: 0
+  hints:
+  - 'Keep a list in order of use: move a host to the end each time it is used.'
+  - When the list is longer than `max_idle`, remove its first item.
+  solution: |-
+    def handshakes(hosts, max_idle):
+        pool, count = [], 0
+        for host in hosts:
+            if host in pool:
+                pool.remove(host)
+            else:
+                count += 1
+            pool.append(host)               # most recent at the end
+            if len(pool) > max_idle:
+                pool.pop(0)
+        return count

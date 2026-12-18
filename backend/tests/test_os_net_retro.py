@@ -26,6 +26,7 @@ RETRO = {
     "os/m9-getting-hired": ["interview-map", "numericals"],
     "networking/m0-start-here": ["client-server", "latency-bandwidth", "layers", "packets"],
     "networking/m1-addresses": ["cidr-subnets", "ip-addresses", "mac-arp", "nat", "ping-traceroute", "routing"],
+    "networking/m2-transport": ["connection-reuse", "flow-congestion", "ports-sockets", "reliability", "tcp-vs-udp", "timeouts", "tcp-lifecycle"],
     "os/m1-processes": ["program-vs-process", "memory-layout", "fork-exec-wait", "process-states", "signals"],
 }
 LESSONS = [(folder, slug) for folder, slugs in RETRO.items() for slug in slugs]
@@ -353,6 +354,36 @@ def test_net_m1_the_rules_are_what_change_the_outcome():
     assert rt["route"]([("0.0.0.0/0", "eth0", 100), ("0.0.0.0/0", "eth1", 10)], "8.8.8.8") == "eth1"
 
 
+def test_net_m2_worked_programs_end_with_the_results_the_lessons_describe():
+    F = 'networking/m2-transport'
+    assert _result(F, 'connection-reuse') == [{'ms': 1550, 'TIME_WAIT': 10}, {'ms': 650, 'TIME_WAIT': 0}]
+    assert _result(F, 'flow-congestion') == {'fresh ms': 600, 'warm ms': 240, '200 KB fresh trips': 4, 'cwnd 100 after a loss': 70}
+    assert _result(F, 'ports-sockets') == [['socket 1', 'socket 2', 'socket 1'], 'stuck at webhook 14', 'all sent']
+    assert _result(F, 'reliability') == {'short': [[2, 2], 'timeout, +200 ms'], 'long': [[2, 2, 2, 2, 2, 2], 'fast retransmit, +50 ms']}
+    assert _result(F, 'tcp-vs-udp') == {'tcp': [[0, 300, 300, 300, 300, 300], 300], 'udp': [[0, 100, 150, 200, 250], 100]}
+    assert _result(F, 'timeouts') == {'retry?': [True, False, True, False], 'ceilings': [100, 200, 400, 800, 1600, 2000], 'waits': [50, 180, 40]}
+    assert _result(F, 'tcp-lifecycle') == [{'proxy': 'TIME_WAIT', 'db': 'CLOSED'}, {'lb': 'FIN_WAIT_2', 'api': 'CLOSE_WAIT'}, 466]
+
+
+def test_net_m2_the_rules_are_what_change_the_outcome():
+    F = 'networking/m2-transport'
+    reuse = _worked(F, "connection-reuse")
+    assert reuse["shared_client"](1) == reuse["client_per_request"](1) | {"TIME_WAIT": 0}
+    flow = _worked(F, "flow-congestion")
+    assert flow["round_trips"](14_600, 10) == 1 and flow["round_trips"](14_601, 10) == 2
+    ports = _worked(F, "ports-sockets")["worker"]
+    assert ports(10, False, 10) == "stuck at webhook 8" and ports(5, True, 4) == "all sent"
+    rel = _worked(F, "reliability")
+    assert rel["acks"]([2, 1, 3], 3) == [1, 3, 4]               # out of order, then caught up
+    assert rel["recovery"]([2, 2, 2, 2], 50, 200) == "fast retransmit, +50 ms"
+    udp = _worked(F, "tcp-vs-udp")
+    assert udp["tcp_seen"](999, 300) == udp["TICKS"]            # nothing lost, nothing waits
+    to = _worked(F, "timeouts")
+    assert to["may_retry"]("PUT", 504, False) is True and to["may_retry"]("POST", 503, False) is False
+    life = _worked(F, "tcp-lifecycle")["teardown"]
+    assert life("api", "client", True)[1] == {"api": "TIME_WAIT", "client": "CLOSED"}
+
+
 @pytest.mark.parametrize("folder, slug", LESSONS)
 def test_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _raw(folder, slug)
@@ -418,6 +449,13 @@ BAD = [
     ('networking/m1-addresses', 'nat', "def translate(conns, public_ip):\n    while True:\n        pass"),  # never returns
     ('networking/m1-addresses', 'ping-traceroute', "def ping_summary(times_ms, sent):\n    return undefined_name"),  # NameError
     ('networking/m1-addresses', 'routing', "def next_hop(table, ip):\n    return 1 / 0"),  # ZeroDivisionError
+    ('networking/m2-transport', 'connection-reuse', ""),  # empty code
+    ('networking/m2-transport', 'flow-congestion', "def send_plan(size, cwnd, rwnd, mss):\n    return ['ñ']"),  # non-ASCII
+    ('networking/m2-transport', 'ports-sockets', "def demux(packets)\n    return 0"),  # SyntaxError
+    ('networking/m2-transport', 'reliability', "def rto_waits(first_ms, tries, cap_ms):\n    while True:\n        pass"),  # never returns
+    ('networking/m2-transport', 'tcp-vs-udp', "def shown(datagrams):\n    return undefined_name"),  # NameError
+    ('networking/m2-transport', 'timeouts', "def allowed_retries(requests, failures, budget_pct):\n    return 1 / 0"),  # ZeroDivisionError
+    ('networking/m2-transport', 'tcp-lifecycle', ""),  # empty code
     ("os/m1-processes", "signals", "def shutdown_report(seconds_left, grace):\n    return seconds_left[99]"),  # IndexError
 ]
 
