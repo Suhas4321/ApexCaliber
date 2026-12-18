@@ -9,11 +9,11 @@ position: 4
 minutes: 7
 prereqs: [net-m3-ttl-caching]
 sources:
-- title: BIND 9 manual pages (dig)
+- title: 'BIND 9 docs, "Manual Pages" (dig) (read 18 Dec 2026)'
   url: https://bind9.readthedocs.io/en/latest/manpages.html
-- title: Linux man-pages, resolv.conf(5)
+- title: 'Linux man-pages, resolv.conf(5) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man5/resolv.conf.5.html
-- title: Julia Evans, "Implement DNS in a weekend"
+- title: 'Julia Evans, "Implement DNS in a weekend" (read 18 Dec 2026)'
   url: https://implement-dns.wizardzines.com/
 
 question: "A service fails with 'could not resolve host' inside a container while the exact same domain works on the host VM — or `dig` disagrees with your DNS dashboard. How do you find out which resolver answered and where resolution broke?"
@@ -162,12 +162,12 @@ deck:
     answer: Since `api.example.com` has only 2 dots (fewer than 5), the resolver appends every cluster `search` domain first (`api.example.com.prod.internal.example.net`, etc.), causing extra failed lookups before querying the real public name.
 
 resources:
-- title: BIND 9 manual pages (dig)
+- title: 'BIND 9 docs, "Manual Pages" (dig) (read 18 Dec 2026)'
   url: https://bind9.readthedocs.io/en/latest/manpages.html
   kind: docs
   level: builder
   minutes: 15
-- title: Julia Evans, "Implement DNS in a weekend"
+- title: 'Julia Evans, "Implement DNS in a weekend" (read 18 Dec 2026)'
   url: https://implement-dns.wizardzines.com/
   kind: article
   level: builder
@@ -180,3 +180,128 @@ deeper:
     Linux reads `/etc/nsswitch.conf` first: by default (`hosts: files dns`), programs check `/etc/hosts` before sending any DNS packet. Note that `dig` queries DNS servers directly and **ignores** `/etc/hosts`, while `getent hosts <name>` tests the exact path apps use.
 
     Handy shortcuts: `dig +short api.example.com` prints just the answer IP, and `dig @192.0.2.53 api.example.com` queries a specific resolver IP directly.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a container missing a private name
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's Docker story. The host's `/etc/resolv.conf` names `127.0.0.53`, a local resolver that knows the private zone. Inside a container, `127.0.0.53` is the container itself, so Docker falls back to public resolvers.
+
+      Public names still work; the private one does not. The program models which resolver each side ends up asking.
+  goal: Work out which resolver the host and a container ask, and which names each can resolve.
+  code: |-
+    RESOLVERS = {
+        "127.0.0.53": {"db.internal.example.net": "10.0.2.15",
+                       "example.com": "93.184.215.14"},
+        "8.8.8.8": {"example.com": "93.184.215.14"},
+    }
+
+    def nameserver(resolv_conf, in_container):
+        ns = resolv_conf.split()[1]
+        if in_container and ns.startswith("127."):
+            return "8.8.8.8"          # Docker falls back
+        return ns
+
+    def dig(resolv_conf, in_container, name):
+        ns = nameserver(resolv_conf, in_container)
+        ip = RESOLVERS[ns].get(name)
+        status = "NOERROR" if ip else "NXDOMAIN"
+        return f"{status} from {ns}"
+
+    def main():
+        conf = "nameserver 127.0.0.53"
+        private, public = "db.internal.example.net", "example.com"
+        return {"host": dig(conf, False, private),
+                "container, public": dig(conf, True, public),
+                "container, private": dig(conf, True, private)}
+  walkthrough:
+  - line: 8
+    note: The nameserver line in /etc/resolv.conf says which resolver gets every question.
+  - line: 9
+    note: 127.0.0.53 means "this machine". In a container, that is the container, where nothing listens.
+  - line: 16
+    note: 'dig''s status line: NOERROR with an answer, or NXDOMAIN when that resolver does not know the name.'
+  - line: 24
+    note: 'The public resolver has never heard of the private zone: NXDOMAIN, only inside the container.'
+practice_scenario:
+  domain: reading resolv.conf
+  story:
+    label: illustrative
+    text: |-
+      `/etc/resolv.conf` has `nameserver` lines, tried in order, and maybe a `search` line. With `search corp.example`, a short name like `db` is tried as `db.corp.example` first.
+
+      The team's parser keeps only the last `nameserver` line and ignores `search`.
+  task: |-
+    Write `lookup_plan(conf, name)`. `conf` is a list of lines. Return `[servers, names]`: every nameserver in order, and the names to try.
+
+    If `name` has no dot, try `name.domain` for each `search` domain in order, then `name` itself. A name with a dot is tried as it is.
+  function:
+    name: lookup_plan
+    params:
+    - conf
+    - name
+  starter: |-
+    def lookup_plan(conf, name):
+        servers = []
+        for line in conf:
+            parts = line.split()
+            if parts and parts[0] == "nameserver":
+                servers = [parts[1]]
+        return [servers, [name]]
+  tests:
+  - name: search and two servers
+    args:
+    - - search corp.example
+      - nameserver 10.0.0.2
+      - nameserver 10.0.0.3
+    - db
+    expected:
+    - - 10.0.0.2
+      - 10.0.0.3
+    - - db.corp.example
+      - db
+  - name: a full name
+    args:
+    - - search corp.example
+      - nameserver 10.0.0.2
+    - api.example.com
+    expected:
+    - - 10.0.0.2
+    - - api.example.com
+  - name: two search domains
+    args:
+    - - nameserver 127.0.0.53
+      - search a.example b.example
+    - web
+    expected:
+    - - 127.0.0.53
+    - - web.a.example
+      - web.b.example
+      - web
+  - name: comments are skipped
+    args:
+    - - '# from DHCP'
+      - nameserver 1.1.1.1
+    - x
+    expected:
+    - - 1.1.1.1
+    - - x
+  hints:
+  - Append each nameserver instead of replacing the list.
+  - The search line can name several domains after the word `search`.
+  solution: |-
+    def lookup_plan(conf, name):
+        servers, domains = [], []
+        for line in conf:
+            parts = line.split()
+            if parts and parts[0] == "nameserver":
+                servers.append(parts[1])
+            elif parts and parts[0] == "search":
+                domains = parts[1:]
+        if "." in name:
+            return [servers, [name]]
+        names = [f"{name}.{d}" for d in domains]
+        return [servers, names + [name]]
