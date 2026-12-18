@@ -11,11 +11,11 @@ minutes: 8
 prereqs: [os-m3-mutex]
 legacy_ids: [os-deadlock]
 sources:
-- title: Coffman, Elphick and Shoshani, "System Deadlocks" (1971)
+- title: 'Coffman, Elphick and Shoshani, "System Deadlocks" (1971)'
   url: https://dl.acm.org/doi/10.1145/356586.356588
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 32 (Common Concurrency Problems)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 32 (Common Concurrency Problems) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-- title: PostgreSQL docs, Explicit Locking (Deadlocks)
+- title: 'PostgreSQL docs, "13.3. Explicit Locking" (Deadlocks) (read 18 Dec 2026)'
   url: https://www.postgresql.org/docs/current/explicit-locking.html
 
 question: Your app freezes under load. CPU is near 0%, nothing is in the logs, and every request just hangs until it times out. What could make busy code stop dead without crashing?
@@ -150,13 +150,140 @@ deck:
     answer: Two batches that touch overlapping rows then lock them in the same order, so one simply waits for the other instead of each grabbing some rows and waiting on the rest.
 
 resources:
-- title: TechPrep, "Deadlock - Operating Systems, Simply Explained"
+- title: 'TechPrep, "Deadlock - Operating Systems | Simply Explained" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=y7DOHyBTWps
   kind: video
   level: beginner
   minutes: 6
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 32 (free book)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 32 (free book) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
   kind: article
   level: builder
   minutes: 20
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: two bank transfers
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's example. Transfer X moves money from Asha to Ben and transfer Y from Ben to Asha, at the same moment. Each locks one account, then wants the other.
+
+      The program records who waits for whom and looks for a loop. Then it runs the same transfers with one fixed rule: always lock the account that sorts first. It is a model of the locks, not a database.
+  goal: Build the wait-for graph for two transfers, find the circle, then break it with a lock order.
+  code: |-
+    def first(a, b, ordered):
+        return min(a, b) if ordered else a
+
+    def waits_for(transfers, ordered):
+        holder, waits = {}, {}
+        for name, a, b in transfers:          # take the first lock
+            lock = first(a, b, ordered)
+            if lock in holder:
+                waits[name] = holder[lock]
+            else:
+                holder[lock] = name
+        for name, a, b in transfers:          # then want the second
+            lock = first(a, b, ordered)
+            other = b if lock == a else a
+            if name not in waits and other in holder:
+                waits[name] = holder[other]
+        return waits
+
+    def has_cycle(waits):
+        for start in waits:
+            node, steps = waits[start], 0
+            while node in waits and node != start and steps < 9:
+                node, steps = waits[node], steps + 1
+            if node == start:
+                return True
+        return False
+
+    def main():
+        pair = [("X", "asha", "ben"), ("Y", "ben", "asha")]
+        return [[w, has_cycle(w)] for w in
+                (waits_for(pair, False), waits_for(pair, True))]
+  walkthrough:
+  - line: 2
+    note: Without a rule, each transfer locks its 'from' account first. With the rule, both start with asha.
+  - line: 9
+    note: 'With the rule, Y finds asha taken and waits before it holds anything: no hold and wait.'
+  - line: 16
+    note: Without the rule, each holds one account and wants the other's.
+  - line: 24
+    note: 'Following the waits leads back to where it started: a circular wait, so a deadlock.'
+  - line: 30
+    note: 'Unordered: X waits for Y and Y for X, a circle. Ordered: only Y waits, and X can finish.'
+practice_scenario:
+  domain: jobs locking database tables
+  story:
+    label: illustrative
+    text: |-
+      A monitoring tool reads who waits for whom between database jobs, and should name every job caught in a deadlock.
+
+      The team's check only spots two jobs waiting for each other, so a circle of three jobs goes unreported.
+  task: |-
+    Write `deadlocked(waits)`. `waits` maps a job to the one job it waits for; a job missing from the keys is running.
+
+    Return the sorted names of every job that is part of a circle of waits. A job that waits for a circle, but is not in it, is not part of it.
+  function:
+    name: deadlocked
+    params:
+    - waits
+  starter: |-
+    def deadlocked(waits):
+        stuck = []
+        for job, other in waits.items():
+            if waits.get(other) == job:
+                stuck.append(job)
+        return sorted(stuck)
+  tests:
+  - name: two jobs
+    args:
+    - a: b
+      b: a
+    expected:
+    - a
+    - b
+  - name: a circle of three
+    args:
+    - a: b
+      b: c
+      c: a
+    expected:
+    - a
+    - b
+    - c
+  - name: a chain, no circle
+    args:
+    - a: b
+      b: c
+    expected: []
+  - name: waiting for a circle
+    args:
+    - x: y
+      y: z
+      z: y
+    expected:
+    - y
+    - z
+  - name: nobody waits
+    args:
+    - {}
+    expected: []
+  hints:
+  - From each job, follow the waits. If you come back to that same job, it is in a circle.
+  - Stop after as many steps as there are jobs, so a walk that never returns still ends.
+  solution: |-
+    def deadlocked(waits):
+        stuck = []
+        for job in waits:
+            node = waits[job]
+            for _ in range(len(waits)):
+                if node == job or node not in waits:
+                    break
+                node = waits[node]
+            if node == job:
+                stuck.append(job)
+        return sorted(stuck)
