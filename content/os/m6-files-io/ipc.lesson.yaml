@@ -9,11 +9,11 @@ position: 5
 minutes: 6
 prereqs: [os-m6-file-descriptors, os-m1-fork-exec-wait]
 sources:
-- title: Linux man-pages, pipe(7)
+- title: 'Linux man-pages, pipe(7) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man7/pipe.7.html
-- title: Linux man-pages, unix(7)
+- title: 'Linux man-pages, unix(7) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man7/unix.7.html
-- title: Python docs, subprocess (Popen.communicate)
+- title: 'Python docs, subprocess (Popen.communicate) (read 18 Dec 2026)'
   url: https://docs.python.org/3/library/subprocess.html
 
 question: Virtual memory keeps every process in its own box. So how does `cat access.log | grep 500` get data from one program into another?
@@ -111,13 +111,132 @@ deck:
     answer: By default it pickles objects and sends them through pipes or queues, so large objects are copied and serialised. For big arrays, `multiprocessing.shared_memory` avoids the copy.
 
 resources:
-- title: Core Dumped, "IPC, To Share Memory Or To Send Messages"
+- title: 'Core Dumped, "IPC: To Share Memory Or To Send Messages" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=Y2mDwW2pMv4
   kind: video
   level: builder
   minutes: 15
-- title: Linux man-pages, pipe(7)
+- title: 'Linux man-pages, pipe(7) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man7/pipe.7.html
   kind: docs
   level: builder
   minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a converter behind a pipe
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's hanging script, made small. A child process writes its output into a pipe; the pipe holds 4 chunks here (a real Linux pipe holds 64 KiB by default). A child that finds the pipe full blocks until the parent reads.
+
+      The parent either waits for the child to exit before reading, or reads as the child writes, as `communicate()` does. It is a model of the pipe, not `subprocess`.
+  goal: Run a child that writes 3 or 10 chunks into a 4-chunk pipe, with wait-then-read and with reading as it goes.
+  code: |-
+    PIPE_CHUNKS = 4
+
+    def run(chunks, parent):
+        pipe, written, read = [], 0, 0
+        for tick in range(20):
+            exited = written == chunks
+            if not exited and len(pipe) < PIPE_CHUNKS:
+                pipe.append(written)          # child writes
+                written += 1
+            if parent == "communicate" and pipe:
+                pipe.pop(0)                   # parent reads now
+                read += 1
+            if parent == "wait" and exited:
+                read += len(pipe)             # reads after exit
+                pipe.clear()
+            if read == chunks:
+                return f"done at tick {tick}"
+        return f"hung: child blocked on chunk {written}"
+
+    def main():
+        return [run(3, "wait"), run(10, "wait"),
+                run(10, "communicate")]
+  walkthrough:
+  - line: 7
+    note: 'A full pipe stops the child: it cannot write, so it cannot finish and exit.'
+  - line: 11
+    note: communicate() reads while the child writes, so the pipe never stays full.
+  - line: 13
+    note: wait() first waits for an exit that never comes once the pipe is full.
+  - line: 21
+    note: 3 chunks fit, so wait() works on small files. 10 chunks hang. communicate() finishes.
+practice_scenario:
+  domain: a shell pipeline
+  story:
+    label: illustrative
+    text: |-
+      A teaching shell wires up commands like `cat log | grep 500 | wc -l`. For n commands it makes n - 1 pipes, numbered from 0.
+
+      The team's wiring gives each command the wrong pipe for its input.
+  task: |-
+    Write `wire(commands)`. For command `i`, stdin is `"terminal"` for the first command and `"pipe <i-1>"` otherwise. Stdout is `"terminal"` for the last command and `"pipe <i>"` otherwise.
+
+    Return a list of `[command, stdin, stdout]`.
+  function:
+    name: wire
+    params:
+    - commands
+  starter: |-
+    def wire(commands):
+        out = []
+        last = len(commands) - 1
+        for i, cmd in enumerate(commands):
+            stdin = "terminal" if i == 0 else f"pipe {i}"
+            stdout = "terminal" if i == last else f"pipe {i}"
+            out.append([cmd, stdin, stdout])
+        return out
+  tests:
+  - name: three commands
+    args:
+    - - cat
+      - grep
+      - wc
+    expected:
+    - - cat
+      - terminal
+      - pipe 0
+    - - grep
+      - pipe 0
+      - pipe 1
+    - - wc
+      - pipe 1
+      - terminal
+  - name: two commands
+    args:
+    - - cat
+      - grep
+    expected:
+    - - cat
+      - terminal
+      - pipe 0
+    - - grep
+      - pipe 0
+      - terminal
+  - name: one command
+    args:
+    - - ls
+    expected:
+    - - ls
+      - terminal
+      - terminal
+  - name: nothing
+    args:
+    - []
+    expected: []
+  hints:
+  - Command i reads from the pipe the command before it writes to.
+  - That pipe is number i - 1.
+  solution: |-
+    def wire(commands):
+        out = []
+        last = len(commands) - 1
+        for i, cmd in enumerate(commands):
+            stdin = "terminal" if i == 0 else f"pipe {i - 1}"
+            stdout = "terminal" if i == last else f"pipe {i}"
+            out.append([cmd, stdin, stdout])
+        return out

@@ -11,9 +11,9 @@ minutes: 7
 prereqs: [os-m0-syscalls]
 legacy_ids: [os-files]
 sources:
-- title: Linux man-pages, open(2)
+- title: 'Linux man-pages, open(2) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man2/open.2.html
-- title: Linux man-pages, getrlimit(2) (RLIMIT_NOFILE)
+- title: 'Linux man-pages, getrlimit(2) (RLIMIT_NOFILE) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man2/getrlimit.2.html
 
 question: Your API works fine in testing. Under real traffic, after a few hours, every request fails with "OSError, Too many open files", yet you never open more than one file at a time. What is running out?
@@ -110,13 +110,135 @@ deck:
     answer: Count descriptors with `ls /proc/PID/fd | wc -l` or `lsof -p PID`, and see what they point to. Mostly sockets means leaked connections; mostly files means missing `close`. Fix the leak, then raise the limit if the real load needs it.
 
 resources:
-- title: LearnITGuide, "Linux File Descriptors Explained, Fix 'Too Many Open Files'"
+- title: 'LearnITGuide Tutorials, "Linux File Descriptors Explained | Fix "Too Many Open Files" in 2026" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=lQ4KD2erlYE
   kind: video
   level: builder
   minutes: 9
-- title: Linux man-pages, open(2)
+- title: 'Linux man-pages, open(2) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man2/open.2.html
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: an HTTP client per request
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's leaking worker, made small. Each request opens a new client socket, which takes a file descriptor. The open-files limit here is 8 instead of 1,024, so the trace stays short.
+
+      The program is a model of the kernel's descriptor table: a set of numbers in use, starting with 0, 1 and 2.
+  goal: Hand out descriptors the way the kernel does, then serve 10 requests with and without closing the socket.
+  code: |-
+    LIMIT = 8                 # open-files limit, tiny for the trace
+
+    def open_fd(table):
+        if len(table) >= LIMIT:
+            raise OSError("Too many open files")
+        fd = 0
+        while fd in table:
+            fd += 1           # the lowest free number
+        table.add(fd)
+        return fd
+
+    def serve(requests, close):
+        table = {0, 1, 2}     # stdin, stdout, stderr
+        for n in range(requests):
+            try:
+                fd = open_fd(table)       # a new client socket
+            except OSError as err:
+                return f"request {n}: {err}"
+            if close:
+                table.discard(fd)
+        return f"ok, {len(table)} open"
+
+    def main():
+        first = open_fd({0, 1, 2})
+        reused = open_fd({0, 1, 2, 4})
+        return [first, reused, serve(10, False), serve(10, True)]
+  walkthrough:
+  - line: 5
+    note: At the limit, the next open fails, even though no file on disk is involved.
+  - line: 8
+    note: The kernel hands out the lowest free number. After 0, 1 and 2, that is 3.
+  - line: 20
+    note: Closing gives the number back, so the next request can reuse it.
+  - line: 26
+    note: 3 first; 3 again when it is free; the leak fails at request 5; closing stays at 3 open.
+practice_scenario:
+  domain: a log rotator
+  story:
+    label: illustrative
+    text: |-
+      A log rotator opens and closes files all day. The team wants to predict which descriptor number each open gets, to match what they see in `/proc/<pid>/fd`.
+
+      Their model always gives the next number up and never reuses a freed one.
+  task: |-
+    Write `fds_given(events)`. The process starts with 0, 1 and 2 open. Each event is `["open"]` or `["close", fd]`.
+
+    An open gets the lowest number not in use. Return the list of numbers the opens get, in order.
+  function:
+    name: fds_given
+    params:
+    - events
+  starter: |-
+    def fds_given(events):
+        in_use, given = {0, 1, 2}, []
+        for event in events:
+            if event[0] == "open":
+                fd = max(in_use) + 1
+                in_use.add(fd)
+                given.append(fd)
+            else:
+                in_use.discard(event[1])
+        return given
+  tests:
+  - name: a closed number is reused
+    args:
+    - - - open
+      - - open
+      - - close
+        - 3
+      - - open
+    expected:
+    - 3
+    - 4
+    - 3
+  - name: two opens
+    args:
+    - - - open
+      - - open
+    expected:
+    - 3
+    - 4
+  - name: closing stdin frees 0
+    args:
+    - - - close
+        - 0
+      - - open
+    expected:
+    - 0
+  - name: no opens
+    args:
+    - - - close
+        - 1
+    expected: []
+  hints:
+  - Start counting from 0 and take the first number that is free.
+  - Freed numbers come back into use before higher ones.
+  solution: |-
+    def fds_given(events):
+        in_use, given = {0, 1, 2}, []
+        for event in events:
+            if event[0] == "open":
+                fd = 0
+                while fd in in_use:
+                    fd += 1
+                in_use.add(fd)
+                given.append(fd)
+            else:
+                in_use.discard(event[1])
+        return given
