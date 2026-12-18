@@ -75,6 +75,13 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.48 Lessons tagged on every DSA problem (18 Dec)
+
+Owner wants each question (Top 30/50/…, full roadmap, or opened directly) to show the lessons it needs, skippable. Agreed design (chat + voice, 18 Dec): on the question page a small side card shows **only if** the needed lessons are not done or skipped, with "Read lesson" and "I know this" (saved as a separate *known* state, not mastered); the question is never blocked; once done/skipped the card hides for good and a small "Lessons" chip stays in the question header. Lists get a "Trees start here" divider. Python basics are not tagged on every problem: the app follows plan.yaml prereqs.
+
+- **Step 1 done** (branch `feat/problem-lesson-tags`, not pushed): `content/dsa/problem_lessons.yaml` (197 problems), `scripts/validate_problem_lessons.py`, `backend/tests/test_problem_lessons.py`. 86 L05 warnings list where old interview-set refreshers differ.
+- **Next:** owner reviews the tags → mockups (card, chip, divider; desktop + phone, light + dark) → owner approves → build, and switch set refreshers to read from the tag file.
+
 ### 4.12 Corner clock replaces the header chip (17 Dec)
 
 Owner saw the header chip and wanted something simpler: a small clock in the bottom-right corner with a stopwatch and a countdown of any length (mockup approved in chat 17 Dec). `frontend/src/components/CornerClock.tsx` + pure logic `src/lib/cornerClock.ts` (tests `tests/cornerClock.test.mjs`). It is motivation only and never feeds the dashboard. The background tracker (`StudyTracker.tsx`, same `useStudyTimer`) still counts time per track for /progress, with no on-screen controls; the header chip, its pause and the "Reading the book" button are gone (book time no longer gets added). Browser-checked on a scratch DB at 390 px and desktop. Merged to `main` on the owner's word.
@@ -506,3 +513,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 17 Dec 2026 · Claude · Phone sweep of DBMS m1 to m6 (35 lessons, PRs 50 to 56 tip) at 390, 768 and 1440 px (branch fix/phone-radio-next-44): found 3 shared CSS gaps, none in lesson text. (1) .cv-win__radio and .cv-join__radio labels stayed 36 px on phones because their base rule comes after the 44 px phone rule; (2) the lesson footer "Next" link (#next .ds-btn) was 40 px on phones; (3) the schema figure's wide table pushed dbms-m4-modeling 3 px past the viewport at 768 px. Fixed with three CSS rules; re-measured: 44 px, 44 px, no overflow. Rule 2 done; rules 3, 6: no change. Not tested: dark mode on every lesson.
 - 17 Dec 2026 · Claude · Corner clock (stopwatch + custom-minute timer, bottom right) replaces the header timer chip; background tracking kept. 232 frontend tests, tsc, build, lint 116 (same). Browser-checked 390 px + desktop. Merged to `main` (owner said implement and merge).
 - 18 Dec 2026 · Claude · Phone targets: every control on practice pages is 44 px at 390 px; fixed a crash when running any SQL problem (the step player got a table trace with no frames). `tsc` clean, 232 frontend tests pass (§4.47).
+- 18 Dec 2026 · Claude · TAG-1: lesson tags for all 197 DSA problems (`content/dsa/problem_lessons.yaml`) + check script L01-L05 + backend test; 0 errors, 86 refresher warnings. Branch `feat/problem-lesson-tags`. Waiting for owner tag review (§4.48).
