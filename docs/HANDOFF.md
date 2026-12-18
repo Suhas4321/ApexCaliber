@@ -75,6 +75,15 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.49 Pattern printing lesson reworked (18 Dec)
+
+Owner said the pattern lesson's code was not clear, and asked for 2-3 pattern examples, a variation task and a clue. Done in `content/dsa/m1-coding-round-basics/pattern-printing.lesson.yaml` (now format v3.1, 6 min):
+- Example code is now real nested loops (outer = row, inner 1 = spaces, inner 2 = stars), then the one-line `" " * (n - i) + "*" * (2 * i - 1)` form is explained.
+- "See it" shows 3 patterns for n = 4 with their row formulas: right triangle, upside-down pyramid, hollow square (all run with `python3 -I`).
+- Worked scenario: upside-down pyramid (shop banner), traced, 51 steps, 4 line notes. Trace file `pattern-printing.trace.json` added.
+- Your turn: `staircase(n, ch)`, right-aligned steps. Starter fails 2 of 4 tests; 3 hints; solution passes 4/4 in the real runner; a trailing-space answer fails 3/4.
+Checks done: validate_dsa ok, validate_curriculum ok (368 lessons), build_lesson_traces --check ok (57 lessons, 0 stale), browser 1440 + 390 px (no sideways scroll, hint opens). Not done: real phone. Note: practice test results show strings with runs of spaces squeezed (HTML whitespace), e.g. `"  #"` looks like `" #"`; app display bug, not the lesson.
+
 ### 4.48 Lessons tagged on every DSA problem (18 Dec)
 
 Owner wants each question (Top 30/50/…, full roadmap, or opened directly) to show the lessons it needs, skippable. Agreed design (chat + voice, 18 Dec): on the question page a small side card shows **only if** the needed lessons are not done or skipped, with "Read lesson" and "I know this" (saved as a separate *known* state, not mastered); the question is never blocked; once done/skipped the card hides for good and a small "Lessons" chip stays in the question header. Lists get a "Trees start here" divider. Python basics are not tagged on every problem: the app follows plan.yaml prereqs.
@@ -525,3 +534,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 18 Dec 2026 · Claude · TAG-1: lesson tags for all 197 DSA problems (`content/dsa/problem_lessons.yaml`) + check script L01-L05 + backend test; 0 errors, 86 refresher warnings. Branch `feat/problem-lesson-tags`. Waiting for owner tag review (§4.48).
 - 18 Dec 2026 · Claude · TAG-1 mockups in `docs/ui/mockups/lesson-tags/` (card, chip, popover/sheet, list divider; 1440/390, light/dark). Found the existing hard "Learn these first" lock; proposed replacing it. Waiting for owner approval (§4.48).
 - 18 Dec 2026 · Claude · TAG-1 built: lesson card + Lessons chip on DSA questions, "<Topic> starts here" on /practice, "New idea" line in sets, "I know this" state (table `lesson_known`, migration 0002), DSA lesson lock removed (owner yes). Set refreshers left as they are (spoiler-free). Browser-checked on scratch DB (§4.48).
+- 18 Dec 2026 · Claude · Pattern printing lesson reworked: nested-loop code, 3 example patterns, v3.1 worked scenario (upside-down pyramid) + staircase practice with hints. All checks ok, browser 1440/390 (§4.49).
