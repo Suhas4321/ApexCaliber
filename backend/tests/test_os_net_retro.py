@@ -27,6 +27,7 @@ RETRO = {
     "networking/m0-start-here": ["client-server", "latency-bandwidth", "layers", "packets"],
     "networking/m1-addresses": ["cidr-subnets", "ip-addresses", "mac-arp", "nat", "ping-traceroute", "routing"],
     "networking/m2-transport": ["connection-reuse", "flow-congestion", "ports-sockets", "reliability", "tcp-vs-udp", "timeouts", "tcp-lifecycle"],
+    "networking/m3-dns": ["dns", "ttl-caching", "dns-debugging"],
     "os/m1-processes": ["program-vs-process", "memory-layout", "fork-exec-wait", "process-states", "signals"],
 }
 LESSONS = [(folder, slug) for folder, slugs in RETRO.items() for slug in slugs]
@@ -384,6 +385,26 @@ def test_net_m2_the_rules_are_what_change_the_outcome():
     assert life("api", "client", True)[1] == {"api": "TIME_WAIT", "client": "CLOSED"}
 
 
+def test_net_m3_worked_programs_end_with_the_results_the_lessons_describe():
+    F = 'networking/m3-dns'
+    assert _result(F, 'dns') == [[['root', 'tld-com', 'ns1.example.net'], '198.51.100.42'], [[], 'temporary failure in name resolution']]
+    assert _result(F, 'ttl-caching') == {'at 0 s': 'NXDOMAIN', 'at 60 and 1,799 s': ['NXDOMAIN', 'NXDOMAIN'], 'at 1,800 s': '203.0.113.20'}
+    assert _result(F, 'dns-debugging') == {'host': 'NOERROR from 127.0.0.53', 'container, public': 'NOERROR from 8.8.8.8', 'container, private': 'NXDOMAIN from 8.8.8.8'}
+
+
+def test_net_m3_the_rules_are_what_change_the_outcome():
+    F = 'networking/m3-dns'
+    dns = _worked(F, "dns")
+    assert dns["resolve"]("api.example.com.", [53])[1] == "198.51.100.42"
+    ttl = _worked(F, "ttl-caching")["lookup"]
+    zone, cache = {"records": {"a.example": "192.0.2.1"}, "ttl": 60, "negative_ttl": 30}, {}
+    assert ttl(cache, zone, "a.example", 0) == "192.0.2.1"
+    zone["records"]["a.example"] = "192.0.2.2"
+    assert ttl(cache, zone, "a.example", 59) == "192.0.2.1" and ttl(cache, zone, "a.example", 60) == "192.0.2.2"
+    dbg = _worked(F, "dns-debugging")
+    assert dbg["nameserver"]("nameserver 10.0.0.2", True) == "10.0.0.2"      # a real resolver works inside too
+
+
 @pytest.mark.parametrize("folder, slug", LESSONS)
 def test_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _raw(folder, slug)
@@ -456,6 +477,9 @@ BAD = [
     ('networking/m2-transport', 'tcp-vs-udp', "def shown(datagrams):\n    return undefined_name"),  # NameError
     ('networking/m2-transport', 'timeouts', "def allowed_retries(requests, failures, budget_pct):\n    return 1 / 0"),  # ZeroDivisionError
     ('networking/m2-transport', 'tcp-lifecycle', ""),  # empty code
+    ('networking/m3-dns', 'dns', ""),  # empty code
+    ('networking/m3-dns', 'ttl-caching', "def safe_swap_time(lowered_at, old_ttl, new_ttl):\n    return ['ñ']"),  # non-ASCII
+    ('networking/m3-dns', 'dns-debugging', "def lookup_plan(conf, name)\n    return 0"),  # SyntaxError
     ("os/m1-processes", "signals", "def shutdown_report(seconds_left, grace):\n    return seconds_left[99]"),  # IndexError
 ]
 

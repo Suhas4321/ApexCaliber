@@ -10,12 +10,12 @@ position: 3
 minutes: 7
 prereqs: [net-m3-dns]
 sources:
-- title: RFC 2308 — Negative Caching of DNS Queries (DNS NCACHE)
+- title: 'RFC 2308, "Negative Caching of DNS Queries (DNS NCACHE)" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc2308
-- title: "RFC 1034 — Domain Names: Concepts and Facilities"
+- title: 'RFC 1034, "Domain names - concepts and facilities" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc1034
-- title: How DNS works (comic)
-  url: https://howdns.works/
+- title: 'DNSimple, "How DNS Works." (comic) (read 18 Dec 2026)'
+  url: https://dnsimple.com/comics/how-dns-works/
 
 question: "You update the `A` record for `api.example.com` from `198.51.100.10` to `203.0.113.20`. An hour later, half your users still hit the old server — and a brand-new hostname you queried five minutes before creating it still fails with 'not found'. Why?"
 
@@ -138,13 +138,13 @@ deck:
     answer: Inside the OS stub cache (`systemd-resolved` or `nscd`), the web browser's internal DNS cache, and language runtimes or long-lived JVM/connection pools that resolve a hostname once at startup and reuse the IP forever.
 
 resources:
-- title: RFC 2308 — Negative Caching of DNS Queries (DNS NCACHE)
+- title: 'RFC 2308, "Negative Caching of DNS Queries (DNS NCACHE)" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc2308
   kind: docs
   level: advanced
   minutes: 25
-- title: How DNS works (comic)
-  url: https://howdns.works/
+- title: 'DNSimple, "How DNS Works." (comic) (read 18 Dec 2026)'
+  url: https://dnsimple.com/comics/how-dns-works/
   kind: article
   level: beginner
   minutes: 10
@@ -156,3 +156,101 @@ deeper:
     Even with a 60-second DNS TTL, an application that opens a persistent TCP connection pool (such as a database pool or reused `httpx` client) resolves the IP when opening the connection and keeps sending traffic to that IP until the connection closes.
 
     For "no such name" answers, RFC 2308 suggests caching for 1 to 3 hours. It warns that more than a day (`86400` s) causes trouble, because a mistake lingers that long.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a record created 30 seconds too late
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's story. A deploy script looks up `checkout.example.com` before the record exists, and the resolver caches the NXDOMAIN for the zone's negative TTL, 1,800 seconds.
+
+      The program models one resolver's cache over time, and also the lesson's migration: a 24-hour TTL against a 60-second one. Times are in seconds.
+  goal: Follow a resolver's cache through a negative answer and an IP change, with long and short TTLs.
+  code: |-
+    def lookup(cache, zone, name, now):
+        hit = cache.get(name)
+        if hit and now < hit["until"]:
+            return hit["answer"]            # served from cache
+        if name in zone["records"]:
+            answer = zone["records"][name]
+            ttl = zone["ttl"]
+        else:
+            answer, ttl = "NXDOMAIN", zone["negative_ttl"]
+        cache[name] = {"answer": answer, "until": now + ttl}
+        return answer
+
+    def main():
+        name = "checkout.example.com"
+        zone = {"records": {}, "ttl": 300, "negative_ttl": 1800}
+        cache = {}
+        early = lookup(cache, zone, name, 0)
+        zone["records"][name] = "203.0.113.20"   # live at 30 s
+        later = [lookup(cache, zone, name, t) for t in (60, 1799)]
+        after = lookup(cache, zone, name, 1800)
+        return {"at 0 s": early, "at 60 and 1,799 s": later,
+                "at 1,800 s": after}
+  walkthrough:
+  - line: 3
+    note: A cached answer is used until its TTL runs out, even if the zone has changed.
+  - line: 9
+    note: '"No such name" is cached too, for the zone''s negative TTL (RFC 2308).'
+  - line: 19
+    note: The record is live, but the resolver still says NXDOMAIN for half an hour.
+  - line: 20
+    note: Only when the negative entry expires does the resolver ask again and get the address.
+practice_scenario:
+  domain: planning a DNS migration
+  story:
+    label: illustrative
+    text: |-
+      Before moving `api.example.com` to a new IP, the team lowers its TTL. Resolvers that cached the old TTL keep the old IP until that entry runs out.
+
+      The team's planner says the swap is safe as soon as the TTL is lowered, forgetting entries cached under the old one.
+  task: |-
+    Write `safe_swap_time(lowered_at, old_ttl, new_ttl)`. The TTL was lowered from `old_ttl` to `new_ttl` at second `lowered_at`.
+
+    Return the earliest second at which swapping the IP leaves no resolver holding the old IP for more than `new_ttl` seconds. That is when the last entry cached under `old_ttl` expires.
+  function:
+    name: safe_swap_time
+    params:
+    - lowered_at
+    - old_ttl
+    - new_ttl
+  starter: |-
+    def safe_swap_time(lowered_at, old_ttl, new_ttl):
+        return lowered_at
+  tests:
+  - name: a 24-hour TTL
+    args:
+    - 0
+    - 86400
+    - 60
+    expected: 86400
+  - name: an hour
+    args:
+    - 1000
+    - 3600
+    - 60
+    expected: 4600
+  - name: already short
+    args:
+    - 500
+    - 60
+    - 60
+    expected: 500
+  - name: the new TTL is longer
+    args:
+    - 0
+    - 60
+    - 300
+    expected: 0
+  hints:
+  - An entry cached just before the change lives `old_ttl` more seconds.
+  - If the old TTL was not longer than the new one, nothing needs waiting for.
+  solution: |-
+    def safe_swap_time(lowered_at, old_ttl, new_ttl):
+        if old_ttl <= new_ttl:
+            return lowered_at
+        return lowered_at + old_ttl
