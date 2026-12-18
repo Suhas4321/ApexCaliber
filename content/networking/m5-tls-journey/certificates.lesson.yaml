@@ -11,11 +11,11 @@ minutes: 7
 prereqs: [net-m5-tls]
 as_of: "2026-12"
 sources:
-- title: Let's Encrypt FAQ
+- title: 'Let''s Encrypt, "FAQ" (read 18 Dec 2026)'
   url: https://letsencrypt.org/docs/faq/
-- title: CA/Browser Forum Baseline Requirements
+- title: 'CA/Browser Forum, "Latest Baseline Requirements" (read 18 Dec 2026)'
   url: https://cabforum.org/working-groups/server/baseline-requirements/requirements/
-- title: RFC 6066 — Transport Layer Security (TLS) Extensions
+- title: 'RFC 6066, "Transport Layer Security (TLS) Extensions: Extension Definitions" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc6066
 
 question: "Key exchange stops listeners from reading traffic, yet an attacker sitting on your router could swap in their own key share and read everything. How does your browser know it really reached your bank?"
@@ -133,12 +133,12 @@ deck:
     answer: The new certificate sits quietly on disk while workers keep serving the old expired certificate from RAM until reloaded or restarted cleanly.
 
 resources:
-- title: Let's Encrypt FAQ
+- title: 'Let''s Encrypt, "FAQ" (read 18 Dec 2026)'
   url: https://letsencrypt.org/docs/faq/
   kind: docs
   level: beginner
   minutes: 15
-- title: CA/Browser Forum Baseline Requirements
+- title: 'CA/Browser Forum, "Latest Baseline Requirements" (read 18 Dec 2026)'
   url: https://cabforum.org/working-groups/server/baseline-requirements/requirements/
   kind: docs
   level: advanced
@@ -152,3 +152,134 @@ deeper:
 
     - **HTTP-01** serves a token file over plain TCP port `80` at `/.well-known/acme-challenge/<token>`. It needs public port `80` access and cannot issue wildcard (`*.example.com`) certificates.
     - **DNS-01** writes a token into a `_acme-challenge.example.com` `TXT` record via your DNS provider API. It supports wildcards and internal servers not open to the internet.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: two sites, one IP, one expired cert
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's balancer: one IP serves `api.example.com` and `shop.example.org`, and SNI tells it which certificate to send. The client then checks the name, the dates and the chain up to a root it trusts.
+
+      The last check is the lesson's story: a hand-pasted certificate that expired at midnight. Names and days are made up.
+  goal: Pick a certificate by SNI, then check name, expiry and chain the way a client does.
+  code: |-
+    CERTS = {
+        "api.example.com": {"names": ["api.example.com"],
+                            "expires": 400, "issuer": "Inter CA"},
+        "shop.example.org": {"names": ["shop.example.org"],
+                             "expires": 200, "issuer": "Inter CA"},
+    }
+    CHAIN = {"Inter CA": "Root CA"}
+    TRUSTED = ["Root CA"]
+
+    def handshake(sni, today):
+        cert = CERTS.get(sni, CERTS["api.example.com"])
+        if sni not in cert["names"]:
+            return "name mismatch"
+        if today > cert["expires"]:
+            return "certificate has expired"
+        issuer = cert["issuer"]
+        while issuer in CHAIN:              # climb to a root
+            issuer = CHAIN[issuer]
+        if issuer not in TRUSTED:
+            return "unknown issuer"
+        return "ok"
+
+    def main():
+        return [handshake("api.example.com", 100),
+                handshake("shop.example.org", 100),
+                handshake("old.example.net", 100),
+                handshake("shop.example.org", 201)]
+  walkthrough:
+  - line: 11
+    note: The balancer reads the SNI name first, then picks that site's certificate, or a default.
+  - line: 12
+    note: The client checks that the certificate names the host it asked for.
+  - line: 17
+    note: 'Leaf to intermediate to root: the chain must end at a root the client already trusts.'
+  - line: 27
+    note: 'Same certificate, one day past expiry: every client fails, all at once.'
+practice_scenario:
+  domain: an expiry alarm
+  story:
+    label: illustrative
+    text: |-
+      After the outage, the team writes a check that runs daily over every certificate and warns ahead of expiry. Let's Encrypt certificates last 90 days, so warnings must come early.
+
+      The team's first draft warns only once a certificate has already expired.
+  task: |-
+    Write `expiry_report(certs, today, warn_days)`. Each cert is `[host, expires_day]`. A cert is `"expired"` if `today` is past its day, `"renew"` if it expires within `warn_days`, and `"ok"` otherwise.
+
+    Return `[host, status]` pairs for every cert that is not ok, soonest expiry first.
+  function:
+    name: expiry_report
+    params:
+    - certs
+    - today
+    - warn_days
+  starter: |-
+    def expiry_report(certs, today, warn_days):
+        out = []
+        for host, day in sorted(certs, key=lambda c: c[1]):
+            if today > day:
+                out.append([host, "expired"])
+        return out
+  tests:
+  - name: one of each
+    args:
+    - - - a
+        - 90
+      - - b
+        - 120
+      - - c
+        - 300
+    - 100
+    - 30
+    expected:
+    - - a
+      - expired
+    - - b
+      - renew
+  - name: on its last day
+    args:
+    - - - a
+        - 100
+    - 100
+    - 30
+    expected:
+    - - a
+      - renew
+  - name: all fine
+    args:
+    - - - a
+        - 300
+    - 100
+    - 30
+    expected: []
+  - name: soonest first
+    args:
+    - - - late
+        - 125
+      - - soon
+        - 105
+    - 100
+    - 30
+    expected:
+    - - soon
+      - renew
+    - - late
+      - renew
+  hints:
+  - 'There are three cases: past the day, within the warning window, and the rest.'
+  - Within the window means `day - today <= warn_days`.
+  solution: |-
+    def expiry_report(certs, today, warn_days):
+        out = []
+        for host, day in sorted(certs, key=lambda c: c[1]):
+            if today > day:
+                out.append([host, "expired"])
+            elif day - today <= warn_days:
+                out.append([host, "renew"])
+        return out
