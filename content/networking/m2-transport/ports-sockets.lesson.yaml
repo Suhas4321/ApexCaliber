@@ -12,7 +12,7 @@ prereqs: [net-m1-ip-addresses, os-m6-file-descriptors]
 see_also: [os-m6-io-models-epoll]
 legacy_ids: [net-address-port]
 sources:
-- title: Beej's Guide to Network Programming
+- title: 'Beej, "Beej''s Guide to Network Programming" (read 18 Dec 2026)'
   url: https://beej.us/guide/bgnet/
 
 question: One machine at `198.51.100.10` serves web API requests, talks to PostgreSQL, and runs SSH at the same time without mixing bytes between programs. How does one IP keep thousands of conversations apart?
@@ -139,7 +139,7 @@ deck:
     answer: Run `ss -ltnp` (or `lsof -i :8000`) to print the listening socket and process PID holding that port.
 
 resources:
-- title: Beej's Guide to Network Programming
+- title: 'Beej, "Beej''s Guide to Network Programming" (read 18 Dec 2026)'
   url: https://beej.us/guide/bgnet/
   kind: docs
   level: beginner
@@ -152,3 +152,133 @@ deeper:
     IANA groups 16-bit ports (`0–65,535`) into three bands: `0–1023` (system/well-known ports like `22`, `80`, `443`), `1024–49,151` (registered application ports like `5432`, `6379`, `8000`), and `49,152–65,535` (dynamic/private).
 
     Linux chooses outbound client ports from `ip_local_port_range`, defaulting to `32768–60999`. Non-root Linux processes traditionally cannot bind below `1024` unless granted `CAP_NET_BIND_SERVICE` or reverse-proxied from Nginx.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: one server, many conversations
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's example: Alice and Bob both connect from local port 51001 to `198.51.100.10:443`. The server tells them apart by the whole 4-tuple.
+
+      Then the lesson's story: a worker that opens a socket per webhook and never closes it. Each socket is a file descriptor; the real soft limit is 1,024, scaled down here to 16.
+  goal: Give each 4-tuple its own socket, then find where a socket leak hits the file-descriptor limit.
+  code: |-
+    def socket_for(conns, src, dst):
+        key = src + " -> " + dst            # the whole 4-tuple
+        if key not in conns:
+            conns[key] = f"socket {len(conns) + 1}"
+        return conns[key]
+
+    def worker(webhooks, closes, limit):
+        fds = 3                             # stdin, stdout, stderr
+        for n in range(1, webhooks + 1):
+            if fds >= limit:
+                return f"stuck at webhook {n}"
+            fds += 1                        # open a socket
+            if closes:
+                fds -= 1
+        return "all sent"
+
+    def main():
+        conns, srv = {}, "198.51.100.10:443"
+        alice = socket_for(conns, "203.0.113.10:51001", srv)
+        bob = socket_for(conns, "192.0.2.25:51001", srv)
+        again = socket_for(conns, "203.0.113.10:51001", srv)
+        return [[alice, bob, again],
+                worker(20, False, 16), worker(20, True, 16)]
+  walkthrough:
+  - line: 2
+    note: 'Source IP, source port, destination IP, destination port: all four pick the socket.'
+  - line: 10
+    note: Every open socket uses a file descriptor. At the limit, the next open fails.
+  - line: 20
+    note: Same source port as Alice, but a different IP, so a different socket.
+  - line: 23
+    note: 'Never closing: stuck at webhook 14, with 13 sockets plus 3 standard files open. Closing each one: all 20 go out.'
+practice_scenario:
+  domain: demultiplexing packets
+  story:
+    label: illustrative
+    text: |-
+      A server receives packets and must hand each one to the right connection. Packets are `[src_ip, src_port, dst_ip, dst_port]`.
+
+      The team's toy server tells connections apart by the source port alone, so Alice and Bob end up in one connection.
+  task: |-
+    Write `demux(packets)`. Give each new 4-tuple the next connection number, starting at 1, and reuse the number when the same 4-tuple comes again.
+
+    Return the connection number for each packet, in order.
+  function:
+    name: demux
+    params:
+    - packets
+  starter: |-
+    def demux(packets):
+        ids, out = {}, []
+        for src_ip, src_port, dst_ip, dst_port in packets:
+            if src_port not in ids:
+                ids[src_port] = len(ids) + 1
+            out.append(ids[src_port])
+        return out
+  tests:
+  - name: same port, two users
+    args:
+    - - - 203.0.113.10
+        - 51001
+        - 198.51.100.10
+        - 443
+      - - 192.0.2.25
+        - 51001
+        - 198.51.100.10
+        - 443
+    expected:
+    - 1
+    - 2
+  - name: a repeat
+    args:
+    - - - 10.0.0.1
+        - 5000
+        - 10.0.0.9
+        - 80
+      - - 10.0.0.1
+        - 5001
+        - 10.0.0.9
+        - 80
+      - - 10.0.0.1
+        - 5000
+        - 10.0.0.9
+        - 80
+    expected:
+    - 1
+    - 2
+    - 1
+  - name: same client, two servers
+    args:
+    - - - 10.0.0.1
+        - 5000
+        - 10.0.0.9
+        - 80
+      - - 10.0.0.1
+        - 5000
+        - 10.0.0.8
+        - 80
+    expected:
+    - 1
+    - 2
+  - name: no packets
+    args:
+    - []
+    expected: []
+  hints:
+  - The key must hold all four values.
+  - A tuple of the four values works as a dict key.
+  solution: |-
+    def demux(packets):
+        ids, out = {}, []
+        for packet in packets:
+            key = tuple(packet)
+            if key not in ids:
+                ids[key] = len(ids) + 1
+            out.append(ids[key])
+        return out

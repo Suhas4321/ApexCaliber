@@ -11,11 +11,11 @@ minutes: 8
 prereqs: [net-m2-tcp-vs-udp]
 legacy_ids: [net-handshake]
 sources:
-- title: Beej's Guide to Network Programming
+- title: 'Beej, "Beej''s Guide to Network Programming" (read 18 Dec 2026)'
   url: https://beej.us/guide/bgnet/
-- title: RFC 9293 — Transmission Control Protocol (TCP)
+- title: 'RFC 9293, "Transmission Control Protocol (TCP)" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc9293
-- title: Linux tcp(7) manual page
+- title: 'Linux man-pages, tcp(7) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man7/tcp.7.html
 
 question: You run `ss -tan` on a stressed backend box and see thousands of connections stuck in **`CLOSE_WAIT`**, while another host shows thousands in **`TIME_WAIT`**. One is a bug in your application code, and one is normal TCP cleanup. Which is which?
@@ -143,12 +143,12 @@ deck:
     answer: Without `SO_REUSEADDR`, restarting your server fails for up to 60 seconds whenever any dead client connection on that port is still draining in `TIME_WAIT`.
 
 resources:
-- title: RFC 9293 — Transmission Control Protocol (TCP)
+- title: 'RFC 9293, "Transmission Control Protocol (TCP)" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc9293
   kind: docs
   level: advanced
   minutes: 45
-- title: Beej's Guide to Network Programming
+- title: 'Beej, "Beej''s Guide to Network Programming" (read 18 Dec 2026)'
   url: https://beej.us/guide/bgnet/
   kind: docs
   level: beginner
@@ -161,3 +161,105 @@ deeper:
     If both peers happen to call `close()` at the exact same millisecond, both `FIN` segments cross in flight! Both peers transition from `FIN_WAIT_1` into a special state called **`CLOSING`**, send each other `ACK`, and both land in `TIME_WAIT`.
 
     That symmetry in RFC 9293 Figure 5 proves the universal rule: `TIME_WAIT` always holds whichever endpoint closed actively — even both endpoints if they close simultaneously.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: sockets stuck in CLOSE_WAIT
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's download API. When one side closes, it sends FIN; the other side reads EOF and sits in CLOSE_WAIT until its own code closes too. The side that closed first ends in TIME_WAIT.
+
+      The program plays out a proxy that closes first, and an API whose handler skips `close()` when a client cancels.
+  goal: Play out a TCP close with and without the second side closing, and see who ends in TIME_WAIT or CLOSE_WAIT.
+  code: |-
+    def teardown(first, second, second_closes):
+        log = [f"{first}: FIN_WAIT_1, sent FIN",
+               f"{second}: CLOSE_WAIT, read EOF",
+               f"{first}: FIN_WAIT_2, got ACK"]
+        if not second_closes:               # close() never runs
+            return [log, {first: "FIN_WAIT_2",
+                          second: "CLOSE_WAIT"}]
+        log += [f"{second}: LAST_ACK, sent FIN",
+                f"{first}: TIME_WAIT, then 60 s",
+                f"{second}: CLOSED"]
+        return [log, {first: "TIME_WAIT", second: "CLOSED"}]
+
+    def main():
+        proxy = teardown("proxy", "db", True)
+        cancel = teardown("lb", "api", False)
+        port_range, hold_s = 28_000, 60
+        per_second = port_range // hold_s   # to one database
+        return [proxy[1], cancel[1], per_second]
+  walkthrough:
+  - line: 3
+    note: The other side has said goodbye. The kernel waits for this side's code to close the socket.
+  - line: 5
+    note: 'If the code never calls close(), the socket stays in CLOSE_WAIT forever: an application bug.'
+  - line: 9
+    note: The side that closed first waits 60 s in TIME_WAIT. That is normal cleanup, not a bug.
+  - line: 17
+    note: Each TIME_WAIT holds a local port, so about 466 new connections per second to one database use up the ports.
+practice_scenario:
+  domain: reading ss -tan
+  story:
+    label: illustrative
+    text: |-
+      `ss -tan` prints one line per TCP socket, starting with its state, like `CLOSE-WAIT 0 0 10.0.0.5:8000 10.0.0.9:51000`. An on-call engineer wants the states counted, biggest first.
+
+      The team's script sorts the counts by state name, so a pile of CLOSE-WAIT can hide below the fold.
+  task: |-
+    Write `count_states(lines)`. The state is the first word of each line. Return `[state, count]` pairs, the largest count first.
+
+    Break ties by state name, A to Z.
+  function:
+    name: count_states
+    params:
+    - lines
+  starter: |-
+    def count_states(lines):
+        counts = {}
+        for line in lines:
+            state = line.split()[0]
+            counts[state] = counts.get(state, 0) + 1
+        return [[s, n] for s, n in sorted(counts.items())]
+  tests:
+  - name: a leak
+    args:
+    - - ESTAB 0 0 a b
+      - CLOSE-WAIT 1 0 a c
+      - CLOSE-WAIT 1 0 a d
+      - LISTEN 0 128 a *
+    expected:
+    - - CLOSE-WAIT
+      - 2
+    - - ESTAB
+      - 1
+    - - LISTEN
+      - 1
+  - name: many TIME-WAIT
+    args:
+    - - TIME-WAIT 0 0 a b
+      - TIME-WAIT 0 0 a c
+      - ESTAB 0 0 a d
+    expected:
+    - - TIME-WAIT
+      - 2
+    - - ESTAB
+      - 1
+  - name: no sockets
+    args:
+    - []
+    expected: []
+  hints:
+  - 'Sort by a key: the count first, the name second.'
+  - '`key=lambda p: (-p[1], p[0])` puts big counts first.'
+  solution: |-
+    def count_states(lines):
+        counts = {}
+        for line in lines:
+            state = line.split()[0]
+            counts[state] = counts.get(state, 0) + 1
+        pairs = [[s, n] for s, n in counts.items()]
+        return sorted(pairs, key=lambda p: (-p[1], p[0]))
