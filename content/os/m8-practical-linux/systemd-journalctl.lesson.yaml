@@ -9,11 +9,11 @@ position: 6
 minutes: 8
 prereqs: [os-m1-signals, os-m8-process-tools]
 sources:
-- title: systemd docs, systemd.service
+- title: 'systemd docs, systemd.service (read 18 Dec 2026)'
   url: https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html
-- title: systemd docs, journalctl
+- title: 'systemd docs, journalctl (read 18 Dec 2026)'
   url: https://www.freedesktop.org/software/systemd/man/latest/journalctl.html
-- title: systemd docs, systemd-system.conf (default timeouts)
+- title: 'systemd docs, systemd-system.conf (default timeouts) (read 18 Dec 2026)'
   url: https://www.freedesktop.org/software/systemd/man/latest/systemd-system.conf.html
 
 question: You start your API by hand with `uvicorn main:app &` and log out. The server reboots overnight for updates, and in the morning your API is down. What should have been running it?
@@ -133,13 +133,129 @@ deck:
     answer: "`systemctl show api -p NRestarts` shows the counter, and `journalctl -u api` shows each failure and restart with its reason."
 
 resources:
-- title: systemd docs, systemd.service
+- title: 'systemd docs, systemd.service (read 18 Dec 2026)'
   url: https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html
   kind: docs
   level: builder
   minutes: 20
-- title: systemd docs, journalctl
+- title: 'systemd docs, journalctl (read 18 Dec 2026)'
   url: https://www.freedesktop.org/software/systemd/man/latest/journalctl.html
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: an API under systemd
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's unit file at work. The program plays out what systemd does when the service exits, under `Restart=no` (the default) and `Restart=on-failure`. Each number is one run's exit code.
+
+      It also shows where the service's environment comes from: the unit's `EnvironmentFile`, never the developer's `.bashrc`. It is a model of systemd's rules, not systemd.
+  goal: Play out exits under two restart policies, and build the service's environment the way systemd does.
+  code: |-
+    def supervise(exit_codes, restart):
+        log = []
+        for run, code in enumerate(exit_codes, 1):
+            log.append(f"run {run} exited {code}")
+            again = restart == "always" or (
+                restart == "on-failure" and code != 0)
+            if not again:
+                return [log, "failed" if code else "inactive"]
+        return [log, "active"]                # running again
+
+    def environment(env_file, bashrc):
+        return dict(env_file)           # .bashrc is never read
+
+    def main():
+        env = environment({"DB_URL": "postgres://db/api"},
+                          {"API_KEY": "from-shell"})
+        return [supervise([1], "no"),
+                supervise([1, 1], "on-failure"),
+                supervise([0], "on-failure"),
+                sorted(env)]
+  walkthrough:
+  - line: 5
+    note: on-failure restarts only after a non-zero exit; no never restarts.
+  - line: 8
+    note: A crash with no restart leaves the service failed until someone acts.
+  - line: 12
+    note: systemd builds the environment from the unit file; your shell's .bashrc is not part of it.
+  - line: 20
+    note: 'Restart=no: down after one crash. on-failure: restarted twice and running. API_KEY is missing.'
+practice_scenario:
+  domain: reading the journal
+  story:
+    label: illustrative
+    text: |-
+      A developer wants a quick version of `journalctl -u api --since 10:00`: only the API's lines, from 10:00 on. Times are written as `"HH:MM"`.
+
+      The team's version filters by time but prints every unit's lines.
+  task: |-
+    Write `journal(entries, unit, since)`. Each entry is `[time, unit, message]`, in time order, with times like `"09:58"`.
+
+    Return the messages for `unit` whose time is `since` or later, in order.
+  function:
+    name: journal
+    params:
+    - entries
+    - unit
+    - since
+  starter: |-
+    def journal(entries, unit, since):
+        out = []
+        for time, name, message in entries:
+            if time >= since:
+                out.append(message)
+        return out
+  tests:
+  - name: only the api unit
+    args:
+    - - - '10:01'
+        - api
+        - started
+      - - '10:02'
+        - nginx
+        - reload
+    - api
+    - '10:00'
+    expected:
+    - started
+  - name: from since on
+    args:
+    - - - 09:59
+        - api
+        - old
+      - - '10:00'
+        - api
+        - new
+    - api
+    - '10:00'
+    expected:
+    - new
+  - name: nothing matches
+    args:
+    - - - '11:00'
+        - db
+        - ok
+    - api
+    - '10:00'
+    expected: []
+  - name: an empty journal
+    args:
+    - []
+    - api
+    - 00:00
+    expected: []
+  hints:
+  - 'Two conditions must both hold: the unit and the time.'
+  - '"HH:MM" strings with leading zeros compare correctly as text.'
+  solution: |-
+    def journal(entries, unit, since):
+        out = []
+        for time, name, message in entries:
+            if name == unit and time >= since:
+                out.append(message)
+        return out
