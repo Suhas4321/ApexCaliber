@@ -9,11 +9,11 @@ position: 3
 minutes: 7
 prereqs: [os-m6-file-descriptors, os-m5-virtual-memory]
 sources:
-- title: Linux man-pages, fsync(2)
+- title: 'Linux man-pages, fsync(2) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man2/fsync.2.html
-- title: Jonathan Corbet, "PostgreSQL's fsync() surprise", LWN (2018)
+- title: 'Jonathan Corbet, "PostgreSQL''s fsync() surprise", LWN (2018) (read 18 Dec 2026)'
   url: https://lwn.net/Articles/752063/
-- title: PostgreSQL docs, Error Handling (data_sync_retry)
+- title: 'PostgreSQL docs, "19.14. Error Handling" (data_sync_retry) (read 18 Dec 2026)'
   url: https://www.postgresql.org/docs/current/runtime-config-error-handling.html
 
 question: Your code writes an order to a file, `write` returns success, and you tell the customer "saved". One second later the power fails, and after reboot the order isn't there. Was `write` lying?
@@ -86,7 +86,7 @@ real_life:
 
       PostgreSQL's response was to treat a failed flush as fatal. By default it now crashes and recovers from its WAL rather than retrying a flush it can't trust.
     source:
-      title: Jonathan Corbet, "PostgreSQL's fsync() surprise", LWN (2018)
+      title: 'Jonathan Corbet, "PostgreSQL''s fsync() surprise", LWN (2018) (read 18 Dec 2026)'
       url: https://lwn.net/Articles/752063/
 
 engineer_note: For data you must not lose, write a temp file, `fsync` it, rename it into place, then `fsync` the directory. For everything else, let your database do it and choose its durability setting on purpose.
@@ -121,13 +121,126 @@ deck:
     answer: Network-attached volumes send each flush over the network to replicated storage, so a flush can take milliseconds. Local NVMe is much faster, which is why databases often care about the storage type.
 
 resources:
-- title: Jonathan Corbet, "PostgreSQL's fsync() surprise", LWN
+- title: 'Jonathan Corbet, "PostgreSQL''s fsync() surprise", LWN (read 18 Dec 2026)'
   url: https://lwn.net/Articles/752063/
   kind: article
   level: advanced
   minutes: 12
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 42 (Crash Consistency)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 42 (Crash Consistency) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
   kind: article
   level: advanced
   minutes: 30
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: saving shop orders
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's lost order. `write` puts the data in the page cache and returns; the kernel writes dirty pages to disk in the background, here after 30 seconds. `fsync` forces it now.
+
+      The program runs three timelines: a power cut 2 seconds after two writes, the same with an `fsync` after the first order, and a power cut at 40 seconds. It is a model of the page cache with one file.
+  goal: Write two orders, cut the power at different moments, and see which orders were really on disk.
+  code: |-
+    FLUSH_AFTER_S = 30
+
+    def run(events):
+        cache, disk = {}, set()
+        for t, kind, key in events:
+            for k, written_at in list(cache.items()):
+                if t - written_at >= FLUSH_AFTER_S:
+                    disk.add(k)               # background writeback
+                    del cache[k]
+            if kind == "write":
+                cache[key] = t                # dirty page in RAM
+            elif kind == "fsync":
+                disk.update(cache)
+                cache.clear()
+            elif kind == "power cut":
+                cache.clear()                 # RAM is gone
+        return sorted(disk)
+
+    def main():
+        w1, w2 = (0, "write", "order1"), (1, "write", "order2")
+        sync, cut = (0, "fsync", None), (2, "power cut", None)
+        return [run([w1, w2, cut]), run([w1, sync, w2, cut]),
+                run([w1, w2, (40, "power cut", None)])]
+  walkthrough:
+  - line: 8
+    note: The kernel writes a dirty page out on its own, but only after a while.
+  - line: 11
+    note: write returns as soon as the bytes are in the page cache. Nothing is on disk yet.
+  - line: 13
+    note: fsync pushes the dirty data to storage and returns only when it is there.
+  - line: 16
+    note: A power cut empties RAM. Whatever was only in the page cache is lost.
+  - line: 22
+    note: 'Cut at 2 s: nothing saved. With fsync: order1 saved. Cut at 40 s: both were written back.'
+practice_scenario:
+  domain: database group commit
+  story:
+    label: illustrative
+    text: |-
+      A database calls `fsync` on its log for every commit, and a flush takes 5 ms. Commits that arrive while a flush is being gathered can share it: this is group commit.
+
+      The team's estimate counts one `fsync` per commit.
+  task: |-
+    Write `fsync_count(commit_ms, window_ms)`. `commit_ms` lists commit times in ms, sorted. A flush starts a batch at the first commit not yet covered, and every commit before that time plus `window_ms` joins the same flush.
+
+    Return the number of flushes.
+  function:
+    name: fsync_count
+    params:
+    - commit_ms
+    - window_ms
+  starter: |-
+    def fsync_count(commit_ms, window_ms):
+        return len(commit_ms)
+  tests:
+  - name: two bursts
+    args:
+    - - 0
+      - 1
+      - 2
+      - 10
+      - 11
+    - 5
+    expected: 2
+  - name: the window end is not included
+    args:
+    - - 0
+      - 5
+    - 5
+    expected: 2
+  - name: one commit
+    args:
+    - - 3
+    - 5
+    expected: 1
+  - name: a steady stream
+    args:
+    - - 0
+      - 2
+      - 4
+      - 6
+      - 8
+    - 5
+    expected: 2
+  - name: nothing to commit
+    args:
+    - []
+    - 5
+    expected: 0
+  hints:
+  - Remember when the current batch started.
+  - A commit at or after start + window starts a new batch.
+  solution: |-
+    def fsync_count(commit_ms, window_ms):
+        flushes, start = 0, None
+        for t in commit_ms:
+            if start is None or t >= start + window_ms:
+                flushes += 1
+                start = t
+        return flushes
