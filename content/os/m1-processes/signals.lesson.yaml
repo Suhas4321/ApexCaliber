@@ -11,11 +11,11 @@ minutes: 7
 as_of: 2026-12
 prereqs: [os-m1-fork-exec-wait]
 sources:
-- title: Linux man-pages, signal(7)
+- title: 'Linux man-pages, signal(7) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man7/signal.7.html
-- title: Docker docs, docker container stop
+- title: 'Docker docs, docker container stop (read 18 Dec 2026)'
   url: https://docs.docker.com/reference/cli/docker/container/stop/
-- title: Kubernetes docs, Pod lifecycle (termination of Pods)
+- title: 'Kubernetes docs, "Pod Lifecycle" (termination of Pods) (read 18 Dec 2026)'
   url: https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
 
 question: Every time your team deploys, a few users get errors for a second or two. The new code is fine. What is going wrong with the old code as it stops?
@@ -132,13 +132,123 @@ deck:
     answer: Make them resumable. On SIGTERM, stop picking up new jobs and either finish the current one or put it back on the queue so another worker can retry it.
 
 resources:
-- title: You Suck at Programming, "Basic Unix signals with kill"
+- title: 'You Suck at Programming, "Basic Unix signals with `kill` - SIGTERM, SIGINT, SIGKILL, etc." (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=u9pvL2lfcvM
   kind: video
   level: builder
   minutes: 1
-- title: Linux man-pages, signal(7)
+- title: 'Linux man-pages, signal(7) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man7/signal.7.html
   kind: docs
   level: advanced
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: container deploys
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's deploy story, made small. `docker stop` sends SIGTERM, waits 10 seconds (its default), then sends SIGKILL. Three versions of the app are stopped with 4 requests in progress.
+
+      The first runs under `sh -c`, which does not pass SIGTERM on. The second handles SIGTERM and drains in 3 seconds; the third needs 15. The drain times are made up.
+  goal: Stop three versions of an app and count the requests cut off in each.
+  code: |-
+    GRACE = 10   # seconds docker stop waits before SIGKILL
+
+    def stop(app, in_flight):
+        heard = app["pid1"] != "sh" and app["handles_term"]
+        if heard and app["drain_s"] <= GRACE:
+            return {"exit": "clean", "after_s": app["drain_s"],
+                    "cut_off": 0}
+        return {"exit": "SIGKILL", "after_s": GRACE,
+                "cut_off": in_flight}
+
+    def main():
+        wrapped = {"pid1": "sh", "handles_term": True, "drain_s": 3}
+        direct = {"pid1": "python", "handles_term": True,
+                  "drain_s": 3}
+        slow = {"pid1": "python", "handles_term": True,
+                "drain_s": 15}
+        return [stop(wrapped, 4), stop(direct, 4), stop(slow, 4)]
+  walkthrough:
+  - line: 4
+    note: The app hears SIGTERM only if it is PID 1 itself (or PID 1 passes it on) and it has a handler.
+  - line: 5
+    note: 'If it hears in time, it finishes its 4 requests and exits by itself: nothing is cut off.'
+  - line: 8
+    note: Otherwise the grace period runs out. SIGKILL cannot be caught, so every request still running is cut off.
+  - line: 17
+    note: 'Same handler, same drain time: only how the app was started differs between the first two.'
+practice_scenario:
+  domain: pod shutdown on Kubernetes
+  story:
+    label: illustrative
+    text: |-
+      A team moved its API to Kubernetes, which waits 30 seconds by default after SIGTERM before it sends SIGKILL. On SIGTERM their app stops taking new requests and finishes the ones in progress, all at the same time.
+
+      Their shutdown report still uses Docker's 10 seconds, whatever grace period it is given.
+  task: |-
+    Write `shutdown_report(seconds_left, grace)`. `seconds_left` lists how many more seconds each request in progress needs when SIGTERM arrives; they all keep running side by side. After `grace` seconds, SIGKILL ends whatever is still running.
+
+    Return `[finished, cut_off]`: a request finishes if it needs `grace` seconds or less.
+  function:
+    name: shutdown_report
+    params:
+    - seconds_left
+    - grace
+  starter: |-
+    def shutdown_report(seconds_left, grace):
+        finished = cut_off = 0
+        for s in seconds_left:
+            if s <= 10:
+                finished += 1
+            else:
+                cut_off += 1
+        return [finished, cut_off]
+  tests:
+  - name: Kubernetes default of 30
+    args:
+    - - 5
+      - 20
+      - 40
+    - 30
+    expected:
+    - 2
+    - 1
+  - name: Docker default of 10
+    args:
+    - - 10
+      - 11
+    - 10
+    expected:
+    - 1
+    - 1
+  - name: a short grace period
+    args:
+    - - 3
+      - 4
+    - 2
+    expected:
+    - 0
+    - 2
+  - name: nothing in progress
+    args:
+    - []
+    - 30
+    expected:
+    - 0
+    - 0
+  hints:
+  - The grace period is a parameter. Use it instead of a fixed number.
+  - A request that needs exactly `grace` seconds still finishes.
+  solution: |-
+    def shutdown_report(seconds_left, grace):
+        finished = cut_off = 0
+        for s in seconds_left:
+            if s <= grace:
+                finished += 1
+            else:
+                cut_off += 1
+        return [finished, cut_off]

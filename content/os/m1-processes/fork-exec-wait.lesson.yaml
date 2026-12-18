@@ -10,9 +10,9 @@ position: 4
 minutes: 7
 prereqs: [os-m1-process-states]
 sources:
-- title: Linux man-pages, fork(2), execve(2), wait(2)
+- title: 'Linux man-pages, fork(2), execve(2), wait(2) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man2/fork.2.html
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 5 (Process API)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 5 (Process API) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
 
 question: When you type `ls` in a terminal, a new process appears and disappears. Where does it come from, and how does the shell know when it's finished?
@@ -120,13 +120,142 @@ deck:
     answer: Between the two, the child can change its own setup without affecting the parent, such as redirecting stdout to a file, closing descriptors or changing directory. That is how a shell implements `>` and pipes.
 
 resources:
-- title: Core Dumped, "The Weird Way Linux Creates Processes"
+- title: 'Core Dumped, "The Weird Way Linux Creates Processes" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=SwIPOf2YAgI
   kind: video
   level: builder
   minutes: 18
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 5 (free book)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 5 (free book) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
   kind: article
   level: builder
   minutes: 20
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: deploy script migration
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's deploy story, made small. A deploy script (PID 500) runs `ls`, then a database migration that fails with exit code 1, first without checking the code and then with a check, as `check=True` does.
+
+      The process table is a dict and the programs' exit codes are made up; it models fork, exec and wait, not the kernel's code.
+  goal: Fork, exec and wait three times, and see that only a checked exit code stops the deploy.
+  code: |-
+    EXIT_CODES = {"ls": 0, "migrate": 1}   # made up
+
+    def fork(table, parent):
+        pid = max(table) + 1
+        table[pid] = dict(table[parent], parent=parent)
+        return pid
+
+    def run(table, parent, program, check):
+        pid = fork(table, parent)
+        table[pid]["program"] = program     # exec: same PID
+        code = EXIT_CODES[program]          # the child exits
+        del table[pid]                      # wait() collects it
+        if check and code != 0:
+            return f"stopped: {program} exited {code}"
+        return f"carried on after {program} ({code})"
+
+    def main():
+        table = {500: {"program": "deploy.sh", "parent": 1}}
+        return [run(table, 500, "ls", False),
+                run(table, 500, "migrate", False),
+                run(table, 500, "migrate", True),
+                sorted(table)]
+  walkthrough:
+  - line: 5
+    note: 'fork copies the parent: the child starts as deploy.sh too, with a new PID.'
+  - line: 10
+    note: exec swaps the program but keeps the PID.
+  - line: 12
+    note: wait collects the exit code, and the child's entry leaves the table.
+  - line: 13
+    note: Without a check, the failed migration is ignored and the deploy carries on.
+  - line: 22
+    note: 'Only the deploy script is left: every child was waited for.'
+practice_scenario:
+  domain: CI pipeline steps
+  story:
+    label: illustrative
+    text: |-
+      A CI job runs its steps one by one as child processes: lint, test, deploy. It should stop at the first step that fails, the way `subprocess.run(..., check=True)` raises.
+
+      The team's runner treats only exit code 1 as a failure, so a test run that exits with 2 lets the deploy go ahead.
+  task: |-
+    Write `pipeline(steps)`. `steps` is a list of `[name, exit_code]` pairs, in order. Run each step (add its name to the result); if its exit code is not 0, stop there and add `"failed: <name>"`.
+
+    If every step exits 0, add `"ok"` at the end. Return the list.
+  function:
+    name: pipeline
+    params:
+    - steps
+  starter: |-
+    def pipeline(steps):
+        ran = []
+        for name, code in steps:
+            ran.append(name)
+            if code == 1:
+                ran.append("failed: " + name)
+                return ran
+        ran.append("ok")
+        return ran
+  tests:
+  - name: tests exit with 2
+    args:
+    - - - lint
+        - 0
+      - - test
+        - 2
+      - - deploy
+        - 0
+    expected:
+    - lint
+    - test
+    - 'failed: test'
+  - name: command not found is 127
+    args:
+    - - - build
+        - 127
+    expected:
+    - build
+    - 'failed: build'
+  - name: exit code 1 stops it too
+    args:
+    - - - a
+        - 1
+      - - b
+        - 0
+    expected:
+    - a
+    - 'failed: a'
+  - name: every step passes
+    args:
+    - - - lint
+        - 0
+      - - test
+        - 0
+    expected:
+    - lint
+    - test
+    - ok
+  - name: no steps
+    args:
+    - []
+    expected:
+    - ok
+  hints:
+  - 0 means success. Every other exit code means the program failed.
+  - Compare with `!= 0`, not with one particular failure code.
+  solution: |-
+    def pipeline(steps):
+        ran = []
+        for name, code in steps:
+            ran.append(name)
+            if code != 0:
+                ran.append("failed: " + name)
+                return ran
+        ran.append("ok")
+        return ran
