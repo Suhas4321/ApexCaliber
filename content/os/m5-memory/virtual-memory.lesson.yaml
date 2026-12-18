@@ -11,9 +11,9 @@ minutes: 6
 prereqs: [os-m1-memory-layout]
 legacy_ids: [os-virtual-memory]
 sources:
-- title: Linux kernel docs, Memory management concepts
+- title: 'Linux kernel docs, "Concepts overview" (memory management) (read 18 Dec 2026)'
   url: https://www.kernel.org/doc/html/latest/admin-guide/mm/concepts.html
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 13 (Address Spaces)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 13 (Address Spaces) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
 
 question: Two copies of the same program are running. Each prints the address of one of its variables, and both print the same number. Do they share that variable?
@@ -108,13 +108,111 @@ deck:
     answer: VSZ is the total virtual address space a process has mapped, including reserved but unused memory and shared libraries. RSS is how much of it is currently in physical RAM. RSS is the useful number for memory pressure.
 
 resources:
-- title: Core Dumped, "Why Can't Programs Access Each Other's Memory?"
+- title: 'Core Dumped, "Why Can''t Programs Access Each Other''s Memory?" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=Zmtxl7LZwjQ
   kind: video
   level: beginner
   minutes: 15
-- title: Tech With Nikola, "But, what is Virtual Memory?"
+- title: 'Tech With Nikola, "But, what is Virtual Memory?" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=A9WLYbE0p-I
   kind: video
   level: beginner
   minutes: 21
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: two copies of one program
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's question, made concrete. Two copies of a program print the same address for a variable: page 5, byte 100. Each process has its own page table, which maps its pages to physical frames.
+
+      The program is a model of the MMU's lookup, with made-up frame numbers. It also works out the two sizes `ps` shows for a process that reserved 500 pages but touched only 2.
+  goal: Translate one virtual address in two processes, try an unmapped page, and compare VSZ with RSS.
+  code: |-
+    PAGE = 4096
+
+    def translate(table, vaddr):
+        page, offset = divmod(vaddr, PAGE)
+        if page not in table:
+            return "segfault"          # no mapping: not yours
+        return table[page] * PAGE + offset
+
+    def main():
+        proc_a = {5: 9, 6: 2}          # page -> physical frame
+        proc_b = {5: 30}
+        addr = 5 * PAGE + 100          # both print this address
+        same = [translate(proc_a, addr), translate(proc_b, addr)]
+        stray = translate(proc_b, 6 * PAGE)
+        reserved_pages, touched_pages = 500, 2
+        vsz_kb = reserved_pages * PAGE // 1024
+        rss_kb = touched_pages * PAGE // 1024
+        return [same, stray, [vsz_kb, rss_kb]]
+  walkthrough:
+  - line: 4
+    note: An address splits into a page number and an offset inside that page.
+  - line: 6
+    note: A page with no mapping in this process's table cannot be reached at all.
+  - line: 13
+    note: The same virtual address lands in frame 9 for one process and frame 30 for the other.
+  - line: 17
+    note: VSZ counts every reserved page (2,000 KB); RSS counts only pages in RAM (8 KB).
+practice_scenario:
+  domain: a memory dashboard
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's dashboard story. A monitoring script reads a process's pages and reports its size. Pages are 4 KB; some are only reserved, some are in RAM, and some were moved out to swap.
+
+      The script reports the virtual size twice, so an idle API looks like a leak.
+  task: |-
+    Write `memory_report(pages)`. Each item of `pages` is the state of one page: `"reserved"`, `"resident"` or `"swapped"`. Every page is 4 KB.
+
+    Return `[vsz_kb, rss_kb]`: VSZ counts every page, RSS counts only `"resident"` pages.
+  function:
+    name: memory_report
+    params:
+    - pages
+  starter: |-
+    def memory_report(pages):
+        vsz_kb = len(pages) * 4
+        return [vsz_kb, vsz_kb]
+  tests:
+  - name: mostly reserved
+    args:
+    - - reserved
+      - reserved
+      - reserved
+      - resident
+    expected:
+    - 16
+    - 4
+  - name: swapped pages are not resident
+    args:
+    - - resident
+      - swapped
+    expected:
+    - 8
+    - 4
+  - name: all in RAM
+    args:
+    - - resident
+      - resident
+    expected:
+    - 8
+    - 8
+  - name: no pages
+    args:
+    - []
+    expected:
+    - 0
+    - 0
+  hints:
+  - RSS is only what sits in RAM right now.
+  - Count the "resident" pages and multiply by 4.
+  solution: |-
+    def memory_report(pages):
+        vsz_kb = len(pages) * 4
+        rss_kb = pages.count("resident") * 4
+        return [vsz_kb, rss_kb]

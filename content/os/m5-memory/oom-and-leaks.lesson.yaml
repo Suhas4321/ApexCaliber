@@ -11,11 +11,11 @@ minutes: 8
 as_of: 2026-12
 prereqs: [os-m5-page-replacement, os-m1-signals]
 sources:
-- title: Docker docs, Resource constraints (memory)
+- title: 'Docker docs, "Resource constraints" (memory) (read 18 Dec 2026)'
   url: https://docs.docker.com/engine/containers/resource_constraints/
-- title: Mel Gorman, "Understanding the Linux Virtual Memory Manager", ch. 13 (Out Of Memory Management)
+- title: 'Mel Gorman, "Understanding the Linux Virtual Memory Manager", ch. 13 (Out Of Memory Management) (read 18 Dec 2026)'
   url: https://www.kernel.org/doc/gorman/html/understand/understand016.html
-- title: Brendan Gregg, Linux Performance
+- title: 'Brendan Gregg, "Linux Performance" (read 18 Dec 2026)'
   url: https://www.brendangregg.com/linuxperf.html
 
 question: Your Python worker runs fine for six hours, then disappears. The only trace is "Killed" in the logs and exit code 137, with no traceback. What happened?
@@ -138,13 +138,107 @@ deck:
     answer: A per-process value from -1000 to 1000 that makes a process more or less likely to be chosen by the OOM killer. -1000 effectively exempts it. Docker's docs warn against using it to dodge kills, since then something more important may die.
 
 resources:
-- title: Docker docs, Resource constraints (memory)
+- title: 'Docker docs, "Resource constraints" (memory) (read 18 Dec 2026)'
   url: https://docs.docker.com/engine/containers/resource_constraints/
   kind: docs
   level: builder
   minutes: 10
-- title: Brendan Gregg, Linux Performance
+- title: 'Brendan Gregg, "Linux Performance" (read 18 Dec 2026)'
   url: https://www.brendangregg.com/linuxperf.html
   kind: article
   level: advanced
   minutes: 20
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a report cache that never forgets
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's FastAPI story, made small. Each hour the service builds 5 new reports and keeps each one in a dict, at 20 MB a report. The container's memory limit is 512 MB, and the app itself takes 200 MB.
+
+      The program runs the service with no cache limit, then with a cache of at most 10 reports. The sizes are made up; the exit code is the real rule, 128 plus the signal number.
+  goal: Grow a cache hour by hour until the OOM killer stops it, then run it again with a bounded cache.
+  code: |-
+    LIMIT_MB = 512
+    BASE_MB, REPORT_MB = 200, 20
+
+    def run(hours, cache_max):
+        cache = {}
+        for hour in range(1, hours + 1):
+            for n in range(5):                  # 5 new reports
+                cache[(hour, n)] = "report"
+                if cache_max and len(cache) > cache_max:
+                    cache.pop(next(iter(cache)))  # oldest
+            used = BASE_MB + len(cache) * REPORT_MB
+            if used > LIMIT_MB:            # SIGKILL is signal 9
+                return {"killed_hour": hour, "exit_code": 128 + 9}
+        return {"killed_hour": None, "used_mb": used}
+
+    def main():
+        return [run(6, None), run(6, 10)]
+  walkthrough:
+  - line: 8
+    note: Every report stays in the dict, so memory only goes up. That is the leak.
+  - line: 10
+    note: With a limit, the oldest report leaves when a new one comes in.
+  - line: 12
+    note: 'Over the limit, the kernel''s OOM killer sends SIGKILL: no traceback, exit code 137.'
+  - line: 17
+    note: 'Unbounded: killed in hour 4. Bounded: steady at 400 MB after 6 hours.'
+practice_scenario:
+  domain: pod restart reasons
+  story:
+    label: illustrative
+    text: |-
+      An on-call dashboard turns container exit codes into a reason. On Linux, a process ended by a signal reports 128 plus the signal number.
+
+      The team's version calls every non-zero code an error, so OOM kills (137) look like app bugs.
+  task: |-
+    Write `exit_reason(code)`. Return `"ok"` for 0. For 1 to 128, return `"error <code>"`.
+
+    For a code above 128, return `"signal <n>"` where n is the code minus 128, and add `" (SIGKILL)"` when n is 9 or `" (SIGTERM)"` when n is 15.
+  function:
+    name: exit_reason
+    params:
+    - code
+  starter: |-
+    def exit_reason(code):
+        if code == 0:
+            return "ok"
+        return "error " + str(code)
+  tests:
+  - name: the OOM killer
+    args:
+    - 137
+    expected: signal 9 (SIGKILL)
+  - name: a normal stop
+    args:
+    - 143
+    expected: signal 15 (SIGTERM)
+  - name: Ctrl+C
+    args:
+    - 130
+    expected: signal 2
+  - name: an app error
+    args:
+    - 1
+    expected: error 1
+  - name: success
+    args:
+    - 0
+    expected: ok
+  hints:
+  - Codes above 128 mean the process was ended by a signal.
+  - Subtract 128 to get the signal number.
+  solution: |-
+    NAMES = {9: " (SIGKILL)", 15: " (SIGTERM)"}
+
+    def exit_reason(code):
+        if code == 0:
+            return "ok"
+        if code <= 128:
+            return "error " + str(code)
+        n = code - 128
+        return "signal " + str(n) + NAMES.get(n, "")
