@@ -19,6 +19,7 @@ RETRO = {
     "os/m3-synchronization": ["race-conditions", "producer-consumer", "mutex", "semaphore", "atomics-cas"],
     "os/m4-deadlocks": ["deadlock", "priority-inversion"],
     "os/m5-memory": ["virtual-memory", "paging-tlb", "page-replacement", "copy-on-write", "oom-and-leaks"],
+    "os/m6-files-io": ["file-descriptors", "io-models-epoll", "ipc", "page-cache-fsync"],
     "os/m1-processes": ["program-vs-process", "memory-layout", "fork-exec-wait", "process-states", "signals"],
 }
 LESSONS = [(folder, slug) for folder, slugs in RETRO.items() for slug in slugs]
@@ -218,6 +219,25 @@ def test_os_m5_the_rules_are_what_change_the_outcome():
     assert oom["run"](3, None) == {"killed_hour": None, "used_mb": 500}   # 15 reports: still under 512
 
 
+def test_os_m6_worked_programs_end_with_the_results_the_lessons_describe():
+    m6 = "os/m6-files-io"
+    assert _result(m6, "file-descriptors") == [3, 3, "request 5: Too many open files", "ok, 3 open"]
+    assert _result(m6, "io-models-epoll") == [{"select": 30, "epoll": 5}, [[3, 7], [1], [9, 2]]]
+    assert _result(m6, "ipc") == ["done at tick 3", "hung: child blocked on chunk 4", "done at tick 9"]
+    assert _result(m6, "page-cache-fsync") == [[], ["order1"], ["order1", "order2"]]
+
+
+def test_os_m6_the_rules_are_what_change_the_outcome():
+    m6 = "os/m6-files-io"
+    fds = _worked(m6, "file-descriptors")
+    assert fds["open_fd"]({1, 2}) == 0
+    assert fds["serve"](4, False) == "ok, 7 open"                    # 3 + 4 leaked, still under 8
+    ipc = _worked(m6, "ipc")
+    assert ipc["run"](4, "wait") == "done at tick 4"                 # exactly fills the pipe, then exits
+    cache = _worked(m6, "page-cache-fsync")
+    assert cache["run"]([(0, "write", "a"), (30, "power cut", None)]) == ["a"]   # written back at 30 s
+
+
 @pytest.mark.parametrize("folder, slug", LESSONS)
 def test_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _raw(folder, slug)
@@ -258,6 +278,10 @@ BAD = [
     ("os/m5-memory", "page-replacement", "def lru_hits(requests, size):\n    return ['ñ']"),     # non-ASCII
     ("os/m5-memory", "copy-on-write", "def pages_in_use(shared, writes)\n    return 0"),         # SyntaxError
     ("os/m5-memory", "oom-and-leaks", "def exit_reason(code):\n    return code + 'x'"),           # TypeError
+    ("os/m6-files-io", "file-descriptors", ""),                                              # empty code
+    ("os/m6-files-io", "io-models-epoll", "def socket_checks(n_conns, ready_counts, use_epoll):\n    return ['ñ']"),  # non-ASCII
+    ("os/m6-files-io", "ipc", "def wire(commands):\n    return commands[5]"),               # IndexError
+    ("os/m6-files-io", "page-cache-fsync", "def fsync_count(commit_ms, window_ms)\n    return 0"),  # SyntaxError
     ("os/m1-processes", "signals", "def shutdown_report(seconds_left, grace):\n    return seconds_left[99]"),  # IndexError
 ]
 

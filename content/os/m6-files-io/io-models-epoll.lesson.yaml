@@ -10,13 +10,13 @@ position: 4
 minutes: 8
 prereqs: [os-m6-file-descriptors, os-m2-concurrency-vs-parallelism]
 sources:
-- title: Linux man-pages, epoll(7)
+- title: 'Linux man-pages, epoll(7) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man7/epoll.7.html
-- title: Linux man-pages, select(2)
+- title: 'Linux man-pages, select(2) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man2/select.2.html
-- title: Python docs, selectors
+- title: 'Python docs, selectors (read 18 Dec 2026)'
   url: https://docs.python.org/3/library/selectors.html
-- title: Dan Kegel, "The C10K problem"
+- title: 'Dan Kegel, "The C10K problem" (read 18 Dec 2026)'
   url: https://www.kegel.com/c10k.html
 
 question: A chat server has 10,000 users connected, but at any moment only a handful are typing. One thread per connection means 10,000 threads, mostly asleep. Is there a way to serve them all with one thread?
@@ -119,13 +119,118 @@ deck:
     answer: It runs several worker processes, each with its own event loop, and the operating system spreads incoming connections across them.
 
 resources:
-- title: Bit Shift, "Why Epoll Scales While Select Crashes"
+- title: 'Bit Shift, "Why Epoll Scales While Select Crashes (C10K Linux Kernel Internals)" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=qEwRlsFwkoM
   kind: video
   level: builder
   minutes: 2
-- title: Linux man-pages, epoll(7)
+- title: 'Linux man-pages, epoll(7) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man7/epoll.7.html
   kind: docs
   level: advanced
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a chat server
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's chat server, made small: 10 connections instead of 10,000, and three rounds in which only a few users are typing.
+
+      A select-style loop hands the kernel the whole list each round and checks every socket. An epoll-style loop asks only for the ready ones. The program counts the sockets each one looks at; it is a model, not the system calls.
+  goal: Serve three rounds of a 10-connection chat server with a full scan and with a ready list, and count the checks.
+  code: |-
+    def select_round(conns, ready):
+        checked, served = 0, []
+        for c in conns:                   # look at every socket
+            checked += 1
+            if c in ready:
+                served.append(c)
+        return checked, served
+
+    def epoll_round(interest, ready):
+        served = [c for c in ready if c in interest]  # kernel list
+        return len(served), served
+
+    def main():
+        conns = set(range(10))
+        rounds = [[3, 7], [1], [9, 2]]    # who typed each round
+        totals = {"select": 0, "epoll": 0}
+        served = []
+        for ready in rounds:
+            n, got = select_round(sorted(conns), ready)
+            totals["select"] += n
+            n, got = epoll_round(conns, ready)
+            totals["epoll"] += n
+            served.append(got)
+        return [totals, served]
+  walkthrough:
+  - line: 4
+    note: The select-style loop pays for every connection, typing or not.
+  - line: 10
+    note: epoll keeps the interest list in the kernel and hands back only the sockets that have data.
+  - line: 23
+    note: Both serve the same users each round. Only the work to find them differs.
+  - line: 24
+    note: 30 checks against 5. With 10,000 idle users the gap is what makes epoll scale.
+practice_scenario:
+  domain: sizing a notification server
+  story:
+    label: illustrative
+    text: |-
+      A notification server keeps many idle connections open. The team estimates how many sockets the server must look at over a few rounds, to compare a select-style loop with epoll.
+
+      Their estimate charges epoll the same as select.
+  task: |-
+    Write `socket_checks(n_conns, ready_counts, use_epoll)`. `ready_counts[i]` is how many connections have data in round `i`.
+
+    A select-style loop checks all `n_conns` sockets every round. With `use_epoll`, each round costs only the number of ready sockets. Return the total checks over all rounds.
+  function:
+    name: socket_checks
+    params:
+    - n_conns
+    - ready_counts
+    - use_epoll
+  starter: |-
+    def socket_checks(n_conns, ready_counts, use_epoll):
+        return n_conns * len(ready_counts)
+  tests:
+  - name: epoll pays for ready sockets
+    args:
+    - 10000
+    - - 2
+      - 0
+      - 5
+    - true
+    expected: 7
+  - name: select pays for every socket
+    args:
+    - 10000
+    - - 2
+      - 0
+      - 5
+    - false
+    expected: 30000
+  - name: a quiet round costs epoll nothing
+    args:
+    - 50
+    - - 0
+      - 0
+    - true
+    expected: 0
+  - name: no rounds
+    args:
+    - 10
+    - []
+    - false
+    expected: 0
+  hints:
+  - With epoll the kernel returns only the ready sockets.
+  - Add up `ready_counts` for epoll; multiply for select.
+  solution: |-
+    def socket_checks(n_conns, ready_counts, use_epoll):
+        if use_epoll:
+            return sum(ready_counts)
+        return n_conns * len(ready_counts)
