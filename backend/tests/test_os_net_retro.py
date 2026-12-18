@@ -24,6 +24,7 @@ RETRO = {
     "os/m8-practical-linux": ["disk-memory-tools", "namespaces-cgroups", "permissions", "process-tools",
                               "slow-server-first-minute", "systemd-journalctl"],
     "os/m9-getting-hired": ["interview-map", "numericals"],
+    "networking/m0-start-here": ["client-server", "latency-bandwidth", "layers", "packets"],
     "os/m1-processes": ["program-vs-process", "memory-layout", "fork-exec-wait", "process-states", "signals"],
 }
 LESSONS = [(folder, slug) for folder, slugs in RETRO.items() for slug in slugs]
@@ -302,6 +303,29 @@ def test_os_m9_the_rules_are_what_change_the_outcome():
     assert schedule([("A", 3, 2)], "fcfs") == [{"A": 0}, 0.0]          # the CPU idles until A arrives
 
 
+def test_net_m0_worked_programs_end_with_the_results_the_lessons_describe():
+    F = 'networking/m0-start-here'
+    assert _result(F, 'client-server') == ['steps 4-5: GET /menu -> 200', 'step 2, connect: nothing on 198.51.100.9:443', 'steps 4-5: GET /cart -> 404']
+    assert _result(F, 'latency-bandwidth') == {'small calls': [3754, 3752, 154], '100 MB file': [8150, 4150]}
+    assert _result(F, 'layers') == ['transport', 'application', 'none']
+    assert _result(F, 'packets') == [685, {'small request': True, 'full-size packet': False, 'after lowering MTU': True}]
+
+
+def test_net_m0_the_rules_are_what_change_the_outcome():
+    F = 'networking/m0-start-here'
+    site = _worked(F, "client-server")["open_site"]
+    bad_cert = {"dns": {"a.example": "192.0.2.1"},
+                "servers": {"192.0.2.1": {"ports": [443], "cert_ok": False, "routes": {}}}}
+    assert site(bad_cert, "a.example", "/") == "step 3, secure: bad certificate"
+    assert site(bad_cert, "b.example", "/") == "step 1, find: no address"
+    lat = _worked(F, "latency-bandwidth")
+    assert lat["dashboard_ms"](10, 100, 1, 100) == 1001            # round trips dominate small calls
+    layers = _worked(F, "layers")["lowest_broken"]
+    assert layers({"cable": False, "answers_ping": False, "open_ports": [], "http_status": 500}) == "link"
+    pk = _worked(F, "packets")
+    assert pk["packet_count"](1460, 1500) == 1 and pk["packet_count"](1461, 1500) == 2
+
+
 @pytest.mark.parametrize("folder, slug", LESSONS)
 def test_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _raw(folder, slug)
@@ -357,6 +381,10 @@ BAD = [
     ("os/m8-practical-linux", "systemd-journalctl", "def journal(entries, unit, since):\n    return entries + 1"),  # TypeError
     ("os/m9-getting-hired", "interview-map", "def reorder(answer):\n    return ['ñ']"),          # non-ASCII
     ("os/m9-getting-hired", "numericals", "def safe_sequence(available, allocation, need):\n    while True:\n        pass"),  # never returns
+    ('networking/m0-start-here', 'client-server', ""),  # empty code
+    ('networking/m0-start-here', 'latency-bandwidth', "def page_wait_ms(calls, rtt_ms, parallel):\n    return ['ñ']"),  # non-ASCII
+    ('networking/m0-start-here', 'layers', "def can_route(kind, fields)\n    return 0"),  # SyntaxError
+    ('networking/m0-start-here', 'packets', "def reassemble(packets):\n    while True:\n        pass"),  # never returns
     ("os/m1-processes", "signals", "def shutdown_report(seconds_left, grace):\n    return seconds_left[99]"),  # IndexError
 ]
 
