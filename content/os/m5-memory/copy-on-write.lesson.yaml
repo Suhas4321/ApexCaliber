@@ -9,9 +9,9 @@ position: 5
 minutes: 6
 prereqs: [os-m5-virtual-memory, os-m1-fork-exec-wait]
 sources:
-- title: Linux man-pages, fork(2)
+- title: 'Linux man-pages, fork(2) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man2/fork.2.html
-- title: Redis docs, Redis persistence
+- title: 'Redis docs, Redis persistence (read 18 Dec 2026)'
   url: https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/
 
 question: A process using 4 GB calls `fork`. The child is an exact copy, yet `fork` returns almost instantly and memory use barely moves. How can you copy 4 GB that fast?
@@ -106,13 +106,119 @@ deck:
     answer: The page table itself must be copied, and for a process with many gigabytes mapped that's a lot of entries. Redis's docs note fork can pause it for milliseconds or more with big datasets.
 
 resources:
-- title: Core Dumped, "The Weird Way Linux Creates Processes"
+- title: 'Core Dumped, "The Weird Way Linux Creates Processes" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=SwIPOf2YAgI
   kind: video
   level: builder
   minutes: 18
-- title: Redis docs, Redis persistence
+- title: 'Redis docs, Redis persistence (read 18 Dec 2026)'
   url: https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/
   kind: docs
   level: advanced
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a Redis snapshot
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's Redis snapshot, made small: 6 pages of data. The child made by fork writes the snapshot while the parent keeps taking writes.
+
+      The program counts the physical pages in use. First the parent writes 2 pages (one of them twice), then it writes all 6, as in the write-heavy hour. It is a model of copy-on-write; a `*` marks a page the parent changed.
+  goal: Fork a process, write some pages, count the copies, and check the child still sees the old data.
+  code: |-
+    def fork(parent):
+        return {"table": dict(parent["table"])}   # share every page
+
+    def write(proc, other, page, frames):
+        frame = proc["table"][page]
+        if other["table"].get(page) == frame:     # still shared
+            frames.append(frames[frame])          # copy this page
+            proc["table"][page] = len(frames) - 1
+        frames[proc["table"][page]] += "*"
+
+    def snapshot(writes):
+        frames = [f"page{n}" for n in range(6)]
+        parent = {"table": {n: n for n in range(6)}}
+        child = fork(parent)
+        for page in writes:
+            write(parent, child, page, frames)
+        seen = [frames[child["table"][n]] for n in range(6)]
+        return [len(frames), seen == [f"page{n}" for n in range(6)]]
+
+    def main():
+        return [snapshot([0, 1, 1]), snapshot([0, 1, 2, 3, 4, 5])]
+  walkthrough:
+  - line: 2
+    note: fork copies only the page table. Both processes point at the same 6 pages.
+  - line: 7
+    note: The first write to a shared page copies just that page, and the writer gets the copy.
+  - line: 9
+    note: A second write to the same page finds it private already, so nothing more is copied.
+  - line: 21
+    note: '2 pages written: 8 pages in use. All 6 written: 12, double. The child sees the old data both times.'
+practice_scenario:
+  domain: a pre-fork web server
+  story:
+    label: illustrative
+    text: |-
+      A web server loads its app, then forks worker processes that share the loaded pages. The team wants to know how many physical pages are in use after the workers write to some of them.
+
+      Their estimate adds a page for every write, even when a worker writes the same page again.
+  task: |-
+    Write `pages_in_use(shared, writes)`. `shared` is the number of pages shared after the forks. `writes` lists `[worker, page]` writes in order.
+
+    The first write by a worker to a page copies it (one more page in use); later writes by the same worker to that page copy nothing. Return the number of pages in use.
+  function:
+    name: pages_in_use
+    params:
+    - shared
+    - writes
+  starter: |-
+    def pages_in_use(shared, writes):
+        return shared + len(writes)
+  tests:
+  - name: a repeat write copies nothing
+    args:
+    - 10
+    - - - w1
+        - 1
+      - - w1
+        - 1
+      - - w2
+        - 1
+    expected: 12
+  - name: only reads
+    args:
+    - 5
+    - []
+    expected: 5
+  - name: different pages
+    args:
+    - 8
+    - - - w1
+        - 0
+      - - w1
+        - 3
+    expected: 10
+  - name: each worker gets its own copy
+    args:
+    - 4
+    - - - w1
+        - 2
+      - - w2
+        - 2
+      - - w3
+        - 2
+    expected: 7
+  hints:
+  - Only the first write by a worker to a page makes a copy.
+  - Keep a set of `(worker, page)` pairs already copied.
+  solution: |-
+    def pages_in_use(shared, writes):
+        copied = set()
+        for worker, page in writes:
+            copied.add((worker, page))
+        return shared + len(copied)

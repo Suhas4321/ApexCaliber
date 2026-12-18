@@ -9,9 +9,9 @@ position: 2
 minutes: 7
 prereqs: [os-m5-virtual-memory]
 sources:
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 18-20 (Paging, TLBs)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 18-20 (Paging, TLBs) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-- title: Linux kernel docs, Memory management concepts
+- title: 'Linux kernel docs, "Concepts overview" (memory management) (read 18 Dec 2026)'
   url: https://www.kernel.org/doc/html/latest/admin-guide/mm/concepts.html
 
 question: Mapping every single byte to a physical address would need a map bigger than memory itself. So how does the kernel keep the map small?
@@ -107,13 +107,144 @@ deck:
     answer: A flat table needs an entry for every page in the address space, even unused ones. A tree of tables only creates the parts that are actually used, so mostly-empty address spaces stay cheap.
 
 resources:
-- title: Tech With Nikola, "But, what is Virtual Memory?"
+- title: 'Tech With Nikola, "But, what is Virtual Memory?" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=A9WLYbE0p-I
   kind: video
   level: beginner
   minutes: 21
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 18-20 (free book)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 18-20 (free book) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
   kind: article
   level: builder
   minutes: 30
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: address translation
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's example: 4 KB pages, and virtual address 20,500 in page 5, which the page table maps to frame 9. A TLB with room for 2 translations sits in front of the page table.
+
+      The program translates addresses close together, then addresses spread over several pages, and counts TLB hits and misses. Frame numbers other than 9 are made up.
+  goal: Translate two runs of addresses through a 2-entry TLB and count its hits and misses.
+  code: |-
+    PAGE = 4096
+    TABLE = {0: 3, 1: 7, 5: 9}           # page -> frame
+
+    def translate(vaddr, tlb, stats):
+        page, offset = divmod(vaddr, PAGE)
+        if page in tlb:
+            stats["hit"] += 1
+        else:
+            stats["miss"] += 1           # walk the page table
+            if len(tlb) == 2:
+                tlb.pop(next(iter(tlb)))  # drop the oldest
+            tlb[page] = TABLE[page]
+        return tlb[page] * PAGE + offset
+
+    def run(addresses):
+        tlb, stats = {}, {"hit": 0, "miss": 0}
+        out = [translate(a, tlb, stats) for a in addresses]
+        return [out, stats]
+
+    def main():
+        close = run([20500, 20504, 20600, 100, 20508])
+        spread = run([100, 4196, 20500, 200])
+        return [close, spread]
+  walkthrough:
+  - line: 5
+    note: 20,500 is page 5, offset 20. The offset is copied across unchanged.
+  - line: 7
+    note: 'A TLB hit skips the page table: the translation is already cached.'
+  - line: 11
+    note: The TLB is tiny. A new translation pushes out an old one.
+  - line: 22
+    note: Addresses spread over 3 pages miss every time; close ones mostly hit.
+practice_scenario:
+  domain: a sensor with 1 KB pages
+  story:
+    label: illustrative
+    text: |-
+      A small sensor board uses 1 KB pages, and its page table is a list where entry `n` is the frame for page `n`, or `None` if page `n` is not mapped.
+
+      The team's translator adds the whole virtual address to the frame's start, instead of only the offset.
+  task: |-
+    Write `translate_all(addresses, page_size, table)`. For each virtual address, split it into page number and offset using `page_size`. If the page is past the end of `table` or its entry is `None`, the answer is `"fault"`.
+
+    Otherwise the answer is `frame * page_size + offset`. Return the list of answers.
+  function:
+    name: translate_all
+    params:
+    - addresses
+    - page_size
+    - table
+  starter: |-
+    def translate_all(addresses, page_size, table):
+        out = []
+        for vaddr in addresses:
+            page = vaddr // page_size
+            if page >= len(table) or table[page] is None:
+                out.append("fault")
+            else:
+                out.append(table[page] * page_size + vaddr)
+        return out
+  tests:
+  - name: page 1, offset 6
+    args:
+    - - 1030
+    - 1024
+    - - 4
+      - 6
+    expected:
+    - 6150
+  - name: page 0 keeps its offset
+    args:
+    - - 10
+    - 1024
+    - - 4
+      - 6
+    expected:
+    - 4106
+  - name: past the table
+    args:
+    - - 5000
+    - 1024
+    - - 4
+      - 6
+    expected:
+    - fault
+  - name: an unmapped page
+    args:
+    - - 1500
+    - 1024
+    - - 4
+      - null
+    expected:
+    - fault
+  - name: several at once
+    args:
+    - - 0
+      - 1023
+      - 1024
+    - 1024
+    - - 2
+      - 3
+    expected:
+    - 2048
+    - 3071
+    - 3072
+  hints:
+  - Only the offset (the remainder) is added to the frame's start.
+  - '`divmod(vaddr, page_size)` gives the page and the offset together.'
+  solution: |-
+    def translate_all(addresses, page_size, table):
+        out = []
+        for vaddr in addresses:
+            page, offset = divmod(vaddr, page_size)
+            if page >= len(table) or table[page] is None:
+                out.append("fault")
+            else:
+                out.append(table[page] * page_size + offset)
+        return out

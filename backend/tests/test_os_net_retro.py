@@ -18,6 +18,7 @@ RETRO = {
     "os/m2-threads-scheduling": ["concurrency-vs-parallelism", "context-switch", "process-vs-thread", "scheduling"],
     "os/m3-synchronization": ["race-conditions", "producer-consumer", "mutex", "semaphore", "atomics-cas"],
     "os/m4-deadlocks": ["deadlock", "priority-inversion"],
+    "os/m5-memory": ["virtual-memory", "paging-tlb", "page-replacement", "copy-on-write", "oom-and-leaks"],
     "os/m1-processes": ["program-vs-process", "memory-layout", "fork-exec-wait", "process-states", "signals"],
 }
 LESSONS = [(folder, slug) for folder, slugs in RETRO.items() for slug in slugs]
@@ -190,6 +191,33 @@ def test_os_m4_the_rules_are_what_change_the_outcome():
     assert dl["has_cycle"](dl["waits_for"](three, True)) is False
 
 
+def test_os_m5_worked_programs_end_with_the_results_the_lessons_describe():
+    m5 = "os/m5-memory"
+    assert _result(m5, "virtual-memory") == [[36964, 122980], "segfault", [2000, 8]]
+    # the lesson's 20,500 -> 36,884; close addresses mostly hit, spread ones all miss
+    assert _result(m5, "paging-tlb") == [
+        [[36884, 36888, 36984, 12388, 36892], {"hit": 3, "miss": 2}],
+        [[12388, 28772, 36884, 12488], {"hit": 0, "miss": 4}]]
+    assert _result(m5, "page-replacement") == {"lesson": [6, 6, 4], "hot page": [6, 5, 5]}
+    assert _result(m5, "copy-on-write") == [[8, True], [12, True]]
+    assert _result(m5, "oom-and-leaks") == [{"killed_hour": 4, "exit_code": 137},
+                                            {"killed_hour": None, "used_mb": 400}]
+
+
+def test_os_m5_the_rules_are_what_change_the_outcome():
+    m5 = "os/m5-memory"
+    vm = _worked(m5, "virtual-memory")
+    assert vm["translate"]({0: 1}, 4095) == 8191 and vm["translate"]({0: 1}, 4096) == "segfault"
+    pr = _worked(m5, "page-replacement")
+    belady = [1, 2, 3, 4, 1, 2, 5, 1, 2, 3, 4, 5]                  # FIFO gets worse with more frames
+    assert pr["faults"](belady, 3, "fifo") == 9 and pr["faults"](belady, 4, "fifo") == 10
+    assert pr["faults"](belady, 3, "optimal") <= pr["faults"](belady, 3, "lru")
+    cow = _worked(m5, "copy-on-write")
+    assert cow["snapshot"]([]) == [6, True]
+    oom = _worked(m5, "oom-and-leaks")
+    assert oom["run"](3, None) == {"killed_hour": None, "used_mb": 500}   # 15 reports: still under 512
+
+
 @pytest.mark.parametrize("folder, slug", LESSONS)
 def test_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _raw(folder, slug)
@@ -225,6 +253,11 @@ BAD = [
     ("os/m3-synchronization", "atomics-cas", "def save_all(version, edits):\n    return version + 'x'"),  # TypeError
     ("os/m4-deadlocks", "deadlock", "def deadlocked(waits):\n    while True:\n        pass"),  # never returns
     ("os/m4-deadlocks", "priority-inversion", "def high_wait(low_left, mediums, inherit):\n    return mediums / 0"),  # TypeError
+    ("os/m5-memory", "virtual-memory", ""),                                                  # empty code
+    ("os/m5-memory", "paging-tlb", "def translate_all(addresses, page_size, table):\n    return 1 // 0"),  # ZeroDivisionError
+    ("os/m5-memory", "page-replacement", "def lru_hits(requests, size):\n    return ['ñ']"),     # non-ASCII
+    ("os/m5-memory", "copy-on-write", "def pages_in_use(shared, writes)\n    return 0"),         # SyntaxError
+    ("os/m5-memory", "oom-and-leaks", "def exit_reason(code):\n    return code + 'x'"),           # TypeError
     ("os/m1-processes", "signals", "def shutdown_report(seconds_left, grace):\n    return seconds_left[99]"),  # IndexError
 ]
 
