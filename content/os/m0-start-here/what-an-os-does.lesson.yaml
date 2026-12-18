@@ -9,9 +9,9 @@ fast_track: true
 position: 1
 minutes: 6
 sources:
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 2 (Introduction)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 2 (Introduction) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-- title: Neso Academy, "Introduction to Operating Systems"
+- title: 'Neso Academy, "Introduction to Operating Systems" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=vBURTt97EkA
 
 question: Your laptop runs a browser, music and a code editor at the same time, on a CPU that can only do a few things at once. Who decides who gets the CPU, and who stops one app from reading another app's memory?
@@ -110,12 +110,12 @@ deck:
     answer: The kernel is the core that runs with full hardware access and does the sharing and protecting. The OS also includes everything shipped around it, like the shell, system tools and libraries.
 
 resources:
-- title: Neso Academy, "Introduction to Operating Systems"
+- title: 'Neso Academy, "Introduction to Operating Systems" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=vBURTt97EkA
   kind: video
   level: beginner
   minutes: 17
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces" (free book)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces" (free book) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
   kind: article
   level: beginner
@@ -130,3 +130,135 @@ deeper:
     **Concurrency** is about many things happening at once, and the bugs that follow when they share data. **Persistence** is keeping data safe on disk, even through crashes.
 
     This track follows the same path: processes and scheduling (virtualizing the CPU), locks and deadlocks (concurrency), memory, then files and I/O (persistence).
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: full disk on an API server
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's 2 AM story, made small. An API server asks the kernel to open files and write log lines. The disk holds 3 blocks, and 2 are already full of old logs.
+
+      The program is a toy model of the kernel's checks, not Linux code. The error names are the real ones: `EACCES` is "Permission denied" and `ENOSPC` is "No space left on device".
+  goal: Send four requests to a toy kernel, see which it refuses and why, then free space and retry.
+  code: |-
+    DISK_BLOCKS = 3
+
+    def kernel(request, disk, perms):
+        kind, app, target = request
+        if kind == "open" and app not in perms.get(target, []):
+            return "EACCES"
+        if kind == "write":
+            if len(disk) >= DISK_BLOCKS:
+                return "ENOSPC"
+            disk.append(target)
+        return "ok"
+
+    def main():
+        perms = {"app.log": ["api"], "secrets.db": ["db"]}
+        disk = ["old1.log", "old2.log"]
+        requests = [("open", "api", "app.log"),
+                    ("open", "api", "secrets.db"),
+                    ("write", "api", "line 1"),
+                    ("write", "api", "line 2")]
+        before = [kernel(r, disk, perms) for r in requests]
+        disk.remove("old1.log")
+        disk.remove("old2.log")
+        after = kernel(("write", "api", "line 2"), disk, perms)
+        return [before, after, disk]
+  walkthrough:
+  - line: 5
+    note: The kernel checks every open against the file's permissions. The API may open app.log, but not the database's file.
+  - line: 8
+    note: A write needs a free block. With all 3 full, the kernel refuses with ENOSPC; the app's code is not at fault.
+  - line: 20
+    note: 'Watch the four answers: ok, EACCES, ok (the last free block), then ENOSPC.'
+  - line: 23
+    note: After the old logs are deleted, the same write succeeds. Nothing in the app changed.
+practice_scenario:
+  domain: memory on a phone
+  story:
+    label: illustrative
+    text: |-
+      A phone has 8 pages of memory to share. Apps ask the kernel for pages one after another, and the kernel says "ok" or refuses with `ENOMEM` ("Cannot allocate memory").
+
+      The team's model only checks each request against the whole phone, so it says yes to a game that no longer fits.
+  task: |-
+    Write `grant_memory(requests, total)`. `requests` is a list of `[app, pages]` in the order they arrive, and `total` is the number of pages the phone has.
+
+    Return a list with one answer per request: `"ok"` if the pages still free can cover it (and then those pages are used), otherwise `"ENOMEM"`. A refused request uses no memory.
+  function:
+    name: grant_memory
+    params:
+    - requests
+    - total
+  starter: |-
+    def grant_memory(requests, total):
+        answers = []
+        for app, pages in requests:
+            if pages > total:
+                answers.append("ENOMEM")
+            else:
+                answers.append("ok")
+        return answers
+  tests:
+  - name: third app no longer fits
+    args:
+    - - - maps
+        - 3
+      - - chat
+        - 2
+      - - game
+        - 4
+    - 8
+    expected:
+    - ok
+    - ok
+    - ENOMEM
+  - name: exactly all the memory
+    args:
+    - - - camera
+        - 8
+    - 8
+    expected:
+    - ok
+  - name: more than the phone has
+    args:
+    - - - camera
+        - 9
+    - 8
+    expected:
+    - ENOMEM
+  - name: a refusal frees nothing and uses nothing
+    args:
+    - - - a
+        - 5
+      - - b
+        - 4
+      - - c
+        - 3
+    - 8
+    expected:
+    - ok
+    - ENOMEM
+    - ok
+  - name: no requests
+    args:
+    - []
+    - 8
+    expected: []
+  hints:
+  - The kernel compares a request with the pages still free, not with the phone's total.
+  - Keep a `free` count that starts at `total` and goes down only when you answer "ok".
+  solution: |-
+    def grant_memory(requests, total):
+        free = total
+        answers = []
+        for app, pages in requests:
+            if pages > free:
+                answers.append("ENOMEM")
+            else:
+                free -= pages
+                answers.append("ok")
+        return answers

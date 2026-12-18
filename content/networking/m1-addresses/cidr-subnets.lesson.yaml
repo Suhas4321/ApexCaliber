@@ -10,9 +10,9 @@ position: 2
 minutes: 7
 prereqs: [net-m1-ip-addresses]
 sources:
-- title: RFC 4632 — Classless Inter-domain Routing (CIDR)
+- title: 'RFC 4632, "Classless Inter-domain Routing (CIDR): The Internet Address Assignment and Aggregation Plan" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc4632
-- title: AWS VPC User Guide — Subnet sizing
+- title: 'AWS VPC User Guide, "Subnet CIDR blocks" (read 18 Dec 2026)'
   url: https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html
 
 question: |-
@@ -128,12 +128,12 @@ deck:
     answer: Routing breaks between them because a router cannot tell whether `10.0.1.5` lives in VPC A or VPC B. Always allocate non-overlapping CIDR blocks across VPCs you might peer or connect later.
 
 resources:
-- title: AWS VPC User Guide — Subnet sizing
+- title: 'AWS VPC User Guide, "Subnet CIDR blocks" (read 18 Dec 2026)'
   url: https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html
   kind: docs
   level: builder
   minutes: 15
-- title: RFC 4632 — Classless Inter-domain Routing (CIDR)
+- title: 'RFC 4632, "Classless Inter-domain Routing (CIDR): The Internet Address Assignment and Aggregation Plan" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc4632
   kind: docs
   level: builder
@@ -146,3 +146,110 @@ deeper:
     A handy mental ladder for IPv4 blocks: `/32` = 1 host (a single machine in a route or firewall rule), `/30` = 4, `/29` = 8, `/28` = 16, `/27` = 32, `/26` = 64, `/25` = 128, `/24` = 256. Each step shorter by 1 doubles the block size.
 
     In IPv6, a normal subnet is **`/64`**, leaving 64 bits for devices (`2^64` addresses). Nobody calculates "tiny host counts" on IPv6 LANs; prefix lengths only shrink when dividing big allocations between sites.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a subnet that ran out of addresses
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's `/28` story. The service runs 6 containers normally; say a spike takes it to 9. During a rolling deploy, old and new copies run side by side, so it briefly needs twice that.
+
+      The program counts usable addresses the AWS way (5 reserved) and finds the smallest subnet that fits.
+  goal: Count usable addresses per prefix and pick the smallest subnet that survives a rolling deploy at peak.
+  code: |-
+    AWS_RESERVED = 5
+
+    def addresses(prefix):
+        return 2 ** (32 - prefix)
+
+    def usable(prefix):
+        return addresses(prefix) - AWS_RESERVED
+
+    def smallest_fit(need):
+        for prefix in range(28, 15, -1):   # /28 up to /16
+            if usable(prefix) >= need:
+                return f"/{prefix}"
+        return "too big for one subnet"
+
+    def main():
+        peak = 9                           # containers in a spike
+        need = peak * 2          # old and new side by side
+        return {"/28": usable(28), "/25": usable(25),
+                "need": need, "smallest fit": smallest_fit(need)}
+  walkthrough:
+  - line: 4
+    note: 'The prefix fixes the network part; the bits left over count the addresses: /28 leaves 4 bits, 16 addresses.'
+  - line: 7
+    note: AWS keeps 5 of them, so a /28 leaves 11 for your containers.
+  - line: 10
+    note: Try the smallest subnet first and grow one bit at a time; each step doubles the size.
+  - line: 17
+    note: 18 addresses do not fit in 11. A /27 gives 27, the smallest that does.
+practice_scenario:
+  domain: reading a subnet's range
+  story:
+    label: illustrative
+    text: |-
+      A cloud form shows a subnet as `10.0.1.0/28`, and a teammate wants its first and last address and how many AWS leaves usable.
+
+      The team's helper adds the subnet's size to the first address, which gives the first address of the next subnet instead.
+  task: |-
+    Write `subnet_range(cidr)`. Return `[first, last, usable]`: the first and last addresses as dotted strings, and the address count minus the 5 that AWS keeps.
+
+    The network part is always given with its host bits set to 0.
+  function:
+    name: subnet_range
+    params:
+    - cidr
+  starter: |-
+    def subnet_range(cidr):
+        ip, prefix = cidr.split("/")
+        a, b, c, d = map(int, ip.split("."))
+        n = (a << 24) | (b << 16) | (c << 8) | d
+        size = 2 ** (32 - int(prefix))
+        last = n + size
+        parts = [str((last >> s) & 255) for s in (24, 16, 8, 0)]
+        return [ip, ".".join(parts), size - 5]
+  tests:
+  - name: a /28
+    args:
+    - 10.0.1.0/28
+    expected:
+    - 10.0.1.0
+    - 10.0.1.15
+    - 11
+  - name: a /24
+    args:
+    - 10.0.1.0/24
+    expected:
+    - 10.0.1.0
+    - 10.0.1.255
+    - 251
+  - name: a /16
+    args:
+    - 10.20.0.0/16
+    expected:
+    - 10.20.0.0
+    - 10.20.255.255
+    - 65531
+  - name: a /26 in the middle
+    args:
+    - 192.168.1.64/26
+    expected:
+    - 192.168.1.64
+    - 192.168.1.127
+    - 59
+  hints:
+  - A /28 has 16 addresses, numbered 0 to 15 from the first.
+  - The last address is first + size - 1.
+  solution: |-
+    def subnet_range(cidr):
+        ip, prefix = cidr.split("/")
+        a, b, c, d = map(int, ip.split("."))
+        n = (a << 24) | (b << 16) | (c << 8) | d
+        size = 2 ** (32 - int(prefix))
+        last = n + size - 1
+        parts = [str((last >> s) & 255) for s in (24, 16, 8, 0)]
+        return [ip, ".".join(parts), size - 5]

@@ -10,9 +10,9 @@ minutes: 6
 prereqs: [os-m3-race-conditions]
 legacy_ids: [os-mutex]
 sources:
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 28 (Locks)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 28 (Locks) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-- title: Python docs, threading (Lock objects)
+- title: 'Python docs, threading (Lock objects) (read 18 Dec 2026)'
   url: https://docs.python.org/3/library/threading.html
 
 question: You've found a race on a shared counter. How do you make a block of code run by only one thread at a time, without making the whole program single-threaded?
@@ -114,8 +114,132 @@ deck:
     answer: A lock the same thread can acquire again without deadlocking itself, counting how many times it must release. Python's `threading.RLock` is one. It's useful when a locked function calls another function that takes the same lock.
 
 resources:
-- title: Python docs, threading (Lock objects)
+- title: 'Python docs, threading (Lock objects) (read 18 Dec 2026)'
   url: https://docs.python.org/3/library/threading.html
   kind: docs
   level: builder
   minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: the shared counter, locked
+  story:
+    label: illustrative
+    text: |-
+      This is the race from the last lesson, with a lock around the critical section. Two threads each run lock, read, add, write, unlock on a counter of 5, and they take turns step by step.
+
+      With the lock, a thread that finds it taken sleeps and tries again on its next turn. The turn order is written out by hand; this is a model, not `threading.Lock`.
+  goal: Run the same turn order with and without a lock, and count the updates and the waits.
+  code: |-
+    STEPS = ["lock", "read", "add", "write", "unlock"]
+
+    def run(order, use_lock):
+        count, local, owner, waits = 5, {}, None, 0
+        todo = {"A": list(STEPS), "B": list(STEPS)}
+        for who in order:
+            if not todo[who]:
+                continue
+            step = todo[who][0]
+            if step == "lock" and use_lock and owner:
+                waits += 1              # sleeps until unlock
+                continue
+            todo[who].pop(0)
+            if step == "lock" and use_lock:
+                owner = who
+            elif step == "unlock" and use_lock:
+                owner = None
+            elif step == "read":
+                local[who] = count
+            elif step == "add":
+                local[who] += 1
+            elif step == "write":
+                count = local[who]
+        return [count, waits]
+
+    def main():
+        order = list("ABABABABAB") + list("BBBBB")
+        return [run(order, False), run(order, True)]
+  walkthrough:
+  - line: 11
+    note: B finds the lock taken. It waits instead of reading a value A is about to change.
+  - line: 15
+    note: Only one thread can own the lock. Everything until unlock runs as one block.
+  - line: 17
+    note: Unlock lets the waiting thread in, and it reads the value A wrote.
+  - line: 28
+    note: 'Without the lock: 6, an update lost. With it: 7, after B waited 4 turns.'
+practice_scenario:
+  domain: a token cache
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's token story. Requests take one lock in the order they arrive, and each holds it for a while. One holder makes a network call inside the lock that takes 10 seconds.
+
+      The team's estimate says each request waits only for the one just before it.
+  task: |-
+    Write `lock_waits(hold_times)`. Requests reach the lock at the same moment, in list order, and each holds it for `hold_times[i]` seconds once it gets it.
+
+    Return how long each request waits before it gets the lock.
+  function:
+    name: lock_waits
+    params:
+    - hold_times
+  starter: |-
+    def lock_waits(hold_times):
+        waits = []
+        for i in range(len(hold_times)):
+            if i == 0:
+                waits.append(0)
+            else:
+                waits.append(hold_times[i - 1])
+        return waits
+  tests:
+  - name: a slow call inside the lock
+    args:
+    - - 10
+      - 1
+      - 1
+    expected:
+    - 0
+    - 10
+    - 11
+  - name: short holds
+    args:
+    - - 1
+      - 1
+      - 1
+      - 1
+    expected:
+    - 0
+    - 1
+    - 2
+    - 3
+  - name: one request
+    args:
+    - - 5
+    expected:
+    - 0
+  - name: the slow holder is last
+    args:
+    - - 1
+      - 1
+      - 10
+    expected:
+    - 0
+    - 1
+    - 2
+  - name: nobody
+    args:
+    - []
+    expected: []
+  hints:
+  - A request waits for everyone ahead of it, not just the one before.
+  - Keep a running total of the hold times so far.
+  solution: |-
+    def lock_waits(hold_times):
+        waits, clock = [], 0
+        for hold in hold_times:
+            waits.append(clock)
+            clock += hold
+        return waits

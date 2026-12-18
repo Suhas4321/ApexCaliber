@@ -9,11 +9,11 @@ position: 4
 minutes: 7
 prereqs: [os-m1-signals, os-m6-file-descriptors]
 sources:
-- title: Linux man-pages, ps(1)
+- title: 'Linux man-pages, ps(1) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man1/ps.1.html
-- title: Linux man-pages, lsof(8)
+- title: 'Linux man-pages, lsof(8) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man8/lsof.8.html
-- title: Linux man-pages, ss(8)
+- title: 'Linux man-pages, ss(8) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man8/ss.8.html
 
 question: Your laptop fan is screaming, or the server's CPU graph is pinned at 100%. Then you try to restart your API and get "Address already in use". How do you find the culprit in each case?
@@ -115,13 +115,119 @@ deck:
     answer: The CPU is idle but waiting for disk I/O to finish. The bottleneck is storage, not computation, so look at `iostat` and which process is reading or writing heavily.
 
 resources:
-- title: MIT, The Missing Semester (Lecture 1, the shell)
+- title: 'Missing Semester, "Lecture 1: Course Overview + Introduction to the Shell" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=MSgoeuMqUmU
   kind: video
   level: beginner
   minutes: 75
-- title: Linux man-pages, lsof(8)
+- title: 'Linux man-pages, lsof(8) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man8/lsof.8.html
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a pinned CPU and a busy port
+  story:
+    label: illustrative
+    text: |-
+      These are the lesson's two problems on one machine: a runaway `worker.py` pins the CPU, and an old API copy still holds port 8000. The process list is made up.
+
+      The program does what `ps aux --sort=-%cpu`, `lsof -i :8000` and `kill` do: sort by CPU, find who holds the port, then ask it to stop and, if it ignores SIGTERM, force it.
+  goal: Find the CPU hog and the port holder in a process list, then stop the holder with SIGTERM and SIGKILL.
+  code: |-
+    PROCS = [
+        {"pid": 812, "cmd": "uvicorn", "cpu": 2.0, "port": 8000,
+         "handles_term": False},
+        {"pid": 901, "cmd": "worker.py", "cpu": 97.0, "port": None,
+         "handles_term": True},
+        {"pid": 77, "cmd": "sshd", "cpu": 0.1, "port": 22,
+         "handles_term": True},
+    ]
+
+    def kill(procs, pid, sig):
+        proc = next(p for p in procs if p["pid"] == pid)
+        if sig == 9 or proc["handles_term"]:
+            procs.remove(proc)        # SIGKILL cannot be caught
+            return f"{pid} gone"
+        return f"{pid} still running"
+
+    def main():
+        hog = sorted(PROCS, key=lambda p: -p["cpu"])[0]["cmd"]
+        holder = [p["pid"] for p in PROCS if p["port"] == 8000]
+        procs = list(PROCS)
+        pid = holder[0]
+        steps = [kill(procs, pid, 15), kill(procs, pid, 9)]
+        return [hog, holder, steps]
+  walkthrough:
+  - line: 13
+    note: SIGKILL always ends the process. SIGTERM ends it only if it handles the signal and exits.
+  - line: 18
+    note: Sorting by CPU puts the runaway worker first, as ps does with --sort=-%cpu.
+  - line: 19
+    note: 'lsof -i :8000 answers "who holds this port": PID 812.'
+  - line: 22
+    note: Try SIGTERM first. This copy ignores it, so SIGKILL is the last resort.
+practice_scenario:
+  domain: ps output in a script
+  story:
+    label: illustrative
+    text: |-
+      A script reads `ps aux` lines and reports the process using the most CPU or memory. The values arrive as text, like `"9.5"` and `"12.0"`.
+
+      The team's script compares the text itself, so `"9.5"` beats `"12.0"`.
+  task: |-
+    Write `hungriest(rows, column)`. Each row is a string `"USER PID %CPU %MEM COMMAND"`, separated by spaces, and `column` is `"cpu"` or `"mem"`.
+
+    Return the PID (as an int) of the row with the highest value in that column. Return 0 if there are no rows.
+  function:
+    name: hungriest
+    params:
+    - rows
+    - column
+  starter: |-
+    def hungriest(rows, column):
+        index = 2 if column == "cpu" else 3
+        best_pid, best = 0, ""
+        for row in rows:
+            parts = row.split()
+            if parts[index] > best:
+                best_pid, best = int(parts[1]), parts[index]
+        return best_pid
+  tests:
+  - name: 12.0 beats 9.5
+    args:
+    - - asha 101 9.5 1.0 a.py
+      - asha 102 12.0 2.0 b.py
+    - cpu
+    expected: 102
+  - name: by memory
+    args:
+    - - asha 101 9.5 30.0 a.py
+      - asha 102 12.0 4.5 b.py
+    - mem
+    expected: 101
+  - name: one row
+    args:
+    - - root 1 0.0 0.1 systemd
+    - cpu
+    expected: 1
+  - name: no rows
+    args:
+    - []
+    - cpu
+    expected: 0
+  hints:
+  - Text compares character by character, so "9" sorts after "1".
+  - Turn the value into a number with `float()` before comparing.
+  solution: |-
+    def hungriest(rows, column):
+        index = 2 if column == "cpu" else 3
+        best_pid, best = 0, -1.0
+        for row in rows:
+            parts = row.split()
+            if float(parts[index]) > best:
+                best_pid, best = int(parts[1]), float(parts[index])
+        return best_pid

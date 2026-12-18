@@ -9,9 +9,9 @@ position: 5
 minutes: 7
 prereqs: [os-m6-inodes-links, os-m5-oom-and-leaks]
 sources:
-- title: Linux man-pages, df(1)
+- title: 'Linux man-pages, df(1) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man1/df.1.html
-- title: Brendan Gregg, Linux Performance
+- title: 'Brendan Gregg, "Linux Performance" (read 18 Dec 2026)'
   url: https://www.brendangregg.com/linuxperf.html
 
 question: Suddenly your API can't write logs, the database refuses inserts, and even `git pull` fails with "No space left on device". Where did the disk go?
@@ -109,13 +109,148 @@ deck:
     answer: "`df` asks the file system how many blocks are used; `du` adds up the files it can find by name. Deleted-but-open files, and files hidden under a mount point, are counted by `df` but not `du`."
 
 resources:
-- title: Brendan Gregg, Linux Performance
+- title: 'Brendan Gregg, "Linux Performance" (read 18 Dec 2026)'
   url: https://www.brendangregg.com/linuxperf.html
   kind: article
   level: builder
   minutes: 20
-- title: Linux man-pages, df(1)
+- title: 'Linux man-pages, df(1) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man1/df.1.html
   kind: docs
   level: builder
   minutes: 5
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a full root disk
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's Sunday outage, made small. A folder tree with sizes in GB stands in for the disk, and the program does what `du -sh /var/* | sort -h` does by hand: find the biggest folder, then go one level deeper.
+
+      It also shows the deleted-but-open trap: a 5 GB log was deleted while a process still held it open. The sizes are made up.
+  goal: Walk down to the biggest folder like repeated du runs, and see why df and du can disagree.
+  code: |-
+    TREE = {"var": {"log": {"app": 38, "nginx": 1},
+                    "lib": {"postgresql": 6}},
+            "home": {"asha": 2}}          # sizes in GB
+
+    def size(node):
+        if isinstance(node, int):
+            return node
+        return sum(size(child) for child in node.values())
+
+    def drill(tree, path=""):
+        name = max(tree, key=lambda n: size(tree[n]))
+        path, node = path + "/" + name, tree[name]
+        if isinstance(node, int):
+            return [path, node]
+        return drill(node, path)            # one level deeper
+
+    def main():
+        deleted_but_open = 5          # still held by a process
+        du_total = size(TREE)
+        df_used = du_total + deleted_but_open
+        return [drill(TREE), du_total, df_used]
+  walkthrough:
+  - line: 8
+    note: A folder's size is the sum of everything under it, which is what du adds up.
+  - line: 11
+    note: 'At each level, follow the biggest folder: the culprit is at the bottom of the list.'
+  - line: 15
+    note: Repeat one level deeper until you reach the files themselves.
+  - line: 20
+    note: df counts the deleted file's space until the process closes it; du cannot see it.
+practice_scenario:
+  domain: a build server's disk
+  story:
+    label: illustrative
+    text: |-
+      A build server is filling up, and the on-call engineer has a list of files with their sizes. They want what `du -sh /*/* | sort -rh` would show: each folder at a given depth with its total.
+
+      The team's helper lists the files one by one instead of adding them up per folder.
+  task: |-
+    Write `du_level(files, depth)`. Each file is `[path, mb]`, with paths like `"/var/log/app.log"`. The folder of a file at `depth` is its first `depth` path parts, like `"/var/log"` for depth 2.
+
+    Return `[folder, total_mb]` pairs for every folder at that depth, biggest first (ties in name order). Ignore files with fewer than `depth` folders above them.
+  function:
+    name: du_level
+    params:
+    - files
+    - depth
+  starter: |-
+    def du_level(files, depth):
+        out = []
+        for path, mb in files:
+            parts = path.strip("/").split("/")
+            if len(parts) > depth:
+                out.append(["/" + "/".join(parts[:depth]), mb])
+        return sorted(out, key=lambda p: (-p[1], p[0]))
+  tests:
+  - name: two logs in one folder
+    args:
+    - - - /var/log/a.log
+        - 30
+      - - /var/log/b.log
+        - 8
+      - - /var/lib/db
+        - 6
+    - 2
+    expected:
+    - - /var/log
+      - 38
+    - - /var/lib
+      - 6
+  - name: top level
+    args:
+    - - - /var/log/a.log
+        - 30
+      - - /home/asha/x
+        - 2
+    - 1
+    expected:
+    - - /var
+      - 30
+    - - /home
+      - 2
+  - name: a tie goes by name
+    args:
+    - - - /b/x
+        - 5
+      - - /a/y
+        - 5
+    - 1
+    expected:
+    - - /a
+      - 5
+    - - /b
+      - 5
+  - name: files too shallow are skipped
+    args:
+    - - - /top.txt
+        - 9
+      - - /var/log/a
+        - 1
+    - 2
+    expected:
+    - - /var/log
+      - 1
+  - name: no files
+    args:
+    - []
+    - 1
+    expected: []
+  hints:
+  - Several files share one folder, so their sizes must be added together.
+  - Use a dict from folder to total, then sort its items.
+  solution: |-
+    def du_level(files, depth):
+        totals = {}
+        for path, mb in files:
+            parts = path.strip("/").split("/")
+            if len(parts) > depth:
+                folder = "/" + "/".join(parts[:depth])
+                totals[folder] = totals.get(folder, 0) + mb
+        pairs = [[folder, mb] for folder, mb in totals.items()]
+        return sorted(pairs, key=lambda p: (-p[1], p[0]))

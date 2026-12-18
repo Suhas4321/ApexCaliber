@@ -9,9 +9,9 @@ position: 5
 minutes: 7
 prereqs: [net-m1-cidr-subnets, net-m1-nat]
 sources:
-- title: AWS VPC — How Amazon VPC works
+- title: 'AWS VPC User Guide, "How Amazon VPC works" (read 18 Dec 2026)'
   url: https://docs.aws.amazon.com/vpc/latest/userguide/how-it-works.html
-- title: AWS VPC — Subnet sizing
+- title: 'AWS VPC User Guide, "Subnet CIDR blocks" (read 18 Dec 2026)'
   url: https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html
 
 question: "You launch a PostgreSQL database and an application load balancer in the cloud. How do you ensure browsers can reach the load balancer, your app can download OS updates, and nobody on the internet can even send a packet to your database?"
@@ -131,12 +131,12 @@ deck:
     answer: Private instances in the surviving healthy AZ lose all outbound internet access until a route table is updated; high-availability VPCs deploy one NAT Gateway per Availability Zone.
 
 resources:
-- title: AWS VPC — How Amazon VPC works
+- title: 'AWS VPC User Guide, "How Amazon VPC works" (read 18 Dec 2026)'
   url: https://docs.aws.amazon.com/vpc/latest/userguide/how-it-works.html
   kind: docs
   level: builder
   minutes: 25
-- title: AWS VPC — Subnet sizing
+- title: 'AWS VPC User Guide, "Subnet CIDR blocks" (read 18 Dec 2026)'
   url: https://docs.aws.amazon.com/vpc/latest/userguide/subnet-sizing.html
   kind: docs
   level: builder
@@ -151,3 +151,126 @@ deeper:
     - **AWS**: VPC is regional; subnets live inside one Availability Zone; **Internet Gateway** and a managed **NAT Gateway**.
     - **GCP**: VPC is global across regions; subnets are regional; **Cloud NAT** serves private instances without requiring a dedicated public-subnet appliance.
     - **Azure**: called a **Virtual Network (VNet)** with **Azure NAT Gateway**; private subnets historically allowed default outbound SNAT unless explicitly locked down.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a test database with a public IP
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's VPC: a public subnet whose default route goes to the internet gateway, and a private one whose default route goes to the NAT gateway. The lesson's story put Postgres in the default (public) subnet with a public IP.
+
+      The program asks who can reach a host, and where its outbound traffic goes, from its subnet's route table.
+  goal: Use each subnet's route table to decide if the internet can reach a host and how the host gets out.
+  code: |-
+    ROUTES = {
+        "public": {"10.0.0.0/16": "local", "0.0.0.0/0": "igw"},
+        "private": {"10.0.0.0/16": "local", "0.0.0.0/0": "nat"},
+    }
+
+    def inbound_from_internet(host):
+        via = ROUTES[host["subnet"]]["0.0.0.0/0"]
+        return via == "igw" and host["public_ip"]
+
+    def outbound(host):
+        via = ROUTES[host["subnet"]]["0.0.0.0/0"]
+        if via == "nat":
+            return "out through the NAT gateway"
+        if host["public_ip"]:
+            return "out through the internet gateway"
+        return "no way out"
+
+    def main():
+        hosts = {
+            "test db": {"subnet": "public", "public_ip": True},
+            "api pod": {"subnet": "private", "public_ip": False},
+            "lb": {"subnet": "public", "public_ip": True},
+        }
+        return {name: [inbound_from_internet(h), outbound(h)]
+                for name, h in hosts.items()}
+  walkthrough:
+  - line: 8
+    note: The internet can start a connection only to a host with a public IP in a subnet routed to the internet gateway.
+  - line: 12
+    note: 'A private subnet''s default route goes to the NAT gateway: out for updates, never in.'
+  - line: 20
+    note: The test database sits where the load balancer belongs, so bots can reach port 5432.
+  - line: 24
+    note: Only the load balancer should be reachable. The api pod still gets out, through NAT.
+practice_scenario:
+  domain: checking a VPC layout
+  story:
+    label: illustrative
+    text: |-
+      A review script flags risky hosts in a VPC layout. A database should never be reachable from the internet, and a host in a private subnet should have no public IP at all.
+
+      The team's script only looks at whether the host has a public IP.
+  task: |-
+    Write `risks(hosts, routes)`. `routes` maps each subnet to the target of its `0.0.0.0/0` route: `"igw"` or `"nat"`. Each host is `[name, role, subnet, has_public_ip]`.
+
+    Flag `"db reachable"` for a `db` host with a public IP in an `igw` subnet, and `"public ip in private subnet"` for any public IP in a `nat` subnet. Return `[name, flag]` pairs in host order.
+  function:
+    name: risks
+    params:
+    - hosts
+    - routes
+  starter: |-
+    def risks(hosts, routes):
+        out = []
+        for name, role, subnet, public in hosts:
+            if public:
+                out.append([name, "db reachable"])
+        return out
+  tests:
+  - name: the story
+    args:
+    - - - pg
+        - db
+        - default
+        - true
+      - - lb
+        - lb
+        - default
+        - true
+    - default: igw
+    expected:
+    - - pg
+      - db reachable
+  - name: private subnet, public IP
+    args:
+    - - - api
+        - app
+        - priv
+        - true
+    - priv: nat
+    expected:
+    - - api
+      - public ip in private subnet
+  - name: a safe layout
+    args:
+    - - - lb
+        - lb
+        - pub
+        - true
+      - - pg
+        - db
+        - priv
+        - false
+    - pub: igw
+      priv: nat
+    expected: []
+  hints:
+  - Look up the subnet's route before deciding.
+  - A load balancer with a public IP in a public subnet is expected, not a risk.
+  solution: |-
+    def risks(hosts, routes):
+        out = []
+        for name, role, subnet, public in hosts:
+            if not public:
+                continue
+            if routes[subnet] == "nat":
+                out.append([name, "public ip in private subnet"])
+            elif role == "db":
+                out.append([name, "db reachable"])
+        return out

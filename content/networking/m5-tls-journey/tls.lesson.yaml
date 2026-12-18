@@ -11,11 +11,11 @@ minutes: 8
 prereqs: [net-m4-http-wire]
 as_of: "2026-12"
 sources:
-- title: RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3
+- title: 'RFC 8446, "The Transport Layer Security (TLS) Protocol Version 1.3" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc8446
-- title: RFC 10024 — Post-Quantum Hybrid Key Exchange in TLS 1.3
+- title: 'RFC 10024, "Post-Quantum Traditional (PQ/T) Hybrid Key Agreement Mechanisms for TLS 1.3" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc10024
-- title: Let's Encrypt FAQ
+- title: 'Let''s Encrypt, "FAQ" (read 18 Dec 2026)'
   url: https://letsencrypt.org/docs/faq/
 
 question: "Your laptop and a bank server meet for the first time on public café Wi-Fi. Everyone nearby can sniff every packet. How do two strangers agree on a secret encryption key without ever sending that key over the air?"
@@ -141,12 +141,12 @@ deck:
     answer: Sharing encrypted session ticket keys across the edge fleet lets any proxy instance resume a returning client's PSK without holding per-connection state in RAM.
 
 resources:
-- title: RFC 8446 — TLS 1.3
+- title: 'RFC 8446, "The Transport Layer Security (TLS) Protocol Version 1.3" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc8446
   kind: docs
   level: advanced
   minutes: 45
-- title: Let's Encrypt FAQ
+- title: 'Let''s Encrypt, "FAQ" (read 18 Dec 2026)'
   url: https://letsencrypt.org/docs/faq/
   kind: docs
   level: beginner
@@ -161,3 +161,100 @@ deeper:
     1. **Early Secret** feeds optional 0-RTT resumption keys from a Pre-Shared Key (or zeros on a fresh handshake).
     2. **Handshake Secret** mixes in the ephemeral Diffie-Hellman secret to encrypt server and client authentication messages.
     3. **Master Secret** generates the final **Application Traffic Keys** used for HTTP bytes, separating key scopes completely so neither side reuses a single monolithic master secret.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: 0-RTT and a replayed checkout
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's 0-RTT story. With 0-RTT, a returning client sends its request with the first flight, under keys from an old ticket. The server cannot tell a first copy from a replayed one.
+
+      The program counts round trips before data and replays one early `POST /charge`. A server that accepts early data only for safe methods stops the double charge.
+  goal: Count round trips for TCP + TLS 1.2, TLS 1.3 and 0-RTT, then replay an early POST against two server policies.
+  code: |-
+    def rtts_before_data(tls):
+        tcp = 1
+        return tcp + {"1.2": 2, "1.3": 1, "0-RTT": 0}[tls]
+
+    def server(early, policy, charges):
+        for method, path in early:
+            if policy == "safe only" and method != "GET":
+                continue                    # wait for handshake
+            if path == "/charge":
+                charges.append(path)
+        return len(charges)
+
+    def main():
+        rtts = {v: rtts_before_data(v)
+                for v in ["1.2", "1.3", "0-RTT"]}
+        first = [("POST", "/charge")]
+        replay = first + first              # an attacker resends it
+        return {"round trips": rtts,
+                "accept all": server(replay, "accept all", []),
+                "safe only": server(replay, "safe only", [])}
+  walkthrough:
+  - line: 3
+    note: TLS 1.2 costs two round trips, 1.3 one, and 0-RTT none, on top of TCP's one.
+  - line: 7
+    note: Refusing early POSTs makes them wait for the full handshake, which a replay cannot finish.
+  - line: 17
+    note: The early data is just bytes on the wire; anyone who saw them can send them again.
+  - line: 19
+    note: 'Accepting everything charges twice. Safe only: no early charges at all.'
+practice_scenario:
+  domain: choosing a cipher suite
+  story:
+    label: illustrative
+    text: |-
+      In the ClientHello, the client lists the TLS 1.3 cipher suites it supports. The server picks one, using its own order of preference.
+
+      The team's server takes the client's first choice even when the server does not support it.
+  task: |-
+    Write `choose_suite(client, server)`. Both are lists of suite names; `server` is in the server's order of preference.
+
+    Return the first suite in `server` that the client also offers, or `"handshake_failure"` if they share none.
+  function:
+    name: choose_suite
+    params:
+    - client
+    - server
+  starter: |-
+    def choose_suite(client, server):
+        if client:
+            return client[0]
+        return "handshake_failure"
+  tests:
+  - name: server's preference wins
+    args:
+    - - TLS_AES_128_GCM_SHA256
+      - TLS_CHACHA20_POLY1305_SHA256
+    - - TLS_CHACHA20_POLY1305_SHA256
+      - TLS_AES_128_GCM_SHA256
+    expected: TLS_CHACHA20_POLY1305_SHA256
+  - name: only one shared
+    args:
+    - - TLS_AES_256_GCM_SHA384
+      - TLS_AES_128_GCM_SHA256
+    - - TLS_AES_128_GCM_SHA256
+    expected: TLS_AES_128_GCM_SHA256
+  - name: nothing shared
+    args:
+    - - TLS_AES_256_GCM_SHA384
+    - - TLS_AES_128_GCM_SHA256
+    expected: handshake_failure
+  - name: an empty hello
+    args:
+    - []
+    - - TLS_AES_128_GCM_SHA256
+    expected: handshake_failure
+  hints:
+  - Loop over the server's list, not the client's.
+  - Return the first one that is `in client`.
+  solution: |-
+    def choose_suite(client, server):
+        for suite in server:
+            if suite in client:
+                return suite
+        return "handshake_failure"

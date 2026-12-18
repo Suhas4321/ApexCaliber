@@ -75,6 +75,14 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.50 OS and Networking retrofit, on its own onto main (18 Dec)
+
+- Owner chose (18 Dec) to merge only OS and Networking, not the whole Phase 8 stack (PRs 37 to 79 stay open, including 68 and 69 with open decisions). Branch `feat/os-net-retrofit` from `main` holds the 18 module commits of stacked PRs 80 to 97, minus their doc edits; OS and networking files are byte-identical to the stack tip.
+- OS m0 to m9: 39 tier A/B lessons to v3.1 (worked scenario with build-time trace + practice scenario), tier C only dated. Networking m0 to m7: 35 lessons to v3.1, tier C only dated. Tests in `backend/tests/test_os_net_retro.py`.
+- Rule 1: all 96 OS and 60 networking source URLs opened 18 Dec; titles set to page titles with "(read 18 Dec 2026)". Left undated: two dl.acm.org papers (HTTP 403) and the FHS 3.0 page (bot wall). Moved links updated: AWS Builders' Library, howdns.works, OpenSSL docs. RFC 8446 now says it is obsoleted by RFC 9846; lessons still cite 8446 (owner to decide).
+- Browser check (scratch DB, 390 px): all 74 changed lessons show worked scenario, trace player and practice; no page overflow; practice "Run tests" works. **Found:** on phones, long code lines in the worked-code box (`.la-row`, `curriculum.css`) wrap under the line number; shared component, older v3.1 lessons too. Not fixed here.
+- os-m7-choose-model fails prose_check on an existing real_life sentence (base also fails; left, owner rule 7z).
+
 ### 4.49 Pattern printing lesson reworked (18 Dec)
 
 Owner said the pattern lesson's code was not clear, and asked for 2-3 pattern examples, a variation task and a clue. Done in `content/dsa/m1-coding-round-basics/pattern-printing.lesson.yaml` (now format v3.1, 6 min):
@@ -536,3 +544,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 18 Dec 2026 · Claude · TAG-1 built: lesson card + Lessons chip on DSA questions, "<Topic> starts here" on /practice, "New idea" line in sets, "I know this" state (table `lesson_known`, migration 0002), DSA lesson lock removed (owner yes). Set refreshers left as they are (spoiler-free). Browser-checked on scratch DB (§4.48).
 - 18 Dec 2026 · Claude · Pattern printing lesson reworked: nested-loop code, 3 example patterns, v3.1 worked scenario (upside-down pyramid) + staircase practice with hints. All checks ok, browser 1440/390 (§4.49).
 - 18 Dec 2026 · Claude · Pushed `feat/problem-lesson-tags` (TAG-1 + pattern lesson) to GitHub (owner yes). No PR yet, not merged.
+- 18 Dec 2026 · Claude · OS (m0 to m9) and Networking (m0 to m7) retrofit put onto `main` on its own (owner chose this over merging PRs 37 to 97): branch `feat/os-net-retrofit`, 18 module commits, docs here. Browser check of 74 lessons done; phone code-box wrap bug noted (§4.50).

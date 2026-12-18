@@ -11,9 +11,9 @@ minutes: 7
 prereqs: [net-m2-ports-sockets]
 legacy_ids: [net-transport]
 sources:
-- title: High Performance Browser Networking (Ilya Grigorik)
+- title: 'Ilya Grigorik, "High Performance Browser Networking" (read 18 Dec 2026)'
   url: https://hpbn.co/
-- title: Beej's Guide to Network Programming
+- title: 'Beej, "Beej''s Guide to Network Programming" (read 18 Dec 2026)'
   url: https://beej.us/guide/bgnet/
 
 question: You are on a video call when your Wi-Fi drops one packet. Your friend's voice skips for a tiny blink and keeps going. Why doesn't a video call pause for half a second to resend that old syllable the way an HTTP API download does?
@@ -133,12 +133,12 @@ deck:
     answer: Normal small queries finish in one round trip over UDP without handshake delay; if a reply is too big (truncated) or needs a large zone transfer, DNS retries cleanly over TCP.
 
 resources:
-- title: High Performance Browser Networking (Ilya Grigorik)
+- title: 'Ilya Grigorik, "High Performance Browser Networking" (read 18 Dec 2026)'
   url: https://hpbn.co/
   kind: article
   level: builder
   minutes: 45
-- title: Beej's Guide to Network Programming
+- title: 'Beej, "Beej''s Guide to Network Programming" (read 18 Dec 2026)'
   url: https://beej.us/guide/bgnet/
   kind: docs
   level: beginner
@@ -151,3 +151,113 @@ deeper:
     When your Python code calls `sock.send(b"hello")` and `sock.send(b"world")` on **UDP**, the receiver reads two separate datagrams (`b"hello"` then `b"world"`). If your buffer is too short, excess bytes in a UDP datagram are truncated.
 
     On **TCP**, two `send()` calls can arrive merged into one `b"helloworld"` read or split mid-word into `b"hel"` and `b"loworld"`. That is why TCP protocols like HTTP add explicit boundaries (`\r\n\r\n`, `Content-Length`) on top of the byte stream.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a multiplayer game on a lossy phone
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's game story. Position updates leave every 50 ms, and the one sent at 50 ms is lost. TCP must deliver in order, so every later update waits until the resend arrives at 300 ms.
+
+      UDP just delivers what arrives. The program lists when the game sees each update, and the longest freeze.
+  goal: Compare when updates reach the game over TCP and over UDP after one loss, and find the longest freeze.
+  code: |-
+    TICKS = [0, 50, 100, 150, 200, 250]     # ms when each is sent
+
+    def tcp_seen(lost, resent_at):
+        seen = []
+        for t in TICKS:
+            if t < lost:
+                seen.append(t)
+            else:
+                seen.append(max(t, resent_at))  # waits in order
+        return seen
+
+    def udp_seen(lost):
+        return [t for t in TICKS if t != lost]  # just skip it
+
+    def longest_freeze(seen):
+        gaps = [b - a for a, b in zip(seen, seen[1:])]
+        return max(gaps)
+
+    def main():
+        tcp, udp = tcp_seen(50, 300), udp_seen(50)
+        return {"tcp": [tcp, longest_freeze(tcp)],
+                "udp": [udp, longest_freeze(udp)]}
+  walkthrough:
+  - line: 9
+    note: TCP hands bytes over in order, so updates that already arrived wait behind the lost one.
+  - line: 13
+    note: 'UDP has no order to keep: the lost update is simply gone.'
+  - line: 16
+    note: The freeze is the longest time between two updates the player sees.
+  - line: 21
+    note: 'TCP: a 300 ms freeze, then five updates at once. UDP: 100 ms, then smooth.'
+practice_scenario:
+  domain: applying only the newest position
+  story:
+    label: illustrative
+    text: |-
+      Over UDP, an old position can arrive after a newer one. The game should ignore anything older than what it has already shown.
+
+      The team's client applies every datagram it gets, so a late one makes the player jump backwards.
+  task: |-
+    Write `shown(datagrams)`. Each datagram is `[seq, position]`, in arrival order. Apply a datagram only if its `seq` is higher than every `seq` applied before.
+
+    Return the positions applied, in order.
+  function:
+    name: shown
+    params:
+    - datagrams
+  starter: |-
+    def shown(datagrams):
+        return [pos for seq, pos in datagrams]
+  tests:
+  - name: a late one is skipped
+    args:
+    - - - 1
+        - A
+      - - 3
+        - C
+      - - 2
+        - B
+      - - 4
+        - D
+    expected:
+    - A
+    - C
+    - D
+  - name: in order
+    args:
+    - - - 1
+        - A
+      - - 2
+        - B
+    expected:
+    - A
+    - B
+  - name: a duplicate
+    args:
+    - - - 1
+        - A
+      - - 1
+        - A
+    expected:
+    - A
+  - name: nothing arrived
+    args:
+    - []
+    expected: []
+  hints:
+  - Remember the highest `seq` applied so far.
+  - Start that number below any real `seq`, such as -1.
+  solution: |-
+    def shown(datagrams):
+        newest, out = -1, []
+        for seq, pos in datagrams:
+            if seq > newest:
+                out.append(pos)
+                newest = seq
+        return out

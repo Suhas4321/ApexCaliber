@@ -9,9 +9,9 @@ position: 4
 minutes: 7
 prereqs: [net-m6-proxies]
 sources:
-- title: MDN — HTTP caching
+- title: 'MDN, "HTTP caching" (read 18 Dec 2026)'
   url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching
-- title: RFC 9111 — HTTP Caching
+- title: 'RFC 9111, "HTTP Caching" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc9111
 
 question: "Your servers run in Virginia, yet half your users browse from Tokyo and London. Even before your app writes one line of code, crossing the ocean takes 150 ms per round trip. How do edge servers answer in 15 ms?"
@@ -128,12 +128,12 @@ deck:
     answer: Use short `s-maxage` (or `stale-while-revalidate`), surrogate keys (cache tags) to purge exact groups via CDN API, and keep browser `max-age` low (`0` or `no-cache`).
 
 resources:
-- title: MDN — HTTP caching
+- title: 'MDN, "HTTP caching" (read 18 Dec 2026)'
   url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching
   kind: docs
   level: beginner
   minutes: 25
-- title: RFC 9111 — HTTP Caching
+- title: 'RFC 9111, "HTTP Caching" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc9111
   kind: docs
   level: advanced
@@ -146,3 +146,111 @@ deeper:
     Even with a short TTL (`s-maxage=60`), the unfortunate visitor who arrives at second `61` pays the full origin round-trip delay while waiting for a fresh fetch.
 
     Adding `Cache-Control: s-maxage=60, stale-while-revalidate=300` lets the CDN reply instantly with the slightly stale `61`-second-old copy while asynchronously fetching an updated copy from your origin in the background for the next user.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: an account page served to strangers
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's story: `/account` was sent with `Cache-Control: public, max-age=300`, and the CDN cached it by URL alone. The next user got the first user's page.
+
+      The program models one edge cache that keys by URL and obeys `public`, `private` and `no-store`. Users and times are made up.
+  goal: Run three users through an edge cache, with /account marked public and then private, no-store.
+  code: |-
+    def edge(cache, url, user, now, cache_control):
+        hit = cache.get(url)          # the key is the URL only
+        if hit and now < hit["until"]:
+            return hit["body"] + " (from cache)"
+        body = f"{url} for {user}"          # ask the origin
+        shared = "public" in cache_control
+        if shared and "no-store" not in cache_control:
+            age = int(cache_control.split("max-age=")[1])
+            cache[url] = {"body": body, "until": now + age}
+        return body
+
+    def main():
+        bad = "public, max-age=300"
+        good = "private, no-store"
+        out = {}
+        for name, cc in [("public", bad), ("private", good)]:
+            cache = {}
+            out[name] = [edge(cache, "/account", u, t, cc)
+                         for u, t in [("ann", 0), ("bo", 10),
+                                      ("cy", 400)]]
+        return out
+  walkthrough:
+  - line: 2
+    note: 'The cache key is the URL alone: it knows nothing about who is asking.'
+  - line: 6
+    note: public lets a shared cache keep the response; private or no-store forbid it.
+  - line: 9
+    note: Kept for max-age seconds, then the edge asks the origin again.
+  - line: 16
+    note: 'Public: bo gets ann''s account. Private, no-store: everyone gets their own.'
+practice_scenario:
+  domain: building a cache key
+  story:
+    label: illustrative
+    text: |-
+      A CDN's cache key decides which requests share a cached copy. With `Vary: Accept-Encoding`, a gzip copy and a brotli copy are stored apart. Query parameters can be listed to ignore, like tracking tags.
+
+      The team's key is the raw URL, so `?utm_source=mail` makes a new copy for every campaign.
+  task: |-
+    Write `cache_key(url, headers, vary, ignore)`. Drop query parameters whose names are in `ignore`, and sort the rest by name. Then add `name=value` for each header named in `vary`, in `vary`'s order, using `"-"` if the header is missing.
+
+    Join the path, the query (after `?`, joined by `&`, only if any is left) and the header parts with `"|"`.
+  function:
+    name: cache_key
+    params:
+    - url
+    - headers
+    - vary
+    - ignore
+  starter: |-
+    def cache_key(url, headers, vary, ignore):
+        return url
+  tests:
+  - name: tracking dropped
+    args:
+    - /pricing.json?utm_source=mail&v=2
+    - accept-encoding: br
+    - - accept-encoding
+    - - utm_source
+    expected: /pricing.json?v=2|accept-encoding=br
+  - name: params sorted
+    args:
+    - /a?b=1&a=2
+    - {}
+    - []
+    - []
+    expected: /a?a=2&b=1
+  - name: a missing header
+    args:
+    - /a
+    - {}
+    - - accept-encoding
+    - []
+    expected: /a|accept-encoding=-
+  - name: only tracking
+    args:
+    - /a?utm_source=x
+    - {}
+    - []
+    - - utm_source
+    expected: /a
+  hints:
+  - '`url.partition("?")` splits the path from the query.'
+  - Build a list of parts and join them with `"|"` at the end.
+  solution: |-
+    def cache_key(url, headers, vary, ignore):
+        path, _, query = url.partition("?")
+        params = [p for p in query.split("&") if p]
+        kept = sorted(p for p in params
+                      if p.split("=")[0] not in ignore)
+        first = path + ("?" + "&".join(kept) if kept else "")
+        parts = [first]
+        for name in vary:
+            parts.append(f"{name}={headers.get(name, '-')}")
+        return "|".join(parts)

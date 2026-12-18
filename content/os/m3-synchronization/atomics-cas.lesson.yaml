@@ -9,9 +9,9 @@ position: 5
 minutes: 7
 prereqs: [os-m3-mutex]
 sources:
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 28 (Locks, hardware support)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 28 (Locks, hardware support) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-- title: Core Dumped, "The 80's Algorithm to Avoid Race Conditions (and Why It Failed)"
+- title: 'Core Dumped, "The 80’s Algorithm to Avoid Race Conditions (and Why It Failed)" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=QAzuAn3nFGo
 
 question: Locks make threads sleep and wake, which costs time. For something as small as adding 1 to a counter, is there a way to be safe without a lock at all?
@@ -110,8 +110,127 @@ deck:
     answer: A value changes from A to B and back to A between your read and your CAS, so the CAS succeeds even though the state changed. It matters for lock-free structures that reuse memory; fixes include version counters alongside the value.
 
 resources:
-- title: Core Dumped, "The 80's Algorithm to Avoid Race Conditions (and Why It Failed)"
+- title: 'Core Dumped, "The 80’s Algorithm to Avoid Race Conditions (and Why It Failed)" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=QAzuAn3nFGo
   kind: video
   level: advanced
   minutes: 20
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a lock-free counter
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's example. The counter is 5, and threads A and B both read 5 before either writes. Each then tries compare-and-swap from 5 to 6.
+
+      The program is a model: a dict stands for one memory word, and `cas` stands for the CPU's single atomic instruction.
+  goal: Increment a shared counter twice with compare-and-swap, retrying when the value has changed.
+  code: |-
+    def cas(mem, expected, new):
+        """One atomic step: write new only if unchanged."""
+        if mem["value"] == expected:
+            mem["value"] = new
+            return True
+        return False
+
+    def main():
+        mem = {"value": 5}
+        a_seen = mem["value"]
+        b_seen = mem["value"]               # both read 5
+        log = [["A", cas(mem, a_seen, a_seen + 1)]]
+        log.append(["B", cas(mem, b_seen, b_seen + 1)])
+        while not log[-1][1]:               # B retries
+            b_seen = mem["value"]
+            log.append(["B", cas(mem, b_seen, b_seen + 1)])
+        return [mem["value"], log]
+  walkthrough:
+  - line: 3
+    note: CAS writes only if nobody changed the value since it was read.
+  - line: 12
+    note: A's CAS from 5 to 6 succeeds.
+  - line: 13
+    note: 'B''s CAS fails: the value is 6 now, not the 5 it read. Nothing is written.'
+  - line: 15
+    note: B reads again (6) and its CAS to 7 succeeds. No update lost, and nobody slept.
+practice_scenario:
+  domain: a customer record
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's support-desk story. Each save says which version of the record the agent opened. A save only goes through if the record is still at that version, like a CAS on the version number; then the version goes up by 1.
+
+      The team's code saves every edit, so the second agent silently overwrites the first.
+  task: |-
+    Write `save_all(version, edits)`. `version` is the record's current version, and each edit is `[agent, version_seen, change]`, in the order they are saved.
+
+    An edit whose `version_seen` equals the current version is `"saved"` and the version goes up by 1; any other edit gets `"reload"`. Return `[answers, version]`.
+  function:
+    name: save_all
+    params:
+    - version
+    - edits
+  starter: |-
+    def save_all(version, edits):
+        answers = []
+        for agent, seen, change in edits:
+            version += 1
+            answers.append("saved")
+        return [answers, version]
+  tests:
+  - name: the second agent must reload
+    args:
+    - 1
+    - - - asha
+        - 1
+        - phone
+      - - ben
+        - 1
+        - email
+    expected:
+    - - saved
+      - reload
+    - 2
+  - name: one after the other
+    args:
+    - 1
+    - - - asha
+        - 1
+        - phone
+      - - ben
+        - 2
+        - email
+    expected:
+    - - saved
+      - saved
+    - 3
+  - name: an old copy
+    args:
+    - 4
+    - - - asha
+        - 3
+        - phone
+    expected:
+    - - reload
+    - 4
+  - name: no edits
+    args:
+    - 7
+    - []
+    expected:
+    - []
+    - 7
+  hints:
+  - Compare the version the agent saw with the record's version now.
+  - A refused edit writes nothing, so the version stays the same.
+  solution: |-
+    def save_all(version, edits):
+        answers = []
+        for agent, seen, change in edits:
+            if seen == version:
+                version += 1
+                answers.append("saved")
+            else:
+                answers.append("reload")
+        return [answers, version]
