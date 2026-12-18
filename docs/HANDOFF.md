@@ -80,7 +80,9 @@
 Owner wants each question (Top 30/50/…, full roadmap, or opened directly) to show the lessons it needs, skippable. Agreed design (chat + voice, 18 Dec): on the question page a small side card shows **only if** the needed lessons are not done or skipped, with "Read lesson" and "I know this" (saved as a separate *known* state, not mastered); the question is never blocked; once done/skipped the card hides for good and a small "Lessons" chip stays in the question header. Lists get a "Trees start here" divider. Python basics are not tagged on every problem: the app follows plan.yaml prereqs.
 
 - **Step 1 done** (branch `feat/problem-lesson-tags`, not pushed): `content/dsa/problem_lessons.yaml` (197 problems), `scripts/validate_problem_lessons.py`, `backend/tests/test_problem_lessons.py`. 86 L05 warnings list where old interview-set refreshers differ.
-- **Next:** owner reviews the tags → mockups (card, chip, divider; desktop + phone, light + dark) → owner approves → build, and switch set refreshers to read from the tag file.
+- **Step 3 mockups done (18 Dec)**, owner said go to mockups (no reference round): `docs/ui/mockups/lesson-tags/` (open `index.html` via the `mockups` launch config, port 8091). Question page: state 1 side card (phone: strip under the title), state 2 "Lessons n/m" chip, state 3 chip open (popover / phone sheet); lists: "Trees start here" box, quiet line once done, thin divider in sets. Checked 1440 + 390 px, light + dark, no sideways scroll, phone buttons 44 px.
+- **Found:** the question page today has a hard lock ("Learn these first", `QuestionPage.tsx` ~line 612; server `_require_lessons` in `routers/questions.py` returns 409 for problems not in a set). It lists the whole prereq chain (11 lessons for contains-duplicate). The new card replaces it; needs owner yes.
+- **Next:** owner approves mockups (and the lock removal) and reviews tags → build.
 
 ### 4.12 Corner clock replaces the header chip (17 Dec)
 
@@ -514,3 +516,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 17 Dec 2026 · Claude · Corner clock (stopwatch + custom-minute timer, bottom right) replaces the header timer chip; background tracking kept. 232 frontend tests, tsc, build, lint 116 (same). Browser-checked 390 px + desktop. Merged to `main` (owner said implement and merge).
 - 18 Dec 2026 · Claude · Phone targets: every control on practice pages is 44 px at 390 px; fixed a crash when running any SQL problem (the step player got a table trace with no frames). `tsc` clean, 232 frontend tests pass (§4.47).
 - 18 Dec 2026 · Claude · TAG-1: lesson tags for all 197 DSA problems (`content/dsa/problem_lessons.yaml`) + check script L01-L05 + backend test; 0 errors, 86 refresher warnings. Branch `feat/problem-lesson-tags`. Waiting for owner tag review (§4.48).
+- 18 Dec 2026 · Claude · TAG-1 mockups in `docs/ui/mockups/lesson-tags/` (card, chip, popover/sheet, list divider; 1440/390, light/dark). Found the existing hard "Learn these first" lock; proposed replacing it. Waiting for owner approval (§4.48).
