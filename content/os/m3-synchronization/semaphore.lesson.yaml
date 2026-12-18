@@ -11,9 +11,9 @@ minutes: 7
 prereqs: [os-m3-mutex]
 legacy_ids: [os-semaphore]
 sources:
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 31 (Semaphores)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 31 (Semaphores) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-- title: Python docs, asyncio synchronization primitives (Semaphore)
+- title: 'Python docs, "Synchronization Primitives" (asyncio Semaphore) (read 18 Dec 2026)'
   url: https://docs.python.org/3/library/asyncio-sync.html
 
 question: An external API allows at most 5 requests at a time from you, and your service has 50 workers. How do you let exactly 5 through and make the rest wait?
@@ -118,8 +118,149 @@ deck:
     answer: Without ownership, any thread can release it, which hides bugs. It also can't support priority inheritance or recursive locking. Mutexes are the clearer, safer tool for protecting data.
 
 resources:
-- title: Nutshell, "Mutex vs Semaphore Explained"
+- title: 'Nutshell, "Mutex vs Semaphore Explained | Concurrency in a Nutshell" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=iwJt6hqWfTE
   kind: video
   level: builder
   minutes: 6
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: an API that allows 3 at once
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's limit, made small: 7 tasks call an API that allows 3 requests at a time, and each call takes 1 second.
+
+      A semaphore with 3 permits lets 3 in; the rest wait for a permit. The program also runs the tasks with 7 permits, which is the same as no limit. It is a model of a counting semaphore, not `asyncio.Semaphore`.
+  goal: Run 7 calls through a semaphore of 3 and of 7, and record how many are in flight each second.
+  code: |-
+    def run(n_tasks, permits):
+        free, peak, log, t = permits, 0, [], 0
+        waiting = list(range(n_tasks))
+        while waiting:
+            inside = []
+            while waiting and free > 0:      # acquire a permit
+                free -= 1
+                inside.append(waiting.pop(0))
+            peak = max(peak, len(inside))
+            log.append(inside)
+            t += 1                           # every call takes 1 s
+            free += len(inside)              # release the permits
+        return [peak, t, log]
+
+    def main():
+        return [run(7, 3), run(7, 7)]
+  walkthrough:
+  - line: 7
+    note: Each task takes a permit. With none left, the rest stay waiting.
+  - line: 12
+    note: When a call finishes, its permit goes back and a waiting task can take it.
+  - line: 16
+    note: With 3 permits the API never sees more than 3, and the work takes 3 seconds instead of 1.
+practice_scenario:
+  domain: a web scraper
+  story:
+    label: illustrative
+    text: |-
+      A scraper limits itself with a semaphore. When a request finishes and another task is already waiting, the permit should go straight to that task.
+
+      The team's model puts the permit back on the shelf instead, so the waiting task is never woken.
+  task: |-
+    Write `semaphore_log(events, permits)`. Each event is `"start"` or `"end"`. A start takes a permit and logs `"in"`, or, with none left, joins the waiters and logs `"waits"`.
+
+    An end hands its permit to a waiter if there is one and logs `"wakes one"`; otherwise it returns the permit and logs `"free"`. Return the log.
+  function:
+    name: semaphore_log
+    params:
+    - events
+    - permits
+  starter: |-
+    def semaphore_log(events, permits):
+        log, waiting = [], 0
+        for event in events:
+            if event == "start":
+                if permits > 0:
+                    permits -= 1
+                    log.append("in")
+                else:
+                    waiting += 1
+                    log.append("waits")
+            else:
+                permits += 1
+                log.append("free")
+        return log
+  tests:
+  - name: an end wakes the waiter
+    args:
+    - - start
+      - start
+      - start
+      - end
+    - 2
+    expected:
+    - in
+    - in
+    - waits
+    - wakes one
+  - name: nobody waiting
+    args:
+    - - start
+      - end
+      - start
+    - 1
+    expected:
+    - in
+    - free
+    - in
+  - name: no permits at all
+    args:
+    - - start
+      - start
+    - 0
+    expected:
+    - waits
+    - waits
+  - name: two waiters, two ends
+    args:
+    - - start
+      - start
+      - start
+      - end
+      - end
+      - end
+    - 1
+    expected:
+    - in
+    - waits
+    - waits
+    - wakes one
+    - wakes one
+    - free
+  - name: nothing happens
+    args:
+    - []
+    - 3
+    expected: []
+  hints:
+  - On an end, check the waiters first.
+  - A woken waiter takes the permit at once, so the count of free permits does not change.
+  solution: |-
+    def semaphore_log(events, permits):
+        log, waiting = [], 0
+        for event in events:
+            if event == "start":
+                if permits > 0:
+                    permits -= 1
+                    log.append("in")
+                else:
+                    waiting += 1
+                    log.append("waits")
+            elif waiting:
+                waiting -= 1
+                log.append("wakes one")
+            else:
+                permits += 1
+                log.append("free")
+        return log

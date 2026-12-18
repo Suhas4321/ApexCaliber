@@ -11,11 +11,11 @@ minutes: 8
 prereqs: [os-m2-process-vs-thread]
 legacy_ids: [os-race]
 sources:
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 26 (Concurrency - An Introduction)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 26 (Concurrency - An Introduction) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-- title: Core Dumped, "The Weirdest Bug in Programming - Race Conditions"
+- title: 'Core Dumped, "The Weirdest Bug in Programming - Race Conditions" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=bhpzTWtee2A
-- title: Python docs, threading (Lock objects)
+- title: 'Python docs, threading (Lock objects) (read 18 Dec 2026)'
   url: https://docs.python.org/3/library/threading.html
 
 question: Two people buy the last concert ticket at the same second, and both get a confirmation. The code checked "is there a ticket left?" first. How did it sell one ticket twice?
@@ -145,7 +145,7 @@ deck:
     answer: If a client retries after a timeout, the same key tells the server it's the same request, so it returns the first result instead of booking twice. The key is stored with a unique constraint.
 
 resources:
-- title: Core Dumped, "The Weirdest Bug in Programming - Race Conditions"
+- title: 'Core Dumped, "The Weirdest Bug in Programming - Race Conditions" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=bhpzTWtee2A
   kind: video
   level: beginner
@@ -160,3 +160,136 @@ deeper:
     **Atomic** means "all or nothing, and nobody sees it half done". CPUs offer a few atomic instructions (module lesson on compare-and-swap); locks build bigger atomic blocks out of them; databases offer atomic statements and transactions.
 
     Even reading can be unsafe: a 64-bit value written by one thread might, on some hardware, be read half-old and half-new by another. Languages define a **memory model** that says which reads are guaranteed to see which writes, and locks are how you get those guarantees.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a shared counter
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's counter, starting at 5. Two threads each run `count += 1`, split into its three CPU steps: read, add, write.
+
+      The program replays two orders of those steps, written out by hand, so the result is the same every run. Real threads get their order from the scheduler, which is why the real bug comes and goes.
+  goal: Replay two thread orders of read, add and write, and see one of them lose an update.
+  code: |-
+    def run(schedule, start):
+        shared = {"count": start}
+        local = {}                        # each thread's own copy
+        for thread, step in schedule:
+            if step == "read":
+                local[thread] = shared["count"]
+            elif step == "add":
+                local[thread] += 1
+            else:
+                shared["count"] = local[thread]
+        return shared["count"]
+
+    def main():
+        one_by_one = [("A", "read"), ("A", "add"), ("A", "write"),
+                      ("B", "read"), ("B", "add"), ("B", "write")]
+        interleaved = [("A", "read"), ("B", "read"), ("A", "add"),
+                       ("A", "write"), ("B", "add"), ("B", "write")]
+        return [run(one_by_one, 5), run(interleaved, 5)]
+  walkthrough:
+  - line: 6
+    note: Read copies the shared value into the thread's own copy.
+  - line: 8
+    note: Add changes only that copy. The shared counter has not moved yet.
+  - line: 10
+    note: Write puts the copy back, over whatever is there now.
+  - line: 18
+    note: 'One at a time: 7. Interleaved: both read 5 and both write 6, so one update is lost.'
+practice_scenario:
+  domain: concert tickets
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's ticket bug. Each request runs `if seats_left > 0:` and later `seats_left -= 1`, then books. The team wants a replay tool that shows what that code does for a given order of steps.
+
+      Their replay checks the seats again at booking time, as if the check and the update were one step, so it never shows the double sale.
+  task: |-
+    Write `replay(schedule, seats)`. `schedule` lists `[request, step]` pairs in order, where step is `"check"` or `"book"`. A check remembers whether `seats_left > 0` at that moment.
+
+    A book subtracts 1 and counts a sale only if that request's own earlier check passed.
+
+    Return `[sold, seats_left]`.
+  function:
+    name: replay
+    params:
+    - schedule
+    - seats
+  starter: |-
+    def replay(schedule, seats):
+        sold = 0
+        for request, step in schedule:
+            if step == "book" and seats > 0:
+                seats -= 1
+                sold += 1
+        return [sold, seats]
+  tests:
+  - name: both check before either books
+    args:
+    - - - A
+        - check
+      - - B
+        - check
+      - - A
+        - book
+      - - B
+        - book
+    - 1
+    expected:
+    - 2
+    - -1
+  - name: one after the other
+    args:
+    - - - A
+        - check
+      - - A
+        - book
+      - - B
+        - check
+      - - B
+        - book
+    - 1
+    expected:
+    - 1
+    - 0
+  - name: plenty of seats
+    args:
+    - - - A
+        - check
+      - - B
+        - check
+      - - B
+        - book
+      - - A
+        - book
+    - 5
+    expected:
+    - 2
+    - 3
+  - name: no seats at all
+    args:
+    - - - A
+        - check
+      - - A
+        - book
+    - 0
+    expected:
+    - 0
+    - 0
+  hints:
+  - The buggy code decides at check time and acts on that decision later.
+  - Keep each request's check result in a dict, and use it at its book step.
+  solution: |-
+    def replay(schedule, seats):
+        sold, passed = 0, {}
+        for request, step in schedule:
+            if step == "check":
+                passed[request] = seats > 0
+            elif passed.get(request):
+                seats -= 1
+                sold += 1
+        return [sold, seats]
