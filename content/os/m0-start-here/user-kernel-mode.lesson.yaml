@@ -10,9 +10,9 @@ position: 2
 minutes: 6
 prereqs: [os-m0-what-an-os-does]
 sources:
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 6 (Limited Direct Execution)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 6 (Limited Direct Execution) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
-- title: Core Dumped, "How a Single Bit Inside Your Processor Shields Your Operating System's Integrity"
+- title: 'Core Dumped, "How a Single Bit Inside Your Processor Shields Your Operating System''s Integrity" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=H4SDPLiUnv4
 
 question: If your code runs straight on the CPU, what stops a buggy program from wiping the disk or reading another app's passwords?
@@ -111,8 +111,117 @@ deck:
     answer: No. Root is a user with more permissions, but root programs still run in user mode and still go through system calls. The kernel just says yes more often to root.
 
 resources:
-- title: Core Dumped, "How a Single Bit Inside Your Processor Shields Your Operating System's Integrity"
+- title: 'Core Dumped, "How a Single Bit Inside Your Processor Shields Your Operating System''s Integrity" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=H4SDPLiUnv4
   kind: video
   level: beginner
   minutes: 22
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: three apps on one CPU
+  story:
+    label: illustrative
+    text: |-
+      Three programs run in user mode on one CPU: an editor, a music player and a buggy app that tries to write straight to a disk port, as in the lesson's example.
+
+      The program is a toy model of the CPU's mode bit. A system call crosses into kernel mode and back; a privileged instruction in user mode traps, and the kernel ends only that process.
+  goal: Run three processes and show that one bad instruction ends one process, while system calls cross and return.
+  code: |-
+    PRIVILEGED = {"poke_disk", "change_page_table"}
+
+    def run(process, crossings):
+        mode = "user"
+        for step, op in enumerate(process["ops"]):
+            if op == "syscall":
+                crossings.append(process["name"] + ": in and out")
+            elif op in PRIVILEGED and mode == "user":
+                return "killed at step " + str(step)
+        return "finished"
+
+    def main():
+        procs = [
+            {"name": "editor", "ops": ["add", "syscall", "add"]},
+            {"name": "buggy", "ops": ["add", "poke_disk", "add"]},
+            {"name": "music", "ops": ["syscall", "add"]},
+        ]
+        crossings = []
+        results = {p["name"]: run(p, crossings) for p in procs}
+        return [results, crossings]
+  walkthrough:
+  - line: 4
+    note: Every app starts in user mode. Nothing in the app can change this bit.
+  - line: 6
+    note: 'A system call is the allowed way across: the CPU enters the kernel at a fixed entry point, then returns to user mode.'
+  - line: 8
+    note: A privileged instruction in user mode traps. The kernel ends this process, and the loop for it stops here.
+  - line: 19
+    note: The buggy app is killed at step 1; the editor and the music player still finish.
+practice_scenario:
+  domain: jobs on a build server
+  story:
+    label: illustrative
+    text: |-
+      A build server runs jobs as different users, some as `root`. A job that tries a privileged instruction should be stopped by the CPU, the same as any other job.
+
+      The team's checker lets root jobs through, as if root meant kernel mode.
+  task: |-
+    Write `outcome(ops, user)`. `ops` is the list of instructions a job runs, in order, and `user` is the account it runs as. Every job runs in user mode, whoever the user is.
+
+    Return `"killed at step N"` for the first instruction in `PRIVILEGED` (N counts from 0), or `"finished"` if there is none. A `"syscall"` is fine: it is how a job asks the kernel.
+  function:
+    name: outcome
+    params:
+    - ops
+    - user
+  starter: |-
+    PRIVILEGED = {"io_port_write", "load_page_table"}
+
+    def outcome(ops, user):
+        for step, op in enumerate(ops):
+            if op in PRIVILEGED and user != "root":
+                return "killed at step " + str(step)
+        return "finished"
+  tests:
+  - name: a normal user's bad instruction
+    args:
+    - - add
+      - add
+      - io_port_write
+    - ci
+    expected: killed at step 2
+  - name: root is still in user mode
+    args:
+    - - load_page_table
+    - root
+    expected: killed at step 0
+  - name: root making system calls is fine
+    args:
+    - - syscall
+      - add
+    - root
+    expected: finished
+  - name: the first bad instruction counts
+    args:
+    - - syscall
+      - io_port_write
+      - load_page_table
+    - root
+    expected: killed at step 1
+  - name: an empty job
+    args:
+    - []
+    - ci
+    expected: finished
+  hints:
+  - Root is a user with more permissions, but its programs still run in user mode.
+  - The user name should not change whether a privileged instruction traps.
+  solution: |-
+    PRIVILEGED = {"io_port_write", "load_page_table"}
+
+    def outcome(ops, user):
+        for step, op in enumerate(ops):
+            if op in PRIVILEGED:
+                return "killed at step " + str(step)
+        return "finished"
