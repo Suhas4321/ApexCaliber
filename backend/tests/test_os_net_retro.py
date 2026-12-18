@@ -17,6 +17,7 @@ RETRO = {
     "os/m0-start-here": ["what-an-os-does", "user-kernel-mode", "syscalls"],
     "os/m2-threads-scheduling": ["concurrency-vs-parallelism", "context-switch", "process-vs-thread", "scheduling"],
     "os/m3-synchronization": ["race-conditions", "producer-consumer", "mutex", "semaphore", "atomics-cas"],
+    "os/m4-deadlocks": ["deadlock", "priority-inversion"],
     "os/m1-processes": ["program-vs-process", "memory-layout", "fork-exec-wait", "process-states", "signals"],
 }
 LESSONS = [(folder, slug) for folder, slugs in RETRO.items() for slug in slugs]
@@ -171,6 +172,24 @@ def test_os_m3_the_rules_are_what_change_the_outcome():
     assert cas["cas"](mem, 2, 3) is False and mem == {"value": 1}
 
 
+def test_os_m4_worked_programs_end_with_the_results_the_lessons_describe():
+    m4 = "os/m4-deadlocks"
+    # unordered: X and Y wait for each other (a circle); ordered: only Y waits
+    assert _result(m4, "deadlock") == [[{"X": "Y", "Y": "X"}, True], [{"Y": "X"}, False]]
+    # without inheritance High ends after Medium; with it, right after Low releases the lock
+    assert _result(m4, "priority-inversion") == [{"M": 6, "L": 7, "H": 8}, {"L": 3, "H": 4, "M": 8}]
+
+
+def test_os_m4_the_rules_are_what_change_the_outcome():
+    m4 = "os/m4-deadlocks"
+    dl = _worked(m4, "deadlock")
+    assert dl["has_cycle"]({"a": "b", "b": "c", "c": "a"}) is True
+    assert dl["has_cycle"]({"a": "b", "b": "c"}) is False
+    three = [("X", "a", "b"), ("Y", "b", "c"), ("Z", "c", "a")]
+    assert dl["has_cycle"](dl["waits_for"](three, False)) is True
+    assert dl["has_cycle"](dl["waits_for"](three, True)) is False
+
+
 @pytest.mark.parametrize("folder, slug", LESSONS)
 def test_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _raw(folder, slug)
@@ -204,6 +223,8 @@ BAD = [
     ("os/m3-synchronization", "mutex", "def lock_waits(hold_times):\n    return ['ñ']"),         # non-ASCII
     ("os/m3-synchronization", "semaphore", "def semaphore_log(events, permits)\n    return []"),  # SyntaxError
     ("os/m3-synchronization", "atomics-cas", "def save_all(version, edits):\n    return version + 'x'"),  # TypeError
+    ("os/m4-deadlocks", "deadlock", "def deadlocked(waits):\n    while True:\n        pass"),  # never returns
+    ("os/m4-deadlocks", "priority-inversion", "def high_wait(low_left, mediums, inherit):\n    return mediums / 0"),  # TypeError
     ("os/m1-processes", "signals", "def shutdown_report(seconds_left, grace):\n    return seconds_left[99]"),  # IndexError
 ]
 

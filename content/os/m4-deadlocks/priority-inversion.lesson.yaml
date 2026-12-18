@@ -9,9 +9,9 @@ position: 5
 minutes: 7
 prereqs: [os-m2-scheduling, os-m3-mutex]
 sources:
-- title: Mike Jones, "What really happened on Mars?" (with Glenn Reeves' account)
+- title: 'Mike Jones, "What really happened on Mars?" (with Glenn Reeves'' account) (read 18 Dec 2026)'
   url: https://www.cs.unc.edu/~anderson/teach/comp790/papers/mars_pathfinder_long_version.html
-- title: Phil Koopman, "Mars Pathfinder Incident" (lecture)
+- title: 'Phil Koopman, "L19 08 Mars Pathfinder Incident" (lecture) (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=pr9J0pxHI6c
 
 question: The highest-priority task in a system should always run first. So how can it end up waiting behind tasks less important than itself?
@@ -89,7 +89,7 @@ real_life:
 
       Engineers reproduced it on an identical machine on Earth, then switched on priority inheritance for that mutex by sending a patch to the lander. The resets stopped.
     source:
-      title: Mike Jones, "What really happened on Mars?"
+      title: 'Mike Jones, "What really happened on Mars?" (read 18 Dec 2026)'
       url: https://www.cs.unc.edu/~anderson/teach/comp790/papers/mars_pathfinder_long_version.html
 
 engineer_note: On servers, watch for low-priority jobs (reports, migrations, backfills) that take locks your urgent requests need. Keep their transactions short, or run them when traffic is low.
@@ -115,13 +115,120 @@ deck:
     answer: The lock protects shared data that Low may be halfway through changing. Taking the lock away mid-update would leave the data inconsistent, so Low must finish its critical section first.
 
 resources:
-- title: Mike Jones, "What really happened on Mars?"
+- title: 'Mike Jones, "What really happened on Mars?" (read 18 Dec 2026)'
   url: https://www.cs.unc.edu/~anderson/teach/comp790/papers/mars_pathfinder_long_version.html
   kind: article
   level: builder
   minutes: 10
-- title: Phil Koopman, "Mars Pathfinder Incident" (lecture)
+- title: 'Phil Koopman, "L19 08 Mars Pathfinder Incident" (lecture) (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=pr9J0pxHI6c
   kind: video
   level: builder
   minutes: 3
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: three tasks and one lock
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's example, made shorter. Low (priority 1) takes a lock at t=0 and needs 3 units inside it. High (3) arrives at t=1 and needs the same lock.
+
+      Medium (2) arrives at t=2 and runs for 4 units, not the lesson's 10, so the trace stays short. The program is a model scheduler: each unit, the ready task with the highest priority runs.
+  goal: Schedule Low, Medium and High with and without priority inheritance, and see when High finishes.
+  code: |-
+    TASKS = {"L": [1, 0, 3], "H": [3, 1, 1], "M": [2, 2, 4]}
+    NEEDS_LOCK = {"L", "H"}          # priority, arrival, work
+
+    def simulate(inherit):
+        left = {name: task[2] for name, task in TASKS.items()}
+        owner, t, finish = None, 0, {}
+        while left:
+            prio = {}
+            for name in left:
+                base, arrives, _ = TASKS[name]
+                if t < arrives:
+                    continue
+                if name in NEEDS_LOCK and owner not in (None, name):
+                    if inherit:      # lend the owner my priority
+                        prio[owner] = max(prio.get(owner, 0), base)
+                    continue
+                prio[name] = max(prio.get(name, 0), base)
+            run = max(prio, key=prio.get)
+            if run in NEEDS_LOCK:
+                owner = run
+            left[run] -= 1
+            t += 1
+            if not left[run]:
+                del left[run]
+                finish[run] = t
+                owner = None if owner == run else owner
+        return finish
+
+    def main():
+        return [simulate(False), simulate(True)]
+  walkthrough:
+  - line: 13
+    note: 'High is ready but blocked: Low holds the lock.'
+  - line: 15
+    note: With inheritance, Low runs at High's priority while High waits for it.
+  - line: 18
+    note: The highest priority runs. Without inheritance, Medium (2) beats Low (1), so Low cannot release the lock.
+  - line: 30
+    note: Without inheritance High finishes at t=8, after Medium. With it, at t=4.
+practice_scenario:
+  domain: a robot arm controller
+  story:
+    label: illustrative
+    text: |-
+      A robot arm's safety task (high priority) needs a lock that a logging task (low priority) holds. Just as the safety task blocks, some medium-priority tasks become ready, and none of them needs the lock.
+
+      The team's estimate says the safety task only waits for the logger, as if the medium tasks could not get in the way.
+  task: |-
+    Write `high_wait(low_left, mediums, inherit)`. Low needs `low_left` more units to release the lock. `mediums` lists how long each medium task runs; they are all ready the moment High blocks.
+
+    Each unit, the ready task with the highest priority runs. Return how many units High waits for the lock. With `inherit`, Low runs at High's priority until it releases the lock.
+  function:
+    name: high_wait
+    params:
+    - low_left
+    - mediums
+    - inherit
+  starter: |-
+    def high_wait(low_left, mediums, inherit):
+        return low_left
+  tests:
+  - name: medium tasks get in the way
+    args:
+    - 1
+    - - 10
+    - false
+    expected: 11
+  - name: inheritance lets Low finish first
+    args:
+    - 1
+    - - 10
+    - true
+    expected: 1
+  - name: several medium tasks
+    args:
+    - 2
+    - - 3
+      - 4
+    - false
+    expected: 9
+  - name: no medium tasks
+    args:
+    - 2
+    - []
+    - false
+    expected: 2
+  hints:
+  - Without inheritance, every medium task outranks Low, so all of them run before Low can finish.
+  - With inheritance, Low outranks every medium task until it releases the lock.
+  solution: |-
+    def high_wait(low_left, mediums, inherit):
+        if inherit:
+            return low_left
+        return sum(mediums) + low_left
