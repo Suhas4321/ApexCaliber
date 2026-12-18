@@ -9,9 +9,9 @@ position: 3
 minutes: 6
 prereqs: [net-m0-layers]
 sources:
-- title: RFC 894, "IP datagrams over Ethernet" (1,500-byte maximum)
+- title: 'RFC 894, "A Standard for the Transmission of IP Datagrams over Ethernet Networks" (1,500-byte maximum) (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc894
-- title: RFC 791, "Internet Protocol"
+- title: 'RFC 791, "Internet Protocol" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc791
 
 question: "Your API returns a 1 MB JSON response. It doesn't travel as one big blob. So how does it cross the network, and how does the other side know what each piece is?"
@@ -122,13 +122,111 @@ deck:
     answer: The transport layer on the receiving machine. TCP numbers every byte and uses those sequence numbers to reorder packets and spot gaps. UDP doesn't, so apps using UDP handle order themselves if they care.
 
 resources:
-- title: Kurose & Ross, lecture videos and slides (chapter 1)
+- title: 'Kurose and Ross, "Computer Networking 9E" (lecture videos and slides) (read 18 Dec 2026)'
   url: https://gaia.cs.umass.edu/kurose_ross/lectures.php
   kind: course
   level: beginner
   minutes: 60
-- title: Ilya Grigorik, "High Performance Browser Networking" (free online)
+- title: 'Ilya Grigorik, "High Performance Browser Networking" (read 18 Dec 2026)'
   url: https://hpbn.co/
   kind: article
   level: builder
   minutes: 30
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: large uploads that hang on a VPN
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's VPN story. A 1 MB response is cut into packets of at most 1,500 bytes, each with 40 bytes of IP and TCP headers.
+
+      Then the VPN wraps each packet in 60 more bytes, which pushes full-size packets over the link's 1,500-byte limit. The 60 is made up; real VPNs add between about 50 and 80.
+  goal: Count the packets for 1 MB, then see which packets still fit once a VPN adds its header.
+  code: |-
+    IP_TCP = 20 + 20                     # header bytes per packet
+
+    def packet_count(size, mtu):
+        data_per_packet = mtu - IP_TCP
+        return -(-size // data_per_packet)  # round up
+
+    def delivered(packet_bytes, vpn_extra, link_mtu):
+        return packet_bytes + vpn_extra <= link_mtu
+
+    def main():
+        count = packet_count(1_000_000, 1500)
+        small = delivered(300, 60, 1500)
+        full = delivered(1500, 60, 1500)
+        lowered = delivered(1400, 60, 1500)
+        return [count, {"small request": small,
+                        "full-size packet": full,
+                        "after lowering MTU": lowered}]
+  walkthrough:
+  - line: 4
+    note: 1,500 bytes per packet, minus 40 bytes of headers, leaves 1,460 for data.
+  - line: 5
+    note: 1,000,000 / 1,460 rounds up to 685 packets, each with its own headers.
+  - line: 8
+    note: The VPN's header is added on top. Anything over the link's limit is dropped.
+  - line: 14
+    note: Small requests always fit. Lowering the packet size to 1,400 makes large ones fit too.
+practice_scenario:
+  domain: putting packets back in order
+  story:
+    label: illustrative
+    text: |-
+      Packets can arrive out of order, and sometimes twice. The receiver's TCP puts them back in order by sequence number before the app sees anything.
+
+      The team's toy receiver joins the data in arrival order.
+  task: |-
+    Write `reassemble(packets)`. Each packet is `[seq, data]`, with `seq` counting from 0. Duplicates have the same `seq` and data.
+
+    Return the data joined in `seq` order. If a number is missing, return `"missing N"` for the lowest missing `seq`.
+  function:
+    name: reassemble
+    params:
+    - packets
+  starter: |-
+    def reassemble(packets):
+        return "".join(data for seq, data in packets)
+  tests:
+  - name: out of order
+    args:
+    - - - 1
+        - 'lo '
+      - - 0
+        - hel
+      - - 2
+        - you
+    expected: hello you
+  - name: a duplicate
+    args:
+    - - - 0
+        - ab
+      - - 1
+        - cd
+      - - 0
+        - ab
+    expected: abcd
+  - name: one missing
+    args:
+    - - - 0
+        - a
+      - - 2
+        - c
+    expected: missing 1
+  - name: nothing yet
+    args:
+    - []
+    expected: ''
+  hints:
+  - A dict from seq to data drops duplicates for you.
+  - Walk seq from 0 up to the count, checking each one is there.
+  solution: |-
+    def reassemble(packets):
+        by_seq = {seq: data for seq, data in packets}
+        for seq in range(len(by_seq)):
+            if seq not in by_seq:
+                return f"missing {seq}"
+        return "".join(by_seq[s] for s in range(len(by_seq)))
