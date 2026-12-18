@@ -25,6 +25,7 @@ RETRO = {
                               "slow-server-first-minute", "systemd-journalctl"],
     "os/m9-getting-hired": ["interview-map", "numericals"],
     "networking/m0-start-here": ["client-server", "latency-bandwidth", "layers", "packets"],
+    "networking/m1-addresses": ["cidr-subnets", "ip-addresses", "mac-arp", "nat", "ping-traceroute", "routing"],
     "os/m1-processes": ["program-vs-process", "memory-layout", "fork-exec-wait", "process-states", "signals"],
 }
 LESSONS = [(folder, slug) for folder, slugs in RETRO.items() for slug in slugs]
@@ -326,6 +327,32 @@ def test_net_m0_the_rules_are_what_change_the_outcome():
     assert pk["packet_count"](1460, 1500) == 1 and pk["packet_count"](1461, 1500) == 2
 
 
+def test_net_m1_worked_programs_end_with_the_results_the_lessons_describe():
+    F = 'networking/m1-addresses'
+    assert _result(F, 'cidr-subnets') == {'/28': 11, '/25': 123, 'need': 18, 'smallest fit': '/27'}
+    assert _result(F, 'ip-addresses') == {'curl inside': '200 OK', 'health check': 'connection refused', 'with --host 0.0.0.0': '200 OK'}
+    assert _result(F, 'mac-arp') == ['to aa:01: delivered', 'to aa:01: lost', 'to bb:02: delivered']
+    assert _result(F, 'nat') == {'5432:5432': ['forwarded to 172.17.0.2:5432', 'forwarded to 172.17.0.2:5432'], '127.0.0.1:5432:5432': ['dropped', 'forwarded to 172.17.0.2:5432']}
+    assert _result(F, 'ping-traceroute') == [['1 office router', '2 * * *', '3 backbone', '4 * * *'], '100% loss', 'connected']
+    assert _result(F, 'routing') == {'before': 'eth0', 'hijacked': 'vpn0', 'fixed': ['eth0', 'vpn0'], 'database': 'eth1'}
+
+
+def test_net_m1_the_rules_are_what_change_the_outcome():
+    F = 'networking/m1-addresses'
+    cidr = _worked(F, "cidr-subnets")
+    assert cidr["usable"](16) == 65531 and cidr["smallest_fit"](11) == "/28" and cidr["smallest_fit"](12) == "/27"
+    ip = _worked(F, "ip-addresses")["answers"]
+    assert ip("0.0.0.0", "127.0.0.1") == "200 OK" and ip("0.0.0.0", "10.9.9.9") == "not this machine"
+    nat = _worked(F, "nat")
+    assert nat["arrive"](nat["rule"]("8080:8000"), "a scanner", 9999) == "dropped"
+    assert nat["rule"]("8080:8000")["to"] == "172.17.0.2:8000"
+    trace = _worked(F, "ping-traceroute")
+    assert trace["tcp_check"](trace["PATH"], 22) == "refused"
+    rt = _worked(F, "routing")
+    assert rt["matches"]("10.0.1.42", "10.0.0.0/16") and not rt["matches"]("10.1.0.1", "10.0.0.0/16")
+    assert rt["route"]([("0.0.0.0/0", "eth0", 100), ("0.0.0.0/0", "eth1", 10)], "8.8.8.8") == "eth1"
+
+
 @pytest.mark.parametrize("folder, slug", LESSONS)
 def test_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _raw(folder, slug)
@@ -385,6 +412,12 @@ BAD = [
     ('networking/m0-start-here', 'latency-bandwidth', "def page_wait_ms(calls, rtt_ms, parallel):\n    return ['ñ']"),  # non-ASCII
     ('networking/m0-start-here', 'layers', "def can_route(kind, fields)\n    return 0"),  # SyntaxError
     ('networking/m0-start-here', 'packets', "def reassemble(packets):\n    while True:\n        pass"),  # never returns
+    ('networking/m1-addresses', 'cidr-subnets', ""),  # empty code
+    ('networking/m1-addresses', 'ip-addresses', "def ip_kind(ip):\n    return ['ñ']"),  # non-ASCII
+    ('networking/m1-addresses', 'mac-arp', "def arp_lookup(cache, ip, now, ttl)\n    return 0"),  # SyntaxError
+    ('networking/m1-addresses', 'nat', "def translate(conns, public_ip):\n    while True:\n        pass"),  # never returns
+    ('networking/m1-addresses', 'ping-traceroute', "def ping_summary(times_ms, sent):\n    return undefined_name"),  # NameError
+    ('networking/m1-addresses', 'routing', "def next_hop(table, ip):\n    return 1 / 0"),  # ZeroDivisionError
     ("os/m1-processes", "signals", "def shutdown_report(seconds_left, grace):\n    return seconds_left[99]"),  # IndexError
 ]
 

@@ -10,13 +10,13 @@ position: 1
 minutes: 7
 prereqs: [net-m0-layers]
 sources:
-- title: RFC 1918 — Address Allocation for Private Internets
+- title: 'RFC 1918, "Address Allocation for Private Internets" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc1918
-- title: RFC 4632 — Classless Inter-domain Routing (CIDR)
+- title: 'RFC 4632, "Classless Inter-domain Routing (CIDR): The Internet Address Assignment and Aggregation Plan" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc4632
-- title: RFC 6890 — Special-Purpose IP Address Registries
+- title: 'RFC 6890, "Special-Purpose IP Address Registries" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc6890
-- title: RFC 4291 — IP Version 6 Addressing Architecture
+- title: 'RFC 4291, "IP Version 6 Addressing Architecture" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc4291
 
 question: |-
@@ -143,12 +143,12 @@ deck:
     answer: No, the packet formats differ. Either the server runs dual-stack (both addresses), or a proxy or translation gateway converts between them at the edge.
 
 resources:
-- title: RFC 1918 — Address Allocation for Private Internets
+- title: 'RFC 1918, "Address Allocation for Private Internets" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc1918
   kind: docs
   level: builder
   minutes: 20
-- title: RFC 4632 — Classless Inter-domain Routing (CIDR)
+- title: 'RFC 4632, "Classless Inter-domain Routing (CIDR): The Internet Address Assignment and Aggregation Plan" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc4632
   kind: docs
   level: builder
@@ -161,3 +161,106 @@ deeper:
     `127.0.0.1` is just the best-known address inside the entire `127.0.0.0/8` block (16 million loopback addresses). `169.254.0.0/16` is link-local, used when a device cannot reach DHCP (and `169.254.169.254` is used by cloud metadata services).
 
     In docs and examples you will often see `192.0.2.x`, `198.51.100.x` or `203.0.113.x`: those blocks are reserved for documentation so tutorials never collide with real servers. In IPv6, leading zeros in a group can be dropped and one run of all-zero groups can collapse to `::` (`2001:0db8:0000:0000:0000:0000:0000:0001` becomes `2001:db8::1`).
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a container that fails health checks
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's container story. Inside, `curl 127.0.0.1:8000` works; the health checker, coming in on the container's address `172.17.0.2`, gets "connection refused".
+
+      The program checks which requests a server answers, depending on the host it listens on. It is a model of the rule, not of Docker.
+  goal: See which addresses a server answers on when it listens on 127.0.0.1 and on 0.0.0.0.
+  code: |-
+    CONTAINER_IPS = ["127.0.0.1", "172.17.0.2"]
+
+    def answers(listen_host, dest_ip):
+        if dest_ip not in CONTAINER_IPS:
+            return "not this machine"
+        if listen_host == "0.0.0.0":       # every address it has
+            return "200 OK"
+        if dest_ip == listen_host:
+            return "200 OK"
+        return "connection refused"
+
+    def main():
+        inside = answers("127.0.0.1", "127.0.0.1")
+        checker = answers("127.0.0.1", "172.17.0.2")
+        fixed = answers("0.0.0.0", "172.17.0.2")
+        return {"curl inside": inside, "health check": checker,
+                "with --host 0.0.0.0": fixed}
+  walkthrough:
+  - line: 6
+    note: 0.0.0.0 is not an address you visit. It means "listen on every address this machine has".
+  - line: 8
+    note: Otherwise the server only answers on the one address it listens on.
+  - line: 14
+    note: 'The checker arrives on 172.17.0.2, where nothing listens: refused.'
+practice_scenario:
+  domain: sorting addresses in a log
+  story:
+    label: illustrative
+    text: |-
+      A security log lists the client addresses that hit an API, and the team wants to know which came from outside.
+
+      Private ranges are `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`. The team's helper treats every `172.` address as private, but `172.32.0.1` is public.
+  task: |-
+    Write `ip_kind(ip)`. Return `"any"` for `0.0.0.0`, `"loopback"` for addresses starting with 127, and `"private"` for the three private ranges.
+
+    Return `"public"` for everything else. The second number of a `172.16.0.0/12` address is 16 to 31.
+  function:
+    name: ip_kind
+    params:
+    - ip
+  starter: |-
+    def ip_kind(ip):
+        a, b, c, d = map(int, ip.split("."))
+        if ip == "0.0.0.0":
+            return "any"
+        if a == 127:
+            return "loopback"
+        if a == 10 or a == 172 or (a == 192 and b == 168):
+            return "private"
+        return "public"
+  tests:
+  - name: a Docker address
+    args:
+    - 172.17.0.2
+    expected: private
+  - name: 172.32 is public
+    args:
+    - 172.32.0.1
+    expected: public
+  - name: loopback
+    args:
+    - 127.0.0.1
+    expected: loopback
+  - name: home Wi-Fi
+    args:
+    - 192.168.1.10
+    expected: private
+  - name: listen everywhere
+    args:
+    - 0.0.0.0
+    expected: any
+  - name: a public server
+    args:
+    - 203.0.113.10
+    expected: public
+  hints:
+  - Only the 172 rule is wrong. Which second numbers belong to /12?
+  - '`a == 172 and 16 <= b <= 31`.'
+  solution: |-
+    def ip_kind(ip):
+        a, b, c, d = map(int, ip.split("."))
+        if ip == "0.0.0.0":
+            return "any"
+        if a == 127:
+            return "loopback"
+        if a == 10 or (a == 172 and 16 <= b <= 31):
+            return "private"
+        if a == 192 and b == 168:
+            return "private"
+        return "public"
