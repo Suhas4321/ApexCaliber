@@ -10,9 +10,9 @@ position: 3
 minutes: 7
 prereqs: [os-m0-user-kernel-mode]
 sources:
-- title: Linux man-pages, syscalls(2)
+- title: 'Linux man-pages, syscalls(2) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man2/syscalls.2.html
-- title: Arpaci-Dusseau, "Operating Systems, Three Easy Pieces", ch. 6 (Limited Direct Execution)
+- title: 'Arpaci-Dusseau, "Operating Systems: Three Easy Pieces", ch. 6 (Limited Direct Execution) (read 18 Dec 2026)'
   url: https://pages.cs.wisc.edu/~remzi/OSTEP/
 
 question: When your Python code runs `print("hi")`, how do the letters actually reach the screen, if your program isn't allowed to touch hardware?
@@ -120,13 +120,143 @@ deck:
     answer: Attach `strace -p <pid>` to see which syscall it is blocked in. A `read` on a socket means it is waiting for the network; `futex` means a lock; `wait` means a child process. Then check that resource.
 
 resources:
-- title: explainshell.com (see what each part of a command does)
+- title: 'explainshell.com (see what each part of a command does) (read 18 Dec 2026)'
   url: https://explainshell.com/
   kind: tool
   level: beginner
   minutes: 5
-- title: Linux man-pages, syscalls(2)
+- title: 'Linux man-pages, syscalls(2) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man2/syscalls.2.html
   kind: docs
   level: advanced
   minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: data export job
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's slow export job, made small: 20 records of 8 bytes each, and a library buffer of 32 bytes instead of 64 KB.
+
+      The program counts `write()` system calls with and without the buffer, then crashes the buffered run halfway to show the bytes that never left the process. It is a model of buffering, not Python's own `io` code.
+  goal: Count write() calls with and without a buffer, and find the bytes a crash loses.
+  code: |-
+    BUFFER = 32   # bytes the library holds before one write()
+
+    def unbuffered(records):
+        calls = 0
+        for rec in records:
+            calls += 1                 # one write() per record
+        return calls
+
+    def buffered(records, crash_at=None):
+        calls, held = 0, 0
+        for i, rec in enumerate(records):
+            if i == crash_at:
+                return [calls, held]   # held bytes are lost
+            if held + len(rec) > BUFFER:
+                calls, held = calls + 1, 0
+            held += len(rec)
+        if held:
+            calls += 1                 # close() flushes the rest
+        return [calls, 0]
+
+    def main():
+        records = [f"{n:07d}\n" for n in range(20)]
+        return [unbuffered(records), buffered(records),
+                buffered(records, crash_at=10)]
+  walkthrough:
+  - line: 6
+    note: 'Without a buffer, every record is its own system call: 20 crossings into the kernel.'
+  - line: 13
+    note: 'A crash before the buffer is flushed loses what is held: here 16 bytes, two records.'
+  - line: 14
+    note: With a buffer, the library makes one write() only when the next record would not fit.
+  - line: 18
+    note: Closing the file flushes the last bytes. 20 records become 5 write() calls.
+practice_scenario:
+  domain: log shipper
+  story:
+    label: illustrative
+    text: |-
+      A log shipper sends lines to a file through a buffered writer. The team wants to know how many `write()` system calls a batch of lines costs, to compare buffer sizes.
+
+      Their counter forgets the write that `close()` makes, so a small batch looks free.
+  task: |-
+    Write `count_writes(sizes, buffer_size)`. `sizes` are the byte lengths of the lines, in order. Model this writer:
+
+    - If a line would not fit next to the bytes already held, the held bytes go out in one `write()` first.
+    - A line of `buffer_size` bytes or more goes out on its own, in one `write()`.
+    - Otherwise the line is held. At the end, `close()` makes one `write()` if any bytes are held.
+
+    Return the number of `write()` calls.
+  function:
+    name: count_writes
+    params:
+    - sizes
+    - buffer_size
+  starter: |-
+    def count_writes(sizes, buffer_size):
+        calls, held = 0, 0
+        for size in sizes:
+            if held and held + size > buffer_size:
+                calls, held = calls + 1, 0
+            if size >= buffer_size:
+                calls += 1
+            else:
+                held += size
+        return calls
+  tests:
+  - name: three small lines, one write at close
+    args:
+    - - 10
+      - 10
+      - 10
+    - 64
+    expected: 1
+  - name: the second line does not fit
+    args:
+    - - 40
+      - 40
+    - 64
+    expected: 2
+  - name: a big line goes out alone
+    args:
+    - - 100
+    - 64
+    expected: 1
+  - name: small, big, small
+    args:
+    - - 10
+      - 100
+      - 10
+    - 64
+    expected: 3
+  - name: a line exactly the buffer size
+    args:
+    - - 64
+    - 64
+    expected: 1
+  - name: nothing to write
+    args:
+    - []
+    - 64
+    expected: 0
+  hints:
+  - What happens to the bytes still held when the loop ends?
+  - 'close() flushes the buffer: one more write() if anything is held.'
+  solution: |-
+    def count_writes(sizes, buffer_size):
+        calls, held = 0, 0
+        for size in sizes:
+            if held and held + size > buffer_size:
+                calls, held = calls + 1, 0
+            if size >= buffer_size:
+                calls += 1
+            else:
+                held += size
+        if held:
+            calls += 1
+        return calls
