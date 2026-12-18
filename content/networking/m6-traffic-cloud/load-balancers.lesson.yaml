@@ -10,7 +10,7 @@ position: 3
 minutes: 7
 prereqs: [net-m6-proxies]
 sources:
-- title: Nginx — ngx_http_proxy_module documentation
+- title: 'nginx docs, "Module ngx_http_proxy_module" (read 18 Dec 2026)'
   url: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
 
 question: "One server process handles 500 requests per second, yet launch day brings 5,000. You add ten identical backend machines, so how does one domain IP spread traffic across them without sending users to a crashed pod?"
@@ -131,7 +131,7 @@ deck:
     answer: Fail `/health` (return `503`) first, wait a few seconds for the load balancer to stop sending new requests ("connection draining"), then finish active requests before exiting.
 
 resources:
-- title: Nginx — ngx_http_proxy_module
+- title: 'nginx docs, "Module ngx_http_proxy_module" (read 18 Dec 2026)'
   url: https://nginx.org/en/docs/http/ngx_http_proxy_module.html
   kind: docs
   level: builder
@@ -144,3 +144,109 @@ deeper:
     Plain **round-robin** sends equal counts of requests to every pod, which breaks down when some endpoints take `5 ms` and others take `2 seconds`. One pod ends up holding dozens of slow queries while fast neighbours sit empty.
 
     **Least-connections** sends the next request to whichever pod currently holds the fewest active open requests, keeping queues balanced under uneven workloads. At large scale, **Power of Two Choices** picks two pods at random and routes to the less busy one without needing a global lock.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a broken pod that stays healthy
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's deploy story. Pod C starts with an empty secret, so every login fails with 500, but its port still accepts connections. A TCP health check passes it; an HTTP check that touches the database does not.
+
+      The program round-robins 6 requests over the pods each check calls healthy.
+  goal: Route six requests round-robin over the pods a TCP check and an HTTP check each pass.
+  code: |-
+    PODS = {"A": {"port_open": True, "db_ok": True},
+            "B": {"port_open": True, "db_ok": True},
+            "C": {"port_open": True, "db_ok": False}}
+
+    def healthy(pod, check):
+        if check == "tcp":
+            return pod["port_open"]         # accepts a connection
+        return pod["port_open"] and pod["db_ok"]   # real /health
+
+    def route(check, requests):
+        live = [n for n, p in PODS.items() if healthy(p, check)]
+        out = []
+        for i in range(requests):
+            name = live[i % len(live)]
+            out.append(200 if PODS[name]["db_ok"] else 500)
+        return out
+
+    def main():
+        return {"tcp check": route("tcp", 6),
+                "http check": route("http", 6)}
+  walkthrough:
+  - line: 7
+    note: A TCP check only asks whether the port accepts a connection. Pod C's does.
+  - line: 8
+    note: A real /health opens the database too, so a broken pod fails it.
+  - line: 14
+    note: Round-robin over the pods the check calls healthy.
+  - line: 19
+    note: 'TCP check: a third of requests fail. HTTP check: Pod C gets nothing, and all succeed.'
+practice_scenario:
+  domain: least connections
+  story:
+    label: illustrative
+    text: |-
+      Round-robin ignores how busy a pod is. A least-connections balancer sends each new request to the pod with the fewest open requests.
+
+      The team's version always picks the first pod in the list.
+  task: |-
+    Write `assign(open_counts, new)`. `open_counts` maps pod names to their open requests now. Send each of `new` requests, one at a time, to the pod with the fewest open; on a tie, use the name that sorts first.
+
+    Each assignment adds 1 to that pod. Return the list of chosen pods.
+  function:
+    name: assign
+    params:
+    - open_counts
+    - new
+  starter: |-
+    def assign(open_counts, new):
+        first = sorted(open_counts)[0]
+        return [first] * new
+  tests:
+  - name: fill the idle pod
+    args:
+    - a: 3
+      b: 0
+      c: 1
+    - 3
+    expected:
+    - b
+    - b
+    - c
+  - name: ties by name
+    args:
+    - b: 0
+      a: 0
+    - 2
+    expected:
+    - a
+    - b
+  - name: all busy
+    args:
+    - a: 5
+      b: 5
+    - 1
+    expected:
+    - a
+  - name: no new requests
+    args:
+    - a: 0
+    - 0
+    expected: []
+  hints:
+  - '`min(names, key=lambda n: (counts[n], n))` finds the pod.'
+  - Copy the dict first, then add 1 after each choice.
+  solution: |-
+    def assign(open_counts, new):
+        counts = dict(open_counts)
+        out = []
+        for _ in range(new):
+            pod = min(counts, key=lambda n: (counts[n], n))
+            counts[pod] += 1
+            out.append(pod)
+        return out
