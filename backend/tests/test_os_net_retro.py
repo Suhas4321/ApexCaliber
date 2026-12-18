@@ -23,6 +23,7 @@ RETRO = {
     "os/m7-python-bridge": ["asyncio-event-loop", "choose-model", "gil"],
     "os/m8-practical-linux": ["disk-memory-tools", "namespaces-cgroups", "permissions", "process-tools",
                               "slow-server-first-minute", "systemd-journalctl"],
+    "os/m9-getting-hired": ["interview-map", "numericals"],
     "os/m1-processes": ["program-vs-process", "memory-layout", "fork-exec-wait", "process-states", "signals"],
 }
 LESSONS = [(folder, slug) for folder, slugs in RETRO.items() for slug in slugs]
@@ -285,6 +286,22 @@ def test_os_m8_the_rules_are_what_change_the_outcome():
     assert sysd([0, 0], "always") == [["run 1 exited 0", "run 2 exited 0"], "active"]
 
 
+def test_os_m9_worked_programs_end_with_the_results_the_lessons_describe():
+    m9 = "os/m9-getting-hired"
+    assert _result(m9, "interview-map") == [
+        {"missing": ["scope", "evidence", "tradeoff"], "in_order": True}, {"missing": [], "in_order": True}]
+    assert _result(m9, "numericals") == {"fcfs": [{"P1": 0, "P2": 4, "P3": 6}, 3.33],
+                                         "sjf": [{"P1": 0, "P3": 3, "P2": 5}, 2.67]}
+
+
+def test_os_m9_the_rules_are_what_change_the_outcome():
+    m9 = "os/m9-getting-hired"
+    grade = _worked(m9, "interview-map")["grade"]
+    assert grade([("tradeoff", "t"), ("scope", "s")]) == {"missing": ["mechanism", "evidence"], "in_order": False}
+    schedule = _worked(m9, "numericals")["schedule"]
+    assert schedule([("A", 3, 2)], "fcfs") == [{"A": 0}, 0.0]          # the CPU idles until A arrives
+
+
 @pytest.mark.parametrize("folder, slug", LESSONS)
 def test_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _raw(folder, slug)
@@ -338,6 +355,8 @@ BAD = [
     ("os/m8-practical-linux", "process-tools", "def hungriest(rows, column)\n    return 0"),  # SyntaxError
     ("os/m8-practical-linux", "slow-server-first-minute", "def load_summary(load1, load5, load15, cores):\n    while True:\n        pass"),  # never returns
     ("os/m8-practical-linux", "systemd-journalctl", "def journal(entries, unit, since):\n    return entries + 1"),  # TypeError
+    ("os/m9-getting-hired", "interview-map", "def reorder(answer):\n    return ['ñ']"),          # non-ASCII
+    ("os/m9-getting-hired", "numericals", "def safe_sequence(available, allocation, need):\n    while True:\n        pass"),  # never returns
     ("os/m1-processes", "signals", "def shutdown_report(seconds_left, grace):\n    return seconds_left[99]"),  # IndexError
 ]
 
