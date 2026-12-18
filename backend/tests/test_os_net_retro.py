@@ -21,6 +21,8 @@ RETRO = {
     "os/m5-memory": ["virtual-memory", "paging-tlb", "page-replacement", "copy-on-write", "oom-and-leaks"],
     "os/m6-files-io": ["file-descriptors", "io-models-epoll", "ipc", "page-cache-fsync"],
     "os/m7-python-bridge": ["asyncio-event-loop", "choose-model", "gil"],
+    "os/m8-practical-linux": ["disk-memory-tools", "namespaces-cgroups", "permissions", "process-tools",
+                              "slow-server-first-minute", "systemd-journalctl"],
     "os/m1-processes": ["program-vs-process", "memory-layout", "fork-exec-wait", "process-states", "signals"],
 }
 LESSONS = [(folder, slug) for folder, slugs in RETRO.items() for slug in slugs]
@@ -256,6 +258,33 @@ def test_os_m7_the_rules_are_what_change_the_outcome():
     assert gil([(100, 500), (100, 0)], "threads") == 600      # the longest job still bounds it
 
 
+def test_os_m8_worked_programs_end_with_the_results_the_lessons_describe():
+    m8 = "os/m8-practical-linux"
+    assert _result(m8, "disk-memory-tools") == [["/var/log/app", 38], 47, 52]
+    assert _result(m8, "namespaces-cgroups") == [
+        {48213: 1, 48240: 2, 48241: 3}, "65 workers, 3900 MB: OOM-killed", "3 workers, 180 MB: ok"]
+    assert _result(m8, "permissions") == [False, True, False, True, False]
+    assert _result(m8, "process-tools") == ["worker.py", [812], ["812 still running", "812 gone"]]
+    assert _result(m8, "slow-server-first-minute") == [
+        ["CPU saturated, load rising"], ["dmesg: OOM killer at work", "low available memory"]]
+    assert _result(m8, "systemd-journalctl") == [
+        [["run 1 exited 1"], "failed"], [["run 1 exited 1", "run 2 exited 1"], "active"],
+        [["run 1 exited 0"], "inactive"], ["DB_URL"]]
+
+
+def test_os_m8_the_rules_are_what_change_the_outcome():
+    m8 = "os/m8-practical-linux"
+    perms = _worked(m8, "permissions")
+    script = {"owner": "asha", "group": "dev", "mode": 0o750}
+    assert perms["allowed"](script, "ben", ["dev"], "x") is True
+    assert perms["allowed"](script, "eve", ["web"], "r") is False
+    triage = _worked(m8, "slow-server-first-minute")["triage"]
+    calm = {"cores": 8, "load": [1.0, 1.0, 1.0], "dmesg": "", "disk_util": 95, "avail_mb": 4000, "total_mb": 8000}
+    assert triage(calm) == ["disk saturated"]
+    sysd = _worked(m8, "systemd-journalctl")["supervise"]
+    assert sysd([0, 0], "always") == [["run 1 exited 0", "run 2 exited 0"], "active"]
+
+
 @pytest.mark.parametrize("folder, slug", LESSONS)
 def test_practice_runs_pass_the_solution_and_fail_the_starter(client, folder, slug):
     raw = _raw(folder, slug)
@@ -303,6 +332,12 @@ BAD = [
     ("os/m7-python-bridge", "asyncio-event-loop", ""),                                      # empty code
     ("os/m7-python-bridge", "choose-model", "def blocks_loop(endpoints):\n    return ['ñ']"),   # non-ASCII
     ("os/m7-python-bridge", "gil", "def batch_ms(report_ms, workers, kind):\n    return 1 / 0"),  # ZeroDivisionError
+    ("os/m8-practical-linux", "disk-memory-tools", ""),                                     # empty code
+    ("os/m8-practical-linux", "namespaces-cgroups", "def usable_cores(cpu_max, host_cores):\n    return int(cpu_max)"),  # ValueError
+    ("os/m8-practical-linux", "permissions", "def mode_text(mode):\n    return ['ñ']"),       # non-ASCII
+    ("os/m8-practical-linux", "process-tools", "def hungriest(rows, column)\n    return 0"),  # SyntaxError
+    ("os/m8-practical-linux", "slow-server-first-minute", "def load_summary(load1, load5, load15, cores):\n    while True:\n        pass"),  # never returns
+    ("os/m8-practical-linux", "systemd-journalctl", "def journal(entries, unit, since):\n    return entries + 1"),  # TypeError
     ("os/m1-processes", "signals", "def shutdown_report(seconds_left, grace):\n    return seconds_left[99]"),  # IndexError
 ]
 

@@ -9,11 +9,11 @@ position: 8
 minutes: 8
 prereqs: [os-m5-oom-and-leaks, os-m5-virtual-memory]
 sources:
-- title: Linux man-pages, namespaces(7)
+- title: 'Linux man-pages, namespaces(7) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man7/namespaces.7.html
-- title: Linux kernel docs, Control Group v2
+- title: 'Linux kernel docs, Control Group v2 (read 18 Dec 2026)'
   url: https://docs.kernel.org/admin-guide/cgroup-v2.html
-- title: Julia Evans, "What even is a container"
+- title: 'Julia Evans, "What even is a container: namespaces and cgroups" (read 18 Dec 2026)'
   url: https://jvns.ca/blog/2016/10/10/what-even-is-a-container/
 
 question: Inside a container, `ps` shows your app as PID 1 and nothing else. On the host, the same app is PID 48213 among hundreds of others. Which one is true?
@@ -110,13 +110,105 @@ deck:
     answer: Containers share the host's kernel. A Windows program needs a Windows kernel, so it needs a virtual machine to provide one.
 
 resources:
-- title: Julia Evans, "What even is a container"
+- title: 'Julia Evans, "What even is a container: namespaces and cgroups" (read 18 Dec 2026)'
   url: https://jvns.ca/blog/2016/10/10/what-even-is-a-container/
   kind: article
   level: builder
   minutes: 10
-- title: Linux kernel docs, Control Group v2
+- title: 'Linux kernel docs, Control Group v2 (read 18 Dec 2026)'
   url: https://docs.kernel.org/admin-guide/cgroup-v2.html
   kind: docs
   level: advanced
   minutes: 30
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: an API moved into Kubernetes
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's Kubernetes story. Inside its PID namespace the container numbers its processes from 1; on the host they are 48213 and up. Its cgroup allows 1 CPU and 2,048 MB.
+
+      Gunicorn's rule of thumb, 2 × cores + 1 workers, is applied once to the host's 32 cores and once to the cgroup's 1 CPU. The 60 MB per worker is made up.
+  goal: Show the two views of one container's PIDs, then size Gunicorn from the host and from the cgroup.
+  code: |-
+    HOST_CORES = 32
+    WORKER_MB = 60                       # made up
+
+    def inside_view(host_pids):
+        return {pid: n + 1 for n, pid in enumerate(host_pids)}
+
+    def workers(cores):
+        return 2 * cores + 1             # Gunicorn's rule of thumb
+
+    def fits(n_workers, memory_max_mb):
+        used = n_workers * WORKER_MB
+        if used <= memory_max_mb:
+            return f"{n_workers} workers, {used} MB: ok"
+        return f"{n_workers} workers, {used} MB: OOM-killed"
+
+    def main():
+        pids = inside_view([48213, 48240, 48241])
+        cgroup_cpus, memory_max_mb = 1, 2048
+        return [pids, fits(workers(HOST_CORES), memory_max_mb),
+                fits(workers(cgroup_cpus), memory_max_mb)]
+  walkthrough:
+  - line: 5
+    note: 'Same processes, new numbers: the PID namespace changes what the container can see.'
+  - line: 8
+    note: The rule is fine. The question is which core count it gets.
+  - line: 12
+    note: 'The cgroup''s memory.max is a hard limit: go over it and the kernel kills a process.'
+  - line: 19
+    note: 'From the host: 65 workers and 3,900 MB, OOM-killed. From the cgroup: 3 workers, 180 MB.'
+practice_scenario:
+  domain: sizing a worker pool
+  story:
+    label: illustrative
+    text: |-
+      A service sizes its worker pool from the number of CPUs it may use. In cgroup v2, the file `cpu.max` holds `"<quota> <period>"` in microseconds, or `"max <period>"` for no limit.
+
+      The team's code ignores the file and uses the host's core count.
+  task: |-
+    Write `usable_cores(cpu_max, host_cores)`. If the quota in `cpu_max` is `"max"`, return `host_cores`.
+
+    Otherwise return the quota divided by the period, rounded down, but never less than 1.
+  function:
+    name: usable_cores
+    params:
+    - cpu_max
+    - host_cores
+  starter: |-
+    def usable_cores(cpu_max, host_cores):
+        return host_cores
+  tests:
+  - name: one CPU
+    args:
+    - 100000 100000
+    - 32
+    expected: 1
+  - name: two and a half CPUs
+    args:
+    - 250000 100000
+    - 32
+    expected: 2
+  - name: no limit
+    args:
+    - max 100000
+    - 8
+    expected: 8
+  - name: half a CPU still gets one worker
+    args:
+    - 50000 100000
+    - 4
+    expected: 1
+  hints:
+  - 'Split the string on the space: quota first, then period.'
+  - Use `max(1, quota // period)` for a limited quota.
+  solution: |-
+    def usable_cores(cpu_max, host_cores):
+        quota, period = cpu_max.split()
+        if quota == "max":
+            return host_cores
+        return max(1, int(quota) // int(period))

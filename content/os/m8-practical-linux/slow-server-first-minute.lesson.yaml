@@ -10,9 +10,9 @@ position: 9
 minutes: 8
 prereqs: [os-m8-process-tools, os-m8-disk-memory-tools, os-m5-page-replacement]
 sources:
-- title: Brendan Gregg, "Linux Performance Analysis in 60s" (video and checklist)
+- title: 'Brendan Gregg, "Linux Performance Analysis in 60s (video)" (checklist) (read 18 Dec 2026)'
   url: https://brendangregg.com/blog/2015-12-03/linux-perf-60s-video.html
-- title: Brendan Gregg, Linux Performance
+- title: 'Brendan Gregg, "Linux Performance" (read 18 Dec 2026)'
   url: https://www.brendangregg.com/linuxperf.html
 
 question: You get paged, "the API is slow", and you SSH into the box. What do you type first, and what are you looking for?
@@ -120,13 +120,133 @@ deck:
     answer: If every connection is busy, new requests wait for one to be freed. The app does nothing during that wait, so CPU is idle while latency climbs. Pool wait-time metrics reveal it.
 
 resources:
-- title: Brendan Gregg, "Linux Performance Analysis in 60s" (short video and checklist)
+- title: 'Brendan Gregg, "Linux Performance Analysis in 60s (video)" (checklist) (read 18 Dec 2026)'
   url: https://brendangregg.com/blog/2015-12-03/linux-perf-60s-video.html
   kind: article
   level: builder
   minutes: 5
-- title: Brendan Gregg, Linux Performance
+- title: 'Brendan Gregg, "Linux Performance" (read 18 Dec 2026)'
   url: https://www.brendangregg.com/linuxperf.html
   kind: article
   level: advanced
   minutes: 20
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: two pages for "the API is slow"
+  story:
+    label: illustrative
+    text: |-
+      These are the lesson's two pages. On the first box, the load on 4 cores is high and rising. On the second, `dmesg` shows the OOM killer at work.
+
+      The numbers are made up. The program applies the checklist's question to each reading in turn: is a resource saturated, or are there errors? It is a model of reading the tools' output, not the tools.
+  goal: Run the 60-second checklist's questions over two servers' readings and name what each points to.
+  code: |-
+    def triage(box):
+        found = []
+        if "Out of memory" in box["dmesg"]:
+            found.append("dmesg: OOM killer at work")
+        if box["load"][0] > box["cores"]:
+            one, fifteen = box["load"][0], box["load"][2]
+            trend = "rising" if one > fifteen else "falling"
+            found.append(f"CPU saturated, load {trend}")
+        if box["disk_util"] >= 90:
+            found.append("disk saturated")
+        if box["avail_mb"] < box["total_mb"] // 10:
+            found.append("low available memory")
+        return found or ["no saturation or errors: look at the app"]
+
+    def main():
+        busy = {"cores": 4, "load": [12.0, 8.0, 3.0], "dmesg": "",
+                "disk_util": 20, "avail_mb": 3000, "total_mb": 8000}
+        oom = {"cores": 4, "load": [1.0, 1.0, 1.0],
+               "dmesg": "Out of memory: Killed process 4101",
+               "disk_util": 10, "avail_mb": 300, "total_mb": 8000}
+        return [triage(busy), triage(oom)]
+  walkthrough:
+  - line: 3
+    note: 'dmesg | tail first: kernel errors such as OOM kills explain a lot at once.'
+  - line: 5
+    note: Load above the core count means work is queueing. Comparing 1 and 15 minutes shows the trend.
+  - line: 11
+    note: 'free -m: read "available", not "free", to judge memory.'
+  - line: 21
+    note: 'Box one: CPU saturated and rising. Box two: OOM kills and low memory, so restarts will not help.'
+practice_scenario:
+  domain: reading uptime
+  story:
+    label: illustrative
+    text: |-
+      An alert bot reads the three load averages from `uptime` (1, 5 and 15 minutes) and the core count, and posts a one-line summary.
+
+      The bot reads the trend backwards: it calls the load rising when the 15-minute number is the bigger one.
+  task: |-
+    Write `load_summary(load1, load5, load15, cores)`. The trend is `"rising"` if `load1 > load15`, `"falling"` if `load1 < load15`, and `"steady"` otherwise.
+
+    Return `[trend, saturated]`, where `saturated` is `True` when `load1` is greater than `cores`.
+  function:
+    name: load_summary
+    params:
+    - load1
+    - load5
+    - load15
+    - cores
+  starter: |-
+    def load_summary(load1, load5, load15, cores):
+        if load15 > load1:
+            trend = "rising"
+        elif load15 < load1:
+            trend = "falling"
+        else:
+            trend = "steady"
+        return [trend, load1 > cores]
+  tests:
+  - name: getting worse
+    args:
+    - 12.0
+    - 8.0
+    - 3.0
+    - 4
+    expected:
+    - rising
+    - true
+  - name: recovering
+    args:
+    - 2.0
+    - 5.0
+    - 9.0
+    - 4
+    expected:
+    - falling
+    - false
+  - name: flat
+    args:
+    - 1.0
+    - 1.0
+    - 1.0
+    - 4
+    expected:
+    - steady
+    - false
+  - name: load equal to cores is not saturated
+    args:
+    - 4.0
+    - 4.0
+    - 2.0
+    - 4
+    expected:
+    - rising
+    - false
+  hints:
+  - The 1-minute number is the most recent.
+  - Recent load higher than the 15-minute average means it is going up.
+  solution: |-
+    def load_summary(load1, load5, load15, cores):
+        if load1 > load15:
+            trend = "rising"
+        elif load1 < load15:
+            trend = "falling"
+        else:
+            trend = "steady"
+        return [trend, load1 > cores]

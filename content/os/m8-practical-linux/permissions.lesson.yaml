@@ -9,9 +9,9 @@ position: 2
 minutes: 7
 prereqs: [os-m8-filesystem-hierarchy]
 sources:
-- title: Linux man-pages, chmod(1)
+- title: 'Linux man-pages, chmod(1) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man1/chmod.1.html
-- title: Linux man-pages, path_resolution(7)
+- title: 'Linux man-pages, path_resolution(7) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man7/path_resolution.7.html
 
 question: You deploy your app, start it, and it dies with "PermissionError, permission denied, '/srv/api/.env'". The file is right there. Why can't your own app read it?
@@ -115,13 +115,116 @@ deck:
     answer: It lets every user and process read, modify and execute the file. A bug or compromise in any service on the box can then change your code or read your secrets. The real fix is usually the owner.
 
 resources:
-- title: Travis Media, "Linux File Permissions in 5 Minutes"
+- title: 'Travis Media, "Linux File Permissions in 5 Minutes | MUST Know!" (read 18 Dec 2026)'
   url: https://www.youtube.com/watch?v=LnKoncbQBsM
   kind: video
   level: beginner
   minutes: 7
-- title: Linux man-pages, chmod(1)
+- title: 'Linux man-pages, chmod(1) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man1/chmod.1.html
   kind: docs
   level: beginner
   minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: an app that cannot read .env
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's deploy error. The app runs as user `api`, but `.env` belongs to `deploy:deploy` with mode 600. The program follows the kernel's rule: pick the one set that matches (owner, group or other), then check its bit.
+
+      It tries four files. The broken one, a fixed one (group `api`, mode 640), a 777 folder, and one whose owner has fewer rights than others.
+  goal: Check read and write access the way the kernel does, for four files and users.
+  code: |-
+    BIT = {"r": 4, "w": 2, "x": 1}
+
+    def which_set(f, user, groups):
+        if user == f["owner"]:
+            return 6                        # owner bits
+        return 3 if f["group"] in groups else 0
+
+    def allowed(f, user, groups, want):
+        digit = (f["mode"] >> which_set(f, user, groups)) & 7
+        return bool(digit & BIT[want])
+
+    def main():
+        env = {"owner": "deploy", "group": "deploy", "mode": 0o600}
+        fixed = dict(env, group="api", mode=0o640)
+        wide = {"owner": "api", "group": "api", "mode": 0o777}
+        odd = {"owner": "asha", "group": "dev", "mode": 0o077}
+        return [allowed(env, "api", ["api"], "r"),
+                allowed(fixed, "api", ["api"], "r"),
+                allowed(fixed, "api", ["api"], "w"),
+                allowed(wide, "www-data", ["www-data"], "w"),
+                allowed(odd, "asha", ["dev"], "r")]
+  walkthrough:
+  - line: 5
+    note: Only one set applies. If you own the file, only the owner bits count.
+  - line: 9
+    note: 'Each set is three bits of the mode: r = 4, w = 2, x = 1.'
+  - line: 17
+    note: 'api is neither owner nor in group deploy, and others have no bits in 600: denied.'
+  - line: 20
+    note: 777 lets anyone write, including the web server user. That is the danger.
+  - line: 21
+    note: Owner asha has no bits in 077, so she is denied, even though everyone else may read.
+practice_scenario:
+  domain: reading ls -l
+  story:
+    label: illustrative
+    text: |-
+      A deploy script logs file modes as numbers like `640`, and the team wants them shown the way `ls -l` shows them, like `rw-r-----`.
+
+      Their converter tests the bits in the wrong order, so `4` comes out as execute instead of read.
+  task: |-
+    Write `mode_text(mode)`. `mode` is a string of three octal digits: owner, group, other.
+
+    Each digit becomes three places. Write `r` for 4, `w` for 2 and `x` for 1, and `-` where a bit is missing. Return the nine characters.
+  function:
+    name: mode_text
+    params:
+    - mode
+  starter: |-
+    def mode_text(mode):
+        out = ""
+        for ch in mode:
+            d = int(ch)
+            out += "r" if d & 1 else "-"
+            out += "w" if d & 2 else "-"
+            out += "x" if d & 4 else "-"
+        return out
+  tests:
+  - name: a program
+    args:
+    - '755'
+    expected: rwxr-xr-x
+  - name: a normal file
+    args:
+    - '640'
+    expected: rw-r-----
+  - name: a secret
+    args:
+    - '600'
+    expected: rw-------
+  - name: everyone everything
+    args:
+    - '777'
+    expected: rwxrwxrwx
+  - name: nothing
+    args:
+    - '000'
+    expected: '---------'
+  hints:
+  - r is 4, w is 2, x is 1.
+  - Check 4 for the first letter of each set.
+  solution: |-
+    def mode_text(mode):
+        out = ""
+        for ch in mode:
+            d = int(ch)
+            out += "r" if d & 4 else "-"
+            out += "w" if d & 2 else "-"
+            out += "x" if d & 1 else "-"
+        return out
