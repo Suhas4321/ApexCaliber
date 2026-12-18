@@ -11,13 +11,13 @@ minutes: 7
 prereqs: [net-m2-tcp-vs-udp]
 legacy_ids: [net-dns]
 sources:
-- title: "RFC 1034 — Domain Names: Concepts and Facilities"
+- title: 'RFC 1034, "Domain names - concepts and facilities" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc1034
-- title: "RFC 1035 — Domain Names: Implementation and Specification"
+- title: 'RFC 1035, "Domain names - implementation and specification" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc1035
-- title: How DNS works (comic)
-  url: https://howdns.works/
-- title: Julia Evans, "Implement DNS in a weekend"
+- title: 'DNSimple, "How DNS Works." (comic) (read 18 Dec 2026)'
+  url: https://dnsimple.com/comics/how-dns-works/
+- title: 'Julia Evans, "Implement DNS in a weekend" (read 18 Dec 2026)'
   url: https://implement-dns.wizardzines.com/
 
 question: "You type `api.example.com` into a browser or `curl`. Your network stack only routes IP addresses, not English names. Who turns `api.example.com` into an IP, and why does a broken lookup stop the whole request before TCP even starts?"
@@ -143,12 +143,12 @@ deck:
     answer: Normal small lookups still work, while large responses (such as big TXT/DNSSEC replies) fail after setting the truncated bit because the TCP retry is blocked.
 
 resources:
-- title: How DNS works (comic)
-  url: https://howdns.works/
+- title: 'DNSimple, "How DNS Works." (comic) (read 18 Dec 2026)'
+  url: https://dnsimple.com/comics/how-dns-works/
   kind: article
   level: beginner
   minutes: 10
-- title: Julia Evans, "Implement DNS in a weekend"
+- title: 'Julia Evans, "Implement DNS in a weekend" (read 18 Dec 2026)'
   url: https://implement-dns.wizardzines.com/
   kind: article
   level: builder
@@ -161,3 +161,139 @@ deeper:
     Your stub sends a **recursive** query ("go find the full answer for me"). Between the recursive resolver and root/TLD/authoritative servers, the queries are **iterative** ("if you don't know, tell me who to ask next").
 
     There are 13 named root server addresses (`a.root-servers.net` through `m`) because all 13 fit cleanly inside a classic 512-byte UDP packet, yet **Anycast** routes each IP to hundreds of physical servers worldwide.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a cold lookup of api.example.com
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's lookup: a cold resolver asks the root, then `.com`, then `example.com`'s name server. The program follows the referrals one level at a time.
+
+      It then runs the lesson's story: a firewall that allows only TCP 443, so the question to the resolver on UDP 53 never leaves. The servers and addresses are made up.
+  goal: Follow referrals from the root to an answer, then see what happens when port 53 is blocked.
+  code: |-
+    SERVERS = {
+        "root": {"com.": "tld-com"},
+        "tld-com": {"example.com.": "ns1.example.net"},
+        "ns1.example.net": {"api.example.com.": "198.51.100.42"},
+    }
+
+    def resolve(name, allowed_ports):
+        if 53 not in allowed_ports:
+            return [[], "temporary failure in name resolution"]
+        asked, server = [], "root"
+        while True:
+            asked.append(server)
+            table = SERVERS[server]
+            zone = next(z for z in table if name.endswith(z))
+            answer = table[zone]
+            if answer[0].isdigit():         # an address: done
+                return [asked, answer]
+            server = answer                 # a referral: go down
+
+    def main():
+        name = "api.example.com."
+        return [resolve(name, [53, 443]), resolve(name, [443])]
+  walkthrough:
+  - line: 8
+    note: The resolver is reached on port 53. Blocked, the lookup fails before any server is asked.
+  - line: 14
+    note: Each server only knows its own zone and points to the server for the next one down.
+  - line: 18
+    note: 'A referral is not an answer: the resolver asks again, one level lower.'
+  - line: 22
+    note: 'Three servers asked, then an address. With only 443 open: no address, so no connection either.'
+practice_scenario:
+  domain: following CNAME records
+  story:
+    label: illustrative
+    text: |-
+      A name can be an alias: `www.shop.example` may be a CNAME for `shop.cdn.example`, which has the A record. A resolver follows the chain until it finds an address.
+
+      The team's resolver looks up the first name only and gives up when it finds a CNAME.
+  task: |-
+    Write `follow(records, name)`. `records` maps a name to `["A", ip]` or `["CNAME", other_name]`. Follow CNAMEs until an A record, and return `[chain, ip]`, where `chain` lists every name looked up.
+
+    Stop after 8 lookups and return `[chain, "loop"]`. If a name has no record, return `[chain, "NXDOMAIN"]`.
+  function:
+    name: follow
+    params:
+    - records
+    - name
+  starter: |-
+    def follow(records, name):
+        if name not in records:
+            return [[name], "NXDOMAIN"]
+        kind, value = records[name]
+        if kind == "A":
+            return [[name], value]
+        return [[name], "NXDOMAIN"]
+  tests:
+  - name: one alias
+    args:
+    - www.shop.example:
+      - CNAME
+      - shop.cdn.example
+      shop.cdn.example:
+      - A
+      - 203.0.113.9
+    - www.shop.example
+    expected:
+    - - www.shop.example
+      - shop.cdn.example
+    - 203.0.113.9
+  - name: a plain A record
+    args:
+    - a.example:
+      - A
+      - 192.0.2.1
+    - a.example
+    expected:
+    - - a.example
+    - 192.0.2.1
+  - name: a dangling alias
+    args:
+    - old.example:
+      - CNAME
+      - gone.example
+    - old.example
+    expected:
+    - - old.example
+      - gone.example
+    - NXDOMAIN
+  - name: a loop
+    args:
+    - a.x:
+      - CNAME
+      - b.x
+      b.x:
+      - CNAME
+      - a.x
+    - a.x
+    expected:
+    - - a.x
+      - b.x
+      - a.x
+      - b.x
+      - a.x
+      - b.x
+      - a.x
+      - b.x
+    - loop
+  hints:
+  - Use a loop that looks up the current name and moves to the CNAME's target.
+  - Count the names in `chain` to know when 8 lookups have been made.
+  solution: |-
+    def follow(records, name):
+        chain = []
+        while len(chain) < 8:
+            chain.append(name)
+            if name not in records:
+                return [chain, "NXDOMAIN"]
+            kind, value = records[name]
+            if kind == "A":
+                return [chain, value]
+            name = value
+        return [chain, "loop"]
