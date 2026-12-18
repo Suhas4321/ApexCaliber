@@ -11,9 +11,9 @@ minutes: 8
 prereqs: [net-m3-dns, net-m4-http-wire, net-m5-tls]
 as_of: "2026-12"
 sources:
-- title: alex, "What happens when..." (GitHub)
+- title: 'alex, "What happens when..." (GitHub) (read 18 Dec 2026)'
   url: https://github.com/alex/what-happens-when
-- title: Ilya Grigorik, High Performance Browser Networking
+- title: 'Ilya Grigorik, "High Performance Browser Networking" (read 18 Dec 2026)'
   url: https://hpbn.co/
 
 question: "You type https://shop.example.org/cart into your browser and press Enter. This is one of the most commonly asked questions in networking interviews — how do DNS, TCP, TLS, HTTP, proxies and your app fit into one timed sequence?"
@@ -139,12 +139,12 @@ deck:
     answer: Inspect the leaf certificate's domain (`SAN`), full intermediate chain, and expiry date shown in `curl -v` — plus verify the client sent the expected SNI hostname.
 
 resources:
-- title: alex, "What happens when..." (GitHub)
+- title: 'alex, "What happens when..." (GitHub) (read 18 Dec 2026)'
   url: https://github.com/alex/what-happens-when
   kind: article
   level: builder
   minutes: 45
-- title: High Performance Browser Networking (Ilya Grigorik)
+- title: 'Ilya Grigorik, "High Performance Browser Networking" (read 18 Dec 2026)'
   url: https://hpbn.co/
   kind: article
   level: builder
@@ -157,3 +157,96 @@ deeper:
     Even inside the final HTTP round trip, servers do not always sit silent while computing a slow database page. With `103 Early Hints`, a reverse proxy can tell the browser to start preloading critical CSS and font URLs while the origin app builds the final `200 OK` HTML.
 
     Once the first HTML chunk arrives (`TTFB`), the browser parses the DOM, kicks off parallel subresource fetches over the warm connection, runs layout and paints the screen.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a checkout API slow from Europe
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's checkout story. Across a 150 ms link, a cold request pays DNS, TCP, TLS 1.3 and HTTP: four round trips. The client SDK sent `Connection: close`, so every click paid TCP and TLS again.
+
+      The program adds up the network wait per click: cold, with the connection closed each time, and with it kept alive. The server's 12 ms is added on top.
+  goal: 'Add up the round trips for a cold visit, a click with Connection: close, and a click on a kept-alive connection.'
+  code: |-
+    RTT, SERVER_MS = 150, 12
+
+    def wait_ms(dns_cached, conn_open):
+        trips = []
+        if not dns_cached:
+            trips.append("DNS")
+        if not conn_open:
+            trips += ["TCP", "TLS 1.3"]
+        trips.append("HTTP")
+        return [trips, len(trips) * RTT + SERVER_MS]
+
+    def main():
+        return {"cold": wait_ms(False, False),
+                "Connection: close": wait_ms(True, False),
+                "keep-alive": wait_ms(True, True)}
+  walkthrough:
+  - line: 5
+    note: The first visit looks the name up; after that the answer is cached for its TTL.
+  - line: 8
+    note: A new connection pays two round trips before the request can go.
+  - line: 10
+    note: Each step is one 150 ms round trip; the server's work is only 12 ms.
+  - line: 14
+    note: 'Closing after every request: 462 ms per click. Kept alive: 162 ms.'
+practice_scenario:
+  domain: a page with several origins
+  story:
+    label: illustrative
+    text: |-
+      A page loads from its own site, a CDN and an API host. Each new origin needs its own DNS lookup, TCP connection and TLS handshake before its first request.
+
+      The team's estimate counts the setup once, as if everything came from one host.
+  task: |-
+    Write `setup_rtts(urls)`. Each URL looks like `"https://host/path"`. Every host seen for the first time costs 3 round trips (DNS, TCP, TLS 1.3), and every request costs 1.
+
+    Return the total round trips, assuming the requests go one after another.
+  function:
+    name: setup_rtts
+    params:
+    - urls
+  starter: |-
+    def setup_rtts(urls):
+        if not urls:
+            return 0
+        return 3 + len(urls)
+  tests:
+  - name: three origins
+    args:
+    - - https://shop.example/
+      - https://cdn.example/app.js
+      - https://api.example/cart
+    expected: 12
+  - name: one origin
+    args:
+    - - https://shop.example/
+      - https://shop.example/menu
+    expected: 5
+  - name: two of one, one of another
+    args:
+    - - https://a.example/1
+      - https://b.example/2
+      - https://a.example/3
+    expected: 9
+  - name: nothing
+    args:
+    - []
+    expected: 0
+  hints:
+  - The host is the part between `//` and the next `/`.
+  - Keep a list of hosts already connected to.
+  solution: |-
+    def setup_rtts(urls):
+        seen, total = [], 0
+        for url in urls:
+            host = url.split("/")[2]
+            if host not in seen:
+                seen.append(host)
+                total += 3
+            total += 1
+        return total
