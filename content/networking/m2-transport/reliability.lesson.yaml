@@ -9,9 +9,9 @@ position: 4
 minutes: 7
 prereqs: [net-m2-tcp-lifecycle]
 sources:
-- title: RFC 9293 — Transmission Control Protocol (TCP)
+- title: 'RFC 9293, "Transmission Control Protocol (TCP)" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc9293
-- title: Linux tcp(7) manual page
+- title: 'Linux man-pages, tcp(7) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man7/tcp.7.html
 
 question: You run an API call over hotel Wi-Fi that drops 2% of IP packets. Yet your Python code never catches a "PacketDroppedError" and receives every byte intact — just much more slowly. What turns lost packets into pure delay?
@@ -134,12 +134,12 @@ deck:
     answer: Fast retransmit works on ~1 RTT without waiting for a timeout floor whenever 3 later segments arrive; mechanisms like Tail Loss Probe (TLP) also send an extra probe at the tail of a flight to avoid full RTO stalls.
 
 resources:
-- title: RFC 9293 — Transmission Control Protocol (TCP)
+- title: 'RFC 9293, "Transmission Control Protocol (TCP)" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc9293
   kind: docs
   level: advanced
   minutes: 45
-- title: Linux tcp(7) manual page
+- title: 'Linux man-pages, tcp(7) (read 18 Dec 2026)'
   url: https://man7.org/linux/man-pages/man7/tcp.7.html
   kind: docs
   level: builder
@@ -152,3 +152,116 @@ deeper:
     Once TCP measures real round-trip times (`RTT`), RFC 6298 tracks both a smoothed average (`SRTT`) and its jitter (`RTTVAR`), computing `RTO = SRTT + 4 × RTTVAR`.
 
     Notice why **jitter** matters as much as average latency: a noisy wireless link with wild `20 ms–250 ms` swings produces a high `RTTVAR`, raising `RTO` automatically so transient spikes don't trigger unnecessary resends.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: tail latency on a lossy mobile link
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's mobile story. The receiver ACKs the next segment it still needs, so every segment after a gap repeats the same ACK. Three duplicates trigger a fast retransmit; with fewer, the sender waits for its timeout.
+
+      The program sends a short reply and a long one, each losing segment 2. The 50 ms round trip and 200 ms timeout are made up.
+  goal: Compute the receiver's ACKs after a lost segment and see which recovery the sender gets.
+  code: |-
+    def acks(arrived, total):
+        got, out = [], []
+        for seg in arrived:
+            got.append(seg)
+            need = 1
+            while need in got:
+                need += 1                   # first one missing
+            out.append(min(need, total + 1))
+        return out
+
+    def recovery(ack_list, rtt, rto):
+        dups = len(ack_list) - len(set(ack_list))
+        if dups >= 3:
+            return f"fast retransmit, +{rtt} ms"
+        return f"timeout, +{rto} ms"
+
+    def main():
+        short = acks([1, 3], 3)             # segment 2 lost
+        long = acks([1, 3, 4, 5, 6, 7], 7)
+        return {"short": [short, recovery(short, 50, 200)],
+                "long": [long, recovery(long, 50, 200)]}
+  walkthrough:
+  - line: 6
+    note: The ACK names the first segment not yet received, so it stays at 2 while 2 is missing.
+  - line: 12
+    note: Each repeat of the same ACK is a duplicate. Three of them mean "segment 2 is lost".
+  - line: 18
+    note: 'The short reply has only one segment after the gap: one duplicate, so the sender waits for the timeout.'
+  - line: 19
+    note: The long one makes five duplicates, so the sender resends after about one round trip.
+practice_scenario:
+  domain: retransmission timeouts that back off
+  story:
+    label: illustrative
+    text: |-
+      When the timeout fires and the resend is lost too, TCP doubles the timeout before trying again, up to a cap. That is why a bad link turns a 200 ms wait into seconds.
+
+      The team's estimate keeps the timeout the same on every try.
+  task: |-
+    Write `rto_waits(first_ms, tries, cap_ms)`. Return `[waits, total]`, where `waits` lists the wait before each of the `tries` resends.
+
+    The first wait is `first_ms`; each next one doubles, but never beyond `cap_ms`. `total` is the sum.
+  function:
+    name: rto_waits
+    params:
+    - first_ms
+    - tries
+    - cap_ms
+  starter: |-
+    def rto_waits(first_ms, tries, cap_ms):
+        waits = [first_ms] * tries
+        return [waits, sum(waits)]
+  tests:
+  - name: doubling
+    args:
+    - 200
+    - 3
+    - 60000
+    expected:
+    - - 200
+      - 400
+      - 800
+    - 1400
+  - name: hits the cap
+    args:
+    - 1000
+    - 4
+    - 3000
+    expected:
+    - - 1000
+      - 2000
+      - 3000
+      - 3000
+    - 9000
+  - name: one try
+    args:
+    - 200
+    - 1
+    - 60000
+    expected:
+    - - 200
+    - 200
+  - name: no tries
+    args:
+    - 200
+    - 0
+    - 60000
+    expected:
+    - []
+    - 0
+  hints:
+  - Keep the current wait in a variable and double it after each try.
+  - Use `min(wait, cap_ms)` when you add it to the list.
+  solution: |-
+    def rto_waits(first_ms, tries, cap_ms):
+        waits, wait = [], first_ms
+        for _ in range(tries):
+            waits.append(min(wait, cap_ms))
+            wait *= 2
+        return [waits, sum(waits)]

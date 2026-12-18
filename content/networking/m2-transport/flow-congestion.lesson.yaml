@@ -9,9 +9,9 @@ position: 5
 minutes: 7
 prereqs: [net-m2-reliability]
 sources:
-- title: High Performance Browser Networking (Ilya Grigorik)
+- title: 'Ilya Grigorik, "High Performance Browser Networking" (read 18 Dec 2026)'
   url: https://hpbn.co/
-- title: RFC 9438 — CUBIC for Fast and Long-Distance Networks
+- title: 'RFC 9438, "CUBIC for Fast and Long-Distance Networks" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc9438
 
 question: You buy a fast 1 Gbps link across a clean network, yet opening a brand-new TCP connection only sends ~14 KB in the first round trip before ramping up. Why doesn't a new socket blast at 1 Gbps immediately?
@@ -131,12 +131,12 @@ deck:
     answer: Standard 16-bit `rwnd` maxes out at `64 KB` — too small to fill the bandwidth-delay product (`BDP`) of a 1 Gbps × 100 ms pipe (`12.5 MB`!). Window scaling shifts `rwnd` up to gigabytes.
 
 resources:
-- title: High Performance Browser Networking (Ilya Grigorik)
+- title: 'Ilya Grigorik, "High Performance Browser Networking" (read 18 Dec 2026)'
   url: https://hpbn.co/
   kind: article
   level: builder
   minutes: 45
-- title: RFC 9438 — CUBIC Congestion Control
+- title: 'RFC 9438, "CUBIC for Fast and Long-Distance Networks" (read 18 Dec 2026)'
   url: https://www.rfc-editor.org/rfc/rfc9438
   kind: docs
   level: advanced
@@ -149,3 +149,123 @@ deeper:
     To keep a pipe full at maximum throughput, you must keep `bandwidth × RTT` bytes in flight (**Bandwidth-Delay Product**, BDP). On a `1 Gbps` (`125 MB/s`) link at `100 ms` (`0.1 s`) RTT, `BDP = 125 × 0.1 = 12.5 MB`.
 
     Original TCP's `65,535`-byte `rwnd` header field capped throughput far below `1 Gbps` on long paths until **RFC 7323** window scaling added a bit-shift multiplier during the `SYN` handshake.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: big JSON over fresh connections
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's search payload: 400 KB to users 120 ms away. A new connection starts slow start at 10 segments of 1,460 bytes and doubles each round trip.
+
+      A reused connection has already grown its window; say it is at 160 segments. The program also shows CUBIC's cut after a loss: the window drops to 70%.
+  goal: Count round trips for one response on a fresh and a warm connection, and see CUBIC's cut after a loss.
+  code: |-
+    MSS = 1460                              # bytes per segment
+
+    def round_trips(size, cwnd):
+        sent, trips = 0, 0
+        while sent < size:
+            sent += cwnd * MSS
+            trips += 1
+            cwnd *= 2                       # slow start: double
+        return trips
+
+    def after_loss(cwnd):
+        return int(cwnd * 0.7)              # CUBIC keeps 70%
+
+    def main():
+        rtt = 120
+        fresh = round_trips(400_000, 10)
+        warm = round_trips(400_000, 160)
+        return {"fresh ms": fresh * rtt, "warm ms": warm * rtt,
+                "200 KB fresh trips": round_trips(200_000, 10),
+                "cwnd 100 after a loss": after_loss(100)}
+  walkthrough:
+  - line: 6
+    note: 'Each round trip sends a window''s worth: 10 segments is about 14.6 KB.'
+  - line: 8
+    note: 'No loss yet, so the window doubles: 10, 20, 40, 80, 160 segments.'
+  - line: 12
+    note: On a loss, CUBIC cuts the window to 70% and grows back from there.
+  - line: 18
+    note: 'Fresh: 5 round trips, 600 ms. Warm: 2 round trips, 240 ms, on the same link.'
+practice_scenario:
+  domain: a slow reader
+  story:
+    label: illustrative
+    text: |-
+      Flow control protects the receiver: it advertises a window, `rwnd`, of how many bytes it can take. The sender sends at most the smaller of its congestion window and `rwnd` each round trip.
+
+      The team's model ignores `rwnd`, so a slow phone looks as fast as a server.
+  task: |-
+    Write `send_plan(size, cwnd, rwnd, mss)`. Each round trip, send the smallest of `cwnd * mss`, `rwnd` and what is left, then double `cwnd`.
+
+    Return the list of bytes sent in each round trip until `size` bytes are sent.
+  function:
+    name: send_plan
+    params:
+    - size
+    - cwnd
+    - rwnd
+    - mss
+  starter: |-
+    def send_plan(size, cwnd, rwnd, mss):
+        plan = []
+        while size > 0:
+            n = min(cwnd * mss, size)
+            plan.append(n)
+            size -= n
+            cwnd *= 2
+        return plan
+  tests:
+  - name: rwnd caps it
+    args:
+    - 100
+    - 10
+    - 30
+    - 1
+    expected:
+    - 10
+    - 20
+    - 30
+    - 30
+    - 10
+  - name: rwnd is large
+    args:
+    - 70
+    - 10
+    - 1000
+    - 1
+    expected:
+    - 10
+    - 20
+    - 40
+  - name: tiny response
+    args:
+    - 5
+    - 10
+    - 30
+    - 1
+    expected:
+    - 5
+  - name: nothing to send
+    args:
+    - 0
+    - 10
+    - 30
+    - 1
+    expected: []
+  hints:
+  - '`min` takes more than two values: `min(a, b, c)`.'
+  - The receiver's window does not grow when `cwnd` doubles.
+  solution: |-
+    def send_plan(size, cwnd, rwnd, mss):
+        plan = []
+        while size > 0:
+            n = min(cwnd * mss, rwnd, size)
+            plan.append(n)
+            size -= n
+            cwnd *= 2
+        return plan
