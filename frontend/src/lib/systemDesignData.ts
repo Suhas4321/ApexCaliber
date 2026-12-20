@@ -1948,5 +1948,107 @@ export const HLD_PROBLEMS: HldProblem[] = [
       },
     ],
   },
+  {
+    id: 'sys-11-news-feed',
+    tier: 2,
+    title: '11. News Feed / Home Timeline (Twitter / Instagram: Fan-Out and the Celebrity Problem)',
+    difficulty: 'Hard',
+    companies: ['X (Twitter)', 'Instagram', 'LinkedIn', 'Meta'],
+    scale: { dau: '100,000,000', peakRps: '300,000 timeline reads/sec · 5,000 posts/sec', latency: '< 200ms to open the feed', ratio: '60:1 Read-Heavy' },
+    naiveFailure: {
+      setup: 'Every feed open runs `SELECT posts WHERE author_id IN (my 500 follows) ORDER BY created_at DESC LIMIT 50` on the main database.',
+      breakingPoint: 'Morning peak: 300,000 people open the app each second, and each query touches hundreds of authors.',
+      crashes: [
+        'Read storm: each feed open becomes a 500-way index scan plus a sort; database CPU hits 100% and p99 latency goes to seconds.',
+        'Hot rows: a celebrity with 50 million followers is read by every one of their followers on every refresh.',
+        'Scaling reads with replicas only moves the problem: every replica still does the same heavy merge.',
+      ],
+    },
+    architectureNodes: [
+      { id: 'post', label: 'Post Service + Posts DB', role: 'Stores each post once (author, text, media links). The source of truth.', metric: '5,000 writes/sec', color: '#38BDF8' },
+      { id: 'fanout', label: 'Fan-Out Workers (queue)', role: 'On a new post, push its id into the cached timeline of every follower. Skipped for accounts above the follower threshold.', metric: 'Async, seconds', color: '#818CF8' },
+      { id: 'timeline', label: 'Timeline Cache (Redis lists)', role: 'One list of recent post ids per active user, trimmed to about 800 entries. Opening the feed is one list read.', metric: '< 10ms read', color: '#FBBF24' },
+      { id: 'celeb', label: 'Celebrity Posts Index', role: 'Recent posts of high-follower accounts, read at request time and merged into the cached list.', metric: 'Merge at read', color: '#FB7185' },
+      { id: 'hydrate', label: 'Feed API + Hydration', role: 'Merges cached ids with celebrity posts, sorts by time, then fetches post bodies and counts from caches.', metric: '< 200ms p99', color: '#34D399' },
+    ],
+    chaosScenarios: [
+      {
+        id: 'celebrity',
+        name: 'Chaos 1: A Celebrity With 50 Million Followers Posts',
+        trigger: 'Pure fan-out on write must make 50 million timeline inserts for one post.',
+        brokenWithoutDefense: 'The fan-out queue backs up for minutes. Normal users\' posts wait behind it, and the celebrity post reaches some followers very late.',
+        defenseMechanism: 'Hybrid: accounts above a follower threshold are not fanned out. Their recent posts are fetched at read time and merged into each follower\'s cached timeline.',
+      },
+      {
+        id: 'cold',
+        name: 'Chaos 2: A User Returns After Six Months',
+        trigger: 'Their timeline was never built, or it was evicted to save memory.',
+        brokenWithoutDefense: 'Fanning out to every inactive account wastes memory on timelines nobody reads.',
+        defenseMechanism: 'Fan out only to recently active users. For a returning user, build the timeline once on first open by pulling from the people they follow, then keep it warm.',
+      },
+      {
+        id: 'delete',
+        name: 'Chaos 3: An Author Deletes a Post After Fan-Out',
+        trigger: 'The post id already sits in millions of cached timelines.',
+        brokenWithoutDefense: 'Followers still see a deleted post, which is a privacy and trust problem.',
+        defenseMechanism: 'Timelines store only ids. Hydration checks the Posts DB (via cache) and drops deleted or hidden posts, so one delete hides it everywhere at once.',
+      },
+    ],
+    seniorPitch: {
+      hook: 'A feed is read about 60 times for every post written, so we do the work at write time: fan out each post into followers\' cached timelines, and opening the feed becomes one cache read.',
+      flow: 'A post is stored once. A queue worker pushes its id into the Redis timeline list of each active follower. On feed open, the API reads that list, merges in recent posts from the few celebrity accounts the user follows, sorts by time, and hydrates the top 50 from caches.',
+      tradeoffs: 'Fan-out on write makes reads cheap but writes expensive, and a celebrity post would mean millions of writes. Fan-out on read is the opposite. The hybrid uses push for normal accounts and pull for accounts above a follower threshold.',
+      defense: 'We rejected building every feed with a big query at read time, because 300,000 feed opens a second each touching hundreds of authors would melt the database. We rejected pure push because of the celebrity case.',
+    },
+    references: [
+      { title: 'Designing Data-Intensive Applications, 2nd edition, chapter 2 (home timelines)', author: 'Martin Kleppmann and Chris Riccomini', url: 'https://www.oreilly.com/library/view/designing-data-intensive-applications/9781098119058/', takeaway: 'Materialised home timelines: fan-out on write vs on read, and why celebrities need special handling.' },
+      { title: 'The Architecture Twitter Uses to Deal with 150M Active Users (2013)', author: 'High Scalability, summarising Raffi Krikorian', url: 'https://highscalability.com/the-architecture-twitter-uses-to-deal-with-150m-active-users/', takeaway: 'Home timelines kept in a Redis cluster; fan-out is slow for huge follower lists, so merge those at read time.' },
+      { title: 'Timelines at Scale (QCon San Francisco 2012)', author: 'Raffi Krikorian', url: 'https://www.infoq.com/presentations/Twitter-Timeline-Scalability/', takeaway: 'The original talk on Twitter\'s timeline architecture.' },
+    ],
+    stories: [
+      {
+        id: 'feed-pull-query-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'Building Every Feed With One Big Query Melted the Database at Morning Peak',
+        context:
+          'An early social app built each feed with `WHERE author_id IN (...follows) ORDER BY created_at DESC LIMIT 50` on the primary database.',
+        trap:
+          'It worked at 10,000 users. At morning peak each feed open scanned hundreds of authors, CPU hit 100%, and feeds took seconds to load.',
+        resolution:
+          'Precomputing each active user\'s timeline as a Redis list at write time turned a feed open into one list read plus hydration from cache.',
+        takeaway:
+          'When reads outnumber writes many times over, move the work to write time.',
+      },
+      {
+        id: 'feed-pure-push-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Pure Fan-Out on Write Stalled the Queue for Every User When One Star Posted',
+        context:
+          'A team fanned out every post to every follower, with no exceptions.',
+        trap:
+          'One account with millions of followers produced millions of timeline inserts per post. Normal users\' posts queued behind them and showed up minutes late.',
+        resolution:
+          'Accounts above a follower threshold were taken out of fan-out. Their posts are pulled and merged at read time.',
+        takeaway:
+          'Push for the many, pull for the few with huge audiences.',
+      },
+      {
+        id: 'feed-ids-only-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'Storing Only Post IDs in Timelines Made Deletes and Edits Instant Everywhere',
+        context:
+          'Timelines first stored full post bodies, copied into millions of lists.',
+        trap:
+          'An edit or delete had to touch every copy, and some copies were missed, so deleted posts lingered.',
+        resolution:
+          'Timelines were changed to hold only ids. Hydration reads the current post from the posts cache, so one change shows everywhere.',
+        takeaway:
+          'Denormalise the ordering (ids), not the content.',
+      },
+    ],
+  },
 ]
 

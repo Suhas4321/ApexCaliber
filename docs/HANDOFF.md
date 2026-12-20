@@ -75,6 +75,15 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.57 Book additions (DDIA), item 3 of 9: News feed HLD problem (21 Dec)
+
+- System Design problem 11, `sys-11-news-feed`, in `frontend/src/lib/systemDesignData.ts` (System Design is still TS data). It covers the naive pull query failing, fan-out on write into Redis timelines, the celebrity problem (hybrid push/pull by follower threshold), cold users, deletes (timelines hold ids only), the senior pitch, and 3 story cards.
+- Practice in `systemDesignAssignments.ts`: worked example `delivery_mode` (push or pull), task `open_feed` (merge celebrity posts at read time). 3 test cases, checked in Python.
+- `dbms-m4-denormalization` gets a deeper note on fan-out on write that points to problem 11.
+- Sources checked 21 Dec: the High Scalability summary of Raffi Krikorian's "Timelines at Scale" (timelines in Redis, slow fan-out for huge follower lists, merge celebrities at read time) and the InfoQ talk page.
+- `system-design-stepper.test.mjs` topic count 27 → 28.
+- Checks: tsc 0, lint 0, test:journey 236, lesson checks ok, `validate_curriculum` OK, traces 0 stale.
+
 ### 4.54 DSA lessons: "How to spot it" and "The rules" at the top (20 Dec)
 
 - Owner asked (20 Dec) for recognition tips inside the lesson text (not a box), above all for the pattern lessons. 40 DSA lessons (all but the 6 "Start here" lessons and pattern printing, which has its own rules) now open "The idea" with **How to spot it** (the words in a problem that point to this method), **The rules** (3 to 4 bullets) and, where patterns get mixed up, **Not this one when** (8 lessons: hash map, stack, two pointers, sliding window, binary search, greedy and others). Rest of each lesson unchanged. Source: the table in `docs/curriculum/DSA_EASY_LESSONS.md` § 4.
@@ -1151,3 +1160,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 20 Dec 2026 · Claude · DSA easy-lessons research written: `docs/curriculum/DSA_EASY_LESSONS.md` (proposal, owner to review; rewrite on demand only).
 - 20 Dec 2026 · Claude · Phase 8 stack (PRs 37 to 79: Gen AI, DBMS, SQL problems + hidden-data grader, Python and Data, DSA story cards) merged onto `merge/phase8-stack` from `main`; 4 clashes fixed; PR 69 findings 8 and 9 re-checked, no change needed (§4.53).
 - 20 Dec 2026 · Claude · PR 102 (Phase 8 stack) merged after CI; PRs 37 to 79 and 73 closed as replaced. DSA: "How to spot it" + rules at the top of 40 lessons (§4.54).
+- 21 Dec 2026 · Claude · Book addition 3: System Design problem 11, News feed (§4.57).
