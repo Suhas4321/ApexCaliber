@@ -41,6 +41,7 @@ def dispatch_run(
             tests=tests,
             reference_sql=reference_code,
             visualize=visualize,
+            hidden_seeds=content.get("hidden_seeds"),
         )
 
     if runner_type == "python_practical":
