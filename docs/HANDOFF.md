@@ -81,6 +81,10 @@
 - Order now: 4x4 square (rules 1, 2, 4) -> right triangle (rule 3) -> pyramid (two inner loops) -> diamond as the symmetry tip. Seating analogy, Floyd's triangle, `str.center` and the trailing-spaces story removed; string shortcut moved to "Go deeper". Practice (staircase) now uses the same loop shape; worked scenario code unchanged (trace unchanged), notes name the rules.
 - Owner decision (20 Dec): only this lesson now. No mass rewrite of other tracks; owner flags any lesson that confuses while studying. Research done: [`docs/curriculum/DSA_EASY_LESSONS.md`](./curriculum/DSA_EASY_LESSONS.md) (what good DSA teachers do, where ours differ, a lesson shape that needs no format change, and a "how to spot it" + rules row for every DSA lesson). Waiting for owner review.
 - Checks: lesson schema ok, prose avg 9.9, traces 0 stale (seeds 1-3), validate_curriculum OK. Browser on scratch DB: rules list renders as bullets, practice "Run tests" on starter gives 2 of 4.
+### 4.51 Phone fix: worked-code lines no longer wrap under the line number (20 Dec)
+
+- On screens 640 px and narrower, `.la-code` rows in `curriculum.css` are a grid: line number, then the code on one line; the box scrolls sideways. Every row takes the widest line's width, so a walkthrough note sits on its own line below and stays pinned to the visible part of the box while the code scrolls. Wider screens unchanged (still the flex layout). Applies to every v3.1 lesson.
+- Checked in the browser at 375 px (short code: no sideways scroll; long code: scrolls, notes stay in view) and at 1280 px (old layout). `npm run lint` 0 errors, `test:journey` 232 pass, build ok.
 
 ### 4.50 OS and Networking retrofit, on its own onto main (18 Dec)
 
@@ -552,5 +556,6 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 18 Dec 2026 · Claude · Pattern printing lesson reworked: nested-loop code, 3 example patterns, v3.1 worked scenario (upside-down pyramid) + staircase practice with hints. All checks ok, browser 1440/390 (§4.49).
 - 18 Dec 2026 · Claude · Pushed `feat/problem-lesson-tags` (TAG-1 + pattern lesson) to GitHub (owner yes). No PR yet, not merged.
 - 18 Dec 2026 · Claude · OS (m0 to m9) and Networking (m0 to m7) retrofit put onto `main` on its own (owner chose this over merging PRs 37 to 97): branch `feat/os-net-retrofit`, 18 module commits, docs here. Browser check of 74 lessons done; phone code-box wrap bug noted (§4.50).
+- 20 Dec 2026 · Claude · Phone fix for the worked-code box: long lines scroll sideways next to their line number instead of wrapping under it; notes stay in view (§4.51). Closed superseded PRs 80 to 97 (owner yes).
 - 20 Dec 2026 · Claude · Pattern printing lesson rewritten around 4 rules (rows, columns, tie to row, print inside), square -> triangle -> pyramid -> diamond; extra text cut (§4.52). Owner: no mass rewrite; DSA research next.
 - 20 Dec 2026 · Claude · DSA easy-lessons research written: `docs/curriculum/DSA_EASY_LESSONS.md` (proposal, owner to review; rewrite on demand only).
