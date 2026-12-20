@@ -75,6 +75,11 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.51 Phone fix: worked-code lines no longer wrap under the line number (20 Dec)
+
+- On screens 640 px and narrower, `.la-code` rows in `curriculum.css` are a grid: line number, then the code on one line; the box scrolls sideways. Every row takes the widest line's width, so a walkthrough note sits on its own line below and stays pinned to the visible part of the box while the code scrolls. Wider screens unchanged (still the flex layout). Applies to every v3.1 lesson.
+- Checked in the browser at 375 px (short code: no sideways scroll; long code: scrolls, notes stay in view) and at 1280 px (old layout). `npm run lint` 0 errors, `test:journey` 232 pass, build ok.
+
 ### 4.50 OS and Networking retrofit, on its own onto main (18 Dec)
 
 - Owner chose (18 Dec) to merge only OS and Networking, not the whole Phase 8 stack (PRs 37 to 79 stay open, including 68 and 69 with open decisions). Branch `feat/os-net-retrofit` from `main` holds the 18 module commits of stacked PRs 80 to 97, minus their doc edits; OS and networking files are byte-identical to the stack tip.
@@ -545,3 +550,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 18 Dec 2026 · Claude · Pattern printing lesson reworked: nested-loop code, 3 example patterns, v3.1 worked scenario (upside-down pyramid) + staircase practice with hints. All checks ok, browser 1440/390 (§4.49).
 - 18 Dec 2026 · Claude · Pushed `feat/problem-lesson-tags` (TAG-1 + pattern lesson) to GitHub (owner yes). No PR yet, not merged.
 - 18 Dec 2026 · Claude · OS (m0 to m9) and Networking (m0 to m7) retrofit put onto `main` on its own (owner chose this over merging PRs 37 to 97): branch `feat/os-net-retrofit`, 18 module commits, docs here. Browser check of 74 lessons done; phone code-box wrap bug noted (§4.50).
+- 20 Dec 2026 · Claude · Phone fix for the worked-code box: long lines scroll sideways next to their line number instead of wrapping under it; notes stay in view (§4.51). Closed superseded PRs 80 to 97 (owner yes).
