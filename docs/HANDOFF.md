@@ -82,6 +82,7 @@
 - New simulator `SerializableStrategies` (`serializable.ts`, 6 tests). Four schedules × serial / 2PL / SSI; waits, deadlocks and aborts come from running the ops. Error texts match PostgreSQL.
 - `dbms-m7-isolation-levels` deeper note: dirty writes and the 3 traps of retrying (lost reply, overload, side effects).
 - Facts checked 21 Dec in the PostgreSQL 13.2.3, MySQL 8.4 17.7.2.1, Redis transactions and PostgreSQL range-types docs.
+- CI caught tests that hard-code lesson counts; bumped to 86 registry rows and 56 DBMS path lessons.
 - Checks: lesson schema ok, prose ok, `validate_curriculum` OK 333, traces 0 stale (seeds 1 to 3), `validate_data_systems` OK 86 rows (registry row added), tsc 0, lint 0, test:journey 242, backend lesson tests 462. Browser on scratch DB: simulator runs.
 - Next: item 2, percentiles and tail latency (Backend m10).
 
