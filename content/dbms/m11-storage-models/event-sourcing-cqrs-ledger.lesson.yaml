@@ -8,12 +8,18 @@ level: advanced
 position: 3
 minutes: 7
 prereqs: [dbms-m4-views]
-as_of: 2026-12
+as_of: "2026-12"
 sources:
-- title: Martin Fowler, "Event Sourcing"
+- title: 'Martin Fowler, "Event Sourcing" (2005) (read 17 Dec 2026)'
   url: https://martinfowler.com/eaaDev/EventSourcing.html
-- title: Martin Fowler, "CQRS"
+- title: 'Martin Fowler, "CQRS" (2011) (read 17 Dec 2026)'
   url: https://martinfowler.com/bliki/CQRS.html
+- title: 'Microsoft Learn, "Event Sourcing pattern" (read 17 Dec 2026)'
+  url: https://learn.microsoft.com/en-us/azure/architecture/patterns/event-sourcing
+- title: 'SQLite docs, "CREATE TRIGGER" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/lang_createtrigger.html
+- title: 'PostgreSQL docs, "Trigger Functions" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/plpgsql-trigger.html
 
 question: "A support agent asks why a customer's balance is 550 and not 800. The table holds only the current number. How do you answer, and how would you have known, if every change had been kept?"
 
@@ -107,7 +113,7 @@ visual:
 
 real_life:
   use: |-
-    Ledgers, order histories and audit trails fit this shape, because the history is the product. Git is another example: the commits are the log and the checkout is a read model.
+    Ledgers, order histories and audit trails fit this shape, because the history is the product. Version control is another example: the commits are the log and the checkout is a read model.
 
     Event sourcing is costly when the history is not needed. Events must be versioned as they change, replays must be fast, and the read side lags a little behind the log.
   story:
@@ -165,13 +171,131 @@ deck:
     answer: An audit table or a history table written by a trigger, while the main table keeps current state.
 
 resources:
-- title: Martin Fowler, "Event Sourcing"
+- title: 'Martin Fowler, "Event Sourcing" (2005) (read 17 Dec 2026)'
   url: https://martinfowler.com/eaaDev/EventSourcing.html
   kind: article
   level: builder
   minutes: 15
-- title: Martin Fowler, "CQRS"
+- title: 'Martin Fowler, "CQRS" (2011) (read 17 Dec 2026)'
   url: https://martinfowler.com/bliki/CQRS.html
   kind: article
   level: builder
   minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: bank account ledger
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's log: seven events for accounts A and B, in SQLite in memory. A trigger refuses every delete on the log, so no event can be removed.
+
+      The program folds the log up to event 5 and up to event 7, then tries to delete event 6. Last, it rebuilds the balances by replaying the log.
+  goal: "Fold the lesson's events to event 5 and event 7, show a delete is refused, and rebuild the read model by replay."
+  code: |-
+    import sqlite3
+
+    D, W = "deposited", "withdrawn"
+    LOG = [(1, "A", D, 1000), (2, "B", D, 500), (3, "A", W, 200),
+           (4, "A", D, 50), (5, "B", W, 100), (6, "A", W, 300),
+           (7, "B", D, 700)]
+    FOLD = ("SELECT account, SUM(CASE kind WHEN 'deposited'"
+            " THEN amount ELSE -amount END) FROM events"
+            " WHERE id <= ? GROUP BY account ORDER BY account")
+
+    def project(db):
+        balance = {}
+        rows = db.execute("SELECT * FROM events ORDER BY id")
+        for _, account, kind, amount in rows:
+            change = amount if kind == D else -amount
+            balance[account] = balance.get(account, 0) + change
+        return balance
+
+    def main():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE events (id INTEGER PRIMARY KEY,"
+                   " account TEXT, kind TEXT, amount INT)")
+        db.execute("CREATE TRIGGER keep BEFORE DELETE ON events"
+                   " BEGIN SELECT RAISE(ABORT, 'append only'); END")
+        db.executemany("INSERT INTO events VALUES (?,?,?,?)", LOG)
+        folds = [dict(db.execute(FOLD, [n])) for n in (5, 7)]
+        refused = "deleted"
+        try:
+            db.execute("DELETE FROM events WHERE id = 6")
+        except sqlite3.IntegrityError as error:
+            refused = str(error)
+        return folds + [project(db), refused]
+  walkthrough:
+  - line: 9
+    note: "The lesson's fold: deposits add, withdrawals subtract, and only events up to the chosen id count."
+  - line: 16
+    note: "The projector replays the log in id order and builds the balances a read model would serve."
+  - line: 24
+    note: "SQLite's RAISE(ABORT) in a BEFORE DELETE trigger stops any delete with 'append only'. PostgreSQL needs a trigger function that runs RAISE EXCEPTION."
+  - line: 26
+    note: "At event 5 the fold gives A 850 and B 400. At event 7 it gives A 550 and B 1100, the lesson's numbers."
+  - line: 29
+    note: "Deleting event 6 is refused, so the history stays whole. A mistake has to be fixed with a new event."
+  - line: 32
+    note: "Replaying the whole log rebuilds the same balances as the fold at event 7: A 550 and B 1100."
+practice_scenario:
+  domain: a bakery's bread stock
+  story:
+    label: illustrative
+    text: |-
+      A bakery logs bread as events: `"baked"` adds loaves and `"sold"` takes them away. A sale bigger than the loaves on the shelf is turned away and changes nothing.
+
+      Events reach the log from the oven and two tills, so the list can be out of order. The event id is the order the bakery's server accepted them, and the first count read the list as it came.
+  task: |-
+    Write `loaves_at(events, upto)`. Each event is `[id, kind, count]`. Apply the events in id order, up to and including id `upto`.
+
+    Return `[loaves, turned_away]`, where `turned_away` lists the ids of the sales that were bigger than the loaves left at that point.
+  function:
+    name: loaves_at
+    params: [events, upto]
+  starter: |-
+    def loaves_at(events, upto):
+        loaves, turned_away = 0, []
+        for event_id, kind, count in events:
+            if event_id > upto:
+                continue
+            if kind == "baked":
+                loaves += count
+            elif count > loaves:
+                turned_away.append(event_id)
+            else:
+                loaves -= count
+        return [loaves, turned_away]
+  tests:
+  - name: "baked then sold"
+    args: [[[1, "baked", 50], [2, "sold", 20]], 2]
+    expected: [30, []]
+  - name: "the sale arrives before the bake"
+    args: [[[2, "sold", 20], [1, "baked", 50]], 2]
+    expected: [30, []]
+  - name: "a sale bigger than the shelf"
+    args: [[[1, "baked", 10], [2, "sold", 25], [3, "baked", 30]], 3]
+    expected: [40, [2]]
+  - name: "the stock as of event 2"
+    args: [[[3, "sold", 10], [1, "baked", 50], [2, "sold", 20]], 2]
+    expected: [30, []]
+  - name: "nothing logged yet"
+    args: [[], 5]
+    expected: [0, []]
+  hints:
+  - "Adding up loaves doesn't care about order, but turning a sale away depends on the loaves left when it was accepted."
+  - "Loop over `sorted(events)`: lists sort by their first item, the id. Then stop once an id is past `upto`."
+  solution: |-
+    def loaves_at(events, upto):
+        loaves, turned_away = 0, []
+        for event_id, kind, count in sorted(events):
+            if event_id > upto:
+                break
+            if kind == "baked":
+                loaves += count
+            elif count > loaves:
+                turned_away.append(event_id)
+            else:
+                loaves -= count
+        return [loaves, turned_away]

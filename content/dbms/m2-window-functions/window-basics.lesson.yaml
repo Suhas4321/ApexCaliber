@@ -10,9 +10,9 @@ position: 1
 minutes: 8
 prereqs: [dbms-m1-aggregates]
 sources:
-- title: PostgreSQL docs, "Window Functions" (tutorial)
+- title: 'PostgreSQL docs, "Window Functions" (tutorial) (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/tutorial-window.html
-- title: PostgreSQL docs, "Window Functions" (built-in list)
+- title: 'PostgreSQL docs, "Window Functions" (built-in list) (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/functions-window.html
 
 question: "A leaderboard must show every player with their rank inside their own team. GROUP BY gives one row per team and loses the players. How can SQL rank rows without collapsing them?"
@@ -177,13 +177,120 @@ deck:
     answer: Not by itself. It tells the database which rows belong together. The cost still depends on how many rows each partition has and how they are sorted.
 
 resources:
-- title: PostgreSQL docs, "Window Functions" (tutorial)
+- title: 'PostgreSQL docs, "Window Functions" (tutorial) (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/tutorial-window.html
   kind: docs
   level: builder
   minutes: 8
-- title: PostgreSQL docs, "Window Functions" (built-in list)
+- title: 'PostgreSQL docs, "Window Functions" (built-in list) (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/functions-window.html
   kind: docs
   level: builder
   minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: company staff
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example: seven staff in Sales and Support, and Asha and Cara both earn 52000.
+
+      The program asks for the department average twice, once with `GROUP BY` and once with a window, then ranks each department on its own.
+  goal: "Compare GROUP BY with a window function, then rank staff inside their own department."
+  code: |-
+    import sqlite3
+
+    STAFF = [("Ben", "Sales", 61000), ("Asha", "Sales", 52000),
+             ("Cara", "Sales", 52000), ("Eli", "Support", 47000),
+             ("Dina", "Support", 45000), ("Faye", "Support", 45000),
+             ("Gus", "Support", 39000)]
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE staff (name TEXT, dept TEXT,"
+                   " salary INT)")
+        db.executemany("INSERT INTO staff VALUES (?, ?, ?)", STAFF)
+        return db
+
+    def main():
+        db = setup()
+        grouped = db.execute("SELECT dept, AVG(salary) FROM staff"
+                             " GROUP BY dept ORDER BY dept")
+        windowed = db.execute(
+            "SELECT name, AVG(salary) OVER (PARTITION BY dept),"
+            " RANK() OVER (PARTITION BY dept ORDER BY salary DESC)"
+            " FROM staff ORDER BY dept, salary DESC, name")
+        whole = db.execute("SELECT ROUND(AVG(salary) OVER ())"
+                           " FROM staff").fetchall()
+        return [[list(r) for r in grouped],
+                [list(r) for r in windowed],
+                len(whole), whole[0][0]]
+  walkthrough:
+  - line: 17
+    note: "GROUP BY makes one row per department, so the seven staff collapse into 2 rows: Sales 55000 and Support 44000."
+  - line: 20
+    note: "The same average as a window. `PARTITION BY dept` picks each row's group, and all 7 rows come back with their department's average beside them."
+  - line: 21
+    note: "RANK restarts at 1 in each department. Asha and Cara tie at 2 in Sales; Dina and Faye tie at 2 in Support, so Gus is 4."
+  - line: 23
+    note: "An empty `OVER ()` makes the whole table one window. Every one of the 7 rows gets the company average, rounded to 48714."
+practice_scenario:
+  domain: school marks
+  story:
+    label: illustrative
+    text: |-
+      A teacher's app lists every student's mark with their class average beside it. The current query groups by every column, so each "class average" is only that student's own mark.
+  task: |-
+    Fix the SQL in `marks_vs_class(marks)`. Each mark is `[student, class_name, mark]`.
+
+    Return `[student, class_name, mark, class_avg]` for every student, where `class_avg` is the average mark of that student's class rounded to 1 decimal place. Order by class name, then mark from high to low, then student name.
+  function:
+    name: marks_vs_class
+    params: [marks]
+  starter: |-
+    import sqlite3
+
+    def marks_vs_class(marks):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE marks (student TEXT,"
+                   " class_name TEXT, mark INT)")
+        db.executemany("INSERT INTO marks VALUES (?, ?, ?)", marks)
+        sql = ("SELECT student, class_name, mark,"
+               " ROUND(AVG(mark), 1) FROM marks"
+               " GROUP BY class_name, student, mark"
+               " ORDER BY class_name, mark DESC, student")
+        return [list(row) for row in db.execute(sql)]
+  tests:
+  - name: "two classes keep every student"
+    args: [[["Ann", "7A", 80], ["Raj", "7A", 70], ["Mo", "7B", 90], ["Lu", "7B", 60], ["Kim", "7B", 75]]]
+    expected: [["Ann", "7A", 80, 75.0], ["Raj", "7A", 70, 75.0], ["Mo", "7B", 90, 75.0], ["Kim", "7B", 75, 75.0], ["Lu", "7B", 60, 75.0]]
+  - name: "an average that needs rounding"
+    args: [[["Ann", "7A", 80], ["Raj", "7A", 71], ["Zed", "7A", 70]]]
+    expected: [["Ann", "7A", 80, 73.7], ["Raj", "7A", 71, 73.7], ["Zed", "7A", 70, 73.7]]
+  - name: "equal marks sort by name"
+    args: [[["Zoe", "8C", 65], ["Amy", "8C", 65]]]
+    expected: [["Amy", "8C", 65, 65.0], ["Zoe", "8C", 65, 65.0]]
+  - name: "a class of one"
+    args: [[["Ann", "9A", 55]]]
+    expected: [["Ann", "9A", 55, 55.0]]
+  - name: "no marks at all"
+    args: [[]]
+    expected: []
+  hints:
+  - "Grouping by every column makes a group of one student, so AVG only sees their own mark."
+  - "`AVG(mark) OVER (PARTITION BY class_name)` puts the class average on each student's row."
+  solution: |-
+    import sqlite3
+
+    def marks_vs_class(marks):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE marks (student TEXT,"
+                   " class_name TEXT, mark INT)")
+        db.executemany("INSERT INTO marks VALUES (?, ?, ?)", marks)
+        sql = ("SELECT student, class_name, mark,"
+               " ROUND(AVG(mark) OVER (PARTITION BY class_name), 1)"
+               " FROM marks"
+               " ORDER BY class_name, mark DESC, student")
+        return [list(row) for row in db.execute(sql)]

@@ -9,11 +9,16 @@ fast_track: false
 position: 5
 minutes: 7
 prereqs: [dbms-m1-joins]
+as_of: "2026-12"
 sources:
-- title: Lukas Eder, "Say NO to Venn diagrams when explaining JOINs"
+- title: 'Lukas Eder, "Say NO to Venn Diagrams When Explaining JOINs" (read 17 Dec 2026)'
   url: https://blog.jooq.org/say-no-to-venn-diagrams-when-explaining-joins/
-- title: PostgreSQL docs, "SELECT"
+- title: 'PostgreSQL docs, "SELECT" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-select.html
+- title: 'PostgreSQL docs, "Subquery Expressions" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/functions-subquery.html
+- title: 'PostgreSQL release notes, "Release 8.4" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/release/8.4.0/
 
 question: "Every manager in your company is also an employee in the same `employees` table. How do you list each person next to their manager's name, and how do you list customers who ordered without printing Ben twice?"
 
@@ -158,19 +163,132 @@ deck:
   weak: Always use LEFT JOIN.
   s15: Both return the same rows when the right column in `WHERE` is `NOT NULL` (like a primary key). `NOT EXISTS` reads as "keep rows with no match" directly and avoids confusing `ON` vs `WHERE` placement.
   s45: |-
-    With `LEFT JOIN orders o ON c.id = o.customer_id WHERE o.id IS NULL`, you must pick a column that can never be `NULL` in `orders` (such as `o.id`, its primary key), otherwise a row with a `NULL` attribute could look unmatched. You also have to be careful not to put `o.id IS NULL` inside `ON`. `NOT EXISTS` states the anti-join directly without inventing `NULL` columns, and PostgreSQL usually plans both the same way, as an anti join.
+    With `LEFT JOIN orders o ON c.id = o.customer_id WHERE o.id IS NULL`, you must pick a column that can never be `NULL` in `orders` (such as `o.id`, its primary key), otherwise a row with a `NULL` attribute could look unmatched. You also have to be careful not to put `o.id IS NULL` inside `ON`. `NOT EXISTS` states the anti-join directly without inventing `NULL` columns, and PostgreSQL plans `NOT EXISTS` as an anti join. Check `EXPLAIN` to see what it does with the `LEFT JOIN` form.
   followup:
     question: In `SELECT 1 FROM orders o WHERE ...` inside `EXISTS`, does the `1` matter?
     answer: No. `EXISTS` only checks whether the subquery yields at least one row; it ignores what columns or constants are in the subquery's `SELECT` list.
 
 resources:
-- title: Lukas Eder, "Say NO to Venn diagrams when explaining JOINs"
+- title: 'Lukas Eder, "Say NO to Venn Diagrams When Explaining JOINs" (read 17 Dec 2026)'
   url: https://blog.jooq.org/say-no-to-venn-diagrams-when-explaining-joins/
   kind: article
   level: builder
   minutes: 8
-- title: PostgreSQL docs, "SELECT"
+- title: 'PostgreSQL docs, "SELECT" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-select.html
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: company and shop
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example. Each employee row holds a `manager_id` that points at another row of the same table, and Ben has no manager.
+
+      Then the shop's customers: who ordered, first with a join and then without printing Ben twice.
+  goal: List each employee with their manager through a self join, then list customers who ordered, with a join and with EXISTS.
+  code: |-
+    import sqlite3
+
+    STAFF = [(1, "Asha", 2), (2, "Ben", None), (3, "Chen", 5),
+             (4, "Dina", 5), (5, "Eli", 2), (6, "Faye", 2)]
+    NAMES = [(1, "Asha"), (2, "Ben"), (3, "Chen"), (4, "Dina")]
+    ORDERS = [(10, 1), (11, 2), (12, 2), (13, None), (14, 4)]
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE employees (id INT, name TEXT,"
+                   " manager_id INT)")
+        db.execute("CREATE TABLE customers (id INT, name TEXT)")
+        db.execute("CREATE TABLE orders (id INT, customer_id INT)")
+        db.executemany("INSERT INTO employees VALUES (?, ?, ?)",
+                       STAFF)
+        db.executemany("INSERT INTO customers VALUES (?, ?)", NAMES)
+        db.executemany("INSERT INTO orders VALUES (?, ?)", ORDERS)
+        return db
+
+    def main():
+        db = setup()
+        bosses = db.execute("SELECT e.name, m.name FROM employees e"
+                            " LEFT JOIN employees m"
+                            " ON e.manager_id = m.id ORDER BY e.id")
+        joined = db.execute("SELECT c.name FROM customers c JOIN"
+                            " orders o ON o.customer_id = c.id")
+        ordered = db.execute("SELECT name FROM customers c WHERE"
+                             " EXISTS (SELECT 1 FROM orders o"
+                             " WHERE o.customer_id = c.id)")
+        return [[list(r) for r in bosses],
+                sorted(r[0] for r in joined),
+                sorted(r[0] for r in ordered)]
+  walkthrough:
+  - line: 22
+    note: The same table appears twice, as `e` for the employee and `m` for the manager. LEFT JOIN keeps Ben, whose manager is NULL.
+  - line: 25
+    note: A plain join gives one row per matching order, so Ben appears twice.
+  - line: 27
+    note: EXISTS asks only whether some order matches. Each customer comes back once, so Ben appears once. NOT EXISTS would keep only Chen.
+practice_scenario:
+  domain: yoga studio
+  story:
+    label: illustrative
+    text: |-
+      A yoga studio emails members who booked at least one class this month. The list repeats a member once for every class they booked.
+
+      Each member should get one email.
+  task: |-
+    Fix the SQL in `members_to_email(members, bookings)`. Each member is `[id, name]`, and each booking is `[class_id, member_id]`.
+
+    Return the names of members with at least one booking, each once, sorted by name.
+  function:
+    name: members_to_email
+    params: [members, bookings]
+  starter: |-
+    import sqlite3
+
+    def members_to_email(members, bookings):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE members (id INTEGER, name TEXT)")
+        db.execute("CREATE TABLE bookings (class_id INTEGER,"
+                   " member_id INTEGER)")
+        db.executemany("INSERT INTO members VALUES (?, ?)", members)
+        db.executemany("INSERT INTO bookings VALUES (?, ?)",
+                       bookings)
+        sql = ("SELECT m.name FROM members m JOIN bookings b"
+               " ON b.member_id = m.id ORDER BY m.name")
+        return [r[0] for r in db.execute(sql)]
+  tests:
+  - name: a member with three classes appears once
+    args: [[[1, Ana], [2, Raj], [3, Mei]], [[7, 1], [8, 1], [9, 1], [7, 3]]]
+    expected: [Ana, Mei]
+  - name: two members who share a name both appear
+    args: [[[1, Ana], [2, Ana]], [[7, 1], [8, 2]]]
+    expected: [Ana, Ana]
+  - name: nobody booked
+    args: [[[1, Ana]], []]
+    expected: []
+  - name: names with accents
+    args: [[[1, Zoë], [2, José]], [[7, 2], [7, 1], [8, 2]]]
+    expected: [José, Zoë]
+  hints:
+  - A join makes one row per booking. `WHERE EXISTS (...)` asks only whether a booking exists.
+  - 'Inside it, match on the member: `SELECT 1 FROM bookings b WHERE b.member_id = m.id`.'
+  solution: |-
+    import sqlite3
+
+    def members_to_email(members, bookings):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE members (id INTEGER, name TEXT)")
+        db.execute("CREATE TABLE bookings (class_id INTEGER,"
+                   " member_id INTEGER)")
+        db.executemany("INSERT INTO members VALUES (?, ?)", members)
+        db.executemany("INSERT INTO bookings VALUES (?, ?)",
+                       bookings)
+        sql = ("SELECT m.name FROM members m WHERE EXISTS"
+               " (SELECT 1 FROM bookings b"
+               " WHERE b.member_id = m.id)"
+               " ORDER BY m.name")
+        return [r[0] for r in db.execute(sql)]

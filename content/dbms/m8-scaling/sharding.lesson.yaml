@@ -9,9 +9,24 @@ position: 3
 minutes: 7
 prereqs: [dbms-m8-partitioning]
 see_also: [dbms-m10-shard-keys-hot-spots]
+as_of: "2026-12"
 sources:
-- title: Citus docs (distributed PostgreSQL)
+- title: 'Citus docs, "Citus Documentation" (read 17 Dec 2026)'
   url: https://docs.citusdata.com/en/stable/
+- title: 'Citus docs, "What is Citus?" (read 17 Dec 2026)'
+  url: https://docs.citusdata.com/en/stable/get_started/what_is_citus.html
+- title: 'Citus docs, "Concepts" (read 17 Dec 2026)'
+  url: https://docs.citusdata.com/en/stable/get_started/concepts.html
+- title: 'Citus docs, "Choosing Distribution Column" (read 17 Dec 2026)'
+  url: https://docs.citusdata.com/en/stable/sharding/data_modeling.html
+- title: 'Citus docs, "Creating and Modifying Distributed Objects (DDL)" (read 17 Dec 2026)'
+  url: https://docs.citusdata.com/en/stable/develop/reference_ddl.html
+- title: 'Citus docs, "Cluster Management" (read 17 Dec 2026)'
+  url: https://docs.citusdata.com/en/stable/admin_guide/cluster_management.html
+- title: 'Wikipedia, "Shard (database architecture)" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/Shard_(database_architecture)
+- title: 'Wikipedia, "Partition (database)" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/Partition_(database)
 
 question: "Your primary server is at 100 percent CPU from writes alone, and a bigger machine is not enough. Replicas scale reads, and partitions stay on one server. How do you split writes across machines?"
 
@@ -19,7 +34,7 @@ idea:
   text: |-
     **Sharding** splits rows horizontally across **separate database servers**, called shards. Each server stores a slice of the data and handles writes for its slice.
 
-    A **shard key** (such as `tenant_id` or `user_id`) decides which server owns each row. Core PostgreSQL cannot shard across machines on its own. Teams use an extension such as **Citus** or route queries in app code.
+    A **shard key** (such as `tenant_id` or `user_id`) decides which server owns each row. Teams add an extension such as **Citus**, which turns PostgreSQL into a distributed database, or route queries in app code.
 
     Sharding scales writes past one server. In return, queries without the shard key get harder.
   figure:
@@ -90,7 +105,7 @@ visual:
     - "Reads become faster on every shard"
     - "That customer's shard becomes a hot shard while other servers sit mostly idle"
     answer: 2
-    reveal: "Hashing `customer_id` always maps that customer to one shard, so one server still carries 80 percent of the load. Fixing a hot shard means splitting that key further or isolating big tenants."
+    reveal: "Hashing `customer_id` always maps that customer to one shard, so one server still carries 80 percent of the load. Fixing a hot shard means changing the shard key or isolating that big tenant on its own node."
 
 real_life:
   use: |-
@@ -106,7 +121,7 @@ real_life:
 
 engineer_note: Say "sharding splits data across separate servers by a shard key to scale writes, and I delay it until vertical scaling and replicas are exhausted because cross-shard queries, joins and hot shards add real cost."
 
-# Checked 11 Dec 2026 against docs.citusdata.com: its concepts pages cover sharding trade-offs, co-location and reference tables.
+# Checked 17 Dec 2026: Citus pages cover distribution columns, co-location, reference tables, foreign keys, rebalancing and tenant isolation; Wikipedia covers shard vs partition and hash vs range.
 checks:
 - prompt: "How does partitioning differ from sharding?"
   choices:
@@ -129,7 +144,7 @@ deck:
   weak: Splitting the database into smaller parts.
   s15: "Partitioning splits one table on a single server. Sharding splits data across separate database servers using a shard key so writes scale past one machine."
   s45: |-
-    With partitioning, all child tables stay on one PostgreSQL server, which shares CPU, memory and write capacity. With sharding, each shard is its own database server holding a subset of rows chosen by a shard key. Core PostgreSQL needs an extension like Citus or app-level routing to shard. You gain write scale, at the cost of distributed operations.
+    With partitioning, all child tables stay on one PostgreSQL server, which shares CPU, memory and write capacity. With sharding, each shard is its own database server holding a subset of rows chosen by a shard key. To shard PostgreSQL, teams add an extension like Citus or route queries in app code. You gain write scale, at the cost of distributed operations.
   followup:
     question: What happens to foreign keys across shards?
     answer: A server cannot cheaply enforce a foreign key to a row on another machine, so foreign keys usually work only between colocated tables sharing the same shard key.
@@ -153,8 +168,115 @@ deck:
     answer: Hash sharding spreads keys evenly and avoids write hotspots on sequential IDs, while range sharding keeps nearby keys together for range scans.
 
 resources:
-- title: Citus docs (distributed PostgreSQL)
+- title: 'Citus docs, "Citus Documentation" (read 17 Dec 2026)'
   url: https://docs.citusdata.com/en/stable/
   kind: docs
   level: advanced
   minutes: 20
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: orders by tenant
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example: orders sharded by `tenant_id` across three servers. A lookup by tenant hits one shard, and a lookup by email has to ask all three.
+
+      It is a small model, not Citus's code. Unlike the range diagram above, it places tenants by hash, with the tenant id modulo 3 as a made-up hash. The orders and email addresses are made up.
+  goal: "Place orders on shards by tenant, count the shards each query must ask, and see how many rows move when a fourth server joins."
+  code: |-
+    ORDERS = [[1, 42, "a@example.com"], [2, 7, "b@example.com"],
+              [3, 42, "c@example.com"], [4, 8, "a@example.com"],
+              [5, 15, "d@example.com"], [6, 7, "a@example.com"],
+              [7, 12, "e@example.com"]]
+
+    def shard_of(tenant, servers):
+        return tenant % servers     # a made-up hash: the id itself
+
+    def place(servers):
+        shards = [[] for _ in range(servers)]
+        for order in ORDERS:
+            shards[shard_of(order[1], servers)].append(order)
+        return shards
+
+    def query(shards, column, value):
+        if column == 1:             # the shard key, tenant_id
+            asked = [shard_of(value, len(shards))]
+        else:                       # any other column: ask all
+            asked = list(range(len(shards)))
+        ids = [row[0] for i in asked for row in shards[i]
+               if row[column] == value]
+        return [len(asked), ids]
+
+    def main():
+        shards = place(3)
+        sizes = [len(rows) for rows in shards]
+        by_tenant = query(shards, 1, 42)
+        by_email = query(shards, 2, "a@example.com")
+        moved = sum(shard_of(order[1], 3) != shard_of(order[1], 4)
+                    for order in ORDERS)
+        return [sizes, by_tenant, by_email, moved]
+  walkthrough:
+  - line: 7
+    note: "The shard key decides which server owns each row: here tenant 42 goes to shard 0, 7 to shard 1 and 8 to shard 2."
+  - line: 16
+    note: "A filter on the shard key needs one shard, so the query stays on one server."
+  - line: 19
+    note: "Without the shard key, the router can't tell where rows live, so it asks every shard and merges the answers."
+  - line: 27
+    note: "Tenant 42's two orders come from one shard."
+  - line: 28
+    note: "The email lookup asks all 3 shards to find orders 1, 6 and 4, one from each."
+  - line: 29
+    note: "With a plain modulo, a fourth server moves 6 of the 7 rows; only tenant 12 stays. Rebalancing moves live data, as the lesson warns."
+practice_scenario:
+  domain: chat messages
+  story:
+    label: illustrative
+    text: |-
+      A chat app shards its messages table by `room_id` across `n` servers, with `room_id % n` as the shard. A query router reads each query's filters and picks the shards to ask.
+
+      The first router treated room 0 as "no room given" and sent its queries to every server.
+  task: |-
+    Write `shards_to_hit(where, n)`. `where` maps column names to a value, or to a list of values for an `IN` filter.
+
+    If `where` has `room_id`, return the sorted shard numbers its rooms live on, each once. Otherwise return every shard, `0` to `n - 1`.
+  function:
+    name: shards_to_hit
+    params: [where, n]
+  starter: |-
+    def shards_to_hit(where, n):
+        if where.get("room_id"):
+            return [where["room_id"] % n]
+        return list(range(n))
+  tests:
+  - name: "one room asks one shard"
+    args: [{"room_id": 10}, 4]
+    expected: [2]
+  - name: "no room id asks every shard"
+    args: [{"user_id": 3}, 3]
+    expected: [0, 1, 2]
+  - name: "room 0 still has one shard"
+    args: [{"room_id": 0}, 4]
+    expected: [0]
+  - name: "a list of rooms, each shard once"
+    args: [{"room_id": [1, 5, 6]}, 4]
+    expected: [1, 2]
+  - name: "room id beside other filters"
+    args: [{"room_id": 7, "user_id": 2}, 3]
+    expected: [1]
+  - name: "no filters at all"
+    args: [{}, 2]
+    expected: [0, 1]
+  hints:
+  - "Check whether the key is present, not whether its value is truthy: room 0 is a real room."
+  - "For a list of rooms, collect `room % n` for each into a set, then sort it."
+  solution: |-
+    def shards_to_hit(where, n):
+        if "room_id" not in where:
+            return list(range(n))
+        rooms = where["room_id"]
+        if not isinstance(rooms, list):
+            rooms = [rooms]
+        return sorted({room % n for room in rooms})

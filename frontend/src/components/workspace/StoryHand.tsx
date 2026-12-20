@@ -2,6 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { ArrowRight, Bug, Check, CircleCheck, CircleX, Map as MapIcon, X, type LucideIcon } from 'lucide-react'
 import { useRef, useState, type CSSProperties } from 'react'
 import type { StoryCase } from '../../api/types'
+import { isIllustrative, storyCitation, storyProvenance } from '../../lib/storySeeds'
 import InlineCodeText from '../ui/InlineCodeText'
 import './stories.css'
 
@@ -63,6 +64,7 @@ export default function StoryHand({ slug, stories }: { slug: string; stories: St
 
   const s = openIdx === null ? null : stories[openIdx]
   const kind = s ? KIND[s.kind] : null
+  const cited = s ? storyCitation(s) : null
   const readCount = stories.filter((x) => read.includes(x.id)).length
 
   return (
@@ -74,7 +76,7 @@ export default function StoryHand({ slug, stories }: { slug: string; stories: St
           return (
             <li key={story.id} className="contents">
               <button type="button" className="ds-hand__card" style={fan(i, n)} onClick={(e) => { opener.current = e.currentTarget; open(i) }}
-                aria-label={`${k.label}: ${story.title}${done ? ' (read)' : ''}`}>
+                aria-label={`${k.label}: ${story.title}. ${storyProvenance(story)}${done ? ' (read)' : ''}`}>
                 <span className="ds-hand__icon"><k.Icon size={20} aria-hidden /></span>
                 <span className="mt-1 text-[15.5px] font-[650] leading-tight" style={{ fontFamily: 'var(--ds-font-display)' }}>{k.label}</span>
                 <span className="line-clamp-4 text-[13px] leading-snug" style={{ color: 'var(--ds-text-2)' }}>
@@ -107,7 +109,8 @@ export default function StoryHand({ slug, stories }: { slug: string; stories: St
               <div className="flex items-center gap-3 border-b px-4 py-3 sm:px-5" style={{ borderColor: 'var(--ds-glass-edge)' }}>
                 <span className="ds-hand__icon !size-8 !rounded-[9px]"><kind.Icon size={16} aria-hidden /></span>
                 <span className="text-[14.5px] font-[650]">{kind.label}</span>
-                <span className="ds-badge hidden sm:inline-flex">Illustrative scenario</span>
+                {/* A story is illustrative unless it cites a page it was read from; any linked page shows below. */}
+                {isIllustrative(s) && <><span className="ds-badge hidden sm:inline-flex">Illustrative scenario</span><span className="sr-only sm:hidden">Illustrative scenario</span></>}
                 <span className="ds-num ml-auto text-[13px]" style={{ color: 'var(--ds-text-3)' }}>{openIdx! + 1} / {n}</span>
                 <Dialog.Close className="ds-btn ds-btn--ghost ds-btn--s !px-2" aria-label="Close story">
                   <X size={16} aria-hidden />
@@ -128,11 +131,12 @@ export default function StoryHand({ slug, stories }: { slug: string; stories: St
                     <InlineCodeText text={s.takeaway} />
                   </p>
                 )}
-                {s.source_url && (
+                {cited && (
                   <p className="mt-3 text-[13.5px]" style={{ color: 'var(--ds-text-3)' }}>
-                    Real-world reference:{' '}
-                    <a href={s.source_url} target="_blank" rel="noreferrer" className="underline underline-offset-2" style={{ color: 'var(--ds-accent-text)' }}>
-                      {s.source_label || 'public write-up'}
+                    Source:{' '}
+                    <a href={cited.url} target="_blank" rel="noopener noreferrer" aria-label={`${cited.label} (opens in a new tab)`}
+                      className="inline-flex min-h-[44px] items-center underline underline-offset-2" style={{ color: 'var(--ds-accent-text)' }}>
+                      {cited.label}
                     </a>
                   </p>
                 )}

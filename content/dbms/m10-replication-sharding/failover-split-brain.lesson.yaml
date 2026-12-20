@@ -12,10 +12,16 @@ prereqs: [dbms-m10-replication-lag-guarantees]
 see_also: [backend-m8-locks-leases-fencing]
 as_of: "2026-12"
 sources:
-- title: PostgreSQL docs, "Failover"
+- title: 'PostgreSQL docs, "Failover" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/warm-standby-failover.html
-- title: PostgreSQL docs, "High Availability, Load Balancing, and Replication"
+- title: 'PostgreSQL docs, "High Availability, Load Balancing, and Replication" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/high-availability.html
+- title: 'PostgreSQL docs, "Log-Shipping Standby Servers" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/warm-standby.html
+- title: 'PostgreSQL docs, "pg_rewind" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/app-pgrewind.html
+- title: 'Patroni docs, "Patroni: A Template for PostgreSQL HA with ZooKeeper, etcd or Consul" (read 17 Dec 2026)'
+  url: https://patroni.readthedocs.io/en/latest/
 
 question: "Your primary freezes in a garbage-collection pause, a monitor promotes a standby with pg_promote(), and five minutes later the old primary wakes up and accepts writes. Why does split brain happen, and what stops it?"
 
@@ -98,7 +104,7 @@ real_life:
 
       Moving cluster locks into a consensus service that incremented epoch tokens blocked zombie writes cleanly and prevented future split-brain forks.
 
-engineer_note: "Real-world note: PostgreSQL itself does not perform automatic failover or epoch fencing alone; production clusters rely on external HA orchestrators (such as Patroni backed by etcd or Raft) plus OS-level fencing and `pg_rewind` on timeline divergence."
+engineer_note: "Real-world note: PostgreSQL itself does not perform automatic failover or epoch fencing alone; production clusters rely on external HA orchestrators (such as Patroni backed by etcd) plus OS-level fencing and `pg_rewind` on timeline divergence."
 
 checks:
 - prompt: "During a short network partition, a monitor promotes Replica B (`epoch = 2`). Node A recovers, still thinking it leads (`epoch = 1`), and sends a write to storage. Why can Node A still corrupt data if timeouts alone were used without fencing?"
@@ -146,12 +152,12 @@ deck:
     answer: It cannot stream from the new primary without rewinding divergent local WAL segments via `pg_rewind` or rebuilding from a fresh base backup.
 
 resources:
-- title: PostgreSQL docs, "Failover"
+- title: 'PostgreSQL docs, "Failover" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/warm-standby-failover.html
   kind: docs
   level: builder
   minutes: 15
-- title: PostgreSQL docs, "High Availability, Load Balancing, and Replication"
+- title: 'PostgreSQL docs, "High Availability, Load Balancing, and Replication" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/high-availability.html
   kind: docs
   level: builder
@@ -164,3 +170,108 @@ deeper:
     Read *Designing Data-Intensive Applications* (2nd ed., Chapters 6 and 9) from your own copy for full coverage of failover hazards, fencing tokens, and process pauses.
 
     Remember that `SELECT pg_promote()` changes a single standby locally; orchestrating consensus across nodes requires a separate coordination tier.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: database failover
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's outage. The old primary committed LSNs 101 to 104 and then froze. Standby s1 had replayed up to 102 and standby s2 up to 103.
+
+      A monitor promotes one of them as epoch 2, and later the old primary wakes up and writes again. It's a small model of fencing, not PostgreSQL's code: PostgreSQL leaves fencing to the tools around it.
+  goal: "Count the commits each standby would lose, promote the freshest, and watch storage refuse the old primary's late write."
+  code: |-
+    PRIMARY_LOG = [101, 102, 103, 104]  # old primary commits
+    STANDBYS = {"s1": 102, "s2": 103}     # replayed up to
+
+    def lost_if_promoted(name):
+        applied = STANDBYS[name]
+        return [lsn for lsn in PRIMARY_LOG if lsn > applied]
+
+    def write(store, token, key, value):
+        if token < store["max_token"]:
+            return "rejected"
+        store["max_token"] = token
+        store[key] = value
+        return "ok"
+
+    def main():
+        stale = lost_if_promoted("s1")
+        best = max(STANDBYS, key=STANDBYS.get)
+        lost = lost_if_promoted(best)
+        store = {"max_token": 0}
+        results = [write(store, 1, "seat_7", "Asha"),
+                   write(store, 2, "seat_7", "Ben"),
+                   write(store, 1, "seat_7", "Chen")]
+        return [stale, best, lost, results, store["seat_7"]]
+  walkthrough:
+  - line: 6
+    note: "Anything the old primary committed past the standby's replay point never reached it, so promotion drops it."
+  - line: 9
+    note: "Storage remembers the highest token it has seen and refuses any write that carries a smaller one."
+  - line: 16
+    note: "Promoting s1, the lesson's standby at 102, would lose 103 and 104: 2 commits."
+  - line: 17
+    note: "Picking the standby with the highest replay LSN chooses s2, which loses only 104."
+  - line: 21
+    note: "The new primary writes with epoch 2, and storage now expects tokens of 2 or more."
+  - line: 22
+    note: "The old primary wakes up with token 1. Storage rejects it, so seat 7 stays Ben's and there is no split brain."
+practice_scenario:
+  domain: warehouse robots
+  story:
+    label: illustrative
+    text: |-
+      A warehouse runs one leader that assigns shelves to robots. When the leader is replaced, the new one gets a higher token, and every write to the shelf table carries the writer's token.
+
+      The first version refused any write whose token wasn't larger than the last one. A leader's second write was turned away.
+  task: |-
+    Write `apply_writes(writes)`. Each write is `[token, shelf, robot]`, in the order they arrive. Accept a write when its token is at least the highest token accepted so far, and reject it when the token is smaller.
+
+    Return `[shelves, rejected]`: a dict of the final robot on each shelf, and the list of rejected tokens in arrival order.
+  function:
+    name: apply_writes
+    params: [writes]
+  starter: |-
+    def apply_writes(writes):
+        shelves, rejected = {}, []
+        highest = 0
+        for token, shelf, robot in writes:
+            if token <= highest:
+                rejected.append(token)
+                continue
+            highest = token
+            shelves[shelf] = robot
+        return [shelves, rejected]
+  tests:
+  - name: "one leader writes twice"
+    args: [[[1, "A1", "r1"], [1, "B2", "r2"]]]
+    expected: [{"A1": "r1", "B2": "r2"}, []]
+  - name: "a new leader takes over"
+    args: [[[1, "A1", "r1"], [2, "A1", "r3"]]]
+    expected: [{"A1": "r3"}, []]
+  - name: "the old leader's late write is refused"
+    args: [[[2, "A1", "r3"], [1, "A1", "r1"]]]
+    expected: [{"A1": "r3"}, [1]]
+  - name: "refusals are listed in order"
+    args: [[[3, "C3", "r5"], [1, "C3", "r1"], [2, "C3", "r2"]]]
+    expected: [{"C3": "r5"}, [1, 2]]
+  - name: "no writes"
+    args: [[]]
+    expected: [{}, []]
+  hints:
+  - "A write with the same token as the last one comes from the same leader, so it must go through."
+  - "Reject only when the token is smaller than the highest one accepted so far."
+  solution: |-
+    def apply_writes(writes):
+        shelves, rejected = {}, []
+        highest = 0
+        for token, shelf, robot in writes:
+            if token < highest:
+                rejected.append(token)
+                continue
+            highest = token
+            shelves[shelf] = robot
+        return [shelves, rejected]

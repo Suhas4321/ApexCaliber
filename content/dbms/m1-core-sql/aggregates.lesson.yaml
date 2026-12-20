@@ -9,11 +9,18 @@ fast_track: true
 position: 3
 minutes: 7
 prereqs: [dbms-m1-logical-order]
+as_of: "2026-12"
 sources:
-- title: PostgreSQL docs, "Aggregate Functions"
+- title: 'PostgreSQL docs, "Aggregate Functions" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/functions-aggregate.html
-- title: PostgreSQL docs, "SELECT"
+- title: 'PostgreSQL docs, "SELECT" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-select.html
+- title: 'SQLite docs, "SELECT" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/lang_select.html
+- title: 'SQLite docs, "Built-in Aggregate Functions" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/lang_aggfunc.html
+- title: 'MySQL 8.4 Reference Manual, "MySQL Handling of GROUP BY" (read 17 Dec 2026)'
+  url: https://dev.mysql.com/doc/refman/8.4/en/group-by-handling.html
 
 question: "Your `orders` table has five rows, and order 13 has `customer_id = NULL`. Why does `SELECT COUNT(*) FROM orders` return `5`, while `SELECT COUNT(customer_id) FROM orders` returns `4`?"
 
@@ -167,13 +174,114 @@ deck:
     answer: One group. Unlike `=` comparisons, `GROUP BY` treats all NULL values in the grouping column as belonging to the same group.
 
 resources:
-- title: PostgreSQL docs, "Aggregate Functions"
+- title: 'PostgreSQL docs, "Aggregate Functions" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/functions-aggregate.html
   kind: docs
   level: beginner
   minutes: 10
-- title: PostgreSQL docs, "SELECT"
+- title: 'PostgreSQL docs, "SELECT" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-select.html
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: shop orders
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example: five orders, and order 13 has no customer. First the two counts from the question, then the big spenders.
+
+      Only orders of at least 100 count, and a customer needs a total of at least 200.
+  goal: Count the orders two ways, then find customers whose orders of at least 100 add up to 200 or more.
+  code: |-
+    import sqlite3
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE orders (id INTEGER,"
+                   " customer_id INTEGER, amount INTEGER)")
+        db.executemany("INSERT INTO orders VALUES (?, ?, ?)",
+                       [(10, 1, 300), (11, 2, 150), (12, 2, 90),
+                        (13, None, 60), (14, 4, 200)])
+        return db
+
+    def main():
+        db = setup()
+        counts = db.execute("SELECT COUNT(*), COUNT(customer_id)"
+                            " FROM orders").fetchone()
+        groups = db.execute("SELECT customer_id, SUM(amount)"
+                            " FROM orders WHERE amount >= 100"
+                            " GROUP BY customer_id").fetchall()
+        big = db.execute("SELECT customer_id, SUM(amount)"
+                         " FROM orders WHERE amount >= 100"
+                         " GROUP BY customer_id"
+                         " HAVING SUM(amount) >= 200"
+                         " ORDER BY customer_id").fetchall()
+        return [list(counts), len(groups), [list(r) for r in big]]
+  walkthrough:
+  - line: 14
+    note: "`COUNT(*)` counts rows, so it gives 5. `COUNT(customer_id)` skips NULLs, so order 13 is left out and it gives 4."
+  - line: 17
+    note: WHERE runs before grouping and drops orders 12 and 13. Three groups are left, for customers 1, 2 and 4.
+  - line: 22
+    note: HAVING runs after grouping, so it can test a group's sum. Customer 2 (150) drops; customers 1 and 4 stay.
+practice_scenario:
+  domain: fitness app
+  story:
+    label: illustrative
+    text: |-
+      A fitness app gives a badge to users who trained a lot this week. Workouts shorter than 10 minutes don't count, and a user needs at least 60 counted minutes.
+
+      Today every user gets the badge.
+  task: |-
+    Fix the SQL in `badge_users(workouts)`. Each workout is `[user, minutes]`. Count only workouts of at least 10 minutes.
+
+    Return `[user, total]` for users whose counted minutes add up to at least 60, sorted by user.
+  function:
+    name: badge_users
+    params: [workouts]
+  starter: |-
+    import sqlite3
+
+    def badge_users(workouts):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE workouts (user TEXT,"
+                   " minutes INTEGER)")
+        db.executemany("INSERT INTO workouts VALUES (?, ?)",
+                       workouts)
+        sql = ("SELECT user, SUM(minutes) FROM workouts"
+               " GROUP BY user ORDER BY user")
+        return [list(r) for r in db.execute(sql)]
+  tests:
+  - name: one user reaches 60 minutes
+    args: [[[Ana, 30], [Ana, 40], [Raj, 20], [Raj, 15]]]
+    expected: [[Ana, 70]]
+  - name: short workouts don't count
+    args: [[[Mei, 55], [Mei, 5], [Mei, 9], [Tom, 60]]]
+    expected: [[Tom, 60]]
+  - name: exactly 60 counts
+    args: [[[Ana, 10], [Ana, 50]]]
+    expected: [[Ana, 60]]
+  - name: no workouts at all
+    args: [[]]
+    expected: []
+  hints:
+  - '`WHERE minutes >= 10` drops the short workouts before the rows are grouped.'
+  - '`HAVING SUM(minutes) >= 60` keeps a group only when its total is big enough. It goes after `GROUP BY`.'
+  solution: |-
+    import sqlite3
+
+    def badge_users(workouts):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE workouts (user TEXT,"
+                   " minutes INTEGER)")
+        db.executemany("INSERT INTO workouts VALUES (?, ?)",
+                       workouts)
+        sql = ("SELECT user, SUM(minutes) FROM workouts"
+               " WHERE minutes >= 10"
+               " GROUP BY user HAVING SUM(minutes) >= 60"
+               " ORDER BY user")
+        return [list(r) for r in db.execute(sql)]

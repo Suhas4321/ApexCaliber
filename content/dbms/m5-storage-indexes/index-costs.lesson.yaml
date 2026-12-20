@@ -8,11 +8,24 @@ level: builder
 position: 5
 minutes: 7
 prereqs: [dbms-m5-composite-covering]
+as_of: "2026-12"
 sources:
-- title: PostgreSQL docs, "Indexes and ORDER BY"
+- title: 'PostgreSQL docs, "Indexes and ORDER BY" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/indexes-ordering.html
-- title: PostgreSQL docs, "Partial Indexes"
+- title: 'PostgreSQL docs, "Partial Indexes" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/indexes-partial.html
+- title: 'SQLite docs, "CREATE TABLE" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/lang_createtable.html
+- title: 'PostgreSQL docs, "Introduction" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/indexes-intro.html
+- title: 'PostgreSQL docs, "Unique Indexes" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/indexes-unique.html
+- title: 'PostgreSQL docs, "Write-Ahead Logging (WAL)" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/wal-intro.html
+- title: 'PostgreSQL docs, "The Cumulative Statistics System" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/monitoring-stats.html
+- title: 'Wikipedia, "Database index" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/Database_index
 
 question: "After a slow report, a teammate adds six indexes 'to be safe'. The report is fast, but now the order-checkout endpoint feels sluggish. What did the extra indexes cost?"
 
@@ -22,7 +35,7 @@ idea:
 
     So every `INSERT` writes the row **and** one entry in each index. Every `DELETE` removes them. An `UPDATE` that changes an indexed column changes that index too.
 
-    Indexes also take **disk space and memory**, and the planner has more choices to weigh. An index that no query uses is pure cost.
+    Indexes also take **storage space**. An index that no query uses is pure cost.
   figure:
     kind: flow
     alt: "One insert writes the table row and then one entry in each of three indexes."
@@ -133,9 +146,9 @@ deck:
 - level: core
   question: Why not index every column?
   weak: It uses too much space.
-  s15: "Each index takes space and must be updated on every insert, delete and key change. Indexes also give the planner more to weigh, and unused ones are pure cost."
+  s15: "Each index takes space and must be updated on every insert, delete and key change. Unused ones are pure cost."
   s45: |-
-    An index is a sorted copy of some columns that must always match the table. Every insert writes an entry in each index, and updates to indexed columns change them. That slows writes and grows storage and memory use. Index the columns your real queries filter, join and sort on, and check unused ones with the statistics views.
+    An index is a sorted copy of some columns that must always match the table. Every insert writes an entry in each index, and updates to indexed columns change them. That slows writes and uses more storage. Index the columns your real queries filter, join and sort on, and check unused ones with the statistics views.
   followup:
     question: Does an index help a column with only a few distinct values?
     answer: Usually not. If a value matches a large share of rows, a scan is cheaper than the index. A partial index on the rare value can still help.
@@ -150,13 +163,107 @@ deck:
     answer: The share of rows a condition picks out. High selectivity means few rows, which is when an index pays off.
 
 resources:
-- title: PostgreSQL docs, "Indexes and ORDER BY"
+- title: 'PostgreSQL docs, "Indexes and ORDER BY" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/indexes-ordering.html
   kind: docs
   level: builder
   minutes: 8
-- title: PostgreSQL docs, "Partial Indexes"
+- title: 'PostgreSQL docs, "Partial Indexes" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/indexes-partial.html
   kind: docs
   level: advanced
   minutes: 8
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: checkout orders table
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's checkout table, after a teammate added indexes "to be safe". The program builds the table with 0, 1, 3 and 5 indexes and asks SQLite which indexes it has.
+
+      It then counts the structures one insert must write, as in the lesson's table, and what that means for a made-up import of 1,000 orders.
+  goal: "Count the structures each insert writes as indexes are added, and the total for a batch of inserts."
+  code: |-
+    import sqlite3
+
+    COLS = ["email", "city", "age", "created", "status"]
+
+    def build(n):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, "
+                   + ", ".join(COLS) + ")")
+        for col in COLS[:n]:          # the first n columns
+            db.execute(f"CREATE INDEX idx_{col} ON orders ({col})")
+        return db
+
+    def insert_writes(db):
+        indexes = db.execute("PRAGMA index_list(orders)").fetchall()
+        return 1 + len(indexes)       # the row, plus one entry each
+
+    def main():
+        counts = [insert_writes(build(n)) for n in [0, 1, 3, 5]]
+        batch = 1000 * insert_writes(build(5))
+        return [counts, batch]
+  walkthrough:
+  - line: 7
+    note: "In SQLite an INTEGER PRIMARY KEY becomes an alias for the rowid, so the index list shows no index for it."
+  - line: 10
+    note: "Each index is its own sorted structure next to the table, and it must always agree with the table."
+  - line: 14
+    note: "SQLite lists the table's indexes. Every insert writes the row and one entry in each of them."
+  - line: 18
+    note: "0, 1, 3 and 5 indexes give 1, 2, 4 and 6 structures written per insert, as in the lesson's table."
+  - line: 19
+    note: "A made-up import of 1,000 orders with 5 indexes writes 6,000 structures instead of 1,000. Real time also depends on page splits and caching."
+practice_scenario:
+  domain: note-taking app cleanup
+  story:
+    label: illustrative
+    text: |-
+      A note-taking app's database has grown indexes over the years, and writes have slowed. The team has each index's scan count since the statistics were last reset.
+
+      The first cleanup list dropped every index with zero scans, including one that keeps email addresses unique.
+  task: |-
+    Write `drop_candidates(indexes, scans, keep)`. Each index is `[name, kind]`, where kind is `"plain"`, `"unique"` or `"primary"`.
+
+    `scans` maps a name to its scan count; a name that is missing has 0. `keep` lists the indexes a rare job, such as month-end, needs.
+
+    Return the names to drop, sorted: plain indexes with 0 scans that are not in `keep`.
+  function:
+    name: drop_candidates
+    params: [indexes, scans, keep]
+  starter: |-
+    def drop_candidates(indexes, scans, keep):
+        names = [name for name, kind in indexes
+                 if scans.get(name, 0) == 0]
+        return sorted(names)
+  tests:
+  - name: "an unused plain index"
+    args: [[["idx_tag", "plain"]], {"idx_tag": 0}, []]
+    expected: ["idx_tag"]
+  - name: "a used index stays"
+    args: [[["idx_tag", "plain"]], {"idx_tag": 42}, []]
+    expected: []
+  - name: "a unique index enforces a rule"
+    args: [[["idx_email", "unique"], ["notes_pkey", "primary"]], {}, []]
+    expected: []
+  - name: "a month-end index stays"
+    args: [[["idx_month", "plain"]], {}, ["idx_month"]]
+    expected: []
+  - name: "a missing count means 0"
+    args: [[["idx_b", "plain"], ["idx_a", "plain"]], {}, []]
+    expected: ["idx_a", "idx_b"]
+  - name: "no indexes"
+    args: [[], {}, []]
+    expected: []
+  hints:
+  - "Zero scans is not enough: a unique or primary key index enforces a rule even when no query uses it."
+  - "Check `kind == \"plain\"` and `name not in keep` as well as the scan count."
+  solution: |-
+    def drop_candidates(indexes, scans, keep):
+        names = [name for name, kind in indexes
+                 if kind == "plain" and scans.get(name, 0) == 0
+                 and name not in keep]
+        return sorted(names)

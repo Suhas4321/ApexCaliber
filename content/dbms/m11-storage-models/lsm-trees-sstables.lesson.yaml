@@ -8,12 +8,22 @@ level: advanced
 position: 1
 minutes: 8
 prereqs: [dbms-m5-btree]
-as_of: 2026-12
+as_of: "2026-12"
 sources:
-- title: Apache Cassandra docs, "Storage Engine"
+- title: 'Apache Cassandra docs, "Storage Engine" (read 17 Dec 2026)'
   url: https://cassandra.apache.org/doc/latest/cassandra/architecture/storage-engine.html
-- title: RocksDB wiki, "Compaction"
+- title: 'RocksDB wiki, "Compaction" (read 17 Dec 2026)'
   url: https://github.com/facebook/rocksdb/wiki/Compaction
+- title: 'Wikipedia, "Log-structured merge-tree" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/Log-structured_merge-tree
+- title: 'Apache Cassandra docs, "Tombstones" (read 17 Dec 2026)'
+  url: https://cassandra.apache.org/doc/latest/cassandra/managing/operating/compaction/tombstones.html
+- title: 'RocksDB wiki, "RocksDB Bloom Filter" (read 17 Dec 2026)'
+  url: https://github.com/facebook/rocksdb/wiki/RocksDB-Bloom-Filter
+- title: 'RocksDB wiki, "Leveled Compaction" (read 17 Dec 2026)'
+  url: https://github.com/facebook/rocksdb/wiki/Leveled-Compaction
+- title: 'Wikipedia, "B-tree" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/B-tree
 
 question: "A B-tree changes a page in place for every write, so a burst of random writes means a burst of random disk seeks. Which design turns that burst into one sequential write?"
 
@@ -107,7 +117,7 @@ visual:
 
 real_life:
   use: |-
-    LSM trees power write-heavy stores such as Cassandra and RocksDB (and engines built on it). They trade work: writes are cheap and sequential, while reads may check several files and compaction rewrites data in the background.
+    LSM trees power write-heavy stores such as Cassandra and RocksDB. They trade work: writes are cheap and sequential, while reads may check several files and compaction rewrites data in the background.
 
     That extra rewriting is called **write amplification**. Real engines also add **bloom filters** (a small structure that says "definitely not in this file") to skip files, and arrange files in levels. This lesson's model has none of that.
   story:
@@ -162,16 +172,123 @@ deck:
     An LSM tree turns random writes into sequential ones, so it suits ingest-heavy workloads such as logs and event streams. The cost is read amplification (several files per read), write amplification (compaction rewrites data) and space overhead until compaction runs. A B-tree updates pages in place, which gives steady read cost and cheap range scans, but each write touches a random page.
   followup:
     question: How do real LSM engines cut read cost?
-    answer: Bloom filters skip files that cannot hold the key, and levelled compaction keeps files per level from overlapping.
+    answer: Bloom filters skip files that cannot hold the key, and levelled compaction splits each level below level 0 into files by key range, so a read picks one file per level.
 
 resources:
-- title: Apache Cassandra docs, "Storage Engine"
+- title: 'Apache Cassandra docs, "Storage Engine" (read 17 Dec 2026)'
   url: https://cassandra.apache.org/doc/latest/cassandra/architecture/storage-engine.html
   kind: docs
   level: advanced
   minutes: 15
-- title: RocksDB wiki, "Compaction"
+- title: 'RocksDB wiki, "Compaction" (read 17 Dec 2026)'
   url: https://github.com/facebook/rocksdb/wiki/Compaction
   kind: docs
   level: advanced
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a key-value store
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's model: the memtable flushes after 3 distinct keys, and a delete writes `None`. The program makes the lesson's six writes, then the four reads of `b`, `c`, `a` and `z`.
+
+      Then it compacts the two tables into one and reads `a` again. It's a small model on Python dicts, with no write-ahead log, bloom filters or levels.
+  goal: "Reproduce the lesson's four reads, then check that compaction keeps b=20, c=3 and d=4 and that a stays deleted."
+  code: |-
+    def put(mem, tables, key, value):
+        mem[key] = value            # None is a tombstone
+        if len(mem) == 3:           # full: flush a sorted table
+            tables.insert(0, dict(sorted(mem.items())))
+            mem.clear()
+
+    def get(mem, tables, key):
+        if key in mem:
+            return [mem[key], 0]
+        for n, table in enumerate(tables, 1):
+            if key in table:        # newest table first
+                return [table[key], n]
+        return [None, len(tables)]
+
+    def compact(tables):
+        merged = {}
+        for table in reversed(tables):   # oldest first
+            merged.update(table)         # newer entries win
+        return {key: value for key, value in merged.items()
+                if value is not None}    # nothing older to hide
+
+    def main():
+        mem, tables = {}, []
+        writes = [["a", 1], ["b", 2], ["c", 3],
+                  ["b", 20], ["a", None], ["d", 4]]
+        for key, value in writes:
+            put(mem, tables, key, value)
+        reads = [get(mem, tables, key) for key in "bcaz"]
+        merged = compact(tables)
+        after = get(mem, [merged], "a")
+        return [len(tables), reads, merged, after]
+  walkthrough:
+  - line: 2
+    note: "A delete is an ordinary write of None, the tombstone. Nothing is removed from any file."
+  - line: 4
+    note: "At 3 keys the memtable becomes a sorted table at the front of the list, and that table is never edited again."
+  - line: 11
+    note: "Reads try tables newest first and stop at the first one that has the key, even when it holds a tombstone."
+  - line: 18
+    note: "Compaction applies tables oldest first, so the newest entry for each key wins: the tombstone for a beats a=1."
+  - line: 28
+    note: "The lesson's reads: b is 20 after 1 table, c is 3 after 2, a is a tombstone after 1, and z is missing after both."
+  - line: 30
+    note: "After compaction one table holds b=20, c=3, d=4. The tombstone and a=1 are gone, and a still reads as missing."
+practice_scenario:
+  domain: a cafe menu
+  story:
+    label: illustrative
+    text: |-
+      A cafe keeps its menu prices in an LSM-style store. Each sorted file is a list of `[item, price]` pairs, and the files come newest first. A price of `None` means the item was taken off the menu.
+
+      The first lookup skipped those `None` entries and kept searching, so a dropped drink came back at its old price.
+  task: |-
+    Write `find_price(files, item)`. Search the files newest first and stop at the first file that mentions the item.
+
+    Return `[price, files_checked]`. If that entry is `None`, or no file mentions the item, return `["not found", files_checked]`.
+  function:
+    name: find_price
+    params: [files, item]
+  starter: |-
+    def find_price(files, item):
+        for n, file in enumerate(files, 1):
+            for name, price in file:
+                if name == item and price is not None:
+                    return [price, n]
+        return ["not found", len(files)]
+  tests:
+  - name: "the newest price wins"
+    args: [[[["latte", 5]], [["latte", 4]]], "latte"]
+    expected: [5, 1]
+  - name: "an item only in an older file"
+    args: [[[["mocha", 6]], [["chai", 3], ["latte", 4]]], "latte"]
+    expected: [4, 2]
+  - name: "a dropped item stays dropped"
+    args: [[[["chai", null]], [["chai", 3]]], "chai"]
+    expected: ["not found", 1]
+  - name: "never on the menu"
+    args: [[[["mocha", 6]], [["latte", 4]]], "tea"]
+    expected: ["not found", 2]
+  - name: "no files yet"
+    args: [[], "latte"]
+    expected: ["not found", 0]
+  hints:
+  - "A `None` price is a tombstone. Files are never edited, so the old price is still in the older file."
+  - "When the names match, stop there: return \"not found\" if the price is None, the price otherwise."
+  solution: |-
+    def find_price(files, item):
+        for n, file in enumerate(files, 1):
+            for name, price in file:
+                if name == item:
+                    if price is None:
+                        return ["not found", n]
+                    return [price, n]
+        return ["not found", len(files)]

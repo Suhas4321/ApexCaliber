@@ -12,10 +12,14 @@ prereqs: [dbms-m8-replication]
 see_also: [backend-m5-replication-read-your-writes]
 as_of: "2026-12"
 sources:
-- title: PostgreSQL docs, "High Availability, Load Balancing, and Replication"
+- title: 'PostgreSQL docs, "High Availability, Load Balancing, and Replication" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/high-availability.html
-- title: PostgreSQL docs, "Log-Shipping Standby Servers"
+- title: 'PostgreSQL docs, "Log-Shipping Standby Servers" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/warm-standby.html
+- title: 'PostgreSQL docs, "pg_lsn Type" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/datatype-pg-lsn.html
+- title: 'Wikipedia, "Consistency model" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/Consistency_model
 
 question: "Your primary already shows WAL position 105 after saving a comment, yet three followers sit at positions 104, 98, and 90. Why do readers still see vanishing edits, backward time jumps, and out-of-order replies?"
 
@@ -148,12 +152,12 @@ deck:
     answer: If causally ordered writes (question then reply) live on two different shards that replicate independently, sticky routing on one shard still cannot order events across shards.
 
 resources:
-- title: PostgreSQL docs, "High Availability, Load Balancing, and Replication"
+- title: 'PostgreSQL docs, "High Availability, Load Balancing, and Replication" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/high-availability.html
   kind: docs
   level: builder
   minutes: 15
-- title: PostgreSQL docs, "Log-Shipping Standby Servers"
+- title: 'PostgreSQL docs, "Log-Shipping Standby Servers" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/warm-standby.html
   kind: docs
   level: builder
@@ -165,4 +169,104 @@ deeper:
   text: |-
     Read *Designing Data-Intensive Applications* (2nd ed., Chapter 6) from your own copy for the full treatment of replication lag anomalies, causal ordering, and Lamport timestamps.
 
-    In PostgreSQL, WAL log positions are 64-bit hexadecimal offsets called LSNs (`pg_current_wal_lsn()` vs `pg_last_wal_replay_lsn()`), compared cleanly as integers before serving token-guarded reads.
+    In PostgreSQL, WAL log positions are 64-bit byte positions called LSNs (`pg_current_wal_lsn()` vs `pg_last_wal_replay_lsn()`), printed in hex and compared with `>` before serving token-guarded reads.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: comment replicas
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's comment write: it commits at WAL position 105 on the primary. Follower f1 is at 106 but unhealthy, f2 lags at 98 and f3 is healthy at 105.
+
+      The program shows the lesson's three anomalies on that setup and the cheap fix for each. It's a small model of routing, not PostgreSQL's code.
+  goal: "Hide and then find your own comment, see comments go backward between two followers, and see a reply show up before its question."
+  code: |-
+    FOLLOWERS = {"f1": [106, False], "f2": [98, True],
+                 "f3": [105, True]}
+    COMMENTS = [["c1", 90], ["c2", 100], ["mine", 105]]
+
+    def visible(pos):
+        return [name for name, at in COMMENTS if at <= pos]
+
+    def pick(token):
+        for name, (pos, healthy) in sorted(FOLLOWERS.items()):
+            if healthy and pos >= token:
+                return name
+        return "leader"
+
+    def shown(messages, applied):
+        return [text for text, shard, at in messages
+                if at <= applied[shard]]
+
+    def main():
+        pos = {name: at for name, (at, ok) in FOLLOWERS.items()}
+        naive = visible(pos["f2"])
+        chosen = pick(105)
+        hopping = [len(visible(pos[f])) for f in ("f3", "f2")]
+        sticky = [len(visible(pos[f])) for f in ("f3", "f3")]
+        applied = {"a": 98, "b": 103}
+        split = [["Lunch?", "a", 100], ["Yes, 1 pm", "b", 101]]
+        together = [["Lunch?", "b", 100], ["Yes, 1 pm", "b", 101]]
+        return [naive, chosen, hopping, sticky,
+                shown(split, applied), shown(together, applied)]
+  walkthrough:
+  - line: 10
+    note: "The token rule: a follower may serve the read only if it is healthy and has applied at least position 105."
+  - line: 20
+    note: "A naive router sends the read to f2 at 98, so your comment at 105 is missing: read-your-writes is broken."
+  - line: 21
+    note: "f1 is skipped because it is unhealthy and f2 because it is behind, so f3 serves the read."
+  - line: 22
+    note: "Two reads that hop from f3 to f2 see 3 comments and then 1, so time seems to go backward."
+  - line: 23
+    note: "Pinning the session to f3 keeps both reads at 3 comments: monotonic reads hold."
+  - line: 27
+    note: "Split across shards, only the reply shows, because shard a is still at 98. On one shard the question and reply appear together, in order."
+practice_scenario:
+  domain: a sports score app
+  story:
+    label: illustrative
+    text: |-
+      A sports app serves score reads from several replicas, and the replicas lag by different amounts. Fans complained that a score went from 2 to 1 and back to 2 when they refreshed.
+
+      The first router sent each read to the next replica in turn, so one fan's refreshes landed on different replicas.
+  task: |-
+    Write `route_reads(user_ids, replicas)`. `user_ids` lists the user behind each read, in order, and `replicas` is a list of replica names.
+
+    Return the replica for each read. The same user must always get the same replica: use `replicas[user_id % len(replicas)]`.
+  function:
+    name: route_reads
+    params: [user_ids, replicas]
+  starter: |-
+    def route_reads(user_ids, replicas):
+        routes = []
+        for i, user_id in enumerate(user_ids):
+            routes.append(replicas[i % len(replicas)])
+        return routes
+  tests:
+  - name: "one fan refreshes three times"
+    args: [[7, 7, 7], ["r0", "r1", "r2"]]
+    expected: ["r1", "r1", "r1"]
+  - name: "two fans take turns"
+    args: [[4, 5, 4, 5], ["r0", "r1"]]
+    expected: ["r0", "r1", "r0", "r1"]
+  - name: "fans land where their id says"
+    args: [[3, 0, 2], ["r0", "r1", "r2"]]
+    expected: ["r0", "r0", "r2"]
+  - name: "one replica serves everyone"
+    args: [[9, 12], ["r0"]]
+    expected: ["r0", "r0"]
+  - name: "no reads"
+    args: [[], ["r0", "r1"]]
+    expected: []
+  hints:
+  - "A replica chosen by the position of the read changes on every refresh. Choose it from something that stays the same for the user."
+  - "Use the user id modulo the number of replicas, as the task says."
+  solution: |-
+    def route_reads(user_ids, replicas):
+        routes = []
+        for user_id in user_ids:
+            routes.append(replicas[user_id % len(replicas)])
+        return routes
