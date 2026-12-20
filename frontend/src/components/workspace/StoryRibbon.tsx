@@ -23,6 +23,9 @@ function readingMinutes(text: string) {
  * Step 1 story (owner-approved 9 Dec 2026): a "STORY" ribbon hangs off the page and the story drops down
  * in place, so the problem stays on the page. The pill button is the accessible control; the ribbon is a
  * mouse shortcut for the same toggle. After one read the ribbon turns outlined and quiet.
+ * The story is the problem's `statement.oa_story`, which has no source fields and must use invented
+ * company names (docs/CONTENT_GUIDE.md), so it is always labelled illustrative; field stories with a
+ * cited page are the Step 3 cards (`StoryHand`, `storyCitation`).
  */
 export default function StoryRibbon({ slug, story, children }: { slug: string; story: string; children: ReactNode }) {
   const [open, setOpen] = useState(false)

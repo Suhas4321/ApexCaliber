@@ -10,10 +10,20 @@ minutes: 8
 prereqs: [dbms-m12-unreliable-networks-timeouts]
 as_of: 2026-12
 sources:
-- title: Lamport, "Time, Clocks, and the Ordering of Events in a Distributed System"
+- title: 'Lamport, "Time, Clocks, and the Ordering of Events in a Distributed System" (1978, read 17 Dec 2026)'
   url: https://lamport.azurewebsites.net/pubs/time-clocks.pdf
-- title: 'Python docs, "time: Time access and conversions"'
+- title: 'Python docs, "time — Time access and conversions" (read 17 Dec 2026)'
   url: https://docs.python.org/3/library/time.html
+- title: 'Wikipedia, "Lamport timestamp" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/Lamport_timestamp
+- title: 'Wikipedia, "Version vector" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/Version_vector
+- title: 'Wikipedia, "Clock drift" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/Clock_drift
+- title: 'Wikipedia, "Eventual consistency" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/Eventual_consistency
+- title: 'Wikipedia, "Spanner (database)" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/Spanner_(database)
 
 question: "Two servers update the same row. Each stamps its write with its own clock, and the database keeps the later stamp. How can the older write win?"
 
@@ -107,7 +117,7 @@ real_life:
 
       Edits from that phone kept beating edits made later on other devices. Switching to version vectors made the app detect the conflict and ask the user.
 
-engineer_note: 'Say "wall clocks from different machines cannot order writes, so I use logical clocks or version vectors for causality, monotonic clocks to measure durations, and I do not use last-write-wins unless losing a write is acceptable." Real systems also use hybrid clocks and bounded clock error, which this model leaves out.'
+engineer_note: 'Say "wall clocks from different machines cannot order writes, so I use logical clocks or version vectors for causality, monotonic clocks to measure durations, and I do not use last-write-wins unless losing a write is acceptable." Real systems also keep clocks in sync, some with GPS and atomic clocks, which this model leaves out.'
 
 checks:
 - prompt: "You measure how long a database call took by subtracting `time.time()` taken before and after. When can the answer be wrong?"
@@ -155,13 +165,125 @@ deck:
     answer: It merges them with a rule (for example set union) or shows both and lets a person choose.
 
 resources:
-- title: Lamport, "Time, Clocks, and the Ordering of Events in a Distributed System"
+- title: 'Lamport, "Time, Clocks, and the Ordering of Events in a Distributed System" (1978, read 17 Dec 2026)'
   url: https://lamport.azurewebsites.net/pubs/time-clocks.pdf
   kind: paper
   level: advanced
   minutes: 20
-- title: 'Python docs, "time: Time access and conversions"'
+- title: 'Python docs, "time — Time access and conversions" (read 17 Dec 2026)'
   url: https://docs.python.org/3/library/time.html
   kind: docs
   level: builder
   minutes: 8
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: clocks across two servers
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's run. A has an event and sends `m1`; B has an event, receives `m1` and sends `m2`, which A receives.
+
+      Then servers A and B write the same row, A first, while A's clock runs 5 seconds fast. Each write is `[server, true time, stamp]`.
+
+      Last, the lesson's two version vectors are compared. It's a small model of the ideas, not a database's code.
+  goal: "Reproduce the lesson's Lamport counters, show last-write-wins keeping the older write, and compare the two version vectors."
+  code: |-
+    clock = {"A": 0, "B": 0}
+
+    def tick(p):
+        clock[p] += 1
+
+    def send(p):
+        tick(p)
+        return clock[p]
+
+    def recv(p, stamp):
+        clock[p] = max(clock[p], stamp) + 1
+
+    def compare(v, w):
+        names = sorted(set(v) | set(w))
+        v_ge = all(v.get(n, 0) >= w.get(n, 0) for n in names)
+        w_ge = all(w.get(n, 0) >= v.get(n, 0) for n in names)
+        if v_ge and w_ge:
+            return "same"
+        if v_ge or w_ge:
+            return "first newer" if v_ge else "second newer"
+        return "concurrent"
+
+    def main():
+        tick("A"); m1 = send("A")
+        tick("B"); recv("B", m1)
+        m2 = send("B"); recv("A", m2)
+        writes = [["A", "10:00:00", "10:00:05"],  # 5 s fast
+                  ["B", "10:00:02", "10:00:02"]]
+        kept = max(writes, key=lambda w: w[2])[0]
+        last = max(writes, key=lambda w: w[1])[0]
+        vv = compare({"A": 2, "B": 1}, {"A": 1, "B": 3})
+        return [dict(clock), [m1, m2], [kept, last], vv]
+  walkthrough:
+  - line: 11
+    note: "On receive, the counter jumps past both its own value and the stamp, so a receive always lands after the send."
+  - line: 15
+    note: "A vector is newer only if it is at least as large in every position. A name it lacks counts as 0."
+  - line: 25
+    note: "B has counted 1 event and m1 carries 2, so B jumps to max(1, 2) + 1 = 3."
+  - line: 26
+    note: "B sends m2 stamped 4, and A jumps from 2 to 5. The counters end at A 5 and B 4, as the lesson prints."
+  - line: 29
+    note: "Last-write-wins keeps the larger stamp, A's 10:00:05, although B wrote 2 seconds later in true time."
+  - line: 31
+    note: "Each vector is larger in one position, so neither write saw the other: they are concurrent and need a merge."
+practice_scenario:
+  domain: a family shopping list
+  story:
+    label: illustrative
+    text: |-
+      A family shares a shopping list across phones. Each copy carries a version vector: how many edits it has seen from each phone.
+
+      When two copies meet, the app must keep the newer one, or ask the family when both changed. The first version compared the total number of edits, so it kept one side of a clash and lost the other.
+  task: |-
+    Write `which_newer(a, b)`. `a` and `b` are version vectors, dicts from phone name to edit count. A phone missing from a dict counts as 0.
+
+    Return `"a"` if `a` is at least as large everywhere and larger somewhere, `"b"` for the reverse, `"same"` if they are equal, and `"conflict"` otherwise.
+  function:
+    name: which_newer
+    params: [a, b]
+  starter: |-
+    def which_newer(a, b):
+        total_a, total_b = sum(a.values()), sum(b.values())
+        if total_a == total_b:
+            return "same"
+        return "a" if total_a > total_b else "b"
+  tests:
+  - name: "a saw everything b saw, and more"
+    args: [{"mum": 2, "dad": 1}, {"mum": 1, "dad": 1}]
+    expected: "a"
+  - name: "a missing phone counts as 0"
+    args: [{"mum": 1}, {"mum": 1, "kid": 1}]
+    expected: "b"
+  - name: "edits made without seeing each other"
+    args: [{"mum": 2, "dad": 1}, {"mum": 1, "dad": 3}]
+    expected: "conflict"
+  - name: "equal totals can still clash"
+    args: [{"mum": 2}, {"dad": 2}]
+    expected: "conflict"
+  - name: "identical copies"
+    args: [{"mum": 1, "dad": 2}, {"mum": 1, "dad": 2}]
+    expected: "same"
+  hints:
+  - "One number per copy can't say whether the copies saw each other's edits. Compare phone by phone."
+  - "Check whether a >= b for every phone, and whether b >= a for every phone. If neither holds, it's a conflict."
+  solution: |-
+    def which_newer(a, b):
+        phones = sorted(set(a) | set(b))
+        a_ge = all(a.get(p, 0) >= b.get(p, 0) for p in phones)
+        b_ge = all(b.get(p, 0) >= a.get(p, 0) for p in phones)
+        if a_ge and b_ge:
+            return "same"
+        if a_ge:
+            return "a"
+        if b_ge:
+            return "b"
+        return "conflict"

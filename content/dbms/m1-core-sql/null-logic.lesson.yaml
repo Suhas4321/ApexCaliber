@@ -9,11 +9,18 @@ fast_track: true
 position: 2
 minutes: 7
 prereqs: [dbms-m1-logical-order]
+as_of: "2026-12"
 sources:
-- title: PostgreSQL docs, "Comparison Functions and Operators"
+- title: 'PostgreSQL docs, "Comparison Functions and Operators" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/functions-comparison.html
-- title: PostgreSQL docs, "Conditional Expressions (CASE, COALESCE, NULLIF)"
+- title: 'PostgreSQL docs, "Conditional Expressions" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/functions-conditional.html
+- title: 'PostgreSQL docs, "Subquery Expressions" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/functions-subquery.html
+- title: 'SQLite docs, "Built-In Scalar SQL Functions" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/lang_corefunc.html
+- title: 'SQLite docs, "SQL Language Expressions" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/lang_expr.html
 
 question: "Order 13 was a guest checkout, so its `customer_id` is `NULL`. You run `SELECT name FROM customers WHERE id NOT IN (SELECT customer_id FROM orders)` to find customers with no orders. Chen never ordered, so why does the query return zero rows?"
 
@@ -168,16 +175,126 @@ deck:
     `NULLIF(views, 0)` turns a 0 divisor into NULL, so PostgreSQL returns NULL instead of crashing with division by zero. Leaving that result as NULL is often more honest than 0, because 0 views means the conversion rate is unknown, not 0%. Note that SQLite returns NULL for `1 / 0` already, while PostgreSQL raises an error, so `NULLIF` keeps your SQL portable. Wrap with `COALESCE(..., 0)` only if downstream code or a chart requires a number.
   followup:
     question: What does `COALESCE(a, b)` do differently from `IFNULL(a, b)`?
-    answer: "`COALESCE` is standard SQL, works in both PostgreSQL and SQLite, and takes two or more arguments. `IFNULL` is non-standard and fails on PostgreSQL."
+    answer: "`COALESCE` is standard SQL and works in both PostgreSQL and SQLite. SQLite needs at least two arguments. `IFNULL` is non-standard and fails on PostgreSQL."
 
 resources:
-- title: PostgreSQL docs, "Comparison Functions and Operators"
+- title: 'PostgreSQL docs, "Comparison Functions and Operators" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/functions-comparison.html
   kind: docs
   level: beginner
   minutes: 8
-- title: PostgreSQL docs, "Conditional Expressions (CASE, COALESCE, NULLIF)"
+- title: 'PostgreSQL docs, "Conditional Expressions" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/functions-conditional.html
   kind: docs
   level: beginner
   minutes: 8
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: shop customers
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example. Order 13 is a guest checkout with no customer, and Chen never ordered.
+
+      The program runs the question's `NOT IN` query, then the `NOT EXISTS` fix, then the two guards from the example.
+  goal: Find customers with no orders using NOT IN and NOT EXISTS, then guard a NULL and a zero with COALESCE and NULLIF.
+  code: |-
+    import sqlite3
+
+    ORDERS = [(10, 1), (11, 2), (12, 2), (13, None), (14, 4)]
+    NAMES = [(1, "Asha"), (2, "Ben"), (3, "Chen"), (4, "Dina")]
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE customers (id INT, name TEXT)")
+        db.execute("CREATE TABLE orders (id INT, customer_id INT)")
+        db.execute("CREATE TABLE pages (clicks INT, views INT)")
+        db.executemany("INSERT INTO customers VALUES (?, ?)", NAMES)
+        db.executemany("INSERT INTO orders VALUES (?, ?)", ORDERS)
+        db.executemany("INSERT INTO pages VALUES (?, ?)",
+                       [(5, 20), (3, 0)])
+        return db
+
+    def ask(db, sql):
+        return [row[0] for row in db.execute(sql)]
+
+    def main():
+        db = setup()
+        not_in = ask(db, "SELECT name FROM customers WHERE id"
+                         " NOT IN (SELECT customer_id FROM orders)")
+        not_exists = ask(db, "SELECT name FROM customers c WHERE"
+                             " NOT EXISTS (SELECT 1 FROM orders o"
+                             " WHERE o.customer_id = c.id)")
+        guest = ask(db, "SELECT COALESCE(customer_id, 0)"
+                        " FROM orders WHERE id = 13")
+        bare = ask(db, "SELECT clicks * 100 / views FROM pages")
+        rates = ask(db, "SELECT COALESCE(clicks * 100"
+                        " / NULLIF(views, 0), 0) FROM pages")
+        return [not_in, not_exists, guest, bare, rates]
+  walkthrough:
+  - line: 22
+    note: For Chen, `3 NOT IN (1, 2, 2, NULL, 4)` asks whether 3 differs from NULL. That is unknown, so WHERE drops Chen too.
+  - line: 24
+    note: NOT EXISTS asks whether a matching order exists. No order has customer 3, so Chen comes back; order 13's NULL just fails its own test.
+  - line: 27
+    note: COALESCE returns its first value that isn't NULL, so order 13's missing customer reads as 0.
+  - line: 30
+    note: In this SQLite run the bare 3 * 100 / 0 already gives NULL. NULLIF writes that zero check into the query itself, and COALESCE then shows 0.
+practice_scenario:
+  domain: email campaigns
+  story:
+    label: illustrative
+    text: |-
+      A newsletter tool shows each campaign's open rate as a whole percent. A draft campaign has 0 sends, and some campaigns have no open count yet.
+
+      Today those rows show nothing at all. The owner wants 0 there.
+  task: |-
+    Fix the SQL in `open_rates(campaigns)`. Each campaign is `[name, sends, opens]`, and `opens` can be `None`.
+
+    Return `[name, rate]` for every campaign in the order given, where `rate` is `opens * 100 / sends` as a whole number. Treat missing opens as 0, and show 0 when `sends` is 0. Write the zero check into the SQL with `NULLIF`, so the query says what 0 sends means.
+  function:
+    name: open_rates
+    params: [campaigns]
+  starter: |-
+    import sqlite3
+
+    def open_rates(campaigns):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE campaigns (pos INTEGER, name TEXT,"
+                   " sends INTEGER, opens INTEGER)")
+        db.executemany("INSERT INTO campaigns VALUES (?, ?, ?, ?)",
+                       [[i] + c for i, c in enumerate(campaigns)])
+        sql = ("SELECT name, opens * 100 / sends"
+               " FROM campaigns ORDER BY pos")
+        return [list(r) for r in db.execute(sql)]
+  tests:
+  - name: plain rates are whole percents
+    args: [[[spring, 200, 50], [summer, 7, 3]]]
+    expected: [[spring, 25], [summer, 42]]
+  - name: a draft with no sends shows 0
+    args: [[[draft, 0, 0]]]
+    expected: [[draft, 0]]
+  - name: missing opens count as 0
+    args: [[[autumn, 40, null]]]
+    expected: [[autumn, 0]]
+  - name: no campaigns at all
+    args: [[]]
+    expected: []
+  hints:
+  - '`COALESCE(opens, 0)` turns a missing open count into 0 before the maths.'
+  - '`NULLIF(sends, 0)` turns 0 sends into NULL, and an outer `COALESCE(..., 0)` turns the NULL result into 0.'
+  solution: |-
+    import sqlite3
+
+    def open_rates(campaigns):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE campaigns (pos INTEGER, name TEXT,"
+                   " sends INTEGER, opens INTEGER)")
+        db.executemany("INSERT INTO campaigns VALUES (?, ?, ?, ?)",
+                       [[i] + c for i, c in enumerate(campaigns)])
+        sql = ("SELECT name, COALESCE(COALESCE(opens, 0) * 100"
+               " / NULLIF(sends, 0), 0)"
+               " FROM campaigns ORDER BY pos")
+        return [list(r) for r in db.execute(sql)]

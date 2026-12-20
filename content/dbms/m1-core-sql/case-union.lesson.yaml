@@ -9,11 +9,20 @@ fast_track: false
 position: 6
 minutes: 7
 prereqs: [dbms-m1-self-anti-semi]
+as_of: "2026-12"
 sources:
-- title: PostgreSQL docs, "Conditional Expressions (CASE, COALESCE, NULLIF)"
+- title: 'PostgreSQL docs, "Conditional Expressions" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/functions-conditional.html
-- title: PostgreSQL docs, "Combining Queries (UNION, INTERSECT, EXCEPT)"
+- title: 'PostgreSQL docs, "Combining Queries (UNION, INTERSECT, EXCEPT)" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/queries-union.html
+- title: 'PostgreSQL docs, "Aggregate Functions" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/functions-aggregate.html
+- title: 'PostgreSQL docs, "SELECT" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/sql-select.html
+- title: 'PostgreSQL docs, "Value Expressions" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/sql-expressions.html
+- title: 'SQLite, "SQLite Release 3.30.0 On 2019-10-04" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/releaselog/3_30_0.html
 
 question: "Your dashboard needs big orders and small orders counted side by side in one row, not two separate queries. And when you combine two id lists, when should you write `UNION ALL` instead of `UNION`?"
 
@@ -178,13 +187,124 @@ deck:
     answer: At the very end of the combined query, sorting the stacked output—unless you wrap an individual branch in parentheses with its own `ORDER BY` and `LIMIT`.
 
 resources:
-- title: PostgreSQL docs, "Conditional Expressions (CASE, COALESCE, NULLIF)"
+- title: 'PostgreSQL docs, "Conditional Expressions" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/functions-conditional.html
   kind: docs
   level: beginner
   minutes: 8
-- title: PostgreSQL docs, "Combining Queries (UNION, INTERSECT, EXCEPT)"
+- title: 'PostgreSQL docs, "Combining Queries (UNION, INTERSECT, EXCEPT)" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/queries-union.html
   kind: docs
   level: builder
   minutes: 6
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: shop dashboard
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example: big and small orders counted side by side in one row, then two id lists stacked four ways.
+
+      The first list is every customer id. The second is the customer id of every order that has one.
+  goal: Count big and small orders in one row, then combine two id lists with UNION, UNION ALL, INTERSECT and EXCEPT.
+  code: |-
+    import sqlite3
+
+    IDS = "SELECT id FROM customers"
+    BUYERS = ("SELECT customer_id FROM orders"
+              " WHERE customer_id IS NOT NULL")
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE customers (id INTEGER)")
+        db.execute("CREATE TABLE orders (id INTEGER,"
+                   " customer_id INTEGER, amount INTEGER)")
+        db.executemany("INSERT INTO customers VALUES (?)",
+                       [(1,), (2,), (3,), (4,)])
+        db.executemany("INSERT INTO orders VALUES (?, ?, ?)",
+                       [(10, 1, 300), (11, 2, 150), (12, 2, 90),
+                        (13, None, 60), (14, 4, 200)])
+        return db
+
+    def main():
+        db = setup()
+        sizes = db.execute(
+            "SELECT SUM(CASE WHEN amount >= 150 THEN 1 ELSE 0 END),"
+            " SUM(CASE WHEN amount < 150 THEN 1 ELSE 0 END)"
+            " FROM orders").fetchone()
+        stacked = []
+        for op in ["UNION", "UNION ALL", "INTERSECT", "EXCEPT"]:
+            rows = db.execute(IDS + " " + op + " " + BUYERS)
+            stacked.append([op, sorted(r[0] for r in rows)])
+        return [list(sizes), stacked]
+  walkthrough:
+  - line: 22
+    note: Each CASE turns a row into 1 or 0, and SUM adds them up. Orders 10, 11 and 14 are big, so 3 and 2 come back in one row.
+  - line: 27
+    note: UNION removes repeats and gives 4 ids. UNION ALL keeps all 8 rows, repeats included.
+  - line: 28
+    note: INTERSECT keeps ids in both lists (1, 2, 4). EXCEPT keeps ids only in the first, so customer 3, who never ordered, is left.
+practice_scenario:
+  domain: support tickets
+  story:
+    label: illustrative
+    text: |-
+      A help desk shows open and closed tickets in one row. The open count is always the total, even on a quiet day.
+
+      The query counts a CASE that returns 0 for the wrong rows, and COUNT counts every value that isn't NULL.
+  task: |-
+    Fix the SQL in `ticket_counts(tickets)`. Each ticket is `[id, status, urgent]`, where `status` is `"open"` or `"closed"` and `urgent` is 1 or 0.
+
+    Return one row `[open, closed, urgent_open]`: the number of open tickets, closed tickets, and tickets that are both open and urgent. With no tickets, return `[0, 0, 0]`.
+  function:
+    name: ticket_counts
+    params: [tickets]
+  starter: |-
+    import sqlite3
+
+    def ticket_counts(tickets):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE tickets (id INTEGER, status TEXT,"
+                   " urgent INTEGER)")
+        db.executemany("INSERT INTO tickets VALUES (?, ?, ?)",
+                       tickets)
+        sql = ("SELECT"
+               " COUNT(CASE WHEN status = 'open'"
+               " THEN 1 ELSE 0 END),"
+               " COUNT(CASE WHEN status = 'closed'"
+               " THEN 1 ELSE 0 END),"
+               " COUNT(CASE WHEN status = 'open' AND urgent = 1"
+               " THEN 1 ELSE 0 END) FROM tickets")
+        return list(db.execute(sql).fetchone())
+  tests:
+  - name: a mixed day
+    args: [[[1, open, 1], [2, open, 0], [3, closed, 1], [4, closed, 0], [5, closed, 0]]]
+    expected: [2, 3, 1]
+  - name: only closed tickets
+    args: [[[1, closed, 1], [2, closed, 0]]]
+    expected: [0, 2, 0]
+  - name: no tickets at all
+    args: [[]]
+    expected: [0, 0, 0]
+  hints:
+  - Swap `COUNT` for `SUM`, so the 0s add nothing.
+  - On an empty table SUM gives NULL. Wrap each SUM in `COALESCE(..., 0)`.
+  solution: |-
+    import sqlite3
+
+    def ticket_counts(tickets):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE tickets (id INTEGER, status TEXT,"
+                   " urgent INTEGER)")
+        db.executemany("INSERT INTO tickets VALUES (?, ?, ?)",
+                       tickets)
+        sql = ("SELECT COALESCE(SUM("
+               "CASE WHEN status = 'open' THEN 1 ELSE 0 END), 0),"
+               " COALESCE(SUM("
+               "CASE WHEN status = 'closed' THEN 1 ELSE 0 END), 0),"
+               " COALESCE(SUM(CASE WHEN status = 'open'"
+               " AND urgent = 1 THEN 1 ELSE 0 END), 0)"
+               " FROM tickets")
+        return list(db.execute(sql).fetchone())

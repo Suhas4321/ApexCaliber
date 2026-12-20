@@ -702,6 +702,9 @@ class QuestionContent(Strict):
     runner_type: str | None = None
     schema_sql: str | None = None
     seed_sql: str | None = None
+    # SQL problems: extra INSERT/UPDATE scripts applied after seed_sql. The learner's statement is also graded on
+    # each of these datasets, so a query that only fits the sample rows fails. Not sent to the browser.
+    hidden_seeds: list[str] | None = None
     concept_trace: dict[str, Any] | None = None
     visual_demo: dict[str, Any] | None = None
     journey: list[JourneyStage] | None = None

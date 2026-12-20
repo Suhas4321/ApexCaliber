@@ -11,12 +11,12 @@ minutes: 7
 prereqs: [genai-m5-vector-search]
 as_of: 2026-12
 sources:
-- title: 'Lewis et al., "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks" (RAG, 2020)'
+- title: 'Lewis et al., "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks" (RAG, 2020) (read 17 Dec 2026)'
   url: https://arxiv.org/abs/2005.11401
-- title: Claude docs, "Citations"
+- title: 'Claude docs, "Citations" (read 17 Dec 2026)'
   url: https://platform.claude.com/docs/en/build-with-claude/citations
-- title: 'Liu et al., "Lost in the Middle: How Language Models Use Long Contexts" (2023)'
-  url: https://arxiv.org/abs/2307.03172
+- title: 'Liu et al., "Lost in the Middle: How Language Models Use Long Contexts" (2023) (read 17 Dec 2026)'
+  url: https://arxiv.org/pdf/2307.03172
 
 question: The right document is in your index. How does it end up in the model's answer, with a source the user can check?
 
@@ -155,12 +155,12 @@ deck:
     answer: Whether every claim in the answer is supported by the retrieved sources. It differs from correctness, because a faithful answer to a wrong source is still wrong. It is usually checked with a model as judge plus human spot checks.
 
 resources:
-- title: Claude docs, "Citations"
+- title: 'Claude docs, "Citations" (read 17 Dec 2026)'
   url: https://platform.claude.com/docs/en/build-with-claude/citations
   kind: docs
   level: builder
   minutes: 15
-- title: 'Lewis et al., "Retrieval-Augmented Generation" (the RAG paper)'
+- title: 'Lewis et al., "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks" (RAG, 2020) (read 17 Dec 2026)'
   url: https://arxiv.org/abs/2005.11401
   kind: paper
   level: advanced
@@ -172,4 +172,129 @@ deeper:
   text: |-
     The "Lost in the Middle" study found models use information best when it sits at the start or end of a long context. Put the strongest chunks first, and keep top-k modest.
 
-    With Claude's citations feature, you send documents as content blocks with citations switched on. The reply carries the exact cited passages, which do not count toward output tokens, so you need not ask for quotes in the prompt.
+    With Claude's citations feature, you send documents as content blocks with citations switched on. The reply carries the exact cited passages, which do not count toward output tokens. That can cost less than asking for quotes in the prompt.
+
+format: v3.1
+worked_scenario:
+  domain: refund question with citations
+  story:
+    label: illustrative
+    text: |-
+      Take a shorter version of the refund prompt from this lesson's example, with the same rules, and the check from its real-life story. The model is scripted: its first answer cites "[S7]", which was never sent, and the retry cites only S1 and S2.
+
+      No model is called. The program builds the prompt, checks each cited ID and retries once.
+  goal: Build a prompt with source IDs, reject an answer that cites an unknown source, and accept the retry.
+  code: |-
+    import re
+
+    SOURCES = {
+        "S1": "Refunds are allowed within 30 days of delivery.",
+        "S2": "Opened software cannot be refunded.",
+    }
+    MISSING = "I can't find that in the documents."
+    REPLIES = [  # scripted: the first answer, then one retry
+        "No. Opened software cannot be refunded [S2],"
+        " even within the 30-day window [S7].",
+        "No. Opened software cannot be refunded [S2],"
+        " even within the 30-day window [S1]."]
+
+    def build_prompt(question):
+        rules = ["Answer only from the sources below.",
+                 f"Cite each claim like [S2]. Else say: {MISSING}"]
+        parts = [f'<source id="{i}">{t}</source>'
+                 for i, t in SOURCES.items()]
+        return "\n".join(rules + parts + [f"Question: {question}"])
+
+    def unknown_ids(answer):
+        cited = re.findall(r"\[(S\d+)\]", answer)
+        return [i for i in cited if i not in SOURCES]
+
+    def main():
+        prompt = build_prompt("Opened software, after 10 days?")
+        for attempt, reply in enumerate(REPLIES, start=1):
+            bad = unknown_ids(reply)
+            if not bad:
+                return [len(prompt.splitlines()), reply, attempt]
+            print("rejected, unknown", bad)
+        return [len(prompt.splitlines()), MISSING, len(REPLIES)]
+  walkthrough:
+  - line: 16
+    note: The prompt gives the model a way out, so a missing answer is said, not made up from memory.
+  - line: 17
+    note: Every chunk goes in with its ID. The code keeps the same IDs to check the answer later.
+  - line: 23
+    note: The check reads every [S…] in the answer and keeps the IDs that were never sent.
+  - line: 30
+    note: The retry cites only S2 and S1, so it is accepted on attempt 2, with the 5-line prompt.
+  - line: 31
+    note: The first answer cites S7, so it is rejected and logged before the retry. The log shows where bad citations come from.
+practice_scenario:
+  domain: contract clause assistant
+  story:
+    label: illustrative
+    text: |-
+      A legal team's assistant answers questions about contract clauses. Every sentence must point at a clause, because a sentence without one cannot be checked.
+
+      Write the check that runs before an answer is shown. The rule is stricter than this lesson's example: a short opener like "No." is a sentence too and needs its own citation.
+  task: |-
+    Write `citation_problems(answer, sent_ids)`. If the answer, with spaces removed from both ends, is exactly "I can't find that in the documents.", return `[]`.
+
+    Otherwise split it into sentences after each `.`, `!` or `?` that is followed by spaces. A citation looks like `[S` then digits then `]`.
+
+    Go through the sentences in order, numbered from 1. Add `"sentence N has no citation"` for a sentence with none.
+
+    Add `"unknown source X"` the first time an ID not in `sent_ids` is cited. Return the list of problems.
+  function:
+    name: citation_problems
+    params: [answer, sent_ids]
+  starter: |-
+    import re
+
+    def citation_problems(answer, sent_ids):
+        cited = re.findall(r"\[(S\d+)\]", answer)
+        return [f"unknown source {s}" for s in cited
+                if s not in sent_ids]
+  tests:
+  - name: every sentence cited
+    args: ["Notice is 30 days [S1]. Fees are fixed [S2].", ["S1", "S2"]]
+    expected: []
+  - name: a sentence without a citation
+    args: ["Notice is 30 days [S1]. Fees are fixed.", ["S1", "S2"]]
+    expected: ["sentence 2 has no citation"]
+  - name: an unknown source is named once
+    args: ["Notice is 30 days [S4]. It can be shorter [S4].", ["S1"]]
+    expected: ["unknown source S4"]
+  - name: a bare "No." needs a citation too
+    args: ["No. Notice is 30 days [S1].", ["S1"]]
+    expected: ["sentence 1 has no citation"]
+  - name: the missing-answer reply needs no citation
+    args: [" I can't find that in the documents. ", ["S1"]]
+    expected: []
+  - name: accents, two citations and an exclamation mark
+    args: ["Le préavis est de 30 jours [S1] [S3]! Fin.", ["S1"]]
+    expected: ["unknown source S3", "sentence 2 has no citation"]
+  hints:
+  - re.split(r"(?<=[.!?])\s+", text) splits after the punctuation and keeps it with the sentence.
+  - re.findall(r"\[(S\d+)\]", sentence) gives the cited IDs without the brackets.
+  - Keep a list of IDs you already reported, so a repeated unknown ID is named once.
+  solution: |-
+    import re
+
+    MISSING = "I can't find that in the documents."
+
+    def citation_problems(answer, sent_ids):
+        text = answer.strip()
+        if text == MISSING:
+            return []
+        problems, reported = [], []
+        sentences = re.split(r"(?<=[.!?])\s+", text)
+        for n, sentence in enumerate(sentences, start=1):
+            cited = re.findall(r"\[(S\d+)\]", sentence)
+            if not cited:
+                problems.append(f"sentence {n} has no citation")
+            for source in cited:
+                if source in sent_ids or source in reported:
+                    continue
+                reported.append(source)
+                problems.append(f"unknown source {source}")
+        return problems

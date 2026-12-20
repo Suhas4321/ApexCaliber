@@ -9,9 +9,9 @@ position: 4
 minutes: 7
 prereqs: [dbms-m2-ranking]
 sources:
-- title: PostgreSQL docs, "Window Functions" (built-in list)
+- title: 'PostgreSQL docs, "Window Functions" (built-in list) (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/functions-window.html
-- title: PostgreSQL docs, "SELECT"
+- title: 'PostgreSQL docs, "SELECT" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-select.html
 
 question: "A learner logged in on days 1, 2, 3, 5, 6 and 9. Your app must show the longest streak without counting loops in code. What single number, built from each row's position, marks which rows belong to one unbroken run?"
@@ -154,13 +154,119 @@ deck:
     answer: Duplicate values and values that are not evenly spaced. Remove duplicates first, and map dates to day numbers if needed.
 
 resources:
-- title: PostgreSQL docs, "Window Functions" (built-in list)
+- title: 'PostgreSQL docs, "Window Functions" (built-in list) (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/functions-window.html
   kind: docs
   level: builder
   minutes: 10
-- title: PostgreSQL docs, "SELECT"
+- title: 'PostgreSQL docs, "SELECT" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-select.html
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: learning app logins
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example: a learner logged in on days 1, 2, 3, 5, 6 and 9.
+
+      The program finds each unbroken streak by subtracting the row's position from the day, then lists the missing days with `LAG`.
+  goal: "Find each login streak with day minus ROW_NUMBER, then list the gaps between streaks."
+  code: |-
+    import sqlite3
+
+    DAYS = [1, 2, 3, 5, 6, 9]
+    NUMBERED = ("SELECT day, day - ROW_NUMBER() OVER (ORDER BY day)"
+                " AS grp FROM logins")
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE logins (day INT)")
+        db.executemany("INSERT INTO logins VALUES (?)",
+                       [(d,) for d in DAYS])
+        return db
+
+    def main():
+        db = setup()
+        rows = db.execute(NUMBERED + " ORDER BY day")
+        grps = [row[1] for row in rows]
+        islands = db.execute("SELECT MIN(day), MAX(day), COUNT(*)"
+                             " FROM (" + NUMBERED + ") GROUP BY grp"
+                             " ORDER BY MIN(day)").fetchall()
+        gaps = db.execute("SELECT prev + 1, day - 1 FROM"
+                          " (SELECT day,"
+                          " LAG(day) OVER (ORDER BY day) AS prev"
+                          " FROM logins) WHERE day - prev > 1"
+                          " ORDER BY day").fetchall()
+        longest = max(r[2] for r in islands)
+        return [grps, [list(r) for r in islands],
+                [list(r) for r in gaps], longest]
+  walkthrough:
+  - line: 4
+    note: "Inside a streak, the day and its position both rise by 1, so `day - ROW_NUMBER()` stays the same. At a gap the day jumps and the difference changes."
+  - line: 17
+    note: "The differences come out as 0, 0, 0, 1, 1 and 3: one number per streak."
+  - line: 19
+    note: "Grouping on that number gives each island's start, end and length: days 1 to 3, 5 to 6, and 9 alone."
+  - line: 23
+    note: "LAG gives the previous login day. Where the jump is more than 1, the days in between are missing: day 4, and days 7 to 8."
+  - line: 26
+    note: "The longest streak is 3 days."
+practice_scenario:
+  domain: cinema seats
+  story:
+    label: illustrative
+    text: |-
+      A cinema app shows the blocks of free seats next to each other in one row, so a group can sit together. The seat list arrives in whatever order the booking system sends it.
+  task: |-
+    Fix the SQL in `free_blocks(seats)`. `seats` is a list of distinct free seat numbers in any order.
+
+    Return `[first, last, size]` for every block of seats with consecutive numbers, ordered by the first seat.
+  function:
+    name: free_blocks
+    params: [seats]
+  starter: |-
+    import sqlite3
+
+    def free_blocks(seats):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE free (seat INT)")
+        db.executemany("INSERT INTO free VALUES (?)",
+                       [(s,) for s in seats])
+        sql = ("SELECT MIN(seat), MAX(seat), COUNT(*) FROM"
+               " (SELECT seat, seat - ROW_NUMBER() OVER ()"
+               " AS grp FROM free) GROUP BY grp ORDER BY MIN(seat)")
+        return [list(row) for row in db.execute(sql)]
+  tests:
+  - name: "seats already in order"
+    args: [[3, 4, 5, 9, 10]]
+    expected: [[3, 5, 3], [9, 10, 2]]
+  - name: "seats sent out of order"
+    args: [[10, 4, 9, 3, 5]]
+    expected: [[3, 5, 3], [9, 10, 2]]
+  - name: "single seats are blocks of 1"
+    args: [[2, 7, 4]]
+    expected: [[2, 2, 1], [4, 4, 1], [7, 7, 1]]
+  - name: "no free seats"
+    args: [[]]
+    expected: []
+  hints:
+  - "`ROW_NUMBER() OVER ()` has no ORDER BY, so nothing ties the numbers to the seat order."
+  - "Number the rows in seat order with `OVER (ORDER BY seat)`."
+  solution: |-
+    import sqlite3
+
+    def free_blocks(seats):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE free (seat INT)")
+        db.executemany("INSERT INTO free VALUES (?)",
+                       [(s,) for s in seats])
+        sql = ("SELECT MIN(seat), MAX(seat), COUNT(*) FROM"
+               " (SELECT seat, seat - ROW_NUMBER() OVER"
+               " (ORDER BY seat) AS grp FROM free)"
+               " GROUP BY grp ORDER BY MIN(seat)")
+        return [list(row) for row in db.execute(sql)]

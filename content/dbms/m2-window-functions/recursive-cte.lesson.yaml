@@ -9,9 +9,9 @@ position: 6
 minutes: 7
 prereqs: [dbms-m1-subqueries-ctes]
 sources:
-- title: PostgreSQL docs, "WITH Queries"
+- title: 'PostgreSQL docs, "WITH Queries (Common Table Expressions)" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/queries-with.html
-- title: PostgreSQL docs, "SELECT"
+- title: 'PostgreSQL docs, "SELECT" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-select.html
 
 question: "A comment can have replies, and replies can have replies, to any depth. An ordinary join goes exactly one level down. How can one query follow the chain until it ends?"
@@ -155,13 +155,125 @@ deck:
     answer: Select a `depth` column from the CTE and repeat spaces `depth` times before the name in the application or with a string function.
 
 resources:
-- title: PostgreSQL docs, "WITH Queries"
+- title: 'PostgreSQL docs, "WITH Queries (Common Table Expressions)" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/queries-with.html
   kind: docs
   level: builder
   minutes: 15
-- title: PostgreSQL docs, "SELECT"
+- title: 'PostgreSQL docs, "SELECT" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-select.html
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: company org chart
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example. Asha has no manager, and Ben and Cara report to her. Dina and Eli report to Ben, and Faye reports to Dina.
+
+      The program walks down from Asha with a depth for each person, then walks up from Faye.
+  goal: "Walk the org chart down from the top with a depth, then walk up from Faye to the top."
+  code: |-
+    import sqlite3
+
+    STAFF = [(1, "Asha", None), (2, "Ben", 1), (3, "Cara", 1),
+             (4, "Dina", 2), (5, "Eli", 2), (6, "Faye", 4)]
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE employees (id INT, name TEXT,"
+                   " manager_id INT)")
+        db.executemany("INSERT INTO employees VALUES (?, ?, ?)",
+                       STAFF)
+        return db
+
+    def main():
+        db = setup()
+        down = db.execute(
+            "WITH RECURSIVE chain(id, name, depth) AS ("
+            " SELECT id, name, 0 FROM employees"
+            " WHERE manager_id IS NULL"
+            " UNION ALL"
+            " SELECT e.id, e.name, c.depth + 1 FROM employees e"
+            " JOIN chain c ON e.manager_id = c.id)"
+            " SELECT name, depth FROM chain ORDER BY depth, name")
+        up = db.execute(
+            "WITH RECURSIVE path(id, name, manager_id, step) AS ("
+            " SELECT id, name, manager_id, 0 FROM employees"
+            " WHERE name = 'Faye' UNION ALL"
+            " SELECT e.id, e.name, e.manager_id, p.step + 1"
+            " FROM employees e JOIN path p ON e.id = p.manager_id)"
+            " SELECT name FROM path ORDER BY step")
+        return [[list(r) for r in down], [r[0] for r in up]]
+  walkthrough:
+  - line: 18
+    note: "The anchor runs once and picks the start: the person with no manager, Asha, at depth 0."
+  - line: 21
+    note: "The recursive step joins rows already found to the table: Ben and Cara under Asha, then Dina and Eli, then Faye, each one deeper."
+  - line: 22
+    note: "When the join finds no one new, the recursion stops. All six people come back with their depth."
+  - line: 29
+    note: "Walking up swaps the join: each round finds the manager of the previous row. From Faye that gives Dina, Ben and Asha."
+practice_scenario:
+  domain: forum replies
+  story:
+    label: illustrative
+    text: |-
+      A forum shows a comment and every reply under it, however deep the thread goes. The current query shows every top-level thread instead of the one the reader opened.
+  task: |-
+    Fix the SQL in `thread(comments, root)`. Each comment is `[id, parent_id]`; a top-level comment has `parent_id` `None`. Ids are unique, and replies never loop back.
+
+    Return `[id, depth]` for the comment `root` (depth 0) and every reply below it, ordered by depth and then id. If `root` doesn't exist, return an empty list.
+  function:
+    name: thread
+    params: [comments, root]
+  starter: |-
+    import sqlite3
+
+    def thread(comments, root):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE comments (id INT, parent_id INT)")
+        db.executemany("INSERT INTO comments VALUES (?, ?)",
+                       comments)
+        sql = ("WITH RECURSIVE t(id, depth) AS ("
+               " SELECT id, 0 FROM comments WHERE parent_id IS NULL"
+               " UNION ALL"
+               " SELECT c.id, t.depth + 1 FROM comments c"
+               " JOIN t ON c.parent_id = t.id)"
+               " SELECT id, depth FROM t ORDER BY depth, id")
+        return [list(row) for row in db.execute(sql)]
+  tests:
+  - name: "a reply and its own replies"
+    args: [[[1, null], [2, 1], [3, 2], [4, 2], [5, null], [6, 5]], 2]
+    expected: [[2, 0], [3, 1], [4, 1]]
+  - name: "a whole thread, three levels deep"
+    args: [[[1, null], [2, 1], [3, 2], [4, 3], [5, null]], 1]
+    expected: [[1, 0], [2, 1], [3, 2], [4, 3]]
+  - name: "a comment with no replies"
+    args: [[[1, null], [2, 1]], 2]
+    expected: [[2, 0]]
+  - name: "a comment that doesn't exist"
+    args: [[[1, null]], 9]
+    expected: []
+  hints:
+  - "The anchor decides where the walk starts. `parent_id IS NULL` starts at every top-level comment."
+  - "Start at the opened comment with `WHERE id = ?` and pass `root` as the parameter."
+  solution: |-
+    import sqlite3
+
+    def thread(comments, root):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE comments (id INT, parent_id INT)")
+        db.executemany("INSERT INTO comments VALUES (?, ?)",
+                       comments)
+        sql = ("WITH RECURSIVE t(id, depth) AS ("
+               " SELECT id, 0 FROM comments WHERE id = ?"
+               " UNION ALL"
+               " SELECT c.id, t.depth + 1 FROM comments c"
+               " JOIN t ON c.parent_id = t.id)"
+               " SELECT id, depth FROM t ORDER BY depth, id")
+        return [list(row) for row in db.execute(sql, (root,))]

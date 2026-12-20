@@ -1,0 +1,321 @@
+slug: sql-seven-day-rolling-sum
+lc: 9356
+citadel_id: sql_dbms
+brick_layer: 4
+runner_type: sql_sqlite
+schema_sql: |-
+  CREATE TABLE rentals (
+      id INTEGER PRIMARY KEY,
+      day_no INTEGER NOT NULL,
+      day TEXT NOT NULL,
+      amount INTEGER
+  );
+seed_sql: |-
+  INSERT INTO rentals (id, day_no, day, amount) VALUES
+    (1, 1, '2026-05-01', 30), (2, 1, '2026-05-01', 20),
+    (3, 2, '2026-05-02', 45),
+    (4, 3, '2026-05-03', NULL),
+    (5, 5, '2026-05-05', 60), (6, 5, '2026-05-05', 15),
+    (7, 6, '2026-05-06', 25),
+    (8, 9, '2026-05-09', 40),
+    (9, 10, '2026-05-10', 10), (10, 10, '2026-05-10', NULL),
+    (11, 12, '2026-05-12', 55);
+hidden_seeds:
+- |-
+  INSERT INTO rentals (id, day_no, day, amount) VALUES
+    (12, 14, '2026-05-14', 5), (13, 14, '2026-05-14', 7), (14, 20, '2026-05-20', 100),
+    (15, 26, '2026-05-26', 1), (16, 27, '2026-05-27', NULL);
+concept:
+  problem_it_solves: You need a total over the last seven calendar days for every day, in a log where
+    some days have several rows and some days have none.
+  brute_force: Sum the current row and the six rows before it with `ROWS BETWEEN 6 PRECEDING AND CURRENT
+    ROW`. When a day is missing, six rows back reaches further than six days, and the total is too big.
+  brute_force_complexity: O(N log N) for the ordering, but every day after a gap gets a wrong total.
+  key_insight: First make one row per day. Then let the window frame count days, not rows, with `RANGE
+    BETWEEN 6 PRECEDING AND CURRENT ROW` over a day number. A missing day simply adds nothing.
+  real_world: Seven-day sales, sign-ups or error counts on a dashboard, where quiet days have no rows
+    at all.
+statement:
+  clean: |
+    `rentals(id, day_no, day, amount)` lists the rentals of a small shop. `day_no` counts days since the shop opened (day 1, day 2, ...), and `day` is the same date as ISO text (`YYYY-MM-DD`). One day can have several rentals, and a day with no rentals has no row. `amount` is `NULL` when the rental has not been priced yet; count it as 0.
+
+    For every day that has at least one rental, return the day's total and the rolling total of the seven calendar days that end on that day (`day_no - 6` to `day_no`). Days with no rentals add nothing to a rolling total and do not get a row of their own.
+
+    Return the columns `day`, `day_total` and `rolling_7`, ordered by `day`.
+  oa_story: |
+    **Tidewater Kayak Hire: the weekly takings board**
+
+    The board by the till shows each day's takings and the takings of the last seven days. The shop closes on stormy days, and after the first storm the board showed a week that was really ten days long.
+
+    Rebuild the numbers so that a week is always seven calendar days, closed days included.
+  trigger_keywords:
+  - rolling total
+  - seven calendar days
+  - rentals
+  examples:
+  - input: 'daily totals: day 1 = 10, day 2 = 20, day 9 = 5'
+    output: day 1 | 10 | 10, day 2 | 20 | 30, day 9 | 5 | 5
+    explanation: The window of day 9 covers days 3 to 9. Days 1 and 2 are outside it.
+  - input: 'rentals on day 4: 12 and NULL'
+    output: day 4 | 12 | ...
+    explanation: The unpriced rental counts as 0, so the day total is 12.
+  constraints:
+  - rentals holds between 0 and 10^5 rows
+  - day_no and day are never NULL; amount may be NULL
+constraint_quiz:
+  prompt: Daily totals exist for days 1, 2, 3, 5, 6 and 9 only. A query uses `SUM(day_total) OVER (ORDER
+    BY day_no ROWS BETWEEN 6 PRECEDING AND CURRENT ROW)`. Which days does the total for day 9 add up?
+  options:
+  - Days 1, 2, 3, 5, 6 and 9, because six rows back reaches day 1
+  - Days 3 to 9 only
+  - Day 9 only, because day 8 is missing
+  - Days 5, 6 and 9
+  answer: 0
+  explanation: '`ROWS` counts rows. There are only five rows before day 9, so the frame takes all of
+    them and reaches back to day 1, which is eight days earlier.'
+pattern_quiz:
+  prompt: Which window frame sums exactly the last seven calendar days, given one row per day and a day
+    number?
+  options:
+  - '`RANGE BETWEEN 6 PRECEDING AND CURRENT ROW` ordered by the day number'
+  - '`ROWS BETWEEN 6 PRECEDING AND CURRENT ROW` ordered by the day number'
+  - '`ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`'
+  - '`PARTITION BY day_no`'
+  answer: 0
+  explanation: With `RANGE`, the frame holds every row whose day number is within 6 of the current one,
+    however many rows that is. `ROWS` counts rows, and `UNBOUNDED` gives a running total.
+function:
+  name: execute_sql
+  params: []
+starter_code: |
+  -- Add the 7-day rolling total next to each day's total
+  SELECT day,
+         COALESCE(SUM(amount), 0) AS day_total
+  FROM rentals
+  GROUP BY day_no, day
+  ORDER BY day;
+tests:
+- args: []
+  expected:
+  - - '2026-05-01'
+    - 50
+    - 50
+  - - '2026-05-02'
+    - 45
+    - 95
+  - - '2026-05-03'
+    - 0
+    - 95
+  - - '2026-05-05'
+    - 75
+    - 170
+  - - '2026-05-06'
+    - 25
+    - 195
+  - - '2026-05-09'
+    - 40
+    - 140
+  - - '2026-05-10'
+    - 10
+    - 150
+  - - '2026-05-12'
+    - 55
+    - 130
+  note: Day 3 only has an unpriced rental (0); days 4, 7, 8 and 11 have no rows, so the window of day
+    9 covers days 3 to 9 (0 + 75 + 25 + 40 = 140), not six rows back to day 1 (235)
+- args: []
+  expected: null
+  note: Reference verification
+- args: []
+  expected: null
+  note: Consistency check
+visualize_test: 0
+drills:
+- title: One row per day
+  skill: setup
+  goal: Collapse the rentals into one total per day before any window runs.
+  instructions: |
+    Return `day_no` and `day_total` (the sum of `amount`, with unpriced rentals as 0) for every day that has rentals, ordered by `day_no`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT day_no, amount AS day_total
+    FROM rentals
+    ORDER BY day_no;
+  tests:
+  - args: []
+    expected:
+    - - 1
+      - 50
+    - - 2
+      - 45
+    - - 3
+      - 0
+    - - 5
+      - 75
+    - - 6
+      - 25
+    - - 9
+      - 40
+    - - 10
+      - 10
+    - - 12
+      - 55
+  solution: |
+    SELECT day_no, COALESCE(SUM(amount), 0) AS day_total
+    FROM rentals
+    GROUP BY day_no
+    ORDER BY day_no;
+  hint: '`SUM` skips `NULL`, but a day whose only rental is unpriced sums to `NULL`. `COALESCE` turns
+    that into 0.'
+- title: How many days fall in each window
+  skill: core
+  goal: See that a RANGE frame counts rows by value, not by position.
+  instructions: |
+    For every day with rentals, return `day_no` and `days_in_window`: how many days with rentals fall in the seven days ending on that day. Ordered by `day_no`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT day_no,
+           COUNT(*) OVER (ORDER BY day_no ROWS BETWEEN 6 PRECEDING AND CURRENT ROW) AS days_in_window
+    FROM (SELECT DISTINCT day_no FROM rentals) d
+    ORDER BY day_no;
+  tests:
+  - args: []
+    expected:
+    - - 1
+      - 1
+    - - 2
+      - 2
+    - - 3
+      - 3
+    - - 5
+      - 4
+    - - 6
+      - 5
+    - - 9
+      - 4
+    - - 10
+      - 4
+    - - 12
+      - 4
+  solution: |
+    SELECT day_no,
+           COUNT(*) OVER (ORDER BY day_no RANGE BETWEEN 6 PRECEDING AND CURRENT ROW) AS days_in_window
+    FROM (SELECT DISTINCT day_no FROM rentals) d
+    ORDER BY day_no;
+  hint: With `ROWS`, day 9 would count six rows back and find 6 days. Only 4 of them are within seven
+    calendar days.
+- title: The same totals without a window
+  skill: edge
+  goal: Write the rolling total as a correlated subquery, which any SQL engine runs.
+  instructions: |
+    For every day with rentals, return `day` and `rolling_7` using a subquery that sums `rentals` whose `day_no` is between the outer day's `day_no - 6` and `day_no`. Ordered by `day`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT d.day,
+           (SELECT SUM(r.amount) FROM rentals r WHERE r.day_no = d.day_no) AS rolling_7
+    FROM (SELECT DISTINCT day_no, day FROM rentals) d
+    ORDER BY d.day;
+  tests:
+  - args: []
+    expected:
+    - - '2026-05-01'
+      - 50
+    - - '2026-05-02'
+      - 95
+    - - '2026-05-03'
+      - 95
+    - - '2026-05-05'
+      - 170
+    - - '2026-05-06'
+      - 195
+    - - '2026-05-09'
+      - 140
+    - - '2026-05-10'
+      - 150
+    - - '2026-05-12'
+      - 130
+  solution: |
+    SELECT d.day,
+           (SELECT COALESCE(SUM(r.amount), 0)
+            FROM rentals r
+            WHERE r.day_no BETWEEN d.day_no - 6 AND d.day_no) AS rolling_7
+    FROM (SELECT DISTINCT day_no, day FROM rentals) d
+    ORDER BY d.day;
+  hint: The subquery reads every rental in the window, so it needs no daily totals first. It costs one
+    range lookup per day instead of one sorted pass.
+hints:
+- A week is seven calendar days. What happens to "six rows back" when a day has no row?
+- Make one row per day with `GROUP BY`, then add a window that is measured in days.
+- '`SUM(day_total) OVER (ORDER BY day_no RANGE BETWEEN 6 PRECEDING AND CURRENT ROW)` over the daily totals.'
+solution:
+  code: |
+    SELECT day, day_total,
+           SUM(day_total) OVER (ORDER BY day_no RANGE BETWEEN 6 PRECEDING AND CURRENT ROW) AS rolling_7
+    FROM (
+      SELECT day_no, day, COALESCE(SUM(amount), 0) AS day_total
+      FROM rentals
+      GROUP BY day_no, day
+    ) daily
+    ORDER BY day;
+  explanation: |
+    The inner query makes one row per day. `COALESCE` turns a day whose rentals are all unpriced into 0 instead of `NULL`.
+
+    The window frame uses `RANGE`, so for day 9 it holds every daily row with `day_no` from 3 to 9. Days 4, 7 and 8 have no row and add nothing. With `ROWS`, the frame would take the six rows before day 9, which reach back to day 1, and the total would be 235 instead of 140.
+
+    The day number is stored next to the ISO date so that the frame needs no date function. `RANGE` with a number offset runs on SQLite 3.28 and later and on PostgreSQL 11 and later. On PostgreSQL the frame could also be written on a `date` column with `INTERVAL '6 days'`; that form was not run here.
+  time: O(N log N) for grouping and ordering the days
+  space: O(D) for D days with rentals
+pitch_script: |
+  **(Clarify)** "Seven calendar days ending on each day, unpriced rentals count as 0, and days with no rentals get no row."
+
+  **(Basement Insight)** "`ROWS` counts rows, so a missing day stretches the week. I make one row per day, then use a `RANGE` frame on the day number."
+
+  **(Solution)** "Group to daily totals, then `SUM(day_total) OVER (ORDER BY day_no RANGE BETWEEN 6 PRECEDING AND CURRENT ROW)`."
+
+  **(Complexity)** "One sort of the days; the frame slides forward as the rows are read."
+twist:
+  lc: 9357
+  title: Seven-Day Rolling Average per Shop
+  why: Several shops share the table. Add `PARTITION BY shop_id` to the window, and divide by 7 instead
+    of by the number of rows, so a closed day counts as a zero day.
+viz:
+  title: Seven-day rolling total
+  type: sql_pipeline
+stories:
+- id: rolling-rows-gap
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: The Week That Lasted Ten Days
+  context: A takings board summed each day with the six rows before it.
+  trap: The shop closed for two stormy days, so "six rows back" reached ten days into the past.
+  resolution: The frame was changed to `RANGE` over the day number.
+  takeaway: A window that means calendar time must be measured in time, not in rows.
+- id: rolling-raw-rows
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: Seven Rentals Are Not Seven Days
+  context: A report ran the rolling window straight over the rentals table.
+  trap: On a busy day, the last seven rentals all came from that same day, so the "week" was one day
+    long.
+  resolution: The rentals were grouped into daily totals before the window ran.
+  takeaway: Make one row per period first, then slide the window.
+- id: rolling-shared-view
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: One Daily View Feeds Every Chart
+  context: Three charts each rebuilt daily totals in their own way.
+  trap: They disagreed on days with unpriced rentals.
+  resolution: The team kept one daily totals query with `COALESCE`, and every rolling chart read from it.
+  takeaway: Decide once how a missing value counts.
+complexity_story:
+  trigger: rentals holds between 0 and 10^5 rows
+  title: Why the days are grouped before the window
+  summary: Grouping 10^5 rentals gives at most a few hundred days, and the window then slides over
+    those day rows in one ordered pass.
+  rule: Reduce to one row per period, then run the window frame on the period number.

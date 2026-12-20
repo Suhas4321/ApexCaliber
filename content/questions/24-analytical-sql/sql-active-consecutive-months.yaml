@@ -1,0 +1,284 @@
+slug: sql-active-consecutive-months
+lc: 9368
+citadel_id: sql_dbms
+brick_layer: 4
+runner_type: sql_sqlite
+schema_sql: |-
+  CREATE TABLE readers (
+      id INTEGER PRIMARY KEY,
+      handle TEXT NOT NULL
+  );
+  CREATE TABLE sessions (
+      id INTEGER PRIMARY KEY,
+      reader_id INTEGER NOT NULL,
+      month_no INTEGER NOT NULL,
+      month TEXT NOT NULL
+  );
+seed_sql: |-
+  INSERT INTO readers (id, handle) VALUES
+    (1, 'bookworm'), (2, 'dogear'), (3, 'nightowl'), (4, 'pageturner'), (5, 'spine');
+  INSERT INTO sessions (id, reader_id, month_no, month) VALUES
+    (1, 1, 12, '2025-12'), (2, 1, 13, '2026-01'),
+    (3, 2, 14, '2026-02'), (4, 2, 14, '2026-02'), (5, 2, 14, '2026-02'),
+    (6, 3, 13, '2026-01'), (7, 3, 15, '2026-03'), (8, 3, 17, '2026-05'),
+    (9, 4, 15, '2026-03'), (10, 4, 16, '2026-04'), (11, 4, 16, '2026-04'), (12, 4, 17, '2026-05');
+hidden_seeds:
+- |-
+  INSERT INTO readers (id, handle) VALUES (6, 'inkling'), (7, 'lone');
+  INSERT INTO sessions (id, reader_id, month_no, month) VALUES
+    (13, 6, 1, '2025-01'), (14, 6, 2, '2025-02'), (15, 6, 3, '2025-03'), (16, 7, 20, '2026-08');
+concept:
+  problem_it_solves: You need the users who were active in two months in a row, not just in two different
+    months, including across a new year.
+  brute_force: Count each user's distinct active months and keep those with two or more. That also keeps
+    someone active in January and March, who never had two months in a row.
+  brute_force_complexity: O(N) for the grouping, but it answers a different question.
+  key_insight: Store a running month number (months since a fixed start), so "the next month" is always
+    `month_no + 1`, even from December to January. Then a self join on `b.month_no = a.month_no + 1`
+    finds back-to-back months directly.
+  real_world: Retention reports ("active this month and last month"), subscription renewals and
+    "two paid months in a row" rules all compare a period with the next one.
+statement:
+  clean: |
+    `readers(id, handle)` lists the members of a book-club app. `sessions(id, reader_id, month_no, month)` has one row per reading session. `month` is the month as ISO text (`YYYY-MM`), and `month_no` counts months from January 2025 (January 2025 is 1, December 2025 is 12, January 2026 is 13). A reader can have many sessions in one month.
+
+    A reader is active in a month if they have at least one session in it. Return every reader who was active in at least two consecutive months, such as March and April, or December and the following January. Being active twice in the same month does not count, and neither does being active in two months with a gap between them.
+
+    Return the columns `id` and `handle`, each reader once, ordered by `id`.
+  oa_story: |
+    **Lantern Lane Book Club: the "regulars" shelf**
+
+    Readers who come back the very next month get a regulars badge. The first report gave the badge to anyone with two active months, so a reader who visited in January and again in May was called a regular.
+
+    Give the badge only for two months in a row.
+  trigger_keywords:
+  - consecutive months
+  - month_no
+  - sessions
+  examples:
+  - input: 'sessions of one reader: 2025-12 (12), 2026-01 (13)'
+    output: the reader is returned
+    explanation: 13 = 12 + 1, so December and January are consecutive.
+  - input: 'sessions of one reader: 2026-01 (13), 2026-03 (15)'
+    output: no row
+    explanation: February is missing.
+  constraints:
+  - sessions holds between 0 and 10^5 rows
+  - month_no always matches month
+constraint_quiz:
+  prompt: A query takes the month part of `'2025-12'` and `'2026-01'` as numbers, 12 and 1, and checks
+    "next = this + 1". Does it see December and January as consecutive?
+  options:
+  - No, because 1 is not 12 + 1; the year changed
+  - Yes, months wrap around
+  - Yes, because the text sorts in order
+  - It raises an error
+  answer: 0
+  explanation: The month part restarts at 1 every year. A running month number (12, then 13) keeps
+    counting across the year end, so "+ 1" works everywhere.
+pattern_quiz:
+  prompt: Which condition finds a reader active in a month and in the month right after it?
+  options:
+  - '`JOIN sessions b ON b.reader_id = a.reader_id AND b.month_no = a.month_no + 1`'
+  - '`HAVING COUNT(DISTINCT month_no) >= 2`'
+  - '`HAVING COUNT(*) >= 2`'
+  - '`JOIN sessions b ON b.reader_id = a.reader_id AND b.month_no > a.month_no`'
+  answer: 0
+  explanation: Only an exact `+ 1` match means "the next month". `> a.month_no` accepts any later month,
+    and the counts accept gaps or repeats in one month.
+function:
+  name: execute_sql
+  params: []
+starter_code: |
+  -- Readers active in two months in a row
+  SELECT r.id, r.handle
+  FROM readers r
+  JOIN sessions s ON s.reader_id = r.id
+  GROUP BY r.id, r.handle
+  HAVING COUNT(*) >= 2
+  ORDER BY r.id;
+tests:
+- args: []
+  expected:
+  - - 1
+    - bookworm
+  - - 4
+    - pageturner
+  note: bookworm crosses the year end (12 then 13); dogear has three sessions in one month; nightowl has
+    three months with gaps; pageturner has two sessions in April, but must appear once; spine has no
+    sessions
+- args: []
+  expected: null
+  note: Reference verification
+- args: []
+  expected: null
+  note: Consistency check
+visualize_test: 0
+drills:
+- title: Active months, not sessions
+  skill: setup
+  goal: Count distinct months per reader.
+  instructions: |
+    Return `reader_id` and `active_months`, the number of different months with a session, for readers with sessions. Ordered by `reader_id`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT reader_id, COUNT(*) AS active_months
+    FROM sessions
+    GROUP BY reader_id
+    ORDER BY reader_id;
+  tests:
+  - args: []
+    expected:
+    - - 1
+      - 2
+    - - 2
+      - 1
+    - - 3
+      - 3
+    - - 4
+      - 3
+  solution: |
+    SELECT reader_id, COUNT(DISTINCT month_no) AS active_months
+    FROM sessions
+    GROUP BY reader_id
+    ORDER BY reader_id;
+  hint: nightowl has three active months and still is not a regular. A count cannot see gaps.
+- title: List the back-to-back pairs
+  skill: core
+  goal: Write the self join on the next month and remove repeated pairs.
+  instructions: |
+    Return `reader_id`, `this_month` and `next_month` (the `month` text of both sessions) for every pair of consecutive active months, each pair once. Ordered by `reader_id`, then `this_month`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT a.reader_id, a.month AS this_month, b.month AS next_month
+    FROM sessions a
+    JOIN sessions b ON b.reader_id = a.reader_id AND b.month_no = a.month_no + 1
+    ORDER BY a.reader_id, a.month;
+  tests:
+  - args: []
+    expected:
+    - - 1
+      - '2025-12'
+      - '2026-01'
+    - - 4
+      - '2026-03'
+      - '2026-04'
+    - - 4
+      - '2026-04'
+      - '2026-05'
+  solution: |
+    SELECT DISTINCT a.reader_id, a.month AS this_month, b.month AS next_month
+    FROM sessions a
+    JOIN sessions b ON b.reader_id = a.reader_id AND b.month_no = a.month_no + 1
+    ORDER BY a.reader_id, a.month;
+  hint: pageturner has two April sessions, so each April pair is found twice. `DISTINCT` keeps one.
+- title: Active, but never two months in a row
+  skill: edge
+  goal: Combine EXISTS and NOT EXISTS.
+  instructions: |
+    Return the `handle` of every reader who has at least one session but no two consecutive active months, ordered by `handle`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT r.handle
+    FROM readers r
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM sessions a
+      JOIN sessions b ON b.reader_id = a.reader_id AND b.month_no = a.month_no + 1
+      WHERE a.reader_id = r.id
+    )
+    ORDER BY r.handle;
+  tests:
+  - args: []
+    expected:
+    - - dogear
+    - - nightowl
+  solution: |
+    SELECT r.handle
+    FROM readers r
+    WHERE EXISTS (SELECT 1 FROM sessions s WHERE s.reader_id = r.id)
+      AND NOT EXISTS (
+        SELECT 1
+        FROM sessions a
+        JOIN sessions b ON b.reader_id = a.reader_id AND b.month_no = a.month_no + 1
+        WHERE a.reader_id = r.id
+      )
+    ORDER BY r.handle;
+  hint: spine has no sessions at all, so `NOT EXISTS` alone lets spine in.
+hints:
+- What is "the month after" December 2025 in a number that keeps counting?
+- Join `sessions` to itself where the second row is the same reader one month later.
+- '`EXISTS (SELECT 1 FROM sessions a JOIN sessions b ON b.reader_id = a.reader_id AND b.month_no = a.month_no
+  + 1 WHERE a.reader_id = r.id)` keeps each reader once.'
+solution:
+  code: |
+    SELECT r.id, r.handle
+    FROM readers r
+    WHERE EXISTS (
+      SELECT 1
+      FROM sessions a
+      JOIN sessions b ON b.reader_id = a.reader_id AND b.month_no = a.month_no + 1
+      WHERE a.reader_id = r.id
+    )
+    ORDER BY r.id;
+  explanation: |
+    The inner self join pairs a session with a session of the same reader one month later. `month_no` keeps counting across the year end, so December 2025 (12) and January 2026 (13) are a pair, with no date function.
+
+    `EXISTS` asks "is there at least one pair?", so pageturner, who has two April sessions and therefore several pairs, still appears once. A plain join would need `DISTINCT` for that.
+
+    Counting distinct months with `HAVING COUNT(DISTINCT month_no) >= 2` would also return nightowl (January, March, May), who never had two months in a row. dogear's three sessions are all in February, so dogear is out either way.
+  time: O(N) with an index on (reader_id, month_no), one lookup per session
+  space: O(1) beyond the result
+pitch_script: |
+  **(Clarify)** "Two months in a row, across a year end too; repeats inside one month do not count; each reader once."
+
+  **(Basement Insight)** "A running month number makes 'next month' a plain `+ 1`. Counting months cannot see gaps."
+
+  **(Solution)** "`EXISTS` over a self join on `b.month_no = a.month_no + 1` for the same reader."
+
+  **(Complexity)** "One index lookup per session with an index on (reader_id, month_no)."
+twist:
+  lc: 9369
+  title: Three Months in a Row
+  why: Ask for three consecutive months. Either add a third self join (`c.month_no = a.month_no + 2`),
+    or use the island key `month_no - ROW_NUMBER()` over distinct months and keep islands of 3 or more.
+viz:
+  title: Consecutive active months
+  type: sql_pipeline
+stories:
+- id: months-count-gap
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: A Regular Who Came Twice a Year
+  context: The regulars badge went to readers with two or more active months.
+  trap: A reader who visited in January and in May got the badge.
+  resolution: The rule became "active in some month and in the month after it".
+  takeaway: Two months is not two months in a row; compare with the next period.
+- id: months-year-end
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: December Never Had a Next Month
+  context: A report took the month part of the date and added 1.
+  trap: December plus 1 is 13, which no date has, so every December-to-January reader was missed.
+  resolution: The table got a running month number next to the month text.
+  takeaway: Store a period number that keeps counting.
+- id: months-exists
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: Ask "Is There One?" With EXISTS
+  context: A join version returned busy readers many times.
+  trap: '`DISTINCT` hid the repeats but the join still built every pair.'
+  resolution: '`EXISTS` stops at the first pair it finds for each reader.'
+  takeaway: When you only need "at least one", use `EXISTS`.
+complexity_story:
+  trigger: sessions holds between 0 and 10^5 rows
+  title: Why an index makes the self join cheap
+  summary: With an index on (reader_id, month_no), each of the 10^5 sessions finds "same reader, next
+    month" with one lookup, and `EXISTS` stops at the first match.
+  rule: Self join on the next period number, behind an index on (owner, period).

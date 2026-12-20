@@ -8,12 +8,13 @@ level: builder
 position: 3
 minutes: 8
 prereqs: [genai-m3-sft]
+as_of: "2026-12"
 sources:
-- title: 'Ouyang et al., "Training language models to follow instructions with human feedback" (InstructGPT, 2022)'
-  url: https://arxiv.org/abs/2203.02155
-- title: 'Rafailov et al., "Direct Preference Optimization: Your Language Model is Secretly a Reward Model" (2023)'
-  url: https://arxiv.org/abs/2305.18290
-- title: Hugging Face, "Illustrating Reinforcement Learning from Human Feedback (RLHF)"
+- title: 'Ouyang et al., "Training language models to follow instructions with human feedback" (InstructGPT, 2022) (read 17 Dec 2026)'
+  url: https://arxiv.org/pdf/2203.02155
+- title: 'Rafailov et al., "Direct Preference Optimization: Your Language Model is Secretly a Reward Model" (2023) (read 17 Dec 2026)'
+  url: https://arxiv.org/pdf/2305.18290
+- title: 'Hugging Face, "Illustrating Reinforcement Learning from Human Feedback (RLHF)" (read 17 Dec 2026)'
   url: https://huggingface.co/blog/rlhf
 
 question: Two answers are both correct, but one is clearly more helpful. How do you teach a model to prefer it, when good answers are easier to judge than to write?
@@ -141,12 +142,12 @@ deck:
     answer: Paid labellers comparing answers, product signals such as thumbs-up or which reply a user kept, or another strong model acting as judge. Each has biases, so teams mix sources and audit samples.
 
 resources:
-- title: Hugging Face, "Illustrating Reinforcement Learning from Human Feedback (RLHF)"
+- title: 'Hugging Face, "Illustrating Reinforcement Learning from Human Feedback (RLHF)" (read 17 Dec 2026)'
   url: https://huggingface.co/blog/rlhf
   kind: article
   level: builder
   minutes: 20
-- title: 'Rafailov et al., "Direct Preference Optimization" (DPO)'
+- title: 'Rafailov et al., "Direct Preference Optimization: Your Language Model is Secretly a Reward Model" (2023) (read 17 Dec 2026)'
   url: https://arxiv.org/abs/2305.18290
   kind: paper
   level: advanced
@@ -161,3 +162,115 @@ deeper:
     The RL step maximises reward minus a penalty (a KL divergence) for moving far from the SFT model. Without it, the model drifts into odd text that fools the reward model.
 
     DPO's insight is that, for this exact objective, the best policy implies its own reward: the log-ratio of the tuned model's probability to the SFT model's. So you can train on the pairs directly, as if the language model were the reward model.
+format: v3.1
+worked_scenario:
+  domain: app answer votes
+  story:
+    label: illustrative
+    text: |-
+      Take the team from this lesson's real-life story, about to tune on thumbs-up votes from their app. The lesson warns that raters can reward longer or more confident answers, and length is the easy one to measure in code.
+
+      The scores and the five votes are made up. No model is trained.
+  goal: Turn the lesson's scores of 2.0 and 0.5 into a chance and a loss, then measure how often the winning answer was the longer one.
+  code: |-
+    import math
+
+    def chance_wins(score_a, score_b):
+        return 1 / (1 + math.exp(-(score_a - score_b)))
+
+    def pair_loss(winner, loser):
+        return -math.log(chance_wins(winner, loser))
+
+    VOTES = [  # [up-voted answer, other answer], made up
+        ["Yes, that always works.", "It depends."],
+        ["Definitely, use plan B.", "Plan A or B."],
+        ["Maybe.", "Not on the free plan."],
+        ["Yes, refunds are instant.", "Refunds take 5 days."],
+        ["Restart it, that fixes it.", "Try a restart."],
+    ]
+
+    def longer_share(votes):
+        longer = 0
+        for winner, loser in votes:
+            if len(winner) > len(loser):
+                longer += 1
+        return round(100 * longer / len(votes))
+
+    def main():
+        a, b = 2.0, 0.5
+        chance = round(100 * chance_wins(a, b))
+        a_picked = round(pair_loss(a, b), 2)
+        b_picked = round(pair_loss(b, a), 2)
+        return [chance, [a_picked, b_picked], longer_share(VOTES)]
+  walkthrough:
+  - line: 4
+    note: The score gap becomes a chance with the sigmoid. A gap of 1.5 gives about 82%, as in the lesson.
+  - line: 7
+    note: The loss is −log of the chance that the picked answer wins. Training makes it smaller by widening the right gap.
+  - line: 21
+    note: The audit counts votes where the up-voted answer is the longer one. Watch longer go up.
+  - line: 27
+    note: If people picked A, the loss is small, 0.2.
+  - line: 28
+    note: If they picked B it is 1.7, so training would push hard to close the gap.
+  - line: 29
+    note: In 80% of these votes the longer answer won, so a tuned model would write longer. Confidence needs its own check.
+practice_scenario:
+  domain: code review bot
+  story:
+    label: illustrative
+    text: |-
+      A team trains a reward model for a code review bot. Several reviewers saw each pair of comments, so each pick comes with a count of how many reviewers made it.
+
+      The team wants one number for how well the current scores match those picks. Some scores are far apart, and the first version crashed on them.
+  task: |-
+    Write `mean_pair_loss(scores, pairs)`. `scores` maps each comment to its reward score. Each pair is `[winner, loser, votes]`, where `votes` is how many reviewers made that pick.
+
+    A pick's loss is −log(sigmoid(winner score − loser score)). Return the mean loss per vote, rounded to 2 places. The total of votes is never 0, and very large gaps must not crash.
+  function:
+    name: mean_pair_loss
+    params: [scores, pairs]
+  starter: |-
+    import math
+
+    def mean_pair_loss(scores, pairs):
+        total = 0.0
+        for winner, loser, votes in pairs:
+            gap = scores[winner] - scores[loser]
+            total += -math.log(1 / (1 + math.exp(-gap)))
+        return round(total / len(pairs), 2)
+  tests:
+  - name: one pick
+    args: [{"x": 1.0, "y": 0.0}, [["x", "y", 1]]]
+    expected: 0.31
+  - name: three reviewers one way, one the other
+    args: [{"x": 1.0, "y": 0.0}, [["x", "y", 3], ["y", "x", 1]]]
+    expected: 0.56
+  - name: equal scores
+    args: [{"p": 0.5, "q": 0.5}, [["p", "q", 2]]]
+    expected: 0.69
+  - name: two pairs, one vote each
+    args: [{"x": 3.0, "y": 0.0, "z": 0.0}, [["x", "y", 1], ["z", "x", 1]]]
+    expected: 1.55
+  - name: a huge gap the wrong way
+    args: [{"x": 0.0, "y": 1000.0}, [["x", "y", 1]]]
+    expected: 1000.0
+  hints:
+  - Multiply each pair's loss by its votes, and divide by the total of votes, not the number of pairs.
+  - −log(sigmoid(gap)) is the same as log(1 + e^(−gap)), which math.log1p(math.exp(-gap)) computes.
+  - When the gap is negative, use −gap + log1p(e^gap) instead, so the exponent is never positive.
+  solution: |-
+    import math
+
+    def mean_pair_loss(scores, pairs):
+        total = 0.0
+        votes_seen = 0
+        for winner, loser, votes in pairs:
+            gap = scores[winner] - scores[loser]
+            if gap >= 0:
+                loss = math.log1p(math.exp(-gap))
+            else:
+                loss = -gap + math.log1p(math.exp(gap))
+            total += loss * votes
+            votes_seen += votes
+        return round(total / votes_seen, 2)

@@ -2,7 +2,7 @@ id: dbms-m9-sql-pattern-map
 track: dbms
 module: dbms-m9
 title: "SQL pattern map: 15 interview moves"
-summary: Live SQL rounds test 15 recurring query patterns rather than exotic syntax. Match the prompt to its SQL tool, guard NULLs and ties, and drill each move on its practice problem.
+summary: This map sorts live SQL round prompts into 15 recurring query patterns. Match the prompt to its SQL tool, guard NULLs and ties, and drill each move on its practice problem.
 tier: B
 level: builder
 fast_track: true
@@ -10,16 +10,22 @@ position: 1
 minutes: 8
 prereqs: [dbms-m8-backups]
 sources:
-- title: Julia Evans, "SQL queries don't start with SELECT"
+- title: 'Julia Evans, "SQL queries don''t start with SELECT" (2019) (read 17 Dec 2026)'
   url: https://jvns.ca/blog/2019/10/03/sql-queries-don-t-start-with-select/
-- title: PostgreSQL docs, "Window Functions" (tutorial)
+- title: 'PostgreSQL docs, "Window Functions" (tutorial) (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/tutorial-window.html
+- title: 'PostgreSQL docs, "Window Functions" (built-in list) (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/functions-window.html
+- title: 'PostgreSQL docs, "Subquery Expressions" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/functions-subquery.html
+- title: 'PostgreSQL docs, "Value Expressions" (scalar subqueries) (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/sql-expressions.html
 
 question: "An interviewer gives you two tables and asks for 'top three earners per department, including ties' or 'customers who never bought anything.' How do you spot the right SQL tool in seconds?"
 
 idea:
   text: |-
-    Most live SQL interviews reuse the same **15 patterns**. Instead of guessing syntax, match the wording of the prompt to the right tool first.
+    This map groups common live SQL interview prompts into **15 patterns**. Instead of guessing syntax, match the wording of the prompt to the right tool first.
 
     Follow four steps aloud. First, **spot the shape** (missing rows, per-group rank, streak or pivot). Second, **pick the clause** (anti join, window function or `CASE`).
 
@@ -157,19 +163,128 @@ deck:
   weak: Always use NOT IN because it is shorter.
   s15: "Use NOT EXISTS (or LEFT JOIN with IS NULL) because NOT IN returns zero rows if the subquery ever produces a NULL."
   s45: |-
-    `NOT IN` checks equality against every value in a list. Under three-valued SQL logic, comparing against a `NULL` yields unknown, so if even one row in the subquery is `NULL`, `NOT IN` filters everything out. `NOT EXISTS` checks for row existence rather than value equality, handles `NULL` safely, and often optimizes cleanly to an anti join.
+    `NOT IN` checks equality against every value in a list. Under three-valued SQL logic, comparing against a `NULL` yields unknown, so if even one row in the subquery is `NULL`, `NOT IN` filters everything out. `NOT EXISTS` checks for row existence rather than value equality, so it handles `NULL` safely.
   followup:
     question: How do you fix an N+1 query in SQL?
     answer: Replace the per-row loop with one query using a `JOIN` or a `WHERE id IN` batch, then group in SQL or in code.
 
 resources:
-- title: Julia Evans, "SQL queries don't start with SELECT"
+- title: 'Julia Evans, "SQL queries don''t start with SELECT" (2019) (read 17 Dec 2026)'
   url: https://jvns.ca/blog/2019/10/03/sql-queries-don-t-start-with-select/
   kind: article
   level: beginner
   minutes: 5
-- title: PostgreSQL docs, "Window Functions" (tutorial)
+- title: 'PostgreSQL docs, "Window Functions" (tutorial) (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/tutorial-window.html
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: salary interview prompts
+  story:
+    label: illustrative
+    text: |-
+      The lesson's prompt asks for the top 2 salaries per department, keeping ties. Eng has Asha and Ben on 90, Chen on 70 and Dev on 50; Ops has Diya on 80 and Eli on 60. HR, added here, has only Fay.
+
+      The program tries the tempting one-line version first, then the CTE that works, then the lesson's second-highest trap on a team with one salary. It runs in SQLite.
+  goal: "See why a window rank can't sit in WHERE, keep the ties with DENSE_RANK, and get NULL for a missing second salary."
+  code: |-
+    import sqlite3
+
+    RANKED = """SELECT dept, name, pay, DENSE_RANK() OVER
+      (PARTITION BY dept ORDER BY pay DESC) AS rnk FROM emp"""
+    SECOND = """SELECT (SELECT DISTINCT pay FROM emp
+      WHERE dept = ? ORDER BY pay DESC LIMIT 1 OFFSET 1)"""
+
+    def main():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE emp (dept, name, pay)")
+        db.executemany("INSERT INTO emp VALUES (?, ?, ?)", [
+            ("Eng", "Asha", 90), ("Eng", "Ben", 90),
+            ("Eng", "Chen", 70), ("Eng", "Dev", 50),
+            ("Ops", "Diya", 80), ("Ops", "Eli", 60),
+            ("HR", "Fay", 55)])
+        try:
+            db.execute("SELECT name FROM emp WHERE DENSE_RANK()"
+                       " OVER (ORDER BY pay DESC) <= 2")
+            one_line = "ran"
+        except sqlite3.OperationalError as err:
+            one_line = str(err)
+        top = db.execute(f"WITH r AS ({RANKED}) SELECT dept,"
+                         " name, pay, rnk FROM r WHERE rnk <= 2"
+                         " ORDER BY dept, rnk, name").fetchall()
+        top = [list(row) for row in top]
+        second = [db.execute(SECOND, (d,)).fetchone()[0]
+                  for d in ("Eng", "HR")]
+        return [one_line, top, second]
+  walkthrough:
+  - line: 4
+    note: "DENSE_RANK restarts in each department and gives tied pay the same rank, with no gap after it."
+  - line: 5
+    note: "The outer SELECT turns an empty inner result into one row holding NULL, which is what the prompt asks for."
+  - line: 17
+    note: "The one-line version: WHERE runs before window functions, so SQLite refuses it with an error."
+  - line: 21
+    note: "SQLite's error calls this a misuse of the window function, and the program keeps that text."
+  - line: 23
+    note: "In the outer query the rank already exists, so the filter works. Asha and Ben both keep rank 1, Chen gets 2, Dev drops out."
+  - line: 27
+    note: "Eng's second distinct salary is 70. HR has only Fay, so the answer is None (NULL), not her 55."
+practice_scenario:
+  domain: a fitness app
+  story:
+    label: illustrative
+    text: |-
+      A fitness app shows each member their longest run of consecutive workout days. The days are whole numbers, and a member can log two workouts on one day.
+
+      The first version counted every row in a row, so a day with two workouts stretched the streak.
+  task: |-
+    Write `longest_streak(days)`. `days` is a list of day numbers, in any order, possibly with repeats.
+
+    Return the length of the longest run of consecutive days. Return 0 for an empty list.
+  function:
+    name: longest_streak
+    params: [days]
+  starter: |-
+    def longest_streak(days):
+        best = run = 0
+        prev = None
+        for day in sorted(days):
+            if prev is not None and day - prev <= 1:
+                run += 1
+            else:
+                run = 1
+            best = max(best, run)
+            prev = day
+        return best
+  tests:
+  - name: "three days in a row"
+    args: [[1, 2, 3, 7]]
+    expected: 3
+  - name: "two workouts on one day count once"
+    args: [[4, 4, 5, 6]]
+    expected: 3
+  - name: "order of the list doesn't matter"
+    args: [[9, 1, 10, 2, 11, 12]]
+    expected: 4
+  - name: "a gap breaks the streak"
+    args: [[1, 3, 5]]
+    expected: 1
+  - name: "no workouts"
+    args: [[]]
+    expected: 0
+  hints:
+  - "This is the lesson's streak pattern: day minus its position stays the same along a run of consecutive days."
+  - "Drop repeated days first, or a second workout on the same day counts as an extra day."
+  solution: |-
+    def longest_streak(days):
+        best = 0
+        groups = {}
+        for i, day in enumerate(sorted(set(days))):
+            key = day - i
+            groups[key] = groups.get(key, 0) + 1
+            best = max(best, groups[key])
+        return best

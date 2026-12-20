@@ -8,9 +8,18 @@ level: builder
 position: 5
 minutes: 7
 prereqs: [dbms-m8-sql-nosql-cap]
+as_of: "2026-12"
 sources:
-- title: Redis docs, "Key eviction"
+- title: 'Redis docs, "Key eviction" (read 17 Dec 2026)'
   url: https://redis.io/docs/latest/develop/reference/eviction/
+- title: 'Microsoft Learn, "Cache-Aside pattern" (read 17 Dec 2026)'
+  url: https://learn.microsoft.com/en-us/azure/architecture/patterns/cache-aside
+- title: 'AWS whitepaper, "Cache Validity - Database Caching Strategies Using Redis" (read 17 Dec 2026)'
+  url: https://docs.aws.amazon.com/whitepapers/latest/database-caching-strategies-using-redis/cache-validity.html
+- title: 'Wikipedia, "Cache stampede" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/Cache_stampede
+- title: 'Nishtala et al., "Scaling Memcache at Facebook" (2013) (read 17 Dec 2026)'
+  url: https://www.usenix.org/system/files/conference/nsdi13/nsdi13-final170_update.pdf
 
 question: "Your product catalogue query is indexed and tuned, yet ten thousand users per second keep hitting the database for the same unchanging page. How do you serve hot reads without overloading PostgreSQL?"
 
@@ -80,7 +89,7 @@ visual:
     - "Redis rejects every read request"
     - "Redis deletes the PostgreSQL table"
     answer: 0
-    reveal: "With `allkeys-lru`, Redis frees space by dropping keys that have not been read recently. With `volatile-lru`, it only evicts keys that have a TTL set."
+    reveal: "With `allkeys-lru`, Redis frees space by dropping keys that have not been used recently. With `volatile-lru`, it only evicts keys that have a TTL set."
   - prompt: "An app updates a user's email in PostgreSQL and leaves the old cache entry untouched with a 10-minute TTL. What do users see?"
     choices:
     - "The new email immediately"
@@ -103,7 +112,7 @@ real_life:
 
 engineer_note: Say "I fix slow queries first, then use cache-aside with a jittered TTL, delete keys on writes, and add a rebuild lock on hot keys to prevent stampedes."
 
-# Checked 11 Dec 2026 against redis.io key-eviction page: allkeys-lru and volatile-lru behave as stated. Cache-aside, invalidation and stampede mutex patterns are standard (deeper in System Design).
+# Checked 17 Dec 2026: eviction policies (Redis), cache-aside and delete-on-write (Microsoft Learn), TTL jitter (AWS), rebuild lock and early refresh (Wikipedia), delete vs update and stale sets (Nishtala et al.).
 checks:
 - prompt: "Why add small random jitter to cache TTLs?"
   choices:
@@ -141,8 +150,136 @@ deck:
     answer: A cache hides the slow query only on hits; cold starts, misses and uncached filters still hit PostgreSQL, so fix indexes and SQL first.
 
 resources:
-- title: Redis docs, "Key eviction"
+- title: 'Redis docs, "Key eviction" (read 17 Dec 2026)'
   url: https://redis.io/docs/latest/develop/reference/eviction/
   kind: docs
   level: builder
   minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: product catalogue
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example. A product page is cached with a 60-second TTL in front of the database. An admin then changes the price, and later the hot key expires under load.
+
+      The cache is a Python dict and the clock is a number of seconds, so the run is the same every time. In the stampede part, 20 requests arrive together (the lesson's 200, cut down so the trace stays short).
+  goal: "Show cache hits, a stale read, a delete that fixes it, and how many queries a hot expiry sends with and without a rebuild lock."
+  code: |-
+    import sqlite3
+
+    TTL = 60
+
+    def get(db, cache, now, stats):
+        if 1 in cache and now < cache[1][1]:
+            return cache[1][0]
+        stats["queries"] += 1
+        row = db.execute("SELECT price FROM products").fetchone()
+        cache[1] = [row[0], now + TTL]
+        return row[0]
+
+    def hot_expiry(cache, now, requests, mutex):
+        queries, locked = 0, False
+        for _ in range(requests):    # all arrive before a refill
+            if now >= cache[1][1] and not (mutex and locked):
+                queries += 1
+                locked = True
+        return queries
+
+    def main():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE products (id INT, price INT)")
+        db.execute("INSERT INTO products VALUES (1, 500)")
+        cache, stats = {}, {"queries": 0}
+        first = [get(db, cache, t, stats) for t in [0, 5, 30]]
+        db.execute("UPDATE products SET price = 450")
+        stale = get(db, cache, 40, stats)
+        del cache[1]                 # the write deletes the key
+        fresh = get(db, cache, 41, stats)
+        storm = [hot_expiry(cache, 101, 20, m) for m in [0, 1]]
+        return [first, stale, fresh, stats["queries"], storm]
+  walkthrough:
+  - line: 6
+    note: "A hit is a value whose expiry hasn't passed and skips the database. A miss reads the database and stores the value for 60 seconds."
+  - line: 16
+    note: "A small model: every request sees the expired key before the first refill lands. With the lock, only the request holding it queries."
+  - line: 26
+    note: "Three reads, one query: the first misses, and the reads at 5 and 30 seconds are hits."
+  - line: 28
+    note: "The price is now 450, but the cached 500 hasn't expired, so the read is stale."
+  - line: 30
+    note: "The write path deleted the key, so this read misses and loads 450."
+  - line: 31
+    note: "At expiry, 20 requests send 20 queries without a lock and 1 with it."
+practice_scenario:
+  domain: user profiles
+  story:
+    label: illustrative
+    text: |-
+      A social app caches each user's city with cache-aside. A user changed their city, and their friends kept seeing the old one for minutes.
+
+      The write path updated the database but left the cached copy in place until its TTL ran out.
+  task: |-
+    Write `profile_reads(db, events, ttl)`. `db` maps a user to their city. Each event is `["read", user, t]` or `["write", user, city, t]`, in time order.
+
+    A read returns the cached city while `t` is before its expiry, else it loads from `db` and caches it until `t + ttl`. A write updates `db` and deletes that user's cached city.
+
+    Return `[cities read, number of loads]`. Don't change the `db` you were given.
+  function:
+    name: profile_reads
+    params: [db, events, ttl]
+  starter: |-
+    def profile_reads(db, events, ttl):
+        db = dict(db)
+        cache, cities, loads = {}, [], 0
+        for event in events:
+            kind, user, t = event[0], event[1], event[-1]
+            if kind == "write":
+                db[user] = event[2]
+            elif user in cache and t < cache[user][1]:
+                cities.append(cache[user][0])
+            else:
+                loads += 1
+                cache[user] = [db[user], t + ttl]
+                cities.append(db[user])
+        return [cities, loads]
+  tests:
+  - name: "a repeat read within the TTL is a hit"
+    args: [{"ana": "Pune"}, [["read", "ana", 0], ["read", "ana", 10]], 60]
+    expected: [["Pune", "Pune"], 1]
+  - name: "a read at the expiry time loads again"
+    args: [{"ana": "Pune"}, [["read", "ana", 0], ["read", "ana", 60]], 60]
+    expected: [["Pune", "Pune"], 2]
+  - name: "a write deletes the cached city"
+    args: [{"ana": "Pune"}, [["read", "ana", 0], ["write", "ana", "Goa", 5], ["read", "ana", 6]], 60]
+    expected: [["Pune", "Goa"], 2]
+  - name: "a write to another user keeps this one"
+    args: [{"ana": "Pune", "raj": "Delhi"}, [["read", "ana", 0], ["write", "raj", "Agra", 1], ["read", "ana", 2]], 60]
+    expected: [["Pune", "Pune"], 1]
+  - name: "a write before any read"
+    args: [{"ana": "Pune"}, [["write", "ana", "Goa", 0], ["read", "ana", 1]], 60]
+    expected: [["Goa"], 1]
+  - name: "no events"
+    args: [{"ana": "Pune"}, [], 60]
+    expected: [[], 0]
+  hints:
+  - "Cache-aside doesn't watch the database. If the write path leaves the cached city, reads keep it until the TTL ends."
+  - "On a write, update `db` and remove that user's key from the cache, so the next read loads the new city."
+  solution: |-
+    def profile_reads(db, events, ttl):
+        db = dict(db)
+        cache, cities, loads = {}, [], 0
+        for event in events:
+            kind, user, t = event[0], event[1], event[-1]
+            if kind == "write":
+                db[user] = event[2]
+                cache.pop(user, None)
+            elif user in cache and t < cache[user][1]:
+                cities.append(cache[user][0])
+            else:
+                loads += 1
+                cache[user] = [db[user], t + ttl]
+                cities.append(db[user])
+        return [cities, loads]

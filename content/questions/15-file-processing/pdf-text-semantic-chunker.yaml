@@ -16,7 +16,7 @@ concept:
   brute_force_complexity: O(N) operations, but severely degrades embedding quality and RAG recall.
   key_insight: >-
     A production RAG ingestion pipeline cleans OCR/PDF artifacts first by regex-merging hyphenated word breaks
-    (`re.sub(r'(\w+)-\s*\n\s*(\w+)', r'\1\2', text)`). Then it tokenizes into words and applies a sliding window
+    (`re.sub(r'(?<=\w)-\s*\n\s*(?=\w)', '', text)`). Then it tokenizes into words and applies a sliding window
     with `step = chunk_size - overlap`, ensuring adjacent chunks share enough context so semantic boundaries aren't lost.
   real_world: >-
     WisdomBot enterprise PDF ingestion, LangChain/LlamaIndex RecursiveCharacterTextSplitter, and ChromaDB vector indexing.
@@ -75,7 +75,7 @@ constraint_quiz:
 pattern_quiz:
   prompt: What regular expression substitution merges hyphenated words across line breaks?
   options:
-    - 're.sub(r"(\w+)-\s*\n\s*(\w+)", r"\1\2", text)'
+    - 're.sub(r"(?<=\w)-\s*\n\s*(?=\w)", "", text)'
     - 're.sub(r"-", " ", text)'
     - 're.sub(r"\n", "", text)'
     - 're.split(r" ", text)'
@@ -123,6 +123,19 @@ tests:
       - {"chunk_id": 0, "text": "One two", "token_count": 2}
       - {"chunk_id": 1, "text": "three four", "token_count": 2}
       - {"chunk_id": 2, "text": "five", "token_count": 1}
+  - args:
+      - "The trans-\n  action log was multi-\npage"
+      - 3
+      - 1
+    expected:
+      - {"chunk_id": 0, "text": "The transaction log", "token_count": 3}
+      - {"chunk_id": 1, "text": "log was multipage", "token_count": 3}
+  - args:
+      - "multi-\nline-\nbreak words"
+      - 5
+      - 0
+    expected:
+      - {"chunk_id": 0, "text": "multilinebreak words", "token_count": 2}
 
 visualize_test: 0
 
@@ -143,12 +156,13 @@ drills:
       - {args: ["trans-\naction"], expected: "transaction"}
       - {args: ["auto-\n mated"], expected: "automated"}
       - {args: ["normal-hyphen"], expected: "normal-hyphen"}
+      - {args: ["multi-\nline-\nbreak"], expected: "multilinebreak"}
     solution: |
       import re
 
       class Solution:
           def clean_hyphens(self, s: str) -> str:
-              return re.sub(r'(\w+)-\s*\n\s*(\w+)', r'\1\2', s)
+              return re.sub(r'(?<=\w)-\s*\n\s*(?=\w)', '', s)
     hint: 'Use regex substitution to merge hyphenated words across line breaks.'
 
   - title: Sliding window slice indexing
@@ -209,7 +223,7 @@ solution:
     class Solution:
         def chunk_document(self, raw_text: str, chunk_size: int, overlap: int) -> list[dict]:
             # Step 1: De-hyphenate broken words across line breaks
-            cleaned = re.sub(r'(\w+)-\s*\n\s*(\w+)', r'\1\2', raw_text)
+            cleaned = re.sub(r'(?<=\w)-\s*\n\s*(?=\w)', '', raw_text)
             # Step 2: Normalize remaining whitespace and tokenize
             tokens = cleaned.split()
             if not tokens:
@@ -232,7 +246,7 @@ solution:
 
             return chunks
   explanation: |
-    The pipeline begins by healing broken words split across lines using regular expression capture groups.
+    The pipeline begins by healing broken words split across lines with a regular expression whose lookarounds only check for a word character on each side, so a word broken across two lines in a row is joined too.
     Next, it splits the normalized string into word tokens.
     
     A sliding window then moves across the token sequence with `step = chunk_size - overlap`.
