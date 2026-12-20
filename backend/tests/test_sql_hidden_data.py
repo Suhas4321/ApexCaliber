@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import glob
+from pathlib import Path
 import sqlite3
 
 import pytest
@@ -10,7 +11,7 @@ import yaml
 from app.runner.sql_runner import _asks_for_order, _rows_match, run_sql
 
 PROBLEMS = {}
-for _f in sorted(glob.glob("../content/questions/*/sql-*.yaml")):
+for _f in sorted(glob.glob(str(Path(__file__).resolve().parents[2] / "content/questions/*/sql-*.yaml"))):
     _d = yaml.safe_load(open(_f))
     if _d.get("hidden_seeds"):
         PROBLEMS[_d["slug"]] = _d
