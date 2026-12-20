@@ -75,6 +75,13 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.52 Pattern printing lesson rewritten around 4 simple rules (20 Dec)
+
+- Owner felt the lesson was too heavy (formula-first, pyramid first, lots of extra text). Rewritten in `content/dsa/m1-coding-round-basics/pattern-printing.lesson.yaml` around four rules: outer loop = rows, inner loop = columns, tie the inner loop to row `i`, print inside the inner loop; bonus: symmetry.
+- Order now: 4x4 square (rules 1, 2, 4) -> right triangle (rule 3) -> pyramid (two inner loops) -> diamond as the symmetry tip. Seating analogy, Floyd's triangle, `str.center` and the trailing-spaces story removed; string shortcut moved to "Go deeper". Practice (staircase) now uses the same loop shape; worked scenario code unchanged (trace unchanged), notes name the rules.
+- Owner decision (20 Dec): only this lesson now. No mass rewrite of other tracks; owner flags any lesson that confuses while studying. Next: research how to make DSA lessons easier (easy -> extend, rules and tips), as a proposal for owner review.
+- Checks: lesson schema ok, prose avg 9.9, traces 0 stale (seeds 1-3), validate_curriculum OK. Browser on scratch DB: rules list renders as bullets, practice "Run tests" on starter gives 2 of 4.
+
 ### 4.50 OS and Networking retrofit, on its own onto main (18 Dec)
 
 - Owner chose (18 Dec) to merge only OS and Networking, not the whole Phase 8 stack (PRs 37 to 79 stay open, including 68 and 69 with open decisions). Branch `feat/os-net-retrofit` from `main` holds the 18 module commits of stacked PRs 80 to 97, minus their doc edits; OS and networking files are byte-identical to the stack tip.
@@ -545,3 +552,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 18 Dec 2026 · Claude · Pattern printing lesson reworked: nested-loop code, 3 example patterns, v3.1 worked scenario (upside-down pyramid) + staircase practice with hints. All checks ok, browser 1440/390 (§4.49).
 - 18 Dec 2026 · Claude · Pushed `feat/problem-lesson-tags` (TAG-1 + pattern lesson) to GitHub (owner yes). No PR yet, not merged.
 - 18 Dec 2026 · Claude · OS (m0 to m9) and Networking (m0 to m7) retrofit put onto `main` on its own (owner chose this over merging PRs 37 to 97): branch `feat/os-net-retrofit`, 18 module commits, docs here. Browser check of 74 lessons done; phone code-box wrap bug noted (§4.50).
+- 20 Dec 2026 · Claude · Pattern printing lesson rewritten around 4 rules (rows, columns, tie to row, print inside), square -> triangle -> pyramid -> diamond; extra text cut (§4.52). Owner: no mass rewrite; DSA research next.
