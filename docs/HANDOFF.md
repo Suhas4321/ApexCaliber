@@ -75,6 +75,13 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.53 Phase 8 stack merged to main on its own branch (20 Dec)
+
+- Owner yes (20 Dec): merge PRs 37 to 79 after fixing what is open. Branch `merge/phase8-stack` from `main` merges the stack tip `feat/phase8-dsa-story-cards-w11-46` and `fix/sql-grader-hidden-data` (PR 73, the hidden-data SQL grader that settles PR 68's open finding). PR 57 (audit doc) is left out: it says not to merge until the owner has read it.
+- Clashes fixed: `backend m5 indexes-btree-lsm` (both sides fixed the SQLite-version trace issue; kept main's `next(iter(plan_rows))[3]` and main's trace), HANDOFF log and sections (both kept), MASTER_PLAN status line (both kept).
+- PR 69 findings 8 and 9 checked again on SQLite 3.53.1 with `PRAGMA reverse_unordered_selects`: finding 8 (rank, no tie-breaker) is caught in both read orders with the hidden rows; finding 9 (first purchase, `ROW_NUMBER` by date only) cannot be caught on SQLite at all, because its sort always breaks the tie by the lower id, which is the right answer. No grader change; the lesson text already teaches the tie-breaker. Closed as "accepted".
+- Section numbers 4.46 to 4.51 from the stack repeat numbers already used on main; left as they are (dates tell them apart).
+
 ### 4.52 Pattern printing lesson rewritten around 4 simple rules (20 Dec)
 
 - Owner felt the lesson was too heavy (formula-first, pyramid first, lots of extra text). Rewritten in `content/dsa/m1-coding-round-basics/pattern-printing.lesson.yaml` around four rules: outer loop = rows, inner loop = columns, tie the inner loop to row `i`, print inside the inner loop; bonus: symmetry.
@@ -1134,3 +1141,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 20 Dec 2026 · Claude · Phone fix for the worked-code box: long lines scroll sideways next to their line number instead of wrapping under it; notes stay in view (§4.51). Closed superseded PRs 80 to 97 (owner yes).
 - 20 Dec 2026 · Claude · Pattern printing lesson rewritten around 4 rules (rows, columns, tie to row, print inside), square -> triangle -> pyramid -> diamond; extra text cut (§4.52). Owner: no mass rewrite; DSA research next.
 - 20 Dec 2026 · Claude · DSA easy-lessons research written: `docs/curriculum/DSA_EASY_LESSONS.md` (proposal, owner to review; rewrite on demand only).
+- 20 Dec 2026 · Claude · Phase 8 stack (PRs 37 to 79: Gen AI, DBMS, SQL problems + hidden-data grader, Python and Data, DSA story cards) merged onto `merge/phase8-stack` from `main`; 4 clashes fixed; PR 69 findings 8 and 9 re-checked, no change needed (§4.53).
