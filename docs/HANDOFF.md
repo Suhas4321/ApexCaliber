@@ -80,6 +80,7 @@
 - Owner yes (20 Dec): merge PRs 37 to 79 after fixing what is open. Branch `merge/phase8-stack` from `main` merges the stack tip `feat/phase8-dsa-story-cards-w11-46` and `fix/sql-grader-hidden-data` (PR 73, the hidden-data SQL grader that settles PR 68's open finding). PR 57 (audit doc) is left out: it says not to merge until the owner has read it.
 - Clashes fixed: `backend m5 indexes-btree-lsm` (both sides fixed the SQLite-version trace issue; kept main's `next(iter(plan_rows))[3]` and main's trace), HANDOFF log and sections (both kept), MASTER_PLAN status line (both kept).
 - PR 69 findings 8 and 9 checked again on SQLite 3.53.1 with `PRAGMA reverse_unordered_selects`: finding 8 (rank, no tie-breaker) is caught in both read orders with the hidden rows; finding 9 (first purchase, `ROW_NUMBER` by date only) cannot be caught on SQLite at all, because its sort always breaks the tie by the lower id, which is the right answer. No grader change; the lesson text already teaches the tie-breaker. Closed as "accepted".
+- `validate_dsa` (D17) failed on the new pattern lesson (already on main): the triangle example had no `# O(...)` cost comments. Added them (rules kept in the same comments); 47 checked, 0 failed. CI does not run `validate_dsa`, so PR 101 did not catch it.
 - Section numbers 4.46 to 4.51 from the stack repeat numbers already used on main; left as they are (dates tell them apart).
 
 ### 4.52 Pattern printing lesson rewritten around 4 simple rules (20 Dec)
