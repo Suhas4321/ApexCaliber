@@ -8,11 +8,16 @@ level: beginner
 position: 2
 minutes: 7
 prereqs: [dbms-m3-writes, dbms-m0-relations]
+as_of: "2026-12"
 sources:
-- title: PostgreSQL docs, "Constraints"
+- title: 'PostgreSQL docs, "Constraints" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/ddl-constraints.html
-- title: PostgreSQL docs, "CREATE TABLE"
+- title: 'PostgreSQL docs, "CREATE TABLE" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-createtable.html
+- title: 'SQLite docs, "SQLite Foreign Key Support" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/foreignkeys.html
+- title: 'SQLite docs, "CREATE TABLE" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/lang_createtable.html
 
 question: "Two people sign up with the same email at the same moment. Your code checked that the email was free, and both checks passed. Which part of the system can still refuse the second one?"
 
@@ -144,13 +149,131 @@ deck:
     answer: "`CASCADE` deletes the child rows when the parent is deleted. `RESTRICT` refuses the delete while child rows exist."
 
 resources:
-- title: PostgreSQL docs, "Constraints"
+- title: 'PostgreSQL docs, "Constraints" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/ddl-constraints.html
   kind: docs
   level: beginner
   minutes: 15
-- title: PostgreSQL docs, "CREATE TABLE"
+- title: 'PostgreSQL docs, "CREATE TABLE" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-createtable.html
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: library members
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example. Member 1 is Asha, aged 20, and the tables carry UNIQUE, NOT NULL, CHECK and FOREIGN KEY rules.
+
+      The program sends four bad writes and one good loan, then deletes Asha.
+  goal: "See each rule refuse a bad write, and the delete cascade to Asha's loan."
+  code: |-
+    import sqlite3
+
+    BAD = [
+        "INSERT INTO members VALUES (2, 'asha@example.com', 30)",
+        "INSERT INTO members VALUES (3, NULL, 30)",
+        "INSERT INTO members VALUES (4, 'kid@example.com', 9)",
+        "INSERT INTO loans VALUES (1, 99, 'Dune')",
+    ]
+
+    def main():
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys = ON")
+        db.execute("CREATE TABLE members (id INT PRIMARY KEY,"
+                   " email TEXT UNIQUE NOT NULL,"
+                   " age INT CHECK (age >= 13))")
+        db.execute("CREATE TABLE loans (id INT PRIMARY KEY,"
+                   " member_id INT REFERENCES members (id)"
+                   " ON DELETE CASCADE, book TEXT)")
+        db.execute("INSERT INTO members"
+                   " VALUES (1, 'asha@example.com', 20)")
+        refused = []
+        for sql in BAD:
+            try:
+                db.execute(sql)
+            except sqlite3.IntegrityError as err:
+                refused.append(str(err))
+        db.execute("INSERT INTO loans VALUES (2, 1, 'Emma')")
+        db.execute("DELETE FROM members WHERE id = 1")
+        left = db.execute("SELECT COUNT(*) FROM loans").fetchone()
+        return [refused, left[0]]
+  walkthrough:
+  - line: 12
+    note: "SQLite checks foreign keys only after this PRAGMA. PostgreSQL checks them by default."
+  - line: 15
+    note: "Every rule lives in the table definition, so any program that writes here must obey it."
+  - line: 26
+    note: "All four writes are refused, and each error names its rule: UNIQUE, NOT NULL, CHECK and FOREIGN KEY."
+  - line: 27
+    note: "A loan for member 1 breaks no rule, so it is accepted."
+  - line: 28
+    note: "Deleting Asha cascades to her loan, so 0 loans are left."
+practice_scenario:
+  domain: concert seats
+  story:
+    label: illustrative
+    text: |-
+      A seat-booking service saves each sale as a seat and a price. A bug in one checkout sold seat A1 twice, and another saved a negative price.
+
+      The table accepts anything it is given.
+  task: |-
+    Fix the table in `book_seats(requests)`. Each request is `[seat, price]`, tried in order.
+
+    The table must refuse a seat that is already sold, a missing seat (`None`) and a price below 0. Return one word per request, `"ok"` or `"refused"`.
+  function:
+    name: book_seats
+    params: [requests]
+  starter: |-
+    import sqlite3
+
+    def book_seats(requests):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE tickets (seat TEXT, price INT)")
+        results = []
+        for seat, price in requests:
+            try:
+                db.execute("INSERT INTO tickets VALUES (?, ?)",
+                           (seat, price))
+                results.append("ok")
+            except sqlite3.IntegrityError:
+                results.append("refused")
+        return results
+  tests:
+  - name: "a seat can't be sold twice"
+    args: [[["A1", 50], ["A1", 50]]]
+    expected: ["ok", "refused"]
+  - name: "a negative price is refused"
+    args: [[["A1", -5]]]
+    expected: ["refused"]
+  - name: "a missing seat is refused"
+    args: [[[null, 20]]]
+    expected: ["refused"]
+  - name: "good sales all go through"
+    args: [[["A1", 50], ["A2", 0]]]
+    expected: ["ok", "ok"]
+  hints:
+  - "With no rules, the table stores every row it is given, bad ones too."
+  - "Add `UNIQUE NOT NULL` to `seat` and `CHECK (price >= 0)` to `price`."
+  - "A `TEXT PRIMARY KEY` would not do: SQLite lets NULL into any primary key except `INTEGER PRIMARY KEY` unless you write `NOT NULL`."
+  solution: |-
+    import sqlite3
+
+    def book_seats(requests):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE tickets"
+                   " (seat TEXT UNIQUE NOT NULL,"
+                   " price INT CHECK (price >= 0))")
+        results = []
+        for seat, price in requests:
+            try:
+                db.execute("INSERT INTO tickets VALUES (?, ?)",
+                           (seat, price))
+                results.append("ok")
+            except sqlite3.IntegrityError:
+                results.append("refused")
+        return results

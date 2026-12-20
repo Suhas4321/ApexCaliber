@@ -9,10 +9,12 @@ position: 1
 minutes: 7
 prereqs: [dbms-m3-constraints]
 sources:
-- title: PostgreSQL docs, "Table Basics"
+- title: 'PostgreSQL docs, "Table Basics" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/ddl-basics.html
-- title: PostgreSQL docs, "Constraints"
+- title: 'PostgreSQL docs, "Constraints" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/ddl-constraints.html
+- title: 'Wikipedia, "Database normalization" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/Database_normalization
 
 question: "Asha changed her email, and half of her old orders still show the old address. Nothing crashed and every query ran fine. How did one customer end up with two emails?"
 
@@ -144,13 +146,114 @@ deck:
     answer: Split the table so that each fact has one home, then link the tables with keys. This is called normalisation, and the next lesson covers its rules.
 
 resources:
-- title: PostgreSQL docs, "Table Basics"
+- title: 'PostgreSQL docs, "Table Basics" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/ddl-basics.html
   kind: docs
   level: beginner
   minutes: 5
-- title: PostgreSQL docs, "Constraints"
+- title: 'PostgreSQL docs, "Constraints" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/ddl-constraints.html
   kind: docs
   level: beginner
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: online shop orders
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example. One wide table repeats each customer's name and email on every order row, and Asha has two orders.
+
+      The program changes Asha's email on one row, then deletes Ben's only order.
+  goal: "Watch an update and a delete go wrong when one fact lives in many rows."
+  code: |-
+    import sqlite3
+
+    ROWS = [(1, "Asha", "asha@example.com"),
+            (2, "Asha", "asha@example.com"),
+            (3, "Ben", "ben@example.com"),
+            (4, "Chen", "chen@example.com")]
+
+    def main():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE orders (id INT PRIMARY KEY,"
+                   " customer TEXT, email TEXT)")
+        db.executemany("INSERT INTO orders VALUES (?, ?, ?)", ROWS)
+        db.execute("UPDATE orders SET email = ? WHERE id = 1",
+                   ["asha.new@example.com"])
+        emails = [r[0] for r in db.execute(
+            "SELECT DISTINCT email FROM orders"
+            " WHERE customer = 'Asha' ORDER BY email")]
+        db.execute("DELETE FROM orders WHERE id = 3")
+        ben = db.execute("SELECT email FROM orders"
+                         " WHERE customer = 'Ben'").fetchall()
+        return [emails, len(ben)]
+  walkthrough:
+  - line: 3
+    note: "Asha's email is written on both of her rows. The same fact lives in two places."
+  - line: 13
+    note: "The update changes only row 1, so row 2 keeps the old address. Nothing fails."
+  - line: 15
+    note: "Asha now has two emails, and nothing in the table says which is right. That is the update anomaly."
+  - line: 18
+    note: "Order 3 was Ben's only row, so deleting it erased his email too: 0 rows. That is the delete anomaly."
+practice_scenario:
+  domain: gym class bookings
+  story:
+    label: illustrative
+    text: |-
+      A gym keeps one wide table of class bookings, and each row repeats the member's phone number. Some members changed their number on only some bookings.
+
+      The front desk wants to know whose records disagree, but today's report lists everyone who booked twice.
+  task: |-
+    Fix the SQL in `conflicts(bookings)`. Each booking is `[booking_id, member, phone]`.
+
+    Return the members whose bookings show more than one different phone number, sorted by name.
+  function:
+    name: conflicts
+    params: [bookings]
+  starter: |-
+    import sqlite3
+
+    def conflicts(bookings):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE bookings"
+                   " (id INT, member TEXT, phone TEXT)")
+        db.executemany("INSERT INTO bookings VALUES (?, ?, ?)",
+                       bookings)
+        rows = db.execute("SELECT member FROM bookings"
+                          " GROUP BY member HAVING COUNT(*) > 1"
+                          " ORDER BY member")
+        return [row[0] for row in rows]
+  tests:
+  - name: "two phones for one member"
+    args: [[[1, "Mia", "555-0101"], [2, "Mia", "555-0199"]]]
+    expected: ["Mia"]
+  - name: "the same phone twice is fine"
+    args: [[[1, "Mia", "555-0101"], [2, "Mia", "555-0101"]]]
+    expected: []
+  - name: "only the members who disagree"
+    args: [[[1, "Mia", "555-0101"], [2, "Leo", "555-0102"], [3, "Mia", "555-0103"], [4, "Leo", "555-0102"]]]
+    expected: ["Mia"]
+  - name: "no bookings"
+    args: [[]]
+    expected: []
+  hints:
+  - "`COUNT(*) > 1` finds members with two bookings, even when both show the same phone."
+  - "Count the different phones instead: `HAVING COUNT(DISTINCT phone) > 1`."
+  solution: |-
+    import sqlite3
+
+    def conflicts(bookings):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE bookings"
+                   " (id INT, member TEXT, phone TEXT)")
+        db.executemany("INSERT INTO bookings VALUES (?, ?, ?)",
+                       bookings)
+        rows = db.execute("SELECT member FROM bookings"
+                          " GROUP BY member"
+                          " HAVING COUNT(DISTINCT phone) > 1"
+                          " ORDER BY member")
+        return [row[0] for row in rows]

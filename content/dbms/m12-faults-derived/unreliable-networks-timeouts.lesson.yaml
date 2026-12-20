@@ -11,10 +11,16 @@ prereqs: [dbms-m8-replication]
 see_also: [backend-m8-timeouts-retries-backoff]
 as_of: 2026-12
 sources:
-- title: Amazon Builders' Library, "Timeouts, retries and backoff with jitter"
-  url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
-- title: Stripe API docs, "Idempotent requests"
+- title: 'AWS Builder Center, "Timeouts, retries, and backoff with jitter" (2019, read 17 Dec 2026)'
+  url: https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter
+- title: 'Stripe API docs, "Idempotent requests" (read 17 Dec 2026)'
   url: https://docs.stripe.com/api/idempotent_requests
+- title: 'Wikipedia, "Reliability (computer networking)" (read 17 Dec 2026)'
+  url: https://en.wikipedia.org/wiki/Reliability_(computer_networking)
+- title: 'Stripe docs, "Receive Stripe events in your webhook endpoint" (read 17 Dec 2026)'
+  url: https://docs.stripe.com/webhooks
+- title: 'microservices.io, "Pattern: Transactional outbox" (read 17 Dec 2026)'
+  url: https://microservices.io/patterns/data/transactional-outbox.html
 
 question: "A payment request times out, so the client sends it again, and the customer is charged twice. The server never crashed. What did the timeout actually tell the client?"
 
@@ -101,7 +107,7 @@ visual:
 
 real_life:
   use: |-
-    Payment, webhook and queue systems all retry, so most of them offer idempotency keys. Stripe's API accepts an `Idempotency-Key` header for this reason. The receiver of a webhook has the same problem in reverse: the sender retries, so the receiver must tolerate repeats.
+    Payment, webhook and queue systems retry, so APIs such as Stripe's and Amazon EC2's offer idempotency keys or tokens. Stripe's API accepts an `Idempotency-Key` header for this reason. The receiver of a webhook has the same problem in reverse: the sender retries, so the receiver must tolerate repeats.
 
     Retries need limits too. Capped attempts, growing delays with random jitter and a retry budget stop a slow server from being buried by its own callers.
   story:
@@ -159,13 +165,128 @@ deck:
     answer: Without it, many clients retry at the same moment and hit a recovering server together.
 
 resources:
-- title: Amazon Builders' Library, "Timeouts, retries and backoff with jitter"
-  url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+- title: 'AWS Builder Center, "Timeouts, retries, and backoff with jitter" (2019, read 17 Dec 2026)'
+  url: https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter
   kind: article
   level: builder
   minutes: 15
-- title: Stripe API docs, "Idempotent requests"
+- title: 'Stripe API docs, "Idempotent requests" (read 17 Dec 2026)'
   url: https://docs.stripe.com/api/idempotent_requests
   kind: docs
   level: builder
   minutes: 8
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: card payments over a flaky network
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's payment. The client tries three times: the first two replies are lost after the server ran the charge, and the third reply arrives.
+
+      The program runs the three tries once without a key and once with key `k1`. The server keeps charges in SQLite, with the key in a UNIQUE column of the charge's own row. It's a small model, not Stripe's code.
+  goal: "Count the charges when two replies are lost, with no key and with one key per payment, and see what the server tells each try."
+  code: |-
+    import sqlite3
+
+    FATES = ["lost_reply", "lost_reply", "ok"]  # one per try
+
+    def server(db, key, amount):
+        if key is None:
+            db.execute("INSERT INTO charges (amount) VALUES (?)",
+                       (amount,))
+            return "ran the charge"
+        try:
+            db.execute("INSERT INTO charges (idem_key, amount)"
+                       " VALUES (?, ?)", (key, amount))
+            return f"ran the charge, stored {key}"
+        except sqlite3.IntegrityError:
+            return f"found {key}, returned stored result"
+
+    def client(key):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE charges (id INTEGER PRIMARY KEY,"
+                   " idem_key TEXT UNIQUE, amount INTEGER)")
+        seen = []
+        for fate in FATES:
+            if fate != "lost_request":
+                seen.append(server(db, key, 500))
+            if fate == "ok":
+                break
+        rows = db.execute("SELECT amount FROM charges").fetchall()
+        return [len(rows), seen]
+
+    def main():
+        return [client(None), client("k1")]
+  walkthrough:
+  - line: 3
+    note: "The lesson's three tries. A lost reply means the server ran the charge and the answer never came back."
+  - line: 7
+    note: "Without a key, every try that reaches the server inserts a new charge."
+  - line: 11
+    note: "With a key, the charge and its key are one row, so they are stored together or not at all."
+  - line: 14
+    note: "The UNIQUE column refuses a second row with k1, so the server answers with the stored result instead of charging again."
+  - line: 23
+    note: "Only a lost request skips the server. A lost reply still ran the effect, which is why the retries are dangerous."
+  - line: 31
+    note: "No key: 3 charges for one payment. Key k1: 1 charge, and the replies match the lesson's table."
+practice_scenario:
+  domain: a parking meter app
+  story:
+    label: illustrative
+    text: |-
+      A parking app tops up a meter. When the app's request times out, it sends it again with the same key, because the first top-up may have gone through.
+
+      The first version of the server turned every repeated key away with `"duplicate"`. The app showed that as an error, and drivers topped up a second time.
+  task: |-
+    Write `top_up(requests)`. Each request is `[key, minutes]`, in arrival order, and the meter starts at 0.
+
+    Return one reply per request: the meter's minutes right after that request's own top-up. A request whose key was seen before adds nothing and gets the same reply as the first request with that key.
+  function:
+    name: top_up
+    params: [requests]
+  starter: |-
+    def top_up(requests):
+        replies, seen = [], []
+        minutes = 0
+        for key, added in requests:
+            if key in seen:
+                replies.append("duplicate")
+                continue
+            minutes += added
+            seen.append(key)
+            replies.append(minutes)
+        return replies
+  tests:
+  - name: "two different top-ups"
+    args: [[["t1", 30], ["t2", 15]]]
+    expected: [30, 45]
+  - name: "a retry gets the first reply"
+    args: [[["t1", 30], ["t1", 30]]]
+    expected: [30, 30]
+  - name: "a late retry still gets its own reply"
+    args: [[["t1", 30], ["t2", 15], ["t1", 30]]]
+    expected: [30, 45, 30]
+  - name: "same minutes, different keys"
+    args: [[["a", 20], ["b", 20]]]
+    expected: [20, 40]
+  - name: "no requests"
+    args: [[]]
+    expected: []
+  hints:
+  - "A repeated key is the same request, not a bad one. The app needs the answer it missed, not an error."
+  - "Store each key with the reply it got, and hand that stored reply back when the key comes again."
+  solution: |-
+    def top_up(requests):
+        replies, seen = [], {}
+        minutes = 0
+        for key, added in requests:
+            if key in seen:
+                replies.append(seen[key])
+                continue
+            minutes += added
+            seen[key] = minutes
+            replies.append(minutes)
+        return replies

@@ -9,13 +9,13 @@ position: 3
 minutes: 7
 prereqs: [genai-m2-self-attention]
 sources:
-- title: 'Vaswani et al., "Attention Is All You Need" (2017), sections 3.1 and 3.3'
-  url: https://arxiv.org/abs/1706.03762
-- title: 'Brown et al., "Language Models are Few-Shot Learners" (GPT-3, 2020), Table 2.1'
-  url: https://arxiv.org/abs/2005.14165
-- title: 'Geva et al., "Transformer Feed-Forward Layers Are Key-Value Memories" (2021)'
+- title: 'Vaswani et al., "Attention Is All You Need" (2017), sections 3.1 and 3.3 (read 17 Dec 2026)'
+  url: https://arxiv.org/pdf/1706.03762
+- title: 'Brown et al., "Language Models are Few-Shot Learners" (GPT-3, 2020), Table 2.1 (read 17 Dec 2026)'
+  url: https://arxiv.org/pdf/2005.14165
+- title: 'Geva et al., "Transformer Feed-Forward Layers Are Key-Value Memories" (2021) (read 17 Dec 2026)'
   url: https://arxiv.org/abs/2012.14913
-- title: 3Blue1Brown, "How might LLMs store facts" (Chapter 7)
+- title: '3Blue1Brown, "How might LLMs store facts | Deep Learning Chapter 7" (read 17 Dec 2026)'
   url: https://www.youtube.com/watch?v=9-Jl0dxWQs8
 
 question: When a model card says "96 layers", what is a layer, and what happens inside one?
@@ -149,12 +149,12 @@ deck:
     answer: A way of picturing the model as one running vector per token that every sub-layer reads from and adds an edit to. Attention adds information from other tokens; feed-forward adds what the model knows.
 
 resources:
-- title: 3Blue1Brown, "Transformers, the tech behind LLMs" (Chapter 5)
+- title: '3Blue1Brown, "Transformers, the tech behind LLMs | Deep Learning Chapter 5" (read 17 Dec 2026)'
   url: https://www.youtube.com/watch?v=wjZofJX0v4M
   kind: video
   level: builder
   minutes: 27
-- title: Jay Alammar, "The Illustrated Transformer"
+- title: 'Jay Alammar, "The Illustrated Transformer" (read 17 Dec 2026)'
   url: https://jalammar.github.io/illustrated-transformer/
   kind: article
   level: builder
@@ -169,3 +169,89 @@ deeper:
     The feed-forward network is FFN(x) = max(0, x·W₁ + b₁)·W₂ + b₂ in the original paper: widen, apply a simple non-linearity, narrow back. Newer models swap in other non-linearities, but the shape is the same.
 
     The original transformer had two stacks, an encoder and a decoder, built for translation. GPT-style chat models keep only the decoder stack, with the causal mask.
+format: v3.1
+worked_scenario:
+  domain: reading a model card
+  story:
+    label: illustrative
+    text: |-
+      An engineer reads a model card that lists the vector size and the number of layers, and wants the parameter count. One block is attention plus a feed-forward network, repeated once per layer.
+
+      The tiny block and the GPT-3 sizes are the ones from this lesson's example.
+  goal: Count the numbers in one tiny block, then use the same rule to estimate GPT-3's parameter count.
+  code: |-
+    def attention_params(width):
+        return 4 * width * width  # query, key, value, output
+
+    def feed_forward_params(width, wide):
+        return width * wide + wide * width  # out to wide and back
+
+    def block_params(width):
+        attention = attention_params(width)
+        return attention + feed_forward_params(width, 4 * width)
+
+    def model_params(width, layers):
+        return block_params(width) * layers
+
+    def main():
+        tiny = [attention_params(4), feed_forward_params(4, 16)]
+        tiny.append(block_params(4))
+        gpt3 = model_params(12_288, 96)
+        return [tiny, gpt3, round(gpt3 / 1_000_000_000)]
+  walkthrough:
+  - line: 2
+    note: Attention has four width × width matrices. For a width of 4 that is 4 × 16 = 64 numbers.
+  - line: 5
+    note: The feed-forward part widens each vector and narrows it back. For width 4 and wide 16, that is 64 + 64 = 128.
+  - line: 9
+    note: One block is 192 numbers, which is 12 × 4². Two thirds of it is the feed-forward part.
+  - line: 12
+    note: Every layer has a block of the same shape with its own weights, so the count is the block size times the layers.
+  - line: 17
+    note: 12 × 12,288² × 96 is 173,946,175,488, about 174 billion, close to GPT-3's 175B. Biases and embeddings are left out.
+practice_scenario:
+  domain: phone keyboard model
+  story:
+    label: illustrative
+    text: |-
+      A team builds a small model that suggests the next word on a phone keyboard. The phone has room for a fixed number of parameters in the transformer blocks.
+
+      They have picked the vector size and the feed-forward width, and want to know how many layers fit.
+  task: |-
+    Write `max_layers(width, ff_width, budget)`. One block has 4 × width × width attention numbers and width × ff_width × 2 feed-forward numbers.
+
+    Return `[per_block, layers]`: the numbers in one block, and how many whole blocks fit in `budget`.
+  function:
+    name: max_layers
+    params: [width, ff_width, budget]
+  starter: |-
+    def max_layers(width, ff_width, budget):
+        per_block = 12 * width * width
+        layers = budget // per_block
+        return [per_block, layers]
+  tests:
+  - name: the lesson's tiny block
+    args: [4, 16, 1000]
+    expected: [192, 5]
+  - name: an exact fit counts
+    args: [4, 16, 384]
+    expected: [192, 2]
+  - name: not even one block fits
+    args: [4, 16, 100]
+    expected: [192, 0]
+  - name: a narrower feed-forward part
+    args: [4, 8, 1000]
+    expected: [128, 7]
+  - name: the original paper's sizes
+    args: [512, 2048, 25000000]
+    expected: [3145728, 7]
+  hints:
+  - The 12 × width² shortcut only holds when ff_width is exactly 4 × width.
+  - Add the attention part and the feed-forward part to get one block.
+  - Use floor division `//`, because part of a block is no use.
+  solution: |-
+    def max_layers(width, ff_width, budget):
+        attention = 4 * width * width
+        feed_forward = width * ff_width * 2
+        per_block = attention + feed_forward
+        return [per_block, budget // per_block]

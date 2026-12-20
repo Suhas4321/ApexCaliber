@@ -8,11 +8,16 @@ level: builder
 position: 4
 minutes: 7
 prereqs: [dbms-m4-normal-forms]
+as_of: "2026-12"
 sources:
-- title: PostgreSQL docs, "Constraints"
+- title: 'PostgreSQL docs, "Constraints" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/ddl-constraints.html
-- title: PostgreSQL docs, "CREATE TABLE"
+- title: 'PostgreSQL docs, "CREATE TABLE" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-createtable.html
+- title: 'SQLite docs, "SQLite Foreign Key Support" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/foreignkeys.html
+- title: 'SQLite docs, "CREATE TABLE" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/lang_createtable.html
 
 question: "A blog has users, posts and tags. A user writes many posts, and a post can carry many tags, and a tag is on many posts. Which of these links needs a table of its own?"
 
@@ -160,13 +165,132 @@ deck:
     answer: A hard delete, with the old row copied to an archive or audit table if you need history.
 
 resources:
-- title: PostgreSQL docs, "Constraints"
+- title: 'PostgreSQL docs, "Constraints" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/ddl-constraints.html
   kind: docs
   level: builder
   minutes: 15
-- title: PostgreSQL docs, "CREATE TABLE"
+- title: 'PostgreSQL docs, "CREATE TABLE" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-createtable.html
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: blog
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example: users write posts, and posts carry tags through a `post_tags` junction table. Ben is soft-deleted.
+
+      The program counts users with and without the soft-delete filter, reads a post's tags, and tries to tag a post twice.
+  goal: "Model 1:N with a foreign key, M:N with a junction table, and see what soft delete asks of every query."
+  code: |-
+    import sqlite3
+
+    SCHEMA = """
+    CREATE TABLE users (id INT PRIMARY KEY, name, deleted_at);
+    CREATE TABLE posts (id INT PRIMARY KEY,
+                        user_id INT REFERENCES users (id));
+    CREATE TABLE tags (id INT PRIMARY KEY, name TEXT);
+    CREATE TABLE post_tags (
+        post_id INT NOT NULL REFERENCES posts (id),
+        tag_id INT NOT NULL REFERENCES tags (id),
+        PRIMARY KEY (post_id, tag_id));
+    INSERT INTO users VALUES (1, 'Asha', NULL),
+        (2, 'Ben', '2026-12-11'), (3, 'Chen', NULL);
+    INSERT INTO posts VALUES (1, 1), (2, 1), (3, 3);
+    INSERT INTO tags VALUES (1, 'sql'), (2, 'tips'), (3, 'news');
+    INSERT INTO post_tags VALUES (1, 1), (1, 2), (2, 1), (3, 3);"""
+
+    def main():
+        db = sqlite3.connect(":memory:")
+        db.executescript(SCHEMA)
+        every, live = db.execute("SELECT COUNT(*), SUM(deleted_at"
+                                 " IS NULL) FROM users").fetchone()
+        tags = [r[0] for r in db.execute(
+            "SELECT t.name FROM post_tags pt JOIN tags t"
+            " ON t.id = pt.tag_id WHERE pt.post_id = 1"
+            " ORDER BY t.name")]
+        try:
+            db.execute("INSERT INTO post_tags VALUES (1, 1)")
+            again = "accepted"
+        except sqlite3.IntegrityError as err:
+            again = str(err)
+        return [every, live, tags, again]
+  walkthrough:
+  - line: 6
+    note: "1:N puts the foreign key on the many side: each post names its one user. SQLite checks it only after PRAGMA foreign_keys = ON."
+  - line: 11
+    note: "M:N gets a junction table. Both columns together are its key, and NOT NULL stops SQLite letting NULL into it, so a pair appears once."
+  - line: 21
+    note: "Ben is soft-deleted, not removed: COUNT(*) still sees 3 users, but only 2 have no `deleted_at`. Every query must filter, or Ben reappears."
+  - line: 23
+    note: "Post 1's tags come through the junction table: sql and tips."
+  - line: 28
+    note: "Tagging post 1 with sql again is refused by the junction table's key."
+practice_scenario:
+  domain: running clubs
+  story:
+    label: illustrative
+    text: |-
+      A sports app links members and clubs through a `memberships` junction table. Members who close their account are soft-deleted with a `left_on` date.
+
+      A club's member list still shows people who have left.
+  task: |-
+    Fix the SQL in `club_members(members, memberships, club)`. Each member is `[id, name, left_on]`, where `left_on` is `None` for current members, and each membership is `[member_id, club]`.
+
+    Return the names of current members of `club`, sorted.
+  function:
+    name: club_members
+    params: [members, memberships, club]
+  starter: |-
+    import sqlite3
+
+    def club_members(members, memberships, club):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE members (id INT, name, left_on)")
+        db.execute("CREATE TABLE memberships (member_id INT, club)")
+        db.executemany("INSERT INTO members VALUES (?, ?, ?)",
+                       members)
+        db.executemany("INSERT INTO memberships VALUES (?, ?)",
+                       memberships)
+        rows = db.execute("SELECT m.name FROM memberships s"
+                          " JOIN members m ON m.id = s.member_id"
+                          " WHERE s.club = ?"
+                          " ORDER BY m.name", (club,))
+        return [row[0] for row in rows]
+  tests:
+  - name: "a member who left is hidden"
+    args: [[[1, "Ana", null], [2, "Raj", "2026-11-02"]], [[1, "Hills"], [2, "Hills"]], "Hills"]
+    expected: ["Ana"]
+  - name: "only the asked club"
+    args: [[[1, "Ana", null], [2, "Mo", null]], [[1, "Hills"], [2, "Coast"]], "Coast"]
+    expected: ["Mo"]
+  - name: "one member, two clubs"
+    args: [[[1, "Ana", null]], [[1, "Hills"], [1, "Coast"]], "Hills"]
+    expected: ["Ana"]
+  - name: "everyone has left"
+    args: [[[1, "Ana", "2026-10-01"]], [[1, "Hills"]], "Hills"]
+    expected: []
+  hints:
+  - "A soft-deleted member is still a row, so a join finds them unless you filter."
+  - "Add `AND m.left_on IS NULL` to the WHERE."
+  solution: |-
+    import sqlite3
+
+    def club_members(members, memberships, club):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE members (id INT, name, left_on)")
+        db.execute("CREATE TABLE memberships (member_id INT, club)")
+        db.executemany("INSERT INTO members VALUES (?, ?, ?)",
+                       members)
+        db.executemany("INSERT INTO memberships VALUES (?, ?)",
+                       memberships)
+        rows = db.execute("SELECT m.name FROM memberships s"
+                          " JOIN members m ON m.id = s.member_id"
+                          " WHERE s.club = ? AND m.left_on IS NULL"
+                          " ORDER BY m.name", (club,))
+        return [row[0] for row in rows]

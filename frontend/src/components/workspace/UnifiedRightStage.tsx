@@ -9,7 +9,7 @@ import {
 import { type ReactNode, useMemo, useState } from 'react'
 import type { Progress, QuestionDetail, Quiz } from '../../api/types'
 import type { VisibleStepMeta, WorkspaceStep } from '../../features/workspace/workspaceState'
-import { QUESTION_STORY_SEEDS } from '../../lib/storySeeds'
+import { QUESTION_STORY_SEEDS, deckProvenanceBadge } from '../../lib/storySeeds'
 import { haptic } from '../../lib/haptics'
 import { Markdown } from '../ui'
 import InlineCodeText from '../ui/InlineCodeText'
@@ -337,7 +337,7 @@ export default function UnifiedRightStage({
                       Where this pattern lives in real systems
                     </h2>
                     <p className="mt-1.5 text-[14.5px]" style={{ color: 'var(--ds-text-2)' }}>
-                      {productionStories.length === 1 ? 'A short story' : `${productionStories.length} short stories`}. Pick a card to read it. <span className="ds-badge ml-1">Illustrative</span>
+                      {productionStories.length === 1 ? 'A short story' : `${productionStories.length} short stories`}. Pick a card to read it. <span className="ds-badge ml-1">{deckProvenanceBadge(productionStories)}</span>
                     </p>
                     <StoryHand key={question.slug} slug={question.slug} stories={productionStories} />
                   </section>

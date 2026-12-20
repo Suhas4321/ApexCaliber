@@ -49,6 +49,7 @@ file is done only when it prints `ok` with no warnings.
 | `twist.lc`, `twist.title` | A *different* LeetCode problem using the same pattern with a twist. `title` must be the **exact** LeetCode title (the URL is built from it) |
 | `twist.why` | What changes and how the template adapts |
 | `viz` | Visualizer hints, using the variable names from `solution.code` (see below) |
+| `stories` | At least 3 short field stories (`id`, `kind`, `tag`, `title`, `context`, `trap`, `resolution`, `takeaway`), optionally `source_label` and `source_url`. The naming rule is under Quality bar |
 
 ## `function`
 
@@ -148,4 +149,5 @@ names (`i`, `j`, `l`, `r`, `left`, `right`, `lo`, `hi`, `mid`…), so learners' 
 - Write for someone who keeps blanking in interviews: explain *why*, never just *what*.
 - Every claim about complexity must be exact.
 - OA stories use fictional company names; `real_world` may mention real companies and systems.
+- `stories`: a story that names a real company cites a public page the writer opened and read: `source_label` is the page's exact title followed by `(read <date>)`, e.g. `(read 17 Dec 2026)`, and `source_url` is its https address as read (no shortener, no tracking query). If no such page is found, replace the company with an invented name and tag that story `ILLUSTRATIVE`, with no source (the app labels every story without a dated source Illustrative, whatever its tag). Real products (Redis, Kafka, Git) may be named as uses. A product's own incident needs a source like a company; a claim about how it works is sourced from its own docs or made generic ("a key-value cache"). For DSA, `backend/tests/test_dsa_story_cards.py` checks this, and each product kept as a use is listed in its `KEEP_AS_USE` with a reason.
 - No placeholders, no "TODO", no "similar to above".

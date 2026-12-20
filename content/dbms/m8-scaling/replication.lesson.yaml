@@ -2,7 +2,7 @@ id: dbms-m8-replication
 track: dbms
 module: dbms-m8
 title: "Primary and replicas: streaming WAL and lag"
-summary: A primary handles writes and streams its WAL to read replicas. Async replicas stay fast but can lag behind by milliseconds, while sync replication waits for a replica before confirming commit.
+summary: A primary handles writes and streams its WAL to read replicas. Async replicas stay fast but can lag behind by a fraction of a second, while sync replication waits for a replica before confirming commit.
 tier: B
 level: builder
 fast_track: true
@@ -12,10 +12,16 @@ prereqs: [dbms-m7-wal-recovery]
 see_also: [backend-m5-replication-read-your-writes, dbms-m10-replication-lag-guarantees]
 as_of: 2026-12
 sources:
-- title: PostgreSQL docs, "High Availability, Load Balancing, and Replication"
+- title: 'PostgreSQL docs, "High Availability, Load Balancing, and Replication" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/high-availability.html
-- title: PostgreSQL docs, "Log-Shipping Standby Servers"
+- title: 'PostgreSQL docs, "Log-Shipping Standby Servers" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/warm-standby.html
+- title: 'PostgreSQL docs, "Write Ahead Log" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/runtime-config-wal.html
+- title: 'PostgreSQL docs, "Hot Standby" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/hot-standby.html
+- title: 'PostgreSQL docs, "WAL Internals" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/wal-internals.html
 
 question: "A user updates their profile, hits refresh, and sees their old name for half a second. The update committed cleanly. How can a database lose a write it just confirmed?"
 
@@ -47,7 +53,7 @@ analogy:
     A head library keeps the master card catalogue and writes every change in its logbook. Branch libraries get copies of each logbook page and update their own catalogues.
 
     Visitors at a branch can look up books locally. New titles take a moment to arrive, so a brand-new book may not show up at a branch right away.
-  breaks: A branch courier brings pages in batches. Streaming replication sends WAL records continuously over the network, so the delay is usually milliseconds unless the network or replica falls behind.
+  breaks: A branch courier brings pages in batches. Streaming replication sends WAL records continuously over the network, so the delay is typically under one second unless the network or replica falls behind.
 
 example:
   text: |-
@@ -159,13 +165,118 @@ deck:
     answer: List multiple candidate standbys in `synchronous_standby_names` using priority or quorum rules so another takes over automatically.
 
 resources:
-- title: PostgreSQL docs, "High Availability, Load Balancing, and Replication"
+- title: 'PostgreSQL docs, "High Availability, Load Balancing, and Replication" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/high-availability.html
   kind: docs
   level: builder
   minutes: 15
-- title: PostgreSQL docs, "Log-Shipping Standby Servers"
+- title: 'PostgreSQL docs, "Log-Shipping Standby Servers" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/warm-standby.html
   kind: docs
   level: advanced
   minutes: 20
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: user profiles
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own race. A user renames themselves on the primary and refreshes 1 ms later. The read lands on an async replica that hasn't replayed the WAL record yet.
+
+      The program is a small model, not PostgreSQL's code. A list stands in for the WAL, and each record carries an LSN (its position in the log). The names and times are made up.
+  goal: "Show the stale read, then two fixes: pin the user to the primary, or wait for the standby with remote_apply."
+  code: |-
+    def commit(primary, wal, key, value):
+        primary[key] = value
+        wal.append([len(wal) + 1, key, value])  # [lsn, key, value]
+        return len(wal)                 # this commit's LSN
+
+    def replay(replica, wal, upto):
+        for lsn, key, value in wal:
+            if replica["lsn"] < lsn <= upto:
+                replica[key] = value
+                replica["lsn"] = lsn
+
+    def route(now, last_write, pin_ms):
+        if now - last_write < pin_ms:
+            return "primary"
+        return "replica"
+
+    def main():
+        primary = {"name": "Asha K"}
+        replica = {"name": "Asha K", "lsn": 0}
+        servers = {"primary": primary, "replica": replica}
+        wal = []
+        lsn = commit(primary, wal, "name", "Asha Kumar")   # 0 ms
+        at_1ms = replica["name"]
+        pinned = servers[route(1, 0, 5000)]["name"]
+        replay(replica, wal, lsn)                          # 5 ms
+        at_5ms = replica["name"]
+        lsn = commit(primary, wal, "name", "A. Kumar")
+        replay(replica, wal, lsn)   # remote_apply waits
+        return [at_1ms, pinned, at_5ms, replica["name"],
+                route(6000, 0, 5000)]
+  walkthrough:
+  - line: 3
+    note: "The primary commits and adds a WAL record. With async replication, COMMIT returns without waiting for any replica."
+  - line: 8
+    note: "The replica replays records in log order, up to the position it has received."
+  - line: 13
+    note: "Read-your-writes: for 5 seconds after a write, as in the lesson's story, this user's reads go to the primary."
+  - line: 23
+    note: "At 1 ms the replica hasn't replayed the record, so it still says Asha K. The write wasn't lost; the replica is behind."
+  - line: 24
+    note: "The same read through the router goes to the primary and sees Asha Kumar."
+  - line: 28
+    note: "With synchronous_commit set to remote_apply and a synchronous standby, COMMIT returns only after the standby has replayed it, so a read there sees A. Kumar."
+practice_scenario:
+  domain: notes app
+  story:
+    label: illustrative
+    text: |-
+      A notes app remembers the LSN of each user's last write. Before reading from a replica, it checks that the replica has replayed at least that far.
+
+      The first version sent a read to the primary whenever a replica was exactly at the needed LSN, which put needless load on the primary.
+  task: |-
+    Write `pick_server(replicas, needed_lsn)`. `replicas` is a list of `[name, replayed_lsn]` in order of preference.
+
+    Return the name of the first replica whose replayed LSN is at least `needed_lsn`. If none has caught up, return `"primary"`.
+  function:
+    name: pick_server
+    params: [replicas, needed_lsn]
+  starter: |-
+    def pick_server(replicas, needed_lsn):
+        for name, replayed in replicas:
+            if replayed > needed_lsn:
+                return name
+        return "primary"
+  tests:
+  - name: "a replica that caught up"
+    args: [[["r1", 120], ["r2", 90]], 100]
+    expected: "r1"
+  - name: "the first replica is behind"
+    args: [[["r1", 80], ["r2", 130]], 100]
+    expected: "r2"
+  - name: "exactly at the needed position"
+    args: [[["r1", 100]], 100]
+    expected: "r1"
+  - name: "every replica is behind"
+    args: [[["r1", 10]], 100]
+    expected: "primary"
+  - name: "no replicas"
+    args: [[], 5]
+    expected: "primary"
+  - name: "no write yet"
+    args: [[["r1", 0]], 0]
+    expected: "r1"
+  hints:
+  - "A replica that has replayed up to the write's own LSN already has that write."
+  - "Compare with `>=`, and fall back to the primary only when no replica qualifies."
+  solution: |-
+    def pick_server(replicas, needed_lsn):
+        for name, replayed in replicas:
+            if replayed >= needed_lsn:
+                return name
+        return "primary"

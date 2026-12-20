@@ -11,11 +11,11 @@ minutes: 8
 prereqs: [genai-m1-sampling, genai-m1-context-window]
 as_of: 2026-12
 sources:
-- title: Claude API docs, "Errors"
+- title: 'Claude API docs, "Claude API errors" (read 17 Dec 2026)'
   url: https://platform.claude.com/docs/en/api/errors
-- title: Claude API docs, "Rate limits"
+- title: 'Claude API docs, "Rate limits" (read 17 Dec 2026)'
   url: https://platform.claude.com/docs/en/api/rate-limits
-- title: Claude API docs, "Streaming messages"
+- title: 'Claude API docs, "Streaming messages" (read 17 Dec 2026)'
   url: https://platform.claude.com/docs/en/build-with-claude/streaming
 
 question: Your app calls a model API and works fine on your laptop. What breaks when a thousand people use it at once?
@@ -164,12 +164,12 @@ deck:
     answer: Errors can arrive mid-stream after a 200, so you need error events and cleanup. You cannot validate structured output until it ends. Proxies and load balancers may buffer the stream, and client disconnects should cancel the model call to save tokens.
 
 resources:
-- title: Claude API docs, "Errors" (status codes and retries)
+- title: 'Claude API docs, "Claude API errors" (read 17 Dec 2026)'
   url: https://platform.claude.com/docs/en/api/errors
   kind: docs
   level: builder
   minutes: 10
-- title: Claude API docs, "Streaming messages"
+- title: 'Claude API docs, "Streaming messages" (read 17 Dec 2026)'
   url: https://platform.claude.com/docs/en/build-with-claude/streaming
   kind: docs
   level: builder
@@ -182,3 +182,125 @@ deeper:
     A Claude stream starts with `message_start`. Each content block then sends `content_block_start`, one or more `content_block_delta` events carrying text, and `content_block_stop`. A `message_delta` and a `message_stop` end it, and `ping` events can appear anywhere.
 
     Rate limits are measured per model class in requests per minute and input and output tokens per minute. The input count covers uncached tokens only, so prompt caching also helps you stay under the limit.
+format: v3.1
+worked_scenario:
+  domain: model API retries
+  story:
+    label: illustrative
+    text: |-
+      Take the team from this lesson's real-life story, whose retry loop sat on top of the SDK's own. The provider is scripted: each list is the status codes it would send, one per try.
+
+      No API is called, and the waits are only added up, not slept.
+  goal: Retry only the errors worth retrying, with backoff, then count how many calls one click makes when two retry loops are stacked.
+  code: |-
+    RETRY_LIMIT = 4  # retries after the first try
+
+    def worth_retrying(status):
+        return status == 429 or status >= 500
+
+    def backoff(attempt):
+        return min(0.5 * 2 ** attempt, 8)  # no jitter here
+
+    def call_with_retries(statuses):
+        waits = []
+        for attempt, status in enumerate(statuses):
+            if status == 200:
+                return ["ok", waits]
+            if not worth_retrying(status) or attempt == RETRY_LIMIT:
+                return [f"failed {status}", waits]
+            waits.append(backoff(attempt))
+        return ["no more replies", waits]
+
+    def calls_per_click(outer_tries, sdk_tries):
+        calls = 0
+        for _ in range(outer_tries):
+            for _ in range(sdk_tries):
+                calls += 1  # the provider is still overloaded
+        return calls
+
+    def main():
+        busy = call_with_retries([429, 529, 200])
+        bad_key = call_with_retries([401, 200])
+        down = call_with_retries([500, 500, 500, 500, 500, 500])
+        return [busy, bad_key, down, calls_per_click(5, 3)]
+  walkthrough:
+  - line: 4
+    note: 429 and 500 and above can pass on a later try. 400 and 401 fail the same way every time.
+  - line: 7
+    note: Each wait doubles from 0.5 s, capped at 8, the range the lesson gives. Real code adds jitter; this one leaves it out so the trace repeats.
+  - line: 14
+    note: A bad key stops at once with no wait. Retrying it would only waste calls.
+  - line: 23
+    note: Five outer tries, each with the SDK's first try plus its two retries, make 15 calls for one click.
+  - line: 27
+    note: 429 then 529 cost waits of 0.5 and 1 s before the 200.
+  - line: 29
+    note: Six 500s in a row give up after 4 retries and 7.5 s of waiting.
+practice_scenario:
+  domain: weather widget
+  story:
+    label: illustrative
+    text: |-
+      A weather widget fetches a forecast from a busy API. Users will wait a little, but not forever, so each request gets one overall deadline for waiting.
+
+      Write the retry plan. The replies are scripted, one per try.
+  task: |-
+    Write `retry_plan(replies, deadline)`. Each reply is `[status, retry_after]`, one per try, where `retry_after` is the header's seconds or `None`.
+
+    On 200 return `["ok", waited]`. On a status that is not 429 or 500 and above, return `[f"failed {status}", waited]`.
+
+    Otherwise wait before the next try. Use `retry_after` when the reply has one. If not, back off by try number: 0.5 s after the first try, 1 after the second, then 2, 4 and at most 8.
+
+    If the wait would take the total past `deadline`, return `["gave up", waited]` without waiting. Reaching the deadline exactly is fine. `waited` is the total seconds waited so far, and `replies` never runs out before one of these returns.
+  function:
+    name: retry_plan
+    params: [replies, deadline]
+  starter: |-
+    def retry_plan(replies, deadline):
+        waited = 0
+        for attempt, (status, retry_after) in enumerate(replies):
+            if status == 200:
+                return ["ok", waited]
+            wait = 0.5 * 2 ** attempt
+            if waited + wait > deadline:
+                return ["gave up", waited]
+            waited += wait
+        return ["gave up", waited]
+  tests:
+  - name: the server says to wait 12 seconds
+    args: [[[429, 12], [200, null]], 30]
+    expected: ["ok", 12]
+  - name: a bad key is not retried
+    args: [[[401, null], [200, null]], 10]
+    expected: ["failed 401", 0]
+  - name: three busy replies back off
+    args: [[[503, null], [503, null], [503, null], [200, null]], 10]
+    expected: ["ok", 3.5]
+  - name: a retry-after past the deadline
+    args: [[[429, 12], [200, null]], 10]
+    expected: ["gave up", 0]
+  - name: mixed waits that end exactly on the deadline
+    args: [[[503, null], [429, 2], [503, null], [200, null]], 4.5]
+    expected: ["ok", 4.5]
+  - name: waits are capped at 8 seconds
+    args: [[[500, null], [500, null], [500, null], [500, null], [500, null], [500, null], [500, null], [500, null], [500, null]], 40]
+    expected: ["gave up", 39.5]
+  hints:
+  - A reply's second item is the retry-after header. When it is there, the server has told you how long to wait, so use it instead of the backoff.
+  - A 400 or 401 will fail the same way on every try, so return at once.
+  - Compare waited + wait with the deadline before you add the wait. Equal is still allowed.
+  solution: |-
+    def retry_plan(replies, deadline):
+        waited = 0
+        for attempt, (status, retry_after) in enumerate(replies):
+            if status == 200:
+                return ["ok", waited]
+            if not (status == 429 or status >= 500):
+                return [f"failed {status}", waited]
+            wait = retry_after
+            if wait is None:
+                wait = min(0.5 * 2 ** attempt, 8)
+            if waited + wait > deadline:
+                return ["gave up", waited]
+            waited += wait
+        return ["gave up", waited]

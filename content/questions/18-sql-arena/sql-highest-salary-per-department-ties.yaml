@@ -1,0 +1,297 @@
+slug: sql-highest-salary-per-department-ties
+lc: 9340
+citadel_id: sql_dbms
+brick_layer: 4
+runner_type: sql_sqlite
+schema_sql: |-
+  CREATE TABLE departments (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL
+  );
+  CREATE TABLE staff (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      salary INTEGER,
+      dept_id INTEGER
+  );
+seed_sql: |-
+  INSERT INTO departments (id, name) VALUES
+    (1, 'Kitchen'), (2, 'Front Desk'), (3, 'Delivery'), (4, 'Pastry');
+  INSERT INTO staff (id, name, salary, dept_id) VALUES
+    (1, 'Anil', 52000, 1), (2, 'Bela', 61000, 1), (3, 'Chen', 61000, 1),
+    (4, 'Dara', 48000, 2), (5, 'Eshan', 52000, 2),
+    (6, 'Farah', 39000, 3), (7, 'Gopal', NULL, 3),
+    (8, 'Hana', 70000, NULL);
+hidden_seeds:
+- |-
+  INSERT INTO departments (id, name) VALUES (5, 'Empty'), (6, 'Solo'), (7, 'Unpaid');
+  INSERT INTO staff (id, name, salary, dept_id) VALUES
+    (9, 'Ira', 45000, 6), (10, 'Jo', NULL, 7), (11, 'Kim', 45000, 6), (12, 'Lu', 44000, 6);
+concept:
+  problem_it_solves: You need every person who earns the top salary in their own department. When two
+    people share the top salary, both must be listed.
+  brute_force: Group by department, take `MAX(salary)` and also select the name. The engine has to pick
+    one name per group, so one of two tied people silently disappears, and PostgreSQL rejects the query
+    outright.
+  brute_force_complexity: O(N) for the grouping, but the answer is wrong whenever there is a tie.
+  key_insight: Find the top salary per department first, then keep every row whose salary equals the
+    top salary of its own department. Comparing rows to a number keeps all ties.
+  real_world: Payroll reviews, "best seller per category" reports and "latest event per device" lookups
+    all need every row that matches the group's maximum, not one arbitrary row.
+statement:
+  clean: |
+    `departments(id, name)` lists the teams of a small business. `staff(id, name, salary, dept_id)` lists the people, and `dept_id` points to a department.
+
+    Find the highest salary per department and return every employee who earns it. When two people in the same department share the top salary, return both. Departments with no staff do not appear. A person with no department (`dept_id` is `NULL`) or no recorded salary (`salary` is `NULL`) is never a top earner.
+
+    Return the columns `department`, `employee` and `salary`, ordered by `department`, then by `employee`.
+  oa_story: |
+    **Ladle & Loaf Bakery: year-end bonus list**
+
+    The owner gives a bonus to whoever is paid the most in each team. Last year the list was built with a quick query, and one of two equally paid bakers never got a bonus.
+
+    Build the list again so that a shared top salary gives a bonus to everyone who shares it.
+  trigger_keywords:
+  - highest salary per department
+  - share the top salary
+  - departments
+  examples:
+  - input: 'staff: (Ivy, 50, Kitchen), (Jai, 50, Kitchen), (Kim, 40, Kitchen)'
+    output: Kitchen | Ivy | 50 and Kitchen | Jai | 50
+    explanation: Ivy and Jai share the top salary, so both are returned.
+  - input: 'staff: (Lou, 30, Delivery), (Mo, NULL, Delivery)'
+    output: Delivery | Lou | 30
+    explanation: '`MAX` ignores `NULL`, and `NULL = 30` is never true, so Mo is not a top earner.'
+  constraints:
+  - staff holds between 0 and 10^5 rows
+  - dept_id and salary may be NULL
+constraint_quiz:
+  prompt: 'A query uses `GROUP BY d.name` and selects `s.name, MAX(s.salary)`. Two people in Kitchen earn
+    61000. What happens?'
+  options:
+  - SQLite returns one of the two names and drops the other; PostgreSQL rejects the query
+  - Both names are returned, one row each
+  - The query returns 61000 twice with no names
+  - Kitchen is left out because of the tie
+  answer: 0
+  explanation: A group becomes one row. `s.name` is not grouped or aggregated, so SQLite picks one value
+    for it and PostgreSQL raises an error. Either way the tie is lost.
+pattern_quiz:
+  prompt: Which shape keeps every tied top earner?
+  options:
+  - Keep rows where `salary` equals the department's `MAX(salary)`, found with a correlated subquery
+  - '`GROUP BY dept_id` with `MAX(salary)` and the name in the select list'
+  - '`ORDER BY salary DESC LIMIT 1`'
+  - '`salary IN (SELECT MAX(salary) FROM staff GROUP BY dept_id)`'
+  answer: 0
+  explanation: Comparing each row with its own department's maximum keeps every tie. The `IN` list forgets
+    which department each maximum came from, so a 52000 in Kitchen matches the Front Desk maximum.
+function:
+  name: execute_sql
+  params: []
+starter_code: |
+  -- Return every top earner per department, ties included
+  SELECT d.name AS department,
+         s.name AS employee,
+         s.salary
+  FROM staff s
+  JOIN departments d ON d.id = s.dept_id
+  ORDER BY d.name, s.name;
+tests:
+- args: []
+  expected:
+  - - Delivery
+    - Farah
+    - 39000
+  - - Front Desk
+    - Eshan
+    - 52000
+  - - Kitchen
+    - Bela
+    - 61000
+  - - Kitchen
+    - Chen
+    - 61000
+  note: Bela and Chen tie in Kitchen; Anil's 52000 is the Front Desk top, not Kitchen's; Gopal (NULL salary),
+    Hana (no department) and the empty Pastry team stay out
+- args: []
+  expected: null
+  note: Reference verification
+- args: []
+  expected: null
+  note: Consistency check
+visualize_test: 0
+drills:
+- title: Top salary of each department
+  skill: setup
+  goal: Compute one maximum per department with GROUP BY.
+  instructions: |
+    Return `dept_id` and `MAX(salary) AS top_salary` for every department that has staff with a department, ordered by `dept_id`. This is the number every row is later compared with.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT dept_id, MAX(salary) AS top_salary
+    FROM staff
+    GROUP BY dept_id
+    ORDER BY dept_id;
+  tests:
+  - args: []
+    expected:
+    - - 1
+      - 61000
+    - - 2
+      - 52000
+    - - 3
+      - 39000
+  solution: |
+    SELECT dept_id, MAX(salary) AS top_salary
+    FROM staff
+    WHERE dept_id IS NOT NULL
+    GROUP BY dept_id
+    ORDER BY dept_id;
+  hint: '`GROUP BY` puts all `NULL` department ids in one group of their own. Filter them out first.'
+- title: Compare each row with its own department
+  skill: core
+  goal: Use a correlated subquery that reads the outer row's department.
+  instructions: |
+    Return `name` and `salary` from `staff` for rows whose salary equals the top salary of their own department, ordered by `name`. The inner query must use the outer row's `dept_id`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT s.name, s.salary
+    FROM staff s
+    ORDER BY s.name;
+  tests:
+  - args: []
+    expected:
+    - - Bela
+      - 61000
+    - - Chen
+      - 61000
+    - - Eshan
+      - 52000
+    - - Farah
+      - 39000
+  solution: |
+    SELECT s.name, s.salary
+    FROM staff s
+    WHERE s.salary = (SELECT MAX(s2.salary) FROM staff s2 WHERE s2.dept_id = s.dept_id)
+    ORDER BY s.name;
+  hint: Hana has no department. `s2.dept_id = NULL` matches no row, the inner `MAX` is `NULL`, and her
+    comparison is never true.
+- title: Ranking keeps ties too
+  skill: edge
+  goal: Get the same answer with RANK, which gives tied rows the same rank.
+  instructions: |
+    Rank people inside each department by salary, highest first, and keep rank 1. Sort the ranking with `ORDER BY s.salary DESC NULLS FIRST`, which is PostgreSQL's default for a descending sort (SQLite puts `NULL` last unless told), so a missing salary would rank first. Leave out people with no salary. Return `department`, `employee` and `salary` ordered by `department`, then `employee`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT department, employee, salary
+    FROM (
+      SELECT d.name AS department, s.name AS employee, s.salary,
+             ROW_NUMBER() OVER (PARTITION BY s.dept_id ORDER BY s.salary DESC NULLS FIRST) AS rnk
+      FROM staff s
+      JOIN departments d ON d.id = s.dept_id
+    ) ranked
+    WHERE rnk = 1
+    ORDER BY department, employee;
+  tests:
+  - args: []
+    expected:
+    - - Delivery
+      - Farah
+      - 39000
+    - - Front Desk
+      - Eshan
+      - 52000
+    - - Kitchen
+      - Bela
+      - 61000
+    - - Kitchen
+      - Chen
+      - 61000
+  solution: |
+    SELECT department, employee, salary
+    FROM (
+      SELECT d.name AS department, s.name AS employee, s.salary,
+             RANK() OVER (PARTITION BY s.dept_id ORDER BY s.salary DESC NULLS FIRST) AS rnk
+      FROM staff s
+      JOIN departments d ON d.id = s.dept_id
+      WHERE s.salary IS NOT NULL
+    ) ranked
+    WHERE rnk = 1
+    ORDER BY department, employee;
+  hint: '`ROW_NUMBER` gives tied rows different numbers, so one of them loses. `RANK` gives them the same
+    number.'
+hints:
+- One department can have more than one top earner. Which comparison keeps all of them?
+- Work out the top salary of each department, then test every row against the top salary of its own
+  department.
+- '`WHERE s.salary = (SELECT MAX(s2.salary) FROM staff s2 WHERE s2.dept_id = s.dept_id)` compares each
+  row with its own department.'
+solution:
+  code: |
+    SELECT d.name AS department, s.name AS employee, s.salary
+    FROM staff s
+    JOIN departments d ON d.id = s.dept_id
+    WHERE s.salary = (SELECT MAX(s2.salary) FROM staff s2 WHERE s2.dept_id = s.dept_id)
+    ORDER BY d.name, s.name;
+  explanation: |
+    The inner query reads the outer row's `dept_id` and returns that department's top salary. The outer `WHERE` keeps every row equal to it, so two people who share the top salary both stay.
+
+    The join to `departments` drops staff with no department and never produces an empty department. `MAX` skips `NULL` salaries, and `NULL = 61000` is unknown, so a missing salary is never a match.
+
+    The same answer with a window function is `RANK() OVER (PARTITION BY dept_id ORDER BY salary DESC) = 1`, after `WHERE salary IS NOT NULL`. The filter matters on PostgreSQL, which sorts `NULL` first in a descending order, so a missing salary would otherwise rank first. Both forms then give the same rows on SQLite and PostgreSQL.
+  time: O(N log N) with an index on (dept_id, salary), one probe per row; O(N^2) without one
+  space: O(D) for D department maximums
+pitch_script: |
+  **(Clarify)** "Every top earner per department, ties included, and people with no department or no salary are out."
+
+  **(Basement Insight)** "Grouping by department with the name in the select list loses a tie, because a group is one row. I compare each row with its department's maximum instead."
+
+  **(Solution)** "A correlated subquery returns the department's maximum, and the outer query keeps every row equal to it. `RANK() = 1` over the non-`NULL` salaries is the window version."
+
+  **(Complexity)** "One pass plus one index probe per row when `(dept_id, salary)` is indexed."
+twist:
+  lc: 9341
+  title: Top Two Salary Levels per Department
+  why: Ask for the two highest salary levels instead of one. `DENSE_RANK() <= 2` handles it, because tied
+    people share a level and the next level is not skipped.
+viz:
+  title: Top earner per department
+  type: sql_pipeline
+stories:
+- id: tie-bug
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: One of Two Tied Bakers Lost the Bonus
+  context: A bonus list grouped staff by team and selected the name next to `MAX(salary)`.
+  trap: Two bakers had the same top salary. The engine returned one name for the group.
+  resolution: The query was rewritten to keep every row equal to the team's maximum.
+  takeaway: A group is one row. Comparing rows with the maximum keeps all ties.
+- id: tie-in-list
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: A Maximum From Another Team
+  context: A report kept people whose salary was in the list of team maximums.
+  trap: A cook earning the same as the top front-desk clerk was reported as a Kitchen top earner.
+  resolution: The subquery was tied to the row's own department.
+  takeaway: An `IN` list of maximums forgets which group each number came from.
+- id: tie-rank
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: One Query for "Top per Group" Everywhere
+  context: A shop needed the best-selling item per category, with ties.
+  trap: Each report had its own fragile workaround.
+  resolution: The team used one pattern, `RANK() = 1` or "equals the group maximum", for all of them.
+  takeaway: Name the pattern once and reuse it.
+complexity_story:
+  trigger: staff holds between 0 and 10^5 rows
+  title: Why the group maximum is found per department
+  summary: The correlated subquery is one index probe per row when `(dept_id, salary)` is indexed, so
+    10^5 staff rows cost about 10^5 short lookups.
+  rule: Compare each row with its own group's maximum, never with a list of every group's maximum.

@@ -9,12 +9,13 @@ fast_track: true
 position: 1
 minutes: 7
 prereqs: [genai-m0-what-an-llm-does]
+as_of: "2026-12"
 sources:
-- title: OpenAI tokenizer (rule of thumb for English token counts)
-  url: https://platform.openai.com/tokenizer
-- title: Petrov et al., "Language Model Tokenizers Introduce Unfairness Between Languages" (2023)
+- title: 'OpenAI Help Center, "What are tokens?" (rule of thumb for English token counts) (read 17 Dec 2026)'
+  url: https://help.openai.com/en/articles/4936856-what-are-tokens-and-how-to-count-them
+- title: 'Petrov et al., "Language Model Tokenizers Introduce Unfairness Between Languages" (2023) (read 17 Dec 2026)'
   url: https://arxiv.org/abs/2305.15425
-- title: Andrej Karpathy, "Let's build the GPT Tokenizer"
+- title: 'Andrej Karpathy, "Let''s build the GPT Tokenizer" (read 17 Dec 2026)'
   url: https://www.youtube.com/watch?v=zduSFxRajkE
 
 question: Why do AI APIs charge "per token" instead of per word, and why can the same message cost more in Hindi than in English?
@@ -116,12 +117,12 @@ deck:
     answer: Take real or representative messages in each language, run them through the provider's tokenizer, compare average tokens per message, and feed those numbers into your cost model and limits.
 
 resources:
-- title: Tiktokenizer (see text split into tokens)
+- title: 'Tiktokenizer (see text split into tokens) (read 17 Dec 2026)'
   url: https://tiktokenizer.vercel.app/
   kind: tool
   level: beginner
   minutes: 5
-- title: Andrej Karpathy, "Let's build the GPT Tokenizer"
+- title: 'Andrej Karpathy, "Let''s build the GPT Tokenizer" (read 17 Dec 2026)'
   url: https://www.youtube.com/watch?v=zduSFxRajkE
   kind: video
   level: advanced
@@ -136,3 +137,115 @@ deeper:
     The most common neighbouring pair is `l o`, so merge it into a new token `lo`. Now `lo w` is the most common pair, so merge it into `low`. The text is now `low _ low _ low e r`.
 
     One more merge, `e r` into `er`, gives `low _ low _ low er`: 7 tokens instead of 13. Real tokenizers run tens of thousands of merges over huge amounts of text.
+format: v3.1
+worked_scenario:
+  domain: multilingual support bot bill
+  story:
+    label: illustrative
+    text: |-
+      Take the team from this lesson's story, whose bill jumped after a launch in a new country. Here the same short reply is counted in English and in Spanish.
+
+      The tokenizer is a toy with a tiny English vocabulary, so the gap is much bigger than a real one. The price is made up.
+  goal: Count the tokens in the same reply in two languages, and what a million of each would cost.
+  code: |-
+    # Toy vocabulary: pieces learned mostly from English text.
+    VOCAB = {"Your", " order", " has", " ship", "ped", " ya"}
+    LONGEST = 6      # the longest piece in VOCAB
+    PRICE_PER_M = 3  # made-up $ per million tokens, in or out
+
+    def tokenize(text):
+        tokens, i = [], 0
+        while i < len(text):
+            end = min(len(text), i + LONGEST)
+            while end > i + 1 and text[i:end] not in VOCAB:
+                end -= 1
+            piece = text[i:end]
+            if piece in VOCAB:
+                tokens.append(piece)
+            else:  # unknown: one token per UTF-8 byte
+                tokens += [f"<{b:02x}>" for b in piece.encode()]
+            i = end
+        return tokens
+
+    def main():
+        english = tokenize("Your order has shipped")
+        spanish = tokenize("Tu pedido ya salió")
+        # a million replies of n tokens is n million tokens
+        costs = [len(t) * PRICE_PER_M for t in (english, spanish)]
+        return [len(english), len(spanish), costs]
+  walkthrough:
+  - line: 10
+    note: The tokenizer tries the longest piece first, up to 6 characters, and shortens it until the piece is in the vocabulary.
+  - line: 13
+    note: A known piece becomes one token. " shipped" is not in the vocabulary, so it splits into " ship" and "ped".
+  - line: 15
+    note: An unknown character costs one token per byte. "ó" is 2 bytes in UTF-8, so it becomes 2 tokens.
+  - line: 21
+    note: 'The English reply is 5 tokens: "Your", " order", " has", " ship" and "ped". Watch tokens grow one piece at a time.'
+  - line: 22
+    note: The Spanish reply is 15 tokens. Only " ya" and "ped" match, and "ped" is just the start of "pedido".
+  - line: 24
+    note: A million replies cost $15 in English and $45 in Spanish at the made-up price. Budget per language, not one number.
+practice_scenario:
+  domain: product search tokenizer
+  story:
+    label: illustrative
+    text: |-
+      A shop's search box splits queries with byte-pair encoding. The merges were learned from product names, and some queries came out split in odd places.
+
+      Write the function that applies the learned merges to a query, in order.
+  task: |-
+    Write `apply_merges(text, merges)`. Start with one piece per character of `text`.
+
+    `merges` is a list of `[left, right]` pairs, in the order they were learned. For each pair, go through the pieces from left to right and join every place where `left` is followed by `right` into one piece.
+
+    A joined piece is not checked again for the same pair. Return the list of pieces.
+  function:
+    name: apply_merges
+    params: [text, merges]
+  starter: |-
+    def apply_merges(text, merges):
+        pieces = list(text)
+        for left, right in merges:
+            for i in range(len(pieces) - 1):
+                if pieces[i] == left and pieces[i + 1] == right:
+                    pieces[i:i + 2] = [left + right]
+                    break
+        return pieces
+  tests:
+  - name: merges build a whole word
+    args: ["lower", [["l", "o"], ["lo", "w"], ["e", "r"]]]
+    expected: ["low", "er"]
+  - name: every match of a pair is joined
+    args: ["banana", [["a", "n"]]]
+    expected: ["b", "an", "an", "a"]
+  - name: matches do not overlap
+    args: ["aaa", [["a", "a"]]]
+    expected: ["aa", "a"]
+  - name: an earlier merge wins
+    args: ["abc", [["b", "c"], ["a", "b"]]]
+    expected: ["a", "bc"]
+  - name: unknown characters stay single
+    args: ["naïve", [["n", "a"]]]
+    expected: ["na", "ï", "v", "e"]
+  - name: empty text has no pieces
+    args: ["", [["a", "b"]]]
+    expected: []
+  hints:
+  - Build a new list for each merge instead of changing the list you are walking through.
+  - When the pair matches at position i, add the joined piece and jump ahead by 2. Otherwise add pieces[i] and move on by 1.
+  - The order of `merges` matters. Apply them one after another, each to the result of the one before.
+  solution: |-
+    def apply_merges(text, merges):
+        pieces = list(text)
+        for left, right in merges:
+            merged, i = [], 0
+            while i < len(pieces):
+                if pieces[i:i + 2] == [left, right]:
+                    merged.append(left + right)
+                    i += 2
+                else:
+                    merged.append(pieces[i])
+                    i += 1
+            pieces = merged
+        return pieces

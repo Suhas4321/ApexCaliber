@@ -8,9 +8,14 @@ level: advanced
 position: 2
 minutes: 7
 prereqs: [dbms-m8-replication]
+as_of: "2026-12"
 sources:
-- title: PostgreSQL docs, "Table Partitioning"
+- title: 'PostgreSQL docs, "Table Partitioning" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/ddl-partitioning.html
+- title: 'PostgreSQL docs, "CREATE TABLE" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/sql-createtable.html
+- title: 'PostgreSQL docs, "UPDATE" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/sql-update.html
 
 question: "An audit log table has grown to two billion rows, and deleting last year's logs takes hours and bloats the table. How can one table feel small without leaving one database server?"
 
@@ -20,7 +25,7 @@ idea:
 
     PostgreSQL routes every inserted row into the matching child partition. The parent holds no rows of its own.
 
-    Two gains follow. **Partition pruning** skips partitions that cannot match a `WHERE` filter, and dropping an old partition removes millions of rows instantly without `VACUUM` bloat.
+    Two gains follow. **Partition pruning** skips partitions that cannot match a `WHERE` filter, and dropping an old partition is far faster than a bulk `DELETE` and avoids its `VACUUM` overhead.
   figure:
     kind: schema
     alt: "Virtual parent table events with id, created_at and kind, backed by three child partition tables events_2025, events_2026 and events_2027."
@@ -98,7 +103,7 @@ visual:
     - "`TRUNCATE events`"
     - "`DROP TABLE events_2024` or `ALTER TABLE events DETACH PARTITION events_2024`"
     answer: 2
-    reveal: "Dropping or detaching a whole partition removes that child table in one metadata step with no row-by-row `VACUUM` cleanup. `TRUNCATE events` would wipe every year."
+    reveal: "Dropping or detaching a whole partition is far faster than a bulk `DELETE` and avoids its `VACUUM` overhead. `TRUNCATE events` would wipe every year."
 
 real_life:
   use: |-
@@ -110,7 +115,7 @@ real_life:
     text: |-
       A billing service ran a nightly `DELETE` to purge logs older than 90 days. Each run took hours and left heavy bloat for autovacuum.
 
-      Moving to daily range partitions turned cleanup into one `DROP TABLE` per old day. Cleanup finished in milliseconds with zero bloat.
+      Moving to daily range partitions turned cleanup into one `DROP TABLE` per old day. Cleanup became far faster and left no bloat for autovacuum.
 
 engineer_note: Say "partitioning splits one large table on one server by range, list or hash; queries on the partition key prune other partitions, and old data drops in one step."
 
@@ -136,7 +141,7 @@ deck:
   weak: Splitting a table to make it faster.
   s15: "Partitioning splits one logical table into smaller physical child tables on one server. It speeds up queries via partition pruning and lets you drop old data cheaply."
   s45: |-
-    You declare a virtual parent table with a partition method—range, list or hash—and PostgreSQL routes rows to child partitions by the partition key. Queries filtering on that key prune unrelated partitions from the plan, and hot indexes stay smaller in memory. Dropping or detaching an old partition removes millions of rows instantly without VACUUM bloat. It only pays off once tables grow huge.
+    You declare a virtual parent table with a partition method—range, list or hash—and PostgreSQL routes rows to child partitions by the partition key. Queries filtering on that key prune unrelated partitions from the plan, and the heavily used parts of indexes are more likely to fit in memory. Dropping or detaching an old partition is far faster than a bulk DELETE and avoids its VACUUM overhead. It only pays off once tables grow huge.
   followup:
     question: Does partitioning move data to other database servers?
     answer: No. Declarative partitions live on the same PostgreSQL server. Spreading data across separate servers is sharding, which the next lesson covers.
@@ -145,14 +150,115 @@ deck:
   weak: It takes more setup.
   s15: "Unique constraints must include the partition key, queries without the key scan every partition, and too many partitions slow planning."
   s45: |-
-    Because uniqueness is enforced per child partition, every primary key or unique index on the parent must include all partition key columns. Queries that filter on other columns cannot prune, so they visit every partition and can run slower than on one unpartitioned table. Having thousands of partitions also adds planner overhead and locks, so choose coarse buckets like months rather than tiny ones.
+    Because uniqueness is enforced per child partition, every primary key or unique index on the parent must include all partition key columns. Queries that filter on other columns cannot prune, so they visit every partition and can run slower than on one unpartitioned table. Too many partitions also mean longer planning and more memory use, so choose coarse buckets like months rather than tiny ones.
   followup:
     question: What does updating a row's partition key do in PostgreSQL?
     answer: PostgreSQL moves the row from the old child partition to the new matching partition automatically, which costs a delete plus an insert.
 
 resources:
-- title: PostgreSQL docs, "Table Partitioning"
+- title: 'PostgreSQL docs, "Table Partitioning" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/ddl-partitioning.html
   kind: docs
   level: advanced
   minutes: 25
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: audit log
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's audit log, split by range on `created_at` into one partition per year. The program routes rows, picks the partitions a date filter can touch, and drops last year's partition.
+
+      It is a small model of PostgreSQL's rules, not its code: a range takes its lower bound and leaves out its upper bound. The rows are made up.
+  goal: "Route rows to yearly partitions, prune for a date filter, and drop a whole year at once."
+  code: |-
+    PARTS = {"events_2025": ["2025-01-01", "2026-01-01"],
+             "events_2026": ["2026-01-01", "2027-01-01"],
+             "events_2027": ["2027-01-01", "2028-01-01"]}
+
+    def route(day):
+        for name, (low, high) in PARTS.items():
+            if low <= day < high:
+                return name
+        raise ValueError("no partition for " + day)
+
+    def prune(start, end):
+        """Partitions a filter start <= day < end can touch."""
+        return [name for name, (low, high) in PARTS.items()
+                if low < end and start < high]
+
+    def main():
+        rows = {name: [] for name in PARTS}
+        for day in ["2025-06-30", "2025-12-31", "2026-01-01",
+                    "2026-03-14", "2027-02-02"]:
+            rows[route(day)].append(day)
+        march = prune("2026-03-01", "2026-04-01")
+        year_end = prune("2025-12-01", "2026-02-01")
+        dropped = len(rows.pop("events_2025"))
+        try:
+            route("2028-01-05")
+            missing = "routed"
+        except ValueError as err:
+            missing = str(err)
+        return [rows, march, year_end, dropped, missing]
+  walkthrough:
+  - line: 7
+    note: "The row goes to the one partition whose range holds its date: lower bound in, upper bound out. So 1 January 2026 is in events_2026."
+  - line: 14
+    note: "Pruning keeps a partition only if its range overlaps the filter. The others are never read."
+  - line: 21
+    note: "A March 2026 filter touches one partition."
+  - line: 22
+    note: "A filter across New Year touches two."
+  - line: 23
+    note: "Dropping the 2025 partition removes its 2 rows in one step, with no row-by-row DELETE."
+  - line: 28
+    note: "A date past the last range has nowhere to go. PostgreSQL reports an error unless the table has a DEFAULT partition, which takes such rows."
+practice_scenario:
+  domain: ride app trips
+  story:
+    label: illustrative
+    text: |-
+      A ride app splits its trips table by hash on `rider_id` into 4 partitions. Support wants to know which partition holds a rider's trips, so they can read just that one.
+
+      The team's helper used the rider id's last digit, which does not match the modulus of 4.
+  task: |-
+    Write `hash_partition(rider_ids, modulus)`. As in PostgreSQL's hash partitioning, a row goes to the partition whose remainder equals its hash modulo `modulus`.
+
+    Use the rider id itself as the hash (a made-up stand-in for PostgreSQL's hash function). Return a list of `modulus` lists, where list `r` holds the ids with remainder `r`, in the order given.
+  function:
+    name: hash_partition
+    params: [rider_ids, modulus]
+  starter: |-
+    def hash_partition(rider_ids, modulus):
+        parts = [[] for _ in range(modulus)]
+        for rider in rider_ids:
+            parts[rider % 10 % modulus].append(rider)
+        return parts
+  tests:
+  - name: "small ids spread over 4"
+    args: [[1, 2, 3, 4, 5], 4]
+    expected: [[4], [1, 5], [2], [3]]
+  - name: "ids past 10 use the whole id"
+    args: [[12, 16, 22], 4]
+    expected: [[12, 16], [], [22], []]
+  - name: "one partition holds everything"
+    args: [[7, 8], 1]
+    expected: [[7, 8]]
+  - name: "no riders"
+    args: [[], 3]
+    expected: [[], [], []]
+  - name: "order is kept inside a partition"
+    args: [[9, 3, 6], 3]
+    expected: [[9, 3, 6], [], []]
+  hints:
+  - "PostgreSQL's hash partition rule is the remainder of the hash divided by the modulus."
+  - "Taking the last digit first throws away part of the id, so 16 lands in partition 2 instead of 0."
+  solution: |-
+    def hash_partition(rider_ids, modulus):
+        parts = [[] for _ in range(modulus)]
+        for rider in rider_ids:
+            parts[rider % modulus].append(rider)
+        return parts

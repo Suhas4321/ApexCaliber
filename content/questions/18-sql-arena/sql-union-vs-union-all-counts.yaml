@@ -1,0 +1,256 @@
+slug: sql-union-vs-union-all-counts
+lc: 9352
+citadel_id: sql_dbms
+brick_layer: 3
+runner_type: sql_sqlite
+schema_sql: |-
+  CREATE TABLE web_signups (
+      id INTEGER PRIMARY KEY,
+      email TEXT
+  );
+  CREATE TABLE event_signups (
+      id INTEGER PRIMARY KEY,
+      email TEXT
+  );
+seed_sql: |-
+  INSERT INTO web_signups (id, email) VALUES
+    (1, 'ana@example.com'), (2, 'raj@example.org'), (3, 'ana@example.com'), (4, 'lee@example.net');
+  INSERT INTO event_signups (id, email) VALUES
+    (1, 'raj@example.org'), (2, 'mo@example.com'), (3, NULL);
+hidden_seeds:
+- |-
+  INSERT INTO web_signups (id, email) VALUES (5, 'zed@example.com'), (6, NULL), (7, 'raj@example.org');
+  INSERT INTO event_signups (id, email) VALUES (4, 'zed@example.com');
+concept:
+  problem_it_solves: Two tables hold the same kind of row. You need two different counts from them, the
+    number of rows in total and the number of different values.
+  brute_force: Use `UNION` for both counts, or `UNION ALL` for both. `UNION` removes repeats, so it undercounts
+    the forms; `UNION ALL` keeps repeats, so it overcounts the people.
+  brute_force_complexity: O(N) either way, but one of the two numbers is wrong.
+  key_insight: '`UNION ALL` stacks the rows as they are. `UNION` also removes duplicate rows, both across
+    the two tables and inside each one, and it keeps one `NULL` row. Pick the operator for the question
+    you are asking.'
+  real_world: Merging leads from two sources, combining logs from two services, or counting customers
+    across an old and a new system.
+statement:
+  clean: |
+    A community radio station collects sign-ups in `web_signups(id, email)` and on paper at events, typed into `event_signups(id, email)`. The same person can sign up in both places, or twice in one place. A paper form with no readable address has `email` `NULL`.
+
+    Return one row with two counts. `signups` is the number of forms in both tables together, so every row counts once: this is a `UNION ALL` count. `people` is the number of different email addresses across both tables: this is a `UNION` count, and a missing address (`NULL`) is not a person.
+
+    Return the columns `signups` and `people`.
+  oa_story: |
+    **Harbour Wave Radio: sponsor report**
+
+    The sponsor asked two questions: how many sign-up forms did the station collect, and how many different people does that reach? Last month's report gave the same number for both.
+
+    Produce both numbers from the two sign-up tables.
+  trigger_keywords:
+  - UNION ALL
+  - UNION
+  - signups
+  examples:
+  - input: 'web: a@example.com, a@example.com; event: a@example.com'
+    output: 3 | 1
+    explanation: Three forms, one person. `UNION` also removes the repeat inside the web table.
+  - input: 'web: a@example.com; event: NULL'
+    output: 2 | 1
+    explanation: The blank form counts as a sign-up but not as a person.
+  constraints:
+  - each table holds between 0 and 10^5 rows
+  - email may be NULL
+constraint_quiz:
+  prompt: '`web_signups` holds `ana@example.com` twice and `event_signups` does not hold it at all. How
+    many `ana@example.com` rows does `web UNION event` return?'
+  options:
+  - One, because UNION removes duplicates inside each input too
+  - Two, because UNION only removes rows that appear in both inputs
+  - Zero
+  - Three
+  answer: 0
+  explanation: '`UNION` removes every duplicate row of the combined result, wherever it came from. It
+    is not an intersection.'
+pattern_quiz:
+  prompt: Which pair of expressions gives the form count and the person count?
+  options:
+  - '`COUNT(*)` over a `UNION ALL`, and `COUNT(email)` over a `UNION`'
+  - '`COUNT(*)` over a `UNION`, twice'
+  - '`COUNT(*)` over a `UNION ALL`, twice'
+  - '`COUNT(*)` over an `INTERSECT`'
+  answer: 0
+  explanation: '`UNION ALL` keeps every form. `UNION` keeps one row per address, including one `NULL`
+    row, and `COUNT(email)` skips that `NULL`.'
+function:
+  name: execute_sql
+  params: []
+starter_code: |
+  -- Forms in total, and different people
+  SELECT
+    (SELECT COUNT(*) FROM web_signups) AS signups,
+    (SELECT COUNT(*) FROM event_signups) AS people;
+tests:
+- args: []
+  expected:
+  - - 7
+    - 4
+  note: 7 forms; ana twice on the web and raj in both places count once each as people; the NULL form
+    is not a person
+- args: []
+  expected: null
+  note: Reference verification
+- args: []
+  expected: null
+  note: Consistency check
+visualize_test: 0
+drills:
+- title: Stack both tables with UNION ALL
+  skill: setup
+  goal: Combine two tables without removing anything.
+  instructions: |
+    Return the `email` column of both tables stacked together with `UNION ALL`, ordered by `email`. Seven rows come back, including one `NULL`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT email FROM web_signups
+    UNION
+    SELECT email FROM event_signups
+    ORDER BY email;
+  tests:
+  - args: []
+    expected:
+    - - null
+    - - ana@example.com
+    - - ana@example.com
+    - - lee@example.net
+    - - mo@example.com
+    - - raj@example.org
+    - - raj@example.org
+  solution: |
+    SELECT email FROM web_signups
+    UNION ALL
+    SELECT email FROM event_signups
+    ORDER BY email;
+  hint: In SQLite, `NULL` sorts first in ascending order.
+- title: UNION removes every repeat
+  skill: core
+  goal: See that UNION removes repeats inside one input as well as across inputs.
+  instructions: |
+    Return the different emails of both tables with `UNION`, ordered by `email`. Five rows come back: four addresses and one `NULL`.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT email FROM web_signups
+    UNION ALL
+    SELECT email FROM event_signups
+    ORDER BY email;
+  tests:
+  - args: []
+    expected:
+    - - null
+    - - ana@example.com
+    - - lee@example.net
+    - - mo@example.com
+    - - raj@example.org
+  solution: |
+    SELECT email FROM web_signups
+    UNION
+    SELECT email FROM event_signups
+    ORDER BY email;
+  hint: '`UNION` treats two `NULL`s as the same row, so one `NULL` stays.'
+- title: Count people, not the blank row
+  skill: edge
+  goal: Count addresses with COUNT(column), which skips NULL.
+  instructions: |
+    Return the number of different addresses across both tables as `people`. Give the subquery in `FROM` an alias: PostgreSQL before version 16 requires one, and every engine accepts it.
+  function:
+    name: execute_sql
+    params: []
+  starter_code: |
+    SELECT COUNT(*) AS people
+    FROM (SELECT email FROM web_signups
+          UNION
+          SELECT email FROM event_signups) AS each_address;
+  tests:
+  - args: []
+    expected:
+    - - 4
+  solution: |
+    SELECT COUNT(email) AS people
+    FROM (SELECT email FROM web_signups
+          UNION
+          SELECT email FROM event_signups) AS each_address;
+  hint: '`COUNT(*)` counts the `NULL` row; `COUNT(email)` does not.'
+hints:
+- One number keeps every form and the other keeps each address once. Which set operator does each one
+  need?
+- Count rows over a `UNION ALL` for forms. Count non-`NULL` emails over a `UNION` for people.
+- '`SELECT (SELECT COUNT(*) FROM (... UNION ALL ...) a) AS signups, (SELECT COUNT(email) FROM (... UNION
+  ...) u) AS people`'
+solution:
+  code: |
+    SELECT
+      (SELECT COUNT(*)
+       FROM (SELECT email FROM web_signups
+             UNION ALL
+             SELECT email FROM event_signups) AS every_form) AS signups,
+      (SELECT COUNT(email)
+       FROM (SELECT email FROM web_signups
+             UNION
+             SELECT email FROM event_signups) AS each_address) AS people;
+  explanation: |
+    `UNION ALL` stacks the 4 web rows and the 3 event rows, so `COUNT(*)` gives 7 forms.
+
+    `UNION` removes duplicate rows from the whole combined result: the second `ana` from the web table and the `raj` that appears in both. It keeps one `NULL` row, because set operators treat `NULL`s as equal. `COUNT(email)` skips that row and gives 4 people.
+
+    Each derived table has an alias, which PostgreSQL before version 16 requires and every engine accepts. `COUNT(DISTINCT email)` over the `UNION ALL` gives the same 4.
+  time: O(N) for UNION ALL; O(N log N) or a hash pass for UNION
+  space: O(U) for U distinct emails in the UNION
+pitch_script: |
+  **(Clarify)** "Two numbers: every form, and every different address, where a blank address is not a person."
+
+  **(Basement Insight)** "`UNION ALL` keeps everything; `UNION` removes every repeat, inside each table too, and keeps one `NULL` row."
+
+  **(Solution)** "`COUNT(*)` over a `UNION ALL` for forms, and `COUNT(email)` over a `UNION` for people."
+
+  **(Complexity)** "`UNION ALL` is a plain append. `UNION` adds a sort or hash step to remove repeats."
+twist:
+  lc: 9353
+  title: People Who Signed Up in Both Places
+  why: Ask how many addresses appear in both tables. Swap `UNION` for `INTERSECT`, which keeps only rows
+    found in both inputs, and still count with `COUNT(email)`.
+viz:
+  title: Forms and people across two lists
+  type: sql_pipeline
+stories:
+- id: union-same-number
+  kind: production-bug
+  tag: ILLUSTRATIVE
+  title: Forms and People Were the Same Number
+  context: The sponsor report counted both numbers over `UNION ALL`.
+  trap: People who signed up twice were counted twice as people.
+  resolution: The person count switched to `UNION` with `COUNT(email)`.
+  takeaway: Decide whether repeats matter before you pick the operator.
+- id: union-null-person
+  kind: wrong-pattern
+  tag: ILLUSTRATIVE
+  title: A Blank Form Counted as a Listener
+  context: The person count used `COUNT(*)` over a `UNION`.
+  trap: '`UNION` kept one `NULL` row, and it was counted as a person.'
+  resolution: The query counted `email` instead.
+  takeaway: '`UNION` keeps one `NULL`; `COUNT(column)` skips it.'
+- id: union-all-speed
+  kind: architecture-win
+  tag: ILLUSTRATIVE
+  title: UNION ALL Where Repeats Cannot Happen
+  context: A nightly job combined two log tables that never share a row id.
+  trap: '`UNION` spent time sorting to remove repeats that could not exist.'
+  resolution: The job used `UNION ALL` and skipped the extra step.
+  takeaway: Use `UNION ALL` unless you need repeats removed.
+complexity_story:
+  trigger: each table holds between 0 and 10^5 rows
+  title: Why UNION costs more than UNION ALL
+  summary: '`UNION ALL` appends 2 x 10^5 rows as they are. `UNION` must also sort or hash them to find
+    repeats.'
+  rule: Use `UNION ALL` to count rows and `UNION` (or `COUNT(DISTINCT ...)`) to count different values.

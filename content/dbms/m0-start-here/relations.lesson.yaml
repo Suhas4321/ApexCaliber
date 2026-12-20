@@ -10,11 +10,14 @@ position: 3
 minutes: 7
 prereqs: [dbms-m0-tables-rows]
 legacy_ids: [db-key]
+as_of: "2026-12"
 sources:
-- title: PostgreSQL docs, "Foreign Keys" (tutorial)
+- title: 'PostgreSQL docs, "Foreign Keys" (tutorial) (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/tutorial-fk.html
-- title: PostgreSQL docs, "Constraints"
+- title: 'PostgreSQL docs, "Constraints" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/ddl-constraints.html
+- title: 'SQLite docs, "SQLite Foreign Key Support" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/foreignkeys.html
 
 question: "Asha places three orders. Should each order row store her name and email again? What happens the day she changes her email?"
 
@@ -150,13 +153,141 @@ deck:
     answer: The database can't check each id in a list, can't stop duplicates, and can't search it well. A join table gets all three.
 
 resources:
-- title: PostgreSQL docs, "Foreign Keys" (tutorial)
+- title: 'PostgreSQL docs, "Foreign Keys" (tutorial) (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/tutorial-fk.html
   kind: docs
   level: beginner
   minutes: 5
-- title: PostgreSQL docs, "Constraints"
+- title: 'PostgreSQL docs, "Constraints" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/ddl-constraints.html
   kind: docs
   level: builder
   minutes: 15
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: shop orders
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example: five orders, two of them Ben's, one a guest checkout with no customer.
+
+      Then someone inserts an order for customer 9, who doesn't exist. SQLite checks foreign keys only when the connection turns them on, so the program tries it both ways.
+  goal: Find Ben's orders through the foreign key, then see whether an order for customer 9 is saved with and without the check.
+  code: |-
+    import sqlite3
+
+    def setup(check_keys):
+        db = sqlite3.connect(":memory:")
+        if check_keys:
+            db.execute("PRAGMA foreign_keys = ON")
+        db.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY,"
+                   " name TEXT)")
+        db.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY,"
+                   " customer_id INTEGER REFERENCES customers(id),"
+                   " amount INTEGER)")
+        db.executemany("INSERT INTO customers VALUES (?, ?)",
+                       [(1, "Asha"), (2, "Ben"), (4, "Dev")])
+        db.executemany("INSERT INTO orders VALUES (?, ?, ?)",
+                       [(10, 1, 300), (11, 2, 150), (12, 2, 90),
+                        (13, None, 60), (14, 4, 200)])
+        return db
+
+    def add_order(db, row):
+        try:
+            db.execute("INSERT INTO orders VALUES (?, ?, ?)", row)
+            return "saved"
+        except sqlite3.IntegrityError:
+            return "refused"
+
+    def main():
+        db = setup(check_keys=True)
+        bens = [r[0] for r in db.execute(
+            "SELECT id FROM orders WHERE customer_id = 2")]
+        return [bens, add_order(db, (15, 9, 40)),
+                add_order(setup(check_keys=False), (15, 9, 40))]
+  walkthrough:
+  - line: 6
+    note: SQLite leaves foreign keys off by default, so a connection that wants the check turns them on first, before any transaction starts.
+  - line: 10
+    note: Each order holds only a customer's id. The `REFERENCES` clause makes `customer_id` a foreign key.
+  - line: 16
+    note: Order 13 is a guest checkout. Its `customer_id` is NULL, and a foreign key allows NULL.
+  - line: 30
+    note: With the check on, no customer 9 exists, so order 15 is refused. With it off, the same insert is saved.
+practice_scenario:
+  domain: course enrolments
+  story:
+    label: illustrative
+    text: |-
+      A coding school links students to courses. Students take many courses and courses have many students, so the links live in their own table.
+
+      Today that table takes any pair, even a course that doesn't exist or the same pair twice.
+  task: |-
+    Fix `enrol(pairs)`. Each pair is `[student_id, course_id]`. Make both columns foreign keys, make the pair together the primary key, and turn on foreign keys for the connection.
+
+    Insert the pairs in order and skip any the database refuses. Return `[saved, refused]`: how many rows the `enrolments` table ends with, and how many pairs were refused.
+  function:
+    name: enrol
+    params: [pairs]
+  starter: |-
+    import sqlite3
+
+    def enrol(pairs):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE students (id INTEGER PRIMARY KEY)")
+        db.execute("CREATE TABLE courses (id INTEGER PRIMARY KEY)")
+        db.executemany("INSERT INTO students VALUES (?)",
+                       [(1,), (2,)])
+        db.executemany("INSERT INTO courses VALUES (?)",
+                       [(10,), (11,)])
+        db.execute("CREATE TABLE enrolments (student_id INTEGER,"
+                   " course_id INTEGER)")
+        refused = 0
+        for pair in pairs:
+            db.execute("INSERT INTO enrolments VALUES (?, ?)", pair)
+        saved = db.execute("SELECT COUNT(*) FROM enrolments")
+        return [saved.fetchone()[0], refused]
+  tests:
+  - name: two students in two courses
+    args: [[[1, 10], [1, 11], [2, 10]]]
+    expected: [3, 0]
+  - name: the same pair twice
+    args: [[[1, 10], [1, 10]]]
+    expected: [1, 1]
+  - name: a student or course that doesn't exist
+    args: [[[2, 99], [9, 10], [2, 11]]]
+    expected: [1, 2]
+  - name: no pairs at all
+    args: [[]]
+    expected: [0, 0]
+  hints:
+  - Run `PRAGMA foreign_keys = ON` straight after `connect`, before any other statement.
+  - 'Add `REFERENCES students(id)` and `REFERENCES courses(id)` to the columns and end with `PRIMARY KEY (student_id, course_id)`.'
+  - Wrap the `INSERT` in `try` and count refusals in `except sqlite3.IntegrityError`.
+  solution: |-
+    import sqlite3
+
+    def enrol(pairs):
+        db = sqlite3.connect(":memory:")
+        db.execute("PRAGMA foreign_keys = ON")
+        db.execute("CREATE TABLE students (id INTEGER PRIMARY KEY)")
+        db.execute("CREATE TABLE courses (id INTEGER PRIMARY KEY)")
+        db.executemany("INSERT INTO students VALUES (?)",
+                       [(1,), (2,)])
+        db.executemany("INSERT INTO courses VALUES (?)",
+                       [(10,), (11,)])
+        db.execute("CREATE TABLE enrolments ("
+                   " student_id INTEGER REFERENCES students(id),"
+                   " course_id INTEGER REFERENCES courses(id),"
+                   " PRIMARY KEY (student_id, course_id))")
+        refused = 0
+        for pair in pairs:
+            try:
+                db.execute("INSERT INTO enrolments VALUES (?, ?)",
+                           pair)
+            except sqlite3.IntegrityError:
+                refused += 1
+        saved = db.execute("SELECT COUNT(*) FROM enrolments")
+        return [saved.fetchone()[0], refused]

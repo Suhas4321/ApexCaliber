@@ -8,13 +8,28 @@ level: advanced
 position: 4
 minutes: 8
 prereqs: [dbms-m5-composite-covering]
+as_of: "2026-12"
 sources:
-- title: PostgreSQL docs, "Index Types"
+- title: 'PostgreSQL docs, "Index Types" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/indexes-types.html
-- title: PostgreSQL docs, "Partial Indexes"
+- title: 'PostgreSQL docs, "Partial Indexes" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/indexes-partial.html
-- title: PostgreSQL docs, "Indexes on Expressions"
+- title: 'PostgreSQL docs, "Indexes on Expressions" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/indexes-expressional.html
+- title: 'SQLite docs, "EXPLAIN QUERY PLAN" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/eqp.html
+- title: 'PostgreSQL docs, "GIN Indexes" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/gin.html
+- title: 'PostgreSQL docs, "BRIN Indexes" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/brin.html
+- title: 'PostgreSQL docs, "GiST Indexes" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/gist.html
+- title: 'PostgreSQL docs, "CREATE INDEX" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/sql-createindex.html
+- title: 'SQLite docs, "Indexes On Expressions" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/expridx.html
+- title: 'SQLite docs, "Partial Indexes" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/partialindex.html
 
 question: "A tag filter asks for every post whose `tags` array contains 'postgres', and a log table with a billion rows is queried by date range. Would a plain B-tree be the right tool for both?"
 
@@ -24,7 +39,7 @@ idea:
 
     **GIN** indexes the items inside a value, such as array elements, `jsonb` keys or words in full text. **BRIN** stores a tiny summary for each block of pages, and suits huge tables where the column follows the physical order, such as a timestamp on an append-only log. **Hash** handles only equality.
 
-    Two tricks work on any type. A **partial index** covers only rows that match a condition. An **expression index** indexes a computed value such as `lower(email)`.
+    Two more tricks change what an index holds. A **partial index** covers only rows that match a condition. An **expression index** indexes a computed value such as `lower(email)`.
   figure:
     kind: table
     alt: "Table of index types and what each is good for: B-tree, hash, GIN, GiST, BRIN."
@@ -147,13 +162,122 @@ deck:
     answer: The index stores the computed result. The planner can use it only when the query's condition matches that expression.
 
 resources:
-- title: PostgreSQL docs, "Index Types"
+- title: 'PostgreSQL docs, "Index Types" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/indexes-types.html
   kind: docs
   level: advanced
   minutes: 12
-- title: PostgreSQL docs, "Partial Indexes"
+- title: 'PostgreSQL docs, "Partial Indexes" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/indexes-partial.html
   kind: docs
   level: advanced
   minutes: 8
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: user search and open orders
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's case-insensitive search: `WHERE lower(name) = 'n5'` on a table of users. A plain index on `name` exists, but it holds the original text.
+
+      Then a made-up orders table gets a partial index. About 2 percent of its orders are open, and only open orders are ever queried. SQLite supports both tricks, so the program asks SQLite for its plans.
+  goal: "Show that lower(name) skips a plain index until an expression index exists, and that a partial index serves only the rows it covers."
+  code: |-
+    import sqlite3
+
+    def plan(db, sql):
+        qp = db.execute("EXPLAIN QUERY PLAN " + sql)
+        words = next(qp)[3].replace("COVERING ", "").split()
+        if "INDEX" not in words:
+            return words[0]             # no named index
+        return words[0] + " " + words[words.index("INDEX") + 1]
+
+    def main():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY,"
+                   " name TEXT)")
+        db.execute("CREATE INDEX idx_name ON users (name)")
+        find = "SELECT id FROM users WHERE lower(name) = 'n5'"
+        before = plan(db, find)
+        db.execute("CREATE INDEX idx_lname ON users (lower(name))")
+        after = plan(db, find)
+        db.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY,"
+                   " customer TEXT, status TEXT)")
+        db.execute("CREATE INDEX idx_open ON orders (customer)"
+                   " WHERE status = 'open'")
+        ask = "SELECT id FROM orders WHERE customer = 'C7' AND "
+        hot = plan(db, ask + "status = 'open'")
+        cold = plan(db, ask + "status = 'done'")
+        return [[before, after], [hot, cold]]
+  walkthrough:
+  - line: 8
+    note: "Keep the first word (SCAN or SEARCH) and the index it names. Newer SQLite adds COVERING here, so drop it; the docs warn the format may change."
+  - line: 16
+    note: "The index on name is sorted by the stored text, and lower() changes it. So SQLite scans the table."
+  - line: 18
+    note: "The expression index stores lower(name), so the same query becomes a SEARCH using idx_lname."
+  - line: 22
+    note: "A partial index holds only rows that match its WHERE. Here that is the open orders, a small share of the table."
+  - line: 24
+    note: "A query that asks for open orders matches the index's condition, so SQLite can seek with idx_open."
+  - line: 25
+    note: "Done orders are not in the partial index, so it cannot answer for them. SQLite scans the table."
+practice_scenario:
+  domain: recipe site search
+  story:
+    label: illustrative
+    text: |-
+      A recipe site keeps a list of its indexes, each with the column or expression it holds and an optional condition. The team wants a quick check of whether a query can use any of them.
+
+      The first version only compared column names.
+  task: |-
+    Write `usable(indexes, query)`. Each index is `[key, where]`, and `query` is `[key, conditions]`.
+
+    A key is a column name such as `"title"` or an expression such as `"lower(title)"`. `where` is a condition string, or `None` for a full index. `conditions` is the list of extra conditions in the query.
+
+    Return the position of the first index the query can use, or `-1`. An index fits when its key equals the query's key exactly, and its `where` is `None` or is one of the query's conditions.
+
+    Real planners can also prove some conditions from others; this check does not.
+  function:
+    name: usable
+    params: [indexes, query]
+  starter: |-
+    def usable(indexes, query):
+        key, conditions = query
+        for i, (index_key, where) in enumerate(indexes):
+            if index_key in key:
+                return i
+        return -1
+  tests:
+  - name: "a plain column"
+    args: [[["title", null]], ["title", []]]
+    expected: 0
+  - name: "lower() needs the expression index"
+    args: [[["title", null], ["lower(title)", null]], ["lower(title)", []]]
+    expected: 1
+  - name: "no expression index"
+    args: [[["title", null]], ["lower(title)", []]]
+    expected: -1
+  - name: "a partial index whose condition is asked"
+    args: [[["author", "vegan = 1"]], ["author", ["vegan = 1"]]]
+    expected: 0
+  - name: "a partial index whose condition is missing"
+    args: [[["author", "vegan = 1"]], ["author", ["vegan = 0"]]]
+    expected: -1
+  - name: "no indexes"
+    args: [[], ["title", []]]
+    expected: -1
+  hints:
+  - "An index on `title` holds the stored text, so it does not fit `lower(title)`. Compare the keys with `==`, not `in`."
+  - "A partial index fits only when the query asks for its condition too."
+  solution: |-
+    def usable(indexes, query):
+        key, conditions = query
+        for i, (index_key, where) in enumerate(indexes):
+            if index_key != key:
+                continue
+            if where is None or where in conditions:
+                return i
+        return -1

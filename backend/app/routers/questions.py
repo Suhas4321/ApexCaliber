@@ -127,6 +127,8 @@ def get_question(slug: str, session: Session = Depends(get_session), user_id: st
     lab_view = _build_lab_view(question.content, solved) if is_lab and question.content else None
     lab_context = lab_context_for(session, slug) if is_lab else None
     content_out = _sanitize_lab_content(question.content, lab_view, solved)
+    if isinstance(content_out, dict) and content_out.get("hidden_seeds"):
+        content_out = {k: v for k, v in content_out.items() if k != "hidden_seeds"}  # graded on the server only
     world_total = sum(1 for q in world.questions if not is_archived_question(q))
     return _QuestionDetailOut(
         **summary.model_dump(),
@@ -272,10 +274,13 @@ def run_code(slug: str, body: RunIn, session: Session = Depends(get_session), us
     else:
         trace_index = body.trace_test_index if body.trace_test_index is not None else default_trace
 
+    # Hidden datasets grade the main problem only: not a drill, not a custom input.
+    run_content = content if (body.target == "main" and body.custom_args is None) \
+        else {k: v for k, v in content.items() if k != "hidden_seeds"}
     result = dispatch_run(
         runner_type=runner_type,
         code=body.code,
-        content=content,
+        content=run_content,
         spec=spec,
         tests=tests,
         reference_code=reference,

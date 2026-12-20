@@ -10,12 +10,16 @@ minutes: 7
 prereqs: [genai-m6-tool-calling-loop]
 as_of: 2026-12
 sources:
-- title: 'Lilian Weng, "LLM Powered Autonomous Agents" (2023)'
+- title: 'Lilian Weng, "LLM Powered Autonomous Agents" (2023) (read 17 Dec 2026)'
   url: https://lilianweng.github.io/posts/2023-06-23-agent/
-- title: LangGraph docs, "Persistence" and "Interrupts"
+- title: 'LangGraph docs, "Persistence" (read 17 Dec 2026)'
   url: https://docs.langchain.com/oss/python/langgraph/persistence
-- title: Temporal docs, "Understanding Temporal"
+- title: 'Temporal docs, "Understanding Temporal" (read 17 Dec 2026)'
   url: https://docs.temporal.io/evaluate/understanding-temporal
+- title: 'LangGraph docs, "Interrupts" (read 17 Dec 2026)'
+  url: https://docs.langchain.com/oss/python/langgraph/interrupts
+- title: 'Temporal docs, "Temporal Workflow" (read 17 Dec 2026)'
+  url: https://docs.temporal.io/workflows
 
 question: Your agent is on step 7 of 10 when the server restarts. What happens to the run, and to the refund it already sent?
 
@@ -157,12 +161,12 @@ deck:
     answer: The exact tool and arguments, why the agent wants to run it, and what happens if they deny it, so they approve an action, not a vague summary.
 
 resources:
-- title: 'Lilian Weng, "LLM Powered Autonomous Agents"'
+- title: 'Lilian Weng, "LLM Powered Autonomous Agents" (2023) (read 17 Dec 2026)'
   url: https://lilianweng.github.io/posts/2023-06-23-agent/
   kind: article
   level: advanced
   minutes: 30
-- title: LangGraph docs, "Interrupts"
+- title: 'LangGraph docs, "Interrupts" (read 17 Dec 2026)'
   url: https://docs.langchain.com/oss/python/langgraph/interrupts
   kind: docs
   level: advanced
@@ -175,3 +179,116 @@ deeper:
     In LangGraph, a checkpointer saves state per thread, which gives short-term memory, human approval and recovery. A separate store holds long-term memory shared across threads.
 
     Because every step is saved, you can also reload an earlier checkpoint and try a different path, which helps when debugging a run that went wrong.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: support refund agent
+  story:
+    label: illustrative
+    text: |-
+      Take the crash from this lesson's first predict question: four steps with a refund in step 3, and a checkpoint saved after each step. The run crashes in step 3, after the refund but before the save.
+
+      The program runs it twice, once with a plain refund and once with the idempotency key from the lesson's example. The payment provider is a list; no money moves.
+  goal: Crash a checkpointed run after its refund, resume it, and count the refunds with and without an idempotency key.
+  code: |-
+    STEPS = ["look up order", "check policy", "refund", "email"]
+
+    def new_world():
+        return {"refunds": [], "done": {}, "checkpoint": 0}
+
+    def refund(world, run_id, order, use_key):
+        key = f"{run_id}:refund:{order}"  # same on retry
+        if use_key and key in world["done"]:
+            return world["done"][key]  # already refunded
+        world["refunds"].append(order)  # the money moves
+        world["done"][key] = "refunded"
+        return "refunded"
+
+    def run(world, use_key, crash_at=None):
+        for i in range(world["checkpoint"], len(STEPS)):
+            if STEPS[i] == "refund":
+                refund(world, "run-7", "A-1001", use_key)
+            if i == crash_at:
+                return "crashed"  # before the save
+            world["checkpoint"] = i + 1  # save after the step
+        return "finished"
+
+    def main():
+        out = []
+        for use_key in [False, True]:
+            world = new_world()
+            first = run(world, use_key, crash_at=2)
+            resumed_at = world["checkpoint"]
+            second = run(world, use_key)
+            paid = len(world["refunds"])
+            out.append([use_key, first, resumed_at, second, paid])
+        return out
+  walkthrough:
+  - line: 7
+    note: The key is built from the run and the order, so a retry of this run makes the same key.
+  - line: 8
+    note: With the key, a repeat is spotted here and the saved result is returned. Without it, the check is skipped.
+  - line: 11
+    note: This record is saved after the money moves. The lesson's example also passes the key to the payment provider, which closes that gap.
+  - line: 15
+    note: The run starts from the last checkpoint, so a resumed run skips the steps that were saved.
+  - line: 19
+    note: The crash comes after the refund but before the save, as in the lesson's question. The checkpoint still says step 3 is not done.
+  - line: 28
+    note: resumed_at is 2, the 0-based index of step 3, so step 3 runs again. Without the key the customer gets 2 refunds; with it, 1.
+practice_scenario:
+  domain: newsletter sender
+  story:
+    label: illustrative
+    text: |-
+      A newsletter job sends a campaign to a list and records a key for every email it sends. It crashed halfway, and the list also has the same address twice in different cases.
+
+      Write the function that decides who still gets an email when the job resumes.
+  task: |-
+    Write `send_batch(recipients, sent_keys, campaign)`. Clean each address: remove whitespace from both ends and make it lower case. Its key is the campaign, a colon, then the clean address.
+
+    Skip an address whose key is in `sent_keys` or was already picked in this batch. Return `[to_send, skipped]`: the clean addresses to send, in order, and how many were skipped.
+  function:
+    name: send_batch
+    params: [recipients, sent_keys, campaign]
+  starter: |-
+    def send_batch(recipients, sent_keys, campaign):
+        to_send = [r.strip().lower() for r in recipients]
+        return [to_send, 0]
+  tests:
+  - name: nothing sent yet
+    args: [["a@example.com", "b@example.com"], [], "dec"]
+    expected: [["a@example.com", "b@example.com"], 0]
+  - name: resume after a crash
+    args: [["a@example.com", "b@example.com", "c@example.com"], ["dec:a@example.com"], "dec"]
+    expected: [["b@example.com", "c@example.com"], 1]
+  - name: a key from another campaign does not count
+    args: [["a@example.com"], ["nov:a@example.com"], "dec"]
+    expected: [["a@example.com"], 0]
+  - name: case and spaces still match the key
+    args: [[" A@Example.com"], ["dec:a@example.com"], "dec"]
+    expected: [[], 1]
+  - name: the same address twice is sent once
+    args: [["a@example.com", "A@example.com"], [], "dec"]
+    expected: [["a@example.com"], 1]
+  - name: accented addresses
+    args: [["josé@example.com", "JOSÉ@example.com"], [], "dec"]
+    expected: [["josé@example.com"], 1]
+  hints:
+  - Build the key the same way every time, from the clean address, so a retry makes the same key.
+  - Keep a set of keys that starts with sent_keys, and add each key you pick.
+  - A skip is counted whether the key was sent before or picked earlier in this batch.
+  solution: |-
+    def send_batch(recipients, sent_keys, campaign):
+        seen = set(sent_keys)
+        to_send, skipped = [], 0
+        for r in recipients:
+            address = r.strip().lower()
+            key = f"{campaign}:{address}"
+            if key in seen:
+                skipped += 1
+                continue
+            seen.add(key)
+            to_send.append(address)
+        return [to_send, skipped]

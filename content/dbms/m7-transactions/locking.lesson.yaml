@@ -10,9 +10,9 @@ minutes: 7
 prereqs: [dbms-m7-isolation-levels]
 see_also: [backend-m5-lost-update-locking, backend-m5-write-skew-isolation]
 sources:
-- title: PostgreSQL docs, "Explicit Locking"
+- title: 'PostgreSQL docs, "Explicit Locking" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/explicit-locking.html
-- title: PostgreSQL docs, "SELECT" (locking clause)
+- title: 'PostgreSQL docs, "SELECT" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-select.html
 
 question: "Two requests both read 'stock = 1', both decide to sell it, and both write 'stock = 0'. One sale is lost. How can you make the second request wait, or notice and stop?"
@@ -148,13 +148,113 @@ deck:
     answer: Its transaction rolls back and the row is unlocked, so another worker can pick it up. Keep jobs safe to run twice.
 
 resources:
-- title: PostgreSQL docs, "Explicit Locking"
+- title: 'PostgreSQL docs, "Explicit Locking" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/explicit-locking.html
   kind: docs
   level: builder
   minutes: 15
-- title: PostgreSQL docs, "SELECT" (locking clause)
+- title: 'PostgreSQL docs, "SELECT" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/sql-select.html
   kind: docs
   level: advanced
   minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: document editor and job queue
+  story:
+    label: illustrative
+    text: |-
+      The first half is the lesson's own example in SQLite. Editors A and B both loaded version 1 of a document, and both save with a version check. The second half models a job queue where four workers each claim a job with `FOR UPDATE SKIP LOCKED`, which SQLite does not have.
+
+      The jobs and workers are made up.
+  goal: "Show a version check stopping the second save, and SKIP LOCKED giving each worker a different job."
+  code: |-
+    import sqlite3
+
+    SAVE = ("UPDATE docs SET body = ?, version = version + 1"
+            " WHERE id = 1 AND version = ?")
+
+    def optimistic():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE docs (id INT, body TEXT,"
+                   " version INT)")
+        db.execute("INSERT INTO docs VALUES (1, 'draft', 1)")
+        saves = []
+        for editor in ["A", "B"]:
+            cur = db.execute(SAVE, (editor + "'s edit", 1))
+            ver = db.execute("SELECT version FROM docs").fetchone()
+            saves.append([editor, cur.rowcount, ver[0]])
+        return saves
+
+    def skip_locked(jobs, workers):
+        locked = []
+        claims = []
+        for worker in workers:
+            free = [job for job in jobs if job not in locked]
+            if free:
+                locked.append(free[0])
+                claims.append([worker, free[0]])
+        return claims
+
+    def main():
+        workers = ["w1", "w2", "w3", "w4"]
+        queue = skip_locked([101, 102, 103], workers)
+        return [optimistic(), queue]
+  walkthrough:
+  - line: 4
+    note: "The save only changes the row if its version is still the one the editor loaded."
+  - line: 13
+    note: "Both editors loaded version 1, so both save with version = 1."
+  - line: 15
+    note: "A changes 1 row and the version becomes 2. B changes 0 rows, so B's code knows to reload instead of overwriting A."
+  - line: 22
+    note: "SKIP LOCKED: a worker passes over rows another worker has locked, instead of waiting for them."
+  - line: 24
+    note: "The worker locks the first free job, like FOR UPDATE on one row, and keeps it until it commits."
+  - line: 31
+    note: "Workers 1 to 3 each get a different job and nobody waits. Worker 4 finds nothing free and gets no job."
+practice_scenario:
+  domain: email send queue
+  story:
+    label: illustrative
+    text: |-
+      A mail service keeps outgoing emails in a jobs table, and many senders claim work from it. Each sender locks the jobs it takes.
+
+      The first version used `FOR UPDATE` without `SKIP LOCKED`, so senders queued up behind each other's locks.
+  task: |-
+    Write `claim(jobs, locked, n)`, the jobs one sender gets with `FOR UPDATE SKIP LOCKED`. `jobs` is a list of `[id, status]` in queue order, and `locked` lists the ids other senders hold.
+
+    Return the ids of the first `n` jobs whose status is `"ready"` and that are not locked.
+  function:
+    name: claim
+    params: [jobs, locked, n]
+  starter: |-
+    def claim(jobs, locked, n):
+        ready = [job for job, status in jobs if status == "ready"]
+        return ready[:n]
+  tests:
+  - name: "a locked job is skipped"
+    args: [[[1, "ready"], [2, "ready"], [3, "ready"]], [1], 2]
+    expected: [2, 3]
+  - name: "finished jobs are skipped"
+    args: [[[1, "done"], [2, "ready"]], [], 1]
+    expected: [2]
+  - name: "fewer ready jobs than asked"
+    args: [[[1, "ready"]], [], 3]
+    expected: [1]
+  - name: "everything is locked"
+    args: [[[1, "ready"]], [1], 1]
+    expected: []
+  - name: "asking for none"
+    args: [[[1, "ready"]], [], 0]
+    expected: []
+  hints:
+  - "SKIP LOCKED never waits: a locked row is simply left out of the result."
+  - "Filter by status and by the lock in the same pass, then take the first `n`."
+  solution: |-
+    def claim(jobs, locked, n):
+        ready = [job for job, status in jobs
+                 if status == "ready" and job not in locked]
+        return ready[:n]

@@ -9,10 +9,22 @@ position: 4
 minutes: 7
 prereqs: [dbms-m6-n-plus-one]
 sources:
-- title: Use The Index, Luke, "Paging Through Results"
+- title: 'Markus Winand, "We need tool support for keyset pagination" (2014, read 17 Dec 2026)'
   url: https://use-the-index-luke.com/no-offset
-- title: PostgreSQL docs, "LIMIT and OFFSET"
+- title: 'PostgreSQL docs, "LIMIT and OFFSET" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/queries-limit.html
+- title: 'SQLite docs, "Row Values" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/rowvalue.html
+- title: 'SQLite docs, "EXPLAIN QUERY PLAN" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/eqp.html
+- title: 'Markus Winand, "OFFSET is bad for skipping previous rows" (undated page, read 17 Dec 2026)'
+  url: https://use-the-index-luke.com/sql/partial-results/fetch-next-page
+- title: 'PostgreSQL docs, "Row and Array Comparisons" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/functions-comparisons.html
+- title: 'SQLite docs, "Query Planning" (read 17 Dec 2026)'
+  url: https://www.sqlite.org/queryplanner.html
+- title: 'Python docs, "Data Structures" (Python 3.15.3 documentation, read 17 Dec 2026)'
+  url: https://docs.python.org/3/tutorial/datastructures.html
 
 question: "An infinite-scroll feed is quick on page 1 and crawls on page 400. Both pages return exactly 10 rows, so why does the database work harder for the later one?"
 
@@ -20,7 +32,7 @@ idea:
   text: |-
     `LIMIT 10 OFFSET 4000` means "skip 4,000 rows, then give me 10". The database cannot jump to row 4,001. It must **produce and discard** the first 4,000, so the work grows with the page number.
 
-    **Keyset pagination**, also called a cursor, works differently. The client sends the last row it saw, such as `WHERE (created, id) > (last_created, last_id) ORDER BY created, id LIMIT 10`. With an index on those columns, the database **seeks** to that spot and reads 10 rows.
+    **Keyset pagination**, also called the seek method, works differently. The client sends the last row it saw, such as `WHERE (created, id) > (last_created, last_id) ORDER BY created, id LIMIT 10`. With an index on those columns, the database **seeks** to that spot and reads 10 rows.
 
     The cost of each page stays the same, however deep you go.
   figure:
@@ -143,13 +155,114 @@ deck:
     answer: Flip the comparison and the order, fetch the rows, then reverse them in code. Or keep a stack of cursors in the client.
 
 resources:
-- title: Use The Index, Luke, "Paging Through Results"
+- title: 'Markus Winand, "We need tool support for keyset pagination" (2014, read 17 Dec 2026)'
   url: https://use-the-index-luke.com/no-offset
   kind: article
   level: builder
   minutes: 10
-- title: PostgreSQL docs, "LIMIT and OFFSET"
+- title: 'PostgreSQL docs, "LIMIT and OFFSET" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/queries-limit.html
   kind: docs
   level: builder
   minutes: 5
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: feed pages
+  story:
+    label: illustrative
+    text: |-
+      Take the lesson's feed, sorted by `(created, id)` with an index on both. Here it has 8 made-up posts, 3 to a page, and some posts share a `created` time.
+
+      The program loads page 1, then a post on page 1 is deleted before page 2 loads. It fetches page 2 with OFFSET and with a keyset, then asks SQLite for both plans.
+  goal: "Show that OFFSET skips a post after a delete while a keyset does not, and that only the keyset query seeks into the index."
+  code: |-
+    import sqlite3
+
+    ORDER = " ORDER BY created, id LIMIT 3"
+    BY_OFFSET = ("SELECT created, id FROM posts" + ORDER
+                 + " OFFSET 3")
+    BY_KEY = ("SELECT created, id FROM posts"
+              " WHERE (created, id) > (?, ?)" + ORDER)
+
+    def ids(db, sql, args=()):
+        return [row[1] for row in db.execute(sql, args)]
+
+    def plan(db, sql, args=()):
+        sql = "EXPLAIN QUERY PLAN " + sql
+        qp = db.execute(sql, args)
+        return next(iter(qp))[3].split()[0]  # SCAN or SEARCH
+
+    def main():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE posts (id INTEGER PRIMARY KEY,"
+                   " created INT)")
+        db.executemany("INSERT INTO posts VALUES (?, ?)",
+                       [(i, 100 + i // 2) for i in range(1, 9)])
+        db.execute("CREATE INDEX ip ON posts (created, id)")
+        page1 = db.execute(BY_KEY, (0, 0)).fetchall()
+        db.execute("DELETE FROM posts WHERE id = 2")
+        last = page1[-1]                    # the cursor: (101, 3)
+        return [[row[1] for row in page1], ids(db, BY_OFFSET),
+                ids(db, BY_KEY, last),
+                [plan(db, BY_OFFSET), plan(db, BY_KEY, last)]]
+  walkthrough:
+  - line: 6
+    note: "Keyset pagination: the client sends the last row it saw, and the query asks for rows after it in the same order."
+  - line: 22
+    note: "Made-up posts 1 to 8. Posts 2 and 3 share a created time, so id breaks the tie and keeps the order total."
+  - line: 25
+    note: "Someone deletes post 2 after page 1 showed posts 1, 2 and 3."
+  - line: 26
+    note: "The cursor is the last row shown, created 101 and id 3. It does not depend on how many rows come before it."
+  - line: 28
+    note: "OFFSET 3 now starts at post 5, so post 4 is never shown. The keyset page starts right after post 3: 4, 5, 6."
+  - line: 29
+    note: "OFFSET walks the index from the start (SCAN). The keyset query seeks to the cursor (SEARCH), as in the lesson's plans."
+practice_scenario:
+  domain: shop order history
+  story:
+    label: illustrative
+    text: |-
+      A shop's order history pages through orders with a cursor. Orders are sorted by `[placed_at, id]`, and many orders share a `placed_at` time.
+
+      The first version compared only `placed_at`, and orders went missing between pages.
+  task: |-
+    Write `next_page(orders, cursor, size)`. `orders` is a list of `[placed_at, id]`, sorted by both. `cursor` is the last `[placed_at, id]` the customer saw, or `None` for the first page.
+
+    Return the next `size` orders that come after the cursor in that order. Compare `placed_at` first and `id` to break ties.
+  function:
+    name: next_page
+    params: [orders, cursor, size]
+  starter: |-
+    def next_page(orders, cursor, size):
+        if cursor is None:
+            return orders[:size]
+        after = [o for o in orders if o[0] > cursor[0]]
+        return after[:size]
+  tests:
+  - name: "the first page"
+    args: [[[1, 10], [1, 11], [2, 12]], null, 2]
+    expected: [[1, 10], [1, 11]]
+  - name: "a tie on placed_at"
+    args: [[[1, 10], [1, 11], [1, 12], [2, 13]], [1, 11], 2]
+    expected: [[1, 12], [2, 13]]
+  - name: "the cursor's order was deleted"
+    args: [[[1, 10], [1, 12], [2, 13]], [1, 11], 5]
+    expected: [[1, 12], [2, 13]]
+  - name: "past the last order"
+    args: [[[1, 10]], [1, 10], 3]
+    expected: []
+  - name: "no orders"
+    args: [[], null, 3]
+    expected: []
+  hints:
+  - "Orders with the same placed_at as the cursor can still come after it, if their id is larger."
+  - "Python compares tuples item by item, like the SQL row value `(placed_at, id) > (?, ?)`."
+  solution: |-
+    def next_page(orders, cursor, size):
+        if cursor is None:
+            return orders[:size]
+        after = [o for o in orders if tuple(o) > tuple(cursor)]
+        return after[:size]

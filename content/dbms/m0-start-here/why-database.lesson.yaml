@@ -8,11 +8,20 @@ level: beginner
 fast_track: true
 position: 1
 minutes: 7
+as_of: "2026-12"
 sources:
-- title: PostgreSQL docs, "Architectural Fundamentals"
+- title: 'PostgreSQL docs, "Architectural Fundamentals" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/tutorial-arch.html
-- title: PostgreSQL docs, "Concepts"
+- title: 'PostgreSQL docs, "Concepts" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/tutorial-concepts.html
+- title: 'PostgreSQL docs, "Write-Ahead Logging (WAL)" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/wal-intro.html
+- title: 'PostgreSQL docs, "Introduction" (Indexes chapter) (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/indexes-intro.html
+- title: 'PostgreSQL docs, "Introduction" (Concurrency Control chapter) (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/mvcc-intro.html
+- title: 'PostgreSQL docs, "Constraints" (read 17 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/ddl-constraints.html
 
 question: "Your shop app saves every order as a new line in a file called `orders.csv`. It works fine while you test it alone. What goes wrong when a thousand people order at the same moment, or the server loses power halfway through a save?"
 
@@ -73,7 +82,7 @@ visual:
   intro: How a database saves a change so that a power cut can never leave it half-done.
   figure:
     kind: flow
-    alt: "The database first writes the change to its log, then to the data files. After a crash it reads the log and finishes or undoes each change."
+    alt: "The database first writes the change to its log, then to the data files. After a crash it replays the log to redo each change it recorded."
     caption: Log first, data later. After a crash the database replays the log, so nothing is half-saved (module 7).
     motion: draw
     nodes:
@@ -92,7 +101,7 @@ visual:
     - The last line can be half-written and broken
     - The file is always deleted
     answer: 1
-    reveal: A plain file has no memory of what it was doing, so it can keep half a line. A database writes each change to its log first. On restart it reads the log and either finishes the change or undoes it, so you never see half an order.
+    reveal: A plain file has no memory of what it was doing, so it can keep half a line. A database writes each change to its log first. On restart it replays the log, so a committed order comes back whole and you never see half an order.
 
 real_life:
   use: |-
@@ -143,13 +152,139 @@ deck:
     answer: Yes, to show a friendly message early. But the database rule is the one that can't be skipped.
 
 resources:
-- title: PostgreSQL docs, "Architectural Fundamentals"
+- title: 'PostgreSQL docs, "Architectural Fundamentals" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/tutorial-arch.html
   kind: docs
   level: beginner
   minutes: 5
-- title: PostgreSQL docs, "Concepts"
+- title: 'PostgreSQL docs, "Concepts" (read 17 Dec 2026)'
   url: https://www.postgresql.org/docs/current/tutorial-concepts.html
   kind: docs
   level: beginner
   minutes: 5
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: bookshop stock
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's own example. One copy of *SQL Basics* is left, and Asha and Ben press "Buy" at the same moment.
+
+      The same two sales run twice below: once with stock kept like a file, and once in a table with the rule `stock >= 0`.
+  goal: Sell the last book to two buyers, once the file way and once through a database rule, and count what each sells.
+  code: |-
+    import sqlite3
+
+    def file_way(buyers):
+        stock = 1
+        reads = [stock for _ in buyers]
+        sold = 0
+        for left in reads:
+            if left >= 1:
+                stock = left - 1
+                sold += 1
+        return [sold, stock]
+
+    def database_way(buyers):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE books (id INTEGER PRIMARY KEY,"
+                   " stock INTEGER CHECK (stock >= 0))")
+        db.execute("INSERT INTO books VALUES (7, 1)")
+        sold, refused = 0, 0
+        for name in buyers:
+            try:
+                db.execute("UPDATE books SET stock = stock - 1"
+                           " WHERE id = 7")
+                sold += 1
+            except sqlite3.IntegrityError:
+                refused += 1
+        stock = db.execute("SELECT stock FROM books").fetchone()[0]
+        return [sold, refused, stock]
+
+    def main():
+        buyers = ["Asha", "Ben"]
+        return {"file": file_way(buyers),
+                "database": database_way(buyers)}
+  walkthrough:
+  - line: 5
+    note: Both app servers read the stock before either one writes, so `reads` holds "1 left" twice.
+  - line: 9
+    note: Each sale writes `left - 1`, which is 0 both times. Two books are sold, and stock still says 0.
+  - line: 16
+    note: The rule lives in the table. The database checks it on every change to the row, whoever sends it.
+  - line: 21
+    note: The database works out `stock - 1` from the row as it is now, so no stale read is written back. That is the first fix.
+  - line: 24
+    note: Ben's update would make stock -1, so the CHECK refuses it. That is the second fix, and the row stays at 0.
+practice_scenario:
+  domain: concert box office
+  story:
+    label: illustrative
+    text: |-
+      A small venue sells seats for a concert. Today the seat count is a plain number in a table, and nothing stops it going below zero.
+
+      Put the rule in the database so the last seat can only be sold once.
+  task: |-
+    Fix `sell(buyers, seats)`. The `shows` table starts with `seats` free seats, and each buyer takes one with an `UPDATE`.
+
+    Add a `CHECK` so `seats_left` can never go below 0. When the database refuses a sale, catch `sqlite3.IntegrityError` and note that buyer as refused.
+
+    Return `[sold, refused, seats_left]`: the names sold and the names refused, each in the order given, and the seats left at the end.
+  function:
+    name: sell
+    params: [buyers, seats]
+  starter: |-
+    import sqlite3
+
+    def sell(buyers, seats):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE shows (id INTEGER PRIMARY KEY,"
+                   " seats_left INTEGER)")
+        db.execute("INSERT INTO shows VALUES (1, ?)", (seats,))
+        sold, refused = [], []
+        for name in buyers:
+            db.execute("UPDATE shows"
+                       " SET seats_left = seats_left - 1"
+                       " WHERE id = 1")
+            sold.append(name)
+        row = db.execute("SELECT seats_left FROM shows").fetchone()
+        left = row[0]
+        return [sold, refused, left]
+  tests:
+  - name: three buyers for two seats
+    args: [[Ana, Raj, Mei], 2]
+    expected: [[Ana, Raj], [Mei], 0]
+  - name: nobody buys
+    args: [[], 2]
+    expected: [[], [], 2]
+  - name: a sold-out show refuses everyone
+    args: [[Ana, Raj], 0]
+    expected: [[], [Ana, Raj], 0]
+  - name: names with accents
+    args: [[Zoë, José], 1]
+    expected: [[Zoë], [José], 0]
+  hints:
+  - 'Add `CHECK (seats_left >= 0)` after `seats_left INTEGER` in the `CREATE TABLE`.'
+  - Wrap the `UPDATE` in `try`, append to `sold` after it, and append to `refused` in `except sqlite3.IntegrityError`.
+  solution: |-
+    import sqlite3
+
+    def sell(buyers, seats):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE shows (id INTEGER PRIMARY KEY,"
+                   " seats_left INTEGER CHECK (seats_left >= 0))")
+        db.execute("INSERT INTO shows VALUES (1, ?)", (seats,))
+        sold, refused = [], []
+        for name in buyers:
+            try:
+                db.execute("UPDATE shows"
+                           " SET seats_left = seats_left - 1"
+                           " WHERE id = 1")
+                sold.append(name)
+            except sqlite3.IntegrityError:
+                refused.append(name)
+        row = db.execute("SELECT seats_left FROM shows").fetchone()
+        left = row[0]
+        return [sold, refused, left]
