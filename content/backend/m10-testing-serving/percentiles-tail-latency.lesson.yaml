@@ -1,0 +1,264 @@
+id: backend-m10-percentiles-tail-latency
+track: backend
+module: backend-m10
+title: "Percentiles and tail latency: why the average lies"
+summary: Latency is a spread, not one number. Read p50, p95 and p99 instead of the mean, see how one slow call in a fan-out slows the whole page, and merge histograms instead of averaging percentiles.
+tier: A
+level: builder
+position: 3
+minutes: 8
+prereqs: [backend-m10-observability-and-serving]
+see_also: [backend-m8-timeouts-retries-backoff]
+as_of: "2026-12"
+sources:
+- title: 'Prometheus docs, "Histograms and summaries", section Quantiles (read 21 Dec 2026)'
+  url: https://prometheus.io/docs/practices/histograms/
+- title: 'Google SRE book, chapter 4 "Service Level Objectives" (read 21 Dec 2026)'
+  url: https://sre.google/sre-book/service-level-objectives/
+- title: 'Martin Kleppmann and Chris Riccomini, "Designing Data-Intensive Applications", 2nd edition, chapter 2 (2026)'
+  url: https://www.oreilly.com/library/view/designing-data-intensive-applications/9781098119058/
+
+question: "Your dashboard says the average response time is 67 ms. Users still complain that some pages take a second. Who is right?"
+
+idea:
+  text: |-
+    Response time is not one number. Every request takes a different time, so you get a spread of values.
+
+    Sort the times from fast to slow. The **p50** (median) is the middle one: half the requests were faster. The **p99** is the value that 99% of requests beat, so only the slowest 1% are worse.
+
+    The slow end is called the **tail**. The **mean** hides it, because a few very slow requests pull the mean up while most users see something faster.
+  figure:
+    kind: table
+    alt: "100 requests to one service: mean 67 ms, p50 41 ms, p95 60 ms, p99 900 ms, max 1200 ms."
+    caption: "Computed by the simulator below from 100 made-up requests."
+    tables:
+    - title: "100 requests to one service"
+      columns: [mean, p50, p95, p99, max]
+      highlight: [p99]
+      rows:
+      - cells: ["67 ms", "41 ms", "60 ms", "900 ms", "1200 ms"]
+
+analogy:
+  text: |-
+    Think of a canteen queue. Most students get lunch in two minutes. Once a day, someone pays with a 2,000-rupee note and the till runs out of change.
+
+    The average wait looks fine. The student behind that note waits ten minutes and remembers it.
+  breaks: A canteen has one queue. A web page often waits on many services at once, so the rare slow case shows up far more often than once a day.
+
+example:
+  text: |-
+    A page often calls many backend services in parallel and waits for all of them. Say each call is slow 1 time in 100, past its p99.
+
+    The page is fast only if every call is fast. With 10 calls that happens 0.99^10 of the time, so 9.6% of pages are slow. With 100 calls, 63.4% of pages hit at least one slow call.
+
+    This is **tail latency amplification**. A rare problem in one service becomes a common problem for users.
+  figure:
+    kind: table
+    alt: "Share of pages that hit at least one slow call when each call is slow 1 in 100: 1 call 1.0%, 10 calls 9.6%, 100 calls 63.4%."
+    caption: "1 − 0.99^n, computed by the simulator."
+    tables:
+    - title: "each call slow 1 in 100"
+      columns: [calls per page, pages that hit a slow call]
+      highlight: [pages that hit a slow call]
+      rows:
+      - cells: ["1", "1.0%"]
+      - cells: ["10", "9.6%"]
+      - cells: ["100", "63.4%"]
+
+visual:
+  intro: Move the percentile slider, then try a page that calls many services, then put two servers on one chart. Every number is computed from fixed sample data.
+  simulator:
+    component: TailLatencySimulator
+    alt: "Interactive: a sorted bar chart of 100 request times with a percentile slider; a fan-out slider showing the share of slow pages; and two servers whose p99s are averaged wrongly and then merged correctly with histogram buckets."
+    config: {view: one, calls: 10}
+  predict:
+  - prompt: "Server A's p99 is 49 ms. Server B's p99 is 1,100 ms. A handled 90 requests and B handled 10. What is the p99 of all 100?"
+    choices:
+    - "Neither 575 nor a simple average: you must look at all the samples, and here it is 950 ms"
+    - "575 ms, the average of the two"
+    - "1,100 ms, the larger one"
+    answer: 0
+    reveal: "Averaging percentiles has no meaning. Put all 100 samples together, or add the histogram bucket counts, and read the p99 from that."
+  - prompt: "A page makes 100 calls, and each is slow 1 time in 1,000. Roughly what share of pages is slow?"
+    choices:
+    - "About 10%"
+    - "About 0.1%"
+    - "About 63%"
+    answer: 0
+    reveal: "1 − 0.999^100 is about 9.5%. Even a 1-in-1,000 tail reaches one page in ten when a page makes 100 calls."
+
+real_life:
+  use: |-
+    Write targets as percentiles. An **SLI** is the thing you measure, such as request latency.
+
+    An **SLO** is your target for it, such as "p99 under 300 ms". An **SLA** is a contract with users that has consequences when it is missed.
+
+    Record latency as a **histogram**. Bucket counts add up across servers, so a dashboard can compute a true fleet-wide p99. Measure on the client side too, because a server's own timer misses the time a request spent queued.
+  story:
+    label: illustrative
+    text: |-
+      A ticket site's dashboard showed a mean of 70 ms on every server. Support tickets said checkout froze.
+
+      The team switched the panel to p99 from histograms. One cart service showed 1.2 seconds at p99, and checkout called it on every click.
+
+engineer_note: Say "I track p50, p95 and p99, never the mean, and I alert on the tail. Fan-out multiplies tail latency, so I merge histograms across servers and never average their percentiles."
+
+# VERIFY: Prometheus "Histograms and summaries": you cannot aggregate quantiles from summaries; averaging them is statistically nonsensical; histograms aggregate with histogram_quantile()
+# VERIFY: Google SRE book ch 4: SLI, SLO, SLA definitions; SLA includes consequences of missing SLOs; "a simple average can obscure these tail latencies"
+checks:
+- prompt: "A service's p95 is 200 ms. What does that tell you?"
+  choices:
+  - "95% of requests took 200 ms or less"
+  - "The average request took 200 ms"
+  - "5% of requests failed"
+  answer: 0
+  explanation: The second choice confuses a percentile with the mean. A percentile is a rank in the sorted list. p95 = 200 ms means only the slowest 5% took longer.
+- prompt: "Ten servers each report their own p99. How do you get the p99 for the whole fleet?"
+  choices:
+  - "Add up their histogram bucket counts and compute p99 from the total"
+  - "Average the ten p99 values"
+  - "Take the largest p99"
+  answer: 0
+  explanation: Averaging feels natural, but percentiles don't add up. Busy and quiet servers carry different weight. Bucket counts are plain counts, so they sum correctly.
+
+deck:
+- level: core
+  question: What are p50, p95 and p99, and why not just use the mean?
+  weak: They are percentages of requests.
+  s15: "Sort the response times. p50 is the middle one, p99 is the value 99% of requests beat. The mean hides the slow tail that users actually feel."
+  s45: |-
+    A percentile is a rank in the sorted list of response times. p50, the median, tells you the typical experience. p95 and p99 tell you how bad the slow end is. The mean mixes both: a few very slow requests pull it up, yet it still says nothing about how slow they were. Dashboards and SLOs use percentiles for that reason.
+  followup:
+    question: Why do teams care about p99 if only 1% of requests are that slow?
+    answer: Those are often the most active users, who make the most requests, and fan-out makes a 1% tail hit many pages.
+- level: why
+  question: What is tail latency amplification?
+  weak: Latency gets worse at scale.
+  s15: "When one page waits on many calls, it is as slow as the slowest one. Each call's rare slow case adds up: 100 calls at 1% each make about 63% of pages slow."
+  s45: |-
+    A request that fans out to n backends finishes only when all n reply. The chance that every call is fast is 0.99^n when each is slow 1% of the time. For 100 calls that is about 37%, so 63% of requests wait on a tail. This is why large systems work hard on p99 and p99.9, not just the median.
+  followup:
+    question: How can you cut the effect of one slow backend?
+    answer: Send a backup request to another replica if the first has not answered by about the p95 time, and use the first reply. Cancel the other.
+- level: tradeoff
+  question: Summary or histogram for latency metrics?
+  weak: Histograms are better.
+  s15: "A summary computes percentiles inside each server, and you can't combine them. A histogram counts requests in buckets, and counts add across servers, at the cost of bucket-sized precision."
+  s45: |-
+    A summary gives an exact percentile for one process, but you cannot average or merge those percentiles across a fleet. A histogram stores counts per bucket, such as up to 100 ms, 250 ms and 500 ms. Counts add up across servers and time windows, so you can compute a fleet-wide p99. The answer is only as precise as the bucket edges, so pick edges around your SLO.
+  followup:
+    question: What should you do with the bucket edges?
+    answer: Put one right at your SLO target, such as 300 ms, so you can tell exactly what share of requests met it.
+- level: scale
+  question: What is the difference between SLI, SLO and SLA?
+  weak: They are all about uptime.
+  s15: "The SLI is what you measure, the SLO is your target for it, and the SLA is the contract with consequences if you miss it."
+  s45: |-
+    An SLI is a measured number, such as the share of requests faster than 300 ms. An SLO is the target, such as 99% of them in a month. An SLA is a promise to customers, often with refunds when it is missed. Teams keep the SLO stricter than the SLA, so they notice and fix trouble before they owe anyone money.
+  followup:
+    question: Why is the SLO stricter than the SLA?
+    answer: It is the early warning. Missing the SLO means fix things now; missing the SLA means the business pays.
+
+resources:
+- title: 'Prometheus docs, "Histograms and summaries" (read 21 Dec 2026)'
+  url: https://prometheus.io/docs/practices/histograms/
+  kind: docs
+  level: builder
+  minutes: 15
+- title: 'Google SRE book, chapter 4 "Service Level Objectives" (read 21 Dec 2026)'
+  url: https://sre.google/sre-book/service-level-objectives/
+  kind: docs
+  level: builder
+  minutes: 20
+
+deeper:
+  summary: Response time vs service time, and why a server's own timer is too kind.
+  minutes: 2
+  text: |-
+    **Service time** is how long the server worked on a request. **Response time** is what the client saw. It also includes network time and **queueing delay**, the time spent waiting behind other requests.
+
+    When a few slow requests hold the workers, requests behind them wait in the queue. That is head-of-line blocking.
+
+    The server's timer starts only when work begins, so it misses the wait. Measure on the client or the load balancer too.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: one service's response times
+  story:
+    label: illustrative
+    text: |-
+      A payments API logged ten response times in one second. The team wants the mean, p50 and p90, and the odds that a page calling this API five times waits on a slow call.
+
+      The times are made up. Slow here means past the p90.
+  goal: "Compute nearest-rank percentiles, compare them with the mean, and work out the fan-out odds."
+  code: |-
+    import math
+
+    def pct(times, p):
+        ranked = sorted(times)
+        rank = max(1, math.ceil(p / 100 * len(ranked)))
+        return ranked[rank - 1]
+
+    def main():
+        times = [30, 22, 41, 25, 800, 28, 35, 24, 27, 31]
+        mean = sum(times) / len(times)
+        p50, p90 = pct(times, 50), pct(times, 90)
+        slow = 1 - 0.9 ** 5
+        return [mean, p50, p90, round(slow, 3)]
+  walkthrough:
+  - line: 4
+    note: "Sort first. A percentile is a position in the sorted list."
+  - line: 5
+    note: "Nearest rank: p50 of 10 values is the 5th, p90 is the 9th."
+  - line: 10
+    note: "The one 800 ms request lifts the mean to 106.3 ms, slower than 9 of the 10 requests."
+  - line: 11
+    note: "p50 is 28 ms, the typical request. p90 is 41 ms. The single 800 ms request is past both."
+  - line: 12
+    note: "Each call is past p90 one time in ten. Five calls in one page: 1 − 0.9^5 is about 41% of pages."
+practice_scenario:
+  domain: food delivery app in two cities
+  story:
+    label: illustrative
+    text: |-
+      A food delivery app runs one server in Bengaluru and one in Pune. Each exports histogram bucket counts for order-page latency.
+
+      The first dashboard averaged the two cities' p99 values. Pune is small but slow, so the averaged number made no sense.
+  task: |-
+    Write `fleet_percentile(bounds, servers, p)`. `bounds` is a list of bucket upper limits in ms, smallest first. `servers` is a list of count lists, one per server, where `counts[i]` is how many requests fell in bucket `i` (not cumulative).
+
+    Add the counts across servers, then return the upper limit of the bucket that holds the p-th percentile by nearest rank.
+  function:
+    name: fleet_percentile
+    params: [bounds, servers, p]
+  starter: |-
+    def fleet_percentile(bounds, servers, p):
+        return max(bounds)
+  tests:
+  - name: "one server"
+    args: [[100, 250, 1000], [[90, 9, 1]], 50]
+    expected: 100
+  - name: "two servers, p99 lands in the slow bucket"
+    args: [[100, 250, 1000], [[90, 0, 0], [2, 3, 5]], 99]
+    expected: 1000
+  - name: "two servers, p95"
+    args: [[100, 250, 1000], [[90, 0, 0], [2, 3, 5]], 95]
+    expected: 250
+  - name: "p100 is the last non-empty bucket"
+    args: [[50, 100, 200], [[3, 1, 0], [0, 1, 0]], 100]
+    expected: 100
+  hints:
+  - "Sum bucket i across every server first. Then walk the buckets, keeping a running total."
+  - "The rank is ceil(p / 100 * total). Return the first bucket where the running total reaches the rank."
+  solution: |-
+    import math
+
+    def fleet_percentile(bounds, servers, p):
+        totals = [sum(col) for col in zip(*servers)]
+        rank = max(1, math.ceil(p / 100 * sum(totals)))
+        running = 0
+        for bound, count in zip(bounds, totals):
+            running += count
+            if running >= rank:
+                return bound
