@@ -65,7 +65,7 @@ def test_deep_is_in_pattern_order(client):
     body = client.get("/api/data-systems/paces/deep").json()
     order = [p["id"] for p in client.get("/api/data-systems/patterns").json()]
     idx = [order.index(x["pattern"]) for x in body["lessons"]]
-    assert idx == sorted(idx) and len(body["lessons"]) == 86
+    assert idx == sorted(idx) and len(body["lessons"]) == 89
 
 
 def test_planned_rows_are_listed_but_not_openable(client):
@@ -86,7 +86,7 @@ def test_unknown_pace_and_pattern_are_404(client):
 def test_patterns_list_and_detail(client):
     rows = client.get("/api/data-systems/patterns").json()
     assert [r["order"] for r in rows] == [1, 2, 3, 4, 5, 6]
-    assert sum(r["lesson_count"] for r in rows) == 86
+    assert sum(r["lesson_count"] for r in rows) == 89
     assert {r["id"]: r["lesson_count"] for r in rows} == dict(INFO["by_pattern"])
     detail = client.get(f"/api/data-systems/patterns/{rows[1]['id']}").json()
     assert len(detail["lessons"]) == rows[1]["lesson_count"]
