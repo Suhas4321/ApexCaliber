@@ -75,6 +75,12 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.62 Book additions (DDIA), item 8 of 9: Personal data card (21 Dec)
+
+- New Tier C card `genai-m7-pii-and-privacy` (Gen AI m7, position 8, after observability). It covers where personal data hides (prompts, logs, vector stores, outputs, deletion), data minimisation, masking before the model and logs, filtering retrieval by user, and making deletion reach embeddings and caches.
+- Facts checked 21 Dec: OWASP LLM02:2025 (PII leakage; sanitisation, input validation, least privilege); PRS India on the DPDP Bill 2023 (passed Aug 2023; right to seek correction and erasure; erase once the purpose is met); Presidio (identifies and anonymises private entities in text and images, now community-owned). The MeitY pages refused the fetch, so the card gives no section numbers or rules dates and says "check the current rules".
+- Checks: lesson schema ok, `validate_curriculum` OK 334, test:journey 242.
+
 ### 4.57 Book additions (DDIA), item 3 of 9: News feed HLD problem (21 Dec)
 
 - System Design problem 11, `sys-11-news-feed`, in `frontend/src/lib/systemDesignData.ts` (System Design is still TS data). It covers the naive pull query failing, fan-out on write into Redis timelines, the celebrity problem (hybrid push/pull by follower threshold), cold users, deletes (timelines hold ids only), the senior pitch, and 3 story cards.
@@ -1172,3 +1178,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 20 Dec 2026 · Claude · PR 102 (Phase 8 stack) merged after CI; PRs 37 to 79 and 73 closed as replaced. DSA: "How to spot it" + rules at the top of 40 lessons (§4.54).
 - 21 Dec 2026 · Claude · Book addition 3: System Design problem 11, News feed (§4.57).
 - 21 Dec 2026 · Claude · PR 103 merged; site restarted on new main (real DB, progress kept). Book additions started: item 1 `dbms-m7-serializable` + `SerializableStrategies` simulator (§4.55).
+- 21 Dec 2026 · Claude · Book addition 8: `genai-m7-pii-and-privacy` card (§4.62).
