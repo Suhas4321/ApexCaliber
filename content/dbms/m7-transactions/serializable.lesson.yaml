@@ -1,0 +1,285 @@
+id: dbms-m7-serializable
+track: dbms
+module: dbms-m7
+title: "How Serializable works: one thread, two-phase locking or SSI"
+summary: Serializable means the result matches some one-at-a-time order. Databases get there by running one at a time, by two-phase locking, or by SSI, which aborts a clash at commit.
+tier: A
+level: builder
+position: 7
+minutes: 8
+prereqs: [dbms-m7-deadlocks]
+see_also: [backend-m5-write-skew-isolation, dbms-m12-two-phase-commit-sagas]
+as_of: "2026-12"
+sources:
+- title: 'PostgreSQL docs, "Transaction Isolation", section 13.2.3 Serializable (read 21 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/transaction-iso.html
+- title: 'MySQL 8.4 docs, "Transaction Isolation Levels" (read 21 Dec 2026)'
+  url: https://dev.mysql.com/doc/refman/8.4/en/innodb-transaction-isolation-levels.html
+- title: 'Redis docs, "Transactions" (read 21 Dec 2026)'
+  url: https://redis.io/docs/latest/develop/using-commands/transactions/
+- title: 'PostgreSQL docs, "Range Types", section 8.17.10 Constraints on Ranges (read 21 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/rangetypes.html
+- title: 'Martin Kleppmann and Chris Riccomini, "Designing Data-Intensive Applications", 2nd edition, chapter 8 (2026)'
+  url: https://www.oreilly.com/library/view/designing-data-intensive-applications/9781098119058/
+
+question: "Two doctors go off call at the same moment, and at Serializable one of them gets an error. How did the database know? Did it lock something, make someone wait, or check afterwards?"
+
+idea:
+  text: |-
+    **Serializable** promises one thing. The result is the same as if the transactions had run one at a time, in some order.
+
+    Databases keep that promise in three ways. **Serial execution** really runs one transaction at a time on one thread. **Two-phase locking (2PL)** makes transactions wait for each other's locks.
+
+    **Serializable snapshot isolation (SSI)** lets everyone run on snapshots. At commit it checks for a dangerous pattern and aborts one transaction. PostgreSQL uses SSI, and MySQL InnoDB's Serializable is lock-based.
+  figure:
+    kind: table
+    alt: "Three ways to get Serializable. Serial execution: no waiting and no aborts, used by Redis MULTI/EXEC. Two-phase locking: readers and writers wait for each other and a deadlock aborts one, used by MySQL InnoDB Serializable. SSI: nobody waits, and a clash aborts one transaction at commit, used by PostgreSQL Serializable."
+    caption: "From the PostgreSQL, MySQL 8.4 and Redis docs, read 21 Dec 2026."
+    tables:
+    - title: "three ways to get Serializable"
+      columns: [way, "reader waits for writer?", on a clash, example]
+      highlight: [on a clash]
+      rows:
+      - cells: [Serial execution, "no, nothing overlaps", "no clash can happen", "Redis MULTI/EXEC"]
+      - cells: [Two-phase locking, "yes", "wait; a deadlock aborts one", "MySQL InnoDB Serializable"]
+      - cells: [SSI, "no", "abort one at commit", "PostgreSQL Serializable"]
+
+analogy:
+  text: |-
+    Think of a shared kitchen. One rule is to let a single cook in at a time. That is serial execution.
+
+    Another rule is that a cook must hold every pot and plate they touch until the meal is done. That is 2PL. A third rule lets everyone cook freely, but a checker at the door sends a dish back when two cooks used each other's ingredients.
+  breaks: Real cooks can see each other. Transactions cannot, so the database tracks who read and wrote which rows, and it sometimes sends back a dish that would have been fine.
+
+example:
+  text: |-
+    Interviewers often ask you to test a schedule with a **precedence graph**. Draw one node per transaction. Draw an edge from Ti to Tj when Ti touches a row first and Tj touches it later, and at least one of them writes.
+
+    In the doctors' write skew, T1 reads bob before T2 writes bob, so T1 → T2. T2 reads alice before T1 writes alice, so T2 → T1. A **cycle** means no one-at-a-time order gives this result, so the schedule is not serializable.
+  figure:
+    kind: table
+    alt: "Write skew schedule. T1 reads alice and bob, T2 reads alice and bob, T1 writes alice, T2 writes bob. Edges: T1 to T2 on bob, T2 to T1 on alice. There is a cycle, so it is not serializable."
+    caption: "Computed by the simulator below."
+    tables:
+    - title: "edges in the write skew schedule"
+      columns: [first op, later op, edge]
+      highlight: [edge]
+      rows:
+      - cells: [T1 reads bob, T2 writes bob, T1 → T2]
+      - cells: [T2 reads alice, T1 writes alice, T2 → T1]
+      - cells: [two edges both ways, "", "cycle: not serializable"]
+
+visual:
+  intro: Pick a schedule and see its precedence graph. Then pick a strategy and step through what the database does. Waits, deadlocks and aborts come from running the steps.
+  simulator:
+    component: SerializableStrategies
+    alt: "Interactive: four schedules of two transactions, the precedence graph of each, and the same operations run serially, with two-phase locking or with SSI, showing waits, deadlocks and aborts."
+    config: {schedule: write-skew, strategy: 2pl}
+  predict:
+  - prompt: "Under 2PL, T1 changes a price and has not committed. T2 wants to read that price. What happens?"
+    choices:
+    - "T2 waits until T1 commits, because T1 holds an exclusive lock"
+    - "T2 reads the old price at once"
+    - "T2 is aborted"
+    answer: 0
+    reveal: "In 2PL a writer's exclusive lock blocks readers. Under SSI, T2 would read the old version from its snapshot and not wait at all."
+  - prompt: "Under 2PL, both doctors hold shared locks on both rows. Each now wants an exclusive lock on its own row. What happens?"
+    choices:
+    - "A deadlock: the database aborts one, and the other goes ahead"
+    - "Both go off call"
+    - "Both wait forever"
+    answer: 0
+    reveal: "Each waits for the other's shared lock, which is a deadlock. The database detects the cycle and aborts one transaction, which must retry."
+
+real_life:
+  use: |-
+    In PostgreSQL, set Serializable only on the transactions that check a rule across rows. Wrap them in **retry** code for SQLSTATE 40001. Declare a transaction **READ ONLY** when it only reads, and don't leave sessions idle inside a transaction.
+
+    In MySQL InnoDB, Serializable turns plain reads into `SELECT ... FOR SHARE` when autocommit is off. Expect more waiting and more deadlocks, and retry on deadlock errors too.
+  story:
+    label: illustrative
+    text: |-
+      A clinic app let two admins take doctors off a shift at the same time. Both checks passed, and one shift had nobody.
+
+      The team moved the check and the update into one Serializable transaction with a retry loop. The second admin's transaction now failed, retried, saw one doctor left and refused.
+
+engineer_note: Say "Serializable means some serial order, reached by one thread, by 2PL where readers and writers block, or by SSI where a clash aborts at commit. PostgreSQL uses SSI, so I retry on 40001."
+
+# VERIFY: PostgreSQL docs 13.2.3: Serializable is implemented with Serializable Snapshot Isolation; its predicate locks (SIReadLock) do not block; errors use SQLSTATE 40001 and apps must retry; advice to declare READ ONLY and avoid idle in transaction
+# VERIFY: MySQL 8.4 docs 17.7.2.1: SERIALIZABLE implicitly converts plain SELECT to SELECT ... FOR SHARE if autocommit is disabled
+# VERIFY: Redis docs: commands of a transaction are serialized and run sequentially; no other client is served in the middle; no rollback
+checks:
+- prompt: "PostgreSQL's Serializable aborts a transaction. Which is true?"
+  choices:
+  - "Nothing it did is kept, and the app should run the whole transaction again"
+  - "Its first half was saved"
+  - "Readers were blocked while it ran"
+  answer: 0
+  explanation: SSI never blocks readers, which is its big win over 2PL. When it finds a dangerous pattern it aborts the whole transaction with SQLSTATE 40001. The app retries it from the start.
+- prompt: "A schedule's precedence graph has edges T1 → T2 and T2 → T3, and no others. Is it serializable?"
+  choices:
+  - "Yes, it matches T1, then T2, then T3"
+  - "No, it has three transactions"
+  - "No, edges mean conflicts"
+  answer: 0
+  explanation: Edges alone are fine, since every real schedule with shared rows has them. Only a cycle breaks serializability. With no cycle, sort the graph to get the matching serial order.
+
+deck:
+- level: core
+  question: What are the three ways to implement Serializable?
+  weak: Use locks.
+  s15: "Run one transaction at a time, use two-phase locking so transactions wait, or use SSI so they run freely and one aborts at commit if they clash."
+  s45: |-
+    Serial execution runs transactions one by one on a single thread. It works when each transaction is short and data fits in memory, as in Redis. Two-phase locking takes shared locks to read and exclusive locks to write, and holds them to commit. Readers and writers block each other, and deadlocks abort one side. SSI runs every transaction on a snapshot, tracks who read what, and aborts one at commit when the reads and writes form a dangerous pattern. PostgreSQL uses SSI.
+  followup:
+    question: Which one does MySQL InnoDB use at Serializable?
+    answer: Locking. With autocommit off, plain SELECTs become SELECT ... FOR SHARE, so they take shared locks and can block writers.
+- level: why
+  question: Why is 2PL slower than snapshot isolation?
+  weak: Locks are heavy.
+  s15: "Readers wait for writers and writers wait for readers. One long read can stall every writer on those rows, and deadlocks become common."
+  s45: |-
+    Under snapshot isolation, readers never block writers. 2PL gives that up. A read takes a shared lock, so any writer of that row waits until the reader commits. To stop phantoms, 2PL also locks whole ranges, using predicate or index-range locks. Throughput falls, and latency becomes unpredictable when one slow transaction holds many locks.
+  followup:
+    question: What is an index-range lock?
+    answer: A lock on a range of an index, for example every booking for room 12. It stops another transaction from inserting a matching row, which is how 2PL prevents phantoms.
+- level: tradeoff
+  question: "Pessimistic or optimistic: when is each better?"
+  weak: Optimistic is faster.
+  s15: "2PL is pessimistic and waits early. SSI is optimistic and aborts late. SSI wins when clashes are rare, 2PL when they are frequent and retries would waste work."
+  s45: |-
+    Pessimistic control assumes a clash will happen and blocks first. Optimistic control lets work run and checks at commit. When contention is low, SSI gives almost snapshot speed with full safety. When many transactions fight over the same rows, SSI aborts many of them. All that work is wasted, and retries add load.
+  followup:
+    question: What makes SSI abort less often?
+    answer: Short transactions, READ ONLY where possible, and reading only the rows you need, so fewer read/write dependencies form.
+- level: scale
+  question: Is two-phase locking the same as two-phase commit?
+  weak: Yes, both are two-phase.
+  s15: "No. 2PL is how one database isolates transactions with locks. 2PC is how several databases agree to commit one transaction together."
+  s45: |-
+    Two-phase locking has a growing phase, when the transaction takes locks, then a shrinking phase, when it releases them. Two-phase commit has a prepare phase and a commit phase run by a coordinator across nodes. A distributed database can use both at once. Mixing up the names is a common interview slip.
+  followup:
+    question: Where is 2PC covered?
+    answer: In the distributed transactions lesson, with sagas as the alternative.
+- level: why
+  question: How do you prevent a double booking of a room?
+  weak: Check first, then insert.
+  s15: "The rows you would lock don't exist yet, so FOR UPDATE can't help. Use Serializable with retries, or a constraint the database checks."
+  s45: |-
+    "Check that no booking overlaps, then insert" is write skew on rows that don't exist yet. SELECT FOR UPDATE locks only rows it finds, so it locks nothing here. Serializable catches it, because SSI tracks the range you read. In PostgreSQL an exclusion constraint also works, such as `EXCLUDE USING GIST (room WITH =, during WITH &&)` with the btree_gist extension.
+  followup:
+    question: What is another trick when no constraint fits?
+    answer: Materialise the conflict. Create one row per room and time slot up front, then lock that row with FOR UPDATE.
+
+resources:
+- title: 'PostgreSQL docs, "Transaction Isolation", section 13.2.3 Serializable (read 21 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/transaction-iso.html
+  kind: docs
+  level: builder
+  minutes: 15
+- title: 'Redis docs, "Transactions" (read 21 Dec 2026)'
+  url: https://redis.io/docs/latest/develop/using-commands/transactions/
+  kind: docs
+  level: builder
+  minutes: 10
+
+deeper:
+  summary: Why Redis can be serial, and what SSI tracks.
+  minutes: 3
+  text: |-
+    Serial execution is fast only when transactions are short and need no network round trips. Redis runs the queued commands of a MULTI/EXEC block in order, and serves no other client in the middle. It has no rollback: when one command fails, the others still run.
+
+    PostgreSQL's SSI takes predicate locks, shown as SIReadLock in pg_locks. They never block anyone. They only record what each transaction read, so commit can spot a read/write cycle.
+
+    Because the tracking is coarse, SSI can abort a transaction that was actually safe. That false positive costs one retry and never a wrong result.
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: precedence graph for two doctors
+  story:
+    label: illustrative
+    text: |-
+      A campus DBMS round gives you a schedule and asks if it is conflict serializable. Here is the check in code, run on the doctors' write skew.
+
+      Each op is a transaction number, "r" or "w", and a row. The schedule is the one from the lesson's example.
+  goal: "Build the precedence graph of a schedule and report whether it has a cycle."
+  code: |-
+    def edges(schedule):
+        found = set()
+        for i, (t1, op1, row1) in enumerate(schedule):
+            for t2, op2, row2 in schedule[i + 1:]:
+                clash = "w" in (op1, op2)
+                if t1 != t2 and row1 == row2 and clash:
+                    found.add((t1, t2))
+        return sorted(found)
+
+    def has_cycle(found):
+        return any((b, a) in found for a, b in found)
+
+    def main():
+        skew = [[1, "r", "alice"], [1, "r", "bob"],
+                [2, "r", "alice"], [2, "r", "bob"],
+                [1, "w", "alice"], [2, "w", "bob"]]
+        safe = [[1, "w", "price"], [2, "r", "price"]]
+        return [edges(skew), has_cycle(edges(skew)),
+                edges(safe), has_cycle(edges(safe))]
+  walkthrough:
+  - line: 3
+    note: "Look at every pair of ops where the first comes earlier in the schedule."
+  - line: 5
+    note: "Two ops clash only if at least one of them writes. Two reads never conflict."
+  - line: 7
+    note: "An edge from t1 to t2 means t1 must come before t2 in any matching serial order."
+  - line: 11
+    note: "With two transactions, a cycle is an edge both ways. Longer cycles need a full graph search."
+  - line: 18
+    note: "The doctors give edges both ways, so the result is True: not serializable. The price schedule has one edge, so T1 then T2 works."
+practice_scenario:
+  domain: lock manager for a shared document
+  story:
+    label: illustrative
+    text: |-
+      A shared document editor locks sections. Many readers may hold a section at once, but a writer needs it alone. This is the lock table at the heart of two-phase locking.
+
+      The first version granted every request, so two writers edited one section together.
+  task: |-
+    Write `can_grant(held, tx, mode)`. `held` is a list of `[tx, mode]` locks already held on one section. `mode` is `"S"` (shared, to read) or `"X"` (exclusive, to write).
+
+    Locks that `tx` itself holds never block it.
+
+    A shared request is granted when no other transaction holds `"X"`. An exclusive request is granted only when no other transaction holds anything. Return True or False.
+  function:
+    name: can_grant
+    params: [held, tx, mode]
+  starter: |-
+    def can_grant(held, tx, mode):
+        return True
+  tests:
+  - name: "readers share"
+    args: [[[1, "S"]], 2, "S"]
+    expected: true
+  - name: "a writer waits for a reader"
+    args: [[[1, "S"]], 2, "X"]
+    expected: false
+  - name: "a reader waits for a writer"
+    args: [[[1, "X"]], 2, "S"]
+    expected: false
+  - name: "your own shared lock upgrades"
+    args: [[[1, "S"]], 1, "X"]
+    expected: true
+  - name: "upgrade blocked by another reader"
+    args: [[[1, "S"], [2, "S"]], 1, "X"]
+    expected: false
+  - name: "free section"
+    args: [[], 3, "X"]
+    expected: true
+  hints:
+  - "First drop the locks that belong to `tx`. Only the other transactions' locks matter."
+  - "Shared needs no other `X`. Exclusive needs no other lock at all."
+  solution: |-
+    def can_grant(held, tx, mode):
+        others = [m for t, m in held if t != tx]
+        if mode == "S":
+            return "X" not in others
+        return not others
