@@ -1018,12 +1018,34 @@ def count_segments(duration_sec: int, chunk_sec: int = 4) -> int:
       { label: 'Insufficient balance rejected safely', args: ['key_102', 500, 200, {}], expected: ['INSUFFICIENT_FUNDS', 200] },
     ],
   },
+  'sys-11-news-feed': {
+    id: 'sys-11-news-feed',
+    workedExampleTitle: 'Scenario 1 (Worked Example): Push or Pull for This Author?',
+    workedExampleExplanation:
+      'When a post arrives, the fan-out worker decides how to deliver it. Accounts with fewer followers than the threshold are pushed into every follower\'s timeline. Bigger accounts are skipped and pulled at read time.',
+    workedExampleCode: `def delivery_mode(followers: int, threshold: int) -> str:
+    return "push" if followers < threshold else "pull"`,
+    scenarioTitle: 'Scenario 2 (Your Assignment): Merge Celebrity Posts at Read Time',
+    scenarioPrompt:
+      'Implement `open_feed(cached, celebrity_posts, follows, k)`. `cached` is the user\'s precomputed timeline: a list of `[timestamp, post_id]`. `celebrity_posts` maps each celebrity account to its recent `[timestamp, post_id]` posts. `follows` lists the celebrities this user follows. Return the `post_id`s of the newest `k` posts from both sources, newest first.',
+    functionName: 'open_feed',
+    starterCode: `def open_feed(cached: list, celebrity_posts: dict, follows: list, k: int) -> list:
+    # TODO: add the posts of followed celebrities to the cached ones,
+    # sort newest first, return the first k post ids
+    pass
+`,
+    solutionCode: `def open_feed(cached: list, celebrity_posts: dict, follows: list, k: int) -> list:
+    posts = list(cached)
+    for celeb in follows:
+        posts += celebrity_posts.get(celeb, [])
+    posts.sort(key=lambda p: p[0], reverse=True)
+    return [post_id for _, post_id in posts[:k]]
+`,
+    hint: 'Collect everything into one list, sort by the timestamp (index 0) in reverse, and keep the first `k` ids.',
+    testCases: [
+      { label: 'Celebrity post lands in time order', args: [[[100, 'a'], [90, 'b']], { star: [[95, 's1']] }, ['star'], 3], expected: ['a', 's1', 'b'] },
+      { label: 'Unfollowed celebrity is ignored', args: [[[100, 'a']], { star: [[200, 's1']] }, [], 2], expected: ['a'] },
+      { label: 'Only the newest k are returned', args: [[[10, 'old'], [50, 'mid']], { star: [[60, 's1'], [5, 's0']] }, ['star'], 2], expected: ['s1', 'mid'] },
+    ],
+  },
 }
-
-
-
-
-
-
-
-
