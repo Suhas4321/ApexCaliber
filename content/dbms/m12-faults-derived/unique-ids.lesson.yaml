@@ -1,0 +1,257 @@
+id: dbms-m12-unique-ids
+track: dbms
+module: dbms-m12
+title: "Unique IDs at scale: auto-increment, UUIDv4, UUIDv7 and Snowflake"
+summary: Many servers must create ids that never clash. Auto-increment needs one counter, UUIDv4 is random and scatters the index, while UUIDv7 and Snowflake ids start with the time, so they sort by time.
+tier: B
+level: advanced
+position: 3
+minutes: 7
+prereqs: [dbms-m12-clocks-and-ordering]
+see_also: [dbms-m5-btree]
+as_of: "2026-12"
+sources:
+- title: 'RFC 9562, "Universally Unique IDentifiers (UUIDs)" (May 2024, read 21 Dec 2026)'
+  url: https://www.rfc-editor.org/rfc/rfc9562.html
+- title: 'PostgreSQL docs, "UUID Functions" (read 21 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/functions-uuid.html
+- title: 'Twitter Snowflake README and IdWorker.scala, tag snowflake-2010 (read 21 Dec 2026)'
+  url: https://github.com/twitter-archive/snowflake/tree/snowflake-2010
+- title: 'Kulkarni, Demirbas, Madeppa, Avva and Leone, "Logical Physical Clocks and Consistent Snapshots in Globally Distributed Databases" (2014, read 21 Dec 2026)'
+  url: https://cse.buffalo.edu/tech-reports/2014-04.pdf
+- title: 'Martin Kleppmann and Chris Riccomini, "Designing Data-Intensive Applications", 2nd edition, chapter 10 (2026)'
+  url: https://www.oreilly.com/library/view/designing-data-intensive-applications/9781098119058/
+
+question: "Ten app servers all create order ids at the same moment. How do they avoid giving two orders the same id without asking one database every time? And can the ids still sort by time?"
+
+idea:
+  text: |-
+    **Auto-increment** asks one database for the next number. It is simple, but that one counter is a bottleneck, and it does not work across shards.
+
+    A **UUIDv4** is 122 random bits, so any server can make one alone, and a clash is practically impossible. But random ids land all over a B-tree index, which slows inserts.
+
+    A **UUIDv7** starts with a 48-bit timestamp in milliseconds, then random bits. A **Snowflake id** packs time, a machine number and a counter into 64 bits. Both sort roughly by creation time.
+  figure:
+    kind: table
+    alt: "Four id schemes. Auto-increment: needs one counter, 64 bits, sorted. UUIDv4: no coordination, 128 bits, random order. UUIDv7: no coordination, 128 bits, sorted by millisecond. Snowflake: needs a unique machine number, 64 bits, sorted by millisecond."
+    caption: "From RFC 9562, the PostgreSQL docs and the Snowflake source, read 21 Dec 2026."
+    tables:
+    - title: "four ways to make ids"
+      columns: [scheme, "needs coordination?", size, order]
+      highlight: [order]
+      rows:
+      - cells: [Auto-increment, "yes, one counter", 64 bits, "strictly increasing"]
+      - cells: [UUIDv4, "no", 128 bits, "random"]
+      - cells: [UUIDv7, "no", 128 bits, "by millisecond"]
+      - cells: [Snowflake, "machine numbers only", 64 bits, "by millisecond"]
+
+analogy:
+  text: |-
+    A railway station has five ticket counters. If every counter had to ask the station master for the next number, the queue would never move.
+
+    So each ticket number reads "time, counter number, count at that counter". Two counters can never print the same number, and tickets still sort by time.
+  breaks: Real clocks can jump backwards after a sync. A ticket printer would then reuse old times, so an id generator must notice that and wait or refuse.
+
+example:
+  text: |-
+    A Snowflake id has 41 bits of milliseconds since a chosen start date. Then come 10 bits of machine number and 12 bits of counter. 41 bits of milliseconds last about 69 years.
+
+    The 12-bit counter allows 4,096 ids per millisecond per machine. Put 1,000 ms, machine 3 and count 5 together, and you get the id below.
+  figure:
+    kind: code
+    lang: python
+    alt: "Python shifts 1000 milliseconds left by 22 bits, machine 3 left by 12 bits, adds count 5, and prints 4194316293, then unpacks it back to 1000, 3 and 5."
+    caption: "Run for this lesson (Python 3). It prints 4194316293 and then 1000 3 5."
+    code: |-
+      ms, machine, count = 1000, 3, 5
+      new_id = (ms << 22) | (machine << 12) | count
+      print(new_id)
+      print(new_id >> 22, (new_id >> 12) & 1023, new_id & 4095)
+
+visual:
+  intro: A B-tree keeps keys in order across leaf pages. This is where each new id lands when the index already has four full leaf pages. The pages are made up to show the pattern.
+  figure:
+    kind: table
+    alt: "Five inserts into a B-tree index with four leaf pages. UUIDv4 ids land on pages 3, 1, 4, 2 and 3, so every insert touches a different old page. UUIDv7 ids all land on page 4, the newest page at the right edge."
+    caption: "Illustrative. Random keys touch pages all over the index; time-ordered keys touch only the right edge."
+    tables:
+    - title: "which leaf page each new id goes to"
+      columns: [insert, UUIDv4, UUIDv7]
+      highlight: [UUIDv7]
+      rows:
+      - cells: ["1", "page 3", "page 4 (right edge)"]
+      - cells: ["2", "page 1", "page 4"]
+      - cells: ["3", "page 4", "page 4"]
+      - cells: ["4", "page 2", "page 4"]
+      - cells: ["5", "page 3", "page 4"]
+  predict:
+  - prompt: "A table with 500 million rows uses UUIDv4 as its primary key, and inserts slow down as it grows. Why?"
+    choices:
+    - "Each random id goes to a random leaf page, so pages all over the index must be read and split"
+    - "UUIDs are too long to compare"
+    - "PostgreSQL limits UUID tables"
+    answer: 0
+    reveal: "Random keys spread inserts across the whole index, so most of it must stay in memory and pages split everywhere. Time-ordered keys like UUIDv7 add to the right edge, as auto-increment does."
+  - prompt: "A Snowflake generator's clock jumps back 2 seconds after a time sync. What can go wrong?"
+    choices:
+    - "It could make ids it already gave out, so it must wait or refuse until time passes its last id"
+    - "Nothing, the counter fixes it"
+    - "Ids become random"
+    answer: 0
+    reveal: "Same time, same machine and same counter means the same id. A safe generator remembers its last timestamp and never issues an id with an older one."
+
+real_life:
+  use: |-
+    Default to the database's own sequence while one database is enough. Use **UUIDv7** when many services or shards must create ids on their own. PostgreSQL has `uuidv7()` built in.
+
+    Use **Snowflake-style** 64-bit ids when size matters, such as ids in URLs or huge indexes. Then hand out machine numbers carefully, because two machines with the same number can clash.
+  story:
+    label: illustrative
+    text: |-
+      An orders table used UUIDv4 keys. At 300 million rows, insert time kept rising and the index no longer fit in memory.
+
+      New rows switched to UUIDv7. Inserts went back to touching one end of the index, and insert time flattened.
+
+engineer_note: Say "I pick UUIDv7 or a Snowflake-style id so any server can make ids alone and they sort by time, which keeps B-tree inserts at the right edge. UUIDv4 is fine for tokens, but it scatters a big primary key index."
+
+# VERIFY: RFC 9562 (May 2024): UUIDv4 has 122 random bits; UUIDv7 puts a 48-bit Unix ms timestamp in the most significant bits; SHOULD use v7 instead of v1/v6; non-time-ordered UUIDs have poor database-index locality
+# VERIFY: PostgreSQL docs 9.15: uuidv7() "Generates a version 7 (time-ordered) UUID"; gen_random_uuid() and uuidv4() make v4
+# VERIFY: Snowflake README (snowflake-2010): time 41 bits, machine id 10 bits, sequence 12 bits; ids are k-sorted; under 64 bits; IdWorker.scala twepoch = 1288834974657
+checks:
+- prompt: "Why is UUIDv7 usually better than UUIDv4 as a primary key?"
+  choices:
+  - "Its leading bits are the time, so new rows go to the end of the index"
+  - "It has more random bits"
+  - "It is shorter"
+  answer: 0
+  explanation: Both are 128 bits, and v7 actually has fewer random bits (74 vs 122). What matters is order. A time prefix keeps inserts at the right edge of the B-tree instead of scattering them.
+- prompt: "How many ids can one Snowflake machine make in one millisecond?"
+  choices:
+  - "4,096, because the counter has 12 bits"
+  - "1,024, because there are 10 machine bits"
+  - "Unlimited"
+  answer: 0
+  explanation: The 10 machine bits limit how many machines there can be. The 12-bit counter, 2^12 = 4,096, limits ids per machine per millisecond. After that the generator waits for the next millisecond.
+
+deck:
+- level: core
+  question: How do you generate unique ids across many servers?
+  weak: Use UUIDs.
+  s15: "Either one shared counter, random UUIDv4, or a time-first id such as UUIDv7 or Snowflake that every server can make alone and that sorts by time."
+  s45: |-
+    One database sequence is simplest, but it is a bottleneck and a single point of failure. UUIDv4 needs no coordination, but its random order scatters index inserts. UUIDv7 puts a millisecond timestamp first, so ids sort by time and need no coordination. Snowflake packs 41 bits of time, 10 bits of machine and 12 bits of counter into 64 bits, so it is smaller but needs unique machine numbers.
+  followup:
+    question: How do you give each Snowflake worker a unique machine number?
+    answer: From config, or by claiming one in a coordination service such as ZooKeeper or etcd when the worker starts.
+- level: why
+  question: Why do random primary keys slow down inserts?
+  weak: Random is slow.
+  s15: "A B-tree stores keys in order, so a random key lands on a random leaf page. Most of the index must stay in memory, and pages split everywhere."
+  s45: |-
+    With increasing keys, every insert goes to the rightmost leaf page, which stays in memory. With random keys, each insert needs whichever page holds that range. Once the index is bigger than memory, inserts read pages from disk and split half-full pages all over. That is the locality problem RFC 9562 names for non-time-ordered UUIDs.
+  followup:
+    question: Do time-ordered ids have a downside?
+    answer: They reveal roughly when a row was created, and in some distributed databases they make all new writes hit the same range. Choose with that in mind.
+- level: tradeoff
+  question: What is a hybrid logical clock?
+  weak: A better Lamport clock.
+  s15: "A timestamp that stays close to real time like a wall clock, but also has a counter so causally later events always get a larger stamp."
+  s45: |-
+    A hybrid logical clock, from Kulkarni and others in 2014, keeps a physical time part and a logical counter. When a node sees a message with a later time, it moves its own clock up, and it uses the counter to break ties. Stamps stay near wall time, so humans can read them, and they still respect cause and effect. Some distributed databases use them to order transactions.
+  followup:
+    question: How is it different from a Lamport clock?
+    answer: A Lamport counter has no link to real time. An HLC stays close to the wall clock, so you can ask for "the state as of 10:00".
+
+resources:
+- title: 'RFC 9562, "Universally Unique IDentifiers (UUIDs)", section 5.7 UUID Version 7 (read 21 Dec 2026)'
+  url: https://www.rfc-editor.org/rfc/rfc9562.html
+  kind: docs
+  level: advanced
+  minutes: 15
+- title: 'PostgreSQL docs, "UUID Functions" (read 21 Dec 2026)'
+  url: https://www.postgresql.org/docs/current/functions-uuid.html
+  kind: docs
+  level: builder
+  minutes: 5
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: order ids on one app server
+  story:
+    label: illustrative
+    text: |-
+      An order service runs as machine 7. It must hand out Snowflake-style ids. Times are milliseconds since the service's own start date, and they are made up.
+
+      The service gets two orders in the same millisecond, one in the next millisecond, and then its clock jumps back.
+  goal: "Make Snowflake-style ids, reset the counter each new millisecond, and refuse when the clock goes backwards."
+  code: |-
+    class IdMaker:
+        def __init__(self, machine):
+            self.machine = machine
+            self.last_ms = -1
+            self.count = 0
+
+        def make(self, now_ms):
+            if now_ms < self.last_ms:
+                return "clock went back"
+            if now_ms == self.last_ms:
+                self.count += 1
+            else:
+                self.count = 0
+            self.last_ms = now_ms
+            top = now_ms << 22
+            return top | (self.machine << 12) | self.count
+
+    def main():
+        maker = IdMaker(7)
+        return [maker.make(t) for t in [1000, 1000, 1001, 999]]
+  walkthrough:
+  - line: 8
+    note: "A clock that moved back could repeat an id already given out, so this maker refuses."
+  - line: 11
+    note: "Same millisecond: bump the counter, so the second order gets count 1."
+  - line: 13
+    note: "A new millisecond starts the counter at 0 again."
+  - line: 15
+    note: "Time goes in the top bits, so ids sort by time. Machine 7 sits in the middle bits."
+  - line: 20
+    note: "The first two ids differ by 1. The third is larger because its time is larger. The fourth call is refused."
+practice_scenario:
+  domain: parcel tracking numbers
+  story:
+    label: illustrative
+    text: |-
+      A courier company prints Snowflake-style tracking numbers: 41 bits of time, 10 bits of depot number and 12 bits of counter. Support staff need to see which depot made a parcel's number, and when.
+
+      The first tool shifted the wrong way and showed depot 0 for every parcel.
+  task: |-
+    Write `decode(tracking)`. It returns `[ms, depot, count]`, where `ms` is the number above bit 22, `depot` is the 10 bits above bit 12, and `count` is the lowest 12 bits.
+  function:
+    name: decode
+    params: [tracking]
+  starter: |-
+    def decode(tracking):
+        return [tracking, 0, 0]
+  tests:
+  - name: "the lesson's example"
+    args: [4194316293]
+    expected: [1000, 3, 5]
+  - name: "all zero"
+    args: [0]
+    expected: [0, 0, 0]
+  - name: "one millisecond, nothing else"
+    args: [4194304]
+    expected: [1, 0, 0]
+  - name: "depot 1023, count 4095"
+    args: [4194303]
+    expected: [0, 1023, 4095]
+  hints:
+  - "Shift right by 22 for the time. Shift right by 12 and keep 10 bits with `& 1023` for the depot."
+  - "The count is the lowest 12 bits: `& 4095`."
+  solution: |-
+    def decode(tracking):
+        ms = tracking >> 22
+        depot = (tracking >> 12) & 1023
+        count = tracking & 4095
+        return [ms, depot, count]
