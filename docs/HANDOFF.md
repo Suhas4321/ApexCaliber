@@ -75,6 +75,25 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.57 Book additions (DDIA), item 3 of 9: News feed HLD problem (21 Dec)
+
+- System Design problem 11, `sys-11-news-feed`, in `frontend/src/lib/systemDesignData.ts` (System Design is still TS data). It covers the naive pull query failing, fan-out on write into Redis timelines, the celebrity problem (hybrid push/pull by follower threshold), cold users, deletes (timelines hold ids only), the senior pitch, and 3 story cards.
+- Practice in `systemDesignAssignments.ts`: worked example `delivery_mode` (push or pull), task `open_feed` (merge celebrity posts at read time). 3 test cases, checked in Python.
+- `dbms-m4-denormalization` gets a deeper note on fan-out on write that points to problem 11.
+- Sources checked 21 Dec: the High Scalability summary of Raffi Krikorian's "Timelines at Scale" (timelines in Redis, slow fan-out for huge follower lists, merge celebrities at read time) and the InfoQ talk page.
+- `system-design-stepper.test.mjs` topic count 27 → 28.
+- Checks: tsc 0, lint 0, test:journey 236, lesson checks ok, `validate_curriculum` OK, traces 0 stale.
+### 4.55 Book additions (DDIA), item 1 of 9: How Serializable works (21 Dec)
+
+- Owner said go on the 9 book additions (21 Dec), one PR each, in the Doc's order. Item 1 is this PR.
+- New Tier A lesson `dbms-m7-serializable` (DBMS m7, position 7; vacuum moves to 8). It covers serial execution (Redis MULTI/EXEC), two-phase locking with shared and exclusive locks, index-range locks, 2PL vs 2PC, SSI, pessimistic vs optimistic, the precedence graph test asked in campus rounds, and "check for absence" bookings (exclusion constraint).
+- New simulator `SerializableStrategies` (`serializable.ts`, 6 tests). Four schedules × serial / 2PL / SSI; waits, deadlocks and aborts come from running the ops. Error texts match PostgreSQL.
+- `dbms-m7-isolation-levels` deeper note: dirty writes and the 3 traps of retrying (lost reply, overload, side effects).
+- Facts checked 21 Dec in the PostgreSQL 13.2.3, MySQL 8.4 17.7.2.1, Redis transactions and PostgreSQL range-types docs.
+- CI caught tests that hard-code lesson counts; bumped to 86 registry rows and 56 DBMS path lessons.
+- Checks: lesson schema ok, prose ok, `validate_curriculum` OK 333, traces 0 stale (seeds 1 to 3), `validate_data_systems` OK 86 rows (registry row added), tsc 0, lint 0, test:journey 242, backend lesson tests 462. Browser on scratch DB: simulator runs.
+- Next: item 2, percentiles and tail latency (Backend m10).
+
 ### 4.54 DSA lessons: "How to spot it" and "The rules" at the top (20 Dec)
 
 - Owner asked (20 Dec) for recognition tips inside the lesson text (not a box), above all for the pattern lessons. 40 DSA lessons (all but the 6 "Start here" lessons and pattern printing, which has its own rules) now open "The idea" with **How to spot it** (the words in a problem that point to this method), **The rules** (3 to 4 bullets) and, where patterns get mixed up, **Not this one when** (8 lessons: hash map, stack, two pointers, sliding window, binary search, greedy and others). Rest of each lesson unchanged. Source: the table in `docs/curriculum/DSA_EASY_LESSONS.md` § 4.
@@ -1151,3 +1170,5 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 20 Dec 2026 · Claude · DSA easy-lessons research written: `docs/curriculum/DSA_EASY_LESSONS.md` (proposal, owner to review; rewrite on demand only).
 - 20 Dec 2026 · Claude · Phase 8 stack (PRs 37 to 79: Gen AI, DBMS, SQL problems + hidden-data grader, Python and Data, DSA story cards) merged onto `merge/phase8-stack` from `main`; 4 clashes fixed; PR 69 findings 8 and 9 re-checked, no change needed (§4.53).
 - 20 Dec 2026 · Claude · PR 102 (Phase 8 stack) merged after CI; PRs 37 to 79 and 73 closed as replaced. DSA: "How to spot it" + rules at the top of 40 lessons (§4.54).
+- 21 Dec 2026 · Claude · Book addition 3: System Design problem 11, News feed (§4.57).
+- 21 Dec 2026 · Claude · PR 103 merged; site restarted on new main (real DB, progress kept). Book additions started: item 1 `dbms-m7-serializable` + `SerializableStrategies` simulator (§4.55).
