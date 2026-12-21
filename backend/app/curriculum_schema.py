@@ -624,6 +624,11 @@ class StarvationConfig(Strict):
     pool: Literal[40, 2] = 40  # thread pool size; 40 is AnyIO's default limiter
 
 
+class SerializableConfig(Strict):
+    schedule: Literal["write-skew", "lost-update", "reader-writer", "no-conflict"] = "write-skew"
+    strategy: Literal["serial", "2pl", "ssi"] = "2pl"
+
+
 class TailConfig(Strict):
     view: Literal["one", "fanout", "merge"] = "one"
     calls: int = Field(default=10, ge=1, le=100)
@@ -635,7 +640,7 @@ class Simulator(Strict):
                        "TlsHandshakeStepper", "UrlJourneySimulator", "TcpLifecycleSimulator",
                        "QueryPipelineStepper", "JoinMatchSimulator", "WindowFunctionStepper", "BPlusTreeSimulator", "IsolationTimeline",
                        "RateLimiterSimulator", "CorsPreflightSimulator", "TokenRotationSimulator", "EventLoopStarvationSimulator",
-                       "TailLatencySimulator"]
+                       "SerializableStrategies", "TailLatencySimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -673,6 +678,8 @@ class Simulator(Strict):
             RotationConfig.model_validate(self.config)
         elif self.component == "EventLoopStarvationSimulator":
             StarvationConfig.model_validate(self.config)
+        elif self.component == "SerializableStrategies":
+            SerializableConfig.model_validate(self.config)
         elif self.component == "TailLatencySimulator":
             TailConfig.model_validate(self.config)
         return self
