@@ -88,6 +88,11 @@
 - Sources added: RocksDB wiki "Write Stalls" (checked 21 Dec: slows or stops writes when flush or compaction can't keep up) and DDIA 2E ch 4.
 - Not done: the plan's "InnoDB column in the isolation table". The table is produced by the PostgreSQL simulator; an InnoDB column needs its own checked source (Hermitage MySQL results). The deeper note keeps the difference. Left for the owner to decide.
 - Checks: lesson schema ok, prose ok, `validate_curriculum` OK.
+### 4.62 Book additions (DDIA), item 8 of 9: Personal data card (21 Dec)
+
+- New Tier C card `genai-m7-pii-and-privacy` (Gen AI m7, position 8, after observability). It covers where personal data hides (prompts, logs, vector stores, outputs, deletion), data minimisation, masking before the model and logs, filtering retrieval by user, and making deletion reach embeddings and caches.
+- Facts checked 21 Dec: OWASP LLM02:2025 (PII leakage; sanitisation, input validation, least privilege); PRS India on the DPDP Bill 2023 (passed Aug 2023; right to seek correction and erasure; erase once the purpose is met); Presidio (identifies and anonymises private entities in text and images, now community-owned). The MeitY pages refused the fetch, so the card gives no section numbers or rules dates and says "check the current rules".
+- Checks: lesson schema ok, `validate_curriculum` OK 334, test:journey 242.
 
 ### 4.57 Book additions (DDIA), item 3 of 9: News feed HLD problem (21 Dec)
 
@@ -1188,3 +1193,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 21 Dec 2026 · Claude · Book addition 3: System Design problem 11, News feed (§4.57).
 - 21 Dec 2026 · Claude · PR 103 merged; site restarted on new main (real DB, progress kept). Book additions started: item 1 `dbms-m7-serializable` + `SerializableStrategies` simulator (§4.55).
 - 21 Dec 2026 · Claude · Book addition 5: LSM vs B-tree comparison rewritten for SSDs (§4.59).
+- 21 Dec 2026 · Claude · Book addition 8: `genai-m7-pii-and-privacy` card (§4.62).
