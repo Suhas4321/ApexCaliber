@@ -1,0 +1,279 @@
+id: dbms-m11-star-schemas
+track: dbms
+module: dbms-m11
+title: "Star schemas: fact tables and dimension tables"
+summary: Analytics data is usually a star. One big fact table holds one event per row with numbers and ids, and small dimension tables say who, what, where and when.
+tier: B
+level: advanced
+position: 3
+minutes: 7
+prereqs: [dbms-m11-column-stores-olap]
+see_also: [dbms-m4-denormalization]
+as_of: "2026-12"
+sources:
+- title: 'Kimball Group, "Star Schemas and OLAP Cubes" (read 21 Dec 2026)'
+  url: https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/star-schema-olap-cube/
+- title: 'Martin Kleppmann and Chris Riccomini, "Designing Data-Intensive Applications", 2nd edition, chapter 3 (2026)'
+  url: https://www.oreilly.com/library/view/designing-data-intensive-applications/9781098119058/
+- title: 'SQLite docs, "SELECT" (read 21 Dec 2026)'
+  url: https://www.sqlite.org/lang_select.html
+
+question: "A food delivery app has 2 billion orders. The business asks for sales per city per month, then per cuisine per weekday, then per customer type. How should the tables be laid out so every new question is one simple query?"
+
+idea:
+  text: |-
+    A **fact table** stores one row per event, such as one order. It holds the numbers you add up, like `amount`, and ids that point to other tables. It is huge and only grows.
+
+    **Dimension tables** describe the who, what, where and when of each event. `dim_restaurant` holds name, city and cuisine, and `dim_date` holds month and weekday. They are small and change rarely.
+
+    Drawn out, the fact table sits in the middle with the dimensions around it, like a **star**. If dimensions are split into further tables, such as city into its own table, it is called a **snowflake schema**.
+  figure:
+    kind: flow
+    alt: "A fact table fact_orders in the middle, with date_id, restaurant_id, customer_id and amount. Three dimension tables around it: dim_date with month and weekday, dim_restaurant with name, city and cuisine, and dim_customer with type."
+    caption: "A star: one fact table, one id column per dimension."
+    nodes:
+    - {id: d, label: dim_date, sub: "month, weekday"}
+    - {id: f, label: fact_orders, sub: "3 ids + amount", accent: true}
+    - {id: r, label: dim_restaurant, sub: "name, city, cuisine"}
+    - {id: c, label: dim_customer, sub: "type"}
+    edges:
+    - {from: f, to: d, label: date_id}
+    - {from: f, to: r, label: restaurant_id}
+    - {from: f, to: c, label: customer_id}
+
+analogy:
+  text: |-
+    A shop's till roll lists every sale with just a product code, a date and a price. A separate product book says what each code means.
+
+    To ask "how much rice did we sell in March?", you read the till roll and look each code up in the book. The roll stays short per line, and the book is written once.
+  breaks: A person reads the book page by page. A database joins millions of fact rows to the dimension tables at once, and a column store reads only the columns the query needs.
+
+example:
+  text: |-
+    Six orders sit in `fact_orders`, three restaurants in `dim_restaurant` (two in Pune, one in Delhi) and three days in `dim_date` (two in January, one in February).
+
+    The report joins the fact table to the two dimensions it needs, then groups. Pune sold 600 in January and 550 in February. Delhi sold 150 and 100.
+  figure:
+    kind: code
+    lang: sql
+    alt: "SQL: select city, month and the sum of amount from fact_orders joined to dim_restaurant and dim_date, grouped by city and month."
+    caption: "Run for this lesson in SQLite. Result: Delhi Feb 100, Delhi Jan 150, Pune Feb 550, Pune Jan 600."
+    code: |-
+      SELECT r.city, d.month, SUM(f.amount)
+      FROM fact_orders f
+      JOIN dim_restaurant r ON f.restaurant_id = r.id
+      JOIN dim_date d ON f.date_id = d.id
+      GROUP BY r.city, d.month
+      ORDER BY r.city, d.month;
+
+visual:
+  intro: Each report joins the fact table to only the dimensions it asks about. The fact table never changes shape.
+  figure:
+    kind: table
+    alt: "Three reports. Sales per city per month joins dim_restaurant and dim_date. Sales per cuisine per weekday joins the same two dimensions on other columns. Sales per customer type joins only dim_customer."
+    caption: "Illustrative reports on the star above."
+    tables:
+    - title: "one fact table, many questions"
+      columns: [report, dimensions joined, group by]
+      highlight: [dimensions joined]
+      rows:
+      - cells: ["sales per city per month", "dim_restaurant, dim_date", "city, month"]
+      - cells: ["sales per cuisine per weekday", "dim_restaurant, dim_date", "cuisine, weekday"]
+      - cells: ["sales per customer type", "dim_customer", "type"]
+  predict:
+  - prompt: "A restaurant moves from Pune to Mumbai. Which table changes?"
+    choices:
+    - "One row in dim_restaurant"
+    - "Every order row of that restaurant in fact_orders"
+    - "dim_date"
+    answer: 0
+    reveal: "Facts only hold restaurant_id, so the move is one update in the dimension. Warehouses often keep the old row too, with dates, so old orders still count for Pune. That is called a slowly changing dimension."
+  - prompt: "Why are warehouse fact tables often hundreds of columns wide?"
+    choices:
+    - "Each column is one measure or one dimension id, and a column store reads only the few a query needs"
+    - "Because joins are not allowed"
+    - "To avoid indexes"
+    answer: 0
+    reveal: "Wide is cheap when storage is by column. A query that touches 4 of 200 columns reads those 4."
+
+real_life:
+  use: |-
+    Cloud warehouses and analytics tools are usually modelled this way. Keep facts narrow per event and append-only, and put descriptions in dimensions.
+
+    This is the opposite of the normalised tables an app uses to take orders. An app optimises many small writes, while a warehouse optimises big reads. Data is copied from one to the other by a pipeline.
+  story:
+    label: illustrative
+    text: |-
+      A startup ran reports straight on its app database, joining eight normalised tables per query. Every new question took a day of SQL work and slowed checkout.
+
+      A nightly job copied orders into a star schema in a warehouse. Analysts could then answer new questions with one join per dimension, without touching the app.
+
+engineer_note: Say "a star schema puts events in one big append-only fact table with measures and dimension ids, and descriptions in small dimension tables. Reports join the fact to the dimensions they need and group by their columns."
+
+# VERIFY: Kimball Group "Star Schemas and OLAP Cubes": star schemas consist of fact tables linked to associated dimension tables via primary/foreign key relationships
+checks:
+- prompt: "Which column belongs in a fact table?"
+  choices:
+  - "amount of one order"
+  - "a restaurant's cuisine"
+  - "the name of a month"
+  answer: 0
+  explanation: Cuisine and month name describe things, so they live in dimensions. A fact row records the event itself and the numbers you add up.
+- prompt: "What makes a snowflake schema different from a star?"
+  choices:
+  - "Its dimension tables are split into further tables"
+  - "It has no fact table"
+  - "It only works in Snowflake the product"
+  answer: 0
+  explanation: The name collides with a product, which is why the third choice tempts. A snowflake schema normalises dimensions, such as moving city out of dim_restaurant into dim_city. It saves space but adds joins.
+
+deck:
+- level: core
+  question: What is a star schema?
+  weak: A schema shaped like a star.
+  s15: "One big fact table of events with measures and foreign keys, joined to small dimension tables that describe who, what, where and when."
+  s45: |-
+    Each fact row is one event, such as an order, with numbers like amount and quantity and an id for each dimension. Dimension tables, such as date, product, store and customer, hold the descriptive columns you filter and group by. Reports join the fact table to the dimensions they need. It is the standard shape for data warehouses.
+  followup:
+    question: How big is each part?
+    answer: The fact table can have billions of rows. Dimensions are usually thousands to millions of rows.
+- level: why
+  question: Why not run reports on the normalised app database?
+  weak: It is slower.
+  s15: "App tables are built for many small writes, so reports need many joins and slow down the app. A star is built for big reads and lives in a separate warehouse."
+  s45: |-
+    A normalised schema avoids repeating data, which keeps writes cheap and safe, but a report may join eight tables. Heavy scans also compete with live traffic. A star schema in a warehouse trades some repetition for simple joins, and a column store makes wide scans cheap. A pipeline copies data from the app to the warehouse.
+  followup:
+    question: What is the rule of thumb?
+    answer: Normalised data is cheaper to write; denormalised data is cheaper to read.
+- level: tradeoff
+  question: Star or snowflake?
+  weak: Snowflake is more normal, so it is better.
+  s15: "A star keeps each dimension in one table, so queries need fewer joins. A snowflake splits dimensions further, saving space but adding joins."
+  s45: |-
+    Dimensions are small next to the fact table, so the space a snowflake saves rarely matters. Analysts and tools find a star easier to query. Snowflake still makes sense when a sub-dimension is large or shared, such as one geography table used by many dimensions.
+  followup:
+    question: What is a slowly changing dimension?
+    answer: A dimension row that changes over time, like a restaurant's city. You often keep old versions with valid-from and valid-to dates, so old facts still join to the old value.
+
+resources:
+- title: 'Kimball Group, "Star Schemas and OLAP Cubes" (read 21 Dec 2026)'
+  url: https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/star-schema-olap-cube/
+  kind: docs
+  level: builder
+  minutes: 5
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: food delivery orders
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's example, run in SQLite. Six orders, three restaurants and three days, with made-up amounts in rupees.
+
+      The report wants sales per city per month.
+  goal: "Build a tiny star schema and answer sales per city per month with one join per dimension."
+  code: |-
+    import sqlite3
+
+    def setup():
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE dim_date (id INT, month TEXT)")
+        db.execute("CREATE TABLE dim_restaurant (id INT,"
+                   " name TEXT, city TEXT)")
+        db.execute("CREATE TABLE fact_orders (date_id INT,"
+                   " restaurant_id INT, amount INT)")
+        db.executemany("INSERT INTO dim_date VALUES (?, ?)",
+                       [(1, "Jan"), (2, "Jan"), (3, "Feb")])
+        db.executemany("INSERT INTO dim_restaurant"
+                       " VALUES (?, ?, ?)",
+                       [(10, "Dosa Hut", "Pune"),
+                        (11, "Biryani Box", "Pune"),
+                        (12, "Chaat Corner", "Delhi")])
+        db.executemany("INSERT INTO fact_orders VALUES (?, ?, ?)",
+                       [(1, 10, 200), (1, 12, 150), (2, 11, 400),
+                        (3, 10, 250), (3, 12, 100), (3, 11, 300)])
+        return db
+
+    def main():
+        db = setup()
+        rows = db.execute("SELECT r.city, d.month, SUM(f.amount)"
+                          " FROM fact_orders f"
+                          " JOIN dim_restaurant r"
+                          " ON f.restaurant_id = r.id"
+                          " JOIN dim_date d ON f.date_id = d.id"
+                          " GROUP BY r.city, d.month"
+                          " ORDER BY r.city, d.month")
+        return [list(r) for r in rows]
+  walkthrough:
+  - line: 5
+    note: "Dimensions are small and descriptive: one row per day, one row per restaurant."
+  - line: 8
+    note: "The fact table holds only ids and the amount. Each row is one order."
+  - line: 26
+    note: "Join the fact table to each dimension the report needs, on its id."
+  - line: 29
+    note: "Group by the dimension columns. Pune Jan is 200 + 400 = 600, and Pune Feb is 250 + 300 = 550."
+practice_scenario:
+  domain: cinema ticket sales
+  story:
+    label: illustrative
+    text: |-
+      A cinema chain keeps `fact_tickets(movie_id, price)` and `dim_movie(id, title, language)`. The manager wants revenue per language.
+
+      The first query grouped by `movie_id`, so each language was split across many rows.
+  task: |-
+    Write `revenue_by_language(movies, tickets)`. Each movie is `[id, title, language]`, and each ticket is `[movie_id, price]`.
+
+    Load them into SQLite, join the fact to the dimension, and return `[language, total]` pairs sorted by language. Languages with no tickets are left out.
+  function:
+    name: revenue_by_language
+    params: [movies, tickets]
+  starter: |-
+    import sqlite3
+
+    def revenue_by_language(movies, tickets):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE dim_movie (id INT, title TEXT,"
+                   " language TEXT)")
+        db.execute("CREATE TABLE fact_tickets (movie_id INT,"
+                   " price INT)")
+        db.executemany("INSERT INTO dim_movie VALUES (?, ?, ?)",
+                       movies)
+        db.executemany("INSERT INTO fact_tickets VALUES (?, ?)",
+                       tickets)
+        sql = ("SELECT movie_id, SUM(price) FROM fact_tickets"
+               " GROUP BY movie_id ORDER BY movie_id")
+        return [list(r) for r in db.execute(sql)]
+  tests:
+  - name: "two Tamil films add up"
+    args: [[[1, "A", "Tamil"], [2, "B", "Tamil"], [3, "C", "Hindi"]], [[1, 200], [2, 150], [3, 300], [1, 200]]]
+    expected: [["Hindi", 300], ["Tamil", 550]]
+  - name: "a language with no tickets is left out"
+    args: [[[1, "A", "Kannada"], [2, "B", "Telugu"]], [[2, 180]]]
+    expected: [["Telugu", 180]]
+  - name: "no tickets"
+    args: [[[1, "A", "Hindi"]], []]
+    expected: []
+  hints:
+  - "Join `fact_tickets t` to `dim_movie m` on `t.movie_id = m.id`."
+  - "Group by `m.language` and order by it."
+  solution: |-
+    import sqlite3
+
+    def revenue_by_language(movies, tickets):
+        db = sqlite3.connect(":memory:")
+        db.execute("CREATE TABLE dim_movie (id INT, title TEXT,"
+                   " language TEXT)")
+        db.execute("CREATE TABLE fact_tickets (movie_id INT,"
+                   " price INT)")
+        db.executemany("INSERT INTO dim_movie VALUES (?, ?, ?)",
+                       movies)
+        db.executemany("INSERT INTO fact_tickets VALUES (?, ?)",
+                       tickets)
+        sql = ("SELECT m.language, SUM(t.price)"
+               " FROM fact_tickets t JOIN dim_movie m"
+               " ON t.movie_id = m.id"
+               " GROUP BY m.language ORDER BY m.language")
+        return [list(r) for r in db.execute(sql)]

@@ -100,6 +100,12 @@
 - Registry row added; data-systems test counts → 87 (main has 86 until PR 105 merges; bump again then).
 - Facts checked 21 Dec: RFC 9562 (v4 = 122 random bits; v7 = 48-bit ms timestamp first; v7 preferred; random UUIDs have poor index locality); PostgreSQL docs (`uuidv7()` is time-ordered); the Snowflake README and IdWorker.scala at tag snowflake-2010 (41/10/12 bits, k-sorted, twepoch); the HLC paper (Kulkarni et al., 2014).
 - Checks: lesson schema ok, prose ok, `validate_curriculum` OK, traces 0 stale (seeds 1 to 3), `validate_data_systems` OK 87, tsc 0, lint 0, test:journey 242.
+### 4.60 Book additions (DDIA), item 6 of 9: Star schemas (21 Dec)
+
+- New Tier B lesson `dbms-m11-star-schemas` (DBMS m11, position 3, after column stores; later m11 lessons moved down one). It covers fact vs dimension tables, star vs snowflake schema, a runnable SQLite star join (sales per city per month), slowly changing dimensions, and why warehouses are separate from app databases. Practice: revenue per language for a cinema chain.
+- Registry row added; data-systems test counts → 87 (main is 86; whichever of #105/#107/this merges later bumps again).
+- Source checked 21 Dec: Kimball Group "Star Schemas and OLAP Cubes" (fact tables linked to dimension tables by keys).
+- Checks: lesson schema ok, prose ok, `validate_curriculum` OK 334, traces 0 stale (seeds 1 to 3), `validate_data_systems` OK 87.
 
 ### 4.57 Book additions (DDIA), item 3 of 9: News feed HLD problem (21 Dec)
 
@@ -1202,3 +1208,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 21 Dec 2026 · Claude · Book addition 5: LSM vs B-tree comparison rewritten for SSDs (§4.59).
 - 21 Dec 2026 · Claude · Book addition 8: `genai-m7-pii-and-privacy` card (§4.62).
 - 21 Dec 2026 · Claude · PRs 104 and 106 merged; site restarted on new main. Book addition 4: `dbms-m12-unique-ids` + System Design problem 12 (§4.58).
+- 21 Dec 2026 · Claude · Book addition 6: `dbms-m11-star-schemas` (§4.60).
