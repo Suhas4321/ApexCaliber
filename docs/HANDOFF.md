@@ -82,6 +82,13 @@
 - Facts checked 21 Dec: Prometheus "Histograms and summaries" (quantiles can't be aggregated; histograms can), Google SRE book ch 4 (SLI/SLO/SLA; averages hide tails). The "Tail at Scale" paper page refused the fetch, so the lesson doesn't quote it; the 63% is computed.
 - Not done here: load shedding / circuit breaker part for the retries lesson (plan row "say no early"). Left for later.
 - Checks: lesson schema ok, prose ok, `validate_curriculum` OK 333, traces 0 stale (seeds 1 to 3), `validate_data_systems` OK (registry row added), tsc 0, lint 0, test:journey 241. Browser on scratch DB: all three views work.
+### 4.59 Book additions (DDIA), item 5 of 9: LSM vs B-tree rewrite (21 Dec)
+
+- `dbms-m11-lsm-trees-sstables`: the question no longer frames B-trees as "random disk seeks" (a hard-disk picture). It now says SSDs still pay more for scattered small writes, because flash erases whole blocks. `real_life` gains a 7-row B-tree vs LSM table: point reads, range scans (bloom filters can't help), write bursts, write stalls, wasted space, deleted data lingering until compaction (privacy), snapshots. It ends with "test with your own workload".
+- Sources added: RocksDB wiki "Write Stalls" (checked 21 Dec: slows or stops writes when flush or compaction can't keep up) and DDIA 2E ch 4.
+- Not done: the plan's "InnoDB column in the isolation table". The table is produced by the PostgreSQL simulator; an InnoDB column needs its own checked source (Hermitage MySQL results). The deeper note keeps the difference. Left for the owner to decide.
+- Checks: lesson schema ok, prose ok, `validate_curriculum` OK.
+
 ### 4.57 Book additions (DDIA), item 3 of 9: News feed HLD problem (21 Dec)
 
 - System Design problem 11, `sys-11-news-feed`, in `frontend/src/lib/systemDesignData.ts` (System Design is still TS data). It covers the naive pull query failing, fan-out on write into Redis timelines, the celebrity problem (hybrid push/pull by follower threshold), cold users, deletes (timelines hold ids only), the senior pitch, and 3 story cards.
@@ -1180,3 +1187,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 21 Dec 2026 · Claude · Book addition 2: `backend-m10-percentiles-tail-latency` + `TailLatencySimulator` (§4.56).
 - 21 Dec 2026 · Claude · Book addition 3: System Design problem 11, News feed (§4.57).
 - 21 Dec 2026 · Claude · PR 103 merged; site restarted on new main (real DB, progress kept). Book additions started: item 1 `dbms-m7-serializable` + `SerializableStrategies` simulator (§4.55).
+- 21 Dec 2026 · Claude · Book addition 5: LSM vs B-tree comparison rewritten for SSDs (§4.59).
