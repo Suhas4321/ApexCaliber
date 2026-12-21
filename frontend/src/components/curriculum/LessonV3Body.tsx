@@ -41,6 +41,7 @@ import BPlusTreeSimulator, { type BPlusTreeConfig } from './BPlusTreeSimulator'
 import RateLimiterSimulator, { type RateLimiterConfig } from './RateLimiterSimulator'
 import IsolationTimeline, { type IsolationConfig } from './IsolationTimeline'
 import SerializableStrategies, { type SerializableConfig } from './SerializableStrategies'
+import TailLatencySimulator, { type TailConfig } from './TailLatencySimulator'
 import CorsPreflightSimulator, { type CorsConfig } from './CorsPreflightSimulator'
 import TokenRotationSimulator, { type RotationConfig } from './TokenRotationSimulator'
 import EventLoopStarvationSimulator, { type StarvationConfig } from './EventLoopStarvationSimulator'
@@ -282,6 +283,7 @@ function SeeIt({ c }: { c: LessonV3Content }) {
           {v.simulator?.component === 'RateLimiterSimulator' && <RateLimiterSimulator config={v.simulator.config as unknown as RateLimiterConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'IsolationTimeline' && <IsolationTimeline config={v.simulator.config as unknown as IsolationConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'SerializableStrategies' && <SerializableStrategies config={v.simulator.config as unknown as SerializableConfig} alt={v.simulator.alt} />}
+          {v.simulator?.component === 'TailLatencySimulator' && <TailLatencySimulator config={v.simulator.config as unknown as TailConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'CorsPreflightSimulator' && <CorsPreflightSimulator config={v.simulator.config as unknown as CorsConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'TokenRotationSimulator' && <TokenRotationSimulator config={v.simulator.config as unknown as RotationConfig} alt={v.simulator.alt} />}
           {v.simulator?.component === 'EventLoopStarvationSimulator' && <EventLoopStarvationSimulator config={v.simulator.config as unknown as StarvationConfig} alt={v.simulator.alt} />}
