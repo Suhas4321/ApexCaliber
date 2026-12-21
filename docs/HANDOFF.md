@@ -75,6 +75,15 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.63 Book additions (DDIA), item 9 of 9: Multitenancy and event-time windows (21 Dec)
+
+- `dbms-m10-shard-keys-hot-spots` deeper note: sharding by tenant id (`company_id`) keeps a customer's rows and joins on one node; the noisy neighbour problem; Citus `isolate_tenant_to_new_shard`; the link to per-customer vector indexes.
+- `dbms-m12-batch-vs-stream-derived-data` table: event time vs processing time, and tumbling/sliding windows closed by a watermark (8 rows, the Tier C maximum). Safe re-runs and late data were already in the table.
+- Facts checked 21 Dec: Citus "Multi-tenant Applications" (distribute by tenant column; isolate big tenants); Flink "Timely Stream Processing" and "Windows" (event vs processing time, watermark, late elements, tumbling vs sliding).
+- Not done from the plan: the Kafka lesson part waits until DevOps moves to the new format; the "batch job you can re-run safely" lab for Python and Data is left for later.
+- All 9 book additions are now built (PRs 104 to 112).
+- Checks: lesson schema ok, prose ok, `validate_curriculum` OK, traces 0 stale.
+
 ### 4.57 Book additions (DDIA), item 3 of 9: News feed HLD problem (21 Dec)
 
 - System Design problem 11, `sys-11-news-feed`, in `frontend/src/lib/systemDesignData.ts` (System Design is still TS data). It covers the naive pull query failing, fan-out on write into Redis timelines, the celebrity problem (hybrid push/pull by follower threshold), cold users, deletes (timelines hold ids only), the senior pitch, and 3 story cards.
@@ -1172,3 +1181,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 20 Dec 2026 · Claude · PR 102 (Phase 8 stack) merged after CI; PRs 37 to 79 and 73 closed as replaced. DSA: "How to spot it" + rules at the top of 40 lessons (§4.54).
 - 21 Dec 2026 · Claude · Book addition 3: System Design problem 11, News feed (§4.57).
 - 21 Dec 2026 · Claude · PR 103 merged; site restarted on new main (real DB, progress kept). Book additions started: item 1 `dbms-m7-serializable` + `SerializableStrategies` simulator (§4.55).
+- 21 Dec 2026 · Claude · Book addition 9: multitenancy note and event-time windows (§4.63). All 9 book additions built.
