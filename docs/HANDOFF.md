@@ -75,6 +75,13 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.60 Book additions (DDIA), item 6 of 9: Star schemas (21 Dec)
+
+- New Tier B lesson `dbms-m11-star-schemas` (DBMS m11, position 3, after column stores; later m11 lessons moved down one). It covers fact vs dimension tables, star vs snowflake schema, a runnable SQLite star join (sales per city per month), slowly changing dimensions, and why warehouses are separate from app databases. Practice: revenue per language for a cinema chain.
+- Registry row added; data-systems test counts → 87 (main is 86; whichever of #105/#107/this merges later bumps again).
+- Source checked 21 Dec: Kimball Group "Star Schemas and OLAP Cubes" (fact tables linked to dimension tables by keys).
+- Checks: lesson schema ok, prose ok, `validate_curriculum` OK 334, traces 0 stale (seeds 1 to 3), `validate_data_systems` OK 87.
+
 ### 4.57 Book additions (DDIA), item 3 of 9: News feed HLD problem (21 Dec)
 
 - System Design problem 11, `sys-11-news-feed`, in `frontend/src/lib/systemDesignData.ts` (System Design is still TS data). It covers the naive pull query failing, fan-out on write into Redis timelines, the celebrity problem (hybrid push/pull by follower threshold), cold users, deletes (timelines hold ids only), the senior pitch, and 3 story cards.
@@ -1172,3 +1179,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 20 Dec 2026 · Claude · PR 102 (Phase 8 stack) merged after CI; PRs 37 to 79 and 73 closed as replaced. DSA: "How to spot it" + rules at the top of 40 lessons (§4.54).
 - 21 Dec 2026 · Claude · Book addition 3: System Design problem 11, News feed (§4.57).
 - 21 Dec 2026 · Claude · PR 103 merged; site restarted on new main (real DB, progress kept). Book additions started: item 1 `dbms-m7-serializable` + `SerializableStrategies` simulator (§4.55).
+- 21 Dec 2026 · Claude · Book addition 6: `dbms-m11-star-schemas` (§4.60).
