@@ -75,6 +75,13 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.56 Book additions (DDIA), item 2 of 9: Percentiles and tail latency (21 Dec)
+
+- New Tier A lesson `backend-m10-percentiles-tail-latency` (Backend m10, position 3, after observability). It covers p50/p95/p99 vs the mean, tail latency amplification (1 − 0.99^n: 100 calls → 63.4% of pages slow), never averaging percentiles, merging histograms, SLI/SLO/SLA, and response vs service time with queueing delay.
+- New simulator `TailLatencySimulator` (`tail.ts`, 5 tests): one service's sorted bars with a percentile slider; a fan-out slider; two servers where the average of p99s (575 ms) misses the true p99 (950 ms) and summed buckets find it.
+- Facts checked 21 Dec: Prometheus "Histograms and summaries" (quantiles can't be aggregated; histograms can), Google SRE book ch 4 (SLI/SLO/SLA; averages hide tails). The "Tail at Scale" paper page refused the fetch, so the lesson doesn't quote it; the 63% is computed.
+- Not done here: load shedding / circuit breaker part for the retries lesson (plan row "say no early"). Left for later.
+- Checks: lesson schema ok, prose ok, `validate_curriculum` OK 333, traces 0 stale (seeds 1 to 3), `validate_data_systems` OK (registry row added), tsc 0, lint 0, test:journey 241. Browser on scratch DB: all three views work.
 ### 4.57 Book additions (DDIA), item 3 of 9: News feed HLD problem (21 Dec)
 
 - System Design problem 11, `sys-11-news-feed`, in `frontend/src/lib/systemDesignData.ts` (System Design is still TS data). It covers the naive pull query failing, fan-out on write into Redis timelines, the celebrity problem (hybrid push/pull by follower threshold), cold users, deletes (timelines hold ids only), the senior pitch, and 3 story cards.
@@ -1170,5 +1177,6 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 20 Dec 2026 · Claude · DSA easy-lessons research written: `docs/curriculum/DSA_EASY_LESSONS.md` (proposal, owner to review; rewrite on demand only).
 - 20 Dec 2026 · Claude · Phase 8 stack (PRs 37 to 79: Gen AI, DBMS, SQL problems + hidden-data grader, Python and Data, DSA story cards) merged onto `merge/phase8-stack` from `main`; 4 clashes fixed; PR 69 findings 8 and 9 re-checked, no change needed (§4.53).
 - 20 Dec 2026 · Claude · PR 102 (Phase 8 stack) merged after CI; PRs 37 to 79 and 73 closed as replaced. DSA: "How to spot it" + rules at the top of 40 lessons (§4.54).
+- 21 Dec 2026 · Claude · Book addition 2: `backend-m10-percentiles-tail-latency` + `TailLatencySimulator` (§4.56).
 - 21 Dec 2026 · Claude · Book addition 3: System Design problem 11, News feed (§4.57).
 - 21 Dec 2026 · Claude · PR 103 merged; site restarted on new main (real DB, progress kept). Book additions started: item 1 `dbms-m7-serializable` + `SerializableStrategies` simulator (§4.55).
