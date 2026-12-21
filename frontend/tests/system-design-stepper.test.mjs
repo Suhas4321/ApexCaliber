@@ -43,14 +43,14 @@ test('corrupted or out-of-range persisted SD step falls back safely to 1', () =>
   assert.equal(restoreSdStep('2'), 2)
 })
 
-test('all 28 SOLID, LLD, and HLD topics include >= 3 schema-valid StoryDeck cards', () => {
+test('all 29 SOLID, LLD, and HLD topics include >= 3 schema-valid StoryDeck cards', () => {
   const allowedKinds = new Set(['production-bug', 'wrong-pattern', 'architecture-win', 'system-map'])
   const allTopics = [
     ...SOLID_PLAYBOOK.map((s) => ({ key: `solid:${s.letter}`, stories: s.stories ?? [] })),
     ...LLD_PROBLEMS.map((l) => ({ key: l.id, stories: l.stories ?? [] })),
     ...HLD_PROBLEMS.map((h) => ({ key: h.id, stories: h.stories ?? [] })),
   ]
-  assert.equal(allTopics.length, 28)
+  assert.equal(allTopics.length, 29)
 
   const seenIds = new Set()
   for (const topic of allTopics) {

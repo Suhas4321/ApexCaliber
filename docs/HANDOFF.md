@@ -93,6 +93,13 @@
 - New Tier C card `genai-m7-pii-and-privacy` (Gen AI m7, position 8, after observability). It covers where personal data hides (prompts, logs, vector stores, outputs, deletion), data minimisation, masking before the model and logs, filtering retrieval by user, and making deletion reach embeddings and caches.
 - Facts checked 21 Dec: OWASP LLM02:2025 (PII leakage; sanitisation, input validation, least privilege); PRS India on the DPDP Bill 2023 (passed Aug 2023; right to seek correction and erasure; erase once the purpose is met); Presidio (identifies and anonymises private entities in text and images, now community-owned). The MeitY pages refused the fetch, so the card gives no section numbers or rules dates and says "check the current rules".
 - Checks: lesson schema ok, `validate_curriculum` OK 334, test:journey 242.
+### 4.58 Book additions (DDIA), item 4 of 9: Unique IDs and logical clocks (21 Dec)
+
+- New Tier B lesson `dbms-m12-unique-ids` (DBMS m12, position 3, after clocks; later m12 lessons moved down one). It covers auto-increment vs UUIDv4 vs UUIDv7 vs Snowflake, B-tree index locality, the Snowflake bit layout, clocks moving back, and hybrid logical clocks. Worked scenario: a Snowflake-style maker with a clock guard. Practice: decode tracking numbers.
+- System Design problem 12, `sys-12-unique-id-generator`, with practice `make_ids` (counter per ms, refuses when the clock goes back). Story test count 28 → 29.
+- Registry row added; data-systems test counts → 87 (main has 86 until PR 105 merges; bump again then).
+- Facts checked 21 Dec: RFC 9562 (v4 = 122 random bits; v7 = 48-bit ms timestamp first; v7 preferred; random UUIDs have poor index locality); PostgreSQL docs (`uuidv7()` is time-ordered); the Snowflake README and IdWorker.scala at tag snowflake-2010 (41/10/12 bits, k-sorted, twepoch); the HLC paper (Kulkarni et al., 2014).
+- Checks: lesson schema ok, prose ok, `validate_curriculum` OK, traces 0 stale (seeds 1 to 3), `validate_data_systems` OK 87, tsc 0, lint 0, test:journey 242.
 
 ### 4.57 Book additions (DDIA), item 3 of 9: News feed HLD problem (21 Dec)
 
@@ -1194,3 +1201,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 21 Dec 2026 · Claude · PR 103 merged; site restarted on new main (real DB, progress kept). Book additions started: item 1 `dbms-m7-serializable` + `SerializableStrategies` simulator (§4.55).
 - 21 Dec 2026 · Claude · Book addition 5: LSM vs B-tree comparison rewritten for SSDs (§4.59).
 - 21 Dec 2026 · Claude · Book addition 8: `genai-m7-pii-and-privacy` card (§4.62).
+- 21 Dec 2026 · Claude · PRs 104 and 106 merged; site restarted on new main. Book addition 4: `dbms-m12-unique-ids` + System Design problem 12 (§4.58).

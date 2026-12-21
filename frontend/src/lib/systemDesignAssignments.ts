@@ -1048,4 +1048,37 @@ def count_segments(duration_sec: int, chunk_sec: int = 4) -> int:
       { label: 'Only the newest k are returned', args: [[[10, 'old'], [50, 'mid']], { star: [[60, 's1'], [5, 's0']] }, ['star'], 2], expected: ['s1', 'mid'] },
     ],
   },
+  'sys-12-unique-id-generator': {
+    id: 'sys-12-unique-id-generator',
+    workedExampleTitle: 'Scenario 1 (Worked Example): Pack a Snowflake ID',
+    workedExampleExplanation:
+      'An id is three numbers side by side in one integer: milliseconds since a start date in the top bits, then a 10-bit machine number, then a 12-bit counter.',
+    workedExampleCode: `def pack_id(ms: int, machine: int, count: int) -> int:
+    return (ms << 22) | (machine << 12) | count`,
+    scenarioTitle: 'Scenario 2 (Your Assignment): A Generator That Survives Clock Jumps',
+    scenarioPrompt:
+      'Implement `make_ids(times, machine)`. `times` is the clock reading (ms) at each call. Keep the last millisecond used and a counter: same millisecond means counter + 1, a later millisecond resets it to 0. If a reading is earlier than the last millisecond used, append `"WAIT"` instead of an id and change nothing. Otherwise append `(ms << 22) | (machine << 12) | counter`.',
+    functionName: 'make_ids',
+    starterCode: `def make_ids(times: list, machine: int) -> list:
+    # TODO: keep last_ms and count; return one id (or "WAIT") per reading
+    pass
+`,
+    solutionCode: `def make_ids(times: list, machine: int) -> list:
+    out, last, count = [], -1, 0
+    for ms in times:
+        if ms < last:
+            out.append("WAIT")
+            continue
+        count = count + 1 if ms == last else 0
+        last = ms
+        out.append((ms << 22) | (machine << 12) | count)
+    return out
+`,
+    hint: 'Check `ms < last` first. Then `count = count + 1 if ms == last else 0`, update `last`, and pack.',
+    testCases: [
+      { label: 'Same millisecond bumps the counter', args: [[1, 1], 0], expected: [4194304, 4194305] },
+      { label: 'Machine number sits in the middle bits', args: [[0], 3], expected: [12288] },
+      { label: 'Clock going back is refused', args: [[5, 4, 5], 0], expected: [20971520, 'WAIT', 20971521] },
+    ],
+  },
 }

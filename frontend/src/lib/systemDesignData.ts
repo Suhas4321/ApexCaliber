@@ -2050,5 +2050,106 @@ export const HLD_PROBLEMS: HldProblem[] = [
       },
     ],
   },
+  {
+    id: 'sys-12-unique-id-generator',
+    tier: 1,
+    title: '12. Distributed Unique ID Generator (Snowflake / UUIDv7)',
+    difficulty: 'Medium',
+    companies: ['X (Twitter)', 'Instagram', 'Discord', 'Amazon'],
+    scale: { dau: 'Internal service', peakRps: '100,000 ids/sec across 50 servers', latency: '< 1ms per id, no network call', ratio: 'Write path only' },
+    naiveFailure: {
+      setup: 'Every service asks one central database for `nextval(order_seq)` before it can save a row.',
+      breakingPoint: 'A sale doubles traffic, and every write in every service waits on that one sequence.',
+      crashes: [
+        'Single point of failure: when the id database restarts, no service can create anything.',
+        'Latency: each id costs a network round trip before the real write even starts.',
+        'Switching to random UUIDv4 fixes coordination but scatters inserts across every B-tree page, so writes slow down as tables grow.',
+      ],
+    },
+    architectureNodes: [
+      { id: 'app', label: 'App Servers (id library inside)', role: 'Each process makes its own ids in memory: time, machine number, counter. No network call.', metric: '< 1ms', color: '#38BDF8' },
+      { id: 'claim', label: 'Machine Number Registry (etcd / ZooKeeper)', role: 'At start-up a process claims a free 10-bit machine number with a lease, and gives it up on shutdown.', metric: '1,024 numbers', color: '#818CF8' },
+      { id: 'clock', label: 'Clock Guard', role: 'Remembers the last millisecond used. If the clock moves back, it waits or refuses instead of repeating ids.', metric: 'No duplicates', color: '#FB7185' },
+      { id: 'db', label: 'Databases (B-tree primary keys)', role: 'Time-first ids land at the right edge of the index, like auto-increment.', metric: 'Hot pages stay in memory', color: '#34D399' },
+    ],
+    chaosScenarios: [
+      {
+        id: 'clockback',
+        name: 'Chaos 1: NTP Moves a Server Clock Back 2 Seconds',
+        trigger: 'A time sync corrects a fast clock.',
+        brokenWithoutDefense: 'The generator reuses old timestamps with the same machine number and counter, so it hands out ids it already gave out.',
+        defenseMechanism: 'Keep the last millisecond used. If now is earlier, wait until time passes it (or fail fast for big jumps and alert).',
+      },
+      {
+        id: 'dupmachine',
+        name: 'Chaos 2: Two Pods Start With the Same Machine Number',
+        trigger: 'A config copy-paste, or an autoscaler reusing a number too soon.',
+        brokenWithoutDefense: 'Both pods produce identical ids in the same millisecond, and inserts fail or, worse, overwrite.',
+        defenseMechanism: 'Claim machine numbers from a coordination service with a lease, and keep a unique constraint on the primary key as the last line of defence.',
+      },
+      {
+        id: 'burst',
+        name: 'Chaos 3: One Process Needs 10,000 Ids in One Millisecond',
+        trigger: 'A bulk import runs on one pod.',
+        brokenWithoutDefense: 'The 12-bit counter wraps after 4,096 and would repeat ids.',
+        defenseMechanism: 'When the counter is used up, wait for the next millisecond. Spread bulk jobs across processes if that wait matters.',
+      },
+    ],
+    seniorPitch: {
+      hook: 'Every process makes its own 64-bit ids with no network call: 41 bits of milliseconds, 10 bits of machine number and 12 bits of counter, so ids are unique and roughly sorted by time.',
+      flow: 'At start-up a process leases a machine number from etcd. For each id it reads the clock, bumps a counter within the same millisecond, and packs the three parts. A guard refuses to go back in time. If 64 bits are not required, UUIDv7 gives the same time-first order with no machine numbers at all.',
+      tradeoffs: 'Snowflake ids are small and sortable but need machine numbers and a trustworthy clock. UUIDv7 needs no coordination but is 128 bits. A central sequence is simplest but is a bottleneck and a single point of failure.',
+      defense: 'We rejected UUIDv4 for primary keys because random keys scatter B-tree inserts, and we rejected a central sequence because every write in the company would depend on one database.',
+    },
+    references: [
+      { title: 'Twitter Snowflake (snowflake-2010 tag): README and IdWorker.scala', author: 'Twitter', url: 'https://github.com/twitter-archive/snowflake/tree/snowflake-2010', takeaway: '41 bits time, 10 bits machine, 12 bits sequence; k-sorted ids under 64 bits.' },
+      { title: 'RFC 9562: Universally Unique IDentifiers (UUIDs), May 2024', author: 'K. Davis, B. Peabody, P. Leach', url: 'https://www.rfc-editor.org/rfc/rfc9562.html', takeaway: 'UUIDv7 puts a 48-bit millisecond timestamp first; random UUIDs have poor database-index locality.' },
+      { title: 'Designing Data-Intensive Applications, 2nd edition, chapter 10', author: 'Martin Kleppmann and Chris Riccomini', url: 'https://www.oreilly.com/library/view/designing-data-intensive-applications/9781098119058/', takeaway: 'ID generators, logical clocks and hybrid logical clocks.' },
+    ],
+    stories: [
+      {
+        id: 'ids-central-seq-bug',
+        kind: 'production-bug',
+        tag: '2 AM BUG',
+        title: 'One ID Database Restart Stopped Every Service From Writing',
+        context:
+          'All services fetched ids from one shared sequence table before each insert.',
+        trap:
+          'A routine restart of that database made every checkout, signup and upload fail for four minutes, although their own databases were fine.',
+        resolution:
+          'Each service now makes Snowflake-style ids in process, with machine numbers leased from etcd.',
+        takeaway:
+          'An id is on the write path of everything; do not put one shared database in front of it.',
+      },
+      {
+        id: 'ids-uuid4-pk-wrong',
+        kind: 'wrong-pattern',
+        tag: 'WRONG PATTERN',
+        title: 'Random UUIDv4 Primary Keys Slowed Inserts as the Table Grew',
+        context:
+          'A team switched to UUIDv4 keys to drop the central sequence.',
+        trap:
+          'Random keys landed on random B-tree pages. Once the index outgrew memory, inserts read and split pages all over it.',
+        resolution:
+          'New rows use UUIDv7, so inserts land at the right edge of the index again.',
+        takeaway:
+          'Unique is not enough for a primary key; time-ordered keeps the index fast.',
+      },
+      {
+        id: 'ids-clock-guard-win',
+        kind: 'architecture-win',
+        tag: 'CLEAN WIN',
+        title: 'A Ten-Line Clock Guard Stopped Duplicate IDs After a Time Sync',
+        context:
+          'A generator trusted the wall clock blindly.',
+        trap:
+          'After an NTP correction moved the clock back, it briefly reissued ids it had already given out.',
+        resolution:
+          'The generator now remembers its last millisecond and waits whenever the clock is behind it.',
+        takeaway:
+          'Any time-based id generator needs a guard against the clock moving backwards.',
+      },
+    ],
+  },
 ]
 
