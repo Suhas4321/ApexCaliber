@@ -45,7 +45,7 @@ def test_real_files_pass():
     errs, _warns, info = vds.check(REG, PAT, CONTENT)
     assert errs == []
     c = info["counts"]
-    assert (info["rows"], c["fast7"], c["core30"], c["deep"]) == (87, 24, 47, 87)
+    assert (info["rows"], c["fast7"], c["core30"], c["deep"]) == (90, 24, 47, 90)
 
 
 def test_counts_are_inside_the_owner_ranges():
@@ -243,4 +243,4 @@ def test_ds15_excluded_and_registered(tmp_path):
 def test_report_flag_prints_chapters(capsys):
     assert vds.main(["--report"]) == 0
     out = capsys.readouterr().out
-    assert "2E chapter" in out and "87 rows" in out
+    assert "2E chapter" in out and "90 rows" in out
