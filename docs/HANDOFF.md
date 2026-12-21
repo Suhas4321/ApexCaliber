@@ -88,6 +88,12 @@
 - Sources added: RocksDB wiki "Write Stalls" (checked 21 Dec: slows or stops writes when flush or compaction can't keep up) and DDIA 2E ch 4.
 - Not done: the plan's "InnoDB column in the isolation table". The table is produced by the PostgreSQL simulator; an InnoDB column needs its own checked source (Hermitage MySQL results). The deeper note keeps the difference. Left for the owner to decide.
 - Checks: lesson schema ok, prose ok, `validate_curriculum` OK.
+### 4.64 Practice tests show what they expect, and draw pattern rows (21 Dec)
+
+- Owner (21 Dec): the staircase practice in pattern printing gave no picture of the expected shape; the tests should show it.
+- `ScenarioSteps.tsx` (every lesson's "Your turn"): before you run, the page now lists each test with its call and expected result. When the expected result is a list of strings (pattern rows), it is drawn one row per line, with each space shown as a faint dot. On a failure, "Expected" and "Your output" are drawn side by side.
+- Checks: tsc 0, lint 0, test:journey 247. Browser on scratch DB: pattern printing shows the three staircases drawn; running the starter shows the side-by-side drawings for the 2 failing tests.
+
 ### 4.62 Book additions (DDIA), item 8 of 9: Personal data card (21 Dec)
 
 - New Tier C card `genai-m7-pii-and-privacy` (Gen AI m7, position 8, after observability). It covers where personal data hides (prompts, logs, vector stores, outputs, deletion), data minimisation, masking before the model and logs, filtering retrieval by user, and making deletion reach embeddings and caches.
@@ -1225,3 +1231,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 21 Dec 2026 · Claude · Book addition 9: multitenancy note and event-time windows (§4.63). All 9 book additions built.
 - 21 Dec 2026 · Claude · Book addition 7: `backend-m10-property-simulation-testing` (§4.61).
 - 21 Dec 2026 · Claude · All 9 book additions merged (#104 to #112). Data-systems registry now 90 rows. Left for later: load shedding / circuit breakers, InnoDB isolation column, Kafka windows, safe re-run batch lab (§4.55 to §4.63).
+- 21 Dec 2026 · Claude · Practice tests list expected results up front and draw pattern rows (§4.64).

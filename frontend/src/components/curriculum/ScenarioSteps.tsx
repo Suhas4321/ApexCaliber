@@ -104,6 +104,33 @@ function show(v: unknown): string {
   return text === undefined ? String(v) : text
 }
 
+/** A non-empty list of strings is a drawing (one string per row), as in pattern printing. */
+function isDrawing(v: unknown): v is string[] {
+  return Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === 'string')
+}
+
+/** Rows drawn one per line, with each space shown as a faint dot so it can be counted. */
+function Drawing({ rows, label }: { rows: string[]; label: string }) {
+  return (
+    <figure className="cv-drawing">
+      <figcaption className="cv-drawing__label">{label}</figcaption>
+      <pre className="cv-drawing__pre" aria-label={`${label}: ${rows.length} rows`}>
+        {rows.map((row, r) => (
+          <span key={r} className="cv-drawing__row">
+            {row === '' ? <span className="cv-drawing__empty">(empty row)</span> : [...row].map((ch, i) =>
+              ch === ' ' ? <span key={i} className="cv-drawing__space" aria-hidden>·</span> : ch)}
+            {'\n'}
+          </span>
+        ))}
+      </pre>
+    </figure>
+  )
+}
+
+function callText(name: string, args: unknown[]): string {
+  return `${name}(${args.map(show).join(', ')})`
+}
+
 /** Tab indents (Python needs it), a selection line by line. Press Esc first to move focus out with
  * Tab, as the label says. Edits go through insertText where the browser has it, so undo still works. */
 function useIndentKeys(setCode: (fn: (c: string) => string) => void) {
@@ -194,9 +221,23 @@ export function PracticeScenario({ s, lessonId }: { s: PracticeScenarioView; les
       <Story story={s.story} />
       <Rich text={s.task} />
       <p className="cv-scenario__sig">
-        Write <code>{`${s.function.name}(${s.function.params.join(', ')})`}</code>. It is checked against {s.tests.length} tests:{' '}
-        {testNames.join(', ')}.
+        Write <code>{`${s.function.name}(${s.function.params.join(', ')})`}</code>. It is checked against these {s.tests.length} tests:
       </p>
+      <ul className="cv-scenario__cases" aria-label="What each test expects">
+        {s.tests.map((t, i) => (
+          <li key={i}>
+            <strong>{testNames[i] ?? `Test ${i + 1}`}</strong>
+            <span className="cv-scenario__detail">
+              <code>{callText(s.function.name, t.args)}</code> should return{' '}
+              {isDrawing(t.expected) ? 'these rows:' : <code>{show(t.expected)}</code>}
+            </span>
+            {isDrawing(t.expected) && <Drawing rows={t.expected} label="Expected" />}
+          </li>
+        ))}
+      </ul>
+      {s.tests.some((t) => isDrawing(t.expected) && t.expected.some((row) => row.includes(' '))) && (
+        <p className="cv-scenario__hint">Each faint dot <span className="cv-drawing__space">·</span> is one space.</p>
+      )}
       <label htmlFor={editorId} className="cv-scenario__label">
         Your code <span className="cv-scenario__hint">(Tab indents. Press Esc, then Tab, to leave the editor.)</span>
       </label>
@@ -241,7 +282,14 @@ export function PracticeScenario({ s, lessonId }: { s: PracticeScenarioView; les
               {!t.passed && (
                 t.error
                   ? <span className="cv-scenario__detail">{t.error.type}: {t.error.message}</span>
-                  : <span className="cv-scenario__detail">Expected <code>{show(t.expected)}</code>, got <code>{show(t.actual)}</code></span>
+                  : isDrawing(t.expected) && (isDrawing(t.actual) || Array.isArray(t.actual))
+                    ? (
+                      <span className="cv-drawing__pair">
+                        <Drawing rows={t.expected} label="Expected" />
+                        {isDrawing(t.actual) ? <Drawing rows={t.actual} label="Your output" /> : <span className="cv-scenario__detail">Your output: <code>{show(t.actual)}</code></span>}
+                      </span>
+                    )
+                    : <span className="cv-scenario__detail">Expected <code>{show(t.expected)}</code>, got <code>{show(t.actual)}</code></span>
               )}
             </li>
           ))}
