@@ -111,6 +111,14 @@
 - Registry row added; data-systems test counts → 87 (bump on merge if others land first).
 - Facts checked 21 Dec: the Hypothesis quickstart and "Replaying failed tests" pages; the FoundationDB "Testing" page (deterministic single-process cluster simulation, perfect repeatability).
 - Checks: lesson schema ok, prose ok, `validate_curriculum` OK 334, traces 0 stale (seeds 1 to 3), `validate_data_systems` OK 87.
+### 4.63 Book additions (DDIA), item 9 of 9: Multitenancy and event-time windows (21 Dec)
+
+- `dbms-m10-shard-keys-hot-spots` deeper note: sharding by tenant id (`company_id`) keeps a customer's rows and joins on one node; the noisy neighbour problem; Citus `isolate_tenant_to_new_shard`; the link to per-customer vector indexes.
+- `dbms-m12-batch-vs-stream-derived-data` table: event time vs processing time, and tumbling/sliding windows closed by a watermark (8 rows, the Tier C maximum). Safe re-runs and late data were already in the table.
+- Facts checked 21 Dec: Citus "Multi-tenant Applications" (distribute by tenant column; isolate big tenants); Flink "Timely Stream Processing" and "Windows" (event vs processing time, watermark, late elements, tumbling vs sliding).
+- Not done from the plan: the Kafka lesson part waits until DevOps moves to the new format; the "batch job you can re-run safely" lab for Python and Data is left for later.
+- All 9 book additions are now built (PRs 104 to 112).
+- Checks: lesson schema ok, prose ok, `validate_curriculum` OK, traces 0 stale.
 
 ### 4.57 Book additions (DDIA), item 3 of 9: News feed HLD problem (21 Dec)
 
@@ -1214,4 +1222,6 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 21 Dec 2026 · Claude · Book addition 8: `genai-m7-pii-and-privacy` card (§4.62).
 - 21 Dec 2026 · Claude · PRs 104 and 106 merged; site restarted on new main. Book addition 4: `dbms-m12-unique-ids` + System Design problem 12 (§4.58).
 - 21 Dec 2026 · Claude · Book addition 6: `dbms-m11-star-schemas` (§4.60).
+- 21 Dec 2026 · Claude · Book addition 9: multitenancy note and event-time windows (§4.63). All 9 book additions built.
 - 21 Dec 2026 · Claude · Book addition 7: `backend-m10-property-simulation-testing` (§4.61).
+- 21 Dec 2026 · Claude · All 9 book additions merged (#104 to #112). Data-systems registry now 90 rows. Left for later: load shedding / circuit breakers, InnoDB isolation column, Kafka windows, safe re-run batch lab (§4.55 to §4.63).
