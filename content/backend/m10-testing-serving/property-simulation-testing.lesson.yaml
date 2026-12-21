@@ -1,0 +1,273 @@
+id: backend-m10-property-simulation-testing
+track: backend
+module: backend-m10
+title: "Property-based and simulation testing: let the computer find the bad input"
+summary: Instead of a few hand-picked examples, state a rule that must always hold and let a tool try hundreds of inputs. Control time and randomness with a fake clock and a seed, so any failure can be replayed exactly.
+tier: B
+level: builder
+position: 4
+minutes: 7
+prereqs: [backend-m10-testing-and-overrides]
+as_of: "2026-12"
+sources:
+- title: 'Hypothesis docs, "Quickstart" and "Replaying failed tests" (read 21 Dec 2026)'
+  url: https://hypothesis.readthedocs.io/en/latest/quickstart.html
+- title: 'FoundationDB docs, "Testing", section Simulation (read 21 Dec 2026)'
+  url: https://apple.github.io/foundationdb/testing.html
+- title: 'Python docs, "random — Generate pseudo-random numbers" (read 21 Dec 2026)'
+  url: https://docs.python.org/3/library/random.html
+- title: 'Martin Kleppmann and Chris Riccomini, "Designing Data-Intensive Applications", 2nd edition, chapter 9 (2026)'
+  url: https://www.oreilly.com/library/view/designing-data-intensive-applications/9781098119058/
+
+question: "Your helper `last_k(nums, k)` passed all five tests you wrote. In production it returned the whole list when `k` was 0. How could a test have found that input without you thinking of it?"
+
+idea:
+  text: |-
+    An example test checks one input you chose. A **property-based test** states a rule that must hold for every input, then a tool generates many inputs and checks the rule on each.
+
+    For `last_k`, the rule is "the result has `min(k, len(nums))` items". The tool will soon try `k = 0` and find the bug.
+
+    When a test fails, the tool **shrinks** the input to a smaller one that still fails, so you debug `[6]` instead of a list of 40 numbers. In Python, the Hypothesis library does this with `@given` and strategies such as `st.lists(st.integers())`.
+  figure:
+    kind: code
+    lang: python
+    alt: "A Hypothesis test: given a list of integers and an integer k from 0 to 5, assert that last_k returns min(k, len(nums)) items."
+    caption: "The same rule written with Hypothesis. By default it tries 100 inputs."
+    code: |-
+      from hypothesis import given, strategies as st
+
+      @given(st.lists(st.integers()), st.integers(0, 5))
+      def test_last_k_size(nums, k):
+          got = last_k(nums, k)
+          assert len(got) == min(k, len(nums))
+
+analogy:
+  text: |-
+    A cook tastes the same three dishes every day and they are always fine. A food inspector instead brings a rule, "nothing leaves the kitchen under 75 °C", and checks every plate at random.
+
+    The inspector finds the one cold plate the cook never tasted. Then the inspector looks for the simplest way to make the problem happen again.
+  breaks: An inspector picks plates by hand. A tool picks inputs with a seeded random generator, so the exact same failing input can be produced again on any machine.
+
+example:
+  text: |-
+    Good properties are often simple to say. Sorting keeps the same items.
+
+    Decoding what you encoded gives back the input. Applying a refund twice with the same key changes the balance once.
+
+    Time and randomness make tests flaky, so take them out of the code's hands. Pass in a **clock** the test controls and a **seeded** random generator. Then a test can jump ahead 30 minutes in no time and replay the same run.
+  figure:
+    kind: table
+    alt: "Properties that catch real bugs: round trip for encoders, same items for sorts, idempotent for retried payments, invariant for balances never going below zero."
+    caption: "Common properties for backend code."
+    tables:
+    - title: "properties worth testing"
+      columns: [property, example rule]
+      highlight: [example rule]
+      rows:
+      - cells: [round trip, "decode(encode(x)) == x"]
+      - cells: [same items, "sorted(xs) has the same items as xs"]
+      - cells: [idempotent, "refund twice with one key = refund once"]
+      - cells: [invariant, "a balance never goes below zero"]
+
+visual:
+  intro: The worked scenario below runs a tiny property tester by hand. This is what each part does.
+  figure:
+    kind: table
+    alt: "Steps of a property test: generate random inputs from a seed, check the rule, stop at the first failure, shrink it, and report the seed so it can be replayed."
+    caption: "What Hypothesis does for you, step by step."
+    tables:
+    - title: "inside a property test"
+      columns: [step, what happens]
+      highlight: [what happens]
+      rows:
+      - cells: ["1 generate", "make an input from a seeded random generator"]
+      - cells: ["2 check", "run the code and test the rule"]
+      - cells: ["3 shrink", "on failure, try smaller inputs that still fail"]
+      - cells: ["4 replay", "save the failure and try it first next time"]
+  predict:
+  - prompt: "A test calls `time.sleep(1800)` to check that a 30-minute session expires. What is better?"
+    choices:
+    - "Pass a fake clock into the code and move it forward 30 minutes in the test"
+    - "Lower the timeout to 1 second only in tests"
+    - "Mark the test as slow and run it at night"
+    answer: 0
+    reveal: "A clock the test controls makes the check instant and exact. Changing the timeout only for tests means you no longer test the real rule."
+  - prompt: "A property test failed once in CI and never again. What should the tool give you?"
+    choices:
+    - "The failing input or the seed, so you can run the exact same case"
+    - "Nothing, flaky tests should be ignored"
+    - "A longer timeout"
+    answer: 0
+    reveal: "Hypothesis saves failing inputs and replays them first on the next run. With your own seeded generator, print the seed, so anyone can repeat the run."
+
+real_life:
+  use: |-
+    Write a few property tests for code with many possible inputs: parsers, encoders, money math, merging and deduplication. Keep your example tests too, since they document known cases.
+
+    For distributed code, **deterministic simulation** goes further. FoundationDB runs a whole cluster in one single-threaded process with simulated network and disks, and injects failures. Because the run is deterministic, a failure can be repeated exactly.
+  story:
+    label: illustrative
+    text: |-
+      A wallet service had 40 example tests for its refund code, and all passed. A property test with the rule "the balance never goes below zero" failed on its 60th input.
+
+      Shrinking reduced it to two refunds of 1 rupee on a zero balance. The fix took ten minutes once the case was that small.
+
+engineer_note: Say "I state properties that must always hold, let Hypothesis generate and shrink inputs, and inject a fake clock and a seeded random generator, so every failure can be replayed exactly."
+
+# VERIFY: Hypothesis docs: @given takes strategies; 100 random inputs by default; failures saved to the example database and retried first; @example inputs do not shrink (generated ones do)
+# VERIFY: FoundationDB testing page: deterministic simulation of an entire cluster within a single-threaded process; simulates network, machine and datacenter failures; perfect repeatability of a simulated run
+checks:
+- prompt: "What does shrinking do?"
+  choices:
+  - "Turns a failing input into a smaller one that still fails"
+  - "Makes the test run faster by skipping inputs"
+  - "Removes tests that fail"
+  answer: 0
+  explanation: A random failing input is often long and noisy. Shrinking keeps cutting it down while the test still fails, so you see the smallest case that shows the bug.
+- prompt: "Why pass a clock into code instead of calling `time.time()` inside it?"
+  choices:
+  - "So a test can set and move time exactly, without waiting"
+  - "Because `time.time()` is slow"
+  - "Because clocks are not allowed in Python services"
+  answer: 0
+  explanation: Code that reads the real clock behaves differently on each run and needs real waiting to test. An injected clock makes the test fast and repeatable.
+
+deck:
+- level: core
+  question: What is property-based testing?
+  weak: Random testing.
+  s15: "You state a rule that must hold for all inputs, and a tool generates many inputs, checks the rule, and shrinks any failure to a small example."
+  s45: |-
+    Example tests check the inputs you thought of. Property tests check a rule, such as "decode undoes encode", against inputs a generator makes, including edge cases like empty lists, zero and huge numbers. When one fails, the tool shrinks it to a minimal case and saves it to replay. In Python this is Hypothesis with @given and strategies.
+  followup:
+    question: Do property tests replace example tests?
+    answer: No. Keep examples for known cases and documentation, and add properties where the input space is large.
+- level: why
+  question: How do you make tests with time and randomness repeatable?
+  weak: Use mocks.
+  s15: "Inject a clock and a seeded random generator. The test sets the time and the seed, so the same run happens every time."
+  s45: |-
+    Code that calls the real clock or global random behaves differently on each run. Passing a clock object lets a test jump forward without sleeping. Passing a random generator built from a seed makes every choice repeatable. A failing run is then reproduced by rerunning with the same seed.
+  followup:
+    question: What is deterministic simulation testing?
+    answer: Running a whole distributed system in one process with simulated network, disks and clock, injecting faults, so any failing run can be repeated exactly. FoundationDB is the well-known example.
+- level: tradeoff
+  question: When are property tests not worth it?
+  weak: Never.
+  s15: "When the code is simple glue with few inputs, or when you can't state a clear rule. Then a few examples say more."
+  s45: |-
+    Property tests cost thinking: you must find a rule that is true and useful. They also take longer to run than one example. They pay off on parsers, encoders, money math and state machines. For thin wrappers around a database call, a few examples and an integration test are enough.
+  followup:
+    question: How do you keep them fast in CI?
+    answer: Limit the number of examples per test in CI and run a bigger number nightly.
+
+resources:
+- title: 'Hypothesis docs, "Quickstart" (read 21 Dec 2026)'
+  url: https://hypothesis.readthedocs.io/en/latest/quickstart.html
+  kind: docs
+  level: builder
+  minutes: 10
+- title: 'FoundationDB docs, "Testing" (read 21 Dec 2026)'
+  url: https://apple.github.io/foundationdb/testing.html
+  kind: docs
+  level: advanced
+  minutes: 10
+
+# ── Lesson format v3.1: a scenario solved and traced, then a different one to practise ──
+format: v3.1
+worked_scenario:
+  domain: a helper that returns the last k items
+  story:
+    label: illustrative
+    text: |-
+      This is the lesson's `last_k` bug, found by a tiny property tester written by hand. It uses a seeded random generator, so every run makes the same inputs.
+
+      It stops at the first failure and shrinks it by dropping items from the front while the rule still fails.
+  goal: "Generate inputs from a seed, find an input that breaks the rule, and shrink it."
+  code: |-
+    import random
+
+    def last_k(nums, k):
+        return nums[-k:]
+
+    def holds(nums, k):
+        return len(last_k(nums, k)) == min(k, len(nums))
+
+    def shrink(nums, k):
+        while nums and not holds(nums[1:], k):
+            nums = nums[1:]
+        return nums
+
+    def main():
+        rng = random.Random(7)
+        for run in range(100):
+            size = rng.randint(0, 6)
+            nums = [rng.randint(0, 9) for _ in range(size)]
+            k = rng.randint(0, 3)
+            if not holds(nums, k):
+                return [run, nums, k, shrink(nums, k)]
+        return "all 100 passed"
+  walkthrough:
+  - line: 4
+    note: "The bug: `nums[-0:]` is the same as `nums[0:]`, the whole list."
+  - line: 7
+    note: "The rule: the result has `min(k, len(nums))` items, for every input."
+  - line: 10
+    note: "Shrinking: keep dropping the first item while the smaller list still fails."
+  - line: 15
+    note: "A fixed seed means the same inputs every run, so the failure can be replayed."
+  - line: 21
+    note: "The first input already has k = 0. [2, 6] fails, and shrinking cuts it to [6], the smallest list that still shows the bug."
+practice_scenario:
+  domain: login sessions with a fake clock
+  story:
+    label: illustrative
+    text: |-
+      A login service ends a session 30 minutes after its last use. Its test slept for 30 real minutes, so nobody ran it.
+
+      Rewrite the check as a simulation that moves a fake clock instead of waiting.
+  task: |-
+    Write `alive_sessions(ttl, events)`. Time starts at 0.
+
+    An event `["advance", minutes]` moves the clock forward. An event `["touch", session_id]` marks that session as used now.
+
+    Return the ids of sessions whose last touch was less than `ttl` minutes ago, sorted.
+  function:
+    name: alive_sessions
+    params: [ttl, events]
+  starter: |-
+    def alive_sessions(ttl, events):
+        seen = []
+        for event in events:
+            if event[0] == "touch":
+                seen.append(event[1])
+        return sorted(set(seen))
+  tests:
+  - name: "an old session expires, a newer one lives"
+    args: [30, [["touch", "a"], ["advance", 10], ["touch", "b"], ["advance", 25]]]
+    expected: ["b"]
+  - name: "29 minutes is still alive"
+    args: [30, [["touch", "a"], ["advance", 29]]]
+    expected: ["a"]
+  - name: "exactly 30 minutes has expired"
+    args: [30, [["touch", "a"], ["advance", 30]]]
+    expected: []
+  - name: "a touch renews the session"
+    args: [30, [["touch", "a"], ["advance", 20], ["touch", "a"], ["advance", 20]]]
+    expected: ["a"]
+  - name: "no events"
+    args: [30, []]
+    expected: []
+  hints:
+  - "Keep `now`, and a dict from session id to the time of its last touch."
+  - "At the end, a session is alive when `now - last_touch < ttl`."
+  solution: |-
+    def alive_sessions(ttl, events):
+        now, last = 0, {}
+        for event in events:
+            if event[0] == "advance":
+                now += event[1]
+            else:
+                last[event[1]] = now
+        alive = [s for s, t in last.items() if now - t < ttl]
+        return sorted(alive)
