@@ -20,6 +20,7 @@ const CITADEL_ICON_COMPONENTS = {
   backend_apis: Server,
   ai_resume: BrainCircuit,
   computer_networking: Globe,
+  infra_messaging: Container,
   system_design: Network,
   interview_prep: Network,
   // Ids used by the /design specimen.

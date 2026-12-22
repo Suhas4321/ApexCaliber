@@ -75,7 +75,7 @@
 
 ## 4. Now / next (keep this section current)
 
-### 4.65 Infra track: all 13 easy lessons written, not live (22 Dec)
+### 4.65 Infra track: all 13 easy lessons written, live switch tested on a copy (22 Dec)
 
 - Owner asked for research and a plan to teach Infra the easy way, like the fixed star pattern lesson, with YouTube links. Plan: [`docs/curriculum/INFRA_EASY_LESSONS.md`](./curriculum/INFRA_EASY_LESSONS.md) (13 small lessons instead of 11, a 7-step recipe, one main and one spare video each).
 - Module 1 is written: `containers`, `dockerfile`, `compose` in `content/infra/m1-containers/`, each with its trace. Not live: there is no `content/infra/track.yaml`. Branch `docs/infra-easy-plan`, not pushed.
@@ -90,7 +90,11 @@
 - Module 4 is written: `ci-cd` (Tier B) and the short card `safe-db-change` (Tier C) in `content/infra/m4-shipping/`.
 - Modules 3 and 4 checks: schema and prose ok, traces 0 problems, 512 lesson tests pass, tsc clean, 260 journey tests pass, links 200, starter fails and solution 4/4 for the 4 practice tasks (the card has none), all 5 opened at 390 px on a scratch DB with no sideways page scroll, simulator also seen at 1200 px in light theme.
 - Modules 3 and 4 not done: Kafka output is simulated (no Kafka here); the GitHub workflow file was not run on GitHub; videos not watched; new simulator not tried with a screen reader or on a real phone.
-- **Next:** owner reviews the lessons. Making the track live needs `content/infra/track.yaml`, a dry run on a scratch DB, and the owner's yes to move the 4 old DevOps lessons with `legacy_ids`.
+- **Live switch built and tested on a copy** (branch `feat/infra-track-live`, on top of `docs/infra-easy-plan`; not pushed, not merged). It adds `content/infra/track.yaml`, a subject `infra_messaging` (D6, lessons only, no practice worlds) in `curriculum.json` and the frontend track lists, and removes the old module `backend-devops-mental-models`. Old to new: `devops-docker` -> `infra-m1-containers`, `devops-kubernetes` -> `infra-m2-health-checks`, `devops-kafka` -> `infra-m3-consumer-groups`, `devops-cicd` -> `infra-m4-ci-cd`.
+- Dry run on a copy of the real DB (made with SQLite's backup, read-only): lessons 388 -> 397, modules 79 -> 82; every table with the owner's data has the same rows before and after; a second start changes nothing. The owner has no progress on the 4 old lessons. With made-up progress, "done" moved to the new lesson and a half-finished check was dropped (the questions differ).
+- The 12 field stories in the 4 old lessons are not carried over. They stay in git history.
+- Not like the other tracks: Infra is not in the Progress page's peaks and has no Interview essentials marks (`fast_track`), and the Home card and track page have **no picture** (other tracks use a Storyset SVG), so there is an empty box.
+- **Next:** owner picks a picture and says yes. Then: fresh backup of the real DB, merge, restart the study site.
 
 ### 4.56 Book additions (DDIA), item 2 of 9: Percentiles and tail latency (21 Dec)
 
@@ -1253,3 +1257,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 22 Dec 2026 · Claude · Infra module 1: `infra-m1-dockerfile` and `infra-m1-compose` written after the owner said "Write the next two". Not live, not pushed (§4.65).
 - 22 Dec 2026 · Claude · Infra module 2, Kubernetes: 5 lessons and `RollingUpdateFlow`, after the owner said "Start Kubernetes". Not live, not pushed (§4.65).
 - 22 Dec 2026 · Claude · Infra modules 3 (Kafka: 3 lessons, `KafkaPartitionSimulator`) and 4 (CI/CD lesson, database change card), after the owner said "Start Kafka" and "do next also". All 13 lessons written. Not live, not pushed (§4.65).
+- 22 Dec 2026 · Claude · Infra live switch built on `feat/infra-track-live` and tested on a copy of the real DB after the owner said "Do the test run". Real DB and study site not touched. Not pushed (§4.65).

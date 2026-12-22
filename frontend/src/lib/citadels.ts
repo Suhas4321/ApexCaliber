@@ -22,6 +22,7 @@ const CITADEL_ICONS: Record<string, string> = {
   backend_apis: 'server',
   ai_resume: 'sparkles',
   computer_networking: 'globe',
+  infra_messaging: 'server',
   interview_prep: 'compass',
 }
 
@@ -45,6 +46,7 @@ export const PEAK_ACCENTS_DARK: Record<string, string> = {
   backend_apis: '#00FF88',
   ai_resume: '#00FF88',
   computer_networking: '#00FF88',
+  infra_messaging: '#00FF88',
   interview_prep: '#00FF88',
 }
 
@@ -56,6 +58,7 @@ export const PEAK_ACCENTS_LIGHT: Record<string, string> = {
   backend_apis: '#047857',
   ai_resume: '#047857',
   computer_networking: '#047857',
+  infra_messaging: '#047857',
   interview_prep: '#047857',
 }
 
@@ -150,6 +153,12 @@ const STUDIO_TRACK_DEFINITIONS: Array<{ id: string; title?: string; to?: string;
     blurb: 'DNS resolution, TCP 3-way handshakes, TLS encryption, and packet routing.',
   },
   {
+    id: 'infra_messaging',
+    title: 'Infra & Messaging',
+    tag: 'Docker · Kubernetes · Kafka',
+    blurb: 'Containers, Kubernetes, Kafka and CI/CD, explained with one small chai shop app.',
+  },
+  {
     id: 'ai_resume',
     tag: 'RAG & Agents',
     blurb: 'Embedding retrieval, vector RAG pipelines, and agent state graphs.',
@@ -162,7 +171,7 @@ const STUDIO_TRACK_DEFINITIONS: Array<{ id: string; title?: string; to?: string;
   },
 ]
 
-/** Unified list of all 8 engineering tracks shared across Studio sidebar and /app grid. */
+/** Unified list of all engineering tracks shared across Studio sidebar and /app grid. */
 export const STUDIO_TRACKS: StudioTrackMeta[] = STUDIO_TRACK_DEFINITIONS.map((def) => {
   const citadel = CITADELS.find((c) => c.id === def.id) ?? null
   return {
