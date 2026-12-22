@@ -4,7 +4,8 @@ import { renderMedia, selectComposition } from '@remotion/renderer'
 const draft = process.argv.includes('--draft')
 const part = process.argv.find((a) => a.startsWith('--part='))?.slice(7).split('-').map(Number) // seconds, for a quick look
 const chrome = { browserExecutable: process.env.CHROME ?? '/usr/bin/google-chrome', chromeMode: 'chrome-for-testing' }
-const serveUrl = await bundle({ entryPoint: new URL('../src/index.tsx', import.meta.url).pathname })
+import { rmSync } from 'node:fs'
+const serveUrl = await bundle({ outDir: new URL(`../out/bundle-${process.pid}`, import.meta.url).pathname, entryPoint: new URL('../src/index.tsx', import.meta.url).pathname })
 const composition = await selectComposition({ serveUrl, id: 'short', ...chrome })
 let last = -1
 await renderMedia({
@@ -14,4 +15,4 @@ await renderMedia({
   onProgress: ({ progress }) => { const p = Math.floor(progress * 10); if (p > last) console.log(`${(last = p) * 10}%`) },
   onBrowserLog: (l) => l.type === 'error' && console.log('page error:', l.text.slice(0, 300)),
 })
-process.exit(0)
+rmSync(serveUrl, { recursive: true, force: true }); process.exit(0)

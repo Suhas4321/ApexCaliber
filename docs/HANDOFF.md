@@ -75,11 +75,12 @@
 
 ## 4. Now / next (keep this section current)
 
-### 4.67 Landing page product video: short film finished (23 Dec)
+### 4.67 Landing page product video: short film finished and on the page (23 Dec)
 
-- **Short film done:** 20 s, silent, loops, 1920x1080 at 60 fps, made with code in `video/` (Remotion, own `package.json`; `frontend/` is not touched). Files: `video/final/` (MP4, WebM, poster). Second version with a voiceover: `apexcaliber-short-voice.mp4` (21.5 s, stops on the logo, voice made on this computer with Kokoro). Scenes and reasons: [`docs/video/VIDEO_PLAN.md`](./video/VIDEO_PLAN.md) § 0. How to change, export and embed: [`video/README.md`](../video/README.md).
-- Checked: every frame scanned for broken pictures, frames of each scene read at full and phone size, loop join, and the voice written back to text by a speech recognizer. Nobody has listened to the voice yet.
-- **Waits for the owner:** watch and listen, then say yes to putting it on the landing page.
+- **Short film done, second design:** 25 s, silent, loops, 1920x1080 at 60 fps, made with code in `video/` (Remotion, own `package.json`). It shows the app's real pages on a laptop. Files: `video/final/`. Second version with a voiceover: `apexcaliber-short-voice.mp4` (26 s, stops on the logo, voice made on this computer with Kokoro). Scenes: [`docs/video/VIDEO_PLAN.md`](./video/VIDEO_PLAN.md) § 0. How to change, refresh the pages and export: [`video/README.md`](../video/README.md).
+- **On the landing page** (owner said yes, 23 Dec): `components/landing/HeroFilm.tsx` in place of `HeroTracePlayer`. Plays silently while on screen, Pause and "Play with sound" buttons, reduced motion shows the poster until Play is pressed. Storyset credit in the footer. `HeroTracePlayer.tsx` is unused now but still there (it claimed "12/12 passing · 100% test coverage", which was not real).
+- Nobody has listened to the voice yet.
+- **Waits for the owner:** watch and listen, then merge the PR.
 - **Before the public sees it:** the System Design shop page must be live, the GenAI attention lesson needs the film's drawing style (owner will do it later), and hosted mode still turns off running code and the Reference Walkthrough.
 - **Next:** plan the long "Watch demo" video again from the start, after the owner has seen the short one.
 - App problems found on the way: § 6 of the plan (Playground Play never moves; false "too slow" in the browser runner).
@@ -1293,3 +1294,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 22 Dec 2026 · Claude · Python & Data: plan, 29 lessons and the live switch written on `feat/python-easy-lessons`, tested on a copy of the real DB. Not live, not pushed, waiting for the owner to read them (§4.66).
 - 22 Dec 2026 · Claude · Python & Data put live on the study site after the owner said "Put Python live", with a new first lesson `python-basics` (30 lessons): backup made, code fast-forwarded, backend restarted, data compared (no owner rows changed). Not pushed (§4.66).
 - 23 Dec 2026 · Claude · Landing page video: plan, six pictures the owner checked, then the finished 20 s short film with MP4, WebM and poster in `video/final/`, plus a version with a voiceover. Landing page not changed. Branch `feat/product-video`, PR for the owner, not merged (§4.67).
+- 23 Dec 2026 · Claude · Landing page video, second design after the owner's review: 25 s, real app pages on a laptop, illustrated track cards; exported again with and without voice; added to the landing page (`HeroFilm.tsx`). PR 118, not merged (§4.67).

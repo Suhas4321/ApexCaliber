@@ -25,29 +25,26 @@ function wirePath([ax, ay]: [number, number], [bx, by]: [number, number]) {
   return `M${x1} ${y1 + lean}C${mid} ${y1 + lean} ${mid} ${y2} ${x2} ${y2}`
 }
 
-/** The shop picture is this large in the film; `toSvg` turns a film place into a place in the drawing. */
-const VIEW = { x: 110, y: 30, k: 1700 / 930 }
-/** Where the balancer drawing sits on its track card: left 712, top 90, 2.125 film pixels per unit. */
-const ON_CARD = { x: (712 - VIEW.x) / VIEW.k, y: (90 - VIEW.y) / VIEW.k, k: 2.125 / VIEW.k }
-export const wireEnd = (key: string, side: 1 | -1) => { const p = PARTS.find((q) => q.key === key)!; return { x: VIEW.x + (p.at[0] + side * 47) * VIEW.k, y: VIEW.y + (p.at[1] + 42) * VIEW.k } }
+/** The nine lessons of this part; each one puts its pieces on the table (same order as in the app). */
+export const LESSONS = [['phone', 'server1', 'database'], ['balancer', 'server2'], ['cache'], ['copy'], ['split'], ['queue', 'worker'], ['cdn', 'storage'], ['kitchen'], ['others']]
 
-/**
- * on[key]: 0 a shadow, 1 on the table, between = the piece is landing. ghosts = opacity of everything not landed yet.
- * enter = 0 the balancer is still on its track card, 1 in its place. pulse = 0..1, one request running through the shop.
- */
-export function Shop({ on, ghosts, enter, pulse }: { on: Record<string, number>; ghosts: number; enter: number; pulse: number }) {
+/** on[key]: 0 a shadow, 1 on the table, between = the piece is landing. pulse = 0..1, one request running through the shop. */
+export function Shop({ on, pulse, x, y, width }: { on: Record<string, number>; pulse: number; x: number; y: number; width: number }) {
   const at = Object.fromEntries(PARTS.map((p) => [p.key, p.at]))
-  const v = (k: string) => (k === 'balancer' ? 1 : on[k] ?? 0)
+  const v = (k: string) => on[k] ?? 0
   const route = ['phone', 'balancer', 'server2', 'database', 'copy']
   const leg = pulse * (route.length - 1), li = Math.min(route.length - 2, Math.floor(leg))
+  // Before the load balancer the customers talk to Server 1 directly.
+  const direct = Math.min(v('phone'), v('server1')) * (1 - Math.min(1, v('balancer') * 2))
   return (
-    <svg className="shop" viewBox="0 0 930 402" width={1700} style={{ position: 'absolute', left: VIEW.x, top: VIEW.y, overflow: 'visible' }}>
+    <svg className="shop" viewBox="0 -33 930 434" width={width} style={{ position: 'absolute', left: x, top: y, overflow: 'visible' }}>
       <defs><linearGradient id="drum"><stop offset="0" className="sp-drum-a" /><stop offset=".35" className="sp-drum-b" /><stop offset="1" className="sp-drum-c" /></linearGradient></defs>
+      {direct > 0 && <path d="M124 180Q232.500 104 351 174" fill="none" stroke="#8aa396" strokeWidth={2.2} strokeLinecap="round" pathLength={1} strokeDasharray={`${direct} 2`} />}
       {WIRES.map(([a, b]) => {
         const t = Math.min(v(a), v(b)), d = wirePath(at[a], at[b])
         return (
           <g key={a + b} fill="none" strokeLinecap="round">
-            {t < 1 && <path d={d} stroke="#4a5851" strokeWidth={2.5} strokeDasharray="1 8" opacity={ghosts} />}
+            {t < 1 && <path d={d} stroke="#4a5851" strokeWidth={2.5} strokeDasharray="1 8" />}
             {t > 0.02 && <path d={d} stroke={mix('#5fe0a6', '#8aa396', Math.max(0, t * 3 - 2))} strokeWidth={lerp(3.4, 2.2, t)} pathLength={1} strokeDasharray={`${t} 2`} />}
           </g>
         )
@@ -57,23 +54,19 @@ export function Shop({ on, ghosts, enter, pulse }: { on: Record<string, number>;
           strokeDasharray={`${Math.min(0.34, leg - li, 1 - (leg - li) + 0.02)} 2`} strokeDashoffset={-Math.max(0, leg - li - 0.34)} />
       )}
       {PARTS.map((p) => {
-        const t = v(p.key), [cx, cy] = p.at, card = p.key === 'balancer'
-        const e = card ? enter : 1
-        const flash = Math.sin(Math.min(1, t) * Math.PI) * (card ? 0 : 1)
-        const seen = t > 0 ? 1 : ghosts
+        const t = v(p.key), [cx, cy] = p.at, flash = Math.sin(Math.min(1, t) * Math.PI)
         return (
           <g key={p.key} data-lit={t > 0.5 || undefined}>
-            <g transform={`translate(${lerp(ON_CARD.x, cx - 48, e)} ${lerp(ON_CARD.y, cy, e)}) scale(${lerp(ON_CARD.k, 1, e)})`}>
-              <ellipse cx={48} cy={71} rx={46} ry={9} fill={mix('#050706', '#5fe0a6', Math.min(1, t * 1.5))} opacity={seen * (lerp(0.55, 0.32, t) + 0.5 * flash)} />
-              <g opacity={lerp(0.26 * ghosts, 1, Math.min(1, t * 1.8))} transform={`translate(0 ${t > 0 ? -30 * (1 - t) : 0})`}>
+            <g transform={`translate(${cx - 48} ${cy})`}>
+              <ellipse cx={48} cy={71} rx={46} ry={9} fill={mix('#050706', '#5fe0a6', Math.min(1, t * 1.5))} opacity={lerp(0.55, 0.32, t) + 0.5 * flash} />
+              <g opacity={lerp(0.26, 1, Math.min(1, t * 1.8))} transform={`translate(0 ${t > 0 ? -30 * (1 - t) : 0})`}>
                 <SystemPartArt type={p.art} state="ok" fill={3} crowd={p.crowd} shade="drum" />
               </g>
             </g>
-            <text x={cx} y={cy + 92} textAnchor="middle" dominantBaseline="central" style={{ font: `600 16px ${F.text}` }} opacity={card ? go01(e) : seen} fill={mix('#6d7b73', '#e6eee9', Math.min(1, t * 1.5))}>{p.label}</text>
+            <text x={cx} y={cy + 91} textAnchor="middle" dominantBaseline="central" style={{ font: `600 15.5px ${F.text}` }} fill={mix('#93a39a', '#e6eee9', Math.min(1, t * 1.5))}>{p.label}</text>
           </g>
         )
       })}
     </svg>
   )
 }
-const go01 = (e: number) => Math.max(0, e * 4 - 3)

@@ -25,10 +25,11 @@ export interface Look {
   /** The line to each earlier word is drawn, and its percentage counted */ lines: number[]
   /** River wins: 0 undecided, 1 decided */ decide: number
 }
-export function Attention({ words, ask, meanings, lines, decide }: Look) {
+/** Drawn 1680 x 800, shown as large as the lesson's picture. */
+export function Attention({ words, ask, meanings, lines, decide, x, y, width }: Look & { x: number; y: number; width: number }) {
   const x0 = mid(BANK)
   return (
-    <svg className="shop" width={1920} height={1080} style={{ position: 'absolute', inset: 0 }}>
+    <svg className="shop" viewBox="190 26 1690 800" width={width} style={{ position: 'absolute', left: x, top: y, overflow: 'visible' }}>
       {/* Thickness of each line = how much "bank" looks at that word */}
       {WORDS.slice(0, BANK).map((_, i) => {
         const strong = i === RIVER, x1 = x0 - 40 + i * 9, x2 = mid(i) + 8, top = Y - 70 - (x1 - x2) * (strong ? 0.62 : 0.34)
