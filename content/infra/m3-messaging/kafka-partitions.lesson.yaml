@@ -1,0 +1,230 @@
+id: infra-m3-kafka-partitions
+track: infra
+module: infra-m3
+title: 'Kafka: same key, same line, right order'
+summary: A Kafka topic is split into lines called partitions. Order is kept only inside one line, so events that belong together need the same key.
+tier: B
+level: beginner
+position: 2
+minutes: 4
+prereqs:
+  - infra-m3-queue-or-log
+as_of: 2026-12
+sources:
+  - title: 'Apache Kafka 4.4 docs, "Introduction" (read 22 Dec 2026)'
+    url: https://kafka.apache.org/44/getting-started/introduction/
+  - title: 'Apache Kafka 4.4 docs, "Producer Configs" (read 22 Dec 2026)'
+    url: https://kafka.apache.org/44/configuration/producer-configs/
+  - title: 'Apache Kafka 4.4 docs, "Basic Kafka Operations" (read 22 Dec 2026)'
+    url: https://kafka.apache.org/44/operations/basic-kafka-operations/
+
+question: "Your chai app sends two events for one order: first \"created\", then \"paid\". The billing app sees \"paid\" first and stops with an error: no such order. How did the order get mixed up?"
+
+idea:
+  text: |-
+    The two events were waiting in **two different lines**, and one line moved faster.
+
+    - **Rule 1:** a **topic** is a log with a name, such as `orders`.
+    - **Rule 2:** a topic is split into lines called **partitions**, so several readers can share the work.
+    - **Rule 3:** order is kept **inside one partition**, not between them.
+    - **Rule 4:** events with the same **key** go to the same partition.
+  figure:
+    kind: code
+    lang: text
+    caption: 'The topic "orders" with 3 partitions'
+    alt: "Partition 0 holds A created, then A paid. Partition 1 holds B created, B paid, B ready. Partition 2 holds C created."
+    code: |-
+      topic: orders
+      partition 0   A created, A paid
+      partition 1   B created, B paid, B ready
+      partition 2   C created
+
+analogy:
+  text: |-
+    Think of billing counters in a supermarket. Each counter serves its own line in order. But nobody can say whether counter 1 or counter 2 finishes first.
+
+    If one family always uses the same counter, its bills stay in order.
+  breaks: You pick the shortest line. Kafka doesn't. It picks the line from the key, so one very busy key can make one line very long.
+
+example:
+  text: |-
+    To keep one order's events together, use the order number as the key. Kafka turns the key into a number and picks the partition from it.
+
+    The same key gives the same number, so it always gives the same partition.
+  figure:
+    kind: code
+    lang: python
+    caption: 'Sending two events with the same key (Python, kafka-python style)'
+    alt: "Two send calls to the topic orders. Both use the key order-A. The first value is created, the second is paid."
+    code: |-
+      key = b"order-A"
+      producer.send("orders", b"created", key)
+      producer.send("orders", b"paid", key)
+
+visual:
+  intro: |-
+    The same two events, sent without a key and with a key. Partition 1 is being read faster than partition 0.
+  figure:
+    kind: code
+    lang: text
+    caption: 'What billing sees'
+    alt: "Without a key, A created is in partition 0 and A paid is in partition 1, so billing may see paid first. With key A, both are in partition 0 in the right order."
+    code: |-
+      no key
+        partition 0 (slow)   A created
+        partition 1 (fast)   A paid
+        billing sees: paid, created
+
+      key = A
+        partition 0          A created, A paid
+        billing sees: created, paid
+  predict:
+    - prompt: "You send \"created\" and then \"paid\", both with the key order-A. Can billing see \"paid\" first?"
+      choices:
+        - "Yes, if the network is slow"
+        - "No, both are in the same partition"
+        - "Yes, if there are many partitions"
+      answer: 1
+      reveal: "Rule 4 puts them in the same partition, and rule 3 keeps that partition in order."
+    - prompt: "Order A was created at 10:00 and order B at 10:01. They have different keys and land in different partitions. Is A always handled before B?"
+      choices:
+        - "Yes, A is older"
+        - "Yes, Kafka sorts by time"
+        - "No, B may be handled first"
+      answer: 2
+      reveal: "There is no order between partitions. That is usually fine, because A and B don't depend on each other."
+
+real_life:
+  use: |-
+    Ask: which events must stay in order together? Use that thing as the key: the order number, the customer number, or the account number.
+
+    Don't use a key that is nearly always the same, such as the country. Most events would land in one partition, and the other readers would have little to do.
+  story:
+    label: illustrative
+    text: |-
+      A team had one partition in testing, and everything worked. In production they had 12, and some orders showed "paid" before "created".
+
+      They had never set a key. One partition had hidden the mistake.
+
+engineer_note: 'Say: "Kafka keeps order only inside a partition. So I use the thing that needs order, like the order ID, as the key, and all its events land in the same partition."'
+
+checks:
+  - prompt: "All events of one bank account must be handled in order. What do you use as the key?"
+    choices:
+      - "The time of the event"
+      - "The account number"
+      - "A random number"
+    answer: 1
+    explanation: "Same key, same partition, right order. A time or a random number would spread one account over many partitions."
+  - prompt: "You want every event in the whole topic in one strict order. What is the price?"
+    choices:
+      - "You can have only one partition, so one reader does all the work"
+      - "Nothing, Kafka does this by default"
+      - "You need a longer key"
+    answer: 0
+    explanation: "Order exists only inside a partition. One partition means full order, but the work of one team can't be shared."
+
+deck:
+  - level: core
+    question: Does Kafka guarantee the order of messages?
+    weak: "Yes, Kafka keeps all messages in order."
+    s15: "Only inside one partition. Events with the same key go to the same partition, so I choose the key by what must stay in order."
+    s45: |-
+      Kafka keeps order inside a partition, but not across the whole topic. A topic is split into partitions so that readers can share the work, and those partitions are read at different speeds. If I send events with a key, Kafka picks the partition from a hash of that key. So all events with the same key stay in order. For orders, I use the order ID. Different orders can mix, and that is fine.
+    followup:
+      question: What happens if you add partitions later?
+      answer: The same key may now go to a different partition, because the partition depends on how many there are. Old events are not moved. So for a while, one key can have events in two places, and their order is no longer safe. I plan enough partitions at the start.
+
+resources:
+  - title: 'KodeKloud, "Apache Kafka Explained in 6 Mins"'
+    url: https://www.youtube.com/watch?v=5dmQxG-2pgQ
+    kind: video
+    level: beginner
+    minutes: 6
+  - title: Apache Kafka docs, "Introduction"
+    url: https://kafka.apache.org/44/getting-started/introduction/
+    kind: docs
+    level: beginner
+    minutes: 10
+
+deeper:
+  summary: Copies of a partition, events without a key, and why you can't go back to fewer partitions.
+  minutes: 1
+  text: |-
+    **Copies.** Kafka runs on several machines, called brokers. Each partition can be copied to more than one of them, so one broken machine doesn't lose your events. Three copies is a common choice.
+
+    **No key.** Without a key, Kafka fills one partition for a while and then moves to another. The load is spread well, but related events can be split.
+
+    **Only up.** You can add partitions to a topic, but you can't remove them.
+
+format: v3.1
+worked_scenario:
+  domain: chai orders
+  story:
+    label: illustrative
+    text: |-
+      Two orders send their events. We place them once by turn, and once by key.
+
+      This is a tiny Python model. Kafka uses a stronger way to turn a key into a number, but the idea is the same.
+  goal: Show that taking turns splits one order over two partitions, while a key keeps it together.
+  code: |-
+    def pick(key, count):
+        return sum(ord(letter) for letter in key) % count
+
+    def place(events, count, use_key):
+        partitions = [[] for _ in range(count)]
+        for turn, (key, what) in enumerate(events):
+            number = pick(key, count) if use_key else turn % count
+            partitions[number].append(key + " " + what)
+        return partitions
+
+    def main():
+        events = [("A", "created"), ("A", "paid"), ("B", "created")]
+        by_turn = place(events, 2, False)
+        by_key = place(events, 2, True)
+        return [by_turn, by_key]
+  walkthrough:
+  - line: 2
+    note: "Turn the key into a number. The same key always gives the same number."
+  - line: 7
+    note: "Rule 4: with a key, the key decides. Without one, the turn decides."
+  - line: 13
+    note: "By turn: A created and A paid are in different partitions."
+  - line: 14
+    note: "By key: both events of A sit in one partition, in order."
+practice_scenario:
+  domain: clinic counters
+  story:
+    label: illustrative
+    text: |-
+      A clinic sends each visit to the next free counter number. Patients complain, because every visit is at a new counter and their papers are always somewhere else.
+  task: |-
+    `counter_for(visit, patient, counters)` returns the counter number, starting from 0. The **same patient** must always get the **same counter**.
+
+    Use the remainder of the patient number divided by the number of counters. The starter uses the visit number.
+  function:
+    name: counter_for
+    params: [visit, patient, counters]
+  starter: |-
+    def counter_for(visit, patient, counters):
+        return visit % counters
+  tests:
+  - name: patient 7, first visit
+    args: [1, 7, 3]
+    expected: 1
+  - name: patient 7 again, same counter
+    args: [2, 7, 3]
+    expected: 1
+  - name: another patient
+    args: [3, 8, 3]
+    expected: 2
+  - name: only one counter
+    args: [9, 8, 1]
+    expected: 0
+  hints:
+  - Which number stays the same each time a patient comes back?
+  - The visit number changes every time, so it can't be the key.
+  - 'patient % counters'
+  solution: |-
+    def counter_for(visit, patient, counters):
+        return patient % counters

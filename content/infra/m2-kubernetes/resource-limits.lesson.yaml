@@ -1,0 +1,238 @@
+id: infra-m2-resource-limits
+track: infra
+module: infra-m2
+title: 'CPU and memory limits: why was my pod killed?'
+summary: A request is what you book. A limit is the most you may use. Too much memory can get the app killed. Too much CPU only slows it down.
+tier: B
+level: beginner
+position: 5
+minutes: 4
+prereqs:
+  - infra-m2-pods-deployments
+see_also:
+  - os-m5-oom-and-leaks
+  - os-m8-namespaces-cgroups
+as_of: 2026-12
+sources:
+  - title: 'Kubernetes docs, "Resource Management for Pods and Containers" (read 22 Dec 2026)'
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+  - title: 'Kubernetes docs, "Assign Memory Resources to Containers and Pods" (read 22 Dec 2026)'
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/
+
+question: "Your chai app restarts every hour, with no error in its log. Kubernetes shows one word: OOMKilled. What happened?"
+
+idea:
+  text: |-
+    OOM means **out of memory**. The app used more memory than it was allowed, so it was killed.
+
+    - **Rule 1:** a **request** is what you book. Kubernetes finds a machine with that much free to book.
+    - **Rule 2:** a **limit** is the most you may use.
+    - **Rule 3:** over the **memory** limit, the app can be **killed**.
+    - **Rule 4:** over the **CPU** limit, the app is only **slowed down**.
+  figure:
+    kind: code
+    lang: text
+    caption: 'Part of deployment.yaml: what the chai app books, and its limits'
+    alt: "The app requests 250m of CPU and 128Mi of memory. Its limits are 500m of CPU and 256Mi of memory."
+    code: |-
+      resources:
+        requests:
+          cpu: 250m      # 1/4 of a CPU
+          memory: 128Mi  # about 128 MB
+        limits:
+          cpu: 500m      # half a CPU
+          memory: 256Mi  # about 256 MB
+
+analogy:
+  text: |-
+    Think of a school bus with a speed limiter. The trip takes longer, but everyone still arrives. That is **CPU**.
+
+    Now think of a cloth bag. Put in too much, and the strap breaks. That is **memory**.
+  breaks: A broken bag stays broken. Kubernetes starts the app again, and if the app still needs too much memory, it is killed again.
+
+example:
+  text: |-
+    The chai app has a memory limit of 256Mi. On a busy day it needs 300Mi.
+
+    List the pods, and you see the word from our question. The number 4 says this has happened before.
+  figure:
+    kind: command
+    alt: "kubectl get pods shows one chai pod with status OOMKilled and 4 restarts."
+    cmd: 'kubectl get pods'
+    output: |-
+      NAME                  STATUS     RESTARTS
+      chai-6b9f7c5d4-2xkqp  OOMKilled  4
+    look: "OOMKilled means the memory limit was crossed. RESTARTS shows it keeps happening. (READY and AGE are left out.)"
+
+visual:
+  intro: |-
+    The same busy day, two different limits. The app wants more memory than its limit, and then more CPU than its limit.
+  figure:
+    kind: code
+    lang: text
+    caption: 'Memory breaks, CPU waits'
+    alt: "Memory: limit 256Mi, app needs 300Mi, so it can be killed and restarted. CPU: limit 500m, app wants 900m, so it gets 500m and answers more slowly."
+    code: |-
+      kind        memory    CPU
+      limit       256Mi     500m
+      app wants   300Mi     900m
+      result      killed    slowed down
+  predict:
+    - prompt: "The chai app's CPU limit is 500m, half a CPU. At lunch it wants 900m. What do customers notice?"
+      choices:
+        - "The app is killed and restarts"
+        - "Slower answers"
+        - "Nothing at all"
+      answer: 1
+      reveal: "Rule 4. The app gets its 500m and no more, so work takes longer. CPU can be shared out in small slices, so nothing has to be killed."
+    - prompt: "Your app requests 4 CPUs. Every machine in the cluster has only 2. What happens to the pod?"
+      choices:
+        - "It runs, but slowly"
+        - "It is split over two machines"
+        - "It never starts and stays Pending"
+      answer: 2
+      reveal: "Rule 1. Kubernetes looks for one machine where the whole request fits. There is none, so the pod waits."
+
+real_life:
+  use: |-
+    First watch how much your app really uses. Then set the memory request near normal use, and the limit a bit above the busiest moment.
+
+    If you see `OOMKilled`, don't only raise the limit. Check whether memory keeps growing all day. That is a leak, and a bigger limit only delays the next kill.
+  story:
+    label: illustrative
+    text: |-
+      A team saw OOMKilled and doubled the limit. The restarts went from every hour to every two hours.
+
+      The app kept every order in a list and never removed one. They fixed the list, and the restarts stopped.
+
+engineer_note: 'Say: "Requests decide where a pod is placed, and limits cap what it uses. Over the memory limit it can be OOMKilled, but over the CPU limit it is only slowed down."'
+
+checks:
+  - prompt: "An app is slow every day at lunch, but it never restarts. Which limit is it most likely hitting?"
+    choices:
+      - "The memory limit"
+      - "The CPU limit"
+      - "The number of pods"
+    answer: 1
+    explanation: "Hitting the CPU limit slows an app down. Hitting the memory limit would show up as restarts with OOMKilled."
+  - prompt: "A machine can give 1000m of CPU. Two pods have booked 400m each, but use almost nothing. A new pod requests 300m. Does it fit?"
+    choices:
+      - "No, only 200m is left to book"
+      - "Yes, the machine is almost idle"
+      - "Yes, if its limit is low"
+    answer: 0
+    explanation: "Kubernetes adds up what is booked, not what is used. 400 and 400 are booked, so 200m is left, and 300m does not fit."
+
+deck:
+  - level: core
+    question: What is the difference between a request and a limit in Kubernetes?
+    weak: "The request is the minimum and the limit is the maximum."
+    s15: "A request is what the scheduler books when it picks a machine. A limit is a cap while running. Over it, memory can mean a kill, and CPU means slower."
+    s45: |-
+      The request is used before the pod runs. Kubernetes picks a machine where the sum of all requests still fits, even if the real use is low. The limit is used while the pod runs. If a container goes over its memory limit, it can be killed, and I see OOMKilled. If it wants more CPU than its limit, it is throttled, so it gets slower but keeps running. So I set both from measured use.
+    followup:
+      question: A pod is OOMKilled every few hours. What do you do?
+      answer: I look at its memory over time. If it is flat and close to the limit, the limit is too low, so I raise it. If it climbs until the kill, that points to a leak. Then I find what keeps growing, because a higher limit only delays the kill.
+
+resources:
+  - title: 'Alta3 Research, "Kubernetes CPU Limits & Requests EXPLAINED (Stop Wasting Resources!)"'
+    url: https://www.youtube.com/watch?v=2CrprvnzPXY
+    kind: video
+    level: beginner
+    minutes: 5
+  - title: Kubernetes docs, "Resource Management for Pods and Containers"
+    url: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    kind: docs
+    level: builder
+    minutes: 15
+
+deeper:
+  summary: Why the kill is not always instant, and what happens if you write only a limit.
+  minutes: 1
+  text: |-
+    **Not always at once.** Linux kills the app when it notices the memory problem, so an app can be over its limit for a moment. Don't count on that moment.
+
+    **Only a limit?** If you write a limit but no request, Kubernetes uses the limit as the request too, unless your cluster sets another default. You may book far more than you need.
+
+    **Who does the killing?** Linux does, with a feature called cgroups. The OS lesson "Namespaces and cgroups" shows how.
+
+format: v3.1
+worked_scenario:
+  domain: chai cluster
+  story:
+    label: illustrative
+    text: |-
+      One machine has 1000m of CPU to give. Pods book their share one after another.
+
+      This is a tiny Python model of rule 1, not the real scheduler.
+  goal: Show that a pod is placed by what is booked, not by how busy the machine is.
+  code: |-
+    def place(machine, name, request):
+        booked = sum(machine["booked"].values())
+        free = machine["total"] - booked
+        if request > free:
+            return name + ": Pending"
+        machine["booked"][name] = request
+        return name + ": placed"
+
+    def main():
+        machine = {"total": 1000, "booked": {}}
+        return [
+            place(machine, "chai", 400),
+            place(machine, "menu", 400),
+            place(machine, "bills", 300),
+            place(machine, "logs", 200),
+        ]
+  walkthrough:
+  - line: 2
+    note: "Add up what is booked. Nobody asks how busy the machine really is."
+  - line: 4
+    note: "Rule 1: the whole request must fit."
+  - line: 5
+    note: "bills asks for 300, but only 200 is left. It has to wait."
+  - line: 6
+    note: "logs asks for 200, and that fits exactly."
+practice_scenario:
+  domain: delivery scooter
+  story:
+    label: illustrative
+    text: |-
+      A delivery scooter has a bag that holds a fixed weight, and a speed limiter. The control app shows the same alarm for both problems, and riders are confused.
+  task: |-
+    `status(weight, bag_limit, speed, speed_limit)` returns one text:
+
+    `"bag breaks"` if the weight is over the bag's limit, `"slowed down"` if only the wanted speed is over its limit, and `"fine"` otherwise. Exactly at the limit is fine.
+
+    The starter says the bag breaks in both cases.
+  function:
+    name: status
+    params: [weight, bag_limit, speed, speed_limit]
+  starter: |-
+    def status(weight, bag_limit, speed, speed_limit):
+        if weight > bag_limit or speed > speed_limit:
+            return "bag breaks"
+        return "fine"
+  tests:
+  - name: too heavy
+    args: [12, 10, 20, 40]
+    expected: "bag breaks"
+  - name: too fast, but the bag is fine
+    args: [5, 10, 60, 40]
+    expected: "slowed down"
+  - name: exactly at both limits
+    args: [10, 10, 40, 40]
+    expected: "fine"
+  - name: both too much, and the bag matters more
+    args: [12, 10, 60, 40]
+    expected: "bag breaks"
+  hints:
+  - The two problems need two separate checks.
+  - Check the weight first, because a broken bag ends the trip.
+  - 'if speed > speed_limit: return "slowed down"'
+  solution: |-
+    def status(weight, bag_limit, speed, speed_limit):
+        if weight > bag_limit:
+            return "bag breaks"
+        if speed > speed_limit:
+            return "slowed down"
+        return "fine"

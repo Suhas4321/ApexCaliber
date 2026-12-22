@@ -1,0 +1,268 @@
+id: infra-m3-consumer-groups
+track: infra
+module: infra-m3
+title: 'Consumer groups and lag: why do 8 workers do nothing?'
+summary: A consumer group is a team that shares a topic. Each partition has one reader in the team. Lag tells you how far the team is behind.
+tier: A
+level: beginner
+position: 3
+minutes: 6
+prereqs:
+  - infra-m3-kafka-partitions
+see_also:
+  - backend-m9-retries-dlq-at-least-once
+legacy_ids:
+  - devops-kafka
+as_of: 2026-12
+sources:
+  - title: 'Apache Kafka 4.4 docs, "Design" (read 22 Dec 2026)'
+    url: https://kafka.apache.org/44/design/design/
+  - title: 'Apache Kafka 4.4 docs, "Basic Kafka Operations" (read 22 Dec 2026)'
+    url: https://kafka.apache.org/44/operations/basic-kafka-operations/
+  - title: 'Apache Kafka 4.4 docs, "Consumer Configs" (read 22 Dec 2026)'
+    url: https://kafka.apache.org/44/configuration/consumer-configs/
+
+question: "Orders are piling up, so you start 12 billing workers instead of 4. Nothing gets faster, and 8 of them do nothing at all. Why?"
+
+idea:
+  text: |-
+    The topic has only 4 partitions, and each one accepts **one worker from your team**.
+
+    - **Rule 1:** a **consumer group** is a team of readers that shares one topic.
+    - **Rule 2:** in a team, each partition has exactly one reader.
+    - **Rule 3:** more readers than partitions? The extra ones wait.
+    - **Rule 4:** **lag** = events written minus events read. If it keeps growing, the team is too slow.
+  figure:
+    kind: code
+    lang: text
+    caption: '4 partitions, 6 workers in one team'
+    alt: "Partitions 0 to 3 are read by workers 1 to 4. Workers 5 and 6 wait with nothing to do."
+    code: |-
+      partition 0  ->  worker 1
+      partition 1  ->  worker 2
+      partition 2  ->  worker 3
+      partition 3  ->  worker 4
+                       worker 5   waits
+                       worker 6   waits
+
+analogy:
+  text: |-
+    Think of teachers marking exam papers. The papers come in 4 bundles, and one bundle is never shared.
+
+    With 4 teachers, all of them work. A fifth teacher sits and waits. To use more teachers, you need more bundles.
+  breaks: A finished bundle is done. A partition never ends, because new events keep arriving. So a slow reader falls further behind every minute.
+
+example:
+  text: |-
+    Each reader keeps a bookmark in its partition. In Kafka the bookmark is called an **offset**. It is just a number.
+
+    This command shows the bookmarks of the billing team. Lag is the difference between the two numbers in the middle.
+  figure:
+    kind: command
+    alt: "The consumer group tool shows two partitions. Partition 0 is at 120 of 120 with lag 0. Partition 1 is at 118 of 131 with lag 13."
+    cmd: 'kafka-consumer-groups.sh --describe --group billing'
+    output: |-
+      PARTITION CURRENT-OFFSET LOG-END-OFFSET LAG
+      0         120            120            0
+      1         118            131            13
+    look: "Partition 1 is 13 events behind: 131 minus 118. (The server address and the other columns are left out.)"
+
+visual:
+  intro: |-
+    Run the team yourself. Start with one reader and watch the lag. Then change one thing at a time until the lag stays at 0.
+  simulator:
+    component: KafkaPartitionSimulator
+    alt: "Consumer group simulator. Choose 2, 3 or 6 partitions, 1 to 6 readers, and whether events are spread evenly or half of them share one key. A list shows what each reader does, and a table shows the newest event, the bookmark and the lag of each partition in every step."
+    config:
+      partitions: 3
+      readers: 1
+      traffic: even
+  predict:
+    - prompt: "3 partitions and 3 readers keep up nicely. You add 3 more readers. What do the new ones do?"
+      choices:
+        - "They wait with nothing to do"
+        - "They share the partitions, so everyone works half as much"
+        - "They read every event a second time"
+      answer: 0
+      reveal: "Set the readers to 6. Readers 4, 5 and 6 have nothing to do, because every partition already has its reader."
+    - prompt: "Now 2 partitions and 6 readers. 12 events arrive per step, and one reader can handle 4. What happens to the lag?"
+      choices:
+        - "It stays at 0, because 6 readers are plenty"
+        - "It keeps growing"
+        - "It grows, then shrinks again"
+      answer: 1
+      reveal: "Only 2 readers can work, and together they handle 8 of the 12 events. The lag grows by 4 in every step. You need more partitions, not more readers."
+    - prompt: "6 partitions and 6 readers, but half of all events have the same key. Is the team fast enough?"
+      choices:
+        - "Yes, there is one reader for each partition"
+        - "Yes, Kafka moves events to free partitions"
+        - "No, one partition falls behind"
+      answer: 2
+      reveal: "Choose \"Half have one key\". That key always goes to one partition, so 7 events land there per step, and its reader can handle 4. The others are nearly idle."
+
+real_life:
+  use: |-
+    Lag is the number to watch. A short jump at lunch is fine if it goes down again. Lag that grows all day means the team will never catch up.
+
+    Different teams don't disturb each other. Billing and rewards are two groups, so each one gets every event and has its own bookmarks.
+  story:
+    label: illustrative
+    text: |-
+      A team saw growing lag and added workers three times. The lag kept growing, and so did the bill.
+
+      The topic had 4 partitions, so only 4 workers ever had work. They made each event quicker to handle first, and planned more partitions.
+
+engineer_note: 'Say: "Within a consumer group, each partition is read by one consumer, so the partition count is the limit for sharing the work. I watch lag, and if it keeps growing, I look for the slow part."'
+
+checks:
+  - prompt: "A topic has 8 partitions. What is the largest number of workers in one group that can be busy at the same time?"
+    choices:
+      - "As many as you start"
+      - "8"
+      - "1"
+    answer: 1
+    explanation: "Each partition has one reader in the group, so at most 8 workers have something to read."
+  - prompt: "The newest offset in a partition is 500, and the group's bookmark is 460. What is the lag?"
+    choices:
+      - "960"
+      - "460"
+      - "40"
+    answer: 2
+    explanation: "Lag is what is written minus what is read: 500 minus 460 is 40 events still to handle."
+
+deck:
+  - level: core
+    question: What is a consumer group in Kafka?
+    weak: "A group of consumers that all read the same messages."
+    s15: "A team of consumers that shares a topic. Each partition is read by one member, so every event is handled by one of them. Other groups read independently."
+    s45: |-
+      A consumer group is a set of consumers with the same group ID that share the work of a topic. Kafka gives each partition to exactly one member. So the members don't handle the same partition at the same time, and order inside a partition is kept. If I have more members than partitions, the extra ones are idle. A second group, for example analytics, gets all the events again, with its own offsets.
+    followup:
+      question: What happens when one consumer in the group dies?
+      answer: Kafka notices and gives its partitions to the other members. This is called a rebalance. The new reader continues from the last saved offset. Events that were handled but not yet saved are handled again, so the work must be safe to repeat.
+  - level: why
+    question: Why can a consumer process the same event twice?
+    weak: "Because Kafka sends duplicates."
+    s15: "Because doing the work and saving the bookmark are two steps. If the consumer crashes between them, the next one starts from the old bookmark."
+    s45: |-
+      A consumer handles an event and then saves its offset. If it crashes after the work but before saving, the next reader starts from the old offset and handles that event again. If I save first and then work, a crash loses the event instead. So for important work, I save after the work and make it safe to repeat, for example by remembering the IDs I have already handled.
+    followup:
+      question: When does Kafka save the offset by default?
+      answer: By default, the consumer saves it automatically in the background, about every 5 seconds. For important work, I turn that off and save the offset myself after the work is done.
+  - level: tradeoff
+    question: How many partitions should a topic have?
+    weak: "As many as possible, for speed."
+    s15: "Enough for the most readers I expect to need, plus room to grow. Too few limits me, and changing it later can move keys to other partitions."
+    s45: |-
+      The partition count is the most readers one group can use. So I estimate the busiest load, divide it by what one consumer can handle, and add room to grow. Too few partitions means I can't add readers when I need them. More partitions also cost something, because the brokers have more to manage and rebalances touch more pieces. I can add partitions later, but then keys may move, and I can't go back to fewer.
+    followup:
+      question: How do you work it out with numbers?
+      answer: Say 12,000 events per second arrive, and one consumer handles 1,000. I need at least 12 partitions. I might choose 24, so I can double the readers later without changing the topic. I measure the 1,000 first, and don't guess it.
+  - level: scale
+    question: Consumer lag keeps growing. What do you do?
+    weak: "I add more consumers."
+    s15: "I look at the lag per partition first. One partition behind means a busy key. All behind means slow handling, too few readers, or too few partitions."
+    s45: |-
+      First I look at the lag of each partition. If only one grows, a busy key is filling it, and I look at the key. If all grow, I check how long one event takes. Often the cause is a slow database call, and handling events in batches helps a lot. If the code is fine, I add consumers up to the number of partitions. Only after that do I add partitions, because this can break the order for existing keys.
+    followup:
+      question: Can growing lag lose data?
+      answer: Yes. Kafka deletes old events after the retention time, 7 days by default, whether they were read or not. If a group is further behind than that, it misses events. So I alert on lag well before that point.
+
+resources:
+  - title: 'Stephane Maarek, "Kafka Consumer and Consumer Groups Explained"'
+    url: https://www.youtube.com/watch?v=lAdG16KaHLs
+    kind: video
+    level: beginner
+    minutes: 5
+  - title: Apache Kafka docs, "Design"
+    url: https://kafka.apache.org/44/design/design/
+    kind: docs
+    level: advanced
+    minutes: 20
+
+deeper:
+  summary: What happens when a reader joins or leaves, and a newer kind of group without the one-reader rule.
+  minutes: 1
+  text: |-
+    **Rebalance.** When a reader joins, leaves or dies, Kafka shares out the partitions again. Reading can pause for a moment, so readers that restart all the time make a group slow.
+
+    **Share groups.** Newer Kafka versions also have share groups. There, several readers can work on one partition, like in a queue. You give up the strict order for that.
+
+    **In the simulator,** events are spread perfectly evenly unless you choose a busy key. Real topics are less tidy.
+
+format: v3.1
+worked_scenario:
+  domain: billing workers
+  story:
+    label: illustrative
+    text: |-
+      Four partitions are shared out between 2 workers, and then between 6.
+
+      This is a tiny Python model of rules 2 and 3, not Kafka itself.
+  goal: Show that each partition gets one worker, so workers beyond the partition count stay empty.
+  code: |-
+    def share(partitions, workers):
+        work = {name: [] for name in workers}
+        for number in range(partitions):
+            name = workers[number % len(workers)]
+            work[name].append(number)
+        return work
+
+    def idle(work):
+        return [name for name in work if not work[name]]
+
+    def main():
+        two = share(4, ["w1", "w2"])
+        six = share(4, ["w1", "w2", "w3", "w4", "w5", "w6"])
+        return [two, idle(two), idle(six)]
+  walkthrough:
+  - line: 3
+    note: "Go through the partitions, not the workers. Each partition is given out once."
+  - line: 4
+    note: "Rule 2: exactly one worker gets it."
+  - line: 9
+    note: "Rule 3: a worker with an empty list has nothing to do."
+  - line: 13
+    note: "Six workers, four partitions: w5 and w6 stay idle."
+practice_scenario:
+  domain: TV series
+  story:
+    label: illustrative
+    text: |-
+      You follow a few TV series. An app should show how many episodes you still have to watch, but it shows how many exist.
+  task: |-
+    `behind(released, watched)` returns a list with one number for each series: episodes released minus episodes watched.
+
+    Both lists have the same length and the same order. The starter forgets to subtract.
+  function:
+    name: behind
+    params: [released, watched]
+  starter: |-
+    def behind(released, watched):
+        result = []
+        for i in range(len(released)):
+            result.append(released[i])
+        return result
+  tests:
+  - name: one series, a bit behind
+    args: [[10], [7]]
+    expected: [3]
+  - name: up to date
+    args: [[8], [8]]
+    expected: [0]
+  - name: two series, only one is behind
+    args: [[120, 131], [120, 118]]
+    expected: [0, 13]
+  - name: no series
+    args: [[], []]
+    expected: []
+  hints:
+  - This is the same sum as lag, newest minus bookmark.
+  - Use the same position i in both lists.
+  - 'released[i] - watched[i]'
+  solution: |-
+    def behind(released, watched):
+        result = []
+        for i in range(len(released)):
+            result.append(released[i] - watched[i])
+        return result

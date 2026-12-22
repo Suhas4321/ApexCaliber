@@ -149,12 +149,14 @@ def test_db_path_starts_with_tables_not_joins(client):
     assert first["lessons"][0]["ready"] and not first["lessons"][2]["ready"]
     # Old lesson URLs open their replacement (legacy_ids).
     for old, new in [("db-table", "dbms-m0-tables-rows"), ("db-join", "dbms-m1-joins"), ("db-index", "dbms-m5-btree"),
-                     ("db-transaction", "dbms-m7-acid"), ("db-isolation", "dbms-m7-isolation-levels"), ("db-pages", "dbms-m5-pages-heap")]:
+                     ("db-transaction", "dbms-m7-acid"), ("db-isolation", "dbms-m7-isolation-levels"), ("db-pages", "dbms-m5-pages-heap"),
+                     ("devops-docker", "infra-m1-containers"), ("devops-kubernetes", "infra-m2-health-checks"),
+                     ("devops-kafka", "infra-m3-consumer-groups"), ("devops-cicd", "infra-m4-ci-cd")]:
         assert client.get(f"/api/lessons/{old}").json()["id"] == new
 
 
 def test_every_lesson_has_an_authored_transfer_prompt(client):
-    for citadel in ("dsa", "os_concurrency", "sql_dbms", "computer_networking", "backend_apis", "python_data", "ai_resume"):
+    for citadel in ("dsa", "os_concurrency", "sql_dbms", "computer_networking", "backend_apis", "infra_messaging", "python_data", "ai_resume"):
         path = client.get(f"/api/learning-paths/{citadel}")
         assert path.status_code == 200
         for module in path.json()["modules"]:
@@ -268,14 +270,14 @@ def test_dsa_foundations_ramp_and_experienced_fast_track(client, backup_dir):
 
 def test_vertical_slice_stories_and_complexity_metadata(client):
     all_lesson_ids: list[str] = []
-    for citadel in ("dsa", "os_concurrency", "sql_dbms", "computer_networking", "backend_apis", "python_data", "ai_resume"):
+    for citadel in ("dsa", "os_concurrency", "sql_dbms", "computer_networking", "backend_apis", "infra_messaging", "python_data", "ai_resume"):
         path = client.get(f"/api/learning-paths/{citadel}")
         assert path.status_code == 200
         for module in path.json()["modules"]:
             for step in module["lessons"]:
                 all_lesson_ids.append(step["id"])
-    # Only 14 legacy lessons are left (DevOps 4, Python 10): old OS, networking, DSA, DBMS (9), GenAI (12) and backend (2) are replaced by content/.
-    assert len([i for i in all_lesson_ids if i in LESSON_CHECKS]) == 14
+    # Only the 10 Python lessons are left: old OS, networking, DSA, DBMS (9), GenAI (12), backend (2) and DevOps (4) are replaced by content/.
+    assert len([i for i in all_lesson_ids if i in LESSON_CHECKS]) == 10
     assert {
         "oop-encapsulation",
         "oop-abstraction",
@@ -285,10 +287,6 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         "pattern-observer-singleton",
         "pattern-state-command",
         "pattern-decorator-builder",
-        "devops-docker",
-        "devops-kafka",
-        "devops-kubernetes",
-        "devops-cicd",
     }.issubset(set(all_lesson_ids))
 
     # Big-O and the short Python brush-up lessons (06_DSA_UPGRADE D1/D2) have no field stories yet.

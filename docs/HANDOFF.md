@@ -75,6 +75,31 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.65 Infra track: live on the study site, not on GitHub (22 Dec)
+
+- Owner asked for research and a plan to teach Infra the easy way, like the fixed star pattern lesson, with YouTube links. Plan: [`docs/curriculum/INFRA_EASY_LESSONS.md`](./curriculum/INFRA_EASY_LESSONS.md) (13 small lessons instead of 11, a 7-step recipe, one main and one spare video each).
+- Module 1 is written: `containers`, `dockerfile`, `compose` in `content/infra/m1-containers/`, each with its trace. Not live: there is no `content/infra/track.yaml`. Branch `docs/infra-easy-plan`, not pushed.
+- Checks: schema ok, prose ok (avg 9 words a sentence), traces 0 problems, all source links open, all 3 opened in the app on a scratch DB at 1200 and 390 px (no sideways scroll). Practice for `dockerfile` and `compose` run through the app: starter fails, solution 4/4.
+- Not done: nobody has watched the videos (transcripts did not load); Docker is not installed here, so the command output is simulated and must be run once for real; no owner review yet.
+- Postgres 18 moved its data folder: mount the volume on `/var/lib/postgresql` (17 and older: `/var/lib/postgresql/data`). The Compose lesson says so.
+- Module 2 is written: `pods-deployments`, `services`, `health-checks`, `rolling-update` (Tier A), `resource-limits` in `content/infra/m2-kubernetes/`. Not live, not pushed.
+- New simulator `RollingUpdateFlow` (`rollout.ts`, 7 tests): 3 pods move from v1 to v2 with switches for the readiness check, shutdown and a broken version; it counts failed requests (0, 45, 78, 117, 180 or 219 depending on the settings). Built in the existing simulator style, without a separate mockup round.
+- Module 2 checks: schema and prose ok, traces 0 problems, 512 lesson tests pass, tsc clean, 254 journey tests pass, links 200, starter fails and solution 4/4 for all 5, opened at 390 and 1200 px on a scratch DB. Text tables in modules 1 and 2 were narrowed so nothing is cut on a phone.
+- Module 2 not done: kubectl output is simulated (no cluster here); videos not watched; simulator not tried in light theme, with a screen reader, or on a real phone.
+- Module 3 is written: `queue-or-log`, `kafka-partitions`, `consumer-groups` (Tier A) in `content/infra/m3-messaging/`. New simulator `KafkaPartitionSimulator` (`lag.ts`, 6 tests): choose partitions, readers and even or busy keys, and see which readers sit idle and how lag grows. Built in the existing simulator style, without a separate mockup round.
+- Module 4 is written: `ci-cd` (Tier B) and the short card `safe-db-change` (Tier C) in `content/infra/m4-shipping/`.
+- Modules 3 and 4 checks: schema and prose ok, traces 0 problems, 512 lesson tests pass, tsc clean, 260 journey tests pass, links 200, starter fails and solution 4/4 for the 4 practice tasks (the card has none), all 5 opened at 390 px on a scratch DB with no sideways page scroll, simulator also seen at 1200 px in light theme.
+- Modules 3 and 4 not done: Kafka output is simulated (no Kafka here); the GitHub workflow file was not run on GitHub; videos not watched; new simulator not tried with a screen reader or on a real phone.
+- **Live switch built and tested on a copy** (branch `feat/infra-track-live`, on top of `docs/infra-easy-plan`; not pushed, not merged). It adds `content/infra/track.yaml`, a subject `infra_messaging` (D6, lessons only, no practice worlds) in `curriculum.json` and the frontend track lists, and removes the old module `backend-devops-mental-models`. Old to new: `devops-docker` -> `infra-m1-containers`, `devops-kubernetes` -> `infra-m2-health-checks`, `devops-kafka` -> `infra-m3-consumer-groups`, `devops-cicd` -> `infra-m4-ci-cd`.
+- Dry run on a copy of the real DB (made with SQLite's backup, read-only): lessons 388 -> 397, modules 79 -> 82; every table with the owner's data has the same rows before and after; a second start changes nothing. The owner has no progress on the 4 old lessons. With made-up progress, "done" moved to the new lesson and a half-finished check was dropped (the questions differ).
+- Checks: full backend tests 1,419 pass (1 skipped), 260 journey tests pass, tsc and curriculum checks clean. In the app on the copy: Home, track page and an old lesson link opened at 390 px (Home at 1280 px only), all 4 old ids answer with the new lesson, one lesson passed with a test user and the next one unlocked.
+- The 12 field stories in the 4 old lessons are not carried over. They stay in git history.
+- Not like the other tracks: Infra is not in the Progress page's peaks and has no Interview essentials marks (`fast_track`), and the Home card and track page have **no picture** (other tracks use a Storyset SVG), so there is an empty box.
+- **Live since 22 Dec 2026** (owner: "Put Infra live"). `feat/infra-track-live` was fast-forwarded into the study site's folder (`/home/suhas/Desktop/DSA-merge`, detached HEAD, was `6c43f20`) and the backend restarted on the real DB. Compared with the backup: only the lesson, module and prerequisite tables changed; all owner data is the same.
+- Backup: `backend/patternforge.before-infra-live.db` (git-ignored). To go back: stop the backend, check out `6c43f20` in `DSA-merge`, put the backup back as `patternforge.db` (remove the `-wal` and `-shm` files first), start again. Study done after the switch would be lost.
+- **`main` and GitHub do not have this yet.** Until it is merged there, start the study site only from `DSA-merge`; starting an older checkout on the real DB brings the old DevOps lessons back.
+- **Next:** a picture for the Infra card, then a push and pull request (owner yes needed), then a plan for Python & Data.
+
 ### 4.56 Book additions (DDIA), item 2 of 9: Percentiles and tail latency (21 Dec)
 
 - New Tier A lesson `backend-m10-percentiles-tail-latency` (Backend m10, position 3, after observability). It covers p50/p95/p99 vs the mean, tail latency amplification (1 − 0.99^n: 100 calls → 63.4% of pages slow), never averaging percentiles, merging histograms, SLI/SLO/SLA, and response vs service time with queueing delay.
@@ -1232,3 +1257,9 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 21 Dec 2026 · Claude · Book addition 7: `backend-m10-property-simulation-testing` (§4.61).
 - 21 Dec 2026 · Claude · All 9 book additions merged (#104 to #112). Data-systems registry now 90 rows. Left for later: load shedding / circuit breakers, InnoDB isolation column, Kafka windows, safe re-run batch lab (§4.55 to §4.63).
 - 21 Dec 2026 · Claude · Practice tests list expected results up front and draw pattern rows (§4.64).
+- 22 Dec 2026 · Claude · Infra track: research, plan `INFRA_EASY_LESSONS.md` and sample lesson `infra-m1-containers` (not live). Site started for the owner on `main` (real DB, same row counts before and after). Waiting for owner review (§4.65).
+- 22 Dec 2026 · Claude · Infra module 1: `infra-m1-dockerfile` and `infra-m1-compose` written after the owner said "Write the next two". Not live, not pushed (§4.65).
+- 22 Dec 2026 · Claude · Infra module 2, Kubernetes: 5 lessons and `RollingUpdateFlow`, after the owner said "Start Kubernetes". Not live, not pushed (§4.65).
+- 22 Dec 2026 · Claude · Infra modules 3 (Kafka: 3 lessons, `KafkaPartitionSimulator`) and 4 (CI/CD lesson, database change card), after the owner said "Start Kafka" and "do next also". All 13 lessons written. Not live, not pushed (§4.65).
+- 22 Dec 2026 · Claude · Infra live switch built on `feat/infra-track-live` and tested on a copy of the real DB after the owner said "Do the test run". Real DB and study site not touched. Not pushed (§4.65).
+- 22 Dec 2026 · Claude · Infra put live on the study site after the owner said "Put Infra live": backup made, code fast-forwarded, backend restarted, data compared (no owner rows changed). Not pushed (§4.65).

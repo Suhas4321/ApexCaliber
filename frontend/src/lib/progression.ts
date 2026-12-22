@@ -19,7 +19,7 @@ export const ENGINEERING_RANKS: EngineeringRank[] = [
   { tier: 5, name: 'Staff Engineer', minXp: 3500, maxXp: 5200, tagline: 'Commanding graphs, concurrency & caching' },
   { tier: 6, name: 'Principal Engineer', minXp: 5200, maxXp: 7000, tagline: 'Integrating DP, RAG & resilient HLD' },
   { tier: 7, name: 'Staff Architect', minXp: 7000, maxXp: 9000, tagline: 'Operating across DevOps, AI & distributed scale' },
-  { tier: 8, name: 'Apex Caliber', minXp: 9000, maxXp: null, tagline: 'Staff-ready mastery across all 8 tracks' },
+  { tier: 8, name: 'Apex Caliber', minXp: 9000, maxXp: null, tagline: 'Staff-ready mastery across all tracks' },
 ]
 
 export const SYSTEM_DESIGN_XP_PER_TOPIC = 75

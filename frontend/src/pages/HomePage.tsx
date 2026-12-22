@@ -1,5 +1,5 @@
 /**
- * /home: intro (tagline + illustration) -> continue strip -> 8-track grid.
+ * /home: intro (tagline + illustration) -> continue strip -> track grid.
  * Every count, lesson state, and next-step link comes strictly from live API & syllabus data.
  */
 import { ArrowRight, RefreshCw } from 'lucide-react'
@@ -19,7 +19,7 @@ import { useServerStatsState } from '../lib/useServerStats'
 import { useTrackProgress, type TrackProgress } from '../lib/useTrackProgress'
 
 /** Grid order: foundations first, then systems, backend, architecture and GenAI. */
-const TRACK_ORDER = ['dsa', 'python_data', 'sql_dbms', 'os_concurrency', 'backend_apis', 'computer_networking', 'system_design', 'ai_resume', 'interview_prep']
+const TRACK_ORDER = ['dsa', 'python_data', 'sql_dbms', 'os_concurrency', 'backend_apis', 'computer_networking', 'infra_messaging', 'system_design', 'ai_resume', 'interview_prep']
 
 export default function HomePage() {
   const { session } = useAuth()
@@ -94,7 +94,7 @@ export default function HomePage() {
               Curriculum tracks
             </h2>
             <p className="mt-1 text-[14px]" style={{ color: 'var(--ds-text-2)' }}>
-              Eight core tracks organized from foundations to distributed systems and GenAI.
+              Core tracks, organized from foundations to distributed systems and GenAI.
             </p>
           </div>
           <Link
