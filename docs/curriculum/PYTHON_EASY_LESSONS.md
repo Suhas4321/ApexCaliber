@@ -1,6 +1,6 @@
 # Python & Data, taught the easy way: plan (22 Dec 2026)
 
-Status: **all 30 lessons written and the live switch built (22 Dec 2026), on branch `feat/python-easy-lessons`.** **Live on the study site since 22 Dec 2026** (owner: "Put Python live"). Not on GitHub yet.
+Status: **all 30 lessons written and the live switch built (22 Dec 2026), on branch `feat/python-easy-lessons`.** **Live on the study site since 22 Dec 2026** (owner: "Put Python live"), and in `main` (PR #115).
 
 ## 1. What is wrong today
 

@@ -86,16 +86,16 @@
 - Not done: nobody has watched the 2 videos; no real phone; the full backend tests were not run on this branch.
 - **Next:** the owner reads the sample and answers the 4 questions in § 10 of the plan. Then pictures of the "Try it" box, before any code.
 
-### 4.66 Python & Data, easy lessons: live on the study site, not on GitHub (22 Dec)
+### 4.66 Python & Data, easy lessons: live on the study site and in `main` (22 Dec)
 
 - **Live since 22 Dec 2026** (owner: "Put Python live"). `feat/python-easy-lessons` was fast-forwarded into `/home/suhas/Desktop/DSA-merge` (was `d091e5b`) and the backend restarted on the real DB. Compared with the backup: only lesson, module and prerequisite tables changed; all owner data is the same.
 - Backup: `backend/patternforge.before-python-live.db` (git-ignored). To go back: same steps as in § 4.65, with `d091e5b` and this backup. Study done after the switch would be lost.
-- **`main` and GitHub do not have Python yet.** Until it is merged there, start the study site only from `DSA-merge`.
+- **Merged into `main` on 22 Dec 2026 (PR #115)** after the owner said yes and all six GitHub checks were green.
 - Lesson 1 `python-basics` was added on the owner's wish: all basics, briefly, in one lesson. It has no lock; the next lesson is open too. That makes 30 lessons.
 - Full backend tests before the basics lesson: 1,419 pass, 1 failed (the recorded run in `dunder-methods` held a random text hash; fixed, now ranks by roll number). After the fix and the new lesson only the lesson, track and schema tests were rerun; all pass.
 
 - Plan: [`docs/curriculum/PYTHON_EASY_LESSONS.md`](./curriculum/PYTHON_EASY_LESSONS.md). 29 lessons in `content/python/` replace the 10 old ones. The owner said to go ahead without waiting, and gave the rules: no filler text, tips for how to think about a question, the "Rule 1 to 4" style only where the topic needs it, and always from simple to advanced without a jump.
-- Branch `feat/python-easy-lessons`, folder `/home/suhas/Desktop/DSA-python`. **Not pushed.**
+- Branch `feat/python-easy-lessons`, folder `/home/suhas/Desktop/DSA-python`.
 - The live switch is on the branch: `track.yaml`, `legacy_ids`, and an empty `modules` list in `learning_paths.yaml` (no old-format lesson is left in any track). `practice` in a lesson may now be a plain link without clues, and it never locks a question. The 6 labs that were locked before still are; the others stay open.
 - Checked: all 77 code figures run and print what the lesson says; 27 practice tasks (starter fails, solution passes); every line note read against its line; 29 videos (title, channel, length); all 29 pages at 390 and 1100 px without sideways scroll; all 29 unlock in order for a test user; one pandas practice run in the browser (first run about 14 seconds, because pandas is downloaded).
 - Tested on a copy of the real DB: only lesson, module and prerequisite tables changed. The owner has no progress on the 10 old lessons.
@@ -126,7 +126,7 @@
 - **Live since 22 Dec 2026** (owner: "Put Infra live"). `feat/infra-track-live` was fast-forwarded into the study site's folder (`/home/suhas/Desktop/DSA-merge`, detached HEAD, was `6c43f20`) and the backend restarted on the real DB. Compared with the backup: only the lesson, module and prerequisite tables changed; all owner data is the same.
 - Backup: `backend/patternforge.before-infra-live.db` (git-ignored). To go back: stop the backend, check out `6c43f20` in `DSA-merge`, put the backup back as `patternforge.db` (remove the `-wal` and `-shm` files first), start again. Study done after the switch would be lost.
 - Start the study site only from `DSA-merge` or a checkout that has PR #114; starting an older checkout on the real DB brings the old DevOps lessons back.
-- **Next:** a picture for the Infra card, then a push and pull request (owner yes needed), then a plan for Python & Data.
+- **Next:** a picture for the Infra card (owner picks).
 
 ### 4.56 Book additions (DDIA), item 2 of 9: Percentiles and tail latency (21 Dec)
 
@@ -1295,3 +1295,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 22 Dec 2026 · Claude · Python & Data: plan, 29 lessons and the live switch written on `feat/python-easy-lessons`, tested on a copy of the real DB. Not live, not pushed, waiting for the owner to read them (§4.66).
 - 22 Dec 2026 · Claude · Python & Data put live on the study site after the owner said "Put Python live", with a new first lesson `python-basics` (30 lessons): backup made, code fast-forwarded, backend restarted, data compared (no owner rows changed). Not pushed (§4.66).
 - 22 Dec 2026 · Claude · System Design: complete plan (`SYSTEM_DESIGN_EASY_LESSONS.md`) and 2 sample lessons (URL shortener, parts 1 and 2) on `docs/system-design-plan`. Not live, not pushed; owner reviews the sample first.
+- 22 Dec 2026 · Claude · Python & Data merged into `main` (PR #115, merge `ebd76cb`), six checks green.
