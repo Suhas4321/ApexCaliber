@@ -1,6 +1,6 @@
 # Infra track, taught the easy way: research and plan (22 Dec 2026)
 
-Status: **proposal, waiting for the owner.** Nothing is live. One sample lesson exists to judge the style: `content/infra/m1-containers/containers.lesson.yaml`.
+Status: **module 1 (3 Docker lessons) written, waiting for owner review.** Nothing is live. Files: `content/infra/m1-containers/`.
 
 This replaces the lesson list in [05_FASTAPI_AND_INFRA.md](./05_FASTAPI_AND_INFRA.md) section 2 if the owner says yes. The track itself comes from the owner's brief (`DIRECTIVE_V3.md`, Sprint 5).
 
@@ -54,9 +54,9 @@ The old list had 11. Three of those held two or three ideas each, so they are sp
 | # | Lesson | Opens with | The rules | Left for later |
 |---|---|---|---|---|
 | **M1** | **Containers** | | | |
-| 1 | Image and container (**sample built**) | Runs on your laptop, fails on a friend's | Image = packed box; container = box running; one image, many containers; the image never changes | namespaces, cgroups |
-| 2 | Dockerfile | You change one line and the build takes minutes again | A Dockerfile is a recipe; each step is saved; a changed step redoes every step after it; so copy the library list first and your code last | multi-stage (in "go deeper") |
-| 3 | Docker Compose | The app needs a database, and you type two long commands every morning | One file lists every container; one command starts them all; containers find each other by name; a volume keeps the data | networks in depth |
+| 1 | Image and container (**written**) | Runs on your laptop, fails on a friend's | Image = packed box; container = box running; one image, many containers; the image never changes | namespaces, cgroups |
+| 2 | Dockerfile (**written**) | You change one line and the build takes minutes again | A Dockerfile is a recipe; each step is saved; a changed step redoes every step after it; so copy the library list first and your code last | multi-stage (in "go deeper") |
+| 3 | Docker Compose (**written**) | The app needs a database, and you type two long commands every morning | One file lists every container; one command starts them all; containers find each other by name; a volume keeps the data | networks in depth |
 | **M2** | **Kubernetes** | | | |
 | 4 | Keep 3 copies running | A container dies at 2 a.m. and nobody is awake | You write the number you want; Kubernetes keeps checking; too few, it starts one; too many, it stops one | control plane parts |
 | 5 | Service: one fixed address | A new pod has a new address, so callers get lost | Pods come and go; a Service stays; callers only use the Service; it sends each call to a ready pod | Ingress |
@@ -100,6 +100,7 @@ Checked on YouTube on 22 Dec 2026: each one exists, plays and can be embedded, a
 ## 6. Facts checked in official docs (22 Dec 2026)
 
 - **Docker:** an image never changes once built; containers of one image share its read-only files; a container's own writes go when it is deleted; a changed build step redoes the ones after it.
+- **Compose:** services find each other by name on one network; `down` keeps named volumes and `down -v` removes them; Compose waits for a container to run, not to be ready. Postgres 18 images keep data under `/var/lib/postgresql`.
 - **Kubernetes:** a pod gets 30 seconds to stop by default; the preStop hook runs first, then SIGTERM, then SIGKILL. Failed liveness restarts the container; failed readiness only stops traffic. Over the memory limit a container can be killed; over the CPU limit it is slowed.
 - **Kafka 4.4:** events are not deleted after reading; order holds inside a partition; each partition has exactly one reader in a group; ZooKeeper mode is gone, so we don't teach it.
 

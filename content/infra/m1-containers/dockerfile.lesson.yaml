@@ -1,0 +1,250 @@
+# SAMPLE, not live: content/infra/ has no track.yaml yet (docs/curriculum/INFRA_EASY_LESSONS.md).
+id: infra-m1-dockerfile
+track: infra
+module: infra-m1
+title: 'Dockerfile: the recipe for your image'
+summary: A Dockerfile is a list of steps that builds an image. Docker saves each step, so put what rarely changes first and your code last.
+tier: B
+level: beginner
+position: 2
+minutes: 4
+prereqs:
+  - infra-m1-containers
+as_of: 2026-12
+sources:
+  - title: 'Docker docs, "Docker build cache" (read 22 Dec 2026)'
+    url: https://docs.docker.com/build/cache/
+  - title: 'Docker docs, "Optimize cache usage in builds" (read 22 Dec 2026)'
+    url: https://docs.docker.com/build/cache/optimize/
+  - title: 'Docker docs, "Build cache invalidation" (read 22 Dec 2026)'
+    url: https://docs.docker.com/build/cache/invalidation/
+
+question: "You change the price of chai in one line of code and build the image again. Docker downloads every library again too. Why, when the libraries didn't change?"
+
+idea:
+  text: |-
+    A **Dockerfile** is a recipe. Docker reads it from top to bottom and makes an image.
+
+    - **Rule 1:** each line is one step.
+    - **Rule 2:** Docker saves the result of each step.
+    - **Rule 3:** if a step changes, that step and **every step after it** run again.
+    - **Rule 4:** so put what rarely changes first, and your code last.
+
+    Here is a simple recipe. It works, but it breaks rule 4. Can you see where?
+  figure:
+    kind: code
+    lang: text
+    caption: 'A Dockerfile that works, but is slow to build again'
+    alt: "A Dockerfile: start from Python, use the folder /app, copy everything, install the libraries, then run shop.py."
+    code: |-
+      # start from an image that already has Python
+      FROM python:3.14-slim
+      # work inside this folder
+      WORKDIR /app
+      # copy all my files in
+      COPY . .
+      # install the libraries on my list
+      RUN pip install -r requirements.txt
+      # what to run when the container starts
+      CMD ["python", "shop.py"]
+
+analogy:
+  text: |-
+    Think of a layered biryani. You cook the bottom layer first, then stack the next one on it.
+
+    If you change the bottom layer, you must redo everything on top. If you change only the top, the rest stays as it is.
+  breaks: You can't keep half a biryani for next week. Docker keeps every finished step and uses it again in the next build.
+
+example:
+  text: |-
+    You change one price in `shop.py` and build again. `CACHED` means "saved from last time, not run again".
+
+    `COPY . .` copies all your files, and one of them changed. So that step runs again. By rule 3, the install after it runs again too.
+  figure:
+    kind: command
+    alt: "Build output after a code change: WORKDIR is cached, but COPY and pip install both run again."
+    cmd: docker build -t chai:2 .
+    output: |-
+      => CACHED [2/4] WORKDIR /app
+      => [3/4] COPY . .
+      => [4/4] RUN pip install -r requirements.txt
+    look: "Only the first line says CACHED. The slow install ran again for a price change. (Other output lines are left out.)"
+
+visual:
+  intro: |-
+    Now fix it with rule 4. Copy only the library list, install, and copy your code last.
+  figure:
+    kind: code
+    lang: text
+    caption: 'The better recipe after a price change (the arrows are notes, not part of the file)'
+    alt: "The better Dockerfile. FROM, WORKDIR, copying requirements.txt and pip install are all saved. Only COPY . . runs again."
+    code: |-
+      FROM python:3.14-slim                  <- saved
+      WORKDIR /app                           <- saved
+      COPY requirements.txt .                <- saved
+      RUN pip install -r requirements.txt    <- saved
+      COPY . .                               <- runs again
+      CMD ["python", "shop.py"]
+  predict:
+    - prompt: "The new order is: copy requirements.txt, install the libraries, copy all the code. You change one price in shop.py. Which steps run again?"
+      choices:
+        - "Only the last copy"
+        - "The install and the last copy"
+        - "All of them"
+      answer: 0
+      reveal: "`requirements.txt` didn't change, so copying it and installing are both saved. Only the step that copies your code sees a change."
+    - prompt: "Same recipe. This time you add a new library to requirements.txt. Does the install run again?"
+      choices:
+        - "No, installs are always saved"
+        - "Yes, because the step before it changed"
+        - "Only if you also change the code"
+      answer: 1
+      reveal: "Rule 3. Copying the list changed, so everything after it runs again. That is what you want here: there is a new library to install."
+
+real_life:
+  use: |-
+    You build many times a day, and most changes are in your code. With the right order, those builds skip the install.
+
+    Add a file named `.dockerignore` too. It lists what should never go into the image, such as `.git` and `.env`, where passwords often sit.
+  story:
+    label: illustrative
+    text: |-
+      A team thought Docker was slow. Every small fix meant waiting for the same libraries to download.
+
+      They moved two lines in the Dockerfile. The wait was gone for every change that didn't touch the library list.
+
+engineer_note: 'Say: "Docker saves each build step, and a change redoes that step and all the ones after it. So I copy the dependency list and install first, then copy my code last."'
+
+checks:
+  - prompt: "Your Dockerfile copies all the code first and installs the libraries after. You fix a typo in the code. What happens on the next build?"
+    choices:
+      - "Only the copy runs again"
+      - "Nothing runs again, because a typo is small"
+      - "The copy and the install both run again"
+    answer: 2
+    explanation: "The copy sees a changed file. Everything after a changed step runs again, and the install comes after it."
+  - prompt: "Which order is best for quick builds?"
+    choices:
+      - "Copy the library list, install, copy the code"
+      - "Copy the code, copy the library list, install"
+      - "Install, copy the library list, copy the code"
+    answer: 0
+    explanation: "The list rarely changes, so the install stays saved. Installing before the list is copied would fail, because the file isn't there yet."
+
+deck:
+  - level: core
+    question: Your Docker build reinstalls every library after a small code change. How do you fix it?
+    weak: "Use a faster machine, or remove some libraries."
+    s15: "Copy only the dependency list, install, then copy the code. Docker saves unchanged steps, so a code change no longer touches the install."
+    s45: |-
+      Docker builds an image step by step and saves each step. If a step changes, that step and every step after it run again. If I copy all my code before installing, any code change also repeats the install. So I copy only requirements.txt, run the install, and copy the code last. Now the install repeats only when the list of libraries changes.
+    followup:
+      question: How would you make the image smaller?
+      answer: Start from a slim base image and use a .dockerignore file. If I need build tools, I use a multi-stage build. The first stage builds the app, and the final image gets only the result.
+
+resources:
+  - title: 'Better Stack, "Docker Image BEST Practices - From 1.2GB to 10MB"'
+    url: https://www.youtube.com/watch?v=t779DVjCKCs
+    kind: video
+    level: beginner
+    minutes: 7
+  - title: Docker docs, "Optimize cache usage in builds"
+    url: https://docs.docker.com/build/cache/optimize/
+    kind: docs
+    level: beginner
+    minutes: 8
+
+deeper:
+  summary: How to leave build tools out of the final image, and a trap with saved steps.
+  minutes: 1
+  text: |-
+    **Two kitchens.** Some libraries need heavy tools to build. A **multi-stage** Dockerfile has more than one `FROM` line. The first part builds, and the last part copies only the finished result.
+
+    **A trap.** For a `RUN` step, Docker compares the text of the command and the steps before it. It doesn't check whether a newer library came out. So write exact versions in `requirements.txt`.
+
+format: v3.1
+worked_scenario:
+  domain: chai shop build
+  story:
+    label: illustrative
+    text: |-
+      The chai price changes from 10 to 12. We build with both recipes and list the steps that run again.
+
+      This is a tiny Python model of rules 2 and 3, not Docker itself.
+  goal: Show that the same code change repeats the install in one order and skips it in the other.
+  code: |-
+    def build(steps, saved):
+        ran = []
+        for i in range(len(steps)):
+            changed = steps[i] != saved[i]
+            if changed or ran:
+                ran.append(steps[i][0])
+        return ran
+
+    def code_first(code):
+        return [("copy code", code), ("install", "libs")]
+
+    def code_last(code):
+        return [("copy list", "libs"), ("install", "libs"),
+                ("copy code", code)]
+
+    def main():
+        slow = build(code_first("chai 12"), code_first("chai 10"))
+        quick = build(code_last("chai 12"), code_last("chai 10"))
+        return [slow, quick]
+  walkthrough:
+  - line: 4
+    note: "Rule 2: compare each step with the one saved last time."
+  - line: 5
+    note: "Rule 3: run it if it changed, or if any step before it already ran."
+  - line: 10
+    note: "Code first: the install sits after the change, so it runs again."
+  - line: 13
+    note: "Code last: the change is at the end, so nothing else runs again."
+practice_scenario:
+  domain: school newsletter
+  story:
+    label: illustrative
+    text: |-
+      A school prints a newsletter in steps, and each step is saved. The team wants to know how many saved steps the next build can use.
+
+      The current count is too high.
+  task: |-
+    `reused(old, new)` returns how many steps can be used from last time. Both lists have the same length. Count from the top and **stop at the first step that changed**.
+
+    The starter counts every matching step, even the ones after a change.
+  function:
+    name: reused
+    params: [old, new]
+  starter: |-
+    def reused(old, new):
+        count = 0
+        for i in range(len(new)):
+            if old[i] == new[i]:
+                count += 1
+        return count
+  tests:
+  - name: nothing changed
+    args: [["paper", "logo", "text"], ["paper", "logo", "text"]]
+    expected: 3
+  - name: only the last step changed
+    args: [["paper", "logo", "text"], ["paper", "logo", "new text"]]
+    expected: 2
+  - name: a change in the middle redoes the rest
+    args: [["paper", "logo", "text"], ["paper", "new logo", "text"]]
+    expected: 1
+  - name: the first step changed
+    args: [["paper", "logo", "text"], ["card", "logo", "text"]]
+    expected: 0
+  hints:
+  - Look at the third test. "text" matches, but it comes after a changed step.
+  - Once you find a changed step, no later step counts.
+  - 'if old[i] != new[i]: break'
+  solution: |-
+    def reused(old, new):
+        count = 0
+        for i in range(len(new)):
+            if old[i] != new[i]:
+                break
+            count += 1
+        return count
