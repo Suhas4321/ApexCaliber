@@ -1,0 +1,260 @@
+id: sysdesign-m3-limiter-and-queue
+track: sysdesign
+module: sysdesign-m3
+title: 'Message queue: one bad message must not block the rest'
+summary: A worker that tries a broken message forever never reaches the next one. Count the tries, put the bad message aside, and go on.
+tier: B
+level: beginner
+position: 10
+minutes: 5
+prereqs:
+  - sysdesign-m2-class-round
+  - sysdesign-m1-queue
+see_also:
+  - backend-m9-retries-dlq-at-least-once
+  - infra-m3-queue-or-log
+as_of: 2026-12
+sources:
+  - title: Amazon SQS Developer Guide, "Using dead-letter queues" (looked up 23 Dec 2026)
+    url: https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html
+question: "Your worker sends order emails, one after another. Order 7 has no email address, so the worker fails and tries it again, and again. What happens to orders 8, 9 and 10?"
+idea:
+  text: |-
+    They wait forever. One bad message holds up all good ones behind it. Such a message is called a **poison message**.
+
+    The fix has three small parts:
+
+    - **Count** how often each message was tried.
+    - After 3 tries, **put it aside** in a second list.
+    - **Go on** with the next message.
+
+    The second list is called a **dead-letter queue**. Nothing is lost, and a person can look at it in the morning.
+  figure:
+    kind: system
+    alt: "The worker takes messages from the queue. Good ones are done. A message that failed three times goes to the side list."
+    caption: The bad message leaves the line
+    parts:
+      - {id: q, type: queue, label: Queue, fill: 4, tag: '7, 8, 9, 10', at: [1, 1]}
+      - {id: w, type: worker, label: Worker, at: [2, 1]}
+      - {id: mail, type: service, label: Email company, at: [3, 1]}
+      - {id: dead, type: queue, label: Put aside, fill: 1, tag: '7, failed 3x', at: [2, 2]}
+    links:
+      - {from: q, to: w}
+      - {from: w, to: mail}
+      - {from: w, to: dead}
+analogy:
+  text: 'At a ticket counter, one person has lost their papers. The clerk tries twice, then says: "Please sit over there, my colleague will help you." The line moves again.'
+  breaks: The person at the side will complain if nobody comes. Messages at the side are silent, so you need an alarm that says "one is waiting".
+example:
+  text: |-
+    **Rules to agree on:** messages go out in the order they came in, each is tried at most 3 times, bad ones are kept. Left out: many computers.
+
+    **Things that remember something:**
+
+    - `Message` has its text and the number of tries.
+    - `Queue` has the waiting messages and the ones put aside.
+    - The **worker** is only a function that is passed in. The queue doesn't know what the work is.
+
+    `Queue.run(work)` takes the first message and calls `work`. If that fails, the message goes to the **end** of the line, so others get a turn.
+  figure:
+    kind: code
+    lang: python
+    alt: "Try the work. If it fails, add one to tries. If tries is 3 put the message aside, else put it at the end of the line."
+    caption: The whole idea in six lines
+    code: |-
+      try:
+          work(message)
+      except Exception:
+          message.tries += 1
+          if message.tries >= 3:
+              self.aside.append(message)
+          else:
+              self.waiting.append(message)
+visual:
+  intro: Message 7 is broken. Follow the line, one step per row.
+  figure:
+    kind: table
+    alt: "7 fails, first try, goes to the end. 8 works. 9 works. 7 fails, second try. 7 fails, third try, put aside. The line is empty."
+    caption: 8 and 9 don't wait for 7
+    tables:
+      - title: The line, step by step
+        columns: [Takes, Result, Line after, Put aside]
+        rows:
+          - {cells: ['7', fails (1), '8, 9, 7', '']}
+          - {cells: ['8', works, '9, 7', '']}
+          - {cells: ['9', works, '7', '']}
+          - {cells: ['7', fails (2), '7', '']}
+          - {cells: ['7', fails (3), empty, '7']}
+  predict:
+    - prompt: "The email company is down for one hour. Every message fails 3 times in a few seconds. What happens?"
+      choices:
+        - Nothing special
+        - All good messages land in the side list
+        - The queue gets faster
+      answer: 1
+      reveal: "The messages were fine, the company was not. So wait longer after each try, for example 1 second, 10 seconds, 2 minutes. If everything fails, stop and wait."
+    - prompt: "The messages are bank steps: \"open account\", then \"put in ₹100\". The first one fails and goes to the end of the line. Is that a problem?"
+      choices:
+        - Yes, the order matters here
+        - No, the order never matters
+        - Only on weekends
+      answer: 0
+      reveal: "The second step would run without an account. When the order matters, hold back all later messages of **this one customer**, and let other customers go on."
+real_life:
+  use: |-
+    - **Spot it:** "one failure stops everything", "the line grows and grows, but the worker is busy".
+    - **Think first:** is this failure one that goes away (company down) or one that stays (no address)?
+    - **Trap:** a side list that nobody reads. After a month it has 4,000 orders in it. Send an alarm for the first one.
+  story:
+    label: illustrative
+    text: |-
+      A school sent its reports by email at night. One child had a wrong character in the name, and the program tried this report 9,000 times until morning. The other 600 families got nothing.
+
+      After "three tries and aside", 600 reports arrived, and one waited for a person.
+engineer_note: 'Say: "After three tries the message goes to a dead-letter queue, so it can''t block the others, and an alarm tells us."'
+checks:
+  - prompt: "Which message should be put aside at once, without a second try?"
+    choices:
+      - One where the network was slow
+      - One with no email address at all
+      - One where the company was busy
+    answer: 1
+    explanation: "No try can add a missing address. The other two can work a moment later."
+  - prompt: "Why does the failed message go to the end of the line?"
+    choices:
+      - So that good messages get their turn
+      - Because it is less important
+      - To make it work
+    answer: 0
+    explanation: "At the front, it would be tried again at once and block the rest. At the end, the others go first, and some time passes before its next try."
+deck:
+  - level: core
+    question: "Design a small message queue inside one program."
+    weak: "A list. The worker takes the first message, and tries again until it works."
+    s15: "Messages wait in a line, and each one counts its tries. A failed one goes to the end. After three tries it is put aside, so it can't block the others."
+    s45: 'I have a Message with its text and a number of tries, and a Queue with two lists: waiting and put aside. The work is a function that I pass in, so the queue works for emails and for anything else. It takes the first message and calls the function. If that works, the message is done. If it fails, the count goes up and the message goes to the end of the line, so the others get their turn. At three tries it goes to the side list, and an alarm tells a person. If the order matters, I keep one line for each customer, and only that line waits. A failure that can''t go away, like a missing address, goes aside at once.'
+    followup:
+      question: "What if the program stops while it works on a message?"
+      answer: The message must not be gone. So I don't delete it when I take it. I mark it as "in work" with an end time, and delete it only when the work is done. If the end time passes, it is free again. It may then run twice, so the work should be safe to repeat.
+resources:
+  - title: CloudWolf AWS, "AWS SQS Dead Letter Queues Explained"
+    url: https://www.youtube.com/watch?v=f2HG8_0eE80
+    kind: video
+    level: beginner
+    minutes: 4
+deeper:
+  summary: The interview question often adds a rate limiter. Where does it fit?
+  minutes: 1
+  text: |-
+    "Design a queue with a limit for each customer" is a common mix. Keep the two apart.
+
+    The limiter answers one question: may this customer send a message now? It has its own class with one method, `allow(customer)`. The queue calls it before it takes a message in.
+
+    How the counting works is in "Rate limiter, part 1". Here it is enough that the queue doesn't know it.
+format: v3.1
+worked_scenario:
+  domain: order emails
+  story:
+    label: illustrative
+    text: |-
+      Two orders wait for their email. Order 7 has no address, so its email can never be sent.
+
+      Order 8 is fine and should not wait for 7.
+  goal: Send the good message and put the bad one aside after 3 tries.
+  code: |-
+    class Message:
+        def __init__(self, order, address):
+            self.order = order
+            self.address = address
+            self.tries = 0
+
+    class Queue:
+        def __init__(self, messages):
+            self.waiting = list(messages)
+            self.aside = []
+
+        def run(self, work):
+            log = []
+            while self.waiting:
+                message = self.waiting.pop(0)
+                try:
+                    log.append(work(message))
+                except ValueError:
+                    message.tries += 1
+                    bad = message.tries >= 3
+                    line = self.aside if bad else self.waiting
+                    line.append(message)
+            return log
+
+    def send(message):
+        if not message.address:
+            raise ValueError("no address")
+        return f"sent {message.order}"
+
+    def main():
+        queue = Queue([Message(7, ""), Message(8, "a@x")])
+        return queue.run(send), [m.order for m in queue.aside]
+  walkthrough:
+    - line: 15
+      note: "Take the first one in the line."
+    - line: 19
+      note: "It failed, so count this try."
+    - line: 21
+      note: "Three tries: put it aside. Fewer: back to the end of the line."
+    - line: 25
+      note: "The work. The queue only calls it and doesn't know that it is about email."
+practice_scenario:
+  domain: a homework helper
+  story:
+    label: illustrative
+    text: |-
+      Asha does a list of maths exercises. She got stuck on number 2 and tried it all evening. Numbers 3, 4 and 5 were easy, but she never saw them.
+
+      New plan: try, move on, come back later, and ask the teacher after the second try.
+  task: |-
+    `homework(exercises)` gets a dictionary: exercise → the try at which it works (`1` or `2`, and `0` means never). A failed one goes to the end of the list, and after 2 failed tries it goes to the teacher.
+
+    Return `[done, for_teacher]`, both in the order it happens. The starter gives up at the first problem.
+  function:
+    name: homework
+    params: [exercises]
+  starter: |-
+    def homework(exercises):
+        done = []
+        for name, works_at in exercises.items():
+            if works_at != 1:
+                break
+            done.append(name)
+        return [done, []]
+  tests:
+    - name: a hard one doesn't stop the rest
+      args: [{a: 1, b: 0, c: 1}]
+      expected: [[a, c], [b]]
+    - name: the second try works
+      args: [{a: 2, b: 1}]
+      expected: [[b, a], []]
+    - name: all easy
+      args: [{a: 1, b: 1}]
+      expected: [[a, b], []]
+    - name: nothing works
+      args: [{a: 0, b: 0}]
+      expected: [[], [a, b]]
+  hints:
+    - Use a list `waiting` and a dictionary with the number of tries.
+    - 'Take the first one: `name = waiting.pop(0)`, and add 1 to its tries.'
+    - If tries == works_at it is done. Else if tries is 2, teacher. Else back to the end.
+  solution: |-
+    def homework(exercises):
+        waiting = list(exercises)
+        tries = {name: 0 for name in waiting}
+        done, teacher = [], []
+        while waiting:
+            name = waiting.pop(0)
+            tries[name] += 1
+            if tries[name] == exercises[name]:
+                done.append(name)
+            elif tries[name] == 2:
+                teacher.append(name)
+            else:
+                waiting.append(name)
+        return [done, teacher]
