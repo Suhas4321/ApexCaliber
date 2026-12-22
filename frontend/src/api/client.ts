@@ -67,6 +67,7 @@ export const api = {
       `/api/learning-paths/${citadelId}/fast-track`,
       { method: 'POST' },
     ),
+  glossary: () => request<import('../lib/glossary').GlossaryWord[]>('/api/glossary'),
   lesson: (lessonId: string) => request<LessonDetail>(`/api/lessons/${lessonId}`),
   checkLesson: (lessonId: string, checkIndex: number, answer: number | string) =>
     request<CheckResult>(`/api/lessons/${lessonId}/checks/${checkIndex}`, { method: 'POST', body: json({ answer }) }),
