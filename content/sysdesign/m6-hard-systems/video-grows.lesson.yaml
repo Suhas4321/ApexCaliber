@@ -1,0 +1,233 @@
+id: sysdesign-m6-video-grows
+track: sysdesign
+module: sysdesign-m6
+title: 'Video, part 2: many sizes, small pieces, near the viewer'
+summary: Make each video in several sizes and cut it into pieces of a few seconds. The player chooses the size for each piece, and copies near the viewer do most of the work.
+tier: B
+level: beginner
+position: 6
+minutes: 6
+prereqs:
+  - sysdesign-m6-video-works
+  - sysdesign-m1-queue
+  - sysdesign-m1-files-and-cdn
+see_also:
+  - net-m6-cdn
+  - infra-m3-queue-or-log
+as_of: 2026-12
+sources:
+  - title: RFC 8216, "HTTP Live Streaming" (read in part, 23 Dec 2026)
+    url: https://www.rfc-editor.org/rfc/rfc8216.html
+  - title: MDN, "Livestreaming web audio and video" (read in part, 23 Dec 2026)
+    url: https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Audio_and_video_delivery/Live_streaming_web_audio_and_video
+question: "Mina watches Asha's film on the bus. The signal gets weak, and the video stops every few seconds. How can it go on without stopping, even if the picture is a bit less sharp for a while?"
+idea:
+  text: |-
+    Make the film in **several sizes**: big and sharp, medium, small. And cut each size into **pieces** of about 6 seconds.
+
+    Now Mina's player can choose **for each piece**:
+
+    - Strong signal: take the next piece in big.
+    - Weak signal: take the next piece in small.
+    - Good again: back to big.
+
+    The picture gets softer for some seconds, but it doesn't stop. The player decides this alone, because it sees how fast the last piece came.
+  figure:
+    kind: table
+    alt: "Four pieces in three sizes. The player takes piece 1 and 2 big, piece 3 small, piece 4 medium."
+    caption: One film. The player picks a size for each piece
+    tables:
+      - title: What Mina's player takes
+        columns: [Size, Piece 1, Piece 2, Piece 3, Piece 4]
+        rows:
+          - {cells: [big, 'yes', 'yes', '', '']}
+          - {cells: [medium, '', '', '', 'yes']}
+          - {cells: [small, '', '', 'yes', '']}
+analogy:
+  text: You walk up a mountain with a friend. On easy ground you take big steps, and on ice small ones. You don't stop, you only change the size of the next step.
+  breaks: You feel the ice under your foot. The player only knows how long the last piece took, so it is always one step late.
+example:
+  text: |-
+    **Who makes the sizes?** That takes long and needs a strong machine, so workers do it. When an upload is ready, a message goes into a **queue**. Each piece can go to another worker, so a long film is ready sooner.
+
+    **How does the player find the pieces?** It loads a small text file first, the **playlist**. There it reads which sizes exist and where each piece is.
+
+    **Near the viewer.** The pieces are normal files that never change. So a **CDN** (servers with copies in many cities) can keep them. A film that many people watch is loaded from your storage only a few times.
+  figure:
+    kind: code
+    lang: text
+    alt: "The first playlist lists two sizes. The second one lists the pieces of one size, 6 seconds each."
+    caption: A playlist is a plain text file
+    code: |-
+      #EXTM3U
+      #EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080
+      big.m3u8
+      #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360
+      small.m3u8
+
+      (and in big.m3u8)
+      #EXTINF:6.0,
+      big-001.ts
+      #EXTINF:6.0,
+      big-002.ts
+visual:
+  intro: First the film is prepared, and then Mina watches it on the bus.
+  figure:
+    kind: system
+    alt: "The storage tells the queue about a new film. Workers make three sizes in pieces and put them back. Mina's player gets a big piece from the near copy, then small ones when the signal is weak."
+    caption: Prepared once, watched by many
+    parts:
+      - {id: files, type: storage, label: File storage, tag: 1 film, at: [1, 2]}
+      - {id: q, type: queue, label: New films, at: [1, 1]}
+      - {id: w, type: worker, label: Workers, at: [2, 1]}
+      - {id: cdn, type: edge, label: Near copy, at: [2, 2]}
+      - {id: mina, type: phone, label: Mina, at: [3, 2]}
+    links:
+      - {from: files, to: q}
+      - {from: q, to: w}
+      - {from: w, to: files, later: true}
+      - {from: files, to: cdn}
+      - {from: cdn, to: mina}
+    steps:
+      - say: "A new film is there. Workers take the job from the queue."
+        moves: [{from: files, to: q, carry: film 41}, {from: q, to: w, carry: film 41}]
+      - say: "They make three sizes and cut them into pieces of 6 seconds."
+        look: [w]
+        set: {w: {state: busy, tag: 3 sizes}}
+      - say: "The pieces and the playlist go back into the storage."
+        moves: [{from: w, to: files, carry: pieces}]
+        set: {files: {tag: 3 sizes}, w: {state: ok, tag: ''}}
+      - say: "Mina presses play. The near copy doesn't have the piece yet, so it gets it once."
+        moves: [{from: mina, to: cdn}, {from: files, to: cdn, carry: big 1}, {from: cdn, to: mina, carry: big 1}]
+        set: {cdn: {tag: has big 1}}
+      - say: "The next person in her city gets this piece from the near copy."
+        look: [cdn]
+      - say: "The signal gets weak. The player asks for the small size and goes on."
+        moves: [{from: mina, to: cdn}, {from: cdn, to: mina, carry: small 2}]
+        set: {mina: {tag: still playing}}
+  predict:
+    - prompt: "Why pieces of about 6 seconds, and not of 10 minutes?"
+      choices:
+        - Small files look nicer
+        - The player can change the size only at the start of a new piece
+        - Phones can't open big files
+      answer: 1
+      reveal: "With 10 minutes, a weak signal would hurt for 10 minutes. With pieces of half a second, there would be very many files and requests. A few seconds are a good middle."
+    - prompt: "Most films are watched by almost nobody after a month. What can you save?"
+      choices:
+        - Nothing
+        - Keep fewer sizes of old films, and make the others again when needed
+        - Delete all old films
+      answer: 1
+      reveal: "Each size costs storage every month. For a film that three people watch, one or two sizes are enough. The first upload is kept, so all others can be made again."
+real_life:
+  use: |-
+    - **Spot it:** long things for people with different networks. Films, music, maps, big pictures.
+    - **Think first:** can it be prepared once and used many times? Then prepare it, and put copies near the people.
+    - **Trap:** making the sizes while someone watches. A film that 10,000 people see would be converted 10,000 times.
+  story:
+    label: illustrative
+    text: |-
+      A cooking teacher put lessons online as one big file each. At home they worked. Students on phones wrote: "It loads for a minute, then it stops at the onions."
+
+      With three sizes and small pieces, the onions were a bit blurry on the bus, and the lesson went on.
+engineer_note: 'Say: "Workers make several sizes and cut them into short pieces. The player picks a size for each piece, and a CDN serves the pieces."'
+checks:
+  - prompt: "Who decides which size comes next?"
+    choices:
+      - The server
+      - The player
+      - The person who uploaded
+    answer: 1
+    explanation: "Only the player knows how fast the last piece came and how many seconds it has in reserve. The server only has files."
+  - prompt: "The big size is 5,000,000 bits a second. How big is one piece of 6 seconds? A byte has 8 bits."
+    choices:
+      - About 3.75 MB
+      - About 30 MB
+      - About 0.6 MB
+    answer: 0
+    explanation: "5,000,000 × 6 = 30,000,000 bits. Divided by 8, that is 3,750,000 bytes, or 3.75 MB."
+deck:
+  - level: tradeoff
+    question: "Your video site works, but it stops all the time on phones. What do you change?"
+    weak: "I use faster servers."
+    s15: "I make each video in several sizes and cut it into pieces of a few seconds. The player takes a smaller size when the network is weak. A CDN keeps the pieces near the viewers."
+    s45: When an upload is ready, a message goes into a queue. Workers make several sizes and cut each one into pieces of about 6 seconds. The pieces go into the file storage, with a playlist that says where they are. The player reads the playlist first and then loads piece after piece. It measures how fast they come. If the network gets weak, it takes the next piece in a smaller size, so the picture gets softer but doesn't stop. The pieces never change, so a CDN can keep copies in many cities, and my storage has little work. The cost is storage for all sizes, and some minutes until a new video is ready. I can show the smallest size first and add the others when they are done.
+    followup:
+      question: "One worker stops in the middle of a two-hour film. What happens?"
+      answer: The film is cut first, and each piece is its own job in the queue. If a worker stops, only its piece goes back and another worker takes it. When all pieces of all sizes are there, a last job writes the playlist and sets the video to "ready". So a long film doesn't start again from zero.
+resources:
+  - title: 'Revidd, "How HLS Streaming Works: Adaptive Bitrate Explained"'
+    url: https://www.youtube.com/watch?v=K6OUb4vk2GQ
+    kind: video
+    level: beginner
+    minutes: 7
+format: v3.1
+worked_scenario:
+  domain: a player on a bus
+  story:
+    label: illustrative
+    text: |-
+      A film has three sizes. They need 5,000, 2,500 and 800 kilobits a second.
+
+      The player measures the network after each piece. On the way there is a tunnel.
+  goal: Choose the biggest size that the network can carry, piece by piece.
+  code: |-
+    SIZES = [("big", 5000), ("medium", 2500), ("small", 800)]
+
+    def choose(speed):
+        for name, needs in SIZES:
+            if needs <= speed * 0.8:
+                return name
+        return "small"
+
+    def watch(speeds):
+        taken = ["small"]
+        for speed in speeds:
+            taken.append(choose(speed))
+        return taken
+
+    def main():
+        return watch([9000, 7000, 1200, 300, 3500])
+  walkthrough:
+    - line: 1
+      note: "From big to small, so the first one that fits is the best one."
+    - line: 5
+      note: "Keep a reserve of 20 percent, because the network changes."
+    - line: 7
+      note: "Nothing fits? Take the smallest one and hope."
+    - line: 10
+      note: "The first piece is small, because nothing is measured yet. So the film starts quickly."
+practice_scenario:
+  domain: packing for a hike
+  story:
+    label: illustrative
+    text: A shop sells water bottles in some sizes. For each part of a hike, you take the biggest bottle that you can still carry. If even the smallest is too heavy, you take the smallest.
+  task: '`bottles(sizes, limits)` gets the sizes in any order, and for each part of the hike the weight that you can carry. Return one size for each part.'
+  function:
+    name: bottles
+    params: [sizes, limits]
+  starter: |-
+    def bottles(sizes, limits):
+        return [max(sizes) for limit in limits]
+  tests:
+    - name: the biggest that fits
+      args: [[500, 2000, 1000], [2500, 1200]]
+      expected: [2000, 1000]
+    - name: nothing fits
+      args: [[500, 1000], [100]]
+      expected: [500]
+    - name: exactly the limit fits
+      args: [[500, 1000], [1000]]
+      expected: [1000]
+  hints:
+    - For each limit, take all sizes with size <= limit.
+    - If there are some, take the biggest of them.
+    - max(fits) if fits else min(sizes)
+  solution: |-
+    def bottles(sizes, limits):
+        result = []
+        for limit in limits:
+            fits = [size for size in sizes if size <= limit]
+            result.append(max(fits) if fits else min(sizes))
+        return result

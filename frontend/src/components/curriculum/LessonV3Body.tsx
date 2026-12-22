@@ -21,6 +21,7 @@ import type { AnnotatedExampleView, InterviewCard, LessonFigure, LessonV3Content
 import DocsDrawer from '../lab/DocsDrawer'
 import { LifecycleStrip } from '../lab/LifecycleStrip'
 import ChoiceGroup from '../learn/ChoiceGroup'
+import { needsFullWidth } from '../../lib/figureRoom'
 import { planWords, splitBlocks, type GlossaryWord } from '../../lib/glossary'
 import InlineCodeText from '../ui/InlineCodeText'
 import { WordPlanContext } from '../ui/WordPlanContext'
@@ -211,8 +212,7 @@ export function Rich({ text }: { text: string }) {
 /** Text with its picture: right on wide screens, below on phones. */
 function Split({ figure, children }: { figure?: LessonFigure; children: ReactNode }) {
   if (!figure) return <div className="cv-text">{children}</div>
-  // Code and system pictures need the full reading width, so they sit under the text rather than beside it.
-  if (figure.kind === 'code' || figure.kind === 'command' || figure.kind === 'system') return <div className="cv-text">{children}<Figure fig={figure} /></div>
+  if (needsFullWidth(figure)) return <div className="cv-text">{children}<Figure fig={figure} /></div>
   return (
     <div className="cv-split">
       <div className="cv-text">{children}</div>

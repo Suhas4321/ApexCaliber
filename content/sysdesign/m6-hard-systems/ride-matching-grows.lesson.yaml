@@ -1,0 +1,254 @@
+id: sysdesign-m6-ride-matching-grows
+track: sysdesign
+module: sysdesign-m6
+title: 'Ride matching, part 2: one ride, one driver'
+summary: Twenty thousand drivers send their place every few seconds, so keep it in memory. Offer a ride to one driver at a time, and let the database say who really got it.
+tier: B
+level: beginner
+position: 4
+minutes: 6
+prereqs:
+  - sysdesign-m6-ride-matching-works
+  - sysdesign-m1-cache
+see_also:
+  - backend-m8-locks-leases-fencing
+  - backend-m5-lost-update-locking
+as_of: 2026-12
+sources:
+  - title: Hello Interview, "Design a Ride-Sharing Service Like Uber" (read in part, 23 Dec 2026)
+    url: https://www.hellointerview.com/learn/system-design/problem-breakdowns/uber
+  - title: Redis documentation, "SET", options NX and EX (read in part, 23 Dec 2026)
+    url: https://redis.io/docs/latest/commands/set/
+question: "Ravi gets an offer, and for 10 seconds nobody else gets it. He says yes after 9.9 seconds, but his server is slow for a moment. Meanwhile the ride is offered to Mina, and she says yes too, so whose ride is it?"
+idea:
+  text: |-
+    Two problems come with many drivers.
+
+    **They move.** 20,000 drivers who send their place every 4 seconds are **5,000 writes a second**. But only the newest place matters. So keep it in **memory**, in a cache, and not in the main database.
+
+    **Two can say yes.** While Ravi thinks, the ride is **held** for him for 10 seconds. A hold can run out at a bad moment, as in the question.
+
+    So the hold is only for being polite. The **database** decides: "give the ride to Ravi, but only if nobody has it yet".
+  figure:
+    kind: system
+    alt: "Drivers send places to the server, which keeps them in memory. The rides are in the database, which decides who gets a ride."
+    caption: Fast and forgettable on top, safe below
+    parts:
+      - {id: ravi, type: phone, label: Ravi, at: [1, 1]}
+      - {id: mina, type: phone, label: Mina, at: [1, 2]}
+      - {id: app, type: server, label: Servers, at: [2, 1]}
+      - {id: places, type: cache, label: 'Places, holds', tag: in memory, at: [3, 1]}
+      - {id: rides, type: database, label: Rides, tag: decides, at: [3, 2]}
+    links:
+      - {from: ravi, to: app}
+      - {from: mina, to: app}
+      - {from: app, to: places}
+      - {from: app, to: rides}
+analogy:
+  text: 'In a shop, a sticker "kept for Asha until 6" is on the last coat. Stickers fall off. So at the till, they look into the book: is this coat sold already?'
+  breaks: In the shop, there is one coat and one till. Here many servers sell at the same time, so the book itself must refuse the second sale.
+example:
+  text: |-
+    **The hold.** One command puts "ride 41 is held for Ravi" into the cache, if no hold is there yet. It ends after 10 seconds. If he says no or says nothing, the next driver gets the offer.
+
+    **The decision.** When a driver says yes, the server runs one change in the database, shown below. The database does it in one step and says how many rows it changed:
+
+    - **1 row:** the ride is yours.
+    - **0 rows:** someone was faster.
+
+    This is right even if the hold was gone, or a server was slow for a minute.
+  figure:
+    kind: code
+    lang: sql
+    alt: "Update rides, set driver to ravi and state to accepted, where id is 41 and state is waiting."
+    caption: The words after WHERE do the work
+    code: |-
+      UPDATE rides
+      SET driver = 'ravi', state = 'accepted'
+      WHERE id = 41 AND state = 'waiting';
+      -- 1 row changed: Ravi has it
+      -- 0 rows changed: someone was faster
+visual:
+  intro: This is the bad moment from the question, step by step.
+  figure:
+    kind: system
+    alt: "Ravi is offered the ride and says yes, but server 1 is stuck. The hold ends. Mina gets the offer and says yes. The database gives it to her. Server 1 wakes up, and its change is refused."
+    caption: The hold runs out, and still only one driver wins
+    parts:
+      - {id: ravi, type: phone, label: Ravi, at: [1, 1]}
+      - {id: s1, type: server, label: Server 1, at: [2, 1]}
+      - {id: hold, type: cache, label: Hold, at: [3, 1]}
+      - {id: mina, type: phone, label: Mina, at: [1, 2]}
+      - {id: s2, type: server, label: Server 2, at: [2, 2]}
+      - {id: rides, type: database, label: Ride 41, tag: waiting, at: [3, 2]}
+    links:
+      - {from: ravi, to: s1}
+      - {from: s1, to: hold}
+      - {from: s1, to: rides}
+      - {from: mina, to: s2}
+      - {from: s2, to: rides}
+      - {from: s2, to: hold}
+    steps:
+      - say: "The ride is held for Ravi, and he says yes in the last moment."
+        moves: [{from: ravi, to: s1, carry: I take it}]
+        set: {hold: {tag: held for Ravi}}
+      - say: "Server 1 is stuck. The hold ends."
+        set: {s1: {state: busy, tag: stuck}, hold: {tag: ended}}
+      - say: "Server 2 offers the ride to Mina, and she says yes."
+        moves: [{from: mina, to: s2, carry: I take it}]
+        set: {hold: {tag: held for Mina}}
+      - say: "The ride is still waiting, so the database gives it to her."
+        moves: [{from: s2, to: rides, carry: if waiting}]
+        set: {rides: {tag: Mina has it}}
+      - say: "Server 1 goes on and tries the same for Ravi. 0 rows change."
+        moves: [{from: s1, to: rides, carry: if waiting}]
+        set: {s1: {state: ok, tag: ''}}
+      - say: "Ravi hears that someone was faster. Mina drives."
+        moves: [{from: s1, to: ravi, carry: taken}]
+        set: {ravi: {tag: taken}}
+  predict:
+    - prompt: "The cache with all places restarts and is empty. What do you do?"
+      choices:
+        - Load the places from a backup
+        - Wait a few seconds, because all drivers send their place again
+        - Close the app for today
+      answer: 1
+      reveal: "This is why memory is fine here. The data is old after 4 seconds anyway. Rides and payments are different: they must be in the database."
+    - prompt: "Why not offer the ride to the 20 nearest drivers at once?"
+      choices:
+        - It would be slower
+        - 19 of them press yes for nothing, and soon they stop looking at offers
+        - It isn't possible
+      answer: 1
+      reveal: "It is the fastest for the rider, but annoying for drivers. Many designs ask one after another, or a small group. Say this trade-off, there is no single right answer."
+real_life:
+  use: |-
+    - **Spot it:** a lock with an end time protects something important. Ask what happens when it ends too early.
+    - **Think first:** which data may be lost? The place of a driver, yes. Who has the ride, never.
+    - **Trap:** "I use a lock, so it can't happen twice." A lock that can run out makes it rare. The check in the database makes it impossible.
+  story:
+    label: illustrative
+    text: |-
+      A delivery app used only a hold of 15 seconds. It was fine for months. On a busy evening, one server stopped for 20 seconds, and nine orders got two riders each.
+
+      They added `AND state = 'waiting'` to one line. The holds are still there, but nothing depends on them any more.
+engineer_note: 'Say: "The hold only keeps offers in order. The database accepts a driver only if the ride is still waiting, so two drivers can''t both win."'
+checks:
+  - prompt: "A parked driver sends the same place every 4 seconds. How can the phone help?"
+    choices:
+      - Send more often
+      - Send only when it has moved, and once a minute as a sign of life
+      - Send nothing any more
+    answer: 1
+    explanation: "This saves many writes. The sign of life is needed, because otherwise nobody knows if the driver is still there."
+  - prompt: "The change in the database says \"0 rows changed\". What does the server tell the driver?"
+    choices:
+      - '"You got it"'
+      - '"Someone was faster"'
+      - '"Error, call us"'
+    answer: 1
+    explanation: "The ride wasn't waiting any more. That is a normal answer, as in the lesson about ride booking."
+deck:
+  - level: tradeoff
+    question: "How do you make sure that a ride gets exactly one driver?"
+    weak: "I use a Redis lock for 15 seconds, so there is no double booking."
+    s15: "I hold a ride for one driver for some seconds, so offers don't cross. But the database decides: it sets the driver only if the ride is still waiting."
+    s45: 'I keep two things apart. The places of the drivers change all the time and are soon old, so they are in memory and may be lost. A ride must be right, so it is in the database. For a driver, I read the squares around the rider and offer the ride to one driver at a time. A hold with an end time keeps others away for 10 seconds. But a hold can run out while a server is slow, so I don''t trust it for the decision. When a driver says yes, I run one update: set the driver where the ride is still waiting. If one row changed, the driver has it. If none changed, someone was faster. Even with a stuck server, only one wins.'
+    followup:
+      question: "Nobody accepts. How long do you go on?"
+      answer: Each driver has about 10 seconds, so I can ask six in one minute. After each no, I also look further away. After some minutes, I tell the rider honestly that no driver was found. The search is a job in a queue with its state saved, so it goes on if a server stops.
+resources:
+  - title: TechPrep, "Uber, System Design Interview Question"
+    url: https://www.youtube.com/watch?v=DGtalg5efCw
+    kind: video
+    level: builder
+    minutes: 16
+format: v3.1
+worked_scenario:
+  domain: a taxi app
+  story:
+    label: illustrative
+    text: |-
+      The hold for Ravi has run out while his server was stuck. Mina accepts, and then Ravi's old request arrives.
+
+      We compare a server that trusts the hold with one that asks the database.
+  goal: Show that a check in the database stops the second driver, even when the hold failed.
+  code: |-
+    class Rides:
+        def __init__(self):
+            self.state = "waiting"
+            self.driver = None
+
+        def set_driver(self, driver):
+            self.state, self.driver = "accepted", driver
+            return 1
+
+        def set_if_waiting(self, driver):
+            if self.state != "waiting":
+                return 0
+            return self.set_driver(driver)
+
+    def answers(change):
+        result = []
+        for driver in ["mina", "ravi"]:
+            rows = change(driver)
+            result.append("yours" if rows == 1 else "taken")
+        return result
+
+    def main():
+        trusting, checking = Rides(), Rides()
+        bad = answers(trusting.set_driver)
+        good = answers(checking.set_if_waiting)
+        return bad, trusting.driver, good, checking.driver
+  walkthrough:
+    - line: 6
+      note: "Trusts the hold and writes without looking. The last one wins."
+    - line: 11
+      note: "In SQL, this is the part after WHERE. The database checks and writes in one step."
+    - line: 19
+      note: "The number of changed rows is the answer."
+practice_scenario:
+  domain: a swimming course
+  story:
+    label: illustrative
+    text: A course has one free place. The office calls the people on the waiting list and gives each one a day to answer. Some answer late, and then two people think they have the place.
+  task: |-
+    `course(answers, places)` gets the answers in the order they arrive: `[name, "yes"]` or `[name, "no"]`. As long as a place is free, a yes gets it.
+
+    Return a list with `"place"`, `"full"` or `"ok"` (for a no). The same person can't take two places: a second yes gets `"place"` again and uses nothing.
+  function:
+    name: course
+    params: [answers, places]
+  starter: |-
+    def course(answers, places):
+        out = []
+        for name, answer in answers:
+            out.append("place" if answer == "yes" else "ok")
+        return out
+  tests:
+    - name: the second one is too late
+      args: [[[Mina, 'yes'], [Ravi, 'yes']], 1]
+      expected: [place, full]
+    - name: a no uses nothing
+      args: [[[Mina, 'no'], [Ravi, 'yes']], 1]
+      expected: [ok, place]
+    - name: the same person says yes twice
+      args: [[[Mina, 'yes'], [Mina, 'yes'], [Ravi, 'yes']], 2]
+      expected: [place, place, place]
+  hints:
+    - Keep a set of people who have a place.
+    - A yes works if the name is in the set, or if len(taken) < places.
+    - A set keeps a name once, so a second yes changes nothing.
+  solution: |-
+    def course(answers, places):
+        taken = set()
+        out = []
+        for name, answer in answers:
+            if answer == "no":
+                out.append("ok")
+            elif name in taken or len(taken) < places:
+                taken.add(name)
+                out.append("place")
+            else:
+                out.append("full")
+        return out
