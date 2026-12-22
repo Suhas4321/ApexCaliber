@@ -1,0 +1,312 @@
+id: python-m3-observer
+track: python
+module: python-m3
+title: 'Observer: tell everyone who asked to be told'
+summary: An order is placed, and the kitchen, the bill and the points all want to know. Let them sign up, and announce the order once.
+tier: B
+level: builder
+position: 3
+minutes: 6
+prereqs:
+  - python-m1-closures
+  - python-m2-composition
+see_also:
+  - infra-m3-queue-or-log
+as_of: 2026-12
+sources:
+  - title: 'Refactoring.Guru, "Observer" (read 22 Dec 2026)'
+    url: https://refactoring.guru/design-patterns/observer
+
+question: "When an order is placed, the kitchen must cook, the customer gets a message, and points are added. Must the order code know all three?"
+
+idea:
+  text: |-
+    It works, but it gets worse with every wish. Each new reaction means editing the order code again.
+
+    Turn it around. The order code keeps a **list of functions** to call, and whoever is interested adds one. When an order comes, the code calls every function in the list.
+
+    That is all. Signing up is called **subscribe**, and calling them all is called **publish** or notify.
+  figure:
+    kind: code
+    lang: python
+    caption: A list of functions, called one after the other
+    alt: "Python list listeners with two functions. place_order('tea') calls both and prints: cook tea, and message: tea ordered."
+    code: |-
+      def kitchen(item):
+          print("cook", item)
+      def message(item):
+          print("message:", item, "ordered")
+
+      listeners = [kitchen]
+      listeners.append(message)      # sign up
+
+      def place_order(item):
+          for listener in listeners:
+              listener(item)         # tell everyone
+
+      place_order("tea")
+
+      # cook tea
+      # message: tea ordered
+
+analogy:
+  text: |-
+    A school has a group chat for parents. The teacher writes one message, and everyone in the group gets it.
+
+    The teacher doesn't call 30 parents. A new parent joins the group, and the teacher does nothing different.
+  breaks: Parents read the message whenever they like. Here, `place_order` waits until every listener has finished.
+
+example:
+  text: |-
+    Most programs have several kinds of news: an order was placed, an order was cancelled. So keep one list for each kind, in a dictionary.
+
+    The object that holds these lists is often called an **event bus**. `on` signs up for one kind of event. `emit` announces one.
+  figure:
+    kind: code
+    lang: python
+    caption: One list of listeners per event name
+    alt: "Python class Bus with on and emit. Emitting placed prints cook tea. Emitting cancelled has no listener and prints nothing."
+    code: |-
+      class Bus:
+          def __init__(self):
+              self.listeners = {}
+          def on(self, event, func):
+              self.listeners.setdefault(event, []).append(func)
+          def emit(self, event, data):
+              for func in self.listeners.get(event, []):
+                  func(data)
+
+      bus = Bus()
+      bus.on("placed", lambda item: print("cook", item))
+      bus.emit("placed", "tea")
+      bus.emit("cancelled", "tea")     # nobody listens
+
+      # cook tea
+
+visual:
+  intro: |-
+    What if one listener fails? In the simple version, the loop stops, and everyone after it hears nothing.
+
+    Decide this on purpose. Usually one broken listener must not hurt the others. So catch its error, write it down, and go on.
+  figure:
+    kind: code
+    lang: python
+    caption: The broken listener is noted, the next one still runs
+    alt: "Python emit with try and except around each listener. The points listener fails and is noted, and cook tea is still printed."
+    code: |-
+      def points(item):
+          raise ValueError("points are down")
+      def kitchen(item):
+          print("cook", item)
+
+      def emit(listeners, item):
+          for func in listeners:
+              try:
+                  func(item)
+              except Exception as error:
+                  print("failed:", func.__name__, error)
+
+      emit([points, kitchen], "tea")
+
+      # failed: points points are down
+      # cook tea
+  predict:
+    - prompt: "In the first version, `message` takes 5 seconds because the mail server is slow. How long does `place_order` take?"
+      choices:
+        - "No time, listeners run on their own"
+        - "At least 5 seconds"
+        - "It stops after 1 second"
+      answer: 1
+      reveal: "These are normal function calls, one after the other. Slow work belongs in a queue, so the customer doesn't have to wait."
+    - prompt: "Two parts of the program subscribe the same function. An order comes. What happens?"
+      choices:
+        - "It runs once"
+        - "Python raises an error"
+        - "It runs twice"
+      answer: 2
+      reveal: "The function is in the list twice, so the customer gets two messages. If that can happen, check for it in `on`."
+
+real_life:
+  use: |-
+    - **Spot it:** "when X happens, also do A, B and C", "notify all", "event bus", "subscribe".
+    - **Think first:** name the event as something that **has happened**: `order_placed`, not `send_mail`. The sender reports a fact. What to do about it is up to the listeners.
+    - **In code questions:** use a dictionary of lists, and loop over a **copy**, `list(...)`. A listener may unsubscribe while it runs, and changing a list during its own loop skips items.
+    - **Trap:** never unsubscribing. The bus keeps the listener alive, and it still gets events long after you are done with it.
+  story:
+    label: illustrative
+    text: |-
+      A shop added a thank-you mail after each order. The mail server went down one evening, and no order could be placed.
+
+      The mail was a listener without error handling, so its error stopped the order.
+
+engineer_note: 'Say: "With observer, the sender announces that something happened, and any number of listeners react. The sender does not know them, so new reactions need no change there."'
+
+checks:
+  - prompt: "What does the order code know about its listeners?"
+    choices:
+      - "Their names and what they do"
+      - "Only that they can be called"
+      - "How long they take"
+    answer: 1
+    explanation: "It calls every function in the list with the same data. What happens inside is not its business."
+  - prompt: "Which event name fits best?"
+    choices:
+      - "`order_placed`"
+      - "`send_message_to_customer`"
+      - "`do_kitchen`"
+    answer: 0
+    explanation: "It reports a fact, and anyone can react to it. The other two are orders to one certain listener."
+
+deck:
+  - level: core
+    question: What is the observer pattern?
+    weak: "One class watches another class."
+    s15: "An object keeps a list of listeners. When something happens, it calls them all. It doesn't know who they are, so new ones can join freely."
+    s45: |-
+      With observer, the part where something happens doesn't call other parts directly. It keeps a list of functions, and interested parts subscribe. When an order is placed, it goes through the list and passes the data. The kitchen, the message and the points all react on their own. I can add a fourth reaction without editing the order code. If there are several kinds of events, I use a dictionary with a list for each event name. This is often called an event bus.
+    followup:
+      question: Do listeners run at the same time?
+      answer: Not in the simple form. They run one after the other, and the sender waits. For slow work, the listener only puts a job in a queue.
+  - level: tradeoff
+    question: What is the downside of events?
+    weak: "They are slower."
+    s15: "You can't see in one place what happens after an order. Finding out who reacts, and in which order, takes a search."
+    s45: |-
+      With direct calls, I read the function and see everything it does. With events, I see only that something was announced. To know the effects, I have to find all subscribers. Errors are harder too: I must decide whether one failing listener stops the rest. So I use events for side effects that may fail on their own, such as a message or statistics. Steps that must succeed together, such as taking the money and saving the order, stay as direct calls in one transaction.
+    followup:
+      question: How does this relate to Kafka?
+      answer: It is the same idea between separate programs. Kafka stores the events, so a service that is down can read them later. An event bus inside one program forgets them when the program stops.
+
+resources:
+  - title: 'Hello Byte, "Observer Design Pattern: Easy Guide for Beginners"'
+    url: https://www.youtube.com/watch?v=7B1DFe0VBxI
+    kind: video
+    level: beginner
+    minutes: 4
+  - title: Refactoring.Guru, "Observer"
+    url: https://refactoring.guru/design-patterns/observer
+    kind: article
+    level: builder
+    minutes: 10
+
+deeper:
+  summary: How to unsubscribe neatly, and when to move from a bus to a queue.
+  minutes: 1
+  text: |-
+    **Unsubscribe with a closure.** `on` can return a small function that removes the listener again: `stop = bus.on("placed", kitchen)`, and later `stop()`. The caller doesn't need to remember names.
+
+    **From bus to queue.** Stay with a bus while everything runs in one program and losing an event in a crash is acceptable. Use a queue or a log when the work is slow, must not get lost, or belongs to another service.
+
+format: v3.1
+worked_scenario:
+  domain: school bus alerts
+  story:
+    label: illustrative
+    text: |-
+      A school bus reports when it is late. Parents and the office want to know. One parent moves away and unsubscribes.
+  goal: Send each report to everyone who is subscribed at that moment.
+  code: |-
+    class Alerts:
+        def __init__(self):
+            self.listeners = []
+
+        def on(self, func):
+            self.listeners.append(func)
+            def stop():
+                self.listeners.remove(func)
+            return stop
+
+        def emit(self, minutes):
+            for func in list(self.listeners):
+                func(minutes)
+
+    def main():
+        log = []
+        alerts = Alerts()
+        alerts.on(lambda m: log.append(f"office: {m}"))
+        stop = alerts.on(lambda m: log.append(f"parent: {m}"))
+        alerts.emit(10)
+        stop()
+        alerts.emit(25)
+        return log
+  walkthrough:
+  - line: 7
+    note: "A closure: stop remembers which function to remove."
+  - line: 12
+    note: "Loop over a copy, so someone may leave during the loop."
+  - line: 19
+    note: "The parent signs up and keeps the stop function."
+  - line: 21
+    note: "The parent leaves. The bus knows nothing about parents."
+  - line: 22
+    note: "Now only the office hears about the 25 minutes."
+practice_scenario:
+  domain: weather warnings
+  story:
+    label: illustrative
+    text: |-
+      A weather station sends out warnings for rain and for heat. People sign up for one kind. Right now everyone gets everything.
+  task: |-
+    Finish the class `Station`. `subscribe(kind, name)` signs a person up for one kind. `warn(kind)` returns the names for that kind, in the order they signed up.
+
+    A kind without subscribers gives an empty list. `run(steps)` returns the result of each warning.
+  function:
+    name: run
+    params: [steps]
+  starter: |-
+    class Station:
+        def __init__(self):
+            self.names = []
+
+        def subscribe(self, kind, name):
+            self.names.append(name)
+
+        def warn(self, kind):
+            return list(self.names)
+
+    def run(steps):
+        station = Station()
+        results = []
+        for step in steps:
+            if step[0] == "subscribe":
+                station.subscribe(step[1], step[2])
+            else:
+                results.append(station.warn(step[1]))
+        return results
+  tests:
+  - name: only the right kind
+    args: [[["subscribe", "rain", "Asha"], ["subscribe", "heat", "Ravi"], ["warn", "rain"]]]
+    expected: [["Asha"]]
+  - name: two people, in order
+    args: [[["subscribe", "heat", "Ravi"], ["subscribe", "heat", "Asha"], ["warn", "heat"]]]
+    expected: [["Ravi", "Asha"]]
+  - name: nobody signed up
+    args: [[["warn", "storm"]]]
+    expected: [[]]
+  - name: later subscribers get later warnings
+    args: [[["warn", "rain"], ["subscribe", "rain", "Dev"], ["warn", "rain"]]]
+    expected: [[], ["Dev"]]
+  hints:
+  - One list for all kinds is not enough. Use a dictionary with a list per kind.
+  - '`setdefault(kind, [])` gives you the list and creates it if needed.'
+  - 'In `warn`: `return list(self.names.get(kind, []))`'
+  solution: |-
+    class Station:
+        def __init__(self):
+            self.names = {}
+
+        def subscribe(self, kind, name):
+            self.names.setdefault(kind, []).append(name)
+
+        def warn(self, kind):
+            return list(self.names.get(kind, []))
+
+    def run(steps):
+        station = Station()
+        results = []
+        for step in steps:
+            if step[0] == "subscribe":
+                station.subscribe(step[1], step[2])
+            else:
+                results.append(station.warn(step[1]))
+        return results
