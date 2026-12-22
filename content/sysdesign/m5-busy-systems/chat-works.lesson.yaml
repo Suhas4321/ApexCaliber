@@ -1,0 +1,240 @@
+id: sysdesign-m5-chat-works
+track: sysdesign
+module: sysdesign-m5
+title: 'Chat, part 1: send, store, read'
+summary: Store each message first, give it a number in its chat, and only then say "sent". A phone that was off asks for everything after the last number it has.
+tier: B
+level: beginner
+position: 5
+minutes: 5
+prereqs:
+  - sysdesign-m1-live-updates
+  - sysdesign-m1-one-server
+see_also:
+  - net-m4-realtime
+  - backend-m8-idempotency-keys
+as_of: 2026-12
+sources:
+  - title: Hello Interview, "Design WhatsApp" (read in part, 23 Dec 2026)
+    url: https://www.hellointerview.com/learn/system-design/problem-breakdowns/whatsapp
+  - title: RFC 6455, "The WebSocket Protocol" (looked up 23 Dec 2026)
+    url: https://www.rfc-editor.org/rfc/rfc6455
+question: "Asha writes \"I'm at the door\" to Ravi. Ravi's phone is in a tunnel and has no signal. Where is the message now, and what must happen so that he gets it later, exactly once on his screen?"
+idea:
+  text: |-
+    The message must be in a **safe place** before anybody says "sent". So the server does three things, in this order:
+
+    - **Store** it in the database, with the next number in this chat: 1, 2, 3.
+    - **Tell Asha** "sent". Now her phone may show one tick.
+    - **Push it to Ravi** if his phone has an open line to the server.
+
+    Is Ravi in a tunnel? No problem. When he is back, his phone says "my last number is 6", and the server sends 7 and everything after it.
+  figure:
+    kind: system
+    alt: "Asha sends to the server. The server stores the message in the database first and then pushes it to Ravi."
+    caption: Store first, then deliver
+    parts:
+      - {id: asha, type: phone, label: Asha, at: [1, 1]}
+      - {id: chat, type: server, label: Chat server, at: [2, 1]}
+      - {id: db, type: database, label: Messages, tag: 1 to 6, at: [2, 2]}
+      - {id: ravi, type: phone, label: Ravi, at: [3, 1]}
+    links:
+      - {from: asha, to: chat}
+      - {from: chat, to: db}
+      - {from: chat, to: ravi}
+analogy:
+  text: A letter goes to the post office. They write it into their book and give Asha a receipt. If Ravi isn't at home, the letter stays there until he comes and asks for his post.
+  breaks: At the post office, the letter leaves when Ravi takes it. A chat keeps every message, because Ravi may read it again on another phone.
+example:
+  text: |-
+    **The open line.** Normally a phone asks and a server answers. For chat, the server must speak first. So the phone opens a **WebSocket**, a line that stays open, and both sides can send at any time.
+
+    **The number.** Each chat counts its messages. The number gives the order, and shows what is missing: 5, 6, 8 means that 7 is not here yet.
+
+    **Sent twice?** Asha's phone gets no answer and sends again. So the phone gives each message its own random id. The server sees "I have this id already", stores nothing new, and answers "sent" again.
+  figure:
+    kind: table
+    alt: "Messages in chat 12. Number 6 by Ravi: where are you, id k3. Number 7 by Asha: I am at the door, id p9."
+    caption: One row for each message
+    tables:
+      - title: Messages
+        columns: [chat, number, from, text, id from phone]
+        rows:
+          - {cells: [12, 6, Ravi, 'where are you?', k3]}
+          - {cells: [12, 7, Asha, I'm at the door, p9]}
+visual:
+  intro: Ravi goes through a tunnel. Follow message 7.
+  figure:
+    kind: system
+    alt: "Asha sends a message. The server stores it as number 7 and tells Asha it is sent. Ravi is offline. When he is back, his phone asks for all after 6 and gets 7."
+    caption: Message 7 waits for Ravi
+    parts:
+      - {id: asha, type: phone, label: Asha, at: [1, 1]}
+      - {id: chat, type: server, label: Chat server, at: [2, 1]}
+      - {id: db, type: database, label: Messages, tag: 1 to 6, at: [2, 2]}
+      - {id: ravi, type: phone, label: Ravi, state: down, tag: in a tunnel, at: [3, 1]}
+    links:
+      - {from: asha, to: chat}
+      - {from: chat, to: db}
+      - {from: chat, to: ravi}
+    steps:
+      - say: "Asha writes to Ravi."
+        moves: [{from: asha, to: chat, carry: at the door}]
+      - say: "The server stores it first. It gets number 7."
+        moves: [{from: chat, to: db, carry: number 7}]
+        set: {db: {tag: 1 to 7}}
+      - say: "Now it is safe, so Asha sees one tick."
+        moves: [{from: chat, to: asha, carry: sent}]
+        set: {asha: {tag: one tick}}
+      - say: "Ravi has no signal. The server doesn't wait for him."
+        look: [ravi]
+      - say: "Ravi is back. His phone says which number it has."
+        moves: [{from: ravi, to: chat, carry: I have 6}]
+        set: {ravi: {state: ok, tag: has 6}}
+      - say: "The server reads everything after 6 and sends it."
+        moves: [{from: db, to: chat, carry: '7'}, {from: chat, to: ravi, carry: '7'}]
+        set: {ravi: {tag: has 7}}
+      - say: "His phone confirms. Asha sees the second tick."
+        moves: [{from: ravi, to: chat, carry: got 7}, {from: chat, to: asha, carry: delivered}]
+        set: {asha: {tag: two ticks}}
+  predict:
+    - prompt: "The server says \"sent\" first and stores after that. It stops in between. What is the result?"
+      choices:
+        - Nothing bad
+        - Asha sees a tick, but the message is gone
+        - The message comes twice
+      answer: 1
+      reveal: "Asha believes it and doesn't send again. So \"sent\" may only be said when the message is stored."
+    - prompt: "Asha's clock is wrong by 10 minutes. The app sorts messages by the phone's time. What does Ravi see?"
+      choices:
+        - The right order
+        - Answers that stand before their questions
+        - No messages
+      answer: 1
+      reveal: "Clocks on phones differ. The number from the server doesn't have this problem, because one place gives it out."
+real_life:
+  use: |-
+    - **Spot it:** the other side may be away, and nothing may be lost. Chats, orders for a delivery bike, support questions.
+    - **Think first:** what does "sent" mean? Decide it: stored, on Ravi's phone, or read by him. These are three states.
+    - **Trap:** sending over the open line only, and storing "later". The line breaks all the time on phones.
+  story:
+    label: illustrative
+    text: |-
+      A first version of a chat pushed messages directly from phone to phone, through the server. In the office it worked well. On a train, every third message was lost, and nobody knew.
+
+      With "store first, then number", the same phones in the same train lost nothing.
+engineer_note: 'Say: "The server stores a message and gives it a number before it says sent. A phone that comes back asks for all messages after its last number."'
+checks:
+  - prompt: "Ravi's phone has 5, 6 and 8. What should it do?"
+    choices:
+      - Show them and forget 7
+      - Ask the server for the messages after 6
+      - Delete 8
+    answer: 1
+    explanation: "The gap shows that something is missing. This is a big advantage of numbers without gaps in each chat."
+  - prompt: "Asha's phone sends the same message again, because the answer got lost. How does the server notice?"
+    choices:
+      - The text is the same
+      - The id that the phone made is the same
+      - The time is the same
+    answer: 1
+    explanation: "People do send the same text twice, like \"ok\". Only the id says: this is the same message again."
+deck:
+  - level: core
+    question: "Design a chat between two people. What happens when one of them is offline?"
+    weak: "The server forwards the message. If the other person is offline, it tries again later."
+    s15: "The server stores each message with a number in its chat, and then says \"sent\". Online phones get it over an open line. A phone that comes back asks for everything after its last number."
+    s45: Each phone keeps a WebSocket open, so the server can send at any time. When Asha sends a message, her phone adds a random id. The server stores the message and gives it the next number in this chat, and only then answers "sent". If Ravi has an open line, he gets it now, and his phone confirms, so Asha sees "delivered". If Ravi is offline, nothing else has to be done. When he is back, his phone says "my last number is 6", and the server sends the rest. The numbers give the order and show gaps. If Asha's phone sends twice, the id is known already, and the server doesn't store it again. Sent, delivered and read are three separate states.
+    followup:
+      question: "How does Ravi know about a message if the app is closed?"
+      answer: Then there is no open line. The server sends a notification through Google or Apple, which only says that something is new. When Ravi opens the app, his phone connects and asks for all messages after its last number. So the notification may get lost, and still no message is lost.
+resources:
+  - title: 'Hayk Simonyan, "System Design Interview: Design WhatsApp"'
+    url: https://www.youtube.com/watch?v=BBtXb98BzYY
+    kind: video
+    level: beginner
+    minutes: 7
+format: v3.1
+worked_scenario:
+  domain: a chat between two people
+  story:
+    label: illustrative
+    text: |-
+      Asha sends two messages while Ravi is offline. She sends the second one twice, because her phone got no answer.
+
+      Then Ravi comes back with last number 0.
+  goal: Number the messages, ignore repeats, and give a phone what it missed.
+  code: |-
+    class Chat:
+        def __init__(self):
+            self.messages = []
+            self.known = {}
+
+        def send(self, phone_id, who, text):
+            if phone_id in self.known:
+                return self.known[phone_id]
+            number = len(self.messages) + 1
+            self.messages.append((number, who, text))
+            self.known[phone_id] = number
+            return number
+
+        def after(self, last_number):
+            return [m for m in self.messages if m[0] > last_number]
+
+    def main():
+        chat = Chat()
+        answers = [chat.send("p8", "asha", "hello"),
+                   chat.send("p9", "asha", "at the door"),
+                   chat.send("p9", "asha", "at the door")]
+        missed = chat.after(0)
+        chat.send("k4", "ravi", "coming")
+        return answers, missed, chat.after(2)
+  walkthrough:
+    - line: 7
+      note: "The same id again? Give the old answer and store nothing."
+    - line: 9
+      note: "The next number in this chat. One place gives it out."
+    - line: 15
+      note: "Everything that the phone doesn't have yet."
+practice_scenario:
+  domain: a delivery company
+  story:
+    label: illustrative
+    text: |-
+      Drivers report each stop to the office: 1, 2, 3. In tunnels, reports get lost, and some come twice.
+
+      The office wants to know which reports are missing.
+  task: '`missing(numbers)` gets the numbers that arrived, in any order and maybe twice. Reports start at 1. Return the list of missing numbers below the highest one, sorted.'
+  function:
+    name: missing
+    params: [numbers]
+  starter: |-
+    def missing(numbers):
+        gaps = []
+        for i in range(len(numbers) - 1):
+            if numbers[i + 1] != numbers[i] + 1:
+                gaps.append(numbers[i] + 1)
+        return gaps
+  tests:
+    - name: two in a row are missing
+      args: [[1, 2, 5]]
+      expected: [3, 4]
+    - name: wrong order is fine
+      args: [[3, 1, 2]]
+      expected: []
+    - name: the first one is missing and one came twice
+      args: [[2, 2, 4]]
+      expected: [1, 3]
+    - name: nothing arrived
+      args: [[]]
+      expected: []
+  hints:
+    - Put the numbers into a set. Then the order and repeats don't matter.
+    - Go from 1 to the highest number and keep those that aren't in the set.
+    - max([]) fails, so handle the empty list first.
+  solution: |-
+    def missing(numbers):
+        if not numbers:
+            return []
+        have = set(numbers)
+        return [n for n in range(1, max(have)) if n not in have]

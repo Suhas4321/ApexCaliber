@@ -1,0 +1,253 @@
+id: sysdesign-m5-notifications-works
+track: sysdesign
+module: sysdesign-m5
+title: 'Notifications, part 1: one queue, one worker'
+summary: The shop doesn't send messages itself. It drops a note into a queue, and a worker sends it on the way the person chose.
+tier: B
+level: beginner
+position: 3
+minutes: 5
+prereqs:
+  - sysdesign-m1-queue
+  - sysdesign-m1-when-parts-fail
+see_also:
+  - backend-m9-background-tasks-202
+  - backend-m8-timeouts-retries-backoff
+as_of: 2026-12
+sources:
+  - title: Firebase documentation, "Best practices for FCM registration management" (read in part, 23 Dec 2026)
+    url: https://firebase.google.com/docs/cloud-messaging/manage-tokens
+  - title: Amazon Builders' Library, "Timeouts, retries, and backoff with jitter" (read 23 Dec 2026)
+    url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+question: "Asha's order is on the way, and the shop wants to tell her. She likes messages on her phone, Mina likes email, and Jon wants nothing. Who should know all this: the shop's order page, or someone else?"
+idea:
+  text: |-
+    Someone else. The order page only says **what happened**: "order 41 is on the way, tell Asha". It puts this note into a queue and goes on.
+
+    A small program, the **notification worker**, does the rest:
+
+    - It looks up **how** Asha wants to be told.
+    - It writes the text.
+    - It gives the message to a company that delivers it, for example one for phones or one for email.
+
+    So the shop stays quick, even when the email company is slow.
+  figure:
+    kind: system
+    alt: "The shop puts a note into the queue. The worker looks up the person's wish and gives the message to the phone company or the email company."
+    caption: The shop says what happened, the worker decides how to tell
+    parts:
+      - {id: shop, type: server, label: Shop, at: [1, 1]}
+      - {id: q, type: queue, label: Queue, at: [2, 1]}
+      - {id: w, type: worker, label: Worker, at: [3, 1]}
+      - {id: wish, type: database, label: Wishes, tag: 'asha: phone', at: [3, 2]}
+      - {id: push, type: service, label: Phone messages, at: [4, 1]}
+      - {id: mail, type: service, label: Email, at: [4, 2]}
+    links:
+      - {from: shop, to: q}
+      - {from: q, to: w}
+      - {from: w, to: wish}
+      - {from: w, to: push}
+      - {from: w, to: mail}
+analogy:
+  text: In an office, you give a letter for Asha to the front desk and go back to work. The desk knows if she wants it by post or by hand.
+  breaks: The desk can call Asha and ask if she got it. A message to a phone is only handed over to another company, and often you never learn if she read it.
+example:
+  text: |-
+    **What is in the note?** Who, what happened, and the facts: `asha`, `order_on_the_way`, `order 41`. Not the finished text, because the text depends on the language and on the way it is sent.
+
+    **How does it reach a phone?** You can't call a phone directly. Google and Apple keep a line open to each phone. Your worker gives the message to them with a **token**, the address of this app on this phone.
+
+    **When it fails,** try again a bit later, a few times. If the token is no longer valid, she removed the app, so delete the token and don't try again.
+  figure:
+    kind: table
+    alt: "Asha: phone, token t-91, English. Mina: email, mina at x, Hindi. Jon: nothing."
+    caption: The worker looks here before it sends
+    tables:
+      - title: Wishes
+        columns: [who, how, address, language]
+        rows:
+          - {cells: [asha, phone, t-91, English]}
+          - {cells: [mina, email, mina@x, Hindi]}
+          - {cells: [jon, nothing, '', English]}
+visual:
+  intro: Order 41 is on the way. In the middle, the phone company doesn't answer once.
+  figure:
+    kind: system
+    alt: "The shop drops a note. The worker takes it and looks up the wish: phone. The first try gets no answer, the note goes back to the queue. The second try works."
+    caption: One message, two tries
+    parts:
+      - {id: shop, type: server, label: Shop, at: [1, 1]}
+      - {id: q, type: queue, label: Queue, at: [2, 1]}
+      - {id: w, type: worker, label: Worker, at: [3, 1]}
+      - {id: wish, type: database, label: Wishes, at: [3, 2]}
+      - {id: push, type: service, label: Phone messages, at: [4, 1]}
+      - {id: asha, type: phone, label: Asha, at: [4, 2]}
+    links:
+      - {from: shop, to: q}
+      - {from: q, to: w}
+      - {from: w, to: wish}
+      - {from: w, to: push}
+      - {from: push, to: asha}
+    steps:
+      - say: "The shop drops a note and goes on with its work."
+        moves: [{from: shop, to: q, carry: order 41}]
+        set: {q: {fill: 1}}
+      - say: "The worker takes it."
+        moves: [{from: q, to: w, carry: order 41}]
+        set: {q: {fill: 0}}
+      - say: "It looks up how Asha wants to be told."
+        moves: [{from: w, to: wish, carry: 'asha?'}]
+        set: {wish: {tag: phone}}
+      - say: "It tries to send, but the company doesn't answer."
+        moves: [{from: w, to: push, carry: message}]
+        set: {push: {state: down}}
+      - say: "The note goes back into the queue for a later try."
+        moves: [{from: w, to: q, carry: try 2 later}]
+        set: {q: {fill: 1}}
+      - say: "A minute later the company is back, and the message is taken."
+        moves: [{from: w, to: push, carry: message}]
+        set: {push: {state: ok}, q: {fill: 0}}
+      - say: "Asha's phone shows it."
+        moves: [{from: push, to: asha, carry: on the way}]
+  predict:
+    - prompt: "The company got the message, but its \"ok\" was lost. The worker tries again. What does Asha see?"
+      choices:
+        - Nothing
+        - Maybe the same message twice
+        - An error
+      answer: 1
+      reveal: "The worker can't know that the first one arrived. For \"on the way\", twice is not nice, but better than never. Part 2 shows how to make it rare."
+    - prompt: "Jon wants no messages. Where is this checked?"
+      choices:
+        - In the shop's order page
+        - In the worker, just before it sends
+        - On Jon's phone
+      answer: 1
+      reveal: "One place for all kinds of messages. If each page checked it, one of them would forget."
+real_life:
+  use: |-
+    - **Spot it:** many parts of an app want to tell people something, in different ways.
+    - **Think first:** which messages may a person turn off? Offers, yes. A login code, no, because they asked for it.
+    - **Trap:** saying "sent" when the company only said "taken". Taken, delivered and opened are three different things.
+  story:
+    label: illustrative
+    text: |-
+      A shop sent the email directly from its order page. The email company was slow one evening, each order took 20 seconds, and people pressed Buy again.
+
+      With a queue in between, orders took a moment, and the emails came a few minutes later. Nobody complained.
+engineer_note: 'Say: "The app puts an event into a queue. One service knows each person''s wishes, writes the text, sends it and tries again if it fails."'
+checks:
+  - prompt: "Why does the note say `order_on_the_way` and not the finished sentence?"
+    choices:
+      - It is shorter to type
+      - The worker writes the text for the language and the way that fits
+      - Queues can't hold sentences
+    answer: 1
+    explanation: "Mina gets an email in Hindi, and Asha a short text in English. The shop doesn't need to know that."
+  - prompt: "The phone company answers \"this token is not valid any more\". What now?"
+    choices:
+      - Try again 5 times
+      - Delete the token and stop
+      - Send an email to the company
+    answer: 1
+    explanation: "The app was removed, or the token is old. No try can change that. When Asha installs the app again, it sends a new token."
+deck:
+  - level: core
+    question: "Design a system that sends notifications. Start simple."
+    weak: "When something happens, I call the email API from that code."
+    s15: "The app puts what happened into a queue. A worker looks up how the person wants to be told, writes the text, and gives it to the phone or email company. It tries again if that fails."
+    s45: 'I separate "what happened" from "how to tell". The shop puts a small note into a queue: who, which event, and the facts. That takes a moment, so a slow email company can''t slow down an order. A worker takes the note and looks up the person''s wishes: phone, email or nothing, and the language. It writes the text and gives it to a delivery company. Phones are reached through Google or Apple with a token for each phone. If a try fails, the note goes back with a wait that gets longer, and after some tries it is put aside. If a token is no longer valid, I delete it. I store the state of each message, so support can answer "did you send it?".'
+    followup:
+      question: "How do you know that the person really got it?"
+      answer: Often I don't. The delivery company says that it took the message, and some report when it was delivered. The app can tell my server when the message was opened. So I store taken, delivered and opened as separate states, and never call "taken" "read".
+resources:
+  - title: 'Nikhil Lohia, "System Design, Part 14: Design a Notification System"'
+    url: https://www.youtube.com/watch?v=1E3oeYkJ1P8
+    kind: video
+    level: beginner
+    minutes: 21
+format: v3.1
+worked_scenario:
+  domain: a small shop
+  story:
+    label: illustrative
+    text: |-
+      Three notes are in the queue: for Asha, Mina and Jon. Asha's phone company fails once and then works.
+
+      Jon wants no messages.
+  goal: Send each note the way the person wants, and try again when it fails.
+  code: |-
+    WISHES = {"asha": "phone", "mina": "email", "jon": "nothing"}
+    broken = {"phone": 1, "email": 0}
+
+    def deliver(way, who):
+        if broken[way] > 0:
+            broken[way] -= 1
+            return False
+        return True
+
+    def run(queue):
+        log = []
+        while queue:
+            who, event, tries = queue.pop(0)
+            way = WISHES[who]
+            if way == "nothing":
+                log.append(f"{who}: wants nothing")
+            elif deliver(way, who):
+                log.append(f"{who}: {way}, {event}")
+            elif tries < 3:
+                queue.append((who, event, tries + 1))
+                log.append(f"{who}: later")
+            else:
+                log.append(f"{who}: put aside")
+        return log
+
+    def main():
+        people = ["asha", "mina", "jon"]
+        return run([(who, "on the way", 1) for who in people])
+  walkthrough:
+    - line: 14
+      note: "The worker looks up the wish. The shop never sees this."
+    - line: 17
+      note: "Give it to the company. True means: taken."
+    - line: 20
+      note: "It failed. Back into the queue, behind the others, with one more try counted."
+practice_scenario:
+  domain: a school office
+  story:
+    label: illustrative
+    text: A school tells parents when the bus is late. Each family chose text, email or both. Now everybody gets a text, and some families are angry.
+  task: |-
+    `to_send(families, wishes)` returns a list of `[family, way]`, in the order of `families`. In `wishes`, each family has a list of ways, for example `["text", "email"]`.
+
+    A family that isn't in `wishes` gets an email. An empty list means nothing.
+  function:
+    name: to_send
+    params: [families, wishes]
+  starter: |-
+    def to_send(families, wishes):
+        return [[family, "text"] for family in families]
+  tests:
+    - name: each family gets its own way
+      args: [[a, b], {a: [text], b: [email]}]
+      expected: [[a, text], [b, email]]
+    - name: both ways are two messages
+      args: [[a], {a: [text, email]}]
+      expected: [[a, text], [a, email]]
+    - name: nobody asked them yet
+      args: [[c], {}]
+      expected: [[c, email]]
+    - name: an empty list means nothing
+      args: [[a], {a: []}]
+      expected: []
+  hints:
+    - Two loops, one for the families and one for the ways of this family.
+    - wishes.get(family, ["email"]) gives the ways, or email if the family is missing.
+    - An empty list is not missing. The inner loop then simply does nothing.
+  solution: |-
+    def to_send(families, wishes):
+        result = []
+        for family in families:
+            for way in wishes.get(family, ["email"]):
+                result.append([family, way])
+        return result

@@ -1,0 +1,245 @@
+id: sysdesign-m5-notifications-grows
+track: sysdesign
+module: sysdesign-m5
+title: 'Notifications, part 2: the login code can''t wait'
+summary: Ten million offers fill the queue, and a login code stands behind them. Give urgent messages their own queue and their own workers.
+tier: B
+level: beginner
+position: 4
+minutes: 5
+prereqs:
+  - sysdesign-m5-notifications-works
+see_also:
+  - backend-m8-idempotency-keys
+  - backend-m9-retries-dlq-at-least-once
+as_of: 2026-12
+sources:
+  - title: RabbitMQ documentation, "Priority Support in Queues" (read 23 Dec 2026)
+    url: https://www.rabbitmq.com/docs/priority
+question: "At noon, the shop sends an offer to 10 million people. At 12:01, Asha wants to log in and waits for her code. Her code is in the same queue, so when does she get it?"
+idea:
+  text: |-
+    After the offers. If the workers send 5,000 messages a second, 10 million offers take 2,000 seconds, about **33 minutes**. After 5 minutes, a login code is worth nothing.
+
+    So don't put everything in one line. Make **two queues** with **their own workers**:
+
+    - **Urgent:** login codes, "your card was used". Almost empty all the time.
+    - **Can wait:** offers, weekly news.
+
+    Now 10 million offers make only the second line long.
+  figure:
+    kind: system
+    alt: "Codes go into an urgent queue with its own worker. Offers go into another queue with its own worker."
+    caption: Two lines, two groups of workers
+    parts:
+      - {id: app, type: server, label: Shop, at: [1, 1]}
+      - {id: fast, type: queue, label: Urgent, fill: 0, at: [2, 1]}
+      - {id: slow, type: queue, label: Can wait, fill: 4, tag: 10 million, at: [2, 2]}
+      - {id: w1, type: worker, label: Worker, at: [3, 1]}
+      - {id: w2, type: worker, label: Worker, at: [3, 2]}
+      - {id: out, type: service, label: Phone messages, at: [4, 1]}
+    links:
+      - {from: app, to: fast}
+      - {from: app, to: slow}
+      - {from: fast, to: w1}
+      - {from: slow, to: w2}
+      - {from: w1, to: out}
+      - {from: w2, to: out}
+analogy:
+  text: In a hospital, a person with a broken arm and a person who needs a paper don't stand in one line. There are two doors and two desks.
+  breaks: A nurse from the paper desk can run over and help. Our workers can't, unless we plan it.
+example:
+  text: |-
+    **Why own workers, too?** Two queues with the same workers don't help. If all workers are busy with offers, the urgent queue waits as well.
+
+    **One more narrow place:** the phone company also has a limit for you, for example 6,000 a second. If offers use all of it, codes wait there. So offers get at most 5,000, and the rest is kept free for codes.
+
+    **No double messages:** each note gets its own number, for example `offer-7-asha`. Before sending, a worker looks if this number was sent. This makes doubles **rare**, but not impossible: a worker can stop between sending and writing it down.
+  figure:
+    kind: table
+    alt: "Urgent: own queue, 1,000 a second kept free, given up after 5 minutes. Can wait: own queue, at most 5,000 a second, not at night."
+    caption: Two kinds of messages, two sets of rules
+    tables:
+      - title: Rules
+        columns: ['', Urgent, Can wait]
+        rows:
+          - {cells: [Example, login code, offer]}
+          - {cells: [Speed, 1000 a second kept free, at most 5000 a second]}
+          - {cells: [Too old, after 5 minutes, after 2 days]}
+          - {cells: [At night, send, wait until morning]}
+visual:
+  intro: First one queue, and then two. Watch the login code.
+  figure:
+    kind: system
+    alt: "In one queue, the code stands behind the offers. Then the code gets its own queue and its own worker and reaches Asha at once."
+    caption: The code gets its own way
+    parts:
+      - {id: app, type: server, label: Shop, at: [1, 1]}
+      - {id: slow, type: queue, label: Can wait, fill: 4, tag: offers, at: [2, 2]}
+      - {id: w2, type: worker, label: Worker, at: [3, 2]}
+      - {id: fast, type: queue, label: Urgent, appears: 3, at: [2, 1]}
+      - {id: w1, type: worker, label: Worker, appears: 3, at: [3, 1]}
+      - {id: asha, type: phone, label: Asha, at: [4, 1]}
+    links:
+      - {from: app, to: slow}
+      - {from: slow, to: w2}
+      - {from: w2, to: asha}
+      - {from: app, to: fast}
+      - {from: fast, to: w1}
+      - {from: w1, to: asha}
+    steps:
+      - say: "The queue is full of offers. Asha's code goes to the end of the line."
+        moves: [{from: app, to: slow, carry: code}]
+        set: {slow: {tag: code is last}}
+      - say: "The worker sends offers. Asha waits and waits."
+        moves: [{from: slow, to: w2, carry: offer}]
+      - say: "So we add a second queue with its own worker."
+        look: [fast, w1]
+      - say: "A new code goes into the urgent queue."
+        moves: [{from: app, to: fast, carry: code}]
+        set: {fast: {fill: 1}}
+      - say: "Its worker has nothing else to do and takes it at once."
+        moves: [{from: fast, to: w1, carry: code}]
+        set: {fast: {fill: 0}}
+      - say: "Asha has her code. The offers go on in their own line."
+        moves: [{from: w1, to: asha, carry: code}]
+        set: {asha: {tag: code 4821}}
+  predict:
+    - prompt: "The urgent queue is stuck for 10 minutes. Then 300 old login codes are in it. What should the workers do?"
+      choices:
+        - Send them all
+        - Throw away the ones that are too old
+        - Send them as emails
+      answer: 1
+      reveal: "The codes no longer work, and the people have asked for new ones. Each note says until when it is useful, and the worker looks at that first."
+    - prompt: "A colleague says: \"Our system guarantees that nobody ever gets a message twice.\" Is that possible?"
+      choices:
+        - Yes, with a number on each message
+        - Not fully, because a worker can stop right after sending
+        - Yes, with more workers
+      answer: 1
+      reveal: "Sending and writing down \"sent\" are two steps in two different places. If the worker stops in between, nobody knows. You can make doubles rare, and that is the honest answer."
+real_life:
+  use: |-
+    - **Spot it:** something small and urgent stands behind something big that can wait.
+    - **Think first:** after how many minutes is this message worthless? That number tells you in which queue it belongs.
+    - **Trap:** letting each team choose "urgent" itself. Soon everything is urgent. Keep the list short and look after it.
+  story:
+    label: illustrative
+    text: |-
+      On a holiday, a shop sent its offer to everyone at 9:00. For half an hour, nobody could log in, because the codes came too late. The offer had a big button: "Log in to buy".
+
+      They lost the sale that they had paid for.
+engineer_note: 'Say: "Urgent messages have their own queue, their own workers and a part of the sending limit. So a big campaign can''t delay a login code."'
+checks:
+  - prompt: "There are two queues, but 20 workers take from both, whatever comes first. An offer for 10 million starts. What happens to codes?"
+    choices:
+      - They are quick
+      - They can wait, because all 20 workers may be busy with offers
+      - They are lost
+    answer: 1
+    explanation: "The queues are separate, but the workers aren't. Keep some workers only for urgent messages."
+  - prompt: "A note says \"useful until 12:06\". At 12:09 a worker takes it. What does it do?"
+    choices:
+      - Sends it quickly
+      - Throws it away and counts it
+      - Puts it back
+    answer: 1
+    explanation: "An old code only confuses people. But count these cases: many of them mean that the urgent queue is too slow."
+deck:
+  - level: tradeoff
+    question: "A campaign goes to 10 million people. How do login codes stay quick?"
+    weak: "I add more workers to the queue."
+    s15: "Codes and offers have separate queues and separate workers. A part of the sending limit is kept free for codes. So a campaign makes only its own line longer."
+    s45: In one queue, a code waits behind the campaign. With 10 million offers at 5,000 a second, that is more than half an hour. So urgent messages get their own queue and workers that do nothing else. The delivery company has a limit too, so I cap the offers and keep a part free for codes. Each message has an end time. An old code is thrown away and not sent. Against doubles, each message has its own number, and a worker checks if it was sent. That makes doubles rare, but I don't promise zero, because a worker can stop between sending and writing it down. The cost is more parts, and urgent workers that often have nothing to do. For login codes, that is worth it.
+    followup:
+      question: "One queue with priorities would also work. Why two?"
+      answer: Some queues can hand out important messages first, and for a small system that is fine. But a worker that has already taken a big pile of offers still has to finish it. With two queues, I can also give each its own workers, limits and alarms. And a problem in one doesn't stop the other.
+resources:
+  - title: 'Unabridged, "Notification System Design: Priority Queues That Keep Security Alerts Ahead of Campaigns"'
+    url: https://www.youtube.com/watch?v=ygrNsuyf6M4
+    kind: video
+    level: builder
+    minutes: 13
+format: v3.1
+worked_scenario:
+  domain: a shop with one busy day
+  story:
+    label: illustrative
+    text: |-
+      One worker sends one message each second. Ten offers and one login code are waiting, and the code came last.
+
+      First everything is in one queue. Then the code has its own queue and its own worker.
+  goal: Compare how long the login code waits with one queue and with two.
+  code: |-
+    def wait_times(queue):
+        second = 0
+        waits = {}
+        for message in queue:
+            second += 1
+            waits[message] = second
+        return waits
+
+    def one_queue(offers, codes):
+        return wait_times(offers + codes)
+
+    def two_queues(offers, codes):
+        urgent = wait_times(codes)
+        can_wait = wait_times(offers)
+        return {**can_wait, **urgent}
+
+    def main():
+        offers = [f"offer {n}" for n in range(1, 11)]
+        codes = ["asha's code"]
+        before = one_queue(offers, codes)
+        after = two_queues(offers, codes)
+        return [before["asha's code"], after["asha's code"],
+                after["offer 10"]]
+  walkthrough:
+    - line: 6
+      note: "Each message waits until all messages before it are sent."
+    - line: 10
+      note: "One line: the code stands behind ten offers."
+    - line: 13
+      note: "Its own line and its own worker, so it is first there."
+practice_scenario:
+  domain: a repair company for lifts
+  story:
+    label: illustrative
+    text: |-
+      A repair company gets calls all day. "A person is stuck" and "the light flickers" are in one list, and the workers go through it from top to bottom.
+
+      Old calls stay in the list, even if someone has already helped.
+  task: |-
+    `plan(calls, now)` gets calls as `[name, urgent, useful_until]`. Leave out calls where `useful_until` is less than `now`.
+
+    Return `[urgent_names, other_names]`, each in the order they came in.
+  function:
+    name: plan
+    params: [calls, now]
+  starter: |-
+    def plan(calls, now):
+        names = [name for name, urgent, until in calls]
+        return [[], names]
+  tests:
+    - name: urgent calls have their own list
+      args: [[[light, false, 99], [stuck, true, 99]], 10]
+      expected: [[stuck], [light]]
+    - name: too old calls are left out
+      args: [[[stuck, true, 5], [door, true, 20]], 10]
+      expected: [[door], []]
+    - name: useful until now still counts
+      args: [[[light, false, 10]], 10]
+      expected: [[], [light]]
+  hints:
+    - Make two lists, `fast` and `slow`.
+    - 'First check: if until < now, go on with the next call.'
+    - Then put the name into the right list.
+  solution: |-
+    def plan(calls, now):
+        fast, slow = [], []
+        for name, urgent, until in calls:
+            if until < now:
+                continue
+            (fast if urgent else slow).append(name)
+        return [fast, slow]

@@ -1,0 +1,256 @@
+id: sysdesign-m5-news-feed-grows
+track: sysdesign
+module: sysdesign-m5
+title: 'News feed, part 2: prepare it early, except for the famous'
+summary: Put each new post into the followers' lists at once, so opening is quick. For accounts with millions of followers, don't. Add their posts when someone looks.
+tier: B
+level: beginner
+fast_track: true
+position: 2
+minutes: 6
+prereqs:
+  - sysdesign-m5-news-feed-works
+  - sysdesign-m1-queue
+  - sysdesign-m1-cache
+see_also:
+  - backend-m7-redis-data-model
+as_of: 2026-12
+sources:
+  - title: High Scalability, "The Architecture Twitter Uses to Deal with 150M Active Users" (2013, read 23 Dec 2026)
+    url: https://highscalability.com/the-architecture-twitter-uses-to-deal-with-150m-active-users/
+  - title: Hello Interview, "Design Facebook's News Feed" (read in part, 23 Dec 2026)
+    url: https://www.hellointerview.com/learn/system-design/problem-breakdowns/fb-news-feed
+question: "Now millions of people open their feed many times a day, and each opening searches the posts of hundreds of authors. Most of the time, the answer is almost the same as an hour ago. Which work could you do only once?"
+idea:
+  text: |-
+    Turn it around. Do the work when someone **writes**, not when someone looks.
+
+    Each person gets a **ready list**. When Ravi posts, a worker puts the number of his post into the list of each follower. Opening the feed is now one quick read.
+
+    The name for this is **fan-out on write**: one post spreads out to many lists.
+
+    This works well until someone very famous posts. For them, we do something else.
+  figure:
+    kind: system
+    alt: "Ravi's post goes to a queue. A worker puts it into the ready lists of Asha and Mina."
+    caption: One post goes into many ready lists
+    parts:
+      - {id: ravi, type: phone, label: Ravi, at: [1, 1]}
+      - {id: q, type: queue, label: New posts, at: [2, 1]}
+      - {id: w, type: worker, label: Worker, at: [3, 1]}
+      - {id: a, type: cache, label: Asha's list, at: [4, 1]}
+      - {id: m, type: cache, label: Mina's list, at: [4, 2]}
+    links:
+      - {from: ravi, to: q}
+      - {from: q, to: w}
+      - {from: w, to: a}
+      - {from: w, to: m}
+analogy:
+  text: A newspaper boy puts the paper into each letter box in the morning. You only open your box. Without him, you would walk to the printer each time you want to read.
+  breaks: The boy brings papers to people who never read them. A program can leave out those who haven't opened the app for a month.
+example:
+  text: |-
+    **How much work is it?** Most people have few followers. Ravi has 200, so one post is 200 small writes, done later by a worker. Fine.
+
+    A film star has **30 million** followers. One post is 30 million writes. If 100,000 are done each second, that takes 300 seconds, so **5 minutes**.
+
+    So famous accounts get the old way. Their posts are **not** put into the lists.
+
+    When Asha opens her feed, the server takes her ready list. It adds the new posts of the two or three stars she follows.
+  figure:
+    kind: table
+    alt: "Ravi with 200 followers: 200 writes when he posts, nothing when someone opens. A star with 30 million: nothing when posting, one extra small read when someone opens."
+    caption: Where the work happens
+    tables:
+      - title: One new post
+        columns: [Who posts, Work when posting, Work when opening]
+        rows:
+          - {cells: ['Ravi, 200 followers', 200 writes, none]}
+          - {cells: ['Star, 30 million', none, 1 small read]}
+visual:
+  intro: Ravi posts, a star posts, and then Asha opens her feed.
+  figure:
+    kind: system
+    alt: "Ravi's post goes through the queue and the worker into Asha's list. The star's post is only stored. When Asha opens the app, the server reads her list and the star's posts and joins them."
+    caption: Two ways into one feed
+    parts:
+      - {id: ravi, type: phone, label: Ravi, at: [1, 1]}
+      - {id: star, type: phone, label: Star, at: [1, 2]}
+      - {id: w, type: worker, label: Worker, at: [2, 1]}
+      - {id: list, type: cache, label: Asha's list, tag: 19 posts, at: [3, 1]}
+      - {id: posts, type: database, label: Star's posts, at: [2, 2]}
+      - {id: app, type: server, label: Server, at: [3, 2]}
+      - {id: asha, type: phone, label: Asha, at: [4, 2]}
+    links:
+      - {from: ravi, to: w}
+      - {from: w, to: list}
+      - {from: star, to: posts}
+      - {from: app, to: list}
+      - {from: app, to: posts}
+      - {from: asha, to: app}
+    steps:
+      - say: "Ravi posts. A worker gets the job."
+        moves: [{from: ravi, to: w, carry: tea}]
+      - say: "It puts the post into the list of each follower."
+        moves: [{from: w, to: list, carry: tea}]
+        set: {list: {tag: 20 posts}}
+      - say: "The star posts. It is only stored, in one place."
+        moves: [{from: star, to: posts, carry: film}]
+        set: {posts: {tag: 1 new}}
+      - say: "Asha opens her feed."
+        moves: [{from: asha, to: app, carry: my feed}]
+      - say: "The server reads her ready list and the new posts of her stars."
+        moves: [{from: app, to: list, carry: read}, {from: app, to: posts, carry: 'new ones?'}]
+      - say: "Both answers come back, and the server sorts them by time."
+        moves: [{from: list, to: app, carry: 20 posts}, {from: posts, to: app, carry: film}]
+      - say: "Asha sees both in one feed."
+        moves: [{from: app, to: asha, carry: feed}]
+  predict:
+    - prompt: "Ravi deletes his post. It is in 200 ready lists. What is the easiest way?"
+      choices:
+        - Search all lists at once
+        - Lists keep only the post's number, and deleted posts are left out when the feed is shown
+        - Posts can't be deleted
+      answer: 1
+      reveal: "The lists have numbers, not texts. When the server loads the posts for the numbers, a deleted one isn't there. This also makes the lists small."
+    - prompt: "The worker is behind by one minute. What does Asha notice?"
+      choices:
+        - The app is broken
+        - Ravi's post appears a minute later
+        - She loses posts
+      answer: 1
+      reveal: "Her list is a bit old, but it opens quickly. For a feed that is fine. For a bank account it would not be."
+real_life:
+  use: |-
+    - **Spot it:** the same answer is worked out again and again, and reading happens much more often than writing.
+    - **Think first:** compare two numbers, followers and openings. Preparing is good when a list is read often after each write.
+    - **Trap:** Ravi must see **his own** post at once. Add it on his phone directly, and don't wait for the worker.
+  story:
+    label: illustrative
+    text: |-
+      In 2013, an article described how Twitter prepared timelines for each person. A post by Lady Gaga could take up to five minutes to reach all of her 31 million followers. Answers to a post sometimes arrived before the post itself.
+
+      This is why many designs treat very big accounts in another way.
+engineer_note: 'Say: "I prepare feeds when people post, but not for accounts with millions of followers. Their posts are added when the feed is opened."'
+checks:
+  - prompt: "Which accounts should use the old way, asking when someone opens the feed?"
+    choices:
+      - Accounts with very many followers
+      - Accounts with few followers
+      - New accounts
+    answer: 0
+    explanation: "One post would mean millions of writes. With few followers, writing into each list is cheap, and it makes opening quick."
+  - prompt: "Why do the ready lists keep only post numbers and not the whole post?"
+    choices:
+      - To hide the text
+      - One post is in many lists, so it is smaller, and a change is made in one place
+      - Because workers can't read
+    answer: 1
+    explanation: "The text is stored once. If Ravi corrects a word, all feeds show the new text."
+deck:
+  - level: tradeoff
+    question: "Your feed is slow with millions of people. What do you change?"
+    weak: "I put every post into the feed of every follower."
+    s15: "I prepare a list for each person. When someone posts, workers add the post's number to the followers' lists. For very famous accounts I don't do that. I add their posts when the feed is opened."
+    s45: Feeds are opened much more often than posts are written, so I move the work to the writing side. Each person has a ready list with post numbers in a cache. When Ravi posts, the post is stored once, a message goes into a queue, and workers add its number to the list of each follower. Opening the feed is one quick read, plus loading the posts. But one post by a star with 30 million followers would be 30 million writes, so there I skip this. When Asha opens her feed, I take her list, ask for the new posts of the few stars she follows, and sort both together. The cost is that feeds can be a little late, and that there are two ways to look after.
+    followup:
+      question: "What if the cache with the ready lists is lost?"
+      answer: The lists are copies. The real data, posts and follows, is in the database. So I build a list again the old way when its owner opens the app, as in part 1. That is slower for the first opening, so I bring people back slowly and not all at once.
+resources:
+  - title: Kartikeya Sharma, "Fan-Out on Read vs Fan-Out on Write"
+    url: https://www.youtube.com/watch?v=ktOoq3M9SBQ
+    kind: video
+    level: beginner
+    minutes: 3
+deeper:
+  summary: Where is the line between normal and famous?
+  minutes: 1
+  text: |-
+    There is no fixed number. You choose it from your own numbers: how many writes a second can your workers do, and how late may a post be?
+
+    Example: 100,000 writes a second and "ready in 10 seconds" gives 1 million followers. But other people post at the same time, so choose a much smaller number, for example 100,000. Make it a setting, so you can change it without new code.
+format: v3.1
+worked_scenario:
+  domain: a photo app
+  story:
+    label: illustrative
+    text: |-
+      Ravi has two followers. The star has more than the limit, so the star's posts are not put into lists.
+
+      Asha follows both.
+  goal: Put posts of normal people into ready lists, and add the star's posts when the feed is opened.
+  code: |-
+    LIMIT = 2
+    FOLLOWERS = {"ravi": ["asha", "mina"],
+                 "star": ["asha", "mina", "jon"]}
+
+    lists = {"asha": [], "mina": [], "jon": []}
+    star_posts = []
+    writes = []
+
+    def post(author, time, text):
+        if len(FOLLOWERS[author]) > LIMIT:
+            star_posts.append((time, text))
+            writes.append(1)
+            return
+        for person in FOLLOWERS[author]:
+            lists[person].append((time, text))
+        writes.append(len(FOLLOWERS[author]))
+
+    def open_feed(person):
+        both = lists[person] + star_posts
+        return [text for time, text in sorted(both, reverse=True)]
+
+    def main():
+        post("ravi", 1, "tea")
+        post("star", 2, "film")
+        post("ravi", 3, "rain")
+        return lists["asha"], open_feed("asha"), writes
+  walkthrough:
+    - line: 10
+      note: "Too many followers? Then store the post once and stop."
+    - line: 14
+      note: "Normal people: one small write for each follower. In a real app, workers do this later."
+    - line: 19
+      note: "The ready list and the star's posts, joined at the moment of looking."
+practice_scenario:
+  domain: a school with letter boxes
+  story:
+    label: illustrative
+    text: |-
+      Each family has a letter box at the school. A teacher's letter goes to 25 boxes. A letter from the head would go to all 900 boxes, so it hangs on the board at the door instead.
+
+      The office wants to know how many letters must be put into boxes.
+  task: |-
+    `work(letters, limit)` gets how many families each letter is for. If it is more than `limit`, the letter goes on the board. Else it goes into the boxes.
+
+    Return `[letters_into_boxes, letters_on_board]`. The starter puts everything into boxes.
+  function:
+    name: work
+    params: [letters, limit]
+  starter: |-
+    def work(letters, limit):
+        return [sum(letters), 0]
+  tests:
+    - name: the head's letter goes on the board
+      args: [[25, 30, 900], 100]
+      expected: [55, 1]
+    - name: exactly the limit still goes into boxes
+      args: [[100, 101], 100]
+      expected: [100, 1]
+    - name: no letters
+      args: [[], 100]
+      expected: [0, 0]
+  hints:
+    - Go through the letters one by one.
+    - 'families > limit: add 1 to the board. Else: add families to the boxes.'
+    - Watch the case where families is exactly the limit.
+  solution: |-
+    def work(letters, limit):
+        boxes, board = 0, 0
+        for families in letters:
+            if families > limit:
+                board += 1
+            else:
+                boxes += families
+        return [boxes, board]
