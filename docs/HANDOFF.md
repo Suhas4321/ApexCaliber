@@ -105,7 +105,14 @@ Branch `feat/word-popups` (folder `/home/suhas/Desktop/DSA-words`, cut from `mai
 - Checked on a test copy: every picture stepped through at 1270 px and 390 px by a script (no text overlaps, nothing cut off, no sideways scroll), light and dark looked at, Play, keyboard and reduced motion tried. Every solution passes and every starter fails at least one test. All links open; the 12 new videos exist with these titles, but nobody watched them. No real phone.
 - Branch now also holds a merge of `feat/word-popups` (PR #116), so that PR should be merged first.
 - 23 Dec, page design: four mockups for the new System Design track page in [`docs/ui/mockups/system-design-page/`](./ui/mockups/system-design-page/): 1 same page with drawings, 2 the growing shop (recommended), 3 picture cards, 4 one road. No app code changed. The progress shown in them is made up.
-- **Waiting for the owner:** pick one of the four. Then build it; then pictures of the "Try it" box, M2 to M7 (40 lessons), and `track.yaml` to go live.
+- 23 Dec, page built: the owner picked **2, the growing shop**. System Design is now a normal track on this branch.
+  - Track: `content/sysdesign/track.yaml`, `system_design` in `content/curriculum.json` and `frontend/src/lib/citadels.ts`. Unlock order set; 11 of the 15 lessons carry `fast_track: true` (the short path, "Interview soon").
+  - Page: `frontend/src/pages/SystemDesignTrackPage.tsx`, `components/learn/CourseMap.tsx`, `courseMap.css`. The course map (8 parts, 55 lessons, each drawn piece, each old topic) is `frontend/src/lib/systemDesignCourse.ts`; `tests/systemDesignCourse.test.mjs` fails if a written lesson has no place in it. **When you add a lesson:** give its entry an `adds` text there, and add its module to `track.yaml`.
+  - Addresses: `/tracks/system-design` is the new page, lessons are `/tracks/system_design/<id>`, the 29 older topics keep `/tracks/system-design/<slug>`, their list is `/tracks/system-design/topics`. Parts that are not written say so and open the older topic.
+  - Home, Progress, Table of contents and Interview essentials count the new lessons. The old total was 27 in one place; it is 29.
+  - Checked on a test copy: all 8 parts and the short path at 390, 820 and 1380 px by a script (no overlaps, nothing cut, no sideways scroll), light and dark, keyboard, the way from page to lesson and back. No real phone.
+- 23 Dec, night: the owner said to write all remaining lessons without asking, only on this branch. Not live, not pushed.
+- **Waiting for the owner:** put it live; a pick for the "Try it" box (pictures first).
 
 ### 4.66 Python & Data, easy lessons: live on the study site and in `main` (22 Dec)
 
@@ -1324,3 +1331,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · Word pop-ups pushed and PR #116 opened into `main` after the owner chose "Create PR". Not merged (§4.68).
 - 23 Dec 2026 · Claude · System Design: 12 lessons written (M0 and M1, now 15 of 55) and a new drawn, step-by-step system picture (`kind: system`) in 12 lessons. Not live, not pushed (§4.67).
 - 23 Dec 2026 · Claude · Four mockups for the System Design track page; the owner picks one (§4.67).
+- 23 Dec 2026 · Claude · System Design page "The growing shop" built (owner's pick) and System Design is a normal track on the branch. Not live, not pushed (§4.67).

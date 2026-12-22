@@ -29,7 +29,10 @@ function crumbsFor(pathname: string, state: unknown): Crumb[] {
   const track = trackFromPath(pathname)
   const isLesson = isLessonPath(pathname)
 
-  if (isSystemDesignPath(pathname)) crumbs.push({ label: 'System Design' })
+  if (isSystemDesignPath(pathname)) {
+    if (isLesson) crumbs.push({ label: 'System Design', to: '/tracks/system-design' }, { label: 'Older topics' })
+    else crumbs.push({ label: 'System Design' })
+  }
   else if (track && !isLesson) crumbs.push({ label: getCitadel(track).shortName })
   else if (isLesson) {
     // B-7: the track comes from the URL; router state is only a fallback for old /lesson/:id links.
