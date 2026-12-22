@@ -107,6 +107,7 @@ Before a lesson is shown to the owner, it is read once more as a person who only
 3. Each sum shows its working, for example 1,000,000 ÷ 100,000 = 10.
 4. Checks and guesses use only words the lesson has explained.
 5. The "weak answer" and the traps don't use product names the learner has not met.
+6. A word the lesson needs is explained in the text, in one line or in brackets. A word that only passes by goes into `content/glossary.yaml`, so it opens its meaning on hover or tap (branch `feat/word-popups`).
 
 ## 4. The lessons (55)
 

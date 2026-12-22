@@ -1298,3 +1298,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 22 Dec 2026 · Claude · System Design: complete plan (`SYSTEM_DESIGN_EASY_LESSONS.md`) and 2 sample lessons (URL shortener, parts 1 and 2) on `docs/system-design-plan`. Not live, not pushed; owner reviews the sample first.
 - 22 Dec 2026 · Claude · Python & Data merged into `main` (PR #115, merge `ebd76cb`), six checks green.
 - 23 Dec 2026 · Claude · System Design sample rewritten for a complete beginner (now 3 lessons); fresher test added to the plan. Not live, not pushed.
+- 23 Dec 2026 · Claude · System Design plan § 3.6: words that only pass by go into the new word list (built on `feat/word-popups`).
