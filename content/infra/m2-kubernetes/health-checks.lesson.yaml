@@ -1,0 +1,241 @@
+# Not live: content/infra/ has no track.yaml yet (docs/curriculum/INFRA_EASY_LESSONS.md).
+id: infra-m2-health-checks
+track: infra
+module: infra-m2
+title: 'Health checks: starting, ready, or stuck?'
+summary: Kubernetes asks your app three questions. Have you started? Can you take customers? Are you stuck? Each answer leads to a different action.
+tier: B
+level: beginner
+position: 3
+minutes: 4
+prereqs:
+  - infra-m2-services
+see_also:
+  - backend-m10-observability-and-serving
+as_of: 2026-12
+sources:
+  - title: 'Kubernetes docs, "Liveness, Readiness, and Startup Probes" (read 22 Dec 2026)'
+    url: https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+  - title: 'Kubernetes docs, "Configure Liveness, Readiness and Startup Probes" (read 22 Dec 2026)'
+    url: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+
+question: "Your chai app is running, but it is stuck and has not answered anyone for 5 minutes. Kubernetes sees a running program and thinks all is well. How can it find out?"
+
+idea:
+  text: |-
+    It has to ask the app. These questions are called **probes**, and there are three.
+
+    - **Rule 1, startup:** "Have you finished starting?" The other two wait for this one.
+    - **Rule 2, readiness:** "Can you take customers?" If not, send no calls. **Don't restart.**
+    - **Rule 3, liveness:** "Are you stuck?" If the check keeps failing, **restart**.
+    - **Rule 4:** never ask about the database in liveness.
+  figure:
+    kind: code
+    lang: text
+    caption: 'One failed check, three different actions'
+    alt: "Startup fails: restart the container. Readiness fails: stop sending calls, no restart. Liveness fails: restart the container."
+    code: |-
+      check       if it keeps failing
+      startup     restart
+      readiness   no calls, but no restart
+      liveness    restart
+
+analogy:
+  text: |-
+    Think of a worker at a chai counter. Putting on the apron is **startup**. On a short break is **not ready**, so send customers to another counter.
+
+    Frozen and not answering is **not live**. Only then do you bring in someone new.
+  breaks: A worker tells you when the break starts. An app doesn't. Kubernetes has to keep asking, every 10 seconds unless you change it.
+
+example:
+  text: |-
+    You add two small pages to your app. `/alive` only says "I can answer". `/ready` says "I can take customers now".
+
+    Then you tell Kubernetes which page to call for which question. A code from 200 to 399 means yes. Anything else, or no answer, means no.
+  figure:
+    kind: code
+    lang: text
+    caption: 'Part of deployment.yaml'
+    alt: "The readiness probe calls /ready on port 8000. The liveness probe calls /alive on port 8000."
+    code: |-
+      readinessProbe:
+        httpGet:
+          path: /ready
+          port: 8000
+      livenessProbe:
+        httpGet:
+          path: /alive
+          port: 8000
+
+visual:
+  intro: |-
+    Now see why rule 4 matters. The database is down for 2 minutes. Your 3 app pods are fine.
+  figure:
+    kind: code
+    lang: text
+    caption: 'The same 2 minutes, two ways to write /alive'
+    alt: "If /alive asks the database, all 3 pods restart although the app was fine. If /alive asks only the app, the check passes and the pods keep running."
+    code: |-
+      /alive asks   the database   the app
+      check         fails          passes
+      the 3 pods    all restart    keep running
+  predict:
+    - prompt: "Your /alive page also checks the database. The database goes down for 2 minutes. Your 3 pods are fine. What does Kubernetes do?"
+      choices:
+        - "It restarts the database"
+        - "It waits until the database is back"
+        - "It restarts all 3 pods, again and again"
+      answer: 2
+      reveal: "Liveness means \"restart me if this fails\". A restart can't fix the database, so the new containers fail the same check. A small problem becomes a big one."
+    - prompt: "One pod fails its readiness check, but passes its liveness check. What happens to it?"
+      choices:
+        - "It gets no calls, but keeps running"
+        - "It is restarted"
+        - "It is deleted"
+      answer: 0
+      reveal: "Rule 2. The Service stops sending calls to it. When the check passes again, the calls come back."
+
+real_life:
+  use: |-
+    Give each app a readiness check first. It protects your users during every start and every update.
+
+    Add liveness only if your app can really get stuck. If it simply crashes, Kubernetes restarts it without any check. Add startup if the app needs a long time to start.
+  story:
+    label: illustrative
+    text: |-
+      An app needed 60 seconds to load its data. Its liveness check gave up after 30 seconds, so Kubernetes restarted it, forever.
+
+      The app was never broken. It needed a startup check that gave it more time.
+
+engineer_note: 'Say: "Readiness controls traffic and liveness controls restarts. I keep the database out of liveness, because a restart cannot fix the database."'
+
+checks:
+  - prompt: "Your app takes 90 seconds to start. Kubernetes keeps restarting it at 30 seconds. What do you add?"
+    choices:
+      - "More copies of the pod"
+      - "A startup check that allows enough time"
+      - "A database check in liveness"
+    answer: 1
+    explanation: "Liveness and readiness wait until the startup check has passed. That gives a slow app the time it needs."
+  - prompt: "A pod is busy loading a big menu file and can't serve for a minute. It will be fine after that. Which check should fail?"
+    choices:
+      - "Readiness"
+      - "Liveness"
+      - "Both"
+    answer: 0
+    explanation: "It only needs a pause from customers. A failed liveness check would restart it, and the loading would start again."
+
+deck:
+  - level: core
+    question: What is the difference between a readiness probe and a liveness probe?
+    weak: "They both check if the app is healthy."
+    s15: "Readiness decides whether the pod gets traffic. Liveness decides whether the container is restarted. A failed readiness check never causes a restart."
+    s45: |-
+      Both ask the app a question again and again, but the action is different. If readiness fails, the pod is taken out of the Service, so it gets no traffic, and it keeps running. If liveness keeps failing, the container is restarted. So liveness should fail only for something a restart can fix, such as a stuck app. For slow starts I add a startup probe, and the other two wait for it.
+    followup:
+      question: Should the readiness check ask the database?
+      answer: It can, if the app can't answer anything without it. But all pods share that database. If it goes down, every pod becomes not ready at the same moment, and callers get nothing. If the app can still do some work, I leave it out.
+
+resources:
+  - title: 'Anton Putra, "Kubernetes Health Checks: Liveness vs. Readiness vs. Startup Probe"'
+    url: https://www.youtube.com/watch?v=fqfieWP1jY4
+    kind: video
+    level: beginner
+    minutes: 3
+  - title: Kubernetes docs, "Liveness, Readiness, and Startup Probes"
+    url: https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+    kind: docs
+    level: builder
+    minutes: 10
+
+deeper:
+  summary: How many failures it takes, and how to give a slow app enough time.
+  minutes: 1
+  text: |-
+    **One bad answer is not enough.** `failureThreshold` says how many failures in a row count as failed. `periodSeconds` says how often to ask, and the default is 10 seconds.
+
+    **Time for a slow start.** Multiply the two. A startup check with `failureThreshold: 30` and `periodSeconds: 10` gives the app up to 300 seconds.
+
+format: v3.1
+worked_scenario:
+  domain: chai counter
+  story:
+    label: illustrative
+    text: |-
+      Four pods answer the three questions. We decide what happens to each one.
+
+      This is a tiny Python model of rules 1 to 3, not Kubernetes itself.
+  goal: Show that the order of the questions matters, and that only two of them lead to a restart.
+  code: |-
+    def action(started, ready, alive):
+        if not started:
+            return "wait"
+        if not alive:
+            return "restart"
+        if not ready:
+            return "no calls"
+        return "send calls"
+
+    def main():
+        starting = action(False, False, False)
+        stuck = action(True, False, False)
+        on_break = action(True, False, True)
+        fine = action(True, True, True)
+        return [starting, stuck, on_break, fine]
+  walkthrough:
+  - line: 2
+    note: "Rule 1: still starting, so don't judge it yet. (It is restarted only if this takes too long.)"
+  - line: 4
+    note: "Rule 3: started but stuck, so restart it."
+  - line: 6
+    note: "Rule 2: healthy but busy. No calls, and no restart."
+  - line: 11
+    note: "A starting app fails every check. Without rule 1 it would be restarted."
+practice_scenario:
+  domain: lift repair
+  story:
+    label: illustrative
+    text: |-
+      A lift has a sensor that says `true` (good) or `false` (bad). One bad reading is often just dust, but the office calls a repair person every time.
+  task: |-
+    `call_repair(readings, limit)` returns `True` only if there are `limit` bad readings **in a row**. A good reading starts the count again.
+
+    The starter counts all bad readings, even when they are far apart.
+  function:
+    name: call_repair
+    params: [readings, limit]
+  starter: |-
+    def call_repair(readings, limit):
+        bad = 0
+        for good in readings:
+            if not good:
+                bad += 1
+        return bad >= limit
+  tests:
+  - name: three bad readings in a row
+    args: [[true, false, false, false], 3]
+    expected: true
+  - name: three bad readings, but not in a row
+    args: [[false, true, false, true, false], 3]
+    expected: false
+  - name: bad in a row, then good again
+    args: [[false, false, false, true], 3]
+    expected: true
+  - name: all good
+    args: [[true, true], 1]
+    expected: false
+  hints:
+  - A good reading should set the count back to 0.
+  - Check the limit inside the loop, right after you add 1.
+  - 'if good: bad = 0'
+  solution: |-
+    def call_repair(readings, limit):
+        bad = 0
+        for good in readings:
+            if good:
+                bad = 0
+            else:
+                bad += 1
+                if bad >= limit:
+                    return True
+        return False

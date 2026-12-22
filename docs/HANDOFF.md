@@ -75,14 +75,18 @@
 
 ## 4. Now / next (keep this section current)
 
-### 4.65 Infra track: easy-lesson plan and module 1, Docker (22 Dec)
+### 4.65 Infra track: easy-lesson plan, module 1 Docker and module 2 Kubernetes (22 Dec)
 
 - Owner asked for research and a plan to teach Infra the easy way, like the fixed star pattern lesson, with YouTube links. Plan: [`docs/curriculum/INFRA_EASY_LESSONS.md`](./curriculum/INFRA_EASY_LESSONS.md) (13 small lessons instead of 11, a 7-step recipe, one main and one spare video each).
 - Module 1 is written: `containers`, `dockerfile`, `compose` in `content/infra/m1-containers/`, each with its trace. Not live: there is no `content/infra/track.yaml`. Branch `docs/infra-easy-plan`, not pushed.
 - Checks: schema ok, prose ok (avg 9 words a sentence), traces 0 problems, all source links open, all 3 opened in the app on a scratch DB at 1200 and 390 px (no sideways scroll). Practice for `dockerfile` and `compose` run through the app: starter fails, solution 4/4.
 - Not done: nobody has watched the videos (transcripts did not load); Docker is not installed here, so the command output is simulated and must be run once for real; no owner review yet.
 - Postgres 18 moved its data folder: mount the volume on `/var/lib/postgresql` (17 and older: `/var/lib/postgresql/data`). The Compose lesson says so.
-- **Next:** owner reads module 1. Then module 2, Kubernetes (5 lessons, one simulator).
+- Module 2 is written: `pods-deployments`, `services`, `health-checks`, `rolling-update` (Tier A), `resource-limits` in `content/infra/m2-kubernetes/`. Not live, not pushed.
+- New simulator `RollingUpdateFlow` (`rollout.ts`, 7 tests): 3 pods move from v1 to v2 with switches for the readiness check, shutdown and a broken version; it counts failed requests (0, 45, 78, 117, 180 or 219 depending on the settings). Built in the existing simulator style, without a separate mockup round.
+- Module 2 checks: schema and prose ok, traces 0 problems, 512 lesson tests pass, tsc clean, 254 journey tests pass, links 200, starter fails and solution 4/4 for all 5, opened at 390 and 1200 px on a scratch DB. Text tables in modules 1 and 2 were narrowed so nothing is cut on a phone.
+- Module 2 not done: kubectl output is simulated (no cluster here); videos not watched; simulator not tried in light theme, with a screen reader, or on a real phone.
+- **Next:** owner reads module 2 and tries the simulator. Then module 3, Kafka (3 lessons, one simulator).
 
 ### 4.56 Book additions (DDIA), item 2 of 9: Percentiles and tail latency (21 Dec)
 
@@ -1243,3 +1247,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 21 Dec 2026 · Claude · Practice tests list expected results up front and draw pattern rows (§4.64).
 - 22 Dec 2026 · Claude · Infra track: research, plan `INFRA_EASY_LESSONS.md` and sample lesson `infra-m1-containers` (not live). Site started for the owner on `main` (real DB, same row counts before and after). Waiting for owner review (§4.65).
 - 22 Dec 2026 · Claude · Infra module 1: `infra-m1-dockerfile` and `infra-m1-compose` written after the owner said "Write the next two". Not live, not pushed (§4.65).
+- 22 Dec 2026 · Claude · Infra module 2, Kubernetes: 5 lessons and `RollingUpdateFlow`, after the owner said "Start Kubernetes". Not live, not pushed (§4.65).

@@ -1,0 +1,285 @@
+# Not live: content/infra/ has no track.yaml yet (docs/curriculum/INFRA_EASY_LESSONS.md).
+id: infra-m2-rolling-update
+track: infra
+module: infra-m2
+title: 'Rolling update: a new version, and nobody notices'
+summary: Kubernetes swaps old pods for new ones, one at a time. Users see no errors if new pods wait until ready and old pods finish their work.
+tier: A
+level: beginner
+position: 4
+minutes: 6
+prereqs:
+  - infra-m2-health-checks
+see_also:
+  - os-m1-signals
+as_of: 2026-12
+sources:
+  - title: 'Kubernetes docs, "Deployments" (read 22 Dec 2026)'
+    url: https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+  - title: 'Kubernetes docs, "Termination of Pods" (read 22 Dec 2026)'
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/
+  - title: 'Kubernetes docs, "Container Lifecycle Hooks" (read 22 Dec 2026)'
+    url: https://kubernetes.io/docs/concepts/containers/container-lifecycle-hooks/
+  - title: 'Docker docs, "Dockerfile reference" (read 22 Dec 2026)'
+    url: https://docs.docker.com/reference/dockerfile/
+
+question: "You release version 2 of your chai app every Friday. For a few seconds, some customers see an error. How can you change the version without anyone noticing?"
+
+idea:
+  text: |-
+    Don't stop everything at once. Swap the pods one at a time. This is a **rolling update**, and a Deployment does it for you.
+
+    - **Rule 1:** start one new pod first.
+    - **Rule 2:** send it customers only when it is **ready**.
+    - **Rule 3:** then ask one old pod to stop. It finishes its work and leaves.
+    - **Rule 4:** repeat until every pod is new.
+  figure:
+    kind: flow
+    caption: One swap. Then the same again for the next pod
+    alt: "Start a new pod, wait until it is ready, then stop one old pod."
+    motion: draw
+    nodes:
+      - id: start
+        label: Start 1 new
+        sub: version 2
+      - id: ready
+        label: Is it ready?
+        sub: readiness check
+        accent: true
+      - id: stop
+        label: Stop 1 old
+        sub: finishes, leaves
+    edges:
+      - from: start
+        to: ready
+        label: wait
+      - from: ready
+        to: stop
+        label: "yes"
+
+analogy:
+  text: |-
+    Think of a shift change at a chai counter. The new worker arrives and puts on the apron. Only then does the old worker go home.
+
+    The old worker also finishes the cup in their hand. Nobody walks out in the middle of an order.
+  breaks: A worker can stay late. A pod gets 30 seconds to finish unless you change it. After that, Kubernetes ends it by force.
+
+example:
+  text: |-
+    Change the image in `deployment.yaml` from `chai:1` to `chai:2`, and apply the file. Then watch the update.
+
+    The last line is the one you want to see.
+  figure:
+    kind: command
+    alt: "kubectl rollout status prints that it is waiting for old replicas to stop, then says the deployment successfully rolled out."
+    cmd: 'kubectl rollout status deployment/chai'
+    output: |-
+      Waiting for deployment "chai" rollout to
+      finish: 1 old replicas are pending
+      termination...
+      deployment "chai" successfully rolled out
+    look: "\"Pending termination\" means one old pod is still leaving. (The first message is split over three lines here.)"
+
+visual:
+  intro: |-
+    Update 3 pods yourself. In every step, 60 requests arrive. First run it as it is, then change one switch at a time and count the failed requests.
+  simulator:
+    component: RollingUpdateFlow
+    alt: "Rolling update simulator. Three version 1 pods are replaced by version 2. Turn the readiness check on or off, choose whether old pods finish their work or exit at once, and choose a working or broken new version. A table shows what every pod does in each step, with a count of failed requests."
+    config:
+      readiness: true
+      shutdown: finish
+      version: good
+  predict:
+    - prompt: "The new version is broken and never becomes ready. The readiness check is on. What do customers see?"
+      choices:
+        - "Every request fails"
+        - "One in four requests fails"
+        - "Nothing, the old pods keep working"
+      answer: 2
+      reveal: "Set v2 to Broken and press Run all. The new pod never gets a customer, so no old pod is stopped. The update just waits for you to fix it."
+    - prompt: "Same broken version, but now there is no readiness check. How does it end?"
+      choices:
+        - "All 3 pods are replaced, and every request fails"
+        - "Kubernetes notices the errors and goes back"
+        - "It stops after one broken pod"
+      answer: 0
+      reveal: "Turn the check off. Kubernetes has no way to know that v2 is broken, so it swaps every good pod for a bad one."
+    - prompt: "v2 works and the check is on, but old pods exit at once when told to stop. How many of the 480 requests fail?"
+      choices:
+        - "0"
+        - "45"
+        - "480"
+      answer: 1
+      reveal: "Each of the 3 old pods drops the 15 requests it was working on, and 3 times 15 is 45. This is the short burst of errors every Friday."
+
+real_life:
+  use: |-
+    Kubernetes asks a pod to stop with a signal called **SIGTERM**. Your app should hear it, take no new work, finish the open requests, and exit.
+
+    Most web servers can do this. Check that yours does, and that 30 seconds is enough for your slowest request.
+  story:
+    label: illustrative
+    text: |-
+      A shop had errors on every release, always for a few seconds. The new version was fine each time.
+
+      The old pods were the problem. They stopped in the middle of payments. The team made the app finish its open requests first, and the errors stopped.
+
+engineer_note: 'Say: "Two things make an update safe. A readiness check, so new pods get traffic only when ready, and a clean shutdown on SIGTERM, so old pods finish their requests."'
+
+checks:
+  - prompt: "During an update, users see errors only while new pods are starting. What is missing?"
+    choices:
+      - "A readiness check"
+      - "More memory"
+      - "A clean shutdown"
+    answer: 0
+    explanation: "Without it, a new pod gets customers as soon as its container runs, even if the app is still loading."
+  - prompt: "An old pod gets SIGTERM, but one request needs 50 seconds. All settings are default. What happens to that request?"
+    choices:
+      - "Kubernetes waits until it is done"
+      - "It is cut off after 30 seconds"
+      - "It moves to a new pod"
+    answer: 1
+    explanation: "The default time to finish is 30 seconds. After that, the pod is ended by force. Raise terminationGracePeriodSeconds if you need longer."
+
+deck:
+  - level: core
+    question: How does a rolling update avoid downtime?
+    weak: "It updates the servers very quickly."
+    s15: "It starts a new pod, waits until it is ready, and only then stops an old one. It repeats this, so enough pods are always serving."
+    s45: |-
+      A Deployment replaces pods a few at a time. It starts a new pod and waits for its readiness check. Only then does it send SIGTERM to an old pod, which should finish its open requests and exit. With 3 replicas and default settings, there is at most one extra pod, and never fewer than three ready ones. If the new version never becomes ready, the update stops there, and the old pods keep serving.
+    followup:
+      question: The update is stuck. What do you do?
+      answer: I look at the new pod first, with kubectl describe and kubectl logs, to see why it isn't ready. If users need the old version back, I run kubectl rollout undo. Nobody is hurt while it is stuck, because the old pods still serve.
+  - level: why
+    question: Why can requests still fail when an old pod shuts down?
+    weak: "Because Kubernetes is slow."
+    s15: "The stop signal and the news that the pod is leaving go out at the same time. So a few new requests can still reach a pod that is already closing."
+    s45: |-
+      Two things happen at the same time. The pod gets SIGTERM, and it is taken out of the Service. The second one needs a moment to reach every machine, so some new requests may still arrive. If the app has already closed, they fail. So I keep serving for a few seconds after the signal, often with a short preStop sleep, and then finish the open requests and exit.
+    followup:
+      question: Where does that waiting time count?
+      answer: Inside the same time limit. The preStop hook and the app's own shutdown share terminationGracePeriodSeconds, which is 30 seconds by default. A 5 second sleep leaves 25 seconds to finish the work.
+  - level: tradeoff
+    question: When would you not use a rolling update?
+    weak: "Never, it is always the best."
+    s15: "When the old and new versions can't run at the same time. A rolling update always has both running for a while."
+    s45: |-
+      During a rolling update, both versions serve users and share the same database. That is a problem if the new version needs a database change that breaks the old one. Then I make the database change in safe steps first. If two versions can't run together at all, I can use the Recreate strategy. It stops all old pods and then starts new ones, so there is a short downtime.
+    followup:
+      question: What do maxSurge and maxUnavailable control?
+      answer: maxSurge is how many extra pods may run during the update. maxUnavailable is how many may be missing. More of either makes the update faster, but costs more machines or leaves fewer pods serving. Both are 25 percent by default.
+  - level: scale
+    question: You have 100 pods and a risky change. How do you release it?
+    weak: "I run the same rolling update and watch the logs."
+    s15: "I give the new version to a small share of users first, watch errors and speed, and continue only if they look good. This is a canary release."
+    s45: |-
+      A readiness check only proves that a pod can answer. It doesn't prove the answers are right. So for a risky change I use a canary. I run the new version on a few pods and send them a small share of the traffic. Then I compare errors and response times with the old version. If they look good, I increase the share. If not, I send everyone back to the old version, and only a few users were affected.
+    followup:
+      question: Can a plain Deployment do this?
+      answer: Only roughly. I can run a second Deployment with a few pods behind the same Service, so the share follows the number of pods. For exact percentages, I need a tool that splits the traffic, such as a gateway or a rollout controller.
+
+resources:
+  - title: 'DevOps & AI Toolkit, "Stop Losing Requests! Learn Graceful Shutdown Techniques"'
+    url: https://www.youtube.com/watch?v=eQPYsGrZW_E
+    kind: video
+    level: builder
+    minutes: 14
+  - title: Kubernetes docs, "Termination of Pods"
+    url: https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/
+    kind: docs
+    level: builder
+    minutes: 10
+
+deeper:
+  summary: The exact order of a shutdown, and a Dockerfile line that hides the signal.
+  minutes: 2
+  text: |-
+    **The order.** First the `preStop` hook runs, if you wrote one, and then the app gets SIGTERM. After 30 seconds, counted from before the hook, anything still running gets SIGKILL. No app can ignore that one.
+
+    **The hidden signal.** Remember `CMD ["python", "shop.py"]` from the Dockerfile lesson. Written without the brackets, Docker starts a small shell first, and the shell doesn't pass SIGTERM on. Your app never hears it, and it is cut off at the end.
+
+    **In the simulator,** a step is not a fixed time, and the requests are shared out evenly. A real cluster is less tidy.
+
+format: v3.1
+worked_scenario:
+  domain: chai app release
+  story:
+    label: illustrative
+    text: |-
+      Friday: release a good version. Next Friday: release a broken one. The same loop handles both.
+
+      This is a tiny Python model of the four rules, not Kubernetes itself.
+  goal: Show that waiting for "ready" is what protects the old pods from a broken release.
+  code: |-
+    def update(pods, new, is_ready):
+        for i in range(len(pods)):
+            extra = new
+            if not is_ready(extra):
+                return "stuck, still serving: " + " ".join(pods)
+            pods[i] = extra
+        return "done: " + " ".join(pods)
+
+    def works(version):
+        return version != "v3"
+
+    def main():
+        pods = ["v1", "v1", "v1"]
+        friday = update(pods, "v2", works)
+        next_friday = update(pods, "v3", works)
+        return [friday, next_friday]
+  walkthrough:
+  - line: 3
+    note: "Rule 1: start one new pod next to the old ones."
+  - line: 4
+    note: "Rule 2: ask the readiness check first."
+  - line: 5
+    note: "Not ready? Stop here. No old pod was touched."
+  - line: 6
+    note: "Rule 3: ready, so the new pod takes the place of one old pod."
+practice_scenario:
+  domain: print shop
+  story:
+    label: illustrative
+    text: |-
+      A print shop is closing. Machines that are already printing get a fixed number of minutes to finish. The owner wants a list of the jobs that will be cut off.
+  task: |-
+    `cut_off(jobs, minutes)` returns the names of the jobs that can't finish. Each job is a pair: its name and the minutes it still needs. All jobs run at the same time.
+
+    A job that needs exactly the allowed minutes does finish. The starter treats it as cut off.
+  function:
+    name: cut_off
+    params: [jobs, minutes]
+  starter: |-
+    def cut_off(jobs, minutes):
+        result = []
+        for name, needs in jobs:
+            if needs >= minutes:
+                result.append(name)
+        return result
+  tests:
+  - name: one job is too long
+    args: [[["poster", 5], ["book", 50]], 30]
+    expected: ["book"]
+  - name: exactly on time is fine
+    args: [[["menu", 30]], 30]
+    expected: []
+  - name: jobs run side by side, so times don't add up
+    args: [[["a", 20], ["b", 20]], 30]
+    expected: []
+  - name: no time at all
+    args: [[["card", 1]], 0]
+    expected: ["card"]
+  hints:
+  - Look at the second test. The job needs 30 and gets 30.
+  - Which comparison is false when both numbers are equal?
+  - 'if needs > minutes:'
+  solution: |-
+    def cut_off(jobs, minutes):
+        result = []
+        for name, needs in jobs:
+            if needs > minutes:
+                result.append(name)
+        return result

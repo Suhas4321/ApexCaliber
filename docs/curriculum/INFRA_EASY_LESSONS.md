@@ -1,6 +1,6 @@
 # Infra track, taught the easy way: research and plan (22 Dec 2026)
 
-Status: **module 1 (3 Docker lessons) written, waiting for owner review.** Nothing is live. Files: `content/infra/m1-containers/`.
+Status: **module 1 (3 Docker lessons) and module 2 (5 Kubernetes lessons, 1 simulator) written, waiting for owner review.** Nothing is live. Files: `content/infra/`.
 
 This replaces the lesson list in [05_FASTAPI_AND_INFRA.md](./05_FASTAPI_AND_INFRA.md) section 2 if the owner says yes. The track itself comes from the owner's brief (`DIRECTIVE_V3.md`, Sprint 5).
 
@@ -58,11 +58,11 @@ The old list had 11. Three of those held two or three ideas each, so they are sp
 | 2 | Dockerfile (**written**) | You change one line and the build takes minutes again | A Dockerfile is a recipe; each step is saved; a changed step redoes every step after it; so copy the library list first and your code last | multi-stage (in "go deeper") |
 | 3 | Docker Compose (**written**) | The app needs a database, and you type two long commands every morning | One file lists every container; one command starts them all; containers find each other by name; a volume keeps the data | networks in depth |
 | **M2** | **Kubernetes** | | | |
-| 4 | Keep 3 copies running | A container dies at 2 a.m. and nobody is awake | You write the number you want; Kubernetes keeps checking; too few, it starts one; too many, it stops one | control plane parts |
-| 5 | Service: one fixed address | A new pod has a new address, so callers get lost | Pods come and go; a Service stays; callers only use the Service; it sends each call to a ready pod | Ingress |
-| 6 | Health checks | The app is running but stuck | Liveness: restart me? Readiness: send me traffic? Startup: am I still starting? Never check the database in liveness | probe tuning |
-| 7 | Update without downtime (**simulator**) | Users see errors for a few seconds on every deploy | Start new before stopping old; send traffic only when ready; stop politely (SIGTERM), finish the work, then exit | canary, blue-green |
-| 8 | CPU and memory limits | The pod restarts with "OOMKilled" | Request = seat you book; limit = most you may use; over memory, it can be killed; over CPU, it is slowed | QoS classes |
+| 4 | Keep 3 copies running (**written**) | A container dies at 2 a.m. and nobody is awake | You write the number you want; Kubernetes keeps checking; too few, it starts one; too many, it stops one | control plane parts |
+| 5 | Service: one fixed address (**written**) | A new pod has a new address, so callers get lost | Pods come and go; a Service stays; callers only use the Service; it sends each call to a ready pod | Ingress |
+| 6 | Health checks (**written**) | The app is running but stuck | Liveness: restart me? Readiness: send me traffic? Startup: am I still starting? Never check the database in liveness | probe tuning |
+| 7 | Update without downtime (**written, with simulator**) | Users see errors for a few seconds on every deploy | Start new before stopping old; send traffic only when ready; stop politely (SIGTERM), finish the work, then exit | canary, blue-green |
+| 8 | CPU and memory limits (**written**) | The pod restarts with "OOMKilled" | Request = seat you book; limit = most you may use; over memory, it can be killed; over CPU, it is slowed | QoS classes |
 | **M3** | **Messaging** | | | |
 | 9 | Queue or log? | Two teams need the same order event | Queue: a job is done once, then gone; log: events stay and anyone can read again; jobs go to a queue, facts go to a log | brokers |
 | 10 | Kafka: topic, partition, offset | "Paid" is processed before "created" | A topic is split into partitions; order holds inside one partition; same key, same partition; the offset is your bookmark | replication, KRaft |
