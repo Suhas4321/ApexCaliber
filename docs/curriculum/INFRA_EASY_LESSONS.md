@@ -1,6 +1,6 @@
 # Infra track, taught the easy way: research and plan (22 Dec 2026)
 
-Status: **all 13 lessons and 2 simulators written (22 Dec 2026), waiting for owner review.** The switch to live is tested on a database copy (branch `feat/infra-track-live`); nothing is live yet. Files: `content/infra/`.
+Status: **all 13 lessons and 2 simulators written (22 Dec 2026), live on the study site since 22 Dec 2026.** Not on GitHub yet (branch `feat/infra-track-live`). Files: `content/infra/`.
 
 This replaces the lesson list in [05_FASTAPI_AND_INFRA.md](./05_FASTAPI_AND_INFRA.md) section 2 if the owner says yes. The track itself comes from the owner's brief (`DIRECTIVE_V3.md`, Sprint 5).
 

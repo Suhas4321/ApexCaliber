@@ -75,7 +75,7 @@
 
 ## 4. Now / next (keep this section current)
 
-### 4.65 Infra track: all 13 easy lessons written, live switch tested on a copy (22 Dec)
+### 4.65 Infra track: live on the study site, not on GitHub (22 Dec)
 
 - Owner asked for research and a plan to teach Infra the easy way, like the fixed star pattern lesson, with YouTube links. Plan: [`docs/curriculum/INFRA_EASY_LESSONS.md`](./curriculum/INFRA_EASY_LESSONS.md) (13 small lessons instead of 11, a 7-step recipe, one main and one spare video each).
 - Module 1 is written: `containers`, `dockerfile`, `compose` in `content/infra/m1-containers/`, each with its trace. Not live: there is no `content/infra/track.yaml`. Branch `docs/infra-easy-plan`, not pushed.
@@ -95,7 +95,10 @@
 - Checks: full backend tests 1,419 pass (1 skipped), 260 journey tests pass, tsc and curriculum checks clean. In the app on the copy: Home, track page and an old lesson link opened at 390 px (Home at 1280 px only), all 4 old ids answer with the new lesson, one lesson passed with a test user and the next one unlocked.
 - The 12 field stories in the 4 old lessons are not carried over. They stay in git history.
 - Not like the other tracks: Infra is not in the Progress page's peaks and has no Interview essentials marks (`fast_track`), and the Home card and track page have **no picture** (other tracks use a Storyset SVG), so there is an empty box.
-- **Next:** owner picks a picture and says yes. Then: fresh backup of the real DB, merge, restart the study site.
+- **Live since 22 Dec 2026** (owner: "Put Infra live"). `feat/infra-track-live` was fast-forwarded into the study site's folder (`/home/suhas/Desktop/DSA-merge`, detached HEAD, was `6c43f20`) and the backend restarted on the real DB. Compared with the backup: only the lesson, module and prerequisite tables changed; all owner data is the same.
+- Backup: `backend/patternforge.before-infra-live.db` (git-ignored). To go back: stop the backend, check out `6c43f20` in `DSA-merge`, put the backup back as `patternforge.db` (remove the `-wal` and `-shm` files first), start again. Study done after the switch would be lost.
+- **`main` and GitHub do not have this yet.** Until it is merged there, start the study site only from `DSA-merge`; starting an older checkout on the real DB brings the old DevOps lessons back.
+- **Next:** a picture for the Infra card, then a push and pull request (owner yes needed), then a plan for Python & Data.
 
 ### 4.56 Book additions (DDIA), item 2 of 9: Percentiles and tail latency (21 Dec)
 
@@ -1259,3 +1262,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 22 Dec 2026 · Claude · Infra module 2, Kubernetes: 5 lessons and `RollingUpdateFlow`, after the owner said "Start Kubernetes". Not live, not pushed (§4.65).
 - 22 Dec 2026 · Claude · Infra modules 3 (Kafka: 3 lessons, `KafkaPartitionSimulator`) and 4 (CI/CD lesson, database change card), after the owner said "Start Kafka" and "do next also". All 13 lessons written. Not live, not pushed (§4.65).
 - 22 Dec 2026 · Claude · Infra live switch built on `feat/infra-track-live` and tested on a copy of the real DB after the owner said "Do the test run". Real DB and study site not touched. Not pushed (§4.65).
+- 22 Dec 2026 · Claude · Infra put live on the study site after the owner said "Put Infra live": backup made, code fast-forwarded, backend restarted, data compared (no owner rows changed). Not pushed (§4.65).
