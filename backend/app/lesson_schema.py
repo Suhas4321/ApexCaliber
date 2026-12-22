@@ -96,5 +96,5 @@ class ChallengeMapping(Strict):
 
 
 class LearningPaths(Strict):
-    modules: list[ModuleDefinition] = Field(min_length=1)
+    modules: list[ModuleDefinition] = Field(default_factory=list)  # empty since Dec 2026: all lessons are in content/<track>/
     challenges: list[ChallengeMapping] = Field(default_factory=list)
