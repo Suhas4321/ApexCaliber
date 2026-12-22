@@ -75,6 +75,14 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.65 Infra track: easy-lesson plan and one sample (22 Dec)
+
+- Owner asked for research and a plan to teach Infra the easy way, like the fixed star pattern lesson, with YouTube links. Plan: [`docs/curriculum/INFRA_EASY_LESSONS.md`](./curriculum/INFRA_EASY_LESSONS.md) (13 small lessons instead of 11, a 7-step recipe, one main and one spare video each).
+- Sample: `content/infra/m1-containers/containers.lesson.yaml` plus its trace. Not live: there is no `content/infra/track.yaml`. Branch `docs/infra-easy-plan`, not pushed.
+- Checks: schema ok, prose ok (avg 9 words a sentence), traces 0 problems, opened in the app on a scratch DB at 1200 and 390 px (no sideways scroll).
+- Not done: nobody has watched the videos (transcripts did not load); Docker is not installed here, so the command output is simulated and must be run once for real; no owner review yet.
+- **Next:** owner reads the sample and the 13-lesson list. Then M1 lessons 2 and 3.
+
 ### 4.56 Book additions (DDIA), item 2 of 9: Percentiles and tail latency (21 Dec)
 
 - New Tier A lesson `backend-m10-percentiles-tail-latency` (Backend m10, position 3, after observability). It covers p50/p95/p99 vs the mean, tail latency amplification (1 − 0.99^n: 100 calls → 63.4% of pages slow), never averaging percentiles, merging histograms, SLI/SLO/SLA, and response vs service time with queueing delay.
@@ -1232,3 +1240,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 21 Dec 2026 · Claude · Book addition 7: `backend-m10-property-simulation-testing` (§4.61).
 - 21 Dec 2026 · Claude · All 9 book additions merged (#104 to #112). Data-systems registry now 90 rows. Left for later: load shedding / circuit breakers, InnoDB isolation column, Kafka windows, safe re-run batch lab (§4.55 to §4.63).
 - 21 Dec 2026 · Claude · Practice tests list expected results up front and draw pattern rows (§4.64).
+- 22 Dec 2026 · Claude · Infra track: research, plan `INFRA_EASY_LESSONS.md` and sample lesson `infra-m1-containers` (not live). Site started for the owner on `main` (real DB, same row counts before and after). Waiting for owner review (§4.65).
