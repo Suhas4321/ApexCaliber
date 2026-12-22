@@ -1,6 +1,6 @@
 # Infra track, taught the easy way: research and plan (22 Dec 2026)
 
-Status: **module 1 (3 Docker lessons) and module 2 (5 Kubernetes lessons, 1 simulator) written, waiting for owner review.** Nothing is live. Files: `content/infra/`.
+Status: **all 13 lessons and 2 simulators written (22 Dec 2026), waiting for owner review.** Nothing is live. Files: `content/infra/`.
 
 This replaces the lesson list in [05_FASTAPI_AND_INFRA.md](./05_FASTAPI_AND_INFRA.md) section 2 if the owner says yes. The track itself comes from the owner's brief (`DIRECTIVE_V3.md`, Sprint 5).
 
@@ -64,12 +64,12 @@ The old list had 11. Three of those held two or three ideas each, so they are sp
 | 7 | Update without downtime (**written, with simulator**) | Users see errors for a few seconds on every deploy | Start new before stopping old; send traffic only when ready; stop politely (SIGTERM), finish the work, then exit | canary, blue-green |
 | 8 | CPU and memory limits (**written**) | The pod restarts with "OOMKilled" | Request = seat you book; limit = most you may use; over memory, it can be killed; over CPU, it is slowed | QoS classes |
 | **M3** | **Messaging** | | | |
-| 9 | Queue or log? | Two teams need the same order event | Queue: a job is done once, then gone; log: events stay and anyone can read again; jobs go to a queue, facts go to a log | brokers |
-| 10 | Kafka: topic, partition, offset | "Paid" is processed before "created" | A topic is split into partitions; order holds inside one partition; same key, same partition; the offset is your bookmark | replication, KRaft |
-| 11 | Consumer groups and lag (**simulator**) | You add 12 workers and 8 do nothing | In a group, one partition has one reader; extra readers wait; lag = newest minus your bookmark | rebalancing details |
+| 9 | Queue or log? (**written**) | Two teams need the same order event | Queue: a job is done once, then gone; log: events stay and anyone can read again; jobs go to a queue, facts go to a log | brokers |
+| 10 | Kafka: topic, partition, offset (**written**) | "Paid" is processed before "created" | A topic is split into partitions; order holds inside one partition; same key, same partition; the offset is your bookmark | replication, KRaft |
+| 11 | Consumer groups and lag (**written, with simulator**) | You add 12 workers and 8 do nothing | In a group, one partition has one reader; extra readers wait; lag = newest minus your bookmark | rebalancing details |
 | **M4** | **Shipping code** | | | |
-| 12 | CI/CD with GitHub Actions | It worked for you, and broke `main` | Push starts the robot; it tests on a clean machine; red stops, green ships; pin versions so every build is the same | cloud login (OIDC) |
-| 13 | Change the database safely (short card) | You rename a column and live users get errors | Old and new code run together; add first; move over; remove last | links to the Backend lesson |
+| 12 | CI/CD with GitHub Actions (**written**) | It worked for you, and broke `main` | Push starts the robot; it tests on a clean machine; red stops, green ships; pin versions so every build is the same | cloud login (OIDC) |
+| 13 | Change the database safely, short card (**written**) | You rename a column and live users get errors | Old and new code run together; add first; move over; remove last | links to the Backend lesson |
 
 **Simulators:** lesson 7 (watch old and new pods swap; turn readiness off and see requests fail) and lesson 11 (drag the number of partitions and readers; see who sits idle and how lag grows).
 

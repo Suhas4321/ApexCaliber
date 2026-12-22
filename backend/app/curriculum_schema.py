@@ -640,13 +640,20 @@ class RolloutConfig(Strict):
     version: Literal["good", "broken"] = "good"
 
 
+class LagConfig(Strict):
+    partitions: Literal[2, 3, 6] = 3
+    readers: int = Field(default=1, ge=1, le=6)
+    traffic: Literal["even", "busy"] = "even"
+
+
 class Simulator(Strict):
     component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator",
                        "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator", "PageFaultSimulator", "HolBlockingSimulator",
                        "TlsHandshakeStepper", "UrlJourneySimulator", "TcpLifecycleSimulator",
                        "QueryPipelineStepper", "JoinMatchSimulator", "WindowFunctionStepper", "BPlusTreeSimulator", "IsolationTimeline",
                        "RateLimiterSimulator", "CorsPreflightSimulator", "TokenRotationSimulator", "EventLoopStarvationSimulator",
-                       "SerializableStrategies", "TailLatencySimulator", "RollingUpdateFlow"]
+                       "SerializableStrategies", "TailLatencySimulator", "RollingUpdateFlow",
+                       "KafkaPartitionSimulator"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -690,6 +697,8 @@ class Simulator(Strict):
             TailConfig.model_validate(self.config)
         elif self.component == "RollingUpdateFlow":
             RolloutConfig.model_validate(self.config)
+        elif self.component == "KafkaPartitionSimulator":
+            LagConfig.model_validate(self.config)
         return self
 
 
