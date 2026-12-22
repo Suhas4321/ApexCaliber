@@ -130,7 +130,7 @@ const STUDIO_TRACK_DEFINITIONS: Array<{ id: string; title?: string; to?: string;
   {
     id: 'python_data',
     tag: 'Memory & Data',
-    blurb: 'Heap references, mutability traps, OOP invariants, and Pandas pipelines.',
+    blurb: 'Functions, classes, design patterns, messy files and pandas, from the first step to interview level.',
   },
   {
     id: 'sql_dbms',

@@ -1,6 +1,6 @@
 # Python & Data, taught the easy way: plan (22 Dec 2026)
 
-Status: **being written on branch `feat/python-easy-lessons`.** Not live, not on GitHub. The owner said to go ahead without a separate approval (22 Dec 2026) and reviews the lessons before they go live.
+Status: **all 29 lessons written and the live switch built (22 Dec 2026), on branch `feat/python-easy-lessons`.** Not live, not on GitHub. The owner said to go ahead without a separate approval (22 Dec 2026) and reviews the lessons before they go live.
 
 ## 1. What is wrong today
 
@@ -50,8 +50,8 @@ All code is real Python. The worked example is run and traced line by line, and 
 | 8 | `encapsulation` | A balance goes below zero | Change data only through methods; the method checks; don't hand out your own list | `bank-ledger-encapsulation-guard` |
 | 9 | `dunder-methods` | `print(order)` shows an address | Python calls `__str__`, `__eq__`, `__lt__` for you | `dunder-methods-evaluator` |
 | 10 | `polymorphism` | An `if` that grows with every new type | Same method name, own behaviour; the caller just calls it | `polymorphic-splitwise-expense-rules` |
-| 11 | `abstract-classes` | A missing method fails on a customer | An ABC lists what must exist; Python refuses an unfinished class | `abstract-document-parser`, `solid-llm-refactor` |
-| 12 | `composition` | 3 sizes and 4 add-ons need 12 classes | "Is a" or "has a"; keep the parts as objects inside | `composition-food-addon-pricing` |
+| 11 | `abstract-classes` | A missing method fails on a customer | An ABC lists what must exist; Python refuses an unfinished class | `abstract-document-parser` |
+| 12 | `composition` | 3 sizes and 4 add-ons need 12 classes | "Is a" or "has a"; keep the parts as objects inside | `composition-food-addon-pricing`, `solid-llm-refactor` |
 | 13 | `dataclasses` (card) | Writing `__init__` again | | |
 | **M3** | **Design patterns** | | | |
 | 14 | `strategy` | The discount rule changes every week | Put each rule in its own object; pass one in; swap it freely | `oop-llm-provider-strategy`, `rate-limiter-strategy-sliding-window` |
@@ -69,8 +69,8 @@ All code is real Python. The worked example is run and traced line by line, and 
 | **M5** | **pandas** | | | |
 | 25 | `filter-rows` | A loop over a million rows | A column is one thing; a comparison gives True or False per row; `loc` keeps the True ones | `pandas-loc-boolean-filtering` |
 | 26 | `clean-data` | The average is wrong and nobody notices | Look first; duplicates, types, then gaps; decide what a gap means | `pandas-cleaning-and-imputation` |
-| 27 | `groupby` | Sales for each shop | Split, calculate, put together | `pandas-groupby-aggregations`, `pandas-merge-groupby-p95-latency` |
-| 28 | `merge` | Rows vanish or double | Choose the key; `how` decides who stays; check the row count | `pandas-relational-merges` |
+| 27 | `groupby` | Sales for each shop | Split, calculate, put together | `pandas-groupby-aggregations` |
+| 28 | `merge` | Rows vanish or double | Choose the key; `how` decides who stays; check the row count | `pandas-relational-merges`, `pandas-merge-groupby-p95-latency` |
 | 29 | `ranking` | Two people share the top salary | `rank` inside a group; ties decide the method | `pandas-window-ranking` |
 
 **Already taught elsewhere, so not repeated:** names and copies (`dsa-m0-references`), threads, processes and asyncio (OS & Linux modules 3 and 7, which the W28 labs use), splitting text for search (`genai-m5-parsing-chunking`, for the lab `pdf-text-semantic-chunker`), prototype and other rare patterns.
@@ -91,9 +91,11 @@ The owner has no saved progress on any of the 10 old lessons (checked read-only 
 | `pattern-state-command` | `python-m3-state` |
 | `pattern-decorator-builder` | `python-m3-wrapper` |
 
+The six practice questions that were locked by an old lesson are now locked by its new one. All other Python labs are only **linked** from their lesson (`practice.asked`) and stay open.
+
 ## 5. Videos
 
-Titles, channels and lengths come from YouTube's own search results on 22 Dec 2026. **Nobody has watched them yet.** One per lesson, short ones first.
+Titles, channels and lengths were checked on each video's own page on 22 Dec 2026. **Nobody has watched them yet.** One per lesson, short ones first.
 
 ## 6. Sources
 

@@ -15,15 +15,17 @@ from app.models import LearningModule, Lesson, LessonProgress, utcnow
 from app.services.learning_paths import read_learning_paths, retire_aliased_lessons
 
 
-LESSON_CHECKS = {
-    lesson["id"]: lesson["content"]["checks"]
-    for module in yaml.safe_load((Path(__file__).resolve().parents[2] / "content" / "learning_paths.yaml").read_text())["modules"]
-    for lesson in module["lessons"]
-}
-
-
-def correct_answer(lesson_id, check_index):
-    return LESSON_CHECKS[lesson_id][check_index]["answer"]
+def old_format_module():
+    """Two small lessons in the old format (content/learning_paths.yaml still accepts it, but has none left)."""
+    def lesson(lesson_id, position, prerequisites):
+        check = {"prompt": "p", "choices": ["a", "b"], "answer": 0, "explanation": "e"}
+        return {"id": lesson_id, "title": "t", "summary": "s", "position": position, "prerequisites": prerequisites,
+                "content": {"situation": "s", "explanation": "e", "terms": [{"name": "n", "meaning": "m"}],
+                            "worked_example": "w", "second_example_prompt": "p", "second_example": "x",
+                            "misconception": "m", "checks": [check, dict(check, prompt="q")]}}
+    return {"id": "old-demo", "citadel_id": "python_data", "title": "t", "summary": "s", "position": 90,
+            "cue_card": {"elevator_pitch": "e", "pillars": ["p", "q", "r"], "tradeoffs": ["t"], "candidate_trap": "c"},
+            "lessons": [lesson("old-a", 1, []), lesson("old-b", 2, ["old-a"])]}
 
 
 def v3_answers(track: str) -> dict[str, list[int]]:
@@ -76,11 +78,11 @@ def test_os_track_unlocks_in_order_and_backs_up_mastery(client, backup_dir):
 
     summary = client.get("/api/learning-paths/summary").json()
     assert summary["concepts_mastered"] >= 1
-    # Derived from the files: legacy lessons plus curriculum v3 lessons (content/<track>/).
+    # Derived from the files: every lesson is a curriculum v3 lesson (content/<track>/).
     # Only tracks with a track.yaml are loaded; content/dsa stays hidden until its switch (WO-14).
     content = Path(__file__).resolve().parents[2] / "content"
     v3_lessons = sum(len(list(t.parent.glob("*/*.lesson.yaml"))) for t in content.glob("*/track.yaml"))
-    assert summary["total_concepts"] == len(LESSON_CHECKS) + v3_lessons
+    assert summary["total_concepts"] == v3_lessons
     assert "challenges_solved" in summary
     saved = json.loads((backup_dir / "user_data.json").read_text())
     assert any(row["lesson_id"] == "os-m0-what-an-os-does" and row["mastered"] for row in saved["tables"]["lesson_progress"])
@@ -151,7 +153,10 @@ def test_db_path_starts_with_tables_not_joins(client):
     for old, new in [("db-table", "dbms-m0-tables-rows"), ("db-join", "dbms-m1-joins"), ("db-index", "dbms-m5-btree"),
                      ("db-transaction", "dbms-m7-acid"), ("db-isolation", "dbms-m7-isolation-levels"), ("db-pages", "dbms-m5-pages-heap"),
                      ("devops-docker", "infra-m1-containers"), ("devops-kubernetes", "infra-m2-health-checks"),
-                     ("devops-kafka", "infra-m3-consumer-groups"), ("devops-cicd", "infra-m4-ci-cd")]:
+                     ("devops-kafka", "infra-m3-consumer-groups"), ("devops-cicd", "infra-m4-ci-cd"),
+                     ("py-names", "python-m1-function-arguments"), ("py-functions", "python-m1-function-arguments"),
+                     ("oop-abstraction", "python-m2-abstract-classes"), ("pattern-strategy-factory", "python-m3-strategy"),
+                     ("pattern-decorator-builder", "python-m3-wrapper")]:
         assert client.get(f"/api/lessons/{old}").json()["id"] == new
 
 
@@ -171,10 +176,9 @@ def test_every_lesson_has_an_authored_transfer_prompt(client):
 
 
 def test_check_answers_are_not_concentrated_in_the_first_choice():
-    positions = Counter(check["answer"] for checks in LESSON_CHECKS.values() for check in checks)
+    # The Python lessons (the last ones that moved to content/). The answer must not sit in one slot.
+    positions = Counter(answer for answers in v3_answers("python").values() for answer in answers)
     total = sum(positions.values())
-    # LESSON_CHECKS now holds only the 14 legacy Python and DevOps lessons, so a
-    # fixed gap of 3 is too tight. Guard the real risk instead: the answer must not sit in one slot.
     assert max(positions.values()) / total <= 0.5
     assert min(positions.values()) / total >= 0.15
 
@@ -220,8 +224,10 @@ def test_authoring_graph_rejects_cycles_and_duplicate_challenge_mappings(tmp_pat
             (tmp_path / track.name).symlink_to(track)
 
     cyclic = deepcopy(valid)
-    py_mod = next(m for m in cyclic["modules"] if m["id"] == "python-foundations")
-    py_mod["lessons"][0]["prerequisites"] = ["py-functions"]  # py-functions already requires py-names: a cycle
+    cyclic["modules"] = [old_format_module()]
+    path.write_text(yaml.safe_dump(cyclic))
+    read_learning_paths(path)  # fine so far
+    cyclic["modules"][0]["lessons"][0]["prerequisites"] = ["old-b"]  # old-b already requires old-a: a cycle
     path.write_text(yaml.safe_dump(cyclic))
     with pytest.raises(ValueError, match="cycle"):
         read_learning_paths(path)
@@ -276,27 +282,11 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
         for module in path.json()["modules"]:
             for step in module["lessons"]:
                 all_lesson_ids.append(step["id"])
-    # Only the 10 Python lessons are left: old OS, networking, DSA, DBMS (9), GenAI (12), backend (2) and DevOps (4) are replaced by content/.
-    assert len([i for i in all_lesson_ids if i in LESSON_CHECKS]) == 10
-    assert {
-        "oop-encapsulation",
-        "oop-abstraction",
-        "oop-composition",
-        "oop-polymorphism",
-        "pattern-strategy-factory",
-        "pattern-observer-singleton",
-        "pattern-state-command",
-        "pattern-decorator-builder",
-    }.issubset(set(all_lesson_ids))
-
-    # Big-O and the short Python brush-up lessons (06_DSA_UPGRADE D1/D2) have no field stories yet.
-    brush_up = {"dsa-big-o"} | {i for i in all_lesson_ids if i.startswith("py-dsa-")}
-    for lesson_id in all_lesson_ids:
-        # v3 lessons carry one labelled scenario in real_life.story instead (PEDAGOGY_GUIDE § 3).
-        if lesson_id in brush_up or lesson_id not in LESSON_CHECKS:
-            continue
-        lesson = client.get(f"/api/lessons/{lesson_id}").json()
-        assert len(lesson["content"]["stories"]) >= 3, f"{lesson_id} missing stories"
+    # The last 10 old lessons (Python) are replaced by content/python: every lesson is v3 now.
+    old = {"py-names", "py-functions", "oop-encapsulation", "oop-abstraction", "oop-composition", "oop-polymorphism",
+           "pattern-strategy-factory", "pattern-observer-singleton", "pattern-state-command", "pattern-decorator-builder"}
+    assert not old & set(all_lesson_ids)
+    assert len([i for i in all_lesson_ids if i.startswith("python-m")]) == 29
 
     curriculum_path = Path(__file__).resolve().parents[2] / "content" / "curriculum.json"
     curriculum = json.loads(curriculum_path.read_text())
@@ -341,3 +331,12 @@ def test_python_lessons_link_to_practice_without_locking(client):
     assert "dsa-m0-signature" in {item["id"] for item in question["python_lessons"]}
     # A soft link: listing a question under a lesson never adds it to the lesson gate.
     assert "dsa-m0-signature" not in {item["id"] for item in question["required_lessons"]}
+
+
+def test_python_labs_are_linked_to_lessons_and_new_links_never_lock(client):
+    lesson = client.get("/api/lessons/python-m5-merge").json()
+    assert [q["slug"] for q in lesson["practice_questions"]] == ["pandas-relational-merges", "pandas-merge-groupby-p95-latency"]
+    assert client.get("/api/questions/pandas-relational-merges").json()["required_lessons"] == []
+    # The six labs that were locked before the switch still are, by the lesson that replaced the old one.
+    undo = client.get("/api/questions/command-undo-history-editor").json()["required_lessons"]
+    assert undo[-1]["id"] == "python-m3-command"

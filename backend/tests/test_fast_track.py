@@ -6,7 +6,7 @@ from app.auth import optional_student, require_student
 from app.main import app
 from app.routers.learning import _gating_chain, _gating_parents
 
-V3_TRACKS = ("dsa", "os_concurrency", "sql_dbms", "computer_networking", "ai_resume", "backend_apis", "infra_messaging")
+V3_TRACKS = ("dsa", "os_concurrency", "sql_dbms", "computer_networking", "ai_resume", "backend_apis", "infra_messaging", "python_data")
 
 
 def as_new_learner():
@@ -30,15 +30,11 @@ def test_gating_parents_only_counts_fast_track_prerequisites_for_fast_track_less
 def test_learning_path_lessons_carry_level_fast_track_and_minutes(client):
     for citadel in V3_TRACKS:
         lessons = [l for m in client.get(f"/api/learning-paths/{citadel}").json()["modules"] for l in m["lessons"]]
-        v3 = [l for l in lessons if l["level"] is not None]
-        assert v3, citadel
-        for lesson in v3:
+        assert lessons, citadel
+        for lesson in lessons:
             assert lesson["level"] in {"beginner", "builder", "advanced"}
             assert isinstance(lesson["fast_track"], bool)
             assert isinstance(lesson["minutes"], int) and lesson["minutes"] > 0
-    # Older lessons (content/learning_paths.yaml) have no level and are never on the fast track.
-    old = [l for m in client.get("/api/learning-paths/python_data").json()["modules"] for l in m["lessons"]]
-    assert old and all(l["level"] is None and l["fast_track"] is False for l in old)
 
 
 def test_gating_chain_follows_the_rule_up_the_graph():

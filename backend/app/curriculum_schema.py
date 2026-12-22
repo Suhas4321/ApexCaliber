@@ -854,17 +854,21 @@ class Practice(Strict):
     """Bridge from a concept lesson to practice (optional; any track may use it).
 
     signals may be the literal placeholder "TODO(owner)": the owner writes them for the Core patterns.
+    Leave out both signals and patterns for a plain link: 1-6 questions shown on the lesson, never a lock.
     Slug and pattern checks need the problem list and pattern index, so they live in scripts/validate_dsa.py.
     """
-    signals: list[Signal] | Literal["TODO(owner)"]
-    patterns: list[str] = Field(min_length=1, max_length=4)   # pattern ids from content/patterns/<track>.yaml
-    asked: list[str] = Field(min_length=2, max_length=6)      # problem slugs, easiest first (or [transfer, review] with labs)
+    signals: list[Signal] | Literal["TODO(owner)"] = []
+    patterns: list[str] = Field(default_factory=list, max_length=4)   # pattern ids from content/patterns/<track>.yaml
+    asked: list[str] = Field(min_length=1, max_length=6)      # problem slugs, easiest first (or [transfer, review] with labs)
     first: str                                                # the problem opened right after the lesson
     labs: Labs | None = None   # backend active loop: mastery needs the transfer lab to pass
 
     @model_validator(mode="after")
     def _shape(self):
-        if isinstance(self.signals, list) and not 3 <= len(self.signals) <= 5:
+        plain_link = not self.signals and not self.patterns and self.labs is None
+        if not plain_link and not self.patterns:
+            raise ValueError("practice.patterns needs 1-4 pattern ids when signals or labs are given")
+        if not plain_link and isinstance(self.signals, list) and not 3 <= len(self.signals) <= 5:
             raise ValueError(f"practice.signals needs 3-5 clues (or {TODO_OWNER!r}), got {len(self.signals)}")
         if self.labs is not None:
             if self.labs.transfer == self.labs.review:
@@ -873,7 +877,7 @@ class Practice(Strict):
                 raise ValueError("practice.asked for a lab lesson must be [labs.transfer, labs.review]")
             if self.first != self.labs.transfer:
                 raise ValueError("practice.first for a lab lesson must equal labs.transfer")
-        elif not 3 <= len(self.asked) <= 6:
+        elif not plain_link and not 3 <= len(self.asked) <= 6:
             raise ValueError(f"practice.asked needs 3-6 slugs, got {len(self.asked)}")
         if self.first not in self.asked:
             raise ValueError(f"practice.first {self.first!r} must also be listed in practice.asked")
