@@ -1,0 +1,271 @@
+id: sysdesign-m4-url-shortener-grows
+track: sysdesign
+module: sysdesign-m4
+title: 'URL shortener, part 2: make it grow'
+summary: Use rough numbers to find the part that breaks first. For short links it is reading, so add a cache, and count clicks later through a queue.
+tier: B
+level: builder
+position: 2
+minutes: 6
+prereqs:
+  - sysdesign-m4-url-shortener-works
+see_also:
+  - dbms-m8-caching
+  - backend-m7-stampede-and-ttl
+  - backend-m9-background-tasks-202
+  - dbms-m12-unique-ids
+as_of: 2026-12
+sources:
+  - title: 'Hello Interview, "Design a URL Shortener Like Bitly" (read in part, 22 Dec 2026)'
+    url: https://www.hellointerview.com/learn/system-design/problem-breakdowns/bitly
+  - title: 'Hello Interview, "Delivery Framework" (read 22 Dec 2026)'
+    url: https://www.hellointerview.com/learn/system-design/in-a-hurry/delivery
+  - title: 'System Design Primer, "Cache-aside" (read 22 Dec 2026)'
+    url: https://github.com/donnemartin/system-design-primer#cache-aside
+  - title: 'Twitter Snowflake README and IdWorker.scala, tag snowflake-2010 (read 21 Dec 2026)'
+    url: https://github.com/twitter-archive/snowflake/tree/snowflake-2010
+
+question: "Your version with one server and one table works. Now the interviewer says: \"1 million new links a day, and each link is opened 100 times.\" Which part breaks first?"
+
+idea:
+  text: |-
+    Don't guess, do a small sum. A day has 86,400 seconds. Call it **100,000**, because rough is enough.
+
+    - **New links:** 1 million a day is about 10 a second.
+    - **Opened links:** 100 million a day is about 1,000 a second.
+    - **Busy time:** say 10 times more, so 10,000 opens a second.
+
+    So saving is easy, and **reading is the problem**.
+
+    Storage: five years give about 1.8 billion links. With 500 bytes each, that is about 900 GB, and one large disk holds it.
+  figure:
+    kind: code
+    lang: text
+    caption: 'Each number decides something'
+    alt: "New links, 10 a second: one database is fine. Opens, 10,000 a second at busy time: help the reads. Storage, about 900 GB in 5 years: no need to split the data yet."
+    code: |-
+      number                       decision
+      new      10 a second         one database is fine
+      opens    10,000 a second     help the reads
+      storage  900 GB in 5 years   don't split the data yet
+
+analogy:
+  text: |-
+    A tea shop keeps the most wanted biscuits on the counter. The rest are in the store room.
+
+    A **cache** is that counter: a small, quick place in memory for what people ask for most.
+  breaks: A biscuit on the counter is the same biscuit. A cache holds a copy. If the address of a link changes in the database, the copy is old until you remove it or its time ends.
+
+example:
+  text: |-
+    To open a link, the server now looks in the cache first.
+
+    - **Found:** answer at once. The database does nothing.
+    - **Not found:** read the database, put a copy in the cache, then answer.
+
+    This suits short links: a few get most of the opens, and an address rarely changes.
+
+    One server is also not enough at busy time. Run several, with a **load balancer** in front to share the requests. The servers keep no data, so any of them can open any link.
+  figure:
+    kind: flow
+    alt: "The browser goes to a load balancer, then to one of several servers, and the server looks in the cache. Only when the link is not there does the server ask the database."
+    caption: 'The server looks in the cache first. Only if the link is not there does it ask the database.'
+    motion: dot
+    nodes:
+      - {id: browser, label: Browser}
+      - {id: balancer, label: Load balancer, sub: shares requests}
+      - {id: server, label: Servers, sub: keep no data}
+      - {id: cache, label: Cache, sub: look here first, accent: true}
+      - {id: database, label: Database, sub: only if not found}
+    edges:
+      - {from: browser, to: balancer}
+      - {from: balancer, to: server}
+      - {from: server, to: cache, label: code}
+      - {from: cache, to: database, label: not found}
+
+visual:
+  intro: |-
+    The shop also wants a click count for each link. Adding 1 to the same row on every open makes all those requests wait for each other.
+
+    So the server puts a note in a **queue** and answers at once. A **worker** reads the notes and saves the totals, many clicks at a time.
+  figure:
+    kind: flow
+    alt: "The server sends a click note to a queue. A worker reads many notes together and saves the totals."
+    caption: 'Counting happens after the answer'
+    motion: dashes
+    nodes:
+      - {id: server, label: Server, sub: already answered}
+      - {id: queue, label: Queue, sub: click notes}
+      - {id: worker, label: Worker, sub: adds them up, accent: true}
+      - {id: totals, label: Totals, sub: one row per link}
+    edges:
+      - {from: server, to: queue, label: 1 click}
+      - {from: queue, to: worker, label: many}
+      - {from: worker, to: totals, label: "+500"}
+  predict:
+    - prompt: "A film star posts one link, and 10,000 people open it each second. The link is in the cache. How much work does the database get for it?"
+      choices:
+        - "10,000 reads a second"
+        - "Almost none"
+        - "Half of the reads"
+      answer: 1
+      reveal: "Every open finds the copy in the cache. The database is asked again only when the copy is removed or its time ends."
+    - prompt: "The cache restarts and is empty. In the same second, 10,000 people open that link. What is the danger?"
+      choices:
+        - "The link is lost"
+        - "People see the wrong page"
+        - "All of them go to the database together"
+      answer: 2
+      reveal: "Nothing is lost, because the database has the row. But it gets the full load. Let one request read the row while the others wait for that answer."
+    - prompt: "The worker stops for 5 minutes. What do people notice?"
+      choices:
+        - "Links open as usual, but the counts are late"
+        - "Links stop opening"
+        - "All clicks from those minutes are lost"
+      answer: 0
+      reveal: "The notes wait in the queue, and the worker adds them up later. That is why counting is kept out of the way of opening."
+
+real_life:
+  use: |-
+    - **Spot it:** many more reads than writes, and the same few things read again and again. That is a job for a cache.
+    - **Think first:** do the sum, name the part that breaks, then fix only that part.
+    - **Trap:** splitting the data over many databases "to scale". Your sum says one is enough.
+
+    After each new box, say what it costs. The cache can be old. The counts can be late.
+  story:
+    label: illustrative
+    text: |-
+      A team added a click count with one line: add 1 to the link's row.
+
+      Then one link went on television. All its requests waited for the same row, and other links became slow too. The fix was to answer first and count later.
+
+engineer_note: 'Say: "Reads are 100 times the writes, so I add a cache for them, and clicks go to a queue so counting never slows a redirect. I keep one database, because 900 GB fits on it."'
+
+checks:
+  - prompt: "A service gets 5 million requests a day. About how many is that each second, on average?"
+    choices:
+      - "About 5"
+      - "About 50"
+      - "About 5,000"
+    answer: 1
+    explanation: "5,000,000 divided by 100,000 seconds is 50. Then ask how much higher the busy time is."
+  - prompt: "The shop changes where a link goes, but some people still land on the old page. What is the most likely reason?"
+    choices:
+      - "The old address is still in the cache"
+      - "The queue is full"
+      - "The code is too short"
+    answer: 0
+    explanation: "The database has the new address, and the cache still has the old copy. Remove the copy when the address changes."
+
+deck:
+  - level: core
+    question: How do you scale a URL shortener?
+    weak: "I add sharding, Kafka and more servers, so it can handle anything."
+    s15: "Reads are about 100 times the writes. So I add servers behind a load balancer and a cache for opens. Clicks go to a queue and are counted later."
+    s45: |-
+      I start with a sum. One million new links a day is about 10 writes a second. A hundred opens for each link is about 1,000 reads a second, maybe 10,000 at busy time. So reads break first. I run several servers behind a load balancer, and they look in a cache before the database. The cost is that a copy can be old, so I remove it when a link changes. For clicks, the server puts a note in a queue and a worker adds them up, so counts can be a little late. Five years of links are about 900 GB, so I don't split the database yet.
+    followup:
+      question: What happens if the cache is down?
+      answer: Links still work, because the database has every row, but it now gets all the reads. I let one request for a link read the row while the others wait. I also keep read copies of the database, and I limit how many requests can go to it at once.
+
+resources:
+  - title: 'TechPrep, "Tiny URL - System Design Interview Question (URL shortener)"'
+    url: https://www.youtube.com/watch?v=Cg3XIqs_-4c
+    kind: video
+    level: beginner
+    minutes: 10
+  - title: 'Hello Interview, "Delivery Framework"'
+    url: https://www.hellointerview.com/learn/system-design/in-a-hurry/delivery
+    kind: article
+    level: builder
+    minutes: 15
+
+deeper:
+  summary: Are 7 letters still enough, why a Snowflake id is too long, and what comes after the cache.
+  minutes: 2
+  text: |-
+    **Are 7 letters enough?** Yes. After five years, 1.8 billion of 3.5 trillion codes are used. A new random code is already taken about once in 2,000 tries, and then you simply try again.
+
+    **Why not a Snowflake id?** It is a number made from the time, a machine number and a counter, so servers never need to ask each other. But it can be so large that it needs up to 11 letters. For a short link, that is too long.
+
+    **What comes next?** If the database still has too many reads, add **read copies**. If one day the data doesn't fit on one machine, split it by the code. Random codes spread evenly, so no machine gets much more than the others.
+
+format: v3.1
+worked_scenario:
+  domain: shop links
+  story:
+    label: illustrative
+    text: |-
+      Six people open links. Four want the sale, and two want the menu. We count how often the database is asked, first without a cache and then with one.
+
+      Dictionaries play the part of the table and the cache.
+  goal: Show that with a cache, the database is asked once for each link and not once for each person.
+  code: |-
+    def database_reads(opens, table, use_cache):
+        cache = {}
+        reads = 0
+        for code in opens:
+            if use_cache and code in cache:
+                continue
+            address = table[code]
+            reads += 1
+            cache[code] = address
+        return reads
+
+    def main():
+        table = {"sale": "/summer-sale", "menu": "/today-menu"}
+        opens = ["sale", "sale", "menu", "sale", "menu", "sale"]
+        without = database_reads(opens, table, False)
+        with_cache = database_reads(opens, table, True)
+        return [without, with_cache]
+  walkthrough:
+  - line: 5
+    note: "Look in the cache first. If the code is there, the database is not asked."
+  - line: 9
+    note: "Not found, so read the table and keep a copy for the next person."
+  - line: 15
+    note: "Without a cache: six people, six reads."
+  - line: 16
+    note: "With a cache: two links, two reads. With 10,000 people it would still be two."
+practice_scenario:
+  domain: canteen votes
+  story:
+    label: illustrative
+    text: |-
+      Students vote for tomorrow's lunch. Each vote is a note in a queue. The worker saves every vote on its own, so 500 votes for the same dish become 500 saves.
+  task: |-
+    `add_up(votes)` gets a list of dish names, one for each vote. Return a dictionary with the **total for each dish**, so the worker saves each dish only once.
+
+    The starter saves 1 every time and loses the earlier votes.
+  function:
+    name: add_up
+    params: [votes]
+  starter: |-
+    def add_up(votes):
+        totals = {}
+        for dish in votes:
+            totals[dish] = 1
+        return totals
+  tests:
+  - name: two dishes
+    args: [["dosa", "rice", "dosa"]]
+    expected: {"dosa": 2, "rice": 1}
+  - name: everyone wants the same
+    args: [["dosa", "dosa", "dosa", "dosa"]]
+    expected: {"dosa": 4}
+  - name: one vote
+    args: [["rice"]]
+    expected: {"rice": 1}
+  - name: nobody voted yet
+    args: [[]]
+    expected: {}
+  hints:
+  - What should happen when a dish is already in totals?
+  - Take the old total, or 0 if there is none, and add 1.
+  - 'totals[dish] = totals.get(dish, 0) + 1'
+  solution: |-
+    def add_up(votes):
+        totals = {}
+        for dish in votes:
+            totals[dish] = totals.get(dish, 0) + 1
+        return totals

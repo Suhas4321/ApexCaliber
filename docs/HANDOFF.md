@@ -75,6 +75,17 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.67 System Design, easy lessons: plan and 2 sample lessons, waiting for the owner (22 Dec)
+
+- Owner asked what is wrong with System Design today and then for a complete plan. Plan: [`docs/curriculum/SYSTEM_DESIGN_EASY_LESSONS.md`](./curriculum/SYSTEM_DESIGN_EASY_LESSONS.md): 54 lessons in 8 modules (a short path of 20), each old topic mapped to its new lesson, a list of mistakes found in the old pages, and the order of work.
+- Sample: `content/sysdesign/m4-first-systems/url-shortener-works` and `url-shortener-grows`. **Not live:** there is no `content/sysdesign/track.yaml`, and the current System Design pages are not changed.
+- Branch `docs/system-design-plan`, folder `/home/suhas/Desktop/DSA-sysdesign`, cut from `feat/python-easy-lessons`. Not pushed.
+- Checked: schema and prose ok, recorded code runs match, every sum worked out again by a script, starters fail and solutions pass 4/4 in the app, both opened at 390 px and part 2 at 1280 px on a test copy (no sideways page scroll, part 1 unlocks part 2).
+- The app draws only dash lists in lesson text. A list written as "1." and "2." runs together in one line.
+- The owner has 0 finished System Design topics, so the old pages can be replaced without losing progress.
+- Not done: nobody has watched the 2 videos; no real phone; the full backend tests were not run on this branch.
+- **Next:** the owner reads the sample and answers the 4 questions in § 10 of the plan. Then pictures of the "Try it" box, before any code.
+
 ### 4.66 Python & Data, easy lessons: live on the study site, not on GitHub (22 Dec)
 
 - **Live since 22 Dec 2026** (owner: "Put Python live"). `feat/python-easy-lessons` was fast-forwarded into `/home/suhas/Desktop/DSA-merge` (was `d091e5b`) and the backend restarted on the real DB. Compared with the backup: only lesson, module and prerequisite tables changed; all owner data is the same.
@@ -1283,3 +1294,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 22 Dec 2026 · Claude · Infra pushed and merged into `main` (PR #114) after the owner's yes and green checks (§4.65).
 - 22 Dec 2026 · Claude · Python & Data: plan, 29 lessons and the live switch written on `feat/python-easy-lessons`, tested on a copy of the real DB. Not live, not pushed, waiting for the owner to read them (§4.66).
 - 22 Dec 2026 · Claude · Python & Data put live on the study site after the owner said "Put Python live", with a new first lesson `python-basics` (30 lessons): backup made, code fast-forwarded, backend restarted, data compared (no owner rows changed). Not pushed (§4.66).
+- 22 Dec 2026 · Claude · System Design: complete plan (`SYSTEM_DESIGN_EASY_LESSONS.md`) and 2 sample lessons (URL shortener, parts 1 and 2) on `docs/system-design-plan`. Not live, not pushed; owner reviews the sample first.
