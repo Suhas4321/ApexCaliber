@@ -1,0 +1,245 @@
+id: sysdesign-m1-database-copies
+track: sysdesign
+module: sysdesign-m1
+title: 'Database copies: share the reading'
+summary: One main database takes every change, and copies help with the reading. A copy is always a little late.
+tier: B
+level: beginner
+position: 4
+minutes: 5
+prereqs:
+  - sysdesign-m1-cache
+see_also:
+  - dbms-m8-replication
+  - backend-m5-replication-read-your-writes
+as_of: 2026-12
+sources:
+  - title: 'PostgreSQL documentation, "Log-Shipping Standby Servers" (read in part, 23 Dec 2026)'
+    url: https://www.postgresql.org/docs/current/warm-standby.html
+  - title: 'System Design Primer, "Replication" (read 22 Dec 2026)'
+    url: https://github.com/donnemartin/system-design-primer#replication
+
+question: "The tea shop has thousands of teas now, and people read reviews 5,000 times each second and write 50. Everybody reads a different page, so a cache rarely has the right copy. What else can help the database?"
+
+idea:
+  text: |-
+    Give the whole database some **copies** on other machines. The jobs are divided like this:
+
+    - **The main database** takes every change: new reviews, orders, prices. There is only one, so there is one truth.
+    - **The copies** get each change from the main database. The servers use them only for reading.
+
+    With five copies, 5,000 reads become 1,000 for each copy. A copy like this is called a **replica**, or a read replica.
+  figure:
+    kind: system
+    alt: "The server writes to the main database and reads from two copies. The main database sends each change to the copies."
+    caption: 'Write in one place, read from many'
+    parts:
+      - {id: server, type: server, label: Servers, at: [1, 2]}
+      - {id: main, type: database, label: Main, tag: takes changes, at: [2, 2]}
+      - {id: c1, type: database, label: Copy 1, tag: only reading, at: [3, 1]}
+      - {id: c2, type: database, label: Copy 2, tag: only reading, at: [3, 3]}
+    links:
+      - {from: server, to: main}
+      - {from: main, to: c1, later: true}
+      - {from: main, to: c2, later: true}
+
+analogy:
+  text: |-
+    A teacher writes notes on the board, and some students write them down. You can read the notes from any of these students, so not everybody has to stand in front of the board.
+  breaks: Students sometimes miss a line. A copy gets every change, in the same order, only a little later.
+
+example:
+  text: |-
+    "A little later" is the catch. The main database says "saved" and sends the change to the copies **after** that. Most of the time they have it in less than a second.
+
+    But your page can be faster. You write a review, the page loads again, and it reads from a copy that doesn't have your review yet. You think it is lost, so you write it again.
+
+    The fix: **for a few seconds after you write something, read your own things from the main database.**
+
+visual:
+  intro: |-
+    Watch the number of reviews in both databases. Your review is number 6.
+  figure:
+    kind: system
+    alt: "Your review is saved in the main database, which now has 6 reviews. Your page reads from the copy, which still has 5. Then the copy gets the change. To fix it, the server reads your own page from the main database."
+    caption: 'Why your own review can be missing for a moment'
+    parts:
+      - {id: phone, type: phone, label: Your phone, at: [1, 1]}
+      - {id: server, type: server, label: Server, at: [2, 1]}
+      - {id: main, type: database, label: Main, tag: 5 reviews, at: [3, 1]}
+      - {id: copy, type: database, label: Copy, tag: 5 reviews, at: [3, 2]}
+    links:
+      - {from: phone, to: server}
+      - {from: server, to: main}
+      - {from: server, to: copy}
+      - {from: main, to: copy, later: true}
+    steps:
+      - say: "You write a review. It is a change, so it goes to the main database."
+        moves: [{from: server, to: main, carry: new review}]
+        set: {main: {tag: 6 reviews}}
+      - say: "The server says \"saved\". It doesn't wait for the copy."
+        moves: [{from: server, to: phone, carry: saved}]
+      - say: "Your page loads again and reads from the copy. The copy still has 5 reviews, so yours is missing."
+        moves: [{from: copy, to: server, carry: 5 reviews}]
+      - say: "A moment later, the copy gets the change too."
+        moves: [{from: main, to: copy, carry: the change}]
+        set: {copy: {tag: 6 reviews}}
+      - say: "The fix: for a few seconds after you write, your own page is read from the main database."
+        moves: [{from: main, to: server, carry: 6 reviews}]
+  predict:
+    - prompt: "You save a review, the page loads again, and your review isn't there. What is most likely?"
+      choices:
+        - "The review is lost, write it again"
+        - "The database is broken"
+        - "It is saved, but the page came from a copy that is a moment late"
+      answer: 2
+      reveal: "The main database has it. If you wait a second and load the page again, it is there. A good app hides this moment from you."
+    - prompt: "Now people write 5,000 reviews each second. Do more copies help with the writing?"
+      choices:
+        - "Yes, each copy takes a part of the writing"
+        - "No, every copy must take in every change"
+        - "Yes, but only at night"
+      answer: 1
+      reveal: "All changes go through the main database, and each copy repeats all of them. So copies share the reading, never the writing. The next lesson is about that."
+
+real_life:
+  use: |-
+    - **Spot it:** much more reading than writing, and people read many different things.
+    - **Think first:** which pages may be a second old? Reviews may. The number of free seats, just before you pay, may not.
+    - **Trap:** saying "a copy, so nothing can get lost". If the main machine dies before it sent the last changes, those changes are missing in the copy.
+  story:
+    label: illustrative
+    text: |-
+      A shop added two copies, and the next day people wrote every review twice.
+
+      Nothing was broken. The page simply loaded faster than the copy got the change.
+
+engineer_note: 'Say: "Reads are 100 times more than writes, so I add read replicas. After a person writes, I read their own data from the main database for a few seconds."'
+
+checks:
+  - prompt: "Where does a new order go?"
+    choices:
+      - "To the main database"
+      - "To the nearest copy"
+      - "To all copies at the same time, from the server"
+    answer: 0
+    explanation: "All changes go to one place, so there is one truth. The main database then sends the change to the copies."
+  - prompt: "What is the difference between a cache and a database copy?"
+    choices:
+      - "There is none"
+      - "A cache is bigger"
+      - "A cache keeps some popular answers, a copy keeps the whole database"
+    answer: 2
+    explanation: "That is why copies help when everybody reads something different. A cache helps when everybody reads the same."
+
+deck:
+  - level: core
+    question: Your database has too much reading. What can you do, and what goes wrong?
+    weak: "I add more databases and write to all of them."
+    s15: "I add read replicas. All changes go to the main database, and the reads go to the copies. A copy is a little late, so I read a person's own new data from the main one."
+    s45: |-
+      If everybody reads the same few things, I start with a cache. If they read many different things, I add copies of the database. Every change goes to the main database, and it sends the changes to the copies. The servers read from the copies, so five copies share the reading. The weak point is time. The main database usually doesn't wait for the copies, so a copy can be late, often by less than a second. A person who writes a review and loads the page again may not see it. So for a few seconds after a write, I read that person's data from the main database. Copies don't help with writing, because each copy must take in every change.
+    followup:
+      question: What happens if the main database dies?
+      answer: One of the copies becomes the new main one. That takes some time, and the last changes can be missing if they were not sent yet. For very important data, the main database can wait for one copy before it says "saved", but then each write is slower.
+
+resources:
+  - title: 'Aced, "Database Replication Explained (in 5 Minutes)"'
+    url: https://www.youtube.com/watch?v=bI8Ry6GhMSE
+    kind: video
+    level: beginner
+    minutes: 5
+  - title: 'System Design Primer, "Replication"'
+    url: https://github.com/donnemartin/system-design-primer#replication
+    kind: article
+    level: builder
+    minutes: 8
+
+deeper:
+  summary: How late is a copy, and a smarter way than "a few seconds".
+  minutes: 2
+  text: |-
+    **How late can a copy be?** Normally less than a second, but if a copy has too much work or the network is slow, it can be minutes. This is called **replication lag**, and good teams measure it all the time.
+
+    **A smarter fix.** Give each change a number: 1, 2, 3. After you write change 41, your phone remembers 41, and only a copy that already has 41 may answer you. You will write this in the practice.
+
+    **Going back in time.** You load a page twice, first from a copy that is up to date and then from a late one. A review appears and disappears again. It helps to send one person always to the same copy.
+
+format: v3.1
+worked_scenario:
+  domain: tea reviews
+  story:
+    label: illustrative
+    text: |-
+      The server must choose where to read: the main database or a copy. The rule is simple. If you wrote something in the last 5 seconds, read from main.
+
+      The numbers are seconds on a clock.
+  goal: Choose the right place for four page loads.
+  code: |-
+    SAFE = 5
+
+    def read_from(wrote_at, now):
+        if wrote_at is None:
+            return "copy"
+        if now - wrote_at < SAFE:
+            return "main"
+        return "copy"
+
+    def main():
+        reader = read_from(None, 101)
+        writer_at_once = read_from(100, 101)
+        writer_later = read_from(100, 104)
+        next_minute = read_from(100, 160)
+        return [reader, writer_at_once, writer_later, next_minute]
+  walkthrough:
+  - line: 4
+    note: "This person only reads. A copy that is a second old is fine."
+  - line: 6
+    note: "You wrote a moment ago, and the copy may not have it yet. So read from main."
+  - line: 13
+    note: "4 seconds later, still main."
+  - line: 14
+    note: "After a minute the copy surely had time, in most cases. So the main database gets its rest."
+practice_scenario:
+  domain: school marks
+  story:
+    label: illustrative
+    text: |-
+      A school keeps marks in a main database with some copies. Every change has a number. A teacher saves change 41 and wants to see it at once.
+
+      You must find a copy that already has this change.
+  task: |-
+    `choose(copies, needed)` returns the name of the first copy that has the change, or `"main"`.
+
+    `copies` is a list of `[name, last_change]`. `last_change` is the newest change this copy has.
+
+    `needed` is the number of the change the teacher must see. A copy with a higher number has all the smaller ones too.
+  function:
+    name: choose
+    params: [copies, needed]
+  starter: |-
+    def choose(copies, needed):
+        return copies[0][0]
+  tests:
+  - name: the first copy is new enough
+    args: [[["A", 41], ["B", 40]], 41]
+    expected: "A"
+  - name: the first copy is late
+    args: [[["A", 39], ["B", 45]], 41]
+    expected: "B"
+  - name: all copies are late
+    args: [[["A", 39], ["B", 40]], 41]
+    expected: "main"
+  - name: there are no copies
+    args: [[], 41]
+    expected: "main"
+  hints:
+  - The starter takes the first copy, even if it is late.
+  - Look at the copies one after another. Which number must be big enough?
+  - 'if last_change >= needed: return name. After the loop: return "main"'
+  solution: |-
+    def choose(copies, needed):
+        for name, last_change in copies:
+            if last_change >= needed:
+                return name
+        return "main"

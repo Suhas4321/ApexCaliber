@@ -95,6 +95,21 @@ export type FlowFigure = {
   nodes: Array<{ id: string; label: string; sub?: string; accent?: boolean }>
   edges: Array<{ from: string; to: string; label?: string }>
 }
+export type SystemState = 'ok' | 'busy' | 'down'
+export type SystemPartType = 'phone' | 'laptop' | 'server' | 'balancer' | 'database' | 'cache' | 'queue' | 'worker' | 'storage' | 'edge' | 'service'
+export type SystemPart = {
+  id: string; type: SystemPartType; label: string; tag?: string | null; at: [number, number]
+  crowd?: boolean; fill?: number | null; state?: SystemState; appears?: number
+}
+export type SystemMove = { from: string; to: string; carry?: string | null }
+export type SystemStep = {
+  say: string; moves?: SystemMove[]; look?: string[]
+  set?: Record<string, { state?: SystemState | null; tag?: string | null; fill?: number | null }>
+}
+export type SystemFigure = {
+  kind: 'system'; alt: string; caption?: string
+  parts: SystemPart[]; links: Array<{ from: string; to: string; later?: boolean }>; steps?: SystemStep[]
+}
 export type VectorFigure = { kind: 'vectors'; alt: string; caption?: string; points: Array<{ label: string; x: number; y: number; group?: string }>; query?: string }
 export type TokenFigure = { kind: 'tokens'; alt: string; caption?: string; rows: Array<Array<{ text: string; id?: number }>>; row_labels?: string[] }
 export type BarsFigure = { kind: 'bars'; alt: string; caption?: string; unit: 'percent' | 'plain'; bars: Array<{ label: string; value: number }> }
@@ -107,7 +122,7 @@ export type TableFigure = { kind: 'table'; alt: string; caption?: string; tables
 export type SchemaColumn = { name: string; type?: string; key?: 'PK' | 'FK' | 'PK FK' | 'UNIQUE'; ref?: string }
 export type SchemaTable = { name: string; columns: SchemaColumn[] }
 export type SchemaFigure = { kind: 'schema'; alt: string; caption?: string; tables: SchemaTable[]; after?: SchemaTable[] }
-export type LessonFigure = FlowFigure | VectorFigure | TokenFigure | BarsFigure | CodeFigure | CommandFigure | TableFigure | SchemaFigure
+export type LessonFigure = FlowFigure | SystemFigure | VectorFigure | TokenFigure | BarsFigure | CodeFigure | CommandFigure | TableFigure | SchemaFigure
 export type Predict = { prompt: string; choices: string[]; answer: number; reveal: string }
 export type InterviewCard = {
   level: 'core' | 'why' | 'tradeoff' | 'scale'; question: string; weak: string; s15: string; s45: string

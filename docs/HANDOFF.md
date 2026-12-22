@@ -88,7 +88,7 @@ Branch `feat/word-popups` (folder `/home/suhas/Desktop/DSA-words`, cut from `mai
 - The hover was tried in a browser on a test copy with the same code, not on the study site itself (the browser pane was signed out there).
 - **Next:** the owner tries it; the merge needs the owner's yes and green checks. After it is merged, `docs/system-design-plan` can use it.
 
-### 4.67 System Design, easy lessons: plan and 3 sample lessons, waiting for the owner (22 and 23 Dec)
+### 4.67 System Design, easy lessons: 15 of 55 written, with new moving pictures (22 and 23 Dec)
 
 - Owner asked what is wrong with System Design today and then for a complete plan. Plan: [`docs/curriculum/SYSTEM_DESIGN_EASY_LESSONS.md`](./curriculum/SYSTEM_DESIGN_EASY_LESSONS.md): 55 lessons in 8 modules (a short path of 21), each old topic mapped to its new lesson, a list of mistakes found in the old pages, and the order of work.
 - Sample: `content/sysdesign/m4-first-systems/url-shortener-works`, `url-shortener-grows` and `url-shortener-counts`. **Not live:** there is no `content/sysdesign/track.yaml`, and the current System Design pages are not changed.
@@ -98,7 +98,13 @@ Branch `feat/word-popups` (folder `/home/suhas/Desktop/DSA-words`, cut from `mai
 - The app draws only dash lists in lesson text. A list written as "1." and "2." runs together in one line.
 - The owner has 0 finished System Design topics, so the old pages can be replaced without losing progress.
 - Not done: nobody has watched the 3 videos; no real phone; the full backend tests were not run on this branch.
-- **Next:** the owner reads the sample and answers the 4 questions in § 10 of the plan. Then pictures of the "Try it" box, before any code.
+- 23 Dec, later: the owner said to write 12 more lessons and to make the system pictures better ("it should not look like coded"). Done:
+  - **12 lessons:** M0 `content/sysdesign/m0-the-round/` (3) and M1 `content/sysdesign/m1-building-blocks/` (9: one-server, more-servers, cache, database-copies, split-data, queue, files-and-cdn, live-updates, when-parts-fail). One tea shop app grows through all nine.
+  - **New picture, `kind: system`:** drawn parts, a message that travels, Next / Back / Play. Rules in PEDAGOGY_GUIDE § 5 (`SystemDiagram`), schema in `backend/app/curriculum_schema.py`, code in `SystemDiagram.tsx`, `SystemParts.tsx`, `frontend/src/lib/systemFigure.ts`. Used in the 9 M1 lessons and in the 3 URL shortener lessons. M0 and all other tracks keep their old pictures.
+  - Three words added to `content/glossary.yaml` for this track: memory, disk, backup.
+- Checked on a test copy: every picture stepped through at 1270 px and 390 px by a script (no text overlaps, nothing cut off, no sideways scroll), light and dark looked at, Play, keyboard and reduced motion tried. Every solution passes and every starter fails at least one test. All links open; the 12 new videos exist with these titles, but nobody watched them. No real phone.
+- Branch now also holds a merge of `feat/word-popups` (PR #116), so that PR should be merged first.
+- **Next:** pictures of the new System Design track page and the "Try it" box for the owner, then M2 to M7 (40 lessons), then `track.yaml` to go live.
 
 ### 4.66 Python & Data, easy lessons: live on the study site and in `main` (22 Dec)
 
@@ -1315,3 +1321,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · Word pop-ups in lessons (`content/glossary.yaml`, 128 words) built on `feat/word-popups` after the owner asked for a hover on hard words. Not pushed, not on the study site (§4.68).
 - 23 Dec 2026 · Claude · Word pop-ups put live on the study site after the owner said "Put it live": backup made, code fast-forwarded, backend restarted, data compared (nothing changed). Not pushed (§4.68).
 - 23 Dec 2026 · Claude · Word pop-ups pushed and PR #116 opened into `main` after the owner chose "Create PR". Not merged (§4.68).
+- 23 Dec 2026 · Claude · System Design: 12 lessons written (M0 and M1, now 15 of 55) and a new drawn, step-by-step system picture (`kind: system`) in 12 lessons. Not live, not pushed (§4.67).

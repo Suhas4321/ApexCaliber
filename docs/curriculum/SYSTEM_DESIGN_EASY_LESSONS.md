@@ -1,6 +1,6 @@
 # System Design, taught the easy way: plan (22 Dec 2026)
 
-Status: **plan written, three sample lessons written, waiting for the owner's review.** Nothing is live. The current System Design pages are not changed.
+Status (23 Dec 2026): **15 of 55 lessons written: M0 (3), M1 (9) and the URL shortener (3).** Nothing is live. The current System Design pages are not changed.
 
 Sample to read first: `content/sysdesign/m4-first-systems/` (URL shortener, parts 1 to 3).
 
@@ -264,7 +264,7 @@ Nobody has watched them yet.
 |---|---|---|
 | 1 | Plan and sample (done) | **Owner reads the sample** |
 | 2 | Pictures of the Try it box and the new track page | **Owner picks** |
-| 3 | M0 and M1: the round and the building blocks (12) | Checked and opened in the app |
+| 3 | M0 and M1: the round and the building blocks (12). **Written 23 Dec 2026**, with the new `system` picture (PEDAGOGY_GUIDE § 5) | Checked and opened in the app |
 | 4 | Rest of M4 (5) | First part can go live: **owner says yes** |
 | 5 | M2 and M3: class design (18) | **Owner says yes** |
 | 6 | M5 (7) | **Owner says yes** |

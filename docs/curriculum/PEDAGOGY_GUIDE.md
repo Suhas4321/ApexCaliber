@@ -194,6 +194,19 @@ A v3 lesson opts in with `format: v3.1` and adds two steps after "In real life".
 - Never rely on color alone: every state has an icon and a text label.
 - React Flow stays an option for draggable canvases (schemas, packet sandboxes) if a later sprint needs one.
 
+**`SystemDiagram` (in-house, 23 Dec 2026, asked for by the owner: "it should not look like coded")**
+
+For a system with recognisable parts and a request that travels through it (`kind: system`). Use `flow` for a chain of ideas or steps.
+
+- **Shape says what a part is.** Eleven drawn models: `phone`, `laptop`, `server`, `balancer`, `database`, `cache`, `queue`, `worker`, `storage`, `edge` (CDN), `service` (someone else's company). They are one shared set in `SystemParts.tsx`. A lesson only names the type and never brings its own drawing, so the rule against hand-drawn SVG in lessons still holds.
+- **Colour only says what is happening:** green = in use now, amber = busy, red = not working. Busy and not working also have a badge and words.
+- **The learner sets the pace:** Next, Back, or Play. A message travels once and nothing loops. The new state shows when the message arrives. Under reduced motion it shows at once.
+- **One thing at a time:** at most 7 steps, 2 sentences each, 130 words for the whole picture. Parts that are not in the step go dim.
+- **Positions** are `at: [column, row]`, up to 4 × 3. A narrow screen swaps columns and rows. A dotted line (`later: true`) means "after the person has the answer".
+- `appears: n` brings a part in at step n; `set` changes a state, a small text (`tag`) or the number of cards (`fill`) and stays until it is changed again.
+
+Why like this: people learn better when a moving picture comes in parts they start themselves, when the important part is marked, and when words stand next to what they describe (Mayer, *Multimedia Learning*: segmenting, signaling, spatial contiguity). Looks studied: IcePanel "Flows" (step through one path on a full picture) and samwho.dev "Load Balancing" (moving requests).
+
 **Simulators**: deterministic, seeded, and user-paced (Step / Play / Reset). They pause when off-screen, honor reduced motion, are fully keyboard operable, and announce their state through an `aria-live` region.
 
 ---

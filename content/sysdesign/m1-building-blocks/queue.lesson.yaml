@@ -1,0 +1,257 @@
+id: sysdesign-m1-queue
+track: sysdesign
+module: sysdesign-m1
+title: 'Queue: answer now, do the slow part later'
+summary: Save the order, leave a note for the slow work, and answer. A worker reads the notes and does the work in the background.
+tier: B
+level: beginner
+position: 6
+minutes: 5
+prereqs:
+  - sysdesign-m1-one-server
+see_also:
+  - infra-m3-queue-or-log
+  - backend-m9-background-tasks-202
+as_of: 2026-12
+sources:
+  - title: 'System Design Primer, "Asynchronism", message queues and task queues (read 22 Dec 2026)'
+    url: https://github.com/donnemartin/system-design-primer#asynchronism
+
+question: "You tap Order, and the shop also sends you an email. The email company needs 4 seconds for that. Why should you look at a loading circle for 4 seconds?"
+
+idea:
+  text: |-
+    You shouldn't. Before the answer, do only what the answer needs. The order must be saved, but the email can come a few seconds later.
+
+    So the server writes a small note, "send the email for order 41", and puts it in a line. Then it answers you at once.
+
+    - The line of notes is a **queue**. One note is a **job**.
+    - A **worker** is another program. It takes one job after another and does the slow work.
+  figure:
+    kind: system
+    alt: "The server puts a job in the queue. The worker takes it out later."
+    caption: 'The dotted line means: this happens after you have your answer'
+    parts:
+      - {id: server, type: server, label: Server, tag: writes notes, at: [1, 1]}
+      - {id: queue, type: queue, label: Queue, tag: keeps them, fill: 3, at: [2, 1]}
+      - {id: worker, type: worker, label: Worker, tag: does the work, at: [3, 1]}
+    links:
+      - {from: server, to: queue}
+      - {from: queue, to: worker, later: true}
+
+analogy:
+  text: |-
+    In a restaurant, the waiter hangs your order on a rail in the kitchen and goes to the next table. The cook takes one paper after another. If many guests come at once, the papers wait, but nobody has to stand in the kitchen.
+  breaks: If a cook leaves in the middle, someone sees the half-cooked food. In a program nobody sees it, so the queue must give the job to a worker again.
+
+example:
+  text: |-
+    What goes in the queue? Ask one question: **does the person need the result to go on?**
+
+    - "Is this tea still there?" Yes, so do it now.
+    - "Did my payment work?" Yes, so do it now.
+    - Sending an email, making a photo smaller, counting visits. No, so do it later.
+
+    Example numbers: saving takes 50 ms (thousandths of a second), the email 4,000 ms. Without a queue you wait 4,050 ms. With a queue it is 50 ms and a little for the note.
+
+visual:
+  intro: |-
+    Follow one order. At the end, the email company stops working, so make a guess about that first.
+  figure:
+    kind: system
+    alt: "The server saves the order, puts an email job in the queue and answers the phone. Then the worker takes the job and calls the email company. When the email company is down, jobs wait in the queue and the shop still sells."
+    caption: 'The order now, the email later'
+    parts:
+      - {id: phone, type: phone, label: Phone, at: [1, 1]}
+      - {id: server, type: server, label: Server, at: [2, 1]}
+      - {id: db, type: database, label: Database, at: [2, 2]}
+      - {id: queue, type: queue, label: Queue, tag: empty, fill: 0, at: [3, 1]}
+      - {id: worker, type: worker, label: Worker, at: [4, 1]}
+      - {id: mail, type: service, label: Email company, at: [4, 2]}
+    links:
+      - {from: phone, to: server}
+      - {from: server, to: db}
+      - {from: server, to: queue}
+      - {from: queue, to: worker, later: true}
+      - {from: worker, to: mail, later: true}
+    steps:
+      - say: "You order, and the server saves it first. This must happen now."
+        moves: [{from: server, to: db, carry: order 41}]
+      - say: "Then it leaves a note for the email. That takes only a moment."
+        moves: [{from: server, to: queue, carry: email for 41}]
+        set: {queue: {fill: 1, tag: 1 job}}
+      - say: "You get your answer. For you, it is done."
+        moves: [{from: server, to: phone, carry: thank you}]
+      - say: "Now the worker takes the job out of the queue."
+        moves: [{from: queue, to: worker, carry: email for 41}]
+        set: {queue: {fill: 0, tag: empty}, worker: {state: busy}}
+      - say: "It waits 4 seconds for the email company. But no customer waits."
+        moves: [{from: worker, to: mail, carry: send it}]
+      - say: "The email company stops. The jobs wait in the queue, and the shop still sells tea."
+        look: [queue, server, phone]
+        set: {mail: {state: down}, worker: {state: ok}, queue: {fill: 5, tag: 5 jobs wait}}
+  predict:
+    - prompt: "The email company is down for ten minutes. What happens to new orders?"
+      choices:
+        - "Nobody can order"
+        - "Orders work, and the emails come later"
+        - "Orders work, but these emails are lost"
+      answer: 1
+      reveal: "The jobs wait in the queue. When the email company is back, the worker sends them one after another. The queue keeps one broken part away from the rest."
+    - prompt: "A worker sends an email and stops before it says \"done\". The queue gives the job to another worker. What happens?"
+      choices:
+        - "The customer gets two emails"
+        - "The email is lost"
+        - "The queue stops"
+      answer: 0
+      reveal: "The queue can't know that the email was sent, so it gives the job again. Two emails are only annoying, but two payments are bad. So the worker writes down \"41 is done\" and checks it first."
+
+real_life:
+  use: |-
+    - **Spot it:** one step is slow, and the person doesn't need its result right now. Or much more work comes at one time than you can do.
+    - **Think first:** what if the job runs twice? What if it fails ten times?
+    - **Trap:** a queue for something that is always too slow. If 10 jobs come each second and you can do 5, the line only gets longer. Then you need more workers.
+  story:
+    label: illustrative
+    text: |-
+      A shop sent its emails before it answered. One day the email company was slow, and nobody could buy anything for an hour.
+
+      A thank-you email had stopped the whole shop. The next week, the emails went into a queue.
+
+engineer_note: 'Say: "I save the order and answer. The email goes into a queue, and the worker is safe to run twice, because it checks what is already done."'
+
+checks:
+  - prompt: "Which of these should NOT go into a queue?"
+    choices:
+      - "Making a small version of a photo"
+      - "Checking if the last seat is still free, before you say yes"
+      - "Sending a monthly report"
+    answer: 1
+    explanation: "The person needs this result to go on, so it must happen before the answer. The other two can be done later."
+  - prompt: "The line in the queue gets longer every minute, all day. What does that tell you?"
+    choices:
+      - "More jobs come in than the workers can do"
+      - "The queue is broken"
+      - "Nothing, that is normal"
+    answer: 0
+    explanation: "A line for some minutes is fine, the queue is made for that. A line that only grows needs more workers or less work."
+
+deck:
+  - level: core
+    question: Placing an order is slow, because the server also sends an email. What do you change?
+    weak: "I use a faster server."
+    s15: "The email isn't needed for the answer. I save the order, put an email job in a queue, and answer. A worker sends the email in the background."
+    s45: |-
+      I ask what the customer needs before the answer. The order must be saved, but the email can come later. So the server saves the order, puts a job in a queue and answers at once. A worker takes the jobs and calls the email company. If that company is slow or down, the jobs wait and the shop still sells. There are two things to plan. A job can run twice, for example when a worker stops at a bad moment, so the worker checks if this email was already sent. And I watch how long the line is. If it only grows, I add workers.
+    followup:
+      question: A job fails again and again. What do you do with it?
+      answer: I try it a few times with a longer wait each time. After that I put it in a separate place, so it doesn't block the others, and a person can look at it. That place is called a dead-letter queue.
+
+resources:
+  - title: 'Hayk Simonyan, "Message Queues in System Design"'
+    url: https://www.youtube.com/watch?v=DYFocSiPOl8
+    kind: video
+    level: beginner
+    minutes: 5
+  - title: 'System Design Primer, "Asynchronism"'
+    url: https://github.com/donnemartin/system-design-primer#asynchronism
+    kind: article
+    level: builder
+    minutes: 6
+
+deeper:
+  summary: What if the server stops between "save" and "put the note in the queue"?
+  minutes: 1
+  text: |-
+    **The gap.** The server saves order 41 and then stops, before it puts the note in the queue. The order is there, but nobody will ever send the email.
+
+    **The fix.** Save the note in the database together with the order, in one step that works completely or not at all. A small program then moves the notes from the database to the queue. The name for this is the **outbox**, and the Backend track has a lesson on it.
+
+    **Does the order of jobs matter?** With many workers, job 42 can be finished before job 41. For emails that is fine, but for "add money" and "take money" on one account it is not.
+
+format: v3.1
+worked_scenario:
+  domain: tea orders
+  story:
+    label: illustrative
+    text: |-
+      Two orders come in, 41 and 42. A worker stops at a bad moment, so the queue gives job 41 again.
+
+      A Python list plays the part of the queue.
+  goal: Send each email once, even if a job comes twice.
+  code: |-
+    from collections import deque
+
+    def work(queue, done, sent):
+        while queue:
+            job = queue.popleft()
+            if job in done:
+                continue
+            sent.append("email for " + str(job))
+            done.add(job)
+
+    def main():
+        queue = deque()
+        for order in [41, 42]:
+            queue.append(order)
+        queue.append(41)
+        sent = []
+        work(queue, set(), sent)
+        return sent
+  walkthrough:
+  - line: 5
+    note: "Take the oldest job from the front of the line."
+  - line: 6
+    note: "Was this one finished before? Then skip it, so nobody gets two emails."
+  - line: 9
+    note: "Write down that it is done. A real worker saves this in a database."
+  - line: 15
+    note: "The queue gives job 41 again. Still only two emails go out."
+practice_scenario:
+  domain: a video site
+  story:
+    label: illustrative
+    text: |-
+      People upload videos, and a worker makes a small version of each one. In the evening many videos come at the same time. You want to see how the line grows and gets shorter again.
+  task: |-
+    `waiting(new_videos, per_minute)` returns a list: how many videos wait at the end of each minute.
+
+    `new_videos` says how many come in each minute. `per_minute` is how many the worker can do in one minute.
+
+    In each minute, first the new videos join the line. Then the worker does as many as it can. The line can never be shorter than 0.
+  function:
+    name: waiting
+    params: [new_videos, per_minute]
+  starter: |-
+    def waiting(new_videos, per_minute):
+        result = []
+        line = 0
+        for new in new_videos:
+            line = line + new - per_minute
+            result.append(line)
+        return result
+  tests:
+  - name: a busy evening
+    args: [[10, 10, 0, 0], 6]
+    expected: [4, 8, 2, 0]
+  - name: the worker is always faster
+    args: [[2, 3, 1], 5]
+    expected: [0, 0, 0]
+  - name: a quiet minute first
+    args: [[0, 8], 5]
+    expected: [0, 3]
+  - name: more than it can do, all the time
+    args: [[10, 10, 10], 5]
+    expected: [5, 10, 15]
+  hints:
+  - What does the starter say after a quiet minute? Can minus 5 videos wait?
+  - A worker with nothing to do can't save the time for later.
+  - 'line = max(0, line + new - per_minute)'
+  solution: |-
+    def waiting(new_videos, per_minute):
+        result = []
+        line = 0
+        for new in new_videos:
+            line = max(0, line + new - per_minute)
+            result.append(line)
+        return result

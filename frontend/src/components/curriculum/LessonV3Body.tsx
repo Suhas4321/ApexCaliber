@@ -6,7 +6,7 @@
  * Learner-psychology rules this file carries out:
  *  - visible progress: every section says "Step n of N";
  *  - guess before you're told: the step-5 visual stays hidden until the learner guesses (or skips);
- *  - a picture beside the text: figures sit to the right on wide screens and under the text on phones;
+ *  - a picture beside the text: small figures sit to the right on wide screens and under the text on phones;
  *  - short asides: "AI engineer must know" sits in its own box;
  *  - curiosity: the interviewer's follow-up hides behind "What they ask next";
  *  - no word left unexplained: the first hard word is underlined and opens its meaning (content/glossary.yaml);
@@ -211,8 +211,8 @@ export function Rich({ text }: { text: string }) {
 /** Text with its picture: right on wide screens, below on phones. */
 function Split({ figure, children }: { figure?: LessonFigure; children: ReactNode }) {
   if (!figure) return <div className="cv-text">{children}</div>
-  // Code needs the full reading width, so it sits under the text rather than beside it.
-  if (figure.kind === 'code' || figure.kind === 'command') return <div className="cv-text">{children}<Figure fig={figure} /></div>
+  // Code and system pictures need the full reading width, so they sit under the text rather than beside it.
+  if (figure.kind === 'code' || figure.kind === 'command' || figure.kind === 'system') return <div className="cv-text">{children}<Figure fig={figure} /></div>
   return (
     <div className="cv-split">
       <div className="cv-text">{children}</div>
