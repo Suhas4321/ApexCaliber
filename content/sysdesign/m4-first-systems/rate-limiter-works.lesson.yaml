@@ -1,0 +1,249 @@
+id: sysdesign-m4-rate-limiter-works
+track: sysdesign
+module: sysdesign-m4
+title: 'Rate limiter, part 1: count on one server'
+summary: Give each person a number of tries per minute. Count them, say "too many" when the number is reached, and start again next minute.
+tier: B
+level: beginner
+fast_track: true
+position: 4
+minutes: 5
+prereqs:
+  - sysdesign-m4-url-shortener-works
+see_also:
+  - backend-m8-rate-limit-algorithms
+as_of: 2026-12
+sources:
+  - title: RFC 6585, section 4, "429 Too Many Requests" (read 23 Dec 2026)
+    url: https://www.rfc-editor.org/rfc/rfc6585.html
+  - title: Stripe, "Scaling your API with rate limiters" (read 23 Dec 2026)
+    url: https://stripe.com/blog/rate-limiters
+question: "Someone writes a small program that tries passwords on your login page, 100 each second. Your server answers every one of them. How do you stop this without stopping real people?"
+idea:
+  text: |-
+    Give each person a limit, for example **5 tries each minute**. A real person rarely needs more. A program that guesses passwords needs thousands.
+
+    A **rate limiter** is the part that counts. For every request it does three things:
+
+    - Find this person's count for this minute.
+    - Below 5? Add one and let the request in.
+    - Already 5? Say no, and say when to try again.
+
+    In the next minute, the count starts at 0 again.
+  figure:
+    kind: code
+    lang: http
+    alt: "HTTP 429 Too Many Requests, with Retry-After 20, which means try again in 20 seconds."
+    caption: The answer when it is too much
+    code: |-
+      HTTP/1.1 429 Too Many Requests
+      Retry-After: 20
+
+      Too many tries. Wait 20 seconds.
+analogy:
+  text: A water tap for a whole street gives each family 5 buckets a day. Someone writes a line on a paper for each bucket. After five lines, you come back tomorrow.
+  breaks: The person at the tap knows your face. A server only sees an account name or a network address, and many people in one office can share one address.
+example:
+  text: |-
+    What do we count by? This choice matters more than the code.
+
+    - **By account:** good after login. One person, one count.
+    - **By network address** (the number your internet connection has): works before login, but a whole school can share one.
+
+    On a login page, use both: a small limit for each account and a bigger one for each address.
+
+    The number **429** is the web's code for "too many requests". `Retry-After` tells the program how many seconds to wait.
+  figure:
+    kind: table
+    alt: "Minute 10:00. Asha has count 2, Ravi has count 5. Ravi's next request gets 429."
+    caption: What the limiter remembers at 10:00:40
+    tables:
+      - title: Counts, limit 5
+        columns: [who, minute, count, next request]
+        rows:
+          - {cells: [asha, '10:00', 2, comes in]}
+          - {cells: [ravi, '10:00', 5, '429, wait 20 s']}
+visual:
+  intro: Ravi's program sends six requests in one minute. Follow the count.
+  figure:
+    kind: system
+    alt: "Requests go to the rate limiter in front of the server. The first five pass. The sixth is stopped with 429 and never reaches the server. In the next minute the count starts again."
+    caption: The limiter stands in front of the server
+    parts:
+      - {id: ravi, type: laptop, label: Ravi, at: [1, 1]}
+      - {id: lim, type: balancer, label: Rate limiter, tag: count 0, at: [2, 1]}
+      - {id: server, type: server, label: Server, at: [3, 1]}
+    links:
+      - {from: ravi, to: lim}
+      - {from: lim, to: server}
+    steps:
+      - say: "Ravi's program sends a request at 10:00:01."
+        moves: [{from: ravi, to: lim, carry: try 1}]
+        set: {lim: {tag: count 1}}
+      - say: "The count is below 5, so it goes to the server."
+        moves: [{from: lim, to: server, carry: try 1}]
+      - say: "Four more come. All of them pass, and the count is now 5."
+        moves: [{from: ravi, to: lim, carry: tries 2 to 5}, {from: lim, to: server}]
+        set: {lim: {tag: count 5}}
+      - say: "Try 6 is stopped here. The server doesn't even see it."
+        moves: [{from: lim, to: ravi, carry: '429'}]
+        set: {lim: {state: busy}}
+      - say: "At 10:01:00 a new minute starts, and the count is 0 again."
+        look: [lim]
+        set: {lim: {tag: count 0, state: ok}}
+  predict:
+    - prompt: "Ravi is blocked. Asha logs in at the same moment. What happens to her?"
+      choices:
+        - She is blocked too
+        - She comes in
+        - She waits until 10:01
+      answer: 1
+      reveal: "Each person has their own count. Ravi's 5 tries say nothing about Asha."
+    - prompt: "The limit is 5 each minute. A program sends 5 tries at 10:00:59 and 5 more at 10:01:01. How many pass?"
+      choices:
+        - '5'
+        - '6'
+        - All 10
+      answer: 2
+      reveal: "The count starts again at 10:01:00. So 10 tries pass in two seconds. For a login page that is still far below 100 each second. When it matters, there is a smoother way, and you find it under \"Go deeper\"."
+real_life:
+  use: |-
+    - **Spot it:** "stop too many requests", "one user must not slow down the others", "each customer may send 100 a minute".
+    - **Think first:** who do you count, how many, for how long, and what does the person see when it is too much?
+    - **Trap:** counting inside the login code. Then the blocked request has already cost you work. Count first, and do the work after.
+  story:
+    label: illustrative
+    text: |-
+      A shop allowed 5 logins a minute for each network address. On the first day of a sale, a college with 400 students shared one address. Five got in each minute.
+
+      The shop changed it: 5 for each account, and 500 for each address.
+engineer_note: 'Say: "I count before any work is done, for each account and for each address. Over the limit I answer 429 with Retry-After."'
+checks:
+  - prompt: "The limit is 3 each minute. Requests come at seconds 5, 10, 20, 50 and 65. Which ones are stopped?"
+    choices:
+      - Only the one at 50
+      - The ones at 50 and 65
+      - None
+    answer: 0
+    explanation: "5, 10 and 20 fill the count. 50 is the fourth, so it is stopped. 65 is in the next minute, where the count is 0 again."
+  - prompt: "Where should the limiter stand?"
+    choices:
+      - After the database
+      - In front of the server's work
+      - In the user's browser
+    answer: 1
+    explanation: "In the browser, a program can skip it. After the database, the work is already done. In front, a stopped request costs nearly nothing."
+deck:
+  - level: core
+    question: "Design a rate limiter for one server."
+    weak: "I block people who send too many requests."
+    s15: "I count requests for each account in each minute. Below the limit, I add one and let it in. At the limit, I answer 429 and say when to try again."
+    s45: 'First I ask who we limit and how much, for example 5 logins a minute for each account. I keep a small table: the account, the minute and a count. A request comes, and I look at the count for this minute. If it is below 5, I add one and let it pass. If it is 5, I answer 429 with Retry-After, so the program knows how long to wait. The check stands in front of the real work, so a blocked request is cheap. The weak point is the edge of a minute, where 10 can pass in two seconds. If that matters, I use a token bucket.'
+    followup:
+      question: "Why not count by network address only?"
+      answer: Many people can share one address, for example a school or an office, and then they block each other. And one attacker can use many addresses. So I count by account when I know it, and use a higher limit for each address.
+resources:
+  - title: ByteMonk, "Rate Limiting, System Design Interview Basics"
+    url: https://www.youtube.com/watch?v=qUydEBZmGvU
+    kind: video
+    level: beginner
+    minutes: 8
+deeper:
+  summary: 'The token bucket: a limit without the hole at the edge of a minute.'
+  minutes: 2
+  text: |-
+    Picture a bucket with 5 coins. Each request takes one coin. No coin, no entry.
+
+    Coins come back slowly, one every 12 seconds, until the bucket is full again. So 5 can come at once, but then only one every 12 seconds. There is no moment where everything starts again, so the trick at 10:00:59 doesn't work.
+
+    You only store two numbers for each person: how many coins, and when you last looked. Stripe writes that it uses this method.
+format: v3.1
+worked_scenario:
+  domain: a login page
+  story:
+    label: illustrative
+    text: |-
+      Ravi's program tries to log in six times in one minute, and once in the next. Asha logs in once.
+
+      Each request is a name and a time in seconds.
+  goal: Let each person in at most 3 times a minute, and count every person alone.
+  code: |-
+    LIMIT = 3
+
+    def allow(counts, who, second):
+        minute = second // 60
+        key = (who, minute)
+        used = counts.get(key, 0)
+        if used >= LIMIT:
+            return False
+        counts[key] = used + 1
+        return True
+
+    def main():
+        counts = {}
+        requests = [("ravi", 1), ("ravi", 2), ("ravi", 3),
+                    ("ravi", 4), ("asha", 5), ("ravi", 61)]
+        answers = []
+        for who, second in requests:
+            ok = allow(counts, who, second)
+            answers.append((who, second, ok))
+        return answers
+  walkthrough:
+    - line: 4
+      note: "Second 1 to 59 give minute 0. Second 61 gives minute 1."
+    - line: 5
+      note: "One count for each person in each minute. This is why Asha and Ravi don't disturb each other."
+    - line: 7
+      note: "The limit is reached. Nothing is added, and no work is done."
+    - line: 9
+      note: "Below the limit: count this one and let it in."
+practice_scenario:
+  domain: a photo booth
+  story:
+    label: illustrative
+    text: |-
+      A photo booth at a school party gives each student two free photos in each hour. Some students run back to the end of the line and take ten.
+
+      The booth has a list of who came, and at which minute of the party.
+  task: |-
+    `photos_given(visits)` gets pairs of `[name, minute]`. Return how many photos the booth gives.
+
+    A student gets at most 2 photos in each hour. Minutes 0 to 59 are the first hour. The starter gives a photo to everyone.
+  function:
+    name: photos_given
+    params: [visits]
+  starter: |-
+    def photos_given(visits):
+        given = 0
+        for name, minute in visits:
+            given += 1
+        return given
+  tests:
+    - name: one student comes three times
+      args: [[[Mina, 1], [Mina, 2], [Mina, 3]]]
+      expected: 2
+    - name: the next hour starts again
+      args: [[[Mina, 1], [Mina, 2], [Mina, 60]]]
+      expected: 3
+    - name: two students have their own counts
+      args: [[[Mina, 1], [Mina, 2], [Jon, 3], [Mina, 4]]]
+      expected: 3
+    - name: nobody came
+      args: [[]]
+      expected: 0
+  hints:
+    - What must the booth remember about each student?
+    - 'Use a dictionary. The key is the name and the hour: `(name, minute // 60)`.'
+    - 'if used >= 2: continue'
+  solution: |-
+    def photos_given(visits):
+        counts = {}
+        given = 0
+        for name, minute in visits:
+            key = (name, minute // 60)
+            used = counts.get(key, 0)
+            if used >= 2:
+                continue
+            counts[key] = used + 1
+            given += 1
+        return given
