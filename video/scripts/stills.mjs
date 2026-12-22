@@ -1,0 +1,14 @@
+// node scripts/stills.mjs 0 3.5 9  ->  out/stills/<seconds>.jpg   (several times of the film, to check it without a full render)
+import { bundle } from '@remotion/bundler'
+import { openBrowser, renderStill, selectComposition } from '@remotion/renderer'
+const browserExecutable = process.env.CHROME ?? '/usr/bin/google-chrome'
+const times = process.argv.slice(2).map(Number)
+const chrome = { browserExecutable, chromeMode: 'chrome-for-testing' }
+const serveUrl = await bundle({ entryPoint: new URL('../src/index.tsx', import.meta.url).pathname })
+const puppeteerInstance = await openBrowser('chrome', chrome)
+const composition = await selectComposition({ serveUrl, id: 'short', puppeteerInstance, ...chrome })
+const todo = [...times]
+await Promise.all([0, 1, 2, 3].map(async () => {
+  for (let t; (t = todo.shift()) !== undefined;) await renderStill({ composition, serveUrl, puppeteerInstance, ...chrome, frame: Math.min(composition.durationInFrames - 1, Math.round(t * composition.fps)), output: `out/stills/${t.toFixed(2).padStart(5, '0')}.jpg`, imageFormat: 'jpeg', jpegQuality: 92, onBrowserLog: (l) => l.type === 'error' && console.log('page error:', l.text.slice(0, 300)) })
+}))
+await puppeteerInstance.close({ silent: true }); process.exit(0)

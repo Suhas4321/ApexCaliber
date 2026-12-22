@@ -1,0 +1,17 @@
+// node scripts/render.mjs [--draft]  ->  out/film.mp4 (high quality master) or out/draft.mp4 (half size)
+import { bundle } from '@remotion/bundler'
+import { renderMedia, selectComposition } from '@remotion/renderer'
+const draft = process.argv.includes('--draft')
+const part = process.argv.find((a) => a.startsWith('--part='))?.slice(7).split('-').map(Number) // seconds, for a quick look
+const chrome = { browserExecutable: process.env.CHROME ?? '/usr/bin/google-chrome', chromeMode: 'chrome-for-testing' }
+const serveUrl = await bundle({ entryPoint: new URL('../src/index.tsx', import.meta.url).pathname })
+const composition = await selectComposition({ serveUrl, id: 'short', ...chrome })
+let last = -1
+await renderMedia({
+  composition, serveUrl, ...chrome, codec: 'h264', muted: true, concurrency: Number(process.env.JOBS ?? 5), scale: draft ? 0.5 : 1, crf: draft ? 18 : 12, x264Preset: draft ? 'veryfast' : 'medium',
+  imageFormat: draft ? 'jpeg' : 'png', frameRange: part ? [part[0] * 60, Math.min(composition.durationInFrames, part[1] * 60) - 1] : null,
+  outputLocation: draft ? 'out/draft.mp4' : 'out/film.mp4',
+  onProgress: ({ progress }) => { const p = Math.floor(progress * 10); if (p > last) console.log(`${(last = p) * 10}%`) },
+  onBrowserLog: (l) => l.type === 'error' && console.log('page error:', l.text.slice(0, 300)),
+})
+process.exit(0)
