@@ -104,7 +104,8 @@ Branch `feat/word-popups` (folder `/home/suhas/Desktop/DSA-words`, cut from `mai
   - Three words added to `content/glossary.yaml` for this track: memory, disk, backup.
 - Checked on a test copy: every picture stepped through at 1270 px and 390 px by a script (no text overlaps, nothing cut off, no sideways scroll), light and dark looked at, Play, keyboard and reduced motion tried. Every solution passes and every starter fails at least one test. All links open; the 12 new videos exist with these titles, but nobody watched them. No real phone.
 - Branch now also holds a merge of `feat/word-popups` (PR #116), so that PR should be merged first.
-- **Next:** pictures of the new System Design track page and the "Try it" box for the owner, then M2 to M7 (40 lessons), then `track.yaml` to go live.
+- 23 Dec, page design: four mockups for the new System Design track page in [`docs/ui/mockups/system-design-page/`](./ui/mockups/system-design-page/): 1 same page with drawings, 2 the growing shop (recommended), 3 picture cards, 4 one road. No app code changed. The progress shown in them is made up.
+- **Waiting for the owner:** pick one of the four. Then build it; then pictures of the "Try it" box, M2 to M7 (40 lessons), and `track.yaml` to go live.
 
 ### 4.66 Python & Data, easy lessons: live on the study site and in `main` (22 Dec)
 
@@ -1322,3 +1323,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · Word pop-ups put live on the study site after the owner said "Put it live": backup made, code fast-forwarded, backend restarted, data compared (nothing changed). Not pushed (§4.68).
 - 23 Dec 2026 · Claude · Word pop-ups pushed and PR #116 opened into `main` after the owner chose "Create PR". Not merged (§4.68).
 - 23 Dec 2026 · Claude · System Design: 12 lessons written (M0 and M1, now 15 of 55) and a new drawn, step-by-step system picture (`kind: system`) in 12 lessons. Not live, not pushed (§4.67).
+- 23 Dec 2026 · Claude · Four mockups for the System Design track page; the owner picks one (§4.67).
