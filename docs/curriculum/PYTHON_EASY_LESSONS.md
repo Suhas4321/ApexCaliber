@@ -1,6 +1,6 @@
 # Python & Data, taught the easy way: plan (22 Dec 2026)
 
-Status: **all 29 lessons written and the live switch built (22 Dec 2026), on branch `feat/python-easy-lessons`.** Not live, not on GitHub. The owner said to go ahead without a separate approval (22 Dec 2026) and reviews the lessons before they go live.
+Status: **all 30 lessons written and the live switch built (22 Dec 2026), on branch `feat/python-easy-lessons`.** Not live, not on GitHub. The owner said to go ahead without a separate approval (22 Dec 2026) and reviews the lessons before they go live.
 
 ## 1. What is wrong today
 
@@ -38,7 +38,8 @@ All code is real Python. The worked example is run and traced line by line, and 
 
 | # | Lesson | Opens with | The rules | Lab |
 |---|---|---|---|---|
-| **M1** | **Python that surprises you** | | | |
+| **M1** | **Python: the basics, and what surprises you** | | | |
+| 0 | `python-basics` | What does a shopping bill program need? | All basics in one short lesson (owner, 22 Dec 2026): variables, lists, `if`, loops, dictionaries, functions | |
 | 1 | `function-arguments` | A function changed your list | The parameter is a second name; changing the object shows outside; giving the name a new object doesn't | |
 | 2 | `default-arguments` | An empty cart already has items | The default is made once; every call shares it; use `None` | `mutability-and-default-args` |
 | 3 | `closures` | Three buttons all do the last thing | A function remembers the name, not the value; it looks when it runs | `python-closures-late-binding` |

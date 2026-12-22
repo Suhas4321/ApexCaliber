@@ -286,7 +286,7 @@ def test_vertical_slice_stories_and_complexity_metadata(client):
     old = {"py-names", "py-functions", "oop-encapsulation", "oop-abstraction", "oop-composition", "oop-polymorphism",
            "pattern-strategy-factory", "pattern-observer-singleton", "pattern-state-command", "pattern-decorator-builder"}
     assert not old & set(all_lesson_ids)
-    assert len([i for i in all_lesson_ids if i.startswith("python-m")]) == 29
+    assert len([i for i in all_lesson_ids if i.startswith("python-m")]) == 30
 
     curriculum_path = Path(__file__).resolve().parents[2] / "content" / "curriculum.json"
     curriculum = json.loads(curriculum_path.read_text())
