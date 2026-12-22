@@ -1,8 +1,10 @@
 # System Design, taught the easy way: plan (22 Dec 2026)
 
-Status: **plan written, two sample lessons written, waiting for the owner's review.** Nothing is live. The current System Design pages are not changed.
+Status: **plan written, three sample lessons written, waiting for the owner's review.** Nothing is live. The current System Design pages are not changed.
 
-Sample to read first: `content/sysdesign/m4-first-systems/` (URL shortener, part 1 and part 2).
+Sample to read first: `content/sysdesign/m4-first-systems/` (URL shortener, parts 1 to 3).
+
+**Changed on 23 Dec 2026.** The owner asked: would a fresher who knows nothing understand the sample? The first version failed. Part 1 used server, database, table, `POST`, `302` and "API" without explaining them, and part 2 taught four new things at once. Both were rewritten, and part 2 became two lessons. The "fresher test" in section 3.6 is now a rule for every lesson.
 
 ## 1. What we have today
 
@@ -58,7 +60,7 @@ The owner's rules of 22 Dec 2026 apply to every lesson: simple to advanced with 
 | Your turn | The same idea in another setting |
 | Deeper | A link to the full lesson in the other track |
 
-### 3.2 A big system, two lessons
+### 3.2 A big system, two lessons (three if part 2 has two new ideas)
 
 **Part 1: a version that works.** One server and one database.
 
@@ -96,9 +98,19 @@ Part 1 alone is already a complete answer to a small version of the question.
 - the core text is over 480 words, or it teaches more than one idea;
 - the learner can't say the idea back in one sentence.
 
-## 4. The lessons (54)
+### 3.6 The fresher test
 
-"Old" is the topic on today's page that the lesson replaces. Its simulator and practice task are kept and linked. **★** marks the short path for someone with an interview soon (20 lessons).
+Before a lesson is shown to the owner, it is read once more as a person who only knows how to use a phone and write a little Python:
+
+1. List every technical word, number code and short form. Each one is explained where it first appears, or in an earlier lesson of the path.
+2. Count the new ideas. More than one means two lessons.
+3. Each sum shows its working, for example 1,000,000 ÷ 100,000 = 10.
+4. Checks and guesses use only words the lesson has explained.
+5. The "weak answer" and the traps don't use product names the learner has not met.
+
+## 4. The lessons (55)
+
+"Old" is the topic on today's page that the lesson replaces. Its simulator and practice task are kept and linked. **★** marks the short path for someone with an interview soon (21 lessons).
 
 ### M0. How the round works (3)
 
@@ -156,11 +168,11 @@ Python classes and design patterns are already taught in Python & Data (modules 
 | `chess` | Every piece moves in its own way, and undo | `lld-08` |
 | `stock-orders` | Best price first, then who came first | `lld-10` |
 
-### M4. First big systems (7)
+### M4. First big systems (8)
 
 | Lesson | Part 1: works | Part 2: grows | Old |
 |---|---|---|---|
-| ★ `url-shortener` (2, **sample written**) | Code, address, one table | Reads break first: cache; clicks go to a queue | `sys-03` |
+| ★ `url-shortener` (3, **sample written**) | Code, address, one table | Part 2: most work is reading, so a cache. Part 3: count clicks later, with a queue | `sys-03` |
 | ★ `rate-limiter` (2) | Count on one server | Many servers, one shared count, and what if it is down | `sys-02` |
 | `unique-ids` (1) | One counter, then ids made on each machine | in the same lesson | `sys-12` |
 | `code-runner` (2) | Run one person's code safely | A thousand runs at 8 PM: queue and workers | `sys-01` |
@@ -194,7 +206,7 @@ A blank round with a timer guide and a marking list. The answer opens only after
 
 ## 5. The short path
 
-20 lessons marked ★, in this order: M0 (3), M1 (5), URL shortener (2), rate limiter (2), news feed (2), M2 (3), then parking lot, Splitwise and movie seats (3).
+21 lessons marked ★, in this order: M0 (3), M1 (5), URL shortener (3), rate limiter (2), news feed (2), M2 (3), then parking lot, Splitwise and movie seats (3).
 
 ## 6. How it looks in the app
 
@@ -239,7 +251,8 @@ One short video for each lesson, checked for title, channel, length and that it 
 | `the-round` | ByteByteGo, "System Design Interview: A Step-By-Step Guide" | 9:53 |
 | `rough-numbers` | ByteByteGo, "Back-Of-The-Envelope Estimation / Capacity Planning" | 8:31 |
 | `url-shortener` part 1 | ByteByteGo, "How Does a URL Shortener Work?" | 6:44 |
-| `url-shortener` part 2 | TechPrep, "Tiny URL - System Design Interview Question (URL shortener)" | 9:38 |
+| `url-shortener` part 2 | ByteByteGo, "Cache Systems Every Developer Should Know" | 5:48 |
+| `url-shortener` part 3 | Hayk Simonyan, "Message Queues in System Design" | 4:30 |
 | `parking-lot` | System Design and Gossip, "Easy to understand design of a Parking Lot in Python…" | 19:13 |
 
 Nobody has watched them yet.
@@ -268,7 +281,7 @@ If a class design round comes first for the owner, step 5 moves before step 4.
 | Question | Default if you don't mind |
 |---|---|
 | Is the sample's style right? | Needs your answer |
-| Two short lessons for each big system? | Yes |
+| Two short lessons for each big system, three when needed? | Yes |
 | Big systems before class design? | Yes |
 | Remove company names until there is a source? | Yes |
 

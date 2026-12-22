@@ -1,0 +1,241 @@
+id: sysdesign-m4-url-shortener-counts
+track: sysdesign
+module: sysdesign-m4
+title: 'URL shortener, part 3: count the clicks'
+summary: Counting on every open makes people wait in line. Answer first, leave a note in a queue, and let a worker count later.
+tier: B
+level: beginner
+position: 3
+minutes: 5
+prereqs:
+  - sysdesign-m4-url-shortener-grows
+see_also:
+  - infra-m3-queue-or-log
+  - backend-m9-background-tasks-202
+  - dbms-m7-locking
+as_of: 2026-12
+sources:
+  - title: 'System Design Primer, "Message queues" (read 23 Dec 2026)'
+    url: https://github.com/donnemartin/system-design-primer#message-queues
+  - title: 'PostgreSQL docs, "Explicit Locking", section 13.3.2 (read 23 Dec 2026)'
+    url: https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS
+
+question: "The shop wants to know how many people opened its link, so you add 1 to a number in the link's row each time. Then the link is shown on television, and opening it becomes very slow. Why?"
+
+idea:
+  text: |-
+    Only **one change at a time** can be made to a row. While one person's +1 is being saved, the next +1 must wait.
+
+    That rule is good. Without it, two people could both read 7 and both save 8, and one click would be lost.
+
+    But now 5,000 people want to change the same row in the same second. They stand in one long line, and they wait for a number they don't even need.
+
+    So change the order: **answer first, count later.**
+  figure:
+    kind: code
+    lang: text
+    caption: 'Count first, or answer first?'
+    alt: "Count first: open, wait for the row, add 1, answer. The person waits. Answer first: open, answer, leave a note. Someone adds the notes later. The person does not wait."
+    code: |-
+      count first
+        open -> wait for the row -> add 1 -> answer
+
+      answer first
+        open -> answer
+                leave a note, and count it later
+
+analogy:
+  text: |-
+    A canteen cashier doesn't add up the day's sales after each customer. They drop the bill in a box and serve the next person. In the evening, someone adds up all the bills.
+  breaks: The cashier counts once a day. Our service counts every few seconds, so the number is only a little late.
+
+example:
+  text: |-
+    The box is called a **queue**. It is a waiting line for small jobs. The server drops in a note such as "sale was opened", and that takes very little time.
+
+    A second program, called a **worker**, takes the notes out and does the counting. Nobody is waiting for it.
+
+    The worker can also take many notes together. If 500 notes are for the same link, it adds 500 once. That is one change to the row and not 500.
+  figure:
+    kind: flow
+    alt: "The server has already answered. It drops a note into the queue. The worker takes many notes together and adds the total to the database."
+    caption: 'Counting happens after the answer'
+    motion: dashes
+    nodes:
+      - {id: server, label: Server, sub: already answered}
+      - {id: queue, label: Queue, sub: notes wait here}
+      - {id: worker, label: Worker, sub: adds them up, accent: true}
+      - {id: database, label: Database, sub: saves the total}
+    edges:
+      - {from: server, to: queue, label: a note}
+      - {from: queue, to: worker, label: 500 notes}
+      - {from: worker, to: database, label: "add 500, once"}
+
+visual:
+  intro: |-
+    Six notes are in the queue. The worker takes them all together.
+  figure:
+    kind: code
+    lang: text
+    caption: 'Six clicks, two changes'
+    alt: "The queue holds sale, sale, menu, sale, sale, menu. The worker adds 4 to sale and 2 to menu."
+    code: |-
+      queue    sale  sale  menu  sale  sale  menu
+
+      worker   sale   add 4
+               menu   add 2
+  predict:
+    - prompt: "The worker stops for 5 minutes. What do people who open links notice?"
+      choices:
+        - "Nothing, links open as usual"
+        - "Links stop opening"
+        - "They land on the wrong page"
+      answer: 0
+      reveal: "The server doesn't wait for the worker. The notes stay in the queue, and the count catches up when the worker is back."
+    - prompt: "During those 5 minutes, the shop looks at its click count. What does it see?"
+      choices:
+        - "Zero"
+        - "The right number"
+        - "A number that is too low for now"
+      answer: 2
+      reveal: "The notes are waiting and not counted yet. That is the price of counting later, and for a click count it is fine."
+
+real_life:
+  use: |-
+    - **Spot it:** work that the person is not waiting for. Counting, sending an email, making a photo smaller.
+    - **Think first:** what must be finished before I answer? Everything else can go into the queue.
+    - **Trap:** putting something in the queue that the person needs now. The long address must come at once, so finding it is not a job for a queue.
+  story:
+    label: illustrative
+    text: |-
+      A college site sent a welcome email while the student waited on the sign-up page. One day the email service was slow, and the page stayed blank for 30 seconds. Many students pressed the button again.
+
+      Now the site saves the student, answers, and leaves the email to a worker.
+
+engineer_note: 'Say: "Opening a link must be fast, but the click count can be a little late. So the server answers first and puts a note in a queue, and a worker adds up many clicks in one change."'
+
+checks:
+  - prompt: "Why did adding 1 on every open make the link slow?"
+    choices:
+      - "The number became too big"
+      - "Everyone had to wait in line to change the same row"
+      - "The cache was empty"
+    answer: 1
+    explanation: "A row can be changed by only one at a time. With thousands of people on one link, the line for that one row gets very long."
+  - prompt: "A person pays for food and must see \"paid\" or \"not paid\" before leaving. Should the server answer before it knows?"
+    choices:
+      - "Yes, everything should go into a queue"
+      - "Yes, if many people are paying"
+      - "No, this person is waiting for exactly this answer"
+    answer: 2
+    explanation: "A queue is for work that nobody is waiting for. The receipt email can go there, but the person needs the result of the payment now."
+
+deck:
+  - level: core
+    question: How do you count clicks without making links slow?
+    weak: "I add 1 in the database each time. The database is fast enough."
+    s15: "The server answers first and drops a note into a queue. A worker takes many notes together and saves the total. The count is a little late, and links stay fast."
+    s45: |-
+      If I add 1 to the link's row on every open, all people who open a popular link must wait for the same row, because only one change at a time is allowed. So I separate the two jobs. The server finds the address and answers. Then it puts a small note in a queue. A worker takes the notes, for example 500 at a time, and adds 500 in one change. If the worker stops, links still open and the notes wait. The cost is that the count is a few seconds late, and for clicks that is fine.
+    followup:
+      question: Can the count be wrong?
+      answer: Yes, a little. Some queues can deliver a note twice, and then one click is counted two times. Some can lose notes if they crash. For a click count that is usually fine. For money I would give each note its own number and check that it is used only once.
+
+resources:
+  - title: 'Hayk Simonyan, "Message Queues in System Design"'
+    url: https://www.youtube.com/watch?v=DYFocSiPOl8
+    kind: video
+    level: beginner
+    minutes: 5
+  - title: 'System Design Primer, "Message queues"'
+    url: https://github.com/donnemartin/system-design-primer#message-queues
+    kind: article
+    level: beginner
+    minutes: 5
+
+deeper:
+  summary: How two clicks can become one, and what to do when the queue only grows.
+  minutes: 1
+  text: |-
+    **How can two clicks become one?** Your code reads 7, adds 1 and saves 8. If two copies of the code do this at the same time, both read 7 and both save 8. The database prevents it when you ask it to do the +1 itself, but then everyone waits in line.
+
+    **What if the queue only grows?** Then notes come in faster than the worker can count them. Let the worker take bigger groups, or start a second worker.
+
+format: v3.1
+worked_scenario:
+  domain: shop links
+  story:
+    label: illustrative
+    text: |-
+      Six clicks come in. We count them in two ways, and also count how often the row in the database is changed.
+
+      A Python list plays the part of the queue.
+  goal: Show that both ways give the same totals, but groups need far fewer changes.
+  code: |-
+    def one_by_one(notes):
+        totals = {}
+        changes = 0
+        for code in notes:
+            totals[code] = totals.get(code, 0) + 1
+            changes += 1
+        return [totals, changes]
+
+    def together(notes):
+        totals = {}
+        for code in notes:
+            totals[code] = totals.get(code, 0) + 1
+        changes = len(totals)
+        return [totals, changes]
+
+    def main():
+        notes = ["sale", "sale", "menu", "sale", "sale", "menu"]
+        return [one_by_one(notes), together(notes)]
+  walkthrough:
+  - line: 6
+    note: "Every click changes a row in the database. Six clicks, six changes."
+  - line: 12
+    note: "The worker adds up on its own paper first. The database is not touched yet."
+  - line: 13
+    note: "One change for each link. Two links, two changes."
+practice_scenario:
+  domain: canteen votes
+  story:
+    label: illustrative
+    text: |-
+      Students vote for tomorrow's lunch. Each vote is a note in a queue. The worker should add them up, but its totals are wrong.
+  task: |-
+    `add_up(votes)` gets a list of dish names, one for each vote. Return a dictionary with the **total for each dish**.
+
+    The starter writes 1 every time, so it forgets the earlier votes.
+  function:
+    name: add_up
+    params: [votes]
+  starter: |-
+    def add_up(votes):
+        totals = {}
+        for dish in votes:
+            totals[dish] = 1
+        return totals
+  tests:
+  - name: two dishes
+    args: [["dosa", "rice", "dosa"]]
+    expected: {"dosa": 2, "rice": 1}
+  - name: everyone wants the same
+    args: [["dosa", "dosa", "dosa", "dosa"]]
+    expected: {"dosa": 4}
+  - name: one vote
+    args: [["rice"]]
+    expected: {"rice": 1}
+  - name: nobody voted yet
+    args: [[]]
+    expected: {}
+  hints:
+  - What should happen when a dish is already in totals?
+  - Take the old total, or 0 if there is none, and add 1.
+  - 'totals[dish] = totals.get(dish, 0) + 1'
+  solution: |-
+    def add_up(votes):
+        totals = {}
+        for dish in votes:
+            totals[dish] = totals.get(dish, 0) + 1
+        return totals
