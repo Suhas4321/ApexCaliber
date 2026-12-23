@@ -1,5 +1,6 @@
 import { type CSSProperties, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { continueRender, delayRender, staticFile } from 'remotion'
+import { calm, follow } from './calm'
 import { SCREEN } from './Computer'
 
 /**
@@ -17,6 +18,7 @@ export function Page({ name, draw, show, style }: { name: string; draw?: (doc: D
       if (!d || d.URL === 'about:blank' || d.readyState !== 'complete') return
       f.removeEventListener('load', done)
       await Promise.all([...d.fonts].map((x) => x.load().catch(() => null)))
+      calm(d)
       setReady(true)
       setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(() => continueRender(handle))), 700)
     }
@@ -24,6 +26,6 @@ export function Page({ name, draw, show, style }: { name: string; draw?: (doc: D
     void done()
     return () => f.removeEventListener('load', done)
   }, [handle])
-  useLayoutEffect(() => { if (ready && show && ref.current?.contentDocument) draw?.(ref.current.contentDocument) })
+  useLayoutEffect(() => { const d = ready && show && ref.current?.contentDocument; if (d) { draw?.(d); follow(d) } })
   return <iframe ref={ref} src={staticFile(`pages/${name}.html`)} title={name} scrolling="no" style={{ position: 'absolute', left: 0, top: 0, width: SCREEN.w, height: SCREEN.h - SCREEN.bar, border: 0, visibility: show ? 'visible' : 'hidden', ...style }} />
 }

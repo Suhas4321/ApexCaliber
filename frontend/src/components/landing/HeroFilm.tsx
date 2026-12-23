@@ -1,58 +1,79 @@
-import { Pause, Play, Volume2, VolumeX } from 'lucide-react'
+import { Pause, Play } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { WatchDemoLabel } from './DemoFilm'
 import './HeroFilm.css'
 
-const FILM = '/video/apexcaliber-short'
-const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+/** What the film shows, from this second on. The times come from the film itself: video/src/Loop.tsx. */
+const LINES: [number, string][] = [
+  [0, 'See your code work, line by line.'], [5.4, 'Every track in one place.'], [8.6, 'Build a system, part by part.'],
+  [13.6, 'DBMS'], [15.8, 'Operating Systems'], [18, 'Networking'], [20.2, 'GenAI'],
+]
+const CARD_MS = 4000
 
-/** The product film (made in /video). Browsers only let a film start by itself without sound, so it loops muted and
- *  "Play with sound" starts it from the beginning with the voice, once. */
-export default function HeroFilm() {
-  const ref = useRef<HTMLVideoElement>(null)
-  const [sound, setSound] = useState(false)
-  const [playing, setPlaying] = useState(false)
-  // Someone who asked for less motion, or who pressed pause, starts the film themselves.
-  const wanted = useRef(!calm())
+/** The short silent film (made in /video). It plays by itself while it is on the screen. At its end the window asks
+ *  "Want to see the full tour?" for a few seconds, then the film starts again. `held`: the long film is open. */
+export default function HeroFilm({ held, onWatch }: { held: boolean; onWatch: () => void }) {
+  const film = useRef<HTMLVideoElement>(null)
+  const card = useRef<HTMLDivElement>(null)
+  // A phone gets its own film with a closer camera.
+  const [phone] = useState(() => window.matchMedia('(max-width: 600px)').matches)
+  // Someone who asked for less motion starts the film themselves.
+  const [wanted, setWanted] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const [visible, setVisible] = useState(false)
+  const [asking, setAsking] = useState(false)
+  const [line, setLine] = useState(LINES[0][1])
+  const src = `/video/apexcaliber-loop${phone ? '-phone' : ''}`
 
-  // Plays while it is on the screen, rests when it is scrolled away.
   useEffect(() => {
-    const film = ref.current
-    if (!film) return
-    const watch = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) film.pause()
-      else if (wanted.current) void film.play().catch(() => undefined)
-    }, { threshold: 0.25 })
-    watch.observe(film)
+    if (!film.current) return
+    const watch = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { threshold: 0.25 })
+    watch.observe(film.current)
     return () => watch.disconnect()
   }, [])
 
-  const toggle = () => {
-    const film = ref.current
-    if (!film) return
-    wanted.current = film.paused
-    if (film.paused) void film.play().catch(() => undefined)
-    else film.pause()
-  }
-  const switchSound = (on: boolean, play: boolean) => {
-    const film = ref.current
-    if (!film) return
-    film.muted = !on
-    setSound(on)
-    if (on) film.currentTime = 0
-    wanted.current = play
-    if (play) void film.play().catch(() => undefined)
-  }
+  useEffect(() => {
+    const video = film.current
+    if (!video) return
+    if (!wanted || !visible || held) { video.pause(); return }
+    if (!asking) {
+      // A browser may refuse to start a film by itself (battery saver): then the button must say "Play".
+      video.play().catch((error: DOMException) => { if (error.name === 'NotAllowedError') setWanted(false) })
+      return
+    }
+    let timer = 0
+    const next = () => {
+      // Never take the button away from under someone's pointer or keyboard.
+      if (card.current?.matches(':hover, :focus-within')) { timer = window.setTimeout(next, 1000); return }
+      video.currentTime = 0
+      setLine(LINES[0][1])
+      setAsking(false)
+    }
+    timer = window.setTimeout(next, CARD_MS)
+    return () => window.clearTimeout(timer)
+  }, [wanted, visible, held, asking])
 
   return (
     <div className="hero-film">
-      <video
-        ref={ref} src={`${FILM}.mp4`} width={1920} height={1080} poster={`${FILM}-poster.jpg`} preload="metadata" playsInline muted={!sound} loop={!sound}
-        aria-label="ApexCaliber in 25 seconds: code runs line by line beside its picture, the learning tracks, a shop system built part by part, and an AI assistant that answers from documents and shows its source."
-        onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => switchSound(false, !calm())}
-      />
-      <div className="hero-film__bar">
-        <button type="button" onClick={toggle}>{playing ? <Pause size={16} aria-hidden /> : <Play size={16} aria-hidden />}{playing ? 'Pause' : 'Play'}</button>
-        <button type="button" onClick={() => switchSound(!sound, true)}>{sound ? <VolumeX size={16} aria-hidden /> : <Volume2 size={16} aria-hidden />}{sound ? 'Sound off' : 'Play with sound'}</button>
+      {/* A click on the film opens the long one too; keyboards and screen readers use the buttons. */}
+      <div className="hero-film__window" onClick={onWatch}>
+        <div className="hero-film__title" aria-hidden><i /><i /><i /><span>ApexCaliber</span></div>
+        <div className="hero-film__screen">
+          <video
+            ref={film} src={`${src}.mp4`} poster={`${src}-poster.jpg`} width={phone ? 1080 : 1920} height={phone ? 760 : 1000} preload="metadata" muted playsInline
+            aria-label="The app at work: code runs line by line beside its picture, all learning tracks, a shop system built part by part, and lessons on databases, operating systems, networking and AI."
+            onTimeUpdate={(event) => { const now = event.currentTarget.currentTime; setLine((LINES.findLast(([at]) => now >= at) ?? LINES[0])[1]) }}
+            onEnded={() => setAsking(true)}
+          />
+          <div ref={card} className="hero-film__card" data-open={asking} inert={!asking}>
+            <p>Want to see the full tour?</p>
+            <button type="button" className="hero-film__watch" onClick={(event) => { event.stopPropagation(); onWatch() }}><WatchDemoLabel /></button>
+          </div>
+        </div>
+      </div>
+      <div className="hero-film__strip">
+        <button type="button" className="hero-film__pause" aria-label={wanted ? 'Pause the film' : 'Play the film'} onClick={() => setWanted(!wanted)}>{wanted ? <Pause size={17} aria-hidden /> : <Play size={17} aria-hidden />}</button>
+        <p className="hero-film__line" aria-hidden>{asking ? '' : line}</p>
+        <button type="button" className="hero-film__watch" onClick={onWatch}><WatchDemoLabel /></button>
       </div>
     </div>
   )

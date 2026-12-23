@@ -13,3 +13,11 @@ export const mix = (a: string, b: string, t: number) => {
   return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(',')})`
 }
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t
+
+/**
+ * Smooth motion. The browser snaps letters, boxes and edges to whole pixels, and in a slow move that looks like shaking.
+ * A turn far too small to see (half a pixel over the whole film) switches the snapping off. Everything that moves needs it.
+ */
+export const FREE = 'rotate(0.035deg)'
+/** The place of something that moves: never left/top, those are whole pixels. */
+export const put = (x: number, y: number) => ({ left: 0, top: 0, transform: `translate(${x}px, ${y}px) ${FREE}`, transformOrigin: '0 0' })

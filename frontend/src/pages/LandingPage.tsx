@@ -1,9 +1,10 @@
-import { ArrowRight, ArrowUpRight, Check, ChevronRight, Menu, X } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Check, Menu, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import ApexCaliberLogo from '../components/ApexCaliberLogo'
 import AccountMenu from '../components/AccountMenu'
 import { BandsShaderBackground } from '../components/BandsShaderBackground'
+import DemoFilm, { WatchDemoLabel } from '../components/landing/DemoFilm'
 import HeroFilm from '../components/landing/HeroFilm'
 import { MethodScrollStack } from '../components/landing/MethodScrollStack'
 import { TracksMagicBento } from '../components/landing/TracksMagicBento'
@@ -28,6 +29,7 @@ const tracks = [
 export default function LandingPage() {
   const { session } = useAuth()
   const [menuOpen, setMenuOpen] = useState(false)
+  const [demoOpen, setDemoOpen] = useState(false)
   const destination = session ? '/home' : signInUrl
 
   useEffect(() => {
@@ -65,13 +67,13 @@ export default function LandingPage() {
             <p className="landing-hero-description">Built for engineering students and graduates who want working intuition, not memorized templates. Start from first principles, inspect live state changes, and verify every solution in code.</p>
             <div className="landing-hero-actions">
               <Link className="landing-button" to={destination}>Start your journey <ArrowRight size={18} /></Link>
-              <a className="landing-text-link" href="#how-it-works">See how learning works <ChevronRight size={18} /></a>
+              <button type="button" className="hero-film__watch is-square" onClick={() => setDemoOpen(true)}><WatchDemoLabel /></button>
             </div>
             <div className="landing-hero-footnote"><span className="landing-footnote-mark"><Check size={13} /></span> Built for the step between “I read it” and “I can solve it.”</div>
           </div>
 
           <div className="landing-demo-wrap">
-            <HeroFilm />
+            <HeroFilm held={demoOpen} onWatch={() => setDemoOpen(true)} />
           </div>
         </div>
       </section>
@@ -84,6 +86,7 @@ export default function LandingPage() {
 
       <section className="landing-close landing-container"><p className="landing-eyebrow">YOUR NEXT STEP</p><h2>Start small.<br /><span>Build real confidence.</span></h2><p>One concept, one trace, one solved problem at a time.</p><Link className="landing-button" to={destination}>Start learning <ArrowRight size={18} /></Link></section>
     </main>
+    <DemoFilm open={demoOpen} onOpenChange={setDemoOpen} destination={destination} />
     <footer className="landing-footer"><div className="landing-container"><ApexCaliberLogo size="sm" /><span>Learn from first principles. Practice toward the interview.</span><span>Illustrations by <a href="https://storyset.com" target="_blank" rel="noreferrer">Storyset</a></span><a href="#landing-main">Back to top ↑</a></div></footer>
   </div>
 }

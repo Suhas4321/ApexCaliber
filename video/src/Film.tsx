@@ -57,61 +57,81 @@ const HOME_SCROLL = 612
 const CARD = { x: 1123, y: 44 + 1064 - HOME_SCROLL, w: 251, h: 359 } // the System Design card, on the screen
 const LESSON_AT = [0, 0.42, 0.78, 1.08, 1.36, 1.64, 1.92, 2.2, 2.46].map((s) => say(3, 0) - 0.15 + s)
 // The recorded run was timed for a 5 s scene; here it starts when the voice says "seeing it work" and goes a little faster.
-const runTime = (t: number) => (t - T.run) / 0.8
+const CUES: Cues = { run: T.run, speed: 0.8, home: T.home, click: T.click, shop: T.shop, lessons: LESSON_AT, tracks: TRACKS.map((k) => k.at) }
 const BARS: BarCam = { k: 0.93, rx: 52, rz: -14, cx: 309, cy: 540 }
 
 const text = (d: Document, f: string, s: string) => { const e = d.querySelector(`[data-f=${f}]`); if (e && e.textContent !== s) e.textContent = s }
 
+/** When things happen, in seconds. `speed`: 1 = the run as it was timed, smaller is faster. */
+export interface Cues { run: number; speed: number; home: number; click: number; shop: number; lessons: number[]; tracks: number[] }
+
+/** The app's pages, one after another, in screen pixels (below the browser bar). Both short films show this. */
+export function Scenes({ t, q, covered = false }: { t: number; q: Cues; covered?: boolean }) {
+  const runTime = (t - q.run) / q.speed, run = runAt(Math.min(runTime, 4.8))
+  const home = go(t, q.home, 0.75, INOUT), open = go(t, q.shop, 0.75, INOUT), track = q.tracks.map((at) => go(t, at, SWAP, INOUT))
+  const on = Object.fromEntries(LESSONS.flatMap((keys, i) => keys.map((k, j) => [k, go(t, q.lessons[i] + j * 0.09, 0.5)])))
+  const done = q.lessons.filter((a) => t >= a + 0.3).length
+
+  return (
+    <>
+      <Page name="work" show={home < 1} draw={(d) => {
+        text(d, 'step', String(run.step)); text(d, 'line', `Line ${run.line}`); text(d, 'cap', CODE[run.line - 1].trim())
+        const vals = d.querySelector('[data-f=vals]')?.nextSibling
+        const s = `height = [${VALUES.join(', ')}] · l = ${Math.round(run.pointers[0].at)} · r = ${Math.round(run.pointers[1].at)}`
+        if (vals) vals.textContent = s
+        const hl = d.querySelector<HTMLElement>('.trace-line-highlight'); if (hl) hl.style.transform = `translateY(${(run.row - 10) * 21}px)`
+        const sl = d.querySelector('[data-f=slider]'), p = ((run.step - 1) / (STEPS - 1)) * 100
+        if (sl) { (sl.children[0].firstElementChild as HTMLElement).style.width = `${p}%`; const knob = sl.children[2] as HTMLElement | undefined; if (knob?.style.left) knob.style.left = `${p}%` }
+      }} style={{ transform: `translateX(${-30 * home}%)`, filter: `brightness(${1 - 0.5 * home})` }} />
+      {home < 1 && <On x={-432 * home} dim={0.5 * home}><Work t={runTime} run={run} /></On>}
+      <Page name="home" show={home > 0 && open < 1} draw={(d) => {
+        d.documentElement.scrollTop = HOME_SCROLL * go(t, q.home + 0.45, 1.05, INOUT)
+        d.querySelectorAll<HTMLElement>('[data-f=card]').forEach((c, i) => {
+          const v = go(t, q.home + 0.6 + (i % 4) * 0.06 + Math.floor(i / 4) * 0.1, 0.55)
+          c.style.transform = `translateY(${(1 - v) * 60}px)`; c.style.opacity = String(v)
+          const art = c.querySelector<HTMLElement>('.ds-track-card__art'); if (art) art.style.filter = 'brightness(1.45) saturate(1.15)'
+          const on = i === 7 ? go(t, q.click - 0.35, 0.2) : 0
+          c.style.boxShadow = on ? `0 0 0 ${2 * on}px #00F59B` : ''
+        })
+      }} style={{ transform: `translateX(${(1 - home) * 100}%)`, filter: open > 0 ? `brightness(${1 - 0.6 * open})` : undefined }} />
+      {home > 0 && open < 1 && t > q.click - 1.2 && <On><Mouse t={t} q={q} /></On>}
+      <Page name="shop" show={open > 0 && track[0] < 1} draw={(d) => {
+        for (const [sel, html] of Object.entries(states[done] as Record<string, string | null>)) { const e = d.querySelector<HTMLElement>(sel); if (e && html && e.dataset.n !== String(done)) { e.innerHTML = html; e.dataset.n = String(done) } }
+      }} style={{ clipPath: open < 1 ? inset(open) : undefined, ...away(track[0]) }} />
+      {open > 0 && track[0] < 1 && <On x={-432 * track[0]} dim={0.5 * track[0]} clip={open < 1 ? inset(open) : undefined}><Shop on={on} pulse={go(t, q.lessons[8] + 0.45, 0.95, linear)} {...SHOP} /></On>}
+      {open > 0 && open < 0.98 && <On><CardEdge v={open} /></On>}
+      {TRACKS.map(({ page, Picture }, i) => {
+        const at = q.tracks[i]
+        const v = track[i], out = track[i + 1] ?? 0, show = v > 0 && out < 1 && !covered, x = (1 - v) * 1440 - 432 * out
+        return (
+          <Fragment key={page}>
+            <Page name={page} show={show} draw={(d) => { const l = d.querySelector<HTMLElement>('[data-f=list]'); if (l) l.scrollTop = Number(l.dataset.y) }} style={{ transform: `translateX(${x}px)`, filter: out ? `brightness(${1 - 0.5 * out})` : undefined}} />
+            {show && <On x={x} dim={0.5 * out}><Stage><Picture p={t - at - 0.2} /></Stage></On>}
+          </Fragment>
+        )
+      })}
+    </>
+  )
+
+  function inset(v: number) {
+    const from = CARD
+    const top = lerp(from.y - 44, 0, v), left = lerp(from.x, 0, v), right = lerp(1440 - from.x - from.w, 0, v), bottom = lerp(900 - from.y - from.h, 0, v)
+    return `inset(${top}px ${right}px ${bottom}px ${left}px round ${16 * (1 - v)}px)`
+  }
+}
+
 export function Film() {
   const t = useCurrentFrame() / useVideoConfig().fps
   const cam = camAt(t)
-  const run = runAt(Math.min(runTime(t), 4.8))
-  const slide = (at: number) => go(t, at, 0.75, INOUT)
-  const home = slide(T.home), open = go(t, T.shop, 0.75, INOUT), track = TRACKS.map((k) => go(t, k.at, SWAP, INOUT)), logo = go(t, T.logo, 0.45, linear)
+  const home = go(t, T.home, 0.75, INOUT), open = go(t, T.shop, 0.75, INOUT), track = TRACKS.map((k) => go(t, k.at, SWAP, INOUT)), logo = go(t, T.logo, 0.45, linear)
   const scrim = Math.min(1, Math.max(0, (cam.z - 0.95) * 3))
-  const on = Object.fromEntries(LESSONS.flatMap((keys, i) => keys.map((k, j) => [k, go(t, LESSON_AT[i] + j * 0.09, 0.5)])))
-  const done = LESSON_AT.filter((a) => t >= a + 0.3).length
   const tab = logo > 0.5 ? 'ApexCaliber' : track[0] > 0.5 ? TRACKS[track.filter((v) => v > 0.5).length - 1].tab : open > 0.5 ? 'System Design' : home > 0.5 ? 'Home' : 'Container With Most Water'
 
   return (
     <AbsoluteFill style={{ background: C.bg }}>
       <Backdrop drift={(720 - cam.x) * 0.12} />
       <Computer cam={cam} tab={tab}>
-        <Page name="work" show={home < 1} draw={(d) => {
-          text(d, 'step', String(run.step)); text(d, 'line', `Line ${run.line}`); text(d, 'cap', CODE[run.line - 1].trim())
-          const vals = d.querySelector('[data-f=vals]')?.nextSibling
-          const s = `height = [${VALUES.join(', ')}] · l = ${Math.round(run.pointers[0].at)} · r = ${Math.round(run.pointers[1].at)}`
-          if (vals) vals.textContent = s
-          const hl = d.querySelector<HTMLElement>('.trace-line-highlight'); if (hl) hl.style.transform = `translateY(${(run.row - 10) * 21}px)`
-          const sl = d.querySelector('[data-f=slider]'), p = ((run.step - 1) / (STEPS - 1)) * 100
-          if (sl) { (sl.children[0].firstElementChild as HTMLElement).style.width = `${p}%`; const knob = sl.children[2] as HTMLElement | undefined; if (knob?.style.left) knob.style.left = `${p}%` }
-        }} style={{ transform: `translateX(${-30 * home}%)`, filter: `brightness(${1 - 0.5 * home})` }} />
-        {home < 1 && <On x={-432 * home} dim={0.5 * home}><Work t={runTime(t)} run={run} /></On>}
-        <Page name="home" show={home > 0 && open < 1} draw={(d) => {
-          d.documentElement.scrollTop = HOME_SCROLL * go(t, T.home + 0.45, 1.05, INOUT)
-          d.querySelectorAll<HTMLElement>('[data-f=card]').forEach((c, i) => {
-            const v = go(t, T.home + 0.6 + (i % 4) * 0.06 + Math.floor(i / 4) * 0.1, 0.55)
-            c.style.transform = `translateY(${(1 - v) * 60}px)`; c.style.opacity = String(v)
-            const art = c.querySelector<HTMLElement>('.ds-track-card__art'); if (art) art.style.filter = 'brightness(1.45) saturate(1.15)'
-            const on = i === 7 ? go(t, T.click - 0.35, 0.2) : 0
-            c.style.boxShadow = on ? `0 0 0 ${2 * on}px #00F59B` : ''
-          })
-        }} style={{ transform: `translateX(${(1 - home) * 100}%)`, filter: open > 0 ? `brightness(${1 - 0.6 * open})` : undefined }} />
-        {home > 0 && open < 1 && t > T.click - 1.2 && <On><Mouse t={t} /></On>}
-        <Page name="shop" show={open > 0 && track[0] < 1} draw={(d) => {
-          for (const [sel, html] of Object.entries(states[done] as Record<string, string | null>)) { const e = d.querySelector<HTMLElement>(sel); if (e && html && e.dataset.n !== String(done)) { e.innerHTML = html; e.dataset.n = String(done) } }
-        }} style={{ clipPath: open < 1 ? inset(open) : undefined, ...away(track[0]) }} />
-        {open > 0 && track[0] < 1 && <On x={-432 * track[0]} dim={0.5 * track[0]} clip={open < 1 ? inset(open) : undefined}><Shop on={on} pulse={go(t, LESSON_AT[8] + 0.45, 0.95, linear)} {...SHOP} /></On>}
-        {open > 0 && open < 0.98 && <On><CardEdge v={open} /></On>}
-        {TRACKS.map(({ page, at, Picture }, i) => {
-          const v = track[i], out = track[i + 1] ?? 0, show = v > 0 && out < 1 && logo < 1, x = (1 - v) * 1440 - 432 * out
-          return (
-            <Fragment key={page}>
-              <Page name={page} show={show} draw={(d) => { const l = d.querySelector<HTMLElement>('[data-f=list]'); if (l) l.scrollTop = Number(l.dataset.y) }} style={{ transform: `translateX(${x}px)`, filter: out ? `brightness(${1 - 0.5 * out})` : undefined}} />
-              {show && <On x={x} dim={0.5 * out}><Stage><Picture p={t - at - 0.2} /></Stage></On>}
-            </Fragment>
-          )
-        })}
+        <Scenes t={t} q={CUES} covered={logo >= 1} />
         {t >= T.logo && <On z={3}><EndCard t={t} /></On>}
       </Computer>
       <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 226, opacity: scrim, background: `linear-gradient(transparent, rgba(7,9,8,.95) 27%, ${C.bg} 46%)` }} />
@@ -124,11 +144,6 @@ export function Film() {
     </AbsoluteFill>
   )
 
-  function inset(v: number) {
-    const from = CARD
-    const top = lerp(from.y - 44, 0, v), left = lerp(from.x, 0, v), right = lerp(1440 - from.x - from.w, 0, v), bottom = lerp(900 - from.y - from.h, 0, v)
-    return `inset(${top}px ${right}px ${bottom}px ${left}px round ${16 * (1 - v)}px)`
-  }
 }
 
 /** A moving part drawn on its page, in screen pixels; it slides and dims together with the page. */
@@ -157,9 +172,9 @@ function CardEdge({ v, from = CARD }: { v: number; from?: typeof CARD }) {
   return <div style={{ position: 'absolute', left: lerp(from.x, 0, v), top: lerp(from.y, 44, v), width: lerp(from.w, 1440, v), height: lerp(from.h, 856, v), borderRadius: 16 * (1 - v), border: '2px solid #00F59B', opacity: 1 - v, boxSizing: 'border-box' }} />
 }
 
-function Mouse({ t }: { t: number }) {
-  const m = go(t, T.click - 1.0, 0.85, INOUT)
-  return <Cursor v={hold(t, T.click - 1.1, T.shop + 0.12, 0.2)} x={lerp(985, 1262, m)} y={lerp(560, 706, m) + Math.sin(m * Math.PI) * 26} press={Math.sin(go(t, T.click - 0.1, 0.24, linear) * Math.PI)} ring={go(t, T.click, 0.45)} />
+function Mouse({ t, q }: { t: number; q: Cues }) {
+  const m = go(t, q.click - 1.0, 0.85, INOUT)
+  return <Cursor v={hold(t, q.click - 1.1, q.shop + 0.12, 0.2)} x={lerp(985, 1262, m)} y={lerp(560, 706, m) + Math.sin(m * Math.PI) * 26} press={Math.sin(go(t, q.click - 0.1, 0.24, linear) * Math.PI)} ring={go(t, q.click, 0.45)} />
 }
 
 /** Bars, values and the thread of light between the lit line and the bar it moves. */

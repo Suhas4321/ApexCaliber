@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { C, F } from './theme'
+import { C, F, put } from './theme'
 
 /** One short line under the picture; rises in, leaves upwards. */
 export function Caption({ children, v, out = 0 }: { children: ReactNode; v: number; out?: number }) {
@@ -36,7 +36,7 @@ export function Logo({ size, pop, draw, name }: { size: number; pop: number; dra
 export function Cursor({ x, y, press, ring, v }: { x: number; y: number; press: number; ring: number; v: number }) {
   if (v <= 0) return null
   return (
-    <div style={{ position: 'absolute', left: x, top: y, opacity: v }}>
+    <div style={{ position: 'absolute', ...put(x, y), opacity: v }}>
       {ring > 0 && ring < 1 && <span style={{ position: 'absolute', width: 130 * ring, height: 130 * ring, left: -65 * ring, top: -65 * ring, borderRadius: 999, border: `4px solid ${C.accent}`, opacity: 1 - ring }} />}
       <svg width={54} height={66} viewBox="0 0 27 33" style={{ position: 'absolute', left: -4, top: -4, transformOrigin: '4px 4px', transform: `scale(${1 - 0.16 * press})` }}>
         <path d="M2 2v23.500l6-5.600 4 9.600 4.600-1.900-4-9.400h8.400z" fill="#fff" stroke="#0b0f0d" strokeWidth={2} strokeLinejoin="round" />
