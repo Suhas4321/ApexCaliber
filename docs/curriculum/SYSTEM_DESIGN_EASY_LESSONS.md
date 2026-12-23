@@ -1,6 +1,6 @@
 # System Design, taught the easy way: plan (22 Dec 2026)
 
-Status (23 Dec 2026): **all 55 lessons are written.** The new track page ("The growing shop", the owner's pick) is built. Everything is in pull requests, and nothing is live. Still open: the "Try it" box (the owner picks from pictures) and step 8 of section 9.
+Status (23 Dec 2026): **all 55 lessons are written and live on the study site.** The new track page ("The growing shop", the owner's pick) is built. Still open: the "Try it" box (the owner picks from pictures) and step 8 of section 9.
 
 Sample to read first: `content/sysdesign/m4-first-systems/` (URL shortener, parts 1 to 3).
 
