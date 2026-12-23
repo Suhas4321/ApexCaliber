@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import ApexCaliberLogo from '../components/ApexCaliberLogo'
 import AccountMenu from '../components/AccountMenu'
 import { BandsShaderBackground } from '../components/BandsShaderBackground'
-import HeroTracePlayer from '../components/HeroTracePlayer'
+import HeroFilm from '../components/landing/HeroFilm'
 import { MethodScrollStack } from '../components/landing/MethodScrollStack'
 import { TracksMagicBento } from '../components/landing/TracksMagicBento'
 import { WorkspaceStageshow } from '../components/landing/WorkspaceStageshow'
@@ -70,8 +70,8 @@ export default function LandingPage() {
             <div className="landing-hero-footnote"><span className="landing-footnote-mark"><Check size={13} /></span> Built for the step between “I read it” and “I can solve it.”</div>
           </div>
 
-          <div className="landing-demo-wrap" aria-label="Example of the ApexCaliber learning method">
-            <HeroTracePlayer />
+          <div className="landing-demo-wrap">
+            <HeroFilm />
           </div>
         </div>
       </section>
@@ -84,6 +84,6 @@ export default function LandingPage() {
 
       <section className="landing-close landing-container"><p className="landing-eyebrow">YOUR NEXT STEP</p><h2>Start small.<br /><span>Build real confidence.</span></h2><p>One concept, one trace, one solved problem at a time.</p><Link className="landing-button" to={destination}>Start learning <ArrowRight size={18} /></Link></section>
     </main>
-    <footer className="landing-footer"><div className="landing-container"><ApexCaliberLogo size="sm" /><span>Learn from first principles. Practice toward the interview.</span><a href="#landing-main">Back to top ↑</a></div></footer>
+    <footer className="landing-footer"><div className="landing-container"><ApexCaliberLogo size="sm" /><span>Learn from first principles. Practice toward the interview.</span><span>Illustrations by <a href="https://storyset.com" target="_blank" rel="noreferrer">Storyset</a></span><a href="#landing-main">Back to top ↑</a></div></footer>
   </div>
 }
