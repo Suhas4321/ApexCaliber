@@ -1,56 +1,56 @@
-import { ArrowRight, ArrowUpRight, Check, Menu, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { ArrowRight, ArrowUpRight, Menu, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import ApexCaliberLogo from '../components/ApexCaliberLogo'
 import AccountMenu from '../components/AccountMenu'
 import { BandsShaderBackground } from '../components/BandsShaderBackground'
 import DemoFilm, { WatchDemoLabel } from '../components/landing/DemoFilm'
+import { FillHeading } from '../components/landing/FillText'
 import HeroFilm from '../components/landing/HeroFilm'
-import { MethodScrollStack } from '../components/landing/MethodScrollStack'
-import { TracksMagicBento } from '../components/landing/TracksMagicBento'
-import { WorkspaceStageshow } from '../components/landing/WorkspaceStageshow'
+import LoopDemo from '../components/landing/LoopDemo'
+import OneIdea from '../components/landing/OneIdea'
+import { clamp, mix, smooth, useScrollProgress, useStill } from '../components/landing/scroll'
+import TrackRail from '../components/landing/TrackRail'
 import { useAuth } from '../lib/auth'
 import { signInPath } from '../lib/authNavigation'
 import './LandingPage.css'
 
 const signInUrl = '/sign-in?next=%2Fapp'
 
-const tracks = [
-  { index: '01', title: 'Data structures & algorithms', detail: 'Patterns, problems, and code practice', path: '/home' },
-  { index: '02', title: 'Python & data', detail: 'Language fundamentals to data tools', path: '/tracks/python_data' },
-  { index: '03', title: 'SQL & databases', detail: 'Tables, queries, and storage', path: '/tracks/sql_dbms' },
-  { index: '04', title: 'Operating systems', detail: 'Processes, threads, and coordination', path: '/tracks/os_concurrency' },
-  { index: '05', title: 'Backend & APIs', detail: 'Requests, responses, and services', path: '/tracks/backend_apis' },
-  { index: '06', title: 'Computer networks', detail: 'From DNS to the packets underneath', path: '/tracks/computer_networking' },
-  { index: '07', title: 'AI & retrieval', detail: 'Models, embeddings, and applications', path: '/tracks/ai_resume' },
-  { index: '08', title: 'System design', detail: 'Build a service, then make it scale', path: '/tracks/system-design' },
-]
-
 export default function LandingPage() {
   const { session } = useAuth()
   const [menuOpen, setMenuOpen] = useState(false)
   const [demoOpen, setDemoOpen] = useState(false)
+  const still = useStill()
+  const hero = useRef<HTMLElement>(null)
+  const film = useRef<HTMLDivElement>(null)
   const destination = session ? '/home' : signInUrl
 
   useEffect(() => {
-    document.title = 'ApexCaliber — Learn engineering by building the answer'
+    document.title = 'ApexCaliber — Learn software engineering by seeing it work'
     return () => { document.title = 'ApexCaliber — Your learning workspace' }
   }, [])
 
-  return <div className="landing">
+  // The film leans back at first and stands up as the page scrolls.
+  useScrollProgress(hero, (p) => {
+    if (!film.current) return
+    const up = smooth(clamp(p * 1.9))
+    film.current.style.transform = still ? '' : `perspective(1800px) rotateX(${mix(16, 0, up)}deg) scale(${mix(0.9, 1, up)})`
+  })
+
+  return <div className={still ? 'landing is-still' : 'landing'} id="top">
     <a className="landing-skip" href="#landing-main">Skip to content</a>
     <header className="landing-header">
-      <div className="w-full px-4 sm:px-6 landing-header-inner">
-        <Link to="/" aria-label="ApexCaliber home" className="landing-brand"><ApexCaliberLogo size="md" /></Link>
+      <div className="landing-header-inner">
+        <Link to="/" aria-label="ApexCaliber home" className="landing-brand"><ApexCaliberLogo size="sm" /></Link>
         <nav aria-label="Main navigation" className={menuOpen ? 'landing-nav is-open' : 'landing-nav'}>
           <a href="#how-it-works" onClick={() => setMenuOpen(false)}>How it works</a>
-          <a href="#tracks" onClick={() => setMenuOpen(false)}>Learning tracks</a>
-          <a href="#practice" onClick={() => setMenuOpen(false)}>Inside the workspace</a>
+          <a href="#tracks" onClick={() => setMenuOpen(false)}>Tracks</a>
           <Link to={destination} className="landing-nav-mobile-action" onClick={() => setMenuOpen(false)}>{session ? 'Open my journey' : 'Sign in'} <ArrowRight size={16} /></Link>
         </nav>
         <div className="landing-header-actions">
           <Link to={destination} className="landing-signin">{session ? 'My journey' : 'Sign in'} <ArrowUpRight size={15} /></Link>
-          <Link to={destination} className="landing-button landing-button-small">Start learning <ArrowRight size={16} /></Link>
+          <Link to={destination} className="landing-button landing-button-small">Start learning</Link>
           {session && <AccountMenu className="landing-account" />}
         </div>
         <button className="landing-menu-toggle" type="button" aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={22} /> : <Menu size={22} />}</button>
@@ -58,35 +58,37 @@ export default function LandingPage() {
     </header>
 
     <main id="landing-main">
-      <section className="landing-hero relative w-full" aria-labelledby="landing-title">
-        <BandsShaderBackground className="-top-[77px] h-[calc(75%+77px)]" />
-        <div className="landing-container relative z-[1] flex flex-col items-center">
-          <div className="landing-hero-copy">
-            <p className="landing-eyebrow"><span className="landing-eyebrow-line" /> STRUCTURED ENGINEERING STUDIO</p>
-            <h1 id="landing-title">Engineering fundamentals,<br /><span>traced line by line.</span></h1>
-            <p className="landing-hero-description">Built for engineering students and graduates who want working intuition, not memorized templates. Start from first principles, inspect live state changes, and verify every solution in code.</p>
-            <div className="landing-hero-actions">
-              <Link className="landing-button" to={destination}>Start your journey <ArrowRight size={18} /></Link>
-              <button type="button" className="hero-film__watch is-square" onClick={() => setDemoOpen(true)}><WatchDemoLabel /></button>
-            </div>
-            <div className="landing-hero-footnote"><span className="landing-footnote-mark"><Check size={13} /></span> Built for the step between “I read it” and “I can solve it.”</div>
+      <section className="lp-hero" aria-labelledby="landing-title" ref={hero}>
+        <div className="lp-bands" aria-hidden><BandsShaderBackground className="inset-0 h-full" /></div>
+        <div className="lp-wrap">
+          <h1 id="landing-title">Learn software engineering <span>by seeing it work.</span></h1>
+          <p>Nine tracks, from your first loop to system design. Read the idea, run the code, and watch every line do its job.</p>
+          <div className="lp-hero-actions">
+            <Link className="landing-button" to={destination}>Start learning <ArrowRight size={18} aria-hidden /></Link>
+            <button type="button" className="hero-film__watch is-square" onClick={() => setDemoOpen(true)}><WatchDemoLabel /></button>
           </div>
-
-          <div className="landing-demo-wrap">
-            <HeroFilm held={demoOpen} onWatch={() => setDemoOpen(true)} />
-          </div>
+          <div className="lp-hero-film" ref={film}><HeroFilm held={demoOpen} onWatch={() => setDemoOpen(true)} /></div>
         </div>
       </section>
 
-      <MethodScrollStack destination={destination} />
-
-      <TracksMagicBento tracks={tracks} hasSession={Boolean(session)} signInPath={signInPath} />
-
-      <WorkspaceStageshow destination={destination} />
-
-      <section className="landing-close landing-container"><p className="landing-eyebrow">YOUR NEXT STEP</p><h2>Start small.<br /><span>Build real confidence.</span></h2><p>One concept, one trace, one solved problem at a time.</p><Link className="landing-button" to={destination}>Start learning <ArrowRight size={18} /></Link></section>
+      <LoopDemo still={still} />
+      <TrackRail still={still} linkFor={(path) => (session ? path : signInPath(path))} />
+      <OneIdea still={still} />
     </main>
+
+    <div className="lp-end">
+      <div className="lp-bands" aria-hidden><BandsShaderBackground className="inset-0 h-full" /></div>
+      <section className="lp-wrap">
+        <FillHeading still={still} text={'Stop memorizing.\nStart understanding.'} hot="Start understanding." />
+        <Link className="landing-button" to={destination}>Start learning <ArrowRight size={18} aria-hidden /></Link>
+      </section>
+    </div>
+    <footer className="lp-foot"><div className="lp-wrap">
+      <ApexCaliberLogo size="sm" />
+      <span>Learn software engineering by seeing it work.</span>
+      <span>Illustrations in the app by <a href="https://storyset.com" target="_blank" rel="noreferrer">Storyset</a></span>
+      <a href="#top">Back to top</a>
+    </div></footer>
     <DemoFilm open={demoOpen} onOpenChange={setDemoOpen} destination={destination} />
-    <footer className="landing-footer"><div className="landing-container"><ApexCaliberLogo size="sm" /><span>Learn from first principles. Practice toward the interview.</span><span>Illustrations by <a href="https://storyset.com" target="_blank" rel="noreferrer">Storyset</a></span><a href="#landing-main">Back to top ↑</a></div></footer>
   </div>
 }
