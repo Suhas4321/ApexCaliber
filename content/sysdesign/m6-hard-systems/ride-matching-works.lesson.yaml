@@ -1,0 +1,242 @@
+id: sysdesign-m6-ride-matching-works
+track: sysdesign
+module: sysdesign-m6
+title: 'Ride matching, part 1: find a driver nearby'
+summary: Don't measure the way to every driver in the city. Cut the map into squares, and look only into your own square and the eight around it.
+tier: B
+level: beginner
+position: 3
+minutes: 5
+prereqs:
+  - sysdesign-m1-one-server
+  - sysdesign-m0-rough-numbers
+see_also:
+  - dsa-m3-hash-map-set
+  - dbms-m5-index-types
+as_of: 2026-12
+sources:
+  - title: Redis documentation, "GEOSEARCH" (read 23 Dec 2026)
+    url: https://redis.io/docs/latest/commands/geosearch/
+  - title: Wikipedia, "Geohash" (read in part, 23 Dec 2026)
+    url: https://en.wikipedia.org/wiki/Geohash
+question: "Asha stands at the station and wants a taxi. There are 20,000 drivers in the city, and maybe 10 of them are near her. How do you find these 10 without measuring the way to all 20,000?"
+idea:
+  text: |-
+    Cut the map into **squares**, for example 1 km wide. Each square has a name, and a list of the drivers who are in it now.
+
+    To find a driver:
+
+    - In which square is Asha? That is a quick sum, no search.
+    - Take the drivers from this square **and the 8 squares around it**.
+    - Measure the way only for these few, and sort them.
+
+    From 20,000 drivers, perhaps 30 are left.
+  figure:
+    kind: table
+    alt: "A map of 3 by 4 squares. Asha is in square 2,2. The nine squares around her have 1, 0, 2, 3, 2, 1, 0, 1, 0 drivers."
+    caption: Asha is in the middle. Only these nine squares are read
+    tables:
+      - title: Drivers in each square
+        columns: ['', column 4, column 5, column 6]
+        rows:
+          - {cells: [row 7, 1, 0, 2]}
+          - {cells: [row 8, 3, 2 and Asha, 1]}
+          - {cells: [row 9, 0, 1, 0]}
+analogy:
+  text: You look for a friend at a big festival, and you know they are near the stage. You don't walk past every tent. You look at the stage and the places next to it.
+  breaks: Festival places have fences. Squares on a map don't, so a driver can be 10 metres away and still be in the next square.
+example:
+  text: |-
+    **Why the 8 squares around?** Asha may stand near the edge. The nearest driver is across the street, in the next square. If you look only into her own square, you miss them.
+
+    **The name of a square** is easy to work out. With squares of 1,000 metres, a place 5,300 metres to the right and 8,100 up is in column 5, row 8. Divide and drop the rest.
+
+    **In real life,** you don't build this yourself. Redis has it as a command: "give me the drivers within 2 km of this point". Inside, it uses a similar idea, called **geohash**: a code for each square, and close places mostly have codes that start in the same way.
+  figure:
+    kind: code
+    lang: python
+    alt: "square(5300, 8100) divides both by 1000 and gives 5, 8."
+    caption: From a place to a square
+    code: |-
+      SIZE = 1000   # metres
+
+      def square(x, y):
+          return (x // SIZE, y // SIZE)
+
+      square(5300, 8100)   # (5, 8)
+      square(5990, 8100)   # (5, 8)  same square
+      square(6010, 8100)   # (6, 8)  20 metres on, next square
+visual:
+  intro: Asha asks for a taxi. Follow the request.
+  figure:
+    kind: system
+    alt: "Drivers send their place. The server writes it into the squares. Asha asks, the server reads nine squares, gets six drivers, sorts them, and offers the ride to the nearest."
+    caption: From the place to the nearest driver
+    parts:
+      - {id: asha, type: phone, label: Asha, tag: 'square 5,8', at: [1, 1]}
+      - {id: app, type: server, label: Server, at: [2, 1]}
+      - {id: map, type: cache, label: Squares, at: [2, 2]}
+      - {id: ravi, type: phone, label: 'Ravi, driver', at: [3, 1]}
+    links:
+      - {from: asha, to: app}
+      - {from: app, to: map}
+      - {from: app, to: ravi}
+    steps:
+      - say: "Ravi's phone sends its place every few seconds."
+        moves: [{from: ravi, to: app, carry: I am here}]
+      - say: "The server puts him into his square."
+        moves: [{from: app, to: map, carry: 'ravi in 6,8'}]
+        set: {map: {tag: 'ravi in 6,8'}}
+      - say: "Asha wants a taxi. She is in square 5,8."
+        moves: [{from: asha, to: app, carry: 'taxi?'}]
+      - say: "The server reads her square and the 8 around it."
+        moves: [{from: app, to: map, carry: 9 squares}]
+      - say: "Six drivers come back. Now it measures only these six."
+        moves: [{from: map, to: app, carry: 6 drivers}]
+      - say: "Ravi is the nearest, so he gets the offer."
+        moves: [{from: app, to: ravi, carry: offer}]
+  predict:
+    - prompt: "Asha is in a village. All nine squares are empty. What should the server do?"
+      choices:
+        - Say "no taxi"
+        - Look at the next ring of squares, further out
+        - Show all drivers in the country
+      answer: 1
+      reveal: "Make the area bigger step by step, up to a limit, for example 10 km. Beyond that, no driver wants to come anyway."
+    - prompt: "Squares of 10 km or of 1 km: what is the problem with 10 km in a big city?"
+      choices:
+        - Too many squares
+        - Too many drivers in each square to measure
+        - Nothing
+      answer: 1
+      reveal: "Then nine squares are nearly the whole city. With squares of 10 metres you have the other problem: nearly all of them are empty. Choose the size so that a few squares are enough."
+real_life:
+  use: |-
+    - **Spot it:** "near me". Taxis, restaurants, friends, shops, free bicycles.
+    - **Think first:** do the things move? Restaurants stay, so a normal database with a map index is enough. Taxis move all the time, and part 2 is about that.
+    - **Trap:** sorting by distance as the bird flies only. A driver on the other side of the river is near on the map and far by road.
+  story:
+    label: illustrative
+    text: |-
+      A small app measured the way to all 300 drivers each time. That was quick. In the next city there were 20,000 drivers, and each search took seconds.
+
+      The code had not changed. Only the number of drivers had.
+engineer_note: 'Say: "I cut the map into squares and read only the square of the rider and its neighbours. Then I sort these few by distance."'
+checks:
+  - prompt: "Squares are 500 metres wide. In which square is the place 1,200 and 499?"
+    choices:
+      - 2, 0
+      - 1, 0
+      - 2, 1
+    answer: 0
+    explanation: "1,200 / 500 is 2.4, so column 2. 499 / 500 is less than 1, so row 0."
+  - prompt: "Why isn't it enough to look into the rider's own square?"
+    choices:
+      - It might be too full
+      - The nearest driver can be just across the border of the square
+      - It costs more
+    answer: 1
+    explanation: "Near an edge, the next square is closer than most of your own. So the neighbours always belong to the search."
+deck:
+  - level: core
+    question: "How do you find the nearest drivers for a rider?"
+    weak: "I calculate the distance to every driver and take the smallest."
+    s15: "I cut the map into squares and keep a list of drivers for each square. For a rider, I read their square and the eight around it, measure these few drivers and sort them."
+    s45: Measuring all drivers gets slow in a big city. So I cut the map into squares, for example one kilometre wide. The square of a place is a simple division. For each square I keep the drivers who are in it. When Asha asks, I read her square and the eight neighbours, because the nearest driver may be just across the border. I measure only these drivers and sort them. If there are too few, I look one ring further out, up to a limit. I wouldn't build this by hand. Redis can store places and answer "who is within 2 kilometres", with a similar idea inside. At the end, I ask a map service for the driving time of the best five, because of rivers.
+    followup:
+      question: "The city centre has 500 drivers in one square, the villages have none. Is one size right?"
+      answer: No, one size doesn't fit both. I can use small squares in the centre and big ones outside. A quadtree does that by itself. When a square has too many drivers, it is cut into four smaller ones. It is more work when drivers move, so I start with one size.
+resources:
+  - title: Ultimate System Design, "Designing Location-Based Systems | Geohashing vs Quadtrees"
+    url: https://www.youtube.com/watch?v=ENbivJwB3BY
+    kind: video
+    level: beginner
+    minutes: 8
+format: v3.1
+worked_scenario:
+  domain: a taxi app
+  story:
+    label: illustrative
+    text: |-
+      Four drivers are in the city. Mina is 20 metres away from Asha, but in the next square. Jon is far away.
+
+      We count how many drivers were measured.
+  goal: Find the nearest drivers by reading only nine squares.
+  code: |-
+    SIZE = 1000
+
+    def square(x, y):
+        return (x // SIZE, y // SIZE)
+
+    def fill(drivers):
+        squares = {}
+        for name, (x, y) in drivers.items():
+            squares.setdefault(square(x, y), []).append(name)
+        return squares
+
+    def near(x, y, drivers, squares):
+        col, row = square(x, y)
+        found = []
+        for c in (col - 1, col, col + 1):
+            for r in (row - 1, row, row + 1):
+                found += squares.get((c, r), [])
+
+        def way(name):
+            dx, dy = drivers[name][0] - x, drivers[name][1] - y
+            return round((dx * dx + dy * dy) ** 0.5)
+        return sorted((way(name), name) for name in found)
+
+    def main():
+        drivers = {"ravi": (5200, 8100), "mina": (6010, 8100),
+                   "tom": (5990, 8900), "jon": (19000, 2000)}
+        return near(5990, 8100, drivers, fill(drivers))
+  walkthrough:
+    - line: 4
+      note: "Whole division: from a place to the name of its square."
+    - line: 9
+      note: "Put each driver into the list of their square."
+    - line: 15
+      note: "Three columns and three rows are nine squares."
+    - line: 22
+      note: "Measure only the drivers that were found. Jon is never measured."
+practice_scenario:
+  domain: a lost cat
+  story:
+    label: illustrative
+    text: |-
+      A town has a list of people who look out for lost cats. When a cat is lost, only people near the place should get a message. Now all people in the town get it.
+
+      The map has squares that are 100 metres wide.
+  task: '`helpers(cat, people)` gets the place of the cat as `[x, y]` and a dictionary: name → `[x, y]`. Return the sorted names of all people in the cat''s square or one of the 8 squares around it.'
+  function:
+    name: helpers
+    params: [cat, people]
+  starter: |-
+    def helpers(cat, people):
+        square = (cat[0] // 100, cat[1] // 100)
+        return sorted(name for name, (x, y) in people.items()
+                      if (x // 100, y // 100) == square)
+  tests:
+    - name: just across the border
+      args: [[190, 50], {Asha: [150, 50], Jon: [205, 50]}]
+      expected: [Asha, Jon]
+    - name: two squares away is too far
+      args: [[190, 50], {Mina: [300, 50]}]
+      expected: []
+    - name: the corner counts too
+      args: [[250, 250], {Tom: [310, 310]}]
+      expected: [Tom]
+  hints:
+    - Work out the square of each person.
+    - The columns may differ by at most 1, and the rows too.
+    - abs(x // 100 - col) <= 1 and abs(y // 100 - row) <= 1
+  solution: |-
+    def helpers(cat, people):
+        col, row = cat[0] // 100, cat[1] // 100
+        near = []
+        for name, (x, y) in people.items():
+            cols = abs(x // 100 - col)
+            rows = abs(y // 100 - row)
+            if cols <= 1 and rows <= 1:
+                near.append(name)
+        return sorted(near)

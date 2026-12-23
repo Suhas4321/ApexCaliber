@@ -1,0 +1,247 @@
+id: sysdesign-m3-movie-seats
+track: sysdesign
+module: sysdesign-m3
+title: 'Movie seats: held while you pay'
+summary: Paying takes minutes, and nobody else may take the seat in that time. Hold it for a short time, and let the hold end by itself.
+tier: B
+level: beginner
+fast_track: true
+position: 7
+minutes: 5
+prereqs:
+  - sysdesign-m3-parking-lot
+see_also:
+  - backend-m8-locks-leases-fencing
+  - dbms-m7-locking
+as_of: 2026-12
+sources:
+  - title: Redis documentation, "SET", options NX and EX (looked up 23 Dec 2026)
+    url: https://redis.io/docs/latest/commands/set/
+question: "You pick seat A12 and type in your card number, which takes two minutes. In this time, someone else also picks A12. Who gets the seat, and when do you find out?"
+idea:
+  text: |-
+    In the parking lot, taking a spot was one quick step. Here a **person** is in the middle, and people are slow.
+
+    So a seat has three states, not two:
+
+    - **Free:** anyone can pick it.
+    - **Held:** it is yours for 5 minutes, but not paid yet.
+    - **Booked:** paid. This one never changes back by itself.
+
+    If you close the app, the hold ends after 5 minutes and the seat is free again. Nobody has to clean up.
+  figure:
+    kind: flow
+    alt: "Free goes to held when you pick it. Held goes to booked when you pay. Held goes back to free when the time is over."
+    caption: One seat, three states
+    nodes:
+      - {id: f, label: Free}
+      - {id: h, label: Held, sub: 'by you, 5 minutes', accent: true}
+      - {id: b, label: Booked, sub: paid}
+    edges:
+      - {from: f, to: h, label: you pick it}
+      - {from: h, to: b, label: you pay}
+      - {from: h, to: f, label: time is over}
+analogy:
+  text: In a shoe shop, you ask the seller to keep the last pair while you get money. "Until six o'clock", they say. At six, the shoes go back on the shelf.
+  breaks: A seller may wait a little longer for a friendly face. A program goes by the clock, so show the person how much time is left.
+example:
+  text: |-
+    **What must a seat remember?** Who holds it, and **until when**. There is no timer and no program that wakes up. When someone asks for the seat, we compare the time:
+
+    - No hold, or the hold is over? The seat is free.
+    - Else it is taken.
+
+    When you pay, check again: is the hold still **yours**, and still **running**? You might have been too slow, and someone else may hold it now.
+  figure:
+    kind: table
+    alt: "A12 held by Asha until 10:05. A13 held by Ravi until 09:58, which is over, so it is free. A14 booked by Mina."
+    caption: It is 10:02 now
+    tables:
+      - title: Seats
+        columns: [Seat, Who, Until, Now it is]
+        rows:
+          - {cells: [A12, Asha, '10:05', held]}
+          - {cells: [A13, Ravi, '09:58', free again]}
+          - {cells: [A14, Mina, booked, booked]}
+visual:
+  intro: Asha and Ravi both want A12. Guess what happens when Asha is too slow.
+  figure:
+    kind: table
+    alt: "10:00 Asha picks A12, held until 10:05. 10:01 Ravi picks A12, taken. 10:06 Ravi tries again, held until 10:11. 10:07 Asha pays, refused, because the hold is Ravi's."
+    caption: One seat, two people
+    tables:
+      - title: Seat A12
+        columns: [Time, Who, Does, Answer]
+        rows:
+          - {cells: ['10:00', Asha, picks A12, 'yours until 10:05']}
+          - {cells: ['10:01', Ravi, picks A12, taken]}
+          - {cells: ['10:06', Ravi, picks A12, 'yours until 10:11']}
+          - {cells: ['10:07', Asha, pays, too late]}
+  predict:
+    - prompt: "Asha wants A1, A2 and A3 for her family. A3 was taken a second ago. What should she get?"
+      choices:
+        - A1 and A2
+        - None of them, and a message
+        - All three
+      answer: 1
+      reveal: "A family wants to sit together, so it is all or nothing. Check all three first, and hold them only if all are free. Do this in one step, as in the parking lot."
+    - prompt: "Asha pays at 10:04:59, and the bank answers at 10:05:03. What is a good design?"
+      choices:
+        - Asha loses the seat and the money
+        - Make the hold longer when the payment starts
+        - Give the seat to both
+      answer: 1
+      reveal: "When she presses Pay, add some minutes. If the seat is lost anyway, the money must go back. Say this case yourself, because interviewers like to ask it."
+real_life:
+  use: |-
+    - **Spot it:** a person needs time in the middle of taking something. Seats, hotel rooms, a time at the doctor, the last item in a cart.
+    - **Think first:** how long does a slow person need? Five minutes is fine for paying. One minute makes people angry.
+    - **Trap:** holding a database lock while the person types. Locks are for moments. A hold is a normal row with an end time.
+  story:
+    label: illustrative
+    text: |-
+      A small cinema marked a seat as "taken" when someone opened the payment page. Many people closed the page. On Friday the hall looked full, and 30 seats were empty.
+
+      With an end time on each hold, those seats came back after 5 minutes.
+engineer_note: 'Say: "A seat is free, held until a time, or booked. When you pay, I check that the hold is still yours and still running."'
+checks:
+  - prompt: "A hold ended at 10:05. Who has to set the seat to free?"
+    choices:
+      - A program that runs every minute
+      - Nobody. The next person who asks sees that the time is over
+      - The person who held it
+    answer: 1
+    explanation: "The end time is stored with the hold. Comparing it with the clock is enough. A cleaning program is nice for old rows, but nothing depends on it."
+  - prompt: "Why check the hold again when the person pays?"
+    choices:
+      - The price may be different
+      - The hold may be over, and the seat may be someone else's
+      - To be polite
+    answer: 1
+    explanation: "Between picking and paying, minutes have passed. What was true at the start may not be true now."
+deck:
+  - level: core
+    question: "Two people pick the same cinema seat. How does your design handle it?"
+    weak: "I mark the seat as booked when the first person clicks on it."
+    s15: "The first person gets a hold with an end time, for example 5 minutes. The other one sees \"taken\". Paying turns the hold into a booking, and only if it is still theirs."
+    s45: 'A seat has three states: free, held and booked. When Asha picks A12, I look and hold in one step, so two people can''t both get it. The hold has her name and an end time, five minutes from now. If she leaves, nothing has to be cleaned up, because the next person sees that the time is over. When she pays, I check again that the hold is hers and still running, and then I set it to booked. For several seats it is all or nothing. I don''t keep a database lock while she types, because that would block others for minutes. When the payment starts, I make the hold a bit longer.'
+    followup:
+      question: "How do you do \"look and hold\" with many servers?"
+      answer: The servers must ask one shared place. In the database, I update the row only where the seat is free or its hold is over, and look at how many rows changed. One row means I got it, zero means someone else did. A shared cache with "set only if it isn't there" works too.
+resources:
+  - title: InfraWithDipankar, "Seat Locking Architecture, BookMyShow System Design"
+    url: https://www.youtube.com/watch?v=QnHq-jcoy8Q
+    kind: video
+    level: beginner
+    minutes: 10
+format: v3.1
+worked_scenario:
+  domain: a cinema hall
+  story:
+    label: illustrative
+    text: |-
+      Time is a number of minutes that we pass in, so the test doesn't have to wait.
+
+      Asha holds A12 at minute 0. Ravi tries at 1 and at 6. Asha pays at 7, which is too late.
+  goal: Hold a seat for 5 minutes, and book it only if the hold is still yours.
+  code: |-
+    HOLD = 5
+
+    class Hall:
+        def __init__(self):
+            self.holds = {}
+            self.booked = {}
+
+        def is_free(self, seat, now):
+            if seat in self.booked:
+                return False
+            who, until = self.holds.get(seat, (None, -1))
+            return now >= until
+
+        def hold(self, seat, who, now):
+            if not self.is_free(seat, now):
+                return "taken"
+            self.holds[seat] = (who, now + HOLD)
+            return "held"
+
+        def pay(self, seat, who, now):
+            holder, until = self.holds.get(seat, (None, -1))
+            if holder != who or now >= until:
+                return "too late"
+            self.booked[seat] = who
+            return "booked"
+
+    def main():
+        hall = Hall()
+        a = "A12"
+        return [hall.hold(a, "asha", 0), hall.hold(a, "ravi", 1),
+                hall.hold(a, "ravi", 6), hall.pay(a, "asha", 7),
+                hall.pay(a, "ravi", 8)]
+  walkthrough:
+    - line: 12
+      note: "No timer. We only compare the clock with the end of the hold."
+    - line: 17
+      note: "Who holds it, and until when."
+    - line: 22
+      note: "Two questions before paying: is it still mine, and is it still running?"
+    - line: 24
+      note: "Paid. From now on, no clock can take it away."
+practice_scenario:
+  domain: a library that keeps books
+  story:
+    label: illustrative
+    text: |-
+      A library keeps a book at the counter for you for 2 days. If you don't come, the next person can have it.
+
+      Sometimes people come after five days and are surprised.
+  task: |-
+    `pick_up(events)` gets events like `["keep", "Mina", 0]` and `["come", "Mina", 1]`: what, who and which day. It is all about one book.
+
+    A keep works if nobody has a running one. A come works if the keep is theirs and less than 2 days old.
+
+    Return `"ok"` or `"no"` for each. The starter forgets the 2 days.
+  function:
+    name: pick_up
+    params: [events]
+  starter: |-
+    def pick_up(events):
+        holder = None
+        out = []
+        for what, who, day in events:
+            if what == "keep" and holder is None:
+                holder = who
+                out.append("ok")
+            else:
+                out.append("ok" if holder == who else "no")
+        return out
+  tests:
+    - name: she comes in time
+      args: [[[keep, Mina, 0], [come, Mina, 1]]]
+      expected: [ok, ok]
+    - name: she comes too late
+      args: [[[keep, Mina, 0], [come, Mina, 5]]]
+      expected: [ok, 'no']
+    - name: after two days another person can keep it
+      args: [[[keep, Mina, 0], [keep, Jon, 1], [keep, Jon, 2]]]
+      expected: [ok, 'no', ok]
+    - name: someone else can't pick it up
+      args: [[[keep, Mina, 0], [come, Jon, 1]]]
+      expected: [ok, 'no']
+  hints:
+    - Store the day until which the book is kept.
+    - running = day < until. A new keep needs `not running`.
+    - 'if what == "keep": works when not running. Else: works when running and holder == who.'
+  solution: |-
+    def pick_up(events):
+        holder, until = None, -1
+        out = []
+        for what, who, day in events:
+            running = day < until
+            if what == "keep":
+                ok = not running
+                if ok:
+                    holder, until = who, day + 2
+            else:
+                ok = running and holder == who
+            out.append("ok" if ok else "no")
+        return out

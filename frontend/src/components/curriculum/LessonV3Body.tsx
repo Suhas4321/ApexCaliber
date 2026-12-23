@@ -6,20 +6,25 @@
  * Learner-psychology rules this file carries out:
  *  - visible progress: every section says "Step n of N";
  *  - guess before you're told: the step-5 visual stays hidden until the learner guesses (or skips);
- *  - a picture beside the text: figures sit to the right on wide screens and under the text on phones;
+ *  - a picture beside the text: small figures sit to the right on wide screens and under the text on phones;
  *  - short asides: "AI engineer must know" sits in its own box;
  *  - curiosity: the interviewer's follow-up hides behind "What they ask next";
+ *  - no word left unexplained: the first hard word is underlined and opens its meaning (content/glossary.yaml);
  *  - few choices: at most 2 go-deeper links, at the end; "Go deeper" is collapsed and optional.
  */
 import * as Accordion from '@radix-ui/react-accordion'
 import * as Tabs from '@radix-ui/react-tabs'
 import { BookOpen, ChevronDown, ExternalLink, Lightbulb, PlayCircle, Star, Wrench } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { api } from '../../api/client'
 import type { AnnotatedExampleView, InterviewCard, LessonFigure, LessonV3Content, Predict, Resource } from '../../api/learningTypes'
 import DocsDrawer from '../lab/DocsDrawer'
 import { LifecycleStrip } from '../lab/LifecycleStrip'
 import ChoiceGroup from '../learn/ChoiceGroup'
+import { needsFullWidth } from '../../lib/figureRoom'
+import { planWords, splitBlocks, type GlossaryWord } from '../../lib/glossary'
 import InlineCodeText from '../ui/InlineCodeText'
+import { WordPlanContext } from '../ui/WordPlanContext'
 import { Figure } from './Figures'
 import AttentionSimulator, { type AttentionConfig } from './AttentionSimulator'
 import RetrievalPipelineSimulator, { type RetrievalConfig } from './RetrievalPipelineSimulator'
@@ -67,8 +72,11 @@ export default function LessonV3Body({
   onDocsOpened?: () => void
 }) {
   const steps = v3Sections(c)
+  const glossary = useGlossary()
+  const words = useMemo(() => planWords(c, lessonId, glossary), [c, lessonId, glossary])
 
   return (
+    <WordPlanContext value={words}>
     <div className="cv-lesson">
       <p className="cv-meta">
         <span className="cv-chip">{LEVEL_LABEL[c.level]}</span>
@@ -154,7 +162,22 @@ export default function LessonV3Body({
         {c.deeper && <Deeper deeper={c.deeper} />}
       </Step>
     </div>
+    </WordPlanContext>
   )
+}
+
+let glossaryRequest: Promise<GlossaryWord[]> | undefined
+
+/** The word list, asked for once per visit. A lesson reads fine without it, so a failure only means no underlines. */
+function useGlossary(): GlossaryWord[] {
+  const [glossary, setGlossary] = useState<GlossaryWord[]>([])
+  useEffect(() => {
+    let live = true
+    glossaryRequest ??= api.glossary()
+    glossaryRequest.then((list) => { if (live) setGlossary(list) }, () => { glossaryRequest = undefined })
+    return () => { live = false }
+  }, [])
+  return glossary
 }
 
 function formatAsOf(v: string) {
@@ -179,13 +202,9 @@ function Step({ id, steps, children }: { id: string; steps: [string, string][]; 
 export function Rich({ text }: { text: string }) {
   return (
     <div className="ds-prose cv-prose">
-      {text.trim().split(/\n\s*\n/).map((block, i) => {
-        const lines = block.split('\n')
-        if (lines.every((l) => /^\s*- /.test(l))) {
-          return <ul key={i} className="cv-bullets">{lines.map((l, j) => <li key={j}><InlineCodeText text={l.replace(/^\s*- /, '')} /></li>)}</ul>
-        }
-        return <p key={i}><InlineCodeText text={block.replace(/\n/g, ' ')} /></p>
-      })}
+      {splitBlocks(text).map((block, i) => block.list
+        ? <ul key={i} className="cv-bullets">{block.items.map((item, j) => <li key={j}><InlineCodeText text={item} /></li>)}</ul>
+        : <p key={i}><InlineCodeText text={block.items[0]} /></p>)}
     </div>
   )
 }
@@ -193,8 +212,7 @@ export function Rich({ text }: { text: string }) {
 /** Text with its picture: right on wide screens, below on phones. */
 function Split({ figure, children }: { figure?: LessonFigure; children: ReactNode }) {
   if (!figure) return <div className="cv-text">{children}</div>
-  // Code needs the full reading width, so it sits under the text rather than beside it.
-  if (figure.kind === 'code' || figure.kind === 'command') return <div className="cv-text">{children}<Figure fig={figure} /></div>
+  if (needsFullWidth(figure)) return <div className="cv-text">{children}<Figure fig={figure} /></div>
   return (
     <div className="cv-split">
       <div className="cv-text">{children}</div>

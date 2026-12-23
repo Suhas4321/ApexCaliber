@@ -23,7 +23,7 @@ Fourth version, 23 Dec. The owner liked everything up to System Design, but not 
 | 19-21 | And GenAI, to help your customers. | An AI helper joins the shop, looks up order 62 and answers | GenAI |
 | 21-25 | ApexCaliber. Learn software engineering by seeing it work. | Camera pulls back, logo and line on the laptop | |
 
-Pages are frozen copies of the running app (test account, throwaway database). Numbers in the bars come from a recorded run (`video/src/data/container.json`). The four inside pictures and the AI helper are drawn for the film (`video/src/Inside.tsx`); they show ideas those tracks teach, not screens of the app. What else differs from the app is in `video/README.md`. **The System Design page is from `feat/system-design-class-problems`, not in `main` yet.**
+Pages are frozen copies of the running app (test account, throwaway database). Numbers in the bars come from a recorded run (`video/src/data/container.json`). The four inside pictures and the AI helper are drawn for the film (`video/src/Inside.tsx`); they show ideas those tracks teach, not screens of the app. What else differs from the app is in `video/README.md`. The System Design page was captured from `feat/system-design-class-problems` (38 lessons), so parts 6 to 8 still say "Soon" in small print; all 55 lessons are written now.
 
 Owner's direction: a tour. Track list, DSA, type and run, error, pass, two ways to trace, story cards, lessons, GenAI, one good-looking new picture. Zoom in and out, inside a MacBook-like laptop, edited like a professional made it. Captions now, voiceover maybe later. The app goes public later. Installing is approved.
 

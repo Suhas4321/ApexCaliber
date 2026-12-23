@@ -385,7 +385,111 @@ class SchemaFigure(Strict):
         return self
 
 
-Figure = Annotated[FlowFigure | VectorFigure | TokenFigure | BarsFigure | CodeFigure | CommandFigure | TableFigure | SchemaFigure,
+# ── System pictures (23 Dec 2026): the parts of a system drawn as small models, and one request followed step by step. ──
+
+SystemState = Literal["ok", "busy", "down"]
+MAX_SYSTEM_WORDS = 130  # all steps of one picture together: the picture shows, the words only point
+
+
+class SystemPart(Strict):
+    id: str = Field(pattern=r"^[a-z0-9-]+$")
+    type: Literal["phone", "laptop", "server", "balancer", "database", "cache", "queue", "worker", "storage", "edge", "service"]
+    label: str = Field(max_length=16)
+    tag: str | None = Field(default=None, max_length=18)  # what it holds or does right now, under the label
+    at: tuple[Annotated[int, Field(ge=1, le=4)], Annotated[int, Field(ge=1, le=3)]]  # column, row; phones swap the two
+    crowd: bool = False  # many of them (phones)
+    fill: int | None = Field(default=None, ge=0, le=5)  # cards in a cache, tickets in a queue
+    state: SystemState = "ok"
+    appears: int = Field(default=1, ge=1)  # the step in which it joins the picture
+
+    @model_validator(mode="after")
+    def _fill(self):
+        if self.fill is not None and self.type not in ("cache", "queue"):
+            raise ValueError(f"system part {self.id!r}: only a cache or a queue has a fill")
+        return self
+
+
+class SystemLink(Strict):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    source: str = Field(alias="from")
+    target: str = Field(alias="to")
+    later: bool = False  # dashed: this happens after the person has the answer
+
+
+class SystemMove(Strict):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    source: str = Field(alias="from")
+    target: str = Field(alias="to")
+    carry: str | None = Field(default=None, max_length=16)  # the words on the message
+
+
+class SystemChange(Strict):
+    state: SystemState | None = None
+    tag: str | None = Field(default=None, max_length=18)  # "" goes back to no tag
+    fill: int | None = Field(default=None, ge=0, le=5)
+
+
+class SystemStep(Strict):
+    say: str = Field(min_length=1, max_length=150)
+    moves: list[SystemMove] = Field(default_factory=list, max_length=3)  # these travel at the same time
+    look: list[str] = Field(default_factory=list)  # parts to light up without a move
+    set: dict[str, SystemChange] = Field(default_factory=dict)  # stays until a later step changes it
+
+
+class SystemFigure(Strict):
+    """A system drawn as recognisable parts on a small grid. The reader steps through it.
+    Shape says what a part is; colour only says what is happening (moving, busy, not working)."""
+    kind: Literal["system"]
+    alt: str
+    caption: str | None = None
+    parts: list[SystemPart] = Field(min_length=2, max_length=8)
+    links: list[SystemLink] = Field(min_length=1)
+    steps: list[SystemStep] = Field(default_factory=list, max_length=7)
+
+    @model_validator(mode="after")
+    def _drawable(self):
+        by_id = {p.id: p for p in self.parts}
+        if len(by_id) != len(self.parts):
+            raise ValueError("system picture: duplicate part id")
+        cells = {p.at: p.id for p in self.parts}
+        if len(cells) != len(self.parts):
+            raise ValueError("system picture: two parts stand in the same place")
+        joined = set()
+        for l in self.links:
+            if l.source not in by_id or l.target not in by_id or l.source == l.target:
+                raise ValueError(f"system link {l.source}->{l.target} needs two known parts")
+            joined |= {(l.source, l.target), (l.target, l.source)}
+            (c1, r1), (c2, r2) = by_id[l.source].at, by_id[l.target].at
+            between = ([(c, r1) for c in range(min(c1, c2) + 1, max(c1, c2))] if r1 == r2
+                       else [(c1, r) for r in range(min(r1, r2) + 1, max(r1, r2))] if c1 == c2 else [])
+            hit = [cells[c] for c in between if c in cells]
+            if hit:
+                raise ValueError(f"system link {l.source}->{l.target} runs through {hit[0]!r}")
+        for i, s in enumerate(self.steps, 1):
+            here = {p.id for p in self.parts if p.appears <= i}
+            for m in s.moves:
+                if (m.source, m.target) not in joined:
+                    raise ValueError(f"system step {i}: no link between {m.source} and {m.target}")
+            used = {m.source for m in s.moves} | {m.target for m in s.moves} | set(s.look) | set(s.set)
+            if used - set(by_id):
+                raise ValueError(f"system step {i} names unknown part(s) {sorted(used - set(by_id))}")
+            if used - here:
+                raise ValueError(f"system step {i} uses {sorted(used - here)} before it appears")
+            for pid, change in s.set.items():
+                if change.fill is not None and by_id[pid].type not in ("cache", "queue"):
+                    raise ValueError(f"system step {i}: {pid!r} has no fill")
+            if sentences(s.say) > 2:
+                raise ValueError(f"system step {i}: at most 2 sentences")
+        late = [p.id for p in self.parts if p.appears > max(1, len(self.steps))]
+        if late:
+            raise ValueError(f"system part(s) {late} appear after the last step")
+        total = sum(words(s.say) for s in self.steps)
+        if total > MAX_SYSTEM_WORDS:
+            raise ValueError(f"system picture: the steps have {total} words (max {MAX_SYSTEM_WORDS})")
+        return self
+
+
+Figure = Annotated[FlowFigure | SystemFigure | VectorFigure | TokenFigure | BarsFigure | CodeFigure | CommandFigure | TableFigure | SchemaFigure,
                    Field(discriminator="kind")]
 
 

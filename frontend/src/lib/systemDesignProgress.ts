@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { accessToken, currentStudentId, hostedAuthEnabled } from './auth'
 
 export const SYSTEM_DESIGN_STORAGE_KEY = 'pf_sysdesign_completed_v1'
-export const SYSTEM_DESIGN_TOTAL_ASSIGNMENTS = 27
+/** 5 class rules + 12 class design problems + 12 big systems (checked in tests/systemDesignCourse.test.mjs). */
+export const SYSTEM_DESIGN_TOTAL_ASSIGNMENTS = 29
 export const SYSTEM_DESIGN_PROGRESS_EVENT = 'pf_sysdesign_progress_updated'
 
 function storageKey() {

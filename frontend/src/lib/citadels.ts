@@ -23,6 +23,7 @@ const CITADEL_ICONS: Record<string, string> = {
   ai_resume: 'sparkles',
   computer_networking: 'globe',
   infra_messaging: 'server',
+  system_design: 'network',
   interview_prep: 'compass',
 }
 
@@ -47,6 +48,7 @@ export const PEAK_ACCENTS_DARK: Record<string, string> = {
   ai_resume: '#00FF88',
   computer_networking: '#00FF88',
   infra_messaging: '#00FF88',
+  system_design: '#00FF88',
   interview_prep: '#00FF88',
 }
 
@@ -59,6 +61,7 @@ export const PEAK_ACCENTS_LIGHT: Record<string, string> = {
   ai_resume: '#047857',
   computer_networking: '#047857',
   infra_messaging: '#047857',
+  system_design: '#047857',
   interview_prep: '#047857',
 }
 
@@ -124,8 +127,8 @@ const STUDIO_TRACK_DEFINITIONS: Array<{ id: string; title?: string; to?: string;
     id: 'system_design',
     title: 'System Design',
     to: '/tracks/system-design',
-    tag: 'SOLID · LLD · HLD',
-    blurb: 'SOLID boundaries, OOP domain labs (LLD), and fault-tolerant distributed scale (HLD).',
+    tag: 'Building blocks · Classes · Big systems',
+    blurb: 'One small shop app grows, one part at a time. Then you design big systems and classes the same way.',
   },
   {
     id: 'python_data',

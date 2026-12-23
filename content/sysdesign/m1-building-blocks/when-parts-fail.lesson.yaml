@@ -1,0 +1,250 @@
+id: sysdesign-m1-when-parts-fail
+track: sysdesign
+module: sysdesign-m1
+title: 'When a part fails: keep the shop open'
+summary: One slow part can stop everything. Four rules help - don't wait forever, try again carefully, stop calling for a while, say no early.
+tier: B
+level: beginner
+position: 9
+minutes: 6
+prereqs:
+  - sysdesign-m1-more-servers
+see_also:
+  - backend-m8-timeouts-retries-backoff
+  - backend-m8-idempotency-keys
+as_of: 2026-12
+sources:
+  - title: 'AWS Builders'' Library, "Timeouts, retries, and backoff with jitter" (read in part, 23 Dec 2026)'
+    url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+  - title: 'AWS Builders'' Library, "Using load shedding to avoid overload" (read in part, 23 Dec 2026)'
+    url: https://aws.amazon.com/builders-library/using-load-shedding-to-avoid-overload/
+  - title: 'Martin Fowler, "CircuitBreaker" (read in part, 23 Dec 2026)'
+    url: https://martinfowler.com/bliki/CircuitBreaker.html
+
+question: "The payment company gets slow, and each answer takes 60 seconds. Soon the menu of your shop is slow too, but the menu has nothing to do with payments. Why?"
+
+idea:
+  text: |-
+    A server can do only so many things at once, say 100. Each payment that waits holds one of these places. When all 100 are waiting, nobody is left for the menu.
+
+    So a slow part can be worse than a broken one. Four rules help:
+
+    - **Rule 1: Don't wait forever.** Give up after a set time, for example 2 seconds. This is a **timeout**.
+    - **Rule 2: Try again carefully.** Once or twice, with a longer wait each time.
+    - **Rule 3: Stop calling for a while** after many failures. This is a **circuit breaker**.
+    - **Rule 4: Say no early.** When you are full, refuse some requests at once, so the others get good answers. This is **load shedding**.
+  figure:
+    kind: bars
+    unit: plain
+    alt: "With a wait of 60 seconds, 5 payments each second hold 300 places. With a timeout of 2 seconds, they hold 10."
+    caption: 'Places held by 5 payments each second. The server has only 100.'
+    bars:
+      - {label: Wait 60 seconds, value: 300}
+      - {label: Wait 2 seconds, value: 10}
+
+analogy:
+  text: |-
+    A shop has five people. All five call the same supplier, and all hear "please hold the line". Customers stand at the counter, and nobody serves them.
+  breaks: A person gets tired and hangs up. A program waits as long as you told it to, and sometimes nobody told it anything.
+
+example:
+  text: |-
+    Rule 2 can also hurt. If 100 payments each second fail, and each one tries three times, the sick company gets 300 calls each second. That keeps it sick.
+
+    And there is a worse problem: **no answer doesn't mean "not done".** Maybe the payment worked, and only the answer was lost. Then a second try charges the customer twice.
+
+    So send the same order number with every try. The payment company sees "41 again" and doesn't charge a second time. This number is called an **idempotency key**.
+
+visual:
+  intro: |-
+    Two people use the shop: one pays, the other only reads the menu.
+  figure:
+    kind: system
+    alt: "Payments wait for a slow payment company until all places of the server are taken, and the menu gets slow too. With a timeout the places become free. After many failures the server stops calling and says pay at the counter. Later one test call works and payments are back."
+    caption: 'One slow part, and how the shop stays open'
+    parts:
+      - {id: payer, type: phone, label: Person who pays, at: [1, 1]}
+      - {id: reader, type: phone, label: Menu reader, at: [1, 2]}
+      - {id: server, type: server, label: Shop server, tag: 100 places, at: [2, 1]}
+      - {id: pay, type: service, label: Payment company, at: [3, 1]}
+    links:
+      - {from: payer, to: server}
+      - {from: reader, to: server}
+      - {from: server, to: pay}
+    steps:
+      - say: "Someone pays, and the server calls the payment company. The answer takes 60 seconds."
+        moves: [{from: server, to: pay, carry: pay ₹20}]
+        set: {pay: {state: busy, tag: very slow}}
+      - say: "More people pay. Soon all 100 places of the server are waiting."
+        moves: [{from: payer, to: server, carry: pay}]
+        set: {server: {state: busy, tag: all places wait}}
+      - say: "Now someone wants only the menu. There is no free place, so they wait too."
+        moves: [{from: reader, to: server, carry: menu}]
+      - say: "Rule 1: the server gives up after 2 seconds. The places are free again, and the menu works."
+        moves: [{from: server, to: reader, carry: the menu}]
+        set: {server: {state: ok, tag: places are free}}
+      - say: "Rule 3: after many failures it stops calling. It says at once what still works."
+        moves: [{from: server, to: payer, carry: pay with cash}]
+        set: {pay: {state: down, tag: not called}}
+      - say: "After 30 seconds, it lets one call through as a test. It works, so payments are back."
+        moves: [{from: server, to: pay, carry: one test}]
+        set: {pay: {state: ok, tag: works again}}
+  predict:
+    - prompt: "You called the payment company and got no answer in 2 seconds. Did the customer pay?"
+      choices:
+        - "No, there was no answer"
+        - "Yes, for sure"
+        - "You can't know"
+      answer: 2
+      reveal: "The payment may have worked, and only the answer was late. So show \"we are checking\", ask again with the same order number, and never just charge again."
+
+real_life:
+  use: |-
+    - **Spot it:** your server calls something outside: payments, emails, maps.
+    - **Think first:** what can still work without this part? The menu can. Paying in the shop can.
+    - **Trap:** trying again without a limit. A thousand servers that all try again at the same second are like an attack. Add a small random wait.
+  story:
+    label: illustrative
+    text: |-
+      A shop had no time limit for its payment calls. When the payment company got slow, the whole shop was down for an hour, also for people who only wanted to look.
+
+      Two numbers were missing in the code: how long to wait, and how often to try.
+
+engineer_note: 'Say: "Every call to another service has a time limit and a small number of tries, always with the same key. If it keeps failing, I stop calling for a while and show what still works."'
+
+checks:
+  - prompt: "Why can a slow part be worse than a broken one?"
+    choices:
+      - "It costs more money"
+      - "A broken part says no at once, but a slow part holds your places while you wait"
+      - "Slow parts can't be repaired"
+    answer: 1
+    explanation: "A quick \"no\" frees the place at once. A slow answer keeps it for 60 seconds, until no place is left for the others."
+  - prompt: "The server is full. Why refuse some requests at once?"
+    choices:
+      - "So the ones it accepts get a good answer in time"
+      - "To make people angry"
+      - "Because the database is full"
+    answer: 0
+    explanation: "If it accepts all of them, all are too slow and nobody gets a useful answer. It is better to serve many people well and tell the rest \"please try again soon\"."
+
+deck:
+  - level: core
+    question: A service you depend on gets slow. How do you protect your system?
+    weak: "I try again until it works."
+    s15: "I set a time limit for each call, try again once or twice with a growing wait, and stop calling for a while if it keeps failing. The rest of the app goes on."
+    s45: |-
+      The danger is waiting. Each call that waits holds a place in my server, and when all places are taken, even the menu is slow. So each call gets a time limit. I try again only once or twice, with a longer and slightly random wait, and only if doing it twice is safe. For a payment, I send the same key each time, so the customer isn't charged twice. If many calls fail, a circuit breaker stops the calls for a while, and the app shows what still works, for example paying in the shop. After some time it lets one call through as a test. And if my own server is full, it refuses some requests early, so the others are quick.
+    followup:
+      question: How long should the time limit be?
+      answer: I look at how long normal answers take. If 99 of 100 come within 500 ms, a limit of about 1 to 2 seconds is a good start. Too short stops good calls, too long holds my places.
+
+resources:
+  - title: 'ByteMonk, "Circuit Breaker Pattern in Microservices"'
+    url: https://www.youtube.com/watch?v=dJI2saoM5_k
+    kind: video
+    level: beginner
+    minutes: 10
+  - title: 'AWS Builders'' Library, "Timeouts, retries, and backoff with jitter"'
+    url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+    kind: article
+    level: builder
+    minutes: 15
+
+deeper:
+  summary: Why the wait should be a little random, and how to give each part its own places.
+  minutes: 2
+  text: |-
+    **A growing wait.** Wait 1 second, then 2, then 4. The sick service gets more and more time to recover. The name is **backoff**.
+
+    **A little random.** If a thousand servers fail at the same moment and all wait exactly 1 second, they all come back together. So each one adds a small random time. The name is **jitter**.
+
+    **Own places for each part.** Say payments may use at most 20 of the 100 places. Then even without a time limit, 80 places are left for the rest. The name is **bulkhead**, after the walls in a ship: a hole fills one room with water, not the whole ship.
+
+    **Which requests do you refuse first?** Not all are equal. Refuse a "you may also like" list before you refuse a payment.
+
+format: v3.1
+worked_scenario:
+  domain: tea payments
+  story:
+    label: illustrative
+    text: |-
+      The server calls the payment company. After 3 failures in a row it stops calling for 30 seconds. Then it tries again.
+
+      The numbers are seconds on a clock, and `works` says if the company is fine at that moment.
+  goal: See the calls stop, and come back.
+  code: |-
+    def call(state, now, works):
+        if now < state["closed_until"]:
+            return "not called"
+        if works:
+            state["failures"] = 0
+            return "paid"
+        state["failures"] += 1
+        if state["failures"] >= 3:
+            state["closed_until"] = now + 30
+        return "failed"
+
+    def main():
+        state = {"failures": 0, "closed_until": 0}
+        moments = [(1, False), (2, False), (3, False),
+                   (4, True), (20, True), (33, True), (34, True)]
+        return [call(state, now, ok) for now, ok in moments]
+  walkthrough:
+  - line: 2
+    note: "We stopped calling. Answer at once, without waiting."
+  - line: 5
+    note: "One good answer, and the counter starts again."
+  - line: 9
+    note: "Three failures. No calls until second 33."
+  - line: 15
+    note: "At second 4 the company works again, but we don't know that yet. The call at 33 is the test."
+practice_scenario:
+  domain: concert tickets
+  story:
+    label: illustrative
+    text: |-
+      A ticket site gets full when a famous band plays. It can work on a fixed number of requests at once. Buying is more important than looking around, so the last places are only for buying.
+  task: |-
+    `answer(busy, places, kind)` returns `"come in"` or `"try later"`.
+
+    `busy` is how many places are taken now. `places` is how many there are. `kind` is `"buy"` or `"look"`.
+
+    - All places are taken: try later, for everybody.
+    - 80 out of 100 or more are taken: only `"buy"` may come in.
+    - Otherwise: come in.
+  function:
+    name: answer
+    params: [busy, places, kind]
+  starter: |-
+    def answer(busy, places, kind):
+        if busy > places:
+            return "try later"
+        return "come in"
+  tests:
+  - name: a quiet day
+    args: [10, 100, "look"]
+    expected: "come in"
+  - name: nearly full, someone looks around
+    args: [80, 100, "look"]
+    expected: "try later"
+  - name: nearly full, someone buys
+    args: [95, 100, "buy"]
+    expected: "come in"
+  - name: completely full
+    args: [100, 100, "buy"]
+    expected: "try later"
+  - name: a smaller server
+    args: [40, 50, "look"]
+    expected: "try later"
+  hints:
+  - 100 of 100 places are taken. Is there room for one more?
+  - 80 of 100 is the same as 40 of 50. Compare busy * 100 with places * 80.
+  - 'First check busy >= places. Then check the 80 percent, only for "look".'
+  solution: |-
+    def answer(busy, places, kind):
+        if busy >= places:
+            return "try later"
+        if kind == "look" and busy * 100 >= places * 80:
+            return "try later"
+        return "come in"

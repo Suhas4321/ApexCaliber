@@ -79,7 +79,7 @@ export default function SystemDesignPage() {
     focusAfterDrawerSelection.current = drawerOpen
     const slug = topicSlug(next)
     const step = readStoredStep(slug)
-    navigate(slug ? `/tracks/system-design/${slug}${step > 1 ? `?step=${step}` : ''}` : '/tracks/system-design')
+    navigate(slug ? `/tracks/system-design/${slug}${step > 1 ? `?step=${step}` : ''}` : '/tracks/system-design/topics')
     setDrawerOpen(false)
   }
 

@@ -1,0 +1,239 @@
+id: sysdesign-m6-payments-grows
+track: sysdesign
+module: sysdesign-m6
+title: 'Payments, part 2: the bank answers late'
+summary: No answer doesn't mean "refused". Keep the payment open, ask the bank again, and compare both books every day.
+tier: B
+level: beginner
+position: 2
+minutes: 6
+prereqs:
+  - sysdesign-m6-payments-works
+  - sysdesign-m1-queue
+see_also:
+  - dbms-m11-event-sourcing-cqrs-ledger
+  - backend-m9-transactional-outbox
+as_of: 2026-12
+sources:
+  - title: Stripe documentation, "Receive Stripe events in your webhook endpoint" (read in part, 23 Dec 2026)
+    url: https://docs.stripe.com/webhooks
+  - title: Wikipedia, "Double-entry bookkeeping" (read in part, 23 Dec 2026)
+    url: https://en.wikipedia.org/wiki/Double-entry_bookkeeping
+question: "Your server asks the bank for ₹500 and waits 10 seconds. No answer comes. Do you tell Asha \"paid\" or \"not paid\"?"
+idea:
+  text: |-
+    Neither, because you **don't know**. Maybe the bank never got the request. Maybe it took the money, and only the answer was lost.
+
+    So a payment needs one more state: **unknown**. Asha sees "We are checking your payment", and the server finds out the truth in three ways:
+
+    - **Ask again** with the same key. The bank gives the old answer or does it now, but never twice.
+    - **Listen:** many banks send a message when a payment is done.
+    - **Compare** your list with the bank's list, every day.
+  figure:
+    kind: flow
+    alt: "Started goes to paid, refused or unknown. Unknown goes to paid or refused after checking."
+    caption: Unknown is a real state, not an error
+    nodes:
+      - {id: s, label: Started}
+      - {id: u, label: Unknown, sub: no answer in time, accent: true}
+      - {id: p, label: Paid}
+      - {id: r, label: Refused}
+    edges:
+      - {from: s, to: p, label: ok}
+      - {from: s, to: u, label: no answer}
+      - {from: s, to: r, label: 'no'}
+      - {from: u, to: p, label: checked}
+      - {from: u, to: r, label: checked}
+analogy:
+  text: 'You send a letter with money to a friend and hear nothing. You don''t send the money again, and you don''t take it off your list. You call and ask: "Did it arrive?"'
+  breaks: A friend can say "I don't remember". A bank finds the payment by its key, as long as you sent one.
+example:
+  text: |-
+    **Never change a sum, add a line.** If you only store "balance: 4,500", you can't see how it got there. So keep a **ledger**, a list where lines are only added. Each payment makes **two lines**: ₹500 out of one account, ₹500 into another.
+
+    All lines together are always **0**. If not, something is wrong, and you know it on the same day.
+
+    A refund is not a deleted line. It is two new lines in the other direction.
+
+    **Each night** you get the bank's list and compare: which payment is only in our book, and which is only in theirs? This is called **reconciliation**.
+  figure:
+    kind: table
+    alt: "Payment 41: asha minus 500, shop plus 500. Refund 41: shop minus 500, asha plus 500. The sum is 0."
+    caption: Two lines for each move, and the sum is 0
+    tables:
+      - title: Ledger
+        columns: [what, account, rupees]
+        rows:
+          - {cells: [payment 41, asha, '-500']}
+          - {cells: [payment 41, shop, '+500']}
+          - {cells: [refund 41, shop, '-500']}
+          - {cells: [refund 41, asha, '+500']}
+visual:
+  intro: The bank doesn't answer in time. Follow the payment until the truth is known.
+  figure:
+    kind: system
+    alt: "The server asks the bank. The bank takes the money but the answer is lost. The server marks the payment unknown and puts a check into the queue. A worker asks the bank again with the same key and gets paid."
+    caption: From unknown to paid
+    parts:
+      - {id: asha, type: phone, label: Asha, at: [1, 1]}
+      - {id: pay, type: server, label: Payment server, at: [2, 1]}
+      - {id: bank, type: service, label: Bank, at: [3, 1]}
+      - {id: db, type: database, label: Payments, tag: started, at: [1, 2]}
+      - {id: q, type: queue, label: To check, fill: 0, at: [2, 2]}
+      - {id: w, type: worker, label: Worker, at: [3, 2]}
+    links:
+      - {from: asha, to: pay}
+      - {from: pay, to: bank}
+      - {from: pay, to: db}
+      - {from: pay, to: q}
+      - {from: q, to: w}
+      - {from: w, to: bank}
+    steps:
+      - say: "The server asks the bank to take ₹500."
+        moves: [{from: pay, to: bank, carry: '₹500, k-7f3'}]
+        set: {bank: {tag: 500 taken}}
+      - say: "The money is taken, but the answer gets lost. After 10 seconds the server stops waiting."
+        look: [pay]
+      - say: "It marks the payment unknown and plans a check."
+        moves: [{from: pay, to: db, carry: unknown}, {from: pay, to: q, carry: check}]
+        set: {db: {tag: unknown}, q: {fill: 1}}
+      - say: "Asha sees the honest answer."
+        moves: [{from: pay, to: asha, carry: checking}]
+        set: {asha: {tag: we are checking}}
+      - say: "A minute later, a worker takes the job and asks with the same key."
+        moves: [{from: q, to: w, carry: k-7f3}, {from: w, to: bank, carry: 'k-7f3?'}]
+        set: {q: {fill: 0}}
+      - say: "The bank knows the key: paid. It takes nothing again."
+        moves: [{from: bank, to: w, carry: paid}]
+        set: {db: {tag: paid}}
+      - say: "Asha gets a message."
+        moves: [{from: pay, to: asha, carry: paid}]
+        set: {asha: {tag: paid}}
+  predict:
+    - prompt: "The bank's message \"payment done\" comes twice. What must your server do?"
+      choices:
+        - Add ₹500 twice
+        - See that this payment is already paid, and change nothing
+        - Send the money back
+      answer: 1
+      reveal: "Such messages can come twice or in another order. So handling them must be idempotent, too: the key says which payment it is."
+    - prompt: "At night, the bank's list has a payment of ₹80 that isn't in your book. What do you do?"
+      choices:
+        - Ignore it
+        - 'Look into it: money was taken, and you don''t know why'
+        - Delete it at the bank
+      answer: 1
+      reveal: "This is the worst case, because a customer paid and got nothing. The comparison finds it before the customer calls. A person decides, or a rule gives the money back."
+real_life:
+  use: |-
+    - **Spot it:** you ask another company, and no answer comes. This is true for payments, bookings and deliveries.
+    - **Think first:** what does the person see while you don't know? "We are checking" is better than a wrong answer.
+    - **Trap:** treating a timeout as "refused" and asking the customer to pay again. That is how double charges happen, in spite of the keys.
+  story:
+    label: illustrative
+    text: |-
+      A ticket shop treated "no answer" as "refused". One evening the bank was slow, and people paid again, some three times with new keys.
+
+      The next morning, the comparison with the bank's list showed every payment that was too many. They could give the money back before anyone called.
+engineer_note: 'Say: "A timeout means unknown, not refused. I ask again with the same key, and I compare my ledger with the bank''s list each day."'
+checks:
+  - prompt: "The ledger's lines add up to -500. What does that tell you?"
+    choices:
+      - The shop earned money
+      - One side of a move is missing
+      - Nothing
+    answer: 1
+    explanation: "Each move has two lines that cancel each other. If the sum isn't 0, one line was never written. In a good design, both lines are written in one database transaction."
+  - prompt: "A customer gets a refund. What changes in the ledger?"
+    choices:
+      - The old lines are deleted
+      - The old lines are set to 0
+      - Two new lines are added
+    answer: 2
+    explanation: "The payment did happen, and so did the refund. Someone who looks in a year can see both."
+deck:
+  - level: tradeoff
+    question: "The bank doesn't answer. How does your payment system handle it?"
+    weak: "After a timeout I show an error, and the user can try again."
+    s15: "No answer means unknown. I mark the payment as unknown, tell the customer that we are checking, and ask the bank again with the same key. Each day I compare my book with the bank's list."
+    s45: A timeout doesn't mean that the payment failed. The money may be taken. So the payment gets the state "unknown", and the customer sees "we are checking". A job goes into a queue, and a worker asks the bank again with the same key, with longer and longer waits. The bank may also send me a message when it is done. That can come twice, so I first look if the payment is closed already. For the money itself I keep a ledger. Each move has two lines, out of one account and into another, and lines are only added. The sum is always 0. Every night I compare the ledger with the bank's list and look at each difference. That is more work, but no money gets lost silently.
+    followup:
+      question: "How do you tell the warehouse that a payment is done, without losing the message?"
+      answer: The payment and the message must not come apart. So I write "paid" and a row "tell the warehouse" in one database transaction. A worker reads these rows and sends them to the queue. If it stops, the row is still there. The warehouse may get it twice, so it checks the order number.
+resources:
+  - title: 'ZaheerZK, "Payment System Design: Double-Entry Ledger, Idempotency Keys and Reconciliation"'
+    url: https://www.youtube.com/watch?v=TebNWyh32J4
+    kind: video
+    level: builder
+    minutes: 5
+format: v3.1
+worked_scenario:
+  domain: a ticket shop
+  story:
+    label: illustrative
+    text: |-
+      The shop's own book has three payments, and the bank's list has three, too. But they aren't the same ones.
+
+      The nightly comparison finds what is different.
+  goal: Compare the shop's book with the bank's list and sort the differences.
+  code: |-
+    def compare(ours, bank):
+        result = {"fine": [], "bank only": [], "ours only": [],
+                  "other amount": []}
+        for key in sorted(ours.keys() | bank.keys()):
+            if key not in ours:
+                result["bank only"].append(key)
+            elif key not in bank:
+                result["ours only"].append(key)
+            elif ours[key] != bank[key]:
+                result["other amount"].append(key)
+            else:
+                result["fine"].append(key)
+        return result
+
+    def main():
+        ours = {"k1": 500, "k2": 80, "k3": 120}
+        bank = {"k1": 500, "k3": 210, "k4": 60}
+        return compare(ours, bank)
+  walkthrough:
+    - line: 4
+      note: "All keys from both lists, each once."
+    - line: 6
+      note: "Money was taken, but we don't know why. Look at this first."
+    - line: 8
+      note: "We think it is paid, but the bank doesn't. Maybe it comes tomorrow."
+    - line: 9
+      note: "Both know it, but the amounts differ."
+practice_scenario:
+  domain: a class with a shared cash box
+  story:
+    label: illustrative
+    text: A class keeps a list of who gave and who got money. Each move should have two lines that cancel each other. Someone forgot a line, and the box doesn't fit the list.
+  task: '`broken(lines)` gets lines as `[move, person, rupees]`, where rupees is negative for "gave". Return a sorted list of the moves whose lines don''t add up to 0.'
+  function:
+    name: broken
+    params: [lines]
+  starter: |-
+    def broken(lines):
+        total = sum(rupees for move, person, rupees in lines)
+        return [] if total == 0 else ["something"]
+  tests:
+    - name: one line is missing
+      args: [[[m1, Asha, -50], [m1, box, 50], [m2, Jon, -20]]]
+      expected: [m2]
+    - name: two mistakes that hide each other
+      args: [[[m1, Asha, -50], [m2, box, 50]]]
+      expected: [m1, m2]
+    - name: all is fine
+      args: [[[m1, Asha, -50], [m1, box, 50]]]
+      expected: []
+  hints:
+    - Make one sum for each move, not one for all.
+    - sums[move] = sums.get(move, 0) + rupees
+    - Return the moves whose sum isn't 0.
+  solution: |-
+    def broken(lines):
+        sums = {}
+        for move, person, rupees in lines:
+            sums[move] = sums.get(move, 0) + rupees
+        return sorted(m for m, total in sums.items() if total != 0)

@@ -1,0 +1,256 @@
+id: sysdesign-m1-split-data
+track: sysdesign
+module: sysdesign-m1
+title: 'Split the data: when one machine is too small'
+summary: Put a part of the rows on each machine. One rule must say where a row lives, and a bad rule sends everybody to the same machine.
+tier: B
+level: beginner
+position: 5
+minutes: 6
+prereqs:
+  - sysdesign-m1-database-copies
+see_also:
+  - dbms-m8-sharding
+  - dbms-m10-shard-keys-hot-spots
+as_of: 2026-12
+sources:
+  - title: 'System Design Primer, "Sharding" (read 22 Dec 2026)'
+    url: https://github.com/donnemartin/system-design-primer#sharding
+
+question: "The tea shop is in every city now, and its orders don't fit on one database machine any more. That machine also can't save new ones fast enough. More copies don't help, because each copy holds everything, so what now?"
+
+idea:
+  text: |-
+    Split the rows. Each machine keeps only a **part** of the orders. Such a part is called a **shard**.
+
+    Now you need a rule that says where a row lives. Take one column, for example the customer number, and do a small sum: **divide by the number of machines and look at what is left over.**
+
+    With 3 machines: customer 7 → 7 ÷ 3 is 2, and 1 is left over. So all orders of customer 7 live on machine 1. The column you use for the rule is the **shard key**.
+  figure:
+    kind: code
+    lang: text
+    caption: 'What is left over names the machine'
+    alt: "Customer 6 divided by 3 leaves 0, so machine 0. Customer 7 leaves 1, machine 1. Customer 8 leaves 2, machine 2. Customer 9 leaves 0, machine 0 again."
+    code: |-
+      customer   ÷ 3 leaves   machine
+      6          0            0
+      7          1            1
+      8          2            2
+      9          0            0
+
+analogy:
+  text: |-
+    On voting day, a school uses three rooms. Your name tells you which room is yours, so no room has the whole list and nobody waits in the wrong line.
+  breaks: Some first letters are much more common than others, so one room can be full while another is empty. A good shard key avoids that.
+
+example:
+  text: |-
+    What if we take the **city** as the key? Then every order of a big city goes to one machine, while the others have nothing to do. A machine like this is called a **hot spot**.
+
+    Customer numbers spread much better, because there are many of them and nobody orders a thousand teas a day.
+  figure:
+    kind: bars
+    unit: percent
+    alt: "Split by city: the machine with the big city has 70 percent of the orders. Split by customer: each machine has about 33 percent."
+    caption: 'Orders on each of three machines (example numbers)'
+    bars:
+      - {label: 'City: machine 0', value: 70}
+      - {label: 'City: machine 1', value: 20}
+      - {label: 'City: machine 2', value: 10}
+      - {label: 'Customer: 0', value: 34}
+      - {label: 'Customer: 1', value: 33}
+      - {label: 'Customer: 2', value: 33}
+
+visual:
+  intro: |-
+    A good key has a second job: the questions people ask most should need only **one** machine. See which question is easy here, and which one is hard.
+  figure:
+    kind: system
+    alt: "Customer 7 asks for their orders and the server asks only machine 1. The owner asks for all orders of today and the server must ask all three machines. Then machine 2 stops, and only its customers have a problem."
+    caption: 'One easy question and one hard question'
+    parts:
+      - {id: phone, type: phone, label: Customer 7, at: [1, 2]}
+      - {id: server, type: server, label: Server, at: [2, 2]}
+      - {id: m0, type: database, label: Machine 0, tag: '3, 6, 9 …', at: [3, 1]}
+      - {id: m1, type: database, label: Machine 1, tag: '1, 4, 7 …', at: [3, 2]}
+      - {id: m2, type: database, label: Machine 2, tag: '2, 5, 8 …', at: [3, 3]}
+    links:
+      - {from: phone, to: server}
+      - {from: server, to: m0}
+      - {from: server, to: m1}
+      - {from: server, to: m2}
+    steps:
+      - say: "Customer 7 wants to see their orders."
+        moves: [{from: phone, to: server, carry: my orders}]
+      - say: "The server does the sum: 7 ÷ 3 leaves 1. So it asks only machine 1."
+        moves: [{from: server, to: m1, carry: orders of 7}]
+      - say: "Now the owner asks: \"How many orders today?\" Each machine knows only its part, so the server must ask all of them."
+        moves: [{from: server, to: m0}, {from: server, to: m1}, {from: server, to: m2}]
+      - say: "Machine 2 stops, so customers 2, 5 and 8 can't see their orders. Customer 7 notices nothing."
+        look: [m1]
+        set: {m2: {state: down}}
+  predict:
+    - prompt: "There are 3 machines. Where do the orders of customer 8 live?"
+      choices:
+        - "On machine 0"
+        - "On machine 1"
+        - "On machine 2"
+      answer: 2
+      reveal: "8 ÷ 3 is 2, and 2 is left over. So it is machine 2. Every server does the same sum, so all of them find the same machine."
+    - prompt: "You add a fourth machine, so the rule is now \"÷ 4\". Customer 7 lived on machine 1. And now?"
+      choices:
+        - "Still on machine 1"
+        - "On machine 3, so the orders must move"
+        - "On all machines"
+      answer: 1
+      reveal: "7 ÷ 4 is 1, and 3 is left over. Most customers get a new machine, and moving so many rows is slow and risky. \"Go deeper\" shows a better way."
+
+real_life:
+  use: |-
+    - **Spot it:** the data doesn't fit on one machine, or one machine can't **write** fast enough.
+    - **Think first:** which question comes most often? Use its column as the key. "My orders" → customer number.
+    - **Trap:** splitting too early. Try the easy things first: a bigger machine, deleting old rows, a cache, copies for reading.
+  story:
+    label: illustrative
+    text: |-
+      A team split its orders by day. It looked fair, because each day had about the same number.
+
+      But all new orders of today went to one machine. The others only kept old days.
+
+engineer_note: 'Say: "I split orders by customer number, because the most common question is \"my orders\". A question about all customers must ask every machine, so I prepare those numbers in the background."'
+
+checks:
+  - prompt: "What does a shard key do?"
+    choices:
+      - "It locks the database"
+      - "It decides on which machine a row lives"
+      - "It counts the rows"
+    answer: 1
+    explanation: "Each row has a value in this column, and the rule turns the value into a machine. Reading and writing use the same rule."
+  - prompt: "When is splitting the right step?"
+    choices:
+      - "When there is too much data or too much writing for one machine"
+      - "At the start of each project"
+      - "When people read the same menu again and again"
+    answer: 0
+    explanation: "A cache helps with the same menu, and copies help with much reading. Splitting is for size and writing, and it makes many things harder."
+
+deck:
+  - level: core
+    question: Your orders don't fit on one machine. How do you split them?
+    weak: "I put half of the orders on another machine."
+    s15: "I choose a key, for example the customer number. A fixed rule turns it into a machine, so all orders of one customer are together and \"my orders\" asks only one machine."
+    s45: |-
+      First I check if I really need it, because a bigger machine, a cache or read copies are easier. If the data or the writing is too much, I split the rows. The key decides everything. I look at the most common question, which is "my orders", so I take the customer number. A rule turns the number into a machine, and all orders of one customer stay together. The city would be a bad key, because one big city would fill one machine. There is a price: a question about all customers must ask every machine, and adding a machine means moving data. So I plan how to add machines before I start.
+    followup:
+      question: One customer is a big company with a million orders. What now?
+      answer: That one key is hot, and the rule can't fix it. I can give this customer an own machine, or split only this customer again, for example by month.
+
+resources:
+  - title: 'Gaurav Sen, "What is DATABASE SHARDING?"'
+    url: https://www.youtube.com/watch?v=5faMjKuB9bc
+    kind: video
+    level: beginner
+    minutes: 9
+  - title: 'System Design Primer, "Sharding"'
+    url: https://github.com/donnemartin/system-design-primer#sharding
+    kind: article
+    level: builder
+    minutes: 5
+
+deeper:
+  summary: How to add a machine without moving nearly everything.
+  minutes: 2
+  text: |-
+    With "÷ 3" and then "÷ 4", most rows change their machine. Two ways avoid that.
+
+    **Many small boxes.** Don't make 3 parts, make 100 small ones from the start, and keep a list of which machine has which boxes. For a new machine, you move some whole boxes and change the list. The rule "÷ 100" never changes.
+
+    **A ring.** Put the machines on a circle and let each row belong to the next machine on the circle. A new machine takes over only a piece from its neighbour. The name is **consistent hashing**, and a later lesson about a big cache uses it.
+
+    **Text as a key.** You can't divide a name by 3. So a function turns the text into a big number first, always the same number for the same text. That number is called a **hash**.
+
+format: v3.1
+worked_scenario:
+  domain: tea orders
+  story:
+    label: illustrative
+    text: |-
+      Twelve customers have the numbers 0 to 11. The shop goes from 3 machines to 4.
+
+      How many customers must move? Count them with Python. The sign `%` gives what is left over.
+  goal: Compare the simple rule with the rule of 100 small boxes.
+  code: |-
+    def moved(customers, old, new):
+        count = 0
+        for c in customers:
+            if old(c) != new(c):
+                count += 1
+        return count
+
+    def main():
+        customers = range(12)
+        simple = moved(
+            customers, lambda c: c % 3, lambda c: c % 4)
+
+        before = [0, 1, 2] * 4
+        after = [0, 1, 2, 0, 1, 2, 0, 1, 2, 3, 3, 3]
+        boxes = moved(
+            customers, lambda c: before[c], lambda c: after[c])
+        return [simple, boxes]
+  walkthrough:
+  - line: 4
+    note: "Does this customer live on another machine now? Then the rows must move."
+  - line: 11
+    note: "The simple rule: 9 of 12 customers move."
+  - line: 13
+    note: "The list says which machine has which box. Here each customer is one box."
+  - line: 14
+    note: "Only the last three boxes go to the new machine 3. So 3 of 12 move, and not 9."
+practice_scenario:
+  domain: a parcel company
+  story:
+    label: illustrative
+    text: |-
+      A parcel company splits its parcels over some machines. Each parcel has a number, and the rule is: what is left over after dividing by the number of machines.
+
+      The team wants to know if one machine has too much.
+  task: |-
+    `busiest(parcels, machines)` returns a list: the machine with the most parcels, and how many it has.
+
+    `parcels` is a list of numbers. `machines` is how many machines there are.
+
+    If two machines have the same, take the smaller machine number. There is always at least one parcel.
+  function:
+    name: busiest
+    params: [parcels, machines]
+  starter: |-
+    def busiest(parcels, machines):
+        counts = [0] * machines
+        for p in parcels:
+            counts[p % machines] += 1
+        return max(counts)
+  tests:
+  - name: machine 1 has the most
+    args: [[1, 4, 7, 2, 3], 3]
+    expected: [1, 3]
+  - name: all numbers are even, a bad key
+    args: [[2, 4, 6, 8], 2]
+    expected: [0, 4]
+  - name: the same on two machines
+    args: [[0, 1, 3, 4], 3]
+    expected: [0, 2]
+  - name: only one parcel
+    args: [[5], 4]
+    expected: [1, 1]
+  hints:
+  - The starter counts correctly. But it gives only the number, not the machine.
+  - You know the biggest count. At which place in the list is it?
+  - 'counts.index(most) gives the first place with this value'
+  solution: |-
+    def busiest(parcels, machines):
+        counts = [0] * machines
+        for p in parcels:
+            counts[p % machines] += 1
+        most = max(counts)
+        return [counts.index(most), most]

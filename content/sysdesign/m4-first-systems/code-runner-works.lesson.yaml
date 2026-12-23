@@ -1,0 +1,257 @@
+id: sysdesign-m4-code-runner-works
+track: sysdesign
+module: sysdesign-m4
+title: 'Code runner, part 1: run one person''s code safely'
+summary: Code from a stranger can run forever, fill the memory or read your files. Run it in a closed box with limits on time, memory and access.
+tier: B
+level: beginner
+position: 7
+minutes: 5
+prereqs:
+  - sysdesign-m4-url-shortener-works
+see_also:
+  - infra-m1-containers
+  - os-m8-namespaces-cgroups
+  - infra-m2-resource-limits
+as_of: 2026-12
+sources:
+  - title: Linux kernel documentation, "Control Group v2" (read in part, 23 Dec 2026)
+    url: https://docs.kernel.org/admin-guide/cgroup-v2.html
+  - title: Hello Interview, "Design an Online Judge Like LeetCode" (read in part, 23 Dec 2026)
+    url: https://www.hellointerview.com/learn/system-design/problem-breakdowns/leetcode
+question: "You build a site where people write Python and press Run. The first user writes `while True: pass`, which never ends. What happens to your server?"
+idea:
+  text: |-
+    The server runs the code and waits for the end. The end never comes, so this part of the server is stuck. A few more people like that, and the site is down.
+
+    And this is only an accident. A bad person can do more: read your passwords, or delete files.
+
+    So there is one rule: **never run a stranger's code inside your own server program.** Run it in a **closed box**, and give the box limits.
+  figure:
+    kind: table
+    alt: "Four limits of the box: time stops a loop that never ends, memory stops a giant list, no network stops sending data away, own files only stops reading your passwords."
+    caption: What each limit is for
+    tables:
+      - title: Limits of the box
+        columns: [Limit, Example, Stops]
+        rows:
+          - {cells: [Time, 2 seconds, a loop without end]}
+          - {cells: [Memory, 256 MB, a giant list]}
+          - {cells: [Programs, 32 at once, copies of itself]}
+          - {cells: [Network, none, sending data out]}
+          - {cells: [Files, its own only, reading passwords]}
+analogy:
+  text: In a chemistry class, students mix things in a glass cabinet and not on the teacher's desk. If something burns, the cabinet keeps it inside. Afterwards the cabinet is cleaned for the next student.
+  breaks: A teacher can see that something is wrong. The server can't know if code is slow or stuck, so it simply stops it after a fixed time.
+example:
+  text: |-
+    The box is usually a **container**: a program that runs on the same computer, but sees only its own files and gets only the memory and time you allow.
+
+    One run has four steps:
+
+    - Make a new box and put the code in.
+    - Start it, with a clock of 2 seconds.
+    - Take out what it printed, or stop it when the time is over.
+    - Throw the box away.
+
+    Every run gets a new box, so nothing from the last person is left.
+visual:
+  intro: Two people press Run. The first code is fine, the second never ends.
+  figure:
+    kind: system
+    alt: "The browser sends code to the server. The server gives it to the box. Good code prints 42 and the answer goes back. Endless code is stopped after 2 seconds, and the person sees time limit."
+    caption: The server never runs the code itself
+    parts:
+      - {id: asha, type: laptop, label: Asha, at: [1, 1]}
+      - {id: server, type: server, label: Server, at: [2, 1]}
+      - {id: box, type: worker, label: Closed box, tag: empty, at: [3, 1]}
+      - {id: db, type: database, label: Database, tag: results, at: [2, 2]}
+    links:
+      - {from: asha, to: server}
+      - {from: server, to: box}
+      - {from: server, to: db}
+    steps:
+      - say: "Asha sends code that prints 42."
+        moves: [{from: asha, to: server, carry: her code}]
+      - say: "The server puts it into a new box and starts the clock."
+        moves: [{from: server, to: box, carry: run this}]
+        set: {box: {state: busy, tag: 2 s left}}
+      - say: "The box prints 42. The server saves it and answers."
+        moves: [{from: box, to: server, carry: '42'}, {from: server, to: db, carry: result}, {from: server, to: asha, carry: '42'}]
+        set: {box: {state: ok, tag: thrown away}}
+      - say: "Now the code is an endless loop. A new box starts."
+        moves: [{from: server, to: box, carry: run this}]
+        set: {box: {state: busy, tag: 2 s left}}
+      - say: "After 2 seconds the box is stopped from outside. The server was never in danger."
+        moves: [{from: server, to: asha, carry: time limit}]
+        set: {box: {state: down, tag: stopped}}
+  predict:
+    - prompt: "The code asks for 50 GB of memory. The box has a limit of 256 MB. What happens?"
+      choices:
+        - The whole computer gets slow
+        - Only this box is stopped
+        - The box gets 50 GB
+      answer: 1
+      reveal: "The operating system stops the program when it goes over the limit of its box. The other boxes and the server go on."
+    - prompt: "You keep one box and use it for everyone, to save time. What is the problem?"
+      choices:
+        - Nothing, it is faster
+        - One person can leave files for the next one
+        - The clock doesn't work
+      answer: 1
+      reveal: "The next person could read the last one's code, or find a changed Python. If starting a box is too slow, prepare a few new ones early, and still throw each one away."
+real_life:
+  use: |-
+    - **Spot it:** "run code from users", "let customers upload a plugin", "open a file from a stranger".
+    - **Think first:** list what the code could do to you. Time, memory, network, files. Then give each one a limit.
+    - **Trap:** searching the text for bad words like `import os`. There are always other ways to write it. Limit what the box **can** do, not what the text says.
+  story:
+    label: illustrative
+    text: |-
+      A small course site ran homework inside its own server. One student forgot to add 1 in a loop. The site was down for 20 minutes, and nobody knew why.
+
+      Nobody had done anything bad. After that, each homework had its own box and 2 seconds.
+engineer_note: 'Say: "User code runs in its own container with limits on time, memory and programs, without network, and the container is thrown away after one run."'
+checks:
+  - prompt: "Which limit stops `while True: pass`?"
+    choices:
+      - The memory limit
+      - The time limit
+      - The network limit
+    answer: 1
+    explanation: "The loop uses nearly no memory and no network. It only never ends, so the clock has to stop it."
+  - prompt: "Who should stop the code after 2 seconds?"
+    choices:
+      - The code itself
+      - The part outside the box
+      - The user, with a Stop button
+    answer: 1
+    explanation: "Code that is stuck can't look at a clock. And bad code would not want to. So the limit must come from outside."
+deck:
+  - level: core
+    question: "Users send you code. How do you run it safely?"
+    weak: "I check the code for dangerous commands and then run it."
+    s15: "I never run it in my own server. Each run gets a new container with limits on time, memory and programs, and no network. After the run I throw it away."
+    s45: I start with what can go wrong. The code can run forever, take all memory, start thousands of programs, read my files or send data out. So each run gets its own container. It has 2 seconds, 256 MB, at most 32 programs, no network, and it sees only its own small folder. The limits come from the operating system, so the code can't switch them off. The server only sends the code in and reads what was printed. If the time is over, the container is stopped, and the user sees "time limit". Then I throw the container away, so the next user gets a clean one.
+    followup:
+      question: "Is a container safe enough for code from strangers?"
+      answer: A container shares the core of the operating system with other programs. A mistake in that core could let code out. For more safety, people use very small virtual machines, where each run has its own system. They start a little slower. I would say this trade-off and pick by how bad an escape would be.
+resources:
+  - title: 'Gaurav Sen, "System Design: Online Judge for coding contests"'
+    url: https://www.youtube.com/watch?v=eg0nlYcbLpo
+    kind: video
+    level: beginner
+    minutes: 8
+deeper:
+  summary: The names of these limits in Linux, in case the interviewer asks.
+  minutes: 2
+  text: |-
+    Linux can put programs into a group and give the group limits. This is called a **control group**, or cgroup. Three of its settings are the ones we used:
+
+    - `memory.max` is the most memory. If the group can't get below it, the system stops a program in it.
+    - `cpu.max` is how much computing time the group gets in each short period.
+    - `pids.max` is the most programs at once. It stops code that copies itself again and again.
+
+    There is no setting for "stop after 2 seconds". The part outside looks at the clock and stops the box.
+format: v3.1
+worked_scenario:
+  domain: a coding course
+  story:
+    label: illustrative
+    text: |-
+      We can't really run a stranger's code here, so each program is a list of steps, and each step costs one tick of the clock.
+
+      The third program never ends.
+  goal: Run each program with a limit of 5 ticks, and go on with the next one when a program is stopped.
+  code: |-
+    LIMIT = 5
+
+    def good():
+        yield "2"
+        yield "4"
+
+    def slow():
+        for i in range(4):
+            yield ""
+        yield "done"
+
+    def endless():
+        while True:
+            yield ""
+
+    def run_in_box(program):
+        printed = []
+        ticks = 0
+        for text in program():
+            ticks += 1
+            if ticks > LIMIT:
+                return "time limit"
+            if text:
+                printed.append(text)
+        return printed
+
+    def main():
+        return [run_in_box(p) for p in (good, slow, endless)]
+  walkthrough:
+    - line: 13
+      note: "This program never ends by itself."
+    - line: 19
+      note: "The box runs one step, and then looks at the clock. The program can't skip this."
+    - line: 21
+      note: "The clock is outside the program. Step 6 is too much, so it is stopped here."
+    - line: 28
+      note: "Three programs, one after another. The endless one doesn't stop the others."
+practice_scenario:
+  domain: a washing room
+  story:
+    label: illustrative
+    text: |-
+      A student house has one washing machine that anyone may use. Some programs take far too long, and then nobody else can wash.
+
+      The house sets a limit. A wash that needs more is stopped when the limit is reached.
+  task: |-
+    `wash_results(minutes, limit)` gets how long each wash needs. Return a list with `"clean"` or `"stopped"` for each, and at the end the total minutes the machine was used.
+
+    A stopped wash uses exactly `limit` minutes. The starter never stops anything.
+  function:
+    name: wash_results
+    params: [minutes, limit]
+  starter: |-
+    def wash_results(minutes, limit):
+        results = []
+        total = 0
+        for need in minutes:
+            results.append("clean")
+            total += need
+        results.append(total)
+        return results
+  tests:
+    - name: one wash is too long
+      args: [[30, 500, 40], 60]
+      expected: [clean, stopped, clean, 130]
+    - name: exactly the limit is still fine
+      args: [[60], 60]
+      expected: [clean, 60]
+    - name: nobody washes
+      args: [[], 60]
+      expected: [0]
+    - name: every wash is too long
+      args: [[90, 90], 60]
+      expected: [stopped, stopped, 120]
+  hints:
+    - What is the longest time one wash may use?
+    - Check `need > limit` first. A stopped wash adds only the limit.
+    - 'if need > limit: results.append("stopped"); total += limit'
+  solution: |-
+    def wash_results(minutes, limit):
+        results = []
+        total = 0
+        for need in minutes:
+            if need > limit:
+                results.append("stopped")
+                total += limit
+            else:
+                results.append("clean")
+                total += need
+        results.append(total)
+        return results

@@ -1,0 +1,256 @@
+id: sysdesign-m3-notification-router
+track: sysdesign
+module: sysdesign-m3
+title: 'Notification router: try again, for every channel'
+summary: Email, SMS and app messages all have one method, `send`. Then "try again" is written once and wraps around any of them.
+tier: B
+level: beginner
+position: 5
+minutes: 5
+prereqs:
+  - sysdesign-m2-add-dont-edit
+  - sysdesign-m1-when-parts-fail
+see_also:
+  - python-m3-wrapper
+  - python-m3-factory
+  - backend-m8-timeouts-retries-backoff
+as_of: 2026-12
+sources:
+  - title: Refactoring Guru, "Decorator" (looked up 23 Dec 2026)
+    url: https://refactoring.guru/design-patterns/decorator
+question: "Your app sends messages by email, SMS and in the app. SMS often fails the first time, so you write a class `SmsWithRetry`. Tomorrow email needs it too, so how many classes will you have in a year?"
+idea:
+  text: |-
+    Three channels, each with and without "try again", and each with and without "not at night". That is 3 × 2 × 2 = **12 classes**. Every new wish doubles it.
+
+    Better: write "try again" **once**, as a wrapper. A **wrapper** is an object that holds another object, has the same method, and adds one thing.
+
+    `Retry(Sms())` has `send`, just like `Sms()`. So the rest of the program can't tell the difference.
+  figure:
+    kind: flow
+    alt: "The router calls send on Retry. Retry calls send on Sms, up to 3 times. Sms calls the SMS company."
+    caption: Same method outside and inside
+    nodes:
+      - {id: r, label: Router, sub: picks the channel}
+      - {id: w, label: Retry, sub: up to 3 tries, accent: true}
+      - {id: s, label: Sms, sub: one try}
+      - {id: c, label: SMS company}
+    edges:
+      - {from: r, to: w, label: send}
+      - {from: w, to: s, label: send}
+      - {from: s, to: c, label: text}
+analogy:
+  text: You put a phone into a waterproof case. You still use the phone as before, and the same case idea works for every phone.
+  breaks: A case doesn't change what the phone does. A wrapper can change something important, for example send a message twice.
+example:
+  text: |-
+    **Rules to agree on:** each person picks their channels. A failed message is tried 3 times. Left out: how the text is written.
+
+    **Things:**
+
+    - `Email`, `Sms`, `AppMessage`: each has `send(to, text)`.
+    - `Retry`: holds any channel and tries again.
+    - `Router`: knows which person wants which channel. It has a table from the name `"sms"` to the object.
+
+    When WhatsApp comes, you write one class and add one line to the table. It can be wrapped in `Retry` on the same day.
+  figure:
+    kind: code
+    lang: python
+    alt: "CHANNELS maps email to Email, sms to Retry around Sms, app to AppMessage."
+    caption: The table, the only place that changes
+    code: |-
+      CHANNELS = {
+          "email": Email(),
+          "sms": Retry(Sms(), tries=3),
+          "app": AppMessage(),
+          # new: "whatsapp": Retry(WhatsApp(), tries=3),
+      }
+visual:
+  intro: One SMS, and the company fails two times. Look at who sees the failure.
+  figure:
+    kind: table
+    alt: "Try 1 fails, Retry waits 1 second. Try 2 fails, Retry waits 2 seconds. Try 3 works. The router sees only: sent."
+    caption: The router asks once and hears one answer
+    tables:
+      - title: One SMS
+        columns: [Try, SMS company, Retry does, Router sees]
+        rows:
+          - {cells: ['1', fails, waits 1 s, nothing yet]}
+          - {cells: ['2', fails, waits 2 s, nothing yet]}
+          - {cells: ['3', works, stops, sent]}
+  predict:
+    - prompt: "The phone number is wrong. How often should `Retry` try?"
+      choices:
+        - 3 times, as always
+        - Once, because it will never work
+        - Until it works
+      answer: 1
+      reveal: "Trying again helps only when the problem goes away by itself, like a busy line. A wrong number stays wrong. So the channel must say which kind of failure it is."
+    - prompt: "The company sent the SMS, but its answer got lost. `Retry` tries again. What happens?"
+      choices:
+        - The person gets two messages
+        - Nothing
+        - The app crashes
+      answer: 0
+      reveal: "For an offer this is only annoying. If the company lets you send a message number, use the same number for every try. Then it can see that it is the same message."
+real_life:
+  use: |-
+    - **Spot it:** class names that grow, like `SmsWithRetryAndLog`. Each extra word wants to be its own wrapper.
+    - **Think first:** what is the one method that all channels share?
+    - **Trap:** the order of wrappers. "Count, then try again" counts one message. "Try again, then count" counts three.
+  story:
+    label: illustrative
+    text: |-
+      A team had nine sender classes. "Try again" was written in five of them, and each waited a different time. When they fixed a mistake, they fixed four and forgot one.
+
+      With one wrapper, there was one place to fix.
+engineer_note: 'Say: "Every channel has `send`, and Retry has it too and wraps any channel, so I write it once." This shape is called the **decorator pattern**.'
+checks:
+  - prompt: "Why can the router use `Retry(Sms())` like `Sms()`?"
+    choices:
+      - Both have the same method `send`
+      - Python turns one into the other
+      - Retry is a child of Sms
+    answer: 0
+    explanation: "The router only calls `send`. It doesn't know if there is a wrapper around the channel."
+  - prompt: "You need \"no messages at night\" for email and SMS. What do you write?"
+    choices:
+      - '`QuietEmail` and `QuietSms`'
+      - One wrapper `QuietHours` that holds any channel
+      - An `if` in every channel
+    answer: 1
+    explanation: "One wrapper works for both, and also for the channel that comes next year."
+deck:
+  - level: core
+    question: "Design a notification system with email, SMS and app messages."
+    weak: "One class with a send method and an if for each channel."
+    s15: "Each channel is a class with `send`. Trying again is a wrapper with the same method, so it fits around every channel. A table says which channel belongs to which name."
+    s45: 'The rules first: each person picks channels, and failed messages are tried again up to three times. Email, SMS and app are classes with one method, `send(to, text)`. The router looks up what the person wants and calls it. For trying again, I don''t write SmsWithRetry. I write one wrapper, Retry, that holds any channel and has the same method. It waits a little longer after each failure, and it stops at once when the failure is final, like a wrong number. A new channel is one class and one line in the table. More wrappers can follow, for example no messages at night, and they can be put together.'
+    followup:
+      question: "Should the person wait while Retry tries three times?"
+      answer: No. In the real system, the app puts the message in a queue and answers at once. A worker takes it out and calls the router. Then the waiting between tries doesn't stop anyone. The classes stay exactly the same.
+resources:
+  - title: Arnabi Mitra, "Notification Service Design LLD"
+    url: https://www.youtube.com/watch?v=5SK9n266UQs
+    kind: video
+    level: beginner
+    minutes: 7
+format: v3.1
+worked_scenario:
+  domain: messages from a shop
+  story:
+    label: illustrative
+    text: |-
+      The SMS company fails twice and then works. Email works at once. We wrap both in the same `Retry`.
+
+      A wrong number is a final failure, so it is tried only once.
+  goal: Write "try again" once and use it for every channel.
+  code: |-
+    class WrongNumber(Exception):
+        pass
+
+    class Sms:
+        def __init__(self, fails):
+            self.fails = fails
+            self.tries = 0
+
+        def send(self, to, text):
+            self.tries += 1
+            if to == "000":
+                raise WrongNumber()
+            if self.tries <= self.fails:
+                raise ConnectionError()
+            return "sent"
+
+    class Retry:
+        def __init__(self, channel, tries):
+            self.channel, self.tries = channel, tries
+
+        def send(self, to, text):
+            for _ in range(self.tries):
+                try:
+                    return self.channel.send(to, text)
+                except ConnectionError:
+                    pass
+            return "gave up"
+
+    def main():
+        good, bad = Sms(fails=2), Sms(fails=9)
+        return [Retry(good, 3).send("98", "hi"), good.tries,
+                Retry(bad, 3).send("98", "hi"), bad.tries]
+  walkthrough:
+    - line: 12
+      note: "A final failure. Retry doesn't catch it, so it is not tried again."
+    - line: 14
+      note: "A failure that can go away. Here trying again makes sense."
+    - line: 21
+      note: "The same method as every channel. That is the whole trick."
+    - line: 24
+      note: "It asks the channel inside. If that works, we are done."
+    - line: 30
+      note: "One works at the third try, the other never does."
+practice_scenario:
+  domain: a coffee bar
+  story:
+    label: illustrative
+    text: |-
+      A coffee bar sells coffee and tea. You can add milk, syrup or both. The first program had a class for each mix, like `CoffeeWithMilkAndSyrup`.
+
+      Extras should wrap around any drink.
+  task: |-
+    `price(drink, extras)` returns the price. Coffee is 100, tea is 60. Milk adds 20, syrup adds 30, and each extra can come more than once.
+
+    Write `Extra(inner, amount)` with a method `price()` that asks the drink inside. The starter ignores the extras.
+  function:
+    name: price
+    params: [drink, extras]
+  starter: |-
+    class Drink:
+        def __init__(self, amount):
+            self.amount = amount
+
+        def price(self):
+            return self.amount
+
+    DRINKS = {"coffee": 100, "tea": 60}
+
+    def price(drink, extras):
+        cup = Drink(DRINKS[drink])
+        return cup.price()
+  tests:
+    - name: coffee with milk and syrup
+      args: [coffee, [milk, syrup]]
+      expected: 150
+    - name: plain tea
+      args: [tea, []]
+      expected: 60
+    - name: double milk in tea
+      args: [tea, [milk, milk]]
+      expected: 100
+  hints:
+    - 'Extra needs the same method as Drink: `price()`.'
+    - Its price is `self.inner.price() + self.amount`.
+    - 'for e in extras: cup = Extra(cup, EXTRAS[e])'
+  solution: |-
+    class Drink:
+        def __init__(self, amount):
+            self.amount = amount
+
+        def price(self):
+            return self.amount
+
+    class Extra:
+        def __init__(self, inner, amount):
+            self.inner, self.amount = inner, amount
+
+        def price(self):
+            return self.inner.price() + self.amount
+
+    DRINKS = {"coffee": 100, "tea": 60}
+    EXTRAS = {"milk": 20, "syrup": 30}
+
+    def price(drink, extras):
+        cup = Drink(DRINKS[drink])
+        for e in extras:
+            cup = Extra(cup, EXTRAS[e])
+        return cup.price()

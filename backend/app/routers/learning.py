@@ -12,6 +12,7 @@ from app.auth import LOCAL_USER_ID, optional_student, require_student
 from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonKnown, LessonPrerequisite, LessonProgress, Progress, Question, World, utcnow
 from app.services.backup_manager import auto_dump
 from app.services.gating import _fast_track_ids, _gating_chain, _gating_parents, _prerequisite_edges
+from app.services.glossary import read_glossary
 from app.services.learning_paths import lesson_aliases
 from app.services.problem_lessons import lesson_states, topic_lessons
 from app.services.progress_service import lab_gate_open, lesson_labs
@@ -151,6 +152,15 @@ def learning_path(citadel_id: str, session: Session = Depends(get_session), user
                         for lesson in lessons],
         })
     return {"citadel_id": citadel_id, "modules": output}
+
+
+@router.get("/glossary")
+def glossary(session: Session = Depends(get_session)):
+    """The words a lesson page may explain in a pop-up. `lesson` is null until the lesson that teaches it is live."""
+    entries = read_glossary(settings.content_dir)
+    titles = dict(session.execute(select(Lesson.id, Lesson.title).where(Lesson.id.in_({w.lesson for w in entries if w.lesson}))).all())
+    return [{"word": w.word, "also": w.also, "tracks": w.tracks, "not_in": w.not_in, "meaning": w.meaning,
+             "lesson": {"id": w.lesson, "title": titles[w.lesson]} if w.lesson in titles else None} for w in entries]
 
 
 @router.get("/lessons/{lesson_id}")

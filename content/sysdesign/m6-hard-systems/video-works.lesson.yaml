@@ -1,0 +1,249 @@
+id: sysdesign-m6-video-works
+track: sysdesign
+module: sysdesign-m6
+title: 'Video, part 1: upload and play one file'
+summary: A video is too big to go through your server. The phone sends it in parts directly to the file storage, and players ask only for the part they need.
+tier: B
+level: beginner
+position: 5
+minutes: 5
+prereqs:
+  - sysdesign-m1-files-and-cdn
+  - sysdesign-m0-rough-numbers
+see_also:
+  - net-m4-headers
+  - backend-m6-authz-rbac-idor
+as_of: 2026-12
+sources:
+  - title: Hello Interview, "Design YouTube" (read in part, 23 Dec 2026)
+    url: https://www.hellointerview.com/learn/system-design/problem-breakdowns/youtube
+  - title: MDN, "HTTP range requests" (looked up 23 Dec 2026)
+    url: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Range_requests
+question: "Asha uploads a video of 1 GB from her phone. At 90 percent, her train goes into a tunnel and the upload stops. What should happen when she has signal again?"
+idea:
+  text: |-
+    It should go on at 90 percent, and not start again. For that, cut the file into **parts**, for example 100 parts of 10 MB, and send each one alone. If part 91 fails, only part 91 is sent again.
+
+    And **where** do the parts go? Not through your server, because it would carry bytes all day. The phone sends them directly to the **file storage**, a service that is made for big files.
+
+    Your server does the small things: it checks if Asha may upload, gives her permission, and writes down title and owner.
+  figure:
+    kind: system
+    alt: "The phone asks the server for permission. Then it sends the parts directly to the file storage. The server keeps title and owner in the database."
+    caption: Small things to the server, big things to the storage
+    parts:
+      - {id: asha, type: phone, label: Asha, at: [1, 1]}
+      - {id: app, type: server, label: Server, at: [2, 1]}
+      - {id: db, type: database, label: Videos, tag: 'title, owner', at: [3, 1]}
+      - {id: files, type: storage, label: File storage, tag: 1 GB, at: [2, 2]}
+    links:
+      - {from: asha, to: app}
+      - {from: app, to: db}
+      - {from: asha, to: files}
+analogy:
+  text: You move to a new flat. The office gives you the key, but the boxes don't go through the office. You carry them in one by one, and if you stop for lunch, the boxes inside stay inside.
+  breaks: If you lose a moving box, you notice it. For a file, the storage must check that all parts are there before it puts them together.
+example:
+  text: |-
+    **The permission** is a **signed link**. Your server makes it, and it works for one hour and for this one file. So nobody can fill your storage without asking.
+
+    **Playing is similar.** Mina doesn't need the whole gigabyte before she sees something. Her player sends a normal HTTP request with a **Range**: "give me the bytes 0 to 1 million". When she jumps to the middle, it asks for bytes from the middle.
+
+    **In the database** is only a small row: title, owner, where the file is, and a state: uploading or ready.
+  figure:
+    kind: code
+    lang: text
+    alt: "GET video 41 with Range bytes 0 to 999999. The answer is 206 Partial Content with Content-Range bytes 0 to 999999 of 1000000000."
+    caption: The player asks for a part, and 206 means "here is the part"
+    code: |-
+      GET /videos/41.mp4
+      Range: bytes=0-999999
+
+      206 Partial Content
+      Content-Range: bytes 0-999999/1000000000
+visual:
+  intro: Asha uploads, and the tunnel comes. Then Mina watches.
+  figure:
+    kind: system
+    alt: "Asha asks for permission, gets a signed link, sends parts 1 to 90 to the storage, loses signal, sends 91 to 100, tells the server it is ready, and Mina gets the first part."
+    caption: Nothing is sent twice
+    parts:
+      - {id: asha, type: phone, label: Asha, at: [1, 1]}
+      - {id: app, type: server, label: Server, at: [2, 1]}
+      - {id: db, type: database, label: Videos, at: [3, 1]}
+      - {id: files, type: storage, label: File storage, tag: 0 of 100, at: [2, 2]}
+      - {id: mina, type: laptop, label: Mina, at: [3, 2]}
+    links:
+      - {from: asha, to: app}
+      - {from: app, to: db}
+      - {from: asha, to: files}
+      - {from: mina, to: files}
+    steps:
+      - say: "Asha asks if she may upload. The server makes a row and gives a signed link."
+        moves: [{from: asha, to: app}, {from: app, to: db, carry: uploading}, {from: app, to: asha, carry: signed link}]
+        set: {db: {tag: uploading}}
+      - say: "Her phone sends part after part, directly to the storage."
+        moves: [{from: asha, to: files, carry: parts 1 to 90}]
+        set: {files: {tag: 90 of 100}}
+      - say: "The tunnel. The parts that arrived stay there."
+        look: [files]
+        set: {asha: {tag: no signal}}
+      - say: "Back again. The phone asks what is missing and sends the last ten."
+        moves: [{from: asha, to: files, carry: 91 to 100}]
+        set: {files: {tag: 100 of 100}, asha: {tag: ''}}
+      - say: "All parts are there. The server marks the video as ready."
+        moves: [{from: asha, to: app, carry: done}, {from: app, to: db, carry: ready}]
+        set: {db: {tag: ready}}
+      - say: "Mina's player asks for the first part only and starts."
+        moves: [{from: mina, to: files}, {from: files, to: mina, carry: bytes 0 to 1M}]
+        set: {mina: {tag: playing}}
+  predict:
+    - prompt: "Asha never finishes her upload. 60 parts stay in the storage. What do you do?"
+      choices:
+        - Keep them forever
+        - Delete parts of uploads that are older than some days
+        - Show the video anyway
+      answer: 1
+      reveal: "Storage costs money each month. Most file storages have a rule for this: unfinished uploads are deleted after N days."
+    - prompt: "1,000 videos of 1 GB are uploaded each day. How much new storage is that in a year?"
+      choices:
+        - About 1 TB
+        - About 365 TB
+        - About 10 GB
+      answer: 1
+      reveal: "1,000 GB a day is 1 TB. In 365 days that is 365 TB. This number tells you that files, not the database, are the big part."
+real_life:
+  use: |-
+    - **Spot it:** big files from people. Videos, photos, backups, scans for a doctor.
+    - **Think first:** which bytes really need your server? Mostly none. It needs to **decide**, not to carry.
+    - **Trap:** storing the video in the database. The database gets huge, slow to copy, and gains nothing.
+  story:
+    label: illustrative
+    text: |-
+      A school let children upload videos of their projects through its one server. When 30 children uploaded at the same time, the timetable page didn't open any more.
+
+      After the change to signed links, the server had nearly nothing to do, and the videos went past it.
+engineer_note: 'Say: "The client uploads in parts directly to file storage with a signed link. My server only checks rights and keeps the data about the video."'
+checks:
+  - prompt: "Why does the signed link end after an hour?"
+    choices:
+      - Because storage is slow
+      - So that a copied link is useless soon
+      - To make people hurry
+    answer: 1
+    explanation: "Whoever has the link can upload with it. With a short life and one file only, a lost link does little harm."
+  - prompt: "Mina jumps to minute 40 of a film. What does the player do?"
+    choices:
+      - Loads everything up to minute 40
+      - Asks for the bytes around minute 40
+      - Starts again
+    answer: 1
+    explanation: "With range requests, it can start anywhere. A list inside the file tells it which bytes belong to minute 40."
+deck:
+  - level: core
+    question: "Design a site where people upload and watch videos. Start simple."
+    weak: "The user uploads the file to my API, and I save it in the database."
+    s15: "The phone gets a signed link from my server and sends the video in parts to file storage. My database has only title, owner and state. Players ask for the bytes they need."
+    s45: 'I separate the small data from the big files. The phone asks my server for an upload. The server checks the rights, writes a row with the state "uploading", and gives back a signed link that works for an hour. The phone cuts the video into parts and sends them directly to the file storage. If the network breaks, only the missing parts are sent again. When all are there, the storage puts them together, and my server sets the state to "ready". For watching, the player asks for ranges of bytes, so it starts after a moment and can jump. My servers never carry the video, so a few are enough. What is missing: everybody gets the same big file, also on a slow phone.'
+    followup:
+      question: "How do you know that the upload is complete and not broken?"
+      answer: Each part has a checksum, a short number worked out from its bytes. The storage works it out again and compares. At the end, the phone sends the list of all parts, and the storage joins them only if none is missing. I trust the message from the storage, not the one from the phone.
+resources:
+  - title: 'ByteByteGo, "System Design: Design YouTube"'
+    url: https://www.youtube.com/watch?v=jWRW2xGMqSw
+    kind: video
+    level: beginner
+    minutes: 7
+format: v3.1
+worked_scenario:
+  domain: a video site
+  story:
+    label: illustrative
+    text: |-
+      A small file of 10 letters is our video. It is sent in parts of 3 letters. Part 2 gets lost the first time.
+
+      Then a player asks for some bytes from the middle.
+  goal: Upload in parts, send only the missing part again, and read a range.
+  code: |-
+    class Storage:
+        def __init__(self):
+            self.parts = {}
+
+        def put(self, number, data):
+            self.parts[number] = data
+
+        def missing(self, total):
+            return [n for n in range(total) if n not in self.parts]
+
+        def read(self, first, last):
+            order = sorted(self.parts)
+            whole = "".join(self.parts[n] for n in order)
+            return whole[first:last + 1]
+
+    def cut(video, size):
+        starts = range(0, len(video), size)
+        return [video[i:i + size] for i in starts]
+
+    def main():
+        parts = cut("ABCDEFGHIJ", 3)
+        storage = Storage()
+        for number, data in enumerate(parts):
+            if number != 2:
+                storage.put(number, data)
+        lost = storage.missing(len(parts))
+        for number in lost:
+            storage.put(number, parts[number])
+        return len(parts), lost, storage.read(4, 7)
+  walkthrough:
+    - line: 9
+      note: "What isn't here yet? The phone asks this after a break."
+    - line: 14
+      note: "A range includes its last byte, so we add 1."
+    - line: 18
+      note: "Cut the file into parts. The last part may be shorter."
+    - line: 27
+      note: "Only the lost parts are sent again."
+practice_scenario:
+  domain: scanning an old book
+  story:
+    label: illustrative
+    text: |-
+      A library scans an old book with many pages. The scanner stops from time to time, and the helper then scans everything again.
+
+      The helper needs a short list of what is missing.
+  task: |-
+    `to_scan(pages, done)` gets the number of pages and a list of scanned pages. Return the missing pages as ranges `[from, to]`. Pages start at 1.
+
+    One missing page is a range like `[4, 4]`.
+  function:
+    name: to_scan
+    params: [pages, done]
+  starter: |-
+    def to_scan(pages, done):
+        return [[1, pages]]
+  tests:
+    - name: the end is missing
+      args: [10, [1, 2, 3, 4, 5, 6]]
+      expected: [[7, 10]]
+    - name: two gaps
+      args: [6, [1, 3, 4]]
+      expected: [[2, 2], [5, 6]]
+    - name: nothing is missing
+      args: [2, [2, 1]]
+      expected: []
+  hints:
+    - Go through the pages from 1 to `pages`.
+    - If a page is missing and the page before is the end of the last range, make this range longer.
+    - 'Else start a new range: [page, page].'
+  solution: |-
+    def to_scan(pages, done):
+        have = set(done)
+        ranges = []
+        for page in range(1, pages + 1):
+            if page in have:
+                continue
+            if ranges and ranges[-1][1] == page - 1:
+                ranges[-1][1] = page
+            else:
+                ranges.append([page, page])
+        return ranges
