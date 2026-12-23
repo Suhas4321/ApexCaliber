@@ -75,6 +75,13 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.71 Infra gaps and lesson videos (23 Dec)
+
+- Branch `feat/infra-gaps` (folder `DSA-sysdesign`, cut from `feat/phone-tables`). Not pushed.
+- **Videos:** all 130 YouTube videos linked in the lessons open, and each title was compared with its lesson. Nobody has watched them. Nothing changed.
+- **Interview essentials:** 7 of the 13 Infra lessons marked `fast_track` (containers, pods and deployments, services, rolling update, queue or log, Kafka partitions, consumer groups). The choice is Claude's; the owner can change it. Python & Data still has none.
+- **Card picture:** waits for the owner to pick one of three Storyset "bro" pictures (container-ship, server, server-status). It goes to `frontend/src/assets/illustrations/tracks/infra_messaging.svg`, with the colours changed to `--ds-ill-*` like the others.
+
 ### 4.70 Lesson tables fit a phone (23 Dec)
 
 - Branch `feat/phone-tables` (folder `DSA-sysdesign`, cut from `feat/system-design-old-pages`). Owner: "Build the table fix", and the big screen must stay as it is. **Not pushed, not merged, not live.**
@@ -1373,3 +1380,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · System Design: #120 and #121 merged. The 29 old pages, their animations and tasks removed on `feat/system-design-old-pages`; three interactive pieces rebuilt inside their lessons; old links forward. Not merged, not live (§4.67).
 - 23 Dec 2026 · Claude · Lesson tables fit a phone, big screen unchanged. Branch `feat/phone-tables`, not pushed (§4.70).
 - 23 Dec 2026 · Claude · PR #122 merged (`391e3aa`) and live on the study site; backup made first, only three lesson rows changed (§4.67).
+- 23 Dec 2026 · Claude · Lesson video links checked (all open); 7 Infra lessons marked as interview essentials on `feat/infra-gaps`; picture waits for the owner (§4.71).
