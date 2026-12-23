@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react'
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from 'remotion'
-import { Answer } from './Answer'
 import { Bars, type Cam as BarCam, barH, barX, project } from './Bars'
 import { type Cam, Backdrop, Computer, mixCam } from './Computer'
 import { Caption, Cursor, Logo } from './Kit'
 import { Page } from './Page'
 import { CODE, STEPS, VALUES, runAt } from './Run'
-import { LESSONS, Shop } from './Shop'
+import { Dbms, GenAi, Inside, Net, Os, type Rect } from './Inside'
+import { HELPER, LESSONS, Shop, placeOf } from './Shop'
 import voice from './data/voice.json'
 import states from './data/shop-states.json'
 import { C, F, lerp } from './theme'
@@ -20,34 +20,43 @@ const linear = (n: number) => n
 const say = (n: number, k?: number) => voice[n].at + (k === undefined ? 0 : voice[n].pauses[k])
 
 // The film follows the voice: every scene starts a moment before its line.
-const T = { run: say(0, 0) - 0.15, home: say(2) - 0.45, click: say(3) - 0.3, shop: say(3) - 0.2, genai: say(4) - 0.45, lesson: say(4, 0) - 0.1, logo: say(5) - 0.3 }
+const T = { run: say(0, 0) - 0.15, home: say(2) - 0.45, click: say(3) - 0.3, shop: say(3) - 0.2, out: say(5) - 0.38, logo: say(5) - 0.05 }
 const WIDE: Cam = { x: 720, y: 566, z: 0.855 }
 const TEXT_CAM: Cam = { x: 1050, y: 420, z: 1.95 } // only code: the "just reading it" moment
 const CODE_CAM: Cam = { x: 592, y: 548, z: 1.62 }
 const HOME_CAM: Cam = { x: 845, y: 560, z: 1.19 } // both rows of tracks
 const SHOP_CAM: Cam = { x: 845, y: 626, z: 1.5 }
-const GENAI_CAM: Cam = { x: 845, y: 402, z: 1.5 }
-const AI_CAM: Cam = { x: 698, y: 452, z: 1.72 }
 const END_CAM: Cam = { x: 720, y: 472, z: 0.98 }
+// The shop picture on the page, and a place in it as a place on the screen.
+const SHOP = { x: 332, y: 370, width: 1026 }, onScreen = ([x, y]: number[]) => ({ x: SHOP.x + (x * SHOP.width) / 930, y: SHOP.y + ((y + 33) * SHOP.width) / 930 })
+/** The flight through the shop: each stop opens a picture out of one part, on its word. at = the part's middle in the shop picture. */
+const middle = ([x, y]: number[]) => [x, y + 45]
+const STOPS = [
+  { name: 'DBMS', at: middle(placeOf('database')), size: [96, 100], open: say(4) + 0.92, Picture: Dbms },
+  { name: 'Operating Systems', at: middle(placeOf('server1')), size: [96, 100], open: say(4, 1) - 0.22, Picture: Os },
+  { name: 'Networking', at: [155, 192], size: [60, 24], open: say(4, 2) - 0.3, Picture: Net },
+  { name: 'GenAI', at: middle(HELPER), size: [96, 100], open: say(4, 3) + 0.22, Picture: GenAi },
+]
+const closeAt = (i: number) => (i + 1 < STOPS.length ? STOPS[i + 1].open - 0.32 : T.out)
+const HELPER_AT = STOPS[3].open - 0.36
 // The camera path: at `at` it starts to move to `to` and needs `len` seconds.
 const PATH: { at: number; len: number; to: Cam }[] = [
   { at: 0.3, len: 1.1, to: TEXT_CAM }, { at: T.run - 0.1, len: 1.15, to: CODE_CAM }, { at: T.home - 0.3, len: 0.95, to: WIDE },
-  { at: T.home + 1.0, len: 1.0, to: HOME_CAM }, { at: T.shop, len: 1.0, to: SHOP_CAM }, { at: T.genai - 0.3, len: 0.9, to: WIDE },
-  { at: T.genai + 0.55, len: 0.8, to: GENAI_CAM }, { at: T.lesson, len: 0.8, to: AI_CAM }, { at: T.logo - 0.25, len: 1.1, to: END_CAM },
+  { at: T.home + 1.0, len: 1.0, to: HOME_CAM }, { at: T.shop, len: 1.0, to: SHOP_CAM }, 
+  ...STOPS.map((s, i) => ({ at: s.open - (i ? 0.38 : 0.6), len: i ? 0.5 : 0.75, to: { ...onScreen(s.at), z: 2.9 } })), { at: T.out, len: 1.0, to: END_CAM },
 ]
 function camAt(t: number): Cam {
   let cam = WIDE
   for (const p of PATH) if (t > p.at) cam = mixCam(cam, p.to, go(t, p.at, p.len, INOUT))
   // The laptop turns a little while the page on it changes.
   const turn = (at: number, dir: number) => dir * Math.sin(go(t, at, 1.5, linear) * Math.PI) ** 2
-  const deg = turn(T.home - 0.25, 9) + turn(T.genai - 0.25, -9) + turn(T.logo - 0.25, 9)
+  const deg = turn(T.home - 0.25, 9) + turn(T.out - 0.1, 7)
   return { ...cam, turn: Math.abs(deg) < 0.01 ? 0 : deg }
 }
 
 const HOME_SCROLL = 612
 const CARD = { x: 1123, y: 44 + 1064 - HOME_SCROLL, w: 251, h: 359 } // the System Design card, on the screen
 const LESSON_AT = [0, 0.42, 0.78, 1.08, 1.36, 1.64, 1.92, 2.2, 2.46].map((s) => say(3, 0) - 0.15 + s)
-const PANEL = { x: 1017, y: 165, w: 356, h: 356 } // the robot picture on the GenAI page; the lesson opens from here
 // The recorded run was timed for a 5 s scene; here it starts when the voice says "seeing it work" and goes a little faster.
 const runTime = (t: number) => (t - T.run) / 0.8
 const BARS: BarCam = { k: 0.93, rx: 52, rz: -14, cx: 309, cy: 540 }
@@ -59,11 +68,11 @@ export function Film() {
   const cam = camAt(t)
   const run = runAt(Math.min(runTime(t), 4.8))
   const slide = (at: number) => go(t, at, 0.75, INOUT)
-  const home = slide(T.home), open = go(t, T.shop, 0.75, INOUT), genai = slide(T.genai), lesson = go(t, T.lesson, 0.7, INOUT), logo = go(t, T.logo, 0.45, linear)
+  const home = slide(T.home), open = go(t, T.shop, 0.75, INOUT), logo = go(t, T.logo, 0.45, linear)
   const scrim = Math.min(1, Math.max(0, (cam.z - 0.95) * 3))
   const on = Object.fromEntries(LESSONS.flatMap((keys, i) => keys.map((k, j) => [k, go(t, LESSON_AT[i] + j * 0.09, 0.5)])))
   const done = LESSON_AT.filter((a) => t >= a + 0.3).length
-  const tab = logo > 0.5 ? 'ApexCaliber' : lesson > 0.5 ? 'RAG end to end' : genai > 0.5 ? 'GenAI' : open > 0.5 ? 'System Design' : home > 0.5 ? 'Home' : 'Container With Most Water'
+  const tab = logo > 0.5 ? 'ApexCaliber' : open > 0.5 ? 'System Design' : home > 0.5 ? 'Home' : 'Container With Most Water'
 
   return (
     <AbsoluteFill style={{ background: C.bg }}>
@@ -90,24 +99,25 @@ export function Film() {
           })
         }} style={{ transform: `translateX(${(1 - home) * 100}%)`, filter: open > 0 ? `brightness(${1 - 0.6 * open})` : undefined }} />
         {home > 0 && open < 1 && t > T.click - 1.2 && <On><Mouse t={t} /></On>}
-        <Page name="shop" show={open > 0 && genai < 1} draw={(d) => {
+        <Page name="shop" show={open > 0 && logo < 1} draw={(d) => {
           for (const [sel, html] of Object.entries(states[done] as Record<string, string | null>)) { const e = d.querySelector<HTMLElement>(sel); if (e && html && e.dataset.n !== String(done)) { e.innerHTML = html; e.dataset.n = String(done) } }
-        }} style={{ clipPath: open < 1 ? inset(open) : undefined, transform: `translateX(${-30 * genai}%)`, filter: `brightness(${1 - 0.5 * genai})` }} />
-        {open > 0 && genai < 1 && <On x={-432 * genai} dim={0.5 * genai} clip={open < 1 ? inset(open) : undefined}><Shop on={on} pulse={go(t, LESSON_AT[8] + 0.45, 0.95, linear)} x={332} y={370} width={1026} /></On>}
+        }} style={{ clipPath: open < 1 ? inset(open) : undefined }} />
+        {open > 0 && logo < 1 && <On clip={open < 1 ? inset(open) : undefined}><Shop on={on} pulse={t < STOPS[0].open ? go(t, LESSON_AT[8] + 0.45, 0.95, linear) : go(t, T.out + 0.1, 0.9, linear)} helper={go(t, HELPER_AT, 0.42)} {...SHOP} /></On>}
         {open > 0 && open < 0.98 && <On><CardEdge v={open} /></On>}
-        <Page name="genai" show={genai > 0 && lesson < 1} style={{ transform: `translateX(${(1 - genai) * 100}%)`, zIndex: 2, filter: lesson > 0 ? `brightness(${1 - 0.6 * lesson})` : undefined }} />
-        <Page name="lesson" show={lesson > 0 && logo < 1} draw={(d) => { d.documentElement.scrollTop = 1735 }} style={{ clipPath: lesson < 1 ? inset(lesson, PANEL) : undefined, zIndex: 2 }} />
-        {lesson > 0 && logo < 1 && <On z={2} clip={lesson < 1 ? inset(lesson, PANEL) : undefined}><Answer t={t} beat={BEAT} x={363} y={174} width={671} /></On>}
-        {lesson > 0 && lesson < 0.98 && <On z={2}><CardEdge v={lesson} from={PANEL} /></On>}
         {t >= T.logo && <On z={3}><EndCard t={t} /></On>}
       </Computer>
       <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 226, opacity: scrim, background: `linear-gradient(transparent, rgba(7,9,8,.95) 27%, ${C.bg} 46%)` }} />
+      {STOPS.map(({ name, at, size, open: o, Picture }, i) => {
+        const c = onScreen(at), k = (SHOP.width / 930) * cam.z, w = size[0] * k, h = size[1] * k
+        const from: Rect = { x: 960 + (c.x - cam.x) * cam.z - w / 2, y: 540 + (c.y - cam.y) * cam.z - h / 2, w, h }
+        return <Inside key={name} v={go(t, o, 0.38, INOUT) * (1 - go(t, closeAt(i), 0.26, INOUT))} from={from}><Picture p={t - o - 0.16} /></Inside>
+      })}
       <Caption v={1} out={go(t, T.run - 0.05, 0.2, linear)}>Reading a solution won’t make it stick.</Caption>
       <Caption v={go(t, T.run + 0.1, 0.5)} out={go(t, T.home - 0.15, 0.2, linear)}>See your code work.</Caption>
       <Caption v={go(t, T.home + 0.35, 0.5)} out={go(t, T.shop, 0.2, linear)}>Every track in one place.</Caption>
-      <Caption v={go(t, T.shop + 0.6, 0.5)} out={go(t, T.genai - 0.15, 0.2, linear)}>Build a system, part by part.</Caption>
-      <Caption v={go(t, T.lesson + 0.45, 0.5)} out={go(t, T.logo - 0.1, 0.2, linear)}>Build AI that answers from your documents.</Caption>
-      <div style={{ position: 'absolute', inset: 0, background: C.bg, opacity: go(t, LENGTH - 0.26, 0.24, linear) }} />
+      <Caption v={go(t, T.shop + 0.6, 0.5)} out={go(t, STOPS[0].open - 0.45, 0.2, linear)}>Build a system, part by part.</Caption>
+      {STOPS.map((s, i) => <Caption key={s.name} v={go(t, s.open - 0.05, 0.38)} out={go(t, closeAt(i), 0.16, linear)}>{s.name}</Caption>)}
+      <div style={{ position: 'absolute', inset: 0, background: C.bg, opacity: go(t, LENGTH - 0.22, 0.2, linear) }} />
     </AbsoluteFill>
   )
 
@@ -116,9 +126,6 @@ export function Film() {
     return `inset(${top}px ${right}px ${bottom}px ${left}px round ${16 * (1 - v)}px)`
   }
 }
-
-/** The lesson's picture lands on the words: reads your documents / answers the question / shows its source. */
-const BEAT = { ask: T.lesson + 0.4, read: say(4, 0) + 1.2, answer: say(4, 1) + 0.05, source: say(4, 2) + 0.05 }
 
 /** A moving part drawn on its page, in screen pixels; it slides and dims together with the page. */
 function On({ x = 0, dim = 0, clip, z, children }: { x?: number; dim?: number; clip?: string; z?: number; children: ReactNode }) {

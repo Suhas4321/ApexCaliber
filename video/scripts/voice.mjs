@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { KokoroTTS } from 'kokoro-js'
 const file = new URL('../src/data/voice.json', import.meta.url)
 const lines = JSON.parse(readFileSync(file))
-const voice = process.argv[2] ?? 'af_heart', LEAD = 0.25, BREATH = 0.2, RATE = 24000
+const voice = process.argv[2] ?? 'af_heart', LEAD = 0.12, BREATH = 0.17, RATE = 24000
 mkdirSync('out/voice', { recursive: true })
 const tts = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', { dtype: 'q8', device: 'cpu' })
 const parts = [new Float32Array(LEAD * RATE)]; let t = LEAD

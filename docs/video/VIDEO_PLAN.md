@@ -9,18 +9,21 @@
 
 ### Short video, 25 s, with a voice
 
-Third version, 23 Dec. The owner said: gaps in the voice are bad, the "bank by a river" scene tells nothing, show the **GenAI track**, tell one story of a software engineering study app, only the version with sound. The voice now runs without holes (longest pause under half a second) and the pictures start from its word times.
+Fourth version, 23 Dec. The owner liked everything up to System Design, but not the GenAI scene, and missed DBMS, OS and the others. Now the film stays in the same shop: the camera goes into its parts and each part opens as a track. Rules kept from version 3: no holes in the voice (longest pause under half a second), pictures start from its word times, one file with sound, at most 25 s.
 
 | Time | Voice | Picture | Caption |
 |---|---|---|---|
-| 0-3.4 | Reading a solution won't make it stick. Seeing it work will. | Laptop, close on the plain code; then a thread of light runs to the bars | Reading a solution won't make it stick. |
-| 3.4-6 | Here, you watch your code run, line by line. | Steps 8 to 16 of the recorded run | See your code work. |
-| 6-9.4 | And not just DSA. Every track is in one place. | Home page, both rows of track cards, click on System Design | Every track in one place. |
-| 9.4-14 | In System Design, a small shop grows into a big system, part by part. | 14 parts land in lesson order | Build a system, part by part. |
-| 14-20.4 | In the GenAI track, you build an assistant that reads your documents, answers the question, and shows its source. | GenAI track page, then its refund lesson: question, pages are read, two are found, answer, link to page 4 | Build AI that answers from your documents. |
-| 20.4-25 | ApexCaliber. Learn software engineering by seeing it work. | Logo and line on the laptop | |
+| 0-3.3 | Reading a solution won't make it stick. Seeing it work will. | Laptop, close on the plain code; then a thread of light runs to the bars | Reading a solution won't make it stick. |
+| 3.3-5.9 | Here, you watch your code run, line by line. | Steps 8 to 16 of the recorded run | See your code work. |
+| 5.9-9.2 | And not just DSA. Every track is in one place. | Home page, both rows of track cards, click on System Design | Every track in one place. |
+| 9.2-14 | In System Design, a small shop grows into a big system, part by part. | 14 parts land in lesson order | Build a system, part by part. |
+| 14-16.6 | And every part has its own track. Databases. | Into the database: a search walks down an index to order 62 | DBMS |
+| 16.6-18 | Operating systems. | Into Server 1: two tasks take turns on one CPU | Operating Systems |
+| 18-19 | Networking. | Into the line between the parts: request goes, reply comes back in packets | Networking |
+| 19-21 | And GenAI, to help your customers. | An AI helper joins the shop, looks up order 62 and answers | GenAI |
+| 21-25 | ApexCaliber. Learn software engineering by seeing it work. | Camera pulls back, logo and line on the laptop | |
 
-Pages are frozen copies of the running app (test account, throwaway database). Numbers come from a recorded run (`video/src/data/container.json`); question, policy sentences, page numbers and answer come from the lesson `genai-m5-rag-end-to-end`, and `genai-m13-rag-service` is the project where the learner builds it. The drawing itself is the film's own (the lesson shows the prompt as text). What else differs from the app is in `video/README.md`. **The System Design page is from `feat/system-design-class-problems`, not in `main` yet.**
+Pages are frozen copies of the running app (test account, throwaway database). Numbers in the bars come from a recorded run (`video/src/data/container.json`). The four inside pictures and the AI helper are drawn for the film (`video/src/Inside.tsx`); they show ideas those tracks teach, not screens of the app. What else differs from the app is in `video/README.md`. **The System Design page is from `feat/system-design-class-problems`, not in `main` yet.**
 
 Owner's direction: a tour. Track list, DSA, type and run, error, pass, two ways to trace, story cards, lessons, GenAI, one good-looking new picture. Zoom in and out, inside a MacBook-like laptop, edited like a professional made it. Captions now, voiceover maybe later. The app goes public later. Installing is approved.
 

@@ -24,7 +24,7 @@ Needs `ffmpeg` and Google Chrome (`CHROME=/path/to/chrome` if it is not in `/usr
 - `src/Computer.tsx`: the laptop, the browser bar and the camera. `src/Page.tsx`: shows one frozen page.
 - `src/Run.ts` + `src/data/container.json`: the recorded run behind the bars. Line, picture and numbers always come from the same step.
 - `src/data/voice.json`: the spoken lines. **The voice leads:** scenes start from its times, so after changing a line run `npm run voice` and render again.
-- `src/Bars.tsx`, `Shop.tsx`, `Answer.tsx`: the moving pictures.
+- `src/Bars.tsx`, `Shop.tsx`: the moving pictures. `src/Inside.tsx`: the four pictures that open out of the shop's parts (DBMS, Operating Systems, Networking, GenAI).
 - `public/pages/*.html` + `src/data/shop-states.json`: the frozen app pages. Made by the scripts below; do not edit by hand.
 
 ## When the app's pages change
@@ -33,11 +33,13 @@ Run the app on a **throwaway database** (never the real one: `shop.mjs` writes l
 
 ```bash
 export APP=http://127.0.0.1:5301 APP_USER=... APP_PASS=... DB=/path/to/throwaway.db
-node scripts/capture/pages.mjs   # question screen, home, GenAI lesson, GenAI track
+node scripts/capture/pages.mjs   # question screen, home
 node scripts/capture/shop.mjs    # System Design page after 0 to 9 lessons
 ```
 
-Changed on purpose in the copies: "Resume & Interview" is taken out, GenAI and System Design cards stand in the second row, the bars stand clear of their pointers, the lesson figure is the film's own drawing, and the line "38 of 55 lessons are ready" is left out.
+Changed on purpose in the copies: "Resume & Interview" is taken out, GenAI and System Design cards stand in the second row, the bars stand clear of their pointers, and the line "38 of 55 lessons are ready" is left out.
+
+Drawn for the film, not in the app: the four pictures in `Inside.tsx` and the "AI helper" in the shop.
 
 ## On the landing page
 
