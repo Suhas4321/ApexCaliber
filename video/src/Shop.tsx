@@ -1,4 +1,3 @@
-import { Robot } from './Inside'
 import SystemPartArt, { type SystemPartType } from './SystemParts'
 import { C, F, lerp, mix } from './theme'
 
@@ -29,12 +28,8 @@ function wirePath([ax, ay]: [number, number], [bx, by]: [number, number]) {
 /** The nine lessons of this part; each one puts its pieces on the table (same order as in the app). */
 export const LESSONS = [['phone', 'server1', 'database'], ['balancer', 'server2'], ['cache'], ['copy'], ['split'], ['queue', 'worker'], ['cdn', 'storage'], ['kitchen'], ['others']]
 
-/** The AI helper is the film's own piece, above the customers; it is not in the app's picture. */
-export const HELPER: [number, number] = [80, 15]
-export const placeOf = (key: string) => PARTS.find((q) => q.key === key)!.at
-
 /** on[key]: 0 a shadow, 1 on the table, between = the piece is landing. pulse = 0..1, one request running through the shop. */
-export function Shop({ on, pulse, helper, x, y, width }: { on: Record<string, number>; pulse: number; helper: number; x: number; y: number; width: number }) {
+export function Shop({ on, pulse, x, y, width }: { on: Record<string, number>; pulse: number; x: number; y: number; width: number }) {
   const at = Object.fromEntries(PARTS.map((p) => [p.key, p.at]))
   const v = (k: string) => on[k] ?? 0
   const route = ['phone', 'balancer', 'server2', 'database', 'copy']
@@ -57,14 +52,6 @@ export function Shop({ on, pulse, helper, x, y, width }: { on: Record<string, nu
       {pulse > 0 && pulse < 1 && (
         <path d={wirePath(at[route[li]], at[route[li + 1]])} fill="none" stroke={C.accent} strokeWidth={4.5} strokeLinecap="round" pathLength={1}
           strokeDasharray={`${Math.min(0.34, leg - li, 1 - (leg - li) + 0.02)} 2`} strokeDashoffset={-Math.max(0, leg - li - 0.34)} />
-      )}
-      {helper > 0 && (
-        <g data-lit>
-          <path d={`M80 ${HELPER[1] + 102}V158`} stroke="#5fe0a6" strokeWidth={2.4} strokeLinecap="round" pathLength={1} strokeDasharray={`${helper} 2`} />
-          <ellipse cx={80} cy={86} rx={46} ry={9} fill="#5fe0a6" opacity={0.32 * helper + 0.5 * Math.sin(helper * Math.PI)} />
-          <g opacity={Math.min(1, helper * 2)} transform={`translate(0 ${-34 * (1 - helper)})`}><Robot x={80} y={54} k={0.6} /></g>
-          <text x={80} y={HELPER[1] + 91} textAnchor="middle" dominantBaseline="central" style={{ font: `600 15.5px ${F.text}` }} fill="#e6eee9" opacity={helper}>AI helper</text>
-        </g>
       )}
       {PARTS.map((p) => {
         const t = v(p.key), [cx, cy] = p.at, flash = Math.sin(Math.min(1, t) * Math.PI)

@@ -1,12 +1,12 @@
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from 'remotion'
 import { Bars, type Cam as BarCam, barH, barX, project } from './Bars'
 import { type Cam, Backdrop, Computer, mixCam } from './Computer'
 import { Caption, Cursor, Logo } from './Kit'
 import { Page } from './Page'
 import { CODE, STEPS, VALUES, runAt } from './Run'
-import { Dbms, GenAi, Inside, Net, Os, type Rect } from './Inside'
-import { HELPER, LESSONS, Shop, placeOf } from './Shop'
+import { Dbms, GenAi, Net, Os, Stage } from './Inside'
+import { LESSONS, Shop } from './Shop'
 import voice from './data/voice.json'
 import states from './data/shop-states.json'
 import { C, F, lerp } from './theme'
@@ -27,23 +27,22 @@ const CODE_CAM: Cam = { x: 592, y: 548, z: 1.62 }
 const HOME_CAM: Cam = { x: 845, y: 560, z: 1.19 } // both rows of tracks
 const SHOP_CAM: Cam = { x: 845, y: 626, z: 1.5 }
 const END_CAM: Cam = { x: 720, y: 472, z: 0.98 }
-// The shop picture on the page, and a place in it as a place on the screen.
-const SHOP = { x: 332, y: 370, width: 1026 }, onScreen = ([x, y]: number[]) => ({ x: SHOP.x + (x * SHOP.width) / 930, y: SHOP.y + ((y + 33) * SHOP.width) / 930 })
-/** The flight through the shop: each stop opens a picture out of one part, on its word. at = the part's middle in the shop picture. */
-const middle = ([x, y]: number[]) => [x, y + 45]
-const STOPS = [
-  { name: 'DBMS', at: middle(placeOf('database')), size: [96, 100], open: say(4) + 0.92, Picture: Dbms },
-  { name: 'Operating Systems', at: middle(placeOf('server1')), size: [96, 100], open: say(4, 1) - 0.22, Picture: Os },
-  { name: 'Networking', at: [155, 192], size: [60, 24], open: say(4, 2) - 0.3, Picture: Net },
-  { name: 'GenAI', at: middle(HELPER), size: [96, 100], open: say(4, 3) + 0.22, Picture: GenAi },
+const LESSON_CAM: Cam = { x: 720, y: 413, z: 1.3 } // the whole page, nothing else
+const SHOP = { x: 332, y: 370, width: 1026 }
+/** Every track gets its own full page, on its word. It pushes the last page away. */
+const TRACKS = [
+  { page: 'lesson-dbms', name: 'DBMS', tab: 'DBMS & Caching', at: say(4) + 0.9, Picture: Dbms },
+  { page: 'lesson-os', name: 'Operating Systems', tab: 'OS & Concurrency', at: say(4, 1) - 0.3, Picture: Os },
+  { page: 'lesson-net', name: 'Networking', tab: 'Networking', at: say(4, 2) - 0.36, Picture: Net },
+  { page: 'lesson-ai', name: 'GenAI', tab: 'GenAI', at: say(4, 3) - 0.1, Picture: GenAi },
 ]
-const closeAt = (i: number) => (i + 1 < STOPS.length ? STOPS[i + 1].open - 0.32 : T.out)
-const HELPER_AT = STOPS[3].open - 0.36
+const SWAP = 0.5
+const away = (v: number) => (v > 0 ? { transform: `translateX(${-432 * v}px)`, filter: `brightness(${1 - 0.5 * v})` } : {})
 // The camera path: at `at` it starts to move to `to` and needs `len` seconds.
 const PATH: { at: number; len: number; to: Cam }[] = [
   { at: 0.3, len: 1.1, to: TEXT_CAM }, { at: T.run - 0.1, len: 1.15, to: CODE_CAM }, { at: T.home - 0.3, len: 0.95, to: WIDE },
   { at: T.home + 1.0, len: 1.0, to: HOME_CAM }, { at: T.shop, len: 1.0, to: SHOP_CAM }, 
-  ...STOPS.map((s, i) => ({ at: s.open - (i ? 0.38 : 0.6), len: i ? 0.5 : 0.75, to: { ...onScreen(s.at), z: 2.9 } })), { at: T.out, len: 1.0, to: END_CAM },
+{ at: TRACKS[0].at - 0.1, len: 0.7, to: LESSON_CAM }, { at: T.out, len: 1.0, to: END_CAM },
 ]
 function camAt(t: number): Cam {
   let cam = WIDE
@@ -68,11 +67,11 @@ export function Film() {
   const cam = camAt(t)
   const run = runAt(Math.min(runTime(t), 4.8))
   const slide = (at: number) => go(t, at, 0.75, INOUT)
-  const home = slide(T.home), open = go(t, T.shop, 0.75, INOUT), logo = go(t, T.logo, 0.45, linear)
+  const home = slide(T.home), open = go(t, T.shop, 0.75, INOUT), track = TRACKS.map((k) => go(t, k.at, SWAP, INOUT)), logo = go(t, T.logo, 0.45, linear)
   const scrim = Math.min(1, Math.max(0, (cam.z - 0.95) * 3))
   const on = Object.fromEntries(LESSONS.flatMap((keys, i) => keys.map((k, j) => [k, go(t, LESSON_AT[i] + j * 0.09, 0.5)])))
   const done = LESSON_AT.filter((a) => t >= a + 0.3).length
-  const tab = logo > 0.5 ? 'ApexCaliber' : open > 0.5 ? 'System Design' : home > 0.5 ? 'Home' : 'Container With Most Water'
+  const tab = logo > 0.5 ? 'ApexCaliber' : track[0] > 0.5 ? TRACKS[track.filter((v) => v > 0.5).length - 1].tab : open > 0.5 ? 'System Design' : home > 0.5 ? 'Home' : 'Container With Most Water'
 
   return (
     <AbsoluteFill style={{ background: C.bg }}>
@@ -99,29 +98,34 @@ export function Film() {
           })
         }} style={{ transform: `translateX(${(1 - home) * 100}%)`, filter: open > 0 ? `brightness(${1 - 0.6 * open})` : undefined }} />
         {home > 0 && open < 1 && t > T.click - 1.2 && <On><Mouse t={t} /></On>}
-        <Page name="shop" show={open > 0 && logo < 1} draw={(d) => {
+        <Page name="shop" show={open > 0 && track[0] < 1} draw={(d) => {
           for (const [sel, html] of Object.entries(states[done] as Record<string, string | null>)) { const e = d.querySelector<HTMLElement>(sel); if (e && html && e.dataset.n !== String(done)) { e.innerHTML = html; e.dataset.n = String(done) } }
-        }} style={{ clipPath: open < 1 ? inset(open) : undefined }} />
-        {open > 0 && logo < 1 && <On clip={open < 1 ? inset(open) : undefined}><Shop on={on} pulse={t < STOPS[0].open ? go(t, LESSON_AT[8] + 0.45, 0.95, linear) : go(t, T.out + 0.1, 0.9, linear)} helper={go(t, HELPER_AT, 0.42)} {...SHOP} /></On>}
+        }} style={{ clipPath: open < 1 ? inset(open) : undefined, ...away(track[0]) }} />
+        {open > 0 && track[0] < 1 && <On x={-432 * track[0]} dim={0.5 * track[0]} clip={open < 1 ? inset(open) : undefined}><Shop on={on} pulse={go(t, LESSON_AT[8] + 0.45, 0.95, linear)} {...SHOP} /></On>}
         {open > 0 && open < 0.98 && <On><CardEdge v={open} /></On>}
+        {TRACKS.map(({ page, at, Picture }, i) => {
+          const v = track[i], out = track[i + 1] ?? 0, show = v > 0 && out < 1 && logo < 1, x = (1 - v) * 1440 - 432 * out
+          return (
+            <Fragment key={page}>
+              <Page name={page} show={show} draw={(d) => { const l = d.querySelector<HTMLElement>('[data-f=list]'); if (l) l.scrollTop = Number(l.dataset.y) }} style={{ transform: `translateX(${x}px)`, filter: out ? `brightness(${1 - 0.5 * out})` : undefined}} />
+              {show && <On x={x} dim={0.5 * out}><Stage><Picture p={t - at - 0.2} /></Stage></On>}
+            </Fragment>
+          )
+        })}
         {t >= T.logo && <On z={3}><EndCard t={t} /></On>}
       </Computer>
       <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 226, opacity: scrim, background: `linear-gradient(transparent, rgba(7,9,8,.95) 27%, ${C.bg} 46%)` }} />
-      {STOPS.map(({ name, at, size, open: o, Picture }, i) => {
-        const c = onScreen(at), k = (SHOP.width / 930) * cam.z, w = size[0] * k, h = size[1] * k
-        const from: Rect = { x: 960 + (c.x - cam.x) * cam.z - w / 2, y: 540 + (c.y - cam.y) * cam.z - h / 2, w, h }
-        return <Inside key={name} v={go(t, o, 0.38, INOUT) * (1 - go(t, closeAt(i), 0.26, INOUT))} from={from}><Picture p={t - o - 0.16} /></Inside>
-      })}
       <Caption v={1} out={go(t, T.run - 0.05, 0.2, linear)}>Reading a solution won’t make it stick.</Caption>
       <Caption v={go(t, T.run + 0.1, 0.5)} out={go(t, T.home - 0.15, 0.2, linear)}>See your code work.</Caption>
       <Caption v={go(t, T.home + 0.35, 0.5)} out={go(t, T.shop, 0.2, linear)}>Every track in one place.</Caption>
-      <Caption v={go(t, T.shop + 0.6, 0.5)} out={go(t, STOPS[0].open - 0.45, 0.2, linear)}>Build a system, part by part.</Caption>
-      {STOPS.map((s, i) => <Caption key={s.name} v={go(t, s.open - 0.05, 0.38)} out={go(t, closeAt(i), 0.16, linear)}>{s.name}</Caption>)}
+      <Caption v={go(t, T.shop + 0.6, 0.5)} out={go(t, TRACKS[0].at - 0.1, 0.2, linear)}>Build a system, part by part.</Caption>
+      {TRACKS.map((k, i) => <Caption key={k.name} v={go(t, k.at + 0.12, 0.38)} out={go(t, i < 3 ? TRACKS[i + 1].at - 0.05 : T.out, 0.16, linear)}>{k.name}</Caption>)}
       <div style={{ position: 'absolute', inset: 0, background: C.bg, opacity: go(t, LENGTH - 0.22, 0.2, linear) }} />
     </AbsoluteFill>
   )
 
-  function inset(v: number, from = CARD) {
+  function inset(v: number) {
+    const from = CARD
     const top = lerp(from.y - 44, 0, v), left = lerp(from.x, 0, v), right = lerp(1440 - from.x - from.w, 0, v), bottom = lerp(900 - from.y - from.h, 0, v)
     return `inset(${top}px ${right}px ${bottom}px ${left}px round ${16 * (1 - v)}px)`
   }

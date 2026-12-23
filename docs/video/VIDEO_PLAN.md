@@ -9,7 +9,7 @@
 
 ### Short video, 25 s, with a voice
 
-Fourth version, 23 Dec. The owner liked everything up to System Design, but not the GenAI scene, and missed DBMS, OS and the others. Now the film stays in the same shop: the camera goes into its parts and each part opens as a track. Rules kept from version 3: no holes in the voice (longest pause under half a second), pictures start from its word times, one file with sound, at most 25 s.
+Fourth version, 23 Dec. The owner liked everything up to System Design, but not the GenAI scene, and missed DBMS, OS and the others. Now every track gets its own full page, one pushing the last one away. (A first try opened small windows over the shop; the owner found the shop behind them distracting.) Rules kept from version 3: no holes in the voice (longest pause under half a second), pictures start from its word times, one file with sound, at most 25 s.
 
 | Time | Voice | Picture | Caption |
 |---|---|---|---|
@@ -17,13 +17,13 @@ Fourth version, 23 Dec. The owner liked everything up to System Design, but not 
 | 3.3-5.9 | Here, you watch your code run, line by line. | Steps 8 to 16 of the recorded run | See your code work. |
 | 5.9-9.2 | And not just DSA. Every track is in one place. | Home page, both rows of track cards, click on System Design | Every track in one place. |
 | 9.2-14 | In System Design, a small shop grows into a big system, part by part. | 14 parts land in lesson order | Build a system, part by part. |
-| 14-16.6 | And every part has its own track. Databases. | Into the database: a search walks down an index to order 62 | DBMS |
-| 16.6-18 | Operating systems. | Into Server 1: two tasks take turns on one CPU | Operating Systems |
-| 18-19 | Networking. | Into the line between the parts: request goes, reply comes back in packets | Networking |
-| 19-21 | And GenAI, to help your customers. | An AI helper joins the shop, looks up order 62 and answers | GenAI |
+| 14-16.8 | And every part has its own track. Databases. | The DBMS lesson page fills the screen: an SQL query and the orders table; the search goes down the rows and order 62 lights up | DBMS |
+| 16.8-18 | Operating systems. | The OS lesson page: four open programs, one CPU runs each for a moment | Operating Systems |
+| 18-19.1 | Networking. | The Networking lesson page: a globe, `GET /orders/62` flies from phone to server, `200 OK` comes back | Networking |
+| 19.1-21 | And GenAI, to help your customers. | The GenAI lesson page: a robot and an AI chat that looks up order 62 and types the answer | GenAI |
 | 21-25 | ApexCaliber. Learn software engineering by seeing it work. | Camera pulls back, logo and line on the laptop | |
 
-Pages are frozen copies of the running app (test account, throwaway database). Numbers in the bars come from a recorded run (`video/src/data/container.json`). The four inside pictures and the AI helper are drawn for the film (`video/src/Inside.tsx`); they show ideas those tracks teach, not screens of the app. What else differs from the app is in `video/README.md`. The System Design page was captured from `feat/system-design-class-problems` (38 lessons), so parts 6 to 8 still say "Soon" in small print; all 55 lessons are written now.
+Pages are frozen copies of the running app (test account, throwaway database). Numbers in the bars come from a recorded run (`video/src/data/container.json`). The four lesson pages are real pages (header, lesson list, title); the picture under each title is drawn for the film (`video/src/Inside.tsx`) and shows what the lesson teaches at first look. What else differs from the app is in `video/README.md`. The System Design page was captured from `feat/system-design-class-problems` (38 lessons), so parts 6 to 8 still say "Soon" in small print; all 55 lessons are written now.
 
 Owner's direction: a tour. Track list, DSA, type and run, error, pass, two ways to trace, story cards, lessons, GenAI, one good-looking new picture. Zoom in and out, inside a MacBook-like laptop, edited like a professional made it. Captions now, voiceover maybe later. The app goes public later. Installing is approved.
 

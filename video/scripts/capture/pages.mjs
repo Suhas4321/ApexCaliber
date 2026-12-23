@@ -1,4 +1,4 @@
-// The workspace (w) and home (h) pages -> public/pages/*.html
+// The workspace (w), home (h) and four lesson (l) pages -> public/pages/*.html
 import { session } from './session.mjs'
 import { save } from './freeze.mjs'
 import { readFileSync } from 'node:fs'
@@ -21,4 +21,12 @@ const w = async () => { const b = await session('/practice/container-with-most-w
   await b.click(/^(▷ )?Run$/); await b.until(`/All 9 tests passed/.test(document.body.innerText)&&/Correct and fast/.test(document.body.innerText)`); await b.click(/^Trace/); await b.sleep(800); await b.click(/Reference Walkthrough/); await b.until(`[...document.querySelectorAll('*')].some(e=>getComputedStyle(e).transformStyle==='preserve-3d')`)
   for (let i = 0; i < 7; i++) { await b.ev(`document.querySelector('[aria-label="Next step"]')?.click()`); await b.sleep(300) } await b.sleep(900); await save(b, 'work', PW); await b.close() }
 const h = async () => { const b = await session('/home', 1500); await b.until(`document.querySelectorAll('.ds-track-card').length > 8`); await b.ev(`document.querySelector('#tracks-heading').scrollIntoView({behavior:'instant'})`); await b.sleep(1500); await b.ev(`scrollTo(0,99999)`); await b.sleep(1500); await b.ev(`scrollTo(0,0)`); await b.sleep(400); await save(b, 'home', PH); await b.close() }
-await Promise.all((process.argv[2] ?? 'wh').split('').map((k) => ({ w, h })[k]())); process.exit(0)
+// A lesson page: its real header, lesson list and title stay; everything under the title becomes one empty box for the film's picture.
+const PL = `(()=>{const h=document.querySelector('h1'),head=h.parentElement,art=head.parentElement,grid=art.parentElement;while(head.nextElementSibling)head.nextElementSibling.remove();while(h.nextElementSibling)h.nextElementSibling.remove();
+  document.querySelector('aside[aria-label="On this page"]')?.remove();grid.style.gridTemplateColumns='256px minmax(0,1fr)';grid.style.paddingTop='2px';grid.style.paddingBottom='0';art.style.maxWidth='none';head.style.marginTop='4px';h.style.cssText='font-size:34px;line-height:44px;white-space:nowrap';
+  [...art.querySelectorAll('button')].forEach(e=>e.remove());const box=document.createElement('div');box.dataset.f='stage';box.style.cssText='height:490px;margin-top:8px';art.append(box);
+  const list=document.querySelector('aside[aria-label$="lessons"]'),now=list.querySelector('[aria-current]');list.dataset.f='list';list.dataset.y=Math.max(0,Math.round((now?.getBoundingClientRect().y??0)-list.getBoundingClientRect().y+list.scrollTop-290));
+  const r=box.getBoundingClientRect();return JSON.stringify([r.x,r.y,r.width,r.height,h.getBoundingClientRect().width,list.dataset.y,now?.innerText])})()`
+const LESSONS = { dbms: 'sql_dbms/dbms-m5-pages-heap', os: 'os_concurrency/os-m2-scheduling', net: 'computer_networking/net-m4-http-wire', ai: 'ai_resume/genai-m6-tool-calling-loop' }
+const l = async () => { for (const [name, path] of Object.entries(LESSONS)) { const b = await session('/tracks/' + path, 1500); await b.until(`document.querySelector('h1') && document.querySelector('aside[aria-label$="lessons"] [aria-current]')`); await save(b, 'lesson-' + name, PL); await b.close() } }
+await Promise.all((process.argv[2] ?? 'whl').split('').map((k) => ({ w, h, l })[k]())); process.exit(0)
