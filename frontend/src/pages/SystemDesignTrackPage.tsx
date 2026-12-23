@@ -3,9 +3,11 @@
  * every finished lesson puts its pieces into it. Lessons, progress and unlock order come from the API like on
  * every track. A part that is not written yet says so.
  */
-import { ArrowRight, Check } from 'lucide-react'
+import { ArrowRight, Check, PencilLine } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import type { BoardSummary } from '../api/boardTypes'
+import { api } from '../api/client'
 import type { LearningPath, LessonStep } from '../api/learningTypes'
 import CourseMap, { type PieceState } from '../components/learn/CourseMap'
 import { displayTitle } from '../components/learn/format'
@@ -156,7 +158,36 @@ function Course({ parts, soon }: { parts: Part[]; soon: boolean }) {
           </li>
         ))}
       </ol>
+      <DrawIt />
     </div>
+  )
+}
+
+/** The design questions with an empty board. Extra to the lessons, so nothing shows while loading or on an error. */
+function DrawIt() {
+  const [boards, setBoards] = useState<BoardSummary[]>([])
+  useEffect(() => {
+    let on = true
+    api.boards().then((b) => { if (on) setBoards(b) }).catch(() => {})
+    return () => { on = false }
+  }, [])
+  if (!boards.length) return null
+  return (
+    <section className="mt-10 border-t pt-7" style={{ borderColor: 'var(--ds-line)' }} aria-labelledby="draw-it">
+      <h2 id="draw-it" className="ds-display text-[22px] font-[650] leading-[1.25]">Draw it yourself</h2>
+      <p className="mt-1 text-[15px] leading-[1.5]" style={{ color: 'var(--ds-text-2)' }}>You get a question and an empty board. Our answer opens when you are done.</p>
+      <ul className="cm-lessons !mt-3">
+        {boards.map((b) => (
+          <li key={b.id} data-state={b.answered ? 'done' : 'open'}>
+            <span className="cm-dot" aria-hidden>{b.answered ? <Check size={15} strokeWidth={2.5} /> : <PencilLine size={14} />}</span>
+            <div className="min-w-0">
+              <Link to={`/tracks/${TRACK}/draw/${b.id}`} className="cm-title">{b.title}</Link>
+              <p className="cm-sub">{b.answered ? 'Done. ' : b.started ? 'Started. ' : ''}{b.question}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 

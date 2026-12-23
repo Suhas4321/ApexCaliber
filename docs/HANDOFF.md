@@ -75,6 +75,22 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.76 System Design canvas, "Draw it yourself": question 1 built (23 Dec 2026)
+
+Branch `docs/design-canvas` (folder `.claude/worktrees/design-canvas`, cut from `main` at `98e9922`). Pull request open; not merged, not live.
+
+- Owner's idea: a canvas like Excalidraw for system design questions; the learner draws first, then sees our answer; no AI review. The owner said "Build it" to the mockup.
+- Plan, research and the list of 11 questions: [`docs/curriculum/DESIGN_CANVAS_PLAN.md`](./curriculum/DESIGN_CANVAS_PLAN.md). Step 2 is done: **search box ideas** at `/tracks/system_design/draw/search-box-ideas`, opened from the lesson `practice-big-system` and from the System Design page.
+- What it does: Excalidraw board with the 5 round steps and a clock; saves by itself (also without a connection, then sends later); "Show the answer" puts the drawing beside our picture, with 8 points to tick and a spoken answer; the first drawing is kept. Under 761 px: draw on paper, then the same answer.
+- **New table** `student_boards` (migration `0003_student_boards`), so the live site needs a backup and `python -m app.migrations upgrade` first. Tried up, down and up on a copy of the real database: all other row counts stayed the same.
+- **New package** `@excalidraw/excalidraw` 0.18.1; its code (331 kB zipped) loads only on the board page.
+- **Security check:** Excalidraw installs a text-diagram package we never ship. Two packages under it had known holes, so `frontend/package.json` pins safe versions (`lodash-es`, `katex`) in `overrides`. Keep them until Excalidraw updates.
+- Checked in Chrome on the production build with a throwaway database: save, refresh, undo, two tabs, lost connection, Back, Ctrl+K, no pictures or web pages pasted in, study time; 390, 768, 1024 and 1440 px, dark and light. No violet in its menus and dialogs. Frontend 297 of 297 pass; backend: every test file passes (run in parts; `test_coach_cheatsheet.py` needs `test_api.py` before it).
+- Not checked: Safari, Firefox, a real tablet or phone, a screen reader.
+- Known: typing Chinese, Japanese or Korean makes Excalidraw fetch that font from `esm.sh` (left out here because it is 13 MB).
+- On Python 3.14 (`backend/.venv`) some trace tests fail; on 3.13 (`backend/.venv313`, like GitHub and Docker) they pass. Use 3.13 for the whole suite.
+- **Next:** the owner does one real 45-minute round on it. Then questions 2 to 11.
+
 ### 4.75 Vite security update (SEC-1, 23 Dec 2026)
 
 Branch `claude/elated-hopper-4fa92b` (cut from `main` at `2405477`). **Merged 23 Dec (PR 134, `060324f`), live on the study site since 24 Dec.**
@@ -1451,10 +1467,15 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · PR #125 (Python interview marks) and PR #126 (three app bugs) merged and live, a backup before each (§4.71, §4.72).
 - 23 Dec 2026 · Claude · Docker and Kubernetes lessons compared with the official docs and the kubectl source: one output line fixed (`RESTARTS` shows `4 (60m ago)`) on `fix/infra-restart-count`, not pushed. Owner: no Docker install, no test on GitHub. The long demo film is finished on `feat/demo-video` (local).
 - 23 Dec 2026 · Claude · Phone buttons made at least 44 px, Playground usable on a phone, old landing demo deleted, on `fix/phone-buttons` (§4.73). Not pushed.
+- 23 Dec 2026 · Claude · System Design canvas ("Draw it yourself"): research, plan and a clickable mockup; waiting for the owner's yes. Branch `docs/design-canvas`, not committed (§4.76).
+- 23 Dec 2026 · Claude · "Draw it yourself" question 1 (search box ideas) built end to end and tested on a throwaway database; branch `docs/design-canvas`, pull request open (§4.76).
 - 23 Dec 2026 · Claude · Landing page redesign built on `feat/landing-redesign` (§4.74): new sections, phone layout, low-motion version, links, tests. Pushed and pull request opened on the owner's yes. Not merged.
+- 23 Dec 2026 · Claude · PR #132 (drawing board): GitHub's `npm audit` step failed on `lodash-es`; safe versions pinned, 0 problems left (§4.76).
 - 23 Dec 2026 · Claude · Short film taken out, the full film put in the landing page with a real player (Video.js 10), sound and full screen buttons, on `feat/landing-full-film` (§4.69). Tested in Chrome on desktop, phone and low-motion settings. Not pushed.
 - 23 Dec 2026 · Claude · Full film in the landing page pushed, PR opened from `feat/landing-full-film`; PR 131 closed, both on the owner's yes. Next: checks, his merge, then the study site (needs `npm install` there for the player). (§4.69).
+- 23 Dec 2026 · Claude · PR #132 (drawing board): newest `main` (full film, PR 133) merged in; notes and package list joined, board and landing page checked in Chrome again (§4.76). The study site needs `npm install` for both the player and the board.
 - 23 Dec 2026 · Claude · Vite 8.3.4 → 8.3.7 for a critical dev server warning, on `claude/elated-hopper-4fa92b` (§4.75). Our dev server is not open to the network. Not pushed; the study site still runs 8.3.4.
 - 23 Dec 2026 · Claude · Vite 8.3.7 branch pushed and pull request opened on the owner's yes (§4.75). Not merged.
 - 23 Dec 2026 · Claude · PR 133 (full film) merged into `main` (`0c8a0b6`) with all checks green, on the owner's yes. `main` brought into the Vite branch (PR 134), both notes kept; the owner said to merge 134 when its checks are green. The study site has neither yet: it needs `npm ci` and a dev server restart (§4.75).
+- 23 Dec 2026 · Claude · PR #132 (drawing board): newest `main` (Vite 8.3.7, PR 134) merged in; this section is now §4.76, because Vite took §4.75. Board checked in the built app and in dev mode (§4.76).
 - 24 Dec 2026 · Claude · PR 134 (Vite 8.3.7) merged into `main` (`060324f`), all checks green, on the owner's yes. Study site moved to `060324f` with the film and the new Vite, dev server restarted, backend and database not touched (§4.75, §4.69).

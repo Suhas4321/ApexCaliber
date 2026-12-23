@@ -1,6 +1,7 @@
 import type { ActivityEvent, CheatSheet, CoachReply, CoachStatus, Pitch, Progress, QuestionDetail, ReviewQueue, RunResult, StatsResponse, Trace, World } from './types'
 import type { ResumeDefenseData } from '../lib/resumeDefenseData'
 import type { CheckResult, LearningPath, LearningSummary, LessonDetail, PracticeRunResult } from './learningTypes'
+import type { BoardSaved, BoardSaveBody, BoardSummary, DesignBoard } from './boardTypes'
 import type { GuessIn, GuessOut, MixedReview, OutcomeIn, Patterns, PrepChoiceIn, PrepSets } from './prepTypes'
 import { accessToken } from '../lib/auth'
 
@@ -87,6 +88,9 @@ export const api = {
       // Fire-and-forget: never surface errors to the learner or log to console.
     }
   },
+  boards: () => request<BoardSummary[]>('/api/boards'),
+  board: (id: string) => request<DesignBoard>(`/api/boards/${id}`),
+  saveBoard: (id: string, body: BoardSaveBody) => request<BoardSaved>(`/api/boards/${id}`, { method: 'PUT', body: json(body) }),
   worlds: () => request<World[]>('/api/worlds'),
   studySummary: (days = 30) => request<StudySummary>(`/api/study/summary?days=${days}`),
   patterns: (track: string) => request<Patterns>(`/api/patterns/${track}`),

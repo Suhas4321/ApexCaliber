@@ -11,6 +11,7 @@ from app.db import get_session
 from app.auth import LOCAL_USER_ID, optional_student, require_student
 from app.models import ChallengePrerequisite, LearningModule, Lesson, LessonKnown, LessonPrerequisite, LessonProgress, Progress, Question, World, utcnow
 from app.services.backup_manager import auto_dump
+from app.services.boards import board_for_lesson
 from app.services.gating import _fast_track_ids, _gating_chain, _gating_parents, _prerequisite_edges
 from app.services.glossary import read_glossary
 from app.services.learning_paths import lesson_aliases
@@ -205,6 +206,7 @@ def lesson_detail(lesson_id: str, session: Session = Depends(get_session), user_
         }
     else:
         labs_out = None
+    board = board_for_lesson(lesson_id)
     checks_done = len(set(progress.passed_checks or []) if progress else set()) == len(lesson.content.get("checks") or [])
     lab_done = lab_gate_open(session, user_id, lesson)
     return {"id": lesson.id, "module_id": lesson.module_id, "citadel_id": module.citadel_id, "title": lesson.title,
@@ -214,6 +216,7 @@ def lesson_detail(lesson_id: str, session: Session = Depends(get_session), user_
                                       "gating": parent in gating_chain} for parent in prerequisite_chain],
             "ready": all(parent in mastered for parent in _gating_parents(lesson_id, list(parents), fast)),
             "passed_checks": progress.passed_checks if progress else [], "mastered": bool(progress and progress.mastered),
+            "board": {"id": board.id, "title": board.title} if board else None,
             "practice_questions": practice_questions, "practice_signals": practice_signals,
             "labs": labs_out, "mastery": {"checks_done": checks_done, "lab_done": lab_done}}
 

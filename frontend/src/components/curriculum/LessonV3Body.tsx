@@ -14,8 +14,9 @@
  */
 import * as Accordion from '@radix-ui/react-accordion'
 import * as Tabs from '@radix-ui/react-tabs'
-import { BookOpen, ChevronDown, ExternalLink, Lightbulb, PlayCircle, Star, Wrench } from 'lucide-react'
+import { BookOpen, ChevronDown, ExternalLink, Lightbulb, PencilLine, PlayCircle, Star, Wrench } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../../api/client'
 import type { AnnotatedExampleView, InterviewCard, LessonFigure, LessonV3Content, Predict, Resource } from '../../api/learningTypes'
 import DocsDrawer from '../lab/DocsDrawer'
@@ -68,12 +69,14 @@ export default function LessonV3Body({
   c,
   checks,
   lessonId = '',
+  board,
   onLifecyclePredicted,
   onDocsOpened,
 }: {
   c: LessonV3Content
   checks: ReactNode
   lessonId?: string
+  board?: { id: string; title: string } | null
   onLifecyclePredicted?: (props: { lesson_id: string; guess: string; correct: boolean }) => void
   onDocsOpened?: () => void
 }) {
@@ -144,6 +147,7 @@ export default function LessonV3Body({
               <DocsDrawer card={c.docs_card} onOpened={onDocsOpened} />
             </div>
           ) : null}
+          {board && <Link to={`/tracks/system_design/draw/${board.id}`} className="ds-btn ds-btn--primary mt-5 no-underline"><PencilLine size={17} aria-hidden /> Draw it on the board</Link>}
         </Step>
         <Step steps={steps} id="see-it"><SeeIt c={c} /></Step>
         <Step steps={steps} id="real-life">

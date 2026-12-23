@@ -472,3 +472,50 @@ class StudySummaryOut(BaseModel):
     # A6: the first IST day the timer recorded time, and every day with 25+ minutes (all time).
     streak_first_day: str | None
     streak_days: list[str]
+
+
+MAX_BOARD_BYTES = 500_000
+
+
+class BoardElement(BaseModel):
+    """One Excalidraw element, kept as it comes. Pictures and embedded web pages are not allowed on a board."""
+
+    model_config = ConfigDict(extra="allow")
+    id: str = Field(min_length=1, max_length=64)
+    type: Literal["rectangle", "diamond", "ellipse", "arrow", "line", "freedraw", "text", "frame"]
+
+
+class BoardSaveIn(BaseModel):
+    scene: list[BoardElement] | None = None  # None: the drawing did not change
+    points: list[int] | None = None  # None: the ticks did not change
+    answered: bool = False  # the learner opened the answer
+    first_scene: list[BoardElement] | None = None  # the drawing when the answer was opened; kept only if none is kept yet
+
+
+class BoardSavedOut(BaseModel):
+    scene: list[dict[str, Any]] | None = None
+    first_scene: list[dict[str, Any]] | None = None
+    points: list[int] = Field(default_factory=list)
+    opened_at: datetime | None = None
+    updated_at: datetime
+
+
+class BoardSummaryOut(BaseModel):
+    id: str
+    title: str
+    question: str
+    lesson: str
+    started: bool = False
+    answered: bool = False
+
+
+class BoardOut(BaseModel):
+    id: str
+    title: str
+    lesson: str
+    question: str
+    replies: list[str]
+    answer: dict[str, Any]  # a `system` figure, as in lessons
+    points: list[str]
+    say: str
+    saved: BoardSavedOut | None = None

@@ -62,6 +62,8 @@ export type LessonDetail = LessonStep & {
   content: LegacyLessonContent | LessonV3Content
   /** Practice questions that use this lesson (soft link, never locked). */
   practice_questions?: Array<{ slug: string; title: string; difficulty: string }>
+  /** The design question this lesson asks the learner to draw. */
+  board?: { id: string; title: string } | null
   labs?: {
     transfer: LabRefView
     review: LabRefView

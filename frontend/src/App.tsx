@@ -13,7 +13,7 @@ import { getCitadel } from './lib/citadels'
 import { GrimoireProvider } from './lib/grimoire'
 import { useAuth } from './lib/auth'
 import { signInPath } from './lib/authNavigation'
-import { isLessonPath, isSystemDesignPath, trackFromPath } from './lib/routes'
+import { isBoardPath, isLessonPath, isSystemDesignPath, trackFromPath } from './lib/routes'
 import './design/tokens.css'
 import './pages/StudyPages.css'
 
@@ -70,7 +70,7 @@ function AppShell() {
   useEffect(() => {
     const names: Record<string, string> = { '/home': 'Home', '/curriculum': 'Table of contents', '/data-systems': 'Data Systems', '/progress': 'Progress', '/essentials': 'Interview essentials', '/practice': 'Practice', '/finder': 'Pattern finder', '/tracks/system-design': 'System Design', '/private/resume': 'Resume Grill', '/playground': 'Playground', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
     const track = trackFromPath(pathname)
-    const title = names[pathname] ?? (isSystemDesignPath(pathname) ? 'System Design' : isLessonPath(pathname) ? 'Lesson' : track ? getCitadel(track).shortName : pathname.startsWith('/practice/') ? 'Coding practice' : 'Learning workspace')
+    const title = names[pathname] ?? (isBoardPath(pathname) ? 'Draw it yourself' : isSystemDesignPath(pathname) ? 'System Design' : isLessonPath(pathname) ? 'Lesson' : track ? getCitadel(track).shortName : pathname.startsWith('/practice/') ? 'Coding practice' : 'Learning workspace')
     document.title = `${title} · ApexCaliber`
   }, [pathname])
 
@@ -94,12 +94,13 @@ function AppShell() {
   const skip = <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-panel focus:px-4 focus:py-2 focus:text-chalk focus:shadow-xl">Skip to main content</a>
 
   // Full-screen IDE routes and auth pages keep their own layout.
-  if (pathname.startsWith('/practice/')) {
+  if (pathname.startsWith('/practice/') || isBoardPath(pathname)) {
     // The practice workspace is full screen but on the design system (UI-4b), so overlays portal into [data-ds].
     return (
       <MotionConfig reducedMotion="user">
         <div ref={rootRef} data-ds data-mode={mode} className="h-dvh w-screen overflow-hidden" style={{ background: 'var(--ds-surface)', color: 'var(--ds-text)' }}>
           {skip}<CommandPalette /><main id="main-content" tabIndex={-1} className="h-full w-full overflow-hidden">{page}</main>
+          {isBoardPath(pathname) && <StudyTracker />}
         </div>
       </MotionConfig>
     )

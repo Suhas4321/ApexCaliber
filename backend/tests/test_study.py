@@ -15,7 +15,7 @@ from app.models import Question, StudyMinute
 from app.services import backup_manager
 
 
-ALL_MIGRATIONS = ["0001_study_minutes", "0002_lesson_known"]
+ALL_MIGRATIONS = ["0001_study_minutes", "0002_lesson_known", "0003_student_boards"]
 
 
 @pytest.fixture(autouse=True)
