@@ -75,6 +75,17 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.75 Vite security update (SEC-1, 23 Dec 2026)
+
+Branch `claude/elated-hopper-4fa92b` (cut from `main` at `2405477`). **Pushed 23 Dec, pull request open, not merged, not on the study site.**
+
+- **Why:** `npm audit` showed one critical warning, [GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7): someone who can reach the Vite dev server over the network can run code on the laptop. It only hits a dev server that is open to the network (`--host` or `server.host`).
+- **Change:** `vite` 8.3.4 → 8.3.7, the first fixed 8.3 version (8.4.5 is out, not taken: smallest step). The fix itself is inside Rolldown, so the lock file also moves `rolldown` 1.2.14 → 1.2.19, its parts, `postcss` 8.5.30 → 8.5.35 and `source-map-js` 1.2.2 → 1.3.0, and lists Rolldown's new optional WebAssembly build.
+- **Are we open to the network? No.** `run.sh`, `.claude/launch.json` and the worker briefs all use `--host 127.0.0.1`; `vite.config.ts` sets no host; no tunnel and no "use it on a phone" guide in the repo. The Dockerfile listens on `0.0.0.0`, but that is Uvicorn, not Vite. Keep it so: never start Vite with a bare `--host` or `--host 0.0.0.0` on 8.3.4.
+- **Checked:** `npm audit` 0 problems, `npx tsc -b`, `npm run build`, 290 frontend tests, lint (old warnings only), dev server on port 5174 shows the landing page. **Not checked:** signed-in pages (no backend was started).
+- **Next:** PR 134 merges when CI is green (owner said yes on 23 Dec). Then, on a separate yes, in `DSA-merge/frontend`: `npm ci` and restart the dev server; until then the study site stays on 8.3.4.
+- **Also seen, not changed:** the helper skill `.agents/skills/stageshow` locks Vite 6.4.5, which has the same hole (fixed in 6.4.6). It is not installed here and not part of the app.
+
 ### 4.74 Landing page redesign built (LAND-2, 23 Dec 2026)
 
 Branch `feat/landing-redesign` (folder `.claude/worktrees/landing-redesign`, cut from `main` at `98e9922`). **Merged 23 Dec (PR 130, `2405477`).** The owner picked design A of two mockups, asked for changes, then said "Build it".
@@ -1443,3 +1454,6 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · Landing page redesign built on `feat/landing-redesign` (§4.74): new sections, phone layout, low-motion version, links, tests. Pushed and pull request opened on the owner's yes. Not merged.
 - 23 Dec 2026 · Claude · Short film taken out, the full film put in the landing page with a real player (Video.js 10), sound and full screen buttons, on `feat/landing-full-film` (§4.69). Tested in Chrome on desktop, phone and low-motion settings. Not pushed.
 - 23 Dec 2026 · Claude · Full film in the landing page pushed, PR opened from `feat/landing-full-film`; PR 131 closed, both on the owner's yes. Next: checks, his merge, then the study site (needs `npm install` there for the player). (§4.69).
+- 23 Dec 2026 · Claude · Vite 8.3.4 → 8.3.7 for a critical dev server warning, on `claude/elated-hopper-4fa92b` (§4.75). Our dev server is not open to the network. Not pushed; the study site still runs 8.3.4.
+- 23 Dec 2026 · Claude · Vite 8.3.7 branch pushed and pull request opened on the owner's yes (§4.75). Not merged.
+- 23 Dec 2026 · Claude · PR 133 (full film) merged into `main` (`0c8a0b6`) with all checks green, on the owner's yes. `main` brought into the Vite branch (PR 134), both notes kept; the owner said to merge 134 when its checks are green. The study site has neither yet: it needs `npm ci` and a dev server restart (§4.75).
