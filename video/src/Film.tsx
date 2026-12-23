@@ -65,7 +65,7 @@ const text = (d: Document, f: string, s: string) => { const e = d.querySelector(
 /** When things happen, in seconds. `speed`: 1 = the run as it was timed, smaller is faster. */
 export interface Cues { run: number; speed: number; home: number; click: number; shop: number; lessons: number[]; tracks: number[] }
 
-/** The app's pages, one after another, in screen pixels (below the browser bar). Both short films show this. */
+/** The app's pages, one after another, in screen pixels (below the browser bar). */
 export function Scenes({ t, q, covered = false }: { t: number; q: Cues; covered?: boolean }) {
   const runTime = (t - q.run) / q.speed, run = runAt(Math.min(runTime, 4.8))
   const home = go(t, q.home, 0.75, INOUT), open = go(t, q.shop, 0.75, INOUT), track = q.tracks.map((at) => go(t, at, SWAP, INOUT))
@@ -74,15 +74,7 @@ export function Scenes({ t, q, covered = false }: { t: number; q: Cues; covered?
 
   return (
     <>
-      <Page name="work" show={home < 1} draw={(d) => {
-        text(d, 'step', String(run.step)); text(d, 'line', `Line ${run.line}`); text(d, 'cap', CODE[run.line - 1].trim())
-        const vals = d.querySelector('[data-f=vals]')?.nextSibling
-        const s = `height = [${VALUES.join(', ')}] · l = ${Math.round(run.pointers[0].at)} · r = ${Math.round(run.pointers[1].at)}`
-        if (vals) vals.textContent = s
-        const hl = d.querySelector<HTMLElement>('.trace-line-highlight'); if (hl) hl.style.transform = `translateY(${(run.row - 10) * 21}px)`
-        const sl = d.querySelector('[data-f=slider]'), p = ((run.step - 1) / (STEPS - 1)) * 100
-        if (sl) { (sl.children[0].firstElementChild as HTMLElement).style.width = `${p}%`; const knob = sl.children[2] as HTMLElement | undefined; if (knob?.style.left) knob.style.left = `${p}%` }
-      }} style={{ transform: `translateX(${-30 * home}%)`, filter: `brightness(${1 - 0.5 * home})` }} />
+      <Page name="work" show={home < 1} draw={(d) => drawWork(d, run)} style={{ transform: `translateX(${-30 * home}%)`, filter: `brightness(${1 - 0.5 * home})` }} />
       {home < 1 && <On x={-432 * home} dim={0.5 * home}><Work t={runTime} run={run} /></On>}
       <Page name="home" show={home > 0 && open < 1} draw={(d) => {
         d.documentElement.scrollTop = HOME_SCROLL * go(t, q.home + 0.45, 1.05, INOUT)
@@ -147,12 +139,23 @@ export function Film() {
 }
 
 /** A moving part drawn on its page, in screen pixels; it slides and dims together with the page. */
-function On({ x = 0, dim = 0, clip, z, children }: { x?: number; dim?: number; clip?: string; z?: number; children: ReactNode }) {
+export function On({ x = 0, dim = 0, clip, z, children }: { x?: number; dim?: number; clip?: string; z?: number; children: ReactNode }) {
   return (
     <div style={{ position: 'absolute', inset: 0, transform: `translateX(${x}px)`, filter: dim ? `brightness(${1 - dim})` : undefined, clipPath: clip, zIndex: z }}>
       <div style={{ position: 'absolute', left: 0, top: -44, width: 1440, height: 900 }}>{children}</div>
     </div>
   )
+}
+
+/** The step number, the lit line and the values on the page with the code. */
+export function drawWork(d: Document, run: ReturnType<typeof runAt>) {
+  text(d, 'step', String(run.step)); text(d, 'line', `Line ${run.line}`); text(d, 'cap', CODE[run.line - 1].trim())
+  const vals = d.querySelector('[data-f=vals]')?.nextSibling
+  const s = `height = [${VALUES.join(', ')}] · l = ${Math.round(run.pointers[0].at)} · r = ${Math.round(run.pointers[1].at)}`
+  if (vals) vals.textContent = s
+  const hl = d.querySelector<HTMLElement>('.trace-line-highlight'); if (hl) hl.style.transform = `translateY(${(run.row - 10) * 21}px)`
+  const sl = d.querySelector('[data-f=slider]'), p = ((run.step - 1) / (STEPS - 1)) * 100
+  if (sl) { (sl.children[0].firstElementChild as HTMLElement).style.width = `${p}%`; const knob = sl.children[2] as HTMLElement | undefined; if (knob?.style.left) knob.style.left = `${p}%` }
 }
 
 function EndCard({ t }: { t: number }) {
@@ -178,7 +181,7 @@ function Mouse({ t, q }: { t: number; q: Cues }) {
 }
 
 /** Bars, values and the thread of light between the lit line and the bar it moves. */
-function Work({ t, run }: { t: number; run: ReturnType<typeof runAt> }) {
+export function Work({ t, run }: { t: number; run: ReturnType<typeof runAt> }) {
   const draw = go(t, 0.12, 0.62, INOUT), drain = go(t, 0.84, 0.4, INOUT)
   const a = { x: 693, y: 44 + 191 + 8 * 21 + 10.5 }
   const b = project(BARS, barX(0, VALUES.length), 24, barH(VALUES[0], VALUES) * 0.42)

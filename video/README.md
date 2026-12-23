@@ -62,12 +62,14 @@ The four lesson pages keep their real header, lesson list and title. Under the t
 
 Two films, both in `frontend/public/video/`:
 
-- **The silent film** (`src/Loop.tsx`, 23 s): only the app, no laptop, no words. The page draws the window, the green frame and the words (`frontend/src/components/landing/HeroFilm.tsx`; its `LINES` follow the times in `Loop.tsx`). A phone gets its own version with a closer camera.
+- **The silent film** (`src/Loop.tsx`, 28 s): one camera flight, no cuts. All pages lie on one board, the name of each stands above it. The camera works close on a page, glides to the next and at the end steps back over the whole board. No laptop. The page draws the window, the green frame and the line of words (`frontend/src/components/landing/HeroFilm.tsx`; its `LINES` follow the times in `Loop.tsx`). A phone gets its own views (`PHONE`): bars first, then the code; the subject's name stays above each lesson.
+  - `DESK` and `PHONE` say which part of a page fills the window. Keep their edges off menus and titles.
+  - Pages are loaded just before they are needed. With all of them open at once Chrome sometimes left a picture empty, so always run `scan.mjs` on the finished film.
 - **The long film**, opened by "Watch demo" (`DemoFilm.tsx`), with captions made from the voice's own times.
 
 ```bash
 node scripts/stills.mjs --id=loop 0 6 15                         # single pictures, in out/loop/ (or --id=loop-phone)
-node scripts/render.mjs --id=loop --out=out/loop.mp4             # about 5 minutes; the same with loop-phone
+node scripts/render.mjs --id=loop --out=out/loop.mp4             # about 4 minutes; the same with loop-phone
 node scripts/web.mjs loop                                        # the small web file and its poster; also loop-phone
 DEMO=out/apexcaliber-demo-v6.mp4 node scripts/web.mjs demo       # web file, poster and captions of the long film
 ```

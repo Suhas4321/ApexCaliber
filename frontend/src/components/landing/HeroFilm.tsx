@@ -5,8 +5,8 @@ import './HeroFilm.css'
 
 /** What the film shows, from this second on. The times come from the film itself: video/src/Loop.tsx. */
 const LINES: [number, string][] = [
-  [0, 'See your code work, line by line.'], [5.4, 'Every track in one place.'], [8.6, 'Build a system, part by part.'],
-  [13.6, 'DBMS'], [15.8, 'Operating Systems'], [18, 'Networking'], [20.2, 'GenAI'],
+  [0, 'See your code work, line by line.'], [5.9, 'Nine tracks in one place.'], [9.2, 'Build a system, part by part.'],
+  [15, 'Databases'], [17.45, 'Operating Systems'], [19.9, 'Networking'], [22.35, 'GenAI'], [24.7, 'Nine tracks. One app.'],
 ]
 const CARD_MS = 4000
 
@@ -60,7 +60,7 @@ export default function HeroFilm({ held, onWatch }: { held: boolean; onWatch: ()
         <div className="hero-film__screen">
           <video
             ref={film} src={`${src}.mp4`} poster={`${src}-poster.jpg`} width={phone ? 1080 : 1920} height={phone ? 760 : 1000} preload="metadata" muted playsInline
-            aria-label="The app at work: code runs line by line beside its picture, all learning tracks, a shop system built part by part, and lessons on databases, operating systems, networking and AI."
+            aria-label="One flight over the app: code runs line by line beside its picture, all nine learning tracks, a shop system built part by part, lessons on databases, operating systems, networking and AI, and last all these pages side by side. Don’t memorize the solution. Watch it work."
             onTimeUpdate={(event) => { const now = event.currentTarget.currentTime; setLine((LINES.findLast(([at]) => now >= at) ?? LINES[0])[1]) }}
             onEnded={() => setAsking(true)}
           />
