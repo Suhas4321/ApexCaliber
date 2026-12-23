@@ -114,13 +114,13 @@ Branch `feat/word-popups` (folder `/home/suhas/Desktop/DSA-words`, cut from `mai
 - 23 Dec, night: the owner said to write all remaining lessons without asking, in batches: tests, pull request, push, next batch. **Merging and putting live still need the owner's yes.**
   - Batch 1, [PR #117](https://github.com/Suhas4321/ApexCaliber/pull/117), branch `docs/system-design-plan`: the page, M0, M1, M2 (6), M4 (8). 26 lessons.
   - Batch 2, [PR #119](https://github.com/Suhas4321/ApexCaliber/pull/119), branch `feat/system-design-class-problems`: M3 (12). 38 lessons.
-  - Batch 3, branch `feat/system-design-busy-systems`: M5 (7) and three of M6 (payments 1 and 2, ride matching 1). 48 lessons.
+  - Batch 3, [PR #120](https://github.com/Suhas4321/ApexCaliber/pull/120), branch `feat/system-design-busy-systems`: M5 (7) and three of M6 (payments 1 and 2, ride matching 1). 48 lessons.
   - Batch 4, branch `feat/system-design-hard-systems`: the rest of M6 (5) and M7 (2). 55 lessons.
-  - Each branch is cut from the one before, and each pull request has the branch before as its base. **Merge order: #116, #117, #119, batch 3, batch 4.** After one is merged, set the base of the next one to `main` before its old base branch is deleted.
+  - Each branch is cut from the one before, and each pull request has the branch before as its base. **Merge order: #116, #117, #119, #120, then batch 4 (the pull request of `feat/system-design-hard-systems`).** After one is merged, set the base of the next one to `main` before its old base branch is deleted.
   - Small layout change in batch 4, for all tracks: a table that is wider than the 248 px column beside the text now sits under the text (`frontend/src/lib/figureRoom.ts`). Before, a part of it was hidden behind sideways scrolling.
   - `lock` and `index` in `content/glossary.yaml` now also open in this track.
-  - Checked: all 55 lessons opened by a script at 390 px and 1270 px on a test copy, every system picture stepped through (no overlaps after the fixes, no sideways page scroll). Every solution passes, every starter fails at least one test, all links open, all videos exist with these titles. Test results are in each pull request.
-  - Not done: nobody watched the videos; no real phone; light theme looked at on one new lesson only. On a phone, 15 tables are a little wider than the screen and scroll inside their own box.
+  - Checked: all 55 lessons opened by a script at 390 px and 1270 px on a test copy, every system picture stepped through (no overlaps after the fixes, no sideways page scroll). Every solution passes, every starter fails at least one test, all links open, all videos exist with these titles. Test results are in each pull request. The backend tests can run in parts by file, but `test_coach_cheatsheet.py` must run in the same part as `test_api.py`, after it.
+  - Not done: nobody watched the videos; no real phone; light theme looked at on one new lesson only. The table change was looked at on one Backend and one Databases lesson. On a phone, 15 tables are a little wider than the screen and scroll inside their own box.
 - **Waiting for the owner:** merge the pull requests in order; put it live; a pick for the "Try it" box (pictures first).
 
 ### 4.66 Python & Data, easy lessons: live on the study site and in `main` (22 Dec)
