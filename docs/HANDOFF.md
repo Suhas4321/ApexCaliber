@@ -75,6 +75,19 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.68 Hard words explain themselves: hover or tap (23 Dec)
+
+Branch `feat/word-popups` (folder `/home/suhas/Desktop/DSA-words`, cut from `main` at `ebd76cb`). **On the study site since 23 Dec; PR #116 into `main` is open.** The owner met "mutex" in a lesson that never explained it, asked for a hover on computers and a tap on phones, kept the short explanation in brackets too ("Use wherever what is needed"), and said to build it directly, so there was no picture round.
+
+- Word list: `content/glossary.yaml` (128 words: meaning, lesson that teaches it, `tracks`, `not_in`). The rules are at the top of the file. API: `GET /api/glossary` (`backend/app/services/glossary.py`).
+- A lesson underlines a listed word the **first** time only. It stays plain in the lesson that teaches it, and after the lesson has introduced it in bold. About 5 words per lesson, 23 at most, 53 of 381 lessons have none.
+- Code: `frontend/src/lib/glossary.ts` (which words), `components/ui/WordPopover.tsx` (hover opens, click or tap keeps open, Escape closes, link to the lesson), `InlineCodeText.tsx` (draws it, only inside a lesson).
+- **Writing rule:** a word the lesson needs is explained in the text, in one line or in brackets. A word that only passes by goes into `glossary.yaml`. Leave out words that are also everyday words, or limit them with `tracks` / `not_in`.
+- Not covered: DSA problem pages, the old System Design page, and inside a lesson the guesses, checks and pictures.
+- **Live on the study site since 23 Dec 2026** (owner: "Put it live"). `feat/word-popups` was fast-forwarded into `/home/suhas/Desktop/DSA-merge` (was `32092f7`) and the backend restarted on the real DB. Compared with the backup: no table changed. Backup: `backend/patternforge.before-word-popups.db` (git-ignored). To go back: check out `32092f7` in `DSA-merge` and restart; the database needs no change.
+- The hover was tried in a browser on a test copy with the same code, not on the study site itself (the browser pane was signed out there).
+- **Next:** the owner tries it; the merge needs the owner's yes and green checks. After it is merged, `docs/system-design-plan` can use it.
+
 ### 4.66 Python & Data, easy lessons: live on the study site, not on GitHub (22 Dec)
 
 - **Live since 22 Dec 2026** (owner: "Put Python live"). `feat/python-easy-lessons` was fast-forwarded into `/home/suhas/Desktop/DSA-merge` (was `d091e5b`) and the backend restarted on the real DB. Compared with the backup: only lesson, module and prerequisite tables changed; all owner data is the same.
@@ -1283,3 +1296,6 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 22 Dec 2026 · Claude · Infra pushed and merged into `main` (PR #114) after the owner's yes and green checks (§4.65).
 - 22 Dec 2026 · Claude · Python & Data: plan, 29 lessons and the live switch written on `feat/python-easy-lessons`, tested on a copy of the real DB. Not live, not pushed, waiting for the owner to read them (§4.66).
 - 22 Dec 2026 · Claude · Python & Data put live on the study site after the owner said "Put Python live", with a new first lesson `python-basics` (30 lessons): backup made, code fast-forwarded, backend restarted, data compared (no owner rows changed). Not pushed (§4.66).
+- 23 Dec 2026 · Claude · Word pop-ups in lessons (`content/glossary.yaml`, 128 words) built on `feat/word-popups` after the owner asked for a hover on hard words. Not pushed, not on the study site (§4.68).
+- 23 Dec 2026 · Claude · Word pop-ups put live on the study site after the owner said "Put it live": backup made, code fast-forwarded, backend restarted, data compared (nothing changed). Not pushed (§4.68).
+- 23 Dec 2026 · Claude · Word pop-ups pushed and PR #116 opened into `main` after the owner chose "Create PR". Not merged (§4.68).

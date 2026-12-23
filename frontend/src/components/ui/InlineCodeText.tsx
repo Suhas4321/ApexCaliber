@@ -1,18 +1,27 @@
+import { use } from 'react'
+import type { TextPiece } from '../../lib/glossary'
 import { splitInlineCode } from '../../lib/inlineCode'
+import { WordPlanContext } from './WordPlanContext'
+import WordPopover from './WordPopover'
 
 interface InlineCodeTextProps {
   text: string
   codeClassName?: string
 }
 
-/** Render plain strings with inline `code` chips, **bold** emphasis, and *italic* spans. */
+/** Render plain strings with inline `code` chips, **bold** emphasis, *italic* spans, and explained words in a lesson. */
 export default function InlineCodeText({ text, codeClassName }: InlineCodeTextProps) {
-  const segments = splitInlineCode(text)
+  const planned = use(WordPlanContext).get(text)
+  return <Pieces pieces={planned ?? splitInlineCode(text)} codeClassName={codeClassName} />
+}
 
+function Pieces({ pieces, codeClassName }: { pieces: TextPiece[]; codeClassName?: string }) {
   return (
     <>
-      {segments.map((segment, idx) =>
-        segment.type === 'code' ? (
+      {pieces.map((piece, idx) =>
+        piece.type === 'word' ? (
+          <WordPopover key={idx} text={piece.value} entry={piece.entry} />
+        ) : piece.type === 'code' ? (
           <code
             key={idx}
             className={
@@ -20,18 +29,20 @@ export default function InlineCodeText({ text, codeClassName }: InlineCodeTextPr
               'rounded bg-panel-2/75 px-1 py-px font-mono text-[0.9em] text-code'
             }
           >
-            {segment.value}
+            {piece.value}
           </code>
-        ) : segment.type === 'bold' ? (
+        ) : piece.type === 'bold' ? (
           <strong key={idx} className="font-semibold text-chalk">
-            <InlineCodeText text={segment.value} codeClassName={codeClassName} />
+            {'parts' in piece
+              ? <Pieces pieces={piece.parts} codeClassName={codeClassName} />
+              : <InlineCodeText text={piece.value} codeClassName={codeClassName} />}
           </strong>
-        ) : segment.type === 'italic' ? (
+        ) : piece.type === 'italic' ? (
           <em key={idx} className="italic text-chalk">
-            {segment.value}
+            {piece.value}
           </em>
         ) : (
-          <span key={idx}>{segment.value}</span>
+          <span key={idx}>{piece.value}</span>
         ),
       )}
     </>
