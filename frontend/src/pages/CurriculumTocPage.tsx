@@ -8,8 +8,6 @@ import { CitadelIcon } from '../components/CitadelIcon'
 import { ErrorNote, Skeleton } from '../components/ui'
 import InlineCodeText from '../components/ui/InlineCodeText'
 import { CITADELS } from '../lib/citadels'
-import { HLD_PROBLEMS, LLD_PROBLEMS, SOLID_PLAYBOOK } from '../lib/systemDesignData'
-import { useSystemDesignProgress } from '../lib/systemDesignProgress'
 import './StudyPages.css'
 import { topicPath } from '../lib/citadels'
 
@@ -21,7 +19,6 @@ export default function CurriculumTocPage() {
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState<TocFilter>('all')
   const [expandedWorlds, setExpandedWorlds] = useState<Record<number, boolean>>({})
-  const sd = useSystemDesignProgress()
 
   useEffect(() => {
     let active = true
@@ -46,19 +43,17 @@ export default function CurriculumTocPage() {
     }
   }, [])
 
-  const sdCompletedSet = useMemo(() => new Set(sd.completedIds), [sd.completedIds])
-
   const totals = useMemo(() => {
     const qTotal = worlds?.reduce((s, w) => s + w.questions.length, 0) ?? 0
     const qDone = worlds?.reduce((s, w) => s + w.solved, 0) ?? 0
     const lList = Object.values(paths).flatMap((p) => p.modules.flatMap((m) => m.lessons))
     const lTotal = lList.length
     const lDone = lList.filter((l) => l.mastered).length
-    const allTotal = qTotal + lTotal + sd.total
-    const allDone = qDone + lDone + sd.solved
+    const allTotal = qTotal + lTotal
+    const allDone = qDone + lDone
     const pct = allTotal > 0 ? Math.round((allDone / allTotal) * 100) : 0
     return { qTotal, qDone, lTotal, lDone, allTotal, allDone, pct }
-  }, [worlds, paths, sd.solved, sd.total])
+  }, [worlds, paths])
 
   if (error) {
     return (
@@ -87,35 +82,6 @@ export default function CurriculumTocPage() {
     return true
   })
 
-  const showSystemDesign = filter === 'all' || filter === 'remaining' || filter === 'completed' || filter === 'system_design'
-
-  const sdGroups = [
-    {
-      name: '1. OOP & SOLID Principles',
-      items: SOLID_PLAYBOOK.map((s) => ({
-        id: `solid-${s.letter}`,
-        label: s.name,
-        done: sdCompletedSet.has(`solid-${s.letter}`),
-      })),
-    },
-    {
-      name: '2. Low-Level Design (LLD & Machine Coding)',
-      items: LLD_PROBLEMS.map((l) => ({
-        id: l.id,
-        label: l.title.replace(/^\d+\.\s*/, ''),
-        done: sdCompletedSet.has(l.id),
-      })),
-    },
-    {
-      name: '3. Distributed System Design (HLD)',
-      items: HLD_PROBLEMS.map((h) => ({
-        id: h.id,
-        label: h.title.replace(/^\d+\.\s*/, ''),
-        done: sdCompletedSet.has(h.id),
-      })),
-    },
-  ]
-
   return (
     <div className="study-page space-y-8">
       <header className="study-heading !max-w-none flex flex-wrap items-end justify-between gap-4">
@@ -123,7 +89,7 @@ export default function CurriculumTocPage() {
           <span className="study-eyebrow">Master Table of Contents</span>
           <h1>Full Curriculum Index</h1>
           <p>
-            Every lesson, coding world, and System Design topic in one place—see what you have covered and what remains.
+            Every lesson and coding world in one place: see what you have covered and what remains.
           </p>
         </div>
         <div className="rounded-xl border border-line bg-panel px-4 py-3 text-right">
@@ -326,68 +292,6 @@ export default function CurriculumTocPage() {
             </section>
           )
         })}
-
-        {/* System Design TOC */}
-        {showSystemDesign && (() => {
-          const visibleSdGroups = sdGroups
-            .map((group) => ({
-              ...group,
-              visible: group.items.filter((item) => {
-                if (filter === 'remaining') return !item.done
-                if (filter === 'completed') return item.done
-                return true
-              }),
-            }))
-            .filter((group) => group.visible.length > 0)
-
-          if (visibleSdGroups.length === 0) return null
-
-          return (
-            <section className="rounded-xl border border-line bg-panel overflow-hidden" aria-labelledby="toc-sd">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-panel-2 px-5 py-4">
-                <div>
-                  <h2 id="toc-sd" className="font-plate text-lg font-semibold text-chalk">
-                    System Design: the older topics
-                  </h2>
-                </div>
-                <div className="flex items-center gap-4">
-                  <span className="font-mono text-xs font-semibold text-chalk">
-                    {sd.solved}/{sd.total} ({sd.pct}%)
-                  </span>
-                  <Link to="/tracks/system-design/topics" className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--study-accent)] hover:underline">
-                    Open topics <ArrowRight size={13} />
-                  </Link>
-                </div>
-              </div>
-
-              <div className="divide-y divide-line">
-                {visibleSdGroups.map((group) => (
-                  <div key={group.name} className="px-5 py-4 space-y-2.5">
-                    <div className="font-mono text-xs font-semibold uppercase tracking-wider text-muted">
-                      {group.name}
-                    </div>
-                    <div className="grid min-w-0 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      {group.visible.map((item) => (
-                        <Link
-                          key={item.id}
-                          to={`/tracks/system-design/${item.id.toLowerCase()}`}
-                          className="flex min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-lg border border-line bg-panel-2/50 px-3 py-2 text-xs transition-colors hover:border-[var(--study-accent)]/40 hover:bg-panel-2"
-                        >
-                          {item.done ? (
-                            <CheckCircle2 size={14} className="shrink-0 text-emerald" aria-hidden="true" />
-                          ) : (
-                            <Circle size={14} className="shrink-0 text-faint" aria-hidden="true" />
-                          )}
-                          <span className="min-w-0 flex-1 truncate font-medium text-chalk">{item.label}</span>
-                        </Link>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )
-        })()}
       </div>
     </div>
   )

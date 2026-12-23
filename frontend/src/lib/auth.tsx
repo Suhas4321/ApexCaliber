@@ -13,13 +13,11 @@ export const hostedAuthEnabled =
 export const supabase: SupabaseClient | null = supabaseAuthEnabled ? createClient(url!, key!, {
   auth: { flowType: 'pkce', detectSessionInUrl: false, persistSession: true, autoRefreshToken: true },
 }) : null
-let activeStudentId: string | null = null
-export function currentStudentId() { return activeStudentId }
 
 export type StudentSession = { user: { id: string; email?: string; name?: string }; access_token?: string }
 type LocalAuthStatus = { authenticated: boolean; needs_setup: boolean; username: string | null }
 
-function syncDesignProgress(next: StudentSession | null) {
+function forgetOtherStudent(next: StudentSession | null) {
   const id = next?.user.id
   if (id && localStorage.getItem('apex-last-auth-user') !== id) {
     for (const name of Object.keys(localStorage)) {
@@ -27,17 +25,6 @@ function syncDesignProgress(next: StudentSession | null) {
     }
     localStorage.setItem('apex-last-auth-user', id)
   }
-  activeStudentId = next?.user.id ?? null
-  window.dispatchEvent(new Event('pf_sysdesign_progress_updated'))
-  if (!next) return
-  void fetch('/api/me/system-design', { headers: next.access_token ? { Authorization: `Bearer ${next.access_token}` } : {} })
-    .then(res => res.ok ? res.json() : null)
-    .then((data: { completed_ids?: string[] } | null) => {
-      if (activeStudentId !== id || !Array.isArray(data?.completed_ids)) return
-      localStorage.setItem(`pf_sysdesign_completed_v1:${id}`, JSON.stringify(data.completed_ids))
-      window.dispatchEvent(new Event('pf_sysdesign_progress_updated'))
-    })
-    .catch(() => {})
 }
 
 type AuthState = {
@@ -65,7 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { data, error } = await supabase.auth.getSession()
       if (error) throw error
       setSession(data.session)
-      syncDesignProgress(data.session)
+      forgetOtherStudent(data.session)
       setLoading(false)
       return data.session
     }
@@ -81,7 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setNeedsSetup(status.needs_setup)
     setGoogleEnabled(Boolean(googleData.enabled))
     setSession(next)
-    syncDesignProgress(next)
+    forgetOtherStudent(next)
     setAuthError(null)
     setLoading(false)
     return next
@@ -96,7 +83,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void supabase.auth.getSession().then(({ data }) => {
       if (active) {
         setSession(data.session)
-        syncDesignProgress(data.session)
+        forgetOtherStudent(data.session)
         setLoading(false)
       }
     }).catch(() => { if (active) { setAuthError('Could not check your saved session. Try again.'); setLoading(false) } })
@@ -104,7 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (active) {
         if (event === 'SIGNED_OUT') localStorage.removeItem('apex-last-auth-user')
         setSession(next)
-        syncDesignProgress(next)
+        forgetOtherStudent(next)
         setLoading(false)
       }
     })
@@ -128,7 +115,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!response.ok) throw new Error('Could not log out. Try again.')
       }
       setSession(null)
-      activeStudentId = null
       // Clear per-student browser state before another account uses this device.
       for (const name of Object.keys(localStorage)) {
         if (name.startsWith('pf_') || name.startsWith('pf-')) localStorage.removeItem(name)

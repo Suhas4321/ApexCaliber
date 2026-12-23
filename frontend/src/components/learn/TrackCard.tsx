@@ -27,7 +27,6 @@ export interface TrackCellData {
   lessonsTotal: number
   practiceDone: number
   practiceTotal: number
-  unitLabel: 'practice' | 'topics'
   nextAction: TrackNextAction | null
 }
 

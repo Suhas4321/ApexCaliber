@@ -23,6 +23,7 @@ import NotFound from './pages/NotFound'
 import LessonPage from './pages/LessonPage'
 import { Spinner } from './components/ui'
 import { topicPath } from './lib/citadels'
+import { oldTopicPath } from './lib/oldTopics'
 import { AuthProvider, hostedAuthEnabled } from './lib/auth'
 import SignInPage from './pages/SignInPage'
 import AuthPage from './pages/AuthPage'
@@ -38,7 +39,6 @@ const QuestionPage = lazy(() => import('./pages/QuestionPage'))
 const Playground = lazy(() => import('./pages/Playground'))
 const ResumeGrill = lazy(() => import('./pages/ResumeGrill'))
 const SystemDesignTrackPage = lazy(() => import('./pages/SystemDesignTrackPage'))
-const SystemDesignPage = lazy(() => import('./pages/SystemDesignPage'))
 // Internal design-system specimen (UI-1). Lazy so its preview fonts stay out of the main bundle.
 const DesignPage = lazy(() => import('./pages/DesignPage'))
 
@@ -62,8 +62,8 @@ const router = createBrowserRouter([
       { path: 'home', element: <HomePage /> },
       { path: 'tracks/system-design', element: withSpinner(<SystemDesignTrackPage />) },
       { path: 'tracks/system_design', element: <Moved to={() => '/tracks/system-design'} /> },
-      // The 29 older topics (simulators and practice tasks). /topics is their list.
-      { path: 'tracks/system-design/:topic', element: withSpinner(<SystemDesignPage />) },
+      // Until 23 Dec 2026 each problem had its own page here. Now a lesson teaches it.
+      { path: 'tracks/system-design/:topic', element: <Moved to={(p) => oldTopicPath(p.topic ?? '')} /> },
       { path: 'tracks/:citadelId', element: <TrackPage /> },
       { path: 'tracks/:citadelId/lessons', element: <Moved to={(p) => `/tracks/${p.citadelId}`} /> },
       { path: 'tracks/:citadelId/:lessonId', element: <LessonPage /> },

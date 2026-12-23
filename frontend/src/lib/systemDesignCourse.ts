@@ -3,8 +3,7 @@
  * (owner picked "The growing shop", 23 Dec 2026; docs/ui/mockups/system-design-page/).
  *
  * Titles, summaries and progress of written lessons come from the API. This file only holds what the API can't
- * know: lessons that are planned but not written, which older topic covers them until then, and where each
- * drawn piece stands. A lesson is matched by id: `${part.id}-${slug}`.
+ * know: lessons that are planned but not written, and where each drawn piece stands. A lesson is matched by id: `${part.id}-${slug}`.
  */
 import type { SystemPartType } from '../api/learningTypes'
 
@@ -16,8 +15,6 @@ export interface CourseLesson {
   star?: boolean
   /** "The next one is ...": what this lesson adds to the picture. */
   adds?: string
-  /** The older topic about the same problem: its slug under /tracks/system-design/. */
-  old?: string
 }
 
 /** Icons for pieces that are not machines (steps, classes, tasks); drawn on a porcelain card. */
@@ -136,11 +133,11 @@ export const COURSE: CoursePart[] = [
     name: 'Clean classes',
     lessons: [
       { slug: 'class-round', title: 'The class round: which class comes first?', star: true, adds: 'the order in which you find classes' },
-      { slug: 'one-reason', title: 'One reason to change', star: true, adds: 'one job for each class', old: 'solid-s' },
-      { slug: 'add-dont-edit', title: 'Add new code, leave the old code alone', star: true, adds: 'new code beside the old code', old: 'solid-o' },
-      { slug: 'keep-the-promise', title: 'Keep the promise of the parent class', adds: 'child classes without surprises', old: 'solid-l' },
-      { slug: 'small-interfaces', title: 'Small interfaces', adds: 'small lists of methods', old: 'solid-i' },
-      { slug: 'pass-it-in', title: 'Pass it in, so a test can swap it', adds: 'parts that a test can swap', old: 'solid-d' },
+      { slug: 'one-reason', title: 'One reason to change', star: true, adds: 'one job for each class' },
+      { slug: 'add-dont-edit', title: 'Add new code, leave the old code alone', star: true, adds: 'new code beside the old code' },
+      { slug: 'keep-the-promise', title: 'Keep the promise of the parent class', adds: 'child classes without surprises' },
+      { slug: 'small-interfaces', title: 'Small interfaces', adds: 'small lists of methods' },
+      { slug: 'pass-it-in', title: 'Pass it in, so a test can swap it', adds: 'parts that a test can swap' },
     ],
     pieces: cards([
       ['class-round', 'First class', 'classes'], ['one-reason', 'One reason', 'one'], ['add-dont-edit', "Add, don't edit", 'plus'],
@@ -152,18 +149,18 @@ export const COURSE: CoursePart[] = [
     id: 'sysdesign-m3',
     name: 'Class design problems',
     lessons: [
-      { slug: 'tic-tac-toe', title: 'Tic-tac-toe', adds: 'a board that knows who won', old: 'lld-06-tic-tac-toe' },
-      { slug: 'snake-ladder', title: 'Snake and ladder', adds: 'a board with jumps', old: 'lld-07-snake-and-ladder' },
-      { slug: 'parking-lot', title: 'Parking lot', star: true, adds: 'a car park where two cars never share a spot', old: 'lld-01-parking-lot' },
-      { slug: 'splitwise', title: 'Splitwise', star: true, adds: 'a fair way to share a bill', old: 'lld-02-splitwise' },
-      { slug: 'notification-router', title: 'Notification router', adds: 'messages by email, SMS or app', old: 'lld-05-notification-router' },
-      { slug: 'elevator', title: 'Elevator', adds: 'a lift that picks its next floor', old: 'lld-04-elevator' },
-      { slug: 'movie-seats', title: 'Movie seats', star: true, adds: 'seats that are held while you pay', old: 'lld-03-bookmyshow' },
-      { slug: 'food-order', title: 'Food order', adds: 'an order that keeps its prices', old: 'lld-11-swiggy' },
-      { slug: 'ride-booking', title: 'Ride booking', adds: 'a ride that only one driver gets', old: 'lld-09-uber' },
-      { slug: 'limiter-and-queue', title: 'Limiter and message queue', adds: "a queue that a bad message can't block", old: 'lld-12-rate-limiter-queue' },
-      { slug: 'chess', title: 'Chess', adds: 'pieces with their own moves, and undo', old: 'lld-08-chess' },
-      { slug: 'stock-orders', title: 'Stock orders', adds: 'buyers and sellers who meet at a price', old: 'lld-10-zerodha' },
+      { slug: 'tic-tac-toe', title: 'Tic-tac-toe', adds: 'a board that knows who won' },
+      { slug: 'snake-ladder', title: 'Snake and ladder', adds: 'a board with jumps' },
+      { slug: 'parking-lot', title: 'Parking lot', star: true, adds: 'a car park where two cars never share a spot' },
+      { slug: 'splitwise', title: 'Splitwise', star: true, adds: 'a fair way to share a bill' },
+      { slug: 'notification-router', title: 'Notification router', adds: 'messages by email, SMS or app' },
+      { slug: 'elevator', title: 'Elevator', adds: 'a lift that picks its next floor' },
+      { slug: 'movie-seats', title: 'Movie seats', star: true, adds: 'seats that are held while you pay' },
+      { slug: 'food-order', title: 'Food order', adds: 'an order that keeps its prices' },
+      { slug: 'ride-booking', title: 'Ride booking', adds: 'a ride that only one driver gets' },
+      { slug: 'limiter-and-queue', title: 'Limiter and message queue', adds: "a queue that a bad message can't block" },
+      { slug: 'chess', title: 'Chess', adds: 'pieces with their own moves, and undo' },
+      { slug: 'stock-orders', title: 'Stock orders', adds: 'buyers and sellers who meet at a price' },
     ],
     pieces: cards([
       ['tic-tac-toe', 'Tic-tac-toe', 'grid'], ['snake-ladder', 'Snake, ladder', 'dice'], ['parking-lot', 'Parking lot', 'car'],
@@ -177,13 +174,13 @@ export const COURSE: CoursePart[] = [
     id: 'sysdesign-m4',
     name: 'First big systems',
     lessons: [
-      { slug: 'url-shortener-works', title: 'URL shortener, part 1: a version that works', star: true, adds: 'a link shortener that works', old: 'sys-03-url-shortener' },
+      { slug: 'url-shortener-works', title: 'URL shortener, part 1: a version that works', star: true, adds: 'a link shortener that works' },
       { slug: 'url-shortener-grows', title: 'URL shortener, part 2: many people open it', star: true, adds: 'a cache for the popular links' },
       { slug: 'url-shortener-counts', title: 'URL shortener, part 3: count the clicks', star: true, adds: 'a queue and a worker that count clicks' },
-      { slug: 'rate-limiter-works', title: 'Rate limiter, part 1: count on one server', star: true, adds: 'a rate limiter', old: 'sys-02-rate-limiter' },
+      { slug: 'rate-limiter-works', title: 'Rate limiter, part 1: count on one server', star: true, adds: 'a rate limiter' },
       { slug: 'rate-limiter-grows', title: 'Rate limiter, part 2: many servers, one count', star: true, adds: 'one shared count' },
-      { slug: 'unique-ids', title: 'Unique ids: a number for every row', adds: 'ids that never clash', old: 'sys-12-unique-id-generator' },
-      { slug: 'code-runner-works', title: "Code runner, part 1: run one person's code safely", adds: 'a closed box that runs code', old: 'sys-01-code-execution' },
+      { slug: 'unique-ids', title: 'Unique ids: a number for every row', adds: 'ids that never clash' },
+      { slug: 'code-runner-works', title: "Code runner, part 1: run one person's code safely", adds: 'a closed box that runs code' },
       { slug: 'code-runner-grows', title: 'Code runner, part 2: a thousand runs at 8 PM', adds: 'a line for the waiting runs' },
     ],
     pieces: [
@@ -205,13 +202,13 @@ export const COURSE: CoursePart[] = [
     id: 'sysdesign-m5',
     name: 'Busy systems',
     lessons: [
-      { slug: 'news-feed-works', title: 'News feed, part 1: posts of people I follow', star: true, adds: "a table with everyone's posts", old: 'sys-11-news-feed' },
+      { slug: 'news-feed-works', title: 'News feed, part 1: posts of people I follow', star: true, adds: "a table with everyone's posts" },
       { slug: 'news-feed-grows', title: 'News feed, part 2: feeds made early', star: true, adds: 'feeds that are ready before you open the app' },
-      { slug: 'notifications-works', title: 'Notifications, part 1: one queue, one worker', adds: 'a queue of messages', old: 'sys-05-notification-engine' },
+      { slug: 'notifications-works', title: 'Notifications, part 1: one queue, one worker', adds: 'a queue of messages' },
       { slug: 'notifications-grows', title: 'Notifications, part 2: the login code must not wait', adds: 'a fast lane for login codes' },
-      { slug: 'chat-works', title: 'Chat, part 1: send, store, read', adds: 'a chat that keeps every message', old: 'sys-07-realtime-chat' },
+      { slug: 'chat-works', title: 'Chat, part 1: send, store, read', adds: 'a chat that keeps every message' },
       { slug: 'chat-grows', title: 'Chat, part 2: open lines on many servers', adds: 'open lines on many servers' },
-      { slug: 'cache-cluster', title: 'Cache cluster: which machine has this key?', adds: 'many caches that share the keys', old: 'sys-06-distributed-cache' },
+      { slug: 'cache-cluster', title: 'Cache cluster: which machine has this key?', adds: 'many caches that share the keys' },
     ],
     pieces: [
       part('posts', 'news-feed-works', 'Posts', 'database', [155, 50], p(0, 0)),
@@ -228,13 +225,13 @@ export const COURSE: CoursePart[] = [
     id: 'sysdesign-m6',
     name: 'Hard systems',
     lessons: [
-      { slug: 'payments-works', title: 'Payments, part 1: charge once', adds: 'payments that are charged once', old: 'sys-10-payment-ledger' },
+      { slug: 'payments-works', title: 'Payments, part 1: charge once', adds: 'payments that are charged once' },
       { slug: 'payments-grows', title: 'Payments, part 2: the bank answers late', adds: 'a bank that answers late' },
-      { slug: 'ride-matching-works', title: 'Ride matching, part 1: find the nearest driver', adds: 'drivers on a map', old: 'sys-09-geospatial-matching' },
+      { slug: 'ride-matching-works', title: 'Ride matching, part 1: find the nearest driver', adds: 'drivers on a map' },
       { slug: 'ride-matching-grows', title: 'Ride matching, part 2: one ride, one driver', adds: 'one driver for each ride' },
-      { slug: 'video-works', title: 'Video, part 1: upload and play one file', adds: 'a storage for videos', old: 'sys-08-video-streaming' },
+      { slug: 'video-works', title: 'Video, part 1: upload and play one file', adds: 'a storage for videos' },
       { slug: 'video-grows', title: 'Video, part 2: many sizes, near the viewer', adds: 'video pieces near the viewer' },
-      { slug: 'shared-doc-works', title: 'Shared document, part 1: two people type', adds: 'a page that two people edit', old: 'sys-04-collab-doc' },
+      { slug: 'shared-doc-works', title: 'Shared document, part 1: two people type', adds: 'a page that two people edit' },
       { slug: 'shared-doc-grows', title: 'Shared document, part 2: merge the changes', adds: 'a way to merge their changes' },
     ],
     pieces: [
@@ -263,19 +260,6 @@ export const COURSE: CoursePart[] = [
     wires: [],
   },
 ]
-
-export const OLD_TOPIC_NAMES: Record<string, string> = {
-  'solid-s': 'Single responsibility', 'solid-o': 'Open and closed', 'solid-l': 'Liskov substitution', 'solid-i': 'Interface segregation', 'solid-d': 'Dependency inversion',
-  'lld-06-tic-tac-toe': 'Tic-tac-toe', 'lld-07-snake-and-ladder': 'Snake and ladder', 'lld-01-parking-lot': 'Parking lot', 'lld-02-splitwise': 'Splitwise',
-  'lld-05-notification-router': 'Notification router', 'lld-04-elevator': 'Elevator', 'lld-03-bookmyshow': 'Movie seats', 'lld-11-swiggy': 'Food order',
-  'lld-09-uber': 'Ride booking', 'lld-12-rate-limiter-queue': 'Rate limiter and message queue', 'lld-08-chess': 'Chess', 'lld-10-zerodha': 'Stock orders',
-  'sys-03-url-shortener': 'URL shortener', 'sys-02-rate-limiter': 'Rate limiter', 'sys-12-unique-id-generator': 'Unique ids', 'sys-01-code-execution': 'Code runner',
-  'sys-11-news-feed': 'News feed', 'sys-05-notification-engine': 'Notifications', 'sys-07-realtime-chat': 'Chat', 'sys-06-distributed-cache': 'Cache cluster',
-  'sys-10-payment-ledger': 'Payments', 'sys-09-geospatial-matching': 'Ride matching', 'sys-08-video-streaming': 'Video', 'sys-04-collab-doc': 'Shared document',
-}
-
-/** The older pages save a class rule as `solid-S`; their address is `solid-s`. */
-export const oldTopicDone = (slug: string, completed: string[]) => completed.some((id) => id.toLowerCase() === slug)
 
 /** A line between two drawings: straight when they share a row or a column, else a soft bend. */
 export function wirePath([ax, ay]: [number, number], [bx, by]: [number, number], over = false): string {

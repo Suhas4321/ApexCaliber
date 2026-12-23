@@ -25,10 +25,8 @@ import { useAuth } from '../lib/auth'
 import { getCitadel } from '../lib/citadels'
 import {
   computeRankSummary,
-  computeSystemDesignTitle,
   ENGINEERING_RANKS,
 } from '../lib/progression'
-import { useSystemDesignProgress } from '../lib/systemDesignProgress'
 import { useTrackProgress } from '../lib/useTrackProgress'
 import './StudyPages.css'
 
@@ -151,7 +149,6 @@ function MonthlyStreakStrip({
 
 export default function StatsPage() {
   const auth = useAuth()
-  const sd = useSystemDesignProgress()
   const { tracks } = useTrackProgress()
   const [stats, setStats] = useState<StatsResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -216,8 +213,7 @@ export default function StatsPage() {
     )
   }
 
-  const rank = computeRankSummary(stats.xp, sd.solved)
-  const sdTitle = computeSystemDesignTitle(sd.solved, sd.total)
+  const rank = computeRankSummary(stats.xp)
   const ticketsRemaining = stats.hotfix_tickets_remaining ?? 2
   const ticketsCap = stats.hotfix_tickets_capacity ?? 3
   const longestStreak = stats.longest_streak ?? stats.streak
@@ -226,8 +222,8 @@ export default function StatsPage() {
   const lessonsTotal = tracks ? tracks.reduce((n, t) => n + t.lessonsTotal, 0) : (stats.lessons_total ?? 57)
   const practiceSolved = tracks ? tracks.reduce((n, t) => n + t.practiceSolved, 0) : stats.total_solved
   const practiceTotal = tracks ? tracks.reduce((n, t) => n + t.practiceTotal, 0) : stats.total_questions
-  const allDone = lessonsDone + practiceSolved + sd.solved
-  const allTotal = lessonsTotal + practiceTotal + sd.total
+  const allDone = lessonsDone + practiceSolved
+  const allTotal = lessonsTotal + practiceTotal
 
   const radarTracks = [
     ...(tracks
@@ -235,17 +231,16 @@ export default function StatsPage() {
           id: t.id,
           label: RADAR_LABELS[t.id] ?? t.citadel.shortName,
           name: t.citadel.shortName,
-          // System Design also counts its 29 older topics, which are kept in the browser.
-          done: t.lessonsDone + t.practiceSolved + (t.id === 'system_design' ? sd.solved : 0),
-          total: t.lessonsTotal + t.practiceTotal + (t.id === 'system_design' ? sd.total : 0),
+          done: t.lessonsDone + t.practiceSolved,
+          total: t.lessonsTotal + t.practiceTotal,
         }))
-      : [...stats.peaks.map((p) => ({
+      : stats.peaks.map((p) => ({
           id: p.id,
           label: RADAR_LABELS[p.id] ?? p.short_name,
           name: p.short_name,
           done: p.solved,
           total: p.total,
-        })), { id: 'system_design', label: 'Sys Design', name: 'System Design', done: sd.solved, total: sd.total }]),
+        }))),
   ]
 
   const week = stats.activity_this_week ?? []
@@ -295,8 +290,8 @@ export default function StatsPage() {
         <div className="study-summary-card">
           <span>Questions & Labs</span>
           <strong>
-            {stats.total_solved + sd.solved}
-            <small> / {stats.total_questions + sd.total}</small>
+            {stats.total_solved}
+            <small> / {stats.total_questions}</small>
           </strong>
           <p>
             {stats.lessons_mastered ?? 0}/{stats.lessons_total ?? 57} concept lessons mastered
@@ -325,7 +320,6 @@ export default function StatsPage() {
           stats={[
             ['Lessons done', `${lessonsDone} of ${lessonsTotal}`],
             ['Practice solved', `${practiceSolved} of ${practiceTotal}`],
-            ['Older System Design topics', `${sd.solved} of ${sd.total}`],
             ['Due for review today', String(stats.reviews_due_today)],
           ]}
           rank={{
@@ -361,7 +355,7 @@ export default function StatsPage() {
             <h2 id="rank-ladder-title">Road to Apex Caliber</h2>
           </div>
           <span className="study-section-note">
-            Easy +50 · Med +75 · Hard +110 · Lesson +35 · System Design +75 · No demotion
+            Easy +50 · Med +75 · Hard +110 · Lesson +35 · No demotion
           </span>
         </div>
 
@@ -462,29 +456,6 @@ export default function StatsPage() {
               </Link>
             )
           })}
-
-          <Link
-            to="/tracks/system-design/topics"
-            className="rounded-xl border border-line bg-panel p-4 space-y-2.5 transition-colors hover:border-[var(--study-accent)]/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
-          >
-            <div className="flex items-center justify-between gap-2 text-xs font-mono text-muted">
-              <span>Older System Design topics</span>
-              <span>{sdTitle.pct}%</span>
-            </div>
-            <div className="font-plate text-sm font-semibold text-chalk">
-              {sdTitle.currentTitle ?? 'Unranked'}
-            </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-panel-3" aria-hidden="true">
-              <div
-                className="h-full rounded-full bg-[var(--study-accent)]"
-                style={{ width: `${Math.min(100, sdTitle.pct)}%` }}
-              />
-            </div>
-            <div className="text-xs text-muted">
-              {sd.solved}/{sd.total} topics
-              {sdTitle.pct < 100 ? ` · Next (${sdTitle.nextThresholdPct}%): ${sdTitle.nextTitle}` : ''}
-            </div>
-          </Link>
         </div>
 
         <div className="mt-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">

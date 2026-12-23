@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
-import { COURSE, OLD_TOPIC_NAMES } from '../src/lib/systemDesignCourse.ts'
+import { oldTopicPath } from '../src/lib/oldTopics.ts'
+import { COURSE } from '../src/lib/systemDesignCourse.ts'
 
 const lessons = COURSE.flatMap((p) => p.lessons.map((l) => ({ ...l, id: `${p.id}-${l.slug}` })))
-const old = lessons.flatMap((l) => (l.old ? [l.old] : []))
 
 test('the course has 8 parts, 55 lessons and a short path of 21', () => {
   assert.equal(COURSE.length, 8)
@@ -42,13 +42,15 @@ test('each picture is complete: every lesson adds a piece, every line joins two 
   }
 })
 
-test('all 29 older topics stay reachable, each once', () => {
-  const source = readFileSync(new URL('../src/lib/systemDesignData.ts', import.meta.url), 'utf8')
-  const slugs = [...source.matchAll(/^ {4}id: '((?:lld|sys)-[^']+)'/gm)].map((m) => m[1])
-    .concat([...source.matchAll(/^ {4}letter: '(\w)'/gm)].map((m) => `solid-${m[1].toLowerCase()}`))
-  assert.equal(slugs.length, 29)
-  assert.deepEqual([...old].sort(), [...slugs].sort())
-  assert.deepEqual(Object.keys(OLD_TOPIC_NAMES).sort(), [...slugs].sort())
-  const total = /SYSTEM_DESIGN_TOTAL_ASSIGNMENTS = (\d+)/.exec(readFileSync(new URL('../src/lib/systemDesignProgress.ts', import.meta.url), 'utf8'))[1]
-  assert.equal(Number(total), slugs.length)
+test('the links to the 29 old topics open the lesson about the same problem', () => {
+  const two = (n) => String(n).padStart(2, '0')
+  const old = [...'solid'].map((x) => `solid-${x}`).concat(...['lld', 'sys'].map((k) => Array.from({ length: 12 }, (_, i) => `${k}-${two(i + 1)}`)))
+  const to = old.map(oldTopicPath)
+  assert.equal(new Set(to).size, 29)
+  for (const [i, path] of to.entries()) assert.ok(lessons.some((l) => path === `/tracks/system_design/${l.id}`), `${old[i]} -> ${path}`)
+  assert.equal(oldTopicPath('lld-04-elevator'), '/tracks/system_design/sysdesign-m3-elevator')
+  assert.equal(oldTopicPath('solid-S'), '/tracks/system_design/sysdesign-m2-one-reason')
+  assert.equal(oldTopicPath('sys-08-video-streaming'), '/tracks/system_design/sysdesign-m6-video-works')
+  assert.equal(oldTopicPath('topics'), '/tracks/system-design')
+  assert.equal(oldTopicPath('sys-99'), '/tracks/system-design')
 })
