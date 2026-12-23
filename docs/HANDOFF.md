@@ -77,13 +77,13 @@
 
 ### 4.75 Vite security update (SEC-1, 23 Dec 2026)
 
-Branch `claude/elated-hopper-4fa92b` (cut from `main` at `2405477`). **Pushed 23 Dec, pull request open, not merged, not on the study site.**
+Branch `claude/elated-hopper-4fa92b` (cut from `main` at `2405477`). **Merged 23 Dec (PR 134, `060324f`), live on the study site since 24 Dec.**
 
 - **Why:** `npm audit` showed one critical warning, [GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7): someone who can reach the Vite dev server over the network can run code on the laptop. It only hits a dev server that is open to the network (`--host` or `server.host`).
 - **Change:** `vite` 8.3.4 → 8.3.7, the first fixed 8.3 version (8.4.5 is out, not taken: smallest step). The fix itself is inside Rolldown, so the lock file also moves `rolldown` 1.2.14 → 1.2.19, its parts, `postcss` 8.5.30 → 8.5.35 and `source-map-js` 1.2.2 → 1.3.0, and lists Rolldown's new optional WebAssembly build.
 - **Are we open to the network? No.** `run.sh`, `.claude/launch.json` and the worker briefs all use `--host 127.0.0.1`; `vite.config.ts` sets no host; no tunnel and no "use it on a phone" guide in the repo. The Dockerfile listens on `0.0.0.0`, but that is Uvicorn, not Vite. Keep it so: never start Vite with a bare `--host` or `--host 0.0.0.0` on 8.3.4.
 - **Checked:** `npm audit` 0 problems, `npx tsc -b`, `npm run build`, 290 frontend tests, lint (old warnings only), dev server on port 5174 shows the landing page. **Not checked:** signed-in pages (no backend was started).
-- **Next:** PR 134 merges when CI is green (owner said yes on 23 Dec). Then, on a separate yes, in `DSA-merge/frontend`: `npm ci` and restart the dev server; until then the study site stays on 8.3.4.
+- **Study site (24 Dec, owner: "Yes, update it"):** `DSA-merge` moved from `2405477` to `060324f`, `npm ci`, dev server restarted with the `study-frontend` launch setting (127.0.0.1:5173). The backend was not restarted: no backend, lesson or database change. Checked there: landing page, the film plays, the API answers, no console errors. **Not checked:** signed-in pages. To go back: check out `2405477` in `DSA-merge`, `npm ci`, restart the dev server.
 - **Also seen, not changed:** the helper skill `.agents/skills/stageshow` locks Vite 6.4.5, which has the same hole (fixed in 6.4.6). It is not installed here and not part of the app.
 
 ### 4.74 Landing page redesign built (LAND-2, 23 Dec 2026)
@@ -135,7 +135,7 @@ Branch `fix/phone-buttons` (folder `DSA-sysdesign`, cut from `fix/infra-restart-
 
 ### 4.69 Landing page product video: short film finished and on the page (23 Dec)
 
-**Now:** the owner decided (23 Dec, night): no short film, the full film (1:51) stands in the page. Built on `feat/landing-full-film`, cut from `main` at `2405477`; pushed, PR open, not merged. PR 131 (short film version 2) is closed without merging; its branch `feat/loop-film-v2` stays.
+**Now:** the owner decided (23 Dec, night): no short film, the full film (1:51) stands in the page. Built on `feat/landing-full-film`, cut from `main` at `2405477`; merged 23 Dec (PR 133, `0c8a0b6`), live on the study site since 24 Dec. PR 131 (short film version 2) is closed without merging; its branch `feat/loop-film-v2` stays.
 - **Player:** Video.js 10 (`@videojs/react` 10.10.0, Apache-2.0; the makers of Plyr, Vidstack and Media Chrome work on it together now). `components/landing/Film.tsx` is the green frame and loads `FilmPlayer.tsx` by itself (about 80 KB, only on this page); if that fails, the browser's own player stands there.
 - **Sound:** the film starts by itself, silent with captions, when half of it is on the screen, because browsers block sound nobody asked for. "Play with sound" and "Watch demo 1:51" start it from the beginning with the voice. Low-motion setting or a refused start: nothing moves, Play has sound. It stops off screen and goes on when seen again, unless the visitor stopped it.
 - **Below the film, always in sight:** Play with sound / Mute / Unmute, and Full screen. At the end: Start learning, Watch again.
@@ -1457,3 +1457,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · Vite 8.3.4 → 8.3.7 for a critical dev server warning, on `claude/elated-hopper-4fa92b` (§4.75). Our dev server is not open to the network. Not pushed; the study site still runs 8.3.4.
 - 23 Dec 2026 · Claude · Vite 8.3.7 branch pushed and pull request opened on the owner's yes (§4.75). Not merged.
 - 23 Dec 2026 · Claude · PR 133 (full film) merged into `main` (`0c8a0b6`) with all checks green, on the owner's yes. `main` brought into the Vite branch (PR 134), both notes kept; the owner said to merge 134 when its checks are green. The study site has neither yet: it needs `npm ci` and a dev server restart (§4.75).
+- 24 Dec 2026 · Claude · PR 134 (Vite 8.3.7) merged into `main` (`060324f`), all checks green, on the owner's yes. Study site moved to `060324f` with the film and the new Vite, dev server restarted, backend and database not touched (§4.75, §4.69).
