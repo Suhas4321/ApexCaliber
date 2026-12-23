@@ -88,16 +88,42 @@ Branch `feat/word-popups` (folder `/home/suhas/Desktop/DSA-words`, cut from `mai
 - The hover was tried in a browser on a test copy with the same code, not on the study site itself (the browser pane was signed out there).
 - **Next:** the owner tries it; the merge needs the owner's yes and green checks. After it is merged, `docs/system-design-plan` can use it.
 
-### 4.66 Python & Data, easy lessons: live on the study site, not on GitHub (22 Dec)
+### 4.67 System Design, easy lessons: 15 of 55 written, with new moving pictures (22 and 23 Dec)
+
+- Owner asked what is wrong with System Design today and then for a complete plan. Plan: [`docs/curriculum/SYSTEM_DESIGN_EASY_LESSONS.md`](./curriculum/SYSTEM_DESIGN_EASY_LESSONS.md): 55 lessons in 8 modules (a short path of 21), each old topic mapped to its new lesson, a list of mistakes found in the old pages, and the order of work.
+- Sample: `content/sysdesign/m4-first-systems/url-shortener-works`, `url-shortener-grows` and `url-shortener-counts`. **Not live:** there is no `content/sysdesign/track.yaml`, and the current System Design pages are not changed.
+- Branch `docs/system-design-plan`, folder `/home/suhas/Desktop/DSA-sysdesign`, cut from `feat/python-easy-lessons`. Not pushed.
+- Checked: schema and prose ok, recorded code runs match, every sum worked out again by a script, starters fail and solutions pass 4/4 in the app, all three opened at 390 px on a test copy (no sideways page scroll, each part unlocks the next).
+- 23 Dec: the owner asked for a check as a fresher who knows nothing. The first version failed (words like server, `POST`, `302` not explained; four new ideas in part 2). Rewritten, part 2 split in two, and a "fresher test" added to the plan (§ 3.6).
+- The app draws only dash lists in lesson text. A list written as "1." and "2." runs together in one line.
+- The owner has 0 finished System Design topics, so the old pages can be replaced without losing progress.
+- Not done: nobody has watched the 3 videos; no real phone; the full backend tests were not run on this branch.
+- 23 Dec, later: the owner said to write 12 more lessons and to make the system pictures better ("it should not look like coded"). Done:
+  - **12 lessons:** M0 `content/sysdesign/m0-the-round/` (3) and M1 `content/sysdesign/m1-building-blocks/` (9: one-server, more-servers, cache, database-copies, split-data, queue, files-and-cdn, live-updates, when-parts-fail). One tea shop app grows through all nine.
+  - **New picture, `kind: system`:** drawn parts, a message that travels, Next / Back / Play. Rules in PEDAGOGY_GUIDE § 5 (`SystemDiagram`), schema in `backend/app/curriculum_schema.py`, code in `SystemDiagram.tsx`, `SystemParts.tsx`, `frontend/src/lib/systemFigure.ts`. Used in the 9 M1 lessons and in the 3 URL shortener lessons. M0 and all other tracks keep their old pictures.
+  - Three words added to `content/glossary.yaml` for this track: memory, disk, backup.
+- Checked on a test copy: every picture stepped through at 1270 px and 390 px by a script (no text overlaps, nothing cut off, no sideways scroll), light and dark looked at, Play, keyboard and reduced motion tried. Every solution passes and every starter fails at least one test. All links open; the 12 new videos exist with these titles, but nobody watched them. No real phone.
+- Branch now also holds a merge of `feat/word-popups` (PR #116), so that PR should be merged first.
+- 23 Dec, page design: four mockups for the new System Design track page in [`docs/ui/mockups/system-design-page/`](./ui/mockups/system-design-page/): 1 same page with drawings, 2 the growing shop (recommended), 3 picture cards, 4 one road. No app code changed. The progress shown in them is made up.
+- 23 Dec, page built: the owner picked **2, the growing shop**. System Design is now a normal track on this branch.
+  - Track: `content/sysdesign/track.yaml`, `system_design` in `content/curriculum.json` and `frontend/src/lib/citadels.ts`. Unlock order set; 11 of the 15 lessons carry `fast_track: true` (the short path, "Interview soon").
+  - Page: `frontend/src/pages/SystemDesignTrackPage.tsx`, `components/learn/CourseMap.tsx`, `courseMap.css`. The course map (8 parts, 55 lessons, each drawn piece, each old topic) is `frontend/src/lib/systemDesignCourse.ts`; `tests/systemDesignCourse.test.mjs` fails if a written lesson has no place in it. **When you add a lesson:** give its entry an `adds` text there, and add its module to `track.yaml`.
+  - Addresses: `/tracks/system-design` is the new page, lessons are `/tracks/system_design/<id>`, the 29 older topics keep `/tracks/system-design/<slug>`, their list is `/tracks/system-design/topics`. Parts that are not written say so and open the older topic.
+  - Home, Progress, Table of contents and Interview essentials count the new lessons. The old total was 27 in one place; it is 29.
+  - Checked on a test copy: all 8 parts and the short path at 390, 820 and 1380 px by a script (no overlaps, nothing cut, no sideways scroll), light and dark, keyboard, the way from page to lesson and back. No real phone.
+- 23 Dec, night: the owner said to write all remaining lessons without asking, only on this branch. Not live, not pushed.
+- **Waiting for the owner:** put it live; a pick for the "Try it" box (pictures first).
+
+### 4.66 Python & Data, easy lessons: live on the study site and in `main` (22 Dec)
 
 - **Live since 22 Dec 2026** (owner: "Put Python live"). `feat/python-easy-lessons` was fast-forwarded into `/home/suhas/Desktop/DSA-merge` (was `d091e5b`) and the backend restarted on the real DB. Compared with the backup: only lesson, module and prerequisite tables changed; all owner data is the same.
 - Backup: `backend/patternforge.before-python-live.db` (git-ignored). To go back: same steps as in § 4.65, with `d091e5b` and this backup. Study done after the switch would be lost.
-- **`main` and GitHub do not have Python yet.** Until it is merged there, start the study site only from `DSA-merge`.
+- **Merged into `main` on 22 Dec 2026 (PR #115)** after the owner said yes and all six GitHub checks were green.
 - Lesson 1 `python-basics` was added on the owner's wish: all basics, briefly, in one lesson. It has no lock; the next lesson is open too. That makes 30 lessons.
 - Full backend tests before the basics lesson: 1,419 pass, 1 failed (the recorded run in `dunder-methods` held a random text hash; fixed, now ranks by roll number). After the fix and the new lesson only the lesson, track and schema tests were rerun; all pass.
 
 - Plan: [`docs/curriculum/PYTHON_EASY_LESSONS.md`](./curriculum/PYTHON_EASY_LESSONS.md). 29 lessons in `content/python/` replace the 10 old ones. The owner said to go ahead without waiting, and gave the rules: no filler text, tips for how to think about a question, the "Rule 1 to 4" style only where the topic needs it, and always from simple to advanced without a jump.
-- Branch `feat/python-easy-lessons`, folder `/home/suhas/Desktop/DSA-python`. **Not pushed.**
+- Branch `feat/python-easy-lessons`, folder `/home/suhas/Desktop/DSA-python`.
 - The live switch is on the branch: `track.yaml`, `legacy_ids`, and an empty `modules` list in `learning_paths.yaml` (no old-format lesson is left in any track). `practice` in a lesson may now be a plain link without clues, and it never locks a question. The 6 labs that were locked before still are; the others stay open.
 - Checked: all 77 code figures run and print what the lesson says; 27 practice tasks (starter fails, solution passes); every line note read against its line; 29 videos (title, channel, length); all 29 pages at 390 and 1100 px without sideways scroll; all 29 unlock in order for a test user; one pandas practice run in the browser (first run about 14 seconds, because pandas is downloaded).
 - Tested on a copy of the real DB: only lesson, module and prerequisite tables changed. The owner has no progress on the 10 old lessons.
@@ -128,7 +154,7 @@ Branch `feat/word-popups` (folder `/home/suhas/Desktop/DSA-words`, cut from `mai
 - **Live since 22 Dec 2026** (owner: "Put Infra live"). `feat/infra-track-live` was fast-forwarded into the study site's folder (`/home/suhas/Desktop/DSA-merge`, detached HEAD, was `6c43f20`) and the backend restarted on the real DB. Compared with the backup: only the lesson, module and prerequisite tables changed; all owner data is the same.
 - Backup: `backend/patternforge.before-infra-live.db` (git-ignored). To go back: stop the backend, check out `6c43f20` in `DSA-merge`, put the backup back as `patternforge.db` (remove the `-wal` and `-shm` files first), start again. Study done after the switch would be lost.
 - Start the study site only from `DSA-merge` or a checkout that has PR #114; starting an older checkout on the real DB brings the old DevOps lessons back.
-- **Next:** a picture for the Infra card, then a push and pull request (owner yes needed), then a plan for Python & Data.
+- **Next:** a picture for the Infra card (owner picks).
 
 ### 4.56 Book additions (DDIA), item 2 of 9: Percentiles and tail latency (21 Dec)
 
@@ -1296,6 +1322,13 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 22 Dec 2026 · Claude · Infra pushed and merged into `main` (PR #114) after the owner's yes and green checks (§4.65).
 - 22 Dec 2026 · Claude · Python & Data: plan, 29 lessons and the live switch written on `feat/python-easy-lessons`, tested on a copy of the real DB. Not live, not pushed, waiting for the owner to read them (§4.66).
 - 22 Dec 2026 · Claude · Python & Data put live on the study site after the owner said "Put Python live", with a new first lesson `python-basics` (30 lessons): backup made, code fast-forwarded, backend restarted, data compared (no owner rows changed). Not pushed (§4.66).
+- 22 Dec 2026 · Claude · System Design: complete plan (`SYSTEM_DESIGN_EASY_LESSONS.md`) and 2 sample lessons (URL shortener, parts 1 and 2) on `docs/system-design-plan`. Not live, not pushed; owner reviews the sample first.
+- 22 Dec 2026 · Claude · Python & Data merged into `main` (PR #115, merge `ebd76cb`), six checks green.
+- 23 Dec 2026 · Claude · System Design sample rewritten for a complete beginner (now 3 lessons); fresher test added to the plan. Not live, not pushed.
+- 23 Dec 2026 · Claude · System Design plan § 3.6: words that only pass by go into the new word list (built on `feat/word-popups`).
 - 23 Dec 2026 · Claude · Word pop-ups in lessons (`content/glossary.yaml`, 128 words) built on `feat/word-popups` after the owner asked for a hover on hard words. Not pushed, not on the study site (§4.68).
 - 23 Dec 2026 · Claude · Word pop-ups put live on the study site after the owner said "Put it live": backup made, code fast-forwarded, backend restarted, data compared (nothing changed). Not pushed (§4.68).
 - 23 Dec 2026 · Claude · Word pop-ups pushed and PR #116 opened into `main` after the owner chose "Create PR". Not merged (§4.68).
+- 23 Dec 2026 · Claude · System Design: 12 lessons written (M0 and M1, now 15 of 55) and a new drawn, step-by-step system picture (`kind: system`) in 12 lessons. Not live, not pushed (§4.67).
+- 23 Dec 2026 · Claude · Four mockups for the System Design track page; the owner picks one (§4.67).
+- 23 Dec 2026 · Claude · System Design page "The growing shop" built (owner's pick) and System Design is a normal track on the branch. Not live, not pushed (§4.67).

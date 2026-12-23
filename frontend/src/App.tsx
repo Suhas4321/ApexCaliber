@@ -22,8 +22,8 @@ const RAIL_KEY = 'apex-sidebar-rail'
 
 /**
  * App shell (UI-2 step 4; decision #11, inset layout). The sidebar sits on the page ground; pages render
- * in a raised panel whose header holds the toggle, breadcrumb and account. Lessons and System Design get
- * the room: System Design folds the sidebar to its icon rail, lessons hide it until you reach the left edge.
+ * in a raised panel whose header holds the toggle, breadcrumb and account. Lessons (and the older System
+ * Design topics) get the room: they hide the sidebar until you reach the left edge.
  */
 function AppShell() {
   const { pathname, search, hash } = useLocation()
@@ -31,7 +31,7 @@ function AppShell() {
   const [mode] = useTheme()
   const rootRef = useRef<HTMLDivElement>(null)
   const lesson = isLessonPath(pathname)
-  const roomy = lesson || isSystemDesignPath(pathname)
+  const roomy = lesson
   // Lessons hide the sidebar completely; it slides over the page when you touch the left edge,
   // press the header toggle or Ctrl+B, and goes away when you leave it or press Escape.
   const [peek, setPeek] = useState(false)
@@ -70,7 +70,7 @@ function AppShell() {
   useEffect(() => {
     const names: Record<string, string> = { '/home': 'Home', '/curriculum': 'Table of contents', '/data-systems': 'Data Systems', '/progress': 'Progress', '/essentials': 'Interview essentials', '/practice': 'Practice', '/finder': 'Pattern finder', '/tracks/system-design': 'System Design', '/private/resume': 'Resume Grill', '/playground': 'Playground', '/sign-in': 'Sign in', '/sign-up': 'Create account', '/auth': 'Sign in' }
     const track = trackFromPath(pathname)
-    const title = names[pathname] ?? (isLessonPath(pathname) ? 'Lesson' : track ? getCitadel(track).shortName : pathname.startsWith('/practice/') ? 'Coding practice' : 'Learning workspace')
+    const title = names[pathname] ?? (isSystemDesignPath(pathname) ? 'System Design' : isLessonPath(pathname) ? 'Lesson' : track ? getCitadel(track).shortName : pathname.startsWith('/practice/') ? 'Coding practice' : 'Learning workspace')
     document.title = `${title} · ApexCaliber`
   }, [pathname])
 

@@ -37,6 +37,7 @@ const CurriculumTocPage = lazy(() => import('./pages/CurriculumTocPage'))
 const QuestionPage = lazy(() => import('./pages/QuestionPage'))
 const Playground = lazy(() => import('./pages/Playground'))
 const ResumeGrill = lazy(() => import('./pages/ResumeGrill'))
+const SystemDesignTrackPage = lazy(() => import('./pages/SystemDesignTrackPage'))
 const SystemDesignPage = lazy(() => import('./pages/SystemDesignPage'))
 // Internal design-system specimen (UI-1). Lazy so its preview fonts stay out of the main bundle.
 const DesignPage = lazy(() => import('./pages/DesignPage'))
@@ -59,7 +60,9 @@ const router = createBrowserRouter([
     element: <App />,
     children: [
       { path: 'home', element: <HomePage /> },
-      { path: 'tracks/system-design', element: withSpinner(<SystemDesignPage />) },
+      { path: 'tracks/system-design', element: withSpinner(<SystemDesignTrackPage />) },
+      { path: 'tracks/system_design', element: <Moved to={() => '/tracks/system-design'} /> },
+      // The 29 older topics (simulators and practice tasks). /topics is their list.
       { path: 'tracks/system-design/:topic', element: withSpinner(<SystemDesignPage />) },
       { path: 'tracks/:citadelId', element: <TrackPage /> },
       { path: 'tracks/:citadelId/lessons', element: <Moved to={(p) => `/tracks/${p.citadelId}`} /> },

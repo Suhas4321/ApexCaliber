@@ -6,7 +6,7 @@ from app.auth import optional_student, require_student
 from app.main import app
 from app.routers.learning import _gating_chain, _gating_parents
 
-V3_TRACKS = ("dsa", "os_concurrency", "sql_dbms", "computer_networking", "ai_resume", "backend_apis", "infra_messaging", "python_data")
+V3_TRACKS = ("dsa", "os_concurrency", "sql_dbms", "computer_networking", "ai_resume", "backend_apis", "infra_messaging", "system_design", "python_data")
 
 
 def as_new_learner():

@@ -8,11 +8,13 @@ import InlineCodeText from '../ui/InlineCodeText'
 import FlowDiagram from './FlowDiagram'
 import { ResultGrid } from './ResultGrid'
 import SchemaDiagram from './SchemaDiagram'
+import SystemDiagram from './SystemDiagram'
 
 export function Figure({ fig, compact }: { fig: LessonFigure; compact?: boolean }) {
   return (
     <figure className="cv-figure" data-compact={compact || undefined}>
       {fig.kind === 'flow' && <FlowDiagram fig={fig} />}
+      {fig.kind === 'system' && <SystemDiagram fig={fig} />}
       {fig.kind === 'vectors' && <VectorPlot fig={fig} />}
       {fig.kind === 'tokens' && <TokenStrip fig={fig} />}
       {fig.kind === 'bars' && <Bars fig={fig} />}

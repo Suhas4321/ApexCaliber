@@ -237,6 +237,33 @@ def test_table_figure_rows_match_columns():
         TableFigure.model_validate({**ok, "tables": [{**grid, "highlight": ["salary"]}]})
 
 
+def test_system_figure_can_always_be_drawn():
+    from app.curriculum_schema import SystemFigure
+
+    phone, server, db = ({"id": i, "type": k, "label": i, "at": at} for i, k, at in
+                         (("phone", "phone", [1, 1]), ("server", "server", [2, 1]), ("db", "database", [3, 1])))
+    ok = {"kind": "system", "alt": "a", "parts": [phone, server, db], "links": [{"from": "phone", "to": "server"}, {"from": "server", "to": "db"}],
+          "steps": [{"say": "The phone asks.", "moves": [{"from": "phone", "to": "server", "carry": "menu"}]},
+                    {"say": "The answer goes back on the same line.", "moves": [{"from": "server", "to": "phone"}], "set": {"db": {"state": "down"}}}]}
+    SystemFigure.model_validate(ok)
+
+    def step(**s):
+        return {**ok, "steps": [{"say": "x", **s}]}
+
+    for bad, message in [
+        ({**ok, "parts": [phone, server, {**db, "at": [2, 1]}]}, "same place"),
+        ({**ok, "links": [{"from": "phone", "to": "db"}]}, "runs through 'server'"),
+        (step(moves=[{"from": "phone", "to": "db"}]), "no link between"),
+        (step(look=["cache"]), "unknown part"),
+        (step(set={"db": {"fill": 2}}), "has no fill"),
+        ({**step(look=["db"]), "parts": [phone, server, {**db, "appears": 2}]}, "before it appears"),
+        ({**step(), "parts": [phone, server, {**db, "appears": 2}]}, "after the last step"),
+        (step(say="One. Two. Three."), "at most 2 sentences"),
+    ]:
+        with pytest.raises(ValidationError, match=message):
+            SystemFigure.model_validate(bad)
+
+
 def test_schema_figure_foreign_keys_point_at_real_columns():
     from app.curriculum_schema import SchemaFigure
 

@@ -1,0 +1,249 @@
+id: sysdesign-m4-rate-limiter-grows
+track: sysdesign
+module: sysdesign-m4
+title: 'Rate limiter, part 2: many servers, one count'
+summary: With ten servers, ten separate counts let ten times too many in. Keep one shared count, change it in one step, and decide what happens when it is down.
+tier: B
+level: beginner
+fast_track: true
+position: 5
+minutes: 5
+prereqs:
+  - sysdesign-m4-rate-limiter-works
+  - sysdesign-m1-more-servers
+  - sysdesign-m1-cache
+see_also:
+  - backend-m8-redis-rate-limiter
+  - os-m3-race-conditions
+as_of: 2026-12
+sources:
+  - title: 'Redis documentation, "INCR", pattern: rate limiter (read 23 Dec 2026)'
+    url: https://redis.io/docs/latest/commands/incr/
+  - title: Hello Interview, "Design a Distributed Rate Limiter" (read in part, 23 Dec 2026)
+    url: https://www.hellointerview.com/learn/system-design/problem-breakdowns/distributed-rate-limiter
+question: "Your limit of 5 tries a minute works. Then you get 10 servers, and Ravi's program suddenly gets 50 tries a minute. Nobody changed the limit, so what happened?"
+idea:
+  text: |-
+    Each server has its own count. The load balancer sends Ravi's requests to all ten servers, and every server thinks: "He has only 5 so far."
+
+    10 servers × 5 tries = **50 tries**.
+
+    So the count must be in **one place** that all servers ask. It must be fast, because every request asks it.
+
+    A cache that keeps numbers in memory is good for this. Many teams use one called **Redis**.
+  figure:
+    kind: system
+    alt: "Two servers ask one shared count."
+    caption: All servers ask the same count
+    parts:
+      - {id: s1, type: server, label: Server 1, at: [1, 1]}
+      - {id: s2, type: server, label: Server 2, at: [1, 2]}
+      - {id: count, type: cache, label: Shared count, tag: 'ravi: 5', at: [2, 1]}
+    links:
+      - {from: s1, to: count}
+      - {from: s2, to: count}
+analogy:
+  text: A cinema with two doors has 100 seats. If each door counts its own guests to 100, then 200 people come in. So both doors use one counter and press it for each guest.
+  breaks: Two people can't press one button at the same time. Two servers can ask at the same time, and that needs one more trick.
+example:
+  text: |-
+    The trick: **look and add must be one step.** With two steps, this can happen when the count is 4:
+
+    - Server 1 reads 4.
+    - Server 2 reads 4.
+    - Both think "one more is fine", and both let the request in. Now 6 passed.
+
+    Redis has a command that does it in one step: `INCR` adds one and gives back the new number. So the servers add first, and then look at what came back. One gets 5 and passes, the other gets 6 and stops.
+  figure:
+    kind: code
+    lang: text
+    alt: "INCR login ravi 10:00 gives 5, so it is allowed. The same command again gives 6, so the answer is 429."
+    caption: Add first, then look
+    code: |-
+      server 1   INCR login:ravi:10:00   ->  5   allowed
+      server 2   INCR login:ravi:10:00   ->  6   429
+visual:
+  intro: Follow Ravi's requests through two servers. At the end the shared count breaks, so make a guess about that first.
+  figure:
+    kind: system
+    alt: "Requests go through the load balancer to two servers. Both add one in the shared count. Number 6 is stopped. When the shared count is down, servers use their own small count for a while."
+    caption: Two servers, one count, limit 5
+    parts:
+      - {id: ravi, type: laptop, label: Ravi, at: [1, 1]}
+      - {id: lb, type: balancer, label: Load balancer, at: [2, 1]}
+      - {id: s1, type: server, label: Server 1, at: [3, 1]}
+      - {id: s2, type: server, label: Server 2, at: [3, 2]}
+      - {id: count, type: cache, label: Shared count, tag: 'ravi: 4', at: [4, 1]}
+    links:
+      - {from: ravi, to: lb}
+      - {from: lb, to: s1}
+      - {from: lb, to: s2}
+      - {from: s1, to: count}
+      - {from: s2, to: count}
+    steps:
+      - say: "Ravi has used 4 tries. Two more come at the same moment."
+        moves: [{from: ravi, to: lb, carry: 2 tries}]
+      - say: "The load balancer gives one to each server."
+        moves: [{from: lb, to: s1, carry: try}, {from: lb, to: s2, carry: try}]
+      - say: "Both add one in the shared count. It does them one after the other."
+        moves: [{from: s1, to: count, carry: '+1'}, {from: s2, to: count, carry: '+1'}]
+        set: {count: {tag: 'ravi: 6'}}
+      - say: "Server 1 gets 5 back, so it lets the try in. Server 2 gets 6 and stops it."
+        moves: [{from: count, to: s1, carry: '5'}, {from: count, to: s2, carry: '6'}]
+      - say: "Now the shared count is down. The servers must decide alone."
+        look: [s1, s2]
+        set: {count: {state: down, tag: no answer}}
+  predict:
+    - prompt: "The shared count doesn't answer. What should the login page do?"
+      choices:
+        - Let everyone in with no limit
+        - Let nobody in until it is back
+        - Use a small count on each server until it is back
+      answer: 2
+      reveal: "No limit is dangerous on a login page. No login at all stops real people. A rough limit on each server is good enough for a few minutes."
+    - prompt: "Each server first reads the count and then writes the count plus one. What goes wrong?"
+      choices:
+        - Nothing, it is the same
+        - Two servers can read the same number, and too many pass
+        - The count becomes too high
+      answer: 1
+      reveal: "Between reading and writing, another server can read the old number. This is called a race. One step that adds and answers has no such gap."
+real_life:
+  use: |-
+    - **Spot it:** the limit is right on one server and wrong on many. Or: "we have 20 servers, how do they agree?"
+    - **Think first:** when the count is down, is it worse to let too many in, or to stop everyone? For a menu, let them in. For a payment or a login, be careful.
+    - **Trap:** forgetting that old counts stay forever. Give each count an end time, for example two minutes.
+  story:
+    label: illustrative
+    text: |-
+      A team had a limit of 100 a minute, and one customer sent 800. The code was right. The team had grown from one server to eight, and each server counted alone.
+
+      One shared count fixed it on the same day.
+engineer_note: 'Say: "All servers add to one count in Redis, in one step. If Redis is down, each server uses a rough limit of its own."'
+checks:
+  - prompt: "A limit of 100 a minute is counted separately on 4 servers. How many can pass in a minute?"
+    choices:
+      - '100'
+      - Up to 400
+      - '25'
+    answer: 1
+    explanation: "Each server allows 100, and none knows about the others. 4 × 100 = 400."
+  - prompt: "Every count gets an end time of two minutes. Why?"
+    choices:
+      - So that the limit gets higher
+      - So that old counts don't fill the memory
+      - So that Redis is asked less often
+    answer: 1
+    explanation: "The count for 10:00 is never needed at 10:05. Without an end time, one row for each person and minute stays forever."
+deck:
+  - level: tradeoff
+    question: "Your rate limiter runs on 20 servers. How do they keep one limit?"
+    weak: "Each server counts, and later we add the numbers together."
+    s15: "All servers add to one shared count in Redis. Adding and reading is one step, so two servers can't both take the last try. Each count has an end time."
+    s45: If each server counts alone, 20 servers allow 20 times too much. So the count is in one place, for example Redis, because it keeps numbers in memory and answers fast. A server adds one for this person and this minute, and gets the new number back. That is one step, so two servers can't read the same old number. If the number is over the limit, it answers 429. The first add also sets an end time, so old counts go away. The cost is one more call for each request, and one more part that can fail. When it fails, each server uses a rough limit of its own.
+    followup:
+      question: "Isn't one shared count too slow for very many requests?"
+      answer: One count for each person can be split over many Redis machines, because Ravi's count has nothing to do with Asha's. I pick the machine by the person's name. So each machine has only a part of the work.
+resources:
+  - title: 'ByteByteGo, "Rate Limiter System Design: Token Bucket, Leaky Bucket, Scaling"'
+    url: https://www.youtube.com/watch?v=YXkOdWBwqaA
+    kind: video
+    level: builder
+    minutes: 8
+deeper:
+  summary: Adding one and setting the end time are two commands. What if the server stops between them?
+  minutes: 2
+  text: |-
+    Then the count has no end time and stays forever. For a count with the minute in its name, that only wastes a little memory. For a count without the minute, the person stays blocked.
+
+    The Redis documentation shows this problem and its answer: a small script that does both. Redis runs a script as one step, so nothing can come in between. The same trick is used for a token bucket, where you read two numbers and write two numbers.
+format: v3.1
+worked_scenario:
+  domain: a game server
+  story:
+    label: illustrative
+    text: |-
+      A game lets each player send 3 chat messages a minute. Two servers take turns.
+
+      First each server has its own count, and then both use the same one.
+  goal: Show that separate counts let twice as many messages through as one shared count.
+  code: |-
+    LIMIT = 3
+
+    def add_one(counts, player):
+        counts[player] = counts.get(player, 0) + 1
+        return counts[player]
+
+    def passed(messages, count_of_server):
+        ok = 0
+        for i in range(messages):
+            server = i % 2
+            counts = count_of_server[server]
+            if add_one(counts, "ravi") <= LIMIT:
+                ok += 1
+        return ok
+
+    def main():
+        separate = [{}, {}]
+        one = {}
+        shared = [one, one]
+        return [passed(8, separate), passed(8, shared)]
+  walkthrough:
+    - line: 4
+      note: "Add first and give back the new number. In Redis this is the INCR command."
+    - line: 10
+      note: "The load balancer takes turns: server 0, server 1, server 0 and so on."
+    - line: 17
+      note: "Two servers with two counts. Each lets 3 through, so 6 pass."
+    - line: 19
+      note: "Two servers with the same count. Only 3 pass."
+practice_scenario:
+  domain: a museum with two doors
+  story:
+    label: illustrative
+    text: |-
+      A small museum lets 50 people in at a time. It has two doors, and each guard counts only their own door. On Sunday there were 90 people inside.
+
+      Now both guards use one counter.
+  task: |-
+    `guests_inside(doors, limit)` gets a list that says which door each guest came to, for example `["north", "south", "north"]`. Return how many guests are let in.
+
+    Both doors share one limit. The starter gives each door its own count.
+  function:
+    name: guests_inside
+    params: [doors, limit]
+  starter: |-
+    def guests_inside(doors, limit):
+        counts = {}
+        inside = 0
+        for door in doors:
+            counts[door] = counts.get(door, 0) + 1
+            if counts[door] <= limit:
+                inside += 1
+        return inside
+  tests:
+    - name: both doors together stop at the limit
+      args: [[north, south, north, south], 2]
+      expected: 2
+    - name: one door only
+      args: [[north, north, north], 2]
+      expected: 2
+    - name: fewer guests than the limit
+      args: [[north, south], 5]
+      expected: 2
+    - name: the limit is zero
+      args: [[north, south], 0]
+      expected: 0
+  hints:
+    - Which number should both guards look at?
+    - You don't need to know the door at all. Count the guests in one number.
+    - 'count += 1, then: if count <= limit'
+  solution: |-
+    def guests_inside(doors, limit):
+        count = 0
+        inside = 0
+        for door in doors:
+            count += 1
+            if count <= limit:
+                inside += 1
+        return inside

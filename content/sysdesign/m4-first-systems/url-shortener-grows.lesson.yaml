@@ -1,0 +1,270 @@
+id: sysdesign-m4-url-shortener-grows
+track: sysdesign
+module: sysdesign-m4
+title: 'URL shortener, part 2: many people open it'
+summary: Do a small sum to see where the work is. For short links it is reading, so keep the popular links in a cache.
+tier: B
+level: beginner
+fast_track: true
+position: 2
+minutes: 5
+prereqs:
+  - sysdesign-m4-url-shortener-works
+  - sysdesign-m1-cache
+see_also:
+  - dbms-m8-caching
+  - backend-m7-stampede-and-ttl
+as_of: 2026-12
+sources:
+  - title: 'Hello Interview, "Design a URL Shortener Like Bitly" (read in part, 22 Dec 2026)'
+    url: https://www.hellointerview.com/learn/system-design/problem-breakdowns/bitly
+  - title: 'Hello Interview, "Delivery Framework" (read 22 Dec 2026)'
+    url: https://www.hellointerview.com/learn/system-design/in-a-hurry/delivery
+  - title: 'System Design Primer, "Cache-aside" (read 22 Dec 2026)'
+    url: https://github.com/donnemartin/system-design-primer#cache-aside
+
+question: "Your short links work. Then the service gets popular: people make 1 million new links a day, and each link is opened 100 times. Which part of your service has the most work now?"
+
+idea:
+  text: |-
+    Don't guess, do a small sum. First turn "a day" into "a second". A day has 86,400 seconds, and we call it **100,000** to make the sum easy.
+
+    - **New links:** 1,000,000 ÷ 100,000 = 10 each second.
+    - **Opened links:** 100 times more, so 1,000 each second.
+    - **Busy hours:** more people come in the evening. Say 10 times more of both, so 100 new and 10,000 opened.
+
+    Making a link **writes** a new row to the database. Opening a link only **reads** a row. So nearly all the work is reading.
+  figure:
+    kind: code
+    lang: text
+    caption: 'Busy hours: nearly all the work is reading'
+    alt: "Writing new links: 100 each second. Reading links to open them: 10,000 each second."
+    code: |-
+      job                   each second
+      write (make a link)   100
+      read  (open a link)   10,000
+
+analogy:
+  text: |-
+    A tea shop sells the same few biscuits all day. If the seller walks to the store room each time, the line gets long. So they keep the popular ones on the counter.
+  breaks: The biscuit on the counter is the real one. In our service, the thing on the counter is a **copy**. If the real one changes, the copy is old.
+
+example:
+  text: |-
+    The counter for a server is called a **cache**. It is a small and very fast place that holds copies of popular rows. It is fast because it keeps them in the computer's memory and not on disk.
+
+    To open a link, the server now does this:
+
+    - Look in the cache. If the link is there, answer at once. The database does nothing.
+    - If it is not there, ask the database, put a copy in the cache, and answer.
+
+    So the first person is a little slow, and the next people are fast.
+  figure:
+    kind: system
+    alt: "The server looks in the cache. The link is not there, so it asks the database and keeps a copy. The next person gets the copy, and the database is not asked."
+    caption: 'The first person and the next one'
+    parts:
+      - {id: browser, type: laptop, label: Browser, at: [1, 1]}
+      - {id: server, type: server, label: Server, at: [2, 1]}
+      - {id: cache, type: cache, label: Cache, tag: empty, fill: 0, at: [3, 1]}
+      - {id: db, type: database, label: Database, tag: all links, at: [3, 2]}
+    links:
+      - {from: browser, to: server}
+      - {from: server, to: cache}
+      - {from: server, to: db}
+    steps:
+      - say: "Someone opens a link. The server looks in the cache first, and the link isn't there."
+        moves: [{from: server, to: cache, carry: 'is it here?'}]
+      - say: "So it asks the database."
+        moves: [{from: db, to: server, carry: long address}]
+      - say: "It puts a copy in the cache and answers."
+        moves: [{from: server, to: cache, carry: a copy}, {from: server, to: browser}]
+        set: {cache: {fill: 1, tag: 1 link}}
+      - say: "The next person opens the same link. The copy is there, so the database has nothing to do."
+        moves: [{from: cache, to: server, carry: the copy}]
+
+visual:
+  intro: |-
+    Four people open the same link, one after another. Watch how often the database is asked.
+  figure:
+    kind: code
+    lang: text
+    caption: 'One question to the database, four answers'
+    alt: "Person 1: not in the cache, so the database is asked. Persons 2, 3 and 4: found in the cache, so the database is not asked."
+    code: |-
+      person   in the cache?   ask the database?
+      1        no              yes, then keep a copy
+      2        yes             no
+      3        yes             no
+      4        yes             no
+  predict:
+    - prompt: "A film star posts one link, and 10,000 people open it each second. The link is already in the cache. How many of them reach the database?"
+      choices:
+        - "All 10,000"
+        - "Almost none"
+        - "Half of them"
+      answer: 1
+      reveal: "Everyone finds the copy in the cache. This is why a cache helps so much when many people want the same thing."
+    - prompt: "The shop changes where its link goes, and the database has the new address. But the cache still has the old copy. Where do people land?"
+      choices:
+        - "On the old page"
+        - "On the new page"
+        - "On an error page"
+      answer: 0
+      reveal: "The server finds the old copy first and never asks the database. So when an address changes, the server must also remove the copy."
+    - prompt: "The cache restarts and is empty. Are the links lost?"
+      choices:
+        - "Yes, people must make them again"
+        - "No, but the database gets a lot of work for a while"
+        - "No, and nobody notices anything"
+      answer: 1
+      reveal: "The cache had only copies. The real rows are in the database. But until the cache fills up again, the database must answer everyone."
+
+real_life:
+  use: |-
+    - **Spot it:** many people read the same thing, and it rarely changes. A menu, a price list, a news story.
+    - **Think first:** do the sum, find the part with the most work, and help only that part.
+    - **Trap:** forgetting what a cache costs. Copies can be old, so say when you remove them.
+  story:
+    label: illustrative
+    text: |-
+      A shop moved its sale to a new page and changed the link. The owner tried it and still landed on the old page.
+
+      The database was right. The old copy was still in the cache. Now the server removes the copy each time an address changes.
+
+engineer_note: 'Say: "Each link is made once and opened about 100 times, so I put a cache in front of the database for opening links. When an address changes, I remove its copy from the cache."'
+
+checks:
+  - prompt: "A service gets 5 million messages a day. About how many is that each second?"
+    choices:
+      - "About 5"
+      - "About 50"
+      - "About 5,000"
+    answer: 1
+    explanation: "5,000,000 ÷ 100,000 = 50. In busy hours it will be more, so also ask how much more."
+  - prompt: "Which of these is a good thing to keep in a cache?"
+    choices:
+      - "A message that one person reads once"
+      - "A number that changes every second and must always be right"
+      - "The menu that thousands of people open every day"
+    answer: 2
+    explanation: "Many people read the same menu, and it rarely changes. In the other two, a copy is either never used again or already old."
+
+deck:
+  - level: core
+    question: Many people open your short links. What do you change?
+    weak: "I add more of everything, so it can handle any number of people."
+    s15: "I do a sum first. Links are opened 100 times more often than they are made. So I keep popular links in a cache, and the database gets much less work."
+    s45: |-
+      I start with a sum. One million new links a day is about 10 each second. If each one is opened 100 times, that is about 1,000 opens each second, and maybe 10,000 in busy hours. So nearly all the work is reading. I put a cache in front of the database. The server looks there first, and asks the database only when the link is not there. Then it keeps a copy for the next person. The cost is that a copy can be old, so when an address changes, I remove its copy.
+    followup:
+      question: What happens if the cache stops working?
+      answer: Links still open, because the database has every row. But it now gets all the work, so things can get slow. If many people want the same link at that moment, I let one of them ask the database, and the others wait for that answer.
+
+resources:
+  - title: 'ByteByteGo, "Cache Systems Every Developer Should Know"'
+    url: https://www.youtube.com/watch?v=dGAgxozNWFE
+    kind: video
+    level: beginner
+    minutes: 6
+  - title: 'Hello Interview, "Delivery Framework"'
+    url: https://www.hellointerview.com/learn/system-design/in-a-hurry/delivery
+    kind: article
+    level: builder
+    minutes: 15
+
+deeper:
+  summary: Is there enough space, are 7 letters still enough, and what if one server is full?
+  minutes: 2
+  text: |-
+    **Is there enough space?** One million links a day for five years is about 1.8 billion links. If each row needs 500 bytes, that is about 900 GB. One large disk can hold it, so one database is enough for now.
+
+    **Are 7 letters still enough?** Yes. 1.8 billion of 3.5 trillion codes are used. A new random code is already taken about once in 2,000 tries, and then the server picks another one.
+
+    **What if one server is full?** Run several, and put a **load balancer** in front. It is a machine that gives each message to one of the servers. This works because the servers keep no links themselves, so any of them can answer.
+
+format: v3.1
+worked_scenario:
+  domain: shop links
+  story:
+    label: illustrative
+    text: |-
+      Six people open links. Four want the sale, and two want the menu. We count how often the database is asked, first without a cache and then with one.
+
+      Python dictionaries play the part of the table and the cache.
+  goal: Show that with a cache, the database is asked once for each link and not once for each person.
+  code: |-
+    def database_reads(opens, table, use_cache):
+        cache = {}
+        reads = 0
+        for code in opens:
+            if use_cache and code in cache:
+                continue
+            address = table[code]
+            reads += 1
+            cache[code] = address
+        return reads
+
+    def main():
+        table = {"sale": "/summer-sale", "menu": "/today-menu"}
+        opens = ["sale", "sale", "menu", "sale", "menu", "sale"]
+        without = database_reads(opens, table, False)
+        with_cache = database_reads(opens, table, True)
+        return [without, with_cache]
+  walkthrough:
+  - line: 5
+    note: "Look in the cache first. If the code is there, go to the next person."
+  - line: 9
+    note: "It was not there. Read the table, and keep a copy for the next person."
+  - line: 15
+    note: "Without a cache: six people, six questions to the database."
+  - line: 16
+    note: "With a cache: two links, two questions. With 10,000 people it would still be two."
+practice_scenario:
+  domain: hospital phone book
+  story:
+    label: illustrative
+    text: |-
+      At a hospital desk, people ask for doctors' phone numbers all day. The clerk opens a thick book each time, even when the last person asked for the same doctor.
+
+      Give the clerk a small paper. A number that was found once is written there.
+  task: |-
+    `times_book_opened(names)` gets the doctors' names in the order people ask. Return how many times the book must be opened.
+
+    If a name is already on the paper, the book stays closed. The starter opens it every time.
+  function:
+    name: times_book_opened
+    params: [names]
+  starter: |-
+    def times_book_opened(names):
+        opened = 0
+        for name in names:
+            opened += 1
+        return opened
+  tests:
+  - name: the same doctor three times
+    args: [["Rao", "Rao", "Rao"]]
+    expected: 1
+  - name: two doctors, asked in turn
+    args: [["Rao", "Iyer", "Rao", "Iyer"]]
+    expected: 2
+  - name: every name is new
+    args: [["Rao", "Iyer", "Khan"]]
+    expected: 3
+  - name: nobody asked
+    args: [[]]
+    expected: 0
+  hints:
+  - What must the clerk remember after opening the book?
+  - Keep a list called paper. Before opening the book, look there.
+  - 'if name in paper: continue'
+  solution: |-
+    def times_book_opened(names):
+        paper = []
+        opened = 0
+        for name in names:
+            if name in paper:
+                continue
+            opened += 1
+            paper.append(name)
+        return opened

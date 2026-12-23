@@ -161,7 +161,7 @@ def test_db_path_starts_with_tables_not_joins(client):
 
 
 def test_every_lesson_has_an_authored_transfer_prompt(client):
-    for citadel in ("dsa", "os_concurrency", "sql_dbms", "computer_networking", "backend_apis", "infra_messaging", "python_data", "ai_resume"):
+    for citadel in ("dsa", "os_concurrency", "sql_dbms", "computer_networking", "backend_apis", "infra_messaging", "system_design", "python_data", "ai_resume"):
         path = client.get(f"/api/learning-paths/{citadel}")
         assert path.status_code == 200
         for module in path.json()["modules"]:
@@ -276,7 +276,7 @@ def test_dsa_foundations_ramp_and_experienced_fast_track(client, backup_dir):
 
 def test_vertical_slice_stories_and_complexity_metadata(client):
     all_lesson_ids: list[str] = []
-    for citadel in ("dsa", "os_concurrency", "sql_dbms", "computer_networking", "backend_apis", "infra_messaging", "python_data", "ai_resume"):
+    for citadel in ("dsa", "os_concurrency", "sql_dbms", "computer_networking", "backend_apis", "infra_messaging", "system_design", "python_data", "ai_resume"):
         path = client.get(f"/api/learning-paths/{citadel}")
         assert path.status_code == 200
         for module in path.json()["modules"]:

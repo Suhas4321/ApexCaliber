@@ -82,8 +82,8 @@ export default function CurriculumTocPage() {
 
   const visibleCitadels = CITADELS.filter((c) => {
     if (filter === 'dsa') return c.id === 'dsa'
-    if (filter === 'system_design') return false
-    if (filter === 'core_ai') return c.id !== 'dsa'
+    if (filter === 'system_design') return c.id === 'system_design'
+    if (filter === 'core_ai') return c.id !== 'dsa' && c.id !== 'system_design'
     return true
   })
 
@@ -346,17 +346,16 @@ export default function CurriculumTocPage() {
             <section className="rounded-xl border border-line bg-panel overflow-hidden" aria-labelledby="toc-sd">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-panel-2 px-5 py-4">
                 <div>
-                  <div className="font-mono text-xs text-faint">TRACK VIII</div>
                   <h2 id="toc-sd" className="font-plate text-lg font-semibold text-chalk">
-                    System Design (SOLID · LLD · HLD)
+                    System Design: the older topics
                   </h2>
                 </div>
                 <div className="flex items-center gap-4">
                   <span className="font-mono text-xs font-semibold text-chalk">
                     {sd.solved}/{sd.total} ({sd.pct}%)
                   </span>
-                  <Link to="/tracks/system-design" className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--study-accent)] hover:underline">
-                    Open studio <ArrowRight size={13} />
+                  <Link to="/tracks/system-design/topics" className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--study-accent)] hover:underline">
+                    Open topics <ArrowRight size={13} />
                   </Link>
                 </div>
               </div>
@@ -371,7 +370,7 @@ export default function CurriculumTocPage() {
                       {group.visible.map((item) => (
                         <Link
                           key={item.id}
-                          to="/tracks/system-design"
+                          to={`/tracks/system-design/${item.id.toLowerCase()}`}
                           className="flex min-w-0 max-w-full items-center gap-2 overflow-hidden rounded-lg border border-line bg-panel-2/50 px-3 py-2 text-xs transition-colors hover:border-[var(--study-accent)]/40 hover:bg-panel-2"
                         >
                           {item.done ? (

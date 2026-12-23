@@ -40,6 +40,8 @@ const RADAR_LABELS: Record<string, string> = {
   backend_apis: 'Backend',
   ai_resume: 'GenAI',
   computer_networking: 'Networking',
+  infra_messaging: 'Infra',
+  system_design: 'Sys Design',
 }
 
 function BadgeGlyph({ icon, unlocked }: { icon: string; unlocked: boolean }) {
@@ -233,17 +235,17 @@ export default function StatsPage() {
           id: t.id,
           label: RADAR_LABELS[t.id] ?? t.citadel.shortName,
           name: t.citadel.shortName,
-          done: t.lessonsDone + t.practiceSolved,
-          total: t.lessonsTotal + t.practiceTotal,
+          // System Design also counts its 29 older topics, which are kept in the browser.
+          done: t.lessonsDone + t.practiceSolved + (t.id === 'system_design' ? sd.solved : 0),
+          total: t.lessonsTotal + t.practiceTotal + (t.id === 'system_design' ? sd.total : 0),
         }))
-      : stats.peaks.map((p) => ({
+      : [...stats.peaks.map((p) => ({
           id: p.id,
           label: RADAR_LABELS[p.id] ?? p.short_name,
           name: p.short_name,
           done: p.solved,
           total: p.total,
-        }))),
-    { id: 'system-design', label: 'Sys Design', name: 'System Design', done: sd.solved, total: sd.total },
+        })), { id: 'system_design', label: 'Sys Design', name: 'System Design', done: sd.solved, total: sd.total }]),
   ]
 
   const week = stats.activity_this_week ?? []
@@ -323,7 +325,7 @@ export default function StatsPage() {
           stats={[
             ['Lessons done', `${lessonsDone} of ${lessonsTotal}`],
             ['Practice solved', `${practiceSolved} of ${practiceTotal}`],
-            ['System Design topics', `${sd.solved} of ${sd.total}`],
+            ['Older System Design topics', `${sd.solved} of ${sd.total}`],
             ['Due for review today', String(stats.reviews_due_today)],
           ]}
           rank={{
@@ -462,11 +464,11 @@ export default function StatsPage() {
           })}
 
           <Link
-            to="/tracks/system-design"
+            to="/tracks/system-design/topics"
             className="rounded-xl border border-line bg-panel p-4 space-y-2.5 transition-colors hover:border-[var(--study-accent)]/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--study-accent)]"
           >
             <div className="flex items-center justify-between gap-2 text-xs font-mono text-muted">
-              <span>VIII · System Design</span>
+              <span>Older System Design topics</span>
               <span>{sdTitle.pct}%</span>
             </div>
             <div className="font-plate text-sm font-semibold text-chalk">

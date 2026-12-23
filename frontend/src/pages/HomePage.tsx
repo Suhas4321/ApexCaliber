@@ -339,6 +339,8 @@ function buildTrackCells(
 
   return STUDIO_TRACKS.map((meta) => {
     if (meta.id === 'system_design') {
+      // New lessons first. The older topics follow when every written lesson is done.
+      const t = trackMap.get(meta.id)
       const nextSd = nextSystemDesignTopic(sdCompletedIds)
       return {
         id: meta.id,
@@ -347,12 +349,14 @@ function buildTrackCells(
         tag: meta.tag,
         blurb: meta.blurb,
         to: meta.to,
-        lessonsDone: 0,
-        lessonsTotal: 0,
+        lessonsDone: t?.lessonsDone ?? 0,
+        lessonsTotal: t?.lessonsTotal ?? 0,
         practiceDone: sdSolved,
         practiceTotal: sdTotal,
         unitLabel: 'topics',
-        nextAction: nextSd
+        nextAction: t?.next
+          ? { verb: t.lessonsDone > 0 ? 'Continue' : 'Start', label: displayTitle(t.next.title), to: `/tracks/${meta.id}/${t.next.id}` }
+          : nextSd
           ? {
               verb: sdSolved > 0 ? 'Continue' : 'Start',
               label: nextSd.title,
