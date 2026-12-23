@@ -2,6 +2,7 @@
  * Meaning never rides on colour alone: removed rows are struck through and say so, NULL is a labelled chip,
  * GROUP BY groups carry their number. */
 import type { Grid, GridCell, GridRow } from '../../api/learningTypes'
+import { needsCards, wraps } from './gridFit'
 
 export function Cell({ v }: { v: GridCell }) {
   if (v === null) return <span className="cv-null">NULL</span>
@@ -23,7 +24,7 @@ export function ResultGrid({ grid }: { grid: Grid }) {
   const marks = grid.rows.some((r) => (r.state && r.state !== 'kept') || r.group)
   const notes = grid.rows.some((r) => r.note)
   return (
-    <div className="cv-grid">
+    <div className="cv-grid cv-grid--fit" data-cards={needsCards(grid.columns, grid.rows) || undefined}>
       <div className="cv-grid__head">
         <span className="cv-grid__title">{grid.title}</span>
         <span className="cv-grid__count">{rowSummary(grid.rows)}</span>
@@ -34,7 +35,7 @@ export function ResultGrid({ grid }: { grid: Grid }) {
           <thead>
             <tr>
               {marks && <th className="cv-grid__mark" scope="col"><span className="sr-only">Row status</span></th>}
-              {grid.columns.map((c) => <th key={c} scope="col" data-hl={hl.has(c) || undefined}>{c}</th>)}
+              {grid.columns.map((c) => <th key={c} scope="col" data-hl={hl.has(c) || undefined} data-wrap={wraps(c) || undefined}>{c}</th>)}
               {notes && <th scope="col" className="cv-grid__note"><span className="sr-only">Note</span></th>}
             </tr>
           </thead>
@@ -52,7 +53,7 @@ export function ResultGrid({ grid }: { grid: Grid }) {
                       <span className="sr-only">{SAY[st]}{r.group ? `group ${r.group}` : ''}</span>
                     </td>
                   )}
-                  {r.cells.map((v, j) => <td key={j} data-hl={hl.has(grid.columns[j]) || undefined}><Cell v={v} /></td>)}
+                  {r.cells.map((v, j) => <td key={j} data-hl={hl.has(grid.columns[j]) || undefined} data-wrap={wraps(v) || undefined} data-label={grid.columns[j]}><Cell v={v} /></td>)}
                   {notes && <td className="cv-grid__note">{r.note}</td>}
                 </tr>
               )

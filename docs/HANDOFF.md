@@ -75,6 +75,12 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.70 Lesson tables fit a phone (23 Dec)
+
+- Branch `feat/phone-tables` (folder `DSA-sysdesign`, cut from `feat/system-design-old-pages`). Owner: "Build the table fix", and the big screen must stay as it is. **Not pushed, not merged, not live.**
+- Only `ResultGrid` (the dark result tables) changed, and only at 640 px and below: 12 px text, long text takes a second line. A table that still can't fit turns each row into a small card, like the comparison tables already did. `components/curriculum/gridFit.ts` decides; tests in `tests/gridFit.test.mjs`.
+- Measured with all 237 tables from the lessons at 390 px: too wide before 134, now 2 (both in `dbms-m4-anomalies`, by 19 px and 2 px, they scroll sideways). 35 tables become cards. At 1270 px all 3,630 cells have the same size as before.
+
 ### 4.69 Landing page product video: short film finished and on the page (23 Dec)
 
 - **Short film done, fourth version:** after System Design, DBMS, Operating Systems, Networking and GenAI each fill the screen with their own lesson page. 25 s, one film with a voice, 1920x1080 at 60 fps, made with code in `video/` (Remotion, own `package.json`). It shows the app's real pages on a laptop; the voice leads and scenes start from its word times. File: `video/final/`. Scenes: [`docs/video/VIDEO_PLAN.md`](./video/VIDEO_PLAN.md) § 0. How to change, refresh the pages and export: [`video/README.md`](../video/README.md).
@@ -1365,3 +1371,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · Landing page video: DBMS, OS, Networking and GenAI each get their own full lesson page with a new picture (SQL table, programs on a CPU, globe, AI chat), no shop behind them, after the owner's review; voice, captions and the first 14 s unchanged (§4.69).
 - 23 Dec 2026 · Claude · Landing page video: `main` brought into the branch (only these notes conflicted) (§4.69).
 - 23 Dec 2026 · Claude · System Design: #120 and #121 merged. The 29 old pages, their animations and tasks removed on `feat/system-design-old-pages`; three interactive pieces rebuilt inside their lessons; old links forward. Not merged, not live (§4.67).
+- 23 Dec 2026 · Claude · Lesson tables fit a phone, big screen unchanged. Branch `feat/phone-tables`, not pushed (§4.70).
