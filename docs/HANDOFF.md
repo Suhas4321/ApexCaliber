@@ -124,7 +124,7 @@ Branch `fix/phone-buttons` (folder `DSA-sysdesign`, cut from `fix/infra-restart-
 
 ### 4.69 Landing page product video: short film finished and on the page (23 Dec)
 
-**Now:** the owner decided (23 Dec, night): no short film, the full film (1:51) stands in the page. Built on `feat/landing-full-film`, cut from `main` at `2405477`; not pushed. PR 131 (short film version 2) is not needed any more: do not merge it.
+**Now:** the owner decided (23 Dec, night): no short film, the full film (1:51) stands in the page. Built on `feat/landing-full-film`, cut from `main` at `2405477`; pushed, PR open, not merged. PR 131 (short film version 2) is closed without merging; its branch `feat/loop-film-v2` stays.
 - **Player:** Video.js 10 (`@videojs/react` 10.10.0, Apache-2.0; the makers of Plyr, Vidstack and Media Chrome work on it together now). `components/landing/Film.tsx` is the green frame and loads `FilmPlayer.tsx` by itself (about 80 KB, only on this page); if that fails, the browser's own player stands there.
 - **Sound:** the film starts by itself, silent with captions, when half of it is on the screen, because browsers block sound nobody asked for. "Play with sound" and "Watch demo 1:51" start it from the beginning with the voice. Low-motion setting or a refused start: nothing moves, Play has sound. It stops off screen and goes on when seen again, unless the visitor stopped it.
 - **Below the film, always in sight:** Play with sound / Mute / Unmute, and Full screen. At the end: Start learning, Watch again.
@@ -1442,3 +1442,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · Phone buttons made at least 44 px, Playground usable on a phone, old landing demo deleted, on `fix/phone-buttons` (§4.73). Not pushed.
 - 23 Dec 2026 · Claude · Landing page redesign built on `feat/landing-redesign` (§4.74): new sections, phone layout, low-motion version, links, tests. Pushed and pull request opened on the owner's yes. Not merged.
 - 23 Dec 2026 · Claude · Short film taken out, the full film put in the landing page with a real player (Video.js 10), sound and full screen buttons, on `feat/landing-full-film` (§4.69). Tested in Chrome on desktop, phone and low-motion settings. Not pushed.
+- 23 Dec 2026 · Claude · Full film in the landing page pushed, PR opened from `feat/landing-full-film`; PR 131 closed, both on the owner's yes. Next: checks, his merge, then the study site (needs `npm install` there for the player). (§4.69).
