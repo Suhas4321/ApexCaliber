@@ -81,7 +81,7 @@
 - **Videos:** all 130 YouTube videos linked in the lessons open, and each title was compared with its lesson. Nobody has watched them. Nothing changed.
 - **Interview essentials:** 7 of the 13 Infra lessons marked `fast_track` (containers, pods and deployments, services, rolling update, queue or log, Kafka partitions, consumer groups). The choice is Claude's; the owner can change it. 15 of the 30 Python & Data lessons are marked on `feat/python-essentials` (cut from `feat/infra-gaps`), not pushed.
 - **Card picture:** the owner picked "Container ship" (Storyset, bro style). File: `frontend/src/assets/illustrations/tracks/infra_messaging.svg`, background removed, colours changed to `--ds-ill-*`. Checked on Home (dark, light, 390 px) and on the track page.
-- PR #124 (Infra) is open; the owner said yes to merge and live when GitHub's checks pass.
+- PR #124 (Infra) is merged and on the study site (`70ddc34`, 23 Dec). Backup first: `backend/patternforge.before-infra-marks.db`; only the seven marked lessons changed.
 - **Next:** the owner says yes to the Python marks, then push, merge and put live.
 
 ### 4.70 Lesson tables fit a phone (23 Dec)
@@ -1385,3 +1385,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · Lesson video links checked (all open); 7 Infra lessons marked as interview essentials on `feat/infra-gaps`; picture waits for the owner (§4.71).
 - 23 Dec 2026 · Claude · Container ship picture (owner's pick) on the Infra card and track page, on `feat/infra-gaps`, not pushed (§4.71).
 - 23 Dec 2026 · Claude · PR #123 (tables on phones) merged and live (§4.70). PR #124 (Infra picture and marks) open. 15 Python & Data lessons marked as interview essentials on `feat/python-essentials`, not pushed (§4.71).
+- 23 Dec 2026 · Claude · PR #124 (Infra picture and interview marks) merged and live; backup first (§4.71).
