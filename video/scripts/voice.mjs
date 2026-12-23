@@ -4,7 +4,7 @@
 // Kokoro (Apache-2.0) runs on this computer; it downloads its model once (about 90 MB). Not in package.json: it brings old image packages the film does not need.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { KokoroTTS } from 'kokoro-js'
-const name = process.argv[3] ?? 'voice' // or demo-voice, the long film
+const name = process.argv[3] ?? 'voice' // or demo-voice, the long film, or loop-voice, the short one on the landing page
 const file = new URL(`../src/data/${name}.json`, import.meta.url)
 const lines = JSON.parse(readFileSync(file))
 const voice = process.argv[2] ?? 'af_heart', LEAD = 0.12, BREATH = 0.17, RATE = 24000
@@ -18,6 +18,8 @@ for (const l of lines) {
   while (Math.abs(audio[a]) < 0.012) a++
   while (Math.abs(audio[b]) < 0.008) b--
   const cut = audio.slice(Math.max(0, a - 0.04 * RATE), b + 0.06 * RATE)
+  // want: the scene is already there, the line waits for it (the silent film's own voice, loop-voice).
+  if (l.want > t) { parts.push(new Float32Array(Math.round((l.want - t) * RATE))); t = l.want }
   l.at = +t.toFixed(3); l.len = +(cut.length / RATE).toFixed(3)
   // Pauses inside the line, in seconds from its start: pictures can wait for the next words.
   l.pauses = []; let quiet = 0

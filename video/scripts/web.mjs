@@ -1,13 +1,13 @@
 // node scripts/web.mjs loop | loop-phone | demo   ->  the small files for the landing page, in frontend/public/video/
-// loop, loop-phone: from out/<name>.mp4 (render.mjs --id=...). demo: from the full quality film, DEMO=out/apexcaliber-demo-v6.mp4
+// loop, loop-phone: from out/<name>.mp4 (render.mjs --id=...) and the sound out/voice/loop-mix.wav (sound-loop.mjs). demo: from the full quality film, DEMO=out/apexcaliber-demo-v6.mp4
 import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 const name = process.argv[2], demo = name === 'demo', from = demo ? (process.env.DEMO ?? 'out/apexcaliber-demo-v6.mp4') : `out/${name}.mp4`
 const to = `../frontend/public/video/apexcaliber-${name}`
 const run = (...a) => { const r = spawnSync('ffmpeg', ['-v', 'error', '-y', ...a], { stdio: 'inherit' }); if (r.status) process.exit(1) }
 const size = { loop: '1600:-2', 'loop-phone': '900:-2', demo: '1920:-2' }[name]
-run('-i', from, '-vf', `scale=${size}:flags=lanczos,format=yuv420p`, '-c:v', 'libx264', '-preset', demo ? 'slow' : 'slower', '-crf', demo ? '27' : '28', '-profile:v', 'high',
-  '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', ...(demo ? ['-c:a', 'aac', '-b:a', '128k'] : ['-an']), '-movflags', '+faststart', `${to}.mp4`)
+run('-i', from, ...(demo ? [] : ['-i', 'out/voice/loop-mix.wav', '-map', '0:v', '-map', '1:a', '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000']), '-vf', `scale=${size}:flags=lanczos,format=yuv420p`, '-c:v', 'libx264', '-preset', demo ? 'slow' : 'slower', '-crf', demo ? '27' : '28', '-profile:v', 'high',
+  '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv', '-c:a', 'aac', '-b:a', demo ? '128k' : '96k', ...(demo ? [] : ['-shortest']), '-movflags', '+faststart', `${to}.mp4`)
 // The loop's poster is its first frame, so nothing jumps when it starts.
 run('-ss', demo ? '46.4' : '0', '-i', from, '-frames:v', '1', '-vf', `scale=${size}:flags=lanczos`, '-q:v', '4', '-update', '1', `${to}-poster.jpg`)
 

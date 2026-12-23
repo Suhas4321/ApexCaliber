@@ -7,6 +7,7 @@ import { Page } from './Page'
 import { runAt } from './Run'
 import { LESSONS, Shop } from './Shop'
 import infra from './data/infra.json'
+import voice from './data/loop-voice.json'
 import states from './data/shop-states.json'
 import { C, F, FREE, lerp } from './theme'
 import { INOUT, go, hold } from './time'
@@ -14,12 +15,13 @@ import { Words } from './Words'
 import './parts.css'
 
 /**
- * The silent film on the landing page: one flight, no cuts. All pages lie on one board. The camera works close on a page,
+ * The short film on the landing page: one flight, no cuts. It plays silently by itself; its voice (data/loop-voice.json) is there for whoever turns the sound on.
+ * All pages lie on one board. The camera works close on a page,
  * lifts off, glides to the next one, and at the end steps back until the whole board is in view.
  * The page draws the window, the green frame and the line of words (frontend/src/components/landing/HeroFilm.tsx, its LINES
  * follow the times here). A phone gets its own, closer views.
  */
-export const LOOP_LENGTH = 28
+export const LOOP_LENGTH = 29.7
 const linear = (n: number) => n
 const SOFT = Easing.bezier(0.45, 0, 0.55, 1), GLIDE = Easing.bezier(0.6, 0, 0.24, 1)
 
@@ -27,6 +29,8 @@ const SOFT = Easing.bezier(0.45, 0, 0.55, 1), GLIDE = Easing.bezier(0.6, 0, 0.24
 const RUN = 0.9, HOME = 5.6, CLICK = 9.05, OPEN = CLICK + 0.1, SHOP = OPEN + 0.95
 const TRACKS = [14.5, 16.95, 19.4, 21.85], BOARD = 24.2, WORDS = 26.35, FLY = 1.35
 const LESSON_AT = [0, 0.42, 0.78, 1.08, 1.36, 1.64, 1.92, 2.2, 2.46].map((s) => SHOP + 0.15 + s * 1.2)
+
+const LAST = voice[voice.length - 1] // the last words come with the voice
 
 /* The board: three pages on top, three below. The camera goes right, right, down, left, left. */
 const PW = SCREEN.w, PH = SCREEN.h - SCREEN.bar, GX = 190, GY = 330
@@ -79,7 +83,8 @@ export function Loop() {
   const open = go(t, OPEN, 0.95, INOUT), run = runAt(Math.min((t - RUN) / 0.94, 4.8))
   return (
     <AbsoluteFill style={{ background: 'linear-gradient(#14231C, #0B120F 60%, #080D0B)', overflow: 'hidden' }}>
-      {end < 1 && <div style={{ position: 'absolute', left: width / 2, top: height / 2, transformOrigin: '0 0', transform: `${FREE} scale(${cam.z}) translate(${-cam.x}px, ${-cam.y}px)`, opacity: 1 - end }}>
+      {/* The last ground fades in over the board. Fading the board itself makes the browser draw every page again, a little softer: a small jump. */}
+      {end < 1 && <div style={{ position: 'absolute', left: width / 2, top: height / 2, transformOrigin: '0 0', transform: `${FREE} scale(${cam.z}) translate(${-cam.x}px, ${-cam.y}px)` }}>
         {CARDS.map((c, i) => {
           // A page is loaded a moment before it is needed and dropped after it: too many at once and the browser leaves parts empty.
           if (t < BOARD - 1.4 && (t < c.at - 1.4 || t > (CARDS[i + 1]?.at ?? 99) + FLY + 0.1)) return null
@@ -170,7 +175,7 @@ function End({ t, width, height }: { t: number; width: number; height: number })
     <>
       <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(70% 80% at 50% 0%, #0f2a20, #070908 75%)', opacity: go(t, WORDS - 0.35, 0.7, INOUT) }} />
       <Words t={t} from={WORDS} to={99} text="Don’t memorize the solution." y={y - size * 0.66} width={width} size={size} ink={C.t1} hot={C.accent} />
-      <Words t={t} from={WORDS + 0.55} to={99} text="*Watch* *it* *work.*" y={y + size * 0.66} width={width} size={size * 1.14} ink={C.t1} hot={C.accent} />
+      <Words t={t} from={LAST.at + LAST.pauses[0] - 0.08} to={99} text="*Watch* *it* *work.*" y={y + size * 0.66} width={width} size={size * 1.14} ink={C.t1} hot={C.accent} />
     </>
   )
 }
