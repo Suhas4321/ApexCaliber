@@ -2,8 +2,8 @@
 import { bundle } from '@remotion/bundler'
 import { openBrowser, renderStill, selectComposition } from '@remotion/renderer'
 const browserExecutable = process.env.CHROME ?? '/usr/bin/google-chrome'
-const id = process.argv.includes('--demo') ? 'demo' : 'short', dir = id === 'demo' ? 'out/v5' : 'out/stills'
-const times = process.argv.slice(2).filter((a) => a !== '--demo').map(Number)
+const id = process.argv.find((a) => a.startsWith('--id='))?.slice(5) ?? (process.argv.includes('--demo') ? 'demo' : 'short'), dir = id === 'demo' ? 'out/v5' : id === 'short' ? 'out/stills' : `out/${id}`
+const times = process.argv.slice(2).filter((a) => !a.startsWith('--')).map(Number)
 const chrome = { browserExecutable, chromeMode: 'chrome-for-testing' }
 import { rmSync } from 'node:fs'
 const serveUrl = await bundle({ outDir: new URL(`../out/bundle-${process.pid}`, import.meta.url).pathname, entryPoint: new URL('../src/index.tsx', import.meta.url).pathname })

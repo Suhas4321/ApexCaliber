@@ -60,8 +60,16 @@ The four lesson pages keep their real header, lesson list and title. Under the t
 
 ## On the landing page
 
-`frontend/src/components/landing/HeroFilm.tsx` plays the files in `frontend/public/video/`. After an export, copy them:
+Two films, both in `frontend/public/video/`:
+
+- **The silent film** (`src/Loop.tsx`, 23 s): only the app, no laptop, no words. The page draws the window, the green frame and the words (`frontend/src/components/landing/HeroFilm.tsx`; its `LINES` follow the times in `Loop.tsx`). A phone gets its own version with a closer camera.
+- **The long film**, opened by "Watch demo" (`DemoFilm.tsx`), with captions made from the voice's own times.
 
 ```bash
-cp final/* ../frontend/public/video/
+node scripts/stills.mjs --id=loop 0 6 15                         # single pictures, in out/loop/ (or --id=loop-phone)
+node scripts/render.mjs --id=loop --out=out/loop.mp4             # about 5 minutes; the same with loop-phone
+node scripts/web.mjs loop                                        # the small web file and its poster; also loop-phone
+DEMO=out/apexcaliber-demo-v6.mp4 node scripts/web.mjs demo       # web file, poster and captions of the long film
 ```
+
+`final/apexcaliber-short.mp4` is the older 25 s film with laptop and voice. The page does not use it any more; it is kept for sharing. In the frozen System Design page the three "Soon" labels were changed by hand to the real lesson counts (0/7, 0/8, 0/2, 23 Dec 2026); a new capture gives them by itself.
