@@ -178,4 +178,4 @@ Items 1 to 3 are fixed and live (PR #126, 23 Dec 2026, HANDOFF § 4.72). Items 4
 3. **False "too slow".** In the browser runner a correct reverse-list solution showed "Correct, but too slow. We stopped it after 16.0 s; our solution took ." Seen in 2 separate sessions. The server runner finishes the same N = 5,000 test in 6.5 ms. Cause not found; low memory may play a part.
 4. **Hosted mode blocks running code** (`questions.py`, `playground.py` return 503; the Playground route shows a "will return" note).
 5. **A new learner meets a locked lesson.** With no progress, the linked list lesson opened as "Learn these first", although the question page offers it as ready to read.
-6. **Landing demo claims are hard-coded** (`HeroTracePlayer.tsx`): "12/12 passing · 100% test coverage", "Live Trace". The real Two Sum has 7 tests.
+6. **Fixed 23 Dec: the old landing demo is deleted.** Its claims were hard-coded (`HeroTracePlayer.tsx`): "12/12 passing · 100% test coverage", "Live Trace". The real Two Sum has 7 tests.

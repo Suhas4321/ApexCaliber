@@ -52,7 +52,7 @@ export function Scrubber({ steps, currentIndex, onSeek }: ScrubberProps) {
   const progressPercent = lastIndex > 0 ? (currentIndex / lastIndex) * 100 : 0
 
   return (
-    <div className="relative flex-1 min-w-[120px] flex items-center h-6 group">
+    <div className="relative flex-1 min-w-[120px] max-[520px]:min-w-0 flex items-center h-6 max-[520px]:h-11 group">
       {/* Background Track */}
       <div className="absolute inset-x-0 h-1.5 rounded-full bg-panel border border-line overflow-hidden pointer-events-none">
         {/* Active Progress Bar */}

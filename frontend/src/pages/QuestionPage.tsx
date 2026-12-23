@@ -12,7 +12,7 @@ import {
   PanelLeftOpen,
   Play,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { Progress, QuestionDetail, RunResult, Trace } from '../api/types'
@@ -53,13 +53,7 @@ import { useDraft } from '../lib/useDraft'
 import { haptic } from '../lib/haptics'
 import { getCitadel, STUDIO_TRACKS, topicPath } from '../lib/citadels'
 import { useServerStats } from '../lib/useServerStats'
-
-const compactQuery = '(max-width: 760px)'
-function subscribeCompactLayout(onChange: () => void) {
-  const query = window.matchMedia(compactQuery)
-  query.addEventListener('change', onChange)
-  return () => query.removeEventListener('change', onChange)
-}
+import { useCompactLayout } from '../lib/useCompactLayout'
 
 function saveWorkspaceStorage(
   slug: string,
@@ -81,11 +75,7 @@ export default function QuestionPage() {
 }
 
 function QuestionWorkspace() {
-  const compactLayout = useSyncExternalStore(
-    subscribeCompactLayout,
-    () => window.matchMedia(compactQuery).matches,
-    () => false,
-  )
+  const compactLayout = useCompactLayout()
   const { slug = '' } = useParams()
   const [search, setSearch] = useSearchParams()
   const navigate = useNavigate()

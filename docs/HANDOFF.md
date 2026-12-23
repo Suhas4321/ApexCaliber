@@ -75,6 +75,16 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.73 Phone buttons and the old landing demo (PHONE-2, 23 Dec 2026)
+
+Branch `fix/phone-buttons` (folder `DSA-sysdesign`, cut from `fix/infra-restart-count`). Not pushed.
+
+- **Practice pages:** the list of small buttons in the older notes was already fixed by `6d639c2`. Still under 44 px at phone width, now fixed: the four icons in the top bar, the search and filter boxes and the topic names on the practice list, "Back to lesson" and the Task / Code / Results tabs on the lab pages, and the play controls under a picture.
+- **Playground on a phone:** the Run button was off the screen (it started at 576 px on a 390 px screen). Below 760 px the code, the inputs and the picture now sit under each other (`lib/useCompactLayout.ts`, shared with the question page), and a run scrolls to the picture. Below 1024 px the top bar has two rows.
+- **Left as they are:** links inside a sentence ("Lessons: Arrays · Hash map") and question names (the whole row is the link).
+- **Old landing demo:** `HeroTracePlayer.tsx` deleted; nothing used it.
+- Checked at 390 px: all four steps, interview, review mode, results after a run, one SQL, one lab and one Redis question, no control under 44 px and no sideways scroll. Playground also at 360 and 768 px. Big screen (1024 and 1280 px): size and place of every control compared before and after on four pages, no difference. 287 frontend tests, tsc, build.
+
 ### 4.72 Three app bugs fixed (BUG-1, 23 Dec 2026)
 
 **PR #126, merged and on the study site 23 Dec 2026** (`81446b5`). Backup first: `backend/patternforge.before-bug-fixes.db`; no data changed. Found while filming (`docs/video/VIDEO_PLAN.md` § 6, items 1 to 3).
@@ -1399,3 +1409,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · Three app bugs fixed on `fix/app-bugs`: Playground Play, false "too slow" on 6 linked-node questions, cut-off linked list labels (§4.72). Not pushed.
 - 23 Dec 2026 · Claude · PR #125 (Python interview marks) and PR #126 (three app bugs) merged and live, a backup before each (§4.71, §4.72).
 - 23 Dec 2026 · Claude · Docker and Kubernetes lessons compared with the official docs and the kubectl source: one output line fixed (`RESTARTS` shows `4 (60m ago)`) on `fix/infra-restart-count`, not pushed. Owner: no Docker install, no test on GitHub. The long demo film is finished on `feat/demo-video` (local).
+- 23 Dec 2026 · Claude · Phone buttons made at least 44 px, Playground usable on a phone, old landing demo deleted, on `fix/phone-buttons` (§4.73). Not pushed.
