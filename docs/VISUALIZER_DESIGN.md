@@ -264,7 +264,6 @@ All external components are standard MIT-licensed implementations. Per Rule 2, t
 | :--- | :--- | :--- | :--- | :--- |
 | **Shimmer Button** | Magic UI | `https://magicui.design/r/shimmer-button.json` (HTTP 200) | MIT | `frontend/src/components/vendor/magicui/shimmer-button.tsx` |
 | **Interactive Hover Button** | Magic UI | `https://magicui.design/r/interactive-hover-button.json` (HTTP 200) | MIT | `frontend/src/components/vendor/magicui/interactive-hover-button.tsx` |
-| **Number Ticker** | Magic UI | `https://magicui.design/r/number-ticker.json` (HTTP 200) | MIT | `frontend/src/components/vendor/magicui/number-ticker.tsx` |
 | **Animated List** | Magic UI | `https://magicui.design/r/animated-list.json` (HTTP 200) | MIT | `frontend/src/components/vendor/magicui/animated-list.tsx` |
 | **Animated Beam** | Magic UI | `https://magicui.design/r/animated-beam.json` (HTTP 200) | MIT | `frontend/src/components/vendor/magicui/animated-beam.tsx` |
 | **Confetti** | Magic UI | `https://magicui.design/r/confetti.json` (HTTP 200) | MIT | `frontend/src/components/vendor/magicui/confetti.tsx` |

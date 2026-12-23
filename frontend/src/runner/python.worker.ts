@@ -28,6 +28,7 @@ export type WorkerReply =
 const scope = self as unknown as {
   postMessage(message: WorkerReply): void
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null
+  onunhandledrejection: ((event: PromiseRejectionEvent) => void) | null
 }
 let ready: Promise<Pyodide> | null = null
 
@@ -67,6 +68,15 @@ scope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     return
   }
   reply({ id, type: 'loaded' })
+  // When Python itself dies mid-run (its stack overflowed), the await below never settles and the
+  // error only shows up here. Ask Python for something small: a dead one throws.
+  scope.onunhandledrejection = (e) => {
+    try {
+      py.runPython('0')
+    } catch {
+      reply({ id, type: 'failed', stage: 'run', message: (e.reason as Error)?.message ?? String(e.reason) })
+    }
+  }
   try {
     py.globals.set('payload_json', JSON.stringify(payload))
     const result = await py.runPythonAsync('import browser_entry\nawait browser_entry.run(payload_json)')

@@ -8,9 +8,8 @@ import type { VisualizerProps } from './types'
 const NODE_W = 68
 const NODE_H = 42
 const COL = NODE_W + 48
-const ROW = NODE_H + 92
 const PAD_X = 24
-const PAD_Y = 36
+const LABEL_H = 20 // one pointer label; a node's labels stack upwards
 
 const POINTER_COLORS: Record<string, string> = {
   curr: 'var(--viz-accent, #00f0ff)',
@@ -71,11 +70,33 @@ function useLayout(steps: TraceStep[], step: TraceStep, mode: string | undefined
   }, [steps, step, mode])
 }
 
-const center = (p: Pos) => ({ x: PAD_X + p.col * COL + NODE_W / 2, y: PAD_Y + p.row * ROW + NODE_H / 2 })
+/** Variables that point at a node, by node id. */
+function pointersOf(step: TraceStep) {
+  const byNode = new Map<string, string[]>()
+  for (const [name, sv] of Object.entries(visibleLocals(step))) {
+    const id = refId(sv.value)
+    if (!id || !isNode(step.heap[id]) || name === 'self') continue
+    byNode.set(id, [...(byNode.get(id) ?? []), name])
+  }
+  return byNode
+}
 
-function arrowPath(a: Pos, b: Pos, kind: 'next' | 'prev' | 'random'): string {
-  const ca = center(a)
-  const cb = center(b)
+/** Room for the tallest stack of labels in the whole trace, so none is cut off and rows don't move. */
+function useRows(steps: TraceStep[]) {
+  return useMemo(() => {
+    const most = Math.max(1, ...steps.flatMap((s) => [...pointersOf(s).values()].map((names) => names.length)))
+    const stack = most * LABEL_H + 10
+    return { top: Math.max(36, stack), row: NODE_H + Math.max(92, stack + 20) }
+  }, [steps])
+}
+
+type Rows = ReturnType<typeof useRows>
+
+const center = (p: Pos, rows: Rows) => ({ x: PAD_X + p.col * COL + NODE_W / 2, y: rows.top + p.row * rows.row + NODE_H / 2 })
+
+function arrowPath(a: Pos, b: Pos, kind: 'next' | 'prev' | 'random', rows: Rows): string {
+  const ca = center(a, rows)
+  const cb = center(b, rows)
   if (kind === 'next' && a.row === b.row && b.col === a.col + 1) {
     return `M ${ca.x + NODE_W / 2} ${ca.y} L ${cb.x - NODE_W / 2 - 5} ${cb.y}`
   }
@@ -96,6 +117,7 @@ function arrowPath(a: Pos, b: Pos, kind: 'next' | 'prev' | 'random'): string {
 
 export default function LinkedListVisualizer({ step, prev, steps, config, narration }: VisualizerProps) {
   const layout = useLayout(steps, step, config.layout as string | undefined)
+  const rowSize = useRows(steps)
   const heap = step.heap
   const prevHeap = prev?.heap || {}
   const locals = visibleLocals(step)
@@ -106,17 +128,9 @@ export default function LinkedListVisualizer({ step, prev, steps, config, narrat
   const cols = Math.max(1, ...[...layout.values()].map((p) => p.col + 1))
 
   // Which variables point at which node
-  const labels = new Map<string, { name: string; color: string }[]>()
-  const pointerNames: string[] = []
-  Object.entries(locals).forEach(([name, sv]) => {
-    const id = refId(sv.value)
-    if (!id || !isNode(heap[id]) || name === 'self') return
-    pointerNames.push(name)
-    const list = labels.get(id) ?? []
-    const color = POINTER_COLORS[name] || '#38bdf8'
-    list.push({ name, color })
-    labels.set(id, list)
-  })
+  const labels = pointersOf(step)
+  const pointerNames = [...labels.values()].flat()
+  const taken = new Set(nodeIds.map((id) => `${layout.get(id)!.row}:${layout.get(id)!.col}`))
 
   const edges: { from: string; to: string; kind: 'next' | 'prev' | 'random'; rewired: boolean }[] = []
   for (const id of nodeIds) {
@@ -134,7 +148,7 @@ export default function LinkedListVisualizer({ step, prev, steps, config, narrat
   }
 
   const width = PAD_X * 2 + cols * COL
-  const height = PAD_Y * 2 + rows * ROW - 20
+  const height = rowSize.top + 36 + rows * rowSize.row - 20
   const nodeLabel = (o: HeapObject) =>
     'key' in o.fields ? `${formatValue(o.fields.key, heap, 1)}:${formatValue(o.fields.val, heap, 1)}` : formatValue(o.fields.val, heap, 1)
 
@@ -185,7 +199,7 @@ export default function LinkedListVisualizer({ step, prev, steps, config, narrat
             {edges.map((e) => {
               const fromPos = layout.get(e.from)!
               const toPos = layout.get(e.to)!
-              const d = arrowPath(fromPos, toPos, e.kind)
+              const d = arrowPath(fromPos, toPos, e.kind, rowSize)
               const strokeColor = e.rewired
                 ? 'var(--viz-swap, #f43f5e)'
                 : e.kind === 'next'
@@ -197,7 +211,7 @@ export default function LinkedListVisualizer({ step, prev, steps, config, narrat
               return (
                 <motion.path
                   key={`${e.kind}-${e.from}->${e.to}`}
-                  initial={e.rewired ? { pathLength: 0, opacity: 0.4 } : false}
+                  initial={e.rewired ? { d, pathLength: 0, opacity: 0.4 } : false}
                   animate={{ d, pathLength: 1, opacity: 1 }}
                   transition={
                     e.rewired
@@ -217,7 +231,7 @@ export default function LinkedListVisualizer({ step, prev, steps, config, narrat
             {nodeIds.map((id) => {
               const p = layout.get(id)!
               const x = PAD_X + p.col * COL
-              const y = PAD_Y + p.row * ROW
+              const y = rowSize.top + p.row * rowSize.row
               const here = labels.get(id) ?? []
               const isNull = heap[id].fields.next === null
               const isTargeted = here.length > 0
@@ -225,30 +239,33 @@ export default function LinkedListVisualizer({ step, prev, steps, config, narrat
               return (
                 <g key={id}>
                   {/* Floating Pointer Wisps Above Node */}
-                  {here.map((l, i) => (
-                    <g key={l.name} transform={`translate(${x + NODE_W / 2}, ${y - 18 - i * 18})`}>
+                  {here.map((name, i) => {
+                    const color = POINTER_COLORS[name] || '#38bdf8'
+                    return (
+                    <g key={name} transform={`translate(${x + NODE_W / 2}, ${y - 18 - i * LABEL_H})`}>
                       {/* Glowing Wisp Orb */}
-                      <circle cx={-18} cy={-2} r={4} fill={l.color} className="animate-pulse" />
+                      <circle cx={-18} cy={-2} r={4} fill={color} className="animate-pulse" />
                       <rect
                         x={-12}
                         y={-9}
-                        width={l.name.length * 8 + 14}
+                        width={name.length * 8 + 14}
                         height={18}
                         rx={4}
                         fill="rgba(16,21,34,0.92)"
-                        stroke={l.color}
+                        stroke={color}
                         strokeWidth={1.2}
                       />
                       <text
                         x={-6}
                         y={3}
                         className="font-mono text-2xs font-bold tracking-wide"
-                        fill={l.color}
+                        fill={color}
                       >
-                        {l.name}
+                        {name}
                       </text>
                     </g>
-                  ))}
+                    )
+                  })}
 
                   {/* 3D Depth Glass Node Card */}
                   <rect
@@ -278,15 +295,17 @@ export default function LinkedListVisualizer({ step, prev, steps, config, narrat
                     y={y + NODE_H / 2 + 5}
                     textAnchor="middle"
                     className="fill-chalk font-mono text-[14px] font-semibold"
+                    style={isTargeted ? undefined : { fill: '#e8ecf6' }} // this card is dark in both themes
                   >
                     {nodeLabel(heap[id])}
                   </text>
 
                   {/* None Indicator */}
                   {isNull && (
-                    <g transform={`translate(${x + NODE_W + 8}, ${y + NODE_H / 2 + 4})`}>
+                    <g transform={`translate(${x + NODE_W + 6}, ${y + NODE_H / 2 + 4})`}>
+                      {/* No room for the arrow when another node stands right beside this one. */}
                       <text className="fill-faint font-mono text-2xs italic">
-                        → None
+                        {taken.has(`${p.row}:${p.col + 1}`) ? 'None' : '→ None'}
                       </text>
                     </g>
                   )}

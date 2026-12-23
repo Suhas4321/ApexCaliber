@@ -1,5 +1,3 @@
-import { NumberTicker } from '../../vendor/magicui/number-ticker'
-
 interface CountersProps {
   comparisons?: number
   swaps?: number
@@ -22,14 +20,14 @@ export function Counters({
         <div className="flex items-center gap-1.5" title="Total comparisons performed">
           <span className="text-faint">Comparisons:</span>
           <span className="font-semibold text-cyan">
-            <NumberTicker value={comparisons} />
+            {comparisons}
           </span>
         </div>
 
         <div className="flex items-center gap-1.5" title="Total array swaps or writes">
           <span className="text-faint">Swaps/Writes:</span>
           <span className="font-semibold text-rust">
-            <NumberTicker value={swaps + writes} />
+            {swaps + writes}
           </span>
         </div>
       </div>
@@ -37,8 +35,8 @@ export function Counters({
       {/* Frame Position */}
       <div className="flex items-center gap-1.5">
         <span className="text-faint">Step:</span>
-        <span className="font-semibold text-chalk">
-          <NumberTicker value={Math.max(1, currentStep + 1)} />
+        <span className="font-semibold text-chalk tabular-nums">
+          {Math.max(1, currentStep + 1)}
         </span>
         <span className="text-faint">/</span>
         <span className="text-faint">{totalSteps}</span>

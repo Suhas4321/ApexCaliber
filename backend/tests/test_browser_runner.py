@@ -267,3 +267,35 @@ def test_a_file_that_fails_to_load_is_recorded_not_rejected(client):
     assert r.status_code in (200, 409)  # 409 only if its lessons come first
     if r.status_code == 200:
         assert not r.json()["progress"]["solved"]
+
+
+@pytest.mark.parametrize("slug", ["reverse-linked-list", "lru-cache", "merge-k-sorted-lists",
+                                  "intersection-of-two-linked-lists"])
+def test_long_chains_are_unlinked_after_the_big_test(pyodide_like, monkeypatch, slug):
+    """Pyodide's stack overflows when a chain of a few thousand nodes is dropped in one go."""
+    monkeypatch.setattr(harness, "UNLINK_NODES", True)
+    seen = []
+    release = harness.release_nodes
+
+    def spy():
+        nodes = [o for o in harness._held.values() if hasattr(o, "next")]
+        release()
+        seen.append((len(nodes), any(vars(o) for o in nodes), len(harness._held)))
+
+    monkeypatch.setattr(harness, "release_nodes", spy)
+    q = question(slug)
+    big = browser(runner_type="python_trace", code=q["solution"]["code"], function=q["function"], tests=q["tests"],
+                  scale={**q["scale"], "reference": q["solution"]["code"]}, only="scale")
+    assert big["scale"]["passed"] and not big["scale"]["too_slow"]
+    held, still_linked, left = seen[0]
+    assert held > 1000 and not still_linked and left == 0
+
+
+def test_nodes_kept_between_tests_keep_their_links(pyodide_like, monkeypatch):
+    monkeypatch.setattr(harness, "UNLINK_NODES", True)
+    code = ("class Meta(type):\n    pass\nclass Box(metaclass=Meta):\n    def __init__(self, v):\n        self.v = v\n"
+            "SHARED = Box(7)\nclass Solution:\n    def f(self, x):\n        return SHARED.v + x\n")
+    out = browser(runner_type="python_trace", code=code,
+                  function={"name": "f", "params": [{"name": "x", "type": "int"}], "returns": "int"},
+                  tests=[{"args": [1], "expected": 8}, {"args": [2], "expected": 9}])
+    assert [r["passed"] for r in out["results"]] == [True, True]
