@@ -88,10 +88,13 @@ Branch `feat/word-popups` (folder `/home/suhas/Desktop/DSA-words`, cut from `mai
 - The hover was tried in a browser on a test copy with the same code, not on the study site itself (the browser pane was signed out there).
 - **Next:** the owner tries it; the merge needs the owner's yes and green checks. After it is merged, `docs/system-design-plan` can use it.
 
-### 4.67 System Design, easy lessons: 38 of 55 written (22 and 23 Dec)
+### 4.67 System Design, easy lessons: all 55 live on the study site (23 Dec)
 
+- **Live since 23 Dec 2026** (owner: "Merge and go live"). `feat/system-design-hard-systems` was fast-forwarded into `/home/suhas/Desktop/DSA-merge` (was `cd44c17`) and the backend restarted on the real DB. Tried on a copy first. Compared with the backup: only lesson, module and prerequisite tables got new rows (55 lessons, 8 modules); all owner data is the same.
+- Backup: `backend/patternforge.before-system-design-live.db` (git-ignored). To go back: same steps as in § 4.65, with `cd44c17` and this backup. Study done after the switch would be lost.
+- Merges: #116, #117 and #119 are in `main`. #120 and #121 are approved by the owner and get merged in that order when their GitHub checks pass (set the base to `main` first).
 - Owner asked what is wrong with System Design today and then for a complete plan. Plan: [`docs/curriculum/SYSTEM_DESIGN_EASY_LESSONS.md`](./curriculum/SYSTEM_DESIGN_EASY_LESSONS.md): 55 lessons in 8 modules (a short path of 21), each old topic mapped to its new lesson, a list of mistakes found in the old pages, and the order of work.
-- Sample: `content/sysdesign/m4-first-systems/url-shortener-works`, `url-shortener-grows` and `url-shortener-counts`. **Not live:** there is no `content/sysdesign/track.yaml`, and the current System Design pages are not changed.
+- Sample: `content/sysdesign/m4-first-systems/url-shortener-works`, `url-shortener-grows` and `url-shortener-counts`. They were the first three lessons.
 - Branch `docs/system-design-plan`, folder `/home/suhas/Desktop/DSA-sysdesign`, cut from `feat/python-easy-lessons`. Not pushed.
 - Checked: schema and prose ok, recorded code runs match, every sum worked out again by a script, starters fail and solutions pass 4/4 in the app, all three opened at 390 px on a test copy (no sideways page scroll, each part unlocks the next).
 - 23 Dec: the owner asked for a check as a fresher who knows nothing. The first version failed (words like server, `POST`, `302` not explained; four new ideas in part 2). Rewritten, part 2 split in two, and a "fresher test" added to the plan (§ 3.6).
@@ -111,11 +114,17 @@ Branch `feat/word-popups` (folder `/home/suhas/Desktop/DSA-words`, cut from `mai
   - Addresses: `/tracks/system-design` is the new page, lessons are `/tracks/system_design/<id>`, the 29 older topics keep `/tracks/system-design/<slug>`, their list is `/tracks/system-design/topics`. Parts that are not written say so and open the older topic.
   - Home, Progress, Table of contents and Interview essentials count the new lessons. The old total was 27 in one place; it is 29.
   - Checked on a test copy: all 8 parts and the short path at 390, 820 and 1380 px by a script (no overlaps, nothing cut, no sideways scroll), light and dark, keyboard, the way from page to lesson and back. No real phone.
-- 23 Dec, night: the owner said to write all remaining lessons without asking, in batches: tests, pull request, push, next batch. **Merging and putting live still need the owner's yes.**
+- 23 Dec, night: the owner said to write all remaining lessons without asking, in batches: tests, pull request, push, next batch. The owner said yes to merging and going live on 23 Dec, morning.
   - Batch 1, [PR #117](https://github.com/Suhas4321/ApexCaliber/pull/117), branch `docs/system-design-plan`: the page, M0, M1, M2 (6), M4 (8). 26 lessons.
-  - Batch 2, branch `feat/system-design-class-problems` (cut from batch 1): M3, 12 class design problems. 38 lessons.
-  - Merge order: #116, #117, then the batches in order.
-- **Waiting for the owner:** put it live; a pick for the "Try it" box (pictures first).
+  - Batch 2, [PR #119](https://github.com/Suhas4321/ApexCaliber/pull/119), branch `feat/system-design-class-problems`: M3 (12). 38 lessons.
+  - Batch 3, [PR #120](https://github.com/Suhas4321/ApexCaliber/pull/120), branch `feat/system-design-busy-systems`: M5 (7) and three of M6 (payments 1 and 2, ride matching 1). 48 lessons.
+  - Batch 4, [PR #121](https://github.com/Suhas4321/ApexCaliber/pull/121), branch `feat/system-design-hard-systems`: the rest of M6 (5) and M7 (2). 55 lessons.
+  - Each branch is cut from the one before, and each pull request has the branch before as its base. **Merge order: #116, #117, #119, #120, #121.** After one is merged, set the base of the next one to `main` before its old base branch is deleted.
+  - Small layout change in batch 4, for all tracks: a table that is wider than the 248 px column beside the text now sits under the text (`frontend/src/lib/figureRoom.ts`). Before, a part of it was hidden behind sideways scrolling.
+  - `lock` and `index` in `content/glossary.yaml` now also open in this track.
+  - Checked: all 55 lessons opened by a script at 390 px and 1270 px on a test copy, every system picture stepped through (no overlaps after the fixes, no sideways page scroll). Every solution passes, every starter fails at least one test, all links open, all videos exist with these titles. Test results are in each pull request. The backend tests can run in parts by file, but `test_coach_cheatsheet.py` must run in the same part as `test_api.py`, after it.
+  - Not done: nobody watched the videos; no real phone; light theme looked at on one new lesson only. The table change was looked at on one Backend and one Databases lesson. On a phone, 15 tables are a little wider than the screen and scroll inside their own box.
+- **Waiting for the owner:** a pick for the "Try it" box (pictures first).
 
 ### 4.66 Python & Data, easy lessons: live on the study site and in `main` (22 Dec)
 
@@ -1336,3 +1345,5 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · Four mockups for the System Design track page; the owner picks one (§4.67).
 - 23 Dec 2026 · Claude · System Design page "The growing shop" built (owner's pick) and System Design is a normal track on the branch. Not live, not pushed (§4.67).
 - 23 Dec 2026 · Claude · System Design: M2 (6), the rest of M4 (5) and M3 (12) written, now 38 of 55. PR #117 open for the first 26; the 12 class design problems are batch 2 (§4.67).
+- 23 Dec 2026 · Claude · System Design: M5 (7), M6 (8) and M7 (2) written, all 55 lessons are done. Four pull requests in order, nothing merged or live (§4.67).
+- 23 Dec 2026 · Claude · System Design is live on the study site with all 55 lessons; #116, #117, #119 merged, #120 and #121 follow when GitHub's checks pass (§4.67).

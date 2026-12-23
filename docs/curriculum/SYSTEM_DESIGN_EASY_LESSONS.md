@@ -1,6 +1,6 @@
 # System Design, taught the easy way: plan (22 Dec 2026)
 
-Status (23 Dec 2026): **38 of 55 lessons written: M0 (3), M1 (9), M2 (6), M3 (12) and M4 (8).** The new track page ("The growing shop", the owner's pick) is built on the branch. Nothing is live.
+Status (23 Dec 2026): **all 55 lessons are written and live on the study site.** The new track page ("The growing shop", the owner's pick) is built. Still open: the "Try it" box (the owner picks from pictures) and step 8 of section 9.
 
 Sample to read first: `content/sysdesign/m4-first-systems/` (URL shortener, parts 1 to 3).
 
@@ -202,8 +202,8 @@ A blank round with a timer guide and a marking list. The answer opens only after
 
 | Lesson | Task |
 |---|---|
-| `practice-big-system` | A system not taught here |
-| `practice-class-design` | A class problem not taught here |
+| `practice-big-system` | A system not taught here: the ideas that a search box shows while you type |
+| `practice-class-design` | A class problem not taught here: a snack machine that gives change |
 
 ## 5. The short path
 
@@ -245,16 +245,65 @@ The other old numbers are checked when their lesson is written.
 
 ## 8. Videos
 
-One short video for each lesson, checked for title, channel, length and that it plays inside the page. Checked so far:
+One short video for most lessons, checked for title, channel and length on 23 Dec 2026:
 
 | Lesson | Video | Length |
 |---|---|---|
-| `the-round` | ByteByteGo, "System Design Interview: A Step-By-Step Guide" | 9:53 |
-| `rough-numbers` | ByteByteGo, "Back-Of-The-Envelope Estimation / Capacity Planning" | 8:31 |
-| `url-shortener` part 1 | ByteByteGo, "How Does a URL Shortener Work?" | 6:44 |
-| `url-shortener` part 2 | ByteByteGo, "Cache Systems Every Developer Should Know" | 5:48 |
-| `url-shortener` part 3 | Hayk Simonyan, "Message Queues in System Design" | 4:30 |
-| `parking-lot` | System Design and Gossip, "Easy to understand design of a Parking Lot in Python…" | 19:13 |
+| `m0-ask-first` | Techdose Engineering, "Functional and Non-Functional Requirements Explained Clearly" | 13 min |
+| `m0-rough-numbers` | ByteByteGo, "Back-Of-The-Envelope Estimation / Capacity Planning" | 9 min |
+| `m0-the-round` | ByteByteGo, "System Design Interview: A Step-By-Step Guide" | 10 min |
+| `m1-cache` | ByteByteGo, "Cache Systems Every Developer Should Know" | 6 min |
+| `m1-database-copies` | Aced, "Database Replication Explained (in 5 Minutes)" | 5 min |
+| `m1-files-and-cdn` | ByteByteGo, "What Is A CDN? How Does It Work?" | 5 min |
+| `m1-live-updates` | Tech with H, "Long Polling vs WebSockets vs SSE — Which One Should You Use?" | 6 min |
+| `m1-more-servers` | PowerCert, "Load Balancer Explained" | 9 min |
+| `m1-one-server` | ByteMonk, "Client Server Architecture" | 5 min |
+| `m1-queue` | Hayk Simonyan, "Message Queues in System Design" | 5 min |
+| `m1-split-data` | Gaurav Sen, "What is DATABASE SHARDING?" | 9 min |
+| `m1-when-parts-fail` | ByteMonk, "Circuit Breaker Pattern in Microservices" | 10 min |
+| `m2-add-dont-edit` | Coders Bring Change, "The Open-Closed principle. An example in Python" | 6 min |
+| `m2-class-round` | Himanshu Singal, "How to Crack Any LLD Interview, Step by Step" | 4 min |
+| `m2-keep-the-promise` | Samer Sallam, "Liskov Substitution Principle in Python OOP" | 7 min |
+| `m2-one-reason` | Samer Sallam, "Single Responsibility Principle in Python OOP" | 8 min |
+| `m2-pass-it-in` | Samer Sallam, "Dependency Inversion Principle in Python OOP" | 6 min |
+| `m2-small-interfaces` | Code and Debug, "Interface Segregation Principle Explained with Real Examples in Python" | 6 min |
+| `m3-chess` | Ashok Babu Kandula, "Command Design Pattern: UNDO/REDO Like a Pro" | 7 min |
+| `m3-elevator` | Jordan has no life, "Elevator System, Low Level Design Episode 3" | 21 min |
+| `m3-food-order` | InterviewWithBunny, "Low Level Design, Food Ordering System" | 31 min |
+| `m3-limiter-and-queue` | CloudWolf AWS, "AWS SQS Dead Letter Queues Explained" | 4 min |
+| `m3-movie-seats` | InfraWithDipankar, "Seat Locking Architecture, BookMyShow System Design" | 10 min |
+| `m3-notification-router` | Arnabi Mitra, "Notification Service Design LLD" | 7 min |
+| `m3-parking-lot` | System Design and Gossip, "Easy to understand design of a Parking Lot in Python" | 19 min |
+| `m3-ride-booking` | codeWithAryan, "State Design Pattern: Manage Object Behavior Dynamically" | 16 min |
+| `m3-snake-ladder` | Tafreed Numan, "Design Snakes and Ladders Game LLD" | 8 min |
+| `m3-splitwise` | Cracking Walnuts, "3 Debts, 1 Payment: Design Splitwise (Low Level Design Interview)" | 17 min |
+| `m3-stock-orders` | Gearnomics, "How Orders Actually Get Matched (The Order Book Explained)" | 4 min |
+| `m3-tic-tac-toe` | Gaurav Sen, "Design Tic Tac Toe: Low Level Design Coding Interview Question" | 16 min |
+| `m4-code-runner-grows` | Shubham Aher, "Design LeetCode: Safe Code Execution, Contest Spikes and Live Leaderboard" | 11 min |
+| `m4-code-runner-works` | Gaurav Sen, "System Design: Online Judge for coding contests" | 8 min |
+| `m4-rate-limiter-grows` | ByteByteGo, "Rate Limiter System Design: Token Bucket, Leaky Bucket, Scaling" | 8 min |
+| `m4-rate-limiter-works` | ByteMonk, "Rate Limiting, System Design Interview Basics" | 8 min |
+| `m4-unique-ids` | Ultimate System Design, "Generating Unique IDs at Scale: Inside Twitter's Snowflake System Design" | 9 min |
+| `m4-url-shortener-counts` | Hayk Simonyan, "Message Queues in System Design" | 5 min |
+| `m4-url-shortener-grows` | ByteByteGo, "Cache Systems Every Developer Should Know" | 6 min |
+| `m4-url-shortener-works` | ByteByteGo, "How Does a URL Shortener Work?" | 7 min |
+| `m5-cache-cluster` | ByteByteGo, "Consistent Hashing / Algorithms You Should Know #1" | 8 min |
+| `m5-chat-grows` | ByteDistrict, "Scaling WebSockets with Redis Pub/Sub" | 7 min |
+| `m5-chat-works` | Hayk Simonyan, "System Design Interview: Design WhatsApp" | 7 min |
+| `m5-news-feed-grows` | Kartikeya Sharma, "Fan-Out on Read vs Fan-Out on Write" | 3 min |
+| `m5-news-feed-works` | ByteMonk, "Twitter Timeline Architecture / Fanout" | 6 min |
+| `m5-notifications-grows` | Unabridged, "Notification System Design: Priority Queues That Keep Security Alerts Ahead of Campaigns" | 13 min |
+| `m5-notifications-works` | Nikhil Lohia, "System Design, Part 14: Design a Notification System" | 21 min |
+| `m6-payments-grows` | ZaheerZK, "Payment System Design: Double-Entry Ledger, Idempotency Keys and Reconciliation" | 5 min |
+| `m6-payments-works` | Behind the System, "Idempotency Explained: How Payment APIs Prevent Double Charges" | 8 min |
+| `m6-ride-matching-grows` | TechPrep, "Uber, System Design Interview Question" | 16 min |
+| `m6-ride-matching-works` | Ultimate System Design, "Designing Location-Based Systems / Geohashing vs Quadtrees" | 8 min |
+| `m6-shared-doc-grows` | CodeLucky, "CRDT Explained: Conflict-Free Data Types Simplified" | 6 min |
+| `m6-shared-doc-works` | Rajdeep Dutta, "How Google Docs Actually Works: Operational Transformation Explained" | 7 min |
+| `m6-video-grows` | Revidd, "How HLS Streaming Works: Adaptive Bitrate Explained" | 7 min |
+| `m6-video-works` | ByteByteGo, "System Design: Design YouTube" | 7 min |
+| `m7-practice-big-system` | Aced, "System Design Mock Interview: Design a Rate Limiter" | 23 min |
+| `m7-practice-class-design` | AlgoMonster, "Design Parking Lot / Object Oriented System Design Question" | 10 min |
 
 Nobody has watched them yet.
 
@@ -265,10 +314,10 @@ Nobody has watched them yet.
 | 1 | Plan and sample (done) | **Owner reads the sample** |
 | 2 | Pictures of the new track page (**picked and built 23 Dec 2026**: the growing shop) and of the Try it box (open) | **Owner picks** |
 | 3 | M0 and M1: the round and the building blocks (12). **Written 23 Dec 2026**, with the new `system` picture (PEDAGOGY_GUIDE § 5) | Checked and opened in the app |
-| 4 | Rest of M4 (5) | First part can go live: **owner says yes** |
-| 5 | M2 and M3: class design (18) | **Owner says yes** |
-| 6 | M5 (7) | **Owner says yes** |
-| 7 | M6 and M7 (10) | **Owner says yes** |
+| 4 | Rest of M4 (5). **Written 23 Dec 2026** | First part can go live: **owner says yes** |
+| 5 | M2 and M3: class design (18). **Written 23 Dec 2026** | **Owner says yes** |
+| 6 | M5 (7). **Written 23 Dec 2026** | **Owner says yes** |
+| 7 | M6 and M7 (10). **Written 23 Dec 2026** | **Owner says yes** |
 | 8 | Remove the old text, fix the animations in section 7 | Old links tested |
 
 Going live is always tested first on a copy of the database. A backup is taken before the real one changes.
