@@ -1,6 +1,6 @@
 # System Design, taught the easy way: plan (22 Dec 2026)
 
-Status (23 Dec 2026): **15 of 55 lessons written: M0 (3), M1 (9) and the URL shortener (3).** The new track page ("The growing shop", the owner's pick) is built on the branch. Nothing is live.
+Status (23 Dec 2026): **38 of 55 lessons written: M0 (3), M1 (9), M2 (6), M3 (12) and M4 (8).** The new track page ("The growing shop", the owner's pick) is built on the branch. Nothing is live.
 
 Sample to read first: `content/sysdesign/m4-first-systems/` (URL shortener, parts 1 to 3).
 

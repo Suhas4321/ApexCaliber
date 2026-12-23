@@ -1,0 +1,234 @@
+id: sysdesign-m3-ride-booking
+track: sysdesign
+module: sysdesign-m3
+title: 'Ride booking: two drivers accept one ride'
+summary: A ride moves through fixed steps. Only a ride that still waits can be accepted, so the second driver gets a clear "already taken".
+tier: B
+level: beginner
+position: 9
+minutes: 5
+prereqs:
+  - sysdesign-m3-parking-lot
+  - sysdesign-m3-food-order
+see_also:
+  - python-m3-state
+  - python-m3-strategy
+  - os-m3-atomics-cas
+as_of: 2026-12
+sources:
+  - title: Hello Interview, "Design a Ride-Sharing Service Like Uber" (read in part, 23 Dec 2026)
+    url: https://www.hellointerview.com/learn/system-design/problem-breakdowns/uber
+question: "Your app shows a new ride to five drivers near you. Two of them press Accept in the same second. How does the app decide, and what does the other driver see?"
+idea:
+  text: |-
+    You already know both parts of the answer.
+
+    - From the food order: a thing moves through **steps**, and only some steps are allowed.
+    - From the parking lot: **look and take is one step**.
+
+    Together they give one method: `accept(driver)`.
+
+    Is the ride still **waiting**? Then write the driver in and set it to **accepted**, all in one step. If it is not waiting any more, answer "already taken".
+
+    So the ride itself decides. The drivers' phones only ask.
+  figure:
+    kind: flow
+    alt: "Waiting goes to accepted, then driving, then done. If the driver cancels, accepted goes back to waiting."
+    caption: A ride and its steps
+    nodes:
+      - {id: w, label: Waiting, sub: anyone can accept, accent: true}
+      - {id: a, label: Accepted, sub: has one driver}
+      - {id: d, label: Driving}
+      - {id: e, label: Done}
+    edges:
+      - {from: w, to: a, label: accept}
+      - {from: a, to: d, label: start}
+      - {from: d, to: e, label: end}
+      - {from: a, to: w, label: driver cancels}
+analogy:
+  text: A teacher holds up one free ticket. Two hands go up. The first child who takes it has it, and the teacher's hand is empty for the second one.
+  breaks: The teacher sees who was a bit faster. The program can't know that. It takes the request that reaches it first, and that can be the driver with the better internet.
+example:
+  text: |-
+    **Rules to agree on:** a ride has one driver, a driver has one ride at a time, a driver may cancel before the start. Left out: how we find drivers on the map. That is a big-system question.
+
+    **Things:**
+
+    - `Ride` has its state and its driver. It guards both.
+    - `Driver` is free or busy.
+    - `Price` works out the money. Night prices or a big car are other classes with the same method.
+
+    If a driver cancels, the ride goes back to **waiting**. And the app remembers who cancelled, so this driver isn't asked again.
+visual:
+  intro: Five phones ring. Look at the order in which the requests reach the ride.
+  figure:
+    kind: table
+    alt: "Ravi accepts, state was waiting, becomes accepted, answer yours. Mina accepts, state was accepted, answer already taken. Ravi cancels, back to waiting. Mina accepts, answer yours."
+    caption: The ride looks at its state each time
+    tables:
+      - title: Ride 41
+        columns: [Who, Does, State before, Answer]
+        rows:
+          - {cells: [Ravi, accept, waiting, yours]}
+          - {cells: [Mina, accept, accepted, already taken]}
+          - {cells: [Ravi, cancel, accepted, back to waiting]}
+          - {cells: [Mina, accept, waiting, yours]}
+  predict:
+    - prompt: "Mina hears \"already taken\". What should her app do?"
+      choices:
+        - Show an error in red
+        - Say "taken by someone else" and go on listening
+        - Try again 10 times
+      answer: 1
+      reveal: "Nothing is broken. Someone was faster, and this happens every day. An answer that you expect is not an error."
+    - prompt: "Ravi presses \"Start\" for a ride that Mina has. What happens?"
+      choices:
+        - The ride starts
+        - 'It is refused: the state is right, but the driver is wrong'
+        - Mina loses the ride
+      answer: 1
+      reveal: "Checking the state is not enough. For start, end and cancel, the ride also checks **who** asks."
+real_life:
+  use: |-
+    - **Spot it:** many people get the same offer, and one can have it. Rides, support questions, small jobs, a free shift.
+    - **Think first:** draw the states and the arrows. Then ask for each arrow: who may do this?
+    - **Trap:** true and false fields like `is_accepted`, `is_started`, `is_done`. With three of them, eight mixes are possible, and most make no sense. One state field has exactly one value.
+  story:
+    label: illustrative
+    text: |-
+      A taxi app told the driver "you got it" on the phone, before the server had decided. Two drivers came to the same house, and one drove home without money.
+
+      Now the phone shows "asking..." until the ride has answered.
+engineer_note: 'Say: "Accept checks that the ride still waits and sets the driver in one step, so only one driver can win."'
+checks:
+  - prompt: "Which check belongs into `accept`?"
+    choices:
+      - Is the ride still waiting?
+      - Is the driver nice?
+      - Is the price high?
+    answer: 0
+    explanation: "Only a waiting ride can be accepted. This one check, done together with the change, stops two drivers from getting the same ride."
+  - prompt: "Prices are higher at night. Where does this go?"
+    choices:
+      - Into `Ride.accept`
+      - Into a new price class
+      - Into the driver
+    answer: 1
+    explanation: "The way to work out a price is its own thing. The ride asks for a price and doesn't know the rules."
+deck:
+  - level: core
+    question: "Two drivers accept the same ride. What does your design do?"
+    weak: "I save the driver who accepted last."
+    s15: "A ride has one state. Accept works only if it is waiting, and it sets the driver and the new state in one step. The second driver gets \"already taken\"."
+    s45: 'A ride goes through waiting, accepted, driving and done. The method `accept` checks that the ride is waiting, writes in the driver and sets accepted, all in one step under a lock for this ride. Two drivers can ask in the same second, but the ride handles them one after the other. The first one gets it, and the second one hears "already taken". That is a normal answer and not an error. The other steps check who asks: only this ride''s driver can start or end it. If the driver cancels before the start, the ride goes back to waiting, and I remember them so they aren''t asked again. The price is its own class.'
+    followup:
+      question: "With many servers, a lock inside one program isn't enough. What then?"
+      answer: The database decides. I update the ride to accepted with this driver, but only where the state is still waiting. Then I look at how many rows changed. One row means this driver won. Zero rows means someone was faster. The rule is the same, only the place is different.
+resources:
+  - title: 'codeWithAryan, "State Design Pattern: Manage Object Behavior Dynamically"'
+    url: https://www.youtube.com/watch?v=uQMiEP52YIg
+    kind: video
+    level: beginner
+    minutes: 16
+format: v3.1
+worked_scenario:
+  domain: a taxi app
+  story:
+    label: illustrative
+    text: |-
+      Ravi and Mina accept the same ride. Ravi is first, then he cancels, and Mina gets it.
+
+      At the end, Ravi tries to start a ride that isn't his.
+  goal: Let the ride itself decide who gets it and which step is allowed.
+  code: |-
+    class Ride:
+        def __init__(self):
+            self.state = "waiting"
+            self.driver = None
+            self.said_no = []
+
+        def accept(self, driver):
+            if self.state != "waiting" or driver in self.said_no:
+                return "not possible"
+            self.state, self.driver = "accepted", driver
+            return "yours"
+
+        def cancel(self, driver):
+            if self.state != "accepted" or self.driver != driver:
+                return "not possible"
+            self.said_no.append(driver)
+            self.state, self.driver = "waiting", None
+            return "back to waiting"
+
+        def start(self, driver):
+            if self.state != "accepted" or self.driver != driver:
+                return "not possible"
+            self.state = "driving"
+            return "driving"
+
+    def main():
+        r = Ride()
+        a, b = "ravi", "mina"
+        return [r.accept(a), r.accept(b), r.cancel(a),
+                r.accept(b), r.start(a), r.start(b)]
+  walkthrough:
+    - line: 8
+      note: "Only a waiting ride can be taken. The second driver stops here."
+    - line: 10
+      note: "State and driver change together, so there is never one without the other."
+    - line: 16
+      note: "Who cancelled is not asked again."
+    - line: 21
+      note: "Two checks: the right step, and the right person."
+practice_scenario:
+  domain: a repair shop
+  story:
+    label: illustrative
+    text: |-
+      A bicycle shop has a board with repairs. Two mechanics often take the same bicycle, because they both read "open" on the board.
+
+      From now on, the board answers who gets it.
+  task: |-
+    `board(events)` gets events for one repair: `["take", name]` and `["finish", name]`. A repair starts as open.
+
+    Take works when it is open. Finish works only for the one who took it.
+
+    Return `"ok"` or `"no"` for each. The starter says ok to everyone.
+  function:
+    name: board
+    params: [events]
+  starter: |-
+    def board(events):
+        out = []
+        for what, name in events:
+            out.append("ok")
+        return out
+  tests:
+    - name: only the first one gets it
+      args: [[[take, Asha], [take, Jon]]]
+      expected: [ok, 'no']
+    - name: only she can finish it
+      args: [[[take, Asha], [finish, Jon], [finish, Asha]]]
+      expected: [ok, 'no', ok]
+    - name: nobody can take a finished repair
+      args: [[[take, Asha], [finish, Asha], [take, Jon]]]
+      expected: [ok, ok, 'no']
+  hints:
+    - 'Keep two variables: `state` and `who`.'
+    - 'take: state must be "open". finish: state must be "taken" and who == name.'
+    - After finish, the state is "done", so nothing works any more.
+  solution: |-
+    def board(events):
+        state, who = "open", None
+        out = []
+        for what, name in events:
+            mine = state == "taken" and who == name
+            if what == "take" and state == "open":
+                state, who = "taken", name
+                out.append("ok")
+            elif what == "finish" and mine:
+                state = "done"
+                out.append("ok")
+            else:
+                out.append("no")
+        return out
