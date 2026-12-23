@@ -1,7 +1,7 @@
 /**
  * /tracks/system-design: "The growing shop" (owner's pick, 23 Dec 2026). One picture per part of the course;
  * every finished lesson puts its pieces into it. Lessons, progress and unlock order come from the API like on
- * every track. Parts that are not written yet say so and lead to the older topics, which keep their own pages.
+ * every track. A part that is not written yet says so.
  */
 import { ArrowRight, Check } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -10,9 +10,8 @@ import type { LearningPath, LessonStep } from '../api/learningTypes'
 import CourseMap, { type PieceState } from '../components/learn/CourseMap'
 import { displayTitle } from '../components/learn/format'
 import { ErrorNote, Skeleton } from '../components/ui'
-import { COURSE, OLD_TOPIC_NAMES, oldTopicDone, type CourseLesson, type CoursePart } from '../lib/systemDesignCourse'
+import { COURSE, type CourseLesson, type CoursePart } from '../lib/systemDesignCourse'
 import { allLessons } from '../lib/levels'
-import { useSystemDesignProgress } from '../lib/systemDesignProgress'
 import { useTrackProgress } from '../lib/useTrackProgress'
 
 const TRACK = 'system_design'
@@ -90,7 +89,6 @@ export default function SystemDesignTrackPage() {
 function Course({ parts, soon }: { parts: Part[]; soon: boolean }) {
   const [params] = useSearchParams()
   const [hot, setHot] = useState<string | null>(null)
-  const { completedIds } = useSystemDesignProgress()
   const asked = params.get('module')
   const part = parts.find((x) => x.id === asked) ?? parts.find((x) => x.next) ?? parts[0]
 
@@ -153,24 +151,11 @@ function Course({ parts, soon }: { parts: Part[]; soon: boolean }) {
                 : <span className="cm-title">{r.title}</span>}
               <p className="cm-sub">
                 {r.state === 'soon' ? 'Not written yet. ' : r.state === 'done' ? 'Done. ' : r.state === 'locked' && r.first ? `Opens after "${shortTitle(r.first.title)}". ` : r.live?.minutes ? `${r.live.minutes} min. ` : ''}
-                {r.old && (
-                  <Link to={`${PAGE}/${r.old}`} className="cm-old">
-                    {r.live ? 'Simulator and practice task' : r.title.startsWith(OLD_TOPIC_NAMES[r.old])
-                      ? <>Older topic<span className="sr-only">: {OLD_TOPIC_NAMES[r.old]}</span></>
-                      : `Older topic: ${OLD_TOPIC_NAMES[r.old]}`}
-                    {oldTopicDone(r.old, completedIds) ? ' (done)' : ''}
-                  </Link>
-                )}
               </p>
             </div>
           </li>
         ))}
       </ol>
-
-      <p className="mt-10 border-t pt-5 text-[14.5px] leading-[1.6]" style={{ borderColor: 'var(--ds-line)', color: 'var(--ds-text-2)' }}>
-        The older topics have simulators and practice tasks.{' '}
-        <Link to={`${PAGE}/topics`} className="ds-row-link ds-tap font-[600]" style={{ color: 'var(--ds-accent-text)' }}>See all {Object.keys(OLD_TOPIC_NAMES).length} older topics</Link>
-      </p>
     </div>
   )
 }
@@ -215,7 +200,6 @@ function Foot({ part, parts, address }: { part: Part; parts: Part[]; address: (m
   let button: string
   const locked = part.rows.find((r) => r.state === 'locked')
   const later = parts.find((x) => x.next && x.id !== part.id)
-  const older = part.rows.find((r) => r.old)?.old
 
   if (part.next?.live) {
     adds = part.next.adds
@@ -236,15 +220,17 @@ function Foot({ part, parts, address }: { part: Part; parts: Part[]; address: (m
     button = 'Go there'
   } else if (part.ready) {
     small = count
-    title = part.ready < part.rows.length ? 'You finished every lesson that is ready here' : 'You finished this part'
-    to = `${PAGE}/topics`
-    button = 'Practice tasks'
+    title = part.ready < part.rows.length ? 'You finished every lesson that is ready here'
+      : parts.every((x) => x.done === x.rows.length) ? 'You finished the course' : 'You finished this part'
+    text = 'Go back to any lesson and try its practice task again without the hints.'
+    to = lessonTo(part.rows.find((r) => r.live)!.live!.id)
+    button = 'Practise again'
   } else {
     small = 'These lessons are not written yet.'
-    title = older ? 'Until then, use the older topics' : 'The practice rounds come last'
-    text = older ? 'They have a simulator and a practice task. The text is harder than in the new lessons.' : 'You design a system on your own first. The answer opens after that.'
-    to = older ? `${PAGE}/${older}` : address((later ?? parts[0]).id)
-    button = older ? `Open ${OLD_TOPIC_NAMES[older]}` : `Go to ${(later ?? parts[0]).name}`
+    title = 'The practice rounds come last'
+    text = 'You design a system on your own first. The answer opens after that.'
+    to = address((later ?? parts[0]).id)
+    button = `Go to ${(later ?? parts[0]).name}`
   }
 
   return (

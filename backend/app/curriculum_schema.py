@@ -750,6 +750,26 @@ class LagConfig(Strict):
     traffic: Literal["even", "busy"] = "even"
 
 
+class LineCountsConfig(Strict):
+    size: Literal[3, 5] = 3
+
+
+class LiftConfig(Strict):
+    floors: int = Field(default=9, ge=5, le=9)
+    start: int = Field(default=4, ge=1, le=9)
+    wanted: list[Annotated[int, Field(ge=1, le=9)]] = Field(default=[2, 3, 6, 9], min_length=1, max_length=8)
+
+    @model_validator(mode="after")
+    def _inside(self):
+        if max([self.start, *self.wanted]) > self.floors or self.start in self.wanted or len(set(self.wanted)) != len(self.wanted):
+            raise ValueError("lift: each wanted floor once, inside the house, and not the floor where the lift stands")
+        return self
+
+
+class RingConfig(Strict):
+    rule: Literal["remainder", "ring", "many"] = "remainder"
+
+
 class Simulator(Strict):
     component: Literal["SamplingSimulator", "AttentionSimulator", "RetrievalPipelineSimulator", "AgentLoopFlow", "TrustBoundarySimulator",
                        "RoundRobinSimulator", "InterleavingSimulator", "DeadlockSimulator", "PageFaultSimulator", "HolBlockingSimulator",
@@ -757,7 +777,7 @@ class Simulator(Strict):
                        "QueryPipelineStepper", "JoinMatchSimulator", "WindowFunctionStepper", "BPlusTreeSimulator", "IsolationTimeline",
                        "RateLimiterSimulator", "CorsPreflightSimulator", "TokenRotationSimulator", "EventLoopStarvationSimulator",
                        "SerializableStrategies", "TailLatencySimulator", "RollingUpdateFlow",
-                       "KafkaPartitionSimulator"]
+                       "KafkaPartitionSimulator", "LineCountBoard", "LiftSimulator", "KeyRing"]
     alt: str
     config: dict = Field(default_factory=dict)
 
@@ -803,6 +823,12 @@ class Simulator(Strict):
             RolloutConfig.model_validate(self.config)
         elif self.component == "KafkaPartitionSimulator":
             LagConfig.model_validate(self.config)
+        elif self.component == "LineCountBoard":
+            LineCountsConfig.model_validate(self.config)
+        elif self.component == "LiftSimulator":
+            LiftConfig.model_validate(self.config)
+        elif self.component == "KeyRing":
+            RingConfig.model_validate(self.config)
         return self
 
 

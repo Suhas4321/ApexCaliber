@@ -209,16 +209,32 @@ A blank round with a timer guide and a marking list. The answer opens only after
 
 21 lessons marked ★, in this order: M0 (3), M1 (5), URL shortener (3), rate limiter (2), news feed (2), M2 (3), then parking lot, Splitwise and movie seats (3).
 
-## 6. How it looks in the app
+## 6. The old pages: what stays and what goes (23 Dec 2026)
 
-1. System Design becomes a normal track like Python and Infra: modules, lessons, unlock order, progress.
-2. At the end of a problem lesson, a small **Try it** box opens the simulator and the practice task that already exist.
-3. The old page keeps only the simulator and the practice task. The old text goes when its new lesson is live, never before.
-4. Old links keep working and open the new lesson.
+The owner's words: improve the animations and the practice tasks, connect them with the lessons, keep only what is needed, don't bloat. So every old piece was opened and asked one question: **does it teach something that the new lesson doesn't already show?**
 
-Point 2 and point 3 change the screen, so the owner sees pictures first and picks one.
+| Old piece | How many | Decision | Why |
+|---|---|---|---|
+| Text of the old topics | 29 | Remove | The 55 lessons teach the same, in smaller steps |
+| Big animations | 10 | Remove 9, rebuild 1 | They run by themselves, use tiny hard words, are too wide for a phone, and show the wrong numbers of section 7. The lesson pictures already show the same good and bad ways, at the reader's speed. Only the cache ring shows something words can't |
+| Small simulators | 17 | Remove 15, rebuild 2 | 13 only swap one text for another or play one fixed script. Parking lot and snake have buttons, but not the hard idea of their lesson |
+| Practice tasks | 29 | Remove | Every new lesson has a worked example of the same problem and its own task in a new setting. Many old tasks give the whole solution in the question |
 
-**Work in the code:** a `system_design` entry in `content/curriculum.json` and the frontend maps (as was done for Infra), a small optional `try_it` field in the lesson format, the Try it box, and progress and Home counting lessons in place of the 29 old topics.
+### The three that come back
+
+Each one **takes the place of the table** in "See it" of its lesson. The lesson doesn't get longer. The reader does something, and every number on the screen is worked out, not typed.
+
+| Lesson | What you do | What you find out |
+|---|---|---|
+| Tic-tac-toe | Play X and O. The count of each line stands at the end of the line | One move changes at most 4 counts, on a 3 × 3 board and on a 5 × 5 board |
+| Elevator | Call floors and press "Next stop", with two rules. "Floors 1 and 2 stay busy" makes it hard | With "nearest first", floor 9 waits forever. With "keep direction", it doesn't |
+| Cache cluster | Stop a machine and see which keys move, with three rules | The remainder moves most keys, the ring only those of the dead machine, and many places share its work |
+
+### The rest of the change
+
+1. Old links (`/tracks/system-design/<old topic>`) open the new lesson about the same problem. The old list opens the course page.
+2. Home, Progress and Contents count only lessons for System Design.
+3. The table in the database with finished old topics stays as it is. The app doesn't read it any more.
 
 ## 7. Mistakes to fix
 
@@ -312,13 +328,13 @@ Nobody has watched them yet.
 | Step | What | Ends with |
 |---|---|---|
 | 1 | Plan and sample (done) | **Owner reads the sample** |
-| 2 | Pictures of the new track page (**picked and built 23 Dec 2026**: the growing shop) and of the Try it box (open) | **Owner picks** |
+| 2 | Pictures of the new track page (**picked and built 23 Dec 2026**: the growing shop). The Try it box is dropped, see section 6 | **Owner picks** |
 | 3 | M0 and M1: the round and the building blocks (12). **Written 23 Dec 2026**, with the new `system` picture (PEDAGOGY_GUIDE § 5) | Checked and opened in the app |
 | 4 | Rest of M4 (5). **Written 23 Dec 2026** | First part can go live: **owner says yes** |
 | 5 | M2 and M3: class design (18). **Written 23 Dec 2026** | **Owner says yes** |
 | 6 | M5 (7). **Written 23 Dec 2026** | **Owner says yes** |
 | 7 | M6 and M7 (10). **Written 23 Dec 2026** | **Owner says yes** |
-| 8 | Remove the old text, fix the animations in section 7 | Old links tested |
+| 8 | Remove the old pages, rebuild the three pieces of section 6. **Built 23 Dec 2026** | **Owner says yes** |
 
 Going live is always tested first on a copy of the database. A backup is taken before the real one changes.
 
@@ -337,7 +353,7 @@ If a class design round comes first for the owner, step 5 moves before step 4.
 
 ## 11. Not in this plan
 
-- New simulators. We use the ones we have.
+- More simulators than the three in section 6.
 - More famous systems (search, maps, ad clicks). They come later if needed.
 - Design patterns, Docker, Kafka and SQL. Other tracks teach them.
 

@@ -22,8 +22,6 @@ export const ENGINEERING_RANKS: EngineeringRank[] = [
   { tier: 8, name: 'Apex Caliber', minXp: 9000, maxXp: null, tagline: 'Staff-ready mastery across all tracks' },
 ]
 
-export const SYSTEM_DESIGN_XP_PER_TOPIC = 75
-
 export interface RankSummary {
   current: EngineeringRank
   next: EngineeringRank | null
@@ -32,8 +30,8 @@ export interface RankSummary {
   xpToNext: number
 }
 
-export function computeRankSummary(backendXp: number, systemDesignSolved: number): RankSummary {
-  const totalXp = Math.max(0, backendXp + systemDesignSolved * SYSTEM_DESIGN_XP_PER_TOPIC)
+export function computeRankSummary(backendXp: number): RankSummary {
+  const totalXp = Math.max(0, backendXp)
   let currentIdx = 0
   for (let i = ENGINEERING_RANKS.length - 1; i >= 0; i--) {
     if (totalXp >= ENGINEERING_RANKS[i].minXp) {
@@ -55,23 +53,4 @@ export function computeRankSummary(backendXp: number, systemDesignSolved: number
     progressPct: Math.min(100, Math.round((gained / span) * 100)),
     xpToNext: Math.max(0, next.minXp - totalXp),
   }
-}
-
-export function computeSystemDesignTitle(solved: number, total: number): {
-  pct: number
-  currentTitle: string | null
-  nextTitle: string
-  nextThresholdPct: number
-} {
-  const pct = total > 0 ? Math.min(100, Math.round((solved / total) * 100)) : 0
-  if (pct >= 100) {
-    return { pct, currentTitle: 'Scale Architect (HLD)', nextTitle: 'Scale Architect (HLD)', nextThresholdPct: 100 }
-  }
-  if (pct >= 60) {
-    return { pct, currentTitle: 'Domain Modeler (LLD)', nextTitle: 'Scale Architect (HLD)', nextThresholdPct: 100 }
-  }
-  if (pct >= 25) {
-    return { pct, currentTitle: 'SOLID Apprentice', nextTitle: 'Domain Modeler (LLD)', nextThresholdPct: 60 }
-  }
-  return { pct, currentTitle: null, nextTitle: 'SOLID Apprentice', nextThresholdPct: 25 }
 }

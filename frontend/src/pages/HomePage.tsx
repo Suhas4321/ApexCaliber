@@ -13,8 +13,6 @@ import TrackCard, { type TrackCellData, type TrackNextAction } from '../componen
 import { useAuth } from '../lib/auth'
 import { citadelForWorld, STUDIO_TRACKS } from '../lib/citadels'
 import { currentQuest, questUrl, stagesDone } from '../lib/journey'
-import { HLD_PROBLEMS, LLD_PROBLEMS, SOLID_PLAYBOOK } from '../lib/systemDesignData'
-import { useSystemDesignProgress } from '../lib/systemDesignProgress'
 import { useServerStatsState } from '../lib/useServerStats'
 import { useTrackProgress, type TrackProgress } from '../lib/useTrackProgress'
 
@@ -25,7 +23,6 @@ export default function HomePage() {
   const { session } = useAuth()
   const { tracks, worlds, paths, error, retry } = useTrackProgress()
   const { stats, error: statsError, retry: retryStats } = useServerStatsState()
-  const sd = useSystemDesignProgress()
 
   if (error && !tracks) {
     return (
@@ -63,14 +60,14 @@ export default function HomePage() {
   const anyActivePractice = worlds.some((w) =>
     w.questions.some((q) => q.progress.status === 'in_progress' || q.progress.status === 'review_due' || q.progress.attempts > 0),
   )
-  const started = lessonsDone + practiceSolved + sd.solved > 0 || anyActivePractice || anyPartialLesson
+  const started = lessonsDone + practiceSolved > 0 || anyActivePractice || anyPartialLesson
 
-  const focusQueue = buildFocusQueue(tracks, worlds, paths, sd.completedIds, sd.solved, sd.total)
+  const focusQueue = buildFocusQueue(tracks, worlds, paths)
   const primaryFocus = started
-    ? (focusQueue[0] ?? startHereItem(tracks, paths, worlds, sd.completedIds))
-    : startHereItem(tracks, paths, worlds, sd.completedIds)
+    ? (focusQueue[0] ?? startHereItem(tracks, paths, worlds))
+    : startHereItem(tracks, paths, worlds)
 
-  const trackCells = buildTrackCells(tracks, worlds, paths, sd.completedIds, sd.solved, sd.total)
+  const trackCells = buildTrackCells(tracks, worlds, paths)
   const cellById = new Map(trackCells.map((c) => [c.id, c]))
 
   return (
@@ -123,31 +120,6 @@ export default function HomePage() {
 
 const sum = (tracks: TrackProgress[], pick: (t: TrackProgress) => number) => tracks.reduce((n, t) => n + pick(t), 0)
 
-function stripNumberPrefix(title: string): string {
-  return title.replace(/^\d+\.\s*/, '')
-}
-
-/** First uncompleted System Design topic across SOLID → LLD → HLD, with real deep link. */
-function nextSystemDesignTopic(completedIds: string[]): { title: string; to: string } | null {
-  const done = new Set(completedIds)
-  for (const s of SOLID_PLAYBOOK) {
-    if (!done.has(`solid-${s.letter}`)) {
-      return { title: s.name, to: `/tracks/system-design/solid-${s.letter.toLowerCase()}` }
-    }
-  }
-  for (const l of LLD_PROBLEMS) {
-    if (!done.has(l.id)) {
-      return { title: stripNumberPrefix(l.title), to: `/tracks/system-design/${l.id}` }
-    }
-  }
-  for (const h of HLD_PROBLEMS) {
-    if (!done.has(h.id)) {
-      return { title: stripNumberPrefix(h.title), to: `/tracks/system-design/${h.id}` }
-    }
-  }
-  return null
-}
-
 function practiceStepCue(q: QuestionSummary): { done: number; cue: string } {
   const s = stagesDone(q.progress)
   const done = Object.values(s).filter(Boolean).length
@@ -182,7 +154,6 @@ function startHereItem(
   tracks: TrackProgress[],
   paths: Record<string, LearningPath>,
   worlds: World[],
-  sdCompletedIds: string[],
 ): FocusItem | null {
   const dsa = tracks.find((t) => t.id === 'dsa') ?? tracks[0]
   if (dsa && dsa.next) {
@@ -193,22 +164,6 @@ function startHereItem(
   }
   const q = currentQuest(worlds)?.question
   if (q) return practiceFocusItem(q, worlds, 'Start practice')
-  const sdNext = nextSystemDesignTopic(sdCompletedIds)
-  if (sdNext) {
-    return {
-      key: 'sd-start',
-      to: sdNext.to,
-      trackId: 'system_design',
-      iconId: 'system_design',
-      trackName: 'System Design',
-      where: 'SOLID · Topic 1',
-      title: sdNext.title,
-      step: 0,
-      steps: HLD_PROBLEMS.length + LLD_PROBLEMS.length + SOLID_PLAYBOOK.length,
-      progressText: `0/${HLD_PROBLEMS.length + LLD_PROBLEMS.length + SOLID_PLAYBOOK.length} topics`,
-      ctaLabel: 'Start topic',
-    }
-  }
   return null
 }
 
@@ -216,9 +171,6 @@ function buildFocusQueue(
   tracks: TrackProgress[],
   worlds: World[],
   paths: Record<string, LearningPath>,
-  sdCompletedIds: string[],
-  sdSolved: number,
-  sdTotal: number,
 ): FocusItem[] {
   const out: FocusItem[] = []
   const seenKeys = new Set<string>()
@@ -248,26 +200,6 @@ function buildFocusQueue(
     if (t.practiceSolved > 0 && t.practiceSolved < t.practiceTotal) {
       const q = nextQuestionInTrack(t, worlds)
       if (q) push(practiceFocusItem(q, worlds, 'Continue practice'))
-    }
-  }
-
-  // 4. Active System Design progress.
-  if (out.length < 3 && sdSolved > 0 && sdSolved < sdTotal) {
-    const sdNext = nextSystemDesignTopic(sdCompletedIds)
-    if (sdNext) {
-      push({
-        key: `sd-${sdNext.to}`,
-        to: sdNext.to,
-        trackId: 'system_design',
-        iconId: 'system_design',
-        trackName: 'System Design',
-        where: 'Architecture',
-        title: sdNext.title,
-        step: sdSolved,
-        steps: sdTotal,
-        progressText: `${sdSolved}/${sdTotal} topics`,
-        ctaLabel: 'Continue',
-      })
     }
   }
 
@@ -323,9 +255,6 @@ function buildTrackCells(
   tracks: TrackProgress[],
   worlds: World[],
   paths: Record<string, LearningPath>,
-  sdCompletedIds: string[],
-  sdSolved: number,
-  sdTotal: number,
 ): TrackCellData[] {
   const trackMap = new Map(tracks.map((t) => [t.id, t]))
   const allLessonsById = new Map<string, LessonStep & { trackName: string }>()
@@ -338,34 +267,6 @@ function buildTrackCells(
   }
 
   return STUDIO_TRACKS.map((meta) => {
-    if (meta.id === 'system_design') {
-      // New lessons first. The older topics follow when every written lesson is done.
-      const t = trackMap.get(meta.id)
-      const nextSd = nextSystemDesignTopic(sdCompletedIds)
-      return {
-        id: meta.id,
-        iconId: 'system_design',
-        name: meta.title,
-        tag: meta.tag,
-        blurb: meta.blurb,
-        to: meta.to,
-        lessonsDone: t?.lessonsDone ?? 0,
-        lessonsTotal: t?.lessonsTotal ?? 0,
-        practiceDone: sdSolved,
-        practiceTotal: sdTotal,
-        unitLabel: 'topics',
-        nextAction: t?.next
-          ? { verb: t.lessonsDone > 0 ? 'Continue' : 'Start', label: displayTitle(t.next.title), to: `/tracks/${meta.id}/${t.next.id}` }
-          : nextSd
-          ? {
-              verb: sdSolved > 0 ? 'Continue' : 'Start',
-              label: nextSd.title,
-              to: nextSd.to,
-            }
-          : null,
-      }
-    }
-
     const t = trackMap.get(meta.id)
     const lessons = paths[meta.id]?.modules.flatMap((m) => m.lessons) ?? []
     const firstUnmastered = lessons.find((l) => !l.mastered) ?? null
@@ -416,7 +317,6 @@ function buildTrackCells(
       lessonsTotal: t?.lessonsTotal ?? 0,
       practiceDone: t?.practiceSolved ?? 0,
       practiceTotal: t?.practiceTotal ?? 0,
-      unitLabel: 'practice',
       nextAction,
     }
   })

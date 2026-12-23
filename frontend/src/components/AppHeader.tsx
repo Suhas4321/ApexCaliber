@@ -10,7 +10,6 @@ import { useAuth } from '../lib/auth'
 import { getCitadel } from '../lib/citadels'
 import { computeRankSummary } from '../lib/progression'
 import { isLessonPath, isSystemDesignPath, trackFromPath } from '../lib/routes'
-import { useSystemDesignProgress } from '../lib/systemDesignProgress'
 import { useServerStats } from '../lib/useServerStats'
 import { useTheme } from './effects'
 import { openCommandPalette } from './CommandPalette'
@@ -29,10 +28,7 @@ function crumbsFor(pathname: string, state: unknown): Crumb[] {
   const track = trackFromPath(pathname)
   const isLesson = isLessonPath(pathname)
 
-  if (isSystemDesignPath(pathname)) {
-    if (isLesson) crumbs.push({ label: 'System Design', to: '/tracks/system-design' }, { label: 'Older topics' })
-    else crumbs.push({ label: 'System Design' })
-  }
+  if (isSystemDesignPath(pathname)) crumbs.push({ label: 'System Design' })
   else if (track && !isLesson) crumbs.push({ label: getCitadel(track).shortName })
   else if (isLesson) {
     // B-7: the track comes from the URL; router state is only a fallback for old /lesson/:id links.
@@ -128,7 +124,6 @@ export function ThemeButton() {
  */
 export function AccountCard({ stats }: { stats: StatsResponse | null }) {
   const { session } = useAuth()
-  const sd = useSystemDesignProgress()
   const [open, setOpen] = useState(false)
   const timer = useRef<number | undefined>(undefined)
   const later = (next: boolean, ms: number) => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setOpen(next), ms) }
@@ -136,7 +131,7 @@ export function AccountCard({ stats }: { stats: StatsResponse | null }) {
 
   const name = session?.user.name || session?.user.email || 'You'
   const initial = session ? name.charAt(0).toUpperCase() : ''
-  const rank = stats ? computeRankSummary(stats.xp, sd.solved) : null
+  const rank = stats ? computeRankSummary(stats.xp) : null
   const link = 'ds-row-link flex w-full items-center gap-2.5 px-2.5 h-11 sm:h-9 rounded-[var(--ds-radius-s)] no-underline text-[14px] text-left'
   const avatar = (size: number) => (
     <span className="grid place-items-center rounded-full font-[700] shrink-0" aria-hidden
