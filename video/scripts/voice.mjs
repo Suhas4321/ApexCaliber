@@ -1,14 +1,33 @@
-// npm install --no-save kokoro-js, then: node scripts/voice.mjs [voice]  ->  out/voice/<n>.wav, one clip per line.
+// npm install --no-save kokoro-js, then: node scripts/voice.mjs [voice]
+// Speaks src/data/voice.json, cuts the hidden silence at both ends of every line, puts the lines one after another with a
+// short breath between them (out/voice/all.wav), and writes the times back: src/Film.tsx starts each scene from them.
 // Kokoro (Apache-2.0) runs on this computer; it downloads its model once (about 90 MB). Not in package.json: it brings old image packages the film does not need.
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { KokoroTTS } from 'kokoro-js'
-const lines = JSON.parse(readFileSync(new URL('../src/data/voice.json', import.meta.url)))
-const voice = process.argv[2] ?? 'af_heart'
+const file = new URL('../src/data/voice.json', import.meta.url)
+const lines = JSON.parse(readFileSync(file))
+const voice = process.argv[2] ?? 'af_heart', LEAD = 0.25, BREATH = 0.2, RATE = 24000
 mkdirSync('out/voice', { recursive: true })
 const tts = await KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX', { dtype: 'q8', device: 'cpu' })
-for (const [i, l] of lines.entries()) {
-  const a = await tts.generate(l.say, { voice, speed: l.speed ?? 1 })
-  await a.save(`out/voice/${i + 1}.wav`)
-  const sec = a.audio.length / a.sampling_rate
-  console.log(`${i + 1}  starts ${l.at}s  lasts ${sec.toFixed(2)}s  ends ${(l.at + sec).toFixed(2)}s  must end by ${l.until}s  ${l.at + sec > l.until ? 'TOO LONG' : 'ok'}  ${l.say}`)
+const parts = [new Float32Array(LEAD * RATE)]; let t = LEAD
+for (const l of lines) {
+  const { audio } = await tts.generate(l.say, { voice, speed: l.speed ?? 1.04 })
+  // First and last moment louder than a breath, with 40 ms around them.
+  let a = 0, b = audio.length - 1
+  while (Math.abs(audio[a]) < 0.012) a++
+  while (Math.abs(audio[b]) < 0.008) b--
+  const cut = audio.slice(Math.max(0, a - 0.04 * RATE), b + 0.06 * RATE)
+  l.at = +t.toFixed(3); l.len = +(cut.length / RATE).toFixed(3)
+  // Pauses inside the line, in seconds from its start: pictures can wait for the next words.
+  l.pauses = []; let quiet = 0
+  for (let i = 0; i < cut.length; i++) { if (Math.abs(cut[i]) < 0.012) quiet++; else { if (quiet > 0.13 * RATE && i > quiet) l.pauses.push(+(i / RATE).toFixed(2)); quiet = 0 } }
+  parts.push(cut, new Float32Array(BREATH * RATE)); t += l.len + BREATH
+  console.log(l.at, '+', l.len, l.pauses.join(' '), l.say)
 }
+const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0
+for (const p of parts) { all.set(p, o); o += p.length }
+const wav = Buffer.alloc(44 + all.length * 2)
+wav.write('RIFF', 0); wav.writeUInt32LE(36 + all.length * 2, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(RATE, 24); wav.writeUInt32LE(RATE * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(all.length * 2, 40)
+all.forEach((x, i) => wav.writeInt16LE(Math.round(Math.max(-1, Math.min(1, x)) * 32767), 44 + i * 2))
+writeFileSync('out/voice/all.wav', wav); writeFileSync(file, JSON.stringify(lines, null, 1) + '\n')
+console.log('last word ends at', (t - BREATH).toFixed(2))

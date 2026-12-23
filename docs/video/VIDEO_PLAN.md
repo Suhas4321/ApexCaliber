@@ -1,27 +1,26 @@
 # Product video: audit and plan
 
-> 23 Dec 2026 · Claude. **The short video is finished and on the landing page** (`video/final/`, how to change it: [`video/README.md`](../../video/README.md)). A second version has a voiceover (Kokoro, a free computer voice) behind "Play with sound". The long video comes later and is planned again first.
+> 23 Dec 2026 · Claude. **The short video is finished and on the landing page** (`video/final/`, how to change it: [`video/README.md`](../../video/README.md)). One film with a voice (Kokoro, a free computer voice); the page plays it muted until "Play with sound". The long video comes later and is planned again first.
 > Checked in the running app (scratch DB, headless Chrome, 1440x900, dark theme) and in the code.
 
 ## 0. Current plan, version 2 (23 Dec, after research): replaces the storyboards in § 3 and § 4
 
 **Two videos (decided with the owner, 23 Dec):** a short one that plays by itself at the top of the landing page, and a long one behind "Watch demo". Order: 1. short video stills, owner finalizes them; 2. animate the short video; 3. only then rethink and make the long video. The table "Full demo" below is a draft until step 3.
 
-### Short video, 25 s, no sound, loops
+### Short video, 25 s, with a voice
 
-Redesigned on 23 Dec after the owner's review ("the screens look sloppy, better pictures on the tracks page, less empty space, must look like a computer screen"). Everything now happens on one laptop, on the app's real pages.
+Third version, 23 Dec. The owner said: gaps in the voice are bad, the "bank by a river" scene tells nothing, show the **GenAI track**, tell one story of a software engineering study app, only the version with sound. The voice now runs without holes (longest pause under half a second) and the pictures start from its word times.
 
-| Time | Picture | Caption |
-|---|---|---|
-| 0-1.3 | The laptop with the question screen; a thread of light runs from line 9 to the bar it moves | See your code work. |
-| 1.3-6 | Camera goes in; the code runs, steps 9 to 18; best grows 21, 36, 45 | (stays) |
-| 6-10.4 | Camera back, the home page slides in and scrolls to the illustrated track cards; close look at both rows; click on System Design | Every track in one place. |
-| 10.4-15.7 | The card opens into the System Design page; 14 parts land in lesson order, the page's own counter goes 0/9 to 9/9, one request runs through | Build a system, part by part. |
-| 15.7-20.7 | The self-attention lesson; "bank" looks back, "river" gets 52%, so it means the side of a river | See how AI reads a word. |
-| 20.7-24 | Logo and line on the laptop | Don't memorize the solution. Watch it work. |
-| 24-25 | The question screen slides back in, same as the first frame | See your code work. |
+| Time | Voice | Picture | Caption |
+|---|---|---|---|
+| 0-3.4 | Reading a solution won't make it stick. Seeing it work will. | Laptop, close on the plain code; then a thread of light runs to the bars | Reading a solution won't make it stick. |
+| 3.4-6 | Here, you watch your code run, line by line. | Steps 8 to 16 of the recorded run | See your code work. |
+| 6-9.4 | And not just DSA. Every track is in one place. | Home page, both rows of track cards, click on System Design | Every track in one place. |
+| 9.4-14 | In System Design, a small shop grows into a big system, part by part. | 14 parts land in lesson order | Build a system, part by part. |
+| 14-20.4 | In the GenAI track, you build an assistant that reads your documents, answers the question, and shows its source. | GenAI track page, then its refund lesson: question, pages are read, two are found, answer, link to page 4 | Build AI that answers from your documents. |
+| 20.4-25 | ApexCaliber. Learn software engineering by seeing it work. | Logo and line on the laptop | |
 
-Pages are frozen copies of the running app (test account, throwaway database); numbers come from a recorded run (`video/src/data/container.json`) and from the lesson `genai-m2-self-attention`. What differs from the app is listed in `video/README.md`. **The attention drawing is the film's own style; the owner will update the GenAI track to it later. The System Design page is from `feat/system-design-class-problems`, not in `main` yet. Both must be live, or the owner told, before the public sees the film.**
+Pages are frozen copies of the running app (test account, throwaway database). Numbers come from a recorded run (`video/src/data/container.json`); question, policy sentences, page numbers and answer come from the lesson `genai-m5-rag-end-to-end`, and `genai-m13-rag-service` is the project where the learner builds it. The drawing itself is the film's own (the lesson shows the prompt as text). What else differs from the app is in `video/README.md`. **The System Design page is from `feat/system-design-class-problems`, not in `main` yet.**
 
 Owner's direction: a tour. Track list, DSA, type and run, error, pass, two ways to trace, story cards, lessons, GenAI, one good-looking new picture. Zoom in and out, inside a MacBook-like laptop, edited like a professional made it. Captions now, voiceover maybe later. The app goes public later. Installing is approved.
 

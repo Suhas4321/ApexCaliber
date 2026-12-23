@@ -77,11 +77,10 @@
 
 ### 4.67 Landing page product video: short film finished and on the page (23 Dec)
 
-- **Short film done, second design:** 25 s, silent, loops, 1920x1080 at 60 fps, made with code in `video/` (Remotion, own `package.json`). It shows the app's real pages on a laptop. Files: `video/final/`. Second version with a voiceover: `apexcaliber-short-voice.mp4` (26 s, stops on the logo, voice made on this computer with Kokoro). Scenes: [`docs/video/VIDEO_PLAN.md`](./video/VIDEO_PLAN.md) § 0. How to change, refresh the pages and export: [`video/README.md`](../video/README.md).
-- **On the landing page** (owner said yes, 23 Dec): `components/landing/HeroFilm.tsx` in place of `HeroTracePlayer`. Plays silently while on screen, Pause and "Play with sound" buttons, reduced motion shows the poster until Play is pressed. Storyset credit in the footer. `HeroTracePlayer.tsx` is unused now but still there (it claimed "12/12 passing · 100% test coverage", which was not real).
-- Nobody has listened to the voice yet.
+- **Short film done, third version:** 25 s, one film with a voice, 1920x1080 at 60 fps, made with code in `video/` (Remotion, own `package.json`). It shows the app's real pages on a laptop; the voice leads and scenes start from its word times. File: `video/final/`. Scenes: [`docs/video/VIDEO_PLAN.md`](./video/VIDEO_PLAN.md) § 0. How to change, refresh the pages and export: [`video/README.md`](../video/README.md).
+- **On the landing page** (owner said yes, 23 Dec): `components/landing/HeroFilm.tsx` in place of `HeroTracePlayer`. Browsers block sound at the start, so it loops muted; "Play with sound" starts it from the beginning with the voice. Reduced motion shows the poster until Play is pressed. Storyset credit in the footer. `HeroTracePlayer.tsx` is unused now but still there (it claimed "12/12 passing · 100% test coverage", which was not real).
 - **Waits for the owner:** watch and listen, then merge the PR.
-- **Before the public sees it:** the System Design shop page must be live, the GenAI attention lesson needs the film's drawing style (owner will do it later), and hosted mode still turns off running code and the Reference Walkthrough.
+- **Before the public sees it:** the System Design shop page must be live; hosted mode still turns off running code and the Reference Walkthrough.
 - **Next:** plan the long "Watch demo" video again from the start, after the owner has seen the short one.
 - App problems found on the way: § 6 of the plan (Playground Play never moves; false "too slow" in the browser runner).
 
@@ -1295,3 +1294,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 22 Dec 2026 · Claude · Python & Data put live on the study site after the owner said "Put Python live", with a new first lesson `python-basics` (30 lessons): backup made, code fast-forwarded, backend restarted, data compared (no owner rows changed). Not pushed (§4.66).
 - 23 Dec 2026 · Claude · Landing page video: plan, six pictures the owner checked, then the finished 20 s short film with MP4, WebM and poster in `video/final/`, plus a version with a voiceover. Landing page not changed. Branch `feat/product-video`, PR for the owner, not merged (§4.67).
 - 23 Dec 2026 · Claude · Landing page video, second design after the owner's review: 25 s, real app pages on a laptop, illustrated track cards; exported again with and without voice; added to the landing page (`HeroFilm.tsx`). PR 118, not merged (§4.67).
+- 23 Dec 2026 · Claude · Landing page video, third version after the owner's review: new script without gaps, GenAI track scene (assistant that answers from documents and shows its source) instead of the attention scene, one file with sound. PR 118, not merged (§4.67).
