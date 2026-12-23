@@ -1,11 +1,10 @@
 // node scripts/render.mjs [--draft] [--demo]  ->  out/film.mp4 (high quality master) or out/draft.mp4 (half size)
-// --id=loop --out=out/loop.mp4 = the silent film on the landing page; --id=loop-phone its phone version
 // --demo = the long film: out/demo.mp4, or out/demo-draft.mp4 (1280x720, 30 frames a second)
 import { bundle } from '@remotion/bundler'
 import { renderMedia, selectComposition } from '@remotion/renderer'
 const draft = process.argv.includes('--draft'), demo = process.argv.includes('--demo')
 const part = process.argv.find((a) => a.startsWith('--part='))?.slice(7).split('-').map(Number) // seconds, for a quick look
-const id = process.argv.find((a) => a.startsWith('--id='))?.slice(5) ?? (demo ? 'demo' : 'short') // or loop, loop-phone
+const id = process.argv.find((a) => a.startsWith('--id='))?.slice(5) ?? (demo ? 'demo' : 'short')
 const out = process.argv.find((a) => a.startsWith('--out='))?.slice(6) // another file name, for tests
 const chrome = { browserExecutable: process.env.CHROME ?? '/usr/bin/google-chrome', chromeMode: 'chrome-for-testing' }
 import { rmSync } from 'node:fs'

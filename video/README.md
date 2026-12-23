@@ -60,16 +60,12 @@ The four lesson pages keep their real header, lesson list and title. Under the t
 
 ## On the landing page
 
-Two films, both in `frontend/public/video/`:
-
-- **The silent film** (`src/Loop.tsx`, 23 s): only the app, no laptop, no words. The page draws the window, the green frame and the words (`frontend/src/components/landing/HeroFilm.tsx`; its `LINES` follow the times in `Loop.tsx`). A phone gets its own version with a closer camera.
-- **The long film**, opened by "Watch demo" (`DemoFilm.tsx`), with captions made from the voice's own times.
+One film: the long one, in `frontend/public/video/` with its poster and captions. The page plays it with Video.js (`frontend/src/components/landing/Film.tsx` and `FilmPlayer.tsx`): it starts silent with captions, "Play with sound" starts it again with the voice.
 
 ```bash
-node scripts/stills.mjs --id=loop 0 6 15                         # single pictures, in out/loop/ (or --id=loop-phone)
-node scripts/render.mjs --id=loop --out=out/loop.mp4             # about 5 minutes; the same with loop-phone
-node scripts/web.mjs loop                                        # the small web file and its poster; also loop-phone
-DEMO=out/apexcaliber-demo-v6.mp4 node scripts/web.mjs demo       # web file, poster and captions of the long film
+DEMO=out/apexcaliber-demo-v6.mp4 node scripts/web.mjs       # web file, poster and captions
 ```
+
+The short silent film that stood there before was taken out on 23 Dec 2026 (the owner: the long one is better). Its code is in git: `video/src/Loop.tsx` at `2405477`, and a newer version with a voice on the branch `feat/loop-film-v2`.
 
 `final/apexcaliber-short.mp4` is the older 25 s film with laptop and voice. The page does not use it any more; it is kept for sharing. In the frozen System Design page the three "Soon" labels were changed by hand to the real lesson counts (0/7, 0/8, 0/2, 23 Dec 2026); a new capture gives them by itself.
