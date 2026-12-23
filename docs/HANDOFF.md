@@ -90,6 +90,18 @@ Branch `docs/design-canvas` (folder `.claude/worktrees/design-canvas`, cut from 
 - On Python 3.14 (`backend/.venv`) some trace tests fail; on 3.13 (`backend/.venv313`, like GitHub and Docker) they pass. Use 3.13 for the whole suite.
 - **Next:** the owner does one real 45-minute round on it. Then questions 2 to 11.
 
+### 4.74 Landing page redesign built (LAND-2, 23 Dec 2026)
+
+Branch `feat/landing-redesign` (folder `.claude/worktrees/landing-redesign`, cut from `main` at `98e9922`). **Pushed 23 Dec, pull request open, not merged.** The owner picked design A of two mockups, asked for changes, then said "Build it".
+
+- **Page now:** hero with the film ("Learn software engineering by seeing it work."), words that fill with colour, a five-line loop that the scroll runs (which number is the biggest?), nine track cards that slide sideways, Read / Watch / Write / Say told with one Undo lesson, "Stop memorizing. Start understanding."
+- **Owner's rules for it:** professional look, no drawings from the video, a real logo only for Python, no app screenshots beside Read / Watch / Write / Say, modest sizes.
+- **Code:** `pages/LandingPage.*`, `components/landing/` (`scroll.ts` is the one scroll clock, `landingData.ts` holds the tracks and counts). Removed: `MethodScrollStack`, `TracksMagicBento`, `WorkspaceStageshow`. The film parts (`HeroFilm`, `DemoFilm`) did not change.
+- **Less motion or a low screen** (under 540 px, or 620 px when narrow): nothing is pinned, everything is shown one under the other.
+- **Counts:** 436 lessons, more than 380 problems. `tests/landing.test.mjs` fails if a track claims more lessons than `content/` has. New lessons do not raise the numbers by themselves: edit `landingData.ts`.
+- **Checked** in Chrome at 1920, 1440, 1280, 1024, 768, 844x390, 390 and 320 px: no sideways scroll, no errors; keyboard walk (every card comes on the screen), links, menu, demo dialog, low-motion switch. 290 frontend tests, tsc, build. **Not checked:** a real phone, Safari, the signed-in header.
+- **Next:** CI green, owner's look, then merge on their yes.
+
 ### 4.73 Phone buttons and the old landing demo (PHONE-2, 23 Dec 2026)
 
 Branch `fix/phone-buttons` (folder `DSA-sysdesign`, cut from `fix/infra-restart-count`). Not pushed.
@@ -1440,3 +1452,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · Phone buttons made at least 44 px, Playground usable on a phone, old landing demo deleted, on `fix/phone-buttons` (§4.73). Not pushed.
 - 23 Dec 2026 · Claude · System Design canvas ("Draw it yourself"): research, plan and a clickable mockup; waiting for the owner's yes. Branch `docs/design-canvas`, not committed (§4.75).
 - 23 Dec 2026 · Claude · "Draw it yourself" question 1 (search box ideas) built end to end and tested on a throwaway database; branch `docs/design-canvas`, pull request open (§4.75).
+- 23 Dec 2026 · Claude · Landing page redesign built on `feat/landing-redesign` (§4.74): new sections, phone layout, low-motion version, links, tests. Pushed and pull request opened on the owner's yes. Not merged.
