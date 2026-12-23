@@ -27,6 +27,23 @@ Needs `ffmpeg` and Google Chrome (`CHROME=/path/to/chrome` if it is not in `/usr
 - `src/Bars.tsx`, `Shop.tsx`: the moving pictures. `src/Inside.tsx`: the pictures on the four lesson pages (DBMS, Operating Systems, Networking, GenAI). `src/data/land.json`: land points for the globe (Natural Earth, public domain, through `world-atlas`). `src/data/robot.json`: the GenAI track's robot (Storyset, credited in the page footer).
 - `public/pages/*.html` + `src/data/shop-states.json`: the frozen app pages. Made by the scripts below; do not edit by hand.
 
+## The long film ("Watch demo")
+
+```bash
+node scripts/voice.mjs af_heart demo-voice   # 1. the voice and its word times
+node scripts/stills.mjs --demo 0 14.3 61.9   # single pictures, in out/v5/
+node scripts/render.mjs --draft --demo       # 2. draft, out/demo-draft.mp4
+node scripts/sound.mjs                       # 3. voice + music + small sounds, out/voice/demo-mix.wav
+```
+
+- `src/Demo.tsx`: times, camera, words, pages. Start here. `src/Opening.tsx`: the first three seconds. `src/Stations.tsx`: seven tracks. `src/Ending.tsx`: the shop, other places, four steps, wall of pages. `src/Everyday.tsx`, `src/Nodes.tsx`: the drawn pictures.
+- Moving things: always `put()` or a transform with `FREE` from `src/theme.ts`, never left/top, or they shake. Pages are made calm by `src/calm.ts`. Check with `bash scripts/hops.sh film.mp4` (whole film) and `node scripts/layers.mjs <page>` (4 layers = clean).
+- Full quality: `node scripts/render.mjs --demo --part=0-14 --out=out/full-0-14.mp4` and so on, then join the parts and add the sound.
+- Highlight boxes: always `mark()` from `src/mark.ts` inside a page's `draw`. It finds the words on the page itself, so never type in a position.
+- `node scripts/capture/wall.mjs` makes the small pictures for the wall (`public/wall/`) from the frozen pages. `node scripts/capture/shop.mjs v3-shop` makes the ten shop states.
+- Pages: `node scripts/capture/demo.mjs`, same set-up as below. The `demo-server-*.html` pages came from an older version of that script; keep them.
+- Changed on purpose: the row "Correct, but too slow" is taken off the 7 of 7 page (a known fault of the browser runner, plan § 6), and drawn containers stand on the Infra card, which has no picture in the app.
+
 ## When the app's pages change
 
 Run the app on a **throwaway database** (never the real one: `shop.mjs` writes lesson progress), with a test account, then:

@@ -5,7 +5,7 @@
 
 ## 0. Current plan, version 2 (23 Dec, after research): replaces the storyboards in § 3 and § 4
 
-**Two videos (decided with the owner, 23 Dec):** a short one that plays by itself at the top of the landing page, and a long one behind "Watch demo". Order: 1. short video stills, owner finalizes them; 2. animate the short video; 3. only then rethink and make the long video. The table "Full demo" below is a draft until step 3.
+**Two videos (decided with the owner, 23 Dec):** a short one that plays by itself at the top of the landing page, and a long one behind "Watch demo". Order: 1. short video stills, owner finalizes them; 2. animate the short video; 3. only then rethink and make the long video. Step 3 is "Long video" below.
 
 ### Short video, 25 s, with a voice
 
@@ -27,23 +27,38 @@ Pages are frozen copies of the running app (test account, throwaway database). N
 
 Owner's direction: a tour. Track list, DSA, type and run, error, pass, two ways to trace, story cards, lessons, GenAI, one good-looking new picture. Zoom in and out, inside a MacBook-like laptop, edited like a professional made it. Captions now, voiceover maybe later. The app goes public later. Installing is approved.
 
-### Full demo, 70 s
+### Long video, 111 s, with a voice ("Watch demo"): version 6, 23 Dec, FINAL (the owner's yes, 23 Dec)
 
-| Time | Screen | Camera | Caption |
-|---|---|---|---|
-| 0-3 | **Cold open:** the bars already moving, full screen | Close, then pull out to show the laptop | See your code work. |
-| 3-8 | Home page with the tracks | Laptop, then fly into the screen | Every track in one place. |
-| 8-11 | Click DSA, open the question | Follow the cursor | Pick a problem. |
-| 11-16 | Last lines of code are typed, one sign is wrong | Push in to the code, face-on | Write real code. |
-| 16-20 | Run: 5 of 9 pass, expected 49, yours 8 | Zoom to the two numbers, hold | See what went wrong. |
-| 20-26 | Trace 1, "Your Execution": the taller wall moves | Lit line and values side by side | Step through your own code. |
-| 26-29 | Change `>` to `<`, Run, all 9 pass | Quick pull back | Fix it. Pass. |
-| 29-41 | Trace 2, "Reference Walkthrough": bars and pointers. **Main moment** | One slow push, long hold | Now watch the idea move. |
-| 41-45 | Story card, "Illustrative scenario" label visible | Short slide | Problems told as stories. |
-| 45-50 | A lesson: question, idea, figure | Scroll, stop on the idea | Lessons in plain words. |
-| 50-55 | GenAI track, then the attention lesson | Pull out, fly in | GenAI too. |
-| 55-62 | System design, "More servers": Server 1 stops, Server 2 takes over | Close on the servers | See how systems survive. |
-| 62-70 | Pieces from every scene come together round the laptop, then logo and Start learning | Wide, settle | Don't memorize the solution. Watch it work. |
+One idea carries it: **every hard thing starts with something you already know.** Light picture = the everyday thing. Dark picture = the app. Version 1 (60 s) was turned down. Version 2 (79 s) was close; the owner asked for the changes marked "new" and allowed up to about 110 s. Version 3: "the whole video is too good", with two faults: the first 3 s did not show the question, and the laptop was cut at the bottom. Version 4 fixed both. Its opening card had an answer box, and the owner said that is not how we write code: version 5 opens on a coding screen. Voice and times are the same. The owner then said the video is "completely too good" but shakes while it zooms: version 6 fixes that (see Smooth motion) and is the first one in 1080p at 60 frames.
+
+| Time | Voice | Picture |
+|---|---|---|
+| 0-3 | Last week, you solved this. Today, nothing comes. | Version 5: a drawn coding screen, question on the left, code on the right. Last week: the full answer, Run, all 7 tests passed. Today: the lights go out, the code goes away line by line, only `class` and `def` stay; `prev` is typed and taken back |
+| 3.5-5.7 | Because you learned the answer. Not the idea. | The caret opens into a light page with big words (kept) |
+| 5.9-11.9 | ApexCaliber. Nine engineering tracks. And every hard idea starts with something you already know. | Real home page, all nine tracks (kept) |
+| 12-19.3 | Take a train... Programmers call it a linked list. | The train; the coaches turn into boxes with arrows (kept) |
+| 19.8-22.6 | First, a short lesson. A word you don't know? Tap it. | New: the lesson from its title down to the word "queue", then its meaning |
+| 22.8-25.4 | Then you build the answer, one small block at a time. | New: Building Blocks 1, 2, 3 |
+| 25.7-41.8 | Turn the whole list around... All seven tests pass. | Wrong run, own code line by line, story cards, fix, 7 of 7 |
+| 42-45.4 | Now press play. The code on the right. The picture on the left. | New: the whole real page running, then a dive into its picture |
+| 45.6-50.4 | Save. Flip. Move ahead. And the whole list turns around. | The big drawing |
+| 50.8-54.2 | And in the interview? You know what to say first, and what to say next. | New words; interview guide |
+| 54.3-80.2 | Every track teaches this way. Then seven tracks. | Left the everyday picture, right the lesson. New: a letter goes from post office to post office, in step with the lesson's packet |
+| 80.3-89.7 | And in System Design, you build a shop... until the whole thing works. | New: the real System Design page; the shop grows from one server to all 55 lessons |
+| 90.2-93.8 | Other places give you pages to read, or an answer to copy. | New: two plain drawn pages. No names, no logos |
+| 94-100.5 | Here, it is always the same four steps... | New: something you know, watch it move, try it yourself, say it in the interview |
+| 100.7-106 | And this was more than a video. Every screen on that laptop is a real page, waiting for you. | New: a wall of the real pages from the film |
+| 106.2-111 | Don't memorize the solution. Watch it work. | Words, logo, Start learning |
+
+- Design rules: words have their own place above the laptop, never on top of a page. The laptop stands still, is always visible as a whole down to its front edge (only the dive at 45 s leaves it), and the page zooms inside its screen. No glow, no gradient text. One thing moves at a time.
+- Smooth motion: the browser snaps letters and boxes to whole pixels, so slow zooms shook. Two things stop it. (1) `FREE` and `put()` in `src/theme.ts`: move things with them, never with left/top. (2) `src/calm.ts`: scrolling, fixed, blurred and 3D parts of a page get a layer of their own, where (1) does not work, so `calm()` removes those layers from every page. Checks: `node scripts/layers.mjs <page>` (4 layers = clean), `bash scripts/hops.sh film.mp4` (every second that still hops), `node scripts/jitter.mjs film.mp4 37.5 38.3` (0:37: 0.29 pixels in version 5, 0.03 now).
+- Highlight boxes are never placed by hand: `src/mark.ts` reads the place of the words from the page itself in every frame (version 2 had them 4-8 px too high).
+- Real: every page on the laptop (frozen from the app on a throwaway account), both test results, the steps of the wrong run (`src/data/v2.json`) and of the picture view (`src/data/view.json`), the ten states of the shop (`src/data/v3-shop-states.json`), the story card, the lesson pictures. 436 lessons is the count in the lesson files and the database.
+- Drawn for the film: the train, the boxes, the everyday pictures, the shop's parts landing, the "other places" pages, the four step cards, the containers on the Infra card (the app has no picture there), highlight boxes and cursor.
+- Changed on purpose: the "Correct, but too slow" row is taken off the 7 of 7 page. It is an app fault (§ 6), not a true result. In the picture view the clipped name tags are made visible (also § 6).
+- Why no LeetCode or GeeksforGeeks logo: trademarks, and it reads as an unfair attack. Two pages everybody knows say the same.
+- Code: `video/src/Opening.tsx` (first 3 s), `Demo.tsx` (times, camera, words), `Stations.tsx` (seven tracks), `Ending.tsx` (shop, other places, four steps, wall), `mark.ts`, `Words.tsx`. Voice times `src/data/demo-voice.json`. Music and small sounds are made by `scripts/sound.mjs`, no samples.
+- Still to do: the owner's rounds, full render, checks, then the "Watch demo" button.
 
 ### What changed from version 1, and why
 

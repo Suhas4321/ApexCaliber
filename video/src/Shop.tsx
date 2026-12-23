@@ -29,7 +29,7 @@ function wirePath([ax, ay]: [number, number], [bx, by]: [number, number]) {
 export const LESSONS = [['phone', 'server1', 'database'], ['balancer', 'server2'], ['cache'], ['copy'], ['split'], ['queue', 'worker'], ['cdn', 'storage'], ['kitchen'], ['others']]
 
 /** on[key]: 0 a shadow, 1 on the table, between = the piece is landing. pulse = 0..1, one request running through the shop. */
-export function Shop({ on, pulse, x, y, width }: { on: Record<string, number>; pulse: number; x: number; y: number; width: number }) {
+export function Shop({ on, pulse, busy = {}, rush = 0, x, y, width }: { on: Record<string, number>; pulse: number; busy?: Record<string, number>; rush?: number; x: number; y: number; width: number }) {
   const at = Object.fromEntries(PARTS.map((p) => [p.key, p.at]))
   const v = (k: string) => on[k] ?? 0
   const route = ['phone', 'balancer', 'server2', 'database', 'copy']
@@ -53,6 +53,8 @@ export function Shop({ on, pulse, x, y, width }: { on: Record<string, number>; p
         <path d={wirePath(at[route[li]], at[route[li + 1]])} fill="none" stroke={C.accent} strokeWidth={4.5} strokeLinecap="round" pathLength={1}
           strokeDasharray={`${Math.min(0.34, leg - li, 1 - (leg - li) + 0.02)} 2`} strokeDashoffset={-Math.max(0, leg - li - 0.34)} />
       )}
+      {/* Many customers at once, all on the one way there is (rush = seconds). */}
+      {rush > 0 && Array.from({ length: 9 }, (_, i) => { const f = (rush * 1.25 + i / 9) % 1, u = 1 - f; return <circle key={i} cx={u * u * 124 + 2 * u * f * 232.5 + f * f * 351} cy={u * u * 180 + 2 * u * f * 104 + f * f * 174 + ((i * 7) % 5) * 5 - 10} r={6} fill="#F6B93B" opacity={Math.min(1, f * 8, u * 8)} /> })}
       {PARTS.map((p) => {
         const t = v(p.key), [cx, cy] = p.at, flash = Math.sin(Math.min(1, t) * Math.PI)
         return (
@@ -60,9 +62,10 @@ export function Shop({ on, pulse, x, y, width }: { on: Record<string, number>; p
             <g transform={`translate(${cx - 48} ${cy})`}>
               <ellipse cx={48} cy={71} rx={46} ry={9} fill={mix('#050706', '#5fe0a6', Math.min(1, t * 1.5))} opacity={lerp(0.55, 0.32, t) + 0.5 * flash} />
               <g opacity={lerp(0.26, 1, Math.min(1, t * 1.8))} transform={`translate(0 ${t > 0 ? -30 * (1 - t) : 0})`}>
-                <SystemPartArt type={p.art} state="ok" fill={3} crowd={p.crowd} shade="drum" />
+                <SystemPartArt type={p.art} state={(busy[p.key] ?? 0) > 0.5 ? 'busy' : 'ok'} fill={3} crowd={p.crowd} shade="drum" />
               </g>
             </g>
+            {(busy[p.key] ?? 0) > 0 && <g transform={`translate(${cx + 34} ${cy + 2}) scale(${busy[p.key]})`}><circle r={13} fill="#F6B93B" /><path d="M0 -6V1" stroke="#1a1204" strokeWidth={3.4} strokeLinecap="round" /><circle cy={6} r={2} fill="#1a1204" /></g>}
             <text x={cx} y={cy + 91} textAnchor="middle" dominantBaseline="central" style={{ font: `600 15.5px ${F.text}` }} fill={mix('#93a39a', '#e6eee9', Math.min(1, t * 1.5))}>{p.label}</text>
           </g>
         )

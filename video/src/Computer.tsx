@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Mark } from './Kit'
-import { C, F, lerp } from './theme'
+import { C, F, FREE, lerp } from './theme'
 
 /** The laptop and its browser window. Everything on it is placed in screen pixels (1440 x 900), and one camera looks at it. */
 export const SCREEN = { w: 1440, h: 900, bar: 44, bezel: 20 }
@@ -9,7 +9,7 @@ export interface Cam { x: number; y: number; z: number; turn?: number }
 export const mixCam = (a: Cam, b: Cam, t: number): Cam => {
   const z = a.z * (b.z / a.z) ** t
   // Moving the point with the zoom keeps the path straight on the film.
-  const f = a.z === b.z ? t : (1 / z - 1 / a.z) / (1 / b.z - 1 / a.z)
+  const f = Math.abs(a.z / b.z - 1) < 1e-6 ? t : (1 / z - 1 / a.z) / (1 / b.z - 1 / a.z)
   return { x: lerp(a.x, b.x, f), y: lerp(a.y, b.y, f), z, turn: lerp(a.turn ?? 0, b.turn ?? 0, t) }
 }
 
@@ -25,10 +25,10 @@ export function Backdrop({ drift }: { drift: number }) {
 
 export function Computer({ cam, tab, children }: { cam: Cam; tab: string; children: ReactNode }) {
   const { w, h, bar, bezel } = SCREEN
-  const W = w + bezel * 2, base = W + 216, turn = cam.turn ?? 0
+  const W = w + bezel * 2, base = W + 120, turn = cam.turn ?? 0
   return (
     <div style={{ position: 'absolute', left: 960, top: 540, width: 0, height: 0, perspective: turn ? 3200 : undefined }}>
-      <div style={{ position: 'absolute', transformOrigin: '0 0', transform: `${turn ? `rotateY(${turn}deg) ` : ''}scale(${cam.z}) translate(${-cam.x}px, ${-cam.y}px)`, width: w, height: h }}>
+      <div style={{ position: 'absolute', transformOrigin: '0 0', transform: `${turn ? `rotateY(${turn}deg) ` : FREE + ' '}scale(${cam.z}) translate(${-cam.x}px, ${-cam.y}px)`, width: w, height: h }}>
         {/* Lid */}
         <div style={{ position: 'absolute', left: -bezel - 3, top: -bezel - 3, width: W + 6, height: h + bezel * 2 + 10, borderRadius: '34px 34px 6px 6px', background: 'linear-gradient(100deg, #8d9893, #4d5753 9%, #333b37 50%, #4d5753 91%, #8d9893)', boxShadow: '0 40px 90px -10px rgba(0,0,0,.75)' }} />
         <div style={{ position: 'absolute', left: -bezel, top: -bezel, width: W, height: h + bezel * 2 + 6, borderRadius: '31px 31px 4px 4px', background: '#030404' }} />
