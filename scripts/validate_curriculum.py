@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend"))
 
 from app.curriculum_schema import words  # noqa: E402
+from app.services.boards import read_boards  # noqa: E402
 from app.services.curriculum import read_curriculum  # noqa: E402
 from app.services.learning_paths import read_learning_paths  # noqa: E402
 
@@ -44,11 +45,14 @@ def main() -> int:
     content = ROOT / "content"
     try:
         modules = read_curriculum(content)
+        boards = read_boards(content)
         read_learning_paths(content / "learning_paths.yaml")  # shared prerequisite graph and id clashes
     except ValueError as exc:
         print(f"FAIL {exc}", file=sys.stderr)
         return 1
-    problems = check_labs(modules, content)
+    known = {lesson.id for item in modules for lesson in item.lessons}
+    problems = check_labs(modules, content) + [
+        f"board {b.id}: unknown lesson {b.lesson!r}" for b in boards.values() if b.lesson not in known]
     if problems:
         print("FAIL " + "\nFAIL ".join(problems), file=sys.stderr)
         return 1
@@ -60,7 +64,7 @@ def main() -> int:
             print(f"  {lesson.position}. {lesson.id:<38} tier {lesson.tier}  {core:>4} words  {lesson.pictures()} pictures  "
                   f"{len(lesson.checks)} checks  {len(lesson.deck)} cards  {len(lesson.resources)} links")
             total += 1
-    print(f"OK {total} lessons in {len(modules)} modules")
+    print(f"OK {total} lessons in {len(modules)} modules, {len(boards)} design boards")
     return 0
 
 

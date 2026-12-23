@@ -11,6 +11,7 @@ How the app behaves, rewritten for UI-2 (8 Dec 2026). Visual intent and tokens: 
 | `/home` | Home |
 | `/tracks/:track?module=` | Track page: one list of topics (lesson modules first, then practice topics), each opening in place; several can be open. `module` (a lesson module id or a topic number) opens that topic and scrolls to it; without it the topic holding your next step opens |
 | `/tracks/:track/:lesson?step=understand\|see\|check` | Lesson |
+| `/tracks/system_design/draw/:boardId` | Draw it yourself (full screen): a design question with an Excalidraw board. `?answer` shows the drawing beside our answer, so Back returns to the board. Under 761 px there is no board: draw on paper, then the same answer |
 | `/tracks/system-design/:topic?step=1–4` | System Design topic |
 | `/practice?track=&difficulty=&status=&q=` | All practice questions, grouped by track and topic; filters live in the URL |
 | `/practice/:slug?step=problem\|blocks\|trick\|code\|interview` | Practice question (full-screen workspace). `?step=` follows the workspace with replace; a step still locked by step 1 opens step 1 instead. `?mode=review` is the re-solve from memory; `?from=<lesson>` adds "Back to lesson" |

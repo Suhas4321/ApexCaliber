@@ -75,6 +75,21 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.75 System Design canvas, "Draw it yourself": question 1 built (23 Dec 2026)
+
+Branch `docs/design-canvas` (folder `.claude/worktrees/design-canvas`, cut from `main` at `98e9922`). Pull request open; not merged, not live.
+
+- Owner's idea: a canvas like Excalidraw for system design questions; the learner draws first, then sees our answer; no AI review. The owner said "Build it" to the mockup.
+- Plan, research and the list of 11 questions: [`docs/curriculum/DESIGN_CANVAS_PLAN.md`](./curriculum/DESIGN_CANVAS_PLAN.md). Step 2 is done: **search box ideas** at `/tracks/system_design/draw/search-box-ideas`, opened from the lesson `practice-big-system` and from the System Design page.
+- What it does: Excalidraw board with the 5 round steps and a clock; saves by itself (also without a connection, then sends later); "Show the answer" puts the drawing beside our picture, with 8 points to tick and a spoken answer; the first drawing is kept. Under 761 px: draw on paper, then the same answer.
+- **New table** `student_boards` (migration `0003_student_boards`), so the live site needs a backup and `python -m app.migrations upgrade` first. Tried up, down and up on a copy of the real database: all other row counts stayed the same.
+- **New package** `@excalidraw/excalidraw` 0.18.1; its code (331 kB zipped) loads only on the board page.
+- Checked in Chrome on the production build with a throwaway database: save, refresh, undo, two tabs, lost connection, Back, Ctrl+K, no pictures or web pages pasted in, study time; 390, 768, 1024 and 1440 px, dark and light. No violet in its menus and dialogs. Frontend 297 of 297 pass; backend: every test file passes (run in parts; `test_coach_cheatsheet.py` needs `test_api.py` before it).
+- Not checked: Safari, Firefox, a real tablet or phone, a screen reader.
+- Known: typing Chinese, Japanese or Korean makes Excalidraw fetch that font from `esm.sh` (left out here because it is 13 MB).
+- On Python 3.14 (`backend/.venv`) some trace tests fail; on 3.13 (`backend/.venv313`, like GitHub and Docker) they pass. Use 3.13 for the whole suite.
+- **Next:** the owner does one real 45-minute round on it. Then questions 2 to 11.
+
 ### 4.73 Phone buttons and the old landing demo (PHONE-2, 23 Dec 2026)
 
 Branch `fix/phone-buttons` (folder `DSA-sysdesign`, cut from `fix/infra-restart-count`). Not pushed.
@@ -1423,3 +1438,5 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · PR #125 (Python interview marks) and PR #126 (three app bugs) merged and live, a backup before each (§4.71, §4.72).
 - 23 Dec 2026 · Claude · Docker and Kubernetes lessons compared with the official docs and the kubectl source: one output line fixed (`RESTARTS` shows `4 (60m ago)`) on `fix/infra-restart-count`, not pushed. Owner: no Docker install, no test on GitHub. The long demo film is finished on `feat/demo-video` (local).
 - 23 Dec 2026 · Claude · Phone buttons made at least 44 px, Playground usable on a phone, old landing demo deleted, on `fix/phone-buttons` (§4.73). Not pushed.
+- 23 Dec 2026 · Claude · System Design canvas ("Draw it yourself"): research, plan and a clickable mockup; waiting for the owner's yes. Branch `docs/design-canvas`, not committed (§4.75).
+- 23 Dec 2026 · Claude · "Draw it yourself" question 1 (search box ideas) built end to end and tested on a throwaway database; branch `docs/design-canvas`, pull request open (§4.75).

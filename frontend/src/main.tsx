@@ -39,6 +39,8 @@ const QuestionPage = lazy(() => import('./pages/QuestionPage'))
 const Playground = lazy(() => import('./pages/Playground'))
 const ResumeGrill = lazy(() => import('./pages/ResumeGrill'))
 const SystemDesignTrackPage = lazy(() => import('./pages/SystemDesignTrackPage'))
+// Draws on Excalidraw, which itself loads only when a board opens (components/board/loadBoard.ts).
+const DesignBoardPage = lazy(() => import('./pages/DesignBoardPage'))
 // Internal design-system specimen (UI-1). Lazy so its preview fonts stay out of the main bundle.
 const DesignPage = lazy(() => import('./pages/DesignPage'))
 
@@ -66,6 +68,7 @@ const router = createBrowserRouter([
       { path: 'tracks/system-design/:topic', element: <Moved to={(p) => oldTopicPath(p.topic ?? '')} /> },
       { path: 'tracks/:citadelId', element: <TrackPage /> },
       { path: 'tracks/:citadelId/lessons', element: <Moved to={(p) => `/tracks/${p.citadelId}`} /> },
+      { path: 'tracks/:citadelId/draw/:boardId', element: withSpinner(<DesignBoardPage />) },
       { path: 'tracks/:citadelId/:lessonId', element: <LessonPage /> },
       { path: 'practice', element: <PracticePage /> },
       { path: 'practice/:slug', element: withSpinner(<QuestionPage />) },

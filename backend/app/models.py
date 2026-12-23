@@ -132,6 +132,23 @@ class LessonKnown(Base):
     marked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class StudentBoard(Base):
+    """The learner's drawing for one design question ("Draw it yourself").
+
+    `first_scene` is the drawing at the moment the answer was first opened, and is never replaced.
+    Not a lesson: a finished board never counts as progress. Created by migration 0003 (app/migrations.py).
+    """
+    __tablename__ = "student_boards"
+
+    user_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    board_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    scene: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)  # Excalidraw elements
+    first_scene: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    points: Mapped[list] = mapped_column(JSON, default=list)  # which of the 8 points the learner ticked
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # when the answer was first opened
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class Progress(Base):
     __tablename__ = "student_progress"
 

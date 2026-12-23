@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.auth import LOCAL_USER_ID
-from app.models import Draft, InterviewOutcome, Lesson, LessonKnown, LessonProgress, PatternGuess, PitchNote, PrepChoice, Progress, Question, StudyMinute, Submission, utcnow
+from app.models import Draft, InterviewOutcome, Lesson, LessonKnown, LessonProgress, PatternGuess, PitchNote, PrepChoice, Progress, Question, StudentBoard, StudyMinute, Submission, utcnow
 from app.services.learning_paths import carried_progress, lesson_aliases
 
 log = logging.getLogger(__name__)
@@ -35,10 +35,11 @@ USER_TABLES = {
     "pattern_guess": PatternGuess,
     "study_minutes": StudyMinute,
     "lesson_known": LessonKnown,
+    "student_boards": StudentBoard,
 }
 # Added after format 1 shipped: a backup made before it has no such key, and restoring that
-# backup must keep the study time already in the database instead of wiping it.
-KEEP_WHEN_ABSENT = {"study_minutes", "lesson_known"}
+# backup must keep what is already in the database instead of wiping it.
+KEEP_WHEN_ABSENT = {"study_minutes", "lesson_known", "student_boards"}
 
 
 def _row_to_dict(row) -> dict:

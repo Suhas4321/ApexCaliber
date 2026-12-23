@@ -13,7 +13,7 @@ from app.config import PROJECT_DIR, settings
 from app.db import Base, SessionLocal, engine
 from app.migrations import MIGRATION_TABLES, upgrade as run_migrations
 from app.models import Draft, LessonProgress, PitchNote, Progress, Submission
-from app.routers import backup, data_systems, events, learning, local_auth, patterns, playground, prep_sets, private, questions, stats, student, study, worlds
+from app.routers import backup, boards, data_systems, events, learning, local_auth, patterns, playground, prep_sets, private, questions, stats, student, study, worlds
 from app.services import backup_manager
 from app.services.content_loader import sync_content
 from app.services.learning_paths import sync_learning_paths
@@ -86,6 +86,7 @@ app.include_router(questions.router)
 app.include_router(stats.router)
 app.include_router(study.router)
 app.include_router(student.router)
+app.include_router(boards.router)
 if settings.app_mode == "local":
     app.include_router(local_auth.router)
     app.include_router(backup.router)

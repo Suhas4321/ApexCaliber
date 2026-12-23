@@ -341,6 +341,7 @@ function LessonView({ lessonId, practiceSlug }: { lessonId: string; practiceSlug
               c={v3}
               checks={checksNode}
               lessonId={lesson.id}
+              board={lesson.board}
               onLifecyclePredicted={(props) => void api.event('lifecycle_predicted', props)}
               onDocsOpened={() => void api.event('docs_opened', { lesson_id: lesson.id.slice(0, 120) })}
             />

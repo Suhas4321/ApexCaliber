@@ -53,4 +53,4 @@ def test_dsa_question_outside_sets_is_not_locked(client):
 
 def test_lesson_known_migration_is_registered():
     from app.migrations import MIGRATION_TABLES, MIGRATIONS
-    assert MIGRATIONS[-1].version == "0002_lesson_known" and "lesson_known" in MIGRATION_TABLES
+    assert "0002_lesson_known" in [m.version for m in MIGRATIONS] and "lesson_known" in MIGRATION_TABLES

@@ -489,6 +489,30 @@ class SystemFigure(Strict):
         return self
 
 
+class DesignBoard(Strict):
+    """A design question the learner draws on an empty board, then compares with one good answer.
+    One file per question: content/<track>/boards/<id>.board.yaml (docs/curriculum/DESIGN_CANVAS_PLAN.md)."""
+    id: str = Field(pattern=r"^[a-z0-9-]+$", max_length=64)
+    title: str = Field(max_length=40)
+    lesson: str  # the lesson that sends the learner to this board
+    question: str = Field(min_length=1, max_length=200)  # the interviewer's words
+    replies: list[Prose] = Field(min_length=2, max_length=6)  # what the interviewer answers when asked
+    answer: SystemFigure
+    points: list[Prose] = Field(min_length=8, max_length=8)
+    say: Prose  # the 45-second answer
+
+    @model_validator(mode="after")
+    def _whole_answer_first(self):
+        first = self.answer.steps[0] if self.answer.steps else None
+        if first is None or first.moves or first.look or first.set or any(p.appears > 1 for p in self.answer.parts):
+            raise ValueError("board answer: the first step must show the whole design at once (no moves, look, set or late parts)")
+        if len(set(self.points)) != len(self.points):
+            raise ValueError("board: two points say the same")
+        if words(self.say) > S45_MAX_WORDS:
+            raise ValueError(f"board: say has {words(self.say)} words (max {S45_MAX_WORDS})")
+        return self
+
+
 Figure = Annotated[FlowFigure | SystemFigure | VectorFigure | TokenFigure | BarsFigure | CodeFigure | CommandFigure | TableFigure | SchemaFigure,
                    Field(discriminator="kind")]
 
