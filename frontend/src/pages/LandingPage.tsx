@@ -4,9 +4,8 @@ import { Link } from 'react-router-dom'
 import ApexCaliberLogo from '../components/ApexCaliberLogo'
 import AccountMenu from '../components/AccountMenu'
 import { BandsShaderBackground } from '../components/BandsShaderBackground'
-import DemoFilm, { WatchDemoLabel } from '../components/landing/DemoFilm'
+import Film, { type FilmHandle, WatchDemoLabel } from '../components/landing/Film'
 import { FillHeading } from '../components/landing/FillText'
-import HeroFilm from '../components/landing/HeroFilm'
 import LoopDemo from '../components/landing/LoopDemo'
 import OneIdea from '../components/landing/OneIdea'
 import { clamp, mix, smooth, useScrollProgress, useStill } from '../components/landing/scroll'
@@ -20,10 +19,11 @@ const signInUrl = '/sign-in?next=%2Fapp'
 export default function LandingPage() {
   const { session } = useAuth()
   const [menuOpen, setMenuOpen] = useState(false)
-  const [demoOpen, setDemoOpen] = useState(false)
   const still = useStill()
   const hero = useRef<HTMLElement>(null)
   const film = useRef<HTMLDivElement>(null)
+  const player = useRef<FilmHandle>(null)
+  const [asked, setAsked] = useState(false)
   const destination = session ? '/home' : signInUrl
 
   useEffect(() => {
@@ -37,6 +37,12 @@ export default function LandingPage() {
     const up = smooth(clamp(p * 1.9))
     film.current.style.transform = still ? '' : `perspective(1800px) rotateX(${mix(16, 0, up)}deg) scale(${mix(0.9, 1, up)})`
   })
+
+  const watch = () => {
+    film.current?.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' })
+    if (player.current) player.current.playWithSound()
+    else setAsked(true)
+  }
 
   return <div className={still ? 'landing is-still' : 'landing'} id="top">
     <a className="landing-skip" href="#landing-main">Skip to content</a>
@@ -65,9 +71,9 @@ export default function LandingPage() {
           <p>Nine tracks, from your first loop to system design. Read the idea, run the code, and watch every line do its job.</p>
           <div className="lp-hero-actions">
             <Link className="landing-button" to={destination}>Start learning <ArrowRight size={18} aria-hidden /></Link>
-            <button type="button" className="hero-film__watch is-square" onClick={() => setDemoOpen(true)}><WatchDemoLabel /></button>
+            <button type="button" className="film-watch" onClick={watch}><WatchDemoLabel /></button>
           </div>
-          <div className="lp-hero-film" ref={film}><HeroFilm held={demoOpen} onWatch={() => setDemoOpen(true)} /></div>
+          <div className="lp-hero-film" ref={film}><Film ref={player} still={still} asked={asked} destination={destination} /></div>
         </div>
       </section>
 
@@ -89,6 +95,5 @@ export default function LandingPage() {
       <span>Illustrations in the app by <a href="https://storyset.com" target="_blank" rel="noreferrer">Storyset</a></span>
       <a href="#top">Back to top</a>
     </div></footer>
-    <DemoFilm open={demoOpen} onOpenChange={setDemoOpen} destination={destination} />
   </div>
 }

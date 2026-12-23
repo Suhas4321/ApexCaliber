@@ -93,11 +93,11 @@ Branch `docs/design-canvas` (folder `.claude/worktrees/design-canvas`, cut from 
 
 ### 4.74 Landing page redesign built (LAND-2, 23 Dec 2026)
 
-Branch `feat/landing-redesign` (folder `.claude/worktrees/landing-redesign`, cut from `main` at `98e9922`). **Pushed 23 Dec, pull request open, not merged.** The owner picked design A of two mockups, asked for changes, then said "Build it".
+Branch `feat/landing-redesign` (folder `.claude/worktrees/landing-redesign`, cut from `main` at `98e9922`). **Merged 23 Dec (PR 130, `2405477`).** The owner picked design A of two mockups, asked for changes, then said "Build it".
 
 - **Page now:** hero with the film ("Learn software engineering by seeing it work."), words that fill with colour, a five-line loop that the scroll runs (which number is the biggest?), nine track cards that slide sideways, Read / Watch / Write / Say told with one Undo lesson, "Stop memorizing. Start understanding."
 - **Owner's rules for it:** professional look, no drawings from the video, a real logo only for Python, no app screenshots beside Read / Watch / Write / Say, modest sizes.
-- **Code:** `pages/LandingPage.*`, `components/landing/` (`scroll.ts` is the one scroll clock, `landingData.ts` holds the tracks and counts). Removed: `MethodScrollStack`, `TracksMagicBento`, `WorkspaceStageshow`. The film parts (`HeroFilm`, `DemoFilm`) did not change.
+- **Code:** `pages/LandingPage.*`, `components/landing/` (`scroll.ts` is the one scroll clock, `landingData.ts` holds the tracks and counts). Removed: `MethodScrollStack`, `TracksMagicBento`, `WorkspaceStageshow`. The film parts did not change there; `Film` and `FilmPlayer` took their place later (§4.69).
 - **Less motion or a low screen** (under 540 px, or 620 px when narrow): nothing is pinned, everything is shown one under the other.
 - **Counts:** 436 lessons, more than 380 problems. `tests/landing.test.mjs` fails if a track claims more lessons than `content/` has. New lessons do not raise the numbers by themselves: edit `landingData.ts`.
 - **Checked** in Chrome at 1920, 1440, 1280, 1024, 768, 844x390, 390 and 320 px: no sideways scroll, no errors; keyboard walk (every card comes on the screen), links, menu, demo dialog, low-motion switch. 290 frontend tests, tsc, build. **Not checked:** a real phone, Safari, the signed-in header.
@@ -140,7 +140,12 @@ Branch `fix/phone-buttons` (folder `DSA-sysdesign`, cut from `fix/infra-restart-
 
 ### 4.69 Landing page product video: short film finished and on the page (23 Dec)
 
-**Now:** the owner picked A (23 Dec). Built on `feat/demo-video`, PR open, waiting for his yes to merge. On the page: a new silent 23 s film without laptop (own version for phones) in a green frame, an end card "Want to see the full tour?", and the long film behind "Watch demo 1:51" (hero, frame strip, end card, or a click on the film). How to make the files again: `video/README.md`.
+**Now:** the owner decided (23 Dec, night): no short film, the full film (1:51) stands in the page. Built on `feat/landing-full-film`, cut from `main` at `2405477`; pushed, PR open, not merged. PR 131 (short film version 2) is closed without merging; its branch `feat/loop-film-v2` stays.
+- **Player:** Video.js 10 (`@videojs/react` 10.10.0, Apache-2.0; the makers of Plyr, Vidstack and Media Chrome work on it together now). `components/landing/Film.tsx` is the green frame and loads `FilmPlayer.tsx` by itself (about 80 KB, only on this page); if that fails, the browser's own player stands there.
+- **Sound:** the film starts by itself, silent with captions, when half of it is on the screen, because browsers block sound nobody asked for. "Play with sound" and "Watch demo 1:51" start it from the beginning with the voice. Low-motion setting or a refused start: nothing moves, Play has sound. It stops off screen and goes on when seen again, unless the visitor stopped it.
+- **Below the film, always in sight:** Play with sound / Mute / Unmute, and Full screen. At the end: Start learning, Watch again.
+- **Removed:** `HeroFilm`, `DemoFilm` (the dialog), the four loop files, `video/src/Loop.tsx`.
+- **Earlier:** PR 128 (both films, `98e9922`) is merged and live on the study site.
 
 - **Short film done, fourth version:** after System Design, DBMS, Operating Systems, Networking and GenAI each fill the screen with their own lesson page. 25 s, one film with a voice, 1920x1080 at 60 fps, made with code in `video/` (Remotion, own `package.json`). It shows the app's real pages on a laptop; the voice leads and scenes start from its word times. File: `video/final/`. Scenes: [`docs/video/VIDEO_PLAN.md`](./video/VIDEO_PLAN.md) § 0. How to change, refresh the pages and export: [`video/README.md`](../video/README.md).
 - **On the landing page, also on the study site** (owner said yes, 23 Dec): `components/landing/HeroFilm.tsx` in place of `HeroTracePlayer`. Browsers block sound at the start, so it loops muted; "Play with sound" starts it from the beginning with the voice. Reduced motion shows the poster until Play is pressed. Storyset credit in the footer. `HeroTracePlayer.tsx` is unused now but still there (it claimed "12/12 passing · 100% test coverage", which was not real).
@@ -1455,3 +1460,6 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · "Draw it yourself" question 1 (search box ideas) built end to end and tested on a throwaway database; branch `docs/design-canvas`, pull request open (§4.75).
 - 23 Dec 2026 · Claude · Landing page redesign built on `feat/landing-redesign` (§4.74): new sections, phone layout, low-motion version, links, tests. Pushed and pull request opened on the owner's yes. Not merged.
 - 23 Dec 2026 · Claude · PR #132 (drawing board): GitHub's `npm audit` step failed on `lodash-es`; safe versions pinned, 0 problems left (§4.75).
+- 23 Dec 2026 · Claude · Short film taken out, the full film put in the landing page with a real player (Video.js 10), sound and full screen buttons, on `feat/landing-full-film` (§4.69). Tested in Chrome on desktop, phone and low-motion settings. Not pushed.
+- 23 Dec 2026 · Claude · Full film in the landing page pushed, PR opened from `feat/landing-full-film`; PR 131 closed, both on the owner's yes. Next: checks, his merge, then the study site (needs `npm install` there for the player). (§4.69).
+- 23 Dec 2026 · Claude · PR #132 (drawing board): newest `main` (full film, PR 133) merged in; notes and package list joined, board and landing page checked in Chrome again (§4.75). The study site needs `npm install` for both the player and the board.
