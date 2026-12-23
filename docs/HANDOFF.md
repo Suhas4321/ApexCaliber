@@ -75,6 +75,16 @@
 
 ## 4. Now / next (keep this section current)
 
+### 4.69 Landing page product video: short film finished and on the page (23 Dec)
+
+- **Short film done, fourth version:** after System Design, DBMS, Operating Systems, Networking and GenAI each fill the screen with their own lesson page. 25 s, one film with a voice, 1920x1080 at 60 fps, made with code in `video/` (Remotion, own `package.json`). It shows the app's real pages on a laptop; the voice leads and scenes start from its word times. File: `video/final/`. Scenes: [`docs/video/VIDEO_PLAN.md`](./video/VIDEO_PLAN.md) § 0. How to change, refresh the pages and export: [`video/README.md`](../video/README.md).
+- **On the landing page** (owner said yes, 23 Dec): `components/landing/HeroFilm.tsx` in place of `HeroTracePlayer`. Browsers block sound at the start, so it loops muted; "Play with sound" starts it from the beginning with the voice. Reduced motion shows the poster until Play is pressed. Storyset credit in the footer. `HeroTracePlayer.tsx` is unused now but still there (it claimed "12/12 passing · 100% test coverage", which was not real).
+- **PR #118 into `main`:** the owner said "Merge after checks" on 23 Dec and then asked for a new design of the last part; see § 11 for the merge. Not put on the study site in `DSA-merge`.
+- **Before the public sees it:** hosted mode still turns off running code and the Reference Walkthrough.
+- The film shows the System Design page as it was with 38 lessons: parts 6 to 8 carry the word "Soon" in small print, but all 55 lessons are written now. To fix it: capture the page again (`video/scripts/capture/shop.mjs`) and render.
+- **Next:** plan the long "Watch demo" video again from the start, after the owner has seen the short one.
+- App problems found on the way: § 6 of the plan (Playground Play never moves; false "too slow" in the browser runner).
+
 ### 4.68 Hard words explain themselves: hover or tap (23 Dec)
 
 Branch `feat/word-popups` (folder `/home/suhas/Desktop/DSA-words`, cut from `main` at `ebd76cb`). **On the study site since 23 Dec; PR #116 into `main` is open.** The owner met "mutex" in a lesson that never explained it, asked for a hover on computers and a tap on phones, kept the short explanation in brackets too ("Use wherever what is needed"), and said to build it directly, so there was no picture round.
@@ -1347,3 +1357,9 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · System Design: M2 (6), the rest of M4 (5) and M3 (12) written, now 38 of 55. PR #117 open for the first 26; the 12 class design problems are batch 2 (§4.67).
 - 23 Dec 2026 · Claude · System Design: M5 (7), M6 (8) and M7 (2) written, all 55 lessons are done. Four pull requests in order, nothing merged or live (§4.67).
 - 23 Dec 2026 · Claude · System Design is live on the study site with all 55 lessons; #116, #117, #119 merged, #120 and #121 follow when GitHub's checks pass (§4.67).
+- 23 Dec 2026 · Claude · Landing page video: plan, six pictures the owner checked, then the finished 20 s short film with MP4, WebM and poster in `video/final/`, plus a version with a voiceover. Landing page not changed. Branch `feat/product-video`, PR for the owner, not merged (§4.69).
+- 23 Dec 2026 · Claude · Landing page video, second design after the owner's review: 25 s, real app pages on a laptop, illustrated track cards; exported again with and without voice; added to the landing page (`HeroFilm.tsx`). PR 118, not merged (§4.69).
+- 23 Dec 2026 · Claude · Landing page video, third version after the owner's review: new script without gaps, GenAI track scene (assistant that answers from documents and shows its source) instead of the attention scene, one file with sound. PR 118, not merged (§4.69).
+- 23 Dec 2026 · Claude · Landing page video, fourth version: after System Design the camera goes into the shop's parts and each opens as a track (DBMS, Operating Systems, Networking, GenAI); new voice line; still 25 s. PR 118, not merged (§4.69).
+- 23 Dec 2026 · Claude · Landing page video: DBMS, OS, Networking and GenAI each get their own full lesson page with a new picture (SQL table, programs on a CPU, globe, AI chat), no shop behind them, after the owner's review; voice, captions and the first 14 s unchanged (§4.69).
+- 23 Dec 2026 · Claude · Landing page video: `main` brought into the branch (only these notes conflicted) (§4.69).
