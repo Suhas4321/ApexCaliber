@@ -38,6 +38,7 @@ Every lesson's id, first problem, asked list, patterns, prereqs and legacy ids a
 | LES-PP | C | **Pattern printing lesson rework** (`dsa-m1-pattern-printing`): clear nested-loop code (outer loop rows, inner loops spaces/stars), 3 example patterns (right triangle, upside-down pyramid, hollow square), v3.1 worked scenario (upside-down banner, traced) + practice task (right-aligned staircase, 4 tests, 3 hints) | — | **done 18 Dec** on `feat/problem-lesson-tags`: validate_dsa ok, curriculum ok, traces ok; browser-checked 1440 + 390 px. **Waiting for owner: read it** |
 | TAB-1 | C | **Lesson tables fit a phone**: phone-only style in `ResultGrid`, small cards for long tables (HANDOFF § 4.70) | none | **done 23 Dec**: PR #123 merged, on the study site |
 | BUG-1 | C | **Three app bugs**: Playground Play, false "too slow" on linked nodes, cut-off linked list labels (HANDOFF § 4.72) | none | **done 23 Dec**: PR #126 merged, on the study site |
+| PHONE-2 | C | **Phone buttons** at least 44 px, Playground on a phone, old landing demo deleted (HANDOFF § 4.73) | none | **built 23 Dec** on `fix/phone-buttons`, not pushed |
 
 **Core / Important patterns** get `signals: TODO(owner)`; the owner writes those. A module can't be set to `status: done` in `plan.yaml` while any of its lessons has `TODO(owner)` (validator D10).
 

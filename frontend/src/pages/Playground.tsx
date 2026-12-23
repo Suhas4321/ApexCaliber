@@ -1,5 +1,5 @@
 import { ArrowLeft, Play } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { RunError, Trace, VisualizerKind } from '../api/types'
 import CodeEditor from '../components/CodeEditor'
@@ -10,6 +10,7 @@ import VisualizerHost from '../components/visualizers/VisualizerHost'
 import { usePlayback } from '../components/visualizers/stage/usePlayback'
 import ResizableSplit from '../components/workspace/ResizableSplit'
 import { precomputeTraceNarration } from '../lib/narrator/index.ts'
+import { useCompactLayout } from '../lib/useCompactLayout'
 
 const KINDS: { kind: VisualizerKind; label: string }[] = [
   { kind: 'array_pointer', label: 'Array and pointers' },
@@ -320,23 +321,135 @@ export default function Playground() {
   }, [trace, kind])
   const currentNarration = narrations[index]
 
+  // Phone: the panes sit under each other, so a finished run brings the picture into view.
+  const compact = useCompactLayout()
+  const pictureRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (compact && trace) pictureRef.current?.scrollIntoView({ block: 'start' })
+  }, [compact, trace])
+
+  const picture = (
+    <div className="flex h-full w-full flex-col overflow-hidden bg-panel p-2">
+      <VisualizerHost
+        kind={kind}
+        title={KINDS.find((k) => k.kind === kind)?.label || 'Playground Visualizer'}
+        description="Interactive Custom Code Execution"
+        caption={currentNarration?.caption}
+        why={currentNarration?.why}
+        comparisons={currentNarration?.counters.comparisons}
+        swaps={currentNarration?.counters.swaps}
+        writes={currentNarration?.counters.writes}
+        narration={currentNarration}
+        lineInfo={trace?.line_info}
+        step={
+          step || {
+            event: 'line',
+            line: 1,
+            func: 'ready',
+            depth: 0,
+            frames: [],
+            heap: {},
+          }
+        }
+        prev={steps[index - 1]}
+        steps={steps}
+        index={index}
+        config={{}}
+        code={tracedCode || code}
+        playing={playing}
+        onTogglePlay={playback.togglePlay}
+        onStepForward={playback.stepForward}
+        onStepBackward={playback.stepBackward}
+        onJumpFirst={playback.jumpFirst}
+        onJumpLast={playback.jumpLast}
+        onSeek={setIndex}
+        speed={speed}
+        onSpeedChange={setSpeed}
+      />
+    </div>
+  )
+  const editor = (
+    <div className="h-full w-full overflow-hidden">
+      <CodeEditor
+        value={code}
+        onChange={setCode}
+        traceLine={step && step.event !== 'call' ? step.line : null}
+        onRun={run}
+        step={step}
+        prevStep={steps[index - 1]}
+      />
+    </div>
+  )
+  const inputs = (
+    <div className="flex h-full w-full flex-col gap-3 overflow-y-auto bg-panel p-3.5 text-xs">
+      <div className="grid gap-3 sm:grid-cols-[1fr_auto_auto]">
+        <label className="flex flex-col gap-1 text-muted">
+          <span>Arguments (JSON list, one per parameter)</span>
+          <input
+            value={args}
+            onChange={(e) => setArgs(e.target.value)}
+            className="rounded-lg border border-line bg-void px-3 py-1.5 font-mono text-xs text-chalk max-lg:min-h-11"
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-muted">
+          <span>Parameter types</span>
+          <input
+            value={types}
+            onChange={(e) => setTypes(e.target.value)}
+            placeholder="any, ListNode, TreeNode…"
+            className="rounded-lg border border-line bg-void px-3 py-1.5 font-mono text-xs text-chalk max-lg:min-h-11"
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-muted">
+          <span>Return type</span>
+          <select
+            value={returns}
+            onChange={(e) => setReturns(e.target.value)}
+            className="rounded-lg border border-line bg-void px-2 py-1.5 font-mono text-xs text-chalk max-lg:min-h-11"
+          >
+            {TYPES.map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {error && <ErrorNote message={error} />}
+      {output && (
+        <div className="rounded-xl border border-line bg-void p-3 font-mono text-xs">
+          {output.error ? (
+            <span className="text-crimson">
+              {output.error.type}
+              {output.error.line ? ` (line ${output.error.line})` : ''}: {output.error.message}
+            </span>
+          ) : (
+            <span>
+              <span className="font-sans text-muted">Returned: </span>
+              <span className="font-bold text-emerald">{JSON.stringify(output.value)}</span>
+            </span>
+          )}
+          {output.stdout && <pre className="mt-2 whitespace-pre-wrap text-muted">{output.stdout}</pre>}
+        </div>
+      )}
+    </div>
+  )
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-void text-chalk">
-      {/* 44px Fullscreen IDE Top Bar */}
-      <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-line bg-panel px-3 select-none">
-        <div className="flex items-center gap-2.5">
+      {/* Top bar: one 44px row on a big screen. Smaller: Home, theme and account, then the choices and Run. */}
+      <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-line bg-panel px-3 select-none max-lg:h-auto max-lg:flex-wrap max-lg:gap-2 max-lg:py-1.5">
+        <div className="flex items-center gap-2.5 max-lg:contents">
           <Link
             to="/home"
-            className="flex items-center gap-1 rounded-lg border border-line bg-panel-2 px-2.5 py-1 text-xs font-medium text-muted hover:text-chalk"
+            className="flex items-center gap-1 rounded-lg border border-line bg-panel-2 px-2.5 py-1 text-xs font-medium text-muted hover:text-chalk max-lg:min-h-11"
           >
             <ArrowLeft size={13} />
             <span>Home</span>
           </Link>
-          <h1 className="font-plate text-sm font-bold text-chalk sm:text-base">Playground</h1>
+          <h1 className="font-plate text-sm font-bold text-chalk sm:text-base max-lg:flex-[1_0_calc(100%-220px)]">Playground</h1>
           <select
             value={preset}
             onChange={(e) => load(Number(e.target.value))}
-            className="rounded-lg border border-line bg-panel-2 px-2 py-1 text-xs text-chalk"
+            className="rounded-lg border border-line bg-panel-2 px-2 py-1 text-xs text-chalk max-lg:order-1 max-lg:min-h-11 max-lg:min-w-0 max-lg:flex-[1_1_140px]"
             aria-label="Preset"
           >
             {PRESETS.map((p, i) => (
@@ -348,7 +461,7 @@ export default function Playground() {
           <select
             value={kind}
             onChange={(e) => setKind(e.target.value as VisualizerKind)}
-            className="hidden rounded-lg border border-line bg-panel-2 px-2 py-1 text-xs text-chalk sm:block"
+            className="hidden rounded-lg border border-line bg-panel-2 px-2 py-1 text-xs text-chalk sm:block max-lg:order-1 max-lg:min-h-11"
             aria-label="Visualizer"
           >
             {KINDS.map((k) => (
@@ -359,8 +472,8 @@ export default function Playground() {
           </select>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Button className="h-7 px-3 text-xs font-semibold" onClick={run} disabled={running}>
+        <div className="flex items-center gap-2 max-lg:contents">
+          <Button className="h-7 px-3 text-xs font-semibold max-lg:order-1 max-lg:h-11" onClick={run} disabled={running}>
             <Play size={13} />
             <span>{running ? 'Running…' : 'Run & Visualize'}</span>
           </Button>
@@ -368,128 +481,35 @@ export default function Playground() {
           <AccountMenu />
         </div>
       </header>
-      <div className="flex-1 min-h-0 w-full overflow-hidden">
-        <ResizableSplit
-          direction="horizontal"
-          initialPrimaryPct={48}
-          minPrimaryPct={25}
-          maxPrimaryPct={75}
-          storageKey="pf-pg-split-x"
-          first={
-            <div className="flex h-full w-full flex-col overflow-hidden bg-panel p-2">
-              <VisualizerHost
-                kind={kind}
-                title={KINDS.find((k) => k.kind === kind)?.label || 'Playground Visualizer'}
-                description="Interactive Custom Code Execution"
-                caption={currentNarration?.caption}
-                why={currentNarration?.why}
-                comparisons={currentNarration?.counters.comparisons}
-                swaps={currentNarration?.counters.swaps}
-                writes={currentNarration?.counters.writes}
-                narration={currentNarration}
-                lineInfo={trace?.line_info}
-                step={
-                  step || {
-                    event: 'line',
-                    line: 1,
-                    func: 'ready',
-                    depth: 0,
-                    frames: [],
-                    heap: {},
-                  }
-                }
-                prev={steps[index - 1]}
-                steps={steps}
-                index={index}
-                config={{}}
-                code={tracedCode || code}
-                playing={playing}
-                onTogglePlay={playback.togglePlay}
-                onStepForward={playback.stepForward}
-                onStepBackward={playback.stepBackward}
-                onJumpFirst={playback.jumpFirst}
-                onJumpLast={playback.jumpLast}
-                onSeek={setIndex}
-                speed={speed}
-                onSpeedChange={setSpeed}
+      {compact ? (
+        <div className="min-h-0 w-full flex-1 overflow-y-auto">
+          <div className="h-[300px]">{editor}</div>
+          <div>{inputs}</div>
+          <div ref={pictureRef}>{picture}</div>
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 w-full overflow-hidden">
+          <ResizableSplit
+            direction="horizontal"
+            initialPrimaryPct={48}
+            minPrimaryPct={25}
+            maxPrimaryPct={75}
+            storageKey="pf-pg-split-x"
+            first={picture}
+            second={
+              <ResizableSplit
+                direction="vertical"
+                initialPrimaryPct={68}
+                minPrimaryPct={30}
+                maxPrimaryPct={88}
+                storageKey="pf-pg-split-y"
+                first={editor}
+                second={inputs}
               />
-            </div>
-          }
-          second={
-            <ResizableSplit
-              direction="vertical"
-              initialPrimaryPct={68}
-              minPrimaryPct={30}
-              maxPrimaryPct={88}
-              storageKey="pf-pg-split-y"
-              first={
-                <div className="h-full w-full overflow-hidden">
-                  <CodeEditor
-                    value={code}
-                    onChange={setCode}
-                    traceLine={step && step.event !== 'call' ? step.line : null}
-                    onRun={run}
-                    step={step}
-                    prevStep={steps[index - 1]}
-                  />
-                </div>
-              }
-              second={
-                <div className="flex h-full w-full flex-col gap-3 overflow-y-auto bg-panel p-3.5 text-xs">
-                  <div className="grid gap-3 sm:grid-cols-[1fr_auto_auto]">
-                    <label className="flex flex-col gap-1 text-muted">
-                      <span>Arguments (JSON list, one per parameter)</span>
-                      <input
-                        value={args}
-                        onChange={(e) => setArgs(e.target.value)}
-                        className="rounded-lg border border-line bg-void px-3 py-1.5 font-mono text-xs text-chalk"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1 text-muted">
-                      <span>Parameter types</span>
-                      <input
-                        value={types}
-                        onChange={(e) => setTypes(e.target.value)}
-                        placeholder="any, ListNode, TreeNode…"
-                        className="rounded-lg border border-line bg-void px-3 py-1.5 font-mono text-xs text-chalk"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1 text-muted">
-                      <span>Return type</span>
-                      <select
-                        value={returns}
-                        onChange={(e) => setReturns(e.target.value)}
-                        className="rounded-lg border border-line bg-void px-2 py-1.5 font-mono text-xs text-chalk"
-                      >
-                        {TYPES.map((t) => (
-                          <option key={t}>{t}</option>
-                        ))}
-                      </select>
-                    </label>
-                  </div>
-                  {error && <ErrorNote message={error} />}
-                  {output && (
-                    <div className="rounded-xl border border-line bg-void p-3 font-mono text-xs">
-                      {output.error ? (
-                        <span className="text-crimson">
-                          {output.error.type}
-                          {output.error.line ? ` (line ${output.error.line})` : ''}: {output.error.message}
-                        </span>
-                      ) : (
-                        <span>
-                          <span className="font-sans text-muted">Returned: </span>
-                          <span className="font-bold text-emerald">{JSON.stringify(output.value)}</span>
-                        </span>
-                      )}
-                      {output.stdout && <pre className="mt-2 whitespace-pre-wrap text-muted">{output.stdout}</pre>}
-                    </div>
-                  )}
-                </div>
-              }
-            />
-          }
-        />
-      </div>
+            }
+          />
+        </div>
+      )}
     </div>
   )
 }

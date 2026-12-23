@@ -131,7 +131,7 @@ export default function PracticePage() {
           {topics.map(({ world, questions }) => (
             <div key={world.id} className="mt-6">
               <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4">
-                <h3 className="text-[16px] font-[650]"><Link to={topicPath(world.id)} className="underline-offset-4 hover:underline" style={{ color: 'var(--ds-text)' }}>{topicName(world.name)}</Link></h3>
+                <h3 className="text-[16px] font-[650]"><Link to={topicPath(world.id)} className="max-sm:inline-flex max-sm:min-h-11 max-sm:items-center underline-offset-4 hover:underline" style={{ color: 'var(--ds-text)' }}>{topicName(world.name)}</Link></h3>
                 <span className="ds-num text-[13.5px]" style={{ color: 'var(--ds-text-3)' }}>{world.solved} of {world.total} solved</span>
               </div>
               {citadel.id === 'dsa' && <TopicLessons topic={topicName(world.name)} lessons={dsaLessons[String(world.id)] ?? []} onChanged={reloadDsaLessons} />}

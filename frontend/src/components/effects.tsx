@@ -282,7 +282,7 @@ export function ThemeToggle({ compact = false }: { compact?: boolean }) {
       onClick={toggle}
       aria-label={label}
       title={label}
-      className={`flex h-8 items-center justify-center border border-line bg-panel-2 text-xs text-muted transition-colors hover:border-line-strong hover:text-chalk ${compact ? 'w-8 rounded-lg' : 'gap-1.5 rounded-full px-2.5'}`}
+      className={`ds-phone-tap flex h-8 items-center justify-center border border-line bg-panel-2 text-xs text-muted transition-colors hover:border-line-strong hover:text-chalk ${compact ? 'w-8 rounded-lg' : 'gap-1.5 rounded-full px-2.5'}`}
     >
       {resolved === 'light' ? (
         <>
