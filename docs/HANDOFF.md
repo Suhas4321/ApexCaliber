@@ -84,6 +84,7 @@ Branch `docs/design-canvas` (folder `.claude/worktrees/design-canvas`, cut from 
 - What it does: Excalidraw board with the 5 round steps and a clock; saves by itself (also without a connection, then sends later); "Show the answer" puts the drawing beside our picture, with 8 points to tick and a spoken answer; the first drawing is kept. Under 761 px: draw on paper, then the same answer.
 - **New table** `student_boards` (migration `0003_student_boards`), so the live site needs a backup and `python -m app.migrations upgrade` first. Tried up, down and up on a copy of the real database: all other row counts stayed the same.
 - **New package** `@excalidraw/excalidraw` 0.18.1; its code (331 kB zipped) loads only on the board page.
+- **Security check:** Excalidraw installs a text-diagram package we never ship. Two packages under it had known holes, so `frontend/package.json` pins safe versions (`lodash-es`, `katex`) in `overrides`. Keep them until Excalidraw updates.
 - Checked in Chrome on the production build with a throwaway database: save, refresh, undo, two tabs, lost connection, Back, Ctrl+K, no pictures or web pages pasted in, study time; 390, 768, 1024 and 1440 px, dark and light. No violet in its menus and dialogs. Frontend 297 of 297 pass; backend: every test file passes (run in parts; `test_coach_cheatsheet.py` needs `test_api.py` before it).
 - Not checked: Safari, Firefox, a real tablet or phone, a screen reader.
 - Known: typing Chinese, Japanese or Korean makes Excalidraw fetch that font from `esm.sh` (left out here because it is 13 MB).
@@ -1453,3 +1454,4 @@ Owner's 7 rules for this step: 1 Sources: done (no sources). 2 390 px: done, mea
 - 23 Dec 2026 · Claude · System Design canvas ("Draw it yourself"): research, plan and a clickable mockup; waiting for the owner's yes. Branch `docs/design-canvas`, not committed (§4.75).
 - 23 Dec 2026 · Claude · "Draw it yourself" question 1 (search box ideas) built end to end and tested on a throwaway database; branch `docs/design-canvas`, pull request open (§4.75).
 - 23 Dec 2026 · Claude · Landing page redesign built on `feat/landing-redesign` (§4.74): new sections, phone layout, low-motion version, links, tests. Pushed and pull request opened on the owner's yes. Not merged.
+- 23 Dec 2026 · Claude · PR #132 (drawing board): GitHub's `npm audit` step failed on `lodash-es`; safe versions pinned, 0 problems left (§4.75).
